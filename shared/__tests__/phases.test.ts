@@ -1,7 +1,7 @@
 // Where a case stands: a closed phase, or one per track, drawn as a dot and a tag. The label stays as it was for an item that sends no phase.
 import { describe, expect, test } from 'bun:test'
 import { readPhase, tagOf } from '../phases.js'
-import { parseProgress } from '../../app/progress.js'
+import { parseProgress, storedParts } from '../../app/progress.js'
 
 describe('phase', () => {
   test('each phase has its dot; two tracks read both, and the dot is the one further behind', () => {
@@ -25,6 +25,23 @@ describe('phase', () => {
     expect(ok.kind === 'set' && ok.progress.overview!.items[0]!.phase).toEqual(['fixed', 'deciding'])
     const bad = sent('done')
     expect(bad.kind === 'set' && bad.refused).toMatch(/item INC-1: phase must be one of investigating, deciding, fixing, remediating, fixed, complete/)
+  })
+  test('a session\'s own progress takes optional phase with the same check; invalid refuses the progress, omitting clears it, storedParts names it', () => {
+    const one = parseProgress({ in_flight: 'patching', next: 'open PR', needs_you: [], holder: 'me', phase: 'fixing' }, 10)
+    expect(one.kind).toBe('set')
+    if (one.kind === 'set') {
+      expect(one.progress.phase).toEqual(['fixing'])
+      expect(storedParts(one.progress)).toContain('phase')
+    }
+    const two = parseProgress({ in_flight: 'restoring', next: '', needs_you: [], holder: 'me', phase: ['fixed', 'deciding'] }, 20)
+    expect(two.kind === 'set' && two.progress.phase).toEqual(['fixed', 'deciding'])
+    const cleared = parseProgress({ in_flight: 'done', next: 'report', needs_you: [], holder: 'me' }, 30, two.kind === 'set' ? two.progress : undefined)
+    expect(cleared.kind === 'set' && 'phase' in cleared.progress).toBe(false)
+    for (const bad of ['done', [], ['fixed', 'deciding', 'fixing'], 3]) {
+      const r = parseProgress({ in_flight: 'x', next: 'y', needs_you: [], holder: 'me', phase: bad }, 40)
+      expect(r.kind).toBe('invalid')
+      if (r.kind === 'invalid') expect(r.why).toMatch(/^phase must be one of investigating, deciding, fixing, remediating, fixed, complete/)
+    }
   })
   // Guards: a sessions file a later build wrote, read after a rollback, throwing on a phase this build does not know and taking /action_items down.
   test('a stored phase this build does not know is skipped, not drawn and not thrown on', () => {

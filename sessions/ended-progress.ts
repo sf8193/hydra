@@ -7,7 +7,7 @@ import type { FeedState } from '../shared/feed.js'
 import type { SessionInfo, SessionProgress, ThreadMetadata } from './registry.js'
 
 /** `items` is there until a session of the thread speaks of its items: one that has not said which it carries has not dropped any. */
-export type EndedProgress = Pick<SessionProgress, 'holder' | 'next'> & { items?: SessionProgress['overview']; endedAt: number }
+export type EndedProgress = Pick<SessionProgress, 'holder' | 'next' | 'phase'> & { items?: SessionProgress['overview']; endedAt: number }
 
 /** How long it stands: after a week, a session in the thread is a new piece of work. */
 export const ENDED_PROGRESS_MS = 7 * 24 * 60 * 60_000
@@ -19,7 +19,7 @@ export function keepEndedProgress(all: Iterable<ThreadMetadata>, thread: ThreadM
   for (const t of all) if (t.endedProgress && expired(t.endedProgress)) delete t.endedProgress
   if (!p) return
   const items = p.overview ?? thread.endedProgress?.items
-  thread.endedProgress = { endedAt, next: p.next, ...(p.holder ? { holder: p.holder } : {}), ...(items ? { items } : {}) }
+  thread.endedProgress = { endedAt, next: p.next, ...(p.holder ? { holder: p.holder } : {}), ...(p.phase ? { phase: p.phase } : {}), ...(items ? { items } : {}) }
 }
 
 /**
@@ -30,6 +30,6 @@ export function keepEndedProgress(all: Iterable<ThreadMetadata>, thread: ThreadM
 export function progressBefore(thread: ThreadMetadata | undefined, own: SessionProgress | undefined, speaksOfItems: boolean): { was?: FeedState; items?: FeedState['overview'] } {
   const ended = thread?.endedProgress && !expired(thread.endedProgress) ? thread.endedProgress : undefined
   if (thread && speaksOfItems) delete thread.endedProgress
-  const was = own ?? (ended && { next: ended.next, ...(ended.holder ? { holder: ended.holder } : {}) })
+  const was = own ?? (ended && { next: ended.next, ...(ended.holder ? { holder: ended.holder } : {}), ...(ended.phase ? { phase: ended.phase } : {}) })
   return { ...(was ? { was } : {}), ...(speaksOfItems && !own?.overview && ended?.items ? { items: ended.items } : {}) }
 }

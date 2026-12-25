@@ -4,7 +4,7 @@ import type { SessionInfo } from '../../sessions/registry.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { _resetReplyGuardForTesting, notePendingReply } from '../../app/reply-guard.js'
 import { _clearAsks, noteSend } from '../../sessions/asks.js'
-import { itemsListed, lendersOf, liveNamesOf, overviewOf } from '../../app/turn.js'
+import { itemsListed, lendersOf, liveNamesOf, overviewOf, turnOf } from '../../app/turn.js'
 import { itemAskKey } from '../../shared/home-board.js'
 import { occupied } from '../../sessions/occupancy.js'
 import { occupancy } from '../../sessions/session-reachability.js'
@@ -243,5 +243,59 @@ describe('hydra list --json says what the board says', () => {
     expect(liveNamesOf([owner, b1]).has('b1')).toBe(false)
     expect(itemsListed(owner, lenders, liveNamesOf([owner, b1])).items![0]).toMatchObject({ holder: { external: 'b1' } })
     expect(itemsListed(owner, lenders, liveNamesOf([owner, b1])).items![0]).not.toHaveProperty('heldBy')
+  })
+
+  // Guards: a parent copying a builder's phase into its overview and letting it drift once the builder moves on,
+  // and losing an item's phase when its builder has not sent one, on a second item (`with <key>`), or with no turn.
+  test('an item following its builder takes the builder\'s phase when sent, keeps its own when none (all three branches), and keeps phase across turn facts', async () => {
+    const owner = ownerOf([
+      { ...follow('INC-1', 'b1', 'fallback'), name: 'Wire cancel', phase: ['investigating'] },
+      { ...follow('INC-1b', 'b1', 'second'), name: 'Wire cancel 2', phase: ['deciding'] },
+      { ...follow('INC-2', 'b2', 'fallback'), name: 'Ledger sync', phase: ['investigating'] },
+      { ...follow('INC-3', 'b3', 'fallback'), name: 'Fee audit', phase: ['investigating'] },
+      { ...item('INC-4', 'b4', { external: 'b4' }, 'check logs'), name: 'Typed row', phase: ['deciding'] },
+      { ...item('INC-4b', 'b2', { external: 'b2' }, 'override me'), name: 'Typed second', phase: ['remediating'] },
+      { ...item('INC-5', 'b1', 'you', 'approve it'), name: 'Explicit you', phase: ['remediating'] },
+      { ...follow('INC-6', 'ghost', 'waiting'), name: 'No turn', phase: ['fixing'] },
+    ])
+    const b1 = mk('bt-b1', 'b1', { parentId: 'bt-o', progress: progress({ holder: 'me', next: 'push fix', phase: ['fixing'] }) })
+    const b2 = mk('bt-b2', 'b2', { parentId: 'bt-o', progress: progress({ holder: 'you', next: 'pick the refund path', phase: ['fixed', 'deciding'] }) })
+    const b3 = mk('bt-b3', 'b3', { parentId: 'bt-o', progress: progress({ holder: 'me', next: 'verify totals' }) })
+    const b4 = mk('bt-b4', 'b4', { parentId: 'bt-o', progress: progress({ holder: { external: 'ops' }, next: 'wait on ops' }) })
+
+    const all = [owner, b1, b2, b3, b4]
+    const items = flat(await ownBoard(all, () => 'working'))
+    expect(items.find(i => i.key === 'INC-1')?.phase).toEqual(['fixing'])           // builder's phase wins
+    expect(items.find(i => i.key === 'INC-1b')?.phase).toEqual(['deciding'])        // second item on same builder (`with INC-1`) keeps its own phase
+    expect(items.find(i => i.key === 'INC-2')?.phase).toEqual(['fixed', 'deciding'])
+    expect(items.find(i => i.key === 'INC-3')?.phase).toEqual(['investigating'])    // builder sent no phase: item keeps its own
+    expect(items.find(i => i.key === 'INC-4')?.phase).toEqual(['deciding'])         // typed onBuilder keeps its own phase when builder sends none
+    expect(items.find(i => i.key === 'INC-4b')?.phase).toEqual(['remediating'])     // second item on b2 (`with INC-2`) keeps its own phase
+    expect(items.find(i => i.key === 'INC-5')?.phase).toEqual(['remediating'])
+    expect(items.find(i => i.key === 'INC-6')?.phase).toEqual(['fixing'])           // builder with no turn (`no turn yet`) keeps its own phase
+
+    // Typed onBuilder takes the builder's phase once the builder sends one.
+    b4.progress = progress({ holder: { external: 'ops' }, next: 'wait on ops', phase: ['remediating'] })
+    expect(flat(await ownBoard(all, () => 'working')).find(i => i.key === 'INC-4')?.phase).toEqual(['remediating'])
+
+    // Status override (login_required), owed reply, and open ask: builder's phase stays on the followed item and on turnOf.
+    const stuckBoard = await boardOf(all, s => s === b1 ? 'login_required' : 'working')
+    expect(stuckBoard.onYou!.needs.find(n => n.key === 'INC-1')).toMatchObject({ label: '⚠ Login needed', phase: ['fixing'] })
+    expect(turnOf(b1, 'login_required')).toMatchObject({ holder: 'you', next: 'Send /login', phase: ['fixing'] })
+    notePendingReply('bt-b1', { chat_id: 'bt-b1-thread', message_id: 'm', user: 'op', user_id: 'u', ts: '2026-01-01T00:00:00Z', operator: 'true' })
+    expect(turnOf(b1, 'working')).toMatchObject({ holder: 'me', next: 'answer the operator', phase: ['fixing'] })
+    expect(flat(await ownBoard(all, () => 'working')).find(i => i.key === 'INC-1')?.phase).toEqual(['fixing'])
+    noteSend('bt-b4', 'bt-o', 'question', now)
+    expect(turnOf(b4, 'working')).toMatchObject({ holder: { external: 'owner' }, next: 'answer to my question', phase: ['remediating'] })
+    expect(flat(await ownBoard(all, () => 'working')).find(i => i.key === 'INC-4')?.phase).toEqual(['remediating'])
+
+    // hydra list --json (`turnOf`, `overviewOf`, `itemsListed`) carries the phase too.
+    const lenders = lendersOf(all, all.map(() => 'working'))
+    expect(turnOf(b2, 'working')).toMatchObject({ phase: ['fixed', 'deciding'] })
+    expect(turnOf(b3, 'working')).not.toHaveProperty('phase')
+    const listed = itemsListed(owner, lenders, liveNamesOf(all)).items!
+    expect(listed.find(i => i.key === 'INC-1')?.phase).toEqual(['fixing'])
+    expect(listed.find(i => i.key === 'INC-2')?.phase).toEqual(['fixed', 'deciding'])
+    expect(listed.find(i => i.key === 'INC-3')?.phase).toEqual(['investigating'])
   })
 })

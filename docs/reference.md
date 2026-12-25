@@ -14,7 +14,7 @@ hydra progress <platform>                      # a session's script sets that se
 hydra worktrees                                # each session's worktrees and whether a kill would remove them: `safe`, or why it is kept
 ```
 
-**`hydra progress <platform>`** is for a script a session runs (its own ledger, a merge helper): the script pushes the session's progress after each write, with no model step, so the Home board never lags what the script just did. It reads one progress object on stdin, the same one `set_progress` takes (`in_flight`, `next`, `needs_you`, and optionally an `overview` with each item's `move_url`):
+**`hydra progress <platform>`** is for a script a session runs (its own ledger, a merge helper): the script pushes the session's progress after each write, with no model step, so the Home board never lags what the script just did. It reads one progress object on stdin, the same one `set_progress` takes (`in_flight`, `next`, `needs_you`, `holder`, and optionally `next_url`, `act`, `phase`, `wait_until`, `meanwhile`, and an `overview` with each item's `move_url`):
 
 ```bash
 echo '{"in_flight":"merged","next":"restart the daemon","needs_you":[]}' | hydra progress discord

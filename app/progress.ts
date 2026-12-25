@@ -170,6 +170,10 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   const turnAct = readAct(progress.act)
   if ('why' in turnAct) return { kind: 'invalid', why: turnAct.why }
   const act = next ? turnAct.act : undefined
+  // Where the case stands: one phase or two (one per track), checked by readPhase like an item's; anything else refuses.
+  const stage = readPhase(progress.phase)
+  if ('why' in stage) return { kind: 'invalid', why: stage.why }
+  const phase = stage.phase
   const nextDropped = { n: 0 }
   const nextUrl = link(progress.next_url, nextDropped)
   const waitParsed = parseWaitUntil(progress.wait_until)
@@ -208,11 +212,11 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   // The same holder with the same next step (wording and case apart: for someone else's turn the holder alone), sent again, is the same turn: it keeps the time hydra first saw it (an item that follows this session counts its wait from it).
   const turnSeen = prior && sameTurn(prior, { holder, next }) ? turnSeenOf(prior) : at
   note = [note, ...turnNotes({ holder, next, act })].filter(Boolean).join('; ')
-  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, turnSeen, ...(Object.keys(askUrls).length ? { askUrls } : {}), ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(act ? { act } : {}), ...(waitUntil !== undefined ? { waitUntil } : {}), ...(meanwhile ? { meanwhile } : {}), ...(wokenAt !== undefined ? { wokenAt } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}), ...(refused ? { refused } : {}) }
+  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, turnSeen, ...(Object.keys(askUrls).length ? { askUrls } : {}), ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(act ? { act } : {}), ...(phase ? { phase } : {}), ...(waitUntil !== undefined ? { waitUntil } : {}), ...(meanwhile ? { meanwhile } : {}), ...(wokenAt !== undefined ? { wokenAt } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}), ...(refused ? { refused } : {}) }
 }
 
 /** What of a progress was stored, by the names the session sent it under (a refused overview is not among them): the second half of a refusal's answer. */
-export const storedParts = (p: SessionProgress): string => ['in_flight', 'next', 'needs_you', ...(p.holder ? ['holder'] : []), ...(p.nextUrl ? ['next_url'] : []), ...(p.act ? ['act'] : []), ...(p.waitUntil !== undefined ? ['wait_until'] : []), ...(p.meanwhile ? ['meanwhile'] : [])].join(', ')
+export const storedParts = (p: SessionProgress): string => ['in_flight', 'next', 'needs_you', ...(p.holder ? ['holder'] : []), ...(p.nextUrl ? ['next_url'] : []), ...(p.act ? ['act'] : []), ...(p.phase ? ['phase'] : []), ...(p.waitUntil !== undefined ? ['wait_until'] : []), ...(p.meanwhile ? ['meanwhile'] : [])].join(', ')
 
 /** The refusal, leading, then what was stored anyway: one wording for a script's stderr, set_progress's error and a reply's first line. */
 export const refusalLead = (r: Extract<ProgressResult, { kind: 'set' }>): string => `${r.refused}\nstored anyway: ${storedParts(r.progress)}`

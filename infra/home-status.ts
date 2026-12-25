@@ -2,6 +2,7 @@ import type { LiveState } from '../engines/engine-adapter.js'
 import type { BlockingKind, BlockingState } from '../engines/engine-adapter.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
 import type { Act } from '../shared/acts.js'
+import type { Phase } from '../shared/phases.js'
 import { holderNeed, linesAreNeeds, youKeys, type HomeStatus, type OverviewHolder, type ProgressOverview, type TurnFact } from '../shared/home-board.js'
 import { openDecisions, type Asked, type Entry } from './decision-log.js'
 import type { SessionInfo } from '../sessions/registry.js'
@@ -96,7 +97,7 @@ export function standingProgress<P extends { at: number; holder?: OverviewHolder
 }
 
 /** The turn a session has: whose it is, the next step and where it is done. `fact`: set when hydra's reading of a fact decided it (effectiveTurn), absent when it is the session's own word (or nothing). `since`: when hydra first saw the turn (ms): the status's first read, the question's ask, or the declared turn's first send; absent for an owed reply. */
-export type EffectiveTurn = { holder?: OverviewHolder; next?: string; nextUrl?: string; /** What kind of act `next` is: the session's own word only, never a fact's. */ act?: Act; waitUntil?: number; meanwhile?: string; wokenAt?: number; fact?: TurnFact; since?: number }
+export type EffectiveTurn = { holder?: OverviewHolder; next?: string; nextUrl?: string; /** What kind of act `next` is: the session's own word only, never a fact's. */ act?: Act; /** Where the case stands (shared/phases.ts): kept across turn facts, since a login or reply does not move the case's phase. */ phase?: Phase[]; waitUntil?: number; meanwhile?: string; wokenAt?: number; fact?: TurnFact; since?: number }
 
 /** The statuses in which the session cannot go on until the operator does something: a dialog, a login, a usage limit, a plan to approve, a resume prompt. Each has a button that does it (ACTIONS). */
 const OPERATOR_STATUSES: readonly HomeStatus[] = ['login_required', 'usage_limit', 'plan_mode', 'resume_prompt', 'unknown_dialog']
@@ -113,7 +114,7 @@ export const homeTroubleMove = (status: HomeStatus): string | undefined => homeS
 /** What hydra holds that decides whose turn a session has. */
 export type TurnFacts = {
   /** The session's own word, as the board reads it (standingProgress), and when it said it (ms). */
-  declared: { holder?: OverviewHolder; next?: string; nextUrl?: string; act?: Act; waitUntil?: number; meanwhile?: string; wokenAt?: number; at?: number; /** When hydra first saw this turn (turnSeenOf), ms. */ since?: number }
+  declared: { holder?: OverviewHolder; next?: string; nextUrl?: string; act?: Act; phase?: Phase[]; waitUntil?: number; meanwhile?: string; wokenAt?: number; at?: number; /** When hydra first saw this turn (turnSeenOf), ms. */ since?: number }
   /** The session's thread: where the operator does a move at its status, since nothing else says where. */
   threadUrl: string
   /** Its status, when it has been read. `statusSince`: when hydra first read it. */
@@ -135,13 +136,14 @@ export type TurnFacts = {
  * It decides only: each fact ends on its own when it stops being true, because it is read again each time and nothing here is stored.
  */
 export function effectiveTurn(f: TurnFacts): EffectiveTurn {
+  const phase = f.declared.phase ? { phase: f.declared.phase } : {}
   const move = f.status && homeStatusMove(f.status)
-  if (move) return { holder: 'you', next: move, nextUrl: f.threadUrl, fact: 'status', ...(f.statusSince !== undefined ? { since: f.statusSince } : {}) }
+  if (move) return { holder: 'you', next: move, nextUrl: f.threadUrl, fact: 'status', ...phase, ...(f.statusSince !== undefined ? { since: f.statusSince } : {}) }
   const mine = f.declared.holder === 'you'
-  if (f.owesReply && !mine) return { holder: 'me', next: 'answer the operator', fact: 'reply' }
+  if (f.owesReply && !mine) return { holder: 'me', next: 'answer the operator', fact: 'reply', ...phase }
   const asked = mine ? undefined : f.asked?.find(a => !f.declared.holder || a.since >= (f.declared.at ?? 0))
-  if (asked) return { holder: { external: asked.name }, next: 'answer to my question', nextUrl: asked.url, fact: 'ask', since: asked.since }
-  return { ...(f.declared.holder ? { holder: f.declared.holder } : {}), ...(f.declared.next !== undefined ? { next: f.declared.next } : {}), ...(f.declared.nextUrl ? { nextUrl: f.declared.nextUrl } : {}), ...(f.declared.act ? { act: f.declared.act } : {}), ...(f.declared.waitUntil !== undefined ? { waitUntil: f.declared.waitUntil } : {}), ...(f.declared.meanwhile ? { meanwhile: f.declared.meanwhile } : {}), ...(f.declared.wokenAt !== undefined ? { wokenAt: f.declared.wokenAt } : {}), ...(f.declared.holder && f.declared.since !== undefined ? { since: f.declared.since } : {}) }
+  if (asked) return { holder: { external: asked.name }, next: 'answer to my question', nextUrl: asked.url, fact: 'ask', ...phase, since: asked.since }
+  return { ...(f.declared.holder ? { holder: f.declared.holder } : {}), ...(f.declared.next !== undefined ? { next: f.declared.next } : {}), ...(f.declared.nextUrl ? { nextUrl: f.declared.nextUrl } : {}), ...(f.declared.act ? { act: f.declared.act } : {}), ...phase, ...(f.declared.waitUntil !== undefined ? { waitUntil: f.declared.waitUntil } : {}), ...(f.declared.meanwhile ? { meanwhile: f.declared.meanwhile } : {}), ...(f.declared.wokenAt !== undefined ? { wokenAt: f.declared.wokenAt } : {}), ...(f.declared.holder && f.declared.since !== undefined ? { since: f.declared.since } : {}) }
 }
 
 /**

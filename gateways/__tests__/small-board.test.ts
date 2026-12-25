@@ -177,4 +177,43 @@ describe('a small /action_items', () => {
     const later = { ...own, progress: { ...own.progress!, act: { verb: 'ship', via: 'rocket' } } } as unknown as Row
     expect(textOf(discordHomePages(dashboardTest!.buildBoard([later], 0, [], { at: NOW, fits: onYouFits, layout: SESSIONS_LAYOUT })))).toContain('- On you · [to Denis')
   })
+
+  // Guards: a builder's phase (one or two tracks) not drawn on the item that follows it or on the builder's own row.
+  test("a builder's phase (one and two tracks) is drawn on the item that follows it and on its own row", () => {
+    const lead = session('pm', [
+      { key: 'CASE-1', name: 'Wire cancel', move: 'fallback', since: NOW - 9_000, builder: 'w1' },
+      { key: 'CASE-2', name: 'Ledger fix', move: 'fallback', since: NOW - 5_000, builder: 'w2' },
+    ], {}, 0)
+    const w1 = session('w1', [], {
+      parentId: 'pm', emoji: '🧭',
+      lender: { sessionId: 'w1', name: 'w1', parentId: 'pm', turn: { holder: 'you', next: 'pick the refund path', phase: ['fixed', 'deciding'], act: { verb: 'decide', via: 'card' }, since: NOW - 9_000 } as never },
+      progress: { inFlight: 'waiting on pick', next: 'pick the refund path', needsYou: [], at: NOW - 9_000, holder: 'you', phase: ['fixed', 'deciding'], act: { verb: 'decide', via: 'card' } } as never,
+    }, 7)
+    const w2 = session('w2', [], {
+      parentId: 'pm', emoji: '🛠',
+      lender: { sessionId: 'w2', name: 'w2', parentId: 'pm', turn: { holder: 'me', next: 'verify the backfill', phase: ['fixing'], since: NOW - 5_000 } as never },
+      progress: { inFlight: 'backfilling', next: 'verify the backfill', needsYou: [], at: NOW - 5_000, holder: 'me', phase: ['fixing'] } as never,
+    }, 8)
+
+    const small = textOf(board([lead, w1, w2], 'small'))
+    expect(small).toContain('🧭 CASE-1 **Wire cancel** · 🟠 `fixed · deciding`')
+    expect(small).toContain('🛠 CASE-2 **Ledger fix** · 🟡 `fixing`')
+
+    const normal = textOf(board([lead, w1, w2]))
+    expect(normal).toContain('CASE-1 **Wire cancel** · 🟠 `fixed · deciding`')
+    expect(normal).toContain('CASE-2 **Ledger fix** · 🟡 `fixing`')
+
+    const rowBoard = dashboardTest!.buildBoard([w1], 0, [], { at: NOW, fits: onYouFits, layout: SESSIONS_LAYOUT })
+    expect(textOf(discordHomePages(rowBoard))).toContain('- 🟠 `fixed · deciding` · On you · **Decide**')
+    expect(JSON.stringify(slackHomeBlocks(rowBoard))).toContain('• 🟠 `fixed · deciding` · On you · *Decide*')
+
+    // Rollback safety: an unknown stored phase on a session's own progress is skipped, never thrown on.
+    const unknown = { ...w1, progress: { ...w1.progress!, phase: ['shipped'] } } as unknown as Row
+    expect(textOf(discordHomePages(dashboardTest!.buildBoard([unknown], 0, [], { at: NOW, fits: onYouFits, layout: SESSIONS_LAYOUT })))).toContain('- On you · **Decide**')
+
+    // Standalone session hit by a status fact keeps both its trouble label and its phase on On you (normal and small).
+    const stuck = session('solo', [], { emoji: '🔧', status: 'login_required', progress: { inFlight: 'fixing', next: 'push', needsYou: [], at: NOW - 5_000, holder: 'me', phase: ['fixing'] } as never }, 9)
+    const stuckSmall = textOf(discordHomePages(dashboardTest!.buildBoard([stuck], 0, [], { at: NOW, fits: onYouFits, layout: { ...NEEDS_LAYOUT, size: 'small' } })))
+    expect(stuckSmall).toContain('🟡 `⚠ Login needed · fixing`')
+  })
 })
