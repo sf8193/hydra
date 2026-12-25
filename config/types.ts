@@ -607,7 +607,7 @@ export type HydraConfig = {
   guard?: Guard
   /** Absent: `VITALS_DEFAULTS`. */
   vitals?: Vitals
-  /** `[events] keep_days`: days of event stream kept. Absent: `EVENTS_KEEP_DAYS_DEFAULT`. */
+  /** `[events] keep_days`: days of event stream (`events/`) and progress log (`progress/`) kept. Absent: `EVENTS_KEEP_DAYS_DEFAULT`. */
   events?: { keepDays: number }
 }
 

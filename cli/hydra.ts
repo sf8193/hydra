@@ -25,6 +25,7 @@ import { configCheckCommand } from './config-check.js'
 import { slackCommand } from './slack.js'
 import { attachArgv } from '../infra/host/ssh-argv.js'
 import { eventsCommand } from './events.js'
+import { progressLogCommand } from './progress-log.js'
 import { postCommand } from './post.js'
 import { deliverCommand } from './deliver.js'
 import { readBootRefusal } from './boot-refusal.js'
@@ -207,6 +208,10 @@ Routing (hydra.toml):
                                        Never message text. --since takes 90m, 12h or 7d. --by keeps the events one actor made (hydra: what it did
                                        itself). --to keeps those that went to one place. --conversation slack:C..:ts also finds it through any app.
                                        --limit keeps the newest n, still oldest first. --json prints one JSON event per line
+  hydra [--state-dir <dir>] progress-log [--since <dur|ISO>] [--session <name>] [--key <key>] [--holder <who>] [--limit <n>] [--json]
+                                       What changed in sessions' progress (<state dir>/progress/<day>.jsonl, mode 0600; retained by [events] keep_days).
+                                       --since takes a duration (90m, 12h, 7d) or an ISO 8601 date-time; --key also matches builder turns following that item;
+                                       --holder matches either side (including answered "you" turns); --limit keeps newest n, oldest first; --json prints JSONL
 
 Platform: slack | discord (required for lifecycle commands)
 
@@ -345,6 +350,11 @@ async function main(): Promise<void> {
   if (command === 'events') {
     if (daemonName) { console.error('error: events takes --state-dir <dir>, not --daemon'); process.exit(1) }
     process.exit(eventsCommand(filtered.slice(1), stateDirOpt, json))
+  }
+
+  if (command === 'progress-log') {
+    if (daemonName) { console.error('error: progress-log takes --state-dir <dir>, not --daemon'); process.exit(1) }
+    process.exit(progressLogCommand(filtered.slice(1), stateDirOpt, json))
   }
 
   if (command === 'slack') {

@@ -54,6 +54,7 @@ import { startPrWatcher, watchedThread } from './connectors/github/pr-watch.js'
 import { boundThreads, startConversationTable, stopConversationTable, startSlackListener, bindSlackDelivery } from './connectors/slack/runtime.js'
 import { addThreadHolder } from './sessions/thread-holders.js'
 import { pruneEvents } from './infra/events.js'
+import { pruneProgressLog } from './infra/progress-log.js'
 import { startHydraConfig, stopHydraConfig, retryHydraConfigAlert, currentHydraConfig, onHydraConfigLoad, reloadHydraConfig, hydraConfigLoadedOk } from './infra/hydra-config.js'
 import { jobsFromSchedules } from './shared/schedules.js'
 import { schedulesAreSource } from './infra/schedule-source.js'
@@ -353,6 +354,7 @@ export async function boot(): Promise<void> {
   addThreadHolder(watchedThread)   // a thread a PR is watched for, likewise
   step('pruning events')
   pruneEvents()
+  pruneProgressLog()
   step('starting background work')
   startBackgroundBackfills()
   startSessionHealthPoll()

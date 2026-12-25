@@ -21,7 +21,10 @@ export interface EventMap {
   'session:death': { deliberate?: boolean; sessionId: string; threadId: string; wasOwner: boolean; tmuxName: string; conversation?: SessionConversation }
   // A session's stored progress was replaced (app/progress.ts applyProgress, its one writer). `was` is the one before: its own, else the turn the thread's last
   // session ended on; absent when there is neither. `items`: those that session left, on the report where this one first speaks of its items (sessions/ended-progress.ts).
-  'session:progress-set': { info: SessionInfo; was?: FeedState; items?: FeedState['overview'] }
+  // `wasAnswered`: set when `was` was the session's own "you" turn and the operator had already answered it (`standingProgress`).
+  'session:progress-set': { info: SessionInfo; was?: FeedState; items?: FeedState['overview']; wasAnswered?: true }
+  // The operator's message reached a session whose standing turn was "you", ending that turn (infra/home-status.ts markOperatorWrote, its one writer).
+  'session:operator-answered': { sessionId: string; tmuxName: string; threadId: string; at: number }
   // Hydra delivered an inbound message to a waiting session and stamped `progress.wokenAt` (sessions/message-tally.ts).
   'session:woken': { sessionId: string; wokenAt: number }
   // A thread was deleted (by `destroy`, or in the chat app with no session left in it), whether or not a session was ever in it: what hangs on the thread (bindings, open decisions, held notices) lets go. `parentChannelId` is known to `destroy`, and to a deletion in the chat app whose thread record or session names its parent.

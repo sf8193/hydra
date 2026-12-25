@@ -91,7 +91,7 @@ reachable_by = ["role:router-approved"] # who may have a thread routed; a role y
 | 4 | **Nothing fits** | Spawns a new session for the thread and binds it |
 | 5 | **Last resort** | Asks the operator |
 
-**The event stream.** The daemon appends one JSON line per event to `<state dir>/events/YYYY-MM-DD.jsonl`: ids, names and a bind's `why`, never message text. Three kinds: `route` (a message was delivered or stopped, and which step chose), `bind` (a binding set or changed, with its `why`) and `unbind` (a conversation let go, with a reason). It is the router's memory and the tuning surface: a correction is another bind of the same conversation, and `hydra events --kind bind` shows both. Day files older than `[events] keep_days` (default 30) are deleted.
+**The event stream.** The daemon appends one JSON line per event to `<state dir>/events/YYYY-MM-DD.jsonl`: ids, names and a bind's `why`, never message text. Three kinds: `route` (a message was delivered or stopped, and which step chose), `bind` (a binding set or changed, with its `why`) and `unbind` (a conversation let go, with a reason). It is the router's memory and the tuning surface: a correction is another bind of the same conversation, and `hydra events --kind bind` shows both. Day files older than `[events] keep_days` (default 30, shared with `<state dir>/progress/`) are deleted.
 
 ```sh
 hydra events --kind bind --since 14d --limit 40       # the newest 40 binds in 14 days

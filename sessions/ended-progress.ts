@@ -3,6 +3,7 @@
  * compared with it: a handoff or a fresh start goes on with the same items, and they are not new because the session is.
  */
 import { nowMs } from '../shared/clock.js'
+import { standingProgress } from '../infra/home-status.js'
 import type { FeedState } from '../shared/feed.js'
 import type { SessionInfo, SessionProgress, ThreadMetadata } from './registry.js'
 
@@ -14,9 +15,15 @@ export const ENDED_PROGRESS_MS = 7 * 24 * 60 * 60_000
 
 const expired = (e: EndedProgress): boolean => nowMs() - e.endedAt >= ENDED_PROGRESS_MS
 
-/** The session of `thread` ended: keeps what it last said, and the items an earlier one left if it never spoke of its own. One that said nothing leaves what is there. Drops the expired of `all`. The caller persists. */
-export function keepEndedProgress(all: Iterable<ThreadMetadata>, thread: ThreadMetadata, { progress: p }: Pick<SessionInfo, 'progress'>, endedAt: number): void {
+/** The session of `thread` ended: keeps what it last said (standing, so an answered "you" turn is not carried over), and the items an earlier one left if it never spoke of its own. One that said nothing leaves what is there. Drops the expired of `all`. The caller persists. */
+export function keepEndedProgress(
+  all: Iterable<ThreadMetadata>,
+  thread: ThreadMetadata,
+  info: Pick<SessionInfo, 'progress' | 'lastOperatorMessageAt' | 'lastUserMessageAt'>,
+  endedAt: number,
+): void {
   for (const t of all) if (t.endedProgress && expired(t.endedProgress)) delete t.endedProgress
+  const p = standingProgress(info)
   if (!p) return
   const items = p.overview ?? thread.endedProgress?.items
   thread.endedProgress = { endedAt, next: p.next, ...(p.holder ? { holder: p.holder } : {}), ...(p.phase ? { phase: p.phase } : {}), ...(items ? { items } : {}) }

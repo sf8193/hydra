@@ -2,6 +2,7 @@
 // One JSON line per event in `<state dir>/events/YYYY-MM-DD.jsonl` (UTC day). A line carries ids, names and a bind's reason, never message text.
 
 import { join } from 'path'
+import { dayFileIn, dayOf, dayOfFile, KEEP_DAYS_DEFAULT, KEEP_DAYS_MAX } from './day-files.js'
 import { oneLine } from './untrusted-text.js'
 
 /** How long a bind's `why` may be: one line, in the notice it posts and in the event it writes. */
@@ -18,9 +19,9 @@ export const EVENT_KINDS = ['route', 'bind', 'unbind'] as const
 export type EventKind = (typeof EVENT_KINDS)[number]
 
 /** Days a day file is kept when `[events] keep_days` is absent. */
-export const EVENTS_KEEP_DAYS_DEFAULT = 30
+export const EVENTS_KEEP_DAYS_DEFAULT = KEEP_DAYS_DEFAULT
 /** The most days `keep_days` may name: ten years, so the cutoff is always a date. */
-export const EVENTS_KEEP_DAYS_MAX = 3650
+export const EVENTS_KEEP_DAYS_MAX = KEEP_DAYS_MAX
 
 /**
  * What the event says, by kind. The writer copies exactly these fields into the line (`eventLine`), so a field not named here, a message's
@@ -50,12 +51,9 @@ export function eventLine(e: EventBody, now: number): string {
   return JSON.stringify(out)
 }
 
-const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/
+export { dayOf, dayOfFile }
 export const eventsDir = (stateDir: string): string => join(stateDir, 'events')
-export const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
-export const dayFile = (stateDir: string, ms: number): string => join(eventsDir(stateDir), `${dayOf(ms)}.jsonl`)
-/** The day a file name stands for, or undefined for a file that is not a day file. */
-export const dayOfFile = (name: string): string | undefined => DAY_FILE.exec(name)?.[1]
+export const dayFile = (stateDir: string, ms: number): string => dayFileIn(eventsDir(stateDir), ms)
 
 /** `by` and `to` are matched exactly against the line's (`by`: a route's sender address, or a bind's `operator`, `main`, `hydra`, session or specialist; `to`: where a route or bind went). `limit` keeps the newest N matches; the reader applies it, `matches` does not. */
 export type EventQuery = { kind?: EventKind; sinceMs?: number; conversation?: string; by?: string; to?: string; limit?: number }
