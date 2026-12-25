@@ -4,7 +4,7 @@
 
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
-import type { PageEvent, PostRequest, SpawnRequest } from '../shared/web-api.js'
+import type { FixRequest, PageEvent, PostRequest, SpawnRequest } from '../shared/web-api.js'
 import { buildPage } from '../web/build.js'
 
 /** A fresh fake hydra on `port` (0: any free one). */
@@ -17,7 +17,7 @@ export async function startFake(port: number) {
   const sessions = [
     session('lead', '🦁', 'Ship the relaunch fixes', 'working', { children: [
       session('otter', '🦦', 'Fix the flaky relaunch test', 'needs_you', { ...need('Merge PR 212?'), children: [session('maple', '🍁', 'Write the upgrade notes', 'idle')] }),
-      session('sparrow', '🐦', 'Audit the login flow', 'login_required'),
+      session('sparrow', '🐦', 'Audit the login flow', 'login_required', { status: { state: 'login_required', actionable: true, url: '' } }),
     ] }),
     session('pixel', '🟪', 'Group the board by holder', 'working'),
   ]
@@ -45,6 +45,8 @@ export async function startFake(port: number) {
   let failNext = false, loseNext = false, tooLong = false, downUntil = 0
   /** The key of every send that arrived, in order. */
   const keys: string[] = []
+  /** Every restart asked for. */
+  const fixed: string[] = []
   const html = await buildPage()
 
   const server = Bun.serve({
@@ -54,6 +56,7 @@ export async function startFake(port: number) {
       server.timeout(req, 0)
       const url = new URL(req.url), route = `${req.method} ${url.pathname}`, thread = url.searchParams.get('thread') ?? 'web-otter'
       if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html' } })
+      if (route === 'POST /_fake/board') { emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/fail') { failNext = true; return Response.json({}) }
       if (route === 'POST /_fake/lose') { loseNext = true; return Response.json({}) }
       if (route === 'POST /_fake/toolong') { tooLong = true; return Response.json({}) }
@@ -69,6 +72,20 @@ export async function startFake(port: number) {
       }
       if (Date.now() < downUntil) return new Response('down', { status: 503 })
       if (route === 'GET /api/board') return Response.json({ board: board(), threads: Object.fromEntries(threads), mainThread: 'web-main' })
+      const fix = /^\/api\/sessions\/([^/]+)\/fix$/.exec(url.pathname)
+      if (fix) {
+        const { shown } = await req.json() as FixRequest
+        fixed.push(`${fix[1]} ${shown}`)
+        // As hydra does, answers only once the session has started.
+        await Bun.sleep(600)
+        if (failNext) { failNext = false; return Response.json({ error: 'it moved on before the restart' }, { status: 409 }) }
+        return Response.json({})
+      }
+      if (route === 'GET /api/ended') {
+        const sessions = [{ name: 'cedar', emoji: '🌲', description: 'Refresh the setup docs', thread: 'web-cedar', endedAt: '2026-01-01T00:00:00.000Z' }]
+        const q = url.searchParams.get('q')!.toLowerCase()
+        return Response.json({ sessions: sessions.filter(s => `${s.name} ${s.description}`.toLowerCase().includes(q)) })
+      }
       if (route === 'GET /api/events') {
         let stream: ReadableStreamDefaultController<string>
         return new Response(new ReadableStream<string>({ start(c) { stream = c; streams.add(c); c.enqueue(': connected\n\n') }, cancel() { streams.delete(stream) } }), { headers: { 'content-type': 'text/event-stream' } })
@@ -88,7 +105,7 @@ export async function startFake(port: number) {
         return Response.json({ threadId: `web-${s.name}` })
       }
       const chat = /^\/api\/chats\/([^/]+)(\/messages)?$/.exec(url.pathname)
-      if (chat && !chat[2]) return Response.json({ messages: chats.get(chat[1]!) ?? [], notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: 'otter was handed off to a fresh session' }] : [] })
+      if (chat && !chat[2]) return Response.json({ messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: 'otter was handed off to a fresh session' }] : [] })
       if (chat) {
         const { key, text } = await req.json() as PostRequest
         keys.push(key)
@@ -104,7 +121,7 @@ export async function startFake(port: number) {
       return new Response('no such path', { status: 404 })
     },
   })
-  return { url: `http://127.0.0.1:${server.port}`, keys, listeners: () => streams.size, stop: () => void server.stop(true) }
+  return { url: `http://127.0.0.1:${server.port}`, keys, fixed, listeners: () => streams.size, stop: () => void server.stop(true) }
 }
 
 if (import.meta.main) console.log(`fake hydra on ${(await startFake(Number(process.env.FAKE_PORT ?? 7641))).url}`)

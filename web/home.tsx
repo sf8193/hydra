@@ -1,18 +1,31 @@
-// Home: the box that finds or starts a session, and the tree of sessions.
+// Home: the box that finds or starts a session, the tree of sessions with each one's fold-out, and the ended ones a search finds.
 
-import { useState } from 'preact/hooks'
+import { useEffect, useState } from 'preact/hooks'
+import type { ComponentChildren } from 'preact'
 import type { HomeBoard } from '../shared/home-board.js'
-import { doing, type Row, type Rowless } from './tree.js'
+import type { EndedResponse } from '../shared/web-api.js'
+import { PrLinks } from './links.js'
+import { doing, type Row, type Waiting } from './tree.js'
+import { ago } from './age.js'
+
+/** Typing pauses this long before the ended sessions are asked for. */
+const SEARCH_MS = 200
+export type Ended = EndedResponse['sessions'][number]
 
 const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }
 
-export function Home({ rows, every, rowless, unread, open, fold, folded, start }: {
+export function Home({ rows, every, rowless, unread, open, fold, folded, start, openThread, controls, search, openEnded }: {
   rows: Row[]; folded: ReadonlySet<string>
   /** Folded or not: what the box searches. */
   every: Row[]
   /** Needs no row holds. */
-  rowless: (Rowless & { /** Opens its chat, when hydra still has one. */ open?: () => void })[]
+  rowless: Waiting[]
+  openThread: (w: Waiting) => (() => void) | undefined
+  /** The answer box and the restart button of a session. */
+  controls: (w: Waiting) => ComponentChildren
+  search: (q: string) => Promise<EndedResponse>
+  openEnded: (s: Ended) => void
   /** The board's sessions that got no row: idle over a day, and past its limit. */
   unread: Pick<HomeBoard, 'longIdle' | 'more'> | undefined
   open: (row: Row) => void; fold: (row: Row) => void
@@ -20,10 +33,22 @@ export function Home({ rows, every, rowless, unread, open, fold, folded, start }
   start: (topic: string) => Promise<string | undefined>
 }) {
   const [task, setTask] = useState('')
+  const [peek, setPeek] = useState<string>()
+  const [ended, setEnded] = useState<Ended[] | { error: string }>([])
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string>()
   const query = task.trim().toLowerCase()
   const shown = query ? every.filter(r => `${r.s.name} ${r.s.description} ${doing(r.s)} ${r.status}`.toLowerCase().includes(query)) : rows
+
+  useEffect(() => {
+    setEnded([])
+    if (!query) return
+    // A slow answer to an older search is dropped with its timer.
+    let live = true
+    const wait = setTimeout(() => search(query).then(
+      r => { if (live) setEnded(r.sessions) }, (err: Error) => { if (live) setEnded({ error: err.message }) }), SEARCH_MS)
+    return () => { live = false; clearTimeout(wait) }
+  }, [query])
 
   const submit = async () => {
     if (!query || starting) return
@@ -66,24 +91,45 @@ export function Home({ rows, every, rowless, unread, open, fold, folded, start }
               </span>
               <span class="mute age sm">{s.age.replace(/ ago$/, '')}</span>
             </button>
-            {/* The room the mock's fold-out button takes; the columns line up with their heads. */}
-            <span class="chev" aria-hidden="true" />
+            <button class="chev" aria-expanded={peek === s.sessionId} aria-label={`${peek === s.sessionId ? 'Hide' : 'Show'} details for ${s.name}`} onClick={() => setPeek(peek === s.sessionId ? undefined : s.sessionId)}>
+              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" class={peek === s.sessionId ? 'up' : ''}>{FOLD}</svg>
+            </button>
           </div>
+          {peek === s.sessionId && <div class="peek"><div class="pk">
+            {r.asks.map(a => <p>{a}</p>)}
+            <dl><PrLinks s={s} /></dl>
+            {controls({ id: s.sessionId, name: s.name, mark: 'you', asks: r.asks, row: r })}
+          </div></div>}
         </div>
       })}
     </div>
-    {rowless.map(n => {
-      const Line = n.open ? 'button' : 'div'
-      return <div class="item" key={`${n.session?.name} ${n.text}`}>
-        <div class="line"><span class="tog" /><Line class="open" onClick={n.open}>
-          <span class="nm"><b>{n.session?.name ?? 'hydra'}</b></span>
-          <span class="job"><span>{n.work}</span></span>
-          <span class="need" data-s="you"><i class="dot" data-s="you" /><span><span class="vh">Needs you: </span>{n.text}</span></span>
-        </Line><span class="chev" aria-hidden="true" /></div>
+    {rowless.filter(w => !query || `${w.name} ${w.work} ${w.asks.join(' ')}`.toLowerCase().includes(query)).map(w => {
+      const chat = openThread(w)
+      const Line = chat ? 'button' : 'div'
+      return <div class="item" key={w.id}>
+        <div class="line"><span class="tog" /><Line class="open" onClick={chat}>
+          <span class="nm"><b>{w.name}</b></span>
+          <span class="job"><span>{w.work}</span></span>
+          <span class="need" data-s="you"><i class="dot" data-s="you" /><span><span class="vh">Needs you: </span>{w.asks.join(' · ')}</span></span>
+        </Line><button class="chev" aria-expanded={peek === w.id} aria-label={`${peek === w.id ? 'Hide' : 'Show'} details for ${w.name}`} onClick={() => setPeek(peek === w.id ? undefined : w.id)}>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" class={peek === w.id ? 'up' : ''}>{FOLD}</svg>
+        </button></div>
+        {peek === w.id && <div class="peek"><div class="pk">{w.asks.map(a => <p>{a}</p>)}{controls(w)}</div></div>}
       </div>
     })}
-    {!!unread?.longIdle.length && <p class="mute sm none">Idle over a day: {unread.longIdle.map(s => s.name).join(', ')}</p>}
-    {!!unread?.more && <p class="mute sm none">{unread.more} more sessions are not shown.</p>}
-    {query && !shown.length && <p class="mute none">No session matches. Press Enter to start this as a new one.</p>}
+    {!query && !!unread?.longIdle.length && <p class="mute sm none">Idle over a day: {unread.longIdle.map(s => s.name).join(', ')}</p>}
+    {!query && !!unread?.more && <p class="mute sm none">{unread.more} more sessions are not shown.</p>}
+    {'error' in ended
+      ? <p class="failed none" role="alert">Couldn't search ended sessions: {ended.error}</p>
+      : ended.length > 0 && <section aria-label="Ended sessions">
+        <h2 class="sm mute none">Ended</h2>
+        {ended.map(e => <div class="item" key={e.thread}><div class="line"><span class="tog" /><button class="open" onClick={() => openEnded(e)}>
+          <span class="nm"><span class="em" aria-hidden="true">{e.emoji}</span><b>{e.name}</b></span>
+          <span class="job"><span>{e.description}</span></span>
+          <span class="need" />
+          <span class="mute age sm">{ago(e.endedAt)}</span>
+        </button><span class="chev" aria-hidden="true" /></div></div>)}
+      </section>}
+    {query && !shown.length && Array.isArray(ended) && !ended.length && <p class="mute none">No session matches. Press Enter to start this as a new one.</p>}
   </div>
 }

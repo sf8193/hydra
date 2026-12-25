@@ -87,6 +87,7 @@ export function ChatView({ name, thread, chat, outbox, failed, reload, draft, se
       </div>)}
     </div>
     {behind && <button class="btn newer" onClick={() => { toEnd(); focus() }}>New messages ↓</button>}
+    {chat?.ended && <p class="else sm mute" role="status">This session has ended. Writing here brings it back, which can take a minute.</p>}
     <div class="send">
       <textarea rows={Math.min(6, draft.split('\n').length)} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
         onInput={e => setDraft(e.currentTarget.value)}

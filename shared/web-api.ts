@@ -24,7 +24,13 @@ export type ChatResponse = {
   messages: (ChatMessage & { key?: string })[]
   /** How the thread's sessions ended, to be shown among the messages by `at`. */
   notices: { id: string; at: string; text: string }[]
+  /** No session is running here, and writing brings it back, which can take tens of seconds. A `reread` says when this changes. */
+  ended?: true
 }
+/** POST /api/sessions/:sessionId/fix. `shown`: the status the page showed, so a session that has moved on is left alone. */
+export type FixRequest = { shown: string }
+/** GET /api/ended?q=..., newest first, at most 50. */
+export type EndedResponse = { sessions: { name: string; emoji: string; description: string; thread: string; endedAt: string }[] }
 /** POST /api/chats/:thread/messages. `key` is the page's own: the same key again to that chat sends nothing and returns the first id. */
 export type PostRequest = { key: string; text: string }
 export type PostResponse = { id: string }

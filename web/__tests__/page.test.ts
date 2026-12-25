@@ -83,6 +83,14 @@ describe('page', () => {
     expect(rows(board([stuck]), new Set()).map(r => [r.mark, r.need])).toEqual([['stuck', 'Disconnected · Needs you']])
   })
 
+  // Guards: a question missing from the count or the question screen, which are this list, or the newest shown before the longest wait.
+  it('queues every question once per session, the longest wait first', () => {
+    const need = (sessionId: string, text: string, since: number) => ({ session: { name: sessionId, url: '', sessionId }, text, since })
+    const got = waiting(board([s('lead', 'working', [s('kid', 'working')]), s('quiet', 'working'), s('stuck', 'blocked'), { ...s('said', 'working'), holds: true }],
+      { needs: [need('kid', 'new', 9), need('ended', 'old', 1), need('kid', 'older', 5), need('lead', 'mid', 7)], more: 0, pastDay: 0 }))
+    expect(got.map(w => [w.id, w.asks])).toEqual([['ended', ['old']], ['kid', ['new', 'older']], ['lead', ['mid']], ['stuck', ['Blocked']], ['said', ['Needs you']]])
+  })
+
   it('draws the server\'s tree, what needs the operator first', () => {
     expect(rows(tree, new Set()).map(r => [r.s.name, r.depth, r.mark])).toEqual(
       [['lead', 0, 'working'], ['asks', 1, 'you'], ['kid', 1, 'others'], ['stuck', 0, 'stuck'], ['quiet', 0, 'working']])
@@ -99,14 +107,15 @@ describe('page', () => {
     const asking = board([s('lead', 'needs_you', [s('asks', 'needs_you')]), s('calm', 'working', [s('stuck', 'blocked')])])
     expect(rows(asking, new Set(['lead', 'calm'])).map(r => [r.s.name, r.mark, r.need, r.hiddenNeeds])).toEqual(
       [['lead', 'you', 'Needs you', 1], ['calm', 'you', undefined, 1]])
-    expect(waiting(asking).rows.map(r => r.s.name)).toEqual(['lead', 'asks', 'stuck'])
+    expect(waiting(asking).map(w => w.name)).toEqual(['lead', 'asks', 'stuck'])
   })
 
   // Guards: a question with no session row (an ended session's crash, one past the board's limit) never showing.
   it('lists the needs no row holds, and puts the others on their rows', () => {
     const need = (name: string, sessionId: string, text: string) => ({ session: { name, url: '', sessionId }, text, since: 0 })
     const got = waiting(board([s('otter', 'working')], { needs: [need('otter', 'otter', 'Merge?'), need('otter', 'an-ended-one', 'it crashed'), need('otter', 'otter', 'Also?'), need('birch', 'gone', 'it crashed too')], more: 0, pastDay: 0 }))
-    expect([got.rows.map(r => r.need), got.rowless.map(n => [n.text, n.work])]).toEqual([['Merge? (+1 more)'], [['it crashed', 'session ended'], ['it crashed too', 'Fix the relaunch test']]])
+    expect(got.map(w => [w.name, w.asks, w.row ? w.row.need : w.work])).toEqual([
+      ['otter', ['Merge?', 'Also?'], 'Merge? (+1 more)'], ['otter', ['it crashed'], 'session ended'], ['birch', ['it crashed too'], 'Fix the relaunch test']])
   })
 
   // Guards: the page reaching another origin, or its own script being refused by the policy it ships with.

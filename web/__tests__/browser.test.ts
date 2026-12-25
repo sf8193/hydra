@@ -34,6 +34,11 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...enter })
   }
   const click = (selector: string, text = '') => js(`[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.includes(${JSON.stringify(text)})).focus(); [...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.includes(${JSON.stringify(text)})).click()`)
+  const press = async (key: string, code: number) => {
+    const k = { key, code: key, windowsVirtualKeyCode: code }
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...(key === 'Enter' && { text: '\r' }), ...k })
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
+  }
   const make = (what: string) => fetch(`${fake.url}/_fake/${what}`, { method: 'POST' })
   const open = async () => {
     await cdp('Page.navigate', { url: `${fake.url}/#/s/web-otter` })
@@ -160,6 +165,69 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until(`!!document.querySelector('.list')`)
     await click('button.open', 'birch crashed')
     await until(`location.hash === '#/s/web-birch' && document.querySelector('h1')?.textContent === 'birch'`)
+  }, 20_000)
+
+  // Guards: a row's question that cannot be read in full or answered where it is, and a restart that says nothing.
+  test('answers and restarts from a row\'s fold-out', async () => {
+    await click('.tab .t', 'Home')
+    await until(`!!document.querySelector('.list')`)
+    // An earlier test folded it.
+    await js(`document.querySelector('[aria-label="Show sessions under lead"]')?.click()`)
+    await until(`!!document.querySelector('[aria-label="Show details for otter"]')`)
+    await js(`document.querySelector('[aria-label="Show details for otter"]').click()`)
+    await until(`document.querySelector('.peek')?.textContent.includes('Merge PR 212?')`)
+    await js(`document.querySelector('.peek input').focus()`)
+    await cdp('Input.insertText', { text: 'yes, merge it' })
+    await press('Enter', 13)
+    await until(`document.querySelector('.peek').textContent.includes('Sent: yes, merge it')`)
+
+    await js(`document.querySelector('[aria-label="Show details for sparrow"]').click()`)
+    fake.fixed.length = 0
+    await make('fail')
+    await click('.peek .btn', 'Unstick')
+    await until(`document.querySelector('.peek').textContent.includes('it moved on before the restart')`)
+    await js(`document.querySelector('[aria-label="Show details for birch"]').click()`)
+    await click('.peek .btn', 'Restart')
+    await until(`document.querySelector('.peek').textContent.includes('Restarting')`)
+    // A board read while it starts must not take the word away: the answer does.
+    await make('reread?thread=web-otter')
+    await fetch(`${fake.url}/_fake/board`, { method: 'POST' })
+    await Bun.sleep(150)
+    expect(await js(`document.querySelector('.peek').textContent.includes('Restarting')`)).toBe(true)
+    await until(`!document.querySelector('.peek').textContent.includes('Restarting')`)
+    expect(fake.fixed).toEqual(['sparrow login_required', 'birch crashed'])
+  }, 20_000)
+
+  // Guards: an ended session that cannot be found, or written to without knowing that brings it back.
+  test('finds an ended session, opens its chat and says what writing does', async () => {
+    await click('.tab .t', 'Home')
+    await until(`!!document.querySelector('input.box')`)
+    await js(`document.querySelector('input.box').focus()`)
+    await cdp('Input.insertText', { text: 'setup docs' })
+    await until(`!!document.querySelector('[aria-label="Ended sessions"]')`)
+    expect(await js(`document.querySelector('.list').textContent.includes('birch')`)).toBe(false)
+    await click('[aria-label="Ended sessions"] button.open', 'cedar')
+    await until(`location.hash === '#/s/web-cedar' && document.querySelector('.chat')?.textContent.includes('Writing here brings it back') && document.querySelector('h1').textContent === 'cedar'`)
+  }, 20_000)
+
+  // Guards: a question missing from a phone's question screen, or the screen not reachable from the number.
+  test('asks a phone one question at a time', async () => {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
+    await js(`location.hash = '#/home'`)
+    await until(`getComputedStyle(document.querySelector('.toturn')).display !== 'none'`)
+    const badge = await js(`document.querySelector('.toturn').textContent`)
+    await js(`document.querySelector('.toturn').click()`)
+    await until(`document.querySelector('.turn h1')?.textContent === '${badge} need you'`)
+    const seen: string[] = []
+    while (await js(`!!document.querySelector('.qa')`)) {
+      seen.push(await js(`document.querySelector('.qa .who span:nth-child(2)').textContent`))
+      await click('.rest button', 'Skip for now')
+      await Bun.sleep(50)
+    }
+    expect(seen.length).toBe(Number(badge))
+    expect(new Set(seen)).toEqual(new Set(['birch', 'otter', 'sparrow']))
+    await until(`document.querySelector('.clear h2').textContent === 'You skipped ${badge}'`)
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
   }, 20_000)
 
   // Guards: hidden tabs holding every connection the browser has to hydra.

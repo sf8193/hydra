@@ -25,12 +25,14 @@ export function Sidebar({ rows, slim, toggle, current, main, openMain, open }: {
   </nav>
 }
 
-export function Tabs({ current, asks, open }: { current: string | undefined; asks: number; open: (tab: string) => void }) {
+export function Tabs({ current, asks, open, questions }: { current: string | undefined; asks: number; open: (tab: string) => void; questions: () => void }) {
   return <nav class="tabs" aria-label="Views">
     {TABS.map(([id, label]) => <div class={current === id ? 'tab on' : 'tab'}>
       <button class="t" aria-current={current === id ? 'page' : undefined} onClick={() => open(id)}>
         <span>{label}</span>{id === 'home' && asks > 0 && <span class="count">{asks}</span>}
       </button>
+      {/* On a phone the number is a button of its own, to the question screen (layout.css). */}
+      {id === 'home' && asks > 0 && <button class="toturn" aria-label={`${asks} need you, one at a time`} onClick={questions}><span class="count">{asks}</span></button>}
     </div>)}
   </nav>
 }
