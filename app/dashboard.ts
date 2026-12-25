@@ -343,12 +343,12 @@ const isLongIdle = (r: SessionRow) => r.status === 'idle' && r.now - r.lastActiv
  * root idle over a day has no row to fold into.
  */
 /**
- * Every row with the turns of the sessions under it beside it (`turns`, turnsUnder), for an overview item that names one as its builder and sends no holder
+ * Every row with the turns of the sessions under it beside it (`turns`, turnsUnder), for an overview item that names one as its builder and follows it
  * to follow (itemsFollowing); and `turnCarried` on a session whose turn some item took, so a status or declared "you" of it that the item says is counted
  * and listed once, as that item. A row's own status stays what needsOperator says of its items as stored: an item that follows a builder is not read there.
  */
 function withBuilderTurns(rows: SessionRow[]): SessionRow[] {
-  if (!rows.some(r => r.progress?.overview?.items.some(i => !i.holder && !i.notStarted))) return rows
+  if (!rows.some(r => r.progress?.overview?.items.some(i => i.builder && !i.notStarted))) return rows
   const lenders = rows.flatMap(r => r.lender ? [r.lender] : [])
   const withTurns = rows.map(r => ({ ...r, turns: turnsUnder(r.sessionId, lenders) }))
   const took = new Set(withTurns.flatMap(o => itemsFollowing(o.progress?.overview?.items ?? [], o).flatMap(f => f.took ? [f.took.sessionId] : [])))

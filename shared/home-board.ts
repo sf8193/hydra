@@ -155,7 +155,7 @@ function listOldest(sorted: BoardNeed[], max: number, fits: OnYouFits, now: numb
 export const linesAreNeeds = (p: { at: number; overview?: ProgressOverview }): boolean => !p.overview || p.at > p.overview.at
 
 /**
- * What a session lends the overview item that names it as `builder` and sends no holder (itemsOf): its effective turn (`holder`, absent when it has none), its
+ * What a session lends the overview item that names it as `builder` and follows it (itemsOf): its effective turn (`holder`, absent when it has none), its
  * where that is done and when hydra first saw the turn (`since`, ms), and its own last next step (`lastNext`).
  */
 export type BuilderTurn = { sessionId: string; holder?: OverviewHolder; next?: string; nextUrl?: string; /** What kind of act `next` is (the session's own word). */ act?: Act; waitUntil?: number; meanwhile?: string; wokenAt?: number; since?: number; /** Its own last next step, as it said it, whatever a fact makes the turn. */ lastNext?: string }
@@ -199,8 +199,8 @@ export function itemsOf(r: Pick<OnYouRow, 'name' | 'url' | 'openLines' | 'progre
 }
 
 /**
- * An overview's items as drawn, each with the builder whose turn it took, when it did. An item that sends a holder is exactly as sent, always. One that
- * names a `builder` and sends none follows that session's effective turn entirely: its holder, its next step as the move, its link, and the wait from when
+ * An overview's items as drawn, each with the builder whose turn it took, when it did. An item that sends a holder is exactly as sent, unless that holder is its own
+ * `builder` and it has a turn: then, like one that names a `builder` and sends none, it follows that session's effective turn entirely: its holder, its next step as the move, its link, and the wait from when
  * hydra first saw that turn (`since`, else the item's own first sight); a turn of the owner itself (the builder waits on its spawner) is "me". With no turn to follow it waits on the builder, with the builder's own last next
  * step, or "no turn yet" (an ended or unknown builder, a session not under the owner, or one with no turn). One turn is followed once: the first following item
  * to name a builder takes it, a later one is with the first ("with <key>"), so the ask is one item's. The owner opts in; nothing is guessed.
@@ -210,9 +210,11 @@ export function itemsFollowing(items: readonly SentItem[], r: Partial<Pick<OnYou
   // The owner's own move is "me", not someone else's: a builder waiting on its spawner says { external: <the owner's name> }.
   const holderOf = (h: OverviewHolder): OverviewHolder => typeof h === 'object' && r.name && h.external.toLowerCase() === r.name.toLowerCase() ? 'me' : h
   return items.map(i => {
-    if (i.holder || !i.builder) return { item: i as OverviewItem }
-    const k = i.builder!.toLowerCase()
-    const t = r.turns?.get(k)
+    const k = i.builder?.toLowerCase()
+    const t = k ? r.turns?.get(k) : undefined
+    // "It is the builder's" typed by the owner goes stale the moment the builder moves on; the builder's own turn says it.
+    const onBuilder = typeof i.holder === 'object' && i.holder.external.toLowerCase() === k && !!t?.holder
+    if (!k || (i.holder && !onBuilder)) return { item: i as OverviewItem }
     // The act, wait_until, meanwhile and woken_at are of the turn it follows: an item whose move becomes the builder's next takes them from the turn; `with <key>` or "no turn yet" has none.
     const { moveUrl: _own, act, waitUntil: _wu, meanwhile: _mw, wokenAt: _wa, ...rest } = i
     const first = followed.get(k)
@@ -221,6 +223,9 @@ export function itemsFollowing(items: readonly SentItem[], r: Partial<Pick<OnYou
       return {
         item: {
           ...rest,
+          // A typed item keeps its own wait and meanwhile where the turn has none.
+          ...(i.holder && i.waitUntil !== undefined ? { waitUntil: i.waitUntil } : {}),
+          ...(i.holder && i.meanwhile ? { meanwhile: i.meanwhile } : {}),
           ...(t.next ? (t.act ? { act: t.act } : {}) : act ? { act } : {}),
           ...(t.waitUntil !== undefined ? { waitUntil: t.waitUntil } : {}),
           ...(t.meanwhile ? { meanwhile: t.meanwhile } : {}),
