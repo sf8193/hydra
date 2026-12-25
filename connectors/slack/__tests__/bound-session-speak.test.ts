@@ -85,7 +85,7 @@ describe("reply in a thread bound to a session's own thread", () => {
 
   test('a session that bound the thread itself (bind_conversation) speaks there too', async () => {
     session('sw-mine', MINE)
-    slackRuntimeDeps.readThread = async () => 'bot'
+    slackRuntimeDeps.readThread = async (_c, ts) => ({ via: 'bot', root: ts })
     const bound = await bindConversation({ threadId: MINE }, CONV)
     expect(bound).toContain('is bound to this session')
     expect(bound).toContain('Answer in it with reply')

@@ -1121,14 +1121,14 @@ describe('bind_conversation asks Slack who can read the thread before it says "l
   const withUser = () => configure(TOML.replace('socket_token_env = "SLOPBOT_SLACK_APP_TOKEN"', 'socket_token_env = "SLOPBOT_SLACK_APP_TOKEN"\noperator_token_env = "HYDRA_SLACK_USER_TOKEN"'))
 
   test('the bot reads it: live', async () => {
-    slackRuntimeDeps.readThread = async () => 'bot'
+    slackRuntimeDeps.readThread = async (_c, ts) => ({ via: 'bot', root: ts })
     expect(await bindConversation({ threadId: MINE }, 'slack:C9:1.000001')).toContain('live: the bot is in slack:C9')
     expect(getConversationTable().get('C9', '1.000001')!.via).toBeUndefined()
   })
 
   test('only the operator reads it: bound, marked, and listed so', async () => {
     withUser()
-    slackRuntimeDeps.readThread = async () => 'user'
+    slackRuntimeDeps.readThread = async (_c, ts) => ({ via: 'user', root: ts })
     expect(await bindConversation({ threadId: MINE }, 'slack:C9:1.000001')).toContain("live, read as the operator: the bot isn't in slack:C9")
     expect(getConversationTable().get('C9', '1.000001')!.via).toBe('user')
     expect(formatConversationsFor({ threadId: MINE }).join()).toContain('· read as the operator')
@@ -1160,7 +1160,7 @@ describe('bind_conversation asks Slack who can read the thread before it says "l
     const DESK = TOML.replace('[people.olive]', '[slack.apps.desk]\nbot_token_env = "DESK_SLACK_BOT_TOKEN"\nsocket_token_env = "DESK_SLACK_APP_TOKEN"\noperator_token_env = "HYDRA_SLACK_USER_TOKEN"\n[people.olive]')
     const reads: string[] = []
     // `desk` tries the operator's token too (catch-up's readReplies says so); `default` has only its bot.
-    const readers = (ok: Record<string, 'bot' | 'user'>) => { slackRuntimeDeps.readThread = async (_c, _t, app = 'default') => { reads.push(app); if (ok[app]) return ok[app]; throw new Error(app === 'desk' ? 'An API error occurred: not_in_channel; as the operator: An API error occurred: not_in_channel' : 'An API error occurred: not_in_channel') } }
+    const readers = (ok: Record<string, 'bot' | 'user'>) => { slackRuntimeDeps.readThread = async (_c, ts, app = 'default') => { reads.push(app); if (ok[app]) return { via: ok[app], root: ts }; throw new Error(app === 'desk' ? 'An API error occurred: not_in_channel; as the operator: An API error occurred: not_in_channel' : 'An API error occurred: not_in_channel') } }
     beforeEach(() => { reads.length = 0 })
     afterEach(() => { for (const e of getConversationTable().list()) if (e.app === 'desk') getConversationTable().unwatch(e.channel, e.threadTs, e.app) })
 
@@ -1207,7 +1207,7 @@ describe('bind_conversation asks Slack who can read the thread before it says "l
 
   test("a specialist never binds a thread only the operator can read: it could not answer there", async () => {
     withUser()
-    slackRuntimeDeps.readThread = async () => 'user'
+    slackRuntimeDeps.readThread = async (_c, ts) => ({ via: 'user', root: ts })
     await expect(bindConversation(food, 'slack:C1:1.000001')).rejects.toThrow(`not bound: slack:C1:1.000001: hydra isn't in https://x.slack.com/archives/C1, so ${FOOD} could not answer there. Ask the operator to type \`/invite @hydra\` there, then bind again`)
     expect(getConversationTable().get('C1', '1.000001')).toBeUndefined()
   })

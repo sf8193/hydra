@@ -247,7 +247,7 @@ describe('bind and unbind: recorded by every path that makes one', () => {
   const live = (id: string, threadId: string) => { transport.bridges.set(id, {} as any); registry.set(id, { sessionId: id, tmuxName: id, threadId, threadUrl: `https://chat.example/t/${threadId}`, sessionType: 'thread_owner', engine: 'claude', createdAt: Date.now() } as any) }
   beforeEach(() => {
     slackRuntimeDeps.post = async () => '1.000001'
-    slackRuntimeDeps.readThread = async () => 'bot'
+    slackRuntimeDeps.readThread = async (_c, ts) => ({ via: 'bot', root: ts })
     configure(WITH)
     setSpecialistThread('slack-router', ROUTER_THREAD)
     live('slack-router', ROUTER_THREAD); live('sw-ledger', LEDGER_THREAD); live('sw-mine', MINE)
