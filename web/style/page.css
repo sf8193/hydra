@@ -20,3 +20,5 @@
 /* The panel's summary has no steps above its facts, and the menu a line to ask before stopping. */
 .sum dl:first-child{margin:0;border:0;padding:0}
 .more>div p{padding:6px 12px}
+/* The words for screen readers sit inside the messages, so they scroll with them and never lengthen the page. */
+.msgs{position:relative}
