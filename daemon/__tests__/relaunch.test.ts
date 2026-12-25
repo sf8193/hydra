@@ -8,7 +8,7 @@ import { gateway, STATE_DIR } from '../../infra/config.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { fakeAdapter } from './test-harness.js'
 import { _resetRecoveryDeps, _setRecoveryDeps } from '../../app/recovery.js'
-import { markToolsDue, relaunchDue, relaunchInThread, relaunchOnUse, toolsHash, toolsRelaunchDue } from '../../app/relaunch.js'
+import { markToolsDue, RELAUNCHED_NOTE, relaunchDue, relaunchInThread, relaunchOnUse, toolsHash, toolsRelaunchDue } from '../../app/relaunch.js'
 import { callerRefusal } from '../../app/destroy.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { deliveredTo, setBeforeDelivery, setDeliveryGate, transport } from '../../sessions/bridge-transport.js'
@@ -17,7 +17,7 @@ process.stderr.write = (() => true) as any
 
 const sent: { to: string; text: string }[] = []
 /** What each session's engine was handed, in order: which session, the text, and the session_id the message carried. */
-const landed: { on: string; text: string; sessionIdMeta?: string }[] = []
+const landed: { on: string; text: string; sessionIdMeta?: string; relaunched?: string }[] = []
 const saved = { send: gateway.send, rp: registry.persist, tp: threadRegistry.persist }
 const made: SessionInfo[] = []
 const TOOLS_FILE = join(STATE_DIR, 'tools-served.json')
@@ -29,7 +29,7 @@ function mk(name: string, over: Record<string, unknown> = {}): SessionInfo {
     adapter: fakeAdapter({
       toolsFixedAtLaunch: true, liveness: () => 'alive', usage: () => null, stop: async () => ({ status: 'stopped' }),
       turn: () => ({ live: 'idle', activityAt: null, confirmedComplete: false, answer: () => null }),
-      deliver: async (s: SessionInfo, msg: { content: string; meta?: Record<string, string> }) => { landed.push({ on: s.sessionId, text: msg.content, sessionIdMeta: msg.meta?.session_id }); return { status: 'accepted', via: 'fake' } },
+      deliver: async (s: SessionInfo, msg: { content: string; meta?: Record<string, string> }) => { landed.push({ on: s.sessionId, text: msg.content, sessionIdMeta: msg.meta?.session_id, ...(msg.meta?.relaunched && { relaunched: msg.meta.relaunched }) }); return { status: 'accepted', via: 'fake' } },
     }),
     ...over,
   } as unknown as SessionInfo
@@ -126,7 +126,8 @@ describe('a relaunch on use', () => {
     const results = await Promise.all(['one', 'two', 'three'].map(t => transport.deliver(s.sessionId, note(t))))
     expect(results.map(r => r.status)).toEqual(['accepted', 'accepted', 'accepted'])
     expect(seen).toHaveLength(1)
-    expect(landed).toEqual(['one', 'two', 'three'].map(text => ({ on: 'rl-rl-burst-2', text, sessionIdMeta: 'rl-rl-burst-2' })))
+    // Only the message that caused the relaunch says so (its pending wakeup is gone); the ones that waited carry the new id alone.
+    expect(landed).toEqual(['one', 'two', 'three'].map((text, i) => ({ on: 'rl-rl-burst-2', text, sessionIdMeta: 'rl-rl-burst-2', ...(i === 0 && { relaunched: RELAUNCHED_NOTE }) })))
     expect(deliveredTo(s.sessionId)).toBe('rl-rl-burst-2')
     expect(registry.get('rl-rl-burst-2')!.lastUserMessageAt).toBe(1234)
     expect(relaunchDue(s.sessionId)).toBe(false)
@@ -163,6 +164,7 @@ describe('a relaunch on use', () => {
     open()
     await Promise.all([first, second, third])
     expect(landed.map(l => [l.on, l.text])).toEqual([['rl-rl-during-2', 'first'], ['rl-rl-during-2', 'second'], ['rl-rl-during-2', 'third']])
+    expect(landed.map(l => l.relaunched)).toEqual([RELAUNCHED_NOTE, undefined, undefined])
     expect(seen).toHaveLength(1)
   })
   // Guards: a relaunch over a turn in flight, or over a reply still owed.

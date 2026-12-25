@@ -58,7 +58,7 @@ You rarely need it by hand. When the daemon boots serving other tool definitions
 - **A failed relaunch** is said in the thread (⚠️, the thread marked crashed), and the message is refused with why, so its sender is told. `resume` in the thread brings the session back.
 - **A restart** keeps the marks (in `tools-served.json`). A boot with no stored hash (the first of a build that keeps it) cannot tell what its sessions loaded, so it marks them all.
 
-A relaunch keeps the session's crons, its phase budget's time left and a quiet-ending session's idle limit. It loses a pending `/loop` wakeup (`ScheduleWakeup`): Claude Code keeps crons with the conversation, not wakeups, so a self-paced loop stops until it is started again. A one-shot cron whose time passes while the session is down is dropped, not run late; a relaunch on use is down for seconds.
+A relaunch keeps the session's crons, its phase budget's time left and a quiet-ending session's idle limit. It loses a pending `/loop` wakeup (`ScheduleWakeup`): Claude Code keeps crons with the conversation, not wakeups, so the message that caused the relaunch says so (its `relaunched` attribute), and a self-paced loop sets its wakeup again. A one-shot cron whose time passes while the session is down is dropped, not run late; a relaunch on use is down for seconds.
 
 ## Two agents on one task
 

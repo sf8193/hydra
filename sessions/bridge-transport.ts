@@ -61,13 +61,14 @@ export function deliverToAdapter(info: SessionInfo, msg: Notification, bridge: B
 }
 
 /** Land a message sent to `sentTo` once what runs before it has settled: on the session it names, or the launch that replaced it. */
-function landWhenSettled(sentTo: string, first: Promise<SessionInfo | string>, msg: Notification): Promise<DeliveryResult> {
-  return first.then(to => {
-    if (typeof to === 'string') return { status: 'rejected', retryable: false, reason: to }
+function landWhenSettled(sentTo: string, first: Promise<Settled>, msg: Notification): Promise<DeliveryResult> {
+  return first.then(settled => {
+    if (typeof settled === 'string') return { status: 'rejected', retryable: false, reason: settled }
+    const [to, note] = 'to' in settled ? [settled.to, settled.meta] : [settled, undefined]
     if (to.sessionId === sentTo) return landOn(to, msg, transport.bridgeState(to.sessionId))
     relaunchedTo.set(sentTo, to.sessionId)
     // The new launch was told nothing of its own: its new id comes with the message (set_description takes it).
-    const meta = { ...(msg.meta as Record<string, string> | undefined), session_id: to.sessionId }
+    const meta = { ...(msg.meta as Record<string, string> | undefined), ...note, session_id: to.sessionId }
     return landOn(to, { ...msg, meta } as Notification, transport.bridgeState(to.sessionId))
   })
 }
@@ -75,9 +76,11 @@ function landWhenSettled(sentTo: string, first: Promise<SessionInfo | string>, m
 /**
  * What runs before a message reaches a session (app/relaunch.ts relaunchOnUse, set by daemon.ts), by the id it was sent to and its record
  * (none: the record is gone, as when a relaunch ended it on the way): undefined, deliver now (nothing awaits); else the session to
- * deliver to once settled (the same one, or the launch that replaced it), or why the message cannot be delivered.
+ * deliver to once settled (the same one, or the launch that replaced it, with meta for the message that caused it), or why the message
+ * cannot be delivered.
  */
-type BeforeDelivery = (sessionId: string, info: SessionInfo | undefined) => Promise<SessionInfo | string> | undefined
+type Settled = SessionInfo | { to: SessionInfo; meta: Record<string, string> } | string
+type BeforeDelivery = (sessionId: string, info: SessionInfo | undefined) => Promise<Settled> | undefined
 let beforeDelivery: BeforeDelivery | undefined
 export function setBeforeDelivery(hook: BeforeDelivery | undefined): void { beforeDelivery = hook }
 /** A session a message found replaced on its way (relaunched), by the id it was sent to: the one that got it. */

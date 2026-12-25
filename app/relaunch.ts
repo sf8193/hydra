@@ -116,6 +116,8 @@ export const relaunchDue = (sessionId: string): boolean => due.has(sessionId)
 
 /** Why a session is relaunched on use: the daemon log says it, and nothing else does. */
 export const TOOLS_CHANGED = "hydra's tools changed since it launched"
+/** What the message that caused a relaunch on use carries (its `relaunched` attribute): the new launch keeps crons but not a pending wakeup. */
+export const RELAUNCHED_NOTE = "to load hydra's new tools; a pending ScheduleWakeup is gone, set it again if you still need it"
 
 /**
  * At boot: when the tool definitions served differ from the last boot's, every live session whose engine keeps the tools it loaded
@@ -154,10 +156,10 @@ const ended = (r: Relaunched): boolean => r.ok || r.tornDown === true
  * Before a message reaches a session (bridge-transport.ts deliverToAdapter; daemon.ts sets it), by the id it was sent to and its record:
  * undefined, deliver now. Else the session to deliver to once settled. A due session that is quiet is relaunched first, silently, and the
  * message goes to the new launch; one that is not quiet gets it as it is and stays due. A message to a thread whose relaunch is in flight
- * waits for it, whichever session of the thread it names. A relaunch that ended the session and could not start it again is said in the
+ * waits for it, whichever session of the thread it names. The message that caused it carries `relaunched` (RELAUNCHED_NOTE). A relaunch that ended the session and could not start it again is said in the
  * thread, and the message is refused with why, so its sender is told.
  */
-export function relaunchOnUse(sessionId: string, info: SessionInfo | undefined): Promise<SessionInfo | string> | undefined {
+export function relaunchOnUse(sessionId: string, info: SessionInfo | undefined): Promise<SessionInfo | { to: SessionInfo; meta: Record<string, string> } | string> | undefined {
   const known = byOld.get(sessionId)
   if (known) return known.run.then(r => settled(known.old, r, known.old))
   if (!info) return undefined
@@ -176,7 +178,11 @@ export function relaunchOnUse(sessionId: string, info: SessionInfo | undefined):
     // Not relaunched (busy, or refused before it was ended): the id still names a running session, which takes its messages as addressed.
     if (!ended(r)) byOld.delete(info.sessionId)
   })
-  return started.then(r => settled(info, r, info))
+  // Only the message that caused it says so: the others that waited land as they are, with the new id.
+  return started.then(r => {
+    const to = settled(info, r, info)
+    return typeof to === 'string' || to === info ? to : { to, meta: { relaunched: RELAUNCHED_NOTE } }
+  })
 }
 
 /** Where a message to `to` goes once the relaunch of `old` in its thread settled: as addressed, unless the relaunch ended `to`. */
