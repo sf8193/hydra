@@ -71,6 +71,17 @@ export async function startFake(port: number) {
         emit({ type: 'board' })
         return Response.json({})
       }
+      // A guest in pixel's chat, listed before pixel; and a running session idle too long to have a row.
+      if (route === 'POST /_fake/guest') {
+        sessions.unshift(session('wasp', '🐝', 'Visit', 'working'))
+        threads.set('wasp', 'web-pixel')
+        threads.set('quiet', 'web-quiet')
+        emit({ type: 'board' })
+        return Response.json({})
+      }
+      // A full 80-column screen, taller than the panel, with its prompt at the bottom.
+      if (route === 'POST /_fake/tall') { screens.set(thread, { text: [...Array.from({ length: 60 }, (_, i) => `line ${i}`), '─'.repeat(80), '> the prompt' + '\n'.repeat(5)].join('\n'), memory: 42 }); return Response.json({}) }
+      if (route === 'POST /_fake/plain') { screens.delete(thread); return Response.json({}) }
       // A hand off: a new session in the same chat.
       if (route === 'POST /_fake/handoff') { screens.set(thread, { text: 'a fresh session', memory: 3 }); emit({ type: 'board' }); return Response.json({}) }
       // The terminal can't be read for now: slow, or its machine down.
@@ -93,7 +104,7 @@ export async function startFake(port: number) {
       }
       if (Date.now() < downUntil) return new Response('down', { status: 503 })
       if (route === 'GET /api/board' && boardDelayMs) { const wait = boardDelayMs; boardDelayMs = 0; await Bun.sleep(wait) }
-      if (route === 'GET /api/board') return Response.json({ board: board(), threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch'], own: [...threads.keys()].filter(id => id !== 'maple') })
+      if (route === 'GET /api/board') return Response.json({ board: board(), threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch'], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp') })
       const fix = /^\/api\/sessions\/([^/]+)\/fix$/.exec(url.pathname)
       if (fix) {
         const { shown } = await req.json() as FixRequest
@@ -142,7 +153,7 @@ export async function startFake(port: number) {
           : [] })
       }
       const chat = /^\/api\/chats\/([^/]+)(\/messages)?$/.exec(url.pathname)
-      if (chat && !chat[2]) return Response.json({ messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: 'otter was handed off to a fresh session' }] : [] })
+      if (chat && !chat[2]) return Response.json({ messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] })
       if (chat) {
         const { key, text } = await req.json() as PostRequest
         keys.push(key)

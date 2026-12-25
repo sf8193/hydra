@@ -1,21 +1,25 @@
 // The panel beside a chat: what the session is (Summary) and what its screen shows (Terminal).
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { parsePrUrl } from '../shared/pr-url.js'
 import type { PanelResponse, ScreenResponse } from '../shared/web-api.js'
 import { ago } from './age.js'
 import { ansiRuns } from './ansi.js'
+import { AT_END_PX } from './chat.js'
 import type { Row } from './tree.js'
 
 /** Between one answer and the next ask for the screen. */
 const SCREEN_MS = 1000
 /** Before the summary is asked for again after it could not be read. */
 const RETRY_MS = 3000
+/** A screen ask unanswered for this long is given up and made again. */
+const SCREEN_TIMEOUT_MS = 15_000
 const GONE = 'No running session.'
 const VIEWS = [['sum', 'Summary'], ['term', 'Terminal']] as const
 export type View = typeof VIEWS[number][0]
 
 /** `noSession`: hydra answered that none runs here. */
-type Read = <T>(path: string) => Promise<T>
+type Read = <T>(path: string, body?: undefined, signal?: AbortSignal) => Promise<T>
 type NoSession = (err: unknown) => boolean
 
 /** Its caller keys it by thread, so nothing read for one chat is ever drawn in another. */
@@ -60,7 +64,7 @@ function Summary({ path, board, kids, open, read, noSession }: { path: string; b
       </dl></section>
       <section class="links"><h2>Links</h2>
         {panel.links.length ? <ul>{panel.links.map(l => <li key={l.url}>
-          <span class="mute sm">{/^https?:\/\/github\.com\/[^?#]*\/pull\/\d/.test(l.url) ? 'PR' : 'Link'}</span>
+          <span class="mute sm">{parsePrUrl(l.url) ? 'PR' : 'Link'}</span>
           {/* Only a web address is followed: a link can come from anywhere a session read it. */}
           <span>{/^https?:/i.test(l.url) ? <a href={l.url} target="_blank" rel="noreferrer noopener">{l.title}</a> : l.title}{l.repo && <span class="mute"> ({l.repo})</span>}</span>
           <span class="mute sm">{l.state}</span>
@@ -85,11 +89,12 @@ function Terminal({ path, name, read, noSession }: { path: string; name: string;
   const atEnd = useRef(true)
   useEffect(() => {
     let closed = false, asking = false, timer: ReturnType<typeof setTimeout> | undefined
+    const gone = new AbortController()
     const ask = () => {
       clearTimeout(timer)
       if (closed || asking || document.hidden) return
       asking = true
-      read<ScreenResponse>(path)
+      read<ScreenResponse>(path, undefined, AbortSignal.any([gone.signal, AbortSignal.timeout(SCREEN_TIMEOUT_MS)]))
         .then(
           res => { if (!closed) { setText(res.text); setProblem(undefined) } },
           // A session handed off has none for a moment, so it is asked for still.
@@ -99,14 +104,26 @@ function Terminal({ path, name, read, noSession }: { path: string; name: string;
     }
     document.addEventListener('visibilitychange', ask)
     ask()
-    return () => { closed = true; clearTimeout(timer); document.removeEventListener('visibilitychange', ask) }
+    return () => { closed = true; gone.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', ask) }
   }, [path])
-  useLayoutEffect(() => { if (atEnd.current && pre.current) pre.current.scrollTop = pre.current.scrollHeight }, [text])
-  const runs = useMemo(() => ansiRuns(text ?? ''), [text])
+  const toEnd = () => { if (atEnd.current && pre.current) pre.current.scrollTop = pre.current.scrollHeight }
+  useLayoutEffect(toEnd, [text])
+  const shown = text !== undefined
+  useEffect(() => {
+    if (!shown) return
+    // A panel or keyboard that changes size leaves a reader at the bottom there.
+    const resized = new ResizeObserver(toEnd)
+    resized.observe(pre.current!)
+    return () => resized.disconnect()
+  }, [shown])
+  // The blank rows under a short screen are not its bottom.
+  const runs = useMemo(() => ansiRuns((text ?? '').trimEnd()), [text])
+  /** The widest line, in characters: page.css sizes the text by it. */
+  const cols = useMemo(() => Math.max(1, ...runs.map(r => r.text).join('').split('\n').map(l => l.trimEnd().length)), [runs])
   return <div class="term">
     <div class="sm" role="status">{problem ?? `Live view of ${name}'s screen. Read-only.`}</div>
-    {text !== undefined && <pre class="mono" ref={pre} tabIndex={0} aria-label={`${name}'s screen`}
-      onScroll={e => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40 }}>
+    {shown && <pre class="mono" ref={pre} style={{ '--_cols': cols }} tabIndex={0} aria-label={`${name}'s screen`}
+      onScroll={e => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX }}>
       {runs.map(r => <span style={r.look}>{r.text}</span>)}
     </pre>}
   </div>

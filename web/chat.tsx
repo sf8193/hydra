@@ -5,7 +5,7 @@ import { markdown } from './markdown.js'
 import { unshown, type Chat, type Entry, type Outgoing } from './store.js'
 
 /** How far from the end still counts as reading the end. */
-const AT_END_PX = 40
+export const AT_END_PX = 40
 
 /** Parsed once per text, not on every keystroke in the box below. */
 function Text({ text }: { text: string }) {
@@ -13,7 +13,7 @@ function Text({ text }: { text: string }) {
 }
 
 function Message({ e }: { e: Entry }) {
-  if ('notice' in e) return <div class="m quiet">{e.text}</div>
+  if ('notice' in e) return <div class="m quiet"><Text text={e.text} /></div>
   if (e.latest) return <div class="m quiet"><Text text={e.text} /></div>
   const who = e.from.who
   return <div class={who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm'}>

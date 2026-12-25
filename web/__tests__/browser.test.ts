@@ -413,6 +413,51 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until(`!!${term}`)
   }, 30_000)
 
+  // Guards: wrapped lines breaking the screen's menus and rules, and its prompt cut off below the panel.
+  test('fits the widest line without wrapping and stays at the bottom', async () => {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
+    await make('tall')
+    await until(`${term}?.textContent.endsWith('> the prompt')`)
+    const fits = `(e => e.scrollWidth <= e.clientWidth)(${term})`
+    const atBottom = `(e => e.scrollHeight > e.clientHeight && e.scrollHeight - e.scrollTop - e.clientHeight < 2 && e.getBoundingClientRect().bottom <= innerHeight)(${term})`
+    expect(await js(`${fits} && ${atBottom}`)).toBe(true)
+    // Narrower than 10px text allows: it scrolls sideways instead.
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 700, deviceScaleFactor: 1, mobile: false })
+    // Past the phone's width the panel would cover the chat, so it shuts; opened there, it fits as far as 10px goes.
+    await until(`!${term}`)
+    await click('.ico.flip')
+    await until(`!!${term}?.textContent`)
+    await until(atBottom)
+    expect(await js(`[getComputedStyle(${term}).fontSize, getComputedStyle(${term}).whiteSpace, ${fits}]`)).toEqual(['10px', 'pre', false])
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    await until(`!!${term}?.textContent`)
+    // A reader who scrolled up stays there.
+    await js(`${term}.scrollTop = 0`)
+    await Bun.sleep(200)
+    await make('handoff?thread=web-otter')
+    await until(`${term}.textContent === 'a fresh session'`)
+    await make('tall')
+    await until(`${term}.textContent.endsWith('> the prompt')`)
+    expect(await js(`${term}.scrollTop`)).toBe(0)
+    await make('plain')
+  }, 20_000)
+
+  // Guards: a guest's name and menu over another session's terminal, and a session with no row left without a menu.
+  test('takes the chat\'s own session for the header and menu', async () => {
+    await make('guest')
+    await chat('pixel')
+    await until(`[...document.querySelectorAll('.side .row')].some(e => e.textContent.includes('wasp'))`)
+    expect(await js(`document.querySelector('.kin span').textContent`)).toContain('pixel')
+    await js(`location.hash = '#/s/web-quiet'`)
+    await until(`!!document.querySelector('[aria-label="Session menu"]')`)
+  }, 20_000)
+
+  // Guards: hydra's notices showing their Markdown as written.
+  test('draws a notice as Markdown', async () => {
+    await open()
+    expect(await js(`document.querySelector('.msgs .m.quiet .tx b')?.textContent`)).toBe('otter')
+  })
+
   // Guards: a terminal that can't be read for a moment being blanked, called ended, or never asked for again.
   test('keeps the last screen while it cannot be read', async () => {
     await until(`!!${term}`)
@@ -495,6 +540,11 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await chat('pixel')
     await chat('otter')
     expect(await js(`!!${panel}`)).toBe(false)
+    // A command's outcome shows in the chat, so the panel over it closes.
+    await click('.ico.flip')
+    await click('[aria-label="Session menu"]')
+    await click('.more button', 'Fork')
+    await until(`!${panel}`)
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
     expect(thrown).toEqual([])
   }, 20_000)

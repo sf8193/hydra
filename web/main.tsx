@@ -24,8 +24,8 @@ class Refused extends Error {
   constructor(message: string, readonly status: number) { super(message) }
 }
 
-async function call<T>(path: string, body?: object): Promise<T> {
-  const res = await fetch(path, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+async function call<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : { signal })
     .catch(() => { throw new Error('hydra is not reachable') })
   const out = await res.json().catch(() => undefined)
   // A body past the limit is turned away before anything reads it, so it has no words of its own.
@@ -112,7 +112,12 @@ function App() {
 
   useEffect(() => { if (thread) loadChat(thread) }, [thread])
 
-  const covers = panelStartsShut()
+  const [covers, setCovers] = useState(panelStartsShut)
+  useEffect(() => {
+    const on = () => setCovers(panelStartsShut())
+    addEventListener('resize', on)
+    return () => removeEventListener('resize', on)
+  }, [])
   const panelOpen = !!thread && (covers ? over === thread : !panel.shut)
   const togglePanel = () => covers ? setOver(panelOpen ? undefined : thread) : setPanel(p => ({ ...p, shut: panelOpen }))
   // Before the next click can land, or it would be undone by this.
@@ -193,7 +198,9 @@ function App() {
   const openThread = (id: string) => go(`/s/${encodeURIComponent(id)}`)
   const openRow = (r: Row) => { const id = threadOf(r.s.sessionId); if (id) openThread(id) }
   const fold = (r: Row) => setFolded(was => { const next = new Set(was); if (!next.delete(r.s.sessionId)) next.add(r.s.sessionId); return next })
-  const cur = all.find(r => threadOf(r.s.sessionId) === thread)
+  // Whose chat this is, as hydra says: a guest's row shares the chat, and a long-idle owner has none. Last: crashed ones come first.
+  const owner = data?.own.findLast(id => data.threads[id] === thread)
+  const cur = all.find(r => r.s.sessionId === owner)
   const main = data?.mainThread
   const crashed = new Set(data?.crashed)
   const owed = data ? waiting(data.board, starting, crashed) : []
@@ -253,11 +260,12 @@ function App() {
       : thread ? <div class={panelOpen ? 'sess paneled' : 'sess'}>
         <SessionHeader key={thread} name={name} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.filter(w => threadOf(w.id) !== thread).length} open={openRow} back={() => go('/home')}
           panel={{ open: panelOpen, covers, toggle: togglePanel }}
-          command={cur && thread !== main && data!.own.includes(cur.s.sessionId) && chats[thread]?.loaded && !chats[thread].ended ? text => send(thread, text) : undefined} />
+          // Where the panel lies over the chat, it closes to show what became of the command.
+          command={owner && thread !== main && chats[thread]?.loaded && !chats[thread].ended ? text => { setOver(undefined); send(thread, text) } : undefined} />
         <div class="cols">
           <ChatView key={thread} solo={!panelOpen} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread} reload={() => loadChat(thread)}
             draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={text => send(thread, text)} retry={post} />
-          {panelOpen && <Panel key={thread} thread={thread} name={name} view={panel.view} setView={view => setPanel(p => ({ ...p, view }))}
+          {panelOpen && <Panel key={`${thread} ${owner}`} thread={thread} name={name} view={panel.view} setView={view => setPanel(p => ({ ...p, view }))}
             board={data} kids={all.filter(r => cur && r.parent === cur.s)} open={openRow} read={call} noSession={noSession} />}
         </div>
       </div>

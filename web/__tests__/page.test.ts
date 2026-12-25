@@ -174,4 +174,6 @@ test('reads the colour codes and drops every other escape', () => {
     ['true', { color: 'rgb(255,0,0)', background: 'rgb(1,2,3)' }], ['inv', { color: 'var(--terminal)', background: 'var(--terminal-text)' }],
     ['dim', { opacity: 0.65 }], ['z', { opacity: 0.65 }],
   ])
+  // Colon parts stay with their code: an underline style is not dim or a reset.
+  expect(ansiRuns('\x1b[1;4:2ma\x1b[4:0;38:2::1:2:3mb').map(r => r.look)).toEqual([{ fontWeight: 'bold' }, { fontWeight: 'bold', color: 'rgb(1,2,3)' }])
 })

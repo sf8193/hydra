@@ -21,7 +21,12 @@ type State = { fg?: string; bg?: string; bold?: boolean; dim?: boolean; inverse?
 
 /** One "set graphics" code list, applied to the state. A code not listed is ignored. */
 function apply(s: State, params: string): State {
-  const codes = params.split(/[;:]/).map(Number)
+  // With colons, the parts belong to the first: only a colour takes them, and its true-colour form may hold an empty one.
+  const codes = params.split(';').flatMap(group => {
+    const parts = group.split(':')
+    if (!/^(38|48|58)$/.test(parts[0]!)) return [parts[0]!]
+    return parts[1] === '2' && parts.length > 5 ? parts.toSpliced(2, 1) : parts
+  }).map(Number)
   let next = { ...s }
   for (let i = 0; i < codes.length; i++) {
     const c = codes[i]!
