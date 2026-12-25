@@ -272,7 +272,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
       markDead(info, opts.ended ?? null)
     } else {
       if (info.sessionType !== 'thread_guest') {
-        threadRegistry.closeHistoryEntry(info.threadId, info, opts?.ended)
+        threadRegistry.closeHistoryEntry(info.threadId, info, opts?.ended, opts?.keepWatches)
         // A thread another live session is bound to stays bound to it (a refused start must not unbind its predecessor's successor).
         if (registry.getByThread(info.threadId) === info.sessionId) registry.deleteThread(info.threadId)
       }
