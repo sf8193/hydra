@@ -8,5 +8,6 @@ export const web: GatewayProfile = {
   postsReactions: false,
   reactionsInThreads: false,
   maxButtonLabel: 80,
+  stateDir: '.hydra-web',
   isDmId: id => id[18] === WEB_DM_DIGIT,
 }

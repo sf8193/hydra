@@ -10,7 +10,11 @@ import type { BoardResponse, ChatResponse, EndedResponse, PageEvent } from '../s
 import { homeBoardFor } from './dashboard.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
 import { endedSessions } from '../sessions/ended-sessions.js'
+import { DESTROY_RE, RESUME_RE, THREAD_KILL_RE } from './command-patterns.js'
+import { RESPAWN_RE } from '../infra/recovery-selection.js'
+import { untilKilled } from './lifecycle/kill.js'
 import { reviveThreadForDelivery } from './recovery.js'
+import { registry } from '../sessions/registry.js'
 import { on } from '../infra/event-bus.js'
 import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { nowDate } from '../shared/clock.js'
@@ -30,6 +34,9 @@ const MAX_BODY_BYTES = 1024 * 1024
 /** A page this many events behind is dropped: it reconnects and reads again. */
 const MAX_UNREAD_EVENTS = 500
 
+/** Commands that act on the ended session itself: brought back first, they would find it running and refuse, or end it again. */
+const FOR_THE_ENDED = [RESPAWN_RE, RESUME_RE, THREAD_KILL_RE, DESTROY_RE]
+
 export const liveDeps = {
   endedTurns,
   board: async (): Promise<BoardResponse> => ({
@@ -45,11 +52,15 @@ export const liveDeps = {
   }),
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
   chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => ({ ...chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending), ...(chatState(thread) === 'ended' && { ended: true as const }) }),
-  /** Brings the chat's session back where it has to be before a message can reach it; a string says why it can't be. */
-  revive: async (thread: string, user: string): Promise<string | undefined> => {
+  /** Brings the chat's session back where it has to be before `text` can reach it; a string says why it can't be. */
+  revive: async (thread: string, user: string, text: string): Promise<string | undefined> => {
+    if (FOR_THE_ENDED.some(command => command.test(text.trim()))) return undefined
+    // A session being killed still looks live: what reached it now would be lost with it.
+    if (!await untilKilled(registry.getByThread(thread) ?? '')) return 'the session is still ending; send it again in a moment'
     if (chatState(thread) === 'live') return undefined
     const revived = await reviveThreadForDelivery(thread, user)
-    return revived.ok ? undefined : revived.reason
+    if (!revived.ok) return revived.reason
+    return chatState(thread) === 'live' ? undefined : 'the session came back and ended again at once'
   },
   /** Whether a message from this user would be heard at all: false with no operator, or with `[gateways.web] off`. */
   takes: (thread: string, user: string): boolean => heardIn({ isDM: true, channelId: thread, parentChannelId: null }, user),
@@ -177,13 +188,14 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   async function deliver(thread: string, key: string, text: string): Promise<{ id: string } | { refused: string }> {
     try {
       if (!deps.takes(thread, page.operator())) return { refused: unheard }
-      const refused = await deps.revive(thread, page.operator())
+      const refused = await deps.revive(thread, page.operator(), text)
       if (refused !== undefined) return { refused }
       const id = page.post(thread, text, key)
       keys.set(id, key)
       pendingIn(thread).set(id, { id, at: nowDate().toISOString(), from: { who: 'operator' }, text, files: [] })
       return { id }
     } catch (err) {
+      process.stderr.write(`web server: a message to ${thread} was not sent: ${err instanceof Error ? err.stack : err}\n`)
       return { refused: err instanceof Error ? err.message : String(err) }
     }
   }

@@ -1,6 +1,6 @@
 import { test, expect, describe, beforeAll, beforeEach, afterEach } from 'bun:test'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, existsSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { tmpdir, homedir } from 'node:os'
 import { resolveConfig, defaultPlatform, pickSocket, sourceStateDirEnv, buildDaemonEnvs, printResponse, byteModel } from '../helpers.js'
 import type { CLIResponseView } from '../../shared/cli-protocol.js'
@@ -452,4 +452,9 @@ test('`hydra conversations` without --json prints the lines and health as before
   }
   expect(print(false)).toBe(JSON.stringify(view, null, 2))
   expect(JSON.parse(print(true)).data.entries).toEqual(entries)
+})
+
+// Guards: a hydra without the web platform, beside a web one, finds two daemons in channels and refuses every plain command.
+test('the web state dir is outside the folder other checkouts search for daemons', () => {
+  expect(platformStateDir('web').startsWith(dirname(platformStateDir('discord')))).toBe(false)
 })

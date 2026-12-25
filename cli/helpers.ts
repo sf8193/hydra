@@ -404,17 +404,14 @@ export function probeDaemonHealth(sockPath: string, timeoutMs = 5000): Promise<{
 
 export function discoverSockets(): Record<string, string> {
   const channelsDir = join(homedir(), '.claude', 'channels')
+  let names: string[] = []
+  try { names = readdirSync(channelsDir) } catch {}
+  const dirs = new Map([...names.map(n => [n, join(channelsDir, n)] as const), ...GATEWAY_PLATFORMS.map(p => [p, platformStateDir(p)] as const)])
   const found: Record<string, string> = {}
-  try {
-    for (const name of readdirSync(channelsDir)) {
-      const sockPath = join(channelsDir, name, 'daemon.sock')
-      try {
-        if (existsSync(sockPath) && statSync(sockPath).isSocket()) {
-          found[name] = sockPath
-        }
-      } catch {}
-    }
-  } catch {}
+  for (const [name, dir] of dirs) {
+    const sockPath = join(dir, 'daemon.sock')
+    try { if (statSync(sockPath).isSocket()) found[name] = sockPath } catch {}
+  }
   return found
 }
 
