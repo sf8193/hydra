@@ -10,9 +10,20 @@ import type { DeliverOpts, DeliverOutcome } from '../../app/targets.js'
 import { timed } from '../../shared/loop-watch.js'
 import { ghApiFetch, ghLogin, loadGhToken, type PrRef } from './gh-api.js'
 import { carryOwnPosts, forgetOwnPosts, ownPostsOn, recordOwnPost, type PostReport } from './own-posts.js'
+import {
+  conflictChange, DEFAULT_WAKE_ON, effectiveWakeOn, formatGreenNotice, formatGreenWake, formatWakeSummary, parseWakeOn,
+  shouldNotifyCiChange, shouldNotifyGreen, shouldWakeGreen, storedWakeOn, summarizeCheckStatus, WAKE_ON_VALUES, wakesOn,
+  type CheckResult, type CheckStatusType, type GhCheckRunsResponse, type GhCombinedStatusResponse, type WakeEvent,
+} from './pr-checks.js'
 import { spelledBare, spelledTo } from '../../shared/target-kind.js'
 import { parsePrUrl } from '../../shared/pr-url.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
+
+export {
+  conflictChange, DEFAULT_WAKE_ON, effectiveWakeOn, formatGreenNotice, formatGreenWake, formatWakeSummary, parseWakeOn,
+  shouldNotifyCiChange, shouldNotifyGreen, shouldWakeGreen, summarizeCheckStatus, WAKE_ON_VALUES, wakesOn,
+  type CheckResult, type CheckStatusType, type WakeEvent,
+}
 
 // ---------------------------------------------------------------------------
 // Types
@@ -60,24 +71,21 @@ export type WatchEntry = {
   createdAt: number
   pinMessageId?: string
   // Opt-in: post a visible "CI green" message in the thread (not a session turn)
-  // once per head commit. greenAnnouncedSha is the head that was announced, so a
-  // restart never re-announces and a new push that goes green announces again.
+  // once per head commit. greenAnnouncedSha is the head that was posted, so a
+  // restart never re-posts and a new push that goes green posts again.
   notifyGreen?: boolean
   greenAnnouncedSha?: string
+  // Events that wake the watching session for a turn. Omitted means ['feedback', 'close']
+  // (today's default, and how an older build reads every watch). greenWokenSha tracks the
+  // head that already woke the session when 'green' is enabled.
+  wakeOn?: WakeEvent[]
+  greenWokenSha?: string
   // Last seen merge-conflict state (GitHub mergeable === false). Alert only on the flip to true.
   lastConflict?: boolean
   // Started by a link in a reply (autoWatch), not asked for: the first session to name a PR is not always the one
   // working on it, so an explicit watch from another target takes this watch over (rewatch).
   auto?: true
 }
-
-// GitHub computes `mergeable` lazily: null right after a push, so keep the last value then.
-export function conflictChange(last: boolean | undefined, mergeable: boolean | null | undefined) {
-  const conflict = typeof mergeable === 'boolean' ? !mergeable : !!last
-  return { conflict, newConflict: conflict && !last }
-}
-
-export type CheckStatusType = WatchEntry['lastCheckStatus']
 
 /** What pr-watch needs from the daemon above it, handed in once by startPrWatcher (this file imports `deliverToTarget` and the dashboard from neither). */
 export type PrWatchPorts = {
@@ -130,23 +138,6 @@ type GhIssueComment = {
   html_url: string
 }
 
-type GhCheckRun = {
-  name: string
-  status: string
-  conclusion: string | null
-  html_url: string
-}
-
-type GhCheckRunsResponse = { check_runs?: GhCheckRun[] }
-
-type GhCommitStatus = {
-  context: string
-  state: string
-  target_url?: string | null
-}
-
-type GhCombinedStatusResponse = { statuses?: GhCommitStatus[] }
-
 /** Test seam: GitHub. */
 export const prWatchDeps = {
   api: (endpoint: string): Promise<unknown> => ghApiFetch(endpoint),
@@ -189,34 +180,6 @@ export function reportGithubPost(sessionId: string, since: string, args: { done?
   }
   recordOwnPost(targetOf(who.sessionId, who.threadId).to, at, report)
   return report.done ? 'recorded your post' : 'recorded your post as started'
-}
-
-export function shouldNotifyCiChange(
-  lastStatus: CheckStatusType, lastSha: string,
-  newStatus: CheckStatusType, newSha: string,
-): boolean {
-  // Failures only — a success/pending flip is not worth a codex turn (each
-  // delivery is a full context-window turn for codex; success is silent).
-  if (newStatus !== 'failure') return false
-  return newStatus !== lastStatus || newSha !== lastSha
-}
-
-// Edge trigger for the opt-in green post. Level-checked against the announced
-// head rather than edge-checked against lastCheckStatus, so opting in while the
-// PR is already green announces once on the next poll. null = the CI fetch
-// failed (or was partial): hold, never announce from missing data.
-export function shouldNotifyGreen(
-  entry: Pick<WatchEntry, 'notifyGreen' | 'greenAnnouncedSha'>,
-  check: { status: CheckStatusType; headSha: string } | null,
-): boolean {
-  if (!entry.notifyGreen || !check) return false
-  if (check.status !== 'success' || !check.headSha) return false
-  return entry.greenAnnouncedSha !== check.headSha
-}
-
-export function formatGreenNotice(entry: WatchEntry, check: { headSha: string; total: number }): string {
-  const title = entry.title ? ` ${entry.title.replace(/[[\]\\]/g, '')}` : ''
-  return `✅ CI green · [#${entry.prNumber}${title}](${entry.prUrl}) · \`${check.headSha.slice(0, 7)}\` · ${check.total} check${check.total !== 1 ? 's' : ''} passed`
 }
 
 // ---------------------------------------------------------------------------
@@ -281,6 +244,12 @@ export function parsePersistedWatches(raw: string): WatchEntry[] {
   for (const entry of data) {
     if (!entry.lastHeadSha) entry.lastHeadSha = ''
     if (!entry.lastCheckStatus) entry.lastCheckStatus = 'unknown'
+    if (entry.wakeOn !== undefined) {
+      const valid = Array.isArray(entry.wakeOn) ? WAKE_ON_VALUES.filter(v => entry.wakeOn!.includes(v)) : []
+      const stored = valid.length > 0 ? storedWakeOn(valid) : undefined
+      if (stored) entry.wakeOn = stored
+      else delete entry.wakeOn
+    }
     if (!entry.to) {
       const owner = entry.sessionId === 'main' ? { sessionId: 'main', threadId: '' } : entry.sessionId ? registry.get(entry.sessionId) : undefined
       if (!owner) continue
@@ -407,87 +376,70 @@ async function fetchNewIssueComments(entry: WatchEntry): Promise<CommentPage | n
 // CI status
 // ---------------------------------------------------------------------------
 
-export type CheckResult = {
-  headSha: string
-  status: 'pending' | 'success' | 'failure' | 'unknown'
-  failed: Array<{ name: string; conclusion: string; url: string }>
-  total: number // check runs + commit statuses on headSha
-}
-
 async function fetchCheckStatus(entry: WatchEntry, prData?: GhPullRequest | null): Promise<CheckResult | null> {
   const pr = prData ?? await fetchPr(entry)
   if (!pr?.head?.sha) return null
 
   const headSha = pr.head.sha
-
   const [checks, combinedStatus] = await Promise.all([
     ghApi<GhCheckRunsResponse>(`repos/${entry.owner}/${entry.repo}/commits/${headSha}/check-runs?per_page=100`),
     ghApi<GhCombinedStatusResponse>(`repos/${entry.owner}/${entry.repo}/commits/${headSha}/status`),
   ])
+  return summarizeCheckStatus(headSha, checks, combinedStatus, entry.prUrl)
+}
 
-  // null = API failure. If either endpoint failed, return null so pollPr
-  // holds lastCheckStatus — computing status from partial data causes
-  // false greens (same pattern as the comment-fetch null-vs-empty guard).
-  if (checks === null || combinedStatus === null) {
-    process.stderr.write(`daemon: pr-watch: partial CI fetch failure (check-runs: ${checks !== null}, statuses: ${combinedStatus !== null}) — holding state\n`)
-    return null
-  }
+/** Resolve the live thread for a watch without reviving a dead session or starting a stopped specialist. */
+function watchThreadTarget(entry: WatchEntry): string {
+  return entry.to === 'main' ? 'main' : getSpecialist(entry.to)?.threadId ?? entry.threadId
+}
 
-  const failed: Array<{ name: string; conclusion: string; url: string }> = []
-  let hasPending = false
-  let hasAnyCheck = false
-  let total = 0
-
-  if (checks?.check_runs) {
-    const runs = checks.check_runs
-    hasAnyCheck = hasAnyCheck || runs.length > 0
-    total += runs.length
-    hasPending = hasPending || runs.some(r => r.status !== 'completed')
-    for (const r of runs) {
-      if (r.conclusion === 'failure' || r.conclusion === 'cancelled' || r.conclusion === 'timed_out' || r.conclusion === 'startup_failure' || r.conclusion === 'action_required') {
-        failed.push({ name: r.name, conclusion: r.conclusion, url: r.html_url })
-      }
-    }
-  }
-
-  if (combinedStatus?.statuses) {
-    const statuses = combinedStatus.statuses
-    if (statuses.length >= 100) {
-      process.stderr.write(`daemon: pr-watch: ${entry.prUrl} hit 100 commit statuses — some may be missed\n`)
-    }
-    hasAnyCheck = hasAnyCheck || statuses.length > 0
-    total += statuses.length
-    hasPending = hasPending || statuses.some(s => s.state === 'pending')
-    for (const s of statuses) {
-      if (s.state === 'failure' || s.state === 'error') {
-        failed.push({ name: s.context, conclusion: s.state, url: s.target_url ?? '' })
-      }
-    }
-  }
-
-  if (!hasAnyCheck) return { headSha, status: 'unknown', failed: [], total }
-  if (hasPending && failed.length === 0) return { headSha, status: 'pending', failed: [], total }
-  if (failed.length > 0) return { headSha, status: 'failure', failed, total }
-  return { headSha, status: 'success', failed: [], total }
+/** Keyed, queued delivery to the watching session's live thread (reused by merged/closed and wake-on-green; no revive, no lowPriority). */
+async function deliverToWatchThread(entry: WatchEntry, eventKey: string, note: string): Promise<{ outcome: DeliverOutcome; transient: boolean; changed: boolean }> {
+  const wasTracked = watches.get(entry.prUrl) === entry
+  const toBefore = entry.to
+  const to = watchThreadTarget(entry)
+  const outcome = await ports.deliver({ to }, note, {
+    initiator: 'pr-watch', source: 'pr-watch', idempotencyKey: `prwatch:${entry.prUrl}:${eventKey}:${to}`, queue: true,
+  })
+  // Exits 4-7 are transient (orphaned/booting/busy/backing off/in flight): retry next poll under the same key.
+  const transient = !outcome.ok && outcome.exit >= 4 && outcome.exit <= 7
+  const changed = (wasTracked && watches.get(entry.prUrl) !== entry) || entry.to !== toBefore
+  return { outcome, transient, changed }
 }
 
 // Fold one poll's CI result into the entry. Returns whether the failure path
-// should notify the session (unchanged behavior). The opt-in green notice is a
-// visible thread post, never a session delivery: no model turn, no Codex cost.
-// greenAnnouncedSha is claimed before the send and released if it fails, so a
-// failed send retries on the next poll.
+// should notify the session (only when wake_on includes 'feedback').
+// Independent opt-ins on green: notifyGreen posts a visible line in chat (no turn;
+// greenAnnouncedSha), while wake_on including 'green' wakes the watching session via
+// the merged/closed delivery path (greenWokenSha). Both SHAs are claimed synchronously
+// before any await and released on transient failure so overlapping polls never double-fire.
 export async function applyCheckResult(entry: WatchEntry, check: CheckResult | null): Promise<boolean> {
   if (!check) return false
-  const ciChanged = shouldNotifyCiChange(entry.lastCheckStatus, entry.lastHeadSha, check.status, check.headSha)
-  const announceGreen = shouldNotifyGreen(entry, check)
+  const ciChanged = wakesOn(entry, 'feedback') && shouldNotifyCiChange(entry.lastCheckStatus, entry.lastHeadSha, check.status, check.headSha)
+  const postGreen = shouldNotifyGreen(entry, check)
+  const wakeGreen = shouldWakeGreen(entry, check)
+  const wasTracked = watches.get(entry.prUrl) === entry
   entry.lastHeadSha = check.headSha
   entry.lastCheckStatus = check.status
-  if (announceGreen) {
-    // Claim the SHA before the await: poll cycles can overlap, and the second must not post too.
-    entry.greenAnnouncedSha = check.headSha
+  // Claim both SHAs synchronously before the first await so overlapping calls cannot double-post or double-wake.
+  if (postGreen) entry.greenAnnouncedSha = check.headSha
+  if (wakeGreen) entry.greenWokenSha = check.headSha
+  let dirty = false
+  if (postGreen) {
     const sent = await safeSend(entry.threadId, formatGreenNotice(entry, check), { unfurl: false })
     if (sent.length === 0 && entry.greenAnnouncedSha === check.headSha) entry.greenAnnouncedSha = undefined
+    else dirty = true
   }
+  if (wakeGreen) {
+    if ((wasTracked && watches.get(entry.prUrl) !== entry) || !wakesOn(entry, 'green')) {
+      if (entry.greenWokenSha === check.headSha) entry.greenWokenSha = undefined
+    } else {
+      const { transient, changed } = await deliverToWatchThread(entry, `green:${check.headSha}`, formatGreenWake(entry, check))
+      if ((transient || changed) && entry.greenWokenSha === check.headSha) entry.greenWokenSha = undefined
+      else dirty = true
+    }
+  }
+  if (dirty && watches.get(entry.prUrl) === entry) persist()
   return ciChanged
 }
 
@@ -506,15 +458,17 @@ async function pollPr(entry: WatchEntry): Promise<void> {
   let prData: GhPullRequest | null = null
   try {
     prData = await fetchPr(entry)
+    // Unwatched or replaced while fetchPr was in flight: never deliver to or delete a replacement watch.
+    if (watches.get(entry.prUrl) !== entry) return
     const reason = endedAs(prData)
     if (reason) {
-      // The session is told, so an ask about this PR does not outlive it. To the thread, not `entry.to`: a specialist's name would start one.
-      const toBefore = entry.to
-      const to = toBefore === 'main' ? toBefore : getSpecialist(toBefore)?.threadId ?? entry.threadId
-      const note = `[PR Watch] ${entry.owner}/${entry.repo}#${entry.prNumber} was ${reason === 'merged' ? 'merged' : 'closed without merging'} (${entry.prUrl}), and is no longer watched. Clear any ask about it from your progress, then do what comes next.`
-      const told = await ports.deliver({ to }, note, { initiator: 'pr-watch', source: 'pr-watch', idempotencyKey: `prwatch:${entry.prUrl}:${reason}:${to}`, queue: true })
-      // Exits 4-7 are transient: the watch stays, and the next poll tells it again. Unwatched or moved while this waited: not ours to end.
-      if ((!told.ok && told.exit >= 4 && told.exit <= 7) || watches.get(entry.prUrl) !== entry || entry.to !== toBefore) return
+      if (wakesOn(entry, 'close')) {
+        // The session is told, so an ask about this PR does not outlive it. To the thread, not `entry.to`: a specialist's name would start one.
+        const note = `[PR Watch] ${entry.owner}/${entry.repo}#${entry.prNumber} was ${reason === 'merged' ? 'merged' : 'closed without merging'} (${entry.prUrl}), and is no longer watched. Clear any ask about it from your progress, then do what comes next.`
+        const { transient, changed } = await deliverToWatchThread(entry, reason, note)
+        if (transient || changed) return
+      }
+      if (watches.get(entry.prUrl) !== entry) return
       process.stderr.write(`daemon: pr-watch: #${entry.prNumber} ${reason}, auto-unwatching\n`)
       watches.delete(entry.prUrl)
       persist()
@@ -526,12 +480,24 @@ async function pollPr(entry: WatchEntry): Promise<void> {
     process.stderr.write(`daemon: pr-watch: pollPr #${entry.prNumber} fetch failed: ${err}\n`)
   }
 
+  const wantsFeedback = wakesOn(entry, 'feedback')
+  const wantsChecks = wantsFeedback || !!entry.notifyGreen || wakesOn(entry, 'green')
   const [reviewCommentPage, reviewsRaw, issueCommentPage, checkResult] = await Promise.all([
-    fetchNewReviewComments(entry),
-    fetchNewReviews(entry),
-    fetchNewIssueComments(entry),
-    fetchCheckStatus(entry, prData),
+    wantsFeedback ? fetchNewReviewComments(entry) : Promise.resolve(null),
+    wantsFeedback ? fetchNewReviews(entry) : Promise.resolve(null),
+    wantsFeedback ? fetchNewIssueComments(entry) : Promise.resolve(null),
+    wantsChecks ? fetchCheckStatus(entry, prData) : Promise.resolve(null),
   ])
+  if (watches.get(entry.prUrl) !== entry) return
+  // Run check handling BEFORE mutating comment watermarks: applyCheckResult persists greenWokenSha/greenAnnouncedSha
+  // immediately, so comment watermarks must still be at `held` in case feedback delivery fails or crashes later.
+  const prevSha = entry.lastHeadSha
+  const prevStatus = entry.lastCheckStatus
+  const ciChanged = await applyCheckResult(entry, checkResult)
+  if (!wantsFeedback) {
+    if (watches.get(entry.prUrl) === entry && (entry.lastHeadSha !== prevSha || entry.lastCheckStatus !== prevStatus)) persist()
+    return
+  }
   const reviewCommentsRaw = reviewCommentPage?.items ?? null
   const issueCommentsRaw = issueCommentPage?.items ?? null
 
@@ -563,9 +529,6 @@ async function pollPr(entry: WatchEntry): Promise<void> {
   const reviewComments = others(reviewCommentsRaw)
   const reviews = others(reviewsRaw)
   const issueComments = others(issueCommentsRaw)
-
-  // Detect CI status changes (and post the opt-in green notice)
-  const ciChanged = await applyCheckResult(entry, checkResult)
 
   const { conflict, newConflict } = conflictChange(entry.lastConflict, prData?.mergeable)
   entry.lastConflict = conflict
@@ -704,7 +667,7 @@ async function pollAll(): Promise<void> {
 // Public API
 // ---------------------------------------------------------------------------
 
-export type WatchOpts = { notifyGreen?: boolean }
+export type WatchOpts = { notifyGreen?: boolean; wakeOn?: readonly unknown[] }
 
 export async function watchPr(prUrl: string, sessionId: string, threadId: string, opts: WatchOpts = {}): Promise<string> {
   return (await startWatch(prUrl, sessionId, threadId, opts)).text
@@ -736,7 +699,8 @@ function endedAs(pr: GhPullRequest | null): 'merged' | 'closed' | undefined {
 }
 
 async function startWatch(prUrl: string, sessionId: string, threadId: string, opts: WatchOpts & { auto?: true }): Promise<{ started: boolean; text: string }> {
-  const watched = (e: WatchEntry) => ({ started: false, text: opts.auto ? `already watching ${prUrl} (→ ${targetName(e)})` : rewatch(e, { sessionId, threadId }, opts) })
+  const wakeList = parseWakeOn(opts.wakeOn)
+  const watched = (e: WatchEntry) => ({ started: false, text: opts.auto ? `already watching ${prUrl} (→ ${targetName(e)})` : rewatch(e, { sessionId, threadId }, { notifyGreen: opts.notifyGreen, wakeList }) })
   const existing = watches.get(prUrl)
   if (existing) return watched(existing)
 
@@ -745,6 +709,7 @@ async function startWatch(prUrl: string, sessionId: string, threadId: string, op
     throw new Error(`invalid PR URL: ${prUrl} — expected https://github.com/owner/repo/pull/123`)
   }
 
+  const wakeStored = wakeList ? storedWakeOn(wakeList) : undefined
   const entry: WatchEntry = {
     prUrl,
     owner: parsed.owner,
@@ -760,6 +725,7 @@ async function startWatch(prUrl: string, sessionId: string, threadId: string, op
     lastCheckStatus: 'unknown',
     createdAt: nowMs(),
     ...(opts.notifyGreen ? { notifyGreen: true } : {}),
+    ...(wakeStored ? { wakeOn: wakeStored } : {}),
     ...(opts.auto ? { auto: true as const } : {}),
   }
 
@@ -794,27 +760,39 @@ async function startWatch(prUrl: string, sessionId: string, threadId: string, op
   watches.set(prUrl, entry)
   persist()
   void pinWatch(entry)
-  process.stderr.write(`daemon: pr-watch: watching ${prUrl} → ${spelledBare(entry.to)}, thread ${threadId}${entry.notifyGreen ? ' (notify-green)' : ''}\n`)
-  return { started: true, text: `watching ${prUrl} — will poll every ${POLL_INTERVAL_MS / 60000} minutes${entry.notifyGreen ? ' and post when CI goes green' : ''}` }
+  const wakeSay = opts.auto ? '' : ` — ${formatWakeSummary(effectiveWakeOn(entry))}`
+  process.stderr.write(`daemon: pr-watch: watching ${prUrl} → ${spelledBare(entry.to)}, thread ${threadId}${entry.notifyGreen ? ' (notify-green)' : ''}${entry.wakeOn ? ` (wake-on: ${entry.wakeOn.join(',')})` : ''}\n`)
+  return { started: true, text: `watching ${prUrl} — will poll every ${POLL_INTERVAL_MS / 60000} minutes${entry.notifyGreen ? ' and post when CI goes green' : ''}${wakeSay}` }
 }
 
 /**
  * An explicit watch of a PR already watched. A watch a link started belongs to whoever asks for it: it moves to the
- * caller (pin, updates, CI lines) and is no longer a guess. Opting in to green notices upgrades it in place; nothing
- * downgrades. Any other re-watch changes nothing.
+ * caller (pin, updates, CI lines) and is no longer a guess. Opting in to green posts upgrades it in place; nothing
+ * downgrades notifyGreen. A re-watch by the owner (or a move claiming an auto-watch) that names `wake_on` replaces the
+ * old wake list; leaving `wake_on` out keeps it.
  */
-function rewatch(entry: WatchEntry, who: Watcher, opts: WatchOpts): string {
+function rewatch(entry: WatchEntry, who: Watcher, opts: { notifyGreen?: boolean; wakeList?: WakeEvent[] }): string {
   const from = targetName(entry)
-  const moves = !!entry.auto && entry.to !== targetOf(who.sessionId, who.threadId).to
+  const callerTo = targetOf(who.sessionId, who.threadId).to
+  const sameTarget = entry.to === callerTo
+  const moves = !!entry.auto && !sameTarget
   const greens = !!opts.notifyGreen && !entry.notifyGreen
-  if (!entry.auto && !greens) return `already watching ${entry.prUrl} (→ ${from})`
+  const updatesWake = opts.wakeList !== undefined && (sameTarget || moves)
+  if (!entry.auto && !greens && !updatesWake) return `already watching ${entry.prUrl} (→ ${from})`
   delete entry.auto
   if (moves) moveWatch(entry, who)
   if (greens) entry.notifyGreen = true
+  if (updatesWake && opts.wakeList) {
+    const next = storedWakeOn(opts.wakeList)
+    if (next) entry.wakeOn = next
+    else delete entry.wakeOn
+    if (!opts.wakeList.includes('green')) delete entry.greenWokenSha
+  }
   persist()
-  process.stderr.write(`daemon: pr-watch: ${entry.prUrl} claimed by ${spelledBare(entry.to)}${moves ? ` from ${from}` : ''}${greens ? ', notify-green' : ''}\n`)
+  process.stderr.write(`daemon: pr-watch: ${entry.prUrl} claimed by ${spelledBare(entry.to)}${moves ? ` from ${from}` : ''}${greens ? ', notify-green' : ''}${updatesWake ? `, wake-on: ${opts.wakeList!.join(',')}` : ''}\n`)
   const green = greens ? ' — will now post when CI goes green' : ''
-  return moves ? `watching ${entry.prUrl} — moved here from ${from}${green}` : `already watching ${entry.prUrl} (→ ${from})${green}`
+  const wake = updatesWake ? ` — ${formatWakeSummary(opts.wakeList!)}` : ''
+  return moves ? `watching ${entry.prUrl} — moved here from ${from}${green}${wake}` : `already watching ${entry.prUrl} (→ ${from})${green}${wake}`
 }
 
 /** A watch delivers to `who` from now on, its read position kept (a poll in flight holds this object); the pin moves. */
@@ -909,7 +887,8 @@ function targetName(e: WatchEntry): string {
 
 export function formatWatchEntry(e: WatchEntry): string {
   const age = formatDuration(nowMs() - e.createdAt)
-  return `[#${e.prNumber}](${e.prUrl})${e.notifyGreen ? ' 🟢' : ''} → **${targetName(e)}** (${age})`
+  const wake = e.wakeOn ? ` [wake: ${e.wakeOn.join(',')}]` : ''
+  return `[#${e.prNumber}](${e.prUrl})${e.notifyGreen ? ' 🟢' : ''}${wake} → **${targetName(e)}** (${age})`
 }
 
 export async function backfillTitles(): Promise<number> {

@@ -162,6 +162,7 @@ export type ToolArgsMap = {
     pr_url?: string
     chat_id?: string
     notify_green?: boolean
+    wake_on?: string[]
   }
   unwatch_pr: {
     pr_url: string
@@ -401,6 +402,7 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     pr_url: 'string',
     chat_id: 'string',
     notify_green: 'boolean',
+    wake_on: 'string[]',
   },
   unwatch_pr: {
     pr_url: { kind: 'string', required: true },

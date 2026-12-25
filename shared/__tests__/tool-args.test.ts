@@ -29,7 +29,7 @@ describe('parseToolCall', () => {
       act_and_report: { did: 'd', rule: 'r' },
       handoff: { path: '/tmp/h.md' },
       ask_predecessor: { question: 'why?' },
-      watch_pr: { pr_url: 'https://github.com/o/r/pull/1', chat_id: 'c1', notify_green: true },
+      watch_pr: { pr_url: 'https://github.com/o/r/pull/1', chat_id: 'c1', notify_green: true, wake_on: ['feedback', 'green', 'close'] },
       unwatch_pr: { pr_url: 'https://github.com/o/r/pull/1' },
       adopt_worktree: { path: '/w/x' },
       report_github_post: { since: '2026-12-05T01:00:00Z', done: true, urls: ['https://github.com/o/r/pull/1#issuecomment-2'] },
@@ -167,6 +167,18 @@ describe('parseToolCall', () => {
     expect(parseToolCall('kill_session', { session_id: 's1', destroy: 'true' })).toEqual({
       ok: false,
       error: 'invalid argument "destroy": expected boolean',
+    })
+    expect(parseToolCall('watch_pr', { wake_on: ['feedback', 'green'] })).toEqual({
+      ok: true,
+      call: { name: 'watch_pr', args: { wake_on: ['feedback', 'green'] } } as any,
+    })
+    expect(parseToolCall('watch_pr', { wake_on: 'green' })).toEqual({
+      ok: false,
+      error: 'invalid argument "wake_on": expected string[]',
+    })
+    expect(parseToolCall('watch_pr', { notify_green: 'wake' })).toEqual({
+      ok: false,
+      error: 'invalid argument "notify_green": expected boolean',
     })
   })
 })

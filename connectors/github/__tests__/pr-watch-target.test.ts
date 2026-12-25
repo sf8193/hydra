@@ -99,6 +99,102 @@ describe('a watch that ends by itself', () => {
       expect(owner.artifacts).toEqual([URL])   // the registry's to change (daemon.ts's port), not the connector's
     } finally { prWatchDeps.api = api }
   })
+
+  test('wake_on through pollPr: draft and skipped-only checks wake once; zero checks never wakes; close-only skips feedback and wakes on merge', async () => {
+    comments = []
+    const api = prWatchDeps.api
+    try {
+      // Zero checks: unknown, never wakes.
+      seed({ wakeOn: ['feedback', 'green', 'close'], lastCheckStatus: 'unknown' })
+      prWatchDeps.api = async (e: string) => e.includes('check-runs') ? { check_runs: [] } : api(e)
+      await _pollForTesting(entry()!)
+      expect(calls).toEqual([])
+      expect(entry()!.greenWokenSha).toBeUndefined()
+
+      // Draft PR with skipped + passing checks: green, wakes once via merged/closed delivery path (no revive).
+      prWatchDeps.api = async (e: string) => {
+        if (e.endsWith('pulls/11')) return { state: 'open', draft: true, head: { sha: 'h1' }, mergeable: true }
+        if (e.includes('check-runs')) return { check_runs: [{ name: 'ci', status: 'completed', conclusion: 'success', html_url: '' }, { name: 'opt', status: 'completed', conclusion: 'skipped', html_url: '' }] }
+        return api(e)
+      }
+      await _pollForTesting(entry()!)
+      expect(calls).toHaveLength(1)
+      expect(calls[0].t).toEqual({ to: 'thread-w' })
+      expect(calls[0].t).not.toHaveProperty('revive')
+      expect(calls[0].text).toContain('CI is green on o/r#11')
+      expect(entry()!.greenWokenSha).toBe('h1')
+
+      // Re-poll on the same head stays quiet.
+      await _pollForTesting(entry()!)
+      expect(calls).toHaveLength(1)
+
+      // Close-only watch skips comments/reviews/checks and wakes only on merge/close.
+      calls = []
+      comments = [{ id: 12, user: { login: 'rev' }, body: 'nit', path: 'a.ts', line: 1, html_url: 'u', created_at: '2026-11-08T02:00:00Z' }]
+      seed({ wakeOn: ['close'] })
+      const hitEndpoints: string[] = []
+      prWatchDeps.api = async (e: string) => { hitEndpoints.push(e); return api(e) }
+      await _pollForTesting(entry()!)
+      expect(calls).toEqual([])
+      expect(hitEndpoints).toEqual(['repos/o/r/pulls/11'])
+
+      prWatchDeps.api = async (e: string) => e.endsWith('pulls/11') ? { state: 'closed', merged: true, head: { sha: 'h1' } } : api(e)
+      await _pollForTesting(entry()!)
+      expect(calls).toHaveLength(1)
+      expect(calls[0].text).toContain('#11 was merged')
+      expect(entry()).toBeUndefined()
+
+      // Watch without 'close' auto-unwatches on merge silently (no turn).
+      calls = []
+      seed({ wakeOn: ['green'] })
+      await _pollForTesting(entry()!)
+      expect(calls).toEqual([])
+      expect(entry()).toBeUndefined()
+    } finally { prWatchDeps.api = api }
+  })
+
+  test('pollPr seeing both green wake and a new comment whose feedback delivery fails does not persist advanced comment watermarks', async () => {
+    const { readFileSync } = await import('fs')
+    const { join } = await import('path')
+    const { STATE_DIR } = await import('../../../infra/config.js')
+    const persistFile = join(STATE_DIR, 'pr-watches.json')
+    seed({ wakeOn: ['feedback', 'green', 'close'], lastCheckStatus: 'pending', lastReviewCommentId: 10 })
+    let n = 0
+    _setPortsForTesting({
+      deliver: async (t, text, opts) => {
+        calls.push({ t, text, opts })
+        n++
+        // 1st delivery = green wake (succeeds); 2nd delivery = feedback comment (transient failure).
+        return n === 1 ? landed() : { ok: false, exit: 6, reason: 'backing off' }
+      },
+      onWatchRemoved: () => {},
+    })
+    await _pollForTesting(entry()!)
+    expect(calls).toHaveLength(2)
+    expect(calls[0].text).toContain('CI is green')
+    expect(calls[1].text).toContain('fix this')
+    const onDisk = (JSON.parse(readFileSync(persistFile, 'utf8')) as WatchEntry[]).find(w => w.prUrl === URL)!
+    expect(onDisk.greenWokenSha).toBe('h1')
+    expect(onDisk.lastReviewCommentId).toBe(10)   // comment watermark must stay at 10 until feedback lands
+  })
+
+  test('a watch replaced mid-fetchPr is never deleted or woken by the stale poll', async () => {
+    const api = prWatchDeps.api
+    try {
+      seed({ wakeOn: ['green'] })
+      const stale = entry()!
+      prWatchDeps.api = async (e: string) => {
+        if (e.endsWith('pulls/11')) {
+          seed({ to: 'thread-replacement', threadId: 'thread-replacement', wakeOn: ['close'] })
+          return { state: 'closed', merged: true, head: { sha: 'h1' } }
+        }
+        return api(e)
+      }
+      await _pollForTesting(stale)
+      expect(calls).toEqual([])
+      expect(entry()?.to).toBe('thread-replacement')
+    } finally { prWatchDeps.api = api }
+  })
 })
 
 describe('poll → target', () => {

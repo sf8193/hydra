@@ -363,16 +363,16 @@
       "desc": "Transcript location + incremental token-counter cursor"
     },
     {
-      "id": "shared_constants",
-      "label": "shared/constants.ts",
-      "tier": 0,
-      "desc": "DEFAULT_MODEL, isKnownModel, spawnModel(), MODEL_ALIASES"
-    },
-    {
       "id": "shared_tool-definitions",
       "label": "shared/tool-definitions.ts",
       "tier": 0,
       "desc": "UNIVERSAL_TOOLS — frozen tool objects (name, description, inputSchema)"
+    },
+    {
+      "id": "shared_constants",
+      "label": "shared/constants.ts",
+      "tier": 0,
+      "desc": "DEFAULT_MODEL, isKnownModel, spawnModel(), MODEL_ALIASES"
     },
     {
       "id": "shared_state-machine",
@@ -452,6 +452,10 @@
     ],
     [
       "cli_hydra",
+      "shared_constants"
+    ],
+    [
+      "shared_tool-definitions",
       "shared_constants"
     ],
     [
