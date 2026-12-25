@@ -101,16 +101,17 @@ const codeTag = (text: string): string => `\`${text.replaceAll('`', "'")}\``
 /** Where an item stands, as its line's label field: its phase's dot, then its tag in code (shared/phases.ts tagOf). */
 const tagPart = (i: { label?: string; phase?: Phase[] }): { label?: string } => { const t = tagOf(i); return t.text ? { label: `${t.dot ? `${t.dot} ` : ''}${codeTag(t.text)}` } : {} }
 
-/** An item on one line, its fields in the order of the module's `line` (the default: "- [KEY](url) **Name** · `phase` · the bank · [the move](move_url) · ⚠ 2d · 🛠 worker-a · PR #12 ✓"), then under it what its builder holds open. */
+/** An item on one line, its fields in the order of the module's `line` (the default: "- [KEY](url) **Name** · `phase` · the bank · [the move](move_url) · ⚠ 2d · 🛠 worker-a · PR #12 ✓"), then under it its wait/meanwhile and what its builder holds open. */
 function itemLine(i: BoardItem, kind: OverviewGroup['kind'], ink: Ink, line: readonly ItemField[]): string {
   const links = (i.links ?? []).map(l => linkText(l, ink)).join(' · ')
+  const builder = i.notStarted ? (i.chip ? `no builder yet · ${chipText(i.chip)}` : 'no builder yet') : i.chip ? chipText(i.chip) : undefined
   const text = fieldLine(line, {
     ...(i.derived ? {} : { key: keyPart(i.key, i.url, i.name), name: namePart(i.name), ...tagPart(i) }),
     ...(kind === 'others' && typeof i.holder === 'object' ? { holder: `**${esc(i.holder.external)}**` } : {}),
     move: `${actLabel(i.act)}${moveText(i.move, actUrl(i), i.moveMark ? ink(i.moveMark) : undefined)}${i.direct ? directText(i.direct, ink, i.act) : ''}`,
-    ...(i.wait ? { since: i.wait } : {}), ...(i.chip ? { builder: chipText(i.chip) } : {}), ...(links ? { links } : {}),
+    ...(i.wait ? { since: i.wait } : {}), ...(builder ? { builder } : {}), ...(links ? { links } : {}),
   })
-  return [`- ${text}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
+  return [`- ${text}`, ...(i.waitLine ? [`  ${i.waitLine}`] : []), ...(i.meanwhile ? [`  Meanwhile: ${oneLine(i.meanwhile)}`] : []), ...(i.chip ? needLines(i.chip) : [])].join('\n')
 }
 
 /** A feed's line: an item's line with what changed as old → new, and the session at its end. A session's own turn is named by the session, in bold, linked to its thread. */
@@ -141,11 +142,12 @@ export function handoffLines(h: Handoff, emoji: string, style: HandoffStyle): st
 
 /** A group's title and its count, in the form every group has (`🫵 On you · 7`, `· nothing` when empty), over its items, then how many are listed in the top On you. In a session's row (`compact`) the holder groups are the board's outer level, not the row's: the row draws its items, one line each, and no title. */
 function groupLines(g: OverviewGroup, ink: Ink, compact: boolean, line: BoardLines): string[] {
-  const items = g.items.map(i => itemLine(i, g.kind, ink, compact ? line.tree : line[`on_${g.kind === 'you' ? 'you' : g.kind}`]))
+  const items = g.items.map(i => itemLine(i, g.kind, ink, compact ? line.tree : g.kind === 'not_started' ? line.on_others : line[`on_${g.kind}`]))
   if (compact) return items
   const count = g.items.length + (g.above ?? 0)
   // An empty group says so in its title (`· nothing`), once: no second line.
-  return [`**${esc(g.title)} · ${count || 'nothing'}**`, ...items, ...(g.above ? [`_+${g.above} listed above_`] : [])]
+  const suffix = g.kind === 'not_started' ? `${count} case${count === 1 ? '' : 's'}` : `${count || 'nothing'}`
+  return [`**${esc(g.title)} · ${suffix}**`, ...items, ...(g.above ? [`_+${g.above} listed above_`] : [])]
 }
 
 /** An overview as lines: the lead, then each group's title over its items, then what was cut. Its counts are the groups' own (and `+N listed above` where the top block holds some), so no line repeats them. */
@@ -175,7 +177,11 @@ function rowText(s: BoardSession, tickets: TicketLinks | undefined, line: BoardL
       const own = p.self
       if (!own) return []
       const move = cutAtWord(own.move, limit)
-      return [`- ${own.declared ? `${esc(holderWords(own.holder, s.name))} · ` : ''}${actLabel(own.act)}${own.moveUrl ? moveText(move, own.moveUrl) : linked(move)}`]
+      return [
+        `- ${own.declared ? `${esc(holderWords(own.holder, s.name))} · ` : ''}${actLabel(own.act)}${own.moveUrl ? moveText(move, own.moveUrl) : linked(move)}`,
+        ...(own.waitLine ? [`  ${own.waitLine}`] : []),
+        ...(own.meanwhile ? [`  Meanwhile: ${oneLine(cutAtWord(own.meanwhile, limit))}`] : []),
+      ]
     }
     // The watched PRs no drawn item holds, on one line (labelled when an overview is drawn above it); then the flag when the progress is stale, which stays last.
     const restOf = (o: BoardOverview | undefined, at: Ink): string[] => {
@@ -223,11 +229,16 @@ function longIdleRow(sessions: HomeBoard['longIdle']): string {
   return names.join(' · ')
 }
 
-const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => `- ${fieldLine(line, {
-  ...(n.key ? { key: keyPart(n.key, n.url, n.name), name: namePart(n.name) } : {}), ...tagPart(n),
-  ...(n.holder ? { holder: `**${esc(n.holder)}**` } : {}), move: `${actLabel(n.act)}${moveText(n.text, n.key ? actUrl(n) : n.moveUrl)}${n.direct ? directText(n.direct, m => m, n.act) : ''}`,
-  ...(n.wait ? { since: n.wait } : {}), ...(chipOfNeed(n) ? { builder: chipText(chipOfNeed(n)!) } : {}),
-})}`
+const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => {
+  const c = chipOfNeed(n)
+  const builder = n.notStarted ? (c ? `no builder yet · ${chipText(c)}` : 'no builder yet') : c ? chipText(c) : undefined
+  const head = `- ${fieldLine(line, {
+    ...(n.key ? { key: keyPart(n.key, n.url, n.name), name: namePart(n.name) } : {}), ...tagPart(n),
+    ...(n.holder ? { holder: `**${esc(n.holder)}**` } : {}), move: `${actLabel(n.act)}${moveText(n.text, n.key ? actUrl(n) : n.moveUrl)}${n.direct ? directText(n.direct, m => m, n.act) : ''}`,
+    ...(n.wait ? { since: n.wait } : {}), ...(builder ? { builder } : {}),
+  })}`
+  return [head, ...(n.waitLine ? [`  ${n.waitLine}`] : []), ...(n.meanwhile ? [`  Meanwhile: ${oneLine(n.meanwhile)}`] : [])].join('\n')
+}
 /** One line per need, oldest first; the builder or the session that sent it is the chip at its end. */
 const onYouText = (needs: BoardNeed[], more: number, pastDay: number, line: readonly ItemField[] = DEFAULT_LINE): string =>
   [...oldestFirst(needs).map(n => onYouLine(n, line)), ...(more ? [`_${moreText(more, pastDay)}_`] : [])].join('\n')
@@ -265,6 +276,12 @@ function heldGroup(kind: 'me' | 'others', h: BoardHeld | null, line: readonly It
   return { title: `${holderTitle(kind, agent)} · ${h.items.length + h.more}`, rows: chunked(onYouText(h.items, h.more, h.pastDay, line)) }
 }
 
+/** Not started as one group (none when nothing is queued, or the board's own row draws it): drawn after On others as `Not started · N cases`. */
+function notStartedGroup(h: BoardHeld | null | undefined, line: readonly ItemField[]): Group {
+  if (!h || !(h.items.length + h.more)) return { title: '', rows: [] }
+  return { title: casesTitle('Not started', h.items.length, h.more), rows: chunked(onYouText(h.items, h.more, h.pastDay, line)) }
+}
+
 /** The small board's marks: the small hand-off feed's (shared/feed.ts TREE), so a case reads the same on the board and in the feed. */
 const SMALL = TREE.small
 /** A block marker Discord reads at the start of a line: a heading, subtext, a list item or a quote. */
@@ -299,11 +316,15 @@ function blockLines(b: CaseBlock, depth: number): string[] {
   const c = b.head.chip
   const emoji = b.head.emoji ?? c?.emoji
   const start = `${indent(depth)}${emoji ? `${emoji} ` : ''}`
-  const steps = (chip?: BoardChip) => b.steps.map((n, i) => `${indent(depth + 1)}◦ ${stepNumber(i, 'circles')} ${smallStep(n, chip)}`)
+  const waitLines = (n: BoardNeed): string[] => [
+    ...(n.waitLine ? [`${indent(depth + 1)}${n.waitLine}`] : []),
+    ...(n.meanwhile ? [`${indent(depth + 1)}Meanwhile: ${oneLine(n.meanwhile)}`] : []),
+  ]
+  const steps = (chip?: BoardChip) => b.steps.flatMap((n, i) => [`${indent(depth + 1)}◦ ${stepNumber(i, 'circles')} ${smallStep(n, chip)}`, ...waitLines(n)])
   if (b.head.decisions) return [`${indent(depth)}${DECISIONS_HEAD}`, ...steps()]
-  const tail = [tagPart(b.head).label, ...(c ? [chipName(c)] : [])].filter(Boolean)
+  const tail = [tagPart(b.head).label, ...(b.head.notStarted ? ['no builder yet'] : []), ...(c ? [chipName(c)] : [])].filter(Boolean)
   // A head at the left edge with no emoji before it starts with session text: made inert.
-  if (!b.head.key) return [lineSafe([`${start}${smallStep(b.steps[0]!, c)}`, ...tail].join(' · '))]
+  if (!b.head.key) return [lineSafe([`${start}${smallStep(b.steps[0]!, c)}`, ...tail].join(' · ')), ...waitLines(b.steps[0]!)]
   const head = fieldLine(['key', 'name'], { key: keyPart(caseWords(b.head.key), b.head.url, b.head.name), name: namePart(b.head.name) })
   return [lineSafe([`${start}${head}`, ...tail].join(' · ')), ...steps(c)]
 }
@@ -345,7 +366,12 @@ function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
     // A small board draws each case as a block of numbered steps, as a small hand-off feed draws it.
     on_you: () => [board.size !== 'small' ? onYouGroup(board.onYou, board.line.on_you) : board.onYou ? smallCasesGroup(holderTitle('you'), board.onYou.needs, board.onYou.more, board.onYou.pastDay, [...board.onMe?.items ?? [], ...board.onOthers?.items ?? []]) : { title: '', rows: [] }],
     on_me: () => [board.size !== 'small' ? heldGroup('me', board.onMe, board.line.on_me, board.agent) : board.onMe && board.onMe.items.length + board.onMe.more ? smallCasesGroup(holderTitle('me', board.agent), board.onMe.items, board.onMe.more, board.onMe.pastDay, [...board.onYou?.needs ?? [], ...board.onOthers?.items ?? []]) : { title: '', rows: [] }],
-    on_others: () => [board.size !== 'small' ? heldGroup('others', board.onOthers, board.line.on_others) : smallOthersGroup(board.onOthers, [...board.onYou?.needs ?? [], ...board.onMe?.items ?? []])],
+    on_others: () => [
+      board.size !== 'small' ? heldGroup('others', board.onOthers, board.line.on_others) : smallOthersGroup(board.onOthers, [...board.onYou?.needs ?? [], ...board.onMe?.items ?? []]),
+      ...(board.notStarted && board.notStarted.items.length + board.notStarted.more
+        ? [board.size !== 'small' ? notStartedGroup(board.notStarted, board.line.on_others) : smallCasesGroup('Not started', board.notStarted.items, board.notStarted.more, board.notStarted.pastDay, [...board.onYou?.needs ?? [], ...board.onMe?.items ?? [], ...board.onOthers?.items ?? []])]
+        : []),
+    ],
     tree: () => [sessions],
     idle: () => board.longIdle.length ? [{ title: `${LONG_IDLE_TITLE} (${board.longIdle.length})`, rows: [plain(longIdleRow(board.longIdle))], each: board.longIdle.length }] : [],
     recent: () => board.recent.length ? [{ title: `Recent (${board.recent.length})`, rows: board.recent.map(r => plain(`${link(r.url, r.name)} — ${oneLine(r.description)}${r.duration ? ` · _${r.duration}_` : ''}`)) }] : [],

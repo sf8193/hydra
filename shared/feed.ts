@@ -32,8 +32,8 @@ export type FeedStyle = { kind: 'changes' } | ({ kind: 'handoffs' } & HandoffSty
 /** `[feeds.<id>]`: where its lines go, whose changes they are, and what it posts of them. */
 export type Feed = { id: string; place: FeedPlace; scope: FeedScope; style: FeedStyle }
 
-/** One side of a change of holder: whose move it was or is, or that the item was not there (`new` before it, `removed` after it). */
-export type HolderSide = OverviewHolder | 'new' | 'removed'
+/** One side of a change of holder: whose move it was or is, that the item is not started, or that the item was not there (`new` before it, `removed` after it). */
+export type HolderSide = OverviewHolder | 'not_started' | 'new' | 'removed'
 /** What changed from one value to another. `from` is absent when there was none, `to` when there is none now. */
 export type Delta<T> = { from?: T; to?: T }
 
@@ -57,10 +57,10 @@ export type FeedState = { holder?: OverviewHolder; next: string; nextUrl?: strin
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 const delta = <T>(from: T | undefined, to: T | undefined): Delta<T> | undefined => same(from, to) ? undefined : { ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) }
-/** Whose an item is. One that names a builder and no holder follows that session, whose own changes are that session's lines. */
-const holderOf = (i: SentItem): OverviewHolder => i.holder ?? { external: i.builder! }
-/** The board's identity of an item, its key and holder. */
-const identity = (i: SentItem): string => JSON.stringify([i.key.toLowerCase(), i.holder ?? null])
+/** Whose an item is. One that names a builder and no holder follows that session, whose own changes are that session's lines; a not_started item has none. */
+const holderOf = (i: SentItem): OverviewHolder | 'not_started' => i.notStarted ? 'not_started' : i.holder ?? { external: i.builder! }
+/** The board's identity of an item, its key and holder (or not_started). */
+const identity = (i: SentItem): string => JSON.stringify([i.key.toLowerCase(), i.notStarted ? 'not_started' : (i.holder ?? null)])
 /** The items the board draws: the first of any that share an identity. */
 const drawn = (o: FeedState['overview']): SentItem[] => (o?.items ?? []).filter((i, n, all) => all.findIndex(x => identity(x) === identity(i)) === n)
 
@@ -93,8 +93,8 @@ export function feedChanges(session: { name: string; url: string }, was: FeedSta
   return [...turn, ...[...after.map(i => itemChange(before.get(i), i)), ...left.map(i => itemChange(i, undefined))].filter((c): c is FeedChange => !!c)]
 }
 
-/** A side of a holder change in words: the board's, or that the item is new or removed. */
-export const holderSideWords = (h: HolderSide, words: (h: OverviewHolder) => string): string => h === 'new' || h === 'removed' ? h : words(h)
+/** A side of a holder change in words: the board's, or that the item is not started, new or removed. */
+export const holderSideWords = (h: HolderSide, words: (h: OverviewHolder) => string): string => h === 'new' || h === 'removed' ? h : h === 'not_started' ? 'not started' : words(h)
 
 /** A change as text: `old → new`; the new alone when there was none before; the old and `none` when there is none now. */
 export const arrow = <T>(m: Delta<T> | undefined, show: (v: T, side: 'from' | 'to') => string): string | undefined =>
@@ -217,9 +217,9 @@ export function feedHandoffs(session: string, was: FeedState | undefined, now: F
   }
   // A step was held before by the same holder under the same key, or with the same move in the same case (a session that renumbers its steps' keys).
   const held = (i: SentItem): string[] => [JSON.stringify([i.key.toLowerCase(), holderOfStep(i)]), JSON.stringify([caseOf(i.key).toLowerCase(), holderOfStep(i), i.move.toLowerCase()])]
-  const before = drawn(was?.overview)
+  const before = drawn(was?.overview).filter(i => !i.notStarted)
   const had = new Set(before.flatMap(held))
-  const after = byCase(drawn(now.overview))
+  const after = byCase(drawn(now.overview).filter(i => !i.notStarted))
   const changed = [...after.values()].flatMap((items): Handoff[] => {
     const rows = new Map<string, HolderSteps>()
     for (const i of items) {

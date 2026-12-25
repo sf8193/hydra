@@ -53,10 +53,27 @@ const record = (v: unknown): Record<string, unknown> | undefined => v && typeof 
 /** A markdown link or an autolink inside a move: `[text](url)` or `<https://…>`. */
 const MOVE_LINK = /\[[^\]]*\]\([^)]*\)|<https?:\/\/[^>\s]+>/
 
+/** An ISO 8601 date or date-time string: avoids JS `Date.parse("5")` accepting bare numbers. */
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i
+
+/** An ISO 8601 timestamp as epoch ms, absent for undefined/null, or `{ ok: false }` for anything else. */
+function parseIso(v: unknown): { ok: true; ms?: number } | { ok: false } {
+  if (v === undefined || v === null) return { ok: true }
+  if (typeof v !== 'string') return { ok: false }
+  const s = v.trim()
+  if (!ISO_TIME.test(s)) return { ok: false }
+  const ms = Date.parse(s)
+  return Number.isNaN(ms) ? { ok: false } : { ok: true, ms }
+}
+
+/** Whether two items share the same identity on the board: key (case apart) and holder (or not_started). */
+const sameItem = (a: { key: string; holder?: OverviewHolder; notStarted?: true }, b: { key: string; holder?: OverviewHolder; notStarted?: true }): boolean =>
+  a.key.toLowerCase() === b.key.toLowerCase() && Boolean(a.notStarted) === Boolean(b.notStarted) && JSON.stringify(a.holder) === JSON.stringify(b.holder)
+
 /** The overview a reply carries: cut to the bounds and its bad links and times dropped (both said in `note`), or refused whole (`why`). */
 function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { overview: ProgressOverview; note: string } | { why: string } {
   const o = record(raw)
-  if (!o || !Array.isArray(o.items)) return { why: 'overview needs { lead?, items: [{ key, name?, label?, phase?, builder?, url?, move, act?, move_url?, holder, since?, links? }] }; holder may be left out only on an item that names a builder (it then follows that session\'s turn)' }
+  if (!o || !Array.isArray(o.items)) return { why: 'overview needs { lead?, items: [{ key, name?, label?, phase?, builder?, url?, move, act?, move_url?, holder?, not_started?, wait_until?, meanwhile?, since?, links? }] }; holder may be left out only on an item that names a builder (it then follows that session\'s turn) or sets not_started: true' }
   const dropped = { n: 0 }, badMoveUrls = { n: 0 }
   let badTimes = 0, cutLinks = 0, badLists = 0
   const items: SentItem[] = []
@@ -65,9 +82,21 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
     const [key, move] = [clean(it?.key), clean(it?.move)]
     const holder = holderOf(it?.holder)
     const builder = clean(it?.builder) ? firstChars(clean(it?.builder)!, MAX_KEY).trimEnd() : undefined
-    // A holder is the session's word, so a bad one is refused, never read as left out. Left out, it is only for an item that names a builder: the item then follows that session's turn (itemsOf).
+    // A holder is the session's word, so a bad one is refused, never read as left out. Left out, it is only for an item that names a builder (follows its turn) or sets not_started: true.
     const sentHolder = it?.holder !== undefined && it?.holder !== null
-    if (!it || !key || !move || (sentHolder ? !holder : !builder)) return { why: 'each overview item needs a key, a move and a holder ("you", "me" or { external: name }); only an item that names a builder may leave the holder out, to follow that session\'s turn' }
+    const sentBuilder = it?.builder !== undefined && it?.builder !== null && (typeof it.builder !== 'string' || it.builder.trim().length > 0)
+    if (!it || !key || !move) return { why: 'each overview item needs a key, a move and a holder ("you", "me" or { external: name }), or not_started: true (with neither holder nor builder); only an item that names a builder may leave the holder out, to follow that session\'s turn' }
+    const itemKey = firstChars(key, MAX_KEY).trimEnd()
+    if (it.not_started !== undefined && it.not_started !== null && typeof it.not_started !== 'boolean') return { why: `item ${itemKey}: not_started must be a boolean` }
+    const notStarted = it.not_started === true
+    if (notStarted) {
+      if (sentHolder || sentBuilder) {
+        const both = [...(sentHolder ? ['holder'] : []), ...(sentBuilder ? ['builder'] : [])].join(' and ')
+        return { why: `item ${itemKey}: not_started cannot be set with ${both} (not_started is in place of holder and builder)` }
+      }
+    } else if (sentHolder ? !holder : !builder) {
+      return { why: 'each overview item needs a key, a move and a holder ("you", "me" or { external: name }), or not_started: true (with neither holder nor builder); only an item that names a builder may leave the holder out, to follow that session\'s turn' }
+    }
     const url = link(it.url, dropped)
     const asked = link(it.move_url, badMoveUrls)
     // A move_url that is the item's own url would link the key and the move to one place: the key keeps it.
@@ -75,9 +104,11 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
     const rawLinks = it.links === undefined || it.links === null ? [] : Array.isArray(it.links) ? it.links : (badLists++, [])
     if (rawLinks.length > OVERVIEW_LINKS) cutLinks++
     const links = rawLinks.slice(0, OVERVIEW_LINKS).map(l => link(l, dropped)).filter((l): l is string => !!l)
-    const since = it.since === undefined || it.since === null ? NaN : typeof it.since === 'string' ? Date.parse(it.since) : (badTimes++, NaN)
-    if (it.since !== undefined && it.since !== null && Number.isNaN(since) && typeof it.since === 'string') badTimes++
-    const itemKey = firstChars(key, MAX_KEY).trimEnd()
+    const sinceParsed = parseIso(it.since)
+    if (!sinceParsed.ok) badTimes++
+    const waitParsed = parseIso(it.wait_until)
+    if (!waitParsed.ok) badTimes++
+    const meanwhile = clean(it.meanwhile) || undefined
     // A name past ITEM_NAME_MAX refuses the overview, like a missing key: a name is never cut mid-word, and the session is told why.
     const short = clean(it.name)
     if (short && [...short].length > ITEM_NAME_MAX) return { why: `item ${itemKey} has a name of more than ${ITEM_NAME_MAX} characters: a name is 2 to 4 words` }
@@ -88,12 +119,14 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
     if ('why' in read) return { why: `item ${itemKey}: ${read.why}` }
     const stage = readPhase(it.phase)
     if ('why' in stage) return { why: `item ${itemKey}: ${stage.why}` }
-    // The same key with the same holder, sent again, is the same item: it keeps the time hydra first saw it.
-    const before = prior?.items.find(p => p.key.toLowerCase() === itemKey.toLowerCase() && JSON.stringify(p.holder) === JSON.stringify(holder))
-    items.push({ key: itemKey, seen: before?.seen ?? at, ...(short ? { name: short } : {}), ...(label ? { label } : {}), ...(stage.phase ? { phase: stage.phase } : {}), ...(builder ? { builder } : {}), ...(url ? { url } : {}), move, ...(read.act ? { act: read.act } : {}), ...(moveUrl ? { moveUrl } : {}), ...(holder ? { holder } : {}), ...(Number.isNaN(since) ? {} : { since }), ...(links.length ? { links } : {}) })
+    // The same key with the same holder (or not_started), sent again, is the same item: it keeps the time hydra first saw it.
+    const nextItem: SentItem = { key: itemKey, seen: at, ...(short ? { name: short } : {}), ...(label ? { label } : {}), ...(stage.phase ? { phase: stage.phase } : {}), ...(builder ? { builder } : {}), ...(url ? { url } : {}), move, ...(read.act ? { act: read.act } : {}), ...(moveUrl ? { moveUrl } : {}), ...(holder ? { holder } : {}), ...(notStarted ? { notStarted: true as const } : {}), ...(waitParsed.ok && waitParsed.ms !== undefined ? { waitUntil: waitParsed.ms } : {}), ...(meanwhile ? { meanwhile } : {}), ...(sinceParsed.ok && sinceParsed.ms !== undefined ? { since: sinceParsed.ms } : {}), ...(links.length ? { links } : {}) }
+    const before = prior?.items.find(p => sameItem(p, nextItem))
+    if (before) nextItem.seen = before.seen
+    items.push(nextItem)
   }
   // Key and holder are an item's identity (the board keeps the first of two that share them), so a second one is an ask that never shows: the session is told, and the overview is kept as sent.
-  const twice = items.filter((it, i) => items.findIndex(p => p.key.toLowerCase() === it.key.toLowerCase() && JSON.stringify(p.holder) === JSON.stringify(it.holder)) !== i)
+  const twice = items.filter((it, i) => items.findIndex(p => sameItem(p, it)) !== i)
   const twiceKeys = [...new Set(twice.map(it => it.key))]
   // A link written into a move is shown as text on a line that already links the move: the URL belongs in move_url, so the session is told and the overview is kept as sent.
   const linkedMoves = [...new Set(items.filter(it => MOVE_LINK.test(it.move)).map(it => it.key))]
@@ -139,7 +172,15 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   const act = next ? turnAct.act : undefined
   const nextDropped = { n: 0 }
   const nextUrl = link(progress.next_url, nextDropped)
-  let overview = prior?.overview, note = nextDropped.n ? `next_url dropped: only ${URL_RULE} are kept` : '', refused: string | undefined
+  const waitParsed = parseIso(progress.wait_until)
+  const waitUntil = waitParsed.ok ? waitParsed.ms : undefined
+  const meanwhile = clean(progress.meanwhile) || undefined
+  // Keeping the exact same wait_until preserves when the session was last woken during this wait; a new or cleared wait starts fresh.
+  const wokenAt = waitUntil !== undefined && prior?.waitUntil === waitUntil ? prior.wokenAt : undefined
+  let overview = prior?.overview, note = [
+    ...(nextDropped.n ? [`next_url dropped: only ${URL_RULE} are kept`] : []),
+    ...(!waitParsed.ok ? ['wait_until dropped: must be ISO 8601'] : []),
+  ].join('; '), refused: string | undefined
   if (progress.overview === null) overview = undefined
   else if (progress.overview !== undefined) {
     const r = parseOverview(progress.overview, at, prior?.overview)
@@ -167,11 +208,11 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   // The same holder with the same next step (wording and case apart: for someone else's turn the holder alone), sent again, is the same turn: it keeps the time hydra first saw it (an item that follows this session counts its wait from it).
   const turnSeen = prior && sameTurn(prior, { holder, next }) ? turnSeenOf(prior) : at
   note = [note, ...turnNotes({ holder, next, act })].filter(Boolean).join('; ')
-  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, turnSeen, ...(Object.keys(askUrls).length ? { askUrls } : {}), ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(act ? { act } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}), ...(refused ? { refused } : {}) }
+  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, turnSeen, ...(Object.keys(askUrls).length ? { askUrls } : {}), ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(act ? { act } : {}), ...(waitUntil !== undefined ? { waitUntil } : {}), ...(meanwhile ? { meanwhile } : {}), ...(wokenAt !== undefined ? { wokenAt } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}), ...(refused ? { refused } : {}) }
 }
 
 /** What of a progress was stored, by the names the session sent it under (a refused overview is not among them): the second half of a refusal's answer. */
-export const storedParts = (p: SessionProgress): string => ['in_flight', 'next', 'needs_you', ...(p.holder ? ['holder'] : []), ...(p.nextUrl ? ['next_url'] : []), ...(p.act ? ['act'] : [])].join(', ')
+export const storedParts = (p: SessionProgress): string => ['in_flight', 'next', 'needs_you', ...(p.holder ? ['holder'] : []), ...(p.nextUrl ? ['next_url'] : []), ...(p.act ? ['act'] : []), ...(p.waitUntil !== undefined ? ['wait_until'] : []), ...(p.meanwhile ? ['meanwhile'] : [])].join(', ')
 
 /** The refusal, leading, then what was stored anyway: one wording for a script's stderr, set_progress's error and a reply's first line. */
 export const refusalLead = (r: Extract<ProgressResult, { kind: 'set' }>): string => `${r.refused}\nstored anyway: ${storedParts(r.progress)}`

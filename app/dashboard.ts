@@ -3,7 +3,7 @@
  */
 
 import { STATE_DIR, gateway, PLATFORM } from '../infra/config.js'
-import { boardOverview, type BuilderTurn, carriedText, itemMark, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, needMark, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, type BoardDecision, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
+import { boardOverview, type BuilderTurn, carriedText, itemMark, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, needMark, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, waitStatusText, type BoardDecision, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type OwnItem, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
 import { authorityId, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { actsFor } from '../sessions/specialists.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
@@ -287,7 +287,12 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
   const it = itemsOf(r)
   const stated = !!it.stated
   const overview = p || it.items.length ? boardOverview({ ...(it.stated?.lead ? { lead: it.stated.lead } : {}), items: it.items }, stated, !own, r.now, i => (i.derived ? shown : listed).has(itemMark(r.sessionId, i)), overviewContext(r, kids, shown, others), { ...draw, ...(r.holders ? { order: r.holders } : {}) }) : undefined
-  const board = { ...(overview && (overview.stated || overview.groups.length || overview.others) ? { overview } : {}), ...(it.self && (!own || !stated) && !(stated && overview?.groups.some(g => g.items.length)) && !listed.has(selfListedKey(r.sessionId)) ? { self: it.self } : {}) }
+  const selfOf = (own: OwnItem): OwnItem => {
+    const { waitUntil, wokenAt, ...rest } = own
+    const waitLine = waitStatusText(waitUntil, wokenAt, r.now)
+    return { ...rest, ...(waitLine ? { waitLine } : {}) }
+  }
+  const board = { ...(overview && (overview.stated || overview.groups.length || overview.others) ? { overview } : {}), ...(it.self && (!own || !stated) && !(stated && overview?.groups.some(g => g.items.length)) && !listed.has(selfListedKey(r.sessionId)) ? { self: selfOf(it.self) } : {}) }
   return {
     sessionId: r.sessionId,
     ...(own ? { own: true as const } : {}),
@@ -342,7 +347,7 @@ const isLongIdle = (r: SessionRow) => r.status === 'idle' && r.now - r.lastActiv
  * and listed once, as that item. A row's own status stays what needsOperator says of its items as stored: an item that follows a builder is not read there.
  */
 function withBuilderTurns(rows: SessionRow[]): SessionRow[] {
-  if (!rows.some(r => r.progress?.overview?.items.some(i => !i.holder))) return rows
+  if (!rows.some(r => r.progress?.overview?.items.some(i => !i.holder && !i.notStarted))) return rows
   const lenders = rows.flatMap(r => r.lender ? [r.lender] : [])
   const withTurns = rows.map(r => ({ ...r, turns: turnsUnder(r.sessionId, lenders) }))
   const took = new Set(withTurns.flatMap(o => itemsFollowing(o.progress?.overview?.items ?? [], o).flatMap(f => f.took ? [f.took.sessionId] : [])))
@@ -427,7 +432,8 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const { onYou, shown, listed: youListed } = has('on_you') ? onYouOf([...gather, ...(opts.ended ?? [])], opts.fits, at, groupScope, opts.uncut) : { onYou: null, shown: new Set<string>(), listed: new Set<string>() }
   const me = has('on_me') ? heldOf(gather, 'me', opts.fits, at, groupScope, opts.uncut) : { held: null, listed: new Set<string>() }
   const others = has('on_others') ? heldOf(gather, 'others', opts.fits, at, groupScope, opts.uncut) : { held: null, listed: new Set<string>() }
-  const listed = new Set([...youListed, ...me.listed, ...others.listed])
+  const notStarted = has('on_others') ? heldOf(gather, 'not_started', opts.fits, at, groupScope, opts.uncut) : { held: null, listed: new Set<string>() }
+  const listed = new Set([...youListed, ...me.listed, ...others.listed, ...notStarted.listed])
   const session = (r: SessionRow, isOwn = false) => boardSession(r, shown, listed, isOwn, folded.get(r.sessionId), rows.filter(o => o !== r && !foldedIds.has(o.sessionId)), { ...(nested ? { plain: true as const } : {}), ...(opts.agent ? { agent: opts.agent } : {}) })
   // A subtree is on the idle line only when every session in it, at any depth, is idle over a day: one that is not (working, or in trouble) keeps its row.
   const activeBelow = (r: SessionRow): boolean => (under?.get(r.sessionId) ?? []).some(c => !idleRow(c) || activeBelow(c))
@@ -475,6 +481,7 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
     onYou,
     onMe: me.held,
     onOthers: others.held,
+    ...(notStarted.held && (notStarted.held.items.length || notStarted.held.more) ? { notStarted: notStarted.held } : {}),
     recent: has('recent') ? recent.map(r => ({ name: r.name, description: cutAtWord(r.desc, RECENT_DESCRIPTION_MAX), ...(r.duration ? { duration: r.duration } : {}), url: r.url })) : [],
     at,
   }

@@ -10,6 +10,7 @@
 
 import { isParentOf, parentSessionOf, registry, threadRegistry, type SessionInfo } from './registry.js'
 import type { Notification } from '../engines/engine-adapter.js'
+import { nowMs } from '../shared/clock.js'
 
 export type MessageTally = {
   /** Whether the session had an owner when it started: the split is told only for a session that could have one. */
@@ -43,6 +44,8 @@ export function launchCounts(parentId: string | null | undefined, originType: Se
 export function noteReceived(to: SessionInfo, from?: SessionInfo): void {
   to.messageCount = (to.messageCount ?? 0) + 1
   if (to.messageTally && from && isParentOf(from, to)) to.messageTally.fromOwner++
+  // Stamp when hydra last delivered an inbound message to a waiting session (woken_at).
+  if (to.progress?.waitUntil !== undefined) to.progress.wokenAt = nowMs()
   const thread = threadRegistry.get(to.threadId)
   if (thread) thread.totalMessages++
   registry.debouncedPersist()

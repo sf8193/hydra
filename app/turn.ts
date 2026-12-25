@@ -31,7 +31,7 @@ export function effectiveTurnOf(info: SessionInfo, status?: HomeStatus, now: num
   const p = standingProgress(info)
   const since = status ? statusSince(info.sessionId, status, now) : undefined
   return effectiveTurn({
-    declared: p ? { holder: p.holder, next: p.next, nextUrl: p.nextUrl, ...(p.act ? { act: p.act } : {}), at: p.at, since: turnSeenOf(p) } : {},
+    declared: p ? { holder: p.holder, next: p.next, nextUrl: p.nextUrl, ...(p.act ? { act: p.act } : {}), ...(p.waitUntil !== undefined ? { waitUntil: p.waitUntil } : {}), ...(p.meanwhile ? { meanwhile: p.meanwhile } : {}), ...(p.wokenAt !== undefined ? { wokenAt: p.wokenAt } : {}), at: p.at, since: turnSeenOf(p) } : {},
     threadUrl: sessionUrl(info),
     ...(status ? { status } : {}),
     ...(since !== undefined ? { statusSince: since } : {}),
@@ -45,7 +45,7 @@ export const lenderOf = (info: SessionInfo, t: EffectiveTurn): TurnLender => ({
   sessionId: info.sessionId,
   name: info.tmuxName,
   ...(authorityId(info) ? { parentId: authorityId(info)! } : {}),
-  ...(t.holder ? { turn: { holder: t.holder, ...(t.next !== undefined ? { next: t.next } : {}), ...(t.nextUrl ? { nextUrl: t.nextUrl } : {}), ...(t.act ? { act: t.act } : {}), ...(t.since !== undefined ? { since: t.since } : {}) } } : {}),
+  ...(t.holder ? { turn: { holder: t.holder, ...(t.next !== undefined ? { next: t.next } : {}), ...(t.nextUrl ? { nextUrl: t.nextUrl } : {}), ...(t.act ? { act: t.act } : {}), ...(t.waitUntil !== undefined ? { waitUntil: t.waitUntil } : {}), ...(t.meanwhile ? { meanwhile: t.meanwhile } : {}), ...(t.wokenAt !== undefined ? { wokenAt: t.wokenAt } : {}), ...(t.since !== undefined ? { since: t.since } : {}) } } : {}),
   ...(standingProgress(info)?.next ? { lastNext: standingProgress(info)!.next } : {}),
 })
 
@@ -62,8 +62,8 @@ export const overviewOf = (info: SessionInfo, lenders: readonly TurnLender[]): {
 /** The names the board knows as live sessions, as it builds them (a session that is occupied: not dead, not gone): the holders that read as `me`. */
 export const liveNamesOf = (ss: readonly SessionInfo[]): ReadonlyMap<string, string> => new Map(ss.filter(s => occupied(occupancy(s))).map(s => [s.tmuxName.toLowerCase(), sessionUrl(s)] as const))
 
-/** One board item as a script reads it (`hydra list --json`, `items`): snake_case like the tool that sends it, `since` in epoch ms. */
-export type ListedItem = { key: string; name?: string; label?: string; holder: OverviewItem['holder']; /** The live session that holds the step, when `holder` is "me" because of it (rather than the session's own move). */ heldBy?: string; move: string; move_url?: string; since: number; links?: string[]; builder?: string }
+/** One board item as a script reads it (`hydra list --json`, `items`): snake_case like the tool that sends it, `since` in epoch ms, `wait_until` and `woken_at` in ISO 8601. */
+export type ListedItem = { key: string; name?: string; label?: string; holder?: OverviewItem['holder']; not_started?: true; /** The live session that holds the step, when `holder` is "me" because of it (rather than the session's own move). */ heldBy?: string; move: string; move_url?: string; since: number; links?: string[]; builder?: string; wait_until?: string; meanwhile?: string; woken_at?: string }
 
 /**
  * The items of a session's overview as the board reads them (itemsOf, not the raw store): an item that sends no holder has its builder's effective turn,
@@ -72,11 +72,20 @@ export type ListedItem = { key: string; name?: string; label?: string; holder: O
  */
 export const itemsListed = (info: SessionInfo, lenders: readonly TurnLender[], names: ReadonlyMap<string, string>): { items?: ListedItem[] } => {
   const items = itemsOf({ sessionId: info.sessionId, name: info.tmuxName, url: sessionUrl(info), openLines: false, ...(info.progress ? { progress: info.progress } : {}), turns: turnsUnder(info.sessionId, lenders), names }).items.filter(i => !i.derived)
-  return items.length ? { items: items.map((i): ListedItem => ({ key: i.key, ...(i.name ? { name: i.name } : {}), ...(i.label ? { label: i.label } : {}), holder: i.holder, ...(i.heldBy ? { heldBy: i.heldBy } : {}), move: i.move, ...(i.directUrl ?? i.moveUrl ? { move_url: i.directUrl ?? i.moveUrl } : {}), since: i.since ?? i.seen, ...(i.links?.length ? { links: i.links } : {}), ...(i.builder ? { builder: i.builder } : {}) })) } : {}
+  return items.length ? { items: items.map((i): ListedItem => ({ key: i.key, ...(i.name ? { name: i.name } : {}), ...(i.label ? { label: i.label } : {}), ...(i.holder ? { holder: i.holder } : {}), ...(i.notStarted ? { not_started: true as const } : {}), ...(i.heldBy ? { heldBy: i.heldBy } : {}), move: i.move, ...(i.directUrl ?? i.moveUrl ? { move_url: i.directUrl ?? i.moveUrl } : {}), since: i.since ?? i.seen, ...(i.links?.length ? { links: i.links } : {}), ...(i.builder ? { builder: i.builder } : {}), ...(i.waitUntil !== undefined ? { wait_until: new Date(i.waitUntil).toISOString() } : {}), ...(i.meanwhile ? { meanwhile: i.meanwhile } : {}), ...(i.wokenAt !== undefined ? { woken_at: new Date(i.wokenAt).toISOString() } : {}) })) } : {}
 }
 
-/** A session's turn as a script reads it (list_sessions, `hydra list --json`): whose it is (absent: it has not said), the next step, where it is done and what kind of act it is (absent: none sent, or a fact decided the turn). Absent entirely for a session with no progress and no fact. */
-export const turnOf = (info: SessionInfo, status?: HomeStatus): { holder?: EffectiveTurn['holder']; next?: string; next_url?: string; act?: EffectiveTurn['act'] } => {
+/** A session's turn as a script reads it (list_sessions, `hydra list --json`): whose it is (absent: it has not said), the next step, where it is done, what kind of act it is (absent: none sent, or a fact decided the turn), plus wait_until, meanwhile and woken_at when set. Absent entirely for a session with no progress and no fact. */
+export const turnOf = (info: SessionInfo, status?: HomeStatus): { holder?: EffectiveTurn['holder']; next?: string; next_url?: string; act?: EffectiveTurn['act']; wait_until?: string; meanwhile?: string; woken_at?: string } => {
   const { holder, next, nextUrl, act } = effectiveTurnOf(info, status)
-  return { ...(holder ? { holder } : {}), ...(next !== undefined ? { next } : {}), ...(nextUrl ? { next_url: nextUrl } : {}), ...(act ? { act } : {}) }
+  const p = standingProgress(info)
+  return {
+    ...(holder ? { holder } : {}),
+    ...(next !== undefined ? { next } : {}),
+    ...(nextUrl ? { next_url: nextUrl } : {}),
+    ...(act ? { act } : {}),
+    ...(p?.waitUntil !== undefined ? { wait_until: new Date(p.waitUntil).toISOString() } : {}),
+    ...(p?.meanwhile ? { meanwhile: p.meanwhile } : {}),
+    ...(p?.wokenAt !== undefined ? { woken_at: new Date(p.wokenAt).toISOString() } : {}),
+  }
 }
