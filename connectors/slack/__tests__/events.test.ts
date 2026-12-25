@@ -277,7 +277,7 @@ describe('bind and unbind: recorded by every path that makes one', () => {
 
   test("a session's own tool: bind_conversation and unbind_conversation, by the session's thread", async () => {
     await bindConversation({ threadId: MINE }, CONV)
-    unbindConversation({ threadId: MINE }, CONV)
+    await unbindConversation({ threadId: MINE }, CONV)
     expect(events()).toMatchObject([
       { kind: 'bind', conversation: CONV, to: MINE, by: MINE },
       { kind: 'unbind', conversation: CONV, from: MINE, by: MINE },

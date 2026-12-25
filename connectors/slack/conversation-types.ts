@@ -200,6 +200,8 @@ export type ConversationDeps = {
   speaksIn?: (threadId: string) => boolean
   /** Shows a line in a session's own thread (connectors/slack/lines.ts). Absent: no lines. Given the thread of a session that hosts the conversation. */
   line?: LinePoster
+  /** Called when a delivery settles with messages still owed under a changed binding so catch-up replays them right away. */
+  onOwedMoved?: (entry: ConversationEntry) => void
 }
 
 /** `refused`: `reachable_by` does not admit the sender. `unrouted`: a mention or DM no specialist hears. */

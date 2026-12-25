@@ -87,6 +87,8 @@ export class Delivery {
   private readonly pending = new Map<string, PendingBatch>()
   // Handed to the delivery chain but not yet settled. A replay of one of these (a catch-up pass fires on every reconnect, and a refill can take a while) would otherwise open a second batch and deliver it twice.
   private readonly inflight = new Map<string, Set<string>>()
+  // Messages whose `this.post` RPC is actively running right now (distinct from merely queued in `inflight`).
+  private readonly sending = new Map<string, Set<string>>()
   // Each thread's flushes run in order, but the work before sending (names, beforeDeliver) runs beside other threads': one slow guard holds back only its own thread.
   private readonly threadRuns = new Map<string, Promise<void>>()
   // Why each conversation's last delivery failed, until one lands or nothing is owed: what `lateOwed` says.
@@ -108,6 +110,8 @@ export class Delivery {
   pendingHas(key: string, ts: string): boolean { return !!this.pending.get(key)?.items.some(i => i.ts === ts) }
   /** The message at `ts` is handed to the chain and not yet settled. */
   inflightHas(key: string, ts: string): boolean { return !!this.inflight.get(key)?.has(ts) }
+  /** Messages currently inside `this.post` for `key` (already being sent, not merely queued). */
+  sendingOf(key: string): ReadonlySet<string> | undefined { return this.sending.get(key) }
   /** Why the thread's last delivery failed, if it did. */
   failureOf(key: string): string | undefined { return this.failing.get(key) }
   /** Forget the failure text of every thread `owed` says has nothing owed. */
@@ -154,9 +158,16 @@ export class Delivery {
     // Refused now (a role taken away), or the guard says drop or deferred: nothing is sent, and the same reaction may come again. A redirect is not followed: it goes to the binding.
     if (!named.length || verdicts[0].verdict === 'drop' || verdicts[0].verdict === 'deferred') return this.undo(entry, mark)
     const send = this.chain.then(async () => {
-      const result = await this.post(entry, { to }, named, cfg)
-      if (result.ok) this.host.deps.log(`daemon: slack connector: delivered a reaction in ${key} (to ${item.ts}) to ${spelledBare(to)}${result.duplicate ? ' (already delivered)' : ''}\n`)
-      else { this.undo(entry, mark); this.host.deps.log(`daemon: slack connector: delivering a reaction in ${key} to ${spelledBare(to)} failed: ${result.reason}\n`) }
+      if (this.host.entries.get(key) !== entry) return
+      const latestCfg = this.host.deps.config(entry.app) ?? cfg
+      const latest = entry.specialist ? currentId(latestCfg.hydra, entry.specialist) : undefined
+      const movedSession = !!latest && latest !== to && isSessionThread(to) && isSessionThread(latest)
+      if (movedSession && this.releasedByHost(key, entry)) return
+      const dest = movedSession ? latest : to
+      const sendCfg = movedSession ? latestCfg : cfg
+      const result = await this.post(entry, { to: dest }, named, sendCfg)
+      if (result.ok) this.host.deps.log(`daemon: slack connector: delivered a reaction in ${key} (to ${item.ts}) to ${spelledBare(dest)}${result.duplicate ? ' (already delivered)' : ''}\n`)
+      else { this.undo(entry, mark); this.host.deps.log(`daemon: slack connector: delivering a reaction in ${key} to ${spelledBare(dest)} failed: ${result.reason}\n`) }
     })
     this.chain = send.catch(() => {})
     await send
@@ -236,12 +247,16 @@ export class Delivery {
   }
 
   private async deliverItems(key: string, entry: ConversationEntry, items: Item[], cfg: ConversationConfig): Promise<void> {
+    const startHolder = entry.specialist
     try {
       await this.deliverBatches(key, entry, items, cfg)
     } finally {
       const flying = this.inflight.get(key)
       for (const i of items) flying?.delete(i.ts)
       if (flying && flying.size === 0) this.inflight.delete(key)
+      if (this.host.entries.get(key) === entry && entry.specialist && entry.specialist !== startHolder && entry.owed?.length) {
+        this.host.deps.onOwedMoved?.(entry)
+      }
     }
   }
 
@@ -333,9 +348,27 @@ export class Delivery {
     // Attachments are fetched only for what will be delivered, two messages at a time, before this thread's turn to send.
     const files = !!placeOptions(cfg, entry.channel)?.files
     for (const [to, group] of groups) groups.set(to, await mapLimit(group, 2, i => i.files?.length ? this.saveFiles(entry, cfg, i, files, to) : Promise.resolve(i)))
-    // Only the sending is serialized across threads.
+    // Only the sending is serialized across threads. Re-read the binding right before sending for a release or session-to-session move.
     const send = this.chain.then(async () => {
-      for (const [to, group] of groups) await this.deliverGroup(key, entry, { to }, group, cfg, fallbackOf.get(to))
+      for (const [to, group] of groups) {
+        if (this.host.entries.get(key) !== entry) return
+        const latestCfg = this.host.deps.config(entry.app) ?? cfg
+        const latest = entry.specialist ? currentId(latestCfg.hydra, entry.specialist) : undefined
+        const fallback = fallbackOf.get(to)
+        const home = fallback ?? to
+        const movedSession = !!latest && latest !== home && isSessionThread(home) && isSessionThread(latest)
+        if (!movedSession) {
+          await this.deliverGroup(key, entry, { to }, group, cfg, fallback)
+          continue
+        }
+        if (this.releasedByHost(key, entry)) return
+        // Keep a guard redirect to a specialist, changing only its fallback to the new session holder.
+        if (fallback) {
+          await this.deliverGroup(key, entry, { to }, group, latestCfg, latest)
+          continue
+        }
+        await this.deliverGroup(key, entry, { to: latest }, group, latestCfg)
+      }
     })
     this.chain = send.catch(() => {})
     await send
@@ -504,14 +537,29 @@ export class Delivery {
   private async deliverGroup(key: string, entry: ConversationEntry, target: RouteTarget, items: Item[], cfg: ConversationConfig, fallback?: string): Promise<void> {
     // To a session's thread, each message says whether the app was tagged and by whom: added before packing, with room kept for the line, so no batch outgrows the cap.
     const toSession = isSessionThread(target.to)
+    const home = fallback ?? target.to
     for (const batch of toSession ? packItems(boundSessionFacts(items), BATCH_MAX_BYTES - BOUND_NOTE_ROOM) : packItems(items, BATCH_MAX_BYTES - EXTERNAL_AUDIENCE_NOTE.length)) {
+      if (this.host.entries.get(key) !== entry) return
+      if (isSessionThread(home)) {
+        const latest = entry.specialist ? currentId((this.host.deps.config(entry.app) ?? cfg).hydra, entry.specialist) : undefined
+        if (latest && latest !== home && isSessionThread(latest)) return
+      }
       const first = batch[0].ts
       const last = batch[batch.length - 1].ts
-      let result = await this.post(entry, target, batch, cfg)
-      if (!result.ok && result.permanent && batch.some(i => i.spoken)) {
-        // The transcript is never why a message is lost: past the size limit, the same messages go again without it (as bare attachments).
-        this.host.deps.log(`daemon: slack connector: ${key} (${first}..${last}) is too large with its voice transcripts; delivering it without them\n`)
-        result = await this.post(entry, target, batch.map(({ spoken: _s, spokenCleared: _c, ...i }) => i), cfg)
+      const active = this.sending.get(key) ?? new Set<string>()
+      for (const i of batch) active.add(i.ts)
+      this.sending.set(key, active)
+      let result: DeliverOutcome
+      try {
+        result = await this.post(entry, target, batch, cfg)
+        if (!result.ok && result.permanent && batch.some(i => i.spoken)) {
+          // The transcript is never why a message is lost: past the size limit, the same messages go again without it (as bare attachments).
+          this.host.deps.log(`daemon: slack connector: ${key} (${first}..${last}) is too large with its voice transcripts; delivering it without them\n`)
+          result = await this.post(entry, target, batch.map(({ spoken: _s, spokenCleared: _c, ...i }) => i), cfg)
+        }
+      } finally {
+        for (const i of batch) active.delete(i.ts)
+        if (active.size === 0) this.sending.delete(key)
       }
       if (!result.ok && result.wait) {
         // Not a failure: a turn. Said once an hour while it lasts, so a specialist stuck at max (no idle) is noticed.

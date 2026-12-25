@@ -29,7 +29,7 @@ import { MAIN, currentId, isSessionThread, slackSpecialistsOf, notServedBy } fro
 import { spelledBare } from '../../shared/target-kind.js'
 import { resolveLineEmoji, postedLine } from './lines.js'
 import { routeThreadId } from '../../sessions/thread-route.js'
-import { DEFAULT_SLACK_APP, coversAny, homePlaceOf, isChannelName, isRouter, routerOf, placeKey, placeOf, placesAnsweredBy, samePlace, slackConfigured, type Place, type HydraConfig } from '../../config/types.js'
+import { DEFAULT_SLACK_APP, coversAny, homePlaceOf, isChannelName, placeKey, placeOf, placesAnsweredBy, samePlace, slackConfigured, type Place, type HydraConfig } from '../../config/types.js'
 import { speaksAsOf } from '../../config/pins.js'
 import { NO_SLACK_APP, SLACK_APP_NEEDS, appName, notConnected } from './app.js'
 import { timed } from '../../shared/loop-watch.js'
@@ -43,7 +43,8 @@ import { BROADCAST_UNKEYED, BroadcastNotInChannel, KEYED_TOP_LEVEL, onceSlack, p
 import { checkHeld, heldSlack, heldStore, type HeldCalls } from './held.js'
 import { toldScopesIn } from './told-scopes.js'
 import { checkBind, declaredApp, type BindPlan } from './bind-check.js'
-import { formatBindResult, readThreadFromApi, replyBoundNote, resolveThreadRead, resolveThreadSoft, UNCHECKED_REPLY_NOTE, validBindTarget, type SoftResolve, type ThreadRead } from './thread-root.js'
+import { formatBindResult, readThreadFromApi, replyBoundNote, resolveThreadRead, resolveThreadSoft, UNCHECKED_REPLY_NOTE, type SoftResolve, type ThreadRead } from './thread-root.js'
+import { bindToTargetSession, fullSession, holderLabel, isAboveHolder, otherAppChildIds, releaseChildBinding, type BindCaller } from './child-bind.js'
 import type { SlackApi } from './catchup.js'
 import { outcomeUnknown, deadline, POST_BACKSTOP_MS } from './outcome.js'
 import { nowMs } from '../../shared/clock.js'
@@ -194,6 +195,7 @@ export function getConversationTable(): ConversationTable {
     hosted: threadId => !!registry.getByThread(threadId),
     line: (threadId, make) => showLine(threadId, make),
     speaksIn: threadId => { const id = registry.getByThread(threadId); return isPlainSession(id, id ? registry.get(id) : undefined) },
+    onOwedMoved: entry => slackRuntimeDeps.wake([appOfEntry(entry)], 'a moved conversation still owes messages'),
     deliver: deliverForSlack,
   })
 }
@@ -394,10 +396,14 @@ export const ROUTER_BIND_MAX = 10
 /**
  * `bind_conversation`: a session binds a Slack thread to itself (boundAs): a specialist's session to the specialist,
  * at a place it hears; any other session to its own thread, wherever the bot, or the operator, can read. It may bind
- * one that is unbound or already its own. Moving another's conversation is the operator's (`hydra conversations bind`).
+ * one that is unbound or already its own; an unrestricted session above a child session's thread may take or move it
+ * (with `why`), and `main` or a router may hand on conversations delivered to it. Moving any other conversation is the
+ * operator's (`hydra conversations bind`).
  */
-export async function bindConversation(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation' | 'sessionType'>> | undefined, conversation: unknown, to?: { target?: unknown; why?: unknown; callerSessionId?: string }): Promise<string> {
-  if (to?.target !== undefined || to?.why !== undefined) return bindToSession(caller, conversation, to.target, to.why, to.callerSessionId === 'main')
+export async function bindConversation(caller: BindCaller, conversation: unknown, to?: { target?: unknown; why?: unknown; callerSessionId?: string }): Promise<string> {
+  if (to?.target !== undefined || to?.why !== undefined) {
+    return bindToTargetSession(childBindOps(), caller, conversation, to.target, to.why, to.callerSessionId === 'main')
+  }
   const named = parseConversation(conversation)
   const initialApp = appOfEntry(named)
   const v = offlineView(initialApp)
@@ -423,7 +429,10 @@ export async function bindConversation(caller: Partial<Pick<SessionInfo, 'thread
   const bound = w.get(c.channel, c.threadTs, app)?.specialist
   // A specialist answers where it answers: a session only listening to the thread gives it way, and is told.
   const takeover = !!bound && isSessionThread(bound) && !isSessionThread(me)
-  if (bound && currentId(v.hydra, bound) !== me && !takeover) throw new Error(`${conversationId(c)} is bound to ${bound}; only the operator moves it (hydra conversations bind)`)
+  if (bound && currentId(v.hydra, bound) !== me && !takeover) {
+    if (isAboveHolder(caller, bound)) throw new Error(`${conversationId(c)} is bound to ${holderLabel(bound)} (a child thread): pass \`why\` to take it over, or \`target\` and \`why\` to move it to another session you are above, or \`unbind_conversation\` to release it`)
+    throw new Error(`${conversationId(c)} is bound to ${bound}; only the operator moves it (hydra conversations bind)`)
+  }
   const entry = w.get(c.channel, c.threadTs, app)
   const staleReply = resolved.fromReply ? w.get(c.channel, resolved.fromReply, app) : undefined
   const ownStaleReply = !!staleReply?.specialist && currentId(v.hydra, staleReply.specialist) === me
@@ -439,52 +448,47 @@ export async function bindConversation(caller: Partial<Pick<SessionInfo, 'thread
   return formatBindResult(me, initialApp, resolved, v, config)
 }
 
-/**
- * `bind_conversation` with a `target`: the power of main and of the router (the specialist an app's `router` names, `isRouter`): hand a
- * conversation delivered to it on to another session, with the reason. It is `hydra conversations bind <conversation> thread:<id> --why`,
- * notice in the Slack thread included, and only for a conversation bound to the caller: it hands on what it was given, never what is
- * another's. The router's own session is never the target: a conversation handed to it would be the router's again.
- */
-async function bindToSession(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation' | 'sessionType'>> | undefined, conversation: unknown, target: unknown, why: unknown, isMain: boolean): Promise<string> {
-  const h0 = hydraConfig(), me0 = isMain ? MAIN : boundAs(caller, h0)
-  if (!me0 || (me0 !== MAIN && !isRouter(h0, me0))) throw new Error("only main and the router (the specialist an app's `router` in hydra.toml names) may bind a conversation to another session; bind_conversation without a target binds it to you")
-  if (typeof target !== 'string' || !target.trim()) throw new Error('target must name a session: its name (list_sessions) or thread:<thread id>')
-  if (typeof why !== 'string' || !why.trim()) throw new Error('why is required: one line saying why this session, posted in the Slack thread')
-  const name = target.trim().replace(/^thread:/, '')
-  validBindTarget(h0, caller, name)
-  const parsed = parseConversation(conversation), app = appOfEntry(parsed)
-  if (isDm(parsed.channel) || parsed.threadTs === TOP_LEVEL) throw new Error(`${conversationId(parsed)} is not a thread in a channel: only a thread can be handed on`)
-  if (me0 !== MAIN && routerOf(h0, app) !== me0) throw new Error(`${conversationId(parsed)} is through ${app}, whose router is not ${me0}: a router hands on only conversations of the app that names it`)
-  const resolved = await resolveThreadSoft(parsed, app, !!getConversationTable().get(parsed.channel, parsed.threadTs, app), slackRuntimeDeps.readThread)
-  const h = hydraConfig(), me = isMain ? MAIN : boundAs(caller, h)
-  if (!me || (me !== MAIN && !isRouter(h, me))) throw new Error("only main and the router (the specialist an app's `router` in hydra.toml names) may bind a conversation to another session; bind_conversation without a target binds it to you")
-  const session = validBindTarget(h, caller, name)
-  const c = resolved.c, w = getConversationTable()
-  const boundTo = w.get(c.channel, c.threadTs, app)?.specialist
-  if (!boundTo || currentId(h, boundTo) !== me) {
-    const unchecked = !boundTo && resolved.uncheckedWhy ? ` (not checked: ${resolved.uncheckedWhy}; a reply's ts could not be resolved to its parent thread)` : ''
-    throw new Error(`${conversationId(c)} is ${boundTo ? `bound to ${boundTo}` : 'not an open conversation'}, not to ${me}: ${me} hands on only a conversation delivered to it${unchecked}`)
-  }
-  const plan = checkBind(h, conversationId(c), `thread:${session.threadId}`, why, (channel, ts) => w.isHosted(channel, ts))
-  if (me === MAIN) return finishOperatorBind(plan, resolved, why, me, 'cli')
-  const handed = w.list().filter(e => e.boundBy === 'router' && appOfEntry(e) === app && conversationId(e) !== conversationId(c)).length
-  if (handed >= ROUTER_BIND_MAX) throw new Error(`${me} already holds ${ROUTER_BIND_MAX} conversations it handed on; none is its to unbind now, so wait for a session to let one go, or ask the operator to unbind one (hydra conversations unbind)`)
-  return finishOperatorBind(plan, resolved, why, me, 'router')
-}
+const childBindOps = () => ({ hydra: hydraConfig, table: getConversationTable, toolBindMax: TOOL_BIND_MAX, routerBindMax: ROUTER_BIND_MAX, readThread: slackRuntimeDeps.readThread, finishOperatorBind, alert, deliverOwedIn, conversationLink: slackConversationLink })
 
-/** `unbind_conversation`: a session lets go of one of its own conversations. */
-export function unbindConversation(caller: Partial<Pick<SessionInfo, 'threadId' | 'tmuxName' | 'conversation' | 'sessionType'>> | undefined, conversation: unknown): string {
+/** `unbind_conversation`: a session lets go of its own conversation, or a session above a child's thread releases the child's (resolving a reply ts to its parent first). */
+export async function unbindConversation(caller: BindCaller, conversation: unknown, why?: unknown): Promise<string> {
   const me = boundAs(caller)
   if (!me) throw new Error('this session has no thread, so it holds no conversations')
-  const c = parseConversation(conversation)
-  const e = getConversationTable().get(c.channel, c.threadTs, appOfEntry(c))
-  if (!e) return `${conversationId(c)} was not bound`
-  if (!e.specialist || currentId(hydraConfig(), e.specialist) !== me) throw new Error(`${conversationId(c)} is bound to ${e.specialist ?? 'no one yet'}, not ${me}`)
+  let c = parseConversation(conversation)
+  const app = appOfEntry(c)
+  let w = getConversationTable()
+  let e = w.get(c.channel, c.threadTs, app)
+  let fromReply: string | undefined
+  if (!e && !isDm(c.channel) && c.threadTs !== TOP_LEVEL) {
+    const h = hydraConfig()
+    if (w.list().some(x => x.channel === c.channel && ((x.specialist && currentId(h, x.specialist) === me) || isAboveHolder(caller, x.specialist)))) {
+      const resolved = await resolveThreadSoft(c, app, false, slackRuntimeDeps.readThread)
+      if (resolved.fromReply) {
+        c = resolved.c
+        fromReply = resolved.fromReply
+        w = getConversationTable()
+        e = w.get(c.channel, c.threadTs, app)
+      }
+    }
+  }
+  if (!e) {
+    const others = otherAppChildIds(caller, c, w)
+    if (others.length) return `${conversationId(c)} was not bound through default, but a child session holds ${others.join(', ')}: pass the full id to release it`
+    return `${conversationId(c)} was not bound`
+  }
   const owed = e.owed?.length ?? 0
-  // A session that unbinds learns of its drop from this result; a specialist's drop is alerted in its thread.
+  if (!e.specialist || currentId(hydraConfig(), e.specialist) !== me) {
+    if (!isAboveHolder(caller, e.specialist)) throw new Error(`${conversationId(c)} is bound to ${e.specialist ?? 'no one yet'}, not ${me}`)
+    return releaseChildBinding(childBindOps(), fullSession(caller)!, me, c, e.specialist!, owed, why, fromReply)
+  }
   const own = isSessionThread(me)
-  getConversationTable().unwatch(c.channel, c.threadTs, appOfEntry(c), own, { by: me })
-  return `${conversationId(c)} is unbound${owed ? `; ${owed} message${owed === 1 ? '' : 's'} it still owed were dropped${own ? '' : ' (and alerted)'}` : ''}`
+  const sending = w.sendingCount(c.channel, c.threadTs, app)
+  const dropped = Math.max(0, owed - sending)
+  w.unwatch(c.channel, c.threadTs, app, own, { by: me })
+  const prefix = fromReply ? `${fromReply} is a reply; ` : ''
+  const droppedPart = dropped ? `; ${dropped} message${dropped === 1 ? '' : 's'} it still owed were dropped${own ? '' : ' (and alerted)'}` : ''
+  const sendingPart = sending ? `; ${sending} message${sending === 1 ? '' : 's'} already being sent (not dropped)` : ''
+  return `${prefix}${conversationId(c)} is unbound${droppedPart}${sendingPart}`
 }
 
 /** Slack's own advice is to keep a message under 4,000 characters; longer ones are split. */
@@ -865,7 +869,7 @@ export async function operatorBind(conversation: string, target: string, why?: s
   return finishOperatorBind(plan, resolved, why, by, hand)
 }
 
-async function finishOperatorBind({ app, to, ref }: BindPlan, resolved: SoftResolve, why: string | undefined, by: string, hand: BoundBy): Promise<string> {
+async function finishOperatorBind({ app, to, ref }: BindPlan, resolved: SoftResolve, why: string | undefined, by: string, hand: BoundBy, onBound?: () => void): Promise<string> {
   const c = resolved.c, w = getConversationTable()
   if (w.isHosted(c.channel, c.threadTs)) throw new Error(`${conversationId(c)} is a hydra session's own thread: nothing new can be bound to it`)
   if (resolved.fromReply) {
@@ -874,6 +878,7 @@ async function finishOperatorBind({ app, to, ref }: BindPlan, resolved: SoftReso
   }
   if (!w.bind(c.channel, c.threadTs, to, hand, app, { by, ...(why?.trim() && { why: why.trim() }) })) throw new Error('the conversation table is full')
   if (resolved.via) w.setVia(c.channel, c.threadTs, resolved.via, app)
+  onBound?.()
   const bound = `${replyBoundNote(resolved.fromReply, c)}${conversationId(c)} → ${to}`
   const unchecked = resolved.uncheckedWhy ? `not checked: ${resolved.uncheckedWhy}; ${UNCHECKED_REPLY_NOTE}` : ''
   return ref.kind !== 'thread' ? `${bound}${unchecked ? ` (${unchecked})` : ''}` : `${bound}; ${await bindNotice(c, to, why)}${unchecked ? `; ${unchecked}` : ''}`

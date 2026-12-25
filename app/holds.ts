@@ -2,10 +2,8 @@
 // or any session above it by authority, including on ended child threads), and reading ended-thread holds for the board.
 
 import { randomBytes } from 'crypto'
-import { ownsLineage } from '../sessions/lineage.js'
-import { isProtocolParticipant } from '../sessions/protocol-registry.js'
+import { canCrossThread, isAboveThread } from '../sessions/lineage.js'
 import { registry, threadRegistry, type SessionInfo, type ThreadMetadata } from '../sessions/registry.js'
-import { isRestrictedSession, isWriteConfinedSession } from '../sessions/tool-surface.js'
 import { occupied } from '../sessions/occupancy.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import {
@@ -18,7 +16,9 @@ import {
   type Hold,
   type HoldEvent,
 } from '../shared/holds.js'
-import { parentsOf, type HomeScope } from './home-scope.js'
+import type { HomeScope } from './home-scope.js'
+
+export { isAboveThread }
 
 const sameBy = (a: Hold['by'], b: Hold['by']): boolean => JSON.stringify(a) === JSON.stringify(b)
 
@@ -28,41 +28,6 @@ function nextHoldId(existing: readonly Hold[]): string {
     const id = `h-${randomBytes(3).toString('hex')}`
     if (!used.has(id)) return id
   }
-}
-
-const canCrossThread = (caller: SessionInfo): boolean =>
-  caller.sessionType === 'thread_owner'
-  && !isProtocolParticipant(caller.sessionId)
-  && !isRestrictedSession(caller.sessionId)
-  && !isWriteConfinedSession(caller.sessionId)
-
-/**
- * Whether `caller` is above `targetThreadId` by authority (at any depth, live or ended):
- * walks `parentsOf()` from the thread's live occupant or latest history entry, and also follows `spawnerThreadId`
- * lineage so a parent that handed off keeps authority over its ended children's holds.
- */
-export function isAboveThread(caller: SessionInfo, targetThreadId: string): boolean {
-  if (!canCrossThread(caller)) return false
-  if (ownsLineage(caller.sessionId, targetThreadId)) return true
-  const parentOf = parentsOf()
-  const target = threadRegistry.get(targetThreadId)
-  const occupantId = registry.getByThread(targetThreadId)
-  const startId = occupantId ?? target?.sessionHistory.at(-1)?.sessionId
-  if (startId) {
-    const seen = new Set<string>()
-    for (let at: string | null | undefined = parentOf.get(startId); at && !seen.has(at); at = parentOf.get(at)) {
-      if (at === caller.sessionId) return true
-      seen.add(at)
-    }
-  }
-  // Walk spawnerThreadId chain across ended/handed-off ancestors.
-  const seenThreads = new Set<string>([targetThreadId])
-  for (let tid = target?.sessionHistory.at(-1)?.spawnerThreadId; tid && !seenThreads.has(tid); ) {
-    seenThreads.add(tid)
-    if (registry.getByThread(tid) === caller.sessionId) return true
-    tid = threadRegistry.get(tid)?.sessionHistory.at(-1)?.spawnerThreadId
-  }
-  return false
 }
 
 function findHoldAcrossThreads(holdId: string): { thread: ThreadMetadata; index: number } | undefined {

@@ -6,14 +6,8 @@
 // for a reply's ts, so `parentTsOf` handles both shapes seen in Slack and already handled by post-once.ts
 // (`findInThread`) and listener.ts (`author`): `{ ts: reply, thread_ts: parent }` and `{ ts: parent, thread_ts: parent }`.
 // For an unthreaded message (no `thread_ts`), `first.ts` is returned; on an empty page, callers keep the given ts.
-import { isRouter, type HydraConfig } from '../../config/types.js'
 import { appOfEntry, conversationId, THREAD_TS, TOP_LEVEL, type ConversationRef } from '../../shared/slack-conversation.js'
-import { isRestricted } from '../../shared/policy-record.js'
 import { isSessionThread } from '../../routing/route.js'
-import { occupied } from '../../sessions/occupancy.js'
-import { registry, type SessionInfo } from '../../sessions/registry.js'
-import { occupancy } from '../../sessions/session-reachability.js'
-import { specialistOf } from '../../sessions/specialists.js'
 import type { RawMessage, SlackApi } from './catchup.js'
 import type { ConversationConfig } from './conversation-types.js'
 import { appName } from './app.js'
@@ -119,16 +113,6 @@ export function formatBindResult(
   const replyNote = replyBoundNote(fromReply, c)
   if (isSessionThread(me)) return `${appNote}${replyNote}${conversationId(c)} is bound to this session (${how}): each new message in it is delivered here until it has been idle a week, saying whether ${appName(v.hydra.slackApps, app)} was tagged and by whom. Answer in it with reply (chat_id ${conversationId(c)}) when the operator or an approved person (declared in [people]) tags ${appName(v.hydra.slackApps, app)} and asks you something; otherwise listen${via === 'user' ? `. While the bot isn't in ${place}, a reply goes to the operator's DM with a link to the thread` : ''}`
   return `${replyNote}${conversationId(c)} is bound to ${me} (${how})`
-}
-
-/** Validates a `target` session name for `bind_conversation` (live, occupied, not guest/restricted/write-confined/router). */
-export function validBindTarget(h: HydraConfig, caller: Partial<Pick<SessionInfo, 'threadId'>> | undefined, name: string): SessionInfo {
-  const session = [...registry.values()].filter(s => s.deadAt === undefined && (s.threadId === name || s.tmuxName === name)).sort((a, b) => Number(a.sessionType === 'thread_guest') - Number(b.sessionType === 'thread_guest'))[0]
-  if (!session?.threadId || !occupied(occupancy(session))) throw new Error(`no live session "${name}": name one from list_sessions, or spawn one for this thread`)
-  const fills = specialistOf(session, h)
-  if (session.sessionType === 'thread_guest' || isRestricted(session) || (fills !== undefined && (h.specialists[fills]?.restricted || h.specialists[fills]?.canOnlyWriteTo))) throw new Error(`${session.tmuxName} is a restricted, write-confined or guest session: name another session, or spawn one`)
-  if (session.threadId === caller?.threadId || (fills !== undefined && isRouter(h, fills))) throw new Error(`${session.tmuxName} is the router: a conversation bound to it comes back to it. Name another session, or spawn one`)
-  return session
 }
 
 /** Result of a non-throwing parent lookup (`bind_conversation` with target, and `hydra conversations bind`). */
