@@ -17,3 +17,16 @@
 .ask,.need,.peek p,.sent{overflow-wrap:anywhere}
 .sent{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .unsent{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;margin:0 0 8px}
+/* The panel's summary has no steps above its facts, and the menu a line to ask before stopping. */
+.sum dl:first-child{margin:0;border:0;padding:0}
+.more>div p{padding:6px 12px}
+/* The words for screen readers sit inside the messages, so they scroll with them and never lengthen the page. */
+.msgs{position:relative}
+/* A terminal's lines never wrap: the text shrinks until the widest one fits, to 10px, and then scrolls sideways. Its height is the
+   panel's, so it scrolls inside it. 48px is its padding and a scrollbar; 0.61 is the mono font's width per character, in ems. */
+.work,.term,.term pre{min-height:0}
+.term{container-type:inline-size;min-width:0}
+.term>div,.term pre{padding-inline:16px}
+.term pre{white-space:pre;font-size:clamp(10px,calc((100cqi - 48px) / (var(--_cols) * .61)),calc(var(--text-size)*.867))}
+/* A long name never pushes the buttons under it to where Stop was. */
+.more>div p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

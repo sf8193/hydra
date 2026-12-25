@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'bun:test'
+import { ansiRuns } from '../ansi.js'
+import { describe, expect, it, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import type { VNode } from 'preact'
@@ -162,4 +163,17 @@ describe('page', () => {
     expect(sides(read('layout.css'), read('components.css'))).toEqual([])
     expect(check(read('themes/tuned.css') + '</style>').errs).toContain('a theme may not hold "<"')
   })
+})
+
+// Guards: the terminal drawn in the wrong colours, or with its escape codes showing as text.
+test('reads the colour codes and drops every other escape', () => {
+  const runs = ansiRuns('a\x1b[1;31mred\x1b[0m\x1b[38;5;196mcube\x1b[48;2;1;2;3mtrue\x1b[0;7minv\x1b[m\x1b[2K\x1b]0;title\x07\x1b[58;5;1;2mdim\x1b(Bz')
+  expect(runs.map(r => r.text).join('')).toBe('aredcubetrueinvdimz')
+  expect(runs.map(r => [r.text, r.look])).toEqual([
+    ['a', {}], ['red', { color: '#e06c75', fontWeight: 'bold' }], ['cube', { color: 'rgb(255,0,0)' }],
+    ['true', { color: 'rgb(255,0,0)', background: 'rgb(1,2,3)' }], ['inv', { color: 'var(--terminal)', background: 'var(--terminal-text)' }],
+    ['dim', { opacity: 0.65 }], ['z', { opacity: 0.65 }],
+  ])
+  // Colon parts stay with their code: an underline style is not dim or a reset.
+  expect(ansiRuns('\x1b[1;4:2ma\x1b[4:0;38:2::1:2:3mb').map(r => r.look)).toEqual([{ fontWeight: 'bold' }, { fontWeight: 'bold', color: 'rgb(1,2,3)' }])
 })

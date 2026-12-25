@@ -1,13 +1,15 @@
 // Where the page is, and everything it asks of hydra.
 
 import { render } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { BoardResponse, ChatResponse, EndedResponse, PageEvent, PostResponse, SpawnResponse } from '../shared/web-api.js'
 import { Reply, Restart, Unsent, type Fix } from './act.js'
+import { call, Refused } from './call.js'
 import { ChatView } from './chat.js'
 import { Sidebar, SessionHeader, Tabs, TABS } from './frame.js'
 import { Home } from './home.js'
 import { watchKeyboard } from './keyboard.js'
+import { Panel, type View } from './panel.js'
 import { apply, finishLoad, kept, settle, startLoad, type Chats, type Outgoing } from './store.js'
 import { useStored } from './stored.js'
 import { Turn } from './turn.js'
@@ -17,20 +19,6 @@ import { everyRow, rows, statusOf, waiting, type Row, type Waiting } from './tre
 const RESTART_MS = 120_000
 /** How long before asking again after the event stream is refused (the browser retries a dropped one itself). */
 const RECONNECT_MS = 2000
-
-/** Hydra answered that it will not. Any other failure says nothing about whether it did. */
-class Refused extends Error {}
-
-async function call<T>(path: string, body?: object): Promise<T> {
-  const res = await fetch(path, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-    .catch(() => { throw new Error('hydra is not reachable') })
-  const out = await res.json().catch(() => undefined)
-  // A body past the limit is turned away before anything reads it, so it has no words of its own.
-  if (res.status === 413) throw new Refused('it is too long')
-  if (!res.ok && out?.error) throw new Refused(out.error)
-  if (!res.ok || out === undefined) throw new Error(`hydra answered ${res.status}`)
-  return out as T
-}
 
 /** Not randomUUID: that exists only on https or localhost, and a phone reaches this page by name. */
 const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
@@ -51,6 +39,8 @@ const useRoute = () => {
   return first === 's' && thread ? { thread } : { tab: TABS.find(t => t[0] === first)?.[0] ?? 'home' }
 }
 const go = (to: string) => { location.hash = to }
+/** layout.css says whether a session opens with its panel. Where it does not, the panel lies over the chat. */
+const panelStartsShut = () => getComputedStyle(document.documentElement).getPropertyValue('--_panel').trim() === 'shut'
 
 function App() {
   const route = useRoute()
@@ -62,6 +52,10 @@ function App() {
   const [drafts, setDrafts] = useStored<Record<string, string>>('hydra.drafts', {})
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
   const [slim, setSlim] = useState(false)
+  /** The panel's view, and whether it was closed where it starts open: both stay from one chat to the next. */
+  const [panel, setPanel] = useStored<{ view: View; shut: boolean }>('hydra.panel', { view: 'sum', shut: false })
+  /** Where it starts shut, the chat it was opened on: it closes on leaving. */
+  const [over, setOver] = useState<string>()
   const [lost, setLost] = useState(false)
   const [boardFailed, setBoardFailed] = useState(false)
   /** Each restart asked for, with the status it was asked from: once that changes, what became of it is old news. */
@@ -101,6 +95,24 @@ function App() {
 
   useEffect(() => { if (thread) loadChat(thread) }, [thread])
 
+  const [covers, setCovers] = useState(panelStartsShut)
+  useEffect(() => {
+    const on = () => setCovers(panelStartsShut())
+    addEventListener('resize', on)
+    return () => removeEventListener('resize', on)
+  }, [])
+  const panelOpen = !!thread && (covers ? over === thread : !panel.shut)
+  const togglePanel = () => covers ? setOver(panelOpen ? undefined : thread) : setPanel(p => ({ ...p, shut: panelOpen }))
+  // Before the next click can land, or it would be undone by this.
+  useLayoutEffect(() => setOver(undefined), [thread])
+  // Listening as soon as it shows: a key pressed right after opening it counts.
+  useLayoutEffect(() => {
+    if (!covers || !over) return
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') setOver(undefined) }
+    document.addEventListener('keydown', escape)
+    return () => document.removeEventListener('keydown', escape)
+  }, [covers, over])
+
   useEffect(() => {
     let source: EventSource | undefined, retry: ReturnType<typeof setTimeout> | undefined
     const connect = () => {
@@ -139,8 +151,8 @@ function App() {
       // Not over an echo that already said it arrived.
       (err: Error) => setOutbox(all => all.map(o => o.key === out.key && o.state !== 'sent' ? { ...o, state: err instanceof Refused ? 'failed' : 'unsure', error: err.message } : o)))
   }
-  const send = (to: string, text: string, on?: string) => {
-    const out: Outgoing = { key: newKey(), thread: to, text, state: 'sending', on }
+  const send = (to: string, text: string, on?: string, command?: true) => {
+    const out: Outgoing = { key: newKey(), thread: to, text, state: 'sending', on, command }
     setOutbox(all => [...all, out])
     post(out)
   }
@@ -169,7 +181,9 @@ function App() {
   const openThread = (id: string) => go(`/s/${encodeURIComponent(id)}`)
   const openRow = (r: Row) => { const id = threadOf(r.s.sessionId); if (id) openThread(id) }
   const fold = (r: Row) => setFolded(was => { const next = new Set(was); if (!next.delete(r.s.sessionId)) next.add(r.s.sessionId); return next })
-  const cur = all.find(r => threadOf(r.s.sessionId) === thread)
+  // Whose chat this is, as hydra says: a guest's row shares the chat, and a long-idle owner has none. Last: crashed ones come first.
+  const owner = data?.own.findLast(id => data.threads[id] === thread)
+  const cur = all.find(r => r.s.sessionId === owner)
   const main = data?.mainThread
   const crashed = new Set(data?.crashed)
   const owed = data ? waiting(data.board, starting, crashed) : []
@@ -206,7 +220,7 @@ function App() {
   }
 
   // A session with no row (crashed, ended, or off the board) is still called by its name.
-  const offBoard = thread ? owed.find(w => !w.row && threadOf(w.id) === thread) : undefined
+  const offBoard = owed.find(w => !w.row && w.id === owner)
   const gone = offBoard ? { name: offBoard.name, description: offBoard.work } : thread ? found.current[thread] : undefined
   const name = cur?.s.name ?? (thread === main ? 'main' : gone?.name ?? 'session')
   const kin = cur ? [
@@ -215,8 +229,12 @@ function App() {
   ] : []
 
   const tab = 'tab' in route ? route.tab : undefined
-  const unsent = <Unsent outbox={outbox} retry={post} dismiss={o => setOutbox(all => all.filter(x => x.key !== o.key))}
-    nameOf={id => all.find(r => threadOf(r.s.sessionId) === id)?.s.name ?? (id === main ? 'main' : found.current[id]?.name ?? 'a session')} />
+  const dismiss = (o: Outgoing) => setOutbox(all => all.filter(x => x.key !== o.key))
+  const nameOf = (id: string) => {
+    const own = data?.own.findLast(s => data.threads[s] === id)
+    return all.find(r => r.s.sessionId === own)?.s.name ?? (id === main ? 'main' : found.current[id]?.name ?? 'a session')
+  }
+  const unsent = <Unsent outbox={outbox} retry={post} dismiss={dismiss} nameOf={nameOf} />
 
   return <div class={thread || 'turn' in route ? 'app insession' : 'app'}>
     <Sidebar rows={tree} slim={slim} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : cur?.s.sessionId}
@@ -226,11 +244,17 @@ function App() {
       <p class="lost" role="status">{lost ? 'Connection lost. Reconnecting…' : ''}</p>
       {boardFailed && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={() => void loadBoard()}>Try again</button></p>}
       {'turn' in route ? <Turn queue={data && owed} stale={boardFailed} unsent={unsent} home={() => go('/home')} open={chatFor} controls={controls} />
-      : thread ? <div class="sess">
-        <SessionHeader name={name} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.filter(w => threadOf(w.id) !== thread).length} open={openRow} back={() => go('/home')} />
+      : thread ? <div class={panelOpen ? 'sess paneled' : 'sess'}>
+        <SessionHeader key={`${thread} ${owner}`} name={name} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.filter(w => threadOf(w.id) !== thread).length} open={openRow} back={() => go('/home')}
+          panel={{ open: panelOpen, covers, toggle: togglePanel }}
+          // Where the panel lies over the chat, it closes to show what became of the command.
+          // Not while the page may be behind: a command to an ended session would bring it back.
+          command={owner && !lost && !crashed.has(owner) && thread !== main && chats[thread]?.loaded && !chats[thread].ended ? text => { setOver(undefined); send(thread, text, undefined, true) } : undefined} />
         <div class="cols">
-          <ChatView key={thread} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread} reload={() => loadChat(thread)}
-            draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={text => send(thread, text)} retry={post} />
+          <ChatView key={thread} solo={!panelOpen} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread} reload={() => loadChat(thread)}
+            draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={text => send(thread, text)} retry={post} dismiss={dismiss} />
+          {panelOpen && <Panel key={`${thread} ${owner}`} thread={thread} name={name} view={panel.view} setView={view => setPanel(p => ({ ...p, view }))}
+            board={data} kids={all.filter(r => cur && r.parent === cur.s)} open={openRow} />}
         </div>
       </div>
       : tab !== 'home' ? <div class="page"><p class="mute">{TABS.find(t => t[0] === tab)![1]} comes in a later step.</p></div>
