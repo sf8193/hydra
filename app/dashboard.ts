@@ -243,7 +243,8 @@ function getRecentCompleted(limit: number = MAX_RECENT_BLOCKS, include: (session
 function unseenCrashes(include: (sessionId: string) => boolean = () => true, except?: string): OnYouEnded[] {
   const crashed = threadRegistry.unseenCrashes().filter(c => c.thread.threadId !== except && include(c.last.sessionId)).map(c => ({ last: c.last, url: c.thread.threadUrl ?? '' }))
   const row = (sessionId: string, name: string, url: string, move: string, since: number): OnYouEnded => ({ sessionId, name, url, openLines: false, statusNeed: { move, ...(url ? { moveUrl: url } : {}), since, label: '⚠ Crashed' } })
-  // A host that went down ends every session at once: the ones a boot close recorded are one item, not a flood of them.
+  // A host that went down ends every session at once: the ones a boot close recorded are one item, not a flood of them, unless the
+  // drawing asks for each (`eachCrash`).
   const host = gateway.homeDrawing?.eachCrash ? [] : crashed.filter(c => c.last.hostDown)
   const alone = host.length > 1 ? crashed.filter(c => !c.last.hostDown) : crashed
   const oldest = host.reduce((a, c) => c.last.endedAt! < a.last.endedAt! ? c : a, host[0]!)
