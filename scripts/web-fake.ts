@@ -24,10 +24,10 @@ export async function startFake(port: number) {
   const flat = (list: BoardSession[]): BoardSession[] => list.flatMap(s => [s, ...flat(s.children ?? [])])
   const board = (): HomeBoard => ({
     title: 'Sessions', scoped: false, sessions, more: 3, longIdle: [{ name: 'fern', url: '' }], recent: [],
-    onYou: { needs: [{ session: { name: 'birch', url: '' }, text: 'birch crashed while you were away', since: 0 }], more: 0, pastDay: 0 }, layout: [], line: {} as HomeBoard['line'],
+    onYou: { needs: [{ session: { sessionId: 'birch', name: 'birch', url: '' }, text: 'birch crashed while you were away', since: 0 }], more: 0, pastDay: 0 }, layout: [], line: {} as HomeBoard['line'],
     onMe: null, onOthers: null, nested: false, at: 0,
   })
-  const threads = new Map(flat(sessions).map(s => [s.sessionId, `web-${s.name}`]))
+  const threads = new Map([...flat(sessions).map(s => [s.sessionId, `web-${s.name}`] as const), ['birch', 'web-birch']])
   let n = 0
   const message = (from: ChatMessage['from'], text: string): ChatMessage => ({ id: String(++n), at: new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString(), from, text, files: [] })
   const chats = new Map<string, ChatMessage[]>([['web-otter', [

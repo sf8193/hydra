@@ -6,7 +6,7 @@ import type { HomeBoard } from './home-board.js'
 /** GET /api/board */
 export type BoardResponse = {
   board: HomeBoard
-  /** The chat of each live session, by `BoardSession.sessionId`. */
+  /** The chat of each live session, and of each crashed one on `board.onYou`, by session id. */
   threads: Record<string, string>
   /** The operator's chat with main; empty until the gateway is up. */
   mainThread: string
@@ -15,9 +15,13 @@ export type BoardResponse = {
 /** `key` is the page's own: the same key again starts nothing and answers as the first did. */
 export type SpawnRequest = { topic: string; key: string }
 export type SpawnResponse = { threadId: string }
-/** GET /api/chats/:thread, oldest first. */
+/**
+ * GET /api/chats/:thread, oldest first. Live only, or different in history: a reply cut off by a crash; a reply past the gateway's message
+ * limit (several ids live, one here); files sent with send_to_thread; and a message typed delivery pasted (HYDRA_TYPED_DELIVERY_MODE).
+ */
 export type ChatResponse = {
-  messages: ChatMessage[]
+  /** `key`: the page's, on a message the page sent since the daemon started. */
+  messages: (ChatMessage & { key?: string })[]
   /** How the thread's sessions ended, to be shown among the messages by `at`. */
   notices: { id: string; at: string; text: string }[]
 }

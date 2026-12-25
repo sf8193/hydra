@@ -1,18 +1,22 @@
 // The server behind the web page, over real HTTP on a free port.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { mkdirSync, writeFileSync } from 'fs'
+import { mkdirSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { executeTool } from '../../app/bridge-dispatch.js'
+import { replyAuthor } from '../../app/party.js'
 import { chatOf } from '../../app/web-chat.js'
 import type { SessionChat } from '../../engines/engine-adapter.js'
 import { startWebServer } from '../../app/web-server.js'
-import { sessionsOf, taskOf } from '../../app/web-sessions.js'
+import { boardThreads, endedTurns, sessionsOf, taskOf } from '../../app/web-sessions.js'
+import { claudeConfigDir } from '../../shared/constants.js'
+import { onYouOf } from '../../shared/home-board.js'
+import { mainTmux } from '../../sessions/main.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 import { WebGateway } from '../../gateways/web.js'
-import { gateway } from '../../infra/config.js'
+import { DEFAULT_SESSION_CHANNEL, gateway } from '../../infra/config.js'
 import { projectsRoot } from '../../infra/usage.js'
 import * as access from '../../sessions/access.js'
-import { threadRegistry } from '../../sessions/registry.js'
+import { registry, threadRegistry } from '../../sessions/registry.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
 import type { PageEvent } from '../../shared/web-api.js'
 
@@ -28,8 +32,9 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     board: async () => { throw new Error('not asked') },
     spawn: async () => { onSpawn(); return spawned },
     isThreadId: id => web.isThreadId(id),
-    chat: () => ({ messages: [], notices: [] }),
+    chat: (_thread, pending) => ({ messages: [...pending.values()], notices: [] }),
     takes: (_thread, user) => user === 'sam' && !off,
+    endedTurns: () => [],
   })
   stops.push(server.stop)
   const base = `http://127.0.0.1:${server.port}`
@@ -56,6 +61,7 @@ test('another website cannot write or read', async () => {
   expect((await post(path, say, { origin: 'https://evil.example' })).status).toBe(403)
   expect((await post(path, say, { 'content-type': 'text/plain' })).status).toBe(403)
   expect(heard).toHaveLength(0)
+  expect((await fetch(base)).headers.get('content-security-policy')).toBe("frame-ancestors 'none'")
   expect((await post(path, say, { origin: base })).status).toBe(200)
   expect((await post(path, { key: 'k2', text: 'hi' }, { host: 'box.tail1.ts.net', origin: 'https://box.tail1.ts.net' })).status).toBe(200)
 })
@@ -190,6 +196,89 @@ test('the page hears its key back, deletes, and that main got a message', async 
   expect(events).toMatchObject([{ type: 'message', key: 'my-key' }, { type: 'delete', thread, id: '7' }, { type: 'notice', thread }])
 })
 
+test('a sent message is in the chat before any log holds it', async () => {
+  const { base, post } = serve()
+  await post(`/api/chats/${thread}/messages`, { key: 'k', text: 'waiting for a session' })
+  const chat = await (await fetch(`${base}/api/chats/${thread}`)).json() as { messages: { text: string; key?: string }[] }
+  expect(chat.messages.map(m => [m.text, m.key])).toEqual([['waiting for a session', 'k']])
+  // Once a log holds it, the kept copy goes.
+  const pending = new Map([['1', said('1', 1)], ['2', said('2', 2)]])
+  const logged = () => ({ chat: () => ({ messages: [said('1', 1)], edits: [], deletes: [] }) })
+  expect(chatOf(thread, [record('a')], logged, undefined, pending).messages.map(m => m.id)).toEqual(['1', '2'])
+  expect([...pending.keys()]).toEqual(['2'])
+})
+
+test('a session replying in another chat is named, live and in that chat\'s history', async () => {
+  const theirs = 'web-00000000-0000-4000-8000-000000000010'
+  const mine = 'web-00000000-0000-4000-8000-000000000011'
+  // A guest: it has a record while it runs and no history entry ever.
+  registry.set('visitor-1', { sessionId: 'visitor-1', tmuxName: 'birch', engine: 'claude', claudeSessionId: 'visitor-conversation', threadId: theirs, sessionType: 'thread_guest' } as never)
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+  Object.assign(gateway, { page: web.page })
+  try {
+    expect(replyAuthor('visitor-1', theirs, 'a byline')).toEqual({ author: { who: 'other', name: 'birch' } })
+    registry.delete('visitor-1')
+    expect(replyAuthor('visitor-1', mine, undefined)).toEqual({ author: { who: 'session' } })
+    expect(sessionsOf(theirs).at(-1)).toMatchObject({ sessionId: 'visitor-1', claudeSessionId: 'visitor-conversation', visitor: true })
+    expect(sessionsOf(mine).filter(r => r.visitor).map(r => r.sessionId)).toEqual(['main'])
+    const chat = chatOf(theirs, sessionsOf(theirs).slice(-1), () => ({ chat: () => ({ messages: [said('9', 1)], edits: [], deletes: [] }) }))
+    expect(chat.messages[0]!.from).toEqual({ who: 'other', name: 'birch' })
+    // An id the thread's own session already holds stays its own.
+    const forked = chatOf(theirs, [record('own'), { ...record('birch'), visitor: true }], () => ({ chat: () => ({ messages: [said('9', 1)], edits: [], deletes: [] }) }))
+    expect(forked.messages[0]!.from).toEqual({ who: 'session' })
+  } finally {
+    Object.assign(gateway, { page: undefined })
+    registry.delete('visitor-1')
+  }
+})
+
+test('nobody rewrites the operator\'s words, live or in history', async () => {
+  const mine = { ...said('1', 1), from: { who: 'operator' as const } }
+  const chat = chatOf(thread, [record('a')], () => ({ chat: () => ({ messages: [mine, said('2', 2)], edits: [{ id: '1', text: 'forged' }], deletes: ['1'] }) }))
+  expect(chat.messages.map(m => m.text)).toEqual(['1', '2'])
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+  web.onMessage(async () => {})
+  const id = web.page.post(thread, 'mine', 'k')
+  await expect(web.edit(thread, id, 'forged')).rejects.toThrow('operator')
+  await expect(web.delete(thread, id)).rejects.toThrow('operator')
+})
+
+test('a chat is told to read again when its session ends a turn', () => {
+  const dir = join(claudeConfigDir(), 'sessions'), file = join(dir, 'web-turn.json')
+  mkdirSync(dir, { recursive: true })
+  const now = (status: string, statusUpdatedAt: number) => writeFileSync(file, JSON.stringify({ sessionId: 'c', status, statusUpdatedAt, pid: process.pid, tmux: `${mainTmux()}:@1.%1` }))
+  const seen = new Map<string, number>()
+  try {
+    now('idle', 1)
+    expect(endedTurns(seen)).toEqual([])
+    now('busy', 2)
+    expect(endedTurns(seen)).toEqual([])
+    now('idle', 3)
+    expect(endedTurns(seen)).toEqual([DEFAULT_SESSION_CHANNEL])
+    expect(endedTurns(seen)).toEqual([])
+  } finally { rmSync(file, { force: true }) }
+})
+
+test('a left conversation whose log is gone is said, though the session still runs', () => {
+  const chat = chatOf(thread, [{ ...record('acorn'), past: true }, record('acorn')], () => ({ chat: () => null }))
+  expect(chat.notices.map(n => n.text)).toEqual(['part of the history of acorn is gone'])
+})
+
+test('a need says which session it is from, though two share a name', () => {
+  const row = (sessionId: string, ask: string) => ({ sessionId, name: 'acorn', url: '', openLines: true, progress: { needsYou: [ask], at: at(1) } })
+  const needs = onYouOf([row('first', 'one'), row('second', 'two')], () => true, at(2)).onYou!.needs
+  expect(needs.map(n => [n.text, n.session!.sessionId])).toEqual([['one', 'first'], ['two', 'second']])
+})
+
+test('a crashed session on the board still has its chat', () => {
+  const crashed = 'web-00000000-0000-4000-8000-000000000012'
+  threadRegistry.recordSpawn(crashed, { topic: 't', respawnCount: 0, sessionId: 'gone-1', tmuxName: 'elm', originType: 'spawn', engine: 'claude', label: undefined })
+  try {
+    threadRegistry.closeHistoryEntry(crashed, { sessionId: 'gone-1', threadId: crashed, tmuxName: 'elm', engine: 'claude' } as never, 'died from crash')
+    expect(boardThreads()['gone-1']).toBe(crashed)
+  } finally { threadRegistry.delete(crashed) }
+})
+
 test('a session that could not start says why', async () => {
   const { post } = serve({ error: 'no claude on PATH' })
   const r = await post('/api/sessions', { key: 's', topic: 'x' })
@@ -222,7 +311,7 @@ describe('the reply tool', () => {
     ]
     Object.assign(gateway, { page: {} })
     try {
-      await executeTool('reply', { chat_id: '123456789012345678', text: 'done', progress: null }, 'main')
+      await executeTool('reply', { chat_id: DEFAULT_SESSION_CHANNEL, text: 'done', progress: null }, 'main')
     } finally {
       Object.assign(gateway, { page: undefined })
       for (const s of spies) s.mockRestore()

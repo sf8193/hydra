@@ -617,6 +617,11 @@ export class ClaudeEngine implements EngineAdapter {
     return path ? readChat(path, chatId) : null
   }
 
+  turnEndedAt(info: Pick<SessionInfo, 'tmuxName'>): number | undefined {
+    const status = readClaudeStatus(info.tmuxName)
+    return status && status.status !== 'busy' ? status.statusUpdatedAt : undefined
+  }
+
   conversationNow(info: Pick<SessionInfo, 'tmuxName'>): string | undefined {
     return readClaudeStatus(info.tmuxName)?.sessionId
   }

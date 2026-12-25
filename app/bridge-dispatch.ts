@@ -9,7 +9,7 @@ import { maxChunkLimit } from '../sessions/access.js'
 import { linesNote, quietSend, threadHolds, type Note } from '../infra/quiet-send.js'
 import { postNote } from './rolling-notes.js'
 import { sessionNotesMode } from '../infra/hydra-config.js'
-import { bylineFor, bylineRoom, partyOf } from './party.js'
+import { bylineFor, bylineRoom, partyOf, replyAuthor } from './party.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { beginMainHandoff } from './main-handoff.js'
 import { getSpecialist } from '../sessions/specialists.js'
@@ -320,7 +320,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         checkSendable(files, gateway.maxAttachments)
 
         // Outside its own thread the reply names its author, on its first message, so the name and the words land (or fail) together.
-        const byline = await bylineFor(callerSessionId ? registry.get(callerSessionId) : undefined, chat_id, id => gateway.getThreadUrl(id))
+        const byline = await bylineFor(callerSessionId ? registry.get(callerSessionId) : undefined, chat_id, id => gateway.getThreadUrl(id)), by = replyAuthor(callerSessionId, chat_id, byline)
 
         // The gateway shapes the text first (its pictures go beside the session's own files) and keeps any files it
         // made until this whole send, retries included, has settled.
@@ -336,7 +336,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
               const sent = await retrySend(() => gateway.send(chat_id, chunks[i], {
                 ...(i === 0 && all.length > 0 ? { files: all } : {}),
                 ...(shouldReplyTo ? { replyTo: reply_to } : {}),
-                ...(i === 0 && byline ? { byline } : {}), ...(gateway.page && { author: { who: 'session' } }),
+                ...(i === 0 && byline ? { byline } : {}), ...by,
               }))
               sentIds.push(sent.id)
             }

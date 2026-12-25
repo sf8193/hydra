@@ -608,6 +608,33 @@ describe('escalateWithCapture', () => {
     expect(escalations[0].text).not.toContain('fake pane content')
   })
 
+  // Guards: an answer a web page can't read from any log being sent to it as "read again", so it is never shown.
+  test.each([['claude', { author: 'in-log' }], ['codex', undefined]] as const)('a relayed %s answer is marked in-log only where hydra reads that engine\'s chats', async (engine, marked) => {
+    codexSession('sess-1', 'cedar', 'claude-abc')
+    testSessions.get('sess-1')!.engine = engine
+    fakeBridge('sess-1')
+    const opts: unknown[] = []
+    _setDeps({
+      registryGet: (id) => testSessions.get(id),
+      registryValues: () => testSessions.values(),
+      transportHas: (id) => connectedBridges.has(id),
+      occupancy: occupancyOf,
+      transportSendOrQueue: () => {}, gatewaySend: async () => ({ id: 'x' }), capturePaneScreenshot: async () => null, capturePaneText: async () => '',
+      safeSend: async (_channelId, _text, o) => { opts.push(o); return ['msg-1'] },
+      turnOutcome: turnOutcomeOver({
+        transcriptPathFor: () => '/fake/path.jsonl',
+        readConversationForensics: () => fakeForensics({ lastAssistantFullText: 'the answer', lastAssistantTs: new Date(T0 + 5000).toISOString() }),
+        getLastCodexMessage: () => null,
+        isCodexTurnComplete: () => true,
+      }),
+    })
+    notePendingReply('sess-1', meta(), T0)
+    noteActivityForSession('cedar', T0 + 1000)
+    armThenAdvance('cedar', T0 + 60_000)
+    await settle()
+    expect(opts).toEqual([marked])
+  })
+
   test('does NOT relay transcript text that predates the pending message (stale answer)', async () => {
     codexSession('sess-1', 'cedar', 'claude-abc')
     fakeBridge('sess-1')

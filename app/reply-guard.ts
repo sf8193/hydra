@@ -35,6 +35,7 @@ import { writeFileSync, unlinkSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { transport } from '../sessions/bridge-transport.js'
+import { resolveEngine } from '../sessions/engine-instances.js'
 import { registry } from '../sessions/registry.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import { gateway } from '../infra/config.js'
@@ -302,7 +303,7 @@ export function handleSilenceEvent(tmuxName: string, now: number = nowMs(), only
     process.stderr.write(`daemon: reply guard: ${name} silent on message ${p.messageId} in ${p.chatId}, escalating\n`)
     // Into the session's own thread, the escalation tells the operator: it waits on them until they write or the session replies.
     if (info && markAttention(info, p.chatId, now)) deps.persist?.()
-    void escalateWithCapture(name, p.chatId, p.user, p.messageId, mins, outcome)
+    void escalateWithCapture(name, p.chatId, p.user, p.messageId, mins, outcome, !!info && !!resolveEngine(info.engine).chat)
     pending.delete(key)
     silenceFirstSeenAt.delete(key)
     acted++
@@ -408,7 +409,7 @@ async function capturePaneScreenshot(tmuxName: string): Promise<string | null> {
 
 async function escalateWithCapture(
   tmuxName: string, chatId: string, user: string, messageId: string, mins: number,
-  outcome?: TurnOutcome,
+  outcome?: TurnOutcome, logged?: boolean,   // whether hydra reads this engine's chats from its logs
 ): Promise<void> {
   const why = deps.blockedReason?.(tmuxName)
   const header = why
@@ -428,7 +429,7 @@ async function escalateWithCapture(
   const lastText = outcome?.answer() ?? null
   if (lastText && lastText.trim()) {
     try {
-      await deps.safeSend(chatId, `⚠️ **${tmuxName}** has been silent for ~${mins}m on a message from ${user}. It answered in-transcript only — relaying its last response:\n\n${lastText}`, { author: 'in-log' })
+      await deps.safeSend(chatId, `⚠️ **${tmuxName}** has been silent for ~${mins}m on a message from ${user}. It answered in-transcript only — relaying its last response:\n\n${lastText}`, logged ? { author: 'in-log' } : undefined)
       return
     } catch (err) {
       process.stderr.write(`daemon: reply guard escalation transcript-text send failed: ${err}\n`)
