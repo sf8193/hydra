@@ -49,7 +49,8 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
       // A session still running with no log yet has said nothing.
       else if (!r.visitor && (!engine.chat || r.endedAt != null || r.past)) notice(`unread-${r.sessionId}-${r.claudeSessionId}`, r.startedAt, engine.chat ? `${r.past ? 'part of ' : ''}the history of ${r.tmuxName} is gone` : `the history of ${r.tmuxName} can't be shown: hydra can't read ${r.engine} chats`)
       // A visitor's work would read as the chat's own session's.
-      if (!r.visitor) for (const { running, ...a } of chat?.activity ?? []) if (!activity.has(a.id)) activity.set(a.id, { ...a, ...(running && live.has(r.claudeSessionId) && { running }) })
+      // A fork repeats its parent's lines and may add to a stretch, under the same id: the longer one is kept.
+      if (!r.visitor) for (const { running, ...a } of chat?.activity ?? []) if (a.to >= (activity.get(a.id)?.to ?? '')) activity.set(a.id, { ...a, ...(running && live.has(r.claudeSessionId) && { running }) })
       for (const m of chat?.messages ?? []) {
         if (r.visitor && m.from.who === 'session' && !supplied.has(m.id)) visiting.set(m.id, r.tmuxName)
         supplied.add(m.id)

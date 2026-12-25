@@ -40,6 +40,12 @@ describe('claude activity', () => {
   it('hides what looks like a secret, and keeps its name', () => {
     const lines = [said(0), bash(1, '1', 'API_TOKEN=abc123 gh x\nsecond line'), bash(1, '2', 'curl -H "Authorization: Bearer sk-9" u'),
       bash(1, '3', 'x --password hunter2 --token=t0p'), bash(1, '4', 'x', 'Set secret="two words" for the run'), bash(1, '5', `echo ${'a'.repeat(66)} KEY=abcdefghij`)]
+    const more = ['curl -d \'{"password":"abc"}\' u', 'curl -H "Authorization: ApiKey abc" redis://:pw@host https://abc@github.com', 'curl -H "PRIVATE-TOKEN: abc" u', '# only a comment']
+    expect(read([said(0), ...more.map((c, i) => bash(1, `m${i}`, c))])[0]!.did).toEqual(['curl -d \'{"password":…}\' u', 'curl -H "Authorization: ApiKey …" redis://…@host https://…@github.com', 'curl -H "PRIVATE-TOKEN: …" u', 'Ran a command'])
+    expect(read([said(0), bash(1, 't', 'x', 'Check token: expiry')])[0]!.did).toEqual(['Check token: expiry'])
+    const started = performance.now()
+    read([said(0), bash(1, 'big', `${'a'.repeat(100_000)} ${'-'.repeat(100_000)}`)])
+    expect(performance.now() - started).toBeLessThan(2000)   // the patterns once took minutes on one long word
     const bare = ['curl -H "x-api-key: abc" -u me:pw postgres://u:pw@host', 'gh auth login --with-token <<< ghp_abcdefgh1', 'echo sk-abcdefgh123 github_pat_1 xoxb-1 AKIAABCDEFGHIJKL', '# the key\n\ncurl u \\\n  -s']
     expect(read([said(0), ...bare.map((c, i) => bash(1, `b${i}`, c))])[0]!.did).toEqual(['curl -H "x-api-key: …" -u … postgres://…@host', 'gh auth login --with-token <<< …', 'echo … … … …', 'curl u'])
     const did = read(lines)[0]!.did
@@ -60,7 +66,7 @@ describe('claude activity', () => {
     const error = JSON.stringify({ type: 'assistant', timestamp: at(12), isApiErrorMessage: true, message: { content: [{ type: 'text', text: 'overloaded' }] } })
     const lines = [said(0), bash(1, 'a', 'x', 'Ran a'), over(2), wake, bash(11, 'b', 'y', 'Ran b'), error]
     expect(read(lines, false)).toEqual([{ id: 'a', from: at(0), to: at(12), ms: 4 * 60_000, did: ['Ran a', 'Ran b'] }])
-    expect(read([...lines, bash(40, 'c', 'z', 'Ran c'), done(41, 'c'), use(42, 'q', 'AskUserQuestion', {}), done(90, 'q'), over(91)])[0]).toMatchObject({ ms: (4 + 2) * 60_000, did: ['Ran a', 'Ran b', 'Ran c', 'Used AskUserQuestion'] })
+    expect(read([...lines, bash(40, 'c', 'z', 'Ran c'), done(41, 'c'), use(42, 'q', 'AskUserQuestion', {}), done(90, 'q'), over(91)])[0]).toMatchObject({ ms: (4 + 3) * 60_000, did: ['Ran a', 'Ran b', 'Ran c', 'Used AskUserQuestion'] })
   })
 
   // Guards: main's work for another chat shown under this one; a session's first turn, which names no chat, hidden.
@@ -79,6 +85,23 @@ describe('claude activity', () => {
     const lines = [said(0), bash(1, 'a', 'x', 'Mine'), queued, bash(3, 'b', 'y', 'Theirs')]
     expect(read(lines).map(a => a.did)).toEqual([['Mine']])
     expect(chatFrom([...lines, ...reply(4, '5')], '5').activity!.map(a => a.did)).toEqual([['Theirs']])
+  })
+
+  // Guards: a task's notice taking the turn to the session's own chat; a delivery queued between turns joining the last chat; a wake-up after an unfinished turn counting the gap.
+  it('keeps a turn\'s chat through a task notice, gives a queued delivery its own, and counts no gap before a wake-up', () => {
+    const queued = (min: number, chat: string) => JSON.stringify({ type: 'attachment', timestamp: at(min), uuid: `q${min}`, attachment: { type: 'queued_command', origin, prompt: `<channel source="x" chat_id="${chat}" message_id="q${min}" user="ann" user_id="77">\nmore\n</channel>` } })
+    const wake = JSON.stringify({ type: 'user', timestamp: at(30), isMeta: true, message: { content: 'wake' } })
+    expect(read([said(0, '5'), bash(1, 'a', 'x', 'Theirs'), prompt(2, 'task-notification'), bash(3, 'b', 'y', 'Still theirs'), over(4)])).toEqual([])
+    expect(read([said(0), bash(1, 'a', 'x', 'Mine'), over(2), queued(3, '5'), bash(4, 'b', 'y', 'Theirs'), over(5)]).map(a => a.did)).toEqual([['Mine']])
+    expect(read([said(0), bash(1, 'a', 'x', 'Ran a'), done(2, 'a'), wake, bash(31, 'b', 'y', 'Ran b'), done(32, 'b')])[0]!.ms).toBe((2 + 2) * 60_000)
+  })
+
+  // Guards: a fork's added work lost to its parent's shorter copy of the same stretch.
+  it('keeps the longer of two copies of a stretch', () => {
+    const record = { tmuxName: 's', engine: 'claude' as const, startedAt: 0, endedAt: 5 }
+    const short = [said(0), bash(1, 'a', 'x', 'Ran a')], long = [...short, bash(2, 'b', 'y', 'Ran b')]
+    const chat = chatOf('9', [{ ...record, sessionId: 'p', claudeSessionId: 'p' }, { ...record, sessionId: 'f', claudeSessionId: 'f' }], () => ({ chat: r => chatFrom(r.claudeSessionId === 'p' ? short : long, '9') }))
+    expect(chat.activity.map(a => a.did)).toEqual([['Ran a', 'Ran b']])
   })
 
   // Guards: a crashed or left conversation shown as still working for good, or a visitor's work read as the session's.

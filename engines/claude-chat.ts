@@ -50,8 +50,7 @@ function delivery(line: Line): { meta: Record<string, string>; raw: string; head
 }
 
 /** A message delivered to the session: a user line between turns, a queued_command attachment mid-turn. `person`: no session wrote it. */
-function received(line: Line): { message: ChatMessage; chat: string | undefined; person: boolean } | null {
-  const got = delivery(line)
+function received(line: Line, got: ReturnType<typeof delivery>): { message: ChatMessage; chat: string | undefined; person: boolean } | null {
   if (!got) return null
   const { meta, raw } = got
   const from = authorOf(meta)
@@ -78,7 +77,6 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
   const out: SessionChat = { messages: [], edits: [], deletes: [] }
   const work = activityOf(chat, own)
   const steps = new Map<string, Step>()
-  const asked = new Set<string>()   // questions the operator is waited on for: not work
   const pending: Record<string, Call> = {}
   // The turn so far, as this chat sees it.
   let person = false, unanswered = false, replied = false, ended = false
@@ -91,17 +89,23 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
     // A prompt after a turn ended starts the next one; a tool's result does not.
     const prompt = line.type === 'user' && !(Array.isArray(line.message?.content) && line.message.content.some((b: Block) => b?.type === 'tool_result'))
     if (ended && prompt) newTurn()
-    const got = received(line)
+    const sent = delivery(line)
+    const got = received(line, sent)
     const at = line.timestamp ?? ''
     if (got?.chat === chat) work.cut(at)
     if (line.type === 'user' && textOf(line.message?.content).startsWith('[Request interrupted')) { work.end(); newTurn(); continue }
-    // A delivery or a typed prompt starts a turn, even after one the log never ended: the wait in between is not work. hydra's own
-    // wake-ups and nudges (meta lines) go on with the turn before them, in its chat.
-    const chatId = delivery(line)?.meta.chat_id
+    // A delivery or a typed prompt starts a turn. Every other prompt line (a wake-up, a nudge, a task's notice, a compaction) goes on
+    // with the turn before it, in its chat. Either way the wait before the line is not work, though the log never ended a turn.
+    const chatId = sent?.meta.chat_id
+    const typed = !line.isMeta && !line.isCompactSummary && (line.origin?.kind ?? 'human') === 'human'
     if (prompt && at) {
-      if (chatId !== undefined || !(line.isMeta || line.isCompactSummary)) work.start(at, chatId)
-      else if (!work.running()) work.resume(at)
-    } else if (chatId !== undefined) work.moved(at, chatId)
+      if (chatId !== undefined || typed) work.start(at, chatId)
+      else work.resume(at)
+    } else if (chatId !== undefined) {
+      // Arrived while queued: between turns it starts one; within one only a message, not a reaction or a notice, moves the work.
+      if (!work.running()) work.start(at, chatId)
+      else if (got?.chat) work.moved(at, got.chat)
+    }
     if (got) {
       if (got.chat === chat) { out.messages.push(got.message); if (got.person) person = unanswered = true }
       continue
@@ -127,9 +131,9 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
         if (tool && block.input) pending[block.id] = { tool, input: block.input }
         const step = stepOf(block.name ?? '', block.input ?? {})
         if (step && !steps.has(block.id)) { steps.set(block.id, step); work.step(block.id, step, at) }
-        if (block.name === 'AskUserQuestion') { asked.add(block.id); work.end() }
+        if (block.name === 'AskUserQuestion' || block.name === 'ExitPlanMode') work.asked(block.id, at)
       } else if (line.type === 'user' && block?.type === 'tool_result' && block.tool_use_id) {
-        if (asked.delete(block.tool_use_id)) work.resume(at)
+        work.answered(block.tool_use_id, at)
         const step = steps.get(block.tool_use_id)
         if (step) finished(step, !!block.is_error, textOf(block.content))
         const call = pending[block.tool_use_id]

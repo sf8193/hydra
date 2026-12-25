@@ -11,9 +11,10 @@ const HYDRA = `mcp__${BRIDGE_MCP_SERVER_KEY.replaceAll(':', '_')}__`
 const NOT_WORK = new Set(['reply', 'edit_message', 'delete_message', 'react', 'set_description', 'set_progress', 'fetch_messages'])
 
 // What follows one of these names looks like a secret. The name stays, so the line still says what was done.
-const NAMED = /((?:TOKEN|KEY|SECRET|PASSWORD)=|--[\w-]*(?:token|password|secret|key)(?:=|\s+)(?:<<<\s*)?|[\w-]*(?:api-key|token):\s*|Authorization:\s*(?:(?:Bearer|Basic|token)\s+)?|Bearer\s+|(?:-u|--user)\s+(?=[^\s:]+:))("[^"]*"|'[^']*'|[^\s"']+)/gi
+// No unbounded repeat leads a pattern: on one long word that takes the daemon minutes.
+const NAMED = /((?:TOKEN|KEY|SECRET|PASSWORD)=|--[\w-]{0,40}(?:token|password|secret|key)(?:=|\s+)(?:<<<\s*)?|(?:api-key|-token):\s*|(?:password|token|secret|key)\\?["']\s*:\s*|Authorization:\s*(?:[A-Za-z]+\s+)?|Bearer\s+|(?:-u|--user)\s+(?=[^\s:]+:))("[^"]*"|'[^']*'|[^\s"']+)/gi
 /** A password in an address, and tokens known by how they start. */
-const BARE = /(?<=:\/\/)[^/\s"'@]+:[^/\s"'@]+(?=@)|\b(?:sk-[\w-]{8,}|gh[pousr]_\w{8,}|github_pat_\w+|xox[a-z]-[\w-]+|AKIA[0-9A-Z]{12,})/g
+const BARE = /(?<=:\/\/)[^/\s"'@]+(?=@)|\b(?:sk-[\w-]{8,}|gh[pousr]_\w{8,}|github_pat_\w+|xox[a-z]-[\w-]+|AKIA[0-9A-Z]{12,})/g
 const hide = (text: string): string => text.replace(NAMED, '$1…').replace(BARE, '…')
 /** A command's first line that says something: not a comment, and without the backslash that carries it on. */
 const firstLine = (command: string): string => (command.split('\n').find(l => !/^\s*(#|$)/.test(l)) ?? '').replace(/\s*\\$/, '')
@@ -33,7 +34,7 @@ export function stepOf(name: string, input: Input): Step | null {
   }
   if (name === 'ToolSearch') return null
   // Hidden before it is cut, so a cut cannot leave a part of a secret with nothing to know it by.
-  if (name === 'Bash') return said(word(input.description) || firstLine(word(input.command)).slice(0, MAX_COMMAND))
+  if (name === 'Bash') return said(word(input.description) || firstLine(word(input.command)).slice(0, MAX_COMMAND) || 'Ran a command')
   if (name === 'Read') return fileStep('Read')
   if (name === 'Edit' || name === 'Write') return fileStep('Changed')
   if (name === 'Agent') return said(`Started a helper: ${word(input.description)}`)
@@ -51,6 +52,7 @@ export function stepOf(name: string, input: Input): Step | null {
 /** The same step once its result is in. */
 export function finished(step: Step, failed: boolean, result: string): void {
   if (failed) step.failed = true
+  if (failed && step.key === 'spawn') step.line = 'Starting a session'
   const started = step.key === 'spawn' && /^session spawned \(name: ([^,)]+)/.exec(result)?.[1]
   if (started) Object.assign(step, { key: `spawn ${started}`, line: `Started ${started}` })
 }
@@ -71,7 +73,7 @@ function fold(steps: readonly Step[]): string[] {
 
 /** `named`: the chat the delivery that started the turn names. */
 type Turn = { named?: string; replied: Set<string>; /** Only a reply says whose it is. */ byReply?: true }
-type Span = { turn: Turn; since: string; until: string; steps: Map<string, Step> }
+type Span = { turn: Turn; since: string; until: string; /** ms of it spent waiting on the operator. */ waited: number; steps: Map<string, Step> }
 
 /**
  * Follows a log's turns and cuts their work where a message of `chat` appears. `own`: the log is of a session whose own chat this is, so
@@ -83,17 +85,27 @@ export function activityOf(chat: string, own: boolean) {
   let turn: Turn | undefined   // absent between turns
   let last: Turn | undefined
   const close = () => { if (span?.steps.size) items.push(span); span = undefined }
-  const open = (at: string) => { span = { turn: turn!, since: at, until: at, steps: new Map() } }
+  const open = (at: string) => { span = { turn: turn!, since: at, until: at, waited: 0, steps: new Map() } }
   const mine = (t: Turn) => (t.named !== undefined ? t.named === chat : t.replied.has(chat) || (own && !t.byReply && t.replied.size === 0))
   const begin = (at: string, next: Turn) => { close(); turn = last = next; open(at) }
-  /** The turn before goes on: the same chat. */
-  const resume = (at: string) => begin(at, { ...last, replied: new Set(last?.replied) })
+  /** The turn goes on, or the one before it does, in its chat. */
+  const resume = (at: string) => { if (!turn) return begin(at, { ...last, replied: new Set(last?.replied) }); close(); open(at) }
+  const questions = new Map<string, string>()   // asked of the operator and not answered: when
   return {
     resume,
     running: (): boolean => turn !== undefined,
     start(at: string, named: string | undefined): void { begin(at, { named, replied: new Set() }) },
     /** A message from another chat reached the turn: what it does next is that chat's, or whichever it replies to. */
-    moved(at: string, to: string): void { if (turn && to !== (turn.named ?? (own ? chat : undefined))) begin(at, { replied: new Set(), byReply: true }) },
+    moved(at: string, to: string): void {
+      if (to === chat) begin(at, { named: chat, replied: new Set() })
+      else if (to !== (turn!.named ?? (own ? chat : undefined))) begin(at, { replied: new Set(), byReply: true })
+    },
+    asked(id: string, at: string): void { questions.set(id, at) },
+    answered(id: string, at: string): void {
+      const since = questions.get(id)
+      if (since !== undefined && span) span.waited += Date.parse(at) - Date.parse(since)
+      questions.delete(id)
+    },
     end(): void { close(); turn = undefined },
     line(at: string): void { if (span) span.until = at },
     // A call after a turn ended on an API error, and was retried, goes on with it.
@@ -111,9 +123,9 @@ export function activityOf(chat: string, own: boolean) {
           const did = fold(steps.map(([, step]) => step))
           out.push({
             id: steps[0]![0], from: spans[0]!.since, to: spans.at(-1)!.until,
-            ms: spans.reduce((sum, s) => sum + Date.parse(s.until) - Date.parse(s.since), 0),
+            ms: spans.reduce((sum, s) => sum + Date.parse(s.until) - Date.parse(s.since) - s.waited, 0),
             did: did.slice(0, MAX_STEPS), ...(did.length > MAX_STEPS && { more: did.length - MAX_STEPS }),
-            ...(running && spans.includes(running) && { running: true as const }),
+            ...(running && !questions.size && spans.includes(running) && { running: true as const }),
           })
         }
         spans = []
