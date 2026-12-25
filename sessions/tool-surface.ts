@@ -83,7 +83,7 @@ const LEGIBILITY_TOOLS: readonly SessionTool[] = UNIVERSAL_TOOLS.filter(t => LEG
 const usesModLegibilityReporter = (sessionId: string): boolean =>
   legibilityGateEnabled() && engineProfile(registry.get(sessionId)?.engine)?.runsHydraMod === true
 
-/** The thread's own session only, never a restricted or confined one, and only where the operator alone is heard or the channel opts in: terminal text was never written for others. */
+/** The thread's own session only, never a restricted or confined one, and only where the operator alone is heard (terminal text was never written for others), unless the channel opts in. */
 const reportsUnposted = (sessionId: string): boolean => {
   const info = registry.get(sessionId)
   const thread = info && threadRegistry.get(info.threadId)

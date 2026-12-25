@@ -84,7 +84,7 @@ Tell the user the usual way is simpler: as the operator, **tag the bot in that
 channel**; it writes this table itself and runs the message's command.
 
 **`channel rm <channelId>`** — delete that channel's `[places."discord:<channelId>".access]`
-table (and its `thread_reply` line, if the same place has one). The bot then drops
+table (and its `thread_reply` and `latest_status` lines, if the same place has them). The bot then drops
 everything there.
 
 **`allow-in <channelId> <person ids…>` / `open <channelId>`** — set that channel's

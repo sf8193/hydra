@@ -63,7 +63,7 @@ export function buildSessionInstructions(opts: SessionInstructionsOptions): stri
 
   if (tools.has('reply')) {
     paragraphs.push(
-      'The sender reads chat, not this session. Anything you want them to see must go through the reply tool — your transcript output is not a reply. Where latest status is on, unposted text may show as a quiet status that they may not read and that others in the channel may.',
+      'The sender reads chat, not this session. Anything you want them to see must go through the reply tool — your transcript output is not a reply. Where latest status is on, unposted text may show as a quiet status. The sender may not read it, and others in the channel can.',
     )
   }
 
