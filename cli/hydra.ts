@@ -44,7 +44,7 @@ const BIND_REQUEST_TIMEOUT_MS = 120_000
 const USAGE = `hydra — manage hydra daemons and sessions
 
 Setup:
-  hydra init [discord|slack]           Guided first-time setup (tokens, operator pairing, .env, hydra.toml, install); asks for the platform on a terminal when omitted
+  hydra init [discord|slack]           Guided setup. On a terminal, asks for the platform if omitted and offers to reuse saved settings
     --name <bot>                       Bot name for the Slack manifest
     --cwd <path>                       Working directory for spawned sessions
     --config-dir <path>                Claude config dir (default: ~/.claude)

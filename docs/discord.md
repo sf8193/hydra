@@ -9,7 +9,9 @@ bun install
 bun cli/hydra.ts init discord
 ```
 
-`hydra init discord` verifies your bot token live, prints a ready-made invite link, pairs you as operator via a 6-digit DM code (or a pasted user ID), and writes `.env` and `hydra.toml`. It offers to sign Claude in, marks Claude's first-run screens done, installs the bridge plugin and runs `hydra preflight discord`. If setup stopped after saving your settings, fix any preflight `✗` and retry with `bun cli/hydra.ts install discord`.
+`hydra init discord` verifies your bot token live, prints a ready-made invite link, pairs you as operator via a 6-digit DM code (or a pasted user ID), and writes `.env` and `hydra.toml`. It offers to sign Claude in, marks Claude's first-run screens done, installs the bridge plugin and runs `hydra preflight discord`.
+
+**Interrupted setup:** If both files were saved, fix any preflight `✗`, rerun `bun cli/hydra.ts init discord` and answer `y` to [reuse your settings](../README.md#resume-setup). You can skip pairing.
 
 The watchdog starts Hydra automatically via launchd on macOS or a [systemd user timer on Linux](../README.md#linux-startup). If setup reports manual startup, run:
 

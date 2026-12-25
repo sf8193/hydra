@@ -1,5 +1,5 @@
 // `hydra init [discord|slack] [--name <bot>] [--cwd <dir>] [--config-dir <dir>] [--operator <id>]`
-// Guided first-time setup: validates tokens live, builds the Slack manifest URL or Discord invite link,
+// Guided setup: offers to reuse saved settings, otherwise validates tokens live, builds the Slack manifest URL or Discord invite link,
 // finds the operator (Slack: the config token's owner or a pasted member ID; Discord: pasted ID or a 6-digit DM code), writes .env + hydra.toml,
 // and runs `hydra install` (bridge plugin + watchdog + CLI link + preflight).
 
@@ -137,6 +137,7 @@ export class InputClosedError extends Error {
 }
 
 export type InitIO = {
+  isTTY: boolean
   ask: (prompt: string, opts?: { secret?: boolean }) => Promise<string>
   close: () => void
   log: (line: string) => void
@@ -223,6 +224,7 @@ function defaultIO(platform: InitPlatform): InitIO {
     }
   })
   return {
+    isTTY,
     ask: async (q, opts) => {
       if (queued.length > 0) {
         process.stdout.write(q)
@@ -322,16 +324,25 @@ export async function initPlatform(
     return fail('config directory must be a single-line path without single quotes')
   }
 
-  for (const file of ['.env', 'hydra.toml']) {
-    const p = join(stateDir, file)
-    if (lstatSync(p, { throwIfNoEntry: false })) {
-      return fail(`${p} already exists — if both .env and hydra.toml are ready, run \`bun cli/hydra.ts install ${platform}\` to finish setup with your existing settings`)
-    }
+  const envPath = join(stateDir, '.env')
+  const tomlPath = join(stateDir, 'hydra.toml')
+  const savedFiles: string[] = []
+  for (const path of [envPath, tomlPath]) {
+    const file = lstatSync(path, { throwIfNoEntry: false })
+    if (!file) continue
+    if (!file.isFile()) return fail(`${path} already exists and is not a regular file`)
+    savedFiles.push(path)
   }
+  if (savedFiles.length === 1) {
+    const missing = savedFiles[0] === envPath ? 'hydra.toml' : '.env'
+    return fail(`${savedFiles[0]} already exists — restore ${missing} and rerun \`hydra init ${platform}\``)
+  }
+  const saved = savedFiles.length === 2
   for (const file of io.watchdogPaths) {
-    if (lstatSync(file, { throwIfNoEntry: false })) return fail(`${file} already exists — run \`hydra uninstall ${platform}\` first to start over`)
+    const existing = lstatSync(file, { throwIfNoEntry: false })
+    if (existing && (!saved || !existing.isFile())) return fail(`${file} already exists — run \`hydra uninstall ${platform}\` first to start over`)
   }
-  if (io.daemonRunning()) {
+  if (!saved && io.daemonRunning()) {
     return fail(`${platform}-daemon is already running — stop it with \`hydra down ${platform}\` first`)
   }
 
@@ -341,6 +352,22 @@ export async function initPlatform(
   let cwd: string
 
   try {
+    if (saved) {
+      // A piped first-run script starts with a bot name or token.
+      if (!io.isTTY) return fail(`settings already exist — run \`bun cli/hydra.ts install ${platform}\` for unattended setup`)
+      io.log(`Found .env and hydra.toml in ${stateDir}.`)
+      if (Object.keys(opts).length) io.log('First-time setup flags will be ignored.')
+      io.log('This installs the bridge and CLI, runs preflight and enables the watchdog where available. Hydra may start automatically.')
+      const answer = await io.ask(`Install with the saved ${platform} settings? [y/N]: `)
+      io.close()
+      if (io.signal?.aborted || !/^y(es)?$/i.test(answer.trim())) {
+        io.log('Setup cancelled. Your saved settings are unchanged.')
+        return 1
+      }
+      await io.installWatchdog(platform, {})
+      return 0
+    }
+
     if (platform === 'slack') {
       const suggested = io.defaultBotName()
       const botName = opts.name || await io.ask(`Bot name (unique in your Slack workspace) [${suggested}]: `) || suggested
@@ -448,8 +475,6 @@ export async function initPlatform(
   }
 
   const toml = hydraToml(platform, userId)
-  const envPath = join(stateDir, '.env')
-  const tomlPath = join(stateDir, 'hydra.toml')
   try {
     mkdirSync(stateDir, { recursive: true, mode: 0o700 })
     writeFileSync(envPath, envFile(platform, tokens, cwd, opts.configDir ? configDir : undefined), { mode: 0o600, flag: 'wx' })
@@ -484,14 +509,14 @@ export async function initPlatform(
   try { await ensureChannelsEnabled(asked); await ensureClaudeSignedIn(asked, configDir); await ensureEnginesSignedIn(asked) } catch (err) {
     if (!(err instanceof InputClosedError)) throw err
     io.close()
-    io.error(`stopped at a setup question; ${envPath} and ${tomlPath} are written. Run \`bun cli/hydra.ts install ${platform}\` to finish (it installs the bridge plugin).`)
+    io.error(`stopped at a setup question; ${envPath} and ${tomlPath} are written. Rerun \`bun cli/hydra.ts init ${platform}\` to finish with your saved settings.`)
     return 1
   }
   io.close()
 
   // Print before installWatchdog, because lifecyclePreflight exits non-zero on a fresh machine (e.g. Claude login/onboarding not done yet).
   io.log(`\nRunning install + preflight next. A failed preflight is normal on a fresh machine (e.g. Claude login/onboarding).`)
-  io.log(`Once hydra starts, DM ${botLabel}. If preflight shows ✗, fix those and run \`bun cli/hydra.ts install ${platform}\` to retry with your saved settings.\n`)
+  io.log(`Once hydra starts, DM ${botLabel}. If preflight shows ✗, fix those and rerun \`bun cli/hydra.ts init ${platform}\` to retry with your saved settings.\n`)
   await io.installWatchdog(platform, { cwd, ...(opts.configDir ? { configDir } : {}) })
   return 0
 }
