@@ -3,29 +3,56 @@
 import { getWatchesBySession } from '../connectors/github/pr-watch.js'
 import type { CheckStatusType } from '../connectors/github/pr-checks.js'
 import { boardLinks } from '../infra/artifacts.js'
+import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
-import { resolveEngine } from '../sessions/engine-instances.js'
-import { occupied } from '../sessions/occupancy.js'
-import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
-import { occupancy } from '../sessions/session-reachability.js'
+import { claudeEngine, resolveEngine } from '../sessions/engine-instances.js'
+import { mainAlive, mainStartedAt, mainSubject, mainTmux } from '../sessions/main.js'
+import { threadRegistry } from '../sessions/registry.js'
+import { liveOccupant } from '../sessions/session-reachability.js'
+import { LOCAL_HOST, type Host, type PaneTarget } from '../shared/host-protocol.js'
 import type { PanelResponse, ScreenResponse } from '../shared/web-api.js'
 
 const CHECK_STATE: Record<CheckStatusType, string | undefined> = { success: 'checks passed', failure: 'checks failed', pending: 'checks running', unknown: undefined }
 
-/** The session the thread is bound to while anything of it runs: starting and not connected included, when its terminal says why. */
-function running(thread: string): SessionInfo | undefined {
-  const session = registry.get(registry.getByThread(thread) ?? '')
-  return session && occupied(occupancy(session)) ? session : undefined
+/** What runs in a chat: where its terminal is, and what hydra knows of it, asked only by the panel. */
+type Running = {
+  host: Host
+  pane: PaneTarget
+  facts(): { sessionId: string; startedAt: number; memory?: number; artifacts?: string[]; contextLinks?: string[] }
+}
+
+/** Main, which has no record, or the session the thread is bound to while anything of it runs: one starting or not connected included, when its terminal says why. */
+function running(thread: string): Running | undefined {
+  if (thread === DEFAULT_SESSION_CHANNEL) return mainAlive() ? {
+    host: hosts.local,
+    pane: { tmuxName: mainTmux() },
+    facts: () => ({ sessionId: 'main', startedAt: mainStartedAt(), memory: claudeEngine.usage(mainSubject())?.percent }),
+  } : undefined
+  const s = liveOccupant(thread)
+  if (!s) return undefined
+  const engine = resolveEngine(s.engine)
+  return {
+    host: hosts.of(s),
+    pane: { tmuxName: s.tmuxName, window: engine.window },
+    facts: () => ({
+      sessionId: s.sessionId,
+      startedAt: threadRegistry.get(thread)?.sessionHistory[0]?.startedAt ?? s.createdAt,
+      // usage() reads this machine's tmux, synchronously: not asked of a session on another one.
+      memory: (s.host ?? LOCAL_HOST) === LOCAL_HOST ? engine.usage(s)?.percent : undefined,
+      artifacts: s.artifacts,
+      contextLinks: s.contextLinks,
+    }),
+  }
 }
 
 export function panelOf(thread: string): PanelResponse | undefined {
-  const s = running(thread)
-  if (!s) return undefined
-  const memory = resolveEngine(s.engine).usage(s)?.percent
+  const facts = running(thread)?.facts()
+  if (!facts) return undefined
+  const { sessionId, startedAt, memory, artifacts = [], contextLinks = [] } = facts
   // Every link: one left out without a word looks like it does not exist.
-  const links = boardLinks({ watches: getWatchesBySession(s.sessionId), artifacts: s.artifacts ?? [], contextLinks: s.contextLinks ?? [], max: Infinity })
+  const links = boardLinks({ watches: getWatchesBySession(sessionId), artifacts, contextLinks, max: Infinity })
   return {
-    startedAt: threadRegistry.get(thread)?.sessionHistory[0]?.startedAt ?? s.createdAt,
+    startedAt,
     ...(memory !== undefined && { memory }),
     links: links.flatMap(link => {
       if (!('url' in link)) return []   // a Slack channel has no address
@@ -38,11 +65,11 @@ export function panelOf(thread: string): PanelResponse | undefined {
 
 /** The terminal as it is now; `unread` when a session runs and its pane cannot be read; undefined when nothing runs. */
 export async function screenOf(thread: string): Promise<ScreenResponse | { unread: string } | undefined> {
-  const s = running(thread)
-  if (!s) return undefined
+  const at = running(thread)
+  if (!at) return undefined
   try {
     // Not the engine's surface(): that one may start a terminal, and this is read once a second.
-    return { text: await hosts.of(s).screen({ tmuxName: s.tmuxName, window: resolveEngine(s.engine).window }, { ansi: true }) }
+    return { text: await at.host.screen(at.pane, { ansi: true, exact: true }) }
   } catch (err) {
     return { unread: `the terminal could not be read: ${err instanceof Error ? err.message : err}` }
   }

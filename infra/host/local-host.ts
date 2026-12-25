@@ -97,7 +97,7 @@ export class LocalHost implements Host {
 
   /** A pane's text as tmux prints it (callers trim); `lines` unset or 0 is the visible screen. Rejects when tmux fails or does not answer in time. */
   screen(target: PaneTarget, opts: ScreenOpts = {}): Promise<string> {
-    const pane = paneName(target)
+    const pane = opts.exact ? `=${target.tmuxName}:${target.window ?? ''}` : paneName(target)   // tmux matches a bare name by prefix
     return tmuxAsync(
       ['capture-pane', '-t', pane, ...(opts.ansi ? ['-e'] : []), '-p', ...(opts.joinWrapped ? ['-J'] : []), ...(opts.lines ? ['-S', `-${opts.lines}`] : [])],
       SCREEN_TIMEOUT_MS,

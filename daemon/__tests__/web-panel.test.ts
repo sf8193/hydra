@@ -4,9 +4,13 @@ import { panelOf, screenOf } from '../../app/web-panel.js'
 import { liveDeps, startWebServer } from '../../app/web-server.js'
 import { _setWatchForTesting, unwatchBySession } from '../../connectors/github/pr-watch.js'
 import { WebGateway } from '../../gateways/web.js'
+import { DEFAULT_SESSION_CHANNEL } from '../../infra/config.js'
 import { hosts } from '../../infra/host/pool.js'
+import { claudeEngine } from '../../sessions/engine-instances.js'
+import { mainTmux } from '../../sessions/main.js'
 import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
+import { withFakeTmux } from './fake-tmux.js'
 import { fakeAdapter } from './test-harness.js'
 import './arm-gate.js'
 
@@ -52,9 +56,30 @@ test('the screen is the running session\'s pane with its colours: 404 with none 
     seed('alive')   // running, never connected: starting or stuck, the terminal is what says why
     screen.mockResolvedValue('\x1b[31mred')
     expect(await get('screen')).toEqual([200, { text: '\x1b[31mred' }])
-    expect(screen.mock.calls[0]).toEqual([{ tmuxName: 'wp', window: undefined }, { ansi: true }])
+    expect(screen.mock.calls[0]).toEqual([{ tmuxName: 'wp', window: undefined }, { ansi: true, exact: true }])
     screen.mockRejectedValue(new Error('tmux timed out'))
     expect(await get('screen')).toEqual([503, { error: 'the terminal could not be read: tmux timed out' }])
   } finally { server.stop() }
   expect(await screenOf('web-nobody')).toBeUndefined()
+})
+
+// Guards: a Codex chat showed its anchor window, and main's chat said nothing was running.
+test('a Codex session is read from its chat window, and main\'s chat reads main', async () => {
+  screen.mockResolvedValue('x')
+  seed('alive', { engine: 'codex' })
+  await screenOf(THREAD)
+  const alive = spyOn(claudeEngine, 'liveness').mockReturnValue('alive')
+  try { await screenOf(DEFAULT_SESSION_CHANNEL) } finally { alive.mockRestore() }
+  expect(screen.mock.calls.map(c => c[0])).toEqual([{ tmuxName: 'wp', window: 'hydra-chat' }, { tmuxName: mainTmux() }])
+})
+
+// Guards: with only `goat-2` running, the screen of `goat` showed goat-2's terminal.
+test('an exact screen read never matches a session by the start of its name', async () => {
+  screen.mockRestore()
+  const tmux = withFakeTmux()
+  try {
+    await hosts.local.screen({ tmuxName: 'goat' }, { exact: true }).catch(() => {})
+    await hosts.local.screen({ tmuxName: 'goat', window: 'w' }, { exact: true }).catch(() => {})
+    expect(tmux.calls().filter(c => c.includes('capture-pane')).map(String)).toEqual([expect.stringContaining('=goat:'), expect.stringContaining('=goat:w')])
+  } finally { tmux.restore() }
 })

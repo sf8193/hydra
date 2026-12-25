@@ -281,7 +281,7 @@ export class CodexEngineAdapter implements EngineAdapter {
   async peek(info: SessionInfo, lines: number = 50): Promise<string> {
     const host = hosts.of(info)
     try {
-      return (await host.screen({ tmuxName: info.tmuxName, window: 'hydra-chat' }, { lines })).trimEnd()
+      return (await host.screen({ tmuxName: info.tmuxName, window: this.window }, { lines })).trimEnd()
     } catch {
       // Fall back to main pane if hydra-chat window doesn't exist
       try {
@@ -297,7 +297,7 @@ export class CodexEngineAdapter implements EngineAdapter {
     }
     // Fall back to pane-capture approach
     try {
-      const pane = tmuxSync(['capture-pane', '-t', `${info.tmuxName}:hydra-chat`, '-p'])
+      const pane = tmuxSync(['capture-pane', '-t', `${info.tmuxName}:${this.window}`, '-p'])
       const percent = parseContextPercent(pane)
       if (percent === null) return null
       return { usedTokens: 0, contextWindow: 0, percent }
@@ -305,7 +305,7 @@ export class CodexEngineAdapter implements EngineAdapter {
   }
 
   surface(info: SessionInfo): string | null {
-    const target = `${info.tmuxName}:hydra-chat`
+    const target = `${info.tmuxName}:${this.window}`
     if (!info.codexThreadId) return null
     try {
       // A remote Codex TUI can take its tmux session down when the attached turn
@@ -318,14 +318,14 @@ export class CodexEngineAdapter implements EngineAdapter {
         process.stderr.write(`daemon: codex adapter recreated tmux container for ${info.tmuxName}\n`)
       }
       const windows = tmuxSync(['list-windows', '-t', info.tmuxName, '-F', '#{window_name}'])
-      if (windows.split('\n').includes('hydra-chat')) return target
+      if (windows.split('\n').includes(this.window)) return target
       // Never start a TUI against a dead server; the anchor alone would let this through.
       if (!this.engine.isConnected(info.sessionId)) return null
       const homeName = info.codexHomeName ?? info.tmuxName
       const codexHome = codexHomeDirFn(homeName)
       const socket = codexSocketPath(homeName)
       const command = `export CODEX_HOME=${shq(codexHome)} && codex resume ${shq(info.codexThreadId)} --remote ${shq(`unix://${socket}`)}`
-      tmuxSync(['new-window', '-n', 'hydra-chat', '-t', info.tmuxName, command])
+      tmuxSync(['new-window', '-n', this.window, '-t', info.tmuxName, command])
       process.stderr.write(`daemon: codex adapter recreated TUI for ${info.tmuxName}\n`)
       return target
     } catch (err) {
@@ -335,7 +335,7 @@ export class CodexEngineAdapter implements EngineAdapter {
   }
 
   async sendKeys(info: SessionInfo, keys: string, opts?: { raw?: boolean; trailingKey?: string }): Promise<{ queued: boolean }> {
-    const pane = { tmuxName: info.tmuxName, window: 'hydra-chat' }
+    const pane = { tmuxName: info.tmuxName, window: this.window }
     // Codex is pinned to the local host: `pinned.ready` is a function and cannot cross to another machine.
     await hosts.local.interact(pane, opts?.raw
       ? { kind: 'keys', keys: keys.split(/\s+/) }
@@ -372,7 +372,7 @@ export class CodexEngineAdapter implements EngineAdapter {
       await this.engine.interruptActiveTurn(info.sessionId)
       return
     }
-    await hosts.of(info).interact({ tmuxName: info.tmuxName, window: 'hydra-chat' }, { kind: 'interrupt' })
+    await hosts.of(info).interact({ tmuxName: info.tmuxName, window: this.window }, { kind: 'interrupt' })
   }
 
   detectBlockingState(_info: SessionInfo, _tailText: string): BlockingState | null {
