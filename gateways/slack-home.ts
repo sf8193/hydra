@@ -45,24 +45,27 @@ const directText = (l: BoardItemLink, act?: Act): string => ` · ${linkFace(l, t
 const actLabel = (act?: Act): string => { const f = actFace(act, ''); return f ? `*${f.label}* ` : '' }
 const moveText = (move: string, moveUrl?: string, mark?: string): string => moveUrl ? `<${url(moveUrl)}|${esc(move)}>${mark ? ` ${mark}` : ''}` : esc(move)
 
-/** An item on one line, its fields in the order of the module's `line` (the default: "• KEY Name `phase` · the move · ⚠ 2d · PR #12 ✓ · 🐸 frog"), then under it what its builder holds open. */
+/** An item on one line, its fields in the order of the module's `line` (the default: "• KEY Name `phase` · the move · ⚠ 2d · PR #12 ✓ · 🐸 frog"), then under it its wait/meanwhile and what its builder holds open. */
 function itemLine(i: BoardItem, kind: OverviewGroup['kind'], line: readonly ItemField[]): string {
   const links = (i.links ?? []).map(l => `${linkFace(l, false, t => `<${url(l.url)}|${esc(t)}>`)}${l.mark ? ` ${l.mark}` : ''}`).join(' · ')
+  const builder = i.notStarted ? (i.chip ? `no builder yet · ${chipText(i.chip)}` : 'no builder yet') : i.chip ? chipText(i.chip) : undefined
   const text = fieldLine(line, {
     ...(i.derived ? {} : { key: i.url ? `<${url(i.url)}|${esc(i.key)}>` : `*${esc(i.key)}*`, ...(i.name ? { name: esc(i.name) } : {}), ...tagPart(i) }),
     ...(kind === 'others' && typeof i.holder === 'object' ? { holder: `*${esc(i.holder.external)}*` } : {}),
     move: `${actLabel(i.act)}${moveText(i.move, i.moveUrl, i.moveMark)}${i.direct ? directText(i.direct, i.act) : ''}`,
-    ...(i.wait ? { since: i.wait } : {}), ...(i.chip ? { builder: chipText(i.chip) } : {}), ...(links ? { links } : {}),
+    ...(i.wait ? { since: i.wait } : {}), ...(builder ? { builder } : {}), ...(links ? { links } : {}),
   })
-  return [`• ${text}`, ...(i.chip ? needLines(i.chip) : [])].join('\n')
+  return [`• ${text}`, ...(i.waitLine ? [`   ${esc(i.waitLine)}`] : []), ...(i.meanwhile ? [`   Meanwhile: ${esc(i.meanwhile)}`] : []), ...(i.chip ? needLines(i.chip) : [])].join('\n')
 }
 
 /** A group's title over its items, then how many are listed in the top On you (a row, `compact`, draws only its items). */
 function groupLines(g: OverviewGroup, compact: boolean, line: Readonly<Record<LineModule, readonly ItemField[]>>): string[] {
-  const items = g.items.map(i => itemLine(i, g.kind, compact ? line.tree : line[`on_${g.kind}` as LineModule]))
+  const items = g.items.map(i => itemLine(i, g.kind, compact ? line.tree : g.kind === 'not_started' ? line.on_others : line[`on_${g.kind}` as LineModule]))
   // In a session's row the holder groups are the board's outer level, not the row's: the row draws its items, one line each, under its headline, and no group title.
   if (compact) return items
-  return [`*${g.title}*`, ...(items.length ? items : g.empty ? [`_${g.empty}_`] : []), ...(g.above ? [`_+${g.above} listed above_`] : [])]
+  const count = g.items.length + (g.above ?? 0)
+  const head = g.kind === 'not_started' ? `*${g.title} · ${count} case${count === 1 ? '' : 's'}*` : `*${g.title}*`
+  return [head, ...(items.length ? items : g.empty ? [`_${g.empty}_`] : []), ...(g.above ? [`_+${g.above} listed above_`] : [])]
 }
 
 /** An overview as lines: the headline, the lead, then each group's title over its items, then what was cut. */
@@ -87,7 +90,11 @@ function progressLines(p: BoardProgress, line: Readonly<Record<LineModule, reado
     const s = p.self
     if (!s) return []
     const move = cutAtWord(s.move, limit)
-    return [`• ${s.declared ? `${esc(holderWords(s.holder))} · ` : ''}${actLabel(s.act)}${s.moveUrl ? moveText(move, s.moveUrl) : linked(move)}`]
+    return [
+      `• ${s.declared ? `${esc(holderWords(s.holder))} · ` : ''}${actLabel(s.act)}${s.moveUrl ? moveText(move, s.moveUrl) : linked(move)}`,
+      ...(s.waitLine ? [`   ${esc(s.waitLine)}`] : []),
+      ...(s.meanwhile ? [`   Meanwhile: ${esc(cutAtWord(s.meanwhile, limit))}`] : []),
+    ]
   }
   // The watched PRs no drawn item holds, on one line.
   const restOf = (o: BoardOverview | undefined, sl: number): string[] => {
@@ -132,11 +139,16 @@ function longIdleLine(sessions: HomeBoard['longIdle']): string {
 
 /** Where an item stands, as its line's label field: its phase's dot, then its tag in code (shared/phases.ts tagOf). */
 const tagPart = (i: { label?: string; phase?: Phase[] }): { label?: string } => { const t = tagOf(i); return t.text ? { label: `${t.dot ? `${t.dot} ` : ''}\`${esc(t.text)}\`` } : {} }
-const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => `• ${fieldLine(line, {
-  ...(n.key ? { key: n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key), ...(n.name ? { name: esc(n.name) } : {}) } : {}), ...tagPart(n),
-  ...(n.holder ? { holder: `*${esc(n.holder)}*` } : {}), move: `${actLabel(n.act)}${moveText(n.text, n.moveUrl)}${n.direct ? directText(n.direct, n.act) : ''}`,
-  ...(n.wait ? { since: n.wait } : {}), ...(chipOfNeed(n) ? { builder: chipText(chipOfNeed(n)!) } : {}),
-})}`
+const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => {
+  const c = chipOfNeed(n)
+  const builder = n.notStarted ? (c ? `no builder yet · ${chipText(c)}` : 'no builder yet') : c ? chipText(c) : undefined
+  const head = `• ${fieldLine(line, {
+    ...(n.key ? { key: n.url ? `<${url(n.url)}|${esc(n.key)}>` : esc(n.key), ...(n.name ? { name: esc(n.name) } : {}) } : {}), ...tagPart(n),
+    ...(n.holder ? { holder: `*${esc(n.holder)}*` } : {}), move: `${actLabel(n.act)}${moveText(n.text, n.moveUrl)}${n.direct ? directText(n.direct, n.act) : ''}`,
+    ...(n.wait ? { since: n.wait } : {}), ...(builder ? { builder } : {}),
+  })}`
+  return [head, ...(n.waitLine ? [`   ${esc(n.waitLine)}`] : []), ...(n.meanwhile ? [`   Meanwhile: ${esc(n.meanwhile)}`] : [])].join('\n')
+}
 /** One line per need, oldest first; the builder or the session that sent it is the chip at its end. */
 const onYouBody = (needs: BoardNeed[], more: number, pastDay: number, line: readonly ItemField[] = DEFAULT_LINE): string[] => [...oldestFirst(needs).map(n => onYouLine(n, line)), ...(more ? [`_${moreText(more, pastDay)}_`] : [])]
 
@@ -192,6 +204,13 @@ const BLOCK_BUDGET = 99
 function heldBlocks(emoji: string, what: string, h: BoardHeld | null, line: readonly ItemField[]): HomeTabBlock[] {
   if (!h || !(h.items.length + h.more)) return []
   return [{ type: 'section', text: { type: 'mrkdwn', text: [`*${emoji} ${h.items.length + h.more} ${what}*`, ...onYouBody(h.items, h.more, h.pastDay, line)].join('\n') } }, { type: 'divider' }]
+}
+
+/** Not started as one section's text after On others, or nothing when empty. */
+function notStartedBlocks(h: BoardHeld | null | undefined, line: readonly ItemField[]): HomeTabBlock[] {
+  if (!h || !(h.items.length + h.more)) return []
+  const total = h.items.length + h.more
+  return [{ type: 'section', text: { type: 'mrkdwn', text: [`*Not started · ${total} case${total === 1 ? '' : 's'}*`, ...onYouBody(h.items, h.more, h.pastDay, line)].join('\n') } }, { type: 'divider' }]
 }
 
 /** A row's blocks: its line with its status button, then its progress or links. `depth` indents a child under the session that spawned it. */
@@ -279,7 +298,7 @@ export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
     const of: Record<HomeModule, () => HomeTabBlock[]> = {
       on_you: () => board.onYou ? [{ type: 'section', text: { type: 'mrkdwn', text: onYouText(board.onYou, board.line.on_you) } }, { type: 'divider' }] : [],
       on_me: () => heldBlocks('🤖', 'on me', board.onMe, board.line.on_me),
-      on_others: () => heldBlocks('🤼', 'on others', board.onOthers, board.line.on_others),
+      on_others: () => [...heldBlocks('🤼', 'on others', board.onOthers, board.line.on_others), ...notStartedBlocks(board.notStarted, board.line.on_others)],
       tree: () => [...heading(roots, folded + rowCount(left)), ...(count === 0 ? [{ type: 'section' as const, text: { type: 'mrkdwn' as const, text: board.outside ? '_Nothing in this tree is running._' : '_No sessions running._' } }] : sessionBlocks(roots, folded, board.more, left, collapsed, board.line)), ...outside],
       idle: () => idle,
       recent: () => withRecent ? recent : board.recent.length ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: `_+${board.recent.length} recent not shown to fit Slack's block limit_` }] }] : [],

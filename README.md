@@ -149,7 +149,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 - [Other engines](docs/agy.md): sessions on Google's Antigravity CLI; [Codex recovery notes](docs/CODEX_COMMAND_PARITY.md).
 - [The session-state language](docs/session-state-language.md): the 25 patterns for how a session reports its state, how hydra decides what is true now, and how any surface shows it. Home is one configuration of it.
 - [Decisions](docs/decisions.md): sessions put a choice to you as a card with buttons; your rules files, kills, and the measures.
-- [Home board](docs/home-board-language.md): how sessions report progress on Discord's `/action_items`, and the layouts a surface may draw it in. Slack's Home tab is the older classic board unless `[home.slack]` opts in (see the page's last section).
+- [Home board](docs/home-board-language.md): how sessions report progress (including `wait_until`, `meanwhile`, `woken_at`, and `not_started` items) on Discord's `/action_items`, and the layouts a surface may draw it in. Slack's Home tab is the older classic board unless `[home.slack]` opts in (see the page's last section).
 
 **Extend**
 - [Specialists](docs/specialists.md): standing named sessions, including ones others may talk to with limited powers; [laying out a specialist's workdir](docs/specialist-workdir.md).
