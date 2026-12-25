@@ -1,4 +1,5 @@
 import { mkdirSync } from 'fs'
+import { defuseAt } from '../shared/text.js'
 import { join } from 'path'
 import { gateway, STATE_DIR } from '../infra/config.js'
 import { transport, DEPARTING_NOTICE } from '../sessions/bridge-transport.js'
@@ -47,7 +48,7 @@ export async function handleMainHandoffIntercept(msg: InboundMessage, cmd: { mod
   void gateway.react(msg.channelId, msg.id, '🤝').catch(() => {})
   const notice = readHandoffTemplate('notice', vars)
     ?? `_Asked main to write \`${artifact}\` and hand off. Its context clears once it calls the handoff tool._`
-  const confirmed = note ? `${notice}\n> Note to pass on: ${note.replace(/@/g, '@​').replace(/\n/g, '\n> ')}` : notice
+  const confirmed = note ? `${notice}\n> Note to pass on: ${defuseAt(note).replace(/\n/g, '\n> ')}` : notice
   void safeSend(msg.channelId, confirmed, { replyTo: msg.id })
 }
 

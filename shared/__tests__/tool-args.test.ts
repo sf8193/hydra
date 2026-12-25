@@ -22,6 +22,7 @@ describe('parseToolCall', () => {
       kill_session: { session_id: 's1', thread_id: 't1', destroy: true },
       set_description: { session_id: 's1', description: 'desc' },
       set_progress: { progress: { in_flight: 'i', next: 'n', needs_you: [] } },
+      report_unposted: { text: 'where it stands' },
       decision: { question: 'q', options: ['x', 'y'], pick: 'a' },
       answer_decision: { id: 'x', choice: 'a', message_id: 'm' },
       void_decision: { id: 'x', reason: 'w' },

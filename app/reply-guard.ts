@@ -363,6 +363,9 @@ export function handleActivityEvent(tmuxName: string): void {
  */
 export const owesReply = (sessionId: string): boolean => [...pending.values()].some(p => p.sessionId === sessionId && p.fromOperator)
 
+/** A chat reply still owed, whoever asked: the guard relays the turn's text for it. A report owed to a spawner is not one. */
+export const owesChatReply = (sessionId: string): boolean => [...pending.values()].some(p => p.sessionId === sessionId)
+
 /** Return tmux names of sessions with pending replies. */
 export function sessionsWithPendingReplies(): Set<string> {
   const names = new Set<string>()

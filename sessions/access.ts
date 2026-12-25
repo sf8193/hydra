@@ -135,6 +135,14 @@ export function channelPolicy(place: Place): GroupPolicy | undefined {
   return policyOf(place.parentChannelId ?? place.channelId)
 }
 
+/** Whether only the operator is heard in this thread: not under a channel with no policy or one that admits anyone, and nobody else let into it. */
+export function operatorAloneIn(thread: { parentChannelId?: string; allowedSenders?: readonly string[] } | undefined): boolean {
+  if (thread?.allowedSenders?.length) return false
+  const parentChannelId = thread?.parentChannelId
+  const allow = parentChannelId ? policyOf(parentChannelId)?.allowFrom : undefined
+  return !!allow?.length && allow.every(id => operatorIds().includes(id))
+}
+
 /**
  * Whether this daemon acts in the place at all, whoever the sender is: a DM, or a channel it has a
  * policy for. Two daemons can share a guild and an operator; an operator's word in the other

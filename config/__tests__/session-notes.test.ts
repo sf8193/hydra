@@ -27,4 +27,9 @@ describe('[threads] session_notes', () => {
     const r = load('[threads]\nallow_destroy = true\nsession_notes = "lines"\n')
     expect(r.ok && [r.config.allowThreadDestroy, r.config.sessionNotes]).toEqual([true, 'lines'])
   })
+  // Guards: the off switch dropped on the way from the file, leaving terminal text posted by a setup that turned it off.
+  test('latest_status = false loads; absent is on', () => {
+    const off = load('[threads]\nlatest_status = false\n'), absent = load('')
+    expect([off.ok && off.config.latestStatus, absent.ok && absent.config.latestStatus]).toEqual([false, undefined])
+  })
 })

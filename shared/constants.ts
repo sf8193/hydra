@@ -497,5 +497,8 @@ export const DECISION_TOOL_NAMES: ReadonlySet<string> = new Set(['decision', 'an
 /** The tools that exist only while `[experiments] legibility_gate` is on: the tool surface adds them to every session while on and leaves them out otherwise (sessions/tool-surface.ts). */
 export const LEGIBILITY_TOOL_NAMES: ReadonlySet<string> = new Set(['report_legibility_gate'])
 
+/** The tool that exists only while `[threads] latest_status` is on, for a thread's own unrestricted session on an engine that runs hydra's mod. */
+export const LATEST_STATUS_TOOL = 'report_unposted'
+
 /** Room kept on a message that carries buttons for the line its close adds, so the edit that adds it still fits: a decision card's outcome, a config proposal's Approve or Reject line. */
 export const OUTCOME_ROOM = 300

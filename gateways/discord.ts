@@ -100,6 +100,7 @@ export class DiscordGateway implements ChatGateway {
   readonly healthCheckUrl = 'https://discord.com/api/v10/gateway'
   readonly maxMessageLength = 2000 // Discord API hard limit
   readonly maxAttachments = 10
+  readonly silentSends = true
 
   shapeOutbound<R>(text: string, maxFiles: number, post: (out: Outbound) => Promise<R>): Promise<R> {
     return shapeDiscordOutbound(text, maxFiles, post)

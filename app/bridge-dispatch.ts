@@ -28,6 +28,7 @@ import { formatContextPercent, type DeliveryResult } from '../engines/engine-ada
 import { resolveEngine } from '../sessions/engine-instances.js'
 import { dispatchAdvance, finishPrivateProtocolChildLaunch, markPrivateProtocolChildLaunching, protocolChildRequiresPrivate, protocolSpawnRequiresPrivate, registerProtocolChild, registerProtocolChildResult } from '../sessions/protocol-registry.js'
 import { watchPr, unwatchPr, reportGithubPost, listWatches, getWatchesBySession, formatWatchEntry, fetchPrTitle } from '../connectors/github/pr-watch.js'
+import { postLatestStatus } from './latest-status.js'
 import { parsePrUrl } from '../shared/pr-url.js'
 import { resolvePrUrl } from '../connectors/github/detect-pr.js'
 import { adoptWorktree } from './session-worktrees.js'
@@ -66,7 +67,6 @@ import { decisionCardRefusal, isDecisionTool, runDecisionTool } from './decision
 import { killSessionTool } from './kill-session-tool.js'
 import { recordLegibilityGate, withDaemonLegibilityGate } from './legibility-gate.js'
 import { nowDate, nowMs } from '../shared/clock.js'
-
 const PRIVATE_HELPER_ALLOWED_TOOLS = new Set([
   'fetch_messages', 'list_sessions', 'peek_session', 'download_attachment',
   'set_description', 'set_progress', 'send_to_thread', 'report_legibility_gate',
@@ -823,8 +823,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             ts: nowDate().toISOString(),
           },
         }), quietOutcome ? threadHolds(quietOutcome.lines) : 'text',
-          // A reviewer result counts as complete only once the parent's session took it:
-          // a failed, refused or late-rejected send must not unlock step_passed.
+          // A reviewer result counts only once the parent's session took it: a failed or refused send must not unlock step_passed.
           // Only a message the session took moves its idle clock (app/recover-idle.ts).
           () => { noteHeard(targetSession.threadId); oweReport(caller, targetSession, msgType); if (callerSessionId) noteSend(callerSessionId, targetSession.sessionId, msgType); if (msgType === 'result' && callerSessionId) registerProtocolChildResult(callerSessionId, targetSession.sessionId, text) }))
 
@@ -887,6 +886,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         for (const r of readings) reportUsage(r)
         return { content: [{ type: 'text', text: `recorded ${readings.length} window(s)` }] }
       }
+      case 'report_unposted': return { content: [{ type: 'text', text: postLatestStatus(callerSessionId, call.args.text) }] }
       case 'report_legibility_gate': return { content: [{ type: 'text', text: recordLegibilityGate(callerSessionId, call.args) }] }
       default: {
         const _exhaustive: never = call

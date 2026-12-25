@@ -10,6 +10,8 @@ import { checkSkipRules, createLegibilityState, evaluateLegibility, hasActiveDen
 const BRIDGE = 'plugin:discord:discord'
 // Chats with a Discord message this session hasn't answered (reply) or acknowledged (react) yet.
 const unanswered = new Set<string>()
+// Whether this turn has put anything in a chat. Cleared as a turn starts: a prompt that arrives mid-turn must not reset it.
+let posted = false
 // Two chats were waiting at once (byte): which one an answer is for is unknown, so the daemon's guard handles them.
 let ambiguous = false
 // Rate-limit windows moved (or none reported yet) and the daemon has not been told.
@@ -115,6 +117,7 @@ export function register(on: On) {
     if (post) await $.mcp.call(BRIDGE, 'report_github_post', { since, urls: post.prs, pr_numbers: post.numbers, unlinked: post.unlinked }).catch(() => undefined)
     const r = await next(e)
     if ((e.tool === 'mcp__plugin_discord_discord__reply' || e.tool === 'mcp__plugin_discord_discord__react') && !r.deny && !r.isError) unanswered.delete(String(e.chat_id))
+    if (/^mcp__plugin_discord_discord__(reply|decision|act_and_report|advance)$/.test(e.tool) && !r.deny && !r.isError) posted = true
     if (post) await $.mcp.call(BRIDGE, 'report_github_post', { since, done: true, urls: [...post.prs, ...postedLinks(r.text ?? '')], pr_numbers: post.numbers, unlinked: post.unlinked }).catch(() => undefined)
     if (softNote && !r.deny && !r.isError) return { ...r, context: [...(r.context ?? []), softNote] } as typeof r
     return r
@@ -122,6 +125,10 @@ export function register(on: On) {
   // Stop is the main loop ending a turn (an API error raises StopFailure, a subagent SubagentStop). A session that is
   // still waiting on background work or a scheduled wakeup has not given its answer yet.
   on('classic.Stop', async ($, e, next) => {
+    // `[threads] latest_status`: what a turn said without posting is shown quietly. The daemon offers the tool only while it applies.
+    if (!posted && unanswered.size === 0 && e.last_assistant_message && (await $.tool.list().catch(() => [])).some(t => t.name.endsWith('__report_unposted'))) {
+      await $.mcp.call(BRIDGE, 'report_unposted', { text: e.last_assistant_message }).catch(() => undefined)
+    }
     if ((e.background_tasks?.length ?? 0) + (e.session_crons?.length ?? 0) > 0) return next(e)
     if (ambiguous) {
       unanswered.clear()
@@ -131,6 +138,10 @@ export function register(on: On) {
       const r = await $.mcp.call(BRIDGE, 'reply', { chat_id, text: e.last_assistant_message, progress: null })
       if (!r.isError) unanswered.clear()
     }
+    return next(e)
+  })
+  on('turn.start', async ($, e, next) => {
+    if (!e.agentId) posted = false
     return next(e)
   })
   // An interrupted turn raises no Stop; its message is left to the daemon's guard, so a later turn's answer isn't sent for it.
