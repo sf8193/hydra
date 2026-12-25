@@ -19,7 +19,7 @@ const session = (id: string, over: Partial<SessionInfo> = {}, parent = 'mine') =
 const place = (allow: 'anyone' | string[]) => ({ access: { allow, mention: false } })
 const offered = (id: string) => getToolsForSession(id).some(t => t.name === 'report_unposted')
 const on = () => _setHydraConfigForTesting({
-  ...currentHydraConfig(), operator: 'op',
+  ...currentHydraConfig(), latestStatus: true, operator: 'op',
   people: { op: { id: 'op', name: 'op', roles: [], addresses: ['discord:1'] } }, channels: { 'discord:mine': place(['op']), 'discord:shared': place('anyone') },
 } as never)
 afterEach(() => { _resetReplyGuardForTesting(); _resetLatestStatusForTesting(); Object.assign(gateway, real); _setHydraConfigForTesting(undefined); for (const id of ['ls-own', 'ls-guest', 'ls-shut', 'ls-open', 'ls-owe', 'ls-timer']) { registry.delete(id); threadRegistry.delete(`${id}-thread`) } })
@@ -66,13 +66,13 @@ describe('[threads] latest_status', () => {
   })
 
   // Guards: terminal text reaching a thread other people read on the session's behalf.
-  test('offered unless turned off, and only to a thread\'s own unrestricted session', () => {
+  test('offered only when turned on, and only to a thread\'s own unrestricted session', () => {
     session('ls-own'); session('ls-guest', { sessionType: 'thread_guest' }); session('ls-shut', { policy: { restricted: true } as never }); session('ls-open', {}, 'shared')
     on()
     expect(['ls-own', 'ls-guest', 'ls-shut', 'ls-open'].map(offered)).toEqual([true, false, false, false])
-    _setHydraConfigForTesting({ ...currentHydraConfig(), latestStatus: false })
-    expect(offered('ls-own')).toBe(false)
     _setHydraConfigForTesting({ ...currentHydraConfig(), latestStatus: undefined })
+    expect(offered('ls-own')).toBe(false)
+    _setHydraConfigForTesting({ ...currentHydraConfig(), latestStatus: true })
     threadRegistry.get('ls-own-thread')!.allowedSenders = ['2']   // someone 👍-admitted into this thread
     expect(offered('ls-own')).toBe(false)
   })
