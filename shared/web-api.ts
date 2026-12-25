@@ -26,6 +26,8 @@ export type SpawnResponse = { threadId: string }
  * limit (several ids live, one here); files sent with send_to_thread; and a message typed delivery pasted (HYDRA_TYPED_DELIVERY_MODE).
  */
 export type ChatResponse = {
+  /** The work between the messages, oldest first. A running one's list is as of when the chat was read. */
+  activity: Activity[]
   /** `key`: the page's, on a message the page sent since the daemon started. */
   messages: (ChatMessage & { key?: string })[]
   /** How the thread's sessions ended, to be shown among the messages by `at`. */
@@ -35,6 +37,19 @@ export type ChatResponse = {
    * the reason. A `reread` says when a session comes or goes, not when a wait after failed starts begins or ends.
    */
   ended?: true
+}
+/** A stretch of work between two messages of the chat. */
+export type Activity = {
+  /** Stable: the same stretch read again has the same id. */
+  id: string
+  from: string; to: string     // ISO 8601: its first and last log line
+  /** Time worked, the waits between turns left out, so it can be less than `to - from`. For a running one, so far. */
+  ms: number
+  /** Oldest first, at most 40. `more`: how many were left out. */
+  did: string[]
+  more?: number
+  /** The turn is still going. */
+  running?: true
 }
 /** POST /api/chats/:thread/messages. `key` is the page's own: the same key again to that chat sends nothing and returns the first id. */
 export type PostRequest = { key: string; text: string }

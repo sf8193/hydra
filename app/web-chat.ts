@@ -9,6 +9,8 @@ import type { ChatResponse } from '../shared/web-api.js'
 export type ChatRecord = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'engine' | 'claudeSessionId' | 'startedAt' | 'endedAt' | 'endedAs'> & {
   /** Not one of the chat's own sessions: what it said is shown under its name, and nothing is noted when it can't be read. */
   visitor?: true
+  /** Main's: its log talks in several chats. */
+  main?: true
   /** A conversation the session has left (/clear): if its log is gone, that is said, whether or not the session runs. */
   past?: true
 }
@@ -34,6 +36,9 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
   const supplied = new Set<string>()   // ids an earlier record already holds: a fork repeats its parent's
   const notices: ChatResponse['notices'] = []
   const notice = (id: string, at: number, text: string) => notices.push({ id, at: new Date(at).toISOString(), text })
+  const activity = new Map<string, ChatResponse['activity'][number]>()
+  // Only a conversation a session is in now can be at work: a crashed or left one reads as mid-turn for good.
+  const live = new Set(records.filter(r => r.endedAt == null && !r.past).map(r => r.claudeSessionId))
   // A resumed session is listed again under the same conversation, which is read once.
   const read = new Set<string>()
   for (const r of records) {
@@ -43,6 +48,8 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
       if (chat) chats.push(chat)
       // A session still running with no log yet has said nothing.
       else if (!r.visitor && (!engine.chat || r.endedAt != null || r.past)) notice(`unread-${r.sessionId}-${r.claudeSessionId}`, r.startedAt, engine.chat ? `${r.past ? 'part of ' : ''}the history of ${r.tmuxName} is gone` : `the history of ${r.tmuxName} can't be shown: hydra can't read ${r.engine} chats`)
+      // A visitor's work would read as the chat's own session's.
+      if (!r.visitor) for (const { running, ...a } of chat?.activity ?? []) if (!activity.has(a.id)) activity.set(a.id, { ...a, ...(running && live.has(r.claudeSessionId) && { running }) })
       for (const m of chat?.messages ?? []) {
         if (r.visitor && m.from.who === 'session' && !supplied.has(m.id)) visiting.set(m.id, r.tmuxName)
         supplied.add(m.id)
@@ -54,5 +61,5 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
   // A sent message is kept only until a log holds it.
   for (const id of supplied) pending.delete(id)
   const messages = merge([...chats, { messages: [...task ? [task] : [], ...pending.values()], edits: [], deletes: [] }])
-  return { messages: messages.map(m => visiting.has(m.id) ? { ...m, from: { who: 'other', name: visiting.get(m.id)! } } : m), notices }
+  return { messages: messages.map(m => visiting.has(m.id) ? { ...m, from: { who: 'other', name: visiting.get(m.id)! } } : m), notices, activity: [...activity.values()].sort((a, b) => Date.parse(a.from) - Date.parse(b.from)) }
 }

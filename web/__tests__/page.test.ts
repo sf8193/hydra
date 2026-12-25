@@ -48,7 +48,7 @@ describe('page', () => {
     let chat = apply(startLoad(undefined), { type: 'notice', thread: 't', id: 'n', at: '2', text: 'handed off' })
     chat = apply(chat, { type: 'message', thread: 't', message: msg('c', '3') })
     chat = apply(chat, { type: 'edit', thread: 't', id: 'a', text: 'fixed' })
-    chat = finishLoad(chat, { messages: [msg('a', '1'), msg('d', '4')], notices: [{ id: 'ended', at: '0', text: 'handed off before' }] })
+    chat = finishLoad(chat, { messages: [msg('a', '1'), msg('d', '4')], notices: [{ id: 'ended', at: '0', text: 'handed off before' }], activity: [] })
     expect(chat.entries.map(e => [e.id, e.text])).toEqual([['ended', 'handed off before'], ['a', 'fixed'], ['n', 'handed off'], ['c', 'c'], ['d', 'd']])
   })
 
