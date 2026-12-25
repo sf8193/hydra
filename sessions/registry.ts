@@ -210,7 +210,7 @@ export type ThreadSessionEntry = SessionEndRecord & {
   startedAt: number
   messageCount: number
   messageTally?: MessageTally
-  claudeSessionId?: string
+  claudeSessionId?: string; initiator?: string   // initiator: who asked for it, a user's id or a session's name
   /** The engine that ran the session, written at spawn: every reader takes it from here and none infers it. */
   engine: ProviderId
   codexThreadId?: string
@@ -693,7 +693,7 @@ export class ThreadRegistry {
     respawnCount: number, sessionId: string, tmuxName: string,
     originType: 'spawn' | 'fork' | 'handoff' | 'resurrect', originFrom?: string,
     model?: string, parentChannelId?: string, claudeSessionId?: string, engine: ProviderId, codexThreadId?: string, codexHomeName?: string,
-    label: SessionLabel | undefined, policy?: LaunchPolicy, kickoffHash?: string, conversation?: SessionConversation, hydraMade?: boolean, spawnerThreadId?: string,
+    label: SessionLabel | undefined, policy?: LaunchPolicy, kickoffHash?: string, conversation?: SessionConversation, hydraMade?: boolean, spawnerThreadId?: string, initiator?: string,
     /** The start continues the thread's own session (resume, respawn, revive, handoff, or its lineage's owner spawning into it): it keeps that session's `hydraMade`. */
     continuesThread?: boolean,
   }): void {
@@ -738,7 +738,7 @@ export class ThreadRegistry {
       ...(opts.policy !== undefined && { policy: opts.policy }),
       ...(opts.kickoffHash !== undefined && { kickoffHash: opts.kickoffHash }),
       ...(opts.conversation && { conversation: opts.conversation }),
-      ...(opts.spawnerThreadId && { spawnerThreadId: opts.spawnerThreadId }),
+      ...(opts.spawnerThreadId && { spawnerThreadId: opts.spawnerThreadId }), ...(opts.initiator && { initiator: opts.initiator }),
       hydraMade: madeForThis,
     })
     this.persist()

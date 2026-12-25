@@ -12,7 +12,8 @@ export type BoardResponse = {
   mainThread: string
 }
 /** POST /api/sessions */
-export type SpawnRequest = { topic: string }
+/** `key` is the page's own: the same key again starts nothing and answers as the first did. */
+export type SpawnRequest = { topic: string; key: string }
 export type SpawnResponse = { threadId: string }
 /** GET /api/chats/:thread, oldest first. */
 export type ChatResponse = {
@@ -20,7 +21,7 @@ export type ChatResponse = {
   /** How the thread's sessions ended, to be shown among the messages by `at`. */
   notices: { id: string; at: string; text: string }[]
 }
-/** POST /api/chats/:thread/messages. `key` is the page's own: the same key again sends nothing and returns the first id. */
+/** POST /api/chats/:thread/messages. `key` is the page's own: the same key again to that chat sends nothing and returns the first id. */
 export type PostRequest = { key: string; text: string }
 export type PostResponse = { id: string }
 export type ErrorResponse = { error: string }
@@ -30,7 +31,8 @@ export type PageEvent =
   | { type: 'board' }
   /** Read this chat again: it has text that only its log holds. */
   | { type: 'reread'; thread: string }
-  | { type: 'message'; thread: string; message: ChatMessage }
+  /** `key`: the page's, on a message the page sent. */
+  | { type: 'message'; thread: string; message: ChatMessage; key?: string }
   /** Hydra's own words (handed off, crashed, an alert), not a session's. */
   | { type: 'notice'; thread: string; id: string; at: string; text: string }
   | { type: 'edit'; thread: string; id: string; text: string }

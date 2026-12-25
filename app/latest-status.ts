@@ -31,7 +31,7 @@ export function postLatestStatus(sessionId: string | undefined, text: string): s
     // Posted again, silently, so it is always the bottom message; the older one goes only once the new one is up.
     const old = prev?.ids ?? []
     // Formatting can split it: every part is tracked, and one that cannot be deleted is tried again at the next post.
-    const ids = await safeSend(info.threadId, body, { silent: true, unfurl: false, inLog: true })
+    const ids = await safeSend(info.threadId, body, { silent: true, unfurl: false, author: 'in-log' })
     if (!ids.length) return
     const left: string[] = []
     for (const id of old) await gateway.delete(info.threadId, id).catch(err => {

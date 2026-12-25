@@ -614,7 +614,11 @@ export class ClaudeEngine implements EngineAdapter {
 
   chat(record: Pick<SessionInfo, 'claudeSessionId'>, chatId: string): SessionChat | null {
     const path = transcriptPathFor(record.claudeSessionId)
-    return path ? readChat(path, { offset: 0, state: {} }, chatId)?.delta ?? null : null
+    return path ? readChat(path, chatId) : null
+  }
+
+  conversationNow(info: Pick<SessionInfo, 'tmuxName'>): string | undefined {
+    return readClaudeStatus(info.tmuxName)?.sessionId
   }
 
   lastTurnWasTimer(info: ClaudeSubject): boolean | 'unknown' {

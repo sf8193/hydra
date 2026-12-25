@@ -721,7 +721,7 @@ export function recordAndAnnounceSpawn(params: {
     const spawnerThread = policy?.specialist ? undefined : (spawner && spawner.sessionType !== 'thread_guest' ? spawner.threadId : undefined)
       ?? (continues ? threadRegistry.get(threadId)?.sessionHistory.findLast(h => h.spawnerThreadId)?.spawnerThreadId : undefined)
     threadRegistry.recordSpawn(threadId, {
-      anchorMessageId, anchorChannelId, threadUrl: url || undefined, topic, respawnCount,
+      anchorMessageId, anchorChannelId, threadUrl: url || undefined, topic, respawnCount, initiator: opts?.initiator,
       sessionId, tmuxName, originType, originFrom, model: launched.model, parentChannelId,
       label: sessionLabel,
       claudeSessionId: launched.identity.claudeSessionId,

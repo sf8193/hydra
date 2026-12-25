@@ -328,6 +328,8 @@ export interface EngineAdapter {
   lastTurnWasTimer?(info: SessionInfo): boolean | 'unknown'
   /** What a session said and was told in the chat `chatId`, from wherever this engine keeps it; null when it is gone. Absent when hydra cannot read this engine's chats. */
   chat?(record: Pick<SessionInfo, 'claudeSessionId'>, chatId: string): SessionChat | null
+  /** The id of the conversation a running session is in now, which a /clear changes. */
+  conversationNow?(info: Pick<SessionInfo, 'tmuxName'>): string | undefined
   /** The second sign-in this session's launches take when its login is gone (Claude: the fallback token); null when it has none. */
   loginFallback?(info: SessionInfo): LoginFallback | null
 

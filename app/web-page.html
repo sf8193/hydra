@@ -45,7 +45,7 @@ async function list() {
 }
 $('start').onsubmit = async e => {
   e.preventDefault()
-  const { threadId } = await call('/api/sessions', { topic: e.target.topic.value })
+  const { threadId } = await call('/api/sessions', { key: crypto.randomUUID(), topic: e.target.topic.value })
   e.target.reset()
   await list()
   await show(threadId)

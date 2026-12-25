@@ -10,4 +10,6 @@ export type ChatMessage = {
   edited?: true
   /** The session ended its turn with this and sent no reply: it never posted it itself. */
   unsent?: true
+  /** Said after the session's reply, as the turn ended: status, not an answer. Only the newest in a chat is kept. */
+  latest?: true
 }

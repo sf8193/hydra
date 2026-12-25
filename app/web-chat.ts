@@ -21,12 +21,15 @@ function merge(chats: readonly SessionChat[]): ChatMessage[] {
     if (m) byId.set(id, { ...m, text, edited: true })
   }
   for (const id of chats.flatMap(c => c.deletes)) byId.delete(id)
-  return [...byId.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  const all = [...byId.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  // A status is old news once any conversation of the chat has said something later.
+  const last = all.findLast(m => m.from.who === 'session')
+  return all.filter(m => !m.latest || m === last)
 }
 
 /** `records`: the thread's sessions, oldest first, and any visitor. A session whose history can't be shown says so, so it never looks like an empty chat. */
-export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat'>): ChatResponse {
-  const chats: SessionChat[] = []
+export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat'>, task?: ChatMessage): ChatResponse {
+  const chats: SessionChat[] = task ? [{ messages: [task], edits: [], deletes: [] }] : []
   const notices: ChatResponse['notices'] = []
   const notice = (id: string, at: number, text: string) => notices.push({ id, at: new Date(at).toISOString(), text })
   // A resumed session is listed again under the same conversation, which is read once.
@@ -36,7 +39,8 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
       const engine = engineOf(r.engine)
       const chat = engine.chat?.(r, thread)
       if (chat) chats.push(chat)
-      else if (!r.visitor) notice(`unread-${r.sessionId}`, r.startedAt, engine.chat ? `the history of ${r.tmuxName} is gone` : `the history of ${r.tmuxName} can't be shown: hydra can't read ${r.engine} chats`)
+      // A session still running with no log yet has said nothing.
+      else if (!r.visitor && (!engine.chat || r.endedAt != null)) notice(`unread-${r.sessionId}`, r.startedAt, engine.chat ? `the history of ${r.tmuxName} is gone` : `the history of ${r.tmuxName} can't be shown: hydra can't read ${r.engine} chats`)
     }
     if (r.claudeSessionId) read.add(r.claudeSessionId)
     if (r.endedAt != null) notice(`end-${r.sessionId}`, r.endedAt, `${r.tmuxName} ${r.endedAs ?? 'ended'}`)
