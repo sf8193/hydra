@@ -199,7 +199,7 @@ function enqueueUserMessage(msg: InboundMessage, targetSessionId: string, chatId
       type: 'notification', content, allowPiggyback: true,
       deferUntilTurnComplete: true, meta,
     }))
-    notePendingReply(targetSessionId, meta)
+    notePendingReply(transport.current(targetSessionId), meta)   // relaunched for the tools since it was picked: the new launch owes it
   }, { before })
 }
 
@@ -265,11 +265,11 @@ export function bindRouter(): void {
     return info ? occupied(occupancy(info)) : false
   }
 
-  /** A message held for a relaunch (sessions/relaunch-hold.ts), in the session's thread or in a chat it hears (bind_session, a thread before its
-   *  channel): once it settles, routed again, or refused in the chat with why. */
-  function relaunchHeld(m: InboundMessage): Promise<InboundOutcome> | undefined {
+  /** A message held for a relaunch (sessions/relaunch-hold.ts), in the session's thread or, past the gate (`heard`), in a chat it hears
+   *  (bind_session, a thread before its channel): once it settles, routed again, or refused in the chat with why. */
+  function relaunchHeld(m: InboundMessage, heard = false): Promise<InboundOutcome> | undefined {
     const thread = registry.resolveThreadId(m)
-    const home = registry.getByThread(thread) ? undefined : hearerThread([thread, m.parentChannelId])?.threadId
+    const home = !heard || registry.getByThread(thread) ? undefined : hearerThread([thread, m.parentChannelId])?.threadId
     const held = (m.isThread ? heldFor({ threadId: thread }) : undefined) ?? (home ? heldFor({ threadId: home }) : undefined)
     return held?.then(refused => {
       if (!refused) return onInbound(m)
@@ -998,7 +998,7 @@ export function bindRouter(): void {
         return
       }
     }
-    const heldHearer = targetSessionId === 'main' ? relaunchHeld(inbound) : undefined   // a chat its relaunched hearer hears: waits, not main
+    const heldHearer = targetSessionId === 'main' ? relaunchHeld(inbound, true) : undefined   // a chat its relaunched hearer hears: waits, not main
     if (heldHearer) return heldHearer
     if (targetSessionId === 'main') targetSessionId = hearerOf(msg)?.sessionId ?? 'main'   // a session bound to this chat (bind_session) hears it before main
     if (targetSessionId === 'main' && !msg.isThread) noteMainChannel(msg.channelId)

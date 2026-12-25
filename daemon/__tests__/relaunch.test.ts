@@ -318,8 +318,42 @@ describe('a relaunch for the tools', () => {
     markDue(s)
     await relaunchWaiting()
     await until(() => sent.length >= 2)
-    expect(sent.find(m => m.to === s.threadId)!.text).toContain('its new launch never connected to hydra')
+    const said = sent.find(m => m.to === s.threadId)!.text
+    expect(said).toContain('was relaunched to load hydra\'s new tools, but its new launch has not connected to hydra')
+    expect(said).not.toContain('did not start again')
+    expect(said).toContain('If it has not connected in a few minutes, say `resume` here')
     expect(sent.find(m => m.to === parent.threadId)!.text).toContain('`rl-orphan` killed by hydra')
+  })
+  // Guards: the replies a session owed, cleared by the kill before they could move to the new launch (the review of db22327d, ran).
+  test('the replies it owes right before the kill are owed by the new launch', async () => {
+    const { bindReplyGuardCleanup, notePendingReply, sessionsWithPendingReplies, _resetReplyGuardForTesting } = await import('../../app/reply-guard.js')
+    _resetReplyGuardForTesting(); bindReplyGuardCleanup()
+    const s = mk('rl-owed'); inThread(s)
+    // Armed after the last check read it (its third read: the pass, the start, before the kill), as a message that just landed is.
+    let reads = 0
+    wakeups.set(s.sessionId, () => { if (++reads === 3) notePendingReply(s.sessionId, { chat_id: s.threadId, message_id: 'q1', user: 'op', ts: '2026-12-25T03:00:00Z' }); return 'none' })
+    _setRecoveryDeps({ tryResume: resumeAs('rl-owed-2', []) })
+    markDue(s)
+    await relaunchWaiting()
+    await until(() => !heldFor({ threadId: s.threadId }))
+    expect(registry.get('rl-rl-owed-2')).toBeDefined()
+    expect(sessionsWithPendingReplies().has('rl-owed-2')).toBe(true)
+    _resetReplyGuardForTesting()
+  })
+  // Guards: a throw between queueing its deliveries and moving them, which left the session deaf (the review of db22327d, ran).
+  test('that throws after its deliveries were queued drops and counts them, fails, and queues nothing more', async () => {
+    const parent = mk('rl-tp')
+    const s = mk('rl-throw', { parentId: parent.sessionId, originType: 'spawn' }); inThread(s)
+    _setRecoveryDeps({ tryResume: (async () => { await transport.deliver(s.sessionId, note('during')); throw new Error('boom') }) as any })
+    markDue(s)
+    await relaunchWaiting()
+    await until(() => sent.length >= 2)
+    expect(sent.find(m => m.to === s.threadId)!.text).toContain('did not start again: boom. 1 message sent to it meanwhile was not delivered')
+    expect(sent.find(m => m.to === parent.threadId)!.text).toContain('`rl-throw` killed by hydra')
+    // Not queued for ever: a later delivery for it is no longer held back as for a relaunch.
+    const s2 = mk('rl-throw', { sessionId: s.sessionId, threadId: s.threadId })
+    await transport.deliver(s2.sessionId, note('after'))
+    expect(landed.map(l => l.text)).toEqual(['after'])
   })
   // Guards: one hung await in a relaunch holding every message to its thread for ever.
   test('past its time limit, the messages that wait, and those that come while it runs on, are refused with why', async () => {
@@ -361,6 +395,17 @@ describe('a pending ScheduleWakeup, read from a Claude transcript', () => {
 })
 
 describe('a relaunch asked for', () => {
+  // Guards: `hydra relaunch` of a session with no bridge (Codex, agy) that queued a message for the new launch and never drained it
+  // (the review of db22327d, ran): only a relaunch for the tools forwards; this one delivers as main does.
+  test('of a session with no bridge: a message just before its kill reaches it as on main', async () => {
+    const s = mk('rl-codex', { engine: 'codex' }); inThread(s)
+    let during: Promise<unknown> | undefined
+    ;(s.adapter as any).stop = async () => { during ??= transport.deliver(s.sessionId, note('before the kill')); await during; return { status: 'stopped' } }
+    _setRecoveryDeps({ tryResume: resumeAs('rl-codex-2', []) })
+    await relaunchInThread({ tmuxName: s.tmuxName, sessionId: s.sessionId, threadId: s.threadId }, 'relaunched by the operator (hydra relaunch)', 'now')
+    expect(await during).toMatchObject({ status: 'accepted', via: 'fake' })
+    expect(landed).toEqual([{ on: s.sessionId, text: 'before the kill', sessionIdMeta: undefined }])
+  })
   // Guards: a relaunch read by the parent as a crash.
   test('ends the session and revives its thread; the parent hears killed by hydra, with why', async () => {
     const parent = mk('rl-par')

@@ -77,8 +77,8 @@ function relaunching(name: string, T: string): { s: SessionInfo; open: () => voi
   return { s, open }
 }
 
-const say = (threadId: string, id: string, content: string) => onMessage({
-  id, channelId: threadId, authorId: 'op', authorUsername: 'op', content, isBot: false, attachments: [], createdAt: new Date(),
+const say = (threadId: string, id: string, content: string, authorId = 'op') => onMessage({
+  id, channelId: threadId, authorId, authorUsername: authorId, content, isBot: false, attachments: [], createdAt: new Date(),
   isDM: false, isThread: true, parentChannelId: 'ch', effectiveThreadId: threadId, referenceMessageId: null, hasExistingThread: false, existingThreadId: null,
 })
 const until = async (ok: () => boolean) => { while (!ok()) await new Promise(r => setTimeout(r, 1)) }
@@ -128,4 +128,28 @@ test('a message in a chat the session hears (bind_session) waits, then lands on 
   await until(() => landed.length === 1)
   expect(landed[0]!.on).toBe('rr-rr-hear-2')
   expect(toMain).toEqual([])
+})
+
+// Guards: the review of db22327d (ran): the bound-chat hold read before the access gate, so after a failed relaunch anyone's message there got
+// the public refusal. A person the place does not hear is not answered there, relaunch or not.
+test('in a chat it hears, a message from someone the place does not hear gets no refusal from a failed relaunch', async () => {
+  _setHydraConfigForTesting({ ...config(), channels: { 'discord:ch': { threadReply: true, access: { mention: false, allow: ['op'] } } } })
+  const T = 'rr-T3', B = 'rr-B3'
+  const sent: { to: string; text: string }[] = []
+  const send = spyOn(gateway, 'send').mockImplementation((async (to: string, text: string) => { sent.push({ to, text }); return { id: 'x' } }) as any)
+  try {
+    const { s } = relaunching('rr-gate', T)
+    _setRecoveryDeps({ tryResume: (async () => { await held; return null }) as any, doSpawnSession: (async () => { throw new Error('no') }) as any, tryRespawn: (async () => null) as any })
+    let release!: () => void
+    const held = new Promise<void>(r => { release = r })
+    setHears(T, B, true)
+    const pass = relaunchWaiting()
+    await until(() => !registry.get(s.sessionId) && !!heldFor({ threadId: T }))
+    const stranger = say(B, 'm4', 'hello', 'stranger')
+    release()
+    await pass
+    await stranger
+    await new Promise(r => setTimeout(r, 10))
+    expect(sent.filter(m => m.to === B && m.text.includes('did not start again'))).toEqual([])
+  } finally { send.mockRestore() }
 })

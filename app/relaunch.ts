@@ -25,7 +25,7 @@ import { UNIVERSAL_TOOLS } from '../shared/tool-definitions.js'
 import { nowMs } from '../shared/clock.js'
 import type { LiveState } from '../engines/engine-adapter.js'
 import { reviveThread } from './recovery.js'
-import { movePendingReplies, sessionsWithPendingReplies } from './reply-guard.js'
+import { movePendingReplies, restorePendingReplies, sessionsWithPendingReplies, takePendingReplies } from './reply-guard.js'
 import { killsInProgress } from './lifecycle/kill.js'
 import { deliveryBlocked } from './restricted.js'
 import { notifyParentOfEnd } from './parent-notice.js'
@@ -51,9 +51,10 @@ const BEING_KILLED = 'it is being killed'
 
 /**
  * Relaunch `p` in its thread. Under the lock a delivery's fill takes, so a message arriving between the kill and the new start cannot fill a
- * second session. The new launch keeps the phase budget's time left and a quiet-ending session's idle limit. Right before the kill, what comes
- * for the session is queued (transport.retire); once the new launch runs, that queue, later deliveries picked for the old id and the replies it
- * owed go to the new one; if none starts, the queue is dropped and counted (`dropped`).
+ * second session. The new launch keeps the phase budget's time left and a quiet-ending session's idle limit. For the tools only (a Claude
+ * session, whose queue drains through its bridge): right before the kill, what comes for the session is queued (transport.retire) and the
+ * replies it owes are taken; once the new launch runs, that queue, later deliveries picked for the old id and those replies go to the new one.
+ * If none starts, or anything throws on the way, the queue is dropped and counted (`dropped`) and the relaunch counts as failed.
  */
 export async function relaunchInThread(p: SessionRef, reason: string, when: RelaunchWhen): Promise<Relaunched> {
   // The lock a delivery's fill takes (recovery.ts recoverLocked): a specialist's own session's is the specialist's, else the thread's.
@@ -69,37 +70,59 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
     // For the tools, asked again once the worktree is settled (git can take a while), right before the kill.
     let lastWord: string | undefined
     let killing = false
+    // For the tools, from the kill on: what it owed (the kill clears it), and whether its deliveries are being queued for the new launch.
+    let owed: ReturnType<typeof takePendingReplies> = []
+    let retired = false
     const budgetLeft = info.budgetDeadline !== undefined ? info.budgetDeadline - nowMs() : 0
-    const out = await reviveThread({
-      // Hydra ends it on purpose, to start it again: its parent hears "killed by hydra", not a crash (for the tools, nothing).
-      thread, orphan: { info, reason, ended: 'killed by hydra' },
-      // Not a person asking, but not a crash loop either: each relaunch is asked for once.
-      backoffKey: key, ignoreBackoff: true,
-      ...(when === 'tools' && { silent: true as const }),
-      beforeTearDown: async () => {
-        if (when === 'tools' && (lastWord = await toolsWait(info))) return lastWord
-        if ((killing = killsInProgress.has(info.sessionId))) return BEING_KILLED
-        transport.retire(info.sessionId)
-        return undefined
-      },
-      ...(budgetLeft > 0 && { phaseBudgetMs: budgetLeft }),
-      // An ephemeral session stays one, on its own idle limit or the default.
-      ...(info.ephemeral && { idleMs: idleTtlMs(info) }),
-    })
-    if (!out.ok && killing) return { ok: false, reason: BEING_KILLED }
-    if (!out.ok && lastWord) return { ok: false, reason: lastWord, busy: true }
-    if (!out.ok) {
-      // Torn down and not started: what waited for it goes nowhere. Refused before the kill: it runs on and gets its queue.
-      const dropped = transport.moveQueue(p.sessionId, out.tornDown ? undefined : p.sessionId).filter(m => m.type === 'notification').length
-      return { ok: false, reason: out.reason, ...(out.tornDown && { tornDown: true as const }), ...(dropped && { dropped }) }
+    try {
+      const out = await reviveThread({
+        // Hydra ends it on purpose, to start it again: its parent hears "killed by hydra", not a crash (for the tools, nothing).
+        thread, orphan: { info, reason, ended: 'killed by hydra' },
+        // Not a person asking, but not a crash loop either: each relaunch is asked for once.
+        backoffKey: key, ignoreBackoff: true,
+        ...(when === 'tools' && { silent: true as const }),
+        beforeTearDown: async () => {
+          if (when === 'tools' && (lastWord = await toolsWait(info))) return lastWord
+          if ((killing = killsInProgress.has(info.sessionId))) return BEING_KILLED
+          if (when === 'tools') { transport.retire(info.sessionId); retired = true; owed = takePendingReplies(info.sessionId) }
+          return undefined
+        },
+        ...(budgetLeft > 0 && { phaseBudgetMs: budgetLeft }),
+        // An ephemeral session stays one, on its own idle limit or the default.
+        ...(info.ephemeral && { idleMs: idleTtlMs(info) }),
+      })
+      if (!out.ok && killing) return { ok: false, reason: BEING_KILLED }
+      if (!out.ok && lastWord) return { ok: false, reason: lastWord, busy: true }
+      if (!out.ok) {
+        if (!retired) return { ok: false, reason: out.reason, ...(out.tornDown && { tornDown: true as const }) }
+        // Refused before the kill: it runs on, with its queue and what it owed. Torn down and not started: what waited for it goes nowhere.
+        if (!out.tornDown) { retired = false; transport.moveQueue(p.sessionId, p.sessionId); restorePendingReplies(owed, p.sessionId); return { ok: false, reason: out.reason } }
+        return dropAll(out.reason)
+      }
+      if (retired) {
+        transport.moveQueue(p.sessionId, out.result.sessionId)
+        restorePendingReplies(owed, out.result.sessionId)
+        movePendingReplies(p.sessionId, out.result.sessionId)
+        retired = false
+      }
+      // Any relaunch loads the tools served now: a session due one is not due any more.
+      if (due.delete(p.sessionId)) saveServed(toolsHash())
+      // Silent, nobody would hear of a launch that never connected: for the tools, that is a failure (what was queued waits for it to connect).
+      if (when === 'tools' && out.result.bridgeOrphan) {
+        const waiting = transport.messageQueues.get(out.result.sessionId)?.filter(m => m.type === 'notification').length ?? 0
+        return { ok: false, reason: 'its new launch has not connected to hydra', tornDown: true, unconnected: true, ...(waiting && { dropped: waiting }) }
+      }
+      return { ok: true, method: out.method, sessionId: out.result.sessionId, tmuxName: out.result.name }
+    } catch (err) {
+      // Between the queueing and the move, a throw would leave the session deaf: its queue is dropped, counted, and the relaunch has failed.
+      if (!retired) throw err
+      return dropAll(err instanceof Error ? err.message : String(err))
     }
-    transport.moveQueue(p.sessionId, out.result.sessionId)
-    movePendingReplies(p.sessionId, out.result.sessionId)
-    // Any relaunch loads the tools served now: a session due one is not due any more.
-    if (due.delete(p.sessionId)) saveServed(toolsHash())
-    // Silent, nobody would hear of a launch that never connected: for the tools, that is a failure (what was queued waits for it to connect).
-    if (when === 'tools' && out.result.bridgeOrphan) return { ok: false, reason: 'it started again, but its new launch never connected to hydra', tornDown: true }
-    return { ok: true, method: out.method, sessionId: out.result.sessionId, tmuxName: out.result.name }
+
+    function dropAll(why: string): Relaunched {
+      const dropped = transport.moveQueue(p.sessionId, undefined).filter(m => m.type === 'notification').length
+      return { ok: false, reason: why, tornDown: true, ...(dropped && { dropped }) }
+    }
   })
 }
 
@@ -284,7 +307,10 @@ async function relaunchForTools(info: SessionInfo): Promise<void> {
 const NOT_DELIVERED = 'This message was not delivered: send it again'
 /** What a message held during the relaunch does: routed again (the session it named runs, the same one or relaunched), or refused with why. */
 function heldOutcome(info: SessionInfo, r: Relaunched): HoldOutcome {
-  return r.ok || !r.tornDown ? undefined : `${info.tmuxName} was stopped to load hydra's new tools and did not start again: ${r.reason}. ${NOT_DELIVERED} once it is back`
+  if (r.ok || !r.tornDown) return undefined
+  return r.unconnected
+    ? `${info.tmuxName} was relaunched to load hydra's new tools, but its new launch has not connected to hydra. ${NOT_DELIVERED} once it is back`
+    : `${info.tmuxName} was stopped to load hydra's new tools and did not start again: ${r.reason}. ${NOT_DELIVERED} once it is back`
 }
 
 /** The one log line of a relaunch for the tools; and, when it ended the session and could not start it again, a line in its thread and to its parent. */
@@ -300,7 +326,14 @@ function reportTools(info: SessionInfo, r: Relaunched): void {
   process.stderr.write(`daemon: relaunch: ${info.tmuxName} not relaunched: ${r.reason}\n`)
   // Refused before anything was torn down: it runs on.
   if (!r.tornDown) return
-  const lost = r.dropped ? ` ${r.dropped} message${r.dropped === 1 ? '' : 's'} sent to it meanwhile ${r.dropped === 1 ? 'was' : 'were'} not delivered.` : ''
+  const n = r.dropped ?? 0
+  const lost = n ? ` ${n} message${n === 1 ? '' : 's'} sent to it meanwhile ${n === 1 ? 'was' : 'were'} not delivered${r.unconnected ? ' yet: they will be if it connects' : ''}.` : ''
+  if (r.unconnected) {
+    // Started, not connected: a `resume` now would only answer "still starting up".
+    void safeSend(info.threadId, `⚠️ **${info.tmuxName}** was relaunched to load hydra's new tools, but its new launch has not connected to hydra.${lost} If it has not connected in a few minutes, say \`resume\` here.`)
+    notifyParentOfEnd(info, 'killed by hydra', "relaunched to load hydra's new tools, but its new launch has not connected to hydra")
+    return
+  }
   void safeSend(info.threadId, `⚠️ **${info.tmuxName}** was stopped to load hydra's new tools and did not start again: ${r.reason}.${lost} Say \`resume\` here to bring it back.`)
   refreshSessionVisual(info.threadId, { state: 'crashed' })
   notifyParentOfEnd(info, 'killed by hydra', `stopped to load hydra's new tools and did not start again: ${r.reason}`)
