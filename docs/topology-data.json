@@ -1263,10 +1263,6 @@
       "infra_util"
     ],
     [
-      "connectors_github_pr-watch",
-      "shared_constants"
-    ],
-    [
       "app_dashboard",
       "infra_config"
     ],

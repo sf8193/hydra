@@ -126,27 +126,29 @@ describe('CI lines go only to the watch\'s owner', () => {
     expect(delivered[0].text).toContain('CI Failed')
   })
 
-  test('a watch someone asked for is not taken: another explicit watch changes nothing, and CI stays with the first', async () => {
+  test('a watch someone asked for is not taken: another explicit watch coexists on its own target and does not steal the first', async () => {
     await watchPr(pr(21), 's-builder', 'thread-b')
-    expect(await watchPr(pr(21), 's-pm', 'thread-pm')).toBe(`already watching ${pr(21)} (→ thread thread-b)`)
+    const res = await watchPr(pr(21), 's-pm', 'thread-pm', { wakeOn: ['close'] })
+    expect(res).toContain('wakes you on: merge or close. Not on: review feedback, green.')
+    expect(listWatches().filter(w => w.prUrl === pr(21)).map(w => w.to).sort()).toEqual(['thread-b', 'thread-pm'])
     await failingPoll(pr(21))
     expect(delivered.map(d => d.to)).toEqual(['thread-b'])
   })
 
-  test('the session that linked it asking for it keeps it, now as its own: a later claim from elsewhere does not move it', async () => {
+  test('the session that linked it asking for it keeps it, now as its own: a later watch from elsewhere coexists without moving it', async () => {
     autoWatch('s-pm', pr(21))
     await settle()
     expect(await watchPr(pr(21), 's-pm', 'thread-pm')).toBe(`already watching ${pr(21)} (→ thread thread-pm)`)
     expect(watchOf(pr(21))!.auto).toBeUndefined()
     await watchPr(pr(21), 's-builder', 'thread-b')
-    expect(watchOf(pr(21))!.to).toBe('thread-pm')
+    expect(listWatches().filter(w => w.prUrl === pr(21)).map(w => w.to).sort()).toEqual(['thread-b', 'thread-pm'])
   })
 
-  test('a watch persisted without the field reads as asked for', async () => {
+  test('a watch persisted without the field reads as asked for (not taken over by another caller)', async () => {
     const [loaded] = parsePersistedWatches(JSON.stringify([{ prUrl: pr(21), owner: 'o', repo: 'r', prNumber: 21, to: 'thread-pm', revive: true, threadId: 'thread-pm', lastCheckedAt: '', lastReviewCommentId: 0, lastIssueCommentId: 0, lastReviewId: 0, lastHeadSha: 'h1', lastCheckStatus: 'success', createdAt: 1 } satisfies WatchEntry]))
     _setWatchForTesting(loaded)
     await watchPr(pr(21), 's-builder', 'thread-b')
-    expect(watchOf(pr(21))!.to).toBe('thread-pm')
+    expect(listWatches().filter(w => w.prUrl === pr(21)).map(w => w.to).sort()).toEqual(['thread-b', 'thread-pm'])
   })
 
   for (const first of ['link', 'explicit watch'] as const) {

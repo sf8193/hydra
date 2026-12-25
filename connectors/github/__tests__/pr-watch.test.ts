@@ -1,7 +1,7 @@
 import { describe, test, expect, afterEach, beforeEach } from 'bun:test'
 import { gateway } from '../../../infra/config.js'
 import { parsePrUrl } from '../../../shared/pr-url.js'
-import { maxId, watchPr, unwatchPr, listWatches, parsePersistedWatches, applyCheckResult, formatWatchEntry, selectNewReviews, _setPortsForTesting, _setWatchForTesting, type WatchEntry, type CheckResult } from '../pr-watch.js'
+import { maxId, watchPr, unwatchPr, listWatches, parsePersistedWatches, applyCheckResult, formatWatchEntry, selectNewReviews, prWatchDeps, _setPortsForTesting, _setWatchForTesting, type WatchEntry, type CheckResult } from '../pr-watch.js'
 import type { DeliverOutcome } from '../../../app/targets.js'
 import { setSpecialist, removeSpecialist } from '../../../sessions/specialists.js'
 import { WATCH_ERRORS } from '../../../infra/detect-pr.js'
@@ -131,10 +131,15 @@ describe('watch map operations', () => {
   })
   afterEach(() => { unwatchPr(URL1); registry.delete('sess-1'); registry.delete('sess-2') })
 
-  test('duplicate watch returns already watching, without replacing the target', async () => {
+  test('same-session duplicate watch returns already watching; another session adds its own watch without replacing the first', async () => {
     seed(URL1)
-    expect(await watchPr(URL1, 'sess-2', 'thread-2')).toBe(`already watching ${URL1} (→ thread thread-1)`)
-    expect(listWatches().find(w => w.prUrl === URL1)!.to).toBe('thread-1')
+    expect(await watchPr(URL1, 'sess-1', 'thread-1')).toBe(`already watching ${URL1} (→ thread thread-1)`)
+    const orig = prWatchDeps.api
+    prWatchDeps.api = (async (p: string) => p.endsWith('/pulls/1') ? { state: 'open', merged: false, head: { sha: 's1' } } : []) as typeof prWatchDeps.api
+    try {
+      expect(await watchPr(URL1, 'sess-2', 'thread-2')).toContain(`watching ${URL1}`)
+    } finally { prWatchDeps.api = orig }
+    expect(listWatches().filter(w => w.prUrl === URL1).map(w => w.to).sort()).toEqual(['thread-1', 'thread-2'])
   })
 
   test('invalid URL throws', async () => {
@@ -226,9 +231,9 @@ describe('notify-green & wake_on: watch_pr schema + rewatch rules', () => {
     await expect(watchPr(URL7, 'sess-1', 'thread-1', { wakeOn: ['merge'] })).rejects.toThrow('invalid wake_on value')
   })
 
-  test('notify_green on an already-watched PR upgrades in place (owner + thread kept)', async () => {
+  test('notify_green on an already-watched PR upgrades the caller\'s own watch in place (owner + thread kept)', async () => {
     seed()
-    const res = await watchPr(URL7, 'sess-2', 'thread-2', { notifyGreen: true })
+    const res = await watchPr(URL7, 'sess-1', 'thread-1', { notifyGreen: true })
     expect(res).toContain('will now post when CI goes green')
     expect(entry().notifyGreen).toBe(true)
     expect(entry().to).toBe('thread-1')
@@ -236,7 +241,7 @@ describe('notify-green & wake_on: watch_pr schema + rewatch rules', () => {
   })
 
   test('same-session rewatch with wake_on replaces the list and says what will/will not wake; omitting wake_on keeps it', async () => {
-    seed()
+    seed({ lastReviewCommentId: 1 })
     const r1 = await watchPr(URL7, 'sess-1', 'thread-1', { wakeOn: ['green'] })
     expect(r1).toContain('wakes you on: green. Not on: review feedback, merge or close.')
     expect(entry().wakeOn).toEqual(['green'])
@@ -257,16 +262,11 @@ describe('notify-green & wake_on: watch_pr schema + rewatch rules', () => {
     expect(r3).toContain('wakes you on: review feedback, merge or close. Not on: green.')
     expect(entry().wakeOn).toBeUndefined()
     expect(entry().greenWokenSha).toBeUndefined()
-
-    // Another session calling watchPr does not overwrite the owner's wakeOn.
-    entry().wakeOn = ['feedback', 'green', 'close']
-    expect(await watchPr(URL7, 'sess-2', 'thread-2', { wakeOn: ['close'] })).toBe(`already watching ${URL7} (→ thread thread-1)`)
-    expect(entry().wakeOn).toEqual(['feedback', 'green', 'close'])
   })
 
   test('plain duplicate watch keeps the existing message and never downgrades', async () => {
     seed({ notifyGreen: true })
-    expect(await watchPr(URL7, 'sess-2', 'thread-2')).toBe(`already watching ${URL7} (→ thread thread-1)`)
+    expect(await watchPr(URL7, 'sess-1', 'thread-1')).toBe(`already watching ${URL7} (→ thread thread-1)`)
     expect(entry().notifyGreen).toBe(true)
   })
 
