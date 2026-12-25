@@ -36,7 +36,7 @@ export const FRESH_START_MS = 120_000
  * reads. A one-off `bun -e "import './daemon/…'"` run from a hydra session inherits the live HYDRA_STATE_DIR, and
  * importing must never write live state: it once stamped every live session dead.
  */
-export const STATE_WRITABLE = ['daemon.ts', 'daemon.js'].includes(basename(Bun.main)) || !isUnder(STATE_DIR, join(homedir(), '.claude', 'channels'), { realpath: true })
+export const STATE_WRITABLE = ['daemon.ts', 'daemon.js'].includes(basename(Bun.main)) || ![join(homedir(), '.claude', 'channels'), ...GATEWAY_PLATFORMS.map(platformStateDir)].some(live => isUnder(STATE_DIR, live, { realpath: true }))
 
 export const ENV_FILE = join(STATE_DIR, '.env')
 export const SOCK_PATH = join(STATE_DIR, 'daemon.sock')

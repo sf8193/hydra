@@ -20,6 +20,11 @@ export type GatewayProfile = {
    * Discord: a thread is a channel. Slack's reaction event names the channel, never the thread; there the connector hears reactions, by conversation.
    */
   reactionsInThreads: boolean
+  /**
+   * The daemon's state dir, under the home folder, when it is not `.claude/channels/<platform>`. Web's is apart because a hydra checkout without
+   * the web platform, running beside it, takes every folder in channels for a daemon it could mean, and then refuses to choose.
+   */
+  stateDir?: string
   /** Slash-command skill that edits hydra.toml for this platform, if one exists. */
   accessSkill?: string
   /** The longest button label, in characters, the platform shows whole. */

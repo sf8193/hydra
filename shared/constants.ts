@@ -294,9 +294,11 @@ import { homedir } from 'os'
 import { join } from 'path'
 import type { ToolName } from './tool-definitions.js'
 import { ENGINE_PROFILES, type EngineName, type EngineProfile } from './engines/index.js'
+import { gatewayProfile, isChatPlatform } from './gateways/index.js'
 
-/** The state dir a platform's daemon uses unless HYDRA_STATE_DIR points elsewhere: ~/.claude/channels/<platform>. */
-export const platformStateDir = (platform: string) => join(homedir(), '.claude', 'channels', platform)
+/** The state dir a platform's daemon uses unless HYDRA_STATE_DIR points elsewhere: the one its profile names, else ~/.claude/channels/<platform>. */
+export const platformStateDir = (platform: string) =>
+  join(homedir(), (isChatPlatform(platform) && gatewayProfile(platform).stateDir) || join('.claude', 'channels', platform))
 
 // Spawned sessions launch with CLAUDE_CONFIG_DIR set to this, so transcripts land under it.
 export function claudeConfigDir(): string {
