@@ -94,7 +94,7 @@ export function waiting(board: HomeBoard): Waiting[] {
 
   return [
     ...all.filter(r => r.need).map((r): Waiting => ({ id: r.s.sessionId, name: r.s.name, mark: r.mark === 'stuck' ? 'stuck' : 'you', asks: r.asks, since: oldest(needs.filter(n => isOf(n, r.s))), row: r })),
-    ...[...rowless].map(([id, mine]): Waiting => ({ id, name: mine[0]!.session?.name ?? 'hydra', mark: 'you', asks: mine.map(n => n.text), since: oldest(mine), work: work(mine[0]!) })),
+    ...[...rowless].map(([id, mine]): Waiting => ({ id, name: mine[0]!.session?.name ?? 'hydra', mark: 'stuck', asks: mine.map(n => n.text), since: oldest(mine), work: work(mine[0]!) })),
   ].sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity))
 }
 

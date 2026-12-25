@@ -37,8 +37,8 @@ export function Tabs({ current, asks, open, questions }: { current: string | und
   </nav>
 }
 
-export function SessionHeader({ name, cur, kin, others, open, back }: {
-  name: string; cur: Row | undefined
+export function SessionHeader({ name, title, cur, kin, others, open, back }: {
+  name: string; title: string; cur: Row | undefined
   kin: (readonly [string, Row])[]
   /** How many other sessions need the operator: the one thing a phone's session screen still says about them. */
   others: number
@@ -50,7 +50,7 @@ export function SessionHeader({ name, cur, kin, others, open, back }: {
       {others > 0 && <span class="count" aria-hidden="true">{others}</span>}
     </button>
     <div class="ttl">
-      <h1>{cur?.s.description ?? name}</h1>
+      <h1>{title}</h1>
       <div class="kin sm">
         <span class="mute">{cur ? `${cur.s.emoji} ${name}` : name}</span>
         {kin.map(([label, r]) => <><span class="mute">{label}</span><button onClick={() => open(r)}>{r.s.emoji} {r.s.name}</button></>)}

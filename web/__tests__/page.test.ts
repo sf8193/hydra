@@ -114,8 +114,8 @@ describe('page', () => {
   it('lists the needs no row holds, and puts the others on their rows', () => {
     const need = (name: string, sessionId: string, text: string) => ({ session: { name, url: '', sessionId }, text, since: 0 })
     const got = waiting(board([s('otter', 'working')], { needs: [need('otter', 'otter', 'Merge?'), need('otter', 'an-ended-one', 'it crashed'), need('otter', 'otter', 'Also?'), need('birch', 'gone', 'it crashed too')], more: 0, pastDay: 0 }))
-    expect(got.map(w => [w.name, w.asks, w.row ? w.row.need : w.work])).toEqual([
-      ['otter', ['Merge?', 'Also?'], 'Merge? (+1 more)'], ['otter', ['it crashed'], 'session ended'], ['birch', ['it crashed too'], 'Fix the relaunch test']])
+    expect(got.map(w => [w.name, w.mark, w.asks, w.row ? w.row.need : w.work])).toEqual([
+      ['otter', 'you', ['Merge?', 'Also?'], 'Merge? (+1 more)'], ['otter', 'stuck', ['it crashed'], 'session ended'], ['birch', 'stuck', ['it crashed too'], 'Fix the relaunch test']])
   })
 
   // Guards: the page reaching another origin, or its own script being refused by the policy it ships with.

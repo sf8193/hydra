@@ -110,7 +110,7 @@ export function Home({ rows, every, rowless, unread, open, fold, folded, start, 
         <div class="line"><span class="tog" /><Line class="open" onClick={chat}>
           <span class="nm"><b>{w.name}</b></span>
           <span class="job"><span>{w.work}</span></span>
-          <span class="need" data-s="you"><i class="dot" data-s="you" /><span><span class="vh">Needs you: </span>{w.asks.join(' · ')}</span></span>
+          <span class="need" data-s={w.mark}><i class="dot" data-s={w.mark} /><span><span class="vh">Needs you: </span>{w.asks.join(' · ')}</span></span>
         </Line><button class="chev" aria-expanded={peek === w.id} aria-label={`${peek === w.id ? 'Hide' : 'Show'} details for ${w.name}`} onClick={() => setPeek(peek === w.id ? undefined : w.id)}>
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" class={peek === w.id ? 'up' : ''}>{FOLD}</svg>
         </button></div>

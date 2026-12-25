@@ -63,8 +63,8 @@ function App() {
   const [lost, setLost] = useState(false)
   const [boardFailed, setBoardFailed] = useState(false)
   const [fixes, setFixes] = useState<Record<string, 'starting' | { error: string }>>({})
-  /** The names of the ended sessions opened from a search, by thread: no board row says them. */
-  const found = useRef<Record<string, string>>({})
+  /** The ended sessions opened from a search, by thread: no board row says who they were. */
+  const found = useRef<Record<string, { name: string; description: string }>>({})
   const open = useRef(thread)
   open.current = thread
   // Only the newest read of a chat counts: an older one can answer last.
@@ -193,8 +193,9 @@ function App() {
   }
 
   // A session with no row (it crashed, or ended) is still called by its name.
-  const gone = thread ? owed.find(w => !w.row && threadFor(w) === thread)?.name ?? found.current[thread] : undefined
-  const name = cur?.s.name ?? (thread === main ? 'main' : gone ?? 'session')
+  const crashed = thread ? owed.find(w => !w.row && threadFor(w) === thread) : undefined
+  const gone = crashed ? { name: crashed.name, description: crashed.work! } : thread ? found.current[thread] : undefined
+  const name = cur?.s.name ?? (thread === main ? 'main' : gone?.name ?? 'session')
   const kin = cur ? [
     ...all.filter(r => r.s === cur.parent).map(r => ['Parent', r] as const),
     ...all.filter(r => r.parent === cur.s).map((r, i) => [i ? '' : cur.kids > 1 ? 'Children' : 'Child', r] as const),
@@ -211,7 +212,7 @@ function App() {
       {boardFailed && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={() => void loadBoard()}>Try again</button></p>}
       {'turn' in route ? <Turn queue={owed} home={() => go('/home')} open={chatFor} controls={controls} />
       : thread ? <div class="sess">
-        <SessionHeader name={name} cur={cur} kin={kin} others={owed.filter(w => threadFor(w) !== thread).length} open={openRow} back={() => go('/home')} />
+        <SessionHeader name={name} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.filter(w => threadFor(w) !== thread).length} open={openRow} back={() => go('/home')} />
         <div class="cols">
           <ChatView key={thread} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread} reload={() => loadChat(thread)}
             draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={text => send(thread, text)} retry={post} />
@@ -220,7 +221,7 @@ function App() {
       : tab !== 'home' ? <div class="page"><p class="mute">{TABS.find(t => t[0] === tab)![1]} comes in a later step.</p></div>
       : <Home rows={tree} every={all} rowless={owed.filter(w => !w.row)} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start}
         openThread={chatFor} controls={controls} search={q => call<EndedResponse>(`/api/ended?q=${encodeURIComponent(q)}`)}
-        openEnded={e => { found.current[e.thread] = e.name; openThread(e.thread) }} />}
+        openEnded={e => { found.current[e.thread] = e; openThread(e.thread) }} />}
     </main>
   </div>
 }

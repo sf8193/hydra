@@ -164,7 +164,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await click('.tab .t', 'Home')
     await until(`!!document.querySelector('.list')`)
     await click('button.open', 'birch crashed')
-    await until(`location.hash === '#/s/web-birch' && document.querySelector('h1')?.textContent === 'birch'`)
+    await until(`location.hash === '#/s/web-birch' && document.querySelector('h1')?.textContent === 'session ended'`)
   }, 20_000)
 
   // Guards: a row's question that cannot be read in full or answered where it is, and a restart that says nothing.
@@ -207,7 +207,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until(`!!document.querySelector('[aria-label="Ended sessions"]')`)
     expect(await js(`document.querySelector('.list').textContent.includes('birch')`)).toBe(false)
     await click('[aria-label="Ended sessions"] button.open', 'cedar')
-    await until(`location.hash === '#/s/web-cedar' && document.querySelector('.chat')?.textContent.includes('Writing here brings it back') && document.querySelector('h1').textContent === 'cedar'`)
+    await until(`location.hash === '#/s/web-cedar' && document.querySelector('.chat')?.textContent.includes('Writing here brings it back') && document.querySelector('h1').textContent === 'Refresh the setup docs' && document.querySelector('.kin').textContent === 'cedar'`)
   }, 20_000)
 
   // Guards: a question missing from a phone's question screen, or the screen not reachable from the number.
