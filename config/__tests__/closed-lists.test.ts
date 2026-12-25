@@ -23,7 +23,7 @@ const quoted = (xs: readonly string[]) => xs.map(x => `"${x}"`).join(', ')
 
 describe('the lists, once', () => {
   test('the members', () => {
-    expect([...PLATFORMS]).toEqual(['discord', 'slack', 'github'])
+    expect([...PLATFORMS]).toEqual(['discord', 'slack', 'web', 'github'])
     expect([...SESSIONS_MODES]).toEqual(['shared', 'per-conversation'])
     expect([...RUNNERS]).toEqual(['launchd', 'daemon'])
     expect([...NEEDS]).toEqual(['internet'])

@@ -10,6 +10,7 @@ import type { HomeLayout, ItemField } from '../shared/home-layout.js'
 import type { FeedChange, Handoff, HandoffStyle } from '../shared/feed.js'
 import type { PermissionGap } from '../shared/permission-gaps.js'
 import type { ClassicBoard } from '../shared/home-board-classic.js'
+import type { ChatPlatform } from '../config/types.js'
 
 /** How a platform draws the Home board (ChatGateway.homeDrawing). */
 export type HomeDrawing = { fits: OnYouFits; surface: string; /** The layout it draws when `[home.<surface>]` sets none; absent when the surface draws a board only when one is set (the Slack gateway's Home tab). */ layout?: HomeLayout; nests: boolean; /** The platform draws every item a group holds, however many (as many messages as it takes), not the first few and a count. */ uncut?: true; /** One line of a feed (`[feeds.<id>]`) as text `send` takes: the item's fields in the order `line` gives, what changed as old → new, the session's own words inert. */ change: (c: FeedChange, line: readonly ItemField[]) => string; /** One case of a hand-off feed (`style = "handoffs"`) as text `send` takes: the tree shared/feed.ts handoffTree lays out, at the feed's `size` (`small` in the platform's small text where it has one), in the gateway's own markup; the session's own words inert. */ handoff: (h: Handoff, emoji: string, style: HandoffStyle) => string }
@@ -53,6 +54,7 @@ export type LateReport = { replayed: number; notRun: number; lost: number; overC
 export type BootBackfill = { done: Promise<LateReport | null>; release(): void }
 
 export type SentMessage = {
+  /** Digits (a Slack ts has one dot), larger for a later message: shared/rolling-notes.ts orders and reloads by them. */
   id: string
   channelId: string
 }
@@ -228,7 +230,7 @@ export type EditOptions = Pick<SendOptions, 'byline' | 'card' | 'subtext'> & { c
 export type OutboundFile = { name: string; data: Buffer }
 
 export interface ChatGateway {
-  readonly platform: 'discord' | 'slack'
+  readonly platform: ChatPlatform
   readonly botId: string | null
   /** Optional: the name the bot is known by on this platform; the board's On me says whose move it is with it ("On me (hydra)"), so "me" is never read as the operator. */
   readonly botName?: string | null
@@ -237,7 +239,6 @@ export interface ChatGateway {
   readonly dmThreadsAreExclusive: boolean
   /** `react` posts the emoji on the message. False: the call succeeds as a no-op and nothing shows, so it acknowledges nothing. */
   readonly postsReactions: boolean
-  readonly healthCheckUrl: string
   readonly maxMessageLength: number
   /** Files one message may carry. */
   readonly maxAttachments: number

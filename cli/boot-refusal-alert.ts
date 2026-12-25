@@ -34,6 +34,7 @@ const post = async <T>(url: string, token: string, body: object, bearer: string)
 /** Sends `text` to the operator's DM. Returns why it could not, or undefined. Never throws: an alert that fails is a log line. */
 export async function alertOperator(stateDir: string, platform: string, text: string): Promise<string | undefined> {
   try {
+    if (platform === 'web') return 'the web app has nowhere outside itself to post'
     const user = operatorId(stateDir, platform)
     if (!user) return 'no operator id in access.json or hydra.toml'
     if (platform === 'slack') {

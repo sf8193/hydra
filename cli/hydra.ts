@@ -33,6 +33,7 @@ import { bootRefusal } from '../infra/migrate.js'
 import { isPlatform, jobsAttempt, jobsLaunchdRun, jobsList, jobsMarkDone, jobsRun, jobsSync } from './jobs.js'
 import { parseAttemptArgs } from '../shared/jobs.js'
 import { ENGINE_ALIAS_ENTRIES } from '../shared/constants.js'
+import { GATEWAY_PLATFORMS } from '../shared/gateways/index.js'
 
 // ---------------------------------------------------------------------------
 // CLI entry point
@@ -326,7 +327,7 @@ async function main(): Promise<void> {
 
   // `progress <platform>` names its daemon itself; a daemon that is down is its exit 75, not a usage error, so it does not take resolveSocket's exit.
   if (command === 'progress') {
-    if (daemonName) { console.error('error: progress takes the platform (hydra progress <discord|slack>), not --daemon'); process.exit(1) }
+    if (daemonName) { console.error(`error: progress takes the platform (hydra progress <${GATEWAY_PLATFORMS.join('|')}>), not --daemon`); process.exit(1) }
     process.exit(await progressCommand(filtered.slice(1), () => stateDirOpt ? join(stateDirOpt, 'daemon.sock') : pickSocket(discoverSockets(), filtered[1], process.env.CHAT_PLATFORM)))
   }
 

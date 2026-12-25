@@ -29,6 +29,8 @@ import { byteRevivalAllowed, heartbeatAt, networkUp, paneDaemon, reasonLine, run
 import { clearMainRecord, writeMainRecord } from '../infra/main-record.js'
 import { bridgeInstallHint, bridgePluginCache, bridgePluginVersions, isLinkedTo, syncHydraBridge, type BridgeSyncResult } from '../infra/plugin-manifest.js'
 import { nowMs } from '../shared/clock.js'
+import { gatewaySetupOf } from '../gateways/setup.js'
+import { GATEWAY_PLATFORMS } from '../shared/gateways/index.js'
 
 // ---------------------------------------------------------------------------
 // Start byte (replaces start-byte.sh)
@@ -214,6 +216,10 @@ export async function lifecycleUp(platform: string): Promise<void> {
 // down (replaces stop-byte.sh + daemon kill)
 // ---------------------------------------------------------------------------
 
+/** The transcribe server is shared, so `down` leaves it while another platform's daemon runs. */
+export const anotherDaemonRuns = (platform: string, running: (session: string) => boolean): boolean =>
+  GATEWAY_PLATFORMS.some(p => p !== platform && running(`${p}-daemon`))
+
 export async function lifecycleDown(platform: string): Promise<void> {
   const cfg = resolveConfig(platform)
 
@@ -227,10 +233,7 @@ export async function lifecycleDown(platform: string): Promise<void> {
   killOrphanBytes(cfg.sockPath, cfg.byteLog, '-9')
 
   tmuxKill(cfg.daemonTmux)
-  const otherDaemonAlive = ['slack', 'discord']
-    .filter(p => p !== cfg.platform)
-    .some(p => tmuxExists(`${p}-daemon`))
-  if (!otherDaemonAlive) {
+  if (!anotherDaemonRuns(cfg.platform, tmuxExists)) {
     tmuxKill(cfg.transcribeTmux)
   }
 
@@ -527,13 +530,10 @@ async function preflight(cfg: HydraConfig, stateDirOpt?: string): Promise<void> 
   if (existsSync(envFile)) {
     ok('.env present')
     const envContent = readFileSync(envFile, 'utf-8')
-    if (platform === 'slack') {
-      if (/^SLACK_BOT_TOKEN=xoxb-/m.test(envContent)) ok('SLACK_BOT_TOKEN set (xoxb-)'); else bad('SLACK_BOT_TOKEN missing or not xoxb- in .env')
-      if (/^SLACK_APP_TOKEN=xapp-/m.test(envContent)) ok('SLACK_APP_TOKEN set (xapp-)'); else bad('SLACK_APP_TOKEN missing or not xapp- in .env')
-    } else {
-      if (/^DISCORD_BOT_TOKEN=.+/m.test(envContent)) ok('DISCORD_BOT_TOKEN set'); else bad('DISCORD_BOT_TOKEN missing in .env')
+    for (const { env, prefix } of gatewaySetupOf(platform).tokens) {
+      if (new RegExp(`^${env}=${prefix ?? '.+'}`, 'm').test(envContent)) ok(`${env} set${prefix ? ` (${prefix})` : ''}`); else bad(`${env} missing${prefix ? ` or not ${prefix}` : ''} in .env`)
     }
-  } else {
+  } else if (gatewaySetupOf(platform).tokens.length) {
     bad(`.env missing at ${envFile} (see .env.example)`)
   }
 
@@ -643,9 +643,7 @@ function escapeXmlText(s: string): string {
 function buildPlist(platform: string, opts: { stateDir: string; spawnCwd: string; configDir: string }): string {
   const bunPath = execFileSync('which', ['bun'], { encoding: 'utf-8', env: process.env as Record<string, string> }).trim()
   const hydraTs = join(import.meta.dir, 'hydra.ts')
-  const logFile = platform === 'slack'
-    ? join(homedir(), 'hydra-watchdog-slack.log')
-    : join(homedir(), 'hydra-watchdog.log')
+  const logFile = join(homedir(), platform === 'discord' ? 'hydra-watchdog.log' : `hydra-watchdog-${platform}.log`)
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -774,10 +772,11 @@ function installLaunchAgent(cfg: HydraConfig, run: typeof launchctl): void {
   }
 
   const envFile = join(cfg.stateDir, '.env')
-  if (!existsSync(envFile)) {
+  const tokenVars = gatewaySetupOf(platform).tokens.map(t => t.env)
+  if (tokenVars.length && !existsSync(envFile)) {
     console.log()
     console.log(`  ⚠ No .env found at ${envFile}`)
-    console.log(platform === 'slack' ? '  Create it with SLACK_BOT_TOKEN and SLACK_APP_TOKEN' : '  Create it with DISCORD_BOT_TOKEN')
+    console.log(`  Create it with ${tokenVars.join(' and ')}`)
     console.log()
   }
 

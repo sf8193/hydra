@@ -47,15 +47,18 @@ export function readSlack(doc: Table, r: Readers, env: LoadEnv) {
     if (claimEnv(v, join2(path, 'bot_token_env'))) gateways.discord = { botTokenEnv: v }
   }
   const gw = table(doc.gateways, 'gateways') ?? {}
-  unknownKeys(gw, ['discord', 'slack'], 'gateways')
+  unknownKeys(gw, ['discord', 'slack', 'web'], 'gateways')
   const gwDiscord = table(gw.discord, 'gateways.discord')
   if (gwDiscord) discordGateway(gwDiscord, 'gateways.discord')
-  const gwSlack = table(gw.slack, 'gateways.slack')
-  if (gwSlack) {
-    unknownKeys(gwSlack, GATE_KEYS, 'gateways.slack')
-    const settings = gateSettingsOf(gwSlack, 'gateways.slack')
-    if (settings) gateSettings.slack = settings
-    else error('gateways.slack', `sets nothing: it takes ${GATE_KEYS.join(', ')} (Slack's tokens stay in .env)`)
+  // Neither names a token here: Slack's stay in .env, and web has none.
+  for (const platform of ['slack', 'web'] as const) {
+    const path = `gateways.${platform}`
+    const t = table(gw[platform], path)
+    if (!t) continue
+    unknownKeys(t, GATE_KEYS, path)
+    const settings = gateSettingsOf(t, path)
+    if (settings) gateSettings[platform] = settings
+    else error(path, `sets nothing: it takes ${GATE_KEYS.join(', ')}${platform === 'slack' ? " (Slack's tokens stay in .env)" : ''}`)
   }
 
   const conns = table(doc.connectors, 'connectors') ?? {}

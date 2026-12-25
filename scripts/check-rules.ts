@@ -48,15 +48,12 @@ export const RULES: readonly Rule[] = [
   {
     id: 'platform-name-branch',
     principle: CAPABILITIES_NOT_NAMES,
-    pattern: nameBranch('platform', ['discord', 'slack']),
+    pattern: nameBranch('platform', ['discord', 'slack', 'web']),
     // gateways/ is where a platform's behaviour lives. A place's platform is data, and routing/ and connectors/ match on it to
     // decide where a message goes. config/ parses hydra.toml, whose keys are per platform. cli/ is the operator's own
     // process, which names the daemon it talks to.
     owners: ['gateways/', 'connectors/', 'routing/', 'config/', 'cli/'],
-    allowed: [
-      "config.ts: PLATFORM === 'slack'",
-      "config.ts: PLATFORM === 'slack'",
-    ],
+    allowed: [],
     fix: 'give the gateway a capability (a field or method on ChatGateway, gateways/gateway.ts, for what the running gateway does; a field on GatewayProfile, shared/gateways/profile.ts, for what a reader needs about a platform without its gateway object) and branch on that',
   },
   {

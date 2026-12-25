@@ -19,7 +19,7 @@ describe('CHAT_PLATFORM', () => {
   test('an unknown value refuses to boot and names the platforms', () => {
     const r = load('teams')
     expect(r.code).toBe(1)
-    expect(r.err).toContain("CHAT_PLATFORM must be one of discord, slack, got 'teams'")
+    expect(r.err).toContain("CHAT_PLATFORM must be one of discord, slack, web, got 'teams'")
   }, 30_000)
   test('unset is discord', () => {
     const r = load(undefined)

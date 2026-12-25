@@ -97,7 +97,6 @@ export class DiscordGateway implements ChatGateway {
   readonly canThreadInDM = false
   readonly dmThreadsAreExclusive = false
   readonly postsReactions = gatewayProfile('discord').postsReactions
-  readonly healthCheckUrl = 'https://discord.com/api/v10/gateway'
   readonly maxMessageLength = 2000 // Discord API hard limit
   readonly maxAttachments = 10
   readonly silentSends = true

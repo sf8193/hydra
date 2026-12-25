@@ -13,12 +13,12 @@ import type { HostName } from '../shared/host-protocol.js'
 import type { Feed } from '../shared/feed.js'
 
 /** A platform hydra can connect to. A person's address and most places start with one. */
-export const PLATFORMS = ['discord', 'slack', 'github'] as const
+export const PLATFORMS = ['discord', 'slack', 'web', 'github'] as const
 export type Platform = typeof PLATFORMS[number]
 /** A platform a daemon can run as its chat gateway (`CHAT_PLATFORM`): every Platform but the code host. */
 export type ChatPlatform = Exclude<Platform, 'github'>
 
-/** Where a person can be reached: `discord:<user id>`, `slack:<user id>`, `github:<login>` (lowercased). One address, one person. */
+/** Where a person can be reached: `discord:<user id>`, `slack:<user id>`, `web:<name>`, `github:<login>` (lowercased). One address, one person. */
 export type Address = `${Platform}:${string}`
 
 /** A Slack app's id: lowercase, so it can never be taken for a channel id (`C0TEST`); at most 35, since it can become the app's display name. */
@@ -101,6 +101,7 @@ export function parsePlace(raw: string): { ok: true; place: Place } | { ok: fals
     const repo = rest.toLowerCase()
     return REPO_RE.test(repo) ? ok('repository', repo) : bad('is not a place: a GitHub place is a repository, github:owner/repo')
   }
+  if (platform === 'web') return bad('is not a place: the web app has no places yet')
   // The forms an earlier version wrote, each with its replacement.
   const gone = 'slack:dm is gone: it named a DM without saying whose. Write slack:person-dm:<person> (the operator\'s DM with one person), slack:app-dm:<app> (a DM with one app\'s bot; a single-app setup\'s app is `default`) or slack:group-dm:<G id> (one group DM); each also takes * for every one'
   if (rest === 'dm') return bad(platform === 'slack' ? `is the old form of a DM with a Slack app. ${gone}; slack:app-dm:* is what slack:dm meant` : 'is the old form: write discord:app-dm:*')
@@ -558,7 +559,7 @@ export type HydraConfig = {
   connectors: Connectors
   gateways: Gateways
   /** `[gateways.<platform>]` gate settings, by platform. Absent when none sets any. */
-  gateSettings?: Partial<Record<'discord' | 'slack', GateSettings>>
+  gateSettings?: Partial<Record<ChatPlatform, GateSettings>>
   /** Every Slack app, by id (no prototype: look one up with Object.hasOwn). */
   slackApps: Record<string, SlackApp>
   /** `[slack] line_emoji`: what stands for Slack in the lines a session's thread shows about its Slack traffic. Absent: `DEFAULT_LINE_EMOJI`. A custom emoji exists in one Discord server only: the line falls back when the gateway cannot render it. */

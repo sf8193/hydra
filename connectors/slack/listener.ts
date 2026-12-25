@@ -19,6 +19,7 @@ import { timed } from '../../shared/loop-watch.js'
 import { awakeSince, suspendedSince, describeCause, type ResumeDetector } from '../../shared/resume.js'
 import { buildSocketApp, explainSlackError, messageBody, parseAuth, setReaction, unfurlFields } from '../../shared/slack-client.js'
 import { nowMs } from '../../shared/clock.js'
+import { SLACK_HEALTH_URL } from '../../shared/constants.js'
 
 /**
  * The Slack connector for one app: one Socket Mode connection that feeds `message` events to the watcher, and the catch-up pass
@@ -509,7 +510,7 @@ export class SlackListener {
       name: `slack connector${this.appSuffix()}`,
       start: () => this.connect(),
       emitter: () => this.app?.emitter() ?? null,
-      healthUrl: this.d.healthUrl ?? 'https://slack.com/api/api.test',
+      healthUrl: this.d.healthUrl ?? SLACK_HEALTH_URL,
       // Degrade, never exit: the supervisor keeps trying at its capped backoff, and health and the alert say so.
       onExhausted: n => this.d.log(`daemon: slack connector: ${n} reconnect attempts failed; still trying, see health\n`),
       now: this.now,

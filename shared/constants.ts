@@ -473,6 +473,10 @@ export const SLACK_GATEWAY_TOKEN_ENVS = { bot: 'SLACK_BOT_TOKEN', app: 'SLACK_AP
 /** The Discord gateway's token variable (infra/config.ts reads it from what the scrub held). */
 export const DISCORD_GATEWAY_TOKEN_ENV = 'DISCORD_BOT_TOKEN'
 
+/** Each platform's API answers here while it can be reached. */
+export const DISCORD_HEALTH_URL = 'https://discord.com/api/v10/gateway'
+export const SLACK_HEALTH_URL = 'https://slack.com/api/api.test'
+
 /** The largest file hydra takes in or sends on a session's behalf: attachments in, and a confined session's inbox. */
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 

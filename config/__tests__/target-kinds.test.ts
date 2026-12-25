@@ -55,7 +55,7 @@ describe('each kind', () => {
 
 describe('a value must fit its kind', () => {
   test('a thread id is digits or <channel>:<ts>', () => {
-    expect(load(rule('thread:12a')).errors).toEqual(['rules[0].target: "thread:12a": a thread id is digits (Discord) or <channel>:<ts> (Slack gateway), like "thread:1234567890" or "thread:C0ABC:1793732224.093059"'])
+    expect(load(rule('thread:12a')).errors).toEqual(['rules[0].target: "thread:12a": a thread id is digits (Discord), <channel>:<ts> (Slack gateway) or web-<uuid> (web app), like "thread:1234567890" or "thread:C0ABC:1793732224.093059"'])
   })
 
   test('an unknown prefix errors and lists the valid kinds', () => {

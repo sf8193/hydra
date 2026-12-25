@@ -3,10 +3,11 @@ import { homedir } from 'os'
 import { basename, join } from 'path'
 
 import type { ChatGateway } from '../gateways/gateway.js'
+import { GATEWAY_SETUP } from '../gateways/setup.js'
 import { sourceEnvFiles, sourceFallbackToken } from './env-files.js'
 import { captureSpawnVars, capturedSpawnVars } from '../shared/spawn-env.js'
 import { scrubTokenVarsInFile } from './token-vars-file.js'
-import { claudeConfigDir, DISCORD_GATEWAY_TOKEN_ENV, platformStateDir, SLACK_GATEWAY_TOKEN_ENVS } from '../shared/constants.js'
+import { claudeConfigDir, platformStateDir } from '../shared/constants.js'
 import { isUnder } from './path-containment.js'
 import { GATEWAY_PLATFORMS, isChatPlatform } from '../shared/gateways/index.js'
 import type { ChatPlatform } from '../config/types.js'
@@ -137,31 +138,18 @@ if (!isChatPlatform(requestedPlatform)) {
 }
 export const PLATFORM: ChatPlatform = requestedPlatform
 
-let TOKEN: string | undefined
-let SLACK_APP_TOKEN: string | undefined
-
-if (PLATFORM === 'slack') {
-  TOKEN = held[SLACK_GATEWAY_TOKEN_ENVS.bot]
-  SLACK_APP_TOKEN = held[SLACK_GATEWAY_TOKEN_ENVS.app]
-  if (!TOKEN || !SLACK_APP_TOKEN) {
-    process.stderr.write(
-      `daemon: SLACK_BOT_TOKEN and SLACK_APP_TOKEN required for slack platform\n` +
-      `  set in ${ENV_FILE}\n`,
-    )
-    process.exit(1)
-  }
-} else {
-  TOKEN = held[DISCORD_GATEWAY_TOKEN_ENV]
-  if (!TOKEN) {
-    process.stderr.write(
-      `daemon: DISCORD_BOT_TOKEN required for discord platform\n` +
-      `  set in ${ENV_FILE}\n`,
-    )
-    process.exit(1)
-  }
+const setup = GATEWAY_SETUP[PLATFORM]
+const tokens = setup.tokens.map(t => held[t.env] ?? '')
+if (tokens.includes('')) {
+  process.stderr.write(
+    `daemon: ${setup.tokens.map(t => t.env).join(' and ')} required for ${PLATFORM} platform\n` +
+    `  set in ${ENV_FILE}\n`,
+  )
+  process.exit(1)
 }
 
-export { TOKEN, SLACK_APP_TOKEN }
+/** What `gateway.start` is handed; empty on a platform that needs no token. */
+export const TOKEN = tokens[0] ?? ''
 
 // ---------------------------------------------------------------------------
 // Permission regex
@@ -186,14 +174,4 @@ process.on('uncaughtException', err => {
 
 export const heartbeatPath = join(STATE_DIR, 'daemon.alive')
 
-export let gateway: ChatGateway
-
-if (PLATFORM === 'slack') {
-  const { SlackGateway } = await import('../gateways/slack.js')
-  gateway = new SlackGateway(SLACK_APP_TOKEN!, { heartbeatPath })
-} else {
-  const { DiscordGateway } = await import('../gateways/discord.js')
-  // DiscordGateway owns its heartbeat via GatewayHealth — written only while the
-  // socket is actually connected, so a wedged transport goes stale for the watchdog.
-  gateway = new DiscordGateway({ heartbeatPath, ledgerPath: STATE_WRITABLE ? join(STATE_DIR, 'discord-seen.json') : null })
-}
+export const gateway: ChatGateway = await setup.create({ held, heartbeatPath, stateFile: name => STATE_WRITABLE ? join(STATE_DIR, name) : null })

@@ -10,7 +10,7 @@ import { typedDeliveryText } from '../../app/typed-delivery.js'
 
 describe('the table', () => {
   test('every chat platform has a profile', () => {
-    expect([...GATEWAY_PLATFORMS].sort()).toEqual(['discord', 'slack'])
+    expect([...GATEWAY_PLATFORMS].sort()).toEqual(['discord', 'slack', 'web'])
   })
   test.each([
     ['discord', { label: 'Discord', channelNames: false, perAppDms: false, previewsWrappedLinks: false, postsReactions: true, reactionsInThreads: true, accessSkill: '/hydra:access', maxButtonLabel: 80 }],

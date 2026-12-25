@@ -86,7 +86,7 @@ async function startGateway(startupGapMs: number | null, attempt = 0): Promise<v
     try { writeFileSync(heartbeatPath, String(nowMs()) + '\n') } catch {}
   }
   try {
-    await gateway.start(TOKEN!)
+    await gateway.start(TOKEN)
     process.stderr.write(`daemon: ${PLATFORM} gateway started\n`)
     await resolveDefaultChannel(operatorIds())
     if (DEFAULT_SESSION_CHANNEL) emit('operator-dm:resolved', {})
@@ -234,6 +234,11 @@ export async function boot(): Promise<void> {
   initPhaseBudgets(killedByHydra)
   initIdleLimits(killedByHydra)
 
+  // Before the backfill: a web thread's parent is the operator's DM.
+  if ('operators' in gateway) {
+    gateway.operators = operatorIds
+  }
+
   backfillAnchorChannelIds().catch(err => {
     process.stderr.write(`daemon: anchorChannelId backfill failed: ${err}\n`)
   })
@@ -250,9 +255,6 @@ export async function boot(): Promise<void> {
   paneProbe.stuckState = currentStuckState
   bindSlackDelivery({ deliverToTarget, conversationSessionRunning, placesFree })
 
-  if ('operators' in gateway) {
-    gateway.operators = operatorIds
-  }
   if ('homeTabHandler' in gateway) {
     gateway.homeTabHandler = async (_userId: string) => {
       refreshDashboardNow()
