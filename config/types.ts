@@ -590,8 +590,8 @@ export type HydraConfig = {
   decisions?: { enabled: boolean }
   /** `[experiments]`: opt-in experimental switches, each off by default. `legibilityGate`: runs the hydra mod's two-layer legibility gate on outgoing chat messages. */
   experiments?: { legibilityGate: true }
-  /** `[threads] latest_status`: stored only when false; absent is on. */
-  latestStatus?: false
+  /** `[threads] latest_status`: stored only when true; absent is off. */
+  latestStatus?: true
   /** `[home.<surface>]`: the layout a surface draws Home in, by surface (`discord`, `slack`). Absent: each surface draws its default (shared/home-layout.ts). */
   home?: Record<string, HomeSetting>
   /** `[home] link_icons`: the icon a kind of link draws with on the board and in every feed (shared/link-icons.ts). Absent: each kind its default. */

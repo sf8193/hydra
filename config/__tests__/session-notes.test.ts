@@ -27,11 +27,11 @@ describe('[threads] session_notes', () => {
     const r = load('[threads]\nallow_destroy = true\nsession_notes = "rolling"\n')
     expect(r.ok && [r.config.allowThreadDestroy, r.config.sessionNotes]).toEqual([true, 'rolling'])
   })
-  // Guards: the off switch dropped on the way from the file, leaving terminal text posted by a setup that turned it off.
-  test('latest_status = false loads; absent is on', () => {
-    const off = load('[threads]\nlatest_status = false\n'), absent = load('')
-    expect([off.ok, absent.ok]).toEqual([true, true])
-    expect([off.ok && off.config.latestStatus, absent.ok && absent.config.latestStatus]).toEqual([false, undefined])
-    expect(load('[threads]\nlatest_status = "false"\n').ok).toBe(false)   // a word for off is refused, never read as on
+  // Guards: terminal text posted by a setup that never turned it on, or the on switch dropped on the way from the file.
+  test('latest_status = true loads; absent is off', () => {
+    const on = load('[threads]\nlatest_status = true\n'), absent = load('')
+    expect([on.ok, absent.ok]).toEqual([true, true])
+    expect([on.ok && on.config.latestStatus, absent.ok && absent.config.latestStatus]).toEqual([true, undefined])
+    expect(load('[threads]\nlatest_status = "false"\n').ok).toBe(false)   // a word is refused, never read as a switch
   })
 })
