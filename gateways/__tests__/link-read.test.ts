@@ -1,7 +1,7 @@
 // A message link names one chat message; the gateway reads it only when it lies in the conversation the sender holds, so a session
 // cannot have hydra vouch for a message from anywhere else.
 import { describe, expect, test } from 'bun:test'
-import { readDiscordLink } from '../discord-link.js'
+import { readDiscordLink, resolveDiscordLink, type CachedDiscordChannel } from '../discord-link.js'
 import { readSlackLink } from '../slack-link.js'
 
 const LINK = 'https://acme.slack.com/archives/C1/p1796000000123456'
@@ -46,5 +46,63 @@ describe('readDiscordLink', () => {
     expect(await readDiscordLink('https://discord.com/channels/1/22/333', '22', channelOf)).toMatchObject({ id: '333', authorId: 'U1' })
     expect(await readDiscordLink('https://discord.com/channels/1/99/333', '22', channelOf)).toBeUndefined()
     expect(await readDiscordLink('https://discord.com/channels/1/22', '22', channelOf)).toBeUndefined()
+  })
+})
+
+describe('resolveDiscordLink', () => {
+  const SERVER = '1350000000000000000'
+  const THREAD_CACHED = '1582166272206970952'
+  const THREAD_PERSISTED = '1582166272206970953'
+  const DM_CHANNEL = '1582166272206970999'
+  const MSG = '1582166310195036234'
+  const UNKNOWN = '1582166272206970111'
+
+  const cached = (id: string): CachedDiscordChannel | undefined => {
+    if (id === THREAD_CACHED) return { guildId: SERVER }
+    if (id === DM_CHANNEL) return { isDMBased: () => true }
+    return undefined
+  }
+  const known = (id: string): string | undefined =>
+    id === THREAD_PERSISTED ? `https://discord.com/channels/${SERVER}/${THREAD_PERSISTED}` : undefined
+
+  test('rewrites @me/<thread id> and @me/<thread id>/<message id> for known threads (cached or persisted)', () => {
+    expect(resolveDiscordLink(`https://discord.com/channels/@me/${THREAD_CACHED}`, cached, known))
+      .toEqual({ url: `https://discord.com/channels/${SERVER}/${THREAD_CACHED}` })
+    expect(resolveDiscordLink(`https://discord.com/channels/@me/${THREAD_CACHED}/${MSG}`, cached, known))
+      .toEqual({ url: `https://discord.com/channels/${SERVER}/${THREAD_CACHED}/${MSG}` })
+    expect(resolveDiscordLink(`http://discord.com/channels/@me/${THREAD_CACHED}/${MSG}`, cached, known))
+      .toEqual({ url: `https://discord.com/channels/${SERVER}/${THREAD_CACHED}/${MSG}` })
+    expect(resolveDiscordLink(`https://discord.com/channels/@me/${THREAD_PERSISTED}`, cached, known))
+      .toEqual({ url: `https://discord.com/channels/${SERVER}/${THREAD_PERSISTED}` })
+    expect(resolveDiscordLink(`https://discord.com/channels/@me/${THREAD_PERSISTED}/${MSG}`, cached, known))
+      .toEqual({ url: `https://discord.com/channels/${SERVER}/${THREAD_PERSISTED}/${MSG}` })
+    // A non-DM cached object missing guildId falls through to knownThreadUrl instead of being treated as a DM.
+    expect(resolveDiscordLink(`https://discord.com/channels/@me/${THREAD_PERSISTED}`, () => ({ isDMBased: () => false }), known))
+      .toEqual({ url: `https://discord.com/channels/${SERVER}/${THREAD_PERSISTED}` })
+  })
+
+  test('keeps real DM links and non-@me URLs unchanged', () => {
+    const dmThread = `https://discord.com/channels/@me/${DM_CHANNEL}`
+    const dmMsg = `https://discord.com/channels/@me/${DM_CHANNEL}/${MSG}`
+    expect(resolveDiscordLink(dmThread, cached, known)).toEqual({ url: dmThread })
+    expect(resolveDiscordLink(dmMsg, cached, known)).toEqual({ url: dmMsg })
+    const guildUrl = `https://discord.com/channels/${SERVER}/${THREAD_CACHED}/${MSG}`
+    expect(resolveDiscordLink(guildUrl, cached, known)).toEqual({ url: guildUrl })
+    const gh = 'https://github.com/o/r/pull/12'
+    expect(resolveDiscordLink(gh, cached, known)).toEqual({ url: gh })
+  })
+
+  test('returns a reason for unplaced or malformed @me links so callers drop them', () => {
+    for (const bad of [
+      `https://discord.com/channels/@me/${UNKNOWN}`,
+      `https://discord.com/channels/@me/${UNKNOWN}/${MSG}`,
+      `http://discord.com/channels/@me/${UNKNOWN}`,
+      'https://discord.com/channels/@me',
+      'https://discord.com/channels/@me/not-an-id',
+      `https://discord.com/channels/@me/${THREAD_CACHED}/${MSG}/extra`,
+    ]) {
+      const r = resolveDiscordLink(bad, cached, known)
+      expect('why' in r, bad).toBe(true)
+    }
   })
 })

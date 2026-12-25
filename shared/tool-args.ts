@@ -5,7 +5,7 @@ import type { ToolName } from './tool-definitions.js'
 import type { OverviewHolder, ProgressOverview } from './home-board.js'
 
 /** A reply's progress, as the schema asks for it; app/progress.ts's parseProgress checks what the model really sent. */
-export type ReplyProgress = { in_flight: string; next: string; needs_you: string[]; /** Required by the schema; optional here because a session launched before it still sends the old shape. */ holder?: OverviewHolder; next_url?: string; /** One of ACTS' pairs, read by readAct: anything else refuses the progress. */ act?: unknown; /** Where the case stands (shared/phases.ts): one phase or a list of two (one per track); anything else refuses the progress. */ phase?: unknown; /** ISO 8601 timestamp for when the session checks again. */ wait_until?: unknown; /** What the session is doing meanwhile (≤200 chars). */ meanwhile?: unknown; overview?: Omit<ProgressOverview, 'at'> | null }
+export type ReplyProgress = { in_flight: string; next: string; needs_you: string[]; holder: OverviewHolder; next_url?: string; /** One of ACTS' pairs, read by readAct: anything else refuses the progress. */ act?: unknown; /** Where the case stands (shared/phases.ts): one phase or a list of two (one per track); anything else refuses the progress. */ phase?: unknown; /** ISO 8601 timestamp for when the session checks again. */ wait_until?: unknown; /** What the session is doing meanwhile (≤200 chars). */ meanwhile?: unknown; overview?: Omit<ProgressOverview, 'at'> | null }
 
 // ---------------------------------------------------------------------------
 // Per-tool argument types (one entry for every ToolName)

@@ -126,7 +126,7 @@ describe('remote cli gate', () => {
   test('a session token of this host: `hydra progress` keeps working with the session\'s own authority', async () => {
     const s = seed(MINI)
     transport.set(s.id, { sessionId: s.id, socket: { destroyed: false, write: () => true } } as any) // live: the daemon takes its token
-    const res = await cli(remoteSock, 'progress', { sessionId: s.id, progress: { in_flight: 'merging', next: 'confirm', needs_you: [] } }, { token: s.token })
+    const res = await cli(remoteSock, 'progress', { sessionId: s.id, progress: { in_flight: 'merging', next: 'confirm', needs_you: [], holder: 'me' } }, { token: s.token })
     expect(res).toMatchObject({ ok: true })
     expect(s.info.progress).toMatchObject({ inFlight: 'merging' })
   })

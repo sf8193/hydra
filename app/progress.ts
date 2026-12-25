@@ -10,6 +10,7 @@ import { firstChars } from '../shared/text.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
 import { nowMs } from '../shared/clock.js'
 import { emit } from '../infra/event-bus.js'
+import { gateway } from '../infra/config.js'
 import { progressBefore } from '../sessions/ended-progress.js'
 
 /**
@@ -30,14 +31,21 @@ const URL_RULE = `http(s) URLs of at most ${MAX_URL} characters once encoded`
 // One line each, so the session's words cannot fake hydra's own lines (State:, PR watches:) beneath them.
 const clean = (v: unknown): string | undefined => typeof v === 'string' ? firstChars(v.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ').trim(), MAX_FIELD).trimEnd() : undefined
 
-/** A link as the URL it names, or undefined for anything but a short http(s) one. Counted in `dropped` when given and refused. */
-function link(v: unknown, dropped: { n: number }): string | undefined {
+type LinkDrops = { bad: number; why: string[] }
+
+/** A link as the URL it names (resolved through the gateway when given), or undefined for anything but a short http(s) one. Counted in `drops` when given and refused. */
+function link(v: unknown, drops: LinkDrops, resolve?: ProgressFrom['resolveLink']): string | undefined {
   if (v === undefined || v === null) return undefined
   try {
     const u = new URL(String(v))
-    if ((u.protocol === 'http:' || u.protocol === 'https:') && u.href.length <= MAX_URL) return u.href
+    if ((u.protocol === 'http:' || u.protocol === 'https:') && u.href.length <= MAX_URL) {
+      if (!resolve) return u.href
+      const r = resolve(u.href)
+      if ('why' in r) { drops.why.push(r.why); return undefined }
+      if (r.url.length <= MAX_URL) return r.url
+    }
   } catch { /* not a URL */ }
-  dropped.n++
+  drops.bad++
   return undefined
 }
 
@@ -71,10 +79,10 @@ const sameItem = (a: { key: string; holder?: OverviewHolder; notStarted?: true }
   a.key.toLowerCase() === b.key.toLowerCase() && Boolean(a.notStarted) === Boolean(b.notStarted) && JSON.stringify(a.holder) === JSON.stringify(b.holder)
 
 /** The overview a reply carries: cut to the bounds and its bad links and times dropped (both said in `note`), or refused whole (`why`). */
-function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { overview: ProgressOverview; note: string } | { why: string } {
+function parseOverview(raw: unknown, at: number, prior?: ProgressOverview, resolveLink?: ProgressFrom['resolveLink']): { overview: ProgressOverview; note: string } | { why: string } {
   const o = record(raw)
   if (!o || !Array.isArray(o.items)) return { why: 'overview needs { lead?, items: [{ key, name?, label?, phase?, builder?, url?, move, act?, move_url?, holder?, not_started?, wait_until?, meanwhile?, since?, links? }] }; holder may be left out only on an item that names a builder (it then follows that session\'s turn) or sets not_started: true' }
-  const dropped = { n: 0 }, badMoveUrls = { n: 0 }
+  const dropped: LinkDrops = { bad: 0, why: [] }, badMoveUrls: LinkDrops = { bad: 0, why: [] }
   let badTimes = 0, cutLinks = 0, badLists = 0
   const items: SentItem[] = []
   for (const raw of o.items.slice(0, OVERVIEW_ITEMS)) {
@@ -97,13 +105,13 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
     } else if (sentHolder ? !holder : !builder) {
       return { why: 'each overview item needs a key, a move and a holder ("you", "me" or { external: name }), or not_started: true (with neither holder nor builder); only an item that names a builder may leave the holder out, to follow that session\'s turn' }
     }
-    const url = link(it.url, dropped)
-    const asked = link(it.move_url, badMoveUrls)
+    const url = link(it.url, dropped, resolveLink)
+    const asked = link(it.move_url, badMoveUrls, resolveLink)
     // A move_url that is the item's own url would link the key and the move to one place: the key keeps it.
     const moveUrl = asked && !(url && linkKey(asked) === linkKey(url)) ? asked : undefined
     const rawLinks = it.links === undefined || it.links === null ? [] : Array.isArray(it.links) ? it.links : (badLists++, [])
     if (rawLinks.length > OVERVIEW_LINKS) cutLinks++
-    const links = rawLinks.slice(0, OVERVIEW_LINKS).map(l => link(l, dropped)).filter((l): l is string => !!l)
+    const links = rawLinks.slice(0, OVERVIEW_LINKS).map(l => link(l, dropped, resolveLink)).filter((l): l is string => !!l)
     const since = it.since === undefined || it.since === null ? NaN : typeof it.since === 'string' ? Date.parse(it.since) : (badTimes++, NaN)
     if (it.since !== undefined && it.since !== null && Number.isNaN(since) && typeof it.since === 'string') badTimes++
     const waitParsed = parseWaitUntil(it.wait_until)
@@ -137,8 +145,10 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
     ...(o.items.length > OVERVIEW_ITEMS ? [`overview cut: ${o.items.length} items, kept ${OVERVIEW_ITEMS}`] : []),
     ...(cutLinks ? [`overview cut: ${cutLinks} items had more than ${OVERVIEW_LINKS} links, kept ${OVERVIEW_LINKS}`] : []),
     ...(badLists ? [`overview dropped the links of ${badLists} items: links must be a list`] : []),
-    ...(dropped.n ? [`overview dropped ${dropped.n} links that are not ${URL_RULE}`] : []),
-    ...(badMoveUrls.n ? [`overview dropped ${badMoveUrls.n} move_urls that are not ${URL_RULE}`] : []),
+    ...(dropped.bad ? [`overview dropped ${dropped.bad} links that are not ${URL_RULE}`] : []),
+    ...(dropped.why.length ? [`overview dropped ${dropped.why.length} link${dropped.why.length === 1 ? '' : 's'}: ${[...new Set(dropped.why)].join('; ')}`] : []),
+    ...(badMoveUrls.bad ? [`overview dropped ${badMoveUrls.bad} move_urls that are not ${URL_RULE}`] : []),
+    ...(badMoveUrls.why.length ? [`overview dropped ${badMoveUrls.why.length} move_url${badMoveUrls.why.length === 1 ? '' : 's'}: ${[...new Set(badMoveUrls.why)].join('; ')}`] : []),
     ...(badTimes ? [`overview dropped ${badTimes} times that are not ISO 8601`] : []),
     ...readNotes(items),
   ]
@@ -149,8 +159,8 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
  * The progress a reply carries, stamped `at`. Its overview: absent keeps `prior` (the session's last), null clears, an object replaces;
  * one that cannot be read leaves `prior` and the note says why. The schema asks for this shape; the model may still send another, so it is checked here.
  */
-/** What a progress arrives with besides its words: `askUrl`, the link of the reply message that carries it (and so each line and item it first carries) (a reply that posts has one; `set_progress` has none); `decisions`, whether the decision tool is on (a session is only pointed to a tool that is). */
-export type ProgressFrom = { askUrl?: string; decisions?: boolean }
+/** What a progress arrives with besides its words: `askUrl`, the link of the reply message that carries it (and so each line and item it first carries) (a reply that posts has one; `set_progress` has none); `decisions`, whether the decision tool is on (a session is only pointed to a tool that is); `resolveLink`, the gateway's link resolver when present. */
+export type ProgressFrom = { askUrl?: string; decisions?: boolean; resolveLink?: (url: string) => { url: string } | { why: string } }
 
 /** Whether a line to the operator reads as a choice put to them (its links apart: a "?" in a query string is no question): a question, a "whether", a "default:" or an "or". A choice belongs on a decision card, where the operator taps the answer. */
 export const readsAsChoice = (text: string): boolean => /\?|\bwhether\b|\bdefault:|\bor\b/i.test(text.replace(/https?:\/\/\S+/gi, ''))
@@ -163,9 +173,16 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   if (!inFlight && !next) return { kind: 'invalid', why: 'in_flight and next are both empty' }
   const needs: unknown = progress.needs_you
   const needsYou = (Array.isArray(needs) ? needs : [needs]).map(clean).filter((x): x is string => !!x).slice(0, MAX_NEEDS)
-  // The session's own turn. Absent is unknown, not an error: a session launched before the field sends the old shape. Present and unreadable is refused, with the reason.
+  // The session's own turn: required, and must be one of the three forms.
   const holder = holderOf(progress.holder)
-  if (progress.holder !== undefined && progress.holder !== null && !holder) return { kind: 'invalid', why: 'holder must be "you", "me" or { external: name }: whose turn your next step is' }
+  if (!holder) {
+    return {
+      kind: 'invalid',
+      why: progress.holder === undefined || progress.holder === null
+        ? 'holder is required: "you", "me" or { external: name } (whose turn your next step is)'
+        : 'holder must be "you", "me" or { external: name }: whose turn your next step is',
+    }
+  }
   // What kind of act next is: one of the pairs, like an item's, and anything else refuses, as an item's refuses its overview.
   const turnAct = readAct(progress.act)
   if ('why' in turnAct) return { kind: 'invalid', why: turnAct.why }
@@ -174,20 +191,21 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   const stage = readPhase(progress.phase)
   if ('why' in stage) return { kind: 'invalid', why: stage.why }
   const phase = stage.phase
-  const nextDropped = { n: 0 }
-  const nextUrl = link(progress.next_url, nextDropped)
+  const nextDropped: LinkDrops = { bad: 0, why: [] }
+  const nextUrl = link(progress.next_url, nextDropped, from.resolveLink)
   const waitParsed = parseWaitUntil(progress.wait_until)
   const waitUntil = waitParsed.ok ? waitParsed.ms : undefined
   const meanwhile = clean(progress.meanwhile) || undefined
   // Keeping the exact same wait_until preserves when the session was last woken during this wait; a new or cleared wait starts fresh.
   const wokenAt = waitUntil !== undefined && prior?.waitUntil === waitUntil ? prior.wokenAt : undefined
   let overview = prior?.overview, note = [
-    ...(nextDropped.n ? [`next_url dropped: only ${URL_RULE} are kept`] : []),
+    ...(nextDropped.bad ? [`next_url dropped: only ${URL_RULE} are kept`] : []),
+    ...(nextDropped.why.length ? [`next_url dropped: ${nextDropped.why[0]}`] : []),
     ...(!waitParsed.ok ? ['wait_until dropped: must be an ISO 8601 timestamp with time'] : []),
   ].join('; '), refused: string | undefined
   if (progress.overview === null) overview = undefined
   else if (progress.overview !== undefined) {
-    const r = parseOverview(progress.overview, at, prior?.overview)
+    const r = parseOverview(progress.overview, at, prior?.overview, from.resolveLink)
     if ('why' in r) refused = `overview refused, ${prior?.overview ? 'the last one stays' : 'none is set'}: ${r.why}`
     else { overview = r.overview; note = [note, r.note].filter(Boolean).join('; ') }
   }
@@ -211,7 +229,7 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
     note = [note, 'your turn changed but your overview did not: re-send the overview so the board\'s steps match'].filter(Boolean).join('; ')
   // The same holder with the same next step (wording and case apart: for someone else's turn the holder alone), sent again, is the same turn: it keeps the time hydra first saw it (an item that follows this session counts its wait from it).
   const turnSeen = prior && sameTurn(prior, { holder, next }) ? turnSeenOf(prior) : at
-  note = [note, ...turnNotes({ holder, next, act })].filter(Boolean).join('; ')
+  note = [note, ...turnNotes({ holder, next, act, waitUntil, meanwhile })].filter(Boolean).join('; ')
   return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, turnSeen, ...(Object.keys(askUrls).length ? { askUrls } : {}), ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(act ? { act } : {}), ...(phase ? { phase } : {}), ...(waitUntil !== undefined ? { waitUntil } : {}), ...(meanwhile ? { meanwhile } : {}), ...(wokenAt !== undefined ? { wokenAt } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}), ...(refused ? { refused } : {}) }
 }
 
@@ -228,9 +246,19 @@ const plain = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ').trim()
 const sameTurn = (a: { holder?: OverviewHolder; next: string }, b: { holder?: OverviewHolder; next: string }): boolean =>
   JSON.stringify(a.holder) === JSON.stringify(b.holder) && (typeof a.holder === 'object' || a.next.toLowerCase() === b.next.toLowerCase())
 
+/** A persisted thread URL hydra already holds for `channelId`, for the gateway's link resolver when its own cache does not hold the channel. */
+function knownThreadUrl(channelId: string): string | undefined {
+  const sid = registry.getByThread(channelId)
+  return (sid ? registry.get(sid)?.threadUrl : undefined)
+    || [...registry.values()].find(s => s.threadId === channelId && s.threadUrl)?.threadUrl
+    || threadRegistry.get(channelId)?.threadUrl
+    || undefined
+}
+
 /** Store a progress on the session when it replaces the last one, from a posted reply or from set_progress: the one place a session's progress is written. The caller refreshes what shows it. */
 export function applyProgress(info: SessionInfo, progress: ReplyProgress | null | undefined, from?: ProgressFrom): ProgressResult {
-  const r = parseProgress(progress, nowMs(), info.progress, { decisions: decisionsEnabled(), ...from })
+  const resolveLink = gateway.resolveLink ? (url: string) => gateway.resolveLink!(url, knownThreadUrl) : undefined
+  const r = parseProgress(progress, nowMs(), info.progress, { decisions: decisionsEnabled(), ...(resolveLink ? { resolveLink } : {}), ...from })
   if (r.kind === 'set') {
     // A guest's thread is its host's: it neither goes on from what was said there nor uses it up.
     const thread = info.sessionType === 'thread_guest' ? undefined : threadRegistry.get(info.threadId)

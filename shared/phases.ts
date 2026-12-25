@@ -20,6 +20,9 @@ export const PHASE_TRACKS = 2
 
 const rank = (p: Phase): number => PHASE_NAMES.indexOf(p)
 
+/** Whether every track of `phase` is `complete`: `fixed` still leaves room for verification on `"me"`, and a two-track case with an unfinished track (`["complete", "deciding"]`) is not complete. */
+export const isCompletePhase = (phase?: readonly Phase[]): boolean => !!phase?.length && phase.every(p => p === 'complete')
+
 /** A sent `phase` read: absent when not sent, one or two phases when it is a phase or a list of one or two, else why not. */
 export function readPhase(raw: unknown): { phase?: Phase[] } | { why: string } {
   if (raw === undefined || raw === null) return {}

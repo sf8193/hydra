@@ -46,7 +46,7 @@ describe('parseProgress: wait_until, meanwhile, woken_at, clearing', () => {
   })
 
   test('supports timezone offsets in wait_until and drops invalid or date-only wait_until with a clear note', () => {
-    const offset = set(parseProgress({ ...BASE, wait_until: '2026-12-24T17:23:00-08:00' }, NOW))
+    const offset = set(parseProgress({ ...BASE, wait_until: '2026-12-24T17:23:00-08:00', meanwhile: 'idle' }, NOW))
     expect(offset.progress.waitUntil).toBe(TODAY_523PM)
     expect(offset.note).toBeUndefined()
 

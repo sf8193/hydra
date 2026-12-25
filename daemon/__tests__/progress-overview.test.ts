@@ -5,7 +5,7 @@ import { moreText, boardOverview, cutGroups, fitOverview, itemsFollowing, linesA
 import { homeStatus, needsOperator, openLines, openNeed } from '../../infra/home-status.js'
 import type { SessionInfo, SessionProgress } from '../../sessions/registry.js'
 
-const base = { in_flight: 'a', next: 'b', needs_you: [] as string[] }
+const base = { in_flight: 'a', next: 'b', needs_you: [] as string[], holder: 'me' as const }
 const T0 = Date.parse('2026-12-17T10:00:00Z')
 const item = (key: string, holder: unknown, over: Record<string, unknown> = {}) => ({ key, move: `do ${key}`, holder, ...over })
 const OK = { lead: 'BANK-1 first', items: [item('BANK-1', 'you', { url: 'https://linear.app/x/issue/BANK-1', since: '2026-12-17T10:00:00Z', links: ['https://discord.com/channels/1/2/3'] })] }
@@ -91,7 +91,7 @@ test('recordProgress: keeps the overview across replies, clears on null, reports
   expect(recordProgress(info, base).changed).toBe(true)
   expect(info.progress!.overview).toEqual(STORED)
   const refusedNow = recordProgress(info, { ...base, overview: 'x' } as any)
-  expect(refusedNow.lead).toMatch(/^overview refused, the last one stays: \S.*\nstored anyway: in_flight, next, needs_you\n$/)
+  expect(refusedNow.lead).toMatch(/^overview refused, the last one stays: \S.*\nstored anyway: in_flight, next, needs_you, holder\n$/)
   expect(refusedNow.note).toBe('')
   expect(info.progress!.overview).toEqual(STORED)
   recordProgress(info, { ...base, overview: null })
