@@ -140,25 +140,106 @@ test('the guard sends the answer as written: the gateway shapes tables and box a
   expect(seen.sent).toEqual([R('111', '| a | b |\n|---|---|')])
 })
 
-test('a turn that posted nothing reports its text while the tool is offered; one that replied does not', async ($, on) => {
+const complete = (answer: string, extra: object = {}) =>
+  ({ turnId: 't1', answer, durationMs: 1, isAborted: false, reason: 'answer' as const, ...extra })
+
+test('a turn that posted nothing reports its text on turn.complete while the tool is offered; one that replied does not', async ($, on) => {
   const seen = stubs(on)
   on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
+  on('turn.complete', ($: any, e: any) => ({ text: e.answer }))
   on('tool.list', () => ({ value: [{ name: 'mcp__plugin_discord_discord__report_unposted' }] }))
   await $.prompt.submit({ text: 'a worker finished', wait: false, origin: CH })
+  // Stop alone no longer reports unposted text.
   await $.classic.Stop(stop('dev is waiting on #83'))
+  expect(seen.sent).toEqual([])
+  await $.turn.complete(complete('dev is waiting on #83'))
   expect(seen.sent).toEqual(['plugin:discord:discord report_unposted undefined dev is waiting on #83'])
   await $.turn.start({ turnId: 't2', text: 'another' })
   await $.prompt.submit({ text: 'another', wait: false, origin: CH })
   await $.tool.call({ tool: 'mcp__plugin_discord_discord__reply', chat_id: '111', text: 'x' })
-  await $.classic.Stop(stop('posted already'))
+  await $.turn.complete(complete('posted already', { turnId: 't2' }))
   expect(seen.sent).toHaveLength(1)
   // Guards: one reply silencing every later turn's status.
   await $.turn.start({ turnId: 't3', text: 'again' })
-  await $.classic.Stop(stop('a later silent turn'))
+  await $.turn.complete(complete('a later silent turn', { turnId: 't3' }))
   expect(seen.sent).toHaveLength(2)
   // Guards: a 👍 puts no text in the chat, and hid what the turn then said.
   await $.turn.start({ turnId: 't4', text: 'do x' })
   await $.tool.call({ tool: 'mcp__plugin_discord_discord__react', chat_id: '111', message_id: '9', emoji: '👍' })
-  await $.classic.Stop(stop('done, waiting on CI'))
+  await $.turn.complete(complete('done, waiting on CI', { turnId: 't4' }))
   expect(seen.sent).toHaveLength(3)
+})
+
+test('aborted, error, refusal, empty and subagent turns do not report unposted text', async ($, on) => {
+  const seen = stubs(on)
+  on('turn.complete', ($: any, e: any) => ({ text: e.answer }))
+  on('tool.list', () => ({ value: [{ name: 'mcp__plugin_discord_discord__report_unposted' }] }))
+  await $.turn.complete(complete('partial', { isAborted: true, reason: 'aborted' }))
+  await $.turn.complete(complete('api failed', { reason: 'error' }))
+  await $.turn.complete(complete('cannot do that', { reason: 'refusal', refusal: { message: 'policy' } }))
+  await $.turn.complete(complete(''))
+  await $.turn.complete(complete('   \n'))
+  await $.turn.complete(complete('subagent output', { agentId: 'sub-1' }))
+  expect(seen.sent).toEqual([])
+})
+
+test('when a reply is owed, or Stop already relayed or deferred it, turn.complete does not report unposted text', async ($, on) => {
+  const seen = stubs(on)
+  on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
+  on('turn.complete', ($: any, e: any) => ({ text: e.answer }))
+  on('tool.list', () => ({ value: [{ name: 'mcp__plugin_discord_discord__report_unposted' }] }))
+  // Reply owed and Stop bypassed (never ran): turn.complete stays quiet so the daemon guard handles it,
+  // and clears unanswered so a later non-chat turn still reports.
+  await $.turn.start({ turnId: 't1', text: 'hi' })
+  await $.prompt.submit({ text: msg('111'), wait: false, origin: CH })
+  await $.turn.complete(complete('owed answer'))
+  expect(seen.sent).toEqual([])
+  await $.turn.start({ turnId: 't2', text: 'worker' })
+  await $.turn.complete(complete('later status', { turnId: 't2' }))
+  expect(seen.sent).toEqual(['plugin:discord:discord report_unposted undefined later status'])
+  // Stop ran and relayed the owed reply (clearing unanswered): turn.complete must not double-post it.
+  await $.turn.start({ turnId: 't3', text: 'hi' })
+  await $.prompt.submit({ text: msg('111'), wait: false, origin: CH })
+  await $.classic.Stop(stop('owed answer'))
+  await $.turn.complete(complete('owed answer', { turnId: 't3' }))
+  expect(seen.sent).toEqual(['plugin:discord:discord report_unposted undefined later status', R('111', 'owed answer')])
+  // Stop saw a failed relay: unanswered stays armed for retry, and turn.complete stays quiet.
+  await $.turn.start({ turnId: 't4', text: 'hi' })
+  await $.prompt.submit({ text: msg('111'), wait: false, origin: CH })
+  await $.classic.Stop(stop('FAILS'))
+  await $.turn.complete(complete('FAILS', { turnId: 't4' }))
+  await $.classic.Stop(stop('retried'))
+  expect(seen.sent).toEqual([
+    'plugin:discord:discord report_unposted undefined later status',
+    R('111', 'owed answer'),
+    R('111', 'FAILS'),
+    R('111', 'retried'),
+  ])
+  // Stop saw an ambiguous turn (two chats waiting) and cleared unanswered: turn.complete must not post it either.
+  await $.turn.start({ turnId: 't5', text: 'two' })
+  await $.prompt.submit({ text: msg('111') + '\n' + msg('222'), wait: false, origin: CH })
+  await $.classic.Stop(stop('ambiguous answer'))
+  await $.turn.complete(complete('ambiguous answer', { turnId: 't5' }))
+  expect(seen.sent).toHaveLength(4)
+  // Ambiguous turn where every chat was acknowledged via react: Stop clears ambiguity without suppressing latest_status.
+  await $.turn.start({ turnId: 't6', text: 'two-react' })
+  await $.prompt.submit({ text: msg('111') + '\n' + msg('222'), wait: false, origin: CH })
+  await $.tool.call({ tool: 'mcp__plugin_discord_discord__react', chat_id: '111', message_id: '9', emoji: '👍' })
+  await $.tool.call({ tool: 'mcp__plugin_discord_discord__react', chat_id: '222', message_id: '9', emoji: '👍' })
+  await $.classic.Stop(stop('acked both'))
+  await $.turn.complete(complete('acked both', { turnId: 't6' }))
+  expect(seen.sent).toHaveLength(5)
+  expect(seen.sent[4]).toBe('plugin:discord:discord report_unposted undefined acked both')
+})
+
+test('session.end clears unanswered and posted state for the next conversation', async ($, on) => {
+  const seen = stubs(on)
+  on('ui.status', () => ({ value: undefined }))
+  on('session.end', () => ({ sessionId: 's1' }))
+  on('turn.complete', ($: any, e: any) => ({ text: e.answer }))
+  on('tool.list', () => ({ value: [{ name: 'mcp__plugin_discord_discord__report_unposted' }] }))
+  await $.prompt.submit({ text: msg('111'), wait: false, origin: CH })
+  await $.session.end({ sessionId: 's1', reason: 'clear' })
+  await $.turn.complete(complete('fresh conversation status'))
+  expect(seen.sent).toEqual(['plugin:discord:discord report_unposted undefined fresh conversation status'])
 })
