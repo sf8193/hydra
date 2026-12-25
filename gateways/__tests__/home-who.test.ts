@@ -180,32 +180,168 @@ describe('no match and live session names', () => {
     expect(render(board).text.split('\n')[0]).toBe('No items held by "Ops". Nothing is held right now.')
   })
 
-  test('typing a live session name says those items are under me (no second kind of match)', () => {
+  test('typing a live session name says those items are under me with how many there are (no second kind of match)', () => {
     const board = dashboardTest!.buildBoard(sampleRows(), 0, [], { at: NOW, fits: onYouFits, layout: NEEDS_LAYOUT, who: 'worker' })
-    expect(board.who).toMatchObject({ kind: 'none', liveSession: 'worker' })
+    expect(board.who).toMatchObject({ kind: 'none', liveSession: { name: 'worker', meCount: 1 } })
     const line = render(board).text.split('\n')[0]!
-    expect(line).toContain('worker is a live session, so items waiting on it are under `me`')
+    expect(line).toContain('worker is a live session (1 item under `me`)')
+    expect(line).toContain('Current holders: you, me, Ops, Acme Bank, Ops / Legal, First Bank.')
+  })
+
+  test('naming a live session that also matches an On others turn still shows the "under me" hint with count', () => {
+    const pm = session('pm', [
+      { key: 'INC-1', move: 'finish build', holder: 'me', since: NOW - 10_000 },
+      { key: 'INC-2', move: 'check deploy', holder: 'me', since: NOW - 8_000 },
+    ], {}, 0)
+    // A child session's own declared turn waits on `pm`, which stays in On others under `pm`.
+    const child = session('child', [], {
+      parentId: 'pm',
+      progress: { inFlight: 'waiting', next: 'wait for pm review', needsYou: [], at: NOW - 5_000, holder: { external: 'pm' } } as never,
+    }, 1)
+    const board = dashboardTest!.buildBoard([pm, child], 0, [], { at: NOW, fits: onYouFits, layout: NEEDS_LAYOUT, who: 'pm' })
+    expect(board.who).toMatchObject({ kind: 'others', liveSessions: [{ name: 'pm', meCount: 2 }] })
+    const { text } = render(board)
+    expect(text).toContain('## 🤼 pm · 1')
+    expect(text).toContain('wait for pm review')
+    expect(text).toContain('_pm is a live session — 2 other items under `me`_')
+  })
+
+  test('a very long no-match query is cut to 100 characters so the current holders list stays visible', () => {
+    const longQuery = 'x'.repeat(300)
+    const board = dashboardTest!.buildBoard(sampleRows(), 0, [], { at: NOW, fits: onYouFits, layout: NEEDS_LAYOUT, who: longQuery })
+    const line = render(board).text.split('\n')[0]!
+    const quoted = line.match(/^No items held by "([^"]+)"/)![1]!
+    expect(quoted.length).toBeLessThanOrEqual(100)
+    expect(quoted).toEndWith('…')
     expect(line).toContain('Current holders: you, me, Ops, Acme Bank, Ops / Legal, First Bank.')
   })
 })
 
 describe('scope visibility', () => {
-  test('a scoped board names the tree in the heading and in the no-match line, even when layout includes tree', () => {
+  test('a scoped board names the tree in every heading (including who:me) and in the no-match line, even when layout includes tree', () => {
     const pm = session('oncall-pm', [
       { key: 'INC-1', move: 'approve release', holder: 'you', since: NOW - 5_000 },
       { key: 'INC-2', move: 'confirm wire', holder: { external: 'Ops' }, since: NOW - 5_000 },
+      { key: 'INC-3', move: 'verify fix', holder: 'me', since: NOW - 4_000 },
     ], {}, 0)
     // Layout includes `tree`: who must still list the scoped session's own items (ownRow = false).
     const you = dashboardTest!.buildBoard([pm], 0, [], { at: NOW, fits: onYouFits, layout: DEFAULT_LAYOUT, scope: { own: 'oncall-pm', rootName: 'oncall-pm' }, title: "oncall-pm's board", who: 'you' })
     expect(render(you).text).toContain('## 🫵 On you (in oncall-pm) · 1')
     expect(render(you).text).toContain('INC-1')
 
+    const me = dashboardTest!.buildBoard([pm], 0, [], { at: NOW, fits: onYouFits, layout: DEFAULT_LAYOUT, scope: { own: 'oncall-pm', rootName: 'oncall-pm' }, title: "oncall-pm's board", who: 'me' })
+    expect(render(me).text).toContain('## 🤖 On me (in oncall-pm) · 1')
+    expect(render(me).text).toContain('INC-3')
+
     const ops = dashboardTest!.buildBoard([pm], 0, [], { at: NOW, fits: onYouFits, layout: DEFAULT_LAYOUT, scope: { own: 'oncall-pm', rootName: 'oncall-pm' }, title: "oncall-pm's board", who: 'Ops' })
     expect(render(ops).text).toContain('## 🤼 Ops (in oncall-pm) · 1')
     expect(render(ops).text).toContain('INC-2')
 
     const miss = dashboardTest!.buildBoard([pm], 0, [], { at: NOW, fits: onYouFits, layout: DEFAULT_LAYOUT, scope: { own: 'oncall-pm', rootName: 'oncall-pm' }, title: "oncall-pm's board", who: 'Legal' })
-    expect(render(miss).text.split('\n')[0]).toBe('No items held by "Legal" in oncall-pm\'s tree (use scope: all for every session). Current holders: you, Ops.')
+    expect(render(miss).text.split('\n')[0]).toBe('No items held by "Legal" in oncall-pm\'s tree (use scope: all for every session). Current holders: you, me, Ops.')
+  })
+})
+
+describe('parent and builder naming different external holders', () => {
+  test('with who, keeps both items when parent and builder name different external holders; unchanged without who', () => {
+    const pm = session('pm', [{ key: 'INC-1', move: 'wait on Ops', holder: { external: 'Ops' }, since: NOW - 10_000, builder: 'worker' }], {}, 0)
+    const worker = session('worker', [{ key: 'INC-1', move: 'wait on Legal', holder: { external: 'Legal' }, since: NOW - 5_000 }], { parentId: 'pm' }, 1)
+
+    const legal = dashboardTest!.buildBoard([pm, worker], 0, [], { at: NOW, fits: onYouFits, layout: NEEDS_LAYOUT, who: 'Legal' })
+    expect(legal.who).toMatchObject({ kind: 'others' })
+    expect(render(legal).text).toContain('## 🤼 Legal · 1')
+    expect(render(legal).text).toContain('wait on Legal')
+
+    const ops = dashboardTest!.buildBoard([pm, worker], 0, [], { at: NOW, fits: onYouFits, layout: NEEDS_LAYOUT, who: 'Ops' })
+    expect(render(ops).text).toContain('## 🤼 Ops · 1')
+    expect(render(ops).text).toContain('wait on Ops')
+
+    // Without who, parent still collapses builder's item on the same key as before.
+    const plain = dashboardTest!.buildBoard([pm, worker], 0, [], { at: NOW, fits: onYouFits, layout: NEEDS_LAYOUT, uncut: true })
+    expect(plain.onOthers?.items.map(i => i.holder)).toEqual(['Ops'])
+  })
+})
+
+describe('not_started footer count', () => {
+  test('shows one footer line with the count when not_started items exist, and omits it when none do', () => {
+    const withNs = dashboardTest!.buildBoard(sampleRows(), 0, [], { at: NOW, fits: onYouFits, layout: NEEDS_LAYOUT, who: 'Ops' })
+    expect(render(withNs).text).toContain('_+1 not started (no holder yet)_')
+
+    const noNsRows = [session('pm', [{ key: 'INC-1', move: 'confirm wire', holder: { external: 'Ops' }, since: NOW - 5_000 }], {}, 0)]
+    const withoutNs = dashboardTest!.buildBoard(noNsRows, 0, [], { at: NOW, fits: onYouFits, layout: NEEDS_LAYOUT, who: 'Ops' })
+    expect(render(withoutNs).text).not.toContain('not started')
+  })
+})
+
+describe('small size with who: decision card counts, block splitting, and multiple cards on one case', () => {
+  test('40 keyless decision cards in small size are titled "40 decisions" and all 40 are drawn across rows without clipping', () => {
+    const decisions = Array.from({ length: 40 }, (_, i) => ({
+      id: `d${i}`,
+      question: `Approve decision number ${String(i).padStart(2, '0')} for the upcoming release checklist and notify the team?`,
+      since: NOW - (50 - i) * 60_000,
+      url: url(100 + i),
+    }))
+    const pm = session('pm', [], { decisions }, 0)
+    const board = dashboardTest!.buildBoard([pm], 0, [], { at: NOW, fits: onYouFits, layout: { ...NEEDS_LAYOUT, size: 'small' }, who: 'you' })
+    const { pages, text } = render(board)
+    expectWithinLimits(pages)
+    expect(text).toContain('## 🫵 On you · 40 decisions')
+    expect(text).not.toContain('1 case')
+    expect(text).not.toContain('\n…')
+    for (let i = 0; i < 40; i++) expect(text).toContain(`decision number ${String(i).padStart(2, '0')}`)
+  })
+
+  test('200 keyless decision cards in small size stay inside page limits and count every card left out', () => {
+    const decisions = Array.from({ length: 200 }, (_, i) => ({
+      id: `d${i}`,
+      question: `Approve decision number ${String(i).padStart(3, '0')} for the release checklist and confirm rollout timing?`,
+      since: NOW - (210 - i) * 60_000,
+      url: url(200 + i),
+    }))
+    const pm = session('pm', [], { decisions }, 0)
+    const board = dashboardTest!.buildBoard([pm], 0, [], { at: NOW, fits: onYouFits, layout: { ...NEEDS_LAYOUT, size: 'small' }, who: 'you' })
+    const { pages, text } = render(board)
+    expect(pages).toHaveLength(MAX_PAGES)
+    expectWithinLimits(pages)
+    expect(text).toContain('## 🫵 On you · 200 decisions')
+    expect(text).not.toContain('\n…')
+    const drawn = (text.match(/decision number \d{3}/g) ?? []).length
+    const left = Number(text.match(/_Not shown: (\d+) more in 🫵 On you/)?.[1])
+    expect(left).toBeGreaterThan(0)
+    expect(drawn + left).toBe(200)
+  })
+
+  test('a single case with 40 steps in small size splits across rows without clipping', () => {
+    const items: Item[] = Array.from({ length: 40 }, (_, i) => ({
+      key: i === 0 ? 'INC-500' : `INC-500·${i + 1}`,
+      ...(i === 0 ? { name: 'Big batch' } : {}),
+      move: `confirm settlement batch step ${String(i).padStart(2, '0')} and report back to the finance reconciliation channel`,
+      holder: { external: 'Ops' },
+      since: NOW - (50 - i) * 60_000,
+    }))
+    const board = dashboardTest!.buildBoard([session('pm', items, {}, 0)], 0, [], { at: NOW, fits: onYouFits, layout: { ...NEEDS_LAYOUT, size: 'small' }, who: 'Ops' })
+    const { pages, text } = render(board)
+    expectWithinLimits(pages)
+    expect(text).toContain('## 🤼 Ops · 1 case')
+    expect(text).not.toContain('\n…')
+    for (let i = 0; i < 40; i++) expect(text).toContain(`batch step ${String(i).padStart(2, '0')}`)
+  })
+
+  test('a second open decision card on a case that already has an On you item is shown with who:you in normal and small sizes', () => {
+    const pm = session('pm', [
+      { key: 'INC-10', name: 'Wire refund', move: 'approve the refund', holder: 'you', since: NOW - 10_000 },
+    ], {
+      decisions: [
+        { id: 'd1', question: 'Use wire or ACH?', since: NOW - 8_000, case: 'INC-10', url: url(10) },
+        { id: 'd2', question: 'Waive the late fee too?', since: NOW - 6_000, case: 'INC-10', url: url(11) },
+      ],
+    }, 0)
+    const normal = dashboardTest!.buildBoard([pm], 0, [], { at: NOW, fits: onYouFits, layout: NEEDS_LAYOUT, who: 'you' })
+    expect(render(normal).text).toContain('## 🫵 On you · 2')
+    expect(render(normal).text).toContain('Waive the late fee too?')
+
+    const small = dashboardTest!.buildBoard([pm], 0, [], { at: NOW, fits: onYouFits, layout: { ...NEEDS_LAYOUT, size: 'small' }, who: 'you' })
+    expect(render(small).text).toContain('Waive the late fee too?')
   })
 })
 

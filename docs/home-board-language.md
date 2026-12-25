@@ -325,11 +325,11 @@ size = "small"   # the default, "normal", is a line per item
 
 Discord's `/action_items` takes an optional `who` text option (with autocomplete for the holders currently holding items) to show everything one holder owes in full, oldest first, without the 10- and 5-line caps and reading every live session (past the 40-session cap and sessions idle over a day alike). Without `who`, `/action_items` behaves exactly as before.
 
-- `you`: everything waiting on the operator (On you items, `needs_you` lines, open decision cards, and sessions in trouble).
+- `you`: everything waiting on the operator (On you items, `needs_you` lines, every open decision card including multiple cards on one case, and sessions in trouble).
 - `me`: everything hydra's live sessions hold.
-- Any other text: matches external holder names (case ignored). An exact case-insensitive match wins; if none matches exactly, every partial substring match is shown, each under its own heading (`## 🤼 <Holder> · N`, or `N cases` when `size = "small"`).
-- No match: one line saying nothing matched and listing the holders that currently have items. If the text names a live session, the line notes that items waiting on a live session are under `me`.
-- Works with `scope`: inside a session's thread (without `scope: all`), `who` covers only that session's tree and says so in the heading or no-match line. Discord's own page limits still apply; past them, the footer counts how many items or cases did not fit. Access is unchanged: the operator only (including autocomplete), shown to them alone.
+- Any other text: matches external holder names (case ignored). An exact case-insensitive match wins; if none matches exactly, every partial substring match is shown, each under its own heading (`## 🤼 <Holder> · N`, or `N cases` when `size = "small"`). When a parent and its builder name different external holders on the same key, both are kept so neither holder reads as empty.
+- No match: one line saying nothing matched (query trimmed to 100 characters) and listing the holders that currently have items. Whenever the query names a live session (whether or not it also has turns in On others), hydra notes how many of its items are under `me`.
+- Works with `scope`: inside a session's thread (without `scope: all`), `who` covers only that session's tree and says so in the heading (including `who:me`) or no-match line. When `not_started` items exist in scope, the footer notes their count. In small mode, oversized blocks (such as many keyless decision cards) split across rows instead of clipping without a count, and the title counts decision cards alongside cases. Discord's own page limits still apply; past them, the footer counts how many items, cases, or cards did not fit. Access is unchanged: the operator only (including in-memory autocomplete), shown to them alone.
 
 ### Link icons
 

@@ -337,7 +337,7 @@ const ownStates = (rows: OnYouRow[], scope?: GroupScope): boolean => !!scope?.ow
  * ON_YOU_LINES that `fits` the gateway's room are listed, oldest first, the rest counted in `more` and `pastDay` (listOldest: the rule of all three groups); `shown` and `listed` tell a row which of its
  * own lines and items are there, so it does not repeat them. The gateway draws exactly the lines returned, and cuts none.
  */
-export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: GroupScope, uncut?: true): { onYou: BoardOnYou | null; shown: Set<string>; listed: Set<string> } {
+export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: GroupScope, uncut?: true, keepExtraCards?: true): { onYou: BoardOnYou | null; shown: Set<string>; listed: Set<string> } {
   if (ownStates(rows, scope) && !needsOf(rows.find(r => r.sessionId === scope!.own)!).some(n => !n.key)) return { onYou: null, shown: new Set(), listed: new Set() }
   const all = new Map<string, BoardNeed>()
   const wait = (since: number) => { const w = waitMark(since, now); return w ? { wait: w } : {} }
@@ -386,8 +386,11 @@ export function onYouOf(rows: OnYouRow[], fits: OnYouFits, now: number, scope?: 
     const item = [...all.values()].find(a => a.key?.toLowerCase() === n.case!.toLowerCase())
     if (!item) continue
     standsFor.set(`${r.sessionId}\n${n.text}`, item)
-    // The act links the oldest card folded in, where its buttons are; the item's own move_url is its direct link, after the move (actAt's rule). A later card on the case adds nothing.
-    if (acted.has(item)) continue
+    // The act links the oldest card folded in, where its buttons are; the item's own move_url is its direct link, after the move (actAt's rule). With `keepExtraCards` (the `who` filter), later cards on the same case stay listed instead of being dropped.
+    if (acted.has(item)) {
+      if (keepExtraCards) add(keyOf(r, n), entry(r, n))
+      continue
+    }
     acted.add(item)
     const card = n.moveUrl ?? r.url
     const direct = item.direct ?? (item.moveUrl && !sameLink(item.moveUrl, card) ? directLink(item.moveUrl) : undefined)
@@ -417,7 +420,7 @@ export const selfListedKey = (sessionId: string): string => `${sessionId}\n\0sel
  * every working session would be there. `listed` tells a row which of its items are listed (`sessionId\nkey`, `selfListedKey`), so it does not
  * draw them again. Null on the board the board's own overview draws in full (as onYouOf).
  */
-export function heldOf(rows: OnYouRow[], kind: 'me' | 'others' | 'not_started', fits: OnYouFits, now: number, scope?: GroupScope, uncut?: true): { held: BoardHeld | null; listed: Set<string> } {
+export function heldOf(rows: OnYouRow[], kind: 'me' | 'others' | 'not_started', fits: OnYouFits, now: number, scope?: GroupScope, uncut?: true, keepDistinctHolders?: true): { held: BoardHeld | null; listed: Set<string> } {
   if (ownStates(rows, scope)) return { held: null, listed: new Set() }
   const heldBy = (i: OverviewItem) => !i.derived && (kind === 'not_started' ? !!i.notStarted : kind === 'me' ? i.holder === 'me' : typeof i.holder === 'object')
   const id = (r: Pick<OnYouRow, 'sessionId'>, key: string) => `${r.sessionId}\n${kind === 'not_started' ? 'not_started:' : ''}${key.toLowerCase()}`
@@ -429,10 +432,13 @@ export function heldOf(rows: OnYouRow[], kind: 'me' | 'others' | 'not_started', 
   const all = new Map<string, BoardNeed>()
   for (const r of rows) for (const i of itemsOf(r).items.filter(heldBy)) all.set(id(r, i.key), entryOf(r, keyedNeed(r, i, now), i.holder))
   // A parent's item that follows a builder, and the same key on that builder's own overview: the parent's is the one.
+  // With `keepDistinctHolders` (`who`), keep both when parent and builder name different external holders so neither holder reads as empty.
   const collapsed = new Map<string, string>()
   for (const r of rows) for (const i of itemsOf(r).items.filter(heldBy)) {
     const child = i.builder ? byName.get(i.builder.toLowerCase()) : undefined
-    if (child && child !== r && all.has(id(child, i.key))) { all.delete(id(child, i.key)); collapsed.set(id(child, i.key), id(r, i.key)) }
+    const childEntry = child && child !== r ? all.get(id(child, i.key)) : undefined
+    const sameHolder = !keepDistinctHolders || kind !== 'others' || childEntry?.holder?.toLowerCase() === (typeof i.holder === 'object' ? i.holder.external.toLowerCase() : undefined)
+    if (child && childEntry && sameHolder) { all.delete(id(child, i.key)); collapsed.set(id(child, i.key), id(r, i.key)) }
   }
   // A chain of builders on one key: each was folded into the next one up, so the entry is the top one's.
   const topOf = (k: string): string => { for (let n = 0; collapsed.has(k) && n < collapsed.size; n++) k = collapsed.get(k)!; return k }

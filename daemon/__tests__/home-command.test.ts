@@ -139,4 +139,45 @@ describe('/home: the operator gets the board, anyone else a refusal', () => {
     // Autocomplete also sees holders from sessions past the 40-row cap.
     expect(await answerHomeAutocomplete({ userId: '100000000000000001', channelId: 'C-general', all: false, query: 'ops' })).toEqual(['Ops'])
   })
+
+  test('autocomplete never calls adapter.liveness (zero tmux calls even with 70 unconnected sessions)', async () => {
+    _setHydraConfigForTesting(config)
+    const now = Date.now()
+    let livenessCalls = 0
+    for (let i = 0; i < 70; i++) {
+      addSession(`unconn-${i}`, {
+        lastActive: now - i * 1_000,
+        adapter: fakeAdapter({
+          liveness: () => { livenessCalls++; throw new Error('autocomplete must not call liveness/tmux') },
+          usage: () => null,
+        }),
+        ...(i === 65 ? {
+          progress: {
+            inFlight: 'waiting', next: 'go', needsYou: [], at: now,
+            overview: { at: now, items: [{ key: 'K-65', move: 'confirm wire', holder: { external: 'Ops' }, seen: now - 1_000 }] },
+          },
+        } : {}),
+      })
+    }
+    const choices = await answerHomeAutocomplete({ userId: '100000000000000001', channelId: 'C-general', all: false, query: '' })
+    expect(livenessCalls).toBe(0)
+    expect(choices).toEqual(['Ops'])
+  })
+
+  test('autocomplete includes both external holders when parent and builder name different holders on the same key', async () => {
+    _setHydraConfigForTesting(config)
+    const now = Date.now()
+    addSession('pm', {
+      progress: { inFlight: 'on it', next: 'go', needsYou: [], at: now, overview: { at: now, items: [
+        { key: 'INC-1', move: 'wait on Ops', holder: { external: 'Ops' }, builder: 'worker', seen: now - 2_000 },
+      ] } },
+    })
+    addSession('worker', {
+      parentId: 'pm',
+      progress: { inFlight: 'on it', next: 'go', needsYou: [], at: now, overview: { at: now, items: [
+        { key: 'INC-1', move: 'wait on Legal', holder: { external: 'Legal' }, seen: now - 1_000 },
+      ] } },
+    })
+    expect(await answerHomeAutocomplete({ userId: '100000000000000001', channelId: 'C-general', all: false, query: '' })).toEqual(['Ops', 'Legal'])
+  })
 })

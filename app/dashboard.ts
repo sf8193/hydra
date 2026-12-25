@@ -389,7 +389,7 @@ function foldRows(rows: SessionRow[], own?: string, tree?: { root: string; insid
  */
 type DrawOpts = { fits: OnYouFits; layout?: HomeLayout; /** The gateway nests a session's children under it (a tree module) instead of rolling them into its row. */ nests?: boolean; /** The agent the board belongs to, named in its On me group. */ agent?: string; /** Every item of On you, On me and On others is listed, none counted in `more` (HomeDrawing.uncut). */ uncut?: true; /** Where a ticket key opens (`[tickets] url`); absent: none is linked. */ tickets?: TicketLinks }
 type OnYouEnded = Parameters<typeof onYouOf>[0][number]
-type BoardOpts = DrawOpts & { title?: string; at?: number; scope?: { own?: string; rootName?: string }; /** Optional holder filter (`/action_items who`). */ who?: string; /** Ended sessions whose crash is unseen (unseenCrashes): needs on the operator with no row. */ ended?: OnYouEnded[] }
+type BoardOpts = DrawOpts & { title?: string; at?: number; scope?: { own?: string; rootName?: string }; /** Optional holder filter (`/action_items who`). */ who?: string; /** Keep parent and builder items separately when they name different external holders (used by `who` and autocomplete). */ distinctHolders?: true; /** Ended sessions whose crash is unseen (unseenCrashes): needs on the operator with no row. */ ended?: OnYouEnded[] }
 
 /** The session a row hangs under: the one that spawned it, else the host whose thread it is a guest in. */
 const upOf = (r: SessionRow): string | undefined => r.parentId ?? r.hostId
@@ -401,6 +401,8 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const first = opts.scope?.own
   const at = opts.at ?? nowMs()
   const who = opts.who?.trim() || undefined
+  const distinctHolders: true | undefined = who || opts.distinctHolders ? true : undefined
+  const keepExtraCards: true | undefined = who ? true : undefined
   const baseLayout = opts.layout ?? DEFAULT_LAYOUT
   const layout = who ? { ...baseLayout, modules: NEEDS_LAYOUT.modules } : baseLayout
   const fits: OnYouFits = who ? () => true : opts.fits
@@ -435,9 +437,9 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   // The board's own row can draw its session's items only where the layout draws rows (a tree): with none, the groups list them.
   const groupScope = opts.scope && { ...opts.scope, ownRow: tree }
   // Where the layout draws no On you, no module lists a need: each row draws its own.
-  const { onYou, shown, listed: youListed } = has('on_you') ? onYouOf([...gather, ...(opts.ended ?? [])], fits, at, groupScope, uncut) : { onYou: null, shown: new Set<string>(), listed: new Set<string>() }
-  const me = has('on_me') ? heldOf(gather, 'me', fits, at, groupScope, uncut) : { held: null, listed: new Set<string>() }
-  const others = has('on_others') ? heldOf(gather, 'others', fits, at, groupScope, uncut) : { held: null, listed: new Set<string>() }
+  const { onYou, shown, listed: youListed } = has('on_you') ? onYouOf([...gather, ...(opts.ended ?? [])], fits, at, groupScope, uncut, keepExtraCards) : { onYou: null, shown: new Set<string>(), listed: new Set<string>() }
+  const me = has('on_me') ? heldOf(gather, 'me', fits, at, groupScope, uncut, distinctHolders) : { held: null, listed: new Set<string>() }
+  const others = has('on_others') ? heldOf(gather, 'others', fits, at, groupScope, uncut, distinctHolders) : { held: null, listed: new Set<string>() }
   const notStarted = has('on_others') ? heldOf(gather, 'not_started', fits, at, groupScope, uncut) : { held: null, listed: new Set<string>() }
   const listed = new Set([...youListed, ...me.listed, ...others.listed, ...notStarted.listed])
   const session = (r: SessionRow, isOwn = false) => boardSession(r, shown, listed, isOwn, folded.get(r.sessionId), rows.filter(o => o !== r && !foldedIds.has(o.sessionId)), { ...(nested ? { plain: true as const } : {}), ...(opts.agent ? { agent: opts.agent } : {}) })
@@ -541,18 +543,58 @@ function homeBoards(probe: Probe = sessionStatus): (channelId: string, all: bool
 
 export const homeBoardFor = homeBoards()
 
-/** Fast, zero-tmux-probe status for `/action_items who` autocomplete: reads confirmed stuck dialogs and known operator waits in memory. */
-const fastStatus: Probe = async (s, waitsOnOperator) => ({
-  status: confirmedStatus(s) ?? (waitsOnOperator ? 'needs_you' : 'working'),
-  actionable: false,
-  oauthUrl: null,
-})
-
-const fastHomeBoards = homeBoards(fastStatus)
-
-/** Distinct holders currently holding items in this scope, fast (no tmux probes): for `/action_items who` autocomplete. */
+/**
+ * Distinct holders currently holding items in this scope, purely from in-memory state (zero tmux or liveness calls):
+ * for Discord `/action_items who` autocomplete. Uses sessions the daemon holds in memory (connected, or not closed
+ * in thread history); a slightly stale suggestion is preferred over blocking the daemon on tmux probes per keystroke.
+ */
 export async function homeHoldersFor(channelId: string, all: boolean): Promise<string[]> {
-  const board = await fastHomeBoards(channelId, all, Infinity, NEEDS_LAYOUT)
+  const now = nowMs()
+  const scope = all ? null : homeScope(channelId)
+  const own = scope ? registry.getByThread(channelId) : undefined
+  const cards = readCards(now)
+  const ended = new Set([...threadRegistry.values()].flatMap(t => t.sessionHistory.filter(h => h.endedAt != null).map(h => h.sessionId)))
+  const live = [...registry.values()].filter(s => (transport.has(s.sessionId) || !ended.has(s.sessionId)) && (!scope || scope.has(s.sessionId)))
+  const rows: SessionRow[] = live.map(s => {
+    const { own: ownCards, waits } = cardsAndWaits(cards, s)
+    const status: HomeStatus = confirmedStatus(s) ?? (waits ? 'needs_you' : 'working')
+    const turn = effectiveTurnOf(s, status, now)
+    const parentInfo = s.parentId ? registry.get(s.parentId) : undefined
+    const host = s.sessionType === 'thread_guest' && !s.parentId ? registry.getByThread(s.threadId) : undefined
+    return {
+      name: s.tmuxName,
+      sessionId: s.sessionId,
+      emoji: emojiOf(s),
+      desc: s.description || s.topic || s.tmuxName,
+      lastActive: s.lastActive,
+      status,
+      actionable: false,
+      oauthUrl: null,
+      url: sessionUrl(s),
+      watches: [],
+      contextLinks: [],
+      artifacts: [],
+      sessionType: s.sessionType,
+      progress: withTurn(standingProgress(s), turn),
+      lender: lenderOf(s, turn),
+      ...(turn.fact === 'status' ? { statusNeed: { move: turn.next!, moveUrl: turn.nextUrl, since: turn.since!, label: homeTroubleLabel(status) } } : {}),
+      openLines: openLines(s),
+      decisions: ownCards.map(a => ({ id: a.id, question: a.question, since: Date.parse(a.at), ...(a.case ? { case: a.case } : {}) })),
+      now,
+      parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
+      ...(authorityId(s) ? { parentId: authorityId(s)! } : {}),
+      ...(host && host !== s.sessionId ? { hostId: host } : {}),
+    }
+  })
+  const board = buildBoard(rows, 0, [], {
+    at: now,
+    fits: () => true,
+    uncut: true,
+    distinctHolders: true,
+    layout: NEEDS_LAYOUT,
+    ended: scope ? unseenCrashes(scope.has, channelId) : unseenCrashes(),
+    ...(scope ? { scope: { own, rootName: scope.rootName }, title: `${scope.rootName}'s board` } : {}),
+  })
   return holdersOf(board)
 }
 

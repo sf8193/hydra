@@ -366,21 +366,81 @@ function smallOthersGroup(h: BoardHeld | null, elsewhere: readonly BoardNeed[]):
   return { title: casesTitle(holderTitle('others'), caseCount(people.flatMap(p => p.blocks)), h.more), rows: packed([...units, ...moreUnit(h.more, h.pastDay)]) }
 }
 
+/** A case block split into rows of at most ROW_MAX so `who` in small mode never clips a block with `…` and no count. */
+function splitBlock(b: CaseBlock): Unit[] {
+  const c = b.head.chip
+  const emoji = b.head.emoji ?? c?.emoji
+  const start = emoji ? `${emoji} ` : ''
+  const waitLines = (n: BoardNeed): string[] => [
+    ...(n.waitLine ? [`${indent(1)}${n.waitLine}`] : []),
+    ...(n.meanwhile ? [`${indent(1)}Meanwhile: ${oneLine(n.meanwhile)}`] : []),
+  ]
+  if (!b.head.decisions && !b.head.key) {
+    const tail = [tagPart(b.head).label, ...(b.head.notStarted ? ['no builder yet'] : []), ...(c ? [chipName(c)] : [])].filter(Boolean)
+    return [{ text: [lineSafe([`${start}${smallStep(b.steps[0]!, c)}`, ...tail].join(' · ')), ...waitLines(b.steps[0]!)].join('\n'), cases: 1 }]
+  }
+  const head = b.head.decisions
+    ? DECISIONS_HEAD
+    : lineSafe([`${start}${fieldLine(['key', 'name'], { key: keyPart(caseWords(b.head.key!), b.head.url, b.head.name), name: namePart(b.head.name) })}`, tagPart(b.head).label, ...(b.head.notStarted ? ['no builder yet'] : []), ...(c ? [chipName(c)] : [])].filter(Boolean).join(' · '))
+  const chip = b.head.decisions ? undefined : c
+  const stepChunks = b.steps.map((n, i) => [`${indent(1)}◦ ${stepNumber(i, 'circles')} ${smallStep(n, chip)}`, ...waitLines(n)].join('\n'))
+  const whole = [head, ...stepChunks].join('\n')
+  if (whole.length <= ROW_MAX) return [{ text: whole, cases: b.head.decisions ? b.steps.length : 1 }]
+  const units: Unit[] = []
+  let cur: string[] = []
+  let first = true
+  const flush = () => {
+    if (!cur.length) return
+    units.push({ text: [first ? head : `${head} (cont.)`, ...cur].join('\n'), cases: cur.length })
+    cur = []
+    first = false
+  }
+  for (const s of stepChunks) {
+    const prefix = first ? head : `${head} (cont.)`
+    if (cur.length && [prefix, ...cur, s].join('\n').length > ROW_MAX) flush()
+    cur.push(s)
+  }
+  flush()
+  return units
+}
+
+/** Small-mode group for `/action_items who`: counts decision cards accurately in the title and splits oversized blocks across rows. */
+function smallWhoGroup(title: string, needs: BoardNeed[], elsewhere: readonly BoardNeed[]): Group {
+  const blocks = caseBlocks(needs, elsewhere)
+  if (!blocks.length) return { title: `${title} · nothing`, rows: [] }
+  const dec = blocks.find(b => b.head.decisions)
+  const cases = blocks.length - (dec ? 1 : 0)
+  const parts = [
+    ...(cases ? [`${cases} case${cases === 1 ? '' : 's'}`] : []),
+    ...(dec ? [`${dec.steps.length} decision${dec.steps.length === 1 ? '' : 's'}`] : []),
+  ]
+  return { title: `${title} · ${parts.join(', ')}`, rows: packed(blocks.flatMap(splitBlock)) }
+}
+
 /** The groups for a `/action_items who` filtered board: only the matched holder(s), or one escaped no-match line. */
 function whoGroups(board: HomeBoard, w: BoardWho): { groups: Group[]; footer: string } {
   const scopeTag = w.scope ? ` (in ${w.scope})` : ''
   const elsewhere = [...board.onYou?.needs ?? [], ...board.onMe?.items ?? [], ...board.onOthers?.items ?? []]
-  const footer = `${board.more ? `_+${board.more} sessions not read_\n` : ''}Updated <t:${Math.floor(board.at / 1000)}:t>`
+  const ns = board.notStarted ? board.notStarted.items.length + board.notStarted.more : 0
+  const liveHints = w.kind === 'others'
+    ? (w.liveSessions ?? []).map(h => `_${esc(h.name)} is a live session — ${h.meCount} other item${h.meCount === 1 ? '' : 's'} under \`me\`_`)
+    : []
+  const footer = [
+    ...liveHints,
+    ...(ns ? [`_+${ns} not started (no holder yet)_`] : []),
+    ...(board.more ? [`_+${board.more} sessions not read_`] : []),
+    `Updated <t:${Math.floor(board.at / 1000)}:t>`,
+  ].join('\n')
   if (w.kind === 'you') {
     const title = `${holderTitle('you')}${scopeTag}`
-    if (board.size === 'small') return { groups: [board.onYou ? smallCasesGroup(title, board.onYou.needs, board.onYou.more, board.onYou.pastDay, [...board.onMe?.items ?? [], ...board.onOthers?.items ?? []]) : { title: `${title} · nothing`, rows: [] }], footer }
+    if (board.size === 'small') return { groups: [board.onYou ? smallWhoGroup(title, board.onYou.needs, [...board.onMe?.items ?? [], ...board.onOthers?.items ?? []]) : { title: `${title} · nothing`, rows: [] }], footer }
     const total = board.onYou ? board.onYou.needs.length + board.onYou.more : 0
     return { groups: [{ title: `${title} · ${total || 'nothing'}`, rows: total && board.onYou ? chunked(onYouText(board.onYou.needs, board.onYou.more, board.onYou.pastDay, board.line.on_you)) : [] }], footer }
   }
   if (w.kind === 'me') {
-    const base = holderTitle('me', board.agent)
-    const title = w.scope && board.agent?.toLowerCase() !== w.scope.toLowerCase() ? `${base}${scopeTag}` : base
-    if (board.size === 'small') return { groups: [board.onMe && board.onMe.items.length + board.onMe.more ? smallCasesGroup(title, board.onMe.items, board.onMe.more, board.onMe.pastDay, elsewhere) : { title: `${title} · nothing`, rows: [] }], footer }
+    const base = w.scope && board.agent?.toLowerCase() === w.scope.toLowerCase() ? holderTitle('me') : holderTitle('me', board.agent)
+    const title = `${base}${scopeTag}`
+    if (board.size === 'small') return { groups: [board.onMe && board.onMe.items.length + board.onMe.more ? smallWhoGroup(title, board.onMe.items, elsewhere) : { title: `${title} · nothing`, rows: [] }], footer }
     const total = board.onMe ? board.onMe.items.length + board.onMe.more : 0
     return { groups: [{ title: `${title} · ${total || 'nothing'}`, rows: total && board.onMe ? chunked(onYouText(board.onMe.items, board.onMe.more, board.onMe.pastDay, board.line.on_me)) : [] }], footer }
   }
@@ -388,15 +448,16 @@ function whoGroups(board: HomeBoard, w: BoardWho): { groups: Group[]; footer: st
     const groups = w.holders.map(h => {
       const title = `${HOLDER_MARKS.others} ${h.name}${scopeTag}`
       return board.size === 'small'
-        ? smallCasesGroup(title, h.items, 0, 0, elsewhere)
+        ? smallWhoGroup(title, h.items, elsewhere)
         : { title: `${title} · ${h.items.length}`, rows: chunked(onYouText(h.items, 0, 0, board.line.on_others)) }
     })
     return { groups, footer }
   }
+  const echoed = esc(cutAtWord(w.query.replace(/\s*\n\s*/g, ' '), 100))
   const where = w.scope ? ` in ${esc(w.scope)}'s tree (use scope: all for every session)` : ''
-  const live = w.liveSession ? ` — ${esc(w.liveSession)} is a live session, so items waiting on it are under \`me\`` : ''
+  const live = w.liveSession ? ` — ${esc(w.liveSession.name)} is a live session (${w.liveSession.meCount} item${w.liveSession.meCount === 1 ? '' : 's'} under \`me\`)` : ''
   const list = w.available.length ? `Current holders: ${w.available.map(esc).join(', ')}.` : 'Nothing is held right now.'
-  return { groups: [{ title: '', rows: [plain(`No items held by "${oneLine(w.query)}"${where}${live}. ${list}`)] }], footer }
+  return { groups: [{ title: '', rows: [plain(`No items held by "${echoed}"${where}${live}. ${list}`)] }], footer }
 }
 
 /** The board as titled groups of rows (its sessions, those idle over a day, then the finished ones), and the line that closes it. */
