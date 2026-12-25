@@ -15,7 +15,8 @@ export type Ended = EndedResponse['sessions'][number]
 const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }
 
-export function Home({ rows, every, rowless, unread, open, fold, folded, start, openThread, controls, search, openEnded }: {
+export function Home({ unsent, rows, every, rowless, unread, open, fold, folded, start, openThread, controls, search, openEnded }: {
+  unsent: ComponentChildren
   rows: Row[]; folded: ReadonlySet<string>
   /** Folded or not: what the box searches. */
   every: Row[]
@@ -34,14 +35,15 @@ export function Home({ rows, every, rowless, unread, open, fold, folded, start, 
 }) {
   const [task, setTask] = useState('')
   const [peek, setPeek] = useState<string>()
-  const [ended, setEnded] = useState<Ended[] | { error: string }>([])
+  /** Undefined while the search is still out. */
+  const [ended, setEnded] = useState<Ended[] | { error: string }>()
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string>()
   const query = task.trim().toLowerCase()
   const shown = query ? every.filter(r => `${r.s.name} ${r.s.description} ${doing(r.s)} ${r.status}`.toLowerCase().includes(query)) : rows
 
   useEffect(() => {
-    setEnded([])
+    setEnded(undefined)
     if (!query) return
     // A slow answer to an older search is dropped with its timer.
     let live = true
@@ -49,6 +51,11 @@ export function Home({ rows, every, rowless, unread, open, fold, folded, start, 
       r => { if (live) setEnded(r.sessions) }, (err: Error) => { if (live) setEnded({ error: err.message }) }), SEARCH_MS)
     return () => { live = false; clearTimeout(wait) }
   }, [query])
+
+  /** A row's fold-out button. */
+  const chevron = (id: string, name: string) => <button class="chev" aria-expanded={peek === id} aria-label={`${peek === id ? 'Hide' : 'Show'} details for ${name}`} onClick={() => setPeek(peek === id ? undefined : id)}>
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" class={peek === id ? 'up' : ''}>{FOLD}</svg>
+  </button>
 
   const submit = async () => {
     if (!query || starting) return
@@ -64,6 +71,7 @@ export function Home({ rows, every, rowless, unread, open, fold, folded, start, 
     <input class="box" aria-label="Find a session, or type a task and press Enter to start a new one" placeholder="Find any session, or type a task and press Enter to start one"
       value={task} readOnly={starting} onInput={e => { setTask(e.currentTarget.value); setError(undefined) }}
       onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) void submit() }} />
+    {unsent}
     <p role="status" class="sm mute">{starting ? 'Starting…' : ''}</p>
     {error && <p role="alert" class="failed">{error}</p>}
     <div class="heads sm mute" aria-hidden="true"><span>Session</span><span>Working on</span><span>Needs you</span></div>
@@ -91,14 +99,12 @@ export function Home({ rows, every, rowless, unread, open, fold, folded, start, 
               </span>
               <span class="mute age sm">{s.age.replace(/ ago$/, '')}</span>
             </button>
-            <button class="chev" aria-expanded={peek === s.sessionId} aria-label={`${peek === s.sessionId ? 'Hide' : 'Show'} details for ${s.name}`} onClick={() => setPeek(peek === s.sessionId ? undefined : s.sessionId)}>
-              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" class={peek === s.sessionId ? 'up' : ''}>{FOLD}</svg>
-            </button>
+            {chevron(s.sessionId, s.name)}
           </div>
           {peek === s.sessionId && <div class="peek"><div class="pk">
             {r.asks.map(a => <p>{a}</p>)}
             <dl><PrLinks s={s} /></dl>
-            {controls({ id: s.sessionId, name: s.name, mark: 'you', asks: r.asks, row: r })}
+            {controls({ id: s.sessionId, name: s.name, mark: 'you', asks: r.asks, row: r, work: s.description })}
           </div></div>}
         </div>
       })}
@@ -111,19 +117,17 @@ export function Home({ rows, every, rowless, unread, open, fold, folded, start, 
           <span class="nm"><b>{w.name}</b></span>
           <span class="job"><span>{w.work}</span></span>
           <span class="need" data-s={w.mark}><i class="dot" data-s={w.mark} /><span><span class="vh">Needs you: </span>{w.asks.join(' · ')}</span></span>
-        </Line><button class="chev" aria-expanded={peek === w.id} aria-label={`${peek === w.id ? 'Hide' : 'Show'} details for ${w.name}`} onClick={() => setPeek(peek === w.id ? undefined : w.id)}>
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" class={peek === w.id ? 'up' : ''}>{FOLD}</svg>
-        </button></div>
+        </Line>{chevron(w.id, w.name)}</div>
         {peek === w.id && <div class="peek"><div class="pk">{w.asks.map(a => <p>{a}</p>)}{controls(w)}</div></div>}
       </div>
     })}
     {!query && !!unread?.longIdle.length && <p class="mute sm none">Idle over a day: {unread.longIdle.map(s => s.name).join(', ')}</p>}
     {!query && !!unread?.more && <p class="mute sm none">{unread.more} more sessions are not shown.</p>}
-    {'error' in ended
+    {ended && 'error' in ended
       ? <p class="failed none" role="alert">Couldn't search ended sessions: {ended.error}</p>
-      : ended.length > 0 && <section aria-label="Ended sessions">
+      : !!ended?.length && <section aria-label="Ended sessions">
         <h2 class="sm mute none">Ended</h2>
-        {ended.map(e => <div class="item" key={e.thread}><div class="line"><span class="tog" /><button class="open" onClick={() => openEnded(e)}>
+        {(ended as Ended[]).map(e => <div class="item" key={e.thread}><div class="line"><span class="tog" /><button class="open" onClick={() => openEnded(e)}>
           <span class="nm"><span class="em" aria-hidden="true">{e.emoji}</span><b>{e.name}</b></span>
           <span class="job"><span>{e.description}</span></span>
           <span class="need" />

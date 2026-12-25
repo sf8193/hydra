@@ -13,3 +13,7 @@
 /* The messages take focus when a chat opens: a line along the top, and only for a keyboard. */
 .app .msgs:focus-visible{outline:none}
 :root[data-keys] .app .msgs:focus-visible{box-shadow:inset 0 2px 0 var(--focus)}
+/* Words with no break in them stay inside their card, and a long answer leaves the question and Skip on screen. */
+.ask,.need,.peek p,.sent{overflow-wrap:anywhere}
+.sent{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.unsent{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;margin:0 0 8px}

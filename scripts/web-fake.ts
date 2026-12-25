@@ -24,7 +24,7 @@ export async function startFake(port: number) {
   const flat = (list: BoardSession[]): BoardSession[] => list.flatMap(s => [s, ...flat(s.children ?? [])])
   const board = (): HomeBoard => ({
     title: 'Sessions', scoped: false, sessions, more: 3, longIdle: [{ name: 'fern', url: '' }], recent: [],
-    onYou: { needs: [{ session: { sessionId: 'birch', name: 'birch', url: '' }, text: 'birch crashed while you were away', since: 0 }], more: 0, pastDay: 0 }, layout: [], line: {} as HomeBoard['line'],
+    onYou: { needs: [...asked, { session: { sessionId: 'birch', name: 'birch', url: '' }, text: 'birch crashed while you were away', since: 0 }], more: 0, pastDay: 0 }, layout: [], line: {} as HomeBoard['line'],
     onMe: null, onOthers: null, nested: false, at: 0,
   })
   const threads = new Map([...flat(sessions).map(s => [s.sessionId, `web-${s.name}`] as const), ['birch', 'web-birch']])
@@ -45,6 +45,8 @@ export async function startFake(port: number) {
   let failNext = false, loseNext = false, tooLong = false, downUntil = 0, boardDelayMs = 0
   /** The key of every send that arrived, in order. */
   const keys: string[] = []
+  /** Questions added by hand: POST /_fake/ask?id=&text=&since= */
+  const asked: { session: { sessionId: string; name: string; url: string }; text: string; since: number }[] = []
   /** Every restart asked for. */
   const fixed: string[] = []
   const html = await buildPage()
@@ -57,6 +59,12 @@ export async function startFake(port: number) {
       const url = new URL(req.url), route = `${req.method} ${url.pathname}`, thread = url.searchParams.get('thread') ?? 'web-otter'
       if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html' } })
       if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }
+      if (route === 'POST /_fake/ask') {
+        const id = url.searchParams.get('id')!
+        asked.push({ session: { sessionId: id, name: id, url: '' }, text: url.searchParams.get('text')!, since: Number(url.searchParams.get('since') ?? 10) })
+        emit({ type: 'board' })
+        return Response.json({})
+      }
       if (route === 'POST /_fake/board') { emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/fail') { failNext = true; return Response.json({}) }
       if (route === 'POST /_fake/lose') { loseNext = true; return Response.json({}) }
@@ -86,6 +94,9 @@ export async function startFake(port: number) {
       if (route === 'GET /api/ended') {
         const sessions = [{ name: 'cedar', emoji: '🌲', description: 'Refresh the setup docs', thread: 'web-cedar', endedAt: '2026-01-01T00:00:00.000Z' }]
         const q = url.searchParams.get('q')!.toLowerCase()
+        // A slow search, and a failed one.
+        if (q.startsWith('setup d') || q === 'slow') await Bun.sleep(700)
+        if (q === 'broken') return Response.json({ error: 'the history could not be read' }, { status: 500 })
         return Response.json({ sessions: sessions.filter(s => `${s.name} ${s.description}`.toLowerCase().includes(q)) })
       }
       if (route === 'GET /api/events') {

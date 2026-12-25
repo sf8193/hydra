@@ -49,7 +49,7 @@ export const boardThreads = (): Record<string, string> => Object.fromEntries([
 /** The sessions a message in their chat reaches: a guest, or a session with no thread of its own, writes into another's. */
 export const ownThreads = (): string[] => [
   ...crashedSessions(),
-  ...[...registry.values()].filter(s => registry.getByThread(s.threadId) === s.sessionId).map(s => s.sessionId),
+  ...[...registry.values()].filter(s => registry.getByThread(s.threadId) === s.sessionId && routeThreadId(s) === s.threadId).map(s => s.sessionId),
 ]
 
 /** The crashed sessions Home still asks about, the only ones with no row that can be restarted. */
