@@ -5,12 +5,14 @@ import { liveDeps, startWebServer } from '../../app/web-server.js'
 import { _setWatchForTesting, unwatchBySession } from '../../connectors/github/pr-watch.js'
 import { WebGateway } from '../../gateways/web.js'
 import { DEFAULT_SESSION_CHANNEL } from '../../infra/config.js'
+import { LocalHost } from '../../infra/host/local-host.js'
 import { hosts } from '../../infra/host/pool.js'
 import { claudeEngine } from '../../sessions/engine-instances.js'
 import { mainTmux } from '../../sessions/main.js'
 import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { withFakeTmux } from './fake-tmux.js'
+import type { PanelResponse } from '../../shared/web-api.js'
 import { fakeAdapter } from './test-harness.js'
 import './arm-gate.js'
 
@@ -38,7 +40,7 @@ test('the panel lists every link with an address, and a state only where hydra h
   const s = seed('alive', { artifacts, contextLinks: ['slack:channel:C0ABC123:ops'] })
   _setWatchForTesting({ prUrl: artifacts[0]!, owner: 'o', repo: 'repo', prNumber: 1, title: 'Fix it', to: s.threadId, revive: true, threadId: s.threadId, lastCheckedAt: '2026-11-08T00:00:00Z',
     lastReviewCommentId: 0, lastIssueCommentId: 0, lastReviewId: 0, lastHeadSha: 'h', lastCheckStatus: 'success', createdAt: 1 })
-  const panel = panelOf(THREAD)!
+  const panel = panelOf(THREAD) as PanelResponse
   expect(panel.startedAt).toBe(5)
   expect(panel.links).toHaveLength(6)
   expect(panel.links[0]).toEqual({ title: 'Fix it', url: artifacts[0]!, repo: 'repo', state: 'checks passed' })
@@ -68,18 +70,22 @@ test('a Codex session is read from its chat window, and main\'s chat reads main'
   screen.mockResolvedValue('x')
   seed('alive', { engine: 'codex' })
   await screenOf(THREAD)
-  const alive = spyOn(claudeEngine, 'liveness').mockReturnValue('alive')
-  try { await screenOf(DEFAULT_SESSION_CHANNEL) } finally { alive.mockRestore() }
+  const alive = spyOn(claudeEngine, 'liveness').mockReturnValue('alive'), tmux = withFakeTmux()
+  tmux.activity('-t', 7)   // main's session_created, in seconds: the fake keys display-message by its third argument
+  try {
+    await screenOf(DEFAULT_SESSION_CHANNEL)
+    expect(panelOf(DEFAULT_SESSION_CHANNEL)).toMatchObject({ startedAt: 7000, links: [] })
+  } finally { alive.mockRestore(); tmux.restore() }
   expect(screen.mock.calls.map(c => c[0])).toEqual([{ tmuxName: 'wp', window: 'hydra-chat' }, { tmuxName: mainTmux() }])
 })
 
 // Guards: with only `goat-2` running, the screen of `goat` showed goat-2's terminal.
 test('an exact screen read never matches a session by the start of its name', async () => {
-  screen.mockRestore()
+  const host = new LocalHost()   // not the spied one
   const tmux = withFakeTmux()
   try {
-    await hosts.local.screen({ tmuxName: 'goat' }, { exact: true }).catch(() => {})
-    await hosts.local.screen({ tmuxName: 'goat', window: 'w' }, { exact: true }).catch(() => {})
+    await host.screen({ tmuxName: 'goat' }, { exact: true }).catch(() => {})
+    await host.screen({ tmuxName: 'goat', window: 'w' }, { exact: true }).catch(() => {})
     expect(tmux.calls().filter(c => c.includes('capture-pane')).map(String)).toEqual([expect.stringContaining('=goat:'), expect.stringContaining('=goat:w')])
   } finally { tmux.restore() }
 })

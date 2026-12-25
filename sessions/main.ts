@@ -27,14 +27,16 @@ export function mainContext(): string | null {
   return u ? `${u.percent}%` : null
 }
 
-/** When the byte's tmux session started, in ms; now if tmux won't say. */
-export function mainStartedAt(): number {
+/** When the byte's tmux session started, in ms; undefined if tmux won't say. */
+export function mainCreatedAt(): number | undefined {
   try {
     const sec = Number(tmuxSync(['display-message', '-p', '-t', mainTmux(), '#{session_created}']))
     if (sec > 0) return sec * 1000
   } catch {}
-  return nowMs()
+  return undefined
 }
+/** The same, or now. */
+export const mainStartedAt = (): number => mainCreatedAt() ?? nowMs()
 
 /**
  * Whether usage/peek/handoff typed here are about main: any message outside a thread, which the router
