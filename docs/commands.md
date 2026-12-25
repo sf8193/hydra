@@ -94,7 +94,7 @@ A review is saved to the state dir (`runs/`) as it takes each step. When the dae
 |---|---|
 | Running sessions | `list sessions` (or `/sessions`). On Discord both give one answer: the Home board's sessions layout (the tree, the idle line, Recent), posted in the channel when typed and shown to you alone as the slash command. On Slack a typed `list sessions` is still the text list; it follows in its own change |
 | Ended sessions | `history` |
-| Everything on one page | the Slack app's Home tab, or `/action_items` (what waits on whom) and `/sessions` (every session) on Discord |
+| Everything on one page | the Slack app's Home tab, or `/action_items` (what waits on whom; add `who:<holder>` for everything `you`, `me`, or one person/team owes in full, with `scope: all` inside a thread for every session) and `/sessions` (every session) on Discord |
 | What sessions are waiting on you to decide | `decisions`, when `[decisions] enabled = true` ([decisions.md](decisions.md)) |
 | Daemon health | `health`; `reconnect` re-opens the chat connection; `restart` restarts the daemon, and refuses while a review or build is running; `restart +force` restarts anyway (the run is picked up again on boot) |
 | Renew the Claude login for every session, after hydra posts a login alert | `login` in main |

@@ -9,16 +9,19 @@ import {
   ApplicationCommandOptionType,
   MessageFlags,
   type APIEmbed,
+  type AutocompleteInteraction,
   type ChatInputApplicationCommandData,
   type ChatInputCommandInteraction,
   type Client,
   type Guild,
+  type Interaction,
   type MessageMentionOptions,
   type TextBasedChannel,
 } from 'discord.js'
-import type { HomeDrawing, HomeRequest } from './gateway.js'
+import type { HomeAutocompleteRequest, HomeDrawing, HomeRequest } from './gateway.js'
 import { NEEDS_LAYOUT, SESSIONS_LAYOUT, type HomeLayout } from '../shared/home-layout.js'
-import { linkLabel, moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, holderTitle, chipOfNeed, oldestFirst, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
+import { HOLDER_MARKS, linkLabel, moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, holderTitle, chipOfNeed, oldestFirst, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
+import type { BoardWho } from '../shared/home-who.js'
 import { homeStatusName } from '../infra/home-status.js'
 import { cutAtWord } from '../shared/text.js'
 import { ticketRuns, type TicketLinks } from '../shared/tickets.js'
@@ -37,8 +40,16 @@ const SCOPE_OPTIONS = [{
   choices: [{ name: 'all', value: 'all' }],
 }]
 
+const WHO_OPTION = {
+  type: ApplicationCommandOptionType.String as const,
+  name: 'who',
+  description: 'Show everything one holder owes (you, me, or a name)',
+  required: false,
+  autocomplete: true,
+}
+
 /** One command answers one question: `/action_items` what waits on whom, `/sessions` who is running. Each is a layout of the Home modules. */
-export const HOME_COMMAND: ChatInputApplicationCommandData = { name: 'action_items', description: 'What waits on you, on me and on others, shown to you alone', options: SCOPE_OPTIONS }
+export const HOME_COMMAND: ChatInputApplicationCommandData = { name: 'action_items', description: 'What waits on you, on me and on others, shown to you alone', options: [...SCOPE_OPTIONS, WHO_OPTION] }
 export const SESSIONS_COMMAND: ChatInputApplicationCommandData = { name: 'sessions', description: 'Every session and where each is at, shown to you alone', options: SCOPE_OPTIONS }
 /** The commands, each with its fixed layout: none for `/action_items`, which draws the gateway's default (hydra.toml may set it). */
 export const HOME_COMMANDS: { command: ChatInputApplicationCommandData; layout?: HomeLayout }[] = [{ command: HOME_COMMAND }, { command: SESSIONS_COMMAND, layout: SESSIONS_LAYOUT }]
@@ -260,7 +271,7 @@ function chunked(text: string): Row[] {
     if (cur && cur.length + 1 + line.length > ROW_MAX) { rows.push(plain(cur)); cur = line } else cur = cur ? `${cur}\n${line}` : line
   }
   rows.push(plain(cur))
-  return rows.length === 1 ? rows : rows.map(r => ({ ...r, count: r.text.split('\n').filter(l => l.startsWith('- ')).length }))
+  return rows.map(r => ({ ...r, count: r.text.split('\n').filter(l => l.startsWith('- ')).length }))
 }
 
 /** The On you as one group (none when the board's own row draws it): its title says how many, and under it one line per thing waiting, oldest first, then the counts of the rest. */
@@ -337,7 +348,7 @@ function packed(units: Unit[]): Row[] {
   const flush = () => { if (cur.length) rows.push({ text: cur.map(u => u.text).join('\n'), count: cur.reduce((n, u) => n + u.cases, 0) }); cur = [] }
   for (const u of units) { if (cur.length && [...cur, u].map(x => x.text).join('\n').length > ROW_MAX) flush(); cur.push(u) }
   flush()
-  return rows.length === 1 ? [plain(rows[0]!.text)] : rows
+  return rows
 }
 /** A holder group's title counting its cases: `🫵 On you · 3 cases`, `· nothing` when empty. */
 const casesTitle = (title: string, cases: number, more: number): string => `${title} · ${cases + more ? `${cases + more} case${cases + more === 1 ? '' : 's'}` : 'nothing'}`
@@ -355,8 +366,103 @@ function smallOthersGroup(h: BoardHeld | null, elsewhere: readonly BoardNeed[]):
   return { title: casesTitle(holderTitle('others'), caseCount(people.flatMap(p => p.blocks)), h.more), rows: packed([...units, ...moreUnit(h.more, h.pastDay)]) }
 }
 
+/** A case block split into rows of at most ROW_MAX so `who` in small mode never clips a block with `…` and no count. */
+function splitBlock(b: CaseBlock): Unit[] {
+  const c = b.head.chip
+  const emoji = b.head.emoji ?? c?.emoji
+  const start = emoji ? `${emoji} ` : ''
+  const waitLines = (n: BoardNeed): string[] => [
+    ...(n.waitLine ? [`${indent(1)}${n.waitLine}`] : []),
+    ...(n.meanwhile ? [`${indent(1)}Meanwhile: ${oneLine(n.meanwhile)}`] : []),
+  ]
+  if (!b.head.decisions && !b.head.key) {
+    const tail = [tagPart(b.head).label, ...(b.head.notStarted ? ['no builder yet'] : []), ...(c ? [chipName(c)] : [])].filter(Boolean)
+    return [{ text: [lineSafe([`${start}${smallStep(b.steps[0]!, c)}`, ...tail].join(' · ')), ...waitLines(b.steps[0]!)].join('\n'), cases: 1 }]
+  }
+  const head = b.head.decisions
+    ? DECISIONS_HEAD
+    : lineSafe([`${start}${fieldLine(['key', 'name'], { key: keyPart(caseWords(b.head.key!), b.head.url, b.head.name), name: namePart(b.head.name) })}`, tagPart(b.head).label, ...(b.head.notStarted ? ['no builder yet'] : []), ...(c ? [chipName(c)] : [])].filter(Boolean).join(' · '))
+  const chip = b.head.decisions ? undefined : c
+  const stepChunks = b.steps.map((n, i) => [`${indent(1)}◦ ${stepNumber(i, 'circles')} ${smallStep(n, chip)}`, ...waitLines(n)].join('\n'))
+  const whole = [head, ...stepChunks].join('\n')
+  if (whole.length <= ROW_MAX) return [{ text: whole, cases: b.head.decisions ? b.steps.length : 1 }]
+  const units: Unit[] = []
+  let cur: string[] = []
+  let first = true
+  const flush = () => {
+    if (!cur.length) return
+    units.push({ text: [first ? head : `${head} (cont.)`, ...cur].join('\n'), cases: cur.length })
+    cur = []
+    first = false
+  }
+  for (const s of stepChunks) {
+    const prefix = first ? head : `${head} (cont.)`
+    if (cur.length && [prefix, ...cur, s].join('\n').length > ROW_MAX) flush()
+    cur.push(s)
+  }
+  flush()
+  return units
+}
+
+/** Small-mode group for `/action_items who`: counts decision cards accurately in the title and splits oversized blocks across rows. */
+function smallWhoGroup(title: string, needs: BoardNeed[], elsewhere: readonly BoardNeed[]): Group {
+  const blocks = caseBlocks(needs, elsewhere)
+  if (!blocks.length) return { title: `${title} · nothing`, rows: [] }
+  const dec = blocks.find(b => b.head.decisions)
+  const cases = blocks.length - (dec ? 1 : 0)
+  const parts = [
+    ...(cases ? [`${cases} case${cases === 1 ? '' : 's'}`] : []),
+    ...(dec ? [`${dec.steps.length} decision${dec.steps.length === 1 ? '' : 's'}`] : []),
+  ]
+  return { title: `${title} · ${parts.join(', ')}`, rows: packed(blocks.flatMap(splitBlock)) }
+}
+
+/** The groups for a `/action_items who` filtered board: only the matched holder(s), or one escaped no-match line. */
+function whoGroups(board: HomeBoard, w: BoardWho): { groups: Group[]; footer: string } {
+  const scopeTag = w.scope ? ` (in ${w.scope})` : ''
+  const elsewhere = [...board.onYou?.needs ?? [], ...board.onMe?.items ?? [], ...board.onOthers?.items ?? []]
+  const ns = board.notStarted ? board.notStarted.items.length + board.notStarted.more : 0
+  const liveHints = w.kind === 'others'
+    ? (w.liveSessions ?? []).map(h => `_${esc(h.name)} is a live session — ${h.meCount} other item${h.meCount === 1 ? '' : 's'} under \`me\`_`)
+    : []
+  const footer = [
+    ...liveHints,
+    ...(ns ? [`_+${ns} not started (no holder yet)_`] : []),
+    ...(board.more ? [`_+${board.more} sessions not read_`] : []),
+    `Updated <t:${Math.floor(board.at / 1000)}:t>`,
+  ].join('\n')
+  if (w.kind === 'you') {
+    const title = `${holderTitle('you')}${scopeTag}`
+    if (board.size === 'small') return { groups: [board.onYou ? smallWhoGroup(title, board.onYou.needs, [...board.onMe?.items ?? [], ...board.onOthers?.items ?? []]) : { title: `${title} · nothing`, rows: [] }], footer }
+    const total = board.onYou ? board.onYou.needs.length + board.onYou.more : 0
+    return { groups: [{ title: `${title} · ${total || 'nothing'}`, rows: total && board.onYou ? chunked(onYouText(board.onYou.needs, board.onYou.more, board.onYou.pastDay, board.line.on_you)) : [] }], footer }
+  }
+  if (w.kind === 'me') {
+    const base = w.scope && board.agent?.toLowerCase() === w.scope.toLowerCase() ? holderTitle('me') : holderTitle('me', board.agent)
+    const title = `${base}${scopeTag}`
+    if (board.size === 'small') return { groups: [board.onMe && board.onMe.items.length + board.onMe.more ? smallWhoGroup(title, board.onMe.items, elsewhere) : { title: `${title} · nothing`, rows: [] }], footer }
+    const total = board.onMe ? board.onMe.items.length + board.onMe.more : 0
+    return { groups: [{ title: `${title} · ${total || 'nothing'}`, rows: total && board.onMe ? chunked(onYouText(board.onMe.items, board.onMe.more, board.onMe.pastDay, board.line.on_me)) : [] }], footer }
+  }
+  if (w.kind === 'others') {
+    const groups = w.holders.map(h => {
+      const title = `${HOLDER_MARKS.others} ${h.name}${scopeTag}`
+      return board.size === 'small'
+        ? smallWhoGroup(title, h.items, elsewhere)
+        : { title: `${title} · ${h.items.length}`, rows: chunked(onYouText(h.items, 0, 0, board.line.on_others)) }
+    })
+    return { groups, footer }
+  }
+  const echoed = esc(cutAtWord(w.query.replace(/\s*\n\s*/g, ' '), 100))
+  const where = w.scope ? ` in ${esc(w.scope)}'s tree (use scope: all for every session)` : ''
+  const live = w.liveSession ? ` — ${esc(w.liveSession.name)} is a live session (${w.liveSession.meCount} item${w.liveSession.meCount === 1 ? '' : 's'} under \`me\`)` : ''
+  const list = w.available.length ? `Current holders: ${w.available.map(esc).join(', ')}.` : 'Nothing is held right now.'
+  return { groups: [{ title: '', rows: [plain(`No items held by "${echoed}"${where}${live}. ${list}`)] }], footer }
+}
+
 /** The board as titled groups of rows (its sessions, those idle over a day, then the finished ones), and the line that closes it. */
 function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
+  if (board.who) return whoGroups(board, board.who)
   const count = board.sessions.length + board.more + board.longIdle.length
   // The heading is left out when there is nothing under it; once drawn, discordHomePages counts the rows that fit under it.
   const heading = board.sessions.length || board.more || !count ? board.title.slice(0, EMBED_LIMITS.title) : ''
@@ -488,10 +594,12 @@ export async function answerHomeCommand(interaction: ChatInputCommandInteraction
   await interaction.deferReply({ flags: MessageFlags.Ephemeral })
   let shown = false
   try {
+    const who = layout ? undefined : interaction.options.getString('who') ?? undefined
     await handler({
       userId: interaction.user.id,
       channelId: interaction.channelId,
       all: interaction.options.getString('scope') === 'all',
+      ...(who ? { who } : {}),
       rows: HOME_ROWS,
       ...(layout ? { layout } : {}),
       answer: async board => {
@@ -507,6 +615,39 @@ export async function answerHomeCommand(interaction: ChatInputCommandInteraction
     const failure = { content: `Could not show the Home board: ${err}`, allowedMentions: NO_MENTIONS }
     await (shown ? interaction.followUp({ ...failure, flags: MessageFlags.Ephemeral }) : interaction.editReply({ ...failure, embeds: [] })).catch(() => {})
     throw err
+  }
+}
+
+/** Answers Discord autocomplete for `/action_items`'s `who` option: current holders, capped at Discord's 25-choice limit. */
+export async function answerHomeAutocompleteCommand(
+  interaction: AutocompleteInteraction,
+  handler: (req: HomeAutocompleteRequest) => Promise<string[]>,
+): Promise<void> {
+  const focused = interaction.options.getFocused(true)
+  if (focused.name !== 'who') { await interaction.respond([]); return }
+  const choices = await handler({
+    userId: interaction.user.id,
+    channelId: interaction.channelId,
+    all: interaction.options.getString('scope') === 'all',
+    query: String(focused.value ?? ''),
+  })
+  await interaction.respond(choices.slice(0, 25).map(name => ({ name: name.slice(0, 100), value: name.slice(0, 100) })))
+}
+
+/** Routes a non-button Discord interaction to `/action_items` or `/sessions` (command or `who` autocomplete). */
+export function dispatchHomeInteraction(
+  interaction: Interaction,
+  home: { handler: (req: HomeRequest) => Promise<void>; autocomplete?: (req: HomeAutocompleteRequest) => Promise<string[]> },
+): void {
+  if (interaction.isAutocomplete?.()) {
+    if (interaction.commandName === HOME_COMMAND.name && home.autocomplete) {
+      answerHomeAutocompleteCommand(interaction, home.autocomplete).catch(e => process.stderr.write(`discord gateway: /${HOME_COMMAND.name} autocomplete failed: ${e}\n`))
+    }
+    return
+  }
+  const cmd = interaction.isChatInputCommand() ? HOME_COMMANDS.find(h => h.command.name === interaction.commandName) : undefined
+  if (cmd && interaction.isChatInputCommand()) {
+    answerHomeCommand(interaction, home.handler, cmd.layout).catch(e => process.stderr.write(`discord gateway: /${cmd.command.name} failed: ${e}\n`))
   }
 }
 

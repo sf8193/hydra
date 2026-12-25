@@ -363,14 +363,16 @@ describe('registerHomeCommand: /action_items in the guilds an operator is in, cr
   type Cmd = { name: string; description: string; options: unknown[]; edit: (d: unknown) => Promise<void>; delete: () => Promise<void>; integrationTypes?: number[]; contexts?: number[] }
   const calls: string[] = []
   // What Discord returns: options in discord.js's own shape, and the fields Discord fills in itself.
+  const scopeOption = { type: 3, name: 'scope', description: (HOME_COMMAND.options![0] as { description: string }).description, required: false, choices: [{ name: 'all', value: 'all' }] }
+  const whoOption = { type: 3, name: 'who', description: (HOME_COMMAND.options![1] as { description: string }).description, required: false, autocomplete: true }
   const ours = (over: Partial<Cmd> = {}): Cmd => ({
     name: 'action_items', description: HOME_COMMAND.description,
-    options: [{ type: 3, name: 'scope', description: (HOME_COMMAND.options![0] as { description: string }).description, required: false, choices: [{ name: 'all', value: 'all' }] }],
+    options: [scopeOption, whoOption],
     integrationTypes: [0], contexts: [0, 1, 2],
     edit: async () => { calls.push('edit') }, delete: async () => { calls.push(`delete ${over.name ?? 'action_items'}`) }, ...over,
   })
-  // `/sessions` as Discord holds it, beside `/action_items`.
-  const sessions = (): Cmd => ours({ name: 'sessions', description: SESSIONS_COMMAND.description })
+  // `/sessions` as Discord holds it, beside `/action_items` (keeps only `scope`, no `who`).
+  const sessions = (): Cmd => ours({ name: 'sessions', description: SESSIONS_COMMAND.description, options: [scopeOption] })
   const both = (): Cmd[] => [ours(), sessions()]
   const guild = (name: string, opts: { member?: boolean; commands?: Cmd[]; fails?: boolean; createFails?: boolean }) => ({
     id: name, name,
