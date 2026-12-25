@@ -1,5 +1,5 @@
 // The web app's gateway: no outside service and no message store, since a web chat is read from the agents' own logs.
-// A send mints an id and tells the page; the platform's own history reads find nothing.
+// A send mints an id and tells the page.
 
 import { createHash, randomUUID } from 'crypto'
 import { writeFileSync } from 'fs'

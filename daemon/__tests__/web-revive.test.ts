@@ -2,12 +2,13 @@
 // through recovery.ts's seam.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { reviveDeps, _resetRecoveryDeps, _setRecoveryDeps } from '../../app/recovery.js'
+import { killsInProgress } from '../../app/lifecycle/kill.js'
 import { liveDeps, startWebServer } from '../../app/web-server.js'
 import { chatState } from '../../app/web-sessions.js'
 import { WebGateway } from '../../gateways/web.js'
 import { DEFAULT_SESSION_CHANNEL } from '../../infra/config.js'
 import { emit } from '../../infra/event-bus.js'
-import { _resetBackoff } from '../../infra/recovery-backoff.js'
+import { _resetBackoff, recordFailure } from '../../infra/recovery-backoff.js'
 import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { withThreadLock } from '../../sessions/specialists.js'
@@ -22,8 +23,8 @@ const stops: (() => void)[] = []
 const threads: string[] = []
 const realThreadExists = reviveDeps.threadExists
 
-function occupant(threadId: string, sessionId: string, liveness: 'alive' | 'dead') {
-  registry.set(sessionId, { sessionId, tmuxName: sessionId, topic: 't', threadId, createdAt: Date.now() - (liveness === 'dead' ? 600_000 : 0), lastActive: 1, listening: false,
+function occupant(threadId: string, sessionId: string, liveness: 'alive' | 'dead', createdAt = Date.now() - (liveness === 'dead' ? 600_000 : 0)) {
+  registry.set(sessionId, { sessionId, tmuxName: sessionId, topic: 't', threadId, createdAt, lastActive: 1, listening: false,
     engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => liveness }) } as unknown as SessionInfo)
   registry.setThread(threadId, sessionId)
 }
@@ -127,4 +128,50 @@ test('the chat says it has ended, and an open page is told to read again when it
   emit('session:marked-dead', { sessionId: registry.getByThread(thread)!, tmuxName: 'x' })
   expect((await reader.read()).value).toContain(`{"type":"reread","thread":"${thread}"}`)
   await reader.cancel()
+})
+
+// Guards: `respawn` in an ended chat resumed the old session first, then refused because one was running.
+test('a command about the ended session reaches hydra without bringing the session back; other text brings it back', async () => {
+  const { heard, send } = serve()
+  const chat = seed()
+  for (const command of ['respawn', 'resume', 'kill']) expect((await send(chat, command, command)).status).toBe(200)
+  expect([spawns, heard.map(h => h[0])]).toEqual([0, ['respawn', 'resume', 'kill']])
+  await send(chat, 'k', 'review my changes')
+  expect(spawns).toBe(1)
+})
+
+// Guards: with a session running but not connected, or waiting after failed starts, `resume` was refused with the advice to type `resume`.
+test('where the session can\'t be brought back now, a message is refused, and the commands that fix it still reach hydra', async () => {
+  const { heard, send } = serve()
+  const unconnected = seed(), waiting = seed()
+  occupant(unconnected, registry.getByThread(unconnected)!, 'alive', 1)
+  recordFailure(waiting, 'no tmux')
+  for (const chat of [unconnected, waiting]) {
+    expect(chatState(chat)).toBe('blocked')
+    expect((await send(chat, 'a', 'hello')).status).toBe(409)
+    expect((await send(chat, 'b', 'resume')).status).toBe(200)
+  }
+  expect([spawns, heard.map(h => h[0])]).toEqual([0, ['resume', 'resume']])
+})
+
+// Guards: a message sent while the session was being killed went to it, was lost, and the page was told it was sent.
+test('a message sent during a kill waits for it, then goes to the session brought back', async () => {
+  const { heard, send } = serve()
+  const chat = seed({ alive: true }), dying = registry.getByThread(chat)!
+  killsInProgress.add(dying)
+  const answer = send(chat, 'a', 'one more thing')
+  await Bun.sleep(50)
+  occupant(chat, dying, 'dead')
+  killsInProgress.delete(dying)
+  expect((await answer).status).toBe(200)
+  expect(heard).toEqual([['one more thing', `new-1-${n}`]])
+})
+
+// Guards: the message went to main when the session brought back for it died at once.
+test('a session that ends again as soon as it is back gets no message, and the page is told', async () => {
+  const { heard, send } = serve()
+  const chat = seed()
+  _setRecoveryDeps({ tryResume: async () => null, tryRespawn: (async (threadId: string) => { occupant(threadId, `stillborn-${n}`, 'dead'); return { name: 'x', sessionId: `stillborn-${n}`, threadId, url: '' } }) as any })
+  expect((await send(chat, 'a', 'one')).status).toBe(409)
+  expect(heard).toEqual([])
 })
