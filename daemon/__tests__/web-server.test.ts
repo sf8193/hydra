@@ -18,6 +18,7 @@ import { projectsRoot } from '../../infra/usage.js'
 import * as access from '../../sessions/access.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
+import type { ChatMessage } from '../../shared/chat-entry.js'
 import type { PageEvent } from '../../shared/web-api.js'
 
 const thread = 'web-00000000-0000-4000-8000-000000000001'
@@ -35,6 +36,7 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     chat: (_thread, pending) => ({ messages: [...pending.values()], notices: [] }),
     takes: (_thread, user) => user === 'sam' && !off,
     endedTurns: () => [],
+    revive: async () => undefined,
   })
   stops.push(server.stop)
   const base = `http://127.0.0.1:${server.port}`
@@ -277,6 +279,24 @@ test('a crashed session on the board still has its chat', () => {
     threadRegistry.closeHistoryEntry(crashed, { sessionId: 'gone-1', threadId: crashed, tmuxName: 'elm', engine: 'claude' } as never, 'died from crash')
     expect(boardThreads()['gone-1']).toBe(crashed)
   } finally { threadRegistry.delete(crashed) }
+})
+
+test('fetch_messages on web reads the chat the page shows: the newest, oldest first, sessions as the bot, notices among them', async () => {
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+  const by = (id: string, day: number, from: ChatMessage['from']) => ({ ...said(id, day), from })
+  web.page.reads(() => ({
+    messages: [by('1', 1, { who: 'operator' }), by('2', 2, { who: 'session' }), by('4', 4, { who: 'other', name: 'birch' })],
+    notices: [{ id: 'unread-x', at: new Date(at(3)).toISOString(), text: 'the history of acorn is gone' }],
+  }))
+  const read = await web.fetchMessages(thread, 3)
+  expect(read.map(m => [m.authorId, m.content])).toEqual([[web.botId, '2'], ['hydra', 'the history of acorn is gone'], ['birch', '4']])
+  await expect(web.fetchMessages('C0123:1.2', 1)).rejects.toThrow('not a web thread')
+})
+
+test('the server\'s chat is the one the gateway reads, sends no log holds yet included', async () => {
+  const { web, post } = serve()
+  await post(`/api/chats/${thread}/messages`, { key: 'k', text: 'just sent' })
+  expect((await web.fetchMessages(thread, 10)).map(m => [m.authorId, m.content])).toEqual([['sam', 'just sent']])
 })
 
 test('a session that could not start says why', async () => {
