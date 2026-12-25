@@ -1,12 +1,12 @@
 // A session proposes a hydra.toml change; only an operator's click writes it, exactly as shown, and only onto the file it was shown against.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { _setHydraConfigForTesting, hydraConfigPath, startHydraConfig, stopHydraConfig } from '../../infra/hydra-config.js'
 import { testLoadEnv } from '../../config/__tests__/load-env.js'
-import { _clearProposalsForTesting, CITES_MAX, CONFIG_CHANGES_LOG, MAX_DIFF_BYTES, MAX_PENDING, MAX_PENDING_PER_PROPOSER, onConfigClick, PROPOSAL_TTL_MS, proposeConfigChange, summaryFiles, voidProposal, type ProposeDeps } from '../../app/config-proposals.js'
+import { _clearProposalsForTesting, CITES_MAX, CONFIG_CHANGES_LOG, CONFIG_PROPOSALS_FILE, loadConfigProposals, MAX_DIFF_BYTES, MAX_PENDING, MAX_PENDING_PER_PROPOSER, onConfigClick, PROPOSAL_TTL_MS, proposeConfigChange, summaryFiles, voidProposal, type ProposeDeps } from '../../app/config-proposals.js'
 import { handleCLIRequest, NO_TOKEN_PROPOSER } from '../../app/cli-handler.js'
 import type { ButtonClick, ButtonDef, SentMessage } from '../../gateways/gateway.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
@@ -58,7 +58,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   _setHydraConfigForTesting(undefined); stopHydraConfig()
-  for (const f of [hydraConfigPath(), join(STATE_DIR, CONFIG_CHANGES_LOG), ...backups().map(b => join(STATE_DIR, b))]) rmSync(f, { force: true })
+  for (const f of [hydraConfigPath(), join(STATE_DIR, CONFIG_CHANGES_LOG), join(STATE_DIR, CONFIG_PROPOSALS_FILE), ...backups().map(b => join(STATE_DIR, b))]) rmSync(f, { force: true })
 })
 
 const propose = async (text = WITH_GUEST, why = 'let the guest in', d = deps()) => {
@@ -197,7 +197,7 @@ describe('a void', () => {
     await voidProposal({ session: 'sess-wren', by: 'wren', id: twice }, deps())
     expect(await voidProposal({ session: 'sess-wren', by: 'wren', id: twice }, deps())).toEqual({ ok: false, error: `proposal ${twice} is no longer waiting: its proposer voided it` })
     const expired = await propose(WITH_GUEST + '# late\n')
-    expect(await voidProposal({ session: 'sess-wren', by: 'wren', id: expired }, deps({ now: NOW + PROPOSAL_TTL_MS + 1 }))).toEqual({ ok: false, error: `proposal ${expired} is no longer waiting: it expired, or hydra restarted since (a restart drops every proposal)` })
+    expect(await voidProposal({ session: 'sess-wren', by: 'wren', id: expired }, deps({ now: NOW + PROPOSAL_TTL_MS + 1 }))).toEqual({ ok: false, error: `proposal ${expired} is no longer waiting: it expired` })
     expect(closed).toHaveLength(2)   // only the one void that took
   })
 
@@ -488,15 +488,18 @@ test('characters hidden by being default-ignorable (variation selectors, fillers
   expect(text).toContain('⚠️ The lines above hold characters that do not show')
 })
 
-test('importing app/config-proposals.ts does no work: it loads no session registry from the state dir', () => {
-  // A probe that imports it (to call proposalMessage, say) must not read or rewrite the daemon's sessions.json.
+test('importing app/config-proposals.ts does no work: it loads no session registry or saved proposals from the state dir', () => {
+  // A probe that imports it (to call proposalMessage, say) must not read or rewrite the daemon's sessions.json or config-proposals.json.
   const dir = mkdtempSync(join(tmpdir(), 'cfgprop-import-'))
   try {
     writeFileSync(join(dir, 'sessions.json'), 'not json')
+    writeFileSync(join(dir, CONFIG_PROPOSALS_FILE), 'not json')
     const r = Bun.spawnSync([process.execPath, '-e', `await import(${JSON.stringify(join(import.meta.dir, '../../app/config-proposals.ts'))})`], { env: { PATH: process.env.PATH!, HOME: dir, HYDRA_STATE_DIR: dir, CHAT_PLATFORM: 'discord', DISCORD_BOT_TOKEN: 'x' } })
     expect(r.exitCode).toBe(0)
     expect(r.stderr.toString()).not.toContain('sessions')
+    expect(r.stderr.toString()).not.toContain(CONFIG_PROPOSALS_FILE)
     expect(readFileSync(join(dir, 'sessions.json'), 'utf8')).toBe('not json')
+    expect(readFileSync(join(dir, CONFIG_PROPOSALS_FILE), 'utf8')).toBe('not json')
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -971,5 +974,234 @@ describe('a change too long for one message', () => {
       expect(r).toMatchObject({ ok: false, error: expect.stringContaining("can't attach the diff") })
       expect(posts).toEqual([])
     })
+  })
+})
+
+describe('across a daemon restart', () => {
+  const savedPath = () => join(STATE_DIR, CONFIG_PROPOSALS_FILE)
+  const saved = () => JSON.parse(readFileSync(savedPath(), 'utf8')) as { proposals: Array<Record<string, any>> }
+  const restart = (at = NOW + 60_000) => { _clearProposalsForTesting(true); return loadConfigProposals(STATE_DIR, at) }
+
+  test('a hydra.toml proposal survives a restart (0600), Approve applies it and removes it from disk so a second restart does not bring it back', async () => {
+    const id = await propose()
+    expect(statSync(savedPath()).mode & 0o777).toBe(0o600)
+    expect(saved().proposals.map(p => p.id)).toEqual([id])
+    expect(records()[0].sha256).toMatch(/^[0-9a-f]{64}$/)
+    expect(restart()).toBe(1)
+    const { c, out } = click('100', approve(id))
+    await onConfigClick(c, NOW + 60_000, STATE_DIR, tell)
+    expect(toml()).toBe(WITH_GUEST)
+    expect(out.cleared[0]).toContain('✅ Applied, approved by <@100>')
+    expect(told).toEqual([['th-wren', `Your hydra.toml proposal \`${id}\` (let the guest in): approved by the operator and applied; hydra.toml is reloaded.`]])
+    expect(saved().proposals).toEqual([])
+    expect(restart(NOW + 120_000)).toBe(0)
+    const again = click('200', approve(id))
+    await onConfigClick(again.c, NOW + 120_000, STATE_DIR, tell)
+    expect(again.out.responded[0]).toStartWith('This proposal is no longer waiting')
+  })
+
+  test('Reject after a restart writes nothing and clears the saved proposal; a hand edit during downtime refuses Approve', async () => {
+    const id1 = await propose()
+    const id2 = await propose(WITH_GUEST + '# second\n', 'second edit')
+    expect(restart()).toBe(2)
+    const rej = click('200', reject(id1))
+    await onConfigClick(rej.c, NOW + 60_000, STATE_DIR, tell)
+    expect(rej.out.cleared[0]).toContain('❌ Rejected by <@200>')
+    expect(saved().proposals.map(p => p.id)).toEqual([id2])
+    writeFileSync(hydraConfigPath(), BASE + '# edited while down\n')
+    const app = click('100', approve(id2))
+    await onConfigClick(app.c, NOW + 61_000, STATE_DIR, tell)
+    expect(app.out.cleared[0]).toContain('not applied: hydra.toml changed after this was proposed')
+    expect(toml()).toBe(BASE + '# edited while down\n')
+    expect(saved().proposals).toEqual([])
+  })
+
+  test('after a restart, a stored proposal that no longer loads under the running build is refused and says why', async () => {
+    const withSpec = BASE + '\n[specialists.ops]\nworkdir = "/h/ops"\n'
+    const id = await propose(withSpec, 'add ops')
+    // Running build after restart no longer sees /h/ops as a directory, so loadHydraConfig refuses it.
+    stopHydraConfig()
+    startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [] }), isDir: () => false } })
+    expect(restart()).toBe(1)
+    const { c, out } = click('100', approve(id))
+    await onConfigClick(c, NOW + 60_000, STATE_DIR, tell)
+    expect(toml()).toBe(BASE)
+    expect(backups()).toEqual([])
+    expect(out.cleared[0]).toContain('it no longer loads:')
+    expect(records().at(-1)).toMatchObject({ event: 'not-applied', id, error: expect.stringContaining('it no longer loads:') })
+    expect(told[0][1]).toContain('approved, but not applied: it no longer loads:')
+    expect(saved().proposals).toEqual([])
+  })
+
+  test('void, --replaces, ownership and per-proposer limits carry over across a restart', async () => {
+    const ids: string[] = []
+    for (let i = 0; i < MAX_PENDING_PER_PROPOSER; i++) ids.push(await propose(WITH_GUEST + `# ${i}\n`))
+    expect(restart()).toBe(MAX_PENDING_PER_PROPOSER)
+    // Still at the per-proposer limit after restart.
+    expect(await proposeConfigChange({ by: 'wren', session: 'sess-wren', why: 'over', text: WITH_GUEST + '# over\n' }, deps())).toMatchObject({ ok: false, error: expect.stringContaining(`${MAX_PENDING_PER_PROPOSER} of your proposals are already waiting`) })
+    // A different session with the same name still cannot void it.
+    expect(await voidProposal({ session: 'sess-wren-other', by: 'wren', id: ids[0] }, deps())).toMatchObject({ ok: false, error: expect.stringContaining('earlier session named wren') })
+    // The proposing session voids one: both cards lose their buttons, and disk updates.
+    expect(await voidProposal({ session: 'sess-wren', by: 'wren', id: ids[0] }, deps())).toEqual({ ok: true, closed: 2, cards: 2 })
+    expect(closed.map(c => c.m)).toEqual([{ id: 'card-1', channelId: 'dm-100' }, { id: 'card-1', channelId: 'dm-200' }])
+    expect(saved().proposals.map(p => p.id)).toEqual(ids.slice(1))
+    // --replaces voids another restored proposal once its replacement is sent.
+    const rep = await proposeConfigChange({ by: 'wren', session: 'sess-wren', why: 'better', text: WITH_GUEST + '# better\n', replaces: ids[1] }, deps())
+    if (!rep.ok) throw new Error(rep.error)
+    expect(rep.replaced).toBe(ids[1])
+    expect(saved().proposals.map(p => p.id)).toEqual([ids[2], rep.id])
+    // Voided ones never return after another restart.
+    expect(restart(NOW + 120_000)).toBe(2)
+  })
+
+  test('a rules proposal with cites and a symlink target survives a restart, keeps its cites reserved, and still catches a symlink swap', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rules-restart-'))
+    const real = join(dir, 'real.md'), other = join(dir, 'other.md'), link = join(dir, 'rules.md')
+    try {
+      writeFileSync(real, '- Keep it simple.\n'); writeFileSync(other, '- Keep it simple.\n'); symlinkSync(real, link)
+      writeFileSync(hydraConfigPath(), `${BASE}\n[decisions]\nenabled = true\n[operator_rules]\nfiles = ["${link}"]\n`)
+      stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [], realpath: realpathSync }), isDir: () => true } })
+      const asked = { event: 'asked', id: 'aaaaaaaaaa', session: 's', thread: 't', messageId: 'm', question: 'Q?', options: ['x', 'y'], pick: 'a', at: '2026-12-13T00:00:00Z' }
+      const ended = { event: 'closed', id: asked.id, how: 'tap', choice: 'b', by: '100', evidence: { clickerId: '100', text: 'y', at: asked.at }, at: asked.at }
+      writeFileSync(join(STATE_DIR, DECISIONS_LOG), JSON.stringify(asked) + '\n' + JSON.stringify(ended) + '\n')
+      const r1 = await proposeConfigChange({ by: 'review', session: 'sess-r', why: 'rule edit', text: '- Keep it simple, always.\n', file: link, cites: [asked.id] }, deps())
+      const r2 = await proposeConfigChange({ by: 'review', session: 'sess-r', why: 'swap check', text: '- Swap test.\n', file: link }, deps())
+      if (!r1.ok || !r2.ok) throw new Error('propose failed')
+      expect(restart()).toBe(2)
+      // Cited miss stays reserved across the restart.
+      expect(await proposeConfigChange({ by: 'review', why: 'dup cite', text: '- Another.\n', file: link, cites: [asked.id] }, deps())).toMatchObject({ ok: false, error: expect.stringContaining(asked.id) })
+      // Symlink swap during downtime is still caught via saved target.
+      rmSync(link); symlinkSync(other, link)
+      const swapped = click('100', approve(r2.id))
+      await onConfigClick(swapped.c, NOW + 60_000, STATE_DIR, tell)
+      expect(swapped.out.cleared[0]).toContain('now resolves to')
+      expect(records().at(-1)).toMatchObject({ event: 'not-applied', id: r2.id, error: expect.stringContaining('may have been replaced by a link') })
+      expect(readFileSync(other, 'utf8')).toBe('- Keep it simple.\n')
+      // Restore original symlink: r1 applies, records approval, and marks the cited miss reviewed.
+      rmSync(link); symlinkSync(real, link)
+      await onConfigClick(click('100', approve(r1.id)).c, NOW + 61_000, STATE_DIR, tell)
+      expect(readFileSync(real, 'utf8')).toBe('- Keep it simple, always.\n')
+      expect(rulesApproval(STATE_DIR, link, '- Keep it simple, always.\n')).toBe('approved')
+      expect(unreviewedMisses(STATE_DIR)).toEqual([])
+      expect(saved().proposals).toEqual([])
+    } finally {
+      for (const f of readdirSync(STATE_DIR).filter(f => f.startsWith('rules.md.bak-'))) rmSync(join(STATE_DIR, f), { force: true })
+      rmSync(join(STATE_DIR, DECISIONS_LOG), { force: true })
+      rmSync(join(STATE_DIR, RULES_APPROVED), { force: true })
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('expiry runs from the original proposal time across restarts; expired proposals are pruned on load', async () => {
+    const id = await propose()
+    expect(restart(NOW + 12 * 3_600_000)).toBe(1)
+    // Original timestamp stands: 12 h later is past 24 h from NOW, though only 12 h since restart.
+    const late = click('100', approve(id))
+    await onConfigClick(late.c, NOW + PROPOSAL_TTL_MS + 1, STATE_DIR, tell)
+    expect(late.out.responded).toEqual(['This proposal expired. Ask for a fresh one.'])
+    // A restart after expiry drops it and rewrites the file.
+    expect(restart(NOW + PROPOSAL_TTL_MS + 1)).toBe(0)
+    expect(saved().proposals).toEqual([])
+    expect(await voidProposal({ session: 'sess-wren', by: 'wren', id }, deps({ now: NOW + PROPOSAL_TTL_MS + 2 }))).toEqual({ ok: false, error: `proposal ${id} is no longer waiting: it expired` })
+  })
+
+  test('crash between write and removal never applies twice (hydra.toml or rules hand-edit), and decided proposals are never resurrected; BUSY keeps it persisted', async () => {
+    const id = await propose()
+    const snapshot = readFileSync(savedPath(), 'utf8')
+    // Approve while locked: stays persisted for a restart.
+    const lock = join(STATE_DIR, 'hydra.toml.lock')
+    writeFileSync(lock, '')
+    try {
+      await onConfigClick(click('100', approve(id)).c, NOW + 1_000, STATE_DIR, tell)
+      expect(saved().proposals.map(p => p.id)).toEqual([id])
+    } finally { rmSync(lock, { force: true }) }
+    expect(restart(NOW + 2_000)).toBe(1)
+    // Crash point 1: hydra.toml was written, before either `record('applied')` or `savePending` ran.
+    const logBeforeApply = readFileSync(join(STATE_DIR, CONFIG_CHANGES_LOG), 'utf8')
+    await onConfigClick(click('100', approve(id)).c, NOW + 3_000, STATE_DIR, tell)
+    expect(toml()).toBe(WITH_GUEST)
+    expect(backups()).toHaveLength(1)
+    writeFileSync(savedPath(), snapshot)
+    writeFileSync(join(STATE_DIR, CONFIG_CHANGES_LOG), logBeforeApply)
+    expect(restart(NOW + 4_000)).toBe(1)
+    const second = click('100', approve(id))
+    await onConfigClick(second.c, NOW + 5_000, STATE_DIR, tell)
+    expect(second.out.cleared[0]).toContain('hydra.toml changed after this was proposed')
+    expect(backups()).toHaveLength(1)   // no second backup, no second write
+    expect(saved().proposals).toEqual([])
+    // Crash point 2: `record('applied')` ran, before `savePending` ran — boot drops it from the log.
+    writeFileSync(savedPath(), snapshot)
+    writeFileSync(join(STATE_DIR, CONFIG_CHANGES_LOG), logBeforeApply + JSON.stringify({ event: 'applied', id }) + '\n')
+    expect(restart(NOW + 6_000)).toBe(0)
+    expect(saved().proposals).toEqual([])
+    // Crash point 1 for a rules proposal accepting a hand edit (`p.text === p.base`): `approveRules` already ran, so a second click refuses.
+    const dir = mkdtempSync(join(tmpdir(), 'rules-crash-')), rules = join(dir, 'rules.md')
+    try {
+      const hand = '- Keep it simple.\n- Hand edit.\n'
+      approveRules(STATE_DIR, rules, '- Keep it simple.\n')
+      writeFileSync(rules, hand)
+      writeFileSync(hydraConfigPath(), `${BASE}\n[decisions]\nenabled = true\n[operator_rules]\nfiles = ["${rules}"]\n`)
+      stopHydraConfig(); startHydraConfig({ env: { ...testLoadEnv({ home: '/h', sessionNames: [], realpath: realpathSync }), isDir: () => true } })
+      const r = await proposeConfigChange({ by: 'review', why: 'accept hand edit', text: hand, file: rules }, deps())
+      if (!r.ok) throw new Error(r.error)
+      const rulesSnap = readFileSync(savedPath(), 'utf8')
+      const rulesLogBefore = readFileSync(join(STATE_DIR, CONFIG_CHANGES_LOG), 'utf8')
+      await onConfigClick(click('100', approve(r.id)).c, NOW + 7_000, STATE_DIR, tell)
+      const rulesBaks = () => readdirSync(STATE_DIR).filter(f => f.startsWith('rules.md.bak-') && f.endsWith(`-${r.id}`))
+      expect(rulesBaks()).toHaveLength(1)
+      writeFileSync(savedPath(), rulesSnap)
+      writeFileSync(join(STATE_DIR, CONFIG_CHANGES_LOG), rulesLogBefore)
+      expect(restart(NOW + 8_000)).toBe(1)
+      const dup = click('100', approve(r.id))
+      await onConfigClick(dup.c, NOW + 9_000, STATE_DIR, tell)
+      expect(dup.out.cleared[0]).toContain('already holds this approved text')
+      expect(rulesBaks()).toHaveLength(1)
+      for (const b of rulesBaks()) rmSync(join(STATE_DIR, b), { force: true })
+    } finally {
+      rmSync(join(STATE_DIR, RULES_APPROVED), { force: true })
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('a corrupt, malformed or older store never stops boot; valid entries beside a bad one still load and the bad one is pruned', async () => {
+    const id = await propose()
+    const valid = saved().proposals[0]
+    writeFileSync(savedPath(), 'not json')
+    expect(restart()).toBe(0)
+    writeFileSync(savedPath(), JSON.stringify([valid]))   // wrong top-level shape
+    expect(restart()).toBe(0)
+    writeFileSync(savedPath(), JSON.stringify({ proposals: [{ id: 'bad' }, valid, valid, { id: '0123456789', by: 'x' }] }))
+    expect(restart()).toBe(1)
+    expect(saved().proposals.map(p => p.id)).toEqual([id])
+    // An older log line without sha256 fails closed rather than trusting an unverified store entry.
+    const log = readFileSync(join(STATE_DIR, CONFIG_CHANGES_LOG), 'utf8').trim().split('\n').map(l => {
+      const e = JSON.parse(l); delete e.sha256; return JSON.stringify(e)
+    }).join('\n') + '\n'
+    writeFileSync(join(STATE_DIR, CONFIG_CHANGES_LOG), log)
+    expect(restart()).toBe(0)
+    expect(saved().proposals).toEqual([])
+  })
+
+  test('a tampered store (edited text, base, proposer or forged entry) is refused at boot and never applied', async () => {
+    const id = await propose()
+    const orig = saved().proposals[0]
+    // Tampering with proposed text, base, proposer, session or timestamp all fail the sha256 check against config-changes.jsonl.
+    const tampered: Array<Record<string, unknown>> = [
+      { ...orig, text: WITH_GUEST + '\n[people.evil]\naddresses = ["discord:666"]\n' },
+      { ...orig, base: BASE + '# forged base\n' },
+      { ...orig, by: 'other' },
+      { ...orig, session: 'sess-other' },
+      { ...orig, at: NOW + 1_000 },
+      { ...orig, id: 'deadbeef01' },   // forged entry with no proposed line in config-changes.jsonl
+    ]
+    for (const mutated of tampered) {
+      writeFileSync(savedPath(), JSON.stringify({ proposals: [mutated] }))
+      expect(restart()).toBe(0)
+      expect(saved().proposals).toEqual([])
+      const { c, out } = click('100', approve(String(mutated.id)))
+      await onConfigClick(c, NOW + 60_000, STATE_DIR, tell)
+      expect(out.responded[0]).toStartWith('This proposal is no longer waiting')
+      expect(toml()).toBe(BASE)
+    }
   })
 })

@@ -24,6 +24,11 @@ test('daemon.ts arms the delivery gate before the bridge server starts', () => {
   expect(daemon.search(/^  setDeliveryGate\(deliveryRefusal\)$/m)).toBeLessThan(daemon.search(/^  startBridgeServer\(\)$/m))
 })
 
+test('daemon.ts restores waiting config proposals before the bridge server starts', () => {
+  expect(daemon).toMatch(/^  const proposalsRestored = loadConfigProposals\(\)$/m)
+  expect(daemon.search(/^  const proposalsRestored = loadConfigProposals\(\)$/m)).toBeLessThan(daemon.search(/^  startBridgeServer\(\)$/m))
+})
+
 test('daemon.ts calls bindDaemon() before any engine starts, and bindDaemon() binds every listener module', () => {
   const start = daemon.search(/^  for \(const adapter of Object\.values\(engines\)\) \{$/m)
   expect(start).toBeGreaterThan(0)
