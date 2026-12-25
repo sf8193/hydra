@@ -4,7 +4,7 @@ import { join } from 'path'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { atomicWriteFileSync, formatDuration, safeSend } from '../../infra/util.js'
-import { specialistForThread } from '../../sessions/specialists.js'
+import { getSpecialist, specialistForThread } from '../../sessions/specialists.js'
 import { DELIVER_MAX_MESSAGE_BYTES } from '../../shared/constants.js'
 import type { DeliverOpts, DeliverOutcome } from '../../app/targets.js'
 import { timed } from '../../shared/loop-watch.js'
@@ -508,6 +508,13 @@ async function pollPr(entry: WatchEntry): Promise<void> {
     prData = await fetchPr(entry)
     const reason = endedAs(prData)
     if (reason) {
+      // The session is told, so an ask about this PR does not outlive it. To the thread, not `entry.to`: a specialist's name would start one.
+      const toBefore = entry.to
+      const to = toBefore === 'main' ? toBefore : getSpecialist(toBefore)?.threadId ?? entry.threadId
+      const note = `[PR Watch] ${entry.owner}/${entry.repo}#${entry.prNumber} was ${reason === 'merged' ? 'merged' : 'closed without merging'} (${entry.prUrl}), and is no longer watched. Clear any ask about it from your progress, then do what comes next.`
+      const told = await ports.deliver({ to }, note, { initiator: 'pr-watch', source: 'pr-watch', idempotencyKey: `prwatch:${entry.prUrl}:${reason}:${to}`, queue: true })
+      // Exits 4-7 are transient: the watch stays, and the next poll tells it again. Unwatched or moved while this waited: not ours to end.
+      if ((!told.ok && told.exit >= 4 && told.exit <= 7) || watches.get(entry.prUrl) !== entry || entry.to !== toBefore) return
       process.stderr.write(`daemon: pr-watch: #${entry.prNumber} ${reason}, auto-unwatching\n`)
       watches.delete(entry.prUrl)
       persist()
