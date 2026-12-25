@@ -1,6 +1,9 @@
 /* Where everything sits: which parts show, in what place, how wide, and how far apart. Desktop first, phone last.
    To move or hide a part, edit this file only. components.css says how parts look, themes/ which colours and fonts. */
 
+/* Whether a session opens with its Summary and Terminal panel: open, or shut. */
+:root{--_panel:open}
+
 /* The frame: sidebar, tabs, page */
 .app{display:flex;height:100vh;overflow:hidden}
 .side{flex:0 0 248px;display:flex;flex-direction:column;padding:16px 10px;overflow-y:auto}
@@ -104,6 +107,7 @@
 
 /* ---------- Phone ---------- */
 @media(max-width:800px){
+:root{--_panel:shut}
 .app .toturn{display:flex;align-items:center;min-width:44px;height:44px;justify-content:center}
 .tab .t .count{display:none}
 .app{flex-direction:column;height:auto;min-height:100vh;overflow:visible}

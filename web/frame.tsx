@@ -1,5 +1,6 @@
 // The parts around a screen: the sessions on the side, the tabs, and a session's header.
 
+import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Row } from './tree.js'
 
 export const TABS = [['home', 'Home'], ['fleet', 'Fleet'], ['decisions', 'Decisions'], ['office', 'Office']] as const
@@ -37,12 +38,46 @@ export function Tabs({ current, asks, open, questions }: { current: string | und
   </nav>
 }
 
-export function SessionHeader({ name, title, cur, kin, others, open, back }: {
+/** The commands hydra takes as messages in a session's own chat. Stop asks once first. */
+function Menu({ name, command }: { name: string; command: (text: string) => void }) {
+  const [state, setState] = useState<'shut' | 'open' | 'stop'>('shut')
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (state === 'shut') return
+    const away = (e: Event) => { if (!box.current!.contains(e.target as Node)) setState('shut') }
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') { setState('shut'); box.current!.querySelector('button')!.focus() } }
+    document.addEventListener('pointerdown', away)
+    document.addEventListener('keydown', escape)
+    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', escape) }
+  }, [state])
+  const run = (text: string) => { setState('shut'); command(text) }
+  return <div class="more" ref={box}>
+    <button class="ico" aria-label="Session menu" aria-expanded={state !== 'shut'} onClick={() => setState(state === 'shut' ? 'open' : 'shut')}>
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 9h.01M9 9h.01M14 9h.01" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" /></svg>
+    </button>
+    {state === 'open' && <div>
+      <button onClick={() => run('handoff')}>Hand off</button>
+      <button onClick={() => run('fork')}>Fork</button>
+      <button onClick={() => setState('stop')}>Stop</button>
+    </div>}
+    {/* Cancel is where Stop was, so a double click stops nothing. */}
+    {state === 'stop' && <div role="group" aria-label={`Stop ${name}?`}>
+      <p class="sm mute">Stop {name}?</p>
+      <button onClick={() => run('kill')}>Yes, stop it</button>
+      <button onClick={() => setState('open')}>Cancel</button>
+    </div>}
+  </div>
+}
+
+export function SessionHeader({ name, title, cur, kin, others, open, back, panel, command }: {
   name: string; title: string; cur: Row | undefined
   kin: (readonly [string, Row])[]
   /** How many other sessions need the operator: the one thing a phone's session screen still says about them. */
   others: number
   open: (row: Row) => void; back: () => void
+  panel: { open: boolean; /** It lies over the chat, so its button reads as closing it. */ covers: boolean; toggle: () => void }
+  /** Absent where a command would reach no session, or bring an ended one back. */
+  command: ((text: string) => void) | undefined
 }) {
   return <header class="bar">
     <button class="back" aria-label={others ? `All sessions, ${others} other${others === 1 ? ' needs' : 's need'} you` : 'All sessions'} onClick={back}>
@@ -56,6 +91,12 @@ export function SessionHeader({ name, title, cur, kin, others, open, back }: {
         {kin.map(([label, r]) => <><span class="mute">{label}</span><button onClick={() => open(r)}>{r.s.emoji} {r.s.name}</button></>)}
       </div>
     </div>
-    {cur && <div class="next"><span class="st"><i class="dot" data-s={cur.mark} />{cur.status}</span></div>}
+    <div class="hr">
+      {cur && <div class="next"><span class="st"><i class="dot" data-s={cur.mark} />{cur.status}</span></div>}
+      <button class="ico flip" aria-label={panel.open ? 'Close panel' : 'Open panel'} aria-pressed={panel.open} onClick={panel.toggle}>
+        <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d={panel.open && panel.covers ? 'M4.5 4.5l9 9M13.5 4.5l-9 9' : 'M2.5 3.5h13v11h-13zM11 3.5v11'} fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </button>
+      {command && <Menu name={name} command={command} />}
+    </div>
   </header>
 }

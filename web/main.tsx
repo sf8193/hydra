@@ -1,13 +1,14 @@
 // Where the page is, and everything it asks of hydra.
 
 import { render } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { BoardResponse, ChatResponse, EndedResponse, PageEvent, PostResponse, SpawnResponse } from '../shared/web-api.js'
 import { Reply, Restart, Unsent, type Fix } from './act.js'
 import { ChatView } from './chat.js'
 import { Sidebar, SessionHeader, Tabs, TABS } from './frame.js'
 import { Home } from './home.js'
 import { watchKeyboard } from './keyboard.js'
+import { Panel, type View } from './panel.js'
 import { apply, finishLoad, kept, settle, startLoad, type Chats, type Outgoing } from './store.js'
 import { useStored } from './stored.js'
 import { Turn } from './turn.js'
@@ -51,6 +52,9 @@ const useRoute = () => {
   return first === 's' && thread ? { thread } : { tab: TABS.find(t => t[0] === first)?.[0] ?? 'home' }
 }
 const go = (to: string) => { location.hash = to }
+/** layout.css says whether a session opens with its panel. Where it does not, the panel lies over the chat. */
+const panelStartsShut = () => getComputedStyle(document.documentElement).getPropertyValue('--_panel').trim() === 'shut'
+const refused = (err: unknown) => err instanceof Refused
 
 function App() {
   const route = useRoute()
@@ -62,6 +66,10 @@ function App() {
   const [drafts, setDrafts] = useStored<Record<string, string>>('hydra.drafts', {})
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
   const [slim, setSlim] = useState(false)
+  /** The panel's view, and whether it was closed where it starts open: both stay from one chat to the next. */
+  const [panel, setPanel] = useStored<{ view: View; shut: boolean }>('hydra.panel', { view: 'sum', shut: false })
+  /** Where it starts shut, the chat it was opened on: it closes on leaving. */
+  const [over, setOver] = useState<string>()
   const [lost, setLost] = useState(false)
   const [boardFailed, setBoardFailed] = useState(false)
   /** Each restart asked for, with the status it was asked from: once that changes, what became of it is old news. */
@@ -100,6 +108,18 @@ function App() {
   }
 
   useEffect(() => { if (thread) loadChat(thread) }, [thread])
+
+  const covers = panelStartsShut()
+  const panelOpen = !!thread && (covers ? over === thread : !panel.shut)
+  const togglePanel = () => covers ? setOver(panelOpen ? undefined : thread) : setPanel(p => ({ ...p, shut: panelOpen }))
+  // Before the next click can land, or it would be undone by this.
+  useLayoutEffect(() => setOver(undefined), [thread])
+  useEffect(() => {
+    if (!covers || !over) return
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') setOver(undefined) }
+    document.addEventListener('keydown', escape)
+    return () => document.removeEventListener('keydown', escape)
+  }, [covers, over])
 
   useEffect(() => {
     let source: EventSource | undefined, retry: ReturnType<typeof setTimeout> | undefined
@@ -226,11 +246,15 @@ function App() {
       <p class="lost" role="status">{lost ? 'Connection lost. Reconnecting…' : ''}</p>
       {boardFailed && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={() => void loadBoard()}>Try again</button></p>}
       {'turn' in route ? <Turn queue={data && owed} stale={boardFailed} unsent={unsent} home={() => go('/home')} open={chatFor} controls={controls} />
-      : thread ? <div class="sess">
-        <SessionHeader name={name} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.filter(w => threadOf(w.id) !== thread).length} open={openRow} back={() => go('/home')} />
+      : thread ? <div class={panelOpen ? 'sess paneled' : 'sess'}>
+        <SessionHeader key={thread} name={name} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.filter(w => threadOf(w.id) !== thread).length} open={openRow} back={() => go('/home')}
+          panel={{ open: panelOpen, covers, toggle: togglePanel }}
+          command={cur && thread !== main && data!.own.includes(cur.s.sessionId) && chats[thread]?.loaded && !chats[thread].ended ? text => send(thread, text) : undefined} />
         <div class="cols">
-          <ChatView key={thread} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread} reload={() => loadChat(thread)}
+          <ChatView key={thread} solo={!panelOpen} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread} reload={() => loadChat(thread)}
             draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={text => send(thread, text)} retry={post} />
+          {panelOpen && <Panel key={thread} thread={thread} name={name} view={panel.view} setView={view => setPanel(p => ({ ...p, view }))}
+            board={data} kids={all.filter(r => cur && r.parent === cur.s)} open={openRow} read={call} refused={refused} />}
         </div>
       </div>
       : tab !== 'home' ? <div class="page"><p class="mute">{TABS.find(t => t[0] === tab)![1]} comes in a later step.</p></div>

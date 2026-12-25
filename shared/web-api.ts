@@ -44,6 +44,17 @@ export type FixRequest = { shown: string }
 /** GET /api/ended?q=...: ended sessions of the last 30 days whose name or description holds `q`, newest first, at most 50. */
 export type EndedResponse = { sessions: { name: string; emoji: string; description: string; thread: string; endedAt: string }[] }
 export type ErrorResponse = { error: string }
+/** GET /api/chats/:thread/panel: read when the panel opens and when the board changes. */
+export type PanelResponse = {
+  /** When this chat's first session started; ms. */
+  startedAt: number
+  /** Percent of its memory used; absent when hydra can't tell. */
+  memory?: number
+  /** `state` is hydra's last known one, such as "checks passed". Absent when hydra has none: never guess. */
+  links: { title: string; url: string; repo?: string; state?: string }[]
+}
+/** GET /api/chats/:thread/screen: the terminal as it is now, ANSI colour codes included. 404 { error } with no running session. */
+export type ScreenResponse = { text: string }
 
 /** GET /api/events, one per `data:` line. A message's id is the same here and in the chat, so the page keeps one of each. Nothing is kept: after a lost connection, read the board and the open chat again. */
 export type PageEvent =

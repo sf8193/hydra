@@ -17,3 +17,6 @@
 .ask,.need,.peek p,.sent{overflow-wrap:anywhere}
 .sent{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .unsent{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;margin:0 0 8px}
+/* The panel's summary has no steps above its facts, and the menu a line to ask before stopping. */
+.sum dl:first-child{margin:0;border:0;padding:0}
+.more>div p{padding:6px 12px}

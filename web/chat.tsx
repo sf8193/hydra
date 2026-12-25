@@ -24,7 +24,9 @@ function Message({ e }: { e: Entry }) {
   </div>
 }
 
-export function ChatView({ name, thread, chat, outbox, failed, reload, draft, setDraft, send, retry }: {
+export function ChatView({ solo, name, thread, chat, outbox, failed, reload, draft, setDraft, send, retry }: {
+  /** No panel beside it. */
+  solo: boolean
   name: string; thread: string; chat: Chat | undefined; outbox: Outgoing[]
   /** The read of this chat failed. */
   failed: boolean; reload: () => void
@@ -68,7 +70,7 @@ export function ChatView({ name, thread, chat, outbox, failed, reload, draft, se
     setDraft('')
   }
 
-  return <div class="chat solo">
+  return <div class={solo ? 'chat solo' : 'chat'}>
     <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0}
       onScroll={e => {
         const el = e.currentTarget

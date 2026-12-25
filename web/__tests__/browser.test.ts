@@ -368,4 +368,111 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await listeners(1)).toBe(1)
     expect(thrown).toEqual([])
   }, 20_000)
+
+  const hide = (hidden: boolean) => js(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event('visibilitychange'))`)
+  const asked = (what: string) => fake.reads.filter(p => p.endsWith(what)).length
+  const panel = `document.querySelector('.work')`
+  const term = `document.querySelector('.term pre')`
+  const chat = async (name: string) => {
+    await js(`location.hash = '#/s/web-${name}'`)
+    await until(`document.querySelector('.msgs')?.getAttribute('aria-label') === 'Messages with ${name}'`)
+  }
+
+  // Guards: terminal text becoming elements of the page, or a link from a session running script.
+  test('shows the screen and the links as text', async () => {
+    await open()
+    await until(`${panel}?.textContent.includes('Fix the relaunch test')`)
+    expect(await js(`[...${panel}.querySelectorAll('.links a')].map(a => a.href)`)).toEqual(['https://github.com/o/r/pull/212'])
+    await click('.ptabs button', 'Terminal')
+    await until(`${term}?.textContent.includes('<img src=x')`)
+    expect(await js(`${panel}.querySelectorAll('img').length`)).toBe(0)
+    expect(thrown).toEqual([])
+  }, 20_000)
+
+  // Guards: a closed or hidden page asking for the screen for ever, or asks piling up on a slow host.
+  test('asks for the screen only while it is shown, one at a time', async () => {
+    const quiet = async () => { await Bun.sleep(300); const n = asked('/screen'); await Bun.sleep(1500); return asked('/screen') - n }
+    await make('hold')
+    await Bun.sleep(2500)
+    expect(await quiet()).toBe(0)
+    await make('let')
+    const n = asked('/screen')
+    await Bun.sleep(1500)
+    expect(asked('/screen')).toBeGreaterThan(n)
+    await hide(true)
+    expect(await quiet()).toBe(0)
+    await hide(false)
+    await click('.ico.flip')
+    await until(`!${panel}`)
+    expect(await quiet()).toBe(0)
+    await click('.ico.flip')
+    await until(`!!${term}`)
+  }, 30_000)
+
+  // Guards: one session's screen or summary drawn in another's chat, and a handed-off session's left on screen.
+  test('never shows the last session in another chat, and follows a hand off', async () => {
+    await until(`${term}?.textContent.includes('web-otter')`)
+    const before = asked('web-otter/screen')
+    await make('hold')
+    while (asked('web-otter/screen') === before) await Bun.sleep(50)
+    await chat('pixel')
+    await make('let')
+    await Bun.sleep(300)
+    expect(await js(`${panel}.textContent.includes('web-otter')`)).toBe(false)
+    await until(`${term}?.textContent.includes('web-pixel')`)
+    await click('.ptabs button', 'Summary')
+    await until(`${panel}.textContent.includes('42% used')`)
+    await make('handoff?thread=web-pixel')
+    await until(`${panel}.textContent.includes('3% used')`)
+    await click('.ptabs button', 'Terminal')
+    await until(`${term}?.textContent === 'a fresh session'`)
+    await js(`location.hash = '#/s/web-cedar'`)
+    await until(`${panel}?.textContent.includes('No running session')`)
+    expect(await js(`!!${term} || !!document.querySelector('[aria-label="Session menu"]')`)).toBe(false)
+    await click('.ptabs button', 'Summary')
+    await until(`${panel}.textContent.includes('No running session')`)
+  }, 30_000)
+
+  // Guards: a session stopped by one stray click.
+  test('sends a command from the menu, and Stop only once confirmed', async () => {
+    await chat('pixel')
+    const menu = () => click('[aria-label="Session menu"]')
+    const sends = fake.keys.length
+    await menu()
+    await click('.more button', 'Stop')
+    await click('.more button', 'Cancel')
+    await click('.more button', 'Stop')
+    await press('Escape', 27)
+    await Bun.sleep(500)
+    expect(fake.keys.length).toBe(sends)
+    await menu()
+    await click('.more button', 'Stop')
+    await click('.more button', 'Yes, stop it')
+    await until(`[...document.querySelectorAll('.msgs .m.mine')].at(-1)?.textContent.includes('kill')`)
+    await menu()
+    await click('.more button', 'Hand off')
+    await until(`[...document.querySelectorAll('.msgs .m.mine')].at(-1)?.textContent.includes('handoff')`)
+    expect(fake.keys.length).toBe(sends + 2)
+  }, 20_000)
+
+  // Guards: a phone opening on the panel instead of the chat, keeping it over the next chat, or losing the reader's place under it.
+  test('starts shut on a phone, and closes on Escape and on another chat', async () => {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 700, deviceScaleFactor: 1, mobile: false })
+    await open()
+    expect(await js(`!!${panel}`)).toBe(false)
+    await js(`${log}.scrollTop = 0`)
+    // The page hears of a scroll a frame later.
+    await Bun.sleep(200)
+    await click('.ico.flip')
+    await until(`!!${panel}`)
+    await press('Escape', 27)
+    await until(`!${panel}`)
+    expect(await js(`${log}.scrollTop`)).toBe(0)
+    await click('.ico.flip')
+    await chat('pixel')
+    await chat('otter')
+    expect(await js(`!!${panel}`)).toBe(false)
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    expect(thrown).toEqual([])
+  }, 20_000)
 })
