@@ -1,0 +1,180 @@
+/* Where everything sits: which parts show, in what place, how wide, and how far apart. Desktop first, phone last.
+   To move or hide a part, edit this file only. components.css says how parts look, themes/ which colours and fonts.
+   The page asks this file two things, so phone and desktop can differ without a width written in the script:
+   --_start  the first screen: home, or turn (one question at a time)
+   --_panel  whether a session opens with its Summary and Terminal panel: open, or shut */
+:root{--_start:home;--_panel:open}
+
+/* The frame: sidebar, tabs, page */
+.app{display:flex;height:100vh;overflow:hidden}
+.side{flex:0 0 248px;display:flex;flex-direction:column;padding:16px 10px;overflow-y:auto}
+.brand{padding:0 0 8px 10px;display:flex;align-items:center;justify-content:space-between}
+.side.slim{flex-basis:60px;padding-inline:8px}
+.slim .brand{padding-left:2px}
+.app .row{padding-left:calc(var(--_depth,0)*18px + 10px)}
+.main{flex:1;display:flex;flex-direction:column}
+.tabs{display:flex;padding:8px 12px 0 4px;gap:2px;overflow-x:auto;flex:none}
+.page{flex:1;overflow-y:auto;padding:28px 32px 40px}
+.head{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justify-content:space-between;margin-bottom:22px}
+
+/* Home. --_depth is how many parents a session has; --_col is which parent line a guide draws */
+.home{max-width:1180px}
+.item{position:relative}
+.g{position:absolute;top:0;bottom:0;left:calc(var(--_col)*28px + 16px);width:0;z-index:1}
+.g.last{bottom:auto;height:32px}
+.g.tee::after,.g.last::after{left:0;top:31px;width:15px}
+.tog{flex:0 0 32px;height:62px;display:block;margin-left:calc(var(--_depth,0)*28px)}
+.line{display:flex;align-items:center}
+.app .open{flex:1;display:grid;grid-template-columns:minmax(0,calc(226px - var(--_depth,0)*28px)) minmax(0,1.15fr) minmax(0,1fr) 52px;gap:18px;align-items:center;min-height:62px;padding:6px 0}
+.away{display:flex;gap:16px 40px;align-items:flex-start;justify-content:space-between;padding:10px 0 24px 32px}
+.heads{display:grid;grid-template-columns:226px minmax(0,1.15fr) minmax(0,1fr) 52px;gap:18px;padding:0 44px 8px 32px}
+.heads span:first-child{padding-left:31px}
+.job{display:flex;flex-direction:column}
+.nm{display:flex;gap:9px;align-items:center}
+.now{overflow:hidden}
+.app .chev{width:44px;height:62px;display:grid}
+.peek{display:flex;flex-wrap:wrap;gap:16px 28px;margin-left:calc(var(--_depth,0)*28px + 64px);padding:4px 44px 22px 0}
+.pk{flex:1.2 1 280px;display:flex;flex-direction:column;gap:12px}
+.app .reply{height:44px}
+
+/* A session: header, chat, panel. Parts only a phone needs are hidden here. */
+.back,.unfold{display:none}
+.sess{flex:1;display:flex;flex-direction:column;min-height:0}
+.bar{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;justify-content:space-between;padding:16px 28px 12px}
+.next{display:flex;flex-direction:column;align-items:flex-end;gap:2px;margin-right:10px}
+.cols{flex:1;display:flex;min-height:0}
+.chat{flex:1 1 400px;display:flex;flex-direction:column}
+.chat.solo{flex:0 1 800px;margin:0 auto}
+.app .send{display:flex;gap:8px;padding:4px 28px 18px}
+.app .send>input{flex:1}
+.work{flex:1.35 1 460px;display:flex;flex-direction:column}
+.ptabs{display:flex;gap:4px;padding:10px 28px 0;flex:none}
+.wgrid{flex:1;padding:18px 28px 28px;overflow-y:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 28px;align-content:start}
+.links{grid-column:1/-1}
+.else:empty{display:none}
+.else{display:flex;flex-wrap:wrap;gap:0 14px;align-items:center;padding:0 28px;min-height:34px}
+.pin{margin:0 28px 10px;padding:14px 18px;flex-direction:row;flex-wrap:wrap;gap:10px 24px;align-items:center;justify-content:space-between}
+.pin>div:first-child{flex:1 1 260px}
+.pin .acts{margin:0;padding:0}
+.hr{display:flex;gap:6px;align-items:center}
+.more>div{position:absolute;right:0;top:48px;z-index:5;padding:6px;width:250px}
+.held{padding:0 28px}
+.tile{display:flex;flex-direction:column;gap:9px}
+.tile.wide,.sum{grid-column:1/-1}
+.tile.big{grid-column:1/-1}
+.app .mate{display:grid;grid-template-columns:22px 70px minmax(0,1fr) 116px;gap:2px 12px;align-items:center;width:100%;min-height:48px;padding:6px 0}
+.kin{display:flex;flex-wrap:wrap;gap:0 10px;align-items:center}
+.msgs{flex:1;overflow-y:auto;padding:22px 28px;display:flex;flex-direction:column;gap:22px}
+
+/* One question at a time */
+.turn{flex:1;display:flex;flex-direction:column;min-height:0;width:100%;max-width:640px;margin:0 auto}
+.told{padding:10px 16px 0}
+.told:empty{padding:0}
+.qa{flex:1;min-height:0;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:14px}
+.qa .ask{flex:none;padding:16px 18px;gap:8px}
+.ctx{margin:0;display:grid;gap:12px}
+.ans{flex:none;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:8px}
+.ans .acts{margin:0;padding:0}
+.ans .btn{flex:1 1 auto;min-width:40%;height:auto;min-height:48px;padding:11px 14px;white-space:normal}
+.rest{display:flex;justify-content:space-between}
+.clear{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px 24px 15vh;text-align:center}
+
+/* Office */
+.office{display:flex;flex-direction:column;gap:14px;padding-top:22px}
+.room{overflow-x:auto}
+.stage{position:relative;aspect-ratio:240/126;min-width:760px;max-height:calc(100vh - 190px);margin:0 auto}
+.talk{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center;justify-content:space-between;min-height:62px}
+.talk .acts{margin:0;padding:0}
+
+/* Fleet */
+.trio{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:28px 44px;margin-top:38px}
+.app .pr{display:grid;grid-template-columns:36px minmax(0,1fr);gap:0 10px;width:100%;padding:9px 0}
+.pr span:last-child{grid-column:2}
+.lim{padding:9px 0 12px;display:flex;flex-direction:column;gap:6px}
+.job2{padding:9px 0;display:flex;flex-direction:column}
+
+/* Decisions */
+.split{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:32px 56px;align-items:start}
+.split>section:first-child{flex:1.4}
+.app .call{display:grid;grid-template-columns:22px minmax(0,1fr) 100px 76px;gap:4px 14px;align-items:center;width:100%;padding:11px 0}
+.rule{padding:12px 0;display:flex;flex-direction:column;gap:4px}
+.lane{display:grid;grid-template-columns:110px minmax(0,1fr) 110px;gap:14px;align-items:center;min-height:46px}
+.axis{display:flex;justify-content:space-between}
+.key{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center}
+
+/* ---------- Phone ---------- */
+@media(max-width:800px){
+:root{--_start:turn;--_panel:shut}
+.app{flex-direction:column;height:auto;min-height:100vh;overflow:visible}
+.side{flex:none;flex-direction:row;overflow-x:auto;padding:8px}
+.brand{display:none}
+.app .side .row{width:auto;flex:none}
+.page{padding:20px 16px}
+.app .call{grid-template-columns:22px minmax(0,1fr) auto}
+.call .age{display:none!important}
+.app .open{grid-template-columns:minmax(0,1fr) auto;gap:0 12px;padding-block:8px}
+.now{grid-column:1/-1;grid-row:2;white-space:normal}
+.heads,.need:empty{display:none}
+.away{padding-left:0;flex-direction:column;align-items:flex-start}
+.job,.need{grid-column:1/-1}
+.job span{white-space:normal}
+.nm{grid-column:1}
+.age{grid-column:2;grid-row:1}
+.peek{margin-left:6px;padding-right:6px}
+.cols{flex-direction:column}
+.msgs,.held,.else,.ptabs,.wgrid{padding-inline:16px}
+.app .mate{grid-template-columns:22px 1fr auto}
+.mate .now{grid-column:2/-1;grid-row:2}
+.lane{grid-template-columns:76px minmax(0,1fr)}
+.lane .tot{display:none}
+.need[data-s]{margin-block:6px 2px}
+
+/* In a session, and on the question screen, the header row replaces the session strip and the tabs. */
+.app.insession{position:fixed;inset:var(--_top,0px) 0 auto;height:var(--_view,100dvh);min-height:0;overflow:hidden;padding-inline:env(safe-area-inset-left,0px) env(safe-area-inset-right,0px)}
+.insession .side,.insession .tabs{display:none}
+.insession .main{min-height:0}
+.back{display:flex}
+
+/* The header: 52px plus the notch. Title over state, a button each side. */
+.bar{display:grid;grid-template:"back title panel more" auto "back state panel more" auto/auto minmax(0,1fr) auto auto;align-content:center;gap:0 4px;height:calc(53px + env(safe-area-inset-top,0px));padding:env(safe-area-inset-top,0px) 6px 0}
+.turn .bar{grid-template:"back title" auto/auto minmax(0,1fr)}
+.ttl,.hr{display:contents}
+.back{grid-area:back}
+.bar h1{grid-area:title;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;--_title:1.07}
+.next{grid-area:state;display:block;margin:0}
+.next .st{display:inline-flex}
+.next .mute,.kin{display:none}
+.flip{grid-area:panel}.more{grid-area:more}
+
+/* The chat fills the rest. The panel lies over it, so closing it finds the chat where it was. */
+.cols{position:relative}
+.chat,.chat.solo{flex:1;width:100%;min-height:0;margin:0}
+.msgs{padding-block:14px;gap:18px}
+.app .send{padding:6px 12px calc(8px + env(safe-area-inset-bottom,0px))}
+.work{position:absolute;inset:0;z-index:4}
+.paneled .chat{visibility:hidden}
+.paneled .bar{height:auto;padding-block:calc(4px + env(safe-area-inset-top,0px)) 4px;grid-template:"back title panel more" auto "back state panel more" auto "back kin panel more" auto/auto minmax(0,1fr) auto auto}
+.paneled .kin{display:flex;grid-area:kin}
+.wgrid{padding-bottom:calc(28px + env(safe-area-inset-bottom,0px))}
+
+/* An open question folds to two lines each, and never takes more than 60% of the chat.
+   When folding hides words, its answers hide too, so nobody taps an answer they could not read. */
+.pin{margin:0 12px 6px;padding:12px 14px;flex:none;flex-flow:column;align-items:stretch;gap:8px;max-height:60%}
+.pin>div:first-child{flex:none}
+.pin .acts{flex-wrap:nowrap}
+.pin .acts .btn{flex:1 1 0;padding-inline:10px;overflow:hidden;text-overflow:ellipsis}
+.pin:not(.full) h2,.pin:not(.full) p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.pin.long .unfold{display:block}
+.pin.long:not(.full) .btn:not(.unfold){display:none}
+.pin.full .unfold{display:block}
+.pin.full{overflow-y:auto}.pin.full .acts{flex-flow:column}.pin.full .acts .btn{flex:none;height:auto;min-height:44px;padding-block:9px;white-space:normal}
+
+/* With the keyboard up there is no home bar, and the question shrinks to one row. */
+[data-keyboard] .app .send{padding-bottom:8px}
+[data-keyboard] .pin:not(.full) h2{-webkit-line-clamp:1}
+[data-keyboard] .pin:not(.full) p{display:none}
+[data-keyboard] .pin:not(.full){flex-flow:row;align-items:center;padding-block:6px}
+[data-keyboard] .pin:not(.full)>div:first-child{flex:1}
+[data-keyboard] .pin:not(.full) .btn{display:none}
+[data-keyboard] .pin:not(.full) .unfold{display:block}
+}

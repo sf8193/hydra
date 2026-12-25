@@ -1,0 +1,81 @@
+/* The theme contract. This file is the only list of names a theme may set and a component may read.
+   A theme file loads after it. Names marked @required have no default. Names marked @optional
+   already work: the default below is mixed from the required ones.
+   Line format, read by check-theme.mjs and the docs page:  @required|@optional name kind: what it colours */
+
+/* @required --surface-page color: The main area behind rows, chat and panels, and the open tab. */
+/* @required --surface-frame color: The sidebar and the tab strip. */
+/* @required --text color: Names, titles and messages. */
+/* @required --status-needs-you color: The block that must catch your eye: Home cell, question card, count, and inside the needs-you mark and Fleet bar. Pick something bright. */
+/* @required --status-stuck color: The "stuck" mark, and the tint behind a stuck cell. */
+/* @required --status-working color: The "working" mark and Fleet bar. */
+/* @required --status-waiting color: The "waiting on someone else" mark and Fleet bar. */
+
+:root{
+color-scheme:light dark;
+
+/* @optional --surface-raised color: Text boxes, buttons and menus. */
+--surface-raised:light-dark(var(--surface-page),color-mix(in oklab,var(--text) 5%,var(--surface-page)));
+/* @optional --surface-sunken color: Your own messages, bar tracks, Slack threads, the open panel tab, hovered rows. */
+--surface-sunken:color-mix(in oklab,var(--text) 7%,var(--surface-page));
+/* @optional --text-muted color: Second lines, times, hints and icons. */
+--text-muted:color-mix(in oklab,var(--text) 70%,var(--surface-page));
+/* @optional --link color: Links and links to other sessions. */
+--link:var(--text);
+/* @optional --focus color: The ring around whatever the keyboard is on. */
+--focus:var(--link);
+/* @optional --action color: The main button. */
+--action:var(--text);
+/* @optional --action-text color: Words on the main button. */
+--action-text:var(--surface-page);
+/* @optional --border color: Thin lines between rows and parts. */
+--border:color-mix(in oklab,var(--text) 12%,var(--surface-page));
+/* @optional --border-control color: Edges of text boxes and buttons, and the lines from parent to child. */
+--border-control:color-mix(in oklab,var(--text) 54%,var(--surface-page));
+
+/* @optional --status-needs-you-edge color: The thin edge of that mark and bar, and the "new since you left" line. */
+--status-needs-you-edge:light-dark(color-mix(in oklab,var(--status-needs-you) 60%,var(--text)),var(--status-needs-you));
+/* @optional --status-needs-you-text color: Words and mark on the block, and the main button on a question card (its words take the block colour). */
+--status-needs-you-text:light-dark(var(--text),var(--surface-page));
+/* @optional --status-stuck-fill color: The block behind a stuck session's cell. */
+--status-stuck-fill:color-mix(in oklab,var(--status-stuck) 30%,var(--surface-page));
+/* @optional --status-stuck-text color: Words and mark on that block. */
+--status-stuck-text:var(--text);
+/* @optional --status-ended color: The "ended" mark. */
+--status-ended:var(--status-waiting);
+
+/* @optional --frame-text color: Words in the sidebar and tabs. If the frame is dark while the page is light, set this and the four --frame- marks below to light colours. */
+--frame-text:var(--text);
+/* @optional --frame-selected color: The open session's row in the sidebar. */
+--frame-selected:color-mix(in oklab,var(--frame-text) 9%,var(--surface-frame));
+/* @optional --frame-needs-you color: The edge of the "needs you" mark in the sidebar. */
+--frame-needs-you:var(--status-needs-you-edge);
+/* @optional --frame-stuck color: The "stuck" mark in the sidebar. */
+--frame-stuck:var(--status-stuck);
+/* @optional --frame-working color: The "working" mark in the sidebar. */
+--frame-working:var(--status-working);
+/* @optional --frame-waiting color: The "waiting" and "ended" marks in the sidebar. */
+--frame-waiting:var(--status-waiting);
+
+/* @optional --terminal color: The terminal's background, Office name tags, the phone lock screen. */
+--terminal:light-dark(var(--text),var(--surface-frame));
+/* @optional --terminal-text color: Words on it. */
+--terminal-text:light-dark(var(--surface-page),var(--text));
+
+/* @optional --font-text font: Everything except the terminal. The app must already ship the font. */
+--font-text:system-ui,sans-serif;
+/* @optional --font-mono font: The terminal. */
+--font-mono:ui-monospace,monospace;
+/* @optional --text-size length 14px 16px: Body size. Every other size is a fixed share of it. */
+--text-size:15px;
+/* @optional --weight-regular number 350 500: Body weight. Buttons and names sit halfway to strong. */
+--weight-regular:400;
+/* @optional --weight-strong number 600 800: Titles, and the name of any session that needs you. */
+--weight-strong:700;
+/* @optional --radius length 0px 12px: Corner size. Cards use 1.5 times it, small parts less. */
+--radius:8px;
+/* @optional --shadow-raised shadow: Under menus. */
+--shadow-raised:0 6px 20px light-dark(color-mix(in oklab,var(--text) 18%,transparent),color-mix(in oklab,var(--surface-frame) 80%,transparent));
+}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}

@@ -1,7 +1,6 @@
 // The server behind the web page: the board, starting a session, writing to one, and live events. It listens on 127.0.0.1 only, and any
 // request from the operator's own machine is theirs (no login). What it must refuse is another website open in their browser.
 
-import { join } from 'path'
 import type { PageLink } from '../gateways/gateway.js'
 import { gateway, DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { readClaudeStatus } from '../engines/claude-status.js'
@@ -66,7 +65,8 @@ async function fields<K extends string>(req: Request, ...names: K[]): Promise<Re
   return ok ? body as Record<K, string> : undefined
 }
 
-export function startWebServer(page: PageLink, port: number, deps: typeof liveDeps = liveDeps): { port: number; stop(): void } {
+/** `html` is the page (web/build.ts), built before the server starts so that a page that does not build stops the boot. */
+export function startWebServer(page: PageLink, port: number, html: string, deps: typeof liveDeps = liveDeps): { port: number; stop(): void } {
   const streams = new Set<ReadableStreamDefaultController<string>>()
   const unlisten = page.listen((event: PageEvent) => { for (const s of streams) s.enqueue(`data: ${JSON.stringify(event)}\n\n`) })
   // ponytail: in memory and never pruned; a restart forgets, so a send retried across one is sent twice.
@@ -84,7 +84,7 @@ export function startWebServer(page: PageLink, port: number, deps: typeof liveDe
     const why = crossSite(req)
     if (why) return refuse(403, why)
     const route = `${req.method} ${new URL(req.url).pathname}`
-    if (route === 'GET /') return new Response(Bun.file(join(import.meta.dir, 'web-page.html')))
+    if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } })
     if (route === 'GET /api/board') return Response.json(await deps.board())
     if (route === 'GET /api/events') return events()
     if (route === 'POST /api/sessions') {

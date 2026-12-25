@@ -1,0 +1,81 @@
+// One chat: the messages, oldest first, and the box to write in.
+
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { markdown } from './markdown.js'
+import { unshown, type Chat, type Entry, type Outgoing } from './store.js'
+
+/** How far from the end still counts as reading the end. */
+const AT_END_PX = 40
+
+function Message({ e }: { e: Entry }) {
+  if ('notice' in e) return <div class="m quiet">{e.text}</div>
+  const who = e.from.who
+  return <div class={who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm'}>
+    <span class="vh">{who === 'operator' ? 'You: ' : who === 'session' ? 'Session: ' : ''}</span>
+    {e.from.who === 'other' && <div class="mute sm">from {e.from.name}</div>}
+    <div class="tx">{markdown(e.text)}</div>
+    {e.edited && <div class="mute sm">edited</div>}
+  </div>
+}
+
+export function ChatView({ name, thread, chat, outbox, failed, reload, draft, setDraft, send, retry }: {
+  name: string; thread: string; chat: Chat | undefined; outbox: Outgoing[]
+  /** The read of this chat failed. */
+  failed: boolean; reload: () => void
+  draft: string; setDraft: (text: string) => void
+  send: (text: string) => void; retry: (out: Outgoing) => void
+}) {
+  const entries = chat?.entries ?? []
+  const sending = unshown(outbox, thread, entries)
+  const count = entries.length + sending.length
+  const log = useRef<HTMLDivElement>(null)
+  const atEnd = useRef(true)
+  const [behind, setBehind] = useState(false)
+  const toEnd = () => {
+    atEnd.current = true
+    setBehind(false)
+    log.current!.scrollTop = log.current!.scrollHeight
+  }
+  useLayoutEffect(() => {
+    if (atEnd.current) toEnd()
+    else setBehind(true)
+  }, [count])
+
+  useEffect(() => {
+    // A phone's keyboard shrinks the log: a reader at the end stays there.
+    const resized = new ResizeObserver(() => { if (log.current && atEnd.current) toEnd() })
+    resized.observe(log.current!)
+    return () => resized.disconnect()
+  }, [])
+
+  const submit = () => {
+    if (!draft.trim()) return
+    atEnd.current = true
+    send(draft.trim())
+    setDraft('')
+  }
+
+  return <div class="chat solo">
+    <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0}
+      onScroll={e => {
+        const el = e.currentTarget
+        atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX
+        if (atEnd.current) setBehind(false)
+      }}>
+      {failed && <p role="alert" class="failed">Couldn't load this chat. <button class="btn" onClick={reload}>Try again</button></p>}
+      {entries.map(e => <Message key={e.id} e={e} />)}
+      {sending.map(o => <div key={o.key} class="m mine">
+        <div class="tx">{markdown(o.text)}</div>
+        {o.state === 'failed'
+          ? <div class="sm failed" role="alert">Not sent: {o.error} <button class="btn" onClick={() => retry(o)}>Try again</button></div>
+          : <div class="mute sm">{o.state === 'sending' ? 'Sending…' : 'Sent'}</div>}
+      </div>)}
+    </div>
+    {behind && <button class="btn newer" onClick={toEnd}>New messages ↓</button>}
+    <div class="send">
+      <textarea rows={Math.min(6, draft.split('\n').length)} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
+        onInput={e => setDraft(e.currentTarget.value)}
+        onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit() } }} />
+    </div>
+  </div>
+}

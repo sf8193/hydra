@@ -1,0 +1,19 @@
+/* Tuned: today's look, refined. White and cool grey, amber for your turn, red kept for stuck. */
+:root{
+--surface-page:light-dark(#ffffff,#16181c);
+--surface-frame:light-dark(#f1f2f4,#101215);
+--text:light-dark(#16181d,#eceef1);
+--status-needs-you:light-dark(#ffcb57,#ffb938);
+--status-stuck:light-dark(#c3262a,#ff8674);
+--status-working:light-dark(#3f74dc,#6f9bf5);
+--status-waiting:light-dark(#737b87,#8b93a0);
+
+--link:light-dark(#0b4fcf,#8fb4ff);
+--status-needs-you-edge:light-dark(#9a5b00,#ffb938);
+--status-needs-you-text:light-dark(#331f00,#2b1a00);
+--status-stuck-fill:light-dark(#ffc9bf,#ef6a57);
+--status-stuck-text:light-dark(#5e1005,#1f0400);
+--frame-selected:light-dark(#ffffff,#2a2e35);
+--font-text:Figtree,system-ui,sans-serif;
+--font-mono:'Geist Mono',ui-monospace,monospace;
+}

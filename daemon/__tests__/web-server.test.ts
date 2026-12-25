@@ -22,7 +22,7 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
   const heard: InboundMessage[] = []
   web.onMessage(async msg => { heard.push(msg) })
-  const server = startWebServer(web.page, 0, {
+  const server = startWebServer(web.page, 0, '<!doctype html>the page', {
     board: async () => { throw new Error('not asked') },
     spawn: async () => spawned,
     isThreadId: id => web.isThreadId(id),

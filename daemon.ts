@@ -45,6 +45,7 @@ import { paneProbe } from './sessions/occupancy.js'
 import { killedByHydra, backfillAnchorChannelIds } from './app/session-lifecycle.js'
 import { runHomeStatusAction, runHomeSpawnAction } from './app/home-actions.js'
 import { startWebServer } from './app/web-server.js'
+import { buildPage } from './web/build.js'
 import { DEFAULT_WEB_PORT } from './shared/constants.js'
 import { startLoopWatch, timed, pendingGap, heldNotAsleep } from './shared/loop-watch.js'
 import { createResumeDetector, installResumeDetector } from './shared/resume.js'
@@ -247,7 +248,7 @@ export async function boot(): Promise<void> {
     const asked = process.env.HYDRA_WEB_PORT || String(DEFAULT_WEB_PORT)
     try {
       if (!/^\d+$/.test(asked)) throw new Error('HYDRA_WEB_PORT is not a port number')
-      webServer = startWebServer(gateway.page, Number(asked))
+      webServer = startWebServer(gateway.page, Number(asked), await buildPage())
     } catch (err) {
       process.stderr.write(`daemon: cannot serve the web page on 127.0.0.1:${asked}: ${err instanceof Error ? err.message : err}\n`)
       process.exit(1)

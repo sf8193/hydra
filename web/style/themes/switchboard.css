@@ -1,0 +1,25 @@
+/* Switchboard: a deep teal frame, a white work area, solid yellow for your turn. Squared corners. */
+:root{
+--surface-page:light-dark(#ffffff,#0f1a19);
+--surface-frame:light-dark(#0d4543,#092f2d);
+--text:light-dark(#0f1f1e,#e6efed);
+--status-needs-you:#ffd92e;
+--status-stuck:light-dark(#c2241a,#ff8d7d);
+--status-working:light-dark(#00857c,#45d0c3);
+--status-waiting:light-dark(#5b6362,#8d9896);
+
+--link:light-dark(#07615d,#6fd6cc);
+--action:light-dark(#0d4543,#bfe9e3);
+--status-needs-you-edge:light-dark(#8a6a00,#ffd92e);
+--status-needs-you-text:#1a1600;
+--status-stuck-fill:light-dark(#c2241a,#e2574a);
+--status-stuck-text:light-dark(#ffffff,#1c0502);
+--frame-text:light-dark(#e2f1ef,#d5e8e5);
+--frame-needs-you:#ffd92e;
+--frame-stuck:#ffa394;
+--frame-working:light-dark(#74e6da,#45d0c3);
+--frame-waiting:light-dark(#a3b3b1,#8d9f9c);
+--font-text:'Atkinson Hyperlegible Next',system-ui,sans-serif;
+--font-mono:'Atkinson Hyperlegible Mono',ui-monospace,monospace;
+--radius:3px;
+}
