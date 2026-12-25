@@ -106,4 +106,8 @@ export function waiting(board: HomeBoard, starting = NONE, crashed = NONE): Wait
   ].sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity))
 }
 
+/** The status a restart would be asked from, if the session still has one. */
+export const statusOf = (board: HomeBoard, crashed: readonly string[], id: string): string | undefined =>
+  everyRow(board).find(r => r.s.sessionId === id)?.s.status.state ?? (crashed.includes(id) ? 'crashed' : undefined)
+
 export const doing = (s: BoardSession): string => s.progress?.self?.move ?? s.progress?.overview?.lead ?? ''

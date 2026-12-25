@@ -4,6 +4,7 @@ import { join } from 'path'
 import type { VNode } from 'preact'
 import type { BoardSession, HomeBoard, HomeStatus } from '../../shared/home-board.js'
 import { buildPage } from '../build.js'
+import { PrLinks } from '../links.js'
 import { markdown } from '../markdown.js'
 import { apply, finishLoad, kept, settle, startLoad, unshown } from '../store.js'
 import { rows, waiting } from '../tree.js'
@@ -27,6 +28,12 @@ describe('page', () => {
   it('draws message text as elements only, with no image and no unsafe link', () => {
     const hostile = '<img src=x onerror=alert(1)> [a](javascript:alert(1)) [b](data:text/html,x) ![p](https://x.test/p.png) [c](https://x.test)'
     expect(elements(markdown(hostile))).toEqual(['p', 'a https://x.test/p.png', 'a https://x.test'])
+  })
+
+  // Guards: a link on a row running script.
+  it('links only pull requests on the web', () => {
+    const links = ['javascript:alert(1)//pull/1', 'https://x.test/a/pull/2'].map(url => ({ kind: 'watch', url }))
+    expect(elements(PrLinks({ s: { links } as unknown as BoardSession })).filter(e => e.startsWith('a '))).toEqual(['a https://x.test/a/pull/2'])
   })
 
   // Guards: one pasted message freezing the box a reader types in.

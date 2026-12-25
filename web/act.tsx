@@ -1,4 +1,4 @@
-// What the operator can do about a session from outside its chat: answer by typing, and restart it.
+// What the operator can do about a session from outside its chat: answer by typing, and restart it. And what of that did not arrive.
 
 import type { Outgoing } from './store.js'
 
@@ -13,16 +13,26 @@ export function Restart({ fix }: { fix: Fix }) {
 }
 
 /** A box that writes to the session's chat. The draft is the chat's own, so it is the same there. */
-export function Reply({ name, draft, setDraft, send, last, retry }: {
+export function Reply({ name, draft, setDraft, send, last }: {
   name: string; draft: string; setDraft: (text: string) => void; send: (text: string) => void
-  /** The newest thing sent from this page to that chat. */
-  last: Outgoing | undefined; retry: (out: Outgoing) => void
+  /** The newest answer to the questions shown; one that did not arrive is in Unsent. */
+  last: Outgoing | undefined
 }) {
   return <>
     <input class="reply" aria-label={`Reply to ${name}`} placeholder={`Reply to ${name}`} value={draft} onInput={e => setDraft(e.currentTarget.value)}
       onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing && draft.trim()) { send(draft.trim()); setDraft('') } }} />
-    {last && (last.state === 'failed' || last.state === 'unsure'
-      ? <p class="sm failed" role="alert">{last.state === 'failed' ? `Not sent: ${last.error}` : "Couldn't confirm it was sent."} <button class="btn" onClick={() => retry(last)}>Try again</button></p>
-      : <p class="sm mute" role="status">{last.state === 'sending' ? 'Sending…' : `Sent: ${last.text}`}</p>)}
+    {(last?.state === 'sending' || last?.state === 'sent') && <p class="sm mute sent" role="status">{last.state === 'sending' ? 'Sending…' : `Sent: ${last.text}`}</p>}
   </>
+}
+
+/** Every send that was refused or got no answer, wherever it was typed: it stays until it is tried again or dismissed. */
+export function Unsent({ outbox, nameOf, retry, dismiss }: {
+  outbox: Outgoing[]; nameOf: (thread: string) => string
+  retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void
+}) {
+  return <>{outbox.filter(o => o.state === 'failed' || o.state === 'unsure').map(o => <div key={o.key} class="unsent sm failed" role="alert">
+    <span class="sent">To {nameOf(o.thread)}: {o.text}</span>
+    <span>{o.state === 'failed' ? `Not sent: ${o.error}` : "Couldn't confirm it was sent."}</span>
+    <button class="btn" onClick={() => retry(o)}>Try again</button><button class="btn" onClick={() => dismiss(o)}>Dismiss</button>
+  </div>)}</>
 }

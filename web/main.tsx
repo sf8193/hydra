@@ -3,7 +3,7 @@
 import { render } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { BoardResponse, ChatResponse, EndedResponse, PageEvent, PostResponse, SpawnResponse } from '../shared/web-api.js'
-import { Reply, Restart, type Fix } from './act.js'
+import { Reply, Restart, Unsent, type Fix } from './act.js'
 import { ChatView } from './chat.js'
 import { Sidebar, SessionHeader, Tabs, TABS } from './frame.js'
 import { Home } from './home.js'
@@ -11,8 +11,10 @@ import { watchKeyboard } from './keyboard.js'
 import { apply, finishLoad, kept, settle, startLoad, type Chats, type Outgoing } from './store.js'
 import { useStored } from './stored.js'
 import { Turn } from './turn.js'
-import { everyRow, rows, waiting, type Row, type Waiting } from './tree.js'
+import { everyRow, rows, statusOf, waiting, type Row, type Waiting } from './tree.js'
 
+/** How long a restart is waited for before it is called unconfirmed. */
+const RESTART_MS = 120_000
 /** How long before asking again after the event stream is refused (the browser retries a dropped one itself). */
 const RECONNECT_MS = 2000
 
@@ -62,7 +64,8 @@ function App() {
   const [slim, setSlim] = useState(false)
   const [lost, setLost] = useState(false)
   const [boardFailed, setBoardFailed] = useState(false)
-  const [fixes, setFixes] = useState<Record<string, 'starting' | { error: string }>>({})
+  /** Each restart asked for, with the status it was asked from: once that changes, what became of it is old news. */
+  const [fixes, setFixes] = useState<Record<string, { from: string; state: 'starting' | { error: string } }>>({})
   /** The ended sessions opened from a search, by thread: no board row says who they were. */
   const found = useRef<Record<string, { name: string; description: string }>>({})
   const open = useRef(thread)
@@ -74,7 +77,12 @@ function App() {
   const loadBoard = () => {
     const read = ++boardReads.current
     return call<BoardResponse>('/api/board').then(
-      res => { if (boardReads.current === read) { setData(res); setBoardFailed(false) } },
+      res => {
+        if (boardReads.current !== read) return
+        setData(res)
+        setBoardFailed(false)
+        setFixes(was => Object.fromEntries(Object.entries(was).filter(([id, f]) => statusOf(res.board, res.crashed, id) === f.from)))
+      },
       () => { if (boardReads.current === read) setBoardFailed(true) })
   }
   const loadChat = (id: string) => {
@@ -128,10 +136,11 @@ function App() {
     set({ state: 'sending' })
     call<PostResponse>(`/api/chats/${encodeURIComponent(out.thread)}/messages`, { key: out.key, text: out.text }).then(
       ({ id }) => set({ state: 'sent', id }),
-      (err: Error) => set({ state: err instanceof Refused ? 'failed' : 'unsure', error: err.message }))
+      // Not over an echo that already said it arrived.
+      (err: Error) => setOutbox(all => all.map(o => o.key === out.key && o.state !== 'sent' ? { ...o, state: err instanceof Refused ? 'failed' : 'unsure', error: err.message } : o)))
   }
-  const send = (to: string, text: string) => {
-    const out: Outgoing = { key: newKey(), thread: to, text, state: 'sending' }
+  const send = (to: string, text: string, on?: string) => {
+    const out: Outgoing = { key: newKey(), thread: to, text, state: 'sending', on }
     setOutbox(all => [...all, out])
     post(out)
   }
@@ -174,23 +183,26 @@ function App() {
     const shown = status ? (w.row!.mark === 'stuck' && status.actionable ? status.state : undefined)
       : crashed.has(w.id) ? 'crashed' : undefined
     if (!shown) return undefined
-    const set = (state: 'starting' | { error: string } | undefined) => setFixes(({ [w.id]: _, ...rest }) => state ? { ...rest, [w.id]: state } : rest)
+    const set = (state: 'starting' | { error: string } | undefined) => setFixes(({ [w.id]: _, ...rest }) => state ? { ...rest, [w.id]: { from: shown, state } } : rest)
     return {
       label: shown === 'crashed' || shown === 'disconnected' ? 'Restart' : 'Unstick',
-      state: fixes[w.id],
+      state: fixes[w.id]?.state,
       run: () => {
         set('starting')
         // Answered once the session has started, which can take tens of seconds.
-        call(`/api/sessions/${encodeURIComponent(w.id)}/fix`, { shown }).then(() => set(undefined), (err: Error) => set({ error: err.message }))
+        const late = setTimeout(() => set({ error: "Couldn't confirm it restarted." }), RESTART_MS)
+        call(`/api/sessions/${encodeURIComponent(w.id)}/fix`, { shown })
+          .then(() => set(undefined), (err: Error) => set({ error: err.message }))
+          .finally(() => clearTimeout(late))
       },
     }
   }
   const controls = (w: Waiting) => {
-    const to = threadFor(w), fix = restart(w)
+    const to = threadFor(w), fix = restart(w), on = w.asks.join('\n')
     return <>
       {fix && <Restart fix={fix} />}
       {to && data!.own.includes(w.id) && <Reply key={to} name={w.name} draft={drafts[to] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [to]: text }))}
-        send={text => send(to, text)} last={outbox.findLast(o => o.thread === to)} retry={post} />}
+        send={text => send(to, text, on)} last={outbox.findLast(o => o.thread === to && o.on === on)} />}
     </>
   }
 
@@ -204,6 +216,8 @@ function App() {
   ] : []
 
   const tab = 'tab' in route ? route.tab : undefined
+  const unsent = <Unsent outbox={outbox} retry={post} dismiss={o => setOutbox(all => all.filter(x => x.key !== o.key))}
+    nameOf={id => all.find(r => threadOf(r) === id)?.s.name ?? (id === main ? 'main' : found.current[id]?.name ?? 'a session')} />
 
   return <div class={thread || 'turn' in route ? 'app insession' : 'app'}>
     <Sidebar rows={tree} slim={slim} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : cur?.s.sessionId}
@@ -212,7 +226,7 @@ function App() {
       <Tabs current={tab} asks={asks} open={id => go(`/${id}`)} questions={() => go('/turn')} />
       <p class="lost" role="status">{lost ? 'Connection lost. Reconnecting…' : ''}</p>
       {boardFailed && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={() => void loadBoard()}>Try again</button></p>}
-      {'turn' in route ? <Turn queue={data && owed} home={() => go('/home')} open={chatFor} controls={controls} />
+      {'turn' in route ? <Turn queue={data && owed} stale={boardFailed} unsent={unsent} home={() => go('/home')} open={chatFor} controls={controls} />
       : thread ? <div class="sess">
         <SessionHeader name={name} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.filter(w => threadFor(w) !== thread).length} open={openRow} back={() => go('/home')} />
         <div class="cols">
@@ -221,7 +235,7 @@ function App() {
         </div>
       </div>
       : tab !== 'home' ? <div class="page"><p class="mute">{TABS.find(t => t[0] === tab)![1]} comes in a later step.</p></div>
-      : <Home rows={tree} every={all} rowless={owed.filter(w => !w.row)} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start}
+      : <Home unsent={unsent} rows={tree} every={all} rowless={owed.filter(w => !w.row)} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start}
         openThread={chatFor} controls={controls} search={q => call<EndedResponse>(`/api/ended?q=${encodeURIComponent(q)}`)}
         openEnded={e => { found.current[e.thread] = e; openThread(e.thread) }} />}
     </main>

@@ -244,6 +244,120 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await js(`!!document.querySelector('.peek input')`)).toBe(false)
   }, 20_000)
 
+  const show = (name: string) => js(`document.querySelector('[aria-label="Show details for ${name}"]')?.click()`)
+  const type = async (selector: string, text: string) => {
+    await js(`(() => { const i = document.querySelector(${JSON.stringify(selector)}); i.focus(); i.select() })()`)
+    await cdp('Input.insertText', { text })
+  }
+  const fresh = async (hash: string) => {
+    await js(`sessionStorage.clear()`)
+    await cdp('Page.navigate', { url: `${fake.url}/?${Math.random()}${hash}` })
+  }
+
+  // Guards: an answer to one question shown under the next, or under another session; a failed one disappearing; drafts shared.
+  test('keeps each answer with its chat and its question, and every failure until dismissed', async () => {
+    await fresh('#/home')
+    await until(`!!document.querySelector('[aria-label="Show details for otter"]')`)
+    await show('otter')
+    await until(`!!document.querySelector('.peek input')`)
+    await type('.peek input', 'only for otter')
+    await show('pixel')
+    await until(`document.querySelector('.peek input')?.getAttribute('aria-label') === 'Reply to pixel'`)
+    expect(await js(`document.querySelector('.peek input').value`)).toBe('')
+
+    await show('otter')
+    await until(`document.querySelector('.peek input')?.value === 'only for otter'`)
+    await js(`document.querySelector('.peek input').focus()`)
+    await press('Enter', 13)
+    await until(`document.querySelector('.peek').textContent.includes('Sent: only for otter')`)
+    await show('pixel')
+    await until(`document.querySelector('.peek input')?.getAttribute('aria-label') === 'Reply to pixel'`)
+    expect(await js(`document.querySelector('.peek').textContent.includes('Sent:')`)).toBe(false)
+    await make('ask?id=otter&text=Delete+the+prod+table%3F')
+    await show('otter')
+    await until(`document.querySelector('.peek')?.textContent.includes('Delete the prod table?')`)
+    expect(await js(`document.querySelector('.peek').textContent.includes('Sent:')`)).toBe(false)
+
+    await make('fail')
+    await type('.peek input', 'no')
+    await press('Enter', 13)
+    await until(`document.querySelector('.unsent')?.textContent.includes('Not sent')`)
+    expect(await js(`document.querySelector('.peek').textContent.includes('Sent:')`)).toBe(false)
+    await show('pixel')
+    await type('.peek input', 'fine')
+    await press('Enter', 13)
+    await until(`document.querySelector('.peek').textContent.includes('Sent: fine')`)
+    await js(`location.hash = '#/turn'`)
+    await until(`document.querySelector('.turn .unsent')?.textContent.includes('To otter: no')`)
+    await click('.unsent .btn', 'Dismiss')
+    await until(`!document.querySelector('.unsent')`)
+  }, 20_000)
+
+  // Guards: the screen changing session under the typing, a second question left out, or a skip swallowing a new one.
+  test('holds the session on screen, shows all its questions, and brings a skipped one back with a new one', async () => {
+    await fresh('#/turn')
+    await until(`!!document.querySelector('.qa')`)
+    const who = `document.querySelector('.qa .who span:nth-child(2)').textContent`
+    const first = await js(who)
+    await make('ask?id=sparrow&text=waiting+longest&since=-5')
+    await make('ask?id=sparrow&text=and+another&since=-4')
+    await Bun.sleep(300)
+    expect(await js(who)).toBe(first)
+    await click('.rest button', 'Skip for now')
+    await until(`${who} === 'sparrow'`)
+    expect(await js(`[...document.querySelectorAll('.qa .ask h2')].map(h => h.textContent).join('|')`)).toBe('Login needed|waiting longest|and another')
+    await click('.rest button', 'Skip for now')
+    await until(`${who} !== 'sparrow'`)
+    await make('ask?id=sparrow&text=new+since+the+skip&since=-9')
+    for (let i = 0; i < 6 && await js(`!!document.querySelector('.qa') && ${who} !== 'sparrow'`); i++) await click('.rest button', 'Skip for now')
+    await until(`${who} === 'sparrow'`)
+  }, 20_000)
+
+  // Guards: two restarts for one press, a restart that never answers looking in progress for good, or its failure outliving its cause.
+  test('holds a restart button while it is out, and gives up after a while', async () => {
+    await fresh('#/home')
+    await until(`!!document.querySelector('[aria-label="Show details for birch"]')`)
+    await show('birch')
+    await until(`!!document.querySelector('.peek .btn')`)
+    // The two minutes, shortened; the fake answers after 600 ms.
+    await js(`(() => { const real = window.setTimeout; window.setTimeout = (f, ms, ...a) => real(f, ms === 120000 ? 100 : ms, ...a) })()`)
+    await click('.peek .btn', 'Restart')
+    expect(await js(`document.querySelector('.peek .btn').disabled`)).toBe(true)
+    // Said before the fake answers, which it does at 600 ms.
+    await until(`document.querySelector('.peek').textContent.includes("Couldn't confirm it restarted")`)
+    expect(await js(`document.querySelector('.peek .btn').disabled`)).toBe(false)
+  }, 20_000)
+
+  // Guards: an old search's answer under a new one, a failed search looking empty, or "no match" said before the answer.
+  test('shows only the current search, its failure, and no verdict before it answers', async () => {
+    await fresh('#/home')
+    await until(`!!document.querySelector('input.box')`)
+    await type('input.box', 'setup d')
+    await Bun.sleep(400)
+    await type('input.box', 'zzz')
+    await until(`document.querySelector('.home').textContent.includes('No session matches')`)
+    await Bun.sleep(700)
+    expect(await js(`!!document.querySelector('[aria-label="Ended sessions"]')`)).toBe(false)
+    await type('input.box', 'slow')
+    await Bun.sleep(350)
+    expect(await js(`document.querySelector('.home').textContent.includes('No session matches')`)).toBe(false)
+    await type('input.box', 'broken')
+    await until(`document.querySelector('.home [role=alert]')?.textContent.includes('the history could not be read')`)
+  }, 20_000)
+
+  // Guards: a word with no break in it, or a long answer, pushing the question or Skip off a phone.
+  test('keeps long words and long answers inside a phone screen', async () => {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 700, deviceScaleFactor: 1, mobile: true })
+    await make(`ask?id=otter&text=${'x'.repeat(300)}&since=-20`)
+    await fresh('#/turn')
+    await until(`document.querySelector('.qa .who span:nth-child(2)')?.textContent === 'otter'`)
+    await type('.turn input', 'word '.repeat(400))
+    await press('Enter', 13)
+    await until(`!!document.querySelector('.turn .sent')`)
+    expect(await js(`document.documentElement.scrollWidth <= 390 && document.querySelector('.qa').scrollWidth <= 390 && document.querySelector('.rest').getBoundingClientRect().bottom <= 700`)).toBe(true)
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+  }, 20_000)
+
   // Guards: hidden tabs holding every connection the browser has to hydra.
   test('gives the stream up while hidden and takes it again when shown', async () => {
     const hide = (hidden: boolean) => js(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event('visibilitychange'))`)
