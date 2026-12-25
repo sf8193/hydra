@@ -472,18 +472,18 @@ describe('the receiver\'s thread shows a one-line note that a hand-off arrived',
     await send('ops-s', ask({ type: 'result', text: 'the answer to the window question' }))
     expect(notes[1].line).toContain('→ ✅ the answer')
   })
-  test('under "rolling" a question and a result both fold into the rolling message; under "lines" each is a line, absent (off) neither shows', async () => {
+  test('under "rolling" a question and a result both fold into the rolling message; absent (lines) each is a line, under "off" neither shows', async () => {
     const where: string[] = []
     sendDeps.note = async (_t, n) => { where.push(n.where) }
     await send('ops-s', ask())
     await send('ops-s', ask({ type: 'result', text: 'the answer' }))
     expect(where).toEqual(['fold', 'fold'])
     where.length = 0
-    _setHydraConfigForTesting({ ...currentHydraConfig(), sessionNotes: 'lines' })
+    _setHydraConfigForTesting({ ...currentHydraConfig(), sessionNotes: undefined })
     await send('ops-s', ask({ type: 'result', text: 'the answer' }))
     expect(where).toEqual(['line'])
     where.length = 0
-    _setHydraConfigForTesting({ ...currentHydraConfig(), sessionNotes: undefined })
+    _setHydraConfigForTesting({ ...currentHydraConfig(), sessionNotes: 'off' })
     await send('ops-s', ask())
     expect(where).toEqual([])
     expect(landed).toHaveLength(4)

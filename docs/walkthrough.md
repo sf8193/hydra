@@ -41,7 +41,7 @@ You see each implementer's thread appear. You can read any of them, or steer one
 
 Each implementer works in its worktree: builds, runs the checks, gets a review (`review_session`) if its brief asks for one, pushes and opens the PR. When a Claude session opens a PR with `gh pr create` (or `gt submit`), hydra watches it for that session: review comments and CI failures arrive in its thread and it handles them. Otherwise the session calls `watch_pr`, or you type `watch` in its thread.
 
-When it is done or stuck, it reports to the PM with `send_to_thread`. Its result or question shows as one line in both threads if `[threads] session_notes` is on (off by default); the PM reads the full text ([session coordination](../mod/skills/session-coordination/SKILL.md)).
+When it is done or stuck, it reports to the PM with `send_to_thread`. Its result or question shows as one line in both threads unless `[threads] session_notes` is `"off"`; the PM reads the full text ([session coordination](../mod/skills/session-coordination/SKILL.md)).
 
 ## 5. The PM keeps the project moving
 

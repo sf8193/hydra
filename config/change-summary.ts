@@ -7,6 +7,7 @@
 // type's keys, so a field the loader gains does not compile until it is classed here; a field met at run time that no map names is loud.
 
 import { join, resolve } from 'path'
+import { DEFAULT_SESSION_NOTES } from '../shared/rolling-notes.js'
 import { declaredSpecialist, placeKey, type HydraConfig, type Rule, type Schedule, type SlackApp, type Specialist } from './types.js'
 import type { ConfigIssue } from './types.js'
 
@@ -151,7 +152,9 @@ function keys(a: object | undefined, b: object | undefined) {
 }
 
 export function summarizeChange(before: { config: HydraConfig; warnings: ConfigIssue[] }, after: { config: HydraConfig; warnings: ConfigIssue[] }, files?: SummaryFiles): ChangeSummary {
-  const a = before.config, b = after.config
+  // The loader does not store the default, and "none" would read as "no notes".
+  const filled = (c: HydraConfig): HydraConfig => ({ ...c, sessionNotes: c.sessionNotes ?? DEFAULT_SESSION_NOTES })
+  const a = filled(before.config), b = filled(after.config)
   const loud: string[] = [], plain: string[] = []
   const into = (c: Class | undefined) => c === 'plain' ? plain : loud
   /** A path a session is told from or runs with: its size, or an env file's line count, never its contents. */

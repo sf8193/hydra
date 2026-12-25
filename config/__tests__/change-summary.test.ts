@@ -188,3 +188,8 @@ test('an env file that is not a regular file, or is too large, is named and not 
   const env = summary(BASE.replace('restricted = true', 'restricted = true\nenv_file = ".env"'), BASE, files).loud.find(l => l.includes('envFile'))!
   expect(env).toContain('(`/h/ops/.env` is not a regular file: review it before approving)')
 })
+
+// Guards: the card reading `off` → `none` when removing the line turns notes on.
+test('session_notes removed is shown as the default it becomes', () => {
+  expect(summary(BASE, BASE + '[threads]\nsession_notes = "off"\n').plain).toContain('`sessionNotes`: `off` → `lines`')
+})

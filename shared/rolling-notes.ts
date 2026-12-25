@@ -3,12 +3,12 @@ import type { SendType } from './tool-definitions.js'
 // What a thread shows of the sends between sessions (`[threads] session_notes`). The full text always reaches the recipient session; this is
 // only the line the people watching a thread are given.
 //   "rolling"            one message per thread, rewritten in place, one line per session this one talks with
-//   "lines"              one line per question or result, as before
-//   "off" (default)      no line
+//   "lines" (default)    one line per question or result
+//   "off"                no line
 
 export const SESSION_NOTES = ['rolling', 'lines', 'off'] as const
 export type SessionNotes = (typeof SESSION_NOTES)[number]
-export const DEFAULT_SESSION_NOTES: SessionNotes = 'off'
+export const DEFAULT_SESSION_NOTES: SessionNotes = 'lines'
 
 /** The mark a line puts before its text for what kind of send it is. Progress is the sessions' own traffic and shows no line (`noteWhere`). */
 export const TYPE_MARK: Record<SendType, string> = { progress: '', question: '❓ ', result: '✅ ' }

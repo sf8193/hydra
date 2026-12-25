@@ -85,7 +85,7 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
   const threadsTable = table(doc.threads, 'threads') ?? {}
   unknownKeys(threadsTable, ['allow_destroy', 'session_notes', 'latest_status'], 'threads')
   const allowThreadDestroy = bool(threadsTable, 'allow_destroy', 'threads') ?? false
-  // `session_notes`: what a thread shows of the sends between sessions (shared/rolling-notes.ts). Absent: "off".
+  // `session_notes`: what a thread shows of the sends between sessions (shared/rolling-notes.ts). Absent: "lines".
   const sessionNotes = oneOf(threadsTable, 'session_notes', 'threads', SESSION_NOTES)
   // `latest_status`: a turn's unposted text shown in its thread (app/latest-status.ts). Absent: off.
   const latestStatusOn = bool(threadsTable, 'latest_status', 'threads') === true
