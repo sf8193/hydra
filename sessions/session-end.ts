@@ -1,7 +1,7 @@
 import { nowMs } from '../shared/clock.js'
 
 /** What a history entry keeps of its end. `endedAs` is written with `endedAt` by every close and absent on an end nobody classified and on an entry from before it was recorded; `endSeen`: the operator wrote in the thread after the end (endIsTrouble). */
-export type SessionEndRecord = { endedAt?: number; endedAs?: SessionEnd; endSeen?: true; /** Closed at boot, found dead with its tmux gone: a host that went down ends many at once, and the board shows them as one item. */ hostDown?: true }
+export type SessionEndRecord = { endedAt?: number; endedAs?: SessionEnd; endSeen?: true; /** Closed at boot, found dead with its tmux gone: a host that went down ends many at once, and the board shows them as one item (each on its own line where `eachCrash`). */ hostDown?: true }
 
 /** How a session ended, as killSession classifies it: the verb in the parent's notice, and what a history entry keeps (`endedAs`). `died` alone is what an end nobody classified says. */
 export type SessionEnd = 'killed' | 'killed & destroyed' | 'killed by hydra' | 'died from crash' | 'finished' | 'handed off'
