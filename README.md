@@ -132,6 +132,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | The measures and the why row (`decisions`, [decisions.md](docs/decisions.md#measures-and-the-why-row)) | you want to see whether sessions' guesses hold and how often you override, and tell a session why one missed | `decisions` lists what is open; say why in the thread |
 | What a thread shows of the sends between sessions (`[threads] session_notes`, [reference.md](docs/reference.md#configuration)) | you want your threads to show the notes between sessions (off by default) | threads show none; sessions still get each other's full messages (`"rolling"` or `"lines"` turns them on) |
 | A connector app, router, `[[rules]]` and `[guard]` ([slack.md](docs/slack.md#which-setup-do-you-want)) | people other than you tag a bot and need a session picked for them | the gateway alone |
+| Latest status (`[threads] latest_status`, [reference.md](docs/reference.md#configuration)) | you do not want a session's unposted text shown in its thread (`false`) | a quiet "Latest from" message in threads only you can talk in (Discord); anyone who can view the channel can read it |
 
 ## Docs
 

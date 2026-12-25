@@ -1,4 +1,5 @@
 import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import { defuseAt } from '../shared/text.js'
 import { randomBytes } from 'crypto'
 import { join } from 'path'
 import { clean } from '../shared/untrusted-text.js'
@@ -29,11 +30,10 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 export function oneLine(text: string, summary?: string, sender?: string): string {
   // Hidden and direction-changing characters go first (they would otherwise survive into the human's thread).
   const source = clean(summary?.trim() || text.split('\n').map(l => l.trim()).find(l => l.length > 0) || '')
-  let flat = source
+  let flat = defuseAt(source)
     .replace(/^[#>*\-\s]+/, '')
     .replace(/\*\*/g, '')
     .replace(/\s+/g, ' ')
-    .replace(/@/g, '@\u200b')
     // Any `<` could open a Slack link (`<https://x|label>`) or a mention: none does.
     .replace(/</g, '<\u200b')
     // Only the line itself links: a masked link in the summary would render on both platforms.

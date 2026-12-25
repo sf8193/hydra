@@ -231,6 +231,8 @@ export interface ChatGateway {
   readonly maxMessageLength: number
   /** Files one message may carry. */
   readonly maxAttachments: number
+  /** `silent` sends notify nobody. */
+  readonly silentSends?: true
 
   // Lifecycle
   start(token: string): Promise<void>

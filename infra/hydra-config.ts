@@ -163,6 +163,9 @@ export const decisionsEnabled = (): boolean => currentHydraConfig().decisions?.e
 /** `[experiments] legibility_gate`: whether the mod's outgoing-message legibility gate is on. Read at each use; off when absent. */
 export const legibilityGateEnabled = (): boolean => currentHydraConfig().experiments?.legibilityGate === true
 
+/** `[threads] latest_status`: whether a turn's unposted text is shown in its thread. Read at each use; on when absent. */
+export const latestStatusEnabled = (): boolean => currentHydraConfig().latestStatus !== false
+
 /** `[threads] session_notes`: what a thread shows of the sends between sessions. Read at each use, so an edit applies at once. */
 export const sessionNotesMode = (): SessionNotes => currentHydraConfig().sessionNotes ?? DEFAULT_SESSION_NOTES
 

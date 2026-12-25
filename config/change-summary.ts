@@ -103,7 +103,7 @@ export const TOP: Record<keyof HydraConfig, Class> = {
   // Which machines run sessions, and how many each takes.
   hosts: 'loud',
   // Who can read what sessions say of their work.
-  feeds: 'loud',
+  feeds: 'loud', latestStatus: 'loud',
 }
 export const SPECIALIST: Record<KeysOf<Specialist>, Class> = {
   restricted: 'own', canOnlyWriteTo: 'own', cannotRead: 'own', denyCommands: 'own', browserProfile: 'own', tools: 'own', mcpServerNames: 'own', sendsTo: 'own',

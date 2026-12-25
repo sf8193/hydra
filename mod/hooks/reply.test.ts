@@ -139,3 +139,26 @@ test('the guard sends the answer as written: the gateway shapes tables and box a
   await $.classic.Stop(stop('| a | b |\n|---|---|'))
   expect(seen.sent).toEqual([R('111', '| a | b |\n|---|---|')])
 })
+
+test('a turn that posted nothing reports its text while the tool is offered; one that replied does not', async ($, on) => {
+  const seen = stubs(on)
+  on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
+  on('tool.list', () => ({ value: [{ name: 'mcp__plugin_discord_discord__report_unposted' }] }))
+  await $.prompt.submit({ text: 'a worker finished', wait: false, origin: CH })
+  await $.classic.Stop(stop('dev is waiting on #83'))
+  expect(seen.sent).toEqual(['plugin:discord:discord report_unposted undefined dev is waiting on #83'])
+  await $.turn.start({ turnId: 't2', text: 'another' })
+  await $.prompt.submit({ text: 'another', wait: false, origin: CH })
+  await $.tool.call({ tool: 'mcp__plugin_discord_discord__reply', chat_id: '111', text: 'x' })
+  await $.classic.Stop(stop('posted already'))
+  expect(seen.sent).toHaveLength(1)
+  // Guards: one reply silencing every later turn's status.
+  await $.turn.start({ turnId: 't3', text: 'again' })
+  await $.classic.Stop(stop('a later silent turn'))
+  expect(seen.sent).toHaveLength(2)
+  // Guards: a 👍 puts no text in the chat, and hid what the turn then said.
+  await $.turn.start({ turnId: 't4', text: 'do x' })
+  await $.tool.call({ tool: 'mcp__plugin_discord_discord__react', chat_id: '111', message_id: '9', emoji: '👍' })
+  await $.classic.Stop(stop('done, waiting on CI'))
+  expect(seen.sent).toHaveLength(3)
+})

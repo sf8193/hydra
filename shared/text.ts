@@ -13,3 +13,6 @@ export function cutAtWord(t: string, n: number): string {
   const space = head.lastIndexOf(' ')
   return `${(space >= head.length / 2 ? head.slice(0, space) : head).replace(/[\s,;:.\-–—]+$/u, '')}…`
 }
+
+/** A zero-width space after every `@`, so text nobody wrote for a chat pings nobody there. */
+export const defuseAt = (s: string): string => s.replace(/@/g, '@\u200b')
