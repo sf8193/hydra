@@ -152,16 +152,18 @@ function App() {
     }
   }
 
-  const tree = data ? rows(data.board, folded) : []
+  const starting = new Set(data?.starting)
+  const tree = data ? rows(data.board, folded, starting) : []
   // A folded parent hides rows from the lists, not from the counts or an open chat.
-  const all = data ? everyRow(data.board) : []
+  const all = data ? everyRow(data.board, starting) : []
   const threadOf = (r: Row) => data!.threads[r.s.sessionId]
   const openThread = (id: string) => go(`/s/${encodeURIComponent(id)}`)
   const openRow = (r: Row) => { const id = threadOf(r); if (id) openThread(id) }
   const fold = (r: Row) => setFolded(was => { const next = new Set(was); if (!next.delete(r.s.sessionId)) next.add(r.s.sessionId); return next })
   const cur = all.find(r => threadOf(r) === thread)
   const main = data?.mainThread
-  const owed = data ? waiting(data.board) : []
+  const crashed = new Set(data?.crashed)
+  const owed = data ? waiting(data.board, starting, crashed) : []
   const asks = owed.length
   const threadFor = (w: Waiting) => data!.threads[w.id]
   const chatFor = (w: Waiting) => { const id = threadFor(w); return id ? () => openThread(id) : undefined }
@@ -169,8 +171,8 @@ function App() {
   const restart = (w: Waiting): Fix | undefined => {
     const status = w.row?.s.status
     // With no row, a session hydra still has a chat for is one that crashed.
-    const shown = status ? (status.state !== 'working' && status.state !== 'idle' && status.state !== 'needs_you' && status.actionable ? status.state : undefined)
-      : threadFor(w) ? 'crashed' : undefined
+    const shown = status ? (w.row!.mark === 'stuck' && status.actionable ? status.state : undefined)
+      : crashed.has(w.id) ? 'crashed' : undefined
     if (!shown) return undefined
     const set = (state: 'starting' | { error: string } | undefined) => setFixes(({ [w.id]: _, ...rest }) => state ? { ...rest, [w.id]: state } : rest)
     return {
@@ -187,14 +189,14 @@ function App() {
     const to = threadFor(w), fix = restart(w)
     return <>
       {fix && <Restart fix={fix} />}
-      {to && <Reply key={to} name={w.name} draft={drafts[to] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [to]: text }))}
+      {to && data!.own.includes(w.id) && <Reply key={to} name={w.name} draft={drafts[to] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [to]: text }))}
         send={text => send(to, text)} last={outbox.findLast(o => o.thread === to)} retry={post} />}
     </>
   }
 
   // A session with no row (it crashed, or ended) is still called by its name.
-  const crashed = thread ? owed.find(w => !w.row && threadFor(w) === thread) : undefined
-  const gone = crashed ? { name: crashed.name, description: crashed.work! } : thread ? found.current[thread] : undefined
+  const offBoard = thread ? owed.find(w => !w.row && threadFor(w) === thread) : undefined
+  const gone = offBoard ? { name: offBoard.name, description: offBoard.work! } : thread ? found.current[thread] : undefined
   const name = cur?.s.name ?? (thread === main ? 'main' : gone?.name ?? 'session')
   const kin = cur ? [
     ...all.filter(r => r.s === cur.parent).map(r => ['Parent', r] as const),
@@ -210,7 +212,7 @@ function App() {
       <Tabs current={tab} asks={asks} open={id => go(`/${id}`)} questions={() => go('/turn')} />
       <p class="lost" role="status">{lost ? 'Connection lost. Reconnecting…' : ''}</p>
       {boardFailed && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={() => void loadBoard()}>Try again</button></p>}
-      {'turn' in route ? <Turn queue={owed} home={() => go('/home')} open={chatFor} controls={controls} />
+      {'turn' in route ? <Turn queue={data && owed} home={() => go('/home')} open={chatFor} controls={controls} />
       : thread ? <div class="sess">
         <SessionHeader name={name} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.filter(w => threadFor(w) !== thread).length} open={openRow} back={() => go('/home')} />
         <div class="cols">

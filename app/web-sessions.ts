@@ -37,11 +37,23 @@ export function chatState(thread: string): 'live' | 'ended' | 'blocked' {
   return backoffRefusal(thread) ? 'blocked' : 'ended'
 }
 
+/** The sessions still waiting for their first connection, which the board calls disconnected. */
+export const startingSessions = (): string[] => [...registry.values()].filter(s => occupancy(s) === 'starting').map(s => s.sessionId)
+
 /** The chat of each session the board can name, by session id: the running ones, and the crashed ones it still asks about. */
 export const boardThreads = (): Record<string, string> => Object.fromEntries([
   ...threadRegistry.unseenCrashes().map(c => [c.last.sessionId, c.thread.threadId]),
   ...[...registry.values()].map(s => [s.sessionId, routeThreadId(s) ?? s.threadId]),
 ])
+
+/** The sessions a message in their chat reaches: a guest, or a session with no thread of its own, writes into another's. */
+export const ownThreads = (): string[] => [
+  ...crashedSessions(),
+  ...[...registry.values()].filter(s => registry.getByThread(s.threadId) === s.sessionId).map(s => s.sessionId),
+]
+
+/** The crashed sessions Home still asks about, the only ones with no row that can be restarted. */
+export const crashedSessions = (): string[] => threadRegistry.unseenCrashes().map(c => c.last.sessionId)
 
 /** Notes what each running session's conversation is now. Run on a timer, so a /clear between two reads of a chat is not missed. */
 export function noteConversations(): void {

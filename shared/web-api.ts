@@ -10,6 +10,12 @@ export type BoardResponse = {
   threads: Record<string, string>
   /** The operator's chat with main; empty until the gateway is up. */
   mainThread: string
+  /** The sessions whose chat is their own, by session id: writing there reaches them. */
+  own: string[]
+  /** Crashed sessions still on `board.onYou`, by session id. */
+  crashed: string[]
+  /** Sessions not connected yet but not given up on, by session id: a board's `disconnected` for one of these means starting. */
+  starting: string[]
 }
 /** POST /api/sessions */
 /** `key` is the page's own: the same key again starts nothing and answers as the first did. */

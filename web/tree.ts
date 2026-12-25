@@ -16,7 +16,12 @@ export type Row = {
   hiddenNeeds: number
 }
 
-const WORDS: Record<HomeStatus, string> = {
+/** `starting`: not connected yet, and not given up on. The server says which (BoardResponse.starting). */
+type State = HomeStatus | 'starting'
+const NONE: ReadonlySet<string> = new Set()
+
+const WORDS: Record<State, string> = {
+  starting: 'Starting',
   working: 'Working', idle: 'Idle', needs_you: 'Needs you', blocked: 'Blocked', disconnected: 'Disconnected', login_required: 'Login needed',
   usage_limit: 'Usage limit', plan_mode: 'Plan mode', resume_prompt: 'Resume prompt', unknown_dialog: 'Stuck on a dialog',
 }
@@ -33,14 +38,16 @@ function asksOf(board: HomeBoard, s: BoardSession): string[] {
 }
 const summary = (asks: string[]): string | undefined => asks.length > 1 ? `${asks[0]} (+${asks.length - 1} more)` : asks[0]
 
-function markOf(state: HomeStatus, need: string | undefined): Mark {
-  if (state !== 'working' && state !== 'idle' && state !== 'needs_you') return 'stuck'
-  return need ? 'you' : state === 'working' ? 'working' : 'others'
+function markOf(state: State, need: string | undefined): Mark {
+  if (state !== 'working' && state !== 'starting' && state !== 'idle' && state !== 'needs_you') return 'stuck'
+  return need ? 'you' : state === 'idle' || state === 'needs_you' ? 'others' : 'working'
 }
 
 /** The server's tree: parents before children, and among siblings whatever needs the operator first. */
-export function rows(board: HomeBoard, folded: ReadonlySet<string>): Row[] {
-  const waits = (s: BoardSession): boolean => ['you', 'stuck'].includes(markOf(s.status.state, summary(asksOf(board, s))))
+export function rows(board: HomeBoard, folded: ReadonlySet<string>, starting = NONE): Row[] {
+  // Only the disconnection is explained by starting: a login, a dialog or a question shows as ever.
+  const stateOf = (s: BoardSession): State => s.status.state === 'disconnected' && starting.has(s.sessionId) ? 'starting' : s.status.state
+  const waits = (s: BoardSession): boolean => ['you', 'stuck'].includes(markOf(stateOf(s), summary(asksOf(board, s))))
   const needs = (s: BoardSession): number => (waits(s) ? 1 : 0) + (s.children ?? []).reduce((n, k) => n + needs(k), 0)
 
   const walk = (sessions: readonly BoardSession[], trail: boolean[], parent?: BoardSession): Row[] => [...sessions]
@@ -49,17 +56,17 @@ export function rows(board: HomeBoard, folded: ReadonlySet<string>): Row[] {
       const depth = trail.length, last = i === siblings.length - 1, shut = folded.has(s.sessionId)
       const asks = asksOf(board, s), need = summary(asks)
       const hiddenNeeds = shut ? needs(s) - (waits(s) ? 1 : 0) : 0
-      const own = markOf(s.status.state, need)
+      const state = stateOf(s), own = markOf(state, need)
       const guides: Row['guides'] = depth ? [
         ...trail.slice(1).flatMap((more, col) => more ? [{ col, kind: 'pass' as const }] : []),
         { col: depth - 1, kind: last ? 'last' : 'tee' },
       ] : []
       const row: Row = {
-        s, depth, parent, guides, status: WORDS[s.status.state],
+        s, depth, parent, guides, status: WORDS[state],
         mark: hiddenNeeds && own !== 'stuck' ? 'you' : own,
         // A stuck session that also asks says both: the question can't be answered until it is unstuck.
-        need: own === 'stuck' ? [WORDS[s.status.state], need].filter(Boolean).join(' · ') : need,
-        asks: own === 'stuck' ? [WORDS[s.status.state], ...asks] : asks,
+        need: own === 'stuck' ? [WORDS[state], need].filter(Boolean).join(' · ') : need,
+        asks: own === 'stuck' ? [WORDS[state], ...asks] : asks,
         kids: s.children?.length ?? 0, hiddenNeeds,
       }
       return [row, ...(shut ? [] : walk(s.children ?? [], [...trail, !last], s))]
@@ -69,7 +76,7 @@ export function rows(board: HomeBoard, folded: ReadonlySet<string>): Row[] {
 }
 
 /** Every session, whatever is folded. */
-export const everyRow = (board: HomeBoard): Row[] => rows(board, new Set())
+export const everyRow = (board: HomeBoard, starting = NONE): Row[] => rows(board, NONE, starting)
 
 /** One session that needs the operator: a row's, or one no row holds (it crashed, or is past the board's limit). */
 export type Waiting = {
@@ -84,17 +91,18 @@ export type Waiting = {
 }
 
 /** Everything that needs the operator, the longest wait first. Home's count, its rows without a session and the question screen are all this list. */
-export function waiting(board: HomeBoard): Waiting[] {
-  const all = everyRow(board), needs = board.onYou?.needs ?? []
+export function waiting(board: HomeBoard, starting = NONE, crashed = NONE): Waiting[] {
+  const all = everyRow(board, starting), needs = board.onYou?.needs ?? []
   const oldest = (mine: BoardNeed[]) => mine.length ? Math.min(...mine.map(n => n.since)) : undefined
-  const work = (n: BoardNeed) => board.recent.find(r => r.name === n.session?.name && r.url === n.session.url)?.description ?? 'session ended'
+  // With no row a session has crashed, or is only off the board (idle over a day, past its limit) and as alive as ever.
+  const work = (id: string, n: BoardNeed) => !crashed.has(id) ? 'not on the board' : board.recent.find(r => r.name === n.session?.name && r.url === n.session.url)?.description ?? 'session ended'
 
   const rowless = new Map<string, BoardNeed[]>()
   for (const n of needs) if (!all.some(r => isOf(n, r.s))) rowless.set(n.session?.sessionId ?? n.text, [...rowless.get(n.session?.sessionId ?? n.text) ?? [], n])
 
   return [
     ...all.filter(r => r.need).map((r): Waiting => ({ id: r.s.sessionId, name: r.s.name, mark: r.mark === 'stuck' ? 'stuck' : 'you', asks: r.asks, since: oldest(needs.filter(n => isOf(n, r.s))), row: r })),
-    ...[...rowless].map(([id, mine]): Waiting => ({ id, name: mine[0]!.session?.name ?? 'hydra', mark: 'stuck', asks: mine.map(n => n.text), since: oldest(mine), work: work(mine[0]!) })),
+    ...[...rowless].map(([id, mine]): Waiting => ({ id, name: mine[0]!.session?.name ?? 'hydra', mark: crashed.has(id) ? 'stuck' : 'you', asks: mine.map(n => n.text), since: oldest(mine), work: work(id, mine[0]!) })),
   ].sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity))
 }
 

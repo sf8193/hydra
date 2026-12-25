@@ -230,6 +230,20 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
   }, 20_000)
 
+  // Guards: "Nothing needs you" said before the board has been read, and a reply box on a row whose chat is another's.
+  test('claims nothing before the board is read, and offers no reply where it would go elsewhere', async () => {
+    await make('slowboard')
+    await cdp('Page.navigate', { url: `${fake.url}/?fresh#/turn` })
+    await until(`!!document.querySelector('.turn')`)
+    expect(await js(`document.querySelector('.turn').textContent.includes('Nothing needs you')`)).toBe(false)
+    await until(`!!document.querySelector('.qa')`)
+    await js(`location.hash = '#/home'`)
+    await until(`!!document.querySelector('[aria-label="Show details for maple"]')`)
+    await js(`document.querySelector('[aria-label="Show details for maple"]').click()`)
+    await until(`!!document.querySelector('.peek')`)
+    expect(await js(`!!document.querySelector('.peek input')`)).toBe(false)
+  }, 20_000)
+
   // Guards: hidden tabs holding every connection the browser has to hydra.
   test('gives the stream up while hidden and takes it again when shown', async () => {
     const hide = (hidden: boolean) => js(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event('visibilitychange'))`)

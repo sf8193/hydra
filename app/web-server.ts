@@ -8,6 +8,8 @@ import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardResponse, ChatResponse, EndedResponse, PageEvent } from '../shared/web-api.js'
 import { homeBoardFor } from './dashboard.js'
+import { homeStatusAction } from '../infra/home-status.js'
+import type { BoardSession, HomeBoard } from '../shared/home-board.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
 import { endedSessions } from '../sessions/ended-sessions.js'
 import { DESTROY_RE, HEALTH_RE, LIST_RE, PEEK_RE, RESTART_RE, RESUME_RE, THREAD_KILL_RE } from './command-patterns.js'
@@ -20,7 +22,7 @@ import { on } from '../infra/event-bus.js'
 import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { nowDate } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
-import { boardThreads, chatState, endedTurns, noteConversations, sessionsOf, taskOf } from './web-sessions.js'
+import { boardThreads, chatState, crashedSessions, endedTurns, noteConversations, ownThreads, sessionsOf, startingSessions, taskOf } from './web-sessions.js'
 
 /** How far back the search for ended sessions goes: as long as chat history is kept. */
 const ENDED_DAYS = 30
@@ -41,13 +43,23 @@ const MAX_UNREAD_EVENTS = 500
  */
 const NO_SESSION_COMMANDS = [RESPAWN_RE, RESUME_RE, THREAD_KILL_RE, DESTROY_RE, PEEK_RE, LIST_RE, HEALTH_RE, RESTART_RE]
 
+/** A button only where it does something: the board calls a Blocked row actionable, and it has no action (as Slack's Home reads it). */
+export const withRealButtons = (board: HomeBoard): HomeBoard => {
+  const each = (s: BoardSession): BoardSession => ({ ...s, status: { ...s.status, actionable: s.status.actionable && !!homeStatusAction(s.status.state) }, ...(s.children && { children: s.children.map(each) }) })
+  return { ...board, sessions: board.sessions.map(each) }
+}
+
 export const liveDeps = {
   endedTurns,
   board: async (): Promise<BoardResponse> => ({
-    board: await homeBoardFor('', true, BOARD_SESSIONS),
+    board: withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS)),
+    own: ownThreads(),
+    crashed: crashedSessions(),
     threads: boardThreads(),
     mainThread: DEFAULT_SESSION_CHANNEL,
+    starting: startingSessions(),
   }),
+  starting: startingSessions,
   spawn: runHomeSpawnAction,
   fix: fixSession,
   ended: (q: string): EndedResponse => ({
@@ -104,8 +116,12 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const unlisten = page.listen(tell)
   const noting = setInterval(noteConversations, NOTE_CONVERSATIONS_MS)
   const turns = new Map<string, number>()
+  let starting = ''
   const watching = setInterval(() => {
     if (!streams.size) return turns.clear()
+    // A session that never connects stops being "starting" by the clock alone, which changes no board and so tells nobody.
+    const still = deps.starting().join()
+    if (still !== starting) { starting = still; tell({ type: 'board' }) }
     for (const thread of deps.endedTurns(turns)) tell({ type: 'reread', thread })
   }, TURN_END_MS)
   // A session that came or went changes what its chat says of itself.

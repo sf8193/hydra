@@ -7,8 +7,8 @@ import { replyAuthor } from '../../app/party.js'
 import { chatOf } from '../../app/web-chat.js'
 import type { SessionChat } from '../../engines/engine-adapter.js'
 import { runHomeStatusAction } from '../../app/home-actions.js'
-import { liveDeps, startWebServer } from '../../app/web-server.js'
-import { boardThreads, endedTurns, sessionsOf, taskOf } from '../../app/web-sessions.js'
+import { liveDeps, startWebServer, withRealButtons } from '../../app/web-server.js'
+import { boardThreads, endedTurns, sessionsOf, ownThreads, startingSessions, taskOf } from '../../app/web-sessions.js'
 import { claudeConfigDir } from '../../shared/constants.js'
 import { onYouOf } from '../../shared/home-board.js'
 import { mainTmux } from '../../sessions/main.js'
@@ -26,6 +26,8 @@ const thread = 'web-00000000-0000-4000-8000-000000000001'
 const stops: (() => void)[] = []
 afterEach(() => { for (const stop of stops.splice(0)) stop() })
 
+/** What the served page is told is still starting. */
+const stillStarting = new Set<string>()
 function serve(spawned: { threadId: string } | { error: string } = { threadId: thread }, off = false, onSpawn = () => {}) {
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
   const heard: InboundMessage[] = []
@@ -37,6 +39,7 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     chat: (_thread, pending) => ({ messages: [...pending.values()], notices: [] }),
     takes: (_thread, user) => user === 'sam' && !off,
     endedTurns: () => [],
+    starting: () => [...stillStarting],
     fix: async (id, shown) => id === 'stuck-1' && shown === 'plan_mode' ? undefined : 'that screen is gone',
     ended: q => ({ sessions: q === 'notes' ? [{ name: 'acorn', emoji: '🌰', description: 'notes', thread, endedAt: '2026-01-01T00:00:00.000Z' }] : [] }),
     revive: async () => undefined,
@@ -327,11 +330,12 @@ test('a search finds an ended session behind more than fifty newer ones, up to 3
 
 test('a Home action says why it did nothing', async () => {
   const deps = { session: () => ({ tmuxName: 'acorn', sessionType: 'thread_owner', threadId: thread }) as never, connected: () => true, stuck: () => null, daemonWarm: () => true,
-    send: async () => ['1'], resume: async () => {}, resolveStuck: async () => 'that screen is gone', refresh: () => {} }
+    send: async () => ['1'], resume: async (): Promise<string | undefined> => undefined, resolveStuck: async () => 'that screen is gone', refresh: () => {} }
   expect(await runHomeStatusAction('s', 'disconnected', deps)).toBe('it is connected again')
   expect(await runHomeStatusAction('s', 'plan_mode', deps)).toBe('that screen is gone')
   expect(await runHomeStatusAction('s', 'working', deps)).toBe('there is nothing to restart while it shows working')
   expect(await runHomeStatusAction('s', 'disconnected', { ...deps, connected: () => false })).toBeUndefined()
+  expect(await runHomeStatusAction('s', 'disconnected', { ...deps, connected: () => false, resume: async () => 'all recovery methods failed' })).toBe('all recovery methods failed')
 })
 
 test('a session that could not start says why', async () => {
@@ -373,4 +377,49 @@ describe('the reply tool', () => {
     }
     expect(authors).toEqual([{ who: 'session' }])
   })
+})
+
+// Guards: a session that never connects reading as starting for good on an open page, since no board changes when the wait runs out.
+test('tells an open page when a session stops starting', async () => {
+  stillStarting.add('slow')
+  const { base } = serve()
+  const reader = (await fetch(`${base}/api/events`)).body!.pipeThrough(new TextDecoderStream()).getReader()
+  let text = ''
+  const boards = async (n: number) => { while ((text.match(/"type":"board"/g)?.length ?? 0) < n) text += (await reader.read()).value }
+  await boards(1)
+  stillStarting.clear()
+  await boards(2)
+  await reader.cancel()
+}, 10_000)
+
+// Guards: the page told a session is starting after hydra has given up on it, or never told while it waits.
+test('calls a session starting until it is given up on', () => {
+  registry.set('slow-1', { sessionId: 'slow-1', tmuxName: 'slow', engine: 'claude', threadId: thread, sessionType: 'thread_owner', createdAt: Date.now(), adapter: { liveness: () => 'alive', isConnected: () => false } } as never)
+  try {
+    expect(startingSessions()).toContain('slow-1')
+    registry.get('slow-1')!.deadAt = Date.now()
+    expect(startingSessions()).not.toContain('slow-1')
+  } finally {
+    registry.delete('slow-1')
+  }
+})
+
+// Guards: an answer typed on a guest's row, or a threadless child's, reaching the session whose thread it shares.
+test('offers a reply only to the session its chat reaches', () => {
+  const shared = 'web-00000000-0000-4000-8000-000000000077'
+  const add = (sessionId: string, threadId: string, sessionType: string) => registry.set(sessionId, { sessionId, tmuxName: sessionId, engine: 'claude', threadId, sessionType } as never)
+  add('host-1', shared, 'thread_owner')
+  add('guest-1', shared, 'thread_guest')
+  registry.setThread(shared, 'host-1')
+  try {
+    expect(ownThreads()).toContain('host-1')
+    expect(ownThreads()).not.toContain('guest-1')
+  } finally { registry.delete('guest-1'); registry.delete('host-1'); registry.deleteThread(shared) }
+})
+
+// Guards: a button on a Blocked row, which has no action and can only answer with a refusal.
+test('offers a button only where one does something', () => {
+  const row = (state: string) => ({ status: { state, actionable: true, url: '' } })
+  const board = withRealButtons({ sessions: [{ ...row('blocked'), children: [row('plan_mode')] }] } as never)
+  expect([board.sessions[0]!.status.actionable, board.sessions[0]!.children![0]!.status.actionable]).toEqual([false, true])
 })

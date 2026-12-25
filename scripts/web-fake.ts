@@ -42,7 +42,7 @@ export async function startFake(port: number) {
   const say = (thread: string, m: ChatMessage, key?: string) => { chats.set(thread, [...chats.get(thread) ?? [], m]); emit({ type: 'message', thread, message: m, ...(key && { key }) }) }
   const sent = new Map<string, string>()
   const started = new Map<string, string>()
-  let failNext = false, loseNext = false, tooLong = false, downUntil = 0
+  let failNext = false, loseNext = false, tooLong = false, downUntil = 0, boardDelayMs = 0
   /** The key of every send that arrived, in order. */
   const keys: string[] = []
   /** Every restart asked for. */
@@ -56,6 +56,7 @@ export async function startFake(port: number) {
       server.timeout(req, 0)
       const url = new URL(req.url), route = `${req.method} ${url.pathname}`, thread = url.searchParams.get('thread') ?? 'web-otter'
       if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html' } })
+      if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }
       if (route === 'POST /_fake/board') { emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/fail') { failNext = true; return Response.json({}) }
       if (route === 'POST /_fake/lose') { loseNext = true; return Response.json({}) }
@@ -71,7 +72,8 @@ export async function startFake(port: number) {
         return Response.json({})
       }
       if (Date.now() < downUntil) return new Response('down', { status: 503 })
-      if (route === 'GET /api/board') return Response.json({ board: board(), threads: Object.fromEntries(threads), mainThread: 'web-main' })
+      if (route === 'GET /api/board' && boardDelayMs) { const wait = boardDelayMs; boardDelayMs = 0; await Bun.sleep(wait) }
+      if (route === 'GET /api/board') return Response.json({ board: board(), threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch'], own: [...threads.keys()].filter(id => id !== 'maple') })
       const fix = /^\/api\/sessions\/([^/]+)\/fix$/.exec(url.pathname)
       if (fix) {
         const { shown } = await req.json() as FixRequest

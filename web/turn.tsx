@@ -9,7 +9,8 @@ import { doing, type Waiting } from './tree.js'
 const mark = (w: Waiting) => `${w.id} ${w.asks.join(' ')}`
 
 export function Turn({ queue, home, open, controls }: {
-  queue: Waiting[]
+  /** Undefined until the board has been read. */
+  queue: Waiting[] | undefined
   home: () => void
   /** Opens its chat, when hydra still has one. */
   open: (w: Waiting) => (() => void) | undefined
@@ -17,15 +18,15 @@ export function Turn({ queue, home, open, controls }: {
   controls: (w: Waiting) => ComponentChildren
 }) {
   const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set())
-  const q = queue.find(w => !skipped.has(mark(w)))
+  const q = queue?.find(w => !skipped.has(mark(w)))
   const chat = q && open(q)
 
   return <div class="turn">
     <header class="bar">
       <button class="back" aria-label="All sessions" onClick={home}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 3.5L5.5 9l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
-      <div class="ttl"><h1>{queue.length ? `${queue.length} need${queue.length === 1 ? 's' : ''} you` : 'All sessions'}</h1></div>
+      <div class="ttl"><h1>{queue?.length ? `${queue.length} need${queue.length === 1 ? 's' : ''} you` : 'All sessions'}</h1></div>
     </header>
-    {q ? <>
+    {!queue ? <div class="clear"><p class="mute" role="status">Reading the sessions…</p></div> : q ? <>
       <div class="qa" key={mark(q)}>
         <div class="who"><span class="em" aria-hidden="true">{q.row?.s.emoji}</span><span>{q.name}</span><span class="mute sm">{q.row?.s.age}</span></div>
         <section class="ask" data-s={q.mark}>{q.asks.map(a => <h2>{a}</h2>)}</section>

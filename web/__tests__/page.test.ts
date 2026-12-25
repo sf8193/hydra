@@ -91,6 +91,15 @@ describe('page', () => {
     expect(got.map(w => [w.id, w.asks])).toEqual([['ended', ['old']], ['kid', ['new', 'older']], ['lead', ['mid']], ['stuck', ['Blocked']], ['said', ['Needs you']]])
   })
 
+  // Guards: a new session reading as broken, or starting hiding something that does need the operator.
+  it('calls a starting session starting, and hides nothing but the disconnection', () => {
+    const b = board([s('new', 'disconnected'), { ...s('asking', 'disconnected'), holds: true }, s('signin', 'login_required'), s('lost', 'disconnected')])
+    const starting = new Set(['new', 'asking', 'signin'])
+    expect(rows(b, new Set(), starting).map(r => [r.s.name, r.status, r.mark, r.need])).toEqual([
+      ['asking', 'Starting', 'you', 'Needs you'], ['signin', 'Login needed', 'stuck', 'Login needed'], ['lost', 'Disconnected', 'stuck', 'Disconnected'], ['new', 'Starting', 'working', undefined]])
+    expect(waiting(b, starting).map(w => w.name)).toEqual(['asking', 'signin', 'lost'])
+  })
+
   it('draws the server\'s tree, what needs the operator first', () => {
     expect(rows(tree, new Set()).map(r => [r.s.name, r.depth, r.mark])).toEqual(
       [['lead', 0, 'working'], ['asks', 1, 'you'], ['kid', 1, 'others'], ['stuck', 0, 'stuck'], ['quiet', 0, 'working']])
@@ -113,9 +122,9 @@ describe('page', () => {
   // Guards: a question with no session row (an ended session's crash, one past the board's limit) never showing.
   it('lists the needs no row holds, and puts the others on their rows', () => {
     const need = (name: string, sessionId: string, text: string) => ({ session: { name, url: '', sessionId }, text, since: 0 })
-    const got = waiting(board([s('otter', 'working')], { needs: [need('otter', 'otter', 'Merge?'), need('otter', 'an-ended-one', 'it crashed'), need('otter', 'otter', 'Also?'), need('birch', 'gone', 'it crashed too')], more: 0, pastDay: 0 }))
+    const got = waiting(board([s('otter', 'working')], { needs: [need('quiet', 'idle-a-day', 'still there?'), need('otter', 'otter', 'Merge?'), need('otter', 'an-ended-one', 'it crashed'), need('otter', 'otter', 'Also?'), need('birch', 'gone', 'it crashed too')], more: 0, pastDay: 0 }), new Set(), new Set(['an-ended-one', 'gone']))
     expect(got.map(w => [w.name, w.mark, w.asks, w.row ? w.row.need : w.work])).toEqual([
-      ['otter', 'you', ['Merge?', 'Also?'], 'Merge? (+1 more)'], ['otter', 'stuck', ['it crashed'], 'session ended'], ['birch', 'stuck', ['it crashed too'], 'Fix the relaunch test']])
+      ['otter', 'you', ['Merge?', 'Also?'], 'Merge? (+1 more)'], ['quiet', 'you', ['still there?'], 'not on the board'], ['otter', 'stuck', ['it crashed'], 'session ended'], ['birch', 'stuck', ['it crashed too'], 'Fix the relaunch test']])
   })
 
   // Guards: the page reaching another origin, or its own script being refused by the policy it ships with.

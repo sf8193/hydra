@@ -40,7 +40,7 @@ export async function runHomeStatusAction(sessionId: string, shown: string, deps
         process.stderr.write(`daemon: home recover ${info.tmuxName}: thread post failed, recover not started\n`)
         return 'the post to its thread failed, so recovery was not started'
       }
-      await deps.resume({ id: anchorId, channelId: info.threadId, isThread: true, effectiveThreadId: info.threadId })
+      return await deps.resume({ id: anchorId, channelId: info.threadId, isThread: true, effectiveThreadId: info.threadId })
     } else if (isBlockingKind(shown)) {
       return await deps.resolveStuck(info.tmuxName, shown)
     } else return `there is nothing to restart while it shows ${shown}`
