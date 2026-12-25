@@ -170,7 +170,7 @@ export function itemsFollowing(items: readonly SentItem[], r: Partial<Pick<OnYou
   // The owner's own move is "me", not someone else's: a builder waiting on its spawner says { external: <the owner's name> }.
   const holderOf = (h: OverviewHolder): OverviewHolder => typeof h === 'object' && r.name && h.external.toLowerCase() === r.name.toLowerCase() ? 'me' : h
   return items.map(i => {
-    if (i.holder) return { item: i as OverviewItem }
+    if (i.holder || !i.builder) return { item: i as OverviewItem }
     const k = i.builder!.toLowerCase()
     const t = r.turns?.get(k)
     // The act is of the move it describes: an item whose move becomes the builder's next takes the turn's act in place of its own; `with <key>` or "no turn yet" has none.
