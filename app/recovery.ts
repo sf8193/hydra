@@ -92,6 +92,10 @@ export type ReviveRequest = {
   backoffKey?: string
   /** An operator asking by hand: not held back by the back-off (a failure still counts). */
   ignoreBackoff?: boolean
+  /** A relaunch on use (app/relaunch.ts): the orphan's end and a resume are said nowhere, in its thread or to its parent, and the resumed session is told
+   *  nothing (the message that caused it is all it gets). A fork or a fresh start is announced as always: it is not the same conversation going on. */
+  silent?: true
+  /** The time left of the session's phase budget, carried to the new launch on every tier. */ phaseBudgetMs?: number
 }
 
 export type ReviveMethod = 'resumed' | 'forked' | 'respawned'
@@ -100,8 +104,8 @@ export type ReviveOutcome =
   /** `busy`: another resume holds this conversation; `backoff`: refused, or this failure started/extended one;
    *  `worktree`: refused for its worktree before anything was torn down or started, and `reason` says why, for the operator;
    *  `heldIn`: refused before anything started, because a running session in that thread holds the name this revive claims;
-   *  `contested`: refused before anything started, because the session is one specialist's and the thread is now another's. */
-  | { ok: false; reason: string; lastTmuxName: string; busy?: true; backoff?: Backoff; worktree?: WorktreeRefusal; heldIn?: string; contested?: true }
+   *  `contested`: refused before anything started, because the session is one specialist's and the thread is now another's; `tornDown`: the orphan was ended before it failed. */
+  | { ok: false; reason: string; lastTmuxName: string; busy?: true; backoff?: Backoff; worktree?: WorktreeRefusal; heldIn?: string; contested?: true; tornDown?: true }
 
 /**
  * Put a session back in a thread whose session is gone: resume its conversation, else fork it, else
@@ -129,6 +133,8 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   const idleMs = req.idleMs ?? (declared?.idle ? parseIdleTtl(declared.idle) : null)
   // A session that ends when quiet is ephemeral from its first prompt, so a fresh start tells it it may post `[done]` (withDoneNotice) on every tier.
   const limited = idleMs ? { ephemeral: true, idleTtlMs: idleMs } : {}
+  // Only a resume is quiet: it is the same conversation going on in the same place.
+  const budget = req.phaseBudgetMs ? { phaseBudgetMs: req.phaseBudgetMs } : {}, quiet = req.silent ? { quiet: true } : {}
 
   // One specialist's session is never revived into another's thread: refuse once, with both names and the fix, before anything starts.
   if (identity.contested) return { ok: false, lastTmuxName, contested: true, reason: contestedReason(identity.contested, 'it was not revived here') }
@@ -159,7 +165,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
 
   if (req.orphan) {
     process.stderr.write(`daemon: revive: tearing down orphaned ${req.orphan.info.tmuxName} first\n`)
-    await killSession(req.orphan.info, req.orphan.reason, { ended: req.orphan.ended ?? 'died from crash', skipWorktreeDestroy: true, keepWatches: true })
+    await killSession(req.orphan.info, req.orphan.reason, { ended: req.orphan.ended ?? 'died from crash', skipWorktreeDestroy: true, keepWatches: true, ...(req.silent && { silent: true }) })
     markDead(req.orphan.info, req.orphan.ended ?? 'died from crash')
   }
 
@@ -188,8 +194,10 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   // thread. So a fill into a thread another session held (a placeholder a session spawned to make the thread) takes not that session's
   // parent (the report it owed is armed only with a parent: spawn-stages); `null` is "no parent" (absent would let a legacy record's name-matched parent come back).
   const ownerless = identity.specialist !== undefined ? { parentId: null } : undefined
-  const carriedOut = carried || entryParent || carriedPolicy || bornKickoff || ownerless
-    ? { ...carried, ...(entryParent && { parentId: entryParent }), ...(carriedPolicy && { policy: carriedPolicy }), ...(bornKickoff && { kickoffHash: bornKickoff }), ...ownerless, sessionName: lastTmuxName }
+  // A silent relaunch keeps the thread's count, so its title does not change (spawn-stages).
+  const sameCount = req.silent && dead?.respawnCount !== undefined ? { respawnCount: dead.respawnCount } : undefined
+  const carriedOut = carried || entryParent || carriedPolicy || bornKickoff || ownerless || sameCount
+    ? { ...carried, ...(entryParent && { parentId: entryParent }), ...(carriedPolicy && { policy: carriedPolicy }), ...(bornKickoff && { kickoffHash: bornKickoff }), ...ownerless, ...sameCount, sessionName: lastTmuxName }
     : undefined
   // A specialist's kickoff is its definition: a conversation born under another kickoff is not continued under this one. This is the one
   // place that decides it, for every way a specialist's conversation is continued (a fill, resume, respawn, recover, vacant hold). A
@@ -235,12 +243,12 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
     if (req.backoffKey) clearBackoff(req.backoffKey)
     return revived
   }
-  if (busy) return { ok: false, busy: true, lastTmuxName, reason: 'a resume of this session is already in progress' }
+  if (busy) return { ok: false, busy: true, lastTmuxName, reason: 'a resume of this session is already in progress', ...(req.orphan && { tornDown: true as const }) }
 
   // Total failure: `restoreIfNotStarted` put the dead record back (its PR watches deliver to the thread, and stayed).
   // A refusal hydra.toml caused is not a failure to back off from: once the operator fixes the config, the next revive must run.
   const backoff = req.backoffKey && !lastRefused ? recordFailure(req.backoffKey, lastError ?? 'all recovery methods failed') : undefined
-  return { ok: false, lastTmuxName, reason: lastError ? `start failed: ${lastError}` : 'all recovery methods failed', ...(backoff && { backoff }) }
+  return { ok: false, lastTmuxName, reason: lastError ? `start failed: ${lastError}` : 'all recovery methods failed', ...(backoff && { backoff }), ...(req.orphan && { tornDown: true as const }) }
 
   function ok(result: SpawnResult & { bridgeOrphan?: boolean }, method: ReviveMethod): Extract<ReviveOutcome, { ok: true }> {
     return { ok: true, result, method, lastTmuxName }
@@ -254,7 +262,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
       sessionId: entry?.sessionId,
     })
     // The `respawn` command hands the dead session's bucket down (a template or a flag on the topic wins); a revive keeps it.
-    const shared = { engine, ...(req.respawnOnly ? { inheritedLabel: label } : { label }), ...(carriedOut && { carryOver: carriedOut }), ...keep, ...named, ...acting, ...origin, ...limited }
+    const shared = { engine, ...(req.respawnOnly ? { inheritedLabel: label } : { label }), ...(carriedOut && { carryOver: carriedOut }), ...keep, ...named, ...acting, ...origin, ...limited, ...budget }
     const common = { model, ...shared }
 
     // The gate reads both ids (PINNED R9: a mixed-ID record logs both tier failures, then respawns).
@@ -269,7 +277,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
         result = await recoveryDeps.tryResume({
           topic: thread.topic, threadId: thread.threadId, claudeSessionId: r.resumeFrom, threadUrl: thread.threadUrl, model, label,
           ...reuse, ...named, ...acting, ...limited,
-          ...(worktree && { worktree, preserveWorktree: true }), ...(carriedOut && { carryOver: carriedOut }),
+          ...(worktree && { worktree, preserveWorktree: true }), ...(carriedOut && { carryOver: carriedOut }), ...budget, ...quiet,
         })
       } else if (r && 'resumeSession' in r) {
         // The reservation is the lock: two resumes of one dead session would each continue its conversation or copy its file into a live session.
@@ -278,7 +286,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
         const held = reserve(from)
         try {
           result = await recoveryDeps.doSpawnSession(thread.topic, undefined, undefined, {
-            ...common, existingThreadId: thread.threadId, resumeSession: r.resumeSession, preserveWorktree: true, ...reuse,
+            ...common, existingThreadId: thread.threadId, resumeSession: r.resumeSession, preserveWorktree: true, ...reuse, ...quiet,
           })
         } catch (err) {
           process.stderr.write(`daemon: ${engine} resume of session ${from} failed: ${err}\n`)
@@ -294,7 +302,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
         const held = reserve(home)
         try {
           result = await recoveryDeps.doSpawnSession(thread.topic, undefined, undefined, {
-            ...common, existingThreadId: thread.threadId, resumeCodex: r.resumeCodex, ...reuse,
+            ...common, existingThreadId: thread.threadId, resumeCodex: r.resumeCodex, ...reuse, ...quiet,
           })
         } catch (err) {
           process.stderr.write(`daemon: codex resume of ${r.resumeCodex.threadId} in home ${home} failed: ${err}\n`)

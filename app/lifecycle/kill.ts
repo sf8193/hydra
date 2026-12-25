@@ -146,7 +146,8 @@ export function deliberateEnd(info: SessionInfo, opts?: { keepRecord?: boolean; 
 }
 
 // `threadGone`: the thread was deleted, so the end says and marks nothing in it (no reason line, visual, archive or announce edit), and a kept-worktree warning goes to the log, not the thread; every other step runs.
-export async function killSession(info: SessionInfo, reason: string, opts?: { skipWorktreeDestroy?: boolean; keepMade?: boolean; keepScratch?: boolean; keepRecord?: boolean; keepWatches?: boolean; ended?: SessionEnd; threadGone?: boolean }): Promise<void> {
+// `silent`: the session is started again in its thread at once (a relaunch on use), so its end is said nowhere: no reason line or visual in the thread, no notice to its parent.
+export async function killSession(info: SessionInfo, reason: string, opts?: { skipWorktreeDestroy?: boolean; keepMade?: boolean; keepScratch?: boolean; keepRecord?: boolean; keepWatches?: boolean; ended?: SessionEnd; threadGone?: boolean; silent?: boolean }): Promise<void> {
   if (killsInProgress.has(info.sessionId)) return
   killsInProgress.add(info.sessionId)
 
@@ -168,7 +169,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
 
   try {
     // Join members and ephemeral sessions don't own a real thread
-    if (info.sessionType !== 'thread_guest' && !info.ephemeral && !opts?.threadGone) {
+    if (info.sessionType !== 'thread_guest' && !info.ephemeral && !opts?.threadGone && !opts?.silent) {
       await safeSend(info.threadId, `_${reason}_`)
 
       const mark = endMark(deliberate, opts?.ended)
@@ -178,7 +179,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
 
     // Notify the parent session when a live child ends, gated on authority (parentId) rather than originFrom (#736).
     // Skip records already stamped dead (e.g. a crashed or keepRecord child later replaced by resume/respawn): the parent already heard.
-    if (!info.deadAt) notifyParentOfEnd(info, opts?.ended, reason)
+    if (!info.deadAt && !opts?.silent) notifyParentOfEnd(info, opts?.ended, reason)
 
     // Edit spawn announce to show completion
     if (info.spawnAnnounceId && info.sessionType === 'thread_guest' && !opts?.threadGone) {

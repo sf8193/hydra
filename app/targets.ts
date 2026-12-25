@@ -8,7 +8,7 @@
  * id, an explicit `revive`.
  */
 import { registry, threadRegistry, type SessionConversation, type SessionInfo } from '../sessions/registry.js'
-import { transport, deliverToAdapter } from '../sessions/bridge-transport.js'
+import { transport, deliverToAdapter, deliveredTo } from '../sessions/bridge-transport.js'
 import { gateway } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -247,8 +247,10 @@ export async function toSession(info: SessionInfo, text: string, opts: DeliverOp
 async function land(info: SessionInfo, text: string, opts: DeliverOpts, revived: boolean, specialist?: string): Promise<DeliverOutcome> {
   const r = await deliverToSession(info, text, { ...opts, ...(specialist && { meta: { specialist } }) })
   if (!r.ok) return r
-  if (opts.fromOperator) { markOperatorWrote(info); registry.debouncedPersist() }
-  return { ok: true, status: r.status, ...(r.proof && { proof: r.proof }), sessionId: info.sessionId, sessionName: info.tmuxName, threadId: info.threadId, revived, ...(specialist && { specialist }) }
+  // The launch that replaced it on the way (relaunched on use), when one did: the message is there.
+  const got = registry.get(deliveredTo(info.sessionId)) ?? info
+  if (opts.fromOperator) { markOperatorWrote(got); registry.debouncedPersist() }
+  return { ok: true, status: r.status, ...(r.proof && { proof: r.proof }), sessionId: got.sessionId, sessionName: got.tmuxName, threadId: got.threadId, revived, ...(specialist && { specialist }) }
 }
 
 /** `main` (the platform's byte) has no registry record, is reached by its bridge id, and is never revived: `hydra up` owns it.
