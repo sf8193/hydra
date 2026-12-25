@@ -1,17 +1,19 @@
 // Board waits & Not started: wait_until, meanwhile, woken_at (delivery chokepoint), not_started,
 // builder following, hydra list --json, and Discord (normal + small) + Slack renderers.
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test'
 import type { APIEmbed } from 'discord.js'
 import { parseProgress, recordProgress, storedParts } from '../../app/progress.js'
 import { handleCLIRequest } from '../../app/cli-handler.js'
-import { __test as dashboardTest } from '../../app/dashboard.js'
+import { bindDashboard, __test as dashboardTest } from '../../app/dashboard.js'
 import { effectiveTurnOf, itemsListed, lenderOf, lendersOf, liveNamesOf, overviewOf, turnOf } from '../../app/turn.js'
+import { notePendingReply, clearPendingReply } from '../../app/reply-guard.js'
 import { discordHomePages, onYouFits as discordFits } from '../../gateways/discord-home.js'
 import { slackHomeBlocks, onYouFits as slackFits } from '../../gateways/slack-home.js'
+import { on } from '../../infra/event-bus.js'
 import { registry, type SessionInfo, type SessionProgress } from '../../sessions/registry.js'
 import { countDelivery } from '../../sessions/message-tally.js'
 import { deliverToAdapter, setDeliveryGate } from '../../sessions/bridge-transport.js'
-import { itemsFollowing, waitClock, waitStatusText } from '../../shared/home-board.js'
+import { heldOf, itemMark, itemsFollowing, waitClock, waitStatusText } from '../../shared/home-board.js'
 import { DEFAULT_LAYOUT, NEEDS_LAYOUT, SESSIONS_LAYOUT } from '../../shared/home-layout.js'
 import { feedChanges, feedHandoffs } from '../../shared/feed.js'
 import { fakeAdapter } from './test-harness.js'
@@ -43,15 +45,15 @@ describe('parseProgress: wait_until, meanwhile, woken_at, clearing', () => {
     expect(r.note).toBeUndefined()
   })
 
-  test('supports timezone offsets in wait_until and drops invalid wait_until with a clear note', () => {
+  test('supports timezone offsets in wait_until and drops invalid or date-only wait_until with a clear note', () => {
     const offset = set(parseProgress({ ...BASE, wait_until: '2026-12-24T17:23:00-08:00' }, NOW))
     expect(offset.progress.waitUntil).toBe(TODAY_523PM)
     expect(offset.note).toBeUndefined()
 
-    for (const bad of ['tomorrow', '5', 'not-a-date', 12345, '2026-13-99T00:00:00Z']) {
+    for (const bad of ['tomorrow', '5', 'not-a-date', 12345, '2026-13-99T00:00:00Z', '2026-12-25', 'Wed, 23 Dec 2026 10:00:00 GMT']) {
       const r = set(parseProgress({ ...BASE, wait_until: bad }, NOW))
-      expect(r.progress.waitUntil).toBeUndefined()
-      expect(r.note).toContain('wait_until dropped: must be ISO 8601')
+      expect(r.progress.waitUntil, String(bad)).toBeUndefined()
+      expect(r.note, String(bad)).toContain('wait_until dropped: must be an ISO 8601 timestamp with time')
     }
   })
 
@@ -109,21 +111,24 @@ describe('parseProgress: wait_until, meanwhile, woken_at, clearing', () => {
 })
 
 describe('parseOverview: wait_until, meanwhile, not_started', () => {
-  test('parses wait_until and meanwhile on overview items; drops bad wait_until with note', () => {
+  test('parses wait_until and meanwhile on overview items; drops bad or date-only wait_until with note while keeping Date.parse for since', () => {
+    const rfc = 'Wed, 23 Dec 2026 10:00:00 GMT'
     const r = set(parseProgress({
       ...BASE,
       overview: {
         items: [
-          { key: 'CASE-1', move: 'check sweep', holder: 'me', wait_until: '2026-12-25T01:23:00Z', meanwhile: 'idle\nnothing else' },
+          { key: 'CASE-1', move: 'check sweep', holder: 'me', since: rfc, wait_until: '2026-12-25T01:23:00Z', meanwhile: 'idle\nnothing else' },
           { key: 'CASE-2', move: 'check job', holder: 'me', wait_until: 'soon', meanwhile: 'm'.repeat(250) },
+          { key: 'CASE-3', move: 'date only', holder: 'me', wait_until: '2026-12-25' },
         ],
       },
     } as any, NOW))
     const items = r.progress.overview!.items
-    expect(items[0]).toMatchObject({ key: 'CASE-1', waitUntil: TODAY_523PM, meanwhile: 'idle nothing else' })
+    expect(items[0]).toMatchObject({ key: 'CASE-1', since: Date.parse(rfc), waitUntil: TODAY_523PM, meanwhile: 'idle nothing else' })
     expect(items[1]).toMatchObject({ key: 'CASE-2', meanwhile: 'm'.repeat(200) })
     expect('waitUntil' in items[1]!).toBe(false)
-    expect(r.note).toContain('overview dropped 1 times that are not ISO 8601')
+    expect('waitUntil' in items[2]!).toBe(false)
+    expect(r.note).toContain('overview dropped 2 times that are not ISO 8601')
   })
 
   test('not_started: true is accepted without holder or builder and keeps seen time on resend', () => {
@@ -218,6 +223,30 @@ describe('woken_at delivery chokepoint', () => {
     setSystemTime(new Date(TODAY_446PM + 120_000))
     countDelivery({ type: 'notification', content: 'follow-up', meta: { user_id: 'u1' } }, waiting)
     expect(waiting.progress!.wokenAt).toBe(TODAY_446PM + 120_000)
+  })
+
+  test('stamping woken_at emits session:woken and bindDashboard triggers a debounced board refresh', async () => {
+    setSystemTime(new Date(TODAY_446PM))
+    const waiting = mk('bw-wake-refresh', 'bwwake', {
+      progress: { inFlight: 'waiting', next: 'confirm ACH', needsYou: [], at: NOW - 3_600_000, holder: 'me', waitUntil: FRI_945AM },
+    })
+    const events: { sessionId: string; wokenAt: number }[] = []
+    const unsubEvent = on('session:woken', p => { events.push(p) }, 'test: woken')
+    const unsubDash = bindDashboard()
+    const scheduled: number[] = []
+    const timerSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((_fn: unknown, ms?: number) => {
+      scheduled.push(Number(ms))
+      return 0 as unknown as ReturnType<typeof setTimeout>
+    }) as typeof setTimeout)
+    try {
+      countDelivery({ type: 'notification', content: 'alert', meta: { user_id: 'u1' } }, waiting)
+      expect(events).toEqual([{ sessionId: 'bw-wake-refresh', wokenAt: TODAY_446PM }])
+      expect(scheduled).toContain(2000)
+    } finally {
+      timerSpy.mockRestore()
+      unsubDash()
+      unsubEvent()
+    }
   })
 })
 
@@ -336,12 +365,57 @@ describe('builder following and hydra list --json', () => {
     const lenders = lendersOf([pm, spark], ['idle', 'idle'], NOW)
     expect(itemsListed(pm, lenders, liveNamesOf([pm, spark])).items).toEqual(pmRow.items)
   })
+
+  test('turnOf and hydra list --json hide wait_until, meanwhile and woken_at when a hydra fact replaces the turn', async () => {
+    const spark = mk('bw-overridden', 'bwoverridden', {
+      progress: {
+        inFlight: 'waiting', next: 'Confirm ACH job', needsYou: [], at: NOW - 2000, holder: 'me',
+        waitUntil: FRI_945AM, meanwhile: 'following the held wire', wokenAt: TODAY_446PM,
+      },
+    })
+    // Status override (login_required) drops wait fields from turnOf
+    const loginTurn = turnOf(spark, 'login_required')
+    expect(loginTurn.holder).toBe('you')
+    expect(loginTurn).not.toHaveProperty('wait_until')
+    expect(loginTurn).not.toHaveProperty('meanwhile')
+    expect(loginTurn).not.toHaveProperty('woken_at')
+
+    // Pending operator reply override drops wait fields from both turnOf and hydra list --json
+    notePendingReply(spark.sessionId, { chat_id: spark.threadId, message_id: 'm1', user: 'op', operator: 'true' }, NOW)
+    try {
+      const replyTurn = turnOf(spark, 'idle')
+      expect(replyTurn.holder).toBe('me')
+      expect(replyTurn).not.toHaveProperty('wait_until')
+      expect(replyTurn).not.toHaveProperty('meanwhile')
+      expect(replyTurn).not.toHaveProperty('woken_at')
+
+      const res = await handleCLIRequest({ type: 'cli', id: 'list-overridden', command: 'list', params: {} } as any)
+      expect(res.ok).toBe(true)
+      const row = (res.data as any[]).find(r => r.name === 'bwoverridden')
+      expect(row).toBeDefined()
+      expect(row).not.toHaveProperty('wait_until')
+      expect(row).not.toHaveProperty('meanwhile')
+      expect(row).not.toHaveProperty('woken_at')
+    } finally {
+      clearPendingReply(spark.sessionId, spark.threadId)
+    }
+  })
 })
 
 describe('waitClock and waitStatusText timezone formatting', () => {
-  test('omits weekday when same calendar day, includes weekday when not today, omits waitStatusText once passed', () => {
+  test('omits weekday when same calendar day, includes weekday within 7 days, includes date at 7+ days, omits waitStatusText once passed', () => {
     expect(waitClock(TODAY_523PM, NOW, 'America/Los_Angeles')).toBe('5:23 PM')
     expect(waitClock(FRI_945AM, NOW, 'America/Los_Angeles')).toBe('Fri 9:45 AM')
+    // Under 7 days (6d 23h out from Dec 24 4:50 PM PT -> Dec 31 3:50 PM PT): weekday only
+    const under7d = NOW + (7 * 24 - 1) * 60 * 60 * 1000
+    expect(waitClock(under7d, NOW, 'America/Los_Angeles')).toBe('Thu 3:50 PM')
+    // Exactly 7 days out (Dec 31 4:50 PM PT) and farther (Jan 15 9:45 AM PT): includes month + day
+    const exact7d = NOW + 7 * 24 * 60 * 60 * 1000
+    expect(waitClock(exact7d, NOW, 'America/Los_Angeles')).toBe('Thu Dec 31 4:50 PM')
+    const farJan15 = Date.parse('2027-01-15T17:45:00Z')
+    expect(waitClock(farJan15, NOW, 'America/Los_Angeles')).toBe('Fri Jan 15 9:45 AM')
+    expect(waitStatusText(farJan15, TODAY_446PM, NOW, 'America/Los_Angeles')).toBe('⏰ checks again Fri Jan 15 9:45 AM · woken 4:46 PM')
+
     // Same UTC instant (2026-12-25T01:23:00Z) in UTC is Dec 25 (same day as 00:50Z) -> 1:23 AM; in NY is Dec 24 8:23 PM (same day as Dec 24 7:50 PM)
     expect(waitClock(TODAY_523PM, NOW, 'UTC')).toBe('1:23 AM')
     expect(waitClock(TODAY_523PM, NOW, 'America/New_York')).toBe('8:23 PM')
@@ -352,6 +426,50 @@ describe('waitClock and waitStatusText timezone formatting', () => {
     expect(waitStatusText(PAST_400PM, TODAY_446PM, NOW, 'America/Los_Angeles')).toBeUndefined()
     expect(waitStatusText(NOW, TODAY_446PM, NOW, 'America/Los_Angeles')).toBeUndefined()
     expect(waitStatusText(undefined, TODAY_446PM, NOW, 'America/Los_Angeles')).toBeUndefined()
+  })
+
+  test('formatter cache respects daemon TZ changes when no explicit timezone is passed', () => {
+    const prev = { env: process.env.TZ, zone: Intl.DateTimeFormat().resolvedOptions().timeZone }
+    try {
+      process.env.TZ = 'America/Los_Angeles'
+      expect(waitClock(TODAY_523PM, NOW)).toBe('5:23 PM')
+      process.env.TZ = 'America/New_York'
+      expect(waitClock(TODAY_523PM, NOW)).toBe('8:23 PM')
+      process.env.TZ = 'America/Los_Angeles'
+      expect(waitClock(TODAY_523PM, NOW)).toBe('5:23 PM')
+    } finally {
+      process.env.TZ = prev.zone
+      if (prev.env === undefined) delete process.env.TZ
+    }
+  })
+})
+
+describe('heldOf key separation between not_started and held items', () => {
+  test('a not_started item and a held item with the same key do not share an id in heldOf or itemMark', () => {
+    const row = {
+      sessionId: 'sess-1', name: 'pm', url: 'https://chat.test/pm', openLines: true,
+      progress: {
+        inFlight: 'tracking', next: 'watch', needsYou: [], at: NOW - 1000, holder: 'me' as const,
+        overview: {
+          at: NOW - 1000,
+          items: [
+            { key: 'SAME-1', move: 'Active work', holder: 'me' as const, seen: NOW - 5000 },
+            { key: 'SAME-1', move: 'Queued copy', notStarted: true as const, seen: NOW - 4000 },
+          ],
+        },
+      },
+    }
+    const me = heldOf([row], 'me', () => true, NOW)
+    const ns = heldOf([row], 'not_started', () => true, NOW)
+    expect(me.held?.items.map(i => i.text)).toEqual(['Active work'])
+    expect(ns.held?.items.map(i => i.text)).toEqual(['Queued copy'])
+    const meMark = itemMark('sess-1', { key: 'SAME-1', move: 'Active work', holder: 'me', seen: NOW - 5000 })
+    const nsMark = itemMark('sess-1', { key: 'SAME-1', move: 'Queued copy', notStarted: true, seen: NOW - 4000 })
+    expect(meMark).not.toBe(nsMark)
+    expect(me.listed.has(meMark)).toBe(true)
+    expect(me.listed.has(nsMark)).toBe(false)
+    expect(ns.listed.has(nsMark)).toBe(true)
+    expect(ns.listed.has(meMark)).toBe(false)
   })
 })
 

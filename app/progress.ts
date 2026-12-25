@@ -53,15 +53,15 @@ const record = (v: unknown): Record<string, unknown> | undefined => v && typeof 
 /** A markdown link or an autolink inside a move: `[text](url)` or `<https://…>`. */
 const MOVE_LINK = /\[[^\]]*\]\([^)]*\)|<https?:\/\/[^>\s]+>/
 
-/** An ISO 8601 date or date-time string: avoids JS `Date.parse("5")` accepting bare numbers. */
-const ISO_TIME = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i
+/** An ISO 8601 date-time string: requires a time component so date-only values like "2026-12-25" are not read as midnight UTC. */
+const ISO_WAIT_UNTIL = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/i
 
-/** An ISO 8601 timestamp as epoch ms, absent for undefined/null, or `{ ok: false }` for anything else. */
-function parseIso(v: unknown): { ok: true; ms?: number } | { ok: false } {
+/** An ISO 8601 timestamp with time as epoch ms, absent for undefined/null, or `{ ok: false }` for anything else. */
+function parseWaitUntil(v: unknown): { ok: true; ms?: number } | { ok: false } {
   if (v === undefined || v === null) return { ok: true }
   if (typeof v !== 'string') return { ok: false }
   const s = v.trim()
-  if (!ISO_TIME.test(s)) return { ok: false }
+  if (!ISO_WAIT_UNTIL.test(s)) return { ok: false }
   const ms = Date.parse(s)
   return Number.isNaN(ms) ? { ok: false } : { ok: true, ms }
 }
@@ -104,9 +104,9 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
     const rawLinks = it.links === undefined || it.links === null ? [] : Array.isArray(it.links) ? it.links : (badLists++, [])
     if (rawLinks.length > OVERVIEW_LINKS) cutLinks++
     const links = rawLinks.slice(0, OVERVIEW_LINKS).map(l => link(l, dropped)).filter((l): l is string => !!l)
-    const sinceParsed = parseIso(it.since)
-    if (!sinceParsed.ok) badTimes++
-    const waitParsed = parseIso(it.wait_until)
+    const since = it.since === undefined || it.since === null ? NaN : typeof it.since === 'string' ? Date.parse(it.since) : (badTimes++, NaN)
+    if (it.since !== undefined && it.since !== null && Number.isNaN(since) && typeof it.since === 'string') badTimes++
+    const waitParsed = parseWaitUntil(it.wait_until)
     if (!waitParsed.ok) badTimes++
     const meanwhile = clean(it.meanwhile) || undefined
     // A name past ITEM_NAME_MAX refuses the overview, like a missing key: a name is never cut mid-word, and the session is told why.
@@ -120,7 +120,7 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview): { ov
     const stage = readPhase(it.phase)
     if ('why' in stage) return { why: `item ${itemKey}: ${stage.why}` }
     // The same key with the same holder (or not_started), sent again, is the same item: it keeps the time hydra first saw it.
-    const nextItem: SentItem = { key: itemKey, seen: at, ...(short ? { name: short } : {}), ...(label ? { label } : {}), ...(stage.phase ? { phase: stage.phase } : {}), ...(builder ? { builder } : {}), ...(url ? { url } : {}), move, ...(read.act ? { act: read.act } : {}), ...(moveUrl ? { moveUrl } : {}), ...(holder ? { holder } : {}), ...(notStarted ? { notStarted: true as const } : {}), ...(waitParsed.ok && waitParsed.ms !== undefined ? { waitUntil: waitParsed.ms } : {}), ...(meanwhile ? { meanwhile } : {}), ...(sinceParsed.ok && sinceParsed.ms !== undefined ? { since: sinceParsed.ms } : {}), ...(links.length ? { links } : {}) }
+    const nextItem: SentItem = { key: itemKey, seen: at, ...(short ? { name: short } : {}), ...(label ? { label } : {}), ...(stage.phase ? { phase: stage.phase } : {}), ...(builder ? { builder } : {}), ...(url ? { url } : {}), move, ...(read.act ? { act: read.act } : {}), ...(moveUrl ? { moveUrl } : {}), ...(holder ? { holder } : {}), ...(notStarted ? { notStarted: true as const } : {}), ...(waitParsed.ok && waitParsed.ms !== undefined ? { waitUntil: waitParsed.ms } : {}), ...(meanwhile ? { meanwhile } : {}), ...(Number.isNaN(since) ? {} : { since }), ...(links.length ? { links } : {}) }
     const before = prior?.items.find(p => sameItem(p, nextItem))
     if (before) nextItem.seen = before.seen
     items.push(nextItem)
@@ -172,14 +172,14 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   const act = next ? turnAct.act : undefined
   const nextDropped = { n: 0 }
   const nextUrl = link(progress.next_url, nextDropped)
-  const waitParsed = parseIso(progress.wait_until)
+  const waitParsed = parseWaitUntil(progress.wait_until)
   const waitUntil = waitParsed.ok ? waitParsed.ms : undefined
   const meanwhile = clean(progress.meanwhile) || undefined
   // Keeping the exact same wait_until preserves when the session was last woken during this wait; a new or cleared wait starts fresh.
   const wokenAt = waitUntil !== undefined && prior?.waitUntil === waitUntil ? prior.wokenAt : undefined
   let overview = prior?.overview, note = [
     ...(nextDropped.n ? [`next_url dropped: only ${URL_RULE} are kept`] : []),
-    ...(!waitParsed.ok ? ['wait_until dropped: must be ISO 8601'] : []),
+    ...(!waitParsed.ok ? ['wait_until dropped: must be an ISO 8601 timestamp with time'] : []),
   ].join('; '), refused: string | undefined
   if (progress.overview === null) overview = undefined
   else if (progress.overview !== undefined) {

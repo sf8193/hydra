@@ -31,6 +31,7 @@ import { nest, rowCount } from '../shared/home-tree.js'
 import { classicTab } from './home-classic.js'
 import type { ClassicBoard } from '../shared/home-board-classic.js'
 import { nowMs } from '../shared/clock.js'
+import { on } from '../infra/event-bus.js'
 import type { TicketLinks } from '../shared/tickets.js'
 const DEBOUNCE_MS = 2000
 const PERIODIC_REFRESH_MS = 5 * 60 * 1000
@@ -598,6 +599,11 @@ export function refreshDashboard(): void {
 export function refreshDashboardNow(): void {
   if (debounceTimer) clearTimeout(debounceTimer)
   void doUpdate()
+}
+
+/** Subscribe dashboard refreshes to session events (e.g. a waiting session woken by an inbound message). Called by bindDaemon(). */
+export function bindDashboard(): () => void {
+  return on('session:woken', () => refreshDashboard(), 'dashboard: refresh when a waiting session is woken')
 }
 
 /** Periodic fallback refresh — keeps the dashboard fresh even when no session changes occur. daemon.ts starts it once at boot. */

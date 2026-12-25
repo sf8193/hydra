@@ -75,17 +75,16 @@ export const itemsListed = (info: SessionInfo, lenders: readonly TurnLender[], n
   return items.length ? { items: items.map((i): ListedItem => ({ key: i.key, ...(i.name ? { name: i.name } : {}), ...(i.label ? { label: i.label } : {}), ...(i.holder ? { holder: i.holder } : {}), ...(i.notStarted ? { not_started: true as const } : {}), ...(i.heldBy ? { heldBy: i.heldBy } : {}), move: i.move, ...(i.directUrl ?? i.moveUrl ? { move_url: i.directUrl ?? i.moveUrl } : {}), since: i.since ?? i.seen, ...(i.links?.length ? { links: i.links } : {}), ...(i.builder ? { builder: i.builder } : {}), ...(i.waitUntil !== undefined ? { wait_until: new Date(i.waitUntil).toISOString() } : {}), ...(i.meanwhile ? { meanwhile: i.meanwhile } : {}), ...(i.wokenAt !== undefined ? { woken_at: new Date(i.wokenAt).toISOString() } : {}) })) } : {}
 }
 
-/** A session's turn as a script reads it (list_sessions, `hydra list --json`): whose it is (absent: it has not said), the next step, where it is done, what kind of act it is (absent: none sent, or a fact decided the turn), plus wait_until, meanwhile and woken_at when set. Absent entirely for a session with no progress and no fact. */
+/** A session's turn as a script reads it (list_sessions, `hydra list --json`): whose it is (absent: it has not said), the next step, where it is done, what kind of act it is, plus wait_until, meanwhile and woken_at (absent: none sent, or a fact decided the turn). Absent entirely for a session with no progress and no fact. */
 export const turnOf = (info: SessionInfo, status?: HomeStatus): { holder?: EffectiveTurn['holder']; next?: string; next_url?: string; act?: EffectiveTurn['act']; wait_until?: string; meanwhile?: string; woken_at?: string } => {
-  const { holder, next, nextUrl, act } = effectiveTurnOf(info, status)
-  const p = standingProgress(info)
+  const { holder, next, nextUrl, act, waitUntil, meanwhile, wokenAt } = effectiveTurnOf(info, status)
   return {
     ...(holder ? { holder } : {}),
     ...(next !== undefined ? { next } : {}),
     ...(nextUrl ? { next_url: nextUrl } : {}),
     ...(act ? { act } : {}),
-    ...(p?.waitUntil !== undefined ? { wait_until: new Date(p.waitUntil).toISOString() } : {}),
-    ...(p?.meanwhile ? { meanwhile: p.meanwhile } : {}),
-    ...(p?.wokenAt !== undefined ? { woken_at: new Date(p.wokenAt).toISOString() } : {}),
+    ...(waitUntil !== undefined ? { wait_until: new Date(waitUntil).toISOString() } : {}),
+    ...(meanwhile ? { meanwhile } : {}),
+    ...(wokenAt !== undefined ? { woken_at: new Date(wokenAt).toISOString() } : {}),
   }
 }

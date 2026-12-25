@@ -94,15 +94,35 @@ export const isLongWait = (since: number, now: number): boolean => now - since >
  */
 export const waitMark = (since: number, now: number): string | undefined => isLongWait(since, now) ? `⚠ ${Math.floor((now - since) / OLD_NEED_MS)}d` : undefined
 
-/** A clock time in the operator's timezone: "5:23 PM" when on the same calendar day as `now`, else "Fri 9:45 AM". Pure. */
+type WaitFormatters = { day: Intl.DateTimeFormat; time: Intl.DateTimeFormat; weekday: Intl.DateTimeFormat; weekdayDate: Intl.DateTimeFormat }
+const waitFormatters = new Map<string, WaitFormatters>()
+function formattersFor(timeZone?: string): WaitFormatters {
+  const key = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+  let f = waitFormatters.get(key)
+  if (!f) {
+    const tz = { timeZone: key }
+    f = {
+      day: new Intl.DateTimeFormat('en-US', { ...tz, year: 'numeric', month: '2-digit', day: '2-digit' }),
+      time: new Intl.DateTimeFormat('en-US', { ...tz, hour: 'numeric', minute: '2-digit', hour12: true }),
+      weekday: new Intl.DateTimeFormat('en-US', { ...tz, weekday: 'short' }),
+      weekdayDate: new Intl.DateTimeFormat('en-US', { ...tz, weekday: 'short', month: 'short', day: 'numeric' }),
+    }
+    waitFormatters.set(key, f)
+  }
+  return f
+}
+
+/** At or past this horizon (7 days), a bare weekday is ambiguous so the calendar date is included. */
+const FAR_WAIT_MS = 7 * 24 * 60 * 60 * 1000
+
+/** A clock time in the daemon's timezone: "5:23 PM" on the same calendar day as `now`, "Fri 9:45 AM" within 7 days, else "Fri Jan 15 9:45 AM". Pure. */
 export function waitClock(at: number, now: number, timeZone?: string): string {
-  const tz = timeZone ? { timeZone } : {}
-  const day = new Intl.DateTimeFormat('en-US', { ...tz, year: 'numeric', month: '2-digit', day: '2-digit' })
-  const time = new Intl.DateTimeFormat('en-US', { ...tz, hour: 'numeric', minute: '2-digit', hour12: true })
-    .format(new Date(at)).replace(/[\u202f\u00a0]/g, ' ')
-  if (day.format(new Date(at)) === day.format(new Date(now))) return time
-  const weekday = new Intl.DateTimeFormat('en-US', { ...tz, weekday: 'short' }).format(new Date(at))
-  return `${weekday} ${time}`
+  const f = formattersFor(timeZone)
+  const d = new Date(at)
+  const time = f.time.format(d).replace(/[\u202f\u00a0]/g, ' ')
+  if (f.day.format(d) === f.day.format(new Date(now))) return time
+  if (Math.abs(at - now) >= FAR_WAIT_MS) return `${f.weekdayDate.format(d).replace(/,\s*/g, ' ')} ${time}`
+  return `${f.weekday.format(d)} ${time}`
 }
 
 /** The wait status line while `waitUntil` has not passed: "⏰ checks again 5:23 PM", with " · woken 4:46 PM" beside it when known. Undefined once passed or absent. */
@@ -277,11 +297,11 @@ export function needsOf(r: OnYouRow, now?: number): Omit<BoardNeed, 'session'>[]
   return [...items, ...asked, ...status, ...(r.silentSince !== undefined && !items.length && !asked.length && !status.length ? [{ text: 'needs you', label: '⚠ Needs you', since: r.silentSince }] : [])]
 }
 
-/** How a row names one of its needs in `shown` and `listed`: an item by its key, a card by its id, a line by its text. */
-export const needMark = (sessionId: string, n: { key?: string; decision?: string; text: string }): string =>
-  `${sessionId}\n${n.key ?? (n.decision ? `decision:${n.decision}` : n.text)}`
-/** The need an overview item is, as needMark names it: a derived one by its card or its words (needsOf drops its key), a sent one by its key. */
-export const itemMark = (sessionId: string, i: OverviewItem): string => needMark(sessionId, i.derived ? { ...(i.decision ? { decision: i.decision } : {}), text: i.move } : { key: i.key, text: i.move })
+/** How a row names one of its needs in `shown` and `listed`: an item by its key (with `not_started:` prefix for not_started items so they never collide with held items of the same key), a card by its id, a line by its text. */
+export const needMark = (sessionId: string, n: { key?: string; decision?: string; notStarted?: true; text: string }): string =>
+  `${sessionId}\n${n.key ? (n.notStarted ? `not_started:${n.key}` : n.key) : (n.decision ? `decision:${n.decision}` : n.text)}`
+/** The need an overview item is, as needMark names it: a derived one by its card or its words (needsOf drops its key), a sent one by its key (prefixed when not_started). */
+export const itemMark = (sessionId: string, i: OverviewItem): string => needMark(sessionId, i.derived ? { ...(i.decision ? { decision: i.decision } : {}), text: i.move } : { key: i.key, ...(i.notStarted ? { notStarted: true as const } : {}), text: i.move })
 
 /**
  * Whether a need of a session an item took the turn of (turnCarried) is the very need that item says: the session's status or its declared turn of "you",
@@ -392,7 +412,7 @@ export const selfListedKey = (sessionId: string): string => `${sessionId}\n\0sel
 export function heldOf(rows: OnYouRow[], kind: 'me' | 'others' | 'not_started', fits: OnYouFits, now: number, scope?: GroupScope, uncut?: true): { held: BoardHeld | null; listed: Set<string> } {
   if (ownStates(rows, scope)) return { held: null, listed: new Set() }
   const heldBy = (i: OverviewItem) => !i.derived && (kind === 'not_started' ? !!i.notStarted : kind === 'me' ? i.holder === 'me' : typeof i.holder === 'object')
-  const id = (r: Pick<OnYouRow, 'sessionId'>, key: string) => `${r.sessionId}\n${key.toLowerCase()}`
+  const id = (r: Pick<OnYouRow, 'sessionId'>, key: string) => `${r.sessionId}\n${kind === 'not_started' ? 'not_started:' : ''}${key.toLowerCase()}`
   const byName = new Map(rows.map(r => [r.name.toLowerCase(), r]))
   const entryOf = (r: OnYouRow, n: Omit<BoardNeed, 'session'>, holder?: OverviewHolder): BoardNeed => {
     const w = waitMark(n.since, now)
@@ -420,7 +440,7 @@ export function heldOf(rows: OnYouRow[], kind: 'me' | 'others' | 'not_started', 
   const kept = new Set(drawn)
   const listed = new Set<string>()
   for (const r of rows) {
-    for (const i of itemsOf(r).items.filter(heldBy)) if (kept.has(all.get(topOf(id(r, i.key)))!)) listed.add(`${r.sessionId}\n${i.key}`)
+    for (const i of itemsOf(r).items.filter(heldBy)) if (kept.has(all.get(topOf(id(r, i.key)))!)) listed.add(itemMark(r.sessionId, i))
     if (kept.has(all.get(`${r.sessionId}\n\0self`)!)) listed.add(selfListedKey(r.sessionId))
   }
   return { held: { items: drawn, more, pastDay }, listed }

@@ -10,6 +10,7 @@
 
 import { isParentOf, parentSessionOf, registry, threadRegistry, type SessionInfo } from './registry.js'
 import type { Notification } from '../engines/engine-adapter.js'
+import { emit } from '../infra/event-bus.js'
 import { nowMs } from '../shared/clock.js'
 
 export type MessageTally = {
@@ -44,8 +45,12 @@ export function launchCounts(parentId: string | null | undefined, originType: Se
 export function noteReceived(to: SessionInfo, from?: SessionInfo): void {
   to.messageCount = (to.messageCount ?? 0) + 1
   if (to.messageTally && from && isParentOf(from, to)) to.messageTally.fromOwner++
-  // Stamp when hydra last delivered an inbound message to a waiting session (woken_at).
-  if (to.progress?.waitUntil !== undefined) to.progress.wokenAt = nowMs()
+  // Stamp when hydra last delivered an inbound message to a waiting session (woken_at), and notify listeners (board refresh).
+  if (to.progress?.waitUntil !== undefined) {
+    const wokenAt = nowMs()
+    to.progress.wokenAt = wokenAt
+    emit('session:woken', { sessionId: to.sessionId, wokenAt })
+  }
   const thread = threadRegistry.get(to.threadId)
   if (thread) thread.totalMessages++
   registry.debouncedPersist()

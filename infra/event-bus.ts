@@ -22,6 +22,8 @@ export interface EventMap {
   // A session's stored progress was replaced (app/progress.ts applyProgress, its one writer). `was` is the one before: its own, else the turn the thread's last
   // session ended on; absent when there is neither. `items`: those that session left, on the report where this one first speaks of its items (sessions/ended-progress.ts).
   'session:progress-set': { info: SessionInfo; was?: FeedState; items?: FeedState['overview'] }
+  // Hydra delivered an inbound message to a waiting session and stamped `progress.wokenAt` (sessions/message-tally.ts).
+  'session:woken': { sessionId: string; wokenAt: number }
   // A thread was deleted (by `destroy`, or in the chat app with no session left in it), whether or not a session was ever in it: what hangs on the thread (bindings, open decisions, held notices) lets go. `parentChannelId` is known to `destroy`, and to a deletion in the chat app whose thread record or session names its parent.
   'thread:destroyed': { threadId: string; parentChannelId?: string }
   // A session took ownership of its thread (a restricted session's bridge can register before this: its start is verified first).
