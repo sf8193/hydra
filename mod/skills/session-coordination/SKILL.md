@@ -27,7 +27,7 @@ The human is a participant, not an audience for logs. Bring them into the conver
 - Say what you need from them first, then the context they need to answer it.
 - Quote a peer's words, briefly and with attribution, when the exact words matter.
 - Prefer a short digest to a relay: what the sessions found, what is decided, what is open.
-- By default they saw nothing of a send (one with files is still posted in full), so tell them what matters. A message that says `your thread shows: …` means they saw that headline.
+- By default they saw at most a send’s headline (one with files is still posted in full), so tell them what matters. A message that says `your thread shows: …` means they saw that headline.
 
 A coordinator's own thread holds decisions, blockers and results. It does not hold the specialists' working notes.
 
