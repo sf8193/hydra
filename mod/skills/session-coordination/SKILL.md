@@ -7,7 +7,7 @@ description: Use when you are a session that works with other hydra sessions (a 
 
 ## Two ways to talk
 
-- **`send_to_thread`** is session to session. The recipient gets your full text. For a question or a result, their thread and yours show nothing by default (`[threads] session_notes` can add one line of it, never the text); a progress send shows nothing in either.
+- **`send_to_thread`** is session to session. The recipient gets your full text. For a question or a result, their thread and yours each show one line of it, never the text (`[threads] session_notes = "off"` hides it); a progress send shows nothing in either.
 - **`reply`** is you to the human, in your own thread. It is the only way to reach them. You never reach the human through another session's thread.
 
 ## Writing the one line

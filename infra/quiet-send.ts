@@ -10,8 +10,8 @@ import { nowMs } from '../shared/clock.js'
 
 // Session-to-session sends reach the recipient's session in full. What each thread shows instead is `[threads] session_notes`
 // (shared/rolling-notes.ts): under "rolling", one message per thread, rewritten in place, a line per session it talks with (a question is
-// its peer's line until it is answered); under "lines", a subtext line for every question or result (📨 in the recipient's thread,
-// 📤 in the sender's); under "off" (the default), none.
+// its peer's line until it is answered); under "lines" (the default), a subtext line for every question or result (📨 in the recipient's thread,
+// 📤 in the sender's); under "off", none.
 // A progress send shows none: it is the sessions' own traffic, and its lines buried the threads.
 
 /** Past this many characters the recipient gets a file path and the opening lines, not the whole text. */
