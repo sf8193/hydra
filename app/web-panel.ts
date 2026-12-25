@@ -13,12 +13,14 @@ import { type Host, type PaneTarget } from '../shared/host-protocol.js'
 import { parsePrUrl } from '../shared/pr-url.js'
 import type { PanelResponse, ScreenResponse } from '../shared/web-api.js'
 
+/** Why nothing is shown or typed while `id` or main's start time is missing. */
+export const NO_MAIN_TIME = 'tmux did not say when main started'
 const CHECK_STATE: Record<CheckStatusType, string | undefined> = { success: 'checks passed', failure: 'checks failed', pending: 'checks running', unknown: undefined }
 
 /** What runs in a chat: where its terminal is, and what hydra knows of it, asked only by the panel. */
 type Running = {
-  /** The session's id; main's changes each time its tmux session is made again. */
-  id: string
+  /** The session's id; main's changes each time its tmux session is made again, and is absent while tmux won't say when that was. */
+  id?: string
   paused?: boolean
   host: Host
   pane: PaneTarget
@@ -27,12 +29,16 @@ type Running = {
 
 /** Main, which has no record, or the session the thread is bound to while anything of it runs: one starting or not connected included, when its terminal says why. */
 export function running(thread: string): Running | undefined {
-  if (thread === DEFAULT_SESSION_CHANNEL) return mainAlive() ? {
-    id: `main-${mainCreatedAt()}`,
-    host: hosts.local,
-    pane: { tmuxName: mainTmux(), exact: true },
-    facts: () => ({ watcher: 'main', startedAt: mainCreatedAt(), memory: claudeEngine.usage(mainSubject())?.percent }),
-  } : undefined
+  if (thread === DEFAULT_SESSION_CHANNEL) {
+    if (!mainAlive()) return undefined
+    const created = mainCreatedAt()
+    return {
+      id: created === undefined ? undefined : `main-${created}`,
+      host: hosts.local,
+      pane: { tmuxName: mainTmux(), exact: true },
+      facts: () => ({ watcher: 'main', startedAt: created, memory: claudeEngine.usage(mainSubject())?.percent }),
+    }
+  }
   const s = liveOccupant(thread)
   if (!s) return undefined
   const engine = resolveEngine(s.engine)
@@ -57,7 +63,7 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
   if (!at) return undefined
   const { watcher, startedAt, memory, artifacts = [], contextLinks = [] } = at.facts()
   // Every link: one left out without a word looks like it does not exist.
-  if (startedAt === undefined) return { unread: 'tmux did not say when main started' }
+  if (startedAt === undefined) return { unread: NO_MAIN_TIME }
   const links = boardLinks({ watches: getWatchesBySession(watcher), artifacts, contextLinks, max: Infinity })
   return {
     startedAt,
@@ -75,6 +81,7 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
 export async function screenOf(thread: string): Promise<ScreenResponse | { unread: string } | undefined> {
   const at = running(thread)
   if (!at) return undefined
+  if (at.id === undefined) return { unread: NO_MAIN_TIME }
   try {
     // Not the engine's surface(): that one may start a terminal, and this is read once a second.
     return { text: await at.host.screen(at.pane, { ansi: true }), session: at.id }

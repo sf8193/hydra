@@ -1,5 +1,6 @@
 // The two reads of the panel beside a web chat.
 import { afterAll, afterEach, expect, spyOn, test } from 'bun:test'
+import { typeKeys } from '../../app/session-keys.js'
 import { panelOf, screenOf } from '../../app/web-panel.js'
 import { liveDeps, startWebServer } from '../../app/web-server.js'
 import { _setWatchForTesting, unwatchBySession } from '../../connectors/github/pr-watch.js'
@@ -78,6 +79,16 @@ test('a Codex session is read from its chat window, and main\'s chat reads main'
     expect(panelOf(DEFAULT_SESSION_CHANNEL)).toMatchObject({ startedAt: 7000, links: [] })
   } finally { alive.mockRestore(); tmux.restore() }
   expect(screen.mock.calls.map(c => c[0])).toEqual([{ tmuxName: 'wp', window: 'hydra-chat', exact: true }, { tmuxName: mainTmux(), exact: true }])
+})
+
+// Guards: a slow tmux made main's id `main-undefined`, which refused its keys as a replaced session and could match the next main.
+test('while tmux won\'t say when main started, its screen is unread and its keys are refused for that reason', async () => {
+  const alive = spyOn(claudeEngine, 'liveness').mockReturnValue('alive'), tmux = withFakeTmux()
+  tmux.fail('display-message')
+  try {
+    expect(await screenOf(DEFAULT_SESSION_CHANNEL)).toEqual({ unread: 'tmux did not say when main started' })
+    expect(await typeKeys(DEFAULT_SESSION_CHANNEL, { session: 'main-undefined', text: 'y' })).toBe('tmux did not say when main started, so nothing was typed')
+  } finally { alive.mockRestore(); tmux.restore() }
 })
 
 // Guards: with only `goat-2` running, the screen of `goat` showed goat-2's terminal.

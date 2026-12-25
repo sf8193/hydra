@@ -9,7 +9,7 @@ import type { InteractAction } from '../shared/host-protocol.js'
 import type { KeyName, KeysRequest } from '../shared/web-api.js'
 import { resolveTmuxKey, TMUX_KEY_MAP } from './command-patterns.js'
 import { handlePeekIntercept } from './commands/thread.js'
-import { running } from './web-panel.js'
+import { NO_MAIN_TIME, running } from './web-panel.js'
 
 /** Runs `keys <raw>` for the thread's session; undefined when there is nothing to type, and the message is an ordinary one. */
 export function keysCommand(msg: InboundMessage, info: SessionInfo, raw: string): Promise<void> | undefined {
@@ -93,6 +93,7 @@ function action(req: KeysRequest): InteractAction | { refused: string } {
 /** Types the page's keys into the session whose screen it showed, with no Enter added; a string says why it did not, or may not have. */
 export async function typeKeys(thread: string, req: KeysRequest): Promise<string | undefined> {
   const at = running(thread)
+  if (at && at.id === undefined) return `${NO_MAIN_TIME}, so nothing was typed`
   if (!at || at.id !== req.session) return 'that session is no longer the one running here, so nothing was typed'
   if (at.paused) return 'the session is paused, so nothing was typed'
   const what = action(req)
