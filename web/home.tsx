@@ -12,7 +12,7 @@ export function Home({ rows, every, rowless, unread, open, fold, folded, start }
   /** Folded or not: what the box searches. */
   every: Row[]
   /** Needs no row holds. */
-  rowless: Rowless[]
+  rowless: (Rowless & { /** Opens its chat, when hydra still has one. */ open?: () => void })[]
   /** The board's sessions that got no row: idle over a day, and past its limit. */
   unread: Pick<HomeBoard, 'longIdle' | 'more'> | undefined
   open: (row: Row) => void; fold: (row: Row) => void
@@ -72,13 +72,16 @@ export function Home({ rows, every, rowless, unread, open, fold, folded, start }
         </div>
       })}
     </div>
-    {rowless.map(n => <div class="item" key={`${n.session?.name} ${n.text}`}>
-      <div class="line"><span class="tog" /><div class="open">
-        <span class="nm"><b>{n.session?.name ?? 'hydra'}</b></span>
-        <span class="job"><span>{n.work}</span></span>
-        <span class="need" data-s="you"><i class="dot" data-s="you" /><span><span class="vh">Needs you: </span>{n.text}</span></span>
-      </div><span class="chev" aria-hidden="true" /></div>
-    </div>)}
+    {rowless.map(n => {
+      const Line = n.open ? 'button' : 'div'
+      return <div class="item" key={`${n.session?.name} ${n.text}`}>
+        <div class="line"><span class="tog" /><Line class="open" onClick={n.open}>
+          <span class="nm"><b>{n.session?.name ?? 'hydra'}</b></span>
+          <span class="job"><span>{n.work}</span></span>
+          <span class="need" data-s="you"><i class="dot" data-s="you" /><span><span class="vh">Needs you: </span>{n.text}</span></span>
+        </Line><span class="chev" aria-hidden="true" /></div>
+      </div>
+    })}
     {!!unread?.longIdle.length && <p class="mute sm none">Idle over a day: {unread.longIdle.map(s => s.name).join(', ')}</p>}
     {!!unread?.more && <p class="mute sm none">{unread.more} more sessions are not shown.</p>}
     {query && !shown.length && <p class="mute none">No session matches. Press Enter to start this as a new one.</p>}

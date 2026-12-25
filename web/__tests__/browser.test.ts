@@ -154,6 +154,14 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until(`${log}.textContent.includes('Not sent: it is too long')`)
   }, 20_000)
 
+  // Guards: a crashed session's question being a dead end.
+  test('opens the chat of a need that has no session row', async () => {
+    await click('.tab .t', 'Home')
+    await until(`!!document.querySelector('.list')`)
+    await click('button.open', 'birch crashed')
+    await until(`location.hash === '#/s/web-birch' && document.querySelector('h1')?.textContent === 'birch'`)
+  }, 20_000)
+
   // Guards: hidden tabs holding every connection the browser has to hydra.
   test('gives the stream up while hidden and takes it again when shown', async () => {
     const hide = (hidden: boolean) => js(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event('visibilitychange'))`)

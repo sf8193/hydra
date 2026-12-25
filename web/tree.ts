@@ -20,9 +20,8 @@ const WORDS: Record<HomeStatus, string> = {
   usage_limit: 'Usage limit', plan_mode: 'Plan mode', resume_prompt: 'Resume prompt', unknown_dialog: 'Stuck on a dialog',
 }
 
-/** The session a need is of. By id: names are reused, and on the web every address is empty. */
-export const needSession = (need: BoardNeed): string | undefined => (need.session as { sessionId?: string } | undefined)?.sessionId
-const isOf = (need: BoardNeed, s: BoardSession) => needSession(need) === s.sessionId
+/** By id: names are reused, and on the web every address is empty. */
+const isOf = (need: BoardNeed, s: BoardSession) => need.session?.sessionId === s.sessionId
 
 function needOf(board: HomeBoard, s: BoardSession): string | undefined {
   const own = s.progress?.self

@@ -150,13 +150,19 @@ function App() {
   // A folded parent hides rows from the lists, not from the counts or an open chat.
   const all = data ? everyRow(data.board) : []
   const threadOf = (r: Row) => data!.threads[r.s.sessionId]
-  const openRow = (r: Row) => { const id = threadOf(r); if (id) go(`/s/${encodeURIComponent(id)}`) }
+  const openThread = (id: string) => go(`/s/${encodeURIComponent(id)}`)
+  const openRow = (r: Row) => { const id = threadOf(r); if (id) openThread(id) }
   const fold = (r: Row) => setFolded(was => { const next = new Set(was); if (!next.delete(r.s.sessionId)) next.add(r.s.sessionId); return next })
   const cur = all.find(r => threadOf(r) === thread)
   const main = data?.mainThread
-  const name = cur?.s.name ?? (thread === main ? 'main' : 'session')
   const owed = data ? waiting(data.board) : { rows: [], rowless: [] }
   const asks = owed.rows.length + owed.rowless.length
+  const rowless = owed.rowless.map(n => {
+    const id = n.session && data!.threads[n.session.sessionId]
+    return { ...n, id, open: id ? () => openThread(id) : undefined }
+  })
+  // A session with no row (it crashed) is still called by its name.
+  const name = cur?.s.name ?? (thread === main ? 'main' : rowless.find(n => n.id === thread)?.session?.name ?? 'session')
   const kin = cur ? [
     ...all.filter(r => r.s === cur.parent).map(r => ['Parent', r] as const),
     ...all.filter(r => r.parent === cur.s).map((r, i) => [i ? '' : cur.kids > 1 ? 'Children' : 'Child', r] as const),
@@ -179,7 +185,7 @@ function App() {
         </div>
       </div>
       : tab !== 'home' ? <div class="page"><p class="mute">{TABS.find(t => t[0] === tab)![1]} comes in a later step.</p></div>
-      : <Home rows={tree} every={all} rowless={owed.rowless} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start} />}
+      : <Home rows={tree} every={all} rowless={rowless} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start} />}
     </main>
   </div>
 }
