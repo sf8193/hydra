@@ -161,6 +161,13 @@ export async function endForFreshStart(info: SessionInfo): Promise<boolean> {
   return true
 }
 
+/**
+ * Appended to automatic handoff asks and converge nudges: a finished session that never set a phase can mark itself
+ * complete instead of writing a letter and spawning an idle successor. Never sent on an operator-typed `handoff`.
+ */
+export const FINISHED_SESSION_ESCAPE =
+  'If your work is finished and nothing is pending (no open asks, no report owed), call set_progress with phase "complete" and stop — do not write a letter or hand off.'
+
 export function handoffRequest(artifact: string, requester: string | undefined, note?: string): string {
   return [
     requester ? `[system] ${requester} asked you to hand off this thread to a fresh session.` : `[system] hydra is handing this thread off to a fresh session automatically.`,
@@ -189,9 +196,10 @@ export function requestHandoff(info: SessionInfo, { channelId, msgId, threadId, 
     artifact, session: info.tmuxName, requester: requester ?? 'hydra', model: selection?.model ?? '', note: note ?? '',
     cwd: sessionDir(info) ?? '', worktree: info.worktree?.path ?? '', branch: info.worktree?.branch ?? '', label: info.label ?? '',
   }
+  const body = readHandoffTemplate('departing', vars) ?? handoffRequest(artifact, requester, note)
   transport.sendOrQueue(info.sessionId, {
     type: 'notification',
-    content: readHandoffTemplate('departing', vars) ?? handoffRequest(artifact, requester, note),
+    content: requester ? body : `${body}\n${FINISHED_SESSION_ESCAPE}`,
     meta: { chat_id: threadId, message_id: msgId ?? '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
   })
   if (msgId) void gateway.react(channelId, msgId, '🤝').catch(() => {})

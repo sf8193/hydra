@@ -6,7 +6,7 @@ import { transport } from '../sessions/bridge-transport.js'
 import { isSessionWorking } from '../sessions/session-activity.js'
 import { getProtocolContext } from './protocol-runner.js'
 import { pendingPermissions } from './permission.js'
-import { requestHandoff } from './session-lifecycle.js'
+import { FINISHED_SESSION_ESCAPE, requestHandoff } from './session-lifecycle.js'
 import { readHandoffTemplate } from './handoff-templates.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { declaredSpecialist, handoffProtocolOf, type HandoffProtocol } from '../config/types.js'
@@ -14,6 +14,7 @@ import { specialistOf } from '../sessions/specialists.js'
 import { killAndRespawn, NotReplaced } from './specialist-deliver.js'
 import { safeSend } from '../infra/util.js'
 import { CACHE_HANDOFF_LINE, FULL_HANDOFF_DEFAULT_LINE } from '../shared/context-lines.js'
+import { isCompletePhase } from '../shared/phases.js'
 import { engineProfile } from '../shared/engines/index.js'
 import { nowMs } from '../shared/clock.js'
 
@@ -57,11 +58,21 @@ function fullHandoffLine(info: SessionInfo): { pct: number; on: boolean } {
   return own !== undefined ? { pct: own, on: true } : { pct: envPercent('AUTO_HANDOFF_FULL_PCT', FULL_HANDOFF_DEFAULT_LINE), on: autoHandoffOn('FULL') }
 }
 
+/**
+ * Whether this session's own progress says its work is complete: every phase track is `complete`, `needs_you` is empty,
+ * and it owes no parent report. A finished session has nothing for a letter handoff successor to pick up.
+ */
+export function isSessionComplete(info: SessionInfo): boolean {
+  const p = info.progress
+  return !!p && isCompletePhase(p.phase) && p.needsYou.length === 0 && info.reportOwedSince === undefined
+}
+
 /** For the context alert: what hydra will do on its own for this session, as one sentence, or '' when nothing automatic is on. */
 export function automaticHandoffSentence(info: SessionInfo): string {
   const line = fullHandoffLine(info)
   const protocol = handoffProtocolFor(info)
   if (!line.on || !canBeReplaced(info, protocol)) return ''
+  if (protocol === 'letter' && isSessionComplete(info)) return ''
   return protocol === 'kill_and_respawn'
     ? `At ${line.pct}% hydra restarts it fresh once it is idle (no letter, the conversation is not continued).`
     : `At ${line.pct}% hydra asks it to hand off once it is idle.`
@@ -100,8 +111,8 @@ function askHandoff(info: SessionInfo): void {
   if (envPercent('AUTO_CONVERGE_PCT') !== undefined) askedThisClimb.add(info.sessionId)  // only the nudge reads or clears it
   setTimeout(() => {
     // A handed-off session has left the registry; a newer request (a manual `handoff`) owns the session now; a session that wrote its letter is already on its way;
-    // one that was messaged or called a hydra tool since the ask is not ignoring it.
-    if (registry.get(info.sessionId) !== info || info.handoffArtifact !== letter || Bun.file(letter).size > 0 || info.lastActive > askedAt || !canAskHandoff(info)) return
+    // one that marked itself complete has nothing to hand off; one that was messaged or called a hydra tool since the ask is not ignoring it.
+    if (registry.get(info.sessionId) !== info || info.handoffArtifact !== letter || Bun.file(letter).size > 0 || info.lastActive > askedAt || isSessionComplete(info) || !canAskHandoff(info)) return
     try { ask() } catch (err) { process.stderr.write(`daemon: auto-handoff retry failed for ${info.tmuxName}: ${err}\n`) }
   }, HANDOFF_RETRY_MS)
 }
@@ -134,13 +145,15 @@ function replace(info: SessionInfo, protocol: HandoffProtocol, pct: number, line
 
 function cacheHandoff(info: SessionInfo, pct: number, now: number): void {
   if (!autoHandoffOn('CACHE') || Number.isNaN(pct)) return
-  // Below the threshold, re-arm: a later climb past it asks again.
-  if (pct < CACHE_HANDOFF_LINE) { cacheHandoffAsked.delete(info.sessionId); idleSince.delete(info.sessionId); return }
+  const protocol = handoffProtocolFor(info)
+  // Below the threshold, or finished under a letter protocol: re-arm so taking new work (or a later climb) applies on the next poll.
+  if (pct < CACHE_HANDOFF_LINE || (protocol === 'letter' && isSessionComplete(info))) {
+    cacheHandoffAsked.delete(info.sessionId); idleSince.delete(info.sessionId); return
+  }
   if (cacheHandoffAsked.has(info.sessionId) || !engineProfile(info.engine).hasHourPromptCache) return
   if (isSessionWorking(info)) { idleSince.delete(info.sessionId); return }
   const since = idleSince.get(info.sessionId) ?? idleSince.set(info.sessionId, now).get(info.sessionId)!
   const idleMs = now - Math.max(info.lastActive, since)
-  const protocol = handoffProtocolFor(info)
   if (idleMs < CACHE_HANDOFF_IDLE_MS || !canAskHandoff(info, protocol)) return  // the cheap clock first: canAskHandoff can run a tmux call
   process.stderr.write(`daemon: cache handoff: ${info.tmuxName} at ${pct}%, idle ${Math.round(idleMs / 60_000)}m\n`)
   replace(info, protocol, pct, 'cache')
@@ -152,8 +165,8 @@ function cacheHandoff(info: SessionInfo, pct: number, now: number): void {
 function fullHandoff(info: SessionInfo, pct: number): void {
   const line = fullHandoffLine(info)
   if (!line.on || Number.isNaN(pct)) return
-  if (pct < line.pct) { fullHandoffAsked.delete(info.sessionId); return }
   const protocol = handoffProtocolFor(info)
+  if (pct < line.pct || (protocol === 'letter' && isSessionComplete(info))) { fullHandoffAsked.delete(info.sessionId); return }
   if (fullHandoffAsked.has(info.sessionId) || !canAskHandoff(info, protocol)) return
   if (protocol === 'letter') process.stderr.write(`daemon: full handoff: ${info.tmuxName} at ${pct}%\n`)
   replace(info, protocol, pct, 'full')
@@ -172,17 +185,18 @@ function convergeThen(info: SessionInfo, pct: number, line: { pct: number; on: b
 function convergeNudge(info: SessionInfo, pct: number, now: number): void {
   const at = envPercent('AUTO_CONVERGE_PCT')
   if (at === undefined || Number.isNaN(pct)) return
-  if (pct < at) { convergeTold.delete(info.sessionId); askedThisClimb.delete(info.sessionId); return }
+  if (pct < at || isSessionComplete(info)) { convergeTold.delete(info.sessionId); askedThisClimb.delete(info.sessionId); return }
   if (askedThisClimb.has(info.sessionId) || convergeTold.has(info.sessionId)) return
   // Only a session that writes a letter has anything to converge toward: a kill_and_respawn successor reads no letter.
   if (!canHandOff(info) || handoffProtocolFor(info) !== 'letter' || !transport.has(info.sessionId) || getProtocolContext(info.sessionId)) return
   const line = fullHandoffLine(info)
   const then = convergeThen(info, pct, line)
   process.stderr.write(`daemon: converge nudge: ${info.tmuxName} at ${pct}%\n`)
+  const body = readHandoffTemplate('converge', { pct: String(pct), full: line.on ? String(line.pct) : '', then, session: info.tmuxName })
+    ?? `[system] You are at ${pct}% context. Start converging toward a handoff: finish or park side work, and write what you've learned where your successor will read it. ${then}`
   transport.sendOrQueue(info.sessionId, {
     type: 'notification',
-    content: readHandoffTemplate('converge', { pct: String(pct), full: line.on ? String(line.pct) : '', then, session: info.tmuxName })
-      ?? `[system] You are at ${pct}% context. Start converging toward a handoff: finish or park side work, and write what you've learned where your successor will read it. ${then}`,
+    content: `${body}\n${FINISHED_SESSION_ESCAPE}`,
     meta: { chat_id: info.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date(now).toISOString() },
   })
   convergeTold.add(info.sessionId)

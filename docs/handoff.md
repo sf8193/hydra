@@ -30,6 +30,8 @@ The lines live in `shared/context-lines.ts`.
 
 Off by default. Set in the state dir's `.env` (a change takes a restart); a percent is a whole number 1 to 99. Only a session owner with a connected bridge, no protocol run and no pending permission is asked, and a request unanswered after 3 minutes is repeated once.
 
+A session whose own progress is complete (every phase track is `complete`, `needs_you` is empty, and it owes no report) is skipped by the converge nudge and automatic letter handoffs so hydra does not spawn an idle successor; once its phase moves off `complete`, all three apply again on the next poll. Automatic handoff asks and converge nudges also tell a finished session to set `phase` `"complete"` and stop rather than write a letter, and the 3-minute retry skips a session that does. Specialists on `handoff_protocol = "kill_and_respawn"` still restart fresh at their line (they are standing roles with no letter ceremony), and an operator-typed `handoff` always goes ahead.
+
 - `AUTO_CONVERGE_PCT=<percent>`: at that context a session is told once to finish or park side work and write down what it learned. It is told again after its context drops below the line and climbs back.
 - `AUTO_HANDOFF_FULL=1` (line `AUTO_HANDOFF_FULL_PCT`, default 85) asks an idle session to hand off exactly as if `handoff` had been typed. One specialist can set its own line with `handoff_at_pct`, applied within 5 minutes of a `hydra.toml` edit.
 - A specialist's `handoff_protocol` says what happens at a line: `"letter"` (the default) asks for a handoff letter; `"kill_and_respawn"` ends an idle session and refills the specialist in the same thread from its kickoff, with no letter, and marks the old conversation so nothing resumes it.
