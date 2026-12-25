@@ -43,9 +43,14 @@ describe('claude activity', () => {
     const more = ['curl -d \'{"password":"abc"}\' u', 'curl -H "Authorization: ApiKey abc" redis://:pw@host https://abc@github.com', 'curl -H "PRIVATE-TOKEN: abc" u', '# only a comment']
     expect(read([said(0), ...more.map((c, i) => bash(1, `m${i}`, c))])[0]!.did).toEqual(['curl -d \'{"password":…}\' u', 'curl -H "Authorization: ApiKey …" redis://…@host https://…@github.com', 'curl -H "PRIVATE-TOKEN: …" u', 'Ran a command'])
     expect(read([said(0), bash(1, 't', 'x', 'Check token: expiry')])[0]!.did).toEqual(['Check token: expiry'])
-    const started = performance.now()
-    read([said(0), bash(1, 'big', `${'a'.repeat(100_000)} ${'-'.repeat(100_000)}`)])
-    expect(performance.now() - started).toBeLessThan(2000)   // the patterns once took minutes on one long word
+    const long = `TOKEN="abc ${'x'.repeat(3000)}" Bearer${' '.repeat(200_000)}`
+    for (const step of [bash(1, 'big', long), bash(1, 'big', 'x', long)]) {
+      const started = performance.now()
+      const line = read([said(0), step])[0]!.did[0]!
+      expect(performance.now() - started).toBeLessThan(50)   // a pattern over the whole text blocked the daemon for seconds
+      expect(line).toStartWith('TOKEN=…')
+    }
+    expect(read([said(0), bash(1, 'long', 'x', 'y'.repeat(300))])[0]!.did[0]).toHaveLength(200)
     const bare = ['curl -H "x-api-key: abc" -u me:pw postgres://u:pw@host', 'gh auth login --with-token <<< ghp_abcdefgh1', 'echo sk-abcdefgh123 github_pat_1 xoxb-1 AKIAABCDEFGHIJKL', '# the key\n\ncurl u \\\n  -s']
     expect(read([said(0), ...bare.map((c, i) => bash(1, `b${i}`, c))])[0]!.did).toEqual(['curl -H "x-api-key: …" -u … postgres://…@host', 'gh auth login --with-token <<< …', 'echo … … … …', 'curl u'])
     const did = read(lines)[0]!.did

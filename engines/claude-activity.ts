@@ -6,13 +6,16 @@ import type { Activity } from '../shared/web-api.js'
 
 const MAX_STEPS = 40
 const MAX_COMMAND = 80
+const MAX_LINE = 200
+/** No pattern sees more of a text than this: several are quadratic on a long run of one character. */
+const MAX_SCANNED = 2000
 const HYDRA = `mcp__${BRIDGE_MCP_SERVER_KEY.replaceAll(':', '_')}__`
 /** Hydra's own tools that are the chat itself or housekeeping: not work. */
 const NOT_WORK = new Set(['reply', 'edit_message', 'delete_message', 'react', 'set_description', 'set_progress', 'fetch_messages'])
 
 // What follows one of these names looks like a secret. The name stays, so the line still says what was done.
-// No unbounded repeat leads a pattern: on one long word that takes the daemon minutes.
-const NAMED = /((?:TOKEN|KEY|SECRET|PASSWORD)=|--[\w-]{0,40}(?:token|password|secret|key)(?:=|\s+)(?:<<<\s*)?|(?:api-key|-token):\s*|(?:password|token|secret|key)\\?["']\s*:\s*|Authorization:\s*(?:[A-Za-z]+\s+)?|Bearer\s+|(?:-u|--user)\s+(?=[^\s:]+:))("[^"]*"|'[^']*'|[^\s"']+)/gi
+// A quoted value may have lost its closing quote to MAX_SCANNED.
+const NAMED = /((?:TOKEN|KEY|SECRET|PASSWORD)=|--[\w-]{0,40}(?:token|password|secret|key)(?:=|\s+)(?:<<<\s*)?|(?:api-key|-token):\s*|(?:password|token|secret|key)\\?["']\s*:\s*|Authorization:\s*(?:[A-Za-z]+\s+)?|Bearer\s+|(?:-u|--user)\s+(?=[^\s:]+:))("[^"]*"?|'[^']*'?|[^\s"']+)/gi
 /** A password in an address, and tokens known by how they start. */
 const BARE = /(?<=:\/\/)[^/\s"'@]+(?=@)|\b(?:sk-[\w-]{8,}|gh[pousr]_\w{8,}|github_pat_\w+|xox[a-z]-[\w-]+|AKIA[0-9A-Z]{12,})/g
 const hide = (text: string): string => text.replace(NAMED, '$1…').replace(BARE, '…')
@@ -23,11 +26,11 @@ type Input = Record<string, unknown>
 /** Steps with one `key` in a row are one line; `file` is the path a read or a change counts. */
 export type Step = { key: string; line: string; file?: string; failed?: true }
 
-const word = (value: unknown): string => (typeof value === 'string' ? hide(value) : '')
+const word = (value: unknown): string => (typeof value === 'string' ? hide(value.slice(0, MAX_SCANNED)) : '')
 
 /** One tool call as a line, from its name and its safest field; null for what is not work. */
 export function stepOf(name: string, input: Input): Step | null {
-  const said = (line: string): Step => ({ key: line, line })
+  const said = (text: string): Step => { const line = text.slice(0, MAX_LINE); return { key: line, line } }
   const fileStep = (verb: 'Read' | 'Changed'): Step => {
     const file = word(input.file_path)
     return { key: verb, line: `${verb} ${basename(file)}`, file }
