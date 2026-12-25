@@ -737,6 +737,7 @@ export function recordAndAnnounceSpawn(params: {
       // its lineage (who could destroy it anyway); a spawn into it by anyone else (main, the operator) does not.
       continuesThread: (!!opts?.existingThreadId && !rehomedFrom) || ownerSpawnsInto,
     })
+    if (rehomedFrom) threadRegistry.markEndSeen(rehomedFrom)   // its successor sits in another thread, so no newer entry there takes its crash off the board
   }
 
   // A quiet start (a private protocol helper, a relaunch for the tools) announces nothing: no spawn line, no change to the thread's title.

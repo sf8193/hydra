@@ -310,6 +310,8 @@ export interface EngineAdapter {
   // Ensure the interactive surface exists (Codex may recreate its tmux container
   // and TUI), then return its tmux target, or null when it's unavailable.
   surface(info: SessionInfo): string | null
+  /** The tmux window the session's terminal is in; absent: the session's own. */
+  readonly window?: string
   sendKeys(info: SessionInfo, keys: string, opts?: { raw?: boolean; trailingKey?: string }): Promise<{ queued: boolean }>
   interrupt(info: SessionInfo): Promise<void>
 

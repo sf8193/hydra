@@ -764,10 +764,10 @@ export class ThreadRegistry {
   }
 
   // The durable record a later resume reads; killSession drops the registry entry.
-  closeHistoryEntry(threadId: string, info: SessionInfo, ended?: SessionEnd): void {
+  closeHistoryEntry(threadId: string, info: SessionInfo, ended?: SessionEnd, goesOn?: boolean): void {
     const thread = this.threads.get(threadId); if (!thread) return
     const entry = thread.sessionHistory.find(h => h.sessionId === info.sessionId && !h.endedAt)
-    if (entry) this.closeEntry(entry, info, nowMs(), ended); else if (ended !== 'died from crash') seeEnd(thread.sessionHistory.findLast(h => h.sessionId === info.sessionId))   // any close that is not a crash of a record whose crash is already on the board: the operator has dealt with it
+    if (entry) this.closeEntry(entry, info, nowMs(), ended); else if (ended !== 'died from crash' && !goesOn) seeEnd(thread.sessionHistory.findLast(h => h.sessionId === info.sessionId))   // closing a crashed record again, not as a crash, means the operator has dealt with it, unless the thread goes on: and this close leaves the crash unseen
     this.persist()
   }
 

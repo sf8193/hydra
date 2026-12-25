@@ -12,7 +12,7 @@ import { preHandoffTask } from '../hooks.js'
 import { INBOX_DIR, SOCK_PATH, STATE_DIR } from '../config.js'
 import { discardInboxFiles, prepareConfinedInbox, writeInboxFile } from '../confined-inbox.js'
 import { spillIfLong } from '../quiet-send.js'
-import { exactSession, tmuxAsync, tmuxCreateSession, tmuxLiveness, tmuxTimedOut } from '../tmux.js'
+import { exactSession, tmuxAsync, tmuxCreateSession, tmuxLiveness, tmuxTimedOut, exactSessionPane } from '../tmux.js'
 import { adoptedKeepReason, checkUnpushedCommits, linkedWorktreeAt, processCwds, reattachWorktree, workAtRisk } from '../worktree-manager.js'
 import { vitalsSnapshot } from '../vitals-snapshot.js'
 import type { VitalsSnapshot } from '../../shared/vitals-types.js'
@@ -97,7 +97,7 @@ export class LocalHost implements Host {
 
   /** A pane's text as tmux prints it (callers trim); `lines` unset or 0 is the visible screen. Rejects when tmux fails or does not answer in time. */
   screen(target: PaneTarget, opts: ScreenOpts = {}): Promise<string> {
-    const pane = paneName(target)
+    const pane = opts.exact ? exactSessionPane(target.tmuxName) + (target.window ?? '') : paneName(target)   // tmux matches a bare name by prefix
     return tmuxAsync(
       ['capture-pane', '-t', pane, ...(opts.ansi ? ['-e'] : []), '-p', ...(opts.joinWrapped ? ['-J'] : []), ...(opts.lines ? ['-S', `-${opts.lines}`] : [])],
       SCREEN_TIMEOUT_MS,

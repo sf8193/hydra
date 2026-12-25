@@ -101,7 +101,7 @@ const exitedWithStatus = (err: unknown): boolean => typeof (err as { status?: un
 // A session named exactly this: a bare `-t name` also matches a session whose name only starts with it.
 // display-message needs the trailing colon; `-t =name` there prints nothing, even for no such session.
 export const exactSession = (name: string) => `=${name}`
-const exactSessionPane = (name: string) => `=${name}:`
+export const exactSessionPane = (name: string) => `=${name}:`
 
 /** A session as tmux reports it: `dead` only when tmux answered that it isn't there (see tmuxSync's `ignoreHold`). */
 export function tmuxSessionState(name: string, opts: { ignoreHold?: boolean } = {}): 'alive' | 'dead' | 'not responding' {

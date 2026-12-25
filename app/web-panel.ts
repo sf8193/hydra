@@ -1,0 +1,78 @@
+// The panel beside a web chat: what hydra knows of the chat's running session, and its terminal. Read-only.
+
+import { getWatchesBySession } from '../connectors/github/pr-watch.js'
+import type { CheckStatusType } from '../connectors/github/pr-checks.js'
+import { boardLinks } from '../infra/artifacts.js'
+import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
+import { hosts } from '../infra/host/pool.js'
+import { claudeEngine, resolveEngine } from '../sessions/engine-instances.js'
+import { mainAlive, mainCreatedAt, mainSubject, mainTmux } from '../sessions/main.js'
+import { threadRegistry } from '../sessions/registry.js'
+import { liveOccupant } from '../sessions/session-reachability.js'
+import { type Host, type PaneTarget } from '../shared/host-protocol.js'
+import { parsePrUrl } from '../shared/pr-url.js'
+import type { PanelResponse, ScreenResponse } from '../shared/web-api.js'
+
+const CHECK_STATE: Record<CheckStatusType, string | undefined> = { success: 'checks passed', failure: 'checks failed', pending: 'checks running', unknown: undefined }
+
+/** What runs in a chat: where its terminal is, and what hydra knows of it, asked only by the panel. */
+type Running = {
+  host: Host
+  pane: PaneTarget
+  facts(): { sessionId: string; startedAt?: number; memory?: number; artifacts?: string[]; contextLinks?: string[] }
+}
+
+/** Main, which has no record, or the session the thread is bound to while anything of it runs: one starting or not connected included, when its terminal says why. */
+function running(thread: string): Running | undefined {
+  if (thread === DEFAULT_SESSION_CHANNEL) return mainAlive() ? {
+    host: hosts.local,
+    pane: { tmuxName: mainTmux() },
+    facts: () => ({ sessionId: 'main', startedAt: mainCreatedAt(), memory: claudeEngine.usage(mainSubject())?.percent }),
+  } : undefined
+  const s = liveOccupant(thread)
+  if (!s) return undefined
+  const engine = resolveEngine(s.engine)
+  return {
+    host: hosts.of(s),
+    pane: { tmuxName: s.tmuxName, window: engine.window },
+    facts: () => ({
+      sessionId: s.sessionId,
+      startedAt: threadRegistry.get(thread)?.sessionHistory[0]?.startedAt ?? s.createdAt,
+      // usage() reads this machine's tmux, synchronously: not asked of a session on another one.
+      memory: hosts.of(s) === hosts.local ? engine.usage(s)?.percent : undefined,
+      artifacts: s.artifacts,
+      contextLinks: s.contextLinks,
+    }),
+  }
+}
+
+export function panelOf(thread: string): PanelResponse | { unread: string } | undefined {
+  const facts = running(thread)?.facts()
+  if (!facts) return undefined
+  const { sessionId, startedAt, memory, artifacts = [], contextLinks = [] } = facts
+  // Every link: one left out without a word looks like it does not exist.
+  if (startedAt === undefined) return { unread: 'tmux did not say when main started' }
+  const links = boardLinks({ watches: getWatchesBySession(sessionId), artifacts, contextLinks, max: Infinity })
+  return {
+    startedAt,
+    ...(memory !== undefined && { memory }),
+    links: links.flatMap(link => {
+      if (!('url' in link)) return []   // a Slack channel has no address
+      const repo = parsePrUrl(link.url)?.repo
+      const state = link.kind === 'watch' ? CHECK_STATE[link.check as CheckStatusType] : undefined
+      return [{ title: link.label, url: link.url, ...(repo && { repo }), ...(state && { state }) }]
+    }),
+  }
+}
+
+/** The terminal as it is now; `unread` when a session runs and its pane cannot be read; undefined when nothing runs. */
+export async function screenOf(thread: string): Promise<ScreenResponse | { unread: string } | undefined> {
+  const at = running(thread)
+  if (!at) return undefined
+  try {
+    // Not the engine's surface(): that one may start a terminal, and this is read once a second.
+    return { text: await at.host.screen(at.pane, { ansi: true, exact: true }) }
+  } catch (err) {
+    return { unread: `the terminal could not be read: ${err instanceof Error ? err.message : err}` }
+  }
+}

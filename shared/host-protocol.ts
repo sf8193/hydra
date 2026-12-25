@@ -59,8 +59,8 @@ export interface HostView {
 /** A pane: a session's tmux name, and a window of it when the engine keeps its chat in one (Codex's `hydra-chat`). */
 export type PaneTarget = { tmuxName: string; window?: string }
 
-/** `lines`: that many lines of scrollback above the visible screen. `ansi`: keep colors. `joinWrapped`: rejoin wrapped lines. */
-export type ScreenOpts = { lines?: number; ansi?: boolean; joinWrapped?: boolean }
+/** `lines`: that many lines of scrollback above the visible screen. `ansi`: keep colors. `joinWrapped`: rejoin wrapped lines. `exact`: this session only, not one whose name starts with it. */
+export type ScreenOpts = { lines?: number; ansi?: boolean; joinWrapped?: boolean; exact?: boolean }
 
 /**
  * A write into a pane. `keys`: tmux key names, as named. `literal`: typed text, then `trailingKey` (default Enter) in the same

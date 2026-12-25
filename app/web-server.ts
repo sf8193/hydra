@@ -23,6 +23,7 @@ import { on } from '../infra/event-bus.js'
 import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { nowDate } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
+import { panelOf, screenOf } from './web-panel.js'
 import { boardThreads, chatState, crashedSessions, endedTurns, noteConversations, ownThreads, sessionsOf, startingSessions, taskOf } from './web-sessions.js'
 
 /** How far back the search for ended sessions goes: as long as chat history is kept. */
@@ -178,6 +179,12 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       if (!('error' in started)) return Response.json(started)
       spawns.delete(body.key)   // nothing started, so the same key may try again
       return refuse(422, started.error)
+    }
+    const beside = /^GET \/api\/chats\/([^/]+)\/(panel|screen)$/.exec(route)
+    if (beside) {
+      const read = beside[2] === 'panel' ? panelOf(beside[1]!) : await screenOf(beside[1]!)
+      if (!read) return refuse(404, 'no running session')
+      return 'unread' in read ? refuse(503, read.unread) : Response.json(read)
     }
     const chat = /^(GET|POST) \/api\/chats\/([^/]+)(\/messages)?$/.exec(route)
     if (!chat || (chat[1] === 'POST') !== !!chat[3]) return refuse(404, 'no such path')
