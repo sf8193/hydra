@@ -1,0 +1,191 @@
+// The server behind the web page, over real HTTP on a free port.
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { mkdirSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { executeTool } from '../../app/bridge-dispatch.js'
+import { chatOf } from '../../app/web-chat.js'
+import type { SessionChat } from '../../engines/engine-adapter.js'
+import { sessionsOf, startWebServer } from '../../app/web-server.js'
+import type { InboundMessage } from '../../gateways/gateway.js'
+import { WebGateway } from '../../gateways/web.js'
+import { gateway } from '../../infra/config.js'
+import { projectsRoot } from '../../infra/usage.js'
+import * as access from '../../sessions/access.js'
+import { resolveEngine } from '../../sessions/engine-instances.js'
+import type { PageEvent } from '../../shared/web-api.js'
+
+const thread = 'web-00000000-0000-4000-8000-000000000001'
+const stops: (() => void)[] = []
+afterEach(() => { for (const stop of stops.splice(0)) stop() })
+
+function serve(spawned: { threadId: string } | { error: string } = { threadId: thread }, off = false) {
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+  const heard: InboundMessage[] = []
+  web.onMessage(async msg => { heard.push(msg) })
+  const server = startWebServer(web.page, 0, {
+    board: async () => { throw new Error('not asked') },
+    spawn: async () => spawned,
+    isThreadId: id => web.isThreadId(id),
+    chat: () => ({ messages: [], notices: [] }),
+    takes: (_thread, user) => user === 'sam' && !off,
+  })
+  stops.push(server.stop)
+  const base = `http://127.0.0.1:${server.port}`
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
+  return { web, heard, base, post }
+}
+
+test('a send reaches the inbound handler as the operator, once for two sends of one key', async () => {
+  const { heard, post } = serve()
+  const path = `/api/chats/${thread}/messages`
+  const first = await (await post(path, { key: 'k1', text: 'hello' })).json()
+  const again = await (await post(path, { key: 'k1', text: 'hello' })).json()
+  expect(again).toEqual(first)
+  expect(heard).toHaveLength(1)
+  expect(heard[0]).toMatchObject({ id: (first as { id: string }).id, channelId: thread, effectiveThreadId: thread, authorId: 'sam', content: 'hello', isThread: true, isDM: true })
+})
+
+test('another website cannot write or read', async () => {
+  const { heard, base, post } = serve()
+  const path = `/api/chats/${thread}/messages`
+  const say = { key: 'k', text: 'hi' }
+  expect((await fetch(`${base}/api/events`, { headers: { host: 'evil.example' } })).status).toBe(403)
+  expect((await post(path, say, { origin: 'https://evil.example' })).status).toBe(403)
+  expect((await post(path, say, { 'content-type': 'text/plain' })).status).toBe(403)
+  expect(heard).toHaveLength(0)
+  expect((await post(path, say, { origin: base })).status).toBe(200)
+  expect((await post(path, { key: 'k2', text: 'hi' }, { host: 'box.tail1.ts.net', origin: 'https://box.tail1.ts.net' })).status).toBe(200)
+})
+
+test('a send hydra would drop is refused, not answered as sent', async () => {
+  const { heard, post } = serve(undefined, true)
+  expect((await post(`/api/chats/${thread}/messages`, { key: 'k', text: 'hi' })).status).toBe(409)
+  expect(heard).toHaveLength(0)
+})
+
+const at = (day: number) => Date.parse(`2026-01-0${day}T00:00:00Z`)
+const said = (id: string, day: number, text = id) => ({ id, at: new Date(at(day)).toISOString(), text, from: { who: 'session' as const }, files: [] })
+const record = (sessionId: string, engine: 'claude' | 'codex' = 'claude') => ({ sessionId, tmuxName: sessionId, startedAt: at(1), engine, claudeSessionId: sessionId })
+
+test('a chat merges its sessions: each message once, oldest first, with later edits and deletes', () => {
+  const chats: Record<string, SessionChat> = {
+    first: { messages: [said('2', 2), said('3', 3)], edits: [], deletes: [] },
+    second: { messages: [said('2', 2, 'repeated'), said('1', 1)], edits: [{ id: '2', text: 'fixed' }], deletes: ['3'] },
+  }
+  const chat = chatOf(thread, [record('first'), record('second')], () => ({ chat: r => chats[r.claudeSessionId!]! }))
+  expect(chat.messages.map(x => [x.id, x.text, x.edited])).toEqual([['1', '1', undefined], ['2', 'fixed', true]])
+})
+
+// Invented text in the line shapes of real Claude logs.
+test('a Claude session\'s chat is read from its log: what was asked, the reply, and a turn that ended without one', () => {
+  const id = 'web-chat-adapter-spec'
+  const origin = { kind: 'channel', server: 'plugin:discord:discord' }
+  const stamp = (day: number) => new Date(at(day)).toISOString()
+  const asked = (msg: string, day: number, text: string) => ({ type: 'user', uuid: `u${msg}`, origin, message: { content: `<channel source="plugin:discord:discord" chat_id="${thread}" message_id="${msg}" user="sam" user_id="sam" operator="true" ts="${stamp(day)}">\n${text}\n</channel>` } })
+  const lines = [
+    asked('1', 1, 'first question'),
+    { type: 'assistant', uuid: 'a1', timestamp: stamp(2), message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'mcp__plugin_discord_discord__reply', input: { chat_id: thread, text: 'the reply' } }] } },
+    { type: 'user', uuid: 'r1', timestamp: stamp(2), message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'sent (id: 2)' }] } },
+    asked('3', 3, 'second question'),
+    { type: 'assistant', uuid: 'a2', timestamp: stamp(4), message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'said but never posted' }] } },
+  ]
+  const dir = join(projectsRoot(), 'web-chat-spec')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, `${id}.jsonl`), lines.map(l => JSON.stringify(l) + '\n').join(''))
+  // Resumed once: the same conversation listed twice.
+  const chat = chatOf(thread, [{ ...record('acorn'), claudeSessionId: id }, { ...record('acorn-again'), claudeSessionId: id }], resolveEngine)
+  expect(chat.notices).toEqual([])
+  expect(chat.messages.map(m => [m.from.who, m.text, m.unsent])).toEqual([
+    ['operator', 'first question', undefined], ['session', 'the reply', undefined], ['operator', 'second question', undefined], ['session', 'said but never posted', true],
+  ])
+})
+test('a thread\'s chat also asks main, which gets the messages no session is there for', () => {
+  expect(sessionsOf(thread).map(r => [r.sessionId, r.visitor])).toEqual([['main', true]])
+})
+
+test('main answers in more than one chat, and each chat shows only its own', () => {
+  const id = 'web-chat-main-spec'
+  const origin = { kind: 'channel', server: 'plugin:discord:discord' }
+  const own = 'web-00000000-0000-0000-8000-000000000002'
+  const stamp = (day: number) => new Date(at(day)).toISOString()
+  const delivery = (msg: string, chatId: string, day: number, text: string, who = 'user="sam" user_id="sam" operator="true"') => ({ type: 'user', uuid: `u${day}`, origin, message: { content: `<channel source="plugin:discord:discord" chat_id="${chatId}" message_id="${msg}" ${who} ts="${stamp(day)}">\n${text}\n</channel>` } })
+  const reply = (msg: string, chatId: string, day: number, text: string) => [
+    { type: 'assistant', uuid: `a${day}`, timestamp: stamp(day), message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: `t${day}`, name: 'mcp__plugin_discord_discord__reply', input: { chat_id: chatId, text } }] } },
+    { type: 'user', uuid: `r${day}`, timestamp: stamp(day), message: { content: [{ type: 'tool_result', tool_use_id: `t${day}`, content: `sent (id: ${msg})` }] } },
+  ]
+  const unsent = (day: number, text: string) => ({ type: 'assistant', uuid: `a${day}`, timestamp: stamp(day), message: { stop_reason: 'end_turn', content: [{ type: 'text', text }] } })
+  const lines = [
+    // The Home spawn note: hydra's, in no chat.
+    delivery('', 'home', 1, '[system] Spawned pixel', 'user="system" user_id="sam"'),
+    delivery('1', own, 2, 'asked main'),
+    unsent(3, 'left unsent for main\'s chat'),
+    delivery('2', thread, 4, 'asked a thread with nobody in it'),
+    ...reply('3', thread, 5, 'answered there'),
+    delivery('4', thread, 6, 'asked there again'),
+    unsent(7, 'left unsent there'),
+  ]
+  const dir = join(projectsRoot(), 'web-chat-spec')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, `${id}.jsonl`), lines.map(l => JSON.stringify(l) + '\n').join(''))
+  const texts = (chatId: string) => chatOf(chatId, [{ ...record('main'), claudeSessionId: id }], resolveEngine).messages.map(m => m.text)
+  expect(texts(own)).toEqual(['asked main', 'left unsent for main\'s chat'])
+  expect(texts(thread)).toEqual(['asked a thread with nobody in it', 'answered there', 'asked there again', 'left unsent there'])
+})
+
+
+test('a chat says which history it cannot show, and how its sessions ended', () => {
+  const chat = chatOf(thread, [{ ...record('acorn'), endedAt: at(2), endedAs: 'handed off' }, record('birch', 'codex'), { ...record('main'), visitor: true }], engine => engine === 'codex' ? {} : { chat: () => null })
+  expect(chat.notices.map(n => n.text)).toEqual(['the history of acorn is gone', 'acorn handed off', "the history of birch can't be shown: hydra can't read codex chats"])
+})
+
+test('the operator\'s DM alert and a relayed answer show up live', async () => {
+  const web = new WebGateway('/unused')
+  const events: PageEvent[] = []
+  web.page.listen(e => events.push(e))
+  await web.sendDM('sam', 'look')
+  await web.send(thread, 'the answer again', { inLog: true })
+  expect(events).toMatchObject([{ type: 'notice', thread: await web.openDMChannel('sam'), text: 'look' }, { type: 'reread', thread }])
+  expect(events[1]).not.toHaveProperty('text')
+})
+
+test('a session that could not start says why', async () => {
+  const { post } = serve({ error: 'no claude on PATH' })
+  const r = await post('/api/sessions', { topic: 'x' })
+  expect([r.status, await r.json()]).toEqual([422, { error: 'no claude on PATH' }])
+})
+
+test('an event stream tells a session\'s words from hydra\'s', async () => {
+  const { web, base } = serve()
+  const reader = (await fetch(`${base}/api/events`)).body!.pipeThrough(new TextDecoderStream()).getReader()
+  await reader.read() // the greeting
+  await web.send(thread, 'from the session', { author: { who: 'session' } })
+  await web.send(thread, 'handed off')
+  let text = ''
+  while (text.split('data: ').length < 3) text += (await reader.read()).value
+  const events = text.split('\n\n').filter(Boolean).map(l => JSON.parse(l.slice('data: '.length)) as PageEvent)
+  expect(events).toMatchObject([
+    { type: 'message', thread, message: { from: { who: 'session' }, text: 'from the session' } },
+    { type: 'notice', thread, text: 'handed off' },
+  ])
+  await reader.cancel()
+})
+
+describe('the reply tool', () => {
+  test('marks what it sends as the session\'s', async () => {
+    const authors: unknown[] = []
+    const spies = [
+      spyOn(access, 'channelPolicy').mockImplementation((() => ({ allowed: true })) as never),
+      spyOn(gateway, 'fetchChannel').mockImplementation((async (id: string) => ({ id, isThread: true, isDM: false, parentId: 'p' })) as never),
+      spyOn(gateway, 'send').mockImplementation((async (_c: string, _t: string, o?: { author?: unknown }) => { authors.push(o?.author); return { id: '1' } }) as never),
+    ]
+    Object.assign(gateway, { page: {} })
+    try {
+      await executeTool('reply', { chat_id: '123456789012345678', text: 'done', progress: null }, 'main')
+    } finally {
+      Object.assign(gateway, { page: undefined })
+      for (const s of spies) s.mockRestore()
+    }
+    expect(authors).toEqual([{ who: 'session' }])
+  })
+})

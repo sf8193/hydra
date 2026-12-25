@@ -11,6 +11,8 @@ import type { FeedChange, Handoff, HandoffStyle } from '../shared/feed.js'
 import type { PermissionGap } from '../shared/permission-gaps.js'
 import type { ClassicBoard } from '../shared/home-board-classic.js'
 import type { ChatPlatform } from '../config/types.js'
+import type { ChatAuthor } from '../shared/chat-entry.js'
+import type { PageEvent } from '../shared/web-api.js'
 
 /** How a platform draws the Home board (ChatGateway.homeDrawing). */
 export type HomeDrawing = { fits: OnYouFits; surface: string; /** The layout it draws when `[home.<surface>]` sets none; absent when the surface draws a board only when one is set (the Slack gateway's Home tab). */ layout?: HomeLayout; nests: boolean; /** The platform draws every item a group holds, however many (as many messages as it takes), not the first few and a count. */ uncut?: true; /** One line of a feed (`[feeds.<id>]`) as text `send` takes: the item's fields in the order `line` gives, what changed as old → new, the session's own words inert. */ change: (c: FeedChange, line: readonly ItemField[]) => string; /** One case of a hand-off feed (`style = "handoffs"`) as text `send` takes: the tree shared/feed.ts handoffTree lays out, at the feed's `size` (`small` in the platform's small text where it has one), in the gateway's own markup; the session's own words inert. */ handoff: (h: Handoff, emoji: string, style: HandoffStyle) => string }
@@ -221,6 +223,10 @@ export type SendOptions = {
   byline?: string
   /** The text is a decision card, hydra's own markdown: Slack draws its `**bold**` and clock time. Any other text, a tool's input among it, is shown exactly as written. */
   card?: boolean
+  /** Set when the text is a session's own words, saying which; absent, it is hydra's notice. A platform that shows the two apart reads it. */
+  author?: ChatAuthor
+  /** The text is one the session's own log already holds, so a platform that reads chats from the logs need not show this post. */
+  inLog?: boolean
 }
 
 /** What an edit may ask beyond the new text: a byline, the card drawing, and what becomes of the message's buttons (`edit`). */
@@ -229,7 +235,21 @@ export type EditOptions = Pick<SendOptions, 'byline' | 'card' | 'subtext'> & { c
 /** A file made in memory to send, not one on disk. */
 export type OutboundFile = { name: string; data: Buffer }
 
+/** What a gateway with a page of its own offers the server behind it (app/web-server.ts). */
+export type PageLink = {
+  /** Hands every later event to `fn`; returns how to stop. */
+  listen(fn: (event: PageEvent) => void): () => void
+  /** The operator's user id. */
+  operator(): string
+  /** The operator writes `text` in `thread`: it goes the way any inbound message does. Returns its id. */
+  post(thread: string, text: string): string
+}
+
 export interface ChatGateway {
+  /** Optional: told when a message in a thread went to main because no session is running there. */
+  noSessionFor?(threadId: string): void
+  /** Present where hydra serves the chat's page itself. */
+  readonly page?: PageLink
   readonly platform: ChatPlatform
   readonly botId: string | null
   /** Optional: the name the bot is known by on this platform; the board's On me says whose move it is with it ("On me (hydra)"), so "me" is never read as the operator. */
@@ -381,7 +401,7 @@ export interface ChatGateway {
   // Home tab dashboard & operator DM (optional — Slack App Home)
   operators?: () => string[]
   homeTabHandler?: ((userId: string) => Promise<void>) | null
-  homeSpawnHandler?: ((topic: string, userId: string) => Promise<void>) | null
+  homeSpawnHandler?: ((topic: string, userId: string) => Promise<unknown>) | null
   homeStatusHandler?: ((sessionId: string, shown: string) => Promise<void>) | null
   /** The Home tab: the classic board, or the new one when its `[home.<surface>]` table is set. */
   publishHomeTab?(userId: string, board: ClassicBoard | HomeBoard): Promise<void>

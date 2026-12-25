@@ -1001,7 +1001,7 @@ export function bindRouter(): void {
     const heldHearer = targetSessionId === 'main' ? relaunchHeld(inbound, true) : undefined   // a chat its relaunched hearer hears: waits, not main
     if (heldHearer) return heldHearer
     if (targetSessionId === 'main') targetSessionId = hearerOf(msg)?.sessionId ?? 'main'   // a session bound to this chat (bind_session) hears it before main
-    if (targetSessionId === 'main' && !msg.isThread) noteMainChannel(msg.channelId)
+    if (targetSessionId === 'main') msg.isThread ? gateway.noSessionFor?.(msg.channelId) : noteMainChannel(msg.channelId)
     await enqueueUserMessage(msg, targetSessionId, effectiveChatId)
   }
 }

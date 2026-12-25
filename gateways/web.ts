@@ -3,11 +3,13 @@
 
 import { createHash, randomUUID } from 'crypto'
 import { writeFileSync } from 'fs'
-import { nowMs } from '../shared/clock.js'
+import { nowDate, nowMs } from '../shared/clock.js'
+import type { PageEvent } from '../shared/web-api.js'
+import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
 import { WEB_DM_DIGIT } from '../shared/gateways/web.js'
 import { isWebThread } from '../shared/specialist-name.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
-import type { ButtonClick, ChannelInfo, ChatGateway, InboundMessage, InboundOutcome, SentMessage, ThreadInfo } from './gateway.js'
+import type { ButtonClick, ChannelInfo, ChatGateway, HomeDrawing, InboundMessage, InboundOutcome, PageLink, SendOptions, SentMessage, ThreadInfo } from './gateway.js'
 
 /** Well inside the age at which the watchdog calls a heartbeat stale. */
 const HEARTBEAT_MS = 10_000
@@ -37,6 +39,13 @@ export class WebGateway implements ChatGateway {
   } = {}
   private heartbeat: ReturnType<typeof setInterval> | undefined
   private lastMessage = 0
+  private hear: (event: PageEvent) => void = () => {}
+  /** The page lists every item and nests sessions; a feed's line is plain text. */
+  readonly homeDrawing: HomeDrawing = {
+    fits: () => true, surface: 'web', nests: true, uncut: true, layout: DEFAULT_LAYOUT,
+    change: c => `${c.key}${c.move?.to ? `: ${c.move.to}` : ''}`,
+    handoff: h => `${h.key}${'done' in h ? ' done' : ''}`,
+  }
   /** Set by the daemon; no operators until then. */
   operators: () => string[] = () => []
 
@@ -60,13 +69,25 @@ export class WebGateway implements ChatGateway {
   onMessageDelete(handler: (messageId: string, threadId: string | null) => void): void { this.handlers.messageDelete = handler }
   onButtonClick(handler: (click: ButtonClick) => void): void { this.handlers.buttonClick = handler }
 
-  private post(channelId: string): SentMessage {
+  private mint(channelId: string): SentMessage {
     this.lastMessage = Math.max(this.lastMessage + 1, nowMs() * 1000)
     return { id: String(this.lastMessage), channelId }
   }
-  async send(channelId: string): Promise<SentMessage> { return this.post(channelId) }
-  async edit(_channelId: string, messageId: string): Promise<string> { return messageId }
-  async delete(): Promise<void> {}
+  async send(channelId: string, text: string, opts?: SendOptions): Promise<SentMessage> {
+    const sent = this.mint(channelId)
+    const at = nowDate().toISOString()
+    this.hear(opts?.inLog
+      ? { type: 'reread', thread: channelId }
+      : opts?.author
+      ? { type: 'message', thread: channelId, message: { id: sent.id, at, from: opts.author, text, files: opts.files ?? [] } }
+      : { type: 'notice', thread: channelId, id: sent.id, at, text })
+    return sent
+  }
+  async edit(channelId: string, messageId: string, text: string): Promise<string> {
+    this.hear({ type: 'edit', thread: channelId, id: messageId, text })
+    return messageId
+  }
+  async delete(channelId: string, messageId: string): Promise<void> { this.hear({ type: 'delete', thread: channelId, id: messageId }) }
   async react(): Promise<void> {}
   async unreact(): Promise<void> {}
   async typing(): Promise<void> {}
@@ -96,8 +117,38 @@ export class WebGateway implements ChatGateway {
   async getThreadStarterInfo(): Promise<null> { return null }
   async downloadAttachments(): Promise<[]> { return [] }
 
+  private notice(thread: string, text: string): void { void this.send(thread, text) }
+  noSessionFor(threadId: string): void { this.notice(threadId, 'No session is running in this chat, so main got your message.') }
+  /** A change to the board: the page reads it again, so nothing of it is sent. */
+  async publishHomeTab(): Promise<void> { this.hear({ type: 'board' }) }
+
+  readonly page: PageLink = {
+    listen: fn => {
+      this.hear = fn
+      return () => { this.hear = () => {} }
+    },
+    operator: () => this.operators()[0] ?? '',
+    post: (thread, text) => {
+      const operator = this.page.operator()
+      const { id } = this.mint(thread)
+      const at = nowDate()
+      const isThread = !gatewayProfile('web').isDmId(thread)
+      // The same message the other gateways hand the router, so it is gated, queued and delivered by the same rules.
+      void this.handlers.message!({
+        id, channelId: thread, authorId: operator, authorUsername: operator, content: text, isDM: true, isThread, isBot: false,
+        parentChannelId: isThread ? dmId(operator) : null, hasExistingThread: false, existingThreadId: null, referenceMessageId: null,
+        effectiveThreadId: isThread ? thread : null, attachments: [], createdAt: at,
+      }).catch(err => {
+        process.stderr.write(`web gateway: message ${id} in ${thread} was not delivered: ${err}\n`)
+        this.notice(thread, `Your message was not delivered: ${err}`)
+      })
+      this.hear({ type: 'message', thread, message: { id, at: at.toISOString(), from: { who: 'operator' }, text, files: [] } })
+      return id
+    },
+  }
+
   async openDMChannel(userId: string): Promise<string> { return dmId(userId) }
-  async sendDM(userId: string): Promise<SentMessage> { return this.post(dmId(userId)) }
+  async sendDM(userId: string, text: string): Promise<SentMessage> { return this.send(dmId(userId), text) }
 
   canRenderEmoji(emoji: string): boolean { return !emoji.startsWith('<') }
   async isMentioned(): Promise<boolean> { return false }

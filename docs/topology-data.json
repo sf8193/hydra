@@ -428,6 +428,10 @@
     ],
     [
       "daemon",
+      "shared_constants"
+    ],
+    [
+      "daemon",
       "app_dashboard"
     ],
     [

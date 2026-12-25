@@ -1,0 +1,37 @@
+// What the web page and hydra say to each other, under /api. Writes are JSON; a refused request answers `{ error }` with a 4xx status.
+
+import type { ChatMessage } from './chat-entry.js'
+import type { HomeBoard } from './home-board.js'
+
+/** GET /api/board */
+export type BoardResponse = {
+  board: HomeBoard
+  /** The chat of each live session, by `BoardSession.sessionId`. */
+  threads: Record<string, string>
+  /** The operator's chat with main; empty until the gateway is up. */
+  mainThread: string
+}
+/** POST /api/sessions */
+export type SpawnRequest = { topic: string }
+export type SpawnResponse = { threadId: string }
+/** GET /api/chats/:thread, oldest first. */
+export type ChatResponse = {
+  messages: ChatMessage[]
+  /** How the thread's sessions ended, to be shown among the messages by `at`. */
+  notices: { id: string; at: string; text: string }[]
+}
+/** POST /api/chats/:thread/messages. `key` is the page's own: the same key again sends nothing and returns the first id. */
+export type PostRequest = { key: string; text: string }
+export type PostResponse = { id: string }
+export type ErrorResponse = { error: string }
+
+/** GET /api/events, one per `data:` line. A message's id is the same here and in the chat, so the page keeps one of each. Nothing is kept: after a lost connection, read the board and the open chat again. */
+export type PageEvent =
+  | { type: 'board' }
+  /** Read this chat again: it has text that only its log holds. */
+  | { type: 'reread'; thread: string }
+  | { type: 'message'; thread: string; message: ChatMessage }
+  /** Hydra's own words (handed off, crashed, an alert), not a session's. */
+  | { type: 'notice'; thread: string; id: string; at: string; text: string }
+  | { type: 'edit'; thread: string; id: string; text: string }
+  | { type: 'delete'; thread: string; id: string }

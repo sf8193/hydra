@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import type { SessionInfo, SessionMetadata } from '../sessions/registry.js'
 import { CLAUDE_LOGIN, detectBlockingState as detectBlockingStateFn } from './claude-blocking.js'
-import type { BlockingState, LoginFallback } from './engine-adapter.js'
+import type { BlockingState, LoginFallback, SessionChat } from './engine-adapter.js'
 import { notKnownDead, type SessionLiveness } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
 import type {
@@ -25,6 +25,7 @@ import { claudeSignIn, describeSignIn, fallbackToken, noteLoginLapsed, signInSte
 import { projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
 import { answeredSince, claudeTurnOutcome, readLastTurnWasTimer, readLoginFailedTurn, readPendingWakeup, type LoginFailedTurn } from './claude-transcript.js'
 import { readClaudeStatus } from './claude-status.js'
+import { readChat } from './claude-chat.js'
 import { defaultTurnSources } from './codex-observation.js'
 import { CLAUDE_CONFIG, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
 import { capturedSpawnVars, stateEnvUnsets, withRaisedFdLimit } from '../shared/spawn-env.js'
@@ -609,6 +610,11 @@ export class ClaudeEngine implements EngineAdapter {
   pendingWakeup(info: ClaudeSubject): number | 'none' | 'unknown' {
     const path = this.transcriptOf(info)
     return path ? readPendingWakeup(path, readTail) : 'unknown'
+  }
+
+  chat(record: Pick<SessionInfo, 'claudeSessionId'>, chatId: string): SessionChat | null {
+    const path = transcriptPathFor(record.claudeSessionId)
+    return path ? readChat(path, { offset: 0, state: {} }, chatId)?.delta ?? null : null
   }
 
   lastTurnWasTimer(info: ClaudeSubject): boolean | 'unknown' {

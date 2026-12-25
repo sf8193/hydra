@@ -47,7 +47,7 @@ export async function runHomeStatusAction(sessionId: string, shown: string, deps
 }
 
 /** The Home tab's "spawn" box: a topic, optionally `template [model]:` prefixed and `--codex` flagged, becomes a session. */
-export async function runHomeSpawnAction(topic: string, userId: string): Promise<void> {
+export async function runHomeSpawnAction(topic: string, userId: string): Promise<{ threadId: string } | { error: string }> {
   try {
     let parsed = parseTemplateTopic(topic)
     let modelOverride: string | undefined
@@ -83,7 +83,7 @@ export async function runHomeSpawnAction(topic: string, userId: string): Promise
     if (!cleanTopic.trim()) {
       const hint = parsed?.templateName ?? 'review'
       void gateway.send(userId, `_Need a topic — e.g. \`${hint}: describe the task\`_`).catch(() => {})
-      return
+      return { error: 'a session needs a topic' }
     }
 
     const spawnOpts = {
@@ -124,9 +124,11 @@ export async function runHomeSpawnAction(topic: string, userId: string): Promise
     process.stderr.write(`daemon: home:spawn created session ${result.name}${parsed ? ` (template: ${parsed.templateName})` : ''}\n`)
     refreshDashboardNow()
     debouncedRefreshListDisplay()
+    return { threadId: result.threadId }
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err)
     process.stderr.write(`daemon: home:spawn failed: ${errMsg}\n`)
     void gateway.send(userId, `_Spawn failed: ${errMsg}_`).catch(() => {})
+    return { error: errMsg }
   }
 }

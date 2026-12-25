@@ -44,6 +44,8 @@ import { initIdleLimits } from './sessions/idle-limit.js'
 import { paneProbe } from './sessions/occupancy.js'
 import { killedByHydra, backfillAnchorChannelIds } from './app/session-lifecycle.js'
 import { runHomeStatusAction, runHomeSpawnAction } from './app/home-actions.js'
+import { startWebServer } from './app/web-server.js'
+import { DEFAULT_WEB_PORT } from './shared/constants.js'
 import { startLoopWatch, timed, pendingGap, heldNotAsleep } from './shared/loop-watch.js'
 import { createResumeDetector, installResumeDetector } from './shared/resume.js'
 import { sysctlLastSleep } from './infra/last-sleep.js'
@@ -115,6 +117,7 @@ async function startGateway(startupGapMs: number | null, attempt = 0): Promise<v
 }
 
 let shuttingDown = false
+let webServer: ReturnType<typeof startWebServer> | undefined
 
 function shutdown(): void {
   if (shuttingDown) return
@@ -125,6 +128,7 @@ function shutdown(): void {
   stopJobsClock()
   stopHydraConfig()
   stopHosts()
+  webServer?.stop()
   registry.persist()
   threadRegistry.persist()
   transport.persistQueues()
@@ -237,6 +241,18 @@ export async function boot(): Promise<void> {
   // Before the backfill: a web thread's parent is the operator's DM.
   if ('operators' in gateway) {
     gateway.operators = operatorIds
+  }
+
+  if (gateway.page) {
+    const asked = process.env.HYDRA_WEB_PORT || String(DEFAULT_WEB_PORT)
+    try {
+      if (!/^\d+$/.test(asked)) throw new Error('HYDRA_WEB_PORT is not a port number')
+      webServer = startWebServer(gateway.page, Number(asked))
+    } catch (err) {
+      process.stderr.write(`daemon: cannot serve the web page on 127.0.0.1:${asked}: ${err instanceof Error ? err.message : err}\n`)
+      process.exit(1)
+    }
+    process.stderr.write(`daemon: web page on http://127.0.0.1:${webServer.port}\n`)
   }
 
   backfillAnchorChannelIds().catch(err => {

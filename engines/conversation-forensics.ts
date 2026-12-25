@@ -2,6 +2,9 @@
 
 import { readFileSync, statSync, fstatSync, openSync, readSync, closeSync } from 'fs'
 
+/** Whether an assistant entry with text is the turn's answer, not narration before a tool call. */
+export const endsTurn = (stopReason: unknown, toolCalls: number): boolean => toolCalls === 0 && stopReason !== 'tool_use'
+
 export type ConversationForensics = {
   tailTurns: number
   lastStopReason: string | null
@@ -136,7 +139,7 @@ function forensicsFromTail(transcriptPath: string, tailBytes: number): Conversat
         // (e.g. "Let me check that..." + a tool call) — only trust it as a
         // real answer if this turn didn't also reach for a tool.
         if (sawTextThisTurn) {
-          lastAssistantTurnComplete = lastTurnToolIds.size === 0 && msg.stop_reason !== 'tool_use'
+          lastAssistantTurnComplete = endsTurn(msg.stop_reason, lastTurnToolIds.size)
         } else if (lastTurnToolIds.size > 0) {
           // Claude logs each content block as its own entry: text, then the tool_use in a LATER entry.
           // A tool call after the text means that text was narration, not the answer.

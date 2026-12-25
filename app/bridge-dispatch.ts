@@ -336,7 +336,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
               const sent = await retrySend(() => gateway.send(chat_id, chunks[i], {
                 ...(i === 0 && all.length > 0 ? { files: all } : {}),
                 ...(shouldReplyTo ? { replyTo: reply_to } : {}),
-                ...(i === 0 && byline ? { byline } : {}),
+                ...(i === 0 && byline ? { byline } : {}), ...(gateway.page && { author: { who: 'session' } }),
               }))
               sentIds.push(sent.id)
             }
@@ -791,7 +791,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           try {
             for (let i = 0; i < chunks.length; i++) {
               const sent = await retrySend(() => gateway.send(postThread, chunks[i], {
-                ...(i === 0 && all.length > 0 ? { files: all } : {}),
+                ...(i === 0 && all.length > 0 ? { files: all } : {}), ...(gateway.page && { author: { who: 'other', name: senderName } }),
               }))
               sentIds.push(sent.id)
             }

@@ -5,6 +5,7 @@
 // callers go through deliverToAdapter (sessions/bridge-transport.ts) — no dispatch logic needed.
 
 import type { SessionInfo, SpawnOpts } from '../sessions/registry.js'
+import type { ChatMessage } from '../shared/chat-entry.js'
 import type { LaunchPolicy, RestrictedPolicy } from '../shared/launch-policy.js'
 import type { HostName, SessionLiveness } from '../shared/host-protocol.js'
 import type { EngineName } from '../shared/engines/index.js'
@@ -266,6 +267,9 @@ export type ForkPlan = NonNullable<SpawnOpts['forkFrom']>
 // Engine adapter interface
 // ---------------------------------------------------------------------------
 
+/** What one session said and was told in its chat. `edits` and `deletes` may name an earlier session's messages. */
+export type SessionChat = { messages: ChatMessage[]; edits: { id: string; text: string }[]; deletes: string[] }
+
 export interface EngineAdapter {
   readonly provider: ProviderId
   // How the session's tools and traffic reach it: 'bridge' = the daemon bridge
@@ -322,6 +326,8 @@ export interface EngineAdapter {
   pendingWakeup?(info: SessionInfo): number | 'none' | 'unknown'
   /** Whether the session's last turn was started by its own timer (Claude: CronCreate, ScheduleWakeup, /loop, read from its transcript) with no later non-timer prompt, or 'unknown' when that cannot be read. Absent when the engine cannot say. */
   lastTurnWasTimer?(info: SessionInfo): boolean | 'unknown'
+  /** What a session said and was told in the chat `chatId`, from wherever this engine keeps it; null when it is gone. Absent when hydra cannot read this engine's chats. */
+  chat?(record: Pick<SessionInfo, 'claudeSessionId'>, chatId: string): SessionChat | null
   /** The second sign-in this session's launches take when its login is gone (Claude: the fallback token); null when it has none. */
   loginFallback?(info: SessionInfo): LoginFallback | null
 

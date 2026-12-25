@@ -87,13 +87,13 @@ describe('the gateway', () => {
 
   test('message ids are digits that grow', async () => {
     const gateway = new WebGateway('/unused')
-    const [first, second] = [await gateway.send('c'), await gateway.send('c')]
+    const [first, second] = [await gateway.send('c', 'one'), await gateway.send('c', 'two')]
     expect(isMessageId(first.id)).toBe(true)
     expect(newerMessage(second.id, first.id)).toBe(true)
     // After a restart too.
     setSystemTime(new Date(Date.now() + 1000))
     try {
-      expect(newerMessage((await new WebGateway('/unused').send('c')).id, second.id)).toBe(true)
+      expect(newerMessage((await new WebGateway('/unused').send('c', 'three')).id, second.id)).toBe(true)
     } finally {
       setSystemTime()
     }
