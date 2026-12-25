@@ -1,7 +1,8 @@
-// A start that replaces a crashed session kills its record before the launch runs. The crash leaves Home only when a successor starts.
+// A start that replaces a crashed session kills its record before the launch runs. A launch that fails must leave the crash on Home.
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { fixSession } from '../../app/home-actions.js'
-import { autoRecoverAfterBoot, reviveDeps } from '../../app/recovery.js'
+import { autoRecoverAfterBoot } from '../../app/recovery.js'
+import { doSpawnSession } from '../../app/session-lifecycle.js'
 import { gateway } from '../../infra/config.js'
 import { _resetBackoff } from '../../infra/recovery-backoff.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -23,23 +24,22 @@ const fakeClaude = {
 const orig: Record<string, any> = {}
 const fakes = {
   send: async (c: string) => ({ id: 'm', channelId: c }), fetchChannel: async (id: string) => ({ isThread: true, isDM: false, parentId: '1563248896690626651', id }),
-  getThreadUrl: async () => '', threadExists: async () => true,
+  getThreadUrl: async () => '', threadExists: async () => true, createThread: async () => ({ id: '1573000000000000199' }),
 }
 let fake: FakeTmux, n = 0
 
 beforeAll(() => {
   fake = withFakeTmux()
   for (const k of Object.keys(fakes)) { orig[k] = (gateway as any)[k]; (gateway as any)[k] = (fakes as any)[k] }
-  Object.assign(orig, { claude: engines.claude, has: transport.has, sendOrQueue: transport.sendOrQueue, persist: registry.persist, tpersist: threadRegistry.persist, exists: reviveDeps.threadExists, cwd: process.env.SPAWN_CWD })
+  Object.assign(orig, { claude: engines.claude, has: transport.has, sendOrQueue: transport.sendOrQueue, persist: registry.persist, tpersist: threadRegistry.persist, cwd: process.env.SPAWN_CWD })
   engines.claude = fakeClaude as any
-  reviveDeps.threadExists = async () => true
   ;(transport as any).has = () => false; (transport as any).sendOrQueue = () => {}
   ;(registry as any).persist = () => {}; (threadRegistry as any).persist = () => {}
   process.env.SPAWN_CWD = process.cwd()
 })
 afterAll(() => {
   for (const k of Object.keys(fakes)) (gateway as any)[k] = orig[k]
-  engines.claude = orig.claude; reviveDeps.threadExists = orig.exists
+  engines.claude = orig.claude
   ;(transport as any).has = orig.has; (transport as any).sendOrQueue = orig.sendOrQueue
   ;(registry as any).persist = orig.persist; (threadRegistry as any).persist = orig.tpersist
   if (orig.cwd === undefined) delete process.env.SPAWN_CWD; else process.env.SPAWN_CWD = orig.cwd
@@ -81,4 +81,17 @@ test('a launch that fails during automatic recovery leaves the crash on Home', a
   try { await autoRecoverAfterBoot(undefined, new Set([id])) } finally { delete process.env.HYDRA_AUTO_RECOVER }
   expect(attempts).toBeGreaterThan(before)
   expect(crashed(threadId)).toEqual([id])
+})
+
+// Guards: a start that moves to a new thread left the old thread's crash on Home.
+test('a start that replaces a crashed session in a new thread takes the old crash off Home', async () => {
+  const { id, threadId } = crash()
+  const stored = '472d35be-061a-43d8-bd50-eba33b094694'   // not an address the platform knows, so the start makes a thread
+  const record = registry.get(id)!
+  registry.deleteThread(threadId); record.threadId = stored; registry.setThread(stored, id)
+  threadRegistry.threads.set(stored, { ...threadRegistry.threads.get(threadId)!, threadId: stored }); threadRegistry.threads.delete(threadId)
+  launches = true
+  const started = await doSpawnSession('t', undefined, undefined, { existingThreadId: stored })
+  expect(crashed(stored)).toEqual([])
+  registry.delete(started.sessionId); registry.deleteThread(started.threadId); threadRegistry.threads.delete(started.threadId); threadRegistry.threads.delete(stored)
 })

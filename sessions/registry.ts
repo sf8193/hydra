@@ -767,7 +767,7 @@ export class ThreadRegistry {
   closeHistoryEntry(threadId: string, info: SessionInfo, ended?: SessionEnd, goesOn?: boolean): void {
     const thread = this.threads.get(threadId); if (!thread) return
     const entry = thread.sessionHistory.find(h => h.sessionId === info.sessionId && !h.endedAt)
-    if (entry) this.closeEntry(entry, info, nowMs(), ended); else if (ended !== 'died from crash' && !goesOn) seeEnd(thread.sessionHistory.findLast(h => h.sessionId === info.sessionId))   // closing a crashed record again, not as a crash, means the operator has dealt with it, unless the thread goes on: then only a successor's entry takes the crash off the board
+    if (entry) this.closeEntry(entry, info, nowMs(), ended); else if (ended !== 'died from crash' && !goesOn) seeEnd(thread.sessionHistory.findLast(h => h.sessionId === info.sessionId))   // closing a crashed record again, not as a crash, means the operator has dealt with it, unless the thread goes on: and this close leaves the crash unseen
     this.persist()
   }
 
