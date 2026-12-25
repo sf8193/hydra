@@ -3,12 +3,17 @@
 
 import { conversationsOf, visitorsOf } from '../infra/conversations.js'
 import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
+import { occupied } from '../sessions/occupancy.js'
+import { heldFor } from '../sessions/relaunch-hold.js'
+import { occupancy } from '../sessions/session-reachability.js'
 import { operatorIds } from '../sessions/access.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import { mainTmux } from '../sessions/main.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
+import { backoffRefusal } from './recovery.js'
+import { whoseThread } from './specialist-thread.js'
 import type { ChatRecord } from './web-chat.js'
 
 /** Every conversation of a session that is running (`tmuxName`) or has ended (no `tmuxName`: its name may be another's by now). */
@@ -17,6 +22,20 @@ function conversations(key: string, engine: ChatRecord['engine'], recorded: stri
 }
 
 const mainConversations = (): string[] => conversations('main', 'claude', undefined, mainTmux())
+
+/**
+ * Whether writing in `thread` first has to bring its session back. `ended`: nobody is home, and writing starts the session again.
+ * `blocked`: a revive would be refused (running but not connected, or backing off), and writing says why. `live`: the message goes to
+ * the router as any other, which covers main's chat, a thread hydra never ran a session in, and the ones it holds messages for itself
+ * (a specialist's, or one being relaunched). The send route and the page's `ended` both ask here.
+ */
+export function chatState(thread: string): 'live' | 'ended' | 'blocked' {
+  if (thread === DEFAULT_SESSION_CHANNEL || !threadRegistry.get(thread)?.sessionHistory.length || heldFor({ threadId: thread }) || whoseThread(thread)) return 'live'
+  const state = occupancy(registry.get(registry.getByThread(thread) ?? ''))
+  if (state === 'orphaned') return 'blocked'
+  if (occupied(state)) return 'live'
+  return backoffRefusal(thread) ? 'blocked' : 'ended'
+}
 
 /** The chat of each session the board can name, by session id: the running ones, and the crashed ones it still asks about. */
 export const boardThreads = (): Record<string, string> => Object.fromEntries([

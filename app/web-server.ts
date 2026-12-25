@@ -6,13 +6,23 @@ import { gateway, DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { heardIn } from '../sessions/access.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
-import type { BoardResponse, ChatResponse, PageEvent } from '../shared/web-api.js'
+import type { BoardResponse, ChatResponse, EndedResponse, PageEvent } from '../shared/web-api.js'
 import { homeBoardFor } from './dashboard.js'
-import { runHomeSpawnAction } from './home-actions.js'
+import { emojiOfName } from '../sessions/anchor-state.js'
+import { endedSessions } from '../sessions/ended-sessions.js'
+import { DESTROY_RE, RESUME_RE, THREAD_KILL_RE } from './command-patterns.js'
+import { RESPAWN_RE } from '../infra/recovery-selection.js'
+import { untilKilled } from './lifecycle/kill.js'
+import { reviveThreadForDelivery } from './recovery.js'
+import { registry } from '../sessions/registry.js'
+import { on } from '../infra/event-bus.js'
+import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { nowDate } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
-import { boardThreads, endedTurns, noteConversations, sessionsOf, taskOf } from './web-sessions.js'
+import { boardThreads, chatState, endedTurns, noteConversations, sessionsOf, taskOf } from './web-sessions.js'
 
+/** How far back the search for ended sessions goes: as long as chat history is kept. */
+const ENDED_DAYS = 30
 /** The most sessions the board reads; the rest are counted. */
 const BOARD_SESSIONS = 60
 /** How often each running session's conversation id is noted. */
@@ -24,7 +34,10 @@ const MAX_BODY_BYTES = 1024 * 1024
 /** A page this many events behind is dropped: it reconnects and reads again. */
 const MAX_UNREAD_EVENTS = 500
 
-const liveDeps = {
+/** Commands that act on the ended session itself: brought back first, they would find it running and refuse, or end it again. */
+const FOR_THE_ENDED = [RESPAWN_RE, RESUME_RE, THREAD_KILL_RE, DESTROY_RE]
+
+export const liveDeps = {
   endedTurns,
   board: async (): Promise<BoardResponse> => ({
     board: await homeBoardFor('', true, BOARD_SESSIONS),
@@ -32,8 +45,23 @@ const liveDeps = {
     mainThread: DEFAULT_SESSION_CHANNEL,
   }),
   spawn: runHomeSpawnAction,
+  fix: fixSession,
+  ended: (q: string): EndedResponse => ({
+    sessions: endedSessions(ENDED_DAYS, undefined, undefined, s => `${s.name} ${s.description}`.toLowerCase().includes(q.toLowerCase()))
+      .map(s => ({ name: s.name, emoji: emojiOfName(s.name), description: s.description, thread: s.thread_id, endedAt: s.ended_at })),
+  }),
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
-  chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending),
+  chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => ({ ...chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending), ...(chatState(thread) === 'ended' && { ended: true as const }) }),
+  /** Brings the chat's session back where it has to be before `text` can reach it; a string says why it can't be. */
+  revive: async (thread: string, user: string, text: string): Promise<string | undefined> => {
+    if (FOR_THE_ENDED.some(command => command.test(text.trim()))) return undefined
+    // A session being killed still looks live: what reached it now would be lost with it.
+    if (!await untilKilled(registry.getByThread(thread) ?? '')) return 'the session is still ending; send it again in a moment'
+    if (chatState(thread) === 'live') return undefined
+    const revived = await reviveThreadForDelivery(thread, user)
+    if (!revived.ok) return revived.reason
+    return chatState(thread) === 'live' ? undefined : 'the session came back and ended again at once'
+  },
   /** Whether a message from this user would be heard at all: false with no operator, or with `[gateways.web] off`. */
   takes: (thread: string, user: string): boolean => heardIn({ isDM: true, channelId: thread, parentChannelId: null }, user),
 }
@@ -77,14 +105,21 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (!streams.size) return turns.clear()
     for (const thread of deps.endedTurns(turns)) tell({ type: 'reread', thread })
   }, TURN_END_MS)
+  // A session that came or went changes what its chat says of itself.
+  const reread = ({ threadId }: { threadId: string }) => tell({ type: 'reread', thread: threadId })
+  const subscribed = [on('session:bridge-registered', reread, 'web: a chat has its session'), on('session:death', reread, 'web: a chat lost its session'),
+    on('session:marked-dead', ({ sessionId }) => { const threadId = boardThreads()[sessionId]; if (threadId) reread({ threadId }) }, 'web: a chat\'s session crashed')]
+  // Each send's answer by chat and key, a retry's too while the first is still on its way, and each chat's last send, so they go in order.
   // ponytail: in memory and never pruned; a restart forgets, so a send retried across one is sent twice.
-  const sent = new Map<string, string>()
+  const sent = new Map<string, Promise<{ id: string } | { refused: string }>>()
+  const last = new Map<string, Promise<unknown>>()
   // What the page sent, until a log holds it: a message waiting for a session, or taken by hydra as a command, is in none.
   // ponytail: in memory, so a restart shows a queued one only once it is delivered.
   const posted = new Map<string, Map<string, ChatMessage>>()
   const pendingIn = (thread: string) => posted.get(thread) ?? posted.set(thread, new Map()).get(thread)!
   /** The page's key for each message it sent, by the message's id. */
   const keys = new Map<string, string>()
+  page.reads(thread => deps.chat(thread, pendingIn(thread)))
   const spawns = new Map<string, ReturnType<typeof deps.spawn>>()
   const unheard = 'hydra is not taking messages: no web operator, or [gateways.web] is off'
 
@@ -104,6 +139,15 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "frame-ancestors 'none'" } })
     if (route === 'GET /api/board') return Response.json(await deps.board())
     if (route === 'GET /api/events') return events()
+    if (route === 'GET /api/ended') return Response.json(deps.ended(new URL(req.url).searchParams.get('q') ?? ''))
+    const fix = /^POST \/api\/sessions\/([^/]+)\/fix$/.exec(route)
+    if (fix) {
+      const body = await fields(req, 'shown')
+      if (!body) return refuse(400, 'send {"shown": "..."}')
+      if (!deps.takes(DEFAULT_SESSION_CHANNEL, page.operator())) return refuse(409, unheard)
+      const why = await deps.fix(fix[1]!, body.shown, page.operator())
+      return why === undefined ? Response.json({}) : refuse(409, why)
+    }
     if (route === 'POST /api/sessions') {
       const body = await fields(req, 'key', 'topic')
       if (!body) return refuse(400, 'send {"key": "...", "topic": "..."}')
@@ -128,15 +172,32 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (!body) return refuse(400, 'send {"key": "...", "text": "..."}')
     const key = `${thread} ${body.key}`
     // Nothing is awaited between the read and the write, so two sends of one key cannot both pass.
-    let id = sent.get(key)
-    if (id === undefined) {
-      if (!deps.takes(thread, page.operator())) return refuse(409, unheard)
-      id = page.post(thread, body.text, body.key)
-      sent.set(key, id)
-      keys.set(id, body.key)
-      pendingIn(thread).set(id, { id, at: nowDate().toISOString(), from: { who: 'operator' }, text: body.text, files: [] })
+    let answer = sent.get(key)
+    if (!answer) {
+      answer = (last.get(thread) ?? Promise.resolve()).then(() => deliver(thread, body.key, body.text))
+      sent.set(key, answer)
+      last.set(thread, answer)
     }
-    return Response.json({ id })
+    const outcome = await answer
+    if ('id' in outcome) return Response.json(outcome)
+    sent.delete(key)   // nothing was sent, so the same key may try again
+    return refuse(409, outcome.refused)
+  }
+
+  /** Never rejects: the next send of the chat waits on it. */
+  async function deliver(thread: string, key: string, text: string): Promise<{ id: string } | { refused: string }> {
+    try {
+      if (!deps.takes(thread, page.operator())) return { refused: unheard }
+      const refused = await deps.revive(thread, page.operator(), text)
+      if (refused !== undefined) return { refused }
+      const id = page.post(thread, text, key)
+      keys.set(id, key)
+      pendingIn(thread).set(id, { id, at: nowDate().toISOString(), from: { who: 'operator' }, text, files: [] })
+      return { id }
+    } catch (err) {
+      process.stderr.write(`web server: a message to ${thread} was not sent: ${err instanceof Error ? err.stack : err}\n`)
+      return { refused: err instanceof Error ? err.message : String(err) }
+    }
   }
 
   const server = Bun.serve({
@@ -151,5 +212,5 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       return answer(req)
     },
   })
-  return { port: server.port!, stop: () => { clearInterval(noting); clearInterval(watching); unlisten(); void server.stop(true) } }
+  return { port: server.port!, stop: () => { clearInterval(noting); clearInterval(watching); unlisten(); for (const off of subscribed) off(); void server.stop(true) } }
 }

@@ -1,15 +1,15 @@
 // The web app's gateway: no outside service and no message store, since a web chat is read from the agents' own logs.
-// A send mints an id and tells the page; the platform's own history reads find nothing.
+// A send mints an id and tells the page.
 
 import { createHash, randomUUID } from 'crypto'
 import { writeFileSync } from 'fs'
 import { nowDate, nowMs } from '../shared/clock.js'
-import type { PageEvent } from '../shared/web-api.js'
+import type { ChatResponse, PageEvent } from '../shared/web-api.js'
 import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
 import { WEB_DM_DIGIT } from '../shared/gateways/web.js'
 import { isWebThread } from '../shared/specialist-name.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
-import type { ButtonClick, ChannelInfo, ChatGateway, HomeDrawing, InboundMessage, InboundOutcome, PageLink, SendOptions, SentMessage, ThreadInfo } from './gateway.js'
+import type { ButtonClick, ChannelInfo, ChatGateway, FetchedMessage, HomeDrawing, InboundMessage, InboundOutcome, PageLink, SendOptions, SentMessage, ThreadInfo } from './gateway.js'
 
 /** Well inside the age at which the watchdog calls a heartbeat stale. */
 const HEARTBEAT_MS = 10_000
@@ -24,7 +24,9 @@ const dmId = (userId: string): string => {
 
 export class WebGateway implements ChatGateway {
   readonly platform = 'web' as const
-  readonly botId = null
+  /** Every session posts as this one, as they share the bot on Discord: `fetch_messages` marks these `me`. */
+  readonly botId = 'web-bot'
+  private chat: (thread: string) => ChatResponse = () => { throw new Error('the web server is not up, so no chat can be read') }
   readonly canThreadInDM = true
   readonly dmThreadsAreExclusive = true
   readonly postsReactions = gatewayProfile('web').postsReactions
@@ -113,8 +115,20 @@ export class WebGateway implements ChatGateway {
     const parentId = isThread && recipientId ? dmId(recipientId) : null
     return { id, isDM: true, isThread, parentId, recipientId, sendable: true }
   }
-  async fetchMessages(): Promise<[]> { return [] }
+  /** The newest `limit` of the chat, oldest first. Hydra's notices are among them, so a chat that can't be read never looks empty. */
+  async fetchMessages(channelId: string, limit: number): Promise<FetchedMessage[]> {
+    if (!this.isThreadId(channelId)) throw new Error(`${channelId} is not a web thread id`)
+    const { messages, notices } = this.chat(channelId)
+    const line = (id: string, at: string, authorId: string, authorUsername: string, content: string, attachmentCount = 0): FetchedMessage =>
+      ({ id, createdAt: new Date(at), authorId, authorUsername, content, attachmentCount })
+    const said = messages.map(m => {
+      const who = m.from.who === 'operator' ? this.page.operator() : m.from.who === 'session' ? this.botId : m.from.name
+      return line(m.id, m.at, who, who, m.text, m.files.length)
+    })
+    return [...said, ...notices.map(n => line(n.id, n.at, 'hydra', 'hydra', n.text))].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).slice(-limit)
+  }
   async readLinkedMessage(): Promise<undefined> { return undefined }
+  // Empty on purpose: a page is what a transcript save deletes after writing it out, and the logs would bring those messages back.
   async fetchMessagePage(): Promise<{ messages: [] }> { return { messages: [] } }
   // Not "deleted" (null): with no store, web cannot tell.
   async fetchMessageById(): Promise<never> { throw new Error('web keeps no messages') }
@@ -135,6 +149,7 @@ export class WebGateway implements ChatGateway {
       this.hear = fn
       return () => { this.hear = () => {} }
     },
+    reads: chat => { this.chat = chat },
     operator: () => this.operators()[0] ?? '',
     post: (thread, text, key) => {
       const operator = this.page.operator()

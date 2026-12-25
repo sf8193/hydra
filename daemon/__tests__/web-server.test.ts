@@ -6,7 +6,8 @@ import { executeTool } from '../../app/bridge-dispatch.js'
 import { replyAuthor } from '../../app/party.js'
 import { chatOf } from '../../app/web-chat.js'
 import type { SessionChat } from '../../engines/engine-adapter.js'
-import { startWebServer } from '../../app/web-server.js'
+import { runHomeStatusAction } from '../../app/home-actions.js'
+import { liveDeps, startWebServer } from '../../app/web-server.js'
 import { boardThreads, endedTurns, sessionsOf, taskOf } from '../../app/web-sessions.js'
 import { claudeConfigDir } from '../../shared/constants.js'
 import { onYouOf } from '../../shared/home-board.js'
@@ -18,6 +19,7 @@ import { projectsRoot } from '../../infra/usage.js'
 import * as access from '../../sessions/access.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
+import type { ChatMessage } from '../../shared/chat-entry.js'
 import type { PageEvent } from '../../shared/web-api.js'
 
 const thread = 'web-00000000-0000-4000-8000-000000000001'
@@ -35,6 +37,9 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     chat: (_thread, pending) => ({ messages: [...pending.values()], notices: [] }),
     takes: (_thread, user) => user === 'sam' && !off,
     endedTurns: () => [],
+    fix: async (id, shown) => id === 'stuck-1' && shown === 'plan_mode' ? undefined : 'that screen is gone',
+    ended: q => ({ sessions: q === 'notes' ? [{ name: 'acorn', emoji: '🌰', description: 'notes', thread, endedAt: '2026-01-01T00:00:00.000Z' }] : [] }),
+    revive: async () => undefined,
   })
   stops.push(server.stop)
   const base = `http://127.0.0.1:${server.port}`
@@ -277,6 +282,56 @@ test('a crashed session on the board still has its chat', () => {
     threadRegistry.closeHistoryEntry(crashed, { sessionId: 'gone-1', threadId: crashed, tmuxName: 'elm', engine: 'claude' } as never, 'died from crash')
     expect(boardThreads()['gone-1']).toBe(crashed)
   } finally { threadRegistry.delete(crashed) }
+})
+
+test('fetch_messages on web reads the chat the page shows: the newest, oldest first, sessions as the bot, notices among them', async () => {
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+  const by = (id: string, day: number, from: ChatMessage['from']) => ({ ...said(id, day), from })
+  web.page.reads(() => ({
+    messages: [by('1', 1, { who: 'operator' }), by('2', 2, { who: 'session' }), by('4', 4, { who: 'other', name: 'birch' })],
+    notices: [{ id: 'unread-x', at: new Date(at(3)).toISOString(), text: 'the history of acorn is gone' }],
+  }))
+  const read = await web.fetchMessages(thread, 3)
+  expect(read.map(m => [m.authorId, m.content])).toEqual([[web.botId, '2'], ['hydra', 'the history of acorn is gone'], ['birch', '4']])
+  await expect(web.fetchMessages('C0123:1.2', 1)).rejects.toThrow('not a web thread')
+})
+
+test('the server\'s chat is the one the gateway reads, sends no log holds yet included', async () => {
+  const { web, post } = serve()
+  await post(`/api/chats/${thread}/messages`, { key: 'k', text: 'just sent' })
+  expect((await web.fetchMessages(thread, 10)).map(m => [m.authorId, m.content])).toEqual([['sam', 'just sent']])
+})
+
+test('fix and ended answer the page: started, or why not; and the sessions that match', async () => {
+  const { base, post } = serve()
+  expect((await post('/api/sessions/stuck-1/fix', { shown: 'plan_mode' })).status).toBe(200)
+  const refused = await post('/api/sessions/stuck-2/fix', { shown: 'plan_mode' })
+  expect([refused.status, await refused.json()]).toEqual([409, { error: 'that screen is gone' }])
+  expect(((await (await fetch(`${base}/api/ended?q=notes`)).json()) as { sessions: unknown[] }).sessions).toHaveLength(1)
+  expect((await serve(undefined, true).post('/api/sessions/stuck-1/fix', { shown: 'plan_mode' })).status).toBe(409)
+})
+
+test('a search finds an ended session behind more than fifty newer ones, up to 30 days back', () => {
+  const now = Date.now()
+  const ids = Array.from({ length: 52 }, (_, i) => `web-00000000-0000-4000-8000-${String(100 + i).padStart(12, '0')}`)
+  const add = (threadId: string, topic: string, daysAgo: number) => threadRegistry.threads.set(threadId, { threadId, topic, respawnCount: 0, createdAt: 1, lastActive: 1, totalMessages: 0,
+    sessionHistory: [{ sessionId: threadId, tmuxName: 'acorn', originType: 'spawn', startedAt: 1, endedAt: now - daysAgo * 86_400_000, messageCount: 0, engine: 'claude' }] } as never)
+  try {
+    ids.slice(0, 50).forEach((id, i) => add(id, 'newer work', 1 + i / 1000))
+    add(ids[50]!, 'the Ledger fix', 20)
+    add(ids[51]!, 'ledger, long ago', 31)
+    expect(liveDeps.ended('ledger').sessions.map(s => s.thread)).toEqual([ids[50]!])
+    expect(liveDeps.ended('').sessions).toHaveLength(50)
+  } finally { for (const id of ids) threadRegistry.threads.delete(id) }
+})
+
+test('a Home action says why it did nothing', async () => {
+  const deps = { session: () => ({ tmuxName: 'acorn', sessionType: 'thread_owner', threadId: thread }) as never, connected: () => true, stuck: () => null, daemonWarm: () => true,
+    send: async () => ['1'], resume: async () => {}, resolveStuck: async () => 'that screen is gone', refresh: () => {} }
+  expect(await runHomeStatusAction('s', 'disconnected', deps)).toBe('it is connected again')
+  expect(await runHomeStatusAction('s', 'plan_mode', deps)).toBe('that screen is gone')
+  expect(await runHomeStatusAction('s', 'working', deps)).toBe('there is nothing to restart while it shows working')
+  expect(await runHomeStatusAction('s', 'disconnected', { ...deps, connected: () => false })).toBeUndefined()
 })
 
 test('a session that could not start says why', async () => {
