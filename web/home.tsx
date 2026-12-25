@@ -1,8 +1,8 @@
 // Home: the box that finds or starts a session, and the tree of sessions.
 
 import { useState } from 'preact/hooks'
-import type { BoardNeed, HomeBoard } from '../shared/home-board.js'
-import { doing, type Row } from './tree.js'
+import type { HomeBoard } from '../shared/home-board.js'
+import { doing, type Row, type Rowless } from './tree.js'
 
 const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }
@@ -10,7 +10,7 @@ const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }
 export function Home({ rows, rowless, unread, open, fold, folded, start }: {
   rows: Row[]; folded: ReadonlySet<string>
   /** Needs no row holds. */
-  rowless: BoardNeed[]
+  rowless: Rowless[]
   /** The board's sessions that got no row: idle over a day, and past its limit. */
   unread: Pick<HomeBoard, 'longIdle' | 'more'> | undefined
   open: (row: Row) => void; fold: (row: Row) => void
@@ -73,7 +73,7 @@ export function Home({ rows, rowless, unread, open, fold, folded, start }: {
     {rowless.map(n => <div class="item" key={`${n.session?.name} ${n.text}`}>
       <div class="line"><span class="tog" /><div class="open">
         <span class="nm"><b>{n.session?.name ?? 'hydra'}</b></span>
-        <span class="job mute sm">no session row</span>
+        <span class="job"><span>{n.work}</span></span>
         <span class="need" data-s="you"><i class="dot" data-s="you" /><span><span class="vh">Needs you: </span>{n.text}</span></span>
       </div><span class="chev" aria-hidden="true" /></div>
     </div>)}

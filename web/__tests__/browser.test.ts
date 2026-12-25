@@ -124,6 +124,21 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(fake.keys).toEqual([fake.keys[0]!, fake.keys[0]!])
   }, 20_000)
 
+  // Guards: a ring around the whole chat for someone who clicked into it, or none for someone at the keyboard.
+  test('marks the focused messages for a keyboard only', async () => {
+    const ring = `getComputedStyle(${log}).boxShadow !== 'none' || getComputedStyle(${log}).outlineStyle !== 'none'`
+    const point = { x: 5, y: 300, button: 'left', clickCount: 1 }
+    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...point })
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point })
+    await js(`${log}.blur(); ${log}.focus()`)
+    expect(await js(ring)).toBe(false)
+    const tab = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...tab })
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...tab })
+    await js(`${log}.focus()`)
+    expect(await js(ring)).toBe(true)
+  }, 20_000)
+
   // Guards: hidden tabs holding every connection the browser has to hydra.
   test('gives the stream up while hidden and takes it again when shown', async () => {
     const hide = (hidden: boolean) => js(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event('visibilitychange'))`)

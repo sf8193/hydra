@@ -177,5 +177,8 @@ function App() {
   </div>
 }
 
+// Marks who is getting about by keyboard, so a pointer user is not shown the ring on a chat that was focused for them.
+document.addEventListener('keydown', e => { if (e.key === 'Tab') document.documentElement.toggleAttribute('data-keys', true) }, true)
+document.addEventListener('pointerdown', () => document.documentElement.toggleAttribute('data-keys', false), true)
 watchKeyboard()
 render(<App />, document.getElementById('root')!)

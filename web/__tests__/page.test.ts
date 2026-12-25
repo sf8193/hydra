@@ -68,7 +68,7 @@ describe('page', () => {
   // Guards: a child drawn away from its parent, what needs the operator sinking below what does not, or a stuck session looking fine.
   const s = (name: string, state: HomeStatus, children?: BoardSession[], id = name) =>
     ({ sessionId: id, name, url: `u/${id}`, status: { state }, holds: state === 'needs_you', ...(children && { children }) }) as BoardSession
-  const board = (sessions: BoardSession[], needs: HomeBoard['onYou'] = null) => ({ sessions, onYou: needs }) as HomeBoard
+  const board = (sessions: BoardSession[], needs: HomeBoard['onYou'] = null) => ({ sessions, onYou: needs, recent: [{ name: 'birch', url: 'u/birch', description: 'Fix the relaunch test' }] }) as unknown as HomeBoard
   const tree = board([s('quiet', 'working'), s('lead', 'working', [s('kid', 'idle'), s('asks', 'needs_you')]), s('stuck', 'login_required')])
 
   it('draws the server\'s tree, what needs the operator first', () => {
@@ -93,8 +93,8 @@ describe('page', () => {
   // Guards: a question with no session row (an ended session's crash, one past the board's limit) never showing.
   it('lists the needs no row holds, and puts the others on their rows', () => {
     const need = (name: string, url: string, text: string) => ({ session: { name, url }, text, since: 0 })
-    const got = waiting(board([s('otter', 'working')], { needs: [need('otter', 'u/otter', 'Merge?'), need('otter', 'u/ended', 'it crashed'), need('otter', 'u/otter', 'Also?')], more: 0, pastDay: 0 }))
-    expect([got.rows.map(r => r.need), got.rowless.map(n => n.text)]).toEqual([['Merge? (+1 more)'], ['it crashed']])
+    const got = waiting(board([s('otter', 'working')], { needs: [need('otter', 'u/otter', 'Merge?'), need('otter', 'u/ended', 'it crashed'), need('otter', 'u/otter', 'Also?'), need('birch', 'u/birch', 'it crashed too')], more: 0, pastDay: 0 }))
+    expect([got.rows.map(r => r.need), got.rowless.map(n => [n.text, n.work])]).toEqual([['Merge? (+1 more)'], [['it crashed', 'session ended'], ['it crashed too', 'Fix the relaunch test']]])
   })
 
   // Guards: the page reaching another origin, or its own script being refused by the policy it ships with.

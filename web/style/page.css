@@ -10,3 +10,6 @@
 .lost:empty{display:none}.lost{background:var(--status-stuck-fill);color:var(--status-stuck-text);padding:6px 16px}
 .home [role=status]:empty{display:none}
 .shut{transform:rotate(-90deg)}.none{padding:18px 6px}
+/* The messages take focus when a chat opens: a line along the top, and only for a keyboard. */
+.app .msgs:focus-visible{outline:none}
+:root[data-keys] .app .msgs:focus-visible{box-shadow:inset 0 2px 0 var(--focus)}

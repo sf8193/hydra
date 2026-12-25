@@ -20,7 +20,8 @@ const WORDS: Record<HomeStatus, string> = {
   usage_limit: 'Usage limit', plan_mode: 'Plan mode', resume_prompt: 'Resume prompt', unknown_dialog: 'Stuck on a dialog',
 }
 
-/** A need's session is a row's: both come from the same session, so both name and address agree. */
+// ponytail: a need carries no session id, and on the web every address is empty, so an ended session's need lands on a live
+// session that took its name. It still shows. An id on the board's needs would settle it.
 const isOf = (need: BoardNeed, s: BoardSession) => need.session?.name === s.name && need.session.url === s.url
 
 function needOf(board: HomeBoard, s: BoardSession): string | undefined {
@@ -68,10 +69,13 @@ export function rows(board: HomeBoard, folded: ReadonlySet<string>): Row[] {
 /** Every session, whatever is folded. */
 export const everyRow = (board: HomeBoard): Row[] => rows(board, new Set())
 
+export type Rowless = BoardNeed & { /** What the session was on, as far as the board says. */ work: string }
+
 /** What needs the operator: the sessions that do, and the needs no row holds (an ended session's crash, one past the board's limit). */
-export function waiting(board: HomeBoard): { rows: Row[]; rowless: BoardNeed[] } {
+export function waiting(board: HomeBoard): { rows: Row[]; rowless: Rowless[] } {
   const all = everyRow(board)
-  return { rows: all.filter(r => r.need), rowless: board.onYou?.needs.filter(n => !all.some(r => isOf(n, r.s))) ?? [] }
+  const work = (n: BoardNeed) => board.recent.find(r => r.name === n.session?.name && r.url === n.session.url)?.description ?? 'session ended'
+  return { rows: all.filter(r => r.need), rowless: board.onYou?.needs.filter(n => !all.some(r => isOf(n, r.s))).map(n => ({ ...n, work: work(n) })) ?? [] }
 }
 
 export const doing = (s: BoardSession): string => s.progress?.self?.move ?? s.progress?.overview?.lead ?? ''
