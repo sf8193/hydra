@@ -167,21 +167,23 @@ test('where the session can\'t be brought back now, a message is refused, and th
     expect(chatState(chat)).toBe('blocked')
     expect((await send(chat, 'a', 'hello')).status).toBe(409)
     expect((await send(chat, 'b', 'resume')).status).toBe(200)
+    expect((await send(chat, 'c', 'peek')).status).toBe(200)
   }
-  expect([spawns, heard.map(h => h[0])]).toEqual([0, ['resume', 'resume']])
+  expect([spawns, heard.map(h => h[0])]).toEqual([0, ['resume', 'peek', 'resume', 'peek']])
 })
 
 // Guards: a message sent while the session was being killed went to it, was lost, and the page was told it was sent.
-test('a message sent during a kill waits for it, then goes to the session brought back', async () => {
+test('what is sent during a kill waits for it: a command finds no session, a message goes to the one brought back', async () => {
   const { heard, send } = serve()
   const chat = seed({ alive: true }), dying = registry.getByThread(chat)!
   killsInProgress.add(dying)
-  const answer = send(chat, 'a', 'one more thing')
+  const command = send(chat, 'r', 'respawn'), answer = send(chat, 'a', 'one more thing')
   await Bun.sleep(50)
+  expect(heard).toEqual([])
   occupant(chat, dying, 'dead')
   killsInProgress.delete(dying)
-  expect((await answer).status).toBe(200)
-  expect(heard).toEqual([['one more thing', `new-1-${n}`]])
+  expect([(await command).status, (await answer).status]).toEqual([200, 200])
+  expect(heard).toEqual([['respawn', dying], ['one more thing', `new-1-${n}`]])
 })
 
 // Guards: the message went to main when the session brought back for it died at once.
