@@ -54,13 +54,23 @@ test('keys are refused for another session, a paused one, control characters and
 test('text is typed as is, with no Enter, in the order sent; a paste keeps its lines', async () => {
   const read = terminal('wk-real')
   seed('wk-real')
-  const texts = ['Enter', ' ', '; kill-server', 'ls;', 'a\\;', '-t x', ';']
+  const texts = ['Enter', ' ', '; kill-session', 'ls;', 'a\\;', '-t x', ';']
   const sent = [...texts.map(text => typeKeys(THREAD, { session: 'wk-real', text })),
     typeKeys(THREAD, { session: 'wk-real', key: 'Enter' }),
     typeKeys(THREAD, { session: 'wk-real', text: 'one\r\ntwo' }),
     typeKeys(THREAD, { session: 'wk-real', key: 'Enter' })]
   expect(await Promise.all(sent)).toEqual(sent.map(() => undefined))
   expect(read()).toBe(`${texts.join('')}\n\x1b[200~one\ntwo\x1b[201~\n`)
+})
+
+// Guards: with the pane scrolled back, tmux ran the typed text as its own commands and the page was told it went in.
+test('keys typed into a scrolled-back pane reach the program', async () => {
+  const read = terminal('wk-copy')
+  seed('wk-copy')
+  tmux('copy-mode', '-t', '=wk-copy:')
+  await typeKeys(THREAD, { session: 'wk-copy', text: 'hello' })
+  await typeKeys(THREAD, { session: 'wk-copy', key: 'Enter' })
+  expect(read()).toBe('hello\n')
 })
 
 // Guards: with `wk-pre-2` running and `wk-pre` gone, its keys went to wk-pre-2.

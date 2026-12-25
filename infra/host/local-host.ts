@@ -29,10 +29,10 @@ const run = (args: string[]): Promise<string> => tmuxAsync(args, INTERACT_TIMEOU
 /** The kill gets a read's patience: tmux answers a kill at once unless the server is hung. */
 export const KILL_TIMEOUT_MS = 3_000
 
-/** This machine. Asks tmux directly on every call: local liveness must never be a cached answer. */
 /** What tmux is given for a pane: it matches a bare session name by prefix too. */
 const tmuxTarget = (t: PaneTarget): string => (t.exact ? exactSessionPane(t.tmuxName) + (t.window ?? '') : paneName(t))
 
+/** This machine. Asks tmux directly on every call: local liveness must never be a cached answer. */
 export class LocalHost implements Host {
   readonly bridgeEndpoint = SOCK_PATH
   private readonly panes = new PaneQueue()
@@ -114,7 +114,11 @@ export class LocalHost implements Host {
   interact(target: PaneTarget, action: LocalInteractAction): Promise<void> {
     const queue = paneName(target), pane = tmuxTarget(target)
     if (action.kind === 'interrupt') return this.panes.submit(queue, 'interrupt', () => run(['send-keys', '-t', pane, 'Escape']).then(() => {}))
-    return this.panes.submit(queue, action.kind === 'literal' && !action.pinned ? 'pair' : 'queued', () => perform(pane, action))
+    return this.panes.submit(queue, action.kind === 'literal' && !action.pinned ? 'pair' : 'queued', async () => {
+      // `exact` is the web page's write. A pane scrolled back (tmux copy mode) takes keys as tmux commands, so it is left first.
+      if (target.exact) await run(['copy-mode', '-q', '-t', pane])
+      await perform(pane, action)
+    })
   }
 }
 

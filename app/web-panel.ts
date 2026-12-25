@@ -17,21 +17,21 @@ const CHECK_STATE: Record<CheckStatusType, string | undefined> = { success: 'che
 
 /** What runs in a chat: where its terminal is, and what hydra knows of it, asked only by the panel. */
 type Running = {
-  /** The session's id, or `main`. */
+  /** The session's id; main's changes each time its tmux session is made again. */
   id: string
   paused?: boolean
   host: Host
   pane: PaneTarget
-  facts(): { startedAt?: number; memory?: number; artifacts?: string[]; contextLinks?: string[] }
+  facts(): { watcher: string; startedAt?: number; memory?: number; artifacts?: string[]; contextLinks?: string[] }
 }
 
 /** Main, which has no record, or the session the thread is bound to while anything of it runs: one starting or not connected included, when its terminal says why. */
 export function running(thread: string): Running | undefined {
   if (thread === DEFAULT_SESSION_CHANNEL) return mainAlive() ? {
-    id: 'main',
+    id: `main-${mainCreatedAt()}`,
     host: hosts.local,
     pane: { tmuxName: mainTmux(), exact: true },
-    facts: () => ({ startedAt: mainCreatedAt(), memory: claudeEngine.usage(mainSubject())?.percent }),
+    facts: () => ({ watcher: 'main', startedAt: mainCreatedAt(), memory: claudeEngine.usage(mainSubject())?.percent }),
   } : undefined
   const s = liveOccupant(thread)
   if (!s) return undefined
@@ -42,6 +42,7 @@ export function running(thread: string): Running | undefined {
     host: hosts.of(s),
     pane: { tmuxName: s.tmuxName, window: engine.window, exact: true },
     facts: () => ({
+      watcher: s.sessionId,
       startedAt: threadRegistry.get(thread)?.sessionHistory[0]?.startedAt ?? s.createdAt,
       // usage() reads this machine's tmux, synchronously: not asked of a session on another one.
       memory: hosts.of(s) === hosts.local ? engine.usage(s)?.percent : undefined,
@@ -54,10 +55,10 @@ export function running(thread: string): Running | undefined {
 export function panelOf(thread: string): PanelResponse | { unread: string } | undefined {
   const at = running(thread)
   if (!at) return undefined
-  const { startedAt, memory, artifacts = [], contextLinks = [] } = at.facts()
+  const { watcher, startedAt, memory, artifacts = [], contextLinks = [] } = at.facts()
   // Every link: one left out without a word looks like it does not exist.
   if (startedAt === undefined) return { unread: 'tmux did not say when main started' }
-  const links = boardLinks({ watches: getWatchesBySession(at.id), artifacts, contextLinks, max: Infinity })
+  const links = boardLinks({ watches: getWatchesBySession(watcher), artifacts, contextLinks, max: Infinity })
   return {
     startedAt,
     ...(memory !== undefined && { memory }),

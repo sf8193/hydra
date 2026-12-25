@@ -13,7 +13,10 @@ import { running } from './web-panel.js'
 
 /** Runs `keys <raw>` for the thread's session; undefined when there is nothing to type, and the message is an ordinary one. */
 export function keysCommand(msg: InboundMessage, info: SessionInfo, raw: string): Promise<void> | undefined {
-  if (info.paused) return gateway.react(msg.channelId, msg.id, '⏸').catch(() => {})
+  if (info.paused) {
+    void gateway.react(msg.channelId, msg.id, '⏸').catch(() => {})
+    return Promise.resolve()
+  }
   // Collapse multiline to single line — CC slash commands are single-line
   const text = raw.replace(/\n/g, ' ').trim()
   return text ? typeLine(msg, info, text) : undefined
@@ -81,7 +84,7 @@ function action(req: KeysRequest): InteractAction | { refused: string } {
   const text = req.text.replace(/\r\n/g, '\n')
   if (CONTROL.test(text)) return { refused: 'the text holds a control character, so nothing was typed' }
   if (Buffer.byteLength(text) > MAX_TEXT_BYTES) return { refused: `the text is over ${MAX_TEXT_BYTES / 1024} KB, so nothing was typed` }
-  // Typed line by line, a newline would submit early, so it goes as one bracketed paste.
+  // Typed line by line, a newline would submit early, so it goes as one paste, bracketed where the pane asked (the engines' input boxes do).
   if (text.includes('\n')) return { kind: 'paste', text }
   // tmux reads a trailing ";" as the end of its own command unless a backslash precedes it.
   return { kind: 'keys', keys: ['-l', '--', text.replace(/;$/, '\\;')] }
