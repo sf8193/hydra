@@ -211,6 +211,17 @@ test('resolveConfig: state-dir HYDRA_MODEL wins over a stale ambient value (tmux
   }
 })
 
+test('sourceStateDirEnv: state-dir .env wins over stale session/tmux daemon knobs, while caller-wins vars stay', () => {
+  process.env.AUTO_CONVERGE_PCT = '50'
+  process.env.SPAWN_CWD = '/stale/cwd'
+  process.env.CLAUDE_CONFIG_DIR = '/caller/cfg'
+  writeEnv('AUTO_CONVERGE_PCT=30\nSPAWN_CWD=/fresh/cwd\nCLAUDE_CONFIG_DIR=/file/cfg\n')
+  const r = sourceStateDirEnv(stateDir, NO_CHECKOUT)
+  expect(process.env.AUTO_CONVERGE_PCT).toBe('30')
+  expect(r.spawnCwd).toBe('/fresh/cwd')
+  expect(r.configDir).toBe('/caller/cfg')
+})
+
 test('a whitespace-only SPAWN_CWD never reaches byteCwd as whitespace', () => {
   process.env.SPAWN_CWD = '   '
   const r = sourceStateDirEnv(stateDir, NO_CHECKOUT)
