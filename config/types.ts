@@ -443,6 +443,8 @@ export type ChannelGate = {
   access: PlaceAccess
   /** Whether a session posts its replies in a thread of the message. */
   threadReply?: boolean
+  /** Latest status shows here even though others than the operator are heard: they can read a session's unposted text. */
+  latestStatus?: true
 }
 
 /** A clock that sends a message to a specialist. Loaded and checked here; run by the daemon. */

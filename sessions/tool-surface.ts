@@ -1,6 +1,6 @@
 import { registry, threadRegistry } from './registry.js'
 import { gateway } from '../infra/config.js'
-import { operatorAloneIn } from './access.js'
+import { latestStatusAllowedIn, operatorAloneIn } from './access.js'
 import { transport } from './bridge-transport.js'
 import { computeToolsForSession, type SessionTool } from '../engines/bridge-tools.js'
 import { CONFINED_TOOLS as TYPED_CONFINED_TOOLS, BASE_TOOLS as TYPED_BASE_TOOLS, ALL_CAPABILITY_TOOLS as TYPED_ALL_CAPABILITY_TOOLS, DECISION_TOOL_NAMES, LEGIBILITY_TOOL_NAMES, LATEST_STATUS_TOOL } from '../shared/constants.js'
@@ -83,11 +83,11 @@ const LEGIBILITY_TOOLS: readonly SessionTool[] = UNIVERSAL_TOOLS.filter(t => LEG
 const usesModLegibilityReporter = (sessionId: string): boolean =>
   legibilityGateEnabled() && engineProfile(registry.get(sessionId)?.engine)?.runsHydraMod === true
 
-/** The thread's own session only, never a restricted or confined one, and only where the operator alone is heard: terminal text was never written for others. */
+/** The thread's own session only, never a restricted or confined one, and only where the operator alone is heard or the channel opts in: terminal text was never written for others. */
 const reportsUnposted = (sessionId: string): boolean => {
   const info = registry.get(sessionId)
   const thread = info && threadRegistry.get(info.threadId)
-  return latestStatusEnabled() && !!gateway.silentSends && info?.sessionType === 'thread_owner' && !confinedToWorkdir(info) && operatorAloneIn(thread) && engineProfile(info.engine)?.runsHydraMod === true
+  return latestStatusEnabled() && !!gateway.silentSends && info?.sessionType === 'thread_owner' && !confinedToWorkdir(info) && (operatorAloneIn(thread) || latestStatusAllowedIn(thread)) && engineProfile(info.engine)?.runsHydraMod === true
 }
 
 /** The tool list a session is offered: what its kind and capabilities give, less the decision tools while `[decisions] enabled` is off, plus the legibility-gate reporter while `[experiments] legibility_gate` is on for mod-enabled engines, plus the latest-status reporter where `reportsUnposted` allows. */

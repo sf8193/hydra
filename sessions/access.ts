@@ -143,6 +143,11 @@ export function operatorAloneIn(thread: { parentChannelId?: string; allowedSende
   return !!allow?.length && allow.every(id => operatorIds().includes(id))
 }
 
+/** Whether hydra.toml lets latest status show in this thread's channel whoever else is heard there. */
+export function latestStatusAllowedIn(thread: { parentChannelId?: string } | undefined): boolean {
+  return currentHydraConfig().channels?.[`${PLATFORM}:${thread?.parentChannelId}`]?.latestStatus === true
+}
+
 /**
  * Whether this daemon acts in the place at all, whoever the sender is: a DM, or a channel it has a
  * policy for. Two daemons can share a guild and an operator; an operator's word in the other

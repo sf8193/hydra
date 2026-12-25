@@ -321,6 +321,7 @@ link_previews = false
 # A Discord channel, by id: a person's ✅ on a session's message in a thread here reaches that session ("that step is done").
 [places."discord:123456789012345678"]
 reactions = "bot-messages"            # "all": on anyone's message in a session thread; "off" (default). Heard from the people the channel hears
+# latest_status = true                # show latest status here though others are heard: they can read unposted text (needs an access table)
 
 # --- schedules: clocks that send a message to a specialist. A schedule's message carries the operator's authority. ---
 # (A repo adding its own: `hydra config add <fragment.toml>`.)

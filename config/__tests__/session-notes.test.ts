@@ -34,4 +34,9 @@ describe('[threads] session_notes', () => {
     expect([on.ok && on.config.latestStatus, absent.ok && absent.config.latestStatus]).toEqual([true, undefined])
     expect(load('[threads]\nlatest_status = "false"\n').ok).toBe(false)   // a word is refused, never read as a switch
   })
+  // Guards: the channel opt-in dropped on the way from the file.
+  test('a channel\'s latest_status = true loads', () => {
+    const r = load('operator = "op"\n[people.op]\naddresses = ["discord:100"]\n[places."discord:123456789012345678"]\nlatest_status = true\n[places."discord:123456789012345678".access]\nmention = true\nallow = ["anyone"]\n')
+    expect(r.ok && r.config.channels?.['discord:123456789012345678']?.latestStatus).toBe(true)
+  })
 })

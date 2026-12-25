@@ -77,6 +77,15 @@ describe('[threads] latest_status', () => {
     expect(offered('ls-own')).toBe(false)
   })
 
+  // Guards: the opt-in ignored, or one channel's opt-in opening every shared channel.
+  test('a shared channel that opts in shows it; the others still do not', () => {
+    session('ls-open', {}, 'shared'); on()
+    expect(offered('ls-open')).toBe(false)
+    const channels = currentHydraConfig().channels!
+    _setHydraConfigForTesting({ ...currentHydraConfig(), channels: { ...channels, 'discord:shared': { ...channels['discord:shared']!, latestStatus: true } } })
+    expect(offered('ls-open')).toBe(true)
+  })
+
   // Guards: a thread filling with status messages, or one that pings.
   test('one silent message per thread, posted at the bottom, the older one deleted, mentions defused', async () => {
     session('ls-own'); on()

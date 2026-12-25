@@ -49,7 +49,7 @@ export function readPlaces(doc: Table, r: Readers, v: Values, people: Record<str
     const t = table(raw, path)
     if (!p || !t) continue
     if (has(places, placeKey(p))) { error(path, `${placeKey(p)} is already set: places compare without case on GitHub`); continue }
-    unknownKeys(t, [...CONNECTOR_KEYS, 'thread_reply', 'access', 'bots'], path)
+    unknownKeys(t, [...CONNECTOR_KEYS, 'thread_reply', 'latest_status', 'access', 'bots'], path)
     // `bots` was removed; `bots = false` (the old default, in configs copied from the example) loads with a warning.
     if (Object.hasOwn(t, 'bots')) { if (t.bots === false) warn(join2(path, 'bots'), 'was removed and `false` was its default: delete the line'); else error(join2(path, 'bots'), 'was removed: another app is heard when hydra.toml declares it as a person. Give the app a [people] entry (addresses = ["<platform>:<its user id>"]) and delete this line') }
     const ack = str(t, 'ack', path)
@@ -66,12 +66,14 @@ export function readPlaces(doc: Table, r: Readers, v: Values, people: Record<str
     // Hydra places a Discord reaction by its channel's id: a place named `discord:#name` would never hear one.
     if (Object.hasOwn(t, 'reactions') && p.platform === 'discord' && p.kind === 'channel' && p.ref.startsWith('#')) error(`${path}.reactions`, 'cannot be set on a Discord channel by name: hydra reads a Discord channel by id, so name it discord:<channel id>')
     // Hydra reads a Discord channel by id: a place named `discord:#name` can never be matched to a channel, so previews could not be switched off there.
-    if (namesDmWithOthers(p)) for (const key of ['link_previews', 'messages', 'reactions', 'thread_reply']) if (Object.hasOwn(t, key)) error(`${path}.${key}`, `${key} does not apply to ${placeKey(p)}: only ack and files do. Remove it.`)
+    if (namesDmWithOthers(p)) for (const key of ['link_previews', 'messages', 'reactions', 'thread_reply', 'latest_status']) if (Object.hasOwn(t, key)) error(`${path}.${key}`, `${key} does not apply to ${placeKey(p)}: only ack and files do. Remove it.`)
     if (p.platform === 'discord' && p.kind === 'channel' && p.ref.startsWith('#') && (t.link_previews === false || t.link_previews === 'single')) error(`${path}.link_previews`, 'cannot be set on a Discord channel by name: hydra reads a Discord channel by id, so name it discord:<channel id>')
     const access = placeAccess(p, t, path)
     const threadReply = bool(t, 'thread_reply', path)
     if (threadReply !== undefined && !Object.hasOwn(t, 'access')) error(join2(path, 'thread_reply'), 'needs an access table: it applies only to a channel hydra admits')
-    if (access) channels[placeKey(p)] = { access, ...(threadReply !== undefined && { threadReply }) }
+    const latestStatus = bool(t, 'latest_status', path) === true
+    if (latestStatus && !Object.hasOwn(t, 'access')) error(join2(path, 'latest_status'), 'needs an access table: it applies only to a channel hydra admits')
+    if (access) channels[placeKey(p)] = { access, ...(threadReply !== undefined && { threadReply }), ...(latestStatus && { latestStatus: true as const }) }
     // A place that only says who the daemon hears is not named for the connectors: it has no [places] entry.
     if (access && !CONNECTOR_KEYS.some(k => Object.hasOwn(t, k))) continue
     places[placeKey(p)] = {
