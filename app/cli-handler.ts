@@ -1,4 +1,5 @@
 import { registry, threadRegistry } from '../sessions/registry.js'
+import { heldFor } from '../sessions/relaunch-hold.js'
 import { itemsListed, lendersOf, liveNamesOf, overviewOf, turnOf } from './turn.js'
 import { listedStatuses } from './dashboard.js'
 import { isToolAllowed, pushChangedToolSurfaces, refusalText } from '../sessions/tool-surface.js'
@@ -499,6 +500,10 @@ async function handleDeliver(req: CLIRequestFor<'deliver'>): Promise<CLIResponse
   else if (session === 'main') r = await deliverToTarget({ to: 'main' }, message, opts)
   else if (thread && !session) r = await deliverVia(() => toThread(thread, message, opts, !!revive), message, opts)
   else {
+    // A session being relaunched has no record for a while: the delivery waits for the new launch, or is refused with why.
+    const held = session ? heldFor({ name: session, sessionId: session }) : undefined
+    const refusedHeld = held && await held
+    if (refusedHeld) return respond(req, false, refusedHeld, undefined, 6)
     const info = [...registry.values()].find(s => s.tmuxName === session || s.sessionId === session)
     if (info && thread && info.threadId !== thread) return respond(req, false, `session "${session}" is in thread ${info.threadId}, not ${thread}`)
     if (info) r = await deliverVia(() => toSession(info, message, opts), message, opts)

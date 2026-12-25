@@ -282,6 +282,12 @@ export function sessionDrift(info: Pick<SessionInfo, 'policy' | 'threadId' | 'tm
   return { specialist, current, drift: policyDrifted(info.policy, current) }
 }
 
+/** Whether deliveryRefusal would refuse a message to this session, read without its notice or log line (a relaunch asks it every probe pass). */
+export function deliveryBlocked(info: SessionInfo): boolean {
+  if (unverified(info)) return true
+  try { return sessionDrift(info).drift.length > 0 } catch { return true }
+}
+
 /**
  * Why a message must not reach this running session, or undefined: the one gate every delivery to a Claude session passes
  * (the adapter's `deliver`: a CLI deliver, a Slack or Discord message, a send_to_thread, a queued notification). A session keeps

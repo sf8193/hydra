@@ -75,7 +75,7 @@ export type SessionInfo = ReplyMarks & {
   reportOwedSince?: number
   sessionMetadata?: SessionMetadata
   respawnCount?: number
-  resumeCount?: number
+  resumeCount?: number; idUntold?: true  // idUntold: a silent relaunch's new session_id, not yet on a delivered message (bridge-transport deliverToAdapter puts it there)
   threadUrl?: string
   lastReplyId?: string
   progress?: SessionProgress  // the latest `progress` it set, on a posted reply or with set_progress (app/progress.ts), shown on the Home tab

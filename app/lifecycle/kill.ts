@@ -146,7 +146,7 @@ export function deliberateEnd(info: SessionInfo, opts?: { keepRecord?: boolean; 
 }
 
 // `threadGone`: the thread was deleted, so the end says and marks nothing in it (no reason line, visual, archive or announce edit), and a kept-worktree warning goes to the log, not the thread; every other step runs.
-// `silent`: the session is started again in its thread at once (a relaunch on use), so its end is said nowhere: no reason line or visual in the thread, no notice to its parent.
+// `silent`: the session is started again in its thread at once (a relaunch for the tools), so its end is said nowhere: no reason line or visual in the thread, no notice to its parent.
 export async function killSession(info: SessionInfo, reason: string, opts?: { skipWorktreeDestroy?: boolean; keepMade?: boolean; keepScratch?: boolean; keepRecord?: boolean; keepWatches?: boolean; ended?: SessionEnd; threadGone?: boolean; silent?: boolean }): Promise<void> {
   if (killsInProgress.has(info.sessionId)) return
   killsInProgress.add(info.sessionId)

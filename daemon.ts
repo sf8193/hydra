@@ -23,7 +23,7 @@ import { registry, threadRegistry, reattachAdapters, engineRecords } from './ses
 import { engines, resolveEngine } from './sessions/engine-instances.js'
 import { startCodexRuntime } from './app/codex-runtime.js'
 import { bindDaemon } from './app/bind.js'
-import { transport, setBeforeDelivery, setDeliveryGate } from './sessions/bridge-transport.js'
+import { transport, setDeliveryGate } from './sessions/bridge-transport.js'
 import { deliveryRefusal } from './app/restricted.js'
 import { operatorIds, notifyOperator } from './sessions/access.js'
 import { bindButtonClicks } from './app/button-clicks.js'
@@ -65,7 +65,7 @@ import { probeAllSessions, mainStuckCause, paneProbeSeams } from './app/pane-pro
 import { currentStuckState } from './app/stuck-reading.js'
 import { bindProbeSeams, bindReplyGuard, bindSignInRelaunch, returnToLogin } from './app/login-outage.js'
 import { relaunchForSignIn } from './app/login-fallback.js'
-import { markToolsDue, relaunchOnUse, relaunchWaiting } from './app/relaunch.js'
+import { markToolsDue, relaunchWaiting } from './app/relaunch.js'
 import { safeSend } from './infra/util.js'
 import { startSessionHealthPoll } from './app/session-health.js'
 import { markBootStep } from './infra/boot-step.js'
@@ -211,7 +211,6 @@ export async function boot(): Promise<void> {
 
   // What was queued for a session is held to the same rule when it is flushed (bridge-transport.ts).
   setDeliveryGate(deliveryRefusal)
-  setBeforeDelivery(relaunchOnUse)
   transport.restorePersistedQueues()
   startBridgeServer()
 
@@ -372,9 +371,9 @@ export async function boot(): Promise<void> {
   bindReplyGuard({ notePendingReply, clearPendingReply })
   bindSignInRelaunch(relaunchForSignIn)
   // A session keeps the tools it loaded (toolsFixedAtLaunch): when this build serves other tool definitions than the last boot's, each live one is
-  // marked due, and relaunched by resume, silently, when a message next reaches it while it is quiet (relaunchOnUse, set above).
+  // marked due, and relaunched by resume, silently, once it has finished a turn since and been quiet a while (relaunchWaiting, below).
   const toolsDue = markToolsDue([...registry.values()])
-  if (toolsDue.length) process.stderr.write(`daemon: tools changed since these sessions launched: ${toolsDue.join(', ')} relaunch when next used\n`)
+  if (toolsDue.length) process.stderr.write(`daemon: tools changed since these sessions launched: ${toolsDue.join(', ')} relaunch after their next turn\n`)
   setInterval(() => timed('pane-probe', () => { probeAllSessions().then(returnToLogin).then(relaunchWaiting).catch(err => process.stderr.write(`daemon: pane-probe error: ${err}\n`)) }), 60_000)
 
   // Jobs clock: runs jobs.toml's jobs, or once migrate has moved them, hydra.toml's [schedules], as detached attempts and

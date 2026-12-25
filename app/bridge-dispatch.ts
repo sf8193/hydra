@@ -21,6 +21,7 @@ import { fallbackDescription, formatDuration, chunk, checkSendable, parseDuratio
 import { hosts } from '../infra/host/pool.js'
 import { hasSession } from '../infra/host/session-presence.js'
 import { occupancy, resolveSendTarget } from '../sessions/session-reachability.js'
+import { heldFor } from '../sessions/relaunch-hold.js'
 import { occupied, senderRefusal } from '../sessions/occupancy.js'
 import { endedSessions, endedWithinDays } from '../sessions/ended-sessions.js'
 import { formatContextPercent, type DeliveryResult } from '../engines/engine-adapter.js'
@@ -714,6 +715,8 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         // Resolve by session name only — no raw thread IDs (use reply for those).
         // "parent" is the caller's parent by id, so a child never needs its name.
         const caller = callerSessionId ? registry.get(callerSessionId) : undefined
+        const refusedHeld = await heldFor(target === 'parent' ? { sessionId: caller?.parentId ?? undefined } : { name: target })   // one being relaunched: wait for its new launch
+        if (refusedHeld) throw new Error(`send_to_thread failed: nothing was posted or sent. ${refusedHeld}`)
         // A live session by the name gets it; a declared specialist with nobody home is filled by its rule first.
         const byName = target === 'parent' ? undefined : resolveSendTarget(target)
         const heal = target !== 'parent' && !!getSpecialist(target) && !(byName && !byName.replaced && occupied(occupancy(byName.session)))

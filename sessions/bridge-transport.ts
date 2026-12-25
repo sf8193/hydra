@@ -52,54 +52,22 @@ function gateReason(info: SessionInfo): string | undefined {
  * The one way to hand a message to a session's engine: the drift gate first (a session whose policy no longer matches hydra.toml, or that
  * was never verified, is not delivered to), then `deliverable` (an orphaned or dead session is refused, not queued behind a bridge that
  * will never read it), then the adapter. Every adapter delivery goes through here, so no engine checks either (a session with no adapter,
- * such as main, is not one). `bridge` is the caller's transport's `bridgeState`. A session due a relaunch (beforeDelivery) is relaunched
- * first and the message goes to the new launch, in the order the messages came; any other delivery awaits nothing before the adapter.
+ * such as main, is not one). `bridge` is the caller's transport's `bridgeState`. A silent relaunch's new id rides on the first message delivered here.
  */
 export function deliverToAdapter(info: SessionInfo, msg: Notification, bridge: BridgeState): Promise<DeliveryResult> {
-  const first = beforeDelivery?.(info.sessionId, info)
-  return first ? landWhenSettled(info.sessionId, first, msg) : landOn(info, msg, bridge)
-}
-
-/** Land a message sent to `sentTo` once what runs before it has settled: on the session it names, or the launch that replaced it. */
-function landWhenSettled(sentTo: string, first: Promise<Settled>, msg: Notification): Promise<DeliveryResult> {
-  return first.then(settled => {
-    if (typeof settled === 'string') return { status: 'rejected', retryable: false, reason: settled }
-    const [to, note] = 'to' in settled ? [settled.to, settled.meta] : [settled, undefined]
-    if (to.sessionId === sentTo) return landOn(to, msg, transport.bridgeState(to.sessionId))
-    relaunchedTo.set(sentTo, to.sessionId)
-    // The new launch was told nothing of its own: its new id comes with the message (set_description takes it).
-    const meta = { ...(msg.meta as Record<string, string> | undefined), ...note, session_id: to.sessionId }
-    return landOn(to, { ...msg, meta } as Notification, transport.bridgeState(to.sessionId))
-  })
-}
-
-/**
- * What runs before a message reaches a session (app/relaunch.ts relaunchOnUse, set by daemon.ts), by the id it was sent to and its record
- * (none: the record is gone, as when a relaunch ended it on the way): undefined, deliver now (nothing awaits); else the session to
- * deliver to once settled (the same one, or the launch that replaced it, with meta for the message that caused it), or why the message
- * cannot be delivered.
- */
-type Settled = SessionInfo | { to: SessionInfo; meta: Record<string, string> } | string
-type BeforeDelivery = (sessionId: string, info: SessionInfo | undefined) => Promise<Settled> | undefined
-let beforeDelivery: BeforeDelivery | undefined
-export function setBeforeDelivery(hook: BeforeDelivery | undefined): void { beforeDelivery = hook }
-/** A session a message found replaced on its way (relaunched), by the id it was sent to: the one that got it. */
-const relaunchedTo = new Map<string, string>()
-/** The session a message sent to `sessionId` reached: itself, or the launch that replaced it before the message landed. */
-export function deliveredTo(sessionId: string): string {
-  let id = sessionId
-  for (let next = relaunchedTo.get(id); next !== undefined && next !== id; next = relaunchedTo.get(id)) id = next
-  return id
-}
-
-function landOn(info: SessionInfo, msg: Notification, bridge: BridgeState): Promise<DeliveryResult> {
   const refused = gateReason(info)
   if (refused) return Promise.resolve({ status: 'rejected', retryable: false, reason: refused })
   const can = deliverable(occupancyOf(info, bridge))
   if (!can.ok) return Promise.resolve({ status: 'rejected', retryable: false, reason: `${info.tmuxName} is ${can.reason}`, standing: true })
-  const delivery = info.adapter.deliver(info, msg)
+  // A session a silent relaunch started was told nothing: its new id comes with the next message it is given (set_description takes it).
+  const told = info.idUntold ? { ...msg, meta: { ...msg.meta, session_id: info.sessionId } } as Notification : msg
+  const delivery = info.adapter.deliver(info, told)
   // Counted beside the caller's promise, not through it: the caller's own timing and its failures are as the adapter gave them.
-  void delivery.then(result => { if (result.status === 'accepted') countDelivery(msg, info) }, () => {})
+  void delivery.then(result => {
+    if (result.status !== 'accepted') return
+    countDelivery(msg, info)
+    if (told !== msg) { delete info.idUntold; registry.debouncedPersist() }
+  }, () => {})
   return delivery
 }
 
@@ -220,8 +188,7 @@ export class BridgeTransport {
   /**
    * sendOrQueue for a caller that must tell someone what became of the message: the adapter's outcome, not just the event.
    * A refusal or an uncertain delivery is still reported to the session's chat (delivery:failed), as for every sender.
-   * Nothing awaits before the write, so it has happened by the time this returns a promise; except for a session due a relaunch
-   * (deliverToAdapter), whose message waits for the new launch.
+   * Nothing awaits before the write, so it has happened by the time this returns a promise.
    */
   deliver(sessionId: string, msg: Record<string, unknown>): Promise<DeliveryResult> {
     const accepted = (via: string): Promise<DeliveryResult> => Promise.resolve({ status: 'accepted', via })
@@ -242,6 +209,7 @@ export class BridgeTransport {
     // mechanics (Claude: writeOrQueue on its own transport; Codex: steer or
     // queue a turn). 'main' and unregistered ids have no adapter.
     const info = registry.get(sessionId)
+    if (!info?.adapter) { return accepted(this.writeOrQueue(sessionId, withoutIntents(msg)) === 'written' ? 'bridge-socket' : 'queued') }
     const text = typeof msg.content === 'string' && msg.content ? msg.content : undefined
     const meta = msg.meta as Record<string, string> | undefined
     const complete = (result: DeliveryResult): DeliveryResult => {
@@ -249,10 +217,6 @@ export class BridgeTransport {
       if (result.status !== 'accepted' && text) reportDeliveryFailure(sessionId, result, meta?.message_id)
       return result
     }
-    // A record gone on the way (a relaunch ended it after the sender chose it): the message follows the relaunch.
-    const following = info ? undefined : beforeDelivery?.(sessionId, undefined)
-    if (following) return landWhenSettled(sessionId, following, msg as Notification).then(complete, err => complete({ status: 'unknown', reason: String(err) }))
-    if (!info?.adapter) { return accepted(this.writeOrQueue(sessionId, withoutIntents(msg)) === 'written' ? 'bridge-socket' : 'queued') }
     try {
       return deliverToAdapter(info, msg as Notification, this.bridgeState(sessionId)).then(complete, err => complete({ status: 'unknown', reason: String(err) }))
     } catch (err) {

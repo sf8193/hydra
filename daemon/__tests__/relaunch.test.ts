@@ -1,6 +1,6 @@
 // A relaunch (app/relaunch.ts): a session ended and started again in its thread by resume, so it loads its engine's tools afresh.
-// Asked by `hydra relaunch <name>` (the gates of a kill), or, after a boot whose tool definitions changed, by the next message to a session
-// whose engine keeps the tools it loaded: then silently, and the message goes to the new launch.
+// Asked by `hydra relaunch <name>` (the gates of a kill), or, after a boot whose tool definitions changed, for a session whose engine keeps the
+// tools it loaded: then silently, once it has finished a turn since and been quiet a while; a message meanwhile waits for the new launch.
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'fs'
 import { join } from 'path'
@@ -8,28 +8,37 @@ import { gateway, STATE_DIR } from '../../infra/config.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { fakeAdapter } from './test-harness.js'
 import { _resetRecoveryDeps, _setRecoveryDeps } from '../../app/recovery.js'
-import { markToolsDue, RELAUNCHED_NOTE, relaunchDue, relaunchInThread, relaunchOnUse, toolsHash, toolsRelaunchDue } from '../../app/relaunch.js'
+import { _setRelaunchLimitForTesting, markToolsDue, relaunchDue, relaunchInThread, relaunchWaiting, toolsHash, toolsRelaunchDue, toolsRelaunchWait, TOOLS_QUIET_MS, RELAUNCH_LIMIT_MS, type ToolsFacts } from '../../app/relaunch.js'
 import { callerRefusal } from '../../app/destroy.js'
 import { engines } from '../../sessions/engine-instances.js'
-import { deliveredTo, setBeforeDelivery, setDeliveryGate, transport } from '../../sessions/bridge-transport.js'
+import { setDeliveryGate, transport } from '../../sessions/bridge-transport.js'
+import { heldFor } from '../../sessions/relaunch-hold.js'
+import { scanWakeup } from '../../engines/claude-transcript.js'
 
 process.stderr.write = (() => true) as any
 
 const sent: { to: string; text: string }[] = []
 /** What each session's engine was handed, in order: which session, the text, and the session_id the message carried. */
-const landed: { on: string; text: string; sessionIdMeta?: string; relaunched?: string }[] = []
+const landed: { on: string; text: string; sessionIdMeta?: string }[] = []
 const saved = { send: gateway.send, rp: registry.persist, tp: threadRegistry.persist }
 const made: SessionInfo[] = []
 const TOOLS_FILE = join(STATE_DIR, 'tools-served.json')
+/** The boot that marked: by default every session's last turn ended after it, long enough ago. */
+const MARKED_AT = 1_000
+/** Each session's engine signal, and its pending wakeup, where a test sets one. */
+const turns = new Map<string, { live: 'idle' | 'working'; liveSince: number }>()
+const wakeups = new Map<string, () => number | 'none' | 'unknown'>()
 
 function mk(name: string, over: Record<string, unknown> = {}): SessionInfo {
+  const sessionId = `rl-${name}`
   const info = {
-    sessionId: `rl-${name}`, tmuxName: name, topic: 't', description: 't', threadId: `rl-thread-${name}`, createdAt: Date.now(), lastActive: Date.now(),
+    sessionId, tmuxName: name, topic: 't', description: 't', threadId: `rl-thread-${name}`, createdAt: Date.now(), lastActive: Date.now(),
     listening: false, engine: 'claude', sessionType: 'thread_owner', messageCount: 4, verified: true,
     adapter: fakeAdapter({
       toolsFixedAtLaunch: true, liveness: () => 'alive', usage: () => null, stop: async () => ({ status: 'stopped' }),
-      turn: () => ({ live: 'idle', activityAt: null, confirmedComplete: false, answer: () => null }),
-      deliver: async (s: SessionInfo, msg: { content: string; meta?: Record<string, string> }) => { landed.push({ on: s.sessionId, text: msg.content, sessionIdMeta: msg.meta?.session_id, ...(msg.meta?.relaunched && { relaunched: msg.meta.relaunched }) }); return { status: 'accepted', via: 'fake' } },
+      turn: () => ({ ...(turns.get(sessionId) ?? { live: 'idle', liveSince: MARKED_AT + 1 }), activityAt: null, confirmedComplete: false, answer: () => null }),
+      pendingWakeup: () => wakeups.get(sessionId)?.() ?? 'none',
+      deliver: async (s: SessionInfo, msg: { content: string; meta?: Record<string, string> }) => { landed.push({ on: s.sessionId, text: msg.content, sessionIdMeta: msg.meta?.session_id }); return { status: 'accepted', via: 'fake' } },
     }),
     ...over,
   } as unknown as SessionInfo
@@ -40,34 +49,34 @@ function inThread(info: SessionInfo): void {
   threadRegistry.set(info.threadId, { threadId: info.threadId, topic: 't', respawnCount: 0, createdAt: 1, lastActive: 1, totalMessages: 0,
     sessionHistory: [{ sessionId: info.sessionId, tmuxName: info.tmuxName, originType: 'spawn', engine: 'claude', startedAt: 1, messageCount: 0, claudeSessionId: `cs-${info.tmuxName}` }] } as any)
 }
-/** A resume that starts `next` in the old one's thread; `gate` holds it, as a real launch waits for its bridge. */
+/** A resume that starts `next` in the old one's thread once `gate` opens: as a real launch does, it holds the thread only at the end of its start. */
 function resumeAs(next: string, seen: Record<string, unknown>[], gate?: Promise<void>) {
   return (async (dead: Record<string, unknown>) => {
     seen.push(dead)
-    const old = registry.get(registry.getByThread(dead.threadId as string) ?? '')
-    const info = mk(next, { threadId: dead.threadId, tmuxName: old?.tmuxName ?? next })
     await gate
+    const info = mk(next, { threadId: dead.threadId })
     return { name: info.tmuxName, sessionId: info.sessionId, threadId: info.threadId, url: '' }
   }) as any
 }
 const note = (text: string) => ({ type: 'notification', content: text, meta: { chat_id: 'c', message_id: text } })
-/** Mark `infos` due as a boot with a changed tools hash does. */
+/** Mark `infos` due as a boot with a changed tools hash does, at MARKED_AT. */
 function markDue(...infos: SessionInfo[]): void {
   writeFileSync(TOOLS_FILE, JSON.stringify({ hash: 'an-older-build', relaunch: [] }))
-  markToolsDue(infos, 'this-build')
+  markToolsDue(infos, 'this-build', MARKED_AT)
 }
+const failing = () => _setRecoveryDeps({ tryResume: (async () => null) as any, doSpawnSession: (async () => { throw new Error('no') }) as any, tryRespawn: (async () => null) as any })
+const until = async (ok: () => boolean) => { while (!ok()) await new Promise(r => setTimeout(r, 1)) }
 
 beforeEach(() => {
-  sent.length = 0; landed.length = 0
+  sent.length = 0; landed.length = 0; turns.clear(); wakeups.clear()
   ;(gateway as any).send = async (to: string, text: string) => { sent.push({ to, text }); return { id: `m${sent.length}`, channelId: to } }
   ;(registry as any).persist = () => {}
   ;(threadRegistry as any).persist = () => {}
   setDeliveryGate(() => undefined)
-  setBeforeDelivery(relaunchOnUse)
 })
 afterEach(() => {
-  _resetRecoveryDeps()
-  setBeforeDelivery(undefined); setDeliveryGate(undefined)
+  _resetRecoveryDeps(); _setRelaunchLimitForTesting(undefined)
+  setDeliveryGate(undefined)
   Object.assign(gateway, { send: saved.send })
   ;(registry as any).persist = saved.rp; (threadRegistry as any).persist = saved.tp
   for (const s of made.splice(0)) { registry.delete(s.sessionId); registry.deleteThread(s.threadId); threadRegistry.delete(s.threadId) }
@@ -114,89 +123,151 @@ describe('which sessions a boot marks due for its tools', () => {
   })
 })
 
-describe('a relaunch on use', () => {
-  // Guards: a burst of messages relaunching the session once per message, or landing out of order, or on the old launch.
-  test('a burst to a due session: one relaunch, every message on the new launch in the order sent, each with its new session id', async () => {
-    const parent = mk('rl-bp')
-    // The router marks the message to answer on the record it chose, before delivering.
-    const s = mk('rl-burst', { parentId: parent.sessionId, originType: 'spawn', lastUserMessageAt: 1234 }); inThread(s)
-    const seen: Record<string, unknown>[] = []
-    _setRecoveryDeps({ tryResume: resumeAs('rl-burst-2', seen) })
-    markDue(s)
-    const results = await Promise.all(['one', 'two', 'three'].map(t => transport.deliver(s.sessionId, note(t))))
-    expect(results.map(r => r.status)).toEqual(['accepted', 'accepted', 'accepted'])
-    expect(seen).toHaveLength(1)
-    // Only the message that caused the relaunch says so (its pending wakeup is gone); the ones that waited carry the new id alone.
-    expect(landed).toEqual(['one', 'two', 'three'].map((text, i) => ({ on: 'rl-rl-burst-2', text, sessionIdMeta: 'rl-rl-burst-2', ...(i === 0 && { relaunched: RELAUNCHED_NOTE }) })))
-    expect(deliveredTo(s.sessionId)).toBe('rl-rl-burst-2')
-    expect(registry.get('rl-rl-burst-2')!.lastUserMessageAt).toBe(1234)
-    expect(relaunchDue(s.sessionId)).toBe(false)
+describe('when a due session is relaunched for the tools', () => {
+  const NOW = 10_000_000
+  const quiet: ToolsFacts = { now: NOW, markedAt: MARKED_AT, live: 'idle', liveSince: NOW - TOOLS_QUIET_MS, busy: false, owes: false, participant: false, queued: 0, handoff: false, refused: false, wakeup: 'none' }
+  test('a turn finished since the mark, then the quiet time, and nothing held: now', () => {
+    expect(toolsRelaunchWait(quiet)).toBeUndefined()
+    expect(toolsRelaunchWait({ ...quiet, wakeup: NOW - 1, budgetDeadline: NOW + RELAUNCH_LIMIT_MS })).toBeUndefined()
   })
-  // Guards: the relaunch said in the thread and to the parent (the reason line, the ☠️ rename, ⚡ spawned, the new title, "killed by hydra").
-  test('is silent when it works: nothing in its thread, nothing to its parent, and the resumed session is told nothing', async () => {
+  // Guards: a session nobody uses relaunched anyway; one relaunched mid-turn, or the moment its turn ends.
+  test('no turn since the mark, a turn in progress, or not yet the quiet time: it waits', () => {
+    expect(toolsRelaunchWait({ ...quiet, liveSince: MARKED_AT - 1 })).toBe('no turn finished since it was marked')
+    expect(toolsRelaunchWait({ ...quiet, live: 'working' })).toBe('no turn finished since it was marked')
+    expect(toolsRelaunchWait({ ...quiet, live: null, liveSince: undefined })).toBe('no turn finished since it was marked')
+    expect(toolsRelaunchWait({ ...quiet, liveSince: NOW - TOOLS_QUIET_MS + 1 })).toBe('idle for less than the quiet time')
+  })
+  // Guards: what a quiet session holds and a relaunch would drop or cut short (the review of the first shape found each).
+  test('anything it holds keeps it due', () => {
+    expect(toolsRelaunchWait({ ...quiet, busy: true })).toBe('working, blocked or running background work')
+    expect(toolsRelaunchWait({ ...quiet, owes: true })).toBe('owes a reply')
+    expect(toolsRelaunchWait({ ...quiet, participant: true })).toBe('in a protocol run')
+    expect(toolsRelaunchWait({ ...quiet, queued: 1 })).toBe('messages are queued for it')
+    expect(toolsRelaunchWait({ ...quiet, handoff: true })).toBe('a handoff is in progress')
+    expect(toolsRelaunchWait({ ...quiet, budgetDeadline: NOW - 1 })).toBe('its phase budget is up or nearly')
+    expect(toolsRelaunchWait({ ...quiet, budgetDeadline: NOW + RELAUNCH_LIMIT_MS - 1 })).toBe('its phase budget is up or nearly')
+    expect(toolsRelaunchWait({ ...quiet, refused: true })).toBe('the delivery gate would refuse a message to it')
+    expect(toolsRelaunchWait({ ...quiet, wakeup: NOW + 1 })).toBe('a wakeup it scheduled is pending')
+    expect(toolsRelaunchWait({ ...quiet, wakeup: 'unknown' })).toBe('whether it has a pending wakeup cannot be read')
+  })
+})
+
+describe('a relaunch for the tools', () => {
+  // Guards: the reason line, the ☠️ rename, ⚡ spawned, the new title, "killed by hydra" to the parent, and the "restarted" turn.
+  test('is silent: nothing in its thread, nothing to its parent, and the resumed session is told nothing; its title count stays', async () => {
     const parent = mk('rl-sp')
     const s = mk('rl-silent', { parentId: parent.sessionId, originType: 'spawn', respawnCount: 3 }); inThread(s)
     const seen: Record<string, unknown>[] = []
     _setRecoveryDeps({ tryResume: resumeAs('rl-silent-2', seen) })
     markDue(s)
-    await transport.deliver(s.sessionId, note('hello'))
+    await relaunchWaiting()
+    await until(() => !heldFor({ threadId: s.threadId }))
+    expect(registry.get('rl-rl-silent-2')).toBeDefined()
     expect(sent).toEqual([])
     expect(seen[0]!.quiet).toBe(true)
-    // Its count goes on as it was, so the thread's title (³) does not change.
     expect((seen[0]!.carryOver as { respawnCount?: number }).respawnCount).toBe(3)
-    // The only message the new launch gets is the one that caused it: no "This session was restarted" turn of its own.
-    expect(landed.map(l => l.text)).toEqual(['hello'])
-  })
-  // Guards: a message that arrives while the new launch starts, landing before the one that started it, or on the old launch.
-  test('a message arriving during the relaunch waits for it, to the old id or the new one, and lands after the first', async () => {
-    const s = mk('rl-during'); inThread(s)
-    let open!: () => void
-    const gate = new Promise<void>(r => { open = r })
-    const seen: Record<string, unknown>[] = []
-    _setRecoveryDeps({ tryResume: resumeAs('rl-during-2', seen, gate) })
-    markDue(s)
-    const first = transport.deliver(s.sessionId, note('first'))
-    while (!registry.get('rl-rl-during-2')) await new Promise(r => setTimeout(r, 1))
-    const second = transport.deliver(s.sessionId, note('second'))
-    const third = transport.deliver('rl-rl-during-2', note('third'))
-    await new Promise(r => setTimeout(r, 5))
     expect(landed).toEqual([])
-    open()
-    await Promise.all([first, second, third])
-    expect(landed.map(l => [l.on, l.text])).toEqual([['rl-rl-during-2', 'first'], ['rl-rl-during-2', 'second'], ['rl-rl-during-2', 'third']])
-    expect(landed.map(l => l.relaunched)).toEqual([RELAUNCHED_NOTE, undefined, undefined])
-    expect(seen).toHaveLength(1)
+    expect(relaunchDue(s.sessionId)).toBe(false)
   })
-  // Guards: a relaunch over a turn in flight, or over a reply still owed.
-  test('a due session that is not quiet gets the message as it is and stays due', async () => {
-    const s = mk('rl-busy', { adapter: fakeAdapter({
-      toolsFixedAtLaunch: true, liveness: () => 'alive', usage: () => null,
-      turn: () => ({ live: 'working', activityAt: null, confirmedComplete: false, answer: () => null }),
-      deliver: async (x: SessionInfo, msg: { content: string }) => { landed.push({ on: x.sessionId, text: msg.content }); return { status: 'accepted', via: 'fake' } },
-    }) }); inThread(s)
-    const seen: Record<string, unknown>[] = []
-    _setRecoveryDeps({ tryResume: resumeAs('rl-busy-2', seen) })
+  // Guards: the new launch never learning its new session_id (set_description takes it), or being told it on every message.
+  test('its new session_id rides on the next message delivered to it, and only that one', async () => {
+    const s = mk('rl-id'); inThread(s)
+    _setRecoveryDeps({ tryResume: resumeAs('rl-id-2', []) })
     markDue(s)
-    await transport.deliver(s.sessionId, note('mid-turn'))
-    expect(landed).toEqual([{ on: s.sessionId, text: 'mid-turn' }])
+    await relaunchWaiting()
+    await until(() => !!registry.get('rl-rl-id-2')?.idUntold)
+    await transport.deliver('rl-rl-id-2', note('first'))
+    await transport.deliver('rl-rl-id-2', note('second'))
+    expect(landed).toEqual([{ on: 'rl-rl-id-2', text: 'first', sessionIdMeta: 'rl-rl-id-2' }, { on: 'rl-rl-id-2', text: 'second', sessionIdMeta: undefined }])
+  })
+  // Guards: a session that is never used relaunched anyway (the operator asked that none be touched).
+  test('a session with no turn since it was marked is not touched', async () => {
+    const s = mk('rl-unused'); inThread(s)
+    turns.set(s.sessionId, { live: 'idle', liveSince: MARKED_AT - 1 })
+    const seen: Record<string, unknown>[] = []
+    _setRecoveryDeps({ tryResume: resumeAs('rl-unused-2', seen) })
+    markDue(s)
+    await relaunchWaiting()
+    expect(seen).toEqual([])
+    expect(registry.get(s.sessionId)).toBe(s)
+    expect(relaunchDue(s.sessionId)).toBe(true)
+  })
+  // Guards: a message (or a wakeup) that came while the worktree was settled, ended with the session.
+  test('asks again right before the kill, and something new since keeps it running and due', async () => {
+    const s = mk('rl-recheck'); inThread(s)
+    let asked = 0
+    wakeups.set(s.sessionId, () => ++asked >= 2 ? Date.now() + 3_600_000 : 'none')
+    const seen: Record<string, unknown>[] = []
+    _setRecoveryDeps({ tryResume: resumeAs('rl-recheck-2', seen) })
+    markDue(s)
+    const r = await relaunchInThread({ tmuxName: s.tmuxName, sessionId: s.sessionId, threadId: s.threadId }, 't', 'tools')
+    expect(r).toEqual({ ok: false, reason: 'a wakeup it scheduled is pending', busy: true })
+    expect(asked).toBe(2)
+    expect(registry.get(s.sessionId)).toBe(s)
     expect(seen).toEqual([])
     expect(relaunchDue(s.sessionId)).toBe(true)
   })
-  // Guards: a failed relaunch that loses the message without a word, or leaves the thread looking alive.
-  test('a failed resume is said in the thread and the message is refused with why, not lost in silence', async () => {
-    const s = mk('rl-fail'); inThread(s)
-    _setRecoveryDeps({ tryResume: (async () => null) as any, doSpawnSession: (async () => { throw new Error('no') }) as any, tryRespawn: (async () => null) as any })
+  // Guards: a failed relaunch the parent never hears of, or a thread that looks alive.
+  test('that fails is said in the thread and to the parent, and the session is no longer due', async () => {
+    const parent = mk('rl-fp')
+    const s = mk('rl-fail', { parentId: parent.sessionId, originType: 'spawn' }); inThread(s)
+    failing()
     markDue(s)
-    const r = await transport.deliver(s.sessionId, note('lost?'))
-    expect(r.status).toBe('rejected')
-    expect((r as { reason: string }).reason).toContain("rl-fail was stopped to load hydra's new tools and did not start again")
-    expect(landed).toEqual([])
-    expect(sent.filter(m => m.to === s.threadId).map(m => m.text).join('\n')).toContain("**rl-fail** was stopped to load hydra's new tools and did not start again")
+    await relaunchWaiting()
+    await until(() => sent.length >= 2)
+    expect(sent.find(m => m.to === s.threadId)!.text).toContain("**rl-fail** was stopped to load hydra's new tools and did not start again")
+    expect(sent.find(m => m.to === parent.threadId)!.text).toContain("`rl-fail` killed by hydra — _stopped to load hydra's new tools and did not start again")
     expect(relaunchDue(s.sessionId)).toBe(false)
   })
-  test('a session not due delivers at once: nothing waits', () => {
-    const s = mk('rl-plain')
-    expect(relaunchOnUse(s.sessionId, s)).toBeUndefined()
+  // Guards: a message held for a relaunch that failed, sent to main or lost without a word.
+  test('that fails refuses the messages that waited, with why', async () => {
+    const s = mk('rl-fail-held'); inThread(s)
+    let open!: () => void
+    const gate = new Promise<void>(r => { open = r })
+    _setRecoveryDeps({ tryResume: (async () => { await gate; return null }) as any, doSpawnSession: (async () => { throw new Error('no') }) as any, tryRespawn: (async () => null) as any })
+    markDue(s)
+    const pass = relaunchWaiting()
+    await until(() => !!heldFor({ threadId: s.threadId }))
+    const held = heldFor({ threadId: s.threadId })!
+    open()
+    expect(await held).toContain("rl-fail-held was stopped to load hydra's new tools and did not start again")
+    await pass
+  })
+  // Guards: one hung await in a relaunch holding every message to its thread for ever.
+  test('past its time limit, the messages that wait, and those that come while it runs on, are refused with why', async () => {
+    const s = mk('rl-slow'); inThread(s)
+    let open!: () => void
+    const gate = new Promise<void>(r => { open = r })
+    _setRecoveryDeps({ tryResume: resumeAs('rl-slow-2', [], gate) })
+    _setRelaunchLimitForTesting(20)
+    markDue(s)
+    const pass = relaunchWaiting()
+    await until(() => !!heldFor({ threadId: s.threadId }))
+    expect(await heldFor({ threadId: s.threadId })!).toContain('took longer than')
+    await pass
+    expect(await heldFor({ threadId: s.threadId })!).toContain('took longer than')
+    open()
+    await until(() => !heldFor({ threadId: s.threadId }))
+    expect(registry.get('rl-rl-slow-2')).toBeDefined()
+  })
+})
+
+describe('a pending ScheduleWakeup, read from a Claude transcript', () => {
+  const use = (id: string, ts: string, input: Record<string, unknown>) => JSON.stringify({ type: 'assistant', timestamp: ts, message: { content: [{ type: 'tool_use', id, name: 'ScheduleWakeup', input }] } })
+  const result = (id: string, ts: string, content: string) => JSON.stringify({ type: 'user', timestamp: ts, message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } })
+  const at = (iso: string) => Date.parse(iso)
+  // Guards: a relaunch that drops a /loop's wakeup (it does not survive one: WAKEUP-B, set before a relaunch, never fired).
+  test("the last call's result says when: its time plus the seconds it gives", () => {
+    expect(scanWakeup([use('a', '2026-12-25T02:40:35Z', { delaySeconds: 150 }), result('a', '2026-12-25T02:40:36Z', 'Next wakeup scheduled for 18:44:00 (in 204s). If you owe the user a status update this tick, write it now')]))
+      .toBe(at('2026-12-25T02:40:36Z') + 204_000)
+  })
+  test('a later stop leaves none; no call at all is undefined', () => {
+    expect(scanWakeup([use('a', '2026-12-25T02:40:35Z', { delaySeconds: 150 }), result('a', '2026-12-25T02:40:36Z', 'Next wakeup scheduled for 18:44:00 (in 204s).'),
+      use('b', '2026-12-25T02:41:00Z', { stop: true }), result('b', '2026-12-25T02:41:00Z', 'Cancelled the pending wakeup.')])).toBe('none')
+    expect(scanWakeup([JSON.stringify({ type: 'user', timestamp: '2026-12-25T02:41:00Z', message: { content: 'hello' } })])).toBeUndefined()
+  })
+  test('a call whose result is not written yet is pending at its delay, rounded up a minute', () => {
+    expect(scanWakeup([use('a', '2026-12-25T02:40:35Z', { delaySeconds: 150 })])).toBe(at('2026-12-25T02:40:35Z') + 150_000 + 60_000)
   })
 })
 
@@ -223,7 +294,7 @@ describe('a relaunch asked for', () => {
   })
 })
 
-describe('the quiet start a relaunch on use makes', () => {
+describe('the quiet start a relaunch for the tools makes', () => {
   // Guards: the "This session was restarted… Orient yourself" turn an idle session took after each relaunch (re-reading threads, Slack, PRs).
   test('a quiet resume is told nothing; a resume that is not quiet is told it restarted', async () => {
     const { spyOn } = await import('bun:test')

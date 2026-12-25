@@ -92,9 +92,9 @@ export type ReviveRequest = {
   backoffKey?: string
   /** An operator asking by hand: not held back by the back-off (a failure still counts). */
   ignoreBackoff?: boolean
-  /** A relaunch on use (app/relaunch.ts): the orphan's end and a resume are said nowhere, in its thread or to its parent, and the resumed session is told
-   *  nothing (the message that caused it is all it gets). A fork or a fresh start is announced as always: it is not the same conversation going on. */
+  /** A tools relaunch (app/relaunch.ts): the orphan's end and a resume are said nowhere (thread, parent, the resumed session); a fork or fresh start is announced. */
   silent?: true
+  /** Asked after the worktree is settled, right before the orphan is torn down: a reason refuses then, with nothing torn down. */ beforeTearDown?: () => Promise<string | undefined>
   /** The time left of the session's phase budget, carried to the new launch on every tier. */ phaseBudgetMs?: number
 }
 
@@ -133,8 +133,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   const idleMs = req.idleMs ?? (declared?.idle ? parseIdleTtl(declared.idle) : null)
   // A session that ends when quiet is ephemeral from its first prompt, so a fresh start tells it it may post `[done]` (withDoneNotice) on every tier.
   const limited = idleMs ? { ephemeral: true, idleTtlMs: idleMs } : {}
-  // Only a resume is quiet: it is the same conversation going on in the same place.
-  const budget = req.phaseBudgetMs ? { phaseBudgetMs: req.phaseBudgetMs } : {}, quiet = req.silent ? { quiet: true } : {}
+  const budget = req.phaseBudgetMs ? { phaseBudgetMs: req.phaseBudgetMs } : {}, quiet = req.silent ? { quiet: true } : {}  // only a resume is quiet: the same conversation going on
 
   // One specialist's session is never revived into another's thread: refuse once, with both names and the fix, before anything starts.
   if (identity.contested) return { ok: false, lastTmuxName, contested: true, reason: contestedReason(identity.contested, 'it was not revived here') }
@@ -164,6 +163,8 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   const freshOnly = place.kind === 'fresh'
 
   if (req.orphan) {
+    const notNow = await req.beforeTearDown?.()
+    if (notNow) return { ok: false, lastTmuxName, reason: notNow }
     process.stderr.write(`daemon: revive: tearing down orphaned ${req.orphan.info.tmuxName} first\n`)
     await killSession(req.orphan.info, req.orphan.reason, { ended: req.orphan.ended ?? 'died from crash', skipWorktreeDestroy: true, keepWatches: true, ...(req.silent && { silent: true }) })
     markDead(req.orphan.info, req.orphan.ended ?? 'died from crash')
@@ -194,8 +195,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   // thread. So a fill into a thread another session held (a placeholder a session spawned to make the thread) takes not that session's
   // parent (the report it owed is armed only with a parent: spawn-stages); `null` is "no parent" (absent would let a legacy record's name-matched parent come back).
   const ownerless = identity.specialist !== undefined ? { parentId: null } : undefined
-  // A silent relaunch keeps the thread's count, so its title does not change (spawn-stages).
-  const sameCount = req.silent && dead?.respawnCount !== undefined ? { respawnCount: dead.respawnCount } : undefined
+  const sameCount = req.silent && dead?.respawnCount !== undefined ? { respawnCount: dead.respawnCount } : undefined  // a silent relaunch keeps the count: the title stays
   const carriedOut = carried || entryParent || carriedPolicy || bornKickoff || ownerless || sameCount
     ? { ...carried, ...(entryParent && { parentId: entryParent }), ...(carriedPolicy && { policy: carriedPolicy }), ...(bornKickoff && { kickoffHash: bornKickoff }), ...ownerless, ...sameCount, sessionName: lastTmuxName }
     : undefined

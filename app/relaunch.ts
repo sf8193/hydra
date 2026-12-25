@@ -2,7 +2,8 @@
 // tools and sign-in afresh while the conversation, worktree and thread stay. Three ask for it:
 // - the sign-in move (login-fallback.ts) and `hydra relaunch <name>`: said in the thread and to the parent, at once or at the next quiet moment;
 // - a boot whose tool definitions changed, for an engine whose sessions keep the tools they loaded (EngineAdapter.toolsFixedAtLaunch): it only
-//   marks its live sessions due, and each is relaunched when a message next reaches it, silently (relaunchOnUse).
+//   marks its live sessions due. A due session is relaunched silently once it has finished a turn since then and been quiet a while
+//   (relaunchWaiting, after each probe pass): a session nobody uses is never touched, and no message changes session on its way.
 
 import { createHash } from 'crypto'
 import { existsSync, readFileSync } from 'fs'
@@ -18,28 +19,30 @@ import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
 import { isProtocolParticipant } from '../sessions/protocol-registry.js'
 import { refreshSessionVisual } from '../sessions/anchor-state.js'
+import { transport } from '../sessions/bridge-transport.js'
+import { holdThread, type HoldOutcome } from '../sessions/relaunch-hold.js'
 import { UNIVERSAL_TOOLS } from '../shared/tool-definitions.js'
 import { nowMs } from '../shared/clock.js'
+import type { LiveState } from '../engines/engine-adapter.js'
 import { reviveThread } from './recovery.js'
 import { sessionsWithPendingReplies } from './reply-guard.js'
+import { deliveryBlocked } from './restricted.js'
+import { notifyParentOfEnd } from './parent-notice.js'
 import type { SessionRef, SignInRelaunch } from './login-outage.js'
 
-/** What a relaunch did: which tier ran and the session it started, or why it could not (busy: not quiet, so later). */
+/** What a relaunch did: which tier ran and the session it started, or why it could not (busy: not now, so later). */
 export type Relaunched = SignInRelaunch
 
 /**
  * When a relaunch may run. `now`: whatever the session is doing. `quiet`: not in a turn, blocked on a person, running background work, or
- * owing a reply. `on-use`: a message is about to reach it (relaunchOnUse): quiet as above and not in a protocol run (whose participant
- * entries name this session), and silent.
+ * owing a reply. `tools`: as toolsRelaunchWait says, asked again right before the kill; and silent.
  */
-export type RelaunchWhen = 'now' | 'quiet' | 'on-use'
+export type RelaunchWhen = 'now' | 'quiet' | 'tools'
 
-/** Whether the session is not quiet enough for `when`. On use, the message on its way has already marked the session as owing a reply
- *  (the router marks it before delivering), so an owed reply is read from the reply guard, which arms only once a message has landed. */
-async function busyFor(when: RelaunchWhen, info: SessionInfo): Promise<boolean> {
+/** Whether the session is not quiet enough for `now` or `quiet`. */
+async function busyFor(when: Exclude<RelaunchWhen, 'tools'>, info: SessionInfo): Promise<boolean> {
   if (when === 'now') return false
-  const owes = when === 'quiet' ? awaitingReply(info) : sessionsWithPendingReplies().has(info.tmuxName) || isProtocolParticipant(info.sessionId)
-  return owes || busyFrom(await sessionLiveAsync(info))
+  return awaitingReply(info) || busyFrom(await sessionLiveAsync(info))
 }
 
 /**
@@ -54,19 +57,23 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
     const thread = threadRegistry.get(p.threadId)
     // Ended or moved while it waited for the lock: nothing of it to relaunch here.
     if (!info || !thread || registry.getByThread(p.threadId) !== p.sessionId) return { ok: false, reason: 'the session was no longer in its thread' }
-    if (await busyFor(when, info)) return { ok: false, reason: 'busy', busy: true }
+    const notNow = when === 'tools' ? await toolsWait(info) : await busyFor(when, info) ? 'busy' : undefined
+    if (notNow) return { ok: false, reason: notNow, busy: true }
+    // For the tools, asked again once the worktree is settled (git can take a while), right before the kill.
+    let lastWord: string | undefined
     const budgetLeft = info.budgetDeadline !== undefined ? info.budgetDeadline - nowMs() : 0
     const out = await reviveThread({
-      // Hydra ends it on purpose, to start it again: its parent hears "killed by hydra", not a crash (on use, nothing).
+      // Hydra ends it on purpose, to start it again: its parent hears "killed by hydra", not a crash (for the tools, nothing).
       thread, orphan: { info, reason, ended: 'killed by hydra' },
       // Not a person asking, but not a crash loop either: each relaunch is asked for once.
       backoffKey: key, ignoreBackoff: true,
-      ...(when === 'on-use' && { silent: true as const }),
+      ...(when === 'tools' && { silent: true as const, beforeTearDown: async () => (lastWord = await toolsWait(info)) }),
       ...(budgetLeft > 0 && { phaseBudgetMs: budgetLeft }),
       ...(info.ephemeral && info.idleTtlMs && { idleMs: info.idleTtlMs }),
     })
+    if (!out.ok && lastWord) return { ok: false, reason: lastWord, busy: true }
     if (!out.ok) return { ok: false, reason: out.reason, ...(out.tornDown && { tornDown: true as const }) }
-    // Any relaunch loads the tools served now: a session due one on use is not due any more.
+    // Any relaunch loads the tools served now: a session due one is not due any more.
     if (due.delete(p.sessionId)) saveServed(toolsHash())
     return { ok: true, method: out.method, sessionId: out.result.sessionId, tmuxName: out.result.name }
   })
@@ -83,11 +90,12 @@ export const relaunchWaits = (sessionId: string): boolean => waiting.has(session
 
 let draining = false
 /**
- * Relaunches each asked session that is quiet now; one that is not waits for a later call. One that ended or that the relaunch refuses for
- * good is dropped, with a line in the log. daemon.ts calls this after each probe pass.
+ * Relaunches each asked session that is quiet now, and each session due for the tools that toolsRelaunchWait lets go; one that is not waits
+ * for a later call. One that ended or that the relaunch refuses for good is dropped, with a line in the log. daemon.ts calls this after each
+ * probe pass.
  */
 export async function relaunchWaiting(): Promise<void> {
-  if (draining || !waiting.size) return
+  if (draining || (!waiting.size && !due.size)) return
   draining = true
   try {
     for (const [id, w] of [...waiting]) {
@@ -96,41 +104,52 @@ export async function relaunchWaiting(): Promise<void> {
       waiting.delete(id)
       process.stderr.write(r.ok ? `daemon: relaunch: ${w.ref.tmuxName} relaunched as ${r.tmuxName} (${r.method})\n` : `daemon: relaunch: ${w.ref.tmuxName} not relaunched: ${r.reason}\n`)
     }
+    for (const id of [...due.keys()]) {
+      const info = registry.get(id)
+      if (!info) { due.delete(id); saveServed(toolsHash()); continue }
+      if (!(await toolsWait(info))) await relaunchForTools(info)
+    }
   } finally { draining = false }
 }
 
 // ---------------------------------------------------------------------------
-// A tools change: due, and relaunched on use
+// A tools change: due, and relaunched after a turn
 // ---------------------------------------------------------------------------
 
-/** The sessions a tools change left due a relaunch, by session id: each is relaunched when a message next reaches it while it is quiet. */
-const due = new Set<string>()
+/** The sessions a tools change left due a relaunch, by session id, with when each was marked (epoch ms). */
+const due = new Map<string, number>()
 /** Where the tool definitions' hash of the last boot is kept, with the sessions still due (`relaunch`), so a restart keeps the marks. */
 const TOOLS_FILE = () => join(STATE_DIR, 'tools-served.json')
 export type ToolsServed = { hash: string; relaunch: string[] }
 /** The hash of the tool definitions this build serves: what a session loads at launch. */
 export const toolsHash = (): string => createHash('sha256').update(JSON.stringify(UNIVERSAL_TOOLS)).digest('hex')
-const saveServed = (hash: string): void => atomicWriteFileSync(TOOLS_FILE(), `${JSON.stringify({ hash, relaunch: [...due].filter(id => registry.get(id)) } satisfies ToolsServed)}\n`)
+const saveServed = (hash: string): void => atomicWriteFileSync(TOOLS_FILE(), `${JSON.stringify({ hash, relaunch: [...due.keys()].filter(id => registry.get(id)) } satisfies ToolsServed)}\n`)
 /** Whether a tools change left the session due a relaunch. */
 export const relaunchDue = (sessionId: string): boolean => due.has(sessionId)
 
-/** Why a session is relaunched on use: the daemon log says it, and nothing else does. */
+/** Why a session is relaunched for the tools: the daemon log says it, and nothing else does. */
 export const TOOLS_CHANGED = "hydra's tools changed since it launched"
-/** What the message that caused a relaunch on use carries (its `relaunched` attribute): the new launch keeps crons but not a pending wakeup. */
-export const RELAUNCHED_NOTE = "to load hydra's new tools; a pending ScheduleWakeup is gone, set it again if you still need it"
+/** How long a due session is idle, after a turn since it was marked, before it is relaunched. */
+export const TOOLS_QUIET_MS = 3 * 60_000
+/** The longest a relaunch for the tools holds its thread: past it, the messages that wait, and those that come while it runs on, are refused. */
+export const RELAUNCH_LIMIT_MS = 3 * 60_000
+let limitMs = RELAUNCH_LIMIT_MS
+/** Tests shorten the limit; undefined puts it back. */
+export function _setRelaunchLimitForTesting(ms: number | undefined): void { limitMs = ms ?? RELAUNCH_LIMIT_MS }
 
 /**
  * At boot: when the tool definitions served differ from the last boot's, every live session whose engine keeps the tools it loaded
- * (toolsFixedAtLaunch) is marked due; nothing is relaunched now. The marks are stored beside the hash, so a restart keeps them. A boot with
- * no stored hash (the first of a build that keeps it) cannot tell what its sessions loaded, so it marks them all.
+ * (toolsFixedAtLaunch) is marked due; nothing is relaunched now. The marks are stored beside the hash, so a restart keeps them (marked again
+ * at that boot: each waits for a turn after it). A boot with no stored hash (the first of a build that keeps it) cannot tell what its
+ * sessions loaded, so it marks them all.
  */
-export function markToolsDue(sessions: readonly SessionInfo[], hash: string = toolsHash()): string[] {
+export function markToolsDue(sessions: readonly SessionInfo[], hash: string = toolsHash(), now = nowMs()): string[] {
   let last: ToolsServed | undefined
   try { last = existsSync(TOOLS_FILE()) ? JSON.parse(readFileSync(TOOLS_FILE(), 'utf8')) as ToolsServed : undefined } catch { last = undefined }
   const live = sessions.filter(s => occupied(occupancy(s)))
   const ids = new Set(toolsRelaunchDue(last, hash, live.map(s => ({ sessionId: s.sessionId, fixed: s.adapter.toolsFixedAtLaunch === true }))))
   const marked = live.filter(s => ids.has(s.sessionId))
-  for (const s of marked) due.add(s.sessionId)
+  for (const s of marked) due.set(s.sessionId, now)
   saveServed(hash)
   return marked.map(s => s.tmuxName)
 }
@@ -144,69 +163,110 @@ export function toolsRelaunchDue(last: ToolsServed | undefined, hash: string, li
   return (!last || last.hash !== hash ? fixed : fixed.filter(s => last.relaunch.includes(s.sessionId))).map(s => s.sessionId)
 }
 
-/** The relaunch on use in flight, by thread: every message to a session of that thread waits for it, so they land in the order they came. */
-const inFlight = new Map<string, InFlight>()
-/** Each relaunch on use, by the id of the session it ended: a message sent to that id after its record went follows it to the new launch. */
-const byOld = new Map<string, InFlight>()
-type InFlight = { old: SessionInfo; run: Promise<Relaunched> }
-/** Whether the relaunch ended the session it was asked for: a refusal before anything was torn down leaves it running. */
-const ended = (r: Relaunched): boolean => r.ok || r.tornDown === true
+/** What toolsRelaunchWait decides on, as toolsFacts reads it. */
+export type ToolsFacts = {
+  now: number
+  markedAt: number
+  /** The engine's own signal, and since when it holds (epoch ms; undefined when the engine cannot say). */
+  live: LiveState | null
+  liveSince?: number
+  /** Working, blocked, or running background work (sessionLiveAsync). */
+  busy: boolean
+  /** A message it has not answered, or a reply the reply guard waits for. */
+  owes: boolean
+  participant: boolean
+  /** Messages queued for it and not yet written. */
+  queued: number
+  handoff: boolean
+  /** Its phase budget's deadline (epoch ms), if it has one. */
+  budgetDeadline?: number
+  /** The delivery gate would refuse a message to it (its policy drifted, or its start is not checked). */
+  refused: boolean
+  /** Its pending self-scheduled wakeup (EngineAdapter.pendingWakeup); 'none' when its engine has none. */
+  wakeup: number | 'none' | 'unknown'
+}
 
 /**
- * Before a message reaches a session (bridge-transport.ts deliverToAdapter; daemon.ts sets it), by the id it was sent to and its record:
- * undefined, deliver now. Else the session to deliver to once settled. A due session that is quiet is relaunched first, silently, and the
- * message goes to the new launch; one that is not quiet gets it as it is and stays due. A message to a thread whose relaunch is in flight
- * waits for it, whichever session of the thread it names. The message that caused it carries `relaunched` (RELAUNCHED_NOTE). A relaunch that ended the session and could not start it again is said in the
- * thread, and the message is refused with why, so its sender is told.
+ * Why a due session is not relaunched for the tools now, or undefined: relaunch it. It waits for a turn finished since it was marked (its
+ * engine says idle since after the mark) and TOOLS_QUIET_MS idle after it; and while it holds something a relaunch would lose or cut short:
+ * work in flight, a reply owed, a protocol run, queued messages, a handoff, a phase budget that is up or ends within RELAUNCH_LIMIT_MS,
+ * a policy the delivery gate refuses, or a pending wakeup (a relaunch loses it; crons it keeps). One that cannot be read waits.
  */
-export function relaunchOnUse(sessionId: string, info: SessionInfo | undefined): Promise<SessionInfo | { to: SessionInfo; meta: Record<string, string> } | string> | undefined {
-  const known = byOld.get(sessionId)
-  if (known) return known.run.then(r => settled(known.old, r, known.old))
-  if (!info) return undefined
-  const run = inFlight.get(info.threadId)
-  if (run) return run.run.then(r => settled(info, r, run.old))
-  if (!due.has(info.sessionId)) return undefined
-  const started: Promise<Relaunched> = relaunchInThread(refOf(info), TOOLS_CHANGED, 'on-use')
-    .catch((err): Relaunched => ({ ok: false, reason: err instanceof Error ? err.message : String(err) }))
-    .then(r => { reportOnUse(info, r); return r })
-  // Set before anything awaits: a second message in the same tick waits for this relaunch, not a second one.
-  const entry: InFlight = { old: info, run: started }
-  inFlight.set(info.threadId, entry)
-  byOld.set(info.sessionId, entry)
-  void started.then(r => {
-    if (inFlight.get(info.threadId) === entry) inFlight.delete(info.threadId)
-    // Not relaunched (busy, or refused before it was ended): the id still names a running session, which takes its messages as addressed.
-    if (!ended(r)) byOld.delete(info.sessionId)
-  })
-  // Only the message that caused it says so: the others that waited land as they are, with the new id.
-  return started.then(r => {
-    const to = settled(info, r, info)
-    return typeof to === 'string' || to === info ? to : { to, meta: { relaunched: RELAUNCHED_NOTE } }
-  })
+export function toolsRelaunchWait(f: ToolsFacts): string | undefined {
+  if (f.live !== 'idle' || f.liveSince === undefined || f.liveSince <= f.markedAt) return 'no turn finished since it was marked'
+  if (f.now - f.liveSince < TOOLS_QUIET_MS) return 'idle for less than the quiet time'
+  if (f.busy) return 'working, blocked or running background work'
+  if (f.owes) return 'owes a reply'
+  if (f.participant) return 'in a protocol run'
+  if (f.queued > 0) return 'messages are queued for it'
+  if (f.handoff) return 'a handoff is in progress'
+  if (f.budgetDeadline !== undefined && f.budgetDeadline - f.now < RELAUNCH_LIMIT_MS) return 'its phase budget is up or nearly'
+  if (f.refused) return 'the delivery gate would refuse a message to it'
+  if (f.wakeup === 'unknown') return 'whether it has a pending wakeup cannot be read'
+  if (f.wakeup !== 'none' && f.wakeup > f.now) return 'a wakeup it scheduled is pending'
+  return undefined
 }
 
-/** Where a message to `to` goes once the relaunch of `old` in its thread settled: as addressed, unless the relaunch ended `to`. */
-function settled(to: SessionInfo, r: Relaunched, old: SessionInfo): SessionInfo | string {
-  if (to.sessionId !== old.sessionId || !ended(r)) return to
-  const next = r.ok ? registry.get(r.sessionId) : undefined
-  if (next) {
-    // The router marked the message as one to answer on the record it chose, the one now ended: the new launch owes the answer.
-    if ((to.lastUserMessageAt ?? 0) > (next.lastUserMessageAt ?? 0)) next.lastUserMessageAt = to.lastUserMessageAt
-    return next
+/** The facts toolsRelaunchWait decides on, read now. */
+async function toolsFacts(info: SessionInfo, markedAt: number): Promise<ToolsFacts> {
+  const turn = (() => { try { return info.adapter.turn(info, 0) } catch { return undefined } })()
+  return {
+    now: nowMs(), markedAt, live: turn?.live ?? null, liveSince: turn?.liveSince,
+    busy: busyFrom(await sessionLiveAsync(info)),
+    owes: awaitingReply(info) || sessionsWithPendingReplies().has(info.tmuxName),
+    participant: isProtocolParticipant(info.sessionId),
+    queued: transport.messageQueues.get(info.sessionId)?.length ?? 0,
+    handoff: info.handoffArtifact !== undefined,
+    budgetDeadline: info.budgetDeadline,
+    refused: deliveryBlocked(info),
+    wakeup: info.adapter.pendingWakeup?.(info) ?? 'none',
   }
-  if (r.ok) return `${to.tmuxName} was relaunched and its new launch is gone`
-  return `${to.tmuxName} was stopped to load hydra's new tools and did not start again: ${r.reason}`
 }
 
-/** The one log line of a relaunch on use; and, when it ended the session and could not start it again, a line in its thread. */
-function reportOnUse(info: SessionInfo, r: Relaunched): void {
-  if (r.ok) { process.stderr.write(`daemon: relaunch on use: ${info.tmuxName} relaunched as ${r.tmuxName} (${r.method}): ${TOOLS_CHANGED}\n`); return }
+/** Why the session is not relaunched for the tools now (toolsRelaunchWait), or undefined; one not due is not. */
+async function toolsWait(info: SessionInfo): Promise<string | undefined> {
+  const markedAt = due.get(info.sessionId)
+  return markedAt === undefined ? 'not due' : toolsRelaunchWait(await toolsFacts(info, markedAt))
+}
+
+/**
+ * Relaunch a due session for the tools, silently, holding its thread meanwhile (sessions/relaunch-hold.ts): a message to it waits and is
+ * routed again once the relaunch settles, so it lands on the new launch. Past RELAUNCH_LIMIT_MS the messages that wait, and those that come
+ * while it runs on, are refused with why. The new launch is told its new id on the next message delivered to it (SessionInfo.idUntold).
+ */
+async function relaunchForTools(info: SessionInfo): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<HoldOutcome>(resolve => {
+    timer = setTimeout(() => resolve(`${info.tmuxName} is being relaunched to load hydra's new tools, and that took longer than ${Math.round(limitMs / 60_000)} minutes`), limitMs)
+  })
+  const run = relaunchInThread(refOf(info), TOOLS_CHANGED, 'tools')
+    .catch((err): Relaunched => ({ ok: false, reason: err instanceof Error ? err.message : String(err) }))
+  const settled = Promise.race([run.then(r => heldOutcome(info, r)), late])
+  holdThread(info, settled, run.finally(() => clearTimeout(timer)))
+  await settled
+  // Past the limit, the relaunch still ends one way or the other, and is reported then; the probe pass is not held for it.
+  void run.then(r => reportTools(info, r))
+}
+
+/** What a message held during the relaunch does: routed again (the session it named runs, the same one or relaunched), or refused with why. */
+function heldOutcome(info: SessionInfo, r: Relaunched): HoldOutcome {
+  return r.ok || !r.tornDown ? undefined : `${info.tmuxName} was stopped to load hydra's new tools and did not start again: ${r.reason}`
+}
+
+/** The one log line of a relaunch for the tools; and, when it ended the session and could not start it again, a line in its thread and to its parent. */
+function reportTools(info: SessionInfo, r: Relaunched): void {
+  if (r.ok) {
+    const next = registry.get(r.sessionId)
+    if (next) { next.idUntold = true; registry.persist() }
+    process.stderr.write(`daemon: relaunch: ${info.tmuxName} relaunched as ${r.tmuxName} (${r.method}): ${TOOLS_CHANGED}\n`)
+    return
+  }
   if (r.busy) return
-  due.delete(info.sessionId)
-  saveServed(toolsHash())
-  process.stderr.write(`daemon: relaunch on use: ${info.tmuxName} not relaunched: ${r.reason}\n`)
-  // Refused before anything was torn down: it runs on, and gets the message as it is.
+  if (due.delete(info.sessionId)) saveServed(toolsHash())
+  process.stderr.write(`daemon: relaunch: ${info.tmuxName} not relaunched: ${r.reason}\n`)
+  // Refused before anything was torn down: it runs on.
   if (!r.tornDown) return
-  void safeSend(info.threadId, `⚠️ **${info.tmuxName}** was stopped to load hydra's new tools and did not start again: ${r.reason}. A message sent to it meanwhile was not delivered. Say \`resume\` here to bring it back.`)
+  void safeSend(info.threadId, `⚠️ **${info.tmuxName}** was stopped to load hydra's new tools and did not start again: ${r.reason}. Say \`resume\` here to bring it back.`)
   refreshSessionVisual(info.threadId, { state: 'crashed' })
+  notifyParentOfEnd(info, 'killed by hydra', `stopped to load hydra's new tools and did not start again: ${r.reason}`)
 }

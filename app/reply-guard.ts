@@ -34,7 +34,7 @@ import { type Occupancy } from '../sessions/occupancy.js'
 import { writeFileSync, unlinkSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { deliveredTo, transport } from '../sessions/bridge-transport.js'
+import { transport } from '../sessions/bridge-transport.js'
 import { registry } from '../sessions/registry.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import { gateway } from '../infra/config.js'
@@ -137,9 +137,7 @@ const ACTIVITY_BACKSTOP_MS = 5 * 60_000
 const ESCALATION_GRACE_MS = 2 * 60_000
 
 /** Arm the guard for a user-authored channel message delivered to a session. */
-export function notePendingReply(sent: string, meta: Record<string, string>, now: number = nowMs()): void {
-  // A message can land in the launch that replaced the session it was sent to (relaunched on use): that one owes the reply.
-  const sessionId = deliveredTo(sent)
+export function notePendingReply(sessionId: string, meta: Record<string, string>, now: number = nowMs()): void {
   const chatId = meta.chat_id
   const messageId = meta.message_id
   if (!chatId || !messageId) return

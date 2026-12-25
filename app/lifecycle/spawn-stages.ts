@@ -739,7 +739,7 @@ export function recordAndAnnounceSpawn(params: {
     })
   }
 
-  // A quiet start (a private protocol helper, a relaunch on use) announces nothing: no spawn line, no change to the thread's title.
+  // A quiet start (a private protocol helper, a relaunch for the tools) announces nothing: no spawn line, no change to the thread's title.
   if (opts?.quiet) return
 
   const spawnLine = formatSpawnLine({

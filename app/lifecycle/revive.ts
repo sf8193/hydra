@@ -62,7 +62,7 @@ export async function tryResume(dead: {
   ephemeral?: boolean
   idleTtlMs?: number
   phaseBudgetMs?: number
-  /** A relaunch on use: no spawn line or title change, and no restart notice (the message that caused it is all the session gets). */
+  /** A relaunch for the tools: no spawn line or title change, and no restart notice (it is told its new id on its next message). */
   quiet?: boolean
 }): Promise<(SpawnResult & { bridgeOrphan?: boolean }) | null> {
   if (!dead.claudeSessionId) return null

@@ -317,6 +317,9 @@ export interface EngineAdapter {
   readonly login?: LoginRenewal
   /** Its sessions keep the tool definitions they loaded until they are relaunched (Claude: a deferred tool's schema stays as first loaded), so a change of hydra's tools reaches a running one only by a relaunch (app/relaunch.ts). Absent: its sessions read the tools afresh. */
   readonly toolsFixedAtLaunch?: true
+  /** When the session's pending self-scheduled wakeup fires (epoch ms; Claude: a ScheduleWakeup, read from its transcript), 'none' when it has
+   *  none, 'unknown' when that cannot be read. A relaunch loses such a wakeup (crons it keeps), so one is not relaunched while it waits (app/relaunch.ts). */
+  pendingWakeup?(info: SessionInfo): number | 'none' | 'unknown'
   /** The second sign-in this session's launches take when its login is gone (Claude: the fallback token); null when it has none. */
   loginFallback?(info: SessionInfo): LoginFallback | null
 

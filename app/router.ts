@@ -4,6 +4,7 @@ import { reserveUserIngress } from './user-ingress.js'
 import { extractContextLinks, warmContextLink, MAX_CONTEXT_LINKS } from './context-links.js'
 import { refreshDashboard } from './dashboard.js'
 import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
+import { heldFor } from '../sessions/relaunch-hold.js'
 import { flagStranger, notePrompt, decide } from './stranger.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { operatorIds, fromOperator, gate, channelAllowed, channelPolicy, admitTaggedChannel, ackReactionOf, mentionsUs, droppedApp } from '../sessions/access.js'
@@ -264,11 +265,23 @@ export function bindRouter(): void {
     return info ? occupied(occupancy(info)) : false
   }
 
+  /** A message to a thread held for a relaunch (sessions/relaunch-hold.ts): once it settles, routed again, or refused in the thread with why. */
+  function relaunchHeld(m: InboundMessage): Promise<InboundOutcome> | undefined {
+    const held = m.isThread ? heldFor({ threadId: registry.resolveThreadId(m) }) : undefined
+    return held?.then(refused => {
+      if (!refused) return onInbound(m)
+      void safeSend(m.channelId, `_${refused}._`, { replyTo: m.id })
+    })
+  }
+
   async function onInbound(inbound: InboundMessage): Promise<InboundOutcome> {
     if (inbound.isBot && await droppedApp(inbound)) return   // another app is heard only when hydra.toml declares it as a person
 
     // The one chokepoint: nothing below, operator command or not, acts in a place this daemon is not allowed in.
     if (!channelAllowed(inbound) && !(await admitTaggedChannel(inbound))) return
+    // A thread whose session is being relaunched has none for a while: the message waits, then is routed again (or refused with why).
+    const held = relaunchHeld(inbound)
+    if (held) return held
     const senderId = inbound.authorId
     const isAllowed = fromOperator(inbound)
     // The operator's tagged command is the command: the command handlers see it without the tag. Everything after them
@@ -970,6 +983,9 @@ export function bindRouter(): void {
           effectiveChatId = info.threadId
         }
       }
+      // Its session ended for a relaunch while this message was on its way here: it waits for the new launch, not main.
+      const heldNow = targetSessionId === 'main' ? relaunchHeld(inbound) : undefined
+      if (heldNow) return heldNow
       // A specialist's own thread with nobody home (its declared thread, or a thread its conversation's session last held): the
       // operator's answer is the specialist's, never main's. It is held and the session is started by the rule; the message then
       // lands in its thread like any other.

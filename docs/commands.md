@@ -50,15 +50,15 @@ A Claude session keeps the tool schemas it loaded: after a hydra restart that ch
 
 A session in a turn or owing a reply is not cut off: it is relaunched at its next quiet moment (checked once a minute), and the command says so. From inside a session, `hydra relaunch` answers to the gates of a kill: only a session it spawned. Its parent hears `killed by hydra`, with the reason.
 
-You rarely need it by hand. When the daemon boots serving other tool definitions than its last boot (their hash is in the state dir, `tools-served.json`), it relaunches nothing then: it marks every live Claude session due. A due session is relaunched when a message next reaches it, if it is quiet, and the message goes to the new launch:
+You rarely need it by hand. When the daemon boots serving other tool definitions than its last boot (their hash is in the state dir, `tools-served.json`), it relaunches nothing then: it marks every live Claude session due. Messages go to the running session as always. A due session is relaunched once it has finished a turn since the boot and then been idle 3 minutes (checked once a minute), so a session nobody uses is never touched:
 
-- **Silent.** Nothing is posted in its thread, its title stays, its parent hears nothing, and the session is not told it restarted: the message is the only thing it gets, with its new `session_id` on the message. The daemon log has one line.
-- **In order.** Messages that arrive meanwhile wait for the new launch and land in the order they came.
-- **Not quiet:** a session in a turn, owing a reply, running background work or in a protocol run gets the message as it is, and stays due.
-- **A failed relaunch** is said in the thread (⚠️, the thread marked crashed), and the message is refused with why, so its sender is told. `resume` in the thread brings the session back.
-- **A restart** keeps the marks (in `tools-served.json`). A boot with no stored hash (the first of a build that keeps it) cannot tell what its sessions loaded, so it marks them all.
+- **Silent.** Nothing is posted in its thread, its title stays, its parent hears nothing, and the session is not told it restarted. Its new `session_id` comes on the next message it gets. The daemon log has one line.
+- **Not while it holds something.** A session working, blocked, running background work, owing a reply, in a protocol run, with messages queued, mid-handoff, near the end of its phase budget, refused by the delivery gate, or with a `/loop` wakeup pending (a relaunch loses that wakeup) stays due. This is checked again right before the session is stopped.
+- **A message during the relaunch** waits and lands on the new launch, whether a person, a session or `hydra deliver` sent it. After 3 minutes, a message still waiting is refused with why.
+- **A failed relaunch** is said in the thread (⚠️, the thread marked crashed) and to the parent, and a message that waited is refused with why. `resume` in the thread brings the session back.
+- **A restart** keeps the marks (in `tools-served.json`), and each waits for a turn after it. A boot with no stored hash (the first of a build that keeps it) cannot tell what its sessions loaded, so it marks them all.
 
-A relaunch keeps the session's crons, its phase budget's time left and a quiet-ending session's idle limit. It loses a pending `/loop` wakeup (`ScheduleWakeup`): Claude Code keeps crons with the conversation, not wakeups, so the message that caused the relaunch says so (its `relaunched` attribute), and a self-paced loop sets its wakeup again. A one-shot cron whose time passes while the session is down is dropped, not run late; a relaunch on use is down for seconds.
+A relaunch keeps the session's crons, its phase budget's time left and a quiet-ending session's idle limit. A one-shot cron whose time passes while the session is down is dropped, not run late; a relaunch is down for seconds.
 
 ## Two agents on one task
 

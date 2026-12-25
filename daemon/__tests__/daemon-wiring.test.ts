@@ -48,10 +48,9 @@ test('daemon.ts binds the sign-in relaunch, and after each probe pass moves sess
   expect(daemon).toMatch(/^  setInterval\(\(\) => timed\('pane-probe', \(\) => \{ probeAllSessions\(\)\.then\(returnToLogin\)\.then\(relaunchWaiting\)\.catch\(/m)
 })
 
-// Guards: a tools change that ends and starts every live session at boot instead of when each is next used.
-test('daemon.ts marks, at boot, each live session due when the tool definitions served changed, and relaunches it before a message reaches it', () => {
+// Guards: a tools change that ends and starts every live session at boot instead of after each one's next turn.
+test('daemon.ts marks, at boot, each live session due when the tool definitions served changed (relaunchWaiting, after each probe pass, relaunches it)', () => {
   expect(daemon).toMatch(/^  const toolsDue = markToolsDue\(\[\.\.\.registry\.values\(\)\]\)$/m)
-  expect(daemon).toMatch(/^  setBeforeDelivery\(relaunchOnUse\)$/m)
 })
 
 test('daemon.ts hands the gateway its outage recovery report', () => {

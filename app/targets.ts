@@ -8,7 +8,8 @@
  * id, an explicit `revive`.
  */
 import { registry, threadRegistry, type SessionConversation, type SessionInfo } from '../sessions/registry.js'
-import { transport, deliverToAdapter, deliveredTo } from '../sessions/bridge-transport.js'
+import { heldFor } from '../sessions/relaunch-hold.js'
+import { transport, deliverToAdapter } from '../sessions/bridge-transport.js'
 import { gateway } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -225,6 +226,8 @@ async function route(t: Target, text: string, opts: DeliverOpts): Promise<Delive
 
 /** A thread id: whoever is in it. `revive` heals it first (a specialist's thread as that specialist), and always queues. */
 export async function toThread(threadId: string, text: string, opts: DeliverOpts, revive: boolean): Promise<DeliverOutcome> {
+  const refused = await relaunchSettled(threadId)
+  if (refused) return refused
   // A specialist's thread revives as the specialist: its name, its kickoff for a fresh start, its back-off.
   const owner = revive ? specialistForThread(threadId) : undefined
   if (owner) return toSpecialist(owner, text, opts)
@@ -244,13 +247,23 @@ export async function toSession(info: SessionInfo, text: string, opts: DeliverOp
   return land(info, text, opts, false)
 }
 
+/** A thread held for a relaunch (sessions/relaunch-hold.ts) has no session for a while: wait for it to settle; a refusal says why. */
+async function relaunchSettled(threadId: string): Promise<Extract<DeliverOutcome, { ok: false }> | undefined> {
+  const refused = await heldFor({ threadId })
+  return refused ? { ok: false, exit: 6, reason: refused } : undefined
+}
+
 async function land(info: SessionInfo, text: string, opts: DeliverOpts, revived: boolean, specialist?: string): Promise<DeliverOutcome> {
+  // Its session was relaunched while this message was on its way: it lands on the new launch.
+  if (heldFor({ threadId: info.threadId })) {
+    const refused = await relaunchSettled(info.threadId)
+    if (refused) return refused
+    info = occupantOf(info.threadId) ?? info
+  }
   const r = await deliverToSession(info, text, { ...opts, ...(specialist && { meta: { specialist } }) })
   if (!r.ok) return r
-  // The launch that replaced it on the way (relaunched on use), when one did: the message is there.
-  const got = registry.get(deliveredTo(info.sessionId)) ?? info
-  if (opts.fromOperator) { markOperatorWrote(got); registry.debouncedPersist() }
-  return { ok: true, status: r.status, ...(r.proof && { proof: r.proof }), sessionId: got.sessionId, sessionName: got.tmuxName, threadId: got.threadId, revived, ...(specialist && { specialist }) }
+  if (opts.fromOperator) { markOperatorWrote(info); registry.debouncedPersist() }
+  return { ok: true, status: r.status, ...(r.proof && { proof: r.proof }), sessionId: info.sessionId, sessionName: info.tmuxName, threadId: info.threadId, revived, ...(specialist && { specialist }) }
 }
 
 /** `main` (the platform's byte) has no registry record, is reached by its bridge id, and is never revived: `hydra up` owns it.
