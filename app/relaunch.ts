@@ -11,7 +11,7 @@ import { join } from 'path'
 import { STATE_DIR } from '../infra/config.js'
 import { atomicWriteFileSync } from '../infra/atomic-write.js'
 import { safeSend } from '../infra/util.js'
-import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
+import { ownerHoldsOf, registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { getSpecialist, targetKeyForThread, withTargetLock } from '../sessions/specialists.js'
 import { awaitingReply, busyFrom, idleTtlMs } from '../sessions/idle-limit.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
@@ -107,6 +107,11 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
       }
       // Any relaunch loads the tools served now: a session due one is not due any more.
       if (due.delete(p.sessionId)) saveServed(toolsHash())
+      // Only a silent resume skips buildInitialPrompt; a fork or respawn fallback already included active holds in its start prompt.
+      if (when === 'tools' && out.method === 'resumed') {
+        const next = registry.get(out.result.sessionId)
+        if (next && ownerHoldsOf(next)?.length) { next.holdsUntold = true; registry.persist() }
+      }
       // Silent, nobody would hear of a launch that never connected: for the tools, that is a failure (what was queued waits for it to connect).
       if (when === 'tools' && out.result.bridgeOrphan) {
         const waiting = transport.messageQueues.get(out.result.sessionId)?.filter(m => m.type === 'notification').length ?? 0

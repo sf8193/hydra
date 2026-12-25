@@ -1,7 +1,8 @@
 // A session's turn as hydra sees it: its own word (progress.holder), unless a fact hydra holds says otherwise (effectiveTurn, infra/home-status.ts).
 // This gathers the facts that live in the app and the registry; the board, list_sessions and `hydra list --json` each read the answer from here.
 import { asksOf } from '../sessions/asks.js'
-import { authorityId, registry, type SessionInfo } from '../sessions/registry.js'
+import { authorityId, ownerHoldsOf, registry, type SessionInfo } from '../sessions/registry.js'
+import { listedHolds, toBoardHolds, type ListedHold } from '../shared/holds.js'
 import { sessionUrl } from '../sessions/anchor-state.js'
 import { effectiveTurn, homeStatusMove, standingProgress, turnSeenOf, type EffectiveTurn } from '../infra/home-status.js'
 import { itemsFollowing, itemsOf, turnsUnder, type HomeStatus, type OverviewItem, type TurnLender } from '../shared/home-board.js'
@@ -41,13 +42,16 @@ export function effectiveTurnOf(info: SessionInfo, status?: HomeStatus, now: num
 }
 
 /** A session as a lender of its turn (turnsUnder): its effective turn `t`, when it has one, and its own last next step. The one place the turn becomes a lender, for the board's rows and the list's sessions. */
-export const lenderOf = (info: SessionInfo, t: EffectiveTurn): TurnLender => ({
-  sessionId: info.sessionId,
-  name: info.tmuxName,
-  ...(authorityId(info) ? { parentId: authorityId(info)! } : {}),
-  ...(t.holder ? { turn: { holder: t.holder, ...(t.next !== undefined ? { next: t.next } : {}), ...(t.nextUrl ? { nextUrl: t.nextUrl } : {}), ...(t.act ? { act: t.act } : {}), ...(t.phase ? { phase: t.phase } : {}), ...(t.waitUntil !== undefined ? { waitUntil: t.waitUntil } : {}), ...(t.meanwhile ? { meanwhile: t.meanwhile } : {}), ...(t.wokenAt !== undefined ? { wokenAt: t.wokenAt } : {}), ...(t.since !== undefined ? { since: t.since } : {}) } } : {}),
-  ...(standingProgress(info)?.next ? { lastNext: standingProgress(info)!.next } : {}),
-})
+export const lenderOf = (info: SessionInfo, t: EffectiveTurn): TurnLender => {
+  const holds = toBoardHolds(ownerHoldsOf(info), info.tmuxName, sessionUrl(info))
+  return {
+    sessionId: info.sessionId,
+    name: info.tmuxName,
+    ...(authorityId(info) ? { parentId: authorityId(info)! } : {}),
+    ...(t.holder ? { turn: { holder: t.holder, ...(t.next !== undefined ? { next: t.next } : {}), ...(t.nextUrl ? { nextUrl: t.nextUrl } : {}), ...(t.act ? { act: t.act } : {}), ...(t.phase ? { phase: t.phase } : {}), ...(t.waitUntil !== undefined ? { waitUntil: t.waitUntil } : {}), ...(t.meanwhile ? { meanwhile: t.meanwhile } : {}), ...(t.wokenAt !== undefined ? { wokenAt: t.wokenAt } : {}), ...(t.since !== undefined ? { since: t.since } : {}), ...(holds ? { holds } : {}) } } : {}),
+    ...(standingProgress(info)?.next ? { lastNext: standingProgress(info)!.next } : {}),
+  }
+}
 
 /** The sessions as lenders of their turns, each read as a board reads it (its effective turn at its `status`). */
 export const lendersOf = (ss: readonly SessionInfo[], statuses: readonly (HomeStatus | undefined)[], now: number = nowMs()): TurnLender[] =>
@@ -75,8 +79,11 @@ export const itemsListed = (info: SessionInfo, lenders: readonly TurnLender[], n
   return items.length ? { items: items.map((i): ListedItem => ({ key: i.key, ...(i.name ? { name: i.name } : {}), ...(i.label ? { label: i.label } : {}), ...(i.phase ? { phase: i.phase } : {}), ...(i.holder ? { holder: i.holder } : {}), ...(i.notStarted ? { not_started: true as const } : {}), ...(i.heldBy ? { heldBy: i.heldBy } : {}), move: i.move, ...(i.directUrl ?? i.moveUrl ? { move_url: i.directUrl ?? i.moveUrl } : {}), since: i.since ?? i.seen, ...(i.links?.length ? { links: i.links } : {}), ...(i.builder ? { builder: i.builder } : {}), ...(i.waitUntil !== undefined ? { wait_until: new Date(i.waitUntil).toISOString() } : {}), ...(i.meanwhile ? { meanwhile: i.meanwhile } : {}), ...(i.wokenAt !== undefined ? { woken_at: new Date(i.wokenAt).toISOString() } : {}) })) } : {}
 }
 
-/** A session's turn as a script reads it (list_sessions, `hydra list --json`): whose it is (absent: it has not said), the next step, where it is done, what kind of act it is, its phase (kept across turn facts), plus wait_until, meanwhile and woken_at (absent: none sent, or a fact decided the turn). Absent entirely for a session with no progress and no fact. */
-export const turnOf = (info: SessionInfo, status?: HomeStatus): { holder?: EffectiveTurn['holder']; next?: string; next_url?: string; act?: EffectiveTurn['act']; phase?: EffectiveTurn['phase']; wait_until?: string; meanwhile?: string; woken_at?: string } => {
+/** Active thread holds formatted for `list_sessions` and `hydra list --json` (absent when none or for a `thread_guest`). */
+export const holdsListed = (info: Pick<SessionInfo, 'sessionType' | 'threadId'>): { holds?: ListedHold[] } => listedHolds(ownerHoldsOf(info))
+
+/** A session's turn (and active thread holds, when any) as a script reads it (list_sessions, `hydra list --json`): whose it is (absent: it has not said), the next step, where it is done, what kind of act it is, its phase (kept across turn facts), plus wait_until, meanwhile, woken_at, and active holds. Absent entirely for a session with no progress, no fact, and no holds. */
+export const turnOf = (info: SessionInfo, status?: HomeStatus): { holder?: EffectiveTurn['holder']; next?: string; next_url?: string; act?: EffectiveTurn['act']; phase?: EffectiveTurn['phase']; wait_until?: string; meanwhile?: string; woken_at?: string; holds?: ListedHold[] } => {
   const { holder, next, nextUrl, act, phase, waitUntil, meanwhile, wokenAt } = effectiveTurnOf(info, status)
   return {
     ...(holder ? { holder } : {}),
@@ -87,5 +94,6 @@ export const turnOf = (info: SessionInfo, status?: HomeStatus): { holder?: Effec
     ...(waitUntil !== undefined ? { wait_until: new Date(waitUntil).toISOString() } : {}),
     ...(meanwhile ? { meanwhile } : {}),
     ...(wokenAt !== undefined ? { woken_at: new Date(wokenAt).toISOString() } : {}),
+    ...holdsListed(info),
   }
 }

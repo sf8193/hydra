@@ -2,7 +2,8 @@ import { readFileSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import type { Socket } from 'net'
 import { STATE_DIR } from '../infra/config.js'
-import { registry, type SessionInfo } from './registry.js'
+import { ownerHoldsOf, registry, type SessionInfo } from './registry.js'
+import { formatHoldsMeta } from '../shared/holds.js'
 import { atomicWriteFileSync } from '../infra/util.js'
 import { emit } from '../infra/event-bus.js'
 import { deliverable, occupancyOf, type BridgeState } from './occupancy.js'
@@ -60,13 +61,27 @@ export function deliverToAdapter(info: SessionInfo, msg: Notification, bridge: B
   const can = deliverable(occupancyOf(info, bridge))
   if (!can.ok) return Promise.resolve({ status: 'rejected', retryable: false, reason: `${info.tmuxName} is ${can.reason}`, standing: true })
   // A session a silent relaunch started was told nothing: its new id comes with the next message it is given (set_description takes it).
-  const told = info.idUntold ? { ...msg, meta: { ...msg.meta, session_id: info.sessionId } } as Notification : msg
+  // After `/clear` (detected via `holdsUntold` or a changed engine conversation id vs `holdsToldConvId`, never mutating `claudeSessionId`)
+  // or a silent relaunch, active thread holds ride as a separate labelled `meta.active_holds` field so they cannot pass for the operator's words.
+  const curConv = info.adapter.currentConversationId?.(info)
+  const baseline = info.holdsToldConvId ?? info.claudeSessionId
+  const cleared = Boolean(curConv && baseline && curConv !== baseline)
+  const activeHolds = info.holdsUntold || cleared ? ownerHoldsOf(info) : undefined
+  const extraMeta: Record<string, string> = {
+    ...(info.idUntold ? { session_id: info.sessionId } : {}),
+    ...(activeHolds?.length ? { active_holds: formatHoldsMeta(activeHolds) } : {}),
+  }
+  const told = Object.keys(extraMeta).length ? { ...msg, meta: { ...msg.meta, ...extraMeta } } as Notification : msg
   const delivery = info.adapter.deliver(info, told)
   // Counted beside the caller's promise, not through it: the caller's own timing and its failures are as the adapter gave them.
   void delivery.then(result => {
     if (result.status !== 'accepted') return
     countDelivery(msg, info)
-    if (told !== msg) { delete info.idUntold; registry.debouncedPersist() }
+    let dirty = false
+    if (curConv && info.holdsToldConvId !== curConv) { info.holdsToldConvId = curConv; dirty = true }
+    if (info.idUntold) { delete info.idUntold; dirty = true }
+    if (info.holdsUntold) { delete info.holdsUntold; dirty = true }
+    if (dirty) registry.debouncedPersist()
   }, () => {})
   return delivery
 }

@@ -111,10 +111,12 @@ async function destroyIn(threadId: string, by: string, info: SessionInfo | undef
     removeLaunchFiles(info)
     emitSessionDeath(info, true)
   }
+  const droppedHolds = thread?.holds?.length ? [...thread.holds] : undefined
+  const lastSession = info?.tmuxName ?? thread?.sessionHistory.at(-1)?.tmuxName
   threadRegistry.delete(threadId)
   // What hangs on the thread goes with it, whether or not a session was in it: its PR watches and its bound conversations.
   unwatchThread(threadId)
-  emit('thread:destroyed', { threadId, ...(parentChannelId && { parentChannelId }) })
+  emit('thread:destroyed', { threadId, ...(parentChannelId && { parentChannelId }), ...(droppedHolds && { droppedHolds, lastSession }) })
 
   if (opts?.keepAnchor) {
     process.stderr.write(`daemon: destroy: kept the anchor message (hydra did not make this thread)\n`)
@@ -234,11 +236,18 @@ export function staleIdRefusal(sessionId: string, resolved: ResolvedSessionId, c
   return `session ${sessionId} ended; its thread now runs ${occupant.tmuxName} (id ${occupant.sessionId})`
 }
 
-/** A thread deleted in the chat app, with decisions off: its session, if it has one, is killed and its record goes with it. Nothing else hangs on the thread's deletion. */
+/** A thread deleted in the chat app, with decisions off: drops any active holds on the thread (logging a destroyed lift) and kills its live session if any. */
 function endSessionOfDeletedThread(threadId: string): void {
+  const thread = threadRegistry.get(threadId)
+  const droppedHolds = thread?.holds?.length ? [...thread.holds] : undefined
   const sessionId = registry.getByThread(threadId)
-  if (!sessionId) return
-  const info = registry.get(sessionId)
+  const info = sessionId ? registry.get(sessionId) : undefined
+  if (droppedHolds && thread) {
+    delete thread.holds
+    threadRegistry.persist()
+    const lastSession = info?.tmuxName ?? thread.sessionHistory.at(-1)?.tmuxName
+    emit('thread:destroyed', { threadId, droppedHolds, ...(lastSession ? { lastSession } : {}) })
+  }
   if (!info) return
   process.stderr.write(`daemon: thread ${threadId} deleted, killing session ${info.tmuxName}\n`)
   void killSession(info, 'thread deleted', { ended: 'killed & destroyed' })
@@ -253,9 +262,12 @@ export function onThreadDeleted(threadId: string): void {
   if (destroyEchoes.delete(threadId)) return // the echo of a delete `destroyThread` made: it cleans up (once) as it goes
   const sessionId = registry.getByThread(threadId)
   const info = sessionId ? registry.get(sessionId) : undefined
+  const thread = threadRegistry.get(threadId)
+  const droppedHolds = thread?.holds?.length ? [...thread.holds] : undefined
+  const lastSession = info?.tmuxName ?? thread?.sessionHistory.at(-1)?.tmuxName
   // The parent channel is told what was withdrawn: the thread's own record of it, else its session's anchor channel.
-  const parentChannelId = threadRegistry.get(threadId)?.parentChannelId ?? info?.anchorChannelId
-  emit('thread:destroyed', { threadId, ...(parentChannelId && { parentChannelId }) })
+  const parentChannelId = thread?.parentChannelId ?? info?.anchorChannelId
+  emit('thread:destroyed', { threadId, ...(parentChannelId && { parentChannelId }), ...(droppedHolds ? { droppedHolds } : {}), ...(lastSession ? { lastSession } : {}) })
   const forgetThread = () => { threadRegistry.delete(threadId); unwatchThread(threadId) }
   if (!info) return forgetThread()
   process.stderr.write(`daemon: thread ${threadId} deleted, ${occupancy(info) === 'dead' ? 'ending the dead session' : 'killing session'} ${info.tmuxName}\n`)

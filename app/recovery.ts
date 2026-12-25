@@ -1,11 +1,7 @@
-// Post-reboot / crash recovery engine — extracted from commands/global.ts so the commands
-// layer stays a thin orchestration shell and the worktree-manager/pr-watch imports live at the
-// lifecycle layer (alongside session-lifecycle) rather than crossing into commands.
-//
-// Manual `recover [name]` (handleRecoverIntercept, router-dispatched) and automatic post-reboot
-// recovery (autoRecoverAfterBoot, boot-wired in daemon.ts) share the recoverOne cascade,
-// work-key dedup, and the single-flight guard here.
+// Post-reboot / crash recovery engine: manual `recover [name]` and automatic post-reboot recovery share recoverOne, dedup, and single-flight locking.
 import { gateway } from '../infra/config.js'
+import { moveThreadHolds } from './holds.js'
+import { formatHoldsNotice } from '../shared/holds.js'
 import { markDead, registry, threadRegistry } from '../sessions/registry.js'
 import { repointChildren } from '../sessions/lineage.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
@@ -345,9 +341,12 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
       const prompt = thread.threadId
         ? `[system] Your previous thread (${thread.threadId}) is gone, so this is a new one; its history cannot be read here.\n\n${topic}`
         : topic
-      return ok(await recoveryDeps.doSpawnSession(prompt, channel, undefined, {
-        model, engine, label, carryOver: carriedOut, ...(bornUnder && { kickoffHash: bornUnder }), ...keep, ...named, ...acting, ...origin, ...limited, ...(cwd && { cwd }),
-      }), 'respawned')
+      const holdsPrefix = thread.holds?.length ? formatHoldsNotice(thread.holds) : undefined
+      const spawned = await recoveryDeps.doSpawnSession(prompt, channel, undefined, {
+        model, engine, label, carryOver: carriedOut, ...(bornUnder && { kickoffHash: bornUnder }), ...(holdsPrefix && { promptPrefix: holdsPrefix }), ...keep, ...named, ...acting, ...origin, ...limited, ...(cwd && { cwd }),
+      })
+      moveThreadHolds(thread, spawned.threadId, lastTmuxName)
+      return ok(spawned, 'respawned')
     } catch (err) {
       lastError = errorText(err); lastRefused = err instanceof PolicyRefusal
       process.stderr.write(`daemon: revive ${lastTmuxName}: a new thread in ${channel} failed: ${lastError}\n`)

@@ -16,3 +16,6 @@ export function cutAtWord(t: string, n: number): string {
 
 /** A zero-width space after every `@`, so text nobody wrote for a chat pings nobody there. */
 export const defuseAt = (s: string): string => s.replace(/@/g, '@\u200b')
+
+/** The case a key is a step of: the key before any `·<n>` a session adds to give each step of one case its own key (INC-6001·2 is a step of INC-6001). */
+export const caseOf = (key: string): string => key.split('·')[0]!.trim()

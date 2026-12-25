@@ -324,6 +324,8 @@ export interface EngineAdapter {
   lastTurnWasTimer?(info: SessionInfo): boolean | 'unknown'
   /** The second sign-in this session's launches take when its login is gone (Claude: the fallback token); null when it has none. */
   loginFallback?(info: SessionInfo): LoginFallback | null
+  /** The engine's live conversation id (Claude: from its status file, which changes on `/clear`). Absent when the engine does not track one. */
+  currentConversationId?(info: SessionInfo): string | undefined
 
   // Native continuation of a gone session. Pure: spawns nothing; respawn is the
   // neutral last tier. resume.kind says how a resume is confirmed, so callers

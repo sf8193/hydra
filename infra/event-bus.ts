@@ -11,6 +11,7 @@
 
 import type { Resume } from '../shared/resume.js'
 import type { FeedState } from '../shared/feed.js'
+import type { Hold, HoldEvent } from '../shared/holds.js'
 import type { SessionConversation, SessionInfo } from '../sessions/registry.js'
 
 export interface EventMap {
@@ -25,10 +26,12 @@ export interface EventMap {
   'session:progress-set': { info: SessionInfo; was?: FeedState; items?: FeedState['overview']; wasAnswered?: true }
   // The operator's message reached a session whose standing turn was "you", ending that turn (infra/home-status.ts markOperatorWrote, its one writer).
   'session:operator-answered': { sessionId: string; tmuxName: string; threadId: string; at: number }
-  // Hydra delivered an inbound message to a waiting session and stamped `progress.wokenAt` (sessions/message-tally.ts).
+  // One or more thread holds were set, updated, or lifted via progress (app/holds.ts).
+  'session:holds-changed': { info: SessionInfo; events: HoldEvent[]; at: number }
+  // A session was woken by an inbound message while waiting (sessions/message-tally.ts).
   'session:woken': { sessionId: string; wokenAt: number }
   // A thread was deleted (by `destroy`, or in the chat app with no session left in it), whether or not a session was ever in it: what hangs on the thread (bindings, open decisions, held notices) lets go. `parentChannelId` is known to `destroy`, and to a deletion in the chat app whose thread record or session names its parent.
-  'thread:destroyed': { threadId: string; parentChannelId?: string }
+  'thread:destroyed': { threadId: string; parentChannelId?: string; droppedHolds?: Hold[]; lastSession?: string }
   // A session took ownership of its thread (a restricted session's bridge can register before this: its start is verified first).
   'thread:claimed': { threadId: string; sessionId: string }
   // Fires on every successful bridge registration, including reconnects —

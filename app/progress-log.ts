@@ -1,5 +1,6 @@
-// App-layer progress log listener: subscribes to `session:progress-set` and `session:operator-answered`, stamps
-// builder turn changes with the live ancestor items following them (`for`), and writes via `infra/progress-log.ts`.
+// App-layer progress log listener: subscribes to `session:progress-set`, `session:operator-answered`,
+// `session:holds-changed`, and `thread:destroyed` (for dropped holds), stamps builder turn changes with the
+// live ancestor items following them (`for`), and writes via `infra/progress-log.ts`.
 // Bound at daemon boot in `app/bind.ts` (no work at import).
 
 import { on } from '../infra/event-bus.js'
@@ -9,7 +10,9 @@ import { authorityId, registry, type SessionInfo } from '../sessions/registry.js
 import { occupied } from '../sessions/occupancy.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import type { FeedState } from '../shared/feed.js'
-import { answeredChange, followedItemsFor, progressChanges, type FollowedRef, type ProgressSessionMeta } from '../shared/progress-log.js'
+import type { Hold, HoldEvent } from '../shared/holds.js'
+import { answeredChange, followedItemsFor, holdChange, progressChanges, type FollowedRef, type ProgressSessionMeta } from '../shared/progress-log.js'
+import { nowMs } from '../shared/clock.js'
 
 let unsubs: (() => void)[] = []
 
@@ -48,10 +51,39 @@ function onOperatorAnswered(ev: { sessionId: string; tmuxName: string; threadId:
   recordProgressChanges({ session: ev.tmuxName, sessionId: ev.sessionId, threadId: ev.threadId }, [change], ev.at)
 }
 
+function onHoldsChanged(info: SessionInfo, events: readonly HoldEvent[], at: number): void {
+  if (!events.length) return
+  const ownUnkeyed = events.some(e => !e.key && !e.of_thread)
+  const forRefs = ownUnkeyed ? followersFor({ sessionId: info.sessionId, name: info.tmuxName }) : []
+  const changes = events.map(ev => {
+    if (ev.key) return holdChange(ev.key, false, ev)
+    if (!ev.of_thread) return holdChange(info.tmuxName, true, ev, forRefs)
+    // Ancestor lifted an unkeyed hold of a child thread: tag with the child's name and any matching `for` item on the caller.
+    const childKey = ev.of_session ?? ev.of_thread
+    const callerItem = ev.of_session
+      ? info.progress?.overview?.items.find(i => i.builder?.toLowerCase() === ev.of_session!.toLowerCase())
+      : undefined
+    return holdChange(childKey, false, ev, callerItem ? [{ session: info.tmuxName, key: callerItem.key }] : undefined)
+  })
+  recordProgressChanges({ session: info.tmuxName, sessionId: info.sessionId, threadId: info.threadId }, changes, at)
+}
+
+function onThreadDestroyed(threadId: string, droppedHolds?: readonly Hold[], lastSession?: string): void {
+  if (!droppedHolds?.length) return
+  const at = nowMs()
+  const session = lastSession ?? threadId
+  const changes = droppedHolds.map(h => holdChange(h.key ?? session, !h.key, {
+    action: 'lift', id: h.id, dont: h.dont, until: h.until, by: h.by, ...(h.key ? { key: h.key } : {}), reason: 'thread destroyed',
+  }))
+  recordProgressChanges({ session, sessionId: 'hydra', threadId }, changes, at)
+}
+
 export function bindProgressLog(): void {
   unsubs.push(
     on('session:progress-set', ({ info, was, items, wasAnswered }) => onProgressSet(info, was, items, wasAnswered), 'progress-log: record progress changes'),
     on('session:operator-answered', ev => onOperatorAnswered(ev), 'progress-log: record answered operator turn'),
+    on('session:holds-changed', ({ info, events, at }) => onHoldsChanged(info, events, at), 'progress-log: record hold sets and lifts'),
+    on('thread:destroyed', ({ threadId, droppedHolds, lastSession }) => onThreadDestroyed(threadId, droppedHolds, lastSession), 'progress-log: record holds dropped on thread destroy'),
   )
 }
 

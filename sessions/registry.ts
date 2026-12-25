@@ -15,7 +15,7 @@ import { classifyPersisted } from '../engines/boot.js'
 import { keepGuest } from './run-store.js'
 import type { EngineAdapter, ProviderId, SignInVia } from '../engines/engine-adapter.js'
 import type { MessageTally } from './message-tally.js'
-import type { OverviewHolder, OverviewItem, ProgressOverview } from '../shared/home-board.js'
+import type { OverviewHolder, OverviewItem, ProgressOverview } from '../shared/home-board.js'; import { sanitizeStoredHolds, type Hold } from '../shared/holds.js'
 import type { ReplyMarks } from '../infra/home-status.js'
 import type { AdoptedWorktree, HostName, SessionWorktree } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
@@ -75,7 +75,7 @@ export type SessionInfo = ReplyMarks & {
   reportOwedSince?: number
   sessionMetadata?: SessionMetadata
   respawnCount?: number
-  resumeCount?: number; idUntold?: true  // idUntold: a silent relaunch's new session_id, not yet on a delivered message (bridge-transport deliverToAdapter puts it there)
+  resumeCount?: number; idUntold?: true; holdsUntold?: true; holdsToldConvId?: string  // idUntold/holdsUntold/holdsToldConvId: silent relaunch id and per-conversation active-holds delivery state (bridge-transport deliverToAdapter)
   threadUrl?: string
   lastReplyId?: string
   progress?: SessionProgress  // the latest `progress` it set, on a posted reply or with set_progress (app/progress.ts), shown on the Home tab
@@ -252,7 +252,7 @@ export type ThreadMetadata = {
   lastHeard?: number // a message last reached this thread's session, or the thread was made; a start does not move it (app/recover-idle.ts)
   totalMessages: number
   sessionHistory: ThreadSessionEntry[]
-  endedProgress?: EndedProgress  // what its last session had said of its work when it ended, for the next one to be compared with
+  endedProgress?: EndedProgress; holds?: Hold[]  // endedProgress: last work for next-session diff; holds: active thread holds (shared/holds.ts)
   listenOverride?: boolean
   /** Non-operators the operator has acknowledged in this thread: their messages reach the session here and nowhere else. */
   allowedSenders?: string[]
@@ -794,29 +794,22 @@ export class ThreadRegistry {
   unseenCrashes(): Array<{ thread: ThreadMetadata; last: ThreadSessionEntry }> { return [...this.threads.values()].flatMap(thread => { const last = thread.sessionHistory.at(-1); return last && endIsTrouble(last) ? [{ thread, last }] : [] }) }   // the threads whose last session ended in a crash nobody has seen: the one place that reads it off the registry (the board, the gone-thread sweep and markEndSeen ask it)
 
   persist(): void {
-    try {
-      const data = [...this.threads.values()]
-      atomicWriteFileSync(this.threadsFile, JSON.stringify(data, null, 2) + '\n')
-    } catch (err) {
-      process.stderr.write(`daemon: failed to persist threads: ${err}\n`)
-    }
+    try { atomicWriteFileSync(this.threadsFile, JSON.stringify([...this.threads.values()], null, 2) + '\n') } catch (err) { process.stderr.write(`daemon: failed to persist threads: ${err}\n`) }
   }
 
   boot(sessionRegistry: SessionRegistry): void {
     try {
-      const raw = readFileSync(this.threadsFile, 'utf8')
-      const data = JSON.parse(raw) as ThreadMetadata[]
+      const data = JSON.parse(readFileSync(this.threadsFile, 'utf8')) as ThreadMetadata[]
       for (const info of data) {
+        if (info.holds !== undefined) {
+          const { holds, dropped } = sanitizeStoredHolds(info.holds)
+          if (holds) info.holds = holds; else delete info.holds
+          if (dropped.length > 0) process.stderr.write(`daemon: thread ${info.threadId}: dropped ${dropped.length} malformed hold(s) on load (${dropped.join('; ')})\n`)
+        }
         this.threads.set(info.threadId, info)
       }
-      if (data.length > 0) {
-        process.stderr.write(`daemon: restored ${data.length} thread(s)\n`)
-      }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        process.stderr.write(`daemon: failed to load threads: ${err}\n`)
-      }
-    }
+      if (data.length > 0) process.stderr.write(`daemon: restored ${data.length} thread(s)\n`)
+    } catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') process.stderr.write(`daemon: failed to load threads: ${err}\n`) }
 
     // An entry from before the engine was recorded gets it once, here, and keeps it on disk. In order of evidence: its session's record if one
     // is left, the engine its model belongs to (`gemini-*` is agy, `gpt-*` Codex), the id it ran with (a Codex thread), else Claude, the only
@@ -896,7 +889,7 @@ export class ThreadRegistry {
 }
 
 export const threadRegistry = new ThreadRegistry()
-
+export const ownerHoldsOf = (info: Pick<SessionInfo, 'sessionType' | 'threadId'>): readonly Hold[] | undefined => info.sessionType === 'thread_guest' ? undefined : threadRegistry.get(info.threadId)?.holds  // thread_guest shares a host thread and never owns or inherits its holds
 /** The one writer of a death (markRevived is its undoing): `deadAt` on the record and `endedAt` on its history entry, together, with how it ended (`ended`, said at every call; null for a kept-record end nobody classified, which records none). Keeps the first stamp. Returns true on the alive -> dead transition. */
 export function markDead(info: SessionInfo, ended: SessionEnd | null, at = nowMs()): boolean {
   const fresh = info.deadAt === undefined

@@ -249,6 +249,7 @@ export class CodexEngineAdapter implements EngineAdapter {
     if (reply) deliveryText += `\n\n[${reply}]`
     const downloadedFiles = meta?.downloaded_files
     if (downloadedFiles) deliveryText += `\n\n[attachments: ${downloadedFiles}]`
+    if (meta?.active_holds) deliveryText += `\n\n[system — active holds on this thread: ${meta.active_holds}]`
 
     if (mode === 'next-turn') {
       const accepted = this.engine.queueTurn(info.sessionId, deliveryText)

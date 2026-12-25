@@ -50,6 +50,7 @@ import { formatWorktrees, worktreeRows } from './session-worktrees.js'
 import { proposeConfigChange, voidProposal } from './config-proposals.js'
 import { runsInProgress } from './protocol/state.js'
 import { setProgress } from './own-record.js'
+import { activeHoldsKillNote } from './holds.js'
 import { nowMs } from '../shared/clock.js'
 
 // ---------------------------------------------------------------------------
@@ -287,8 +288,9 @@ async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
   }
 
   // The kill happened and withdrew the thread's decisions even where the destroy was declined: the reply says so.
-  if (res && !res.out.ok) return respond(req, false, kill.reply(destroyDeclinedText(info.tmuxName, res)))
-  return respond(req, true, { killed: info.tmuxName, ...(res && { destroyed: info.threadId }), ...(kill.withdrew && { withdrew: kill.withdrew }) })
+  const holdsNote = !res || (res && !res.out.ok && res.killed) ? activeHoldsKillNote(info.threadId) : undefined
+  if (res && !res.out.ok) return respond(req, false, `${kill.reply(destroyDeclinedText(info.tmuxName, res))}${holdsNote ? ` (${holdsNote})` : ''}`)
+  return respond(req, true, { killed: info.tmuxName, ...(res && { destroyed: info.threadId }), ...(kill.withdrew && { withdrew: kill.withdrew }), ...(holdsNote && { active_holds: holdsNote }) })
 }
 
 /**
