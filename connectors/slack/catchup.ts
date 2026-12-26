@@ -354,35 +354,73 @@ export async function catchUp(watcher: CatchUpConversations, api: SlackApi, cfg:
   // A skipped DM stays held: a live event must not move its cursor past the gap no pass has read yet.
   for (const channel of scanned) if (!skipped.has(channel)) watcher.endCatchUp(channel, unreadable.has(channel) ? undefined : newest.get(channel))
 
-  // 5. Retry failed or interrupted live edits by reading ONLY that single message `ts` (never moves cursors, never replays other messages,
-  //    never enters the fresh path). Runs after channel cursors are released: a budget limit or rate limit ends only this step, never the pass.
-  const editLimit = Math.min(20, Math.max(0, maxCalls - calls))
-  let editCalls = 0
-  for (const h of watcher.owedEditHints()) {
-    if (editCalls >= editLimit) break
-    editCalls++; calls++
-    let res: Page
-    try {
-      res = h.threadTs === TOP_LEVEL
-        ? await api.history({ channel: h.channel, oldest: justBefore(h.ts), latest: h.ts, inclusive: true, limit: 2 })
-        : await api.replies({ channel: h.channel, ts: h.threadTs, oldest: h.ts, inclusive: true, limit: 2 })
-    } catch (err) {
-      const why = err instanceof Error ? err.message : String(err)
-      if (why.startsWith(OPERATOR_TOKEN_REFUSED)) { watcher.operatorTokenRefused(why); break }
-      if (GONE_THREAD.test(why)) { watcher.dropOwedEdit(h.channel, h.threadTs, h.ts, h.editedTs, why); continue }
-      opts.log(`daemon: slack connector: catch-up: owed edit retry stopped (${why}); remaining edits wait for the next pass\n`)
-      break
-    }
-    if (res.via === 'user') { editCalls++; calls++ }
-    const m = res.messages.find(x => x.ts === h.ts)
-    if (!m || m.subtype === 'tombstone' || m.subtype === 'message_deleted' || !m.edited?.user || !m.edited?.ts) {
-      watcher.dropOwedEdit(h.channel, h.threadTs, h.ts, h.editedTs, 'the edited message is gone or no longer has an edit')
-      continue
-    }
-    const ev = toEvent(h.channel, m)
-    if (ev) watcher.retryOwedEdit(h.channel, h.threadTs, { ...ev, edited: { user: m.edited.user, ts: m.edited.ts } })
-  }
   return { complete: true, calls, handled, accepted: acceptedTs.length, acceptedTs }
+}
+
+/** Per-read deadline for owed-edit retries so a stalled or rate-limited Slack read never hangs edit retries. */
+export const EDIT_RETRY_TIMEOUT_MS = 10_000
+/** Maximum Slack read calls per owed-edit retry run. */
+export const EDIT_RETRY_MAX_CALLS = 20
+
+const activeEditRetries = new WeakSet<object>()
+
+function withDeadline<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms)
+    ;(timer as { unref?: () => void }).unref?.()
+  })
+  // Swallow a late rejection if `p` settles after the deadline has already fired.
+  p.catch(() => {})
+  return Promise.race([p, timeout]).finally(() => { if (timer) clearTimeout(timer) })
+}
+
+/**
+ * Retry failed or interrupted live edits outside the catch-up pass by reading ONLY that single message `ts`
+ * (never moves cursors, never replays other messages, never enters the fresh path). At most one retry run
+ * executes per watcher at a time, and each Slack read is bounded by `timeoutMs` so a stalled or rate-limited
+ * read stops only edit retries and never delays catch-up or ordinary messages.
+ */
+export async function retryOwedEdits(
+  watcher: CatchUpConversations,
+  api: SlackApi,
+  opts: { log: (line: string) => void; maxCalls?: number; timeoutMs?: number },
+): Promise<number> {
+  if (activeEditRetries.has(watcher)) return 0
+  activeEditRetries.add(watcher)
+  const limit = opts.maxCalls ?? EDIT_RETRY_MAX_CALLS
+  const timeoutMs = opts.timeoutMs ?? EDIT_RETRY_TIMEOUT_MS
+  let calls = 0
+  try {
+    for (const h of watcher.owedEditHints()) {
+      if (calls >= limit) break
+      calls++
+      let res: Page
+      try {
+        const read = h.threadTs === TOP_LEVEL
+          ? api.history({ channel: h.channel, oldest: justBefore(h.ts), latest: h.ts, inclusive: true, limit: 2 })
+          : api.replies({ channel: h.channel, ts: h.threadTs, oldest: h.ts, inclusive: true, limit: 2 })
+        res = await withDeadline(read, timeoutMs)
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err)
+        if (why.startsWith(OPERATOR_TOKEN_REFUSED)) { watcher.operatorTokenRefused(why); break }
+        if (GONE_THREAD.test(why)) { watcher.dropOwedEdit(h.channel, h.threadTs, h.ts, h.editedTs, why); continue }
+        opts.log(`daemon: slack connector: owed edit retry stopped (${why}); remaining edits wait for the next pass\n`)
+        break
+      }
+      if (res.via === 'user') calls++
+      const m = res.messages.find(x => x.ts === h.ts)
+      if (!m || m.subtype === 'tombstone' || m.subtype === 'message_deleted' || !m.edited?.user || !m.edited?.ts) {
+        watcher.dropOwedEdit(h.channel, h.threadTs, h.ts, h.editedTs, 'the edited message is gone or no longer has an edit')
+        continue
+      }
+      const ev = toEvent(h.channel, m)
+      if (ev) watcher.retryOwedEdit(h.channel, h.threadTs, { ...ev, edited: { user: m.edited.user, ts: m.edited.ts } })
+    }
+    return calls
+  } finally {
+    activeEditRetries.delete(watcher)
+  }
 }
 
 /** The operator can't read the thread either: settled, as gone. */

@@ -363,7 +363,7 @@ export class ConversationTable {
     const entry = this.entries.get(key)
     if (!entry) return false
     const sending = this.delivery.sendingOf(key)
-    const dropped = [...new Set([...(entry.owed ?? []), ...Object.keys(entry.owedEdits ?? {})])].filter(ts => !sending?.has(ts))
+    const dropped = [...new Set([...(entry.owed?.filter(ts => !sending?.has(ts)) ?? []), ...Object.keys(entry.owedEdits ?? {})])]
     if (dropped.length) this.notices.drop('unbound', entry, dropped, 'its conversation was unbound before they were delivered', !quiet)
     this.remove(entry, who)
     this.persist()

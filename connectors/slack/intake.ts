@@ -303,7 +303,8 @@ export class Intake {
 
   /**
    * Which bound app in `(channel, threadTs)` owns an edit of `msgTs`: the app that took the original message (`delivered`, `owed`,
-   * `pending`, or `inflight`), else the most recently active bound app (`boundThrough`, hydra.toml order breaks ties), so exactly one session is told.
+   * `pending`, or `inflight`), else the most recently active bound app (`boundThrough`, hydra.toml order breaks ties), so one session
+   * is told in normal ordering (in a rare two-app root race, both apps could briefly see themselves as the fallback owner).
    */
   private editOwnerApp(cfg: ConversationConfig, channel: string, threadTs: string, msgTs: string, sender: ReturnType<typeof identify>): string | undefined {
     const liveBound = this.boundThrough(cfg, channel, threadTs).filter(a => {

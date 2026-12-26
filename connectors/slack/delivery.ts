@@ -713,7 +713,8 @@ export class Delivery {
       }
       if (!result.ok) this.host.notices.drop('too-large', entry, batch.map(itemKey), `it can never be delivered: ${result.reason}`)
       else {
-        this.failing.delete(key)
+        // An edit landing must not clear the failure reason of an ordinary message still owed and failing.
+        if (!editOnly || !entry.owed?.length) this.failing.delete(key)
         // Every landed delivery names its target, whoever it is (main, a specialist, a thread).
         this.host.deps.log(`daemon: slack connector: delivered ${key} (${first}..${last}) to ${spelledBare(target.to)}${result.duplicate ? ' (already delivered)' : ''}\n`)
         this.ack(entry, batch, cfg)

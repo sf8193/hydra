@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { ConversationTable } from '../watch.js'
-import { catchUp, toEvent, _resetCatchUpLogs, type RawMessage, type SlackApi } from '../catchup.js'
+import { catchUp, retryOwedEdits, toEvent, _resetCatchUpLogs, type RawMessage, type SlackApi } from '../catchup.js'
 import { SlackListener, type RawEvent, type SlackAppLike } from '../listener.js'
 import { EDITS_KEEP } from '../entries.js'
 import { type ConversationConfig, type SlackActions } from '../conversation-types.js'
@@ -140,7 +140,9 @@ describe('[slack] deliver_edits config', () => {
     expect(b.w.get(CH, ROOT)?.owedEdits).toEqual({ '200000.000001': '200001.000001' })
     fail = false; b.sent.length = 0; b.set(off)
     let replyCalls = 0
-    await catchUp(b.w, { history: async () => ({ messages: [] }), replies: async () => { replyCalls++; return { messages: [] } } }, off, { deep: false, now: () => NOW, log: () => {} })
+    const noRefetchApi: SlackApi = { history: async () => ({ messages: [] }), replies: async () => { replyCalls++; return { messages: [] } } }
+    await catchUp(b.w, noRefetchApi, off, { deep: false, now: () => NOW, log: () => {} })
+    await retryOwedEdits(b.w, noRefetchApi, { log: () => {} })
     await b.w.flush()
     expect(b.sent).toHaveLength(0)
     expect(b.w.get(CH, ROOT)?.owedEdits).toBeUndefined()
@@ -238,10 +240,12 @@ describe('toEvent, whose edits, where, and what counts', () => {
       { ts: '4999.000001', user: 'UOP', text: 'older dm' },
       { ts: '5000.000001', user: 'UOP', text: 'dm v2', edited: { user: 'UOP', ts: '5010.000001' } },
     ])
-    await catchUp(w, {
+    const dmApi: SlackApi = {
       ...baseDmApi,
       history: async a => { historyArgs.push({ oldest: a.oldest, latest: a.latest, limit: a.limit }); return baseDmApi.history(a) },
-    }, view(toml, { coalesceMs: 5 }), { deep: false, now: () => NOW, log: () => {} })
+    }
+    await catchUp(w, dmApi, view(toml, { coalesceMs: 5 }), { deep: false, now: () => NOW, log: () => {} })
+    await retryOwedEdits(w, dmApi, { log: () => {} })
     await w.flush()
     expect(sent).toHaveLength(1)
     expect(sent[0].to).toBe('main')
@@ -259,11 +263,13 @@ describe('round-1 reviewer probes', () => {
     w.bind(CH, ROOT, SESSION, 'tool')
     expect(w.handle(chg('v2', 'v1', '200001.000001', '3100.000001'))).toBe('edit')
     await w.flush(); fail = false; sent.length = 0
-    await catchUp(w, slackApi(() => [
+    const p1Api = slackApi(() => [
       msg(ROOT, 'root', undefined, 'UALICE'),
       msg('3100.000001', 'v2', '200001.000001'),
       msg('3101.000001', `<@${BOT}> old ask`, undefined, 'UALICE'),
-    ]), makeCfg(), { deep: false, now: () => NOW, log: () => {} })
+    ])
+    await catchUp(w, p1Api, makeCfg(), { deep: false, now: () => NOW, log: () => {} })
+    await retryOwedEdits(w, p1Api, { log: () => {} })
     await w.flush()
     expect(sent).toHaveLength(1)
     expect(sent[0].msg).toContain('[edit ts="3100.000001"')
@@ -276,7 +282,9 @@ describe('round-1 reviewer probes', () => {
     r.w.handle(chg('v2', 'v1', '200001.000001', '3100.000001'))
     r.w.close()
     const w2 = r.make()
-    await catchUp(w2, slackApi(() => [msg(ROOT, 'root', undefined, 'UALICE'), msg('3100.000001', 'v2', '200001.000001'), msg('3101.000001', 'alice old', undefined, 'UALICE')]), makeCfg(), { deep: false, now: () => NOW, log: () => {} })
+    const p1bApi = slackApi(() => [msg(ROOT, 'root', undefined, 'UALICE'), msg('3100.000001', 'v2', '200001.000001'), msg('3101.000001', 'alice old', undefined, 'UALICE')])
+    await catchUp(w2, p1bApi, makeCfg(), { deep: false, now: () => NOW, log: () => {} })
+    await retryOwedEdits(w2, p1bApi, { log: () => {} })
     await w2.flush()
     expect(r.sent).toHaveLength(1)
     expect(r.sent[0].msg).toContain('[edit ts="3100.000001"')
@@ -291,7 +299,9 @@ describe('round-1 reviewer probes', () => {
     await c.w.flush(); fail3 = true
     c.w.handle(chg('v2', 'm5', '200001.000001', '10005.000001')); await c.w.flush(); fail3 = false; c.sent.length = 0
     all[6] = msg('10005.000001', 'v2', '200001.000001')
-    await catchUp(c.w, slackApi(() => all), makeCfg(), { deep: false, now: () => NOW, log: () => {} })
+    const p1cApi = slackApi(() => all)
+    await catchUp(c.w, p1cApi, makeCfg(), { deep: false, now: () => NOW, log: () => {} })
+    await retryOwedEdits(c.w, p1cApi, { log: () => {} })
     await c.w.flush()
     expect(c.sent).toHaveLength(1)
     expect(c.sent[0].msg).toContain('[edit ts="10005.000001"')
@@ -429,7 +439,7 @@ describe('round-2 reviewer probes (all failed on 8ab4fe30, now pass)', () => {
     expect(w.get(CH, t0)?.owedEdits).toEqual({ [t0]: '200001.000001' })
     expect(w.get(CH, t0)?.waitingSince).toBeUndefined()
     // Source message deleted/gone -> dropOwedEdit clears owedEdits with edit-specific log wording (never bogus `expired` drop stat).
-    await catchUp(w, slackApi(() => []), cfg, { deep: false, now: () => now, log: () => {} })
+    await retryOwedEdits(w, slackApi(() => []), { log: () => {} })
     expect(w.get(CH, t0)?.owedEdits).toBeUndefined()
     expect(w.get(CH, t0)?.waitingSince).toBeUndefined()
     expect(logs.some(l => l.includes('dropped owed Slack edit'))).toBe(true)
@@ -473,8 +483,8 @@ describe('round-2 reviewer probes (all failed on 8ab4fe30, now pass)', () => {
     expect(sent.some(s => s.to === SESSION && s.msg.includes(`[mention ts="${ts2}"`) && s.msg.includes('tagged=true'))).toBe(true)
   })
 
-  // Smaller #4 (N4): many owed edits or a rate limit in Step 5 never fails the catch-up pass or holds cursors.
-  test('N4: many owed edits or a rate limit while retrying edits ends only Step 5, never failing catch-up', async () => {
+  // Smaller #4 (N4): many owed edits or a rate limit in edit retries never fails the catch-up pass or holds cursors.
+  test('N4: many owed edits or a rate limit while retrying edits ends only edit retries, never failing catch-up', async () => {
     let fail = true
     const cfg = makeCfg()
     const { w } = setup(cfg, { deliver: () => fail ? refused('down') : LANDED })
@@ -484,8 +494,10 @@ describe('round-2 reviewer probes (all failed on 8ab4fe30, now pass)', () => {
     const all = Array.from({ length: 80 }, (_, i) => msg(`31${String(i).padStart(2, '0')}.000001`, 'b', `2000${String(i).padStart(2, '0')}.000001`))
     const res1 = await catchUp(w, { history: async () => ({ messages: [] }), replies: async ({ oldest }) => ({ messages: all.filter(m => m.ts === oldest) }) }, cfg, { deep: false, now: () => NOW, log: () => {} })
     expect(res1.complete).toBe(true)
+    expect(await retryOwedEdits(w, { history: async () => ({ messages: [] }), replies: async ({ oldest }) => ({ messages: all.filter(m => m.ts === oldest) }) }, { log: () => {} })).toBe(20)
     const res2 = await catchUp(w, { history: async () => ({ messages: [] }), replies: async () => { throw new Error('ratelimited') } }, cfg, { deep: false, now: () => NOW, log: () => {} })
     expect(res2.complete).toBe(true)
+    expect(await retryOwedEdits(w, { history: async () => ({ messages: [] }), replies: async () => { throw new Error('ratelimited') } }, { log: () => {} })).toBe(1)
   })
 
   // Smaller #7 (N5): one message owed both as original and as edit counts once in lateOwed and unwatch.
@@ -628,5 +640,131 @@ describe('coalescing, in-window exception, 24h expiry, listener, and revert walk
     expect(raw.entries[0].delivered).toEqual([ROOT, REPLY])
     expect(raw.entries[0].owed).toBeUndefined()
     expect(raw.entries[0].edits).toEqual({ [REPLY]: '9000.000000' })
+  })
+})
+
+describe('round-3 review probes', () => {
+  // Must-fix #1 (Probe C): retrying an edit runs outside the catch-up pass (single-flight + per-read deadline),
+  // so a stalled/rate-limited edit read never blocks catch-up or delays an owed ordinary message.
+  test('R3-1: stalled edit retry read never holds catch-up, never starts two retries at once, and times out cleanly', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'slack-edits-r3-1-'))
+    dirs.push(dir)
+    const sent: Sent[] = []
+    let fail = false
+    let onMsg!: (ev: RawEvent) => void
+    const cfg = makeCfg()
+    let releaseStalled!: () => void
+    let singleReads = 0
+    const store: RawMessage[] = [msg(ROOT, 'root', undefined, 'UALICE')]
+    const fakeApp: SlackAppLike = {
+      onMessage: h => { onMsg = h }, start: async () => {}, stop: async () => {}, emitter: () => ({ on() {}, off() {}, removeListener() {} }) as any,
+      authTest: async () => ({ userId: BOT, botId: 'BBOT', url: 'https://acme.slack.com' }),
+      channels: async () => [], onRename: () => {}, userName: async () => 'Op', post: async () => '1.000001',
+      react: async () => {}, download: async () => {},
+      api: {
+        history: async () => ({ messages: [] }),
+        replies: async a => {
+          if (a.limit === 2) {
+            singleReads++
+            await new Promise<void>(r => { releaseStalled = r })
+          }
+          return { messages: store.filter(m => m.ts === ROOT || Number(m.ts) >= Number(a.oldest)) }
+        },
+      },
+    }
+    let listener!: SlackListener
+    const w = new ConversationTable({
+      now: () => NOW, file: join(dir, 'w.json'), log: () => {}, config: () => listener.view(),
+      deliver: async (t, m, key) => { if (fail) return refused('down'); sent.push({ to: t.to, msg: m, key }); return LANDED },
+    })
+    listener = new SlackListener({
+      watcher: w, hydra: () => cfg.hydra, tokens: () => ({ app: 'xapp-1', bot: 'xoxb-1' }),
+      createApp: () => fakeApp, alert: () => {}, log: () => {}, now: () => NOW,
+    })
+    await listener.start()
+    w.bind(CH, ROOT, SESSION, 'tool')
+    store.push(msg('200000.000001', 'v1'))
+    onMsg({ type: 'message', channel: CH, ...store[1] } as RawEvent); await w.flush()
+    fail = true
+    store[1] = msg('200000.000001', 'v2', '200001.000001')
+    onMsg(rawChanged({ ts: '200000.000001', text: 'v2', previousText: 'v1', editedTs: '200001.000001' })); await w.flush()
+    // First catch-up finishes while its edit retry hangs inside `replies({ limit: 2 })`.
+    const r1 = await listener.runCatchUp(true, 'periodic')
+    expect(r1?.complete).toBe(true)
+    await Bun.sleep(20)
+    expect(singleReads).toBe(1)
+    // An ordinary message arrives, fails (becomes owed), then delivery recovers.
+    store.push(msg('200002.000001', 'ordinary', undefined, 'UALICE'))
+    onMsg({ type: 'message', channel: CH, ...store[2] } as RawEvent); await w.flush()
+    expect(w.get(CH, ROOT)?.owed).toEqual(['200002.000001'])
+    fail = false; sent.length = 0
+    // Second catch-up runs immediately (not blocked by the stalled edit retry!), delivers the ordinary message,
+    // and does NOT start a second concurrent edit retry.
+    const r2 = await listener.runCatchUp(true, 'session registered')
+    await w.flush()
+    expect(r2?.complete).toBe(true)
+    expect(sent.some(s => s.msg.includes('| ordinary'))).toBe(true)
+    expect(w.get(CH, ROOT)?.owed).toBeUndefined()
+    expect(singleReads).toBe(1)
+    releaseStalled()
+    listener.stop()
+
+    // Direct per-read deadline test: a hanging read times out after timeoutMs, logs it, and unlocks for the next retry.
+    let fail2 = true
+    const b = setup(makeCfg(), { deliver: () => fail2 ? refused('down') : LANDED })
+    b.w.bind(CH, ROOT, SESSION, 'tool')
+    b.w.handle(chg('v2', 'v1', '200001.000001', '200000.000001')); await b.w.flush()
+    fail2 = false; b.sent.length = 0
+    const logs: string[] = []
+    const hangApi: SlackApi = { history: async () => ({ messages: [] }), replies: () => new Promise(() => {}) }
+    expect(await retryOwedEdits(b.w, hangApi, { log: l => logs.push(l), timeoutMs: 25 })).toBe(1)
+    expect(logs.some(l => l.includes('timed out after 25ms'))).toBe(true)
+    // Lock was released after timeout, so the next retry delivers the edit cleanly.
+    expect(await retryOwedEdits(b.w, slackApi(() => [msg(ROOT, 'root'), msg('200000.000001', 'v2', '200001.000001')]), { log: () => {} })).toBe(1)
+    await b.w.flush()
+    expect(b.sent.some(s => s.msg.includes('[edit ts="200000.000001"'))).toBe(true)
+  })
+
+  // Small #2: filtering `owed` by `sending` on unbind must never hide an owed edit for the same ts.
+  test('R3-2: unbinding while an original is actively sending still records its owed edit as dropped', async () => {
+    let releaseSend!: () => void
+    let sendingNow = false
+    const { w } = setup(makeCfg(), {
+      deliver: async s => {
+        if (s.msg.includes('[edit ')) return refused('down')
+        sendingNow = true
+        await new Promise<void>(r => { releaseSend = r })
+        return LANDED
+      },
+    })
+    w.bind(CH, ROOT, SESSION, 'tool')
+    const ts = '200000.000001'
+    // First queue an owed edit for `ts` (fails -> stored in owedEdits).
+    w.handle(chg('v2', 'v1', '200001.000001', ts)); await w.flush()
+    expect(w.get(CH, ROOT)?.owedEdits).toEqual({ [ts]: '200001.000001' })
+    // Now start sending the ordinary original `ts` so `ts` is actively in `sending`.
+    w.handle(toEvent(CH, msg(ts, 'v1'))!)
+    while (!sendingNow) await Bun.sleep(5)
+    expect(w.sendingCount(CH, ROOT)).toBe(1)
+    // Unbind while original is mid-send: the owed edit MUST still be recorded as dropped (`unbound`).
+    w.unwatch(CH, ROOT)
+    expect(w.stats().dropped.unbound).toBe(1)
+    releaseSend()
+    await w.flush()
+  })
+
+  // Small #3 (Probe D): an edit landing must not clear the failure reason of an ordinary message still failing.
+  test('R3-3: landing an edit does not clear lateOwed failure reason while an ordinary message is still failing', async () => {
+    let now = NOW
+    const { w } = setup(makeCfg(), {
+      now: () => now,
+      deliver: s => s.msg.includes('[edit ') ? LANDED : refused('session is down'),
+    })
+    w.bind(CH, ROOT, SESSION, 'tool')
+    w.handle(toEvent(CH, msg('200000.000001', 'v1'))!); await w.flush()
+    now += 3600_000
+    expect(w.lateOwed(1)[0].cause).toContain('session is down')
+    w.handle(chg('v2', 'v1', '200001.000001', '200000.000001')); await w.flush()
+    expect(w.lateOwed(1)[0].cause).toContain('session is down')
   })
 })

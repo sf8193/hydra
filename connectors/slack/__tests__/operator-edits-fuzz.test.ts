@@ -11,7 +11,7 @@ import { join } from 'path'
 import { loadHydraConfig } from '../../../config/load.js'
 import { testLoadEnv } from '../../../config/__tests__/load-env.js'
 import { ConversationTable } from '../watch.js'
-import { catchUp, toEvent, _resetCatchUpLogs, type RawMessage, type SlackApi } from '../catchup.js'
+import { catchUp, retryOwedEdits, toEvent, _resetCatchUpLogs, type RawMessage, type SlackApi } from '../catchup.js'
 import { SLACK_LIMITS, type ConversationConfig, type HandleOutcome } from '../conversation-types.js'
 import { BOT, SALES_BOT, directory, sharedChannel, view } from './slack-config.js'
 import { LANDED, refused } from './outcomes.js'
@@ -321,7 +321,10 @@ async function runStateful(scenario: { withSales: boolean; steps: Step[] }, edit
       target.edited = { user: 'UOP', ts: s.editedTs }
     } else if (s.kind === 'catchup') {
       mode = s.mode
-      for (const app of ['default', 'sales'] as const) await catchUp(w.forApp(app), apiFor(), byApp[app], { deep: s.deep, now: () => now, log: () => {} })
+      for (const app of ['default', 'sales'] as const) {
+        await catchUp(w.forApp(app), apiFor(), byApp[app], { deep: s.deep, now: () => now, log: () => {} })
+        await retryOwedEdits(w.forApp(app), apiFor(), { log: () => {} })
+      }
       await w.flush()
     } else if (s.kind === 'restart') {
       w.close(); w = makeTable()
@@ -333,7 +336,10 @@ async function runStateful(scenario: { withSales: boolean; steps: Step[] }, edit
   }
 
   mode = 'ok'
-  for (const app of ['default', 'sales'] as const) await catchUp(w.forApp(app), apiFor(), byApp[app], { deep: true, now: () => now, log: () => {} })
+  for (const app of ['default', 'sales'] as const) {
+    await catchUp(w.forApp(app), apiFor(), byApp[app], { deep: true, now: () => now, log: () => {} })
+    await retryOwedEdits(w.forApp(app), apiFor(), { log: () => {} })
+  }
   await w.flush()
   return { ordinary, editedInWindow, editsDelivered }
 }
