@@ -37,13 +37,13 @@ test('one ask at a time, answered from the last reading', async () => {
 // Guards: the line flickering on one failed ask, an old figure shown for good, or a window shown after it reset.
 test('a failed ask keeps the line until the reading is old; a reset window goes', async () => {
   let keyed = false
-  let out: string | undefined = answer(['Gemini Models', [weekly(0.625), weekly(0.5, new Date(T0 + 2 * MIN).toISOString())]], ['Other', [weekly(1)]])
+  let out: string | undefined = answer(['Gemini Models', [weekly(0.625), { ...weekly(0.5, new Date(T0 + 2 * MIN).toISOString()), window: '5-hour' }]], ['Other', [weekly(1)]])
   const read = agyUsage(() => keyed, async () => out)
   at(0)
   read()
   await settle()
   at(MIN)
-  expect(read().map(l => [l.label, l.left])).toEqual([['Antigravity subscription, weekly (Gemini Models)', 62.5], ['Antigravity subscription, weekly (Gemini Models)', 50], ['Antigravity subscription, weekly (Other)', 100]])
+  expect(read().map(l => [l.label, l.left])).toEqual([['Antigravity subscription, weekly (Gemini Models)', 62.5], ['Antigravity subscription, 5-hour (Gemini Models)', 50], ['Antigravity subscription, weekly (Other)', 100]])
   keyed = true
   expect(read().map(l => l.unused)).toEqual(Array(3).fill('sessions here use the API key'))
   keyed = false
@@ -62,7 +62,7 @@ test('a failed ask keeps the line until the reading is old; a reset window goes'
 // Guards: the engine no longer reading agy, asking with the hydra's API key, or not marking a figure its key sessions don't draw on.
 test('the engine reads agy\'s own answer, without the API key, and says its key sessions do not use it', async () => {
   const bin = join(mkdtempSync(join(tmpdir(), 'agy-usage-')), 'agy')
-  writeFileSync(bin, `#!/bin/sh\n[ -z "$GEMINI_API_KEY" ] && echo '${answer(['Gemini Models', [weekly(0.25)]])}'\n`, { mode: 0o755 })
+  writeFileSync(bin, `#!/bin/sh\n[ -z "$GEMINI_API_KEY" ] && [ "$AGY_CLI_DISABLE_AUTO_UPDATE" = 1 ] && echo '${answer(['Gemini Models', [weekly(0.25)]])}'\n`, { mode: 0o755 })
   const was = { bin: process.env.HYDRA_AGY_BIN, key: process.env.GEMINI_API_KEY }
   process.env.HYDRA_AGY_BIN = bin
   process.env.GEMINI_API_KEY = 'not-a-key'

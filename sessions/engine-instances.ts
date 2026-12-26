@@ -21,7 +21,7 @@ export const engines: Record<ProviderId, EngineAdapter> = {
 }
 
 /** Every subscription's quota, as the engines last read it. */
-export const engineLimits = () => Object.values(engines).flatMap((e: EngineAdapter) => e.limits?.() ?? [])
+export const engineLimits = () => Object.values(engines).flatMap(e => e.limits?.() ?? [])
 
 export function resolveEngine(provider: ProviderId | undefined): EngineAdapter {
   return engines[provider ?? 'claude']

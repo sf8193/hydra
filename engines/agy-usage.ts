@@ -8,7 +8,7 @@ import { nowMs } from '../shared/clock.js'
 import type { Limit } from '../shared/web-fleet.js'
 import { engineCommand } from './engine-program.js'
 
-/** The least time between two asks. Longer than one may take, so there is never a second beside it. */
+/** The least time between two asks. Longer than the time limit on one. */
 const ASK_EVERY_MS = 5 * 60_000
 const TIMEOUT_MS = 10_000
 /** How long the last good reading outlives the asks that fail after it. */
