@@ -4,6 +4,7 @@
 // Definitions live in shared/tool-definitions.ts. Name sets live in shared/constants.ts.
 import { BASE_TOOLS, ALL_CAPABILITY_TOOLS, DECISION_TOOL_NAMES } from '../shared/constants.js'
 import type { ToolBase, Capability, DerivedCapability, ToolName } from '../shared/constants.js'
+import { PLAN_MAX, STATES } from '../shared/plan.js'
 import { REPLY_TEXT, RESTRICTED_SEND_TYPES, UNIVERSAL_TOOLS } from '../shared/tool-definitions.js'
 
 export { UNIVERSAL_TOOLS }
@@ -70,10 +71,24 @@ export function computeToolsForSession(type: ToolBase, capabilities: Set<Capabil
   })
 }
 
+// The reply sentence is for Codex, which shows a model a field's type and no description of it.
+const PLAN_SENTENCE = 'In work of 3 steps or more, progress.plan lists every step, each done, now or left; as soon as one changes, send it with set_progress, without waiting to reply.'
+const PLAN_FIELD = { type: 'array', maxItems: PLAN_MAX, description: 'Every step in order, a few words each. Send it when you start and when a state changes; omit it to keep the last.', items: { type: 'object', properties: { step: { type: 'string' }, state: { type: 'string', enum: STATES } }, required: ['step', 'state'] } }
+
+/** `reply` and `set_progress` with the checklist in their progress. */
+export function withPlan(t: SessionTool): SessionTool {
+  if (t.name !== 'reply' && t.name !== 'set_progress') return t
+  const schema = t.inputSchema as { properties: { progress: { properties: object } } }
+  const progress = { ...schema.properties.progress, properties: { ...schema.properties.progress.properties, plan: PLAN_FIELD } }
+  return { ...t, ...(t.name === 'reply' && { description: `${t.description} ${PLAN_SENTENCE}` }), inputSchema: { ...schema, properties: { ...schema.properties, progress } } }
+}
+
 /** Codex MCP cannot accept tools_update, so advertise the union of dynamic
  * protocol tools and enforce the live subset at the daemon boundary. */
-export function codexStaticTools(decisions = process.env.HYDRA_DECISIONS === '1'): SessionTool[] {
+export function codexStaticTools(decisions = process.env.HYDRA_DECISIONS === '1', plan = process.env.HYDRA_PLAN === '1'): SessionTool[] {
   const tools = computeToolsForSession('thread_owner', new Set(['protocol_context', 'protocol_spawn']))
   // The sidecar cannot read hydra.toml: the daemon tells it at launch (HYDRA_DECISIONS=1, only while [decisions] enabled is on).
-  return decisions ? tools : tools.filter(t => !DECISION_TOOL_NAMES.has(t.name))
+  const offered = decisions ? tools : tools.filter(t => !DECISION_TOOL_NAMES.has(t.name))
+  // HYDRA_PLAN=1: a thread's own session where hydra draws the chats.
+  return plan ? offered.map(withPlan) : offered
 }

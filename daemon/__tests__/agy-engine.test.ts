@@ -3,6 +3,7 @@ import { mkdirSync, readdirSync, readlinkSync } from 'fs'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
+import { discord } from '../../shared/gateways/discord.js'
 import { AGY_API_KEY_FILE, AgyEngine, agySettings } from '../../engines/agy-engine.js'
 import { ClaudeEngine } from '../../engines/claude-engine.js'
 import { BridgeTransport } from '../../sessions/bridge-transport.js'
@@ -39,6 +40,13 @@ async function launchCommand(prompt: string, extra: object = {}, tmuxExit = 0): 
     rmSync(dir, { recursive: true, force: true })
   }
 }
+
+// Guards: an agy session told nothing of the checklist where hydra draws it, or told of it where nothing does.
+test('the launch asks for the checklist only where hydra draws the chats', async () => {
+  expect(await launchCommand('hi')).not.toContain('HYDRA_PLAN')
+  discord.drawsChats = true
+  try { expect(await launchCommand('hi')).toContain('export HYDRA_PLAN=1') } finally { delete discord.drawsChats }
+})
 
 test('launch runs agy on the model, trusting only its folder, approving tools, with the prompt by file and the hydra tools registered', async () => {
   const cmd = await launchCommand('say hi')

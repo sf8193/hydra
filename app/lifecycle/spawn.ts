@@ -24,7 +24,7 @@ import { hostForSpawn } from '../placement.js'
 import { emojiOf } from '../../sessions/anchor-state.js'
 import { resolveListenState, spawnToolNames } from './channel.js'
 import {
-  buildInitialPrompt, prepareSpawnWorkspace, recordAndAnnounceSpawn,
+  buildInitialPrompt, continuesThread, prepareSpawnWorkspace, recordAndAnnounceSpawn,
   resolveOrCreateThread, resolveSpawnPolicy, tellThread, verifyPolicyLaunch,
   type SpawnCarry, type SpawnOriginType,
 } from './spawn-stages.js'
@@ -164,7 +164,7 @@ async function spawnOnHost(host: HostName, args: { topic: string; chatId?: strin
   const spawnType: SessionType = restrictedPolicy ? 'thread_owner' : opts?.sessionType ?? (isJoin ? 'thread_guest' : 'thread_owner')
   const { prompt, armFirstReply } = buildInitialPrompt({
     sessionId, tmuxName, threadId: thread.threadId, topic, engine, effectiveCwd, worktree,
-    originFrom, carriedPredecessor: carry.predecessor, isHandoff, isFork, isResurrect, isResume: !!resume, sessionType: spawnType, opts,
+    originFrom, carriedPredecessor: carry.predecessor, isHandoff, isFork, isResurrect, isResume: !!resume, continuesThread: continuesThread(opts, thread), sessionType: spawnType, opts,
   })
   // --- Launch via engine adapter ---
   // Private protocol children use this hook to install their fail-closed policy

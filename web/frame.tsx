@@ -151,7 +151,7 @@ export function SessionHeader({ place, name, emoji, title, cur, kin, star, other
       {/* A phone hides the line under the title that says who this is, so its emoji leads the title there. */}
       <h1 title={title}>{emoji && <span class="htag" aria-hidden="true">{emoji} </span>}{mute.until !== undefined && <span class="htag"><Muted /> </span>}{place}{title}</h1>
       {/* A phone shows the mark alone: its shape says the state, and the question or the step over the box says it in words. */}
-      {cur && <span class="now-at" title={cur.status}><i class="dot" data-s={cur.mark} /><span>{cur.status}</span></span>}
+      {cur && <span class="now-at" title={cur.status} data-idle={cur.mark === 'others' && cur.status === 'Idle' ? '' : undefined}><i class="dot" data-s={cur.mark} /><span>{cur.status}</span></span>}
       <div class="kin sm">
         <span class="mute">{cur ? `${cur.s.emoji} ${name}` : name}</span>
         {cur && <PrStates s={cur.s} />}
