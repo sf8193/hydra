@@ -3,7 +3,8 @@
 const SIZE = 64
 
 export function tabIcon(dot: boolean): void {
-  const link = document.querySelector<HTMLLinkElement>('link[rel=icon]') ?? document.head.appendChild(Object.assign(document.createElement('link'), { rel: 'icon' }))
+  // The page's own HTML names it (build.ts).
+  const link = document.querySelector<HTMLLinkElement>('link[rel=icon]')!
   link.dataset.dot = String(dot)
   if (!dot) { link.href = '/favicon.png'; return }
   const icon = new Image()
