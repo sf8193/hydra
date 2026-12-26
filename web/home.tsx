@@ -68,7 +68,7 @@ export function Home({ unsent, rows, every, rowless, unread, open, fold, folded,
 
   return <div class="page home">
     <h1 class="vh">Home</h1>
-    <input class="box" aria-label="Find a session, or type a task and press Enter to start a new one" placeholder="Find any session, or type a task and press Enter to start one"
+    <input class="box" aria-label="Find a session, or type a task and press Enter to start a new one" placeholder="Find any session, or start a task"
       value={task} readOnly={starting} onInput={e => { setTask(e.currentTarget.value); setError(undefined) }}
       onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) void submit() }} />
     {unsent}
@@ -121,6 +121,7 @@ export function Home({ unsent, rows, every, rowless, unread, open, fold, folded,
         {peek === w.id && <div class="peek"><div class="pk">{w.asks.map(a => <p>{a}</p>)}{controls(w)}</div></div>}
       </div>
     })}
+    {!query && unread && !every.length && !rowless.length && !unread.longIdle.length && <p class="mute none">No sessions yet. Type a task above and press Enter to start one.</p>}
     {!query && !!unread?.longIdle.length && <p class="mute sm none">Idle over a day: {unread.longIdle.map(s => s.name).join(', ')}</p>}
     {!query && !!unread?.more && <p class="mute sm none">{unread.more} more sessions are not shown.</p>}
     {ended && 'error' in ended

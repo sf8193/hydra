@@ -121,7 +121,7 @@
 :root{--_panel:shut}
 .app .toturn{display:flex;align-items:center;min-width:44px;height:44px;justify-content:center}
 .tab .t .count{display:none}
-.app{flex-direction:column;height:auto;min-height:100vh;overflow:visible}
+.app{flex-direction:column;height:auto;min-height:100dvh;overflow:visible}
 .side{flex:none;flex-direction:row;overflow-x:auto;padding:8px}
 .brand{display:none}
 .app .side .row{width:auto;flex:none}
