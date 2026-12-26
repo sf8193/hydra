@@ -21,6 +21,10 @@ export type Hydra = {
   go: (path: string) => void
 }
 
+/** Where hydra answers for a chat, and the screen that shows it. */
+export const chatPath = (thread: string, rest = '') => `/api/chats/${encodeURIComponent(thread)}${rest}`
+export const chatScreen = (thread: string) => `/s/${encodeURIComponent(thread)}`
+
 /** `origin`: undefined for the page's own. */
 export function hydraAt(name: string, origin?: string): Hydra {
   const url = (path: string) => `${origin ?? ''}${path}` as Url

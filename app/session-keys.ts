@@ -6,6 +6,7 @@ import { gateway } from '../infra/config.js'
 import { tmuxExitedWithStatus } from '../infra/tmux.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import type { InteractAction } from '../shared/host-protocol.js'
+import { MAX_PRESSES } from '../shared/constants.js'
 import type { KeyName, KeysRequest } from '../shared/web-api.js'
 import { resolveTmuxKey, TMUX_KEY_MAP } from './command-patterns.js'
 import { handlePeekIntercept } from './commands/thread.js'
@@ -70,9 +71,6 @@ const MAX_TEXT_BYTES = 8 * 1024
 // An Escape inside a paste could end it early and run the rest as keys; Ctrl+C and Ctrl+D can quit the session.
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/
 
-/** The most presses of a held key one request carries. */
-const MAX_TIMES = 100
-
 /** A request body as keys, or undefined: the session, and one of text or a named key, perhaps repeated. */
 export function keysRequest(body: unknown): KeysRequest | undefined {
   const { session, text, key, times } = (body ?? {}) as Record<string, unknown>
@@ -80,7 +78,7 @@ export function keysRequest(body: unknown): KeysRequest | undefined {
   if (typeof text === 'string' && text && key === undefined && times === undefined) return { session, text }
   if (typeof key !== 'string' || !Object.hasOwn(KEYS, key) || text !== undefined) return undefined
   if (times === undefined) return { session, key: key as KeyName }
-  return Number.isInteger(times) && (times as number) >= 1 && (times as number) <= MAX_TIMES ? { session, key: key as KeyName, times: times as number } : undefined
+  return Number.isInteger(times) && (times as number) >= 1 && (times as number) <= MAX_PRESSES ? { session, key: key as KeyName, times: times as number } : undefined
 }
 
 function action(req: KeysRequest): InteractAction | { refused: string } {

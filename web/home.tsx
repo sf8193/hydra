@@ -9,7 +9,7 @@ import { SinceYouLeft, type useAway } from './away.js'
 import { KEYS_HINT } from './finder.js'
 import { PrLinks } from './links.js'
 import { useSearch, type Ended } from './search.js'
-import { doing, FILTERS, passes, withParents, type Filter, type Row, type Waiting } from './tree.js'
+import { doing, FILTERS, passes, waitingOf, withParents, type Filter, type Row, type Waiting } from './tree.js'
 import { ago } from './age.js'
 
 const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
@@ -105,7 +105,7 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
           {peek === s.sessionId && <div class="peek"><div class="pk">
             {r.asks.map(a => <p>{a}</p>)}
             <dl><PrLinks s={s} /></dl>
-            {controls({ id: s.sessionId, name: s.name, mark: r.mark === 'stuck' ? 'stuck' : 'you', asks: r.asks, answers: r.answers, row: r, work: s.description })}
+            {controls(waitingOf(r))}
           </div></div>}
         </div>
       })}

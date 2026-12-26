@@ -1,9 +1,9 @@
 // The Fleet tab: today across every session, the watched PRs, the usage limits and what is scheduled next.
 
-import { useEffect, useState } from 'preact/hooks'
 import { CHECK_WORDS } from '../shared/board-links.js'
 import type { FleetResponse, Lane, Turn } from '../shared/web-fleet.js'
-import { useHydra } from './hydra.js'
+import { chatScreen, useHydra } from './hydra.js'
+import { useRead } from './read.js'
 
 const EVERY_MS = 30_000
 const WORDS: Record<Turn, string> = { working: 'Its turn', you: 'Waiting on you', others: 'Waiting on others' }
@@ -27,15 +27,7 @@ function Track({ lane, from, to }: { lane: Lane; from: number; to: number }) {
 
 export function Fleet() {
   const hydra = useHydra()
-  const [data, setData] = useState<FleetResponse>()
-  const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    const load = () => { if (!document.hidden) hydra.call<FleetResponse>('/api/fleet').then(r => { setData(r); setFailed(false) }, () => setFailed(true)) }
-    load()
-    const again = setInterval(load, EVERY_MS)
-    document.addEventListener('visibilitychange', load)
-    return () => { clearInterval(again); document.removeEventListener('visibilitychange', load) }
-  }, [])
+  const { data, error: failed } = useRead<FleetResponse>('/api/fleet', { every: () => EVERY_MS })
   if (!data) return <div class="page"><p class="mute" role="status">{failed ? "Couldn't read the fleet." : 'Reading…'}</p></div>
   const { from, to, lanes, prs, limits, coming } = data
   const waited = lanes.reduce((n, l) => n + l.waitedMs, 0)
@@ -49,7 +41,7 @@ export function Fleet() {
     </div>
     {lanes.length > 0 && <div class="lane sm mute" aria-hidden="true"><span /><div class="axis">{ticks.map(t => <span style="white-space:nowrap">{t}</span>)}</div><span class="tot">Waited on you</span></div>}
     {lanes.map(l => <div class="lane" key={`${l.name} ${l.segments[0]!.from}`}>
-      <button class="who" onClick={() => hydra.go(`/s/${encodeURIComponent(l.thread)}`)}><span class="em" aria-hidden="true">{l.emoji}</span><span class="sid">{l.name}</span></button>
+      <button class="who" onClick={() => hydra.go(chatScreen(l.thread))}><span class="em" aria-hidden="true">{l.emoji}</span><span class="sid">{l.name}</span></button>
       <Track lane={l} from={from} to={to} />
       <span class="tot">{l.waitedMs >= 60_000 ? span(l.waitedMs) : ''}</span>
     </div>)}
