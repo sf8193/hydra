@@ -1,0 +1,108 @@
+// Settings: the computers in the switch and this phone's alerts (the page's own hydra), and the model and restart of the one on screen.
+
+import { useEffect, useState } from 'preact/hooks'
+import type { ComputersRequest, SettingsResponse } from '../shared/web-settings.js'
+import { HOME, useHydra, type Hydra } from './hydra.js'
+import type { useAlerts } from './alerts.js'
+
+/** How often, and for how long, a restarting hydra is asked whether it is back. */
+const ASK_MS = 2_000
+const RESTART_MS = 180_000
+
+/** One hydra's settings, with every change read back. `error`: what the last request was refused with. */
+function useSettings(hydra: Hydra) {
+  const [data, setData] = useState<SettingsResponse>()
+  const [error, setError] = useState<string>()
+  const [restarting, setRestarting] = useState<number>()
+  const read = () => hydra.call<SettingsResponse>('/api/settings').then(d => { setData(d); return d })
+  useEffect(() => { read().catch((e: Error) => setError(e.message)) }, [hydra])
+  const post = async (path: string, body: object) => {
+    setError(undefined)
+    try { await hydra.call(path, body); await read(); return true } catch (e) { setError((e as Error).message); return false }
+  }
+  const restart = async () => {
+    const was = data!.since
+    if (!await post('/api/settings/restart', {})) return
+    setRestarting(was)
+  }
+  useEffect(() => {
+    if (restarting === undefined) return
+    const started = Date.now()
+    const again = setInterval(() => read().then(d => {
+      // A new start time is the new run. The page it serves may differ, so it is loaded again.
+      if (d.since !== restarting) location.reload()
+    }).catch(() => {}).finally(() => {
+      if (Date.now() - started > RESTART_MS) { setRestarting(undefined); setError("It hasn't come back. Check it on its computer.") }
+    }), ASK_MS)
+    return () => clearInterval(again)
+  }, [restarting])
+  return { data, error, post, restart, restarting: restarting !== undefined }
+}
+
+function Computers({ own }: { own: ReturnType<typeof useSettings> }) {
+  const [name, setName] = useState(''), [address, setAddress] = useState('')
+  const [added, setAdded] = useState<string>(), [removing, setRemoving] = useState<string>()
+  const data = own.data!
+  const change = (body: ComputersRequest) => own.post('/api/settings/computers', body)
+  const lines = `[gateways.web]\npages = ["${data.here ?? "https://<this computer's Tailscale address>"}"]\ntailscale_devices = ${JSON.stringify(data.devices)}`
+  return <section><h2>Computers</h2>
+    {own.error && <p class="failed sm" role="alert">{own.error}</p>}
+    <div class="line2"><span>{HOME.name} <span class="mute sm">this one</span></span></div>
+    {data.computers.map(c => <div class="line2" key={c.address}><span>{c.name} <span class="mute sm">{c.address}</span></span>
+      {removing === c.address
+        ? <><button class="btn" onClick={() => { setRemoving(undefined); void change({ remove: c.address }) }}>Yes, remove</button><button class="btn" onClick={() => setRemoving(undefined)}>Keep</button></>
+        : <button class="btn" aria-label={`Remove ${c.name}`} onClick={() => setRemoving(c.address)}>Remove</button>}
+    </div>)}
+    <form class="line2" onSubmit={e => { e.preventDefault(); void change({ add: { name, address } }).then(ok => { if (ok) { setAdded(name); setName(''); setAddress('') } }) }}>
+      <input aria-label="Name" placeholder="Name" value={name} onInput={e => setName(e.currentTarget.value)} />
+      <input aria-label="Address" placeholder="https://mac.tail1234.ts.net" value={address} onInput={e => setAddress(e.currentTarget.value)} />
+      <button class="btn" disabled={!name.trim() || !address.trim()}>Add</button>
+    </form>
+    {added && <><p>Now, on {added}: put these in its hydra.toml and restart it.</p><pre class="sm">{lines}</pre>
+      <p>Then send it this computer's alert key, with its web hydra stopped:</p><pre class="sm">hydra web key | ssh {'<'}{added}{'>'} hydra web key --set</pre></>}
+    {data.restartNeeded && <div class="line2"><span role="status">{own.restarting ? 'Restarting…' : 'The switch changes after a restart.'}</span>{!own.restarting && <button class="btn" onClick={() => void own.restart()}>Restart</button>}</div>}
+    <p class="mute sm">Who may come in is set in hydra.toml, not here. Login: {data.login ?? 'none'}. Devices: {data.devices.join(', ') || 'none'}.</p>
+  </section>
+}
+
+function Alerts({ phone, on }: { phone: ReturnType<typeof useAlerts>['phone']; on: boolean }) {
+  const [said, setSaid] = useState('')
+  return <section><h2>Alerts on this phone</h2>
+    {!phone.here ? <p class="mute">Alerts are turned on from the phone, in the app on its Home Screen.</p>
+      : !phone.turnOn ? <p class="mute">This hydra sends no alerts.</p>
+      : <div class="line2"><span>{on ? 'On' : 'Off'}</span>
+        {on ? <><button class="btn" onClick={() => void HOME.call('/api/push/test', {}).then(() => setSaid('Sent. If nothing arrives, look in Settings, Notifications, hydra, and check Focus.'), (e: Error) => setSaid(e.message))}>Send a test alert</button><button class="btn" onClick={phone.turnOff}>Turn off</button></>
+          : <button class="btn pri" onClick={phone.turnOn}>Turn on</button>}
+      </div>}
+    {said && <p role="status">{said}</p>}
+  </section>
+}
+
+export function Settings({ alerts, on, working }: { alerts: ReturnType<typeof useAlerts>['phone']; on: boolean; working: number }) {
+  const hydra = useHydra()
+  const shown = useSettings(hydra)
+  // Its own reading even on the page's own hydra, so what one part is refused is said in that part.
+  const home = useSettings(HOME)
+  const [asked, setAsked] = useState(false)
+  const data = shown.data
+  return <div class="page settings">
+    {home.data ? <Computers own={home} /> : home.error && <p class="failed sm" role="alert">{home.error}</p>}
+    <Alerts phone={alerts} on={on} />
+    {shown.error && <p class="failed sm" role="alert">{!hydra.home && `${hydra.name}: `}{shown.error}</p>}
+    {!data ? <p class="mute" role="status">{shown.error ? '' : 'Reading…'}</p> : <>
+      <section><h2>New sessions start with{!hydra.home && `, on ${hydra.name}`}</h2>
+        <div class="line2"><select aria-label="Model" value={data.model.now} onChange={e => void shown.post('/api/settings/model', { model: e.currentTarget.value })}>
+          {!data.model.choices.includes(data.model.now) && <option value={data.model.now}>{data.model.now}</option>}
+          {data.model.choices.map(m => <option key={m} value={m}>{m}</option>)}
+        </select></div>
+      </section>
+      <section><h2>{hydra.home ? 'Hydra' : `Hydra on ${hydra.name}`}</h2>
+        <p>{data.version ? `Version ${data.version}, running` : 'Running'} since {new Date(data.since).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.
+          {data.watched !== undefined && ` The background check is ${data.watched ? 'on' : 'off'}.`}</p>
+        <div class="line2">{shown.restarting ? <span role="status">Restarting… this page loads again when it is back.</span>
+          : asked ? <><span>{working === 1 ? '1 session is' : `${working} sessions are`} working. Restart?</span><button class="btn pri" onClick={() => { setAsked(false); void shown.restart() }}>Yes, restart</button><button class="btn" onClick={() => setAsked(false)}>Cancel</button></>
+          : <button class="btn" onClick={() => setAsked(true)}>Restart</button>}</div>
+      </section>
+    </>}
+  </div>
+}

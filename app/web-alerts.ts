@@ -243,6 +243,14 @@ export function startAlerts({ file, board, devices, machine, pages, onScreen, la
       void look()
       return undefined
     },
+    /** An alert to the asking phone alone, on screen or not; a string says why none went. */
+    async test(device: string): Promise<string | undefined> {
+      const phone = listed().find(p => p.device === device), name = await machine()
+      if (!phone || !name) return phone ? 'tailscale has not said what this machine is called' : 'alerts are not on for this phone'
+      const sent = await push(phone, JSON.stringify({ web_push: DECLARATIVE, notification: { title: 'hydra', body: 'A test alert. Alerts reach this phone.', navigate: navigateTo(name, phone) } }), 'test')
+      save()
+      return sent === 'sent' ? undefined : "the phone's push service did not take it: turn alerts off and on again"
+    },
     stop() { stopped = true; clearTimeout(timer) },
   }
 }

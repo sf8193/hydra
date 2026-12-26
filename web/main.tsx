@@ -25,6 +25,7 @@ import { Panel, type View } from './panel.js'
 import { Question } from './question.js'
 import { Divider } from './divider.js'
 import { Fleet } from './fleet.js'
+import { Settings } from './settings.js'
 import { apply, finishLoad, kept, waits, settle, startLoad, type Chats, type Outgoing } from './store.js'
 import { deviceKey, useStored } from './stored.js'
 import { Switch, type Facts } from './switch.js'
@@ -59,7 +60,7 @@ function routeOf(path: string): Route {
   let thread = second
   // A mangled address is shown as it is rather than not at all.
   try { thread = second && decodeURIComponent(second) } catch {}
-  return first === 'turn' ? { turn: true } : first === 's' && thread ? { thread } : { tab: TABS.find(t => t[0] === first)?.[0] ?? 'home' }
+  return first === 'turn' ? { turn: true } : first === 's' && thread ? { thread } : { tab: first === 'settings' ? first : TABS.find(t => t[0] === first)?.[0] ?? 'home' }
 }
 const useHash = () => {
   const [hash, setHash] = useState(location.hash)
@@ -485,7 +486,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     {drawer.open && <button class="scrim" aria-label="Close sessions" onClick={drawer.hide} />}
     <main class="main" inert={drawer.open}>
       <Tabs current={tab} asks={asks} open={id => go(`/${id}`)} />
-      {tab && <header class="top"><MenuButton show={drawer.show} asks={asks} questions={toTurn} /><span>{place}{TABS.find(t => t[0] === tab)![1]}</span></header>}
+      {tab && <header class="top"><MenuButton show={drawer.show} asks={asks} questions={toTurn} /><span>{place}{TABS.find(t => t[0] === tab)?.[1] ?? 'Settings'}</span></header>}
       <p class="lost" role="status">{readAt && (lost || (!fresh && late)) ? `${lost ? 'Offline, as' : 'As'} of ${new Date(readAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : lost ? 'Connection lost. Reconnecting…' : ''}</p>
       {boardFailed && !lost && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={() => void loadBoard()}>Try again</button></p>}
       {'turn' in route ? <Turn place={place} queue={data && owed} stale={boardFailed} unsent={unsent} home={() => go('/home')} open={chatFor} controls={controls} />
@@ -509,6 +510,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
             board={data} kids={all.filter(r => cur && r.parent === cur.s)} open={openRow} />}
         </div>
       </div>
+      : tab === 'settings' ? <Settings alerts={alerts.phone} on={!!alerts.subscribed} working={all.filter(r => r.mark === 'working').length} />
       : tab === 'fleet' ? <Fleet />
       : tab === 'decisions' ? <Decisions changed={owed.flatMap(w => w.asks).join('\n')} open={c => { found.current[c.thread] ??= { name: c.session, description: c.session }; openThread(c.thread) }} />
       : tab !== 'home' ? <div class="page"><p class="mute">{TABS.find(t => t[0] === tab)![1]} comes in a later step.</p></div>

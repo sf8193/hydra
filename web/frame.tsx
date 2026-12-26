@@ -47,6 +47,9 @@ export function Sidebar({ hydras, rows, slim, toggle, current, main, openMain, o
       <span class="dot end" data-s={r.mark} role="img" aria-label={r.status} />
     </button>)}
     <button class="row newtask" onClick={newTask}><span class="em" aria-hidden="true">＋</span><span class="sid">New task</span></button>
+    <button class={views.current === 'settings' ? 'row gear on' : 'row gear'} aria-label="Settings" title="Settings" onClick={() => views.open('settings')}>
+      <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><circle cx="12" cy="12" r="3" /><path d="M10.3 3h3.4l.5 2.6 1.8 1 2.5-.9 1.7 3-2 1.7v2.2l2 1.7-1.7 3-2.5-.9-1.8 1-.5 2.6h-3.4l-.5-2.6-1.8-1-2.5.9-1.7-3 2-1.7v-2.2l-2-1.7 1.7-3 2.5.9 1.8-1z" /></svg>
+    </button>
   </nav>
 }
 

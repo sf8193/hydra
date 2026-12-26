@@ -18,6 +18,7 @@ import { ensureBridgePlugin } from './init-claude.js'
 import { FALLBACK_TOKEN_VAR } from '../shared/claude-signin.js'
 import { modsExport, syncMods } from '../infra/mods.js'
 import { checkDaemonCpu } from './watchdog-cpu.js'
+import { plistLabel, plistPath } from '../infra/launch-agents.js'
 import { controlTimer, installTimer, lingerWarning, timerActive, unitPaths, userUnits, WATCHDOG_INTERVAL_S } from './systemd-watchdog.js'
 import { noteRestart } from './watchdog-restarts.js'
 import { startOnce } from './start-once.js'
@@ -631,13 +632,7 @@ function setWatchdog(platform: string, action: 'start' | 'stop'): void {
   }
 }
 
-function plistLabel(platform: string): string {
-  return `com.hydra.watchdog.${platform}`
-}
-
-export function plistPath(platform: string): string {
-  return join(homedir(), 'Library', 'LaunchAgents', `${plistLabel(platform)}.plist`)
-}
+export { plistPath }
 
 function escapeXmlText(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
