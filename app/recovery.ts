@@ -461,6 +461,7 @@ function errorText(err: unknown): string {
 // ---------------------------------------------------------------------------
 
 let recoveryInProgress = false
+export const recovering = (): boolean => recoveryInProgress
 const MAX_CONCURRENT = 2
 const STAGGER_MS = 5_000
 

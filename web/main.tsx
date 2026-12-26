@@ -105,9 +105,15 @@ function App() {
         setReadAt(nowMs())
         saveBoard(res, nowMs())
         setBoardFailed(false)
+        closeAnswered(res)
         setFixes(was => Object.fromEntries(Object.entries(was).filter(([id, f]) => statusOf(res.board, res.crashed, id) === f.from)))
       },
       () => { if (boardReads.current === read) setBoardFailed(true) })
+  }
+  /** A sent message whose questions the board no longer lists stops standing for them: the same words asked again are a new question. */
+  const closeAnswered = (res: BoardResponse) => {
+    const open = waiting(res.board, new Set(res.starting), new Set(res.crashed))
+    setOutbox(all => all.map(o => o.state === 'sent' && o.asks && !open.some(w => res.threads[w.id] === o.thread && w.asks.some(a => o.asks!.includes(a))) ? { ...o, asks: undefined } : o))
   }
   const loadChat = (id: string) => {
     setUnread(undefined)
@@ -148,7 +154,7 @@ function App() {
   useEffect(() => {
     let source: EventSource | undefined, retry: ReturnType<typeof setTimeout> | undefined
     // A phone that drops off the network leaves its stream looking open, and would be taken to be showing the app.
-    const here = setInterval(() => { if (!document.hidden) void fetch('/api/here').catch(() => {}) }, HERE_MS)
+    const here = setInterval(() => { if (!document.hidden) void call('/api/here').catch(() => {}) }, HERE_MS)
     const connect = () => {
       const stream = source = new EventSource('/api/events')
       // Nothing is kept for a page that was away: on every (re)connect it reads again.
@@ -294,7 +300,7 @@ function App() {
     }
   }
   // What a message answers. A stuck session's first line, or main's being down, is its state: it goes once that clears.
-  const asked = (w: Waiting) => w.mark === 'stuck' ? (w.row ? w.asks.slice(1) : []) : w.asks
+  const asked = (w: Waiting) => w.id === 'main' ? [] : w.mark === 'stuck' && w.row ? w.asks.slice(1) : w.asks
   const controls = (w: Waiting) => {
     const to = threadOf(w.id), fix = restart(w)
     return <>

@@ -14,6 +14,8 @@ const STANDS_MS = 10_000
 /** Gone this long, the same words are a new question. Longer than a restart takes to see a stuck dialog again (two probes, a minute apart). */
 const FORGET_MS = 10 * 60_000
 const RETRY_MS = 60_000
+/** A device quiet for longer is not taken to have the app on screen, whatever its stream says. */
+export const HEARD_MS = 45_000
 const SEND_TIMEOUT_MS = 10_000
 const TOKEN_REUSE_MS = 3600_000
 /** How long Apple holds an alert for a phone it cannot reach. */
@@ -30,7 +32,8 @@ const TOPIC_MAX = 32
 const TITLE_MAX = 80, BODY_MAX = 300
 
 /** One question seen waiting. `gone`: since when it has not been. */
-type Seen = { since: number; gone?: number; told?: true; retryAt?: number }
+/** `skipped`: when it was kept from a phone that showed the app. `failed`: a send of it did not arrive. */
+type Seen = { since: number; gone?: number; told?: true; retryAt?: number; skipped?: number; failed?: true }
 export type Told = Record<string, Seen>
 export type Alert = { id: string; title: string; body: string; keys: string[] }
 
@@ -88,11 +91,13 @@ export type AlertDeps = {
   machine: () => Promise<string | undefined>
   /** The app is on screen there: its own page shows the question, so an alert would only say it twice. */
   onScreen: (device: string) => boolean
+  /** When the device last asked hydra for anything, ms. */
+  lastHeard: (device: string) => number
   fetch?: typeof fetch
   now?: () => number
 }
 
-export function startAlerts({ file, board, devices, machine, onScreen, fetch: post = fetch, now = nowMs }: AlertDeps) {
+export function startAlerts({ file, board, devices, machine, onScreen, lastHeard, fetch: post = fetch, now = nowMs }: AlertDeps) {
   const state: State = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { vapid: newVapidKeys(), phones: [], told: {} }
   const save = () => atomicWriteFileSync(file, JSON.stringify(state), 0o600)
   save()
@@ -142,15 +147,24 @@ export function startAlerts({ file, board, devices, machine, onScreen, fetch: po
     const name = await machine()
     const wakes = [wakeAt]
     await Promise.all(send.map(async alert => {
+      const phones = listed()
+      // Kept from a phone showing the app, and heard from it since: it was there, and saw it.
+      if (alert.keys.every(k => { const at = state.told[k]!.skipped; return at !== undefined && phones.some(p => lastHeard(p.device) > at) })) {
+        for (const key of alert.keys) state.told[key]!.told = true
+        return
+      }
       const message = name && JSON.stringify({ web_push: DECLARATIVE, notification: { title: firstChars(alert.title, TITLE_MAX), body: firstChars(alert.body, BODY_MAX), navigate: navigateTo(name), app_badge: String(list.length) } })
       // Apple replaces an undelivered message of the same topic, so only the same questions share one.
       const topic = createHash('sha256').update(alert.keys.join('\n')).digest('base64url').slice(0, TOPIC_MAX)
-      const results = message ? await Promise.all(listed().filter(p => !onScreen(p.device)).map(p => push(p, message, topic))) : ['again' as const]
+      const results = message ? await Promise.all(phones.filter(p => !onScreen(p.device)).map(p => push(p, message, topic))) : ['again' as const]
       // Once any phone has it, a second try would alert that one twice.
       const retry = !results.includes('sent') && results.includes('again')
+      // Every phone shows the app, or says it does: one off the network looks the same until it has been quiet for a while.
+      const unseen = !results.length && phones.length > 0
       for (const key of alert.keys) {
         const s = state.told[key]!
-        if (retry && s.retryAt === undefined) wakes.push(s.retryAt = now() + RETRY_MS)
+        if (unseen) wakes.push(s.retryAt = (s.skipped = now()) + HEARD_MS)
+        else if (retry && !s.failed) { s.failed = true; wakes.push(s.retryAt = now() + RETRY_MS) }
         else {
           s.told = true
           if (retry) log('gave up on an alert after two tries')

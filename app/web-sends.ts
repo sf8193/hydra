@@ -40,7 +40,9 @@ export function overtaken({ board, threads, own, crashed, starting }: BoardRespo
     const running = own.filter(id => threads[id] === thread && !crashed.includes(id))
     const was = conversationOf(thread, session)
     if (!running.some(id => id === session || (was !== undefined && conversationOf(thread, id) === was))) {
-      return !running.length && !settled() ? 'later' : { why: 'the session it was written to has ended' }
+      // A resumed session names its conversation only once it connects.
+      const coming = running.some(id => starting.includes(id) && conversationOf(thread, id) === undefined)
+      return coming || (!running.length && !settled()) ? 'later' : { why: 'the session it was written to has ended' }
     }
   }
   if (!asks?.length || after) return undefined

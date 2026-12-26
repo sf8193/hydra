@@ -18,7 +18,7 @@ import { join } from 'path'
 import { DESTROY_RE, HEALTH_RE, LIST_RE, PEEK_RE, USAGE_RE, COMMANDS_RE, KILL_RE, RESTART_RE, RESUME_RE, THREAD_KILL_RE } from './command-patterns.js'
 import { RESPAWN_RE } from '../infra/recovery-selection.js'
 import { untilKilled } from './lifecycle/kill.js'
-import { reviveThreadForDelivery } from './recovery.js'
+import { recovering, reviveThreadForDelivery } from './recovery.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { withTargetLock } from '../sessions/specialists.js'
 import { on } from '../infra/event-bus.js'
@@ -28,7 +28,7 @@ import { nowDate, nowMs } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
 import { changesSince, fleetNow } from './web-fleet.js'
 import { decisionsOf } from './web-decisions.js'
-import { startAlerts } from './web-alerts.js'
+import { HEARD_MS, startAlerts } from './web-alerts.js'
 import { overtaken, sentOnce } from './web-sends.js'
 import { daemonPastOrphanGrace } from '../sessions/occupancy.js'
 import { ICON, MANIFEST, WORKER } from '../web/build.js'
@@ -44,8 +44,6 @@ const BOARD_SESSIONS = 60
 const NOTE_CONVERSATIONS_MS = 10_000
 /** How soon an open page hears that a turn ended. Only looked for while a page is open. */
 const TURN_END_MS = 2_000
-/** A device quiet for longer is not taken to have the app on screen, whatever its stream says. */
-const HEARD_MS = 45_000
 /** Far above any message a person types. */
 const MAX_BODY_BYTES = 1024 * 1024
 /** A page this many events behind is dropped: it reconnects and reads again. */
@@ -67,7 +65,7 @@ export const liveDeps = {
   endedTurns,
   alertsFile: join(STATE_DIR, 'web-push.json'),
   sentFile: join(STATE_DIR, 'web-sent.json'),
-  settled: () => daemonPastOrphanGrace(),
+  settled: () => daemonPastOrphanGrace() && !recovering(),
   conversationOf: (thread: string, session: string): string | undefined =>
     registry.get(session)?.claudeSessionId ?? threadRegistry.get(thread)?.sessionHistory.findLast(h => h.sessionId === session)?.claudeSessionId,
   mainDownSince,
@@ -180,7 +178,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const stillAllowed = new WeakMap<ReadableStreamDefaultController<string>, () => boolean>()
   // Only where a phone can come in. A file that cannot be read costs the alerts, not the page.
   let alerts: ReturnType<typeof startAlerts> | undefined
-  try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine, onScreen: device => nowMs() - (heard.get(device) ?? 0) < HEARD_MS && [...streams].some(s => deviceOf.get(s) === device) }) } catch (err) {
+  try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine, onScreen: device => nowMs() - (heard.get(device) ?? 0) < HEARD_MS && [...streams].some(s => deviceOf.get(s) === device), lastHeard: device => heard.get(device) ?? 0 }) } catch (err) {
     process.stderr.write(`daemon: web: no alerts: ${err instanceof Error ? err.message : err}\n`)
   }
   const tell = (event: PageEvent): void => {

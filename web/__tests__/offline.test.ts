@@ -33,6 +33,8 @@ test('a message goes only while its question is open and its session runs', () =
 test('a session resumed under a new id is the same one, and it is waited for while hydra brings it back', () => {
   expect(why(board([]), 'web-1', { session: 'before-reboot' }, lineage())).toBeUndefined()
   expect(why(board([], ['s1']), 'web-1', { session: 's1' }, lineage(false))).toBe('later')
+  // Resumed and not yet connected: it has no conversation to match.
+  expect(why({ ...board([]), own: ['new'], threads: { new: 'web-1' }, starting: ['new'] }, 'web-1', { session: 's1' }, lineage())).toBe('later')
 })
 
 // Guards: a restart of hydra sending a held message a second time.
