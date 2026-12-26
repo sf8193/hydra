@@ -254,14 +254,15 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     const set = (next: Partial<Outgoing>) => setOutbox(all => all.map(o => o.key === out.key ? { ...o, ...next } : o))
     set({ state: 'sending', error: undefined })
     const { act } = out
+    const reread = () => { void loadBoard(); if (open.current === out.thread) loadChat(out.thread) }
     if (act) return call<object>(`/api/chats/${encodeURIComponent(out.thread)}/act`, { key: out.key, act }, AbortSignal.timeout(SEND_MS)).then(
-      () => { set({ state: 'sent' }); void loadBoard(); if (open.current === out.thread) loadChat(out.thread); setTimeout(pump); return true },
+      () => { set({ state: 'sent' }); reread(); setTimeout(pump); return true },
       (err: Error) => {
         // Sent again with its key, an act is done once, so a lost answer is as good as no signal.
         const later = !(err instanceof Refused) && waits(act)
-        set({ state: later ? 'waiting' : 'failed', error: err instanceof Refused ? err.message : later ? err.message : 'no signal' })
+        set({ state: later ? 'waiting' : 'failed', error: later || err instanceof Refused ? err.message : 'no signal' })
         // What was tapped may have closed meanwhile.
-        if (err instanceof Refused) { void loadBoard(); if (open.current === out.thread) loadChat(out.thread) }
+        if (err instanceof Refused) reread()
         return !later
       })
     const { key, text, session, asks, after } = out
@@ -402,16 +403,17 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   }
   // What a message answers. A stuck session's first line, or main's being down, is its state: it goes once that clears.
   const asked = (w: Waiting) => w.id === 'main' ? [] : w.mark === 'stuck' && w.row ? w.asks.slice(1) : w.asks
+  const cardsOf = (to: string, asks: string[]) => data?.cards?.[to] && <Cards asks={asks} cards={data.cards[to]} outbox={outbox} tap={(label, act) => tap(to, label, act)} />
   const controls = (w: Waiting) => {
     const to = threadOf(w.id), fix = restart(w)
     return <>
       {fix && <Restart fix={fix} />}
       {to && data!.own.includes(w.id) && <>
-        {data!.cards?.[to] && <Cards asks={w.asks} cards={data!.cards[to]} outbox={outbox} tap={(label, act) => tap(to, label, act)} />}
+        {cardsOf(to, w.asks)}
         <Held thread={to} outbox={outbox} undo={dismiss} />
+        <Reply key={to} name={w.name} draft={drafts[to] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [to]: text }))}
+          send={text => send(to, text, { asks: asked(w) })} last={outbox.findLast(o => o.thread === to && sameAsks(o, asked(w)))} />
       </>}
-      {to && data!.own.includes(w.id) && <Reply key={to} name={w.name} draft={drafts[to] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [to]: text }))}
-        send={text => send(to, text, { asks: asked(w) })} last={outbox.findLast(o => o.thread === to && sameAsks(o, asked(w)))} />}
     </>
   }
 
@@ -464,7 +466,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
             question={<>
               <div class="tapped"><Held thread={thread} outbox={outbox} undo={dismiss} chat /></div>
               {(questions.length > 0 || data?.cards?.[thread]) && <Question key={questions.join('\n')} asks={questions} stuck={here.some(w => w.mark === 'stuck')} fix={here.filter(w => w.id === 'main').map(restart)[0]}>
-                {data?.cards?.[thread] && <Cards asks={questions} cards={data.cards[thread]} outbox={outbox} tap={(label, act) => tap(thread, label, act)} />}
+                {cardsOf(thread, questions)}
               </Question>}
             </>}
             draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={(text, files) => send(thread, text, { asks: questions.length ? here.flatMap(asked) : undefined, files })} retry={post} dismiss={dismiss} />

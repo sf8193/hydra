@@ -2,7 +2,7 @@
 // card; the page draws each card from the decision log, never from the post.
 
 import { STATE_DIR } from '../infra/config.js'
-import { closedLine, decisionOf, LETTERS, NONE, openCards, readLog, type Asked, type Closed } from '../infra/decision-log.js'
+import { closedLine, decisionOf, isAnswer, LETTERS, NONE, openCards, readLog, type Answer, type Asked, type Closed } from '../infra/decision-log.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
 import type { Act, Card } from '../shared/web-api.js'
 import { decisionClick, optionOf } from './decisions.js'
@@ -15,16 +15,14 @@ export function openCardsByThread(stateDir = STATE_DIR): Record<string, Card[]> 
   return out
 }
 
-const HOW: Record<Closed['how'], (a: Asked, c: Closed) => string> = {
-  tap: (a, c) => chosen(a, c),
-  typed: (a, c) => chosen(a, c),
-  expired: () => 'expired unanswered',
-  voided: () => 'the session withdrew the question',
-  withdrawn: () => 'withdrawn',
-  override: () => 'overridden',
+const UNANSWERED: Record<Exclude<Closed['how'], Answer['how']>, string> = {
+  expired: 'expired unanswered',
+  voided: 'the session withdrew the question',
+  withdrawn: 'withdrawn',
+  override: 'overridden',
 }
-const chosen = (a: Asked, c: Closed): string =>
-  'choice' in c && c.choice !== NONE ? optionOf(a, c.choice) : c.evidence.text
+const outcome = (a: Asked, c: Closed): string =>
+  !isAnswer(c) ? UNANSWERED[c.how] : c.choice === NONE ? c.evidence.text : optionOf(a, c.choice)
 
 /** One line for each card of the chat that has closed, among its messages by when it did. */
 export function cardLines(thread: string, stateDir = STATE_DIR): { id: string; at: string; text: string }[] {
@@ -32,7 +30,7 @@ export function cardLines(thread: string, stateDir = STATE_DIR): { id: string; a
   return log.flatMap(a => {
     if (a.event !== 'asked' || a.thread !== thread) return []
     const c = closedLine(log, a.id)
-    return c ? [{ id: `card-${a.id}`, at: c.at, text: `${a.question} → ${HOW[c.how](a, c)}` }] : []
+    return c ? [{ id: `card-${a.id}`, at: c.at, text: `${a.question} → ${outcome(a, c)}` }] : []
   })
 }
 

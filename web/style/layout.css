@@ -68,6 +68,8 @@
 .hr{display:flex;gap:6px;align-items:center}
 .more>div{position:absolute;right:0;top:48px;z-index:5;padding:6px;width:250px}
 .held{padding:0 28px}
+.tapped{padding:0 28px}
+.pin .card .acts{flex-wrap:wrap}.pin .card .acts .btn{height:auto;min-height:44px;white-space:normal}
 .tile{display:flex;flex-direction:column;gap:9px}
 .tile.wide,.sum{grid-column:1/-1}
 .tile.big{grid-column:1/-1}
@@ -148,7 +150,7 @@
 .age{grid-column:2;grid-row:1}
 .peek{margin-left:6px;padding-right:6px}
 .cols{flex-direction:column}
-.msgs,.held,.else,.ptabs,.wgrid{padding-inline:16px}
+.msgs,.held,.tapped,.else,.ptabs,.wgrid{padding-inline:16px}
 .app .mate{grid-template-columns:22px 1fr auto}
 .mate .now{grid-column:2/-1;grid-row:2}
 .lane{grid-template-columns:76px minmax(0,1fr)}
@@ -189,7 +191,7 @@
 .pin .acts{flex-wrap:nowrap}
 .pin .acts .btn{flex:1 1 0;padding-inline:10px;overflow:hidden;text-overflow:ellipsis}
 .pin:not(.full) h2,.pin:not(.full) p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-.pin .card .acts{flex-wrap:wrap}.pin .card .acts .btn{flex:1 1 100%;height:auto;min-height:44px;padding-block:9px;white-space:normal}
+.pin .card .acts .btn{flex:1 1 100%;padding-block:9px}
 .pin.long .unfold{display:block}
 .pin.long:not(.full) .btn:not(.unfold){display:none}
 .pin.full .unfold{display:block}

@@ -84,7 +84,7 @@ export class WebGateway implements ChatGateway {
     const at = nowDate().toISOString()
     // Hydra's own notice shows none.
     if (opts?.author) keep(channelId, sent.id, opts.files ?? [])
-    // A question's card: the page draws it from the decision log, never from this post.
+    // A question's card (two buttons or more; an act report has one): the page draws it from the decision log, never from this post.
     this.hear(opts?.author === 'in-log' || (opts?.card && (opts.buttons?.length ?? 0) > 1)
       ? { type: 'reread', thread: channelId }
       : opts?.author

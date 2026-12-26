@@ -1,6 +1,5 @@
-/* A card's context keeps its lines; a tap in a chat sits as the messages do. */
+/* A card's context keeps its lines. */
 .card p{white-space:pre-line}
-.tapped{padding-inline:16px}
 /* The Decisions tab: what the shared .split, .call and .rule rules leave out. */
 .call .said{display:flex;flex-direction:column;overflow-wrap:anywhere}
 .call .q,.call b{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}

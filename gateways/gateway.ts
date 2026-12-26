@@ -331,7 +331,7 @@ export interface ChatGateway {
   fetchMessagePage(channelId: string, cursor?: string, since?: Date): Promise<MessagePage>
   /** One message by id: null when the platform says it does not exist there; throws when it cannot tell. */
   fetchMessageById(channelId: string, messageId: string): Promise<FetchedMessage | null>
-  /** The operator's typed reply, where `fetchMessageById` cannot read (web). */
+  /** A message by id for reading a typed reply, where `fetchMessageById` cannot read (web). The caller checks whose it is. */
   readTyped?(channelId: string, messageId: string): Promise<FetchedMessage | null>
   createThread(channelId: string, name: string, opts?: {
     messageId?: string
