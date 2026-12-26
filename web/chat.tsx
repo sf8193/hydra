@@ -192,7 +192,9 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
     const grown = new ResizeObserver(() => {
       if (!log.current || !dock.current) return
       log.current.style.setProperty('--_dock', `${dock.current.offsetHeight}px`)
-      if (atEnd.current) toEnd()
+      // Short of the log's scrollbar, so its thumb can be dragged to the end.
+      dock.current.style.right = `${log.current.offsetWidth - log.current.clientWidth}px`
+      follow()
     })
     grown.observe(dock.current!)
     return () => grown.disconnect()

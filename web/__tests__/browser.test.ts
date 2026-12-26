@@ -122,6 +122,18 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(top).toBe(0)
   }, 20_000)
 
+  // Guards: the floating box growing in the frame the reader scrolls up (a step appears, a question arrives), which moves them back to the end.
+  test('does not move a reader who scrolls up as the floating box grows', async () => {
+    await js(`${log}.scrollTop = ${log}.scrollHeight`)
+    await Bun.sleep(100)
+    // In a frame callback, so the box's new height is seen before the scroll is told.
+    await js(`new Promise(done => requestAnimationFrame(() => { const grown = document.createElement('div'); grown.id = 'grown'; grown.style.height = '60px'; grown.style.flex = 'none'; document.querySelector('.dock').append(grown); ${log}.scrollTop -= 300; done() }))`)
+    await Bun.sleep(100)
+    const below = await js(`${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight`)
+    await js(`document.querySelector('#grown').remove(); ${log}.scrollTop = ${log}.scrollHeight`)
+    expect(below).toBeGreaterThan(200)
+  }, 20_000)
+
   // Guards: what arrived while the stream was down never showing.
   test('says when the connection is lost, and catches up when it is back', async () => {
     await make('drop')
@@ -1383,6 +1395,33 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until(`document.querySelector('.doing .step')?.textContent === 'pixel: Ran the relaunch test 50 times'`)
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
+  }, 20_000)
+
+  // Guards: what the floating box covers being taken for seen by the keys, and the box covering the log's scrollbar or the header.
+  test('leaves the keys, the scrollbar and the header clear of the floating box', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await until(`parseFloat(${log}.style.getPropertyValue('--_dock')) > 0`)
+    expect(await js(`(() => {
+      const el = ${log}, dock = document.querySelector('.dock'), link = document.createElement('a')
+      link.href = '#'; link.textContent = 'under'; link.style.flex = 'none'
+      el.append(link)
+      el.scrollTop = 0
+      el.scrollTop += link.getBoundingClientRect().top - dock.getBoundingClientRect().top - 10
+      link.focus()
+      const r = el.getBoundingClientRect(), seen = link.getBoundingClientRect().bottom <= dock.getBoundingClientRect().top + 1
+      link.remove()
+      el.scrollTop = el.scrollHeight
+      return [seen, el.contains(document.elementFromPoint(r.right - 4, r.bottom - 10))]
+    })()`)).toEqual([true, true])
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 420, deviceScaleFactor: 1, mobile: false })
+    await js(`(() => { const tall = document.createElement('div'); tall.style.cssText = 'height:600px;flex:none'; document.querySelector('.dock>.pin').append(tall) })()`)
+    await Bun.sleep(200)
+    const fits = await js(`(() => { const chat = document.querySelector('.chat').getBoundingClientRect(); return [document.querySelector('.dock').getBoundingClientRect().top >= chat.top - 1, document.querySelector('.send').getBoundingClientRect().bottom <= chat.bottom + 1] })()`)
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    expect(fits).toEqual([true, true])
   }, 20_000)
 
   // Guards: the newest message hidden under the box that now floats over the chat, and a message's copy button drawn over that box.

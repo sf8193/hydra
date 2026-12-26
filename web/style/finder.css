@@ -16,4 +16,4 @@
 .app .m.peer>.copy{left:auto;right:0}
 .m:hover>.copy,.app .copy:focus-visible{opacity:1}
 /* A phone has no pointer to hover with: the button is always there, faint, under its message, and large enough to tap. */
-@media(max-width:800px){.app .copy{position:static;width:44px;height:44px;margin:-10px -12px -14px;align-self:flex-start;opacity:.6}}
+@media(max-width:800px){.app .copy{position:static;width:44px;height:44px;margin:-10px -12px -10px;align-self:flex-start;opacity:.6}}
