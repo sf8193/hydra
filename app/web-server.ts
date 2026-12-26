@@ -171,7 +171,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const settings = webSettings(remote?.hydras, remote?.machine ?? (async () => undefined))
   pruneWebFiles()
   const noting = setInterval(noteConversations, NOTE_CONVERSATIONS_MS)
-  const turns = new Map<string, number>(), logs = new Map<string, { bytes: number; told: number }>()
+  const turns = new Map<string, number>(), logs = new Map<string, number>()
   let starting = '', mainDown = false
   const watching = setInterval(() => {
     // Main going changes no board. Before the check for an open page: the phone's alert needs none.
