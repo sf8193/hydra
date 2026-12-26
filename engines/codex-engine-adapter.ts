@@ -30,6 +30,8 @@ import { decisionsEnabled } from '../infra/hydra-config.js'
 import { codexTurnOutcome, defaultTurnSources, isCodexWorking } from './codex-observation.js'
 import type { CodexPiggyback } from '../sessions/codex-piggyback.js'
 import { codexReconnecting } from './codex-reconnecting.js'
+import { readCodexChat } from './codex-chat.js'
+import { codexLastTurn, findRollout } from './codex-rollout.js'
 import { replyContextLine } from '../shared/reply-context.js'
 import { shq } from '../infra/launch-files.js'
 import { nowMs } from '../shared/clock.js'
@@ -107,6 +109,17 @@ export class CodexEngineAdapter implements EngineAdapter {
 
   // ⚠ F4s (pinned, fixed in S10): tmux window_activity of the session's current
   // window, which after surface repair is the static anchor, not the TUI pane.
+  chat(record: Parameters<NonNullable<EngineAdapter['chat']>>[0], chatId: string) {
+    const path = record.codexThreadId && findRollout(codexHomeDirFn(record.codexHomeName ?? record.tmuxName), record.codexThreadId)
+    return path ? readCodexChat(path, chatId) : null
+  }
+
+  turnEndedAt(info: Pick<SessionInfo, 'tmuxName'>): number | undefined {
+    const s = [...this.registry.values()].find(s => s.tmuxName === info.tmuxName && s.engine === 'codex')
+    const last = s?.codexThreadId ? codexLastTurn(codexHomeDirFn(s.codexHomeName ?? s.tmuxName), s.codexThreadId) : null
+    return last?.boundary === 'closed' ? last.at ?? undefined : undefined
+  }
+
   turn(info: SessionInfo, sinceMs: number): Turn {
     const outcome = codexTurnOutcome(info, sinceMs, defaultTurnSources)
     return {
