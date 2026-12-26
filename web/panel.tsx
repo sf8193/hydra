@@ -2,11 +2,13 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { parsePrUrl } from '../shared/pr-url.js'
-import type { PanelResponse, ScreenResponse } from '../shared/web-api.js'
+import { nowMs } from '../shared/clock.js'
+import type { KeyName, KeysRequest, PanelResponse, ScreenResponse } from '../shared/web-api.js'
 import { ago } from './age.js'
 import { ansiRuns } from './ansi.js'
-import { call, noSession } from './call.js'
+import { call, noSession, Refused } from './call.js'
 import { AT_END_PX } from './chat.js'
+import { keyQueue, typed } from './keys.js'
 import type { Row } from './tree.js'
 
 /** Between one answer and the next ask for the screen. */
@@ -15,12 +17,20 @@ const SCREEN_MS = 1000
 const RETRY_MS = 3000
 /** A screen ask unanswered for this long is given up and made again. */
 const SCREEN_TIMEOUT_MS = 15_000
+/** Keys unanswered for this long are called unsure. */
+const KEYS_TIMEOUT_MS = 15_000
+/** After a failure, keys still coming are dropped until this long passes without one: a fast typist has not seen it yet. */
+const PAUSE_MS = 1000
+/** A phone types nothing, and answers a menu with these. */
+const BUTTONS: [KeyName, string][] = [['Up', '↑'], ['Down', '↓'], ['Enter', 'Enter'], ['Escape', 'Esc']]
 const GONE = 'No running session.'
 const VIEWS = [['sum', 'Summary'], ['term', 'Terminal']] as const
 export type View = typeof VIEWS[number][0]
 
 /** Its caller keys it by thread, so nothing read for one chat is ever drawn in another. */
-export function Panel({ thread, name, view, setView, board, kids, open }: {
+export function Panel({ thread, name, view, setView, board, kids, open, phone }: {
+  /** It lies over the chat: keys are buttons there. */
+  phone: boolean
   thread: string; name: string; view: View; setView: (view: View) => void
   /** The board as last read: a new one reads the summary again. */
   board: unknown
@@ -30,7 +40,7 @@ export function Panel({ thread, name, view, setView, board, kids, open }: {
   return <aside class="work" aria-label="Panel">
     <div class="ptabs">{VIEWS.map(([id, label]) => <button key={id} class={view === id ? 'on' : ''} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}</div>
     {view === 'term'
-      ? <Terminal path={`${path}/screen`} name={name} />
+      ? <Terminal path={path} name={name} phone={phone} />
       : <Summary path={`${path}/panel`} board={board} kids={kids} open={open} />}
   </aside>
 }
@@ -78,14 +88,22 @@ function Summary({ path, board, kids, open }: { path: string; board: unknown; ki
   </div>
 }
 
-/** Asks only while it is on screen and the page is visible, and never again before the last answer. */
-function Terminal({ path, name }: { path: string; name: string }) {
-  const [text, setText] = useState<string>()
+/**
+ * The screen, asked for only while it is on screen and the page is visible, and never again before the last answer. While it has focus, what
+ * is typed goes to the session it shows.
+ */
+function Terminal({ path, name, phone }: { path: string; name: string; phone: boolean }) {
+  const [screen, setScreen] = useState<ScreenResponse>()
   const [problem, setProblem] = useState<string>()
+  const [focused, setFocused] = useState(false)
+  /** Why the last keys did not go in; it stays until some do. */
+  const [lost, setLost] = useState<string>()
   const pre = useRef<HTMLPreElement>(null)
   const atEnd = useRef(true)
+  /** Asks for the screen now, or as soon as the ask that is out answers. */
+  const soon = useRef(() => {})
   useEffect(() => {
-    let closed = false, asking = false, timer: ReturnType<typeof setTimeout> | undefined
+    let closed = false, asking = false, again = false, timer: ReturnType<typeof setTimeout> | undefined
     let asked: AbortController | undefined
     const ask = () => {
       clearTimeout(timer)
@@ -94,21 +112,48 @@ function Terminal({ path, name }: { path: string; name: string }) {
       // Not AbortSignal.any: an iPhone before iOS 17.4 has none.
       const ctl = asked = new AbortController()
       const late = setTimeout(() => ctl.abort(), SCREEN_TIMEOUT_MS)
-      call<ScreenResponse>(path, undefined, ctl.signal)
+      call<ScreenResponse>(`${path}/screen`, undefined, ctl.signal)
         .then(
-          res => { if (!closed) { setText(res.text); setProblem(undefined) } },
-          // A session handed off has none for a moment, so it is asked for still.
-          // Any other failure keeps the last screen.
-          (err: Error) => { if (closed) return; if (noSession(err)) { setText(undefined); atEnd.current = true }; setProblem(noSession(err) ? GONE : `Not updating: ${err.message}`) })
-        .finally(() => { clearTimeout(late); asking = false; if (!closed) timer = setTimeout(ask, SCREEN_MS) })
+          res => { if (!closed) { setScreen(res); setProblem(undefined) } },
+          // A session handed off has none for a moment, so it is asked for still. Any other failure keeps the last screen.
+          (err: Error) => { if (closed) return; if (noSession(err)) { setScreen(undefined); setFocused(false); atEnd.current = true }; setProblem(noSession(err) ? GONE : `Not updating: ${err.message}`) })
+        .finally(() => {
+          clearTimeout(late)
+          asking = false
+          if (closed) return
+          if (again) { again = false; ask() }
+          else timer = setTimeout(ask, SCREEN_MS)
+        })
     }
+    soon.current = () => { if (asking) again = true; else ask() }
     document.addEventListener('visibilitychange', ask)
     ask()
     return () => { closed = true; asked?.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', ask) }
   }, [path])
+
+  const halted = useRef(false)
+  const pressedAt = useRef(0)
+  // It goes on sending what was typed after the panel closes; hydra refuses what is for a session no longer there.
+  const [push] = useState(() => keyQueue(
+    req => {
+      const ctl = new AbortController()
+      const late = setTimeout(() => ctl.abort(), KEYS_TIMEOUT_MS)
+      return call(`${path}/keys`, req, ctl.signal).finally(() => clearTimeout(late))
+    },
+    () => { setLost(undefined); soon.current() },
+    err => {
+      halted.current = true
+      setLost(err instanceof Refused ? `Not typed: ${err.message}` : 'The keys may not have gone in; look at the screen.')
+      soon.current()
+    }))
+  const press = (what: { text: string } | { key: KeyName }, joins = false) => push({ session: screen!.session, ...what } as KeysRequest, joins)
+  // Another session's screen is never typed into by the focus the last one had.
+  // At once, not after the paint: a click made in between would lose the focus it just took.
+  useLayoutEffect(() => { pre.current?.blur() }, [screen?.session])
+
   const toEnd = () => { if (atEnd.current && pre.current) pre.current.scrollTop = pre.current.scrollHeight }
-  useLayoutEffect(toEnd, [text])
-  const shown = text !== undefined
+  useLayoutEffect(toEnd, [screen?.text])
+  const shown = screen !== undefined
   useEffect(() => {
     if (!shown) return
     // A panel or keyboard that changes size leaves a reader at the bottom there.
@@ -117,14 +162,47 @@ function Terminal({ path, name }: { path: string; name: string }) {
     return () => resized.disconnect()
   }, [shown])
   // The blank rows under a short screen are not its bottom.
-  const runs = useMemo(() => ansiRuns((text ?? '').trimEnd()), [text])
+  const runs = useMemo(() => ansiRuns((screen?.text ?? '').trimEnd()), [screen?.text])
   /** The widest line, in characters: page.css sizes the text by it. */
   const cols = useMemo(() => Math.max(1, ...runs.map(r => r.text).join('').split('\n').map(l => l.trimEnd().length)), [runs])
-  return <div class="term">
-    <div class="sm" role="status">{problem ?? `Live view of ${name}'s screen. Read-only.`}</div>
-    {shown && <pre class="mono" ref={pre} style={{ '--_cols': cols }} tabIndex={0} aria-label={`${name}'s screen`}
-      onScroll={e => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX }}>
-      {runs.map(r => <span style={r.look}>{r.text}</span>)}
-    </pre>}
-  </div>
+  const typing = focused && !phone
+  return <>
+    <div class="term">
+      <div class="sm" role="status">{problem ?? (typing ? `Typing into ${name}'s terminal. Shift+Tab leaves.` : `Live view of ${name}'s screen.${phone ? '' : ' Click it to type.'}`)}</div>
+      {lost && <div class="sm failed" role="alert">{lost}</div>}
+      {shown && <pre class="mono" ref={pre} style={{ '--_cols': cols }} tabIndex={0} aria-label={`${name}'s screen`}
+        onScroll={e => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX }}
+        onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+        // The click that takes focus does only that: no selection, no scroll. After it, dragging selects as anywhere.
+        onMouseDown={e => {
+          halted.current = false
+          if (phone || document.activeElement === e.currentTarget) return
+          e.preventDefault()
+          e.currentTarget.focus({ preventScroll: true })
+        }}
+        onKeyDown={e => {
+          const what = phone ? undefined : typed(e)
+          if (!what) return
+          e.preventDefault()
+          e.stopPropagation()
+          const paused = nowMs() - pressedAt.current > PAUSE_MS
+          pressedAt.current = nowMs()
+          if (halted.current && !paused) return
+          halted.current = false
+          press(what, 'text' in what)
+        }}
+        onPaste={e => {
+          const text = phone ? '' : e.clipboardData?.getData('text')
+          if (!text) return
+          e.preventDefault()
+          halted.current = false
+          press({ text })
+        }}>
+        {runs.map(r => <span style={r.look}>{r.text}</span>)}
+      </pre>}
+    </div>
+    {phone && shown && <div class="keys" role="group" aria-label={`Keys for ${name}'s terminal`}>
+      {BUTTONS.map(([key, label]) => <button key={key} class="btn" aria-label={key} onClick={() => press({ key })}>{label}</button>)}
+    </div>}
+  </>
 }

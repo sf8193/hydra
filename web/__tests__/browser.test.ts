@@ -638,4 +638,114 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await js(`localStorage.clear()`)
     await size(1100)
   }, 30_000)
+
+  const hit = async (key: string, modifiers = 0) => {
+    const k = { key, modifiers, windowsVirtualKeyCode: ({ Enter: 13, Tab: 9, ArrowDown: 40, Escape: 27 } as Record<string, number>)[key] ?? key.toUpperCase().charCodeAt(0) }
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...(key.length === 1 && !modifiers && { text: key }), ...k })
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
+  }
+  const clickIn = async (selector: string) => {
+    const [x, y] = await js(`(r => [r.x + 20, r.y + 20])(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect())`)
+    for (const t of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type: t, x, y, button: 'left', clickCount: 1 })
+  }
+  const focused = `document.activeElement === ${term}`
+  /** What arrived, characters joined and named keys in brackets, once it has settled. */
+  const arrived = async () => { await Bun.sleep(1800); return fake.typedKeys.map(k => 'text' in k ? k.text : `<${k.key}>`).join('') }
+  const terminal = async (name: string) => {
+    await chat(name)
+    if (!await js(`!!${panel}`)) await click('.ico.flip')
+    await click('.ptabs button', 'Terminal')
+    await until(`!!${term}?.textContent`)
+    fake.typedKeys.length = 0
+  }
+
+  // Guards: keys lost, repeated or reordered, text read as a key name, and the chat box's typing reaching a terminal.
+  test('types into the terminal only while it has focus, in order', async () => {
+    await open()
+    await terminal('otter')
+    expect(await js(focused)).toBe(false)
+    await hit('z')
+    await clickIn('.term pre')
+    await until(`${panel}.textContent.includes("Typing into otter's terminal")`)
+    expect(await js(`${focused} && String(getSelection()) === ''`)).toBe(true)
+    for (const c of 'Enter; C-c') await hit(c)
+    await hit('c', 2)
+    await hit('d', 2)
+    for (const k of ['ArrowDown', 'Enter', 'Escape', 'Tab']) await hit(k)
+    expect(await arrived()).toBe('Enter; C-c<Down><Enter><Escape><Tab>')
+    expect([fake.mostTyping(), new Set(fake.typedKeys.map(k => `${k.thread} ${k.session}`)).size, fake.typedKeys[0]!.session]).toEqual([1, 1, 's-web-otter'])
+    expect(fake.typedKeys.length).toBeLessThan(10)
+    fake.typedKeys.length = 0
+    await hit('Tab', 8)
+    expect(await js(focused)).toBe(false)
+    await clickIn('.send textarea')
+    await hit('q')
+    expect(await arrived()).toBe('')
+    await js(`document.querySelector('.send textarea').value = ''; document.querySelector('.send textarea').dispatchEvent(new Event('input', { bubbles: true }))`)
+    expect(thrown).toEqual([])
+  }, 30_000)
+
+  // Guards: the click that takes focus also selecting text, and text that can no longer be selected to copy.
+  test('selects nothing with the first press, and selects by dragging after', async () => {
+    await terminal('otter')
+    await js(`document.activeElement.blur(); getSelection().removeAllRanges()`)
+    const drag = async () => {
+      const [x, y] = await js(`(r => [r.x + 30, r.y + 22])(document.querySelector('.term pre').getBoundingClientRect())`)
+      const mouse = (type: string, dx: number) => cdp('Input.dispatchMouseEvent', { type, x: x + dx, y, button: 'left', buttons: 1, clickCount: 1 })
+      await mouse('mousePressed', 0)
+      await mouse('mouseMoved', 120)
+      await mouse('mouseReleased', 120)
+      return js(`String(getSelection())`)
+    }
+    expect(await drag()).toBe('')
+    expect(await js(focused)).toBe(true)
+    await Bun.sleep(600)   // not a double click
+    expect(await drag()).not.toBe('')
+  }, 20_000)
+
+  // Guards: half a word going in after its first half was refused, with nothing left on screen to say so.
+  test('stops at a failure and says so until a key goes in', async () => {
+    await terminal('otter')
+    await clickIn('.term pre')
+    await make('fail')
+    for (const c of 'abc') await hit(c)
+    await until(`${panel}.textContent.includes('Not typed: the session is paused')`)
+    await hit('d')
+    expect(await arrived()).toBe('')
+    expect(await js(`${panel}.textContent.includes('Not typed')`)).toBe(true)
+    await clickIn('.term pre')
+    await hit('e')
+    expect(await arrived()).toBe('e')
+    expect(await js(`${panel}.textContent.includes('Not typed')`)).toBe(false)
+  }, 30_000)
+
+  // Guards: keys carrying over to the session that took this one's place.
+  test('drops focus when the session is replaced', async () => {
+    await terminal('pixel')
+    await make('plain?thread=web-pixel')
+    await until(`${term}.textContent.includes('web-pixel')`)
+    await clickIn('.term pre')
+    expect(await js(focused)).toBe(true)
+    await make('handoff?thread=web-pixel')
+    await until(`${term}.textContent === 'a fresh session'`)
+    await until(`!(${focused})`)
+    await hit('x')
+    expect(await arrived()).toBe('')
+    await clickIn('.term pre')
+    await hit('y')
+    await arrived()
+    expect(fake.typedKeys.map(k => k.session)).toEqual(['fresh-web-pixel'])
+  }, 30_000)
+
+  // Guards: a phone with no way to answer a menu.
+  test('gives a phone four keys under the terminal', async () => {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 700, deviceScaleFactor: 1, mobile: false })
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await terminal('otter')
+    expect(await js(`[...document.querySelectorAll('.keys button')].every(b => b.getBoundingClientRect().bottom <= innerHeight && b.getBoundingClientRect().height >= 44)`)).toBe(true)
+    for (const k of ['Down', 'Enter']) await click(`.keys button[aria-label="${k}"]`)
+    expect(await arrived()).toBe('<Down><Enter>')
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+  }, 30_000)
 })

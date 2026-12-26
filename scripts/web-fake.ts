@@ -4,7 +4,7 @@
 
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
-import type { FixRequest, PageEvent, PostRequest, SpawnRequest } from '../shared/web-api.js'
+import type { FixRequest, PageEvent, PostRequest, SpawnRequest, KeysRequest } from '../shared/web-api.js'
 import { buildPage } from '../web/build.js'
 
 /** A fresh fake hydra on `port` (0: any free one). */
@@ -53,6 +53,10 @@ export async function startFake(port: number) {
   const screens = new Map<string, { text: string; memory: number }>()
   let held: (() => void) | undefined, holdNext = false, busy = false
   const running = (thread: string) => screens.get(thread) ?? { text: `\x1b[1;32m$\x1b[0m bun run test\n\x1b[2m${thread}\x1b[0m <img src=x onerror=alert(1)>`, memory: 42 }
+  /** Every keys request taken, in order, and the most that were out at once. */
+  const typedKeys: ({ thread: string } & KeysRequest)[] = []
+  let typing = 0, mostTyping = 0
+  const sessionOf = new Map<string, string>()
   /** Every restart asked for. */
   const fixed: string[] = []
   const html = await buildPage()
@@ -84,9 +88,9 @@ export async function startFake(port: number) {
       }
       // A full 80-column screen, taller than the panel, with its prompt at the bottom.
       if (route === 'POST /_fake/tall') { screens.set(thread, { text: [...Array.from({ length: 60 }, (_, i) => `line ${i}`), '─'.repeat(80), '> the prompt' + '\n'.repeat(5)].join('\n'), memory: 42 }); return Response.json({}) }
-      if (route === 'POST /_fake/plain') { screens.delete(thread); return Response.json({}) }
+      if (route === 'POST /_fake/plain') { screens.delete(thread); sessionOf.delete(thread); return Response.json({}) }
       // A hand off: a new session in the same chat.
-      if (route === 'POST /_fake/handoff') { screens.set(thread, { text: 'a fresh session', memory: 3 }); emit({ type: 'board' }); return Response.json({}) }
+      if (route === 'POST /_fake/handoff') { screens.set(thread, { text: 'a fresh session', memory: 3 }); sessionOf.set(thread, `fresh-${thread}`); emit({ type: 'board' }); return Response.json({}) }
       // The terminal can't be read for now: slow, or its machine down.
       if (route === 'POST /_fake/busy') { busy = !busy; return Response.json({}) }
       if (route === 'POST /_fake/hold') { holdNext = true; return Response.json({}) }
@@ -143,6 +147,16 @@ export async function startFake(port: number) {
         if (loseNext) { loseNext = false; return new Response('gateway timeout', { status: 504 }) }
         return Response.json({ threadId: `web-${s.name}` })
       }
+      const keysAt = /^\/api\/chats\/([^/]+)\/keys$/.exec(url.pathname)
+      if (keysAt) {
+        const body = await req.json() as KeysRequest
+        mostTyping = Math.max(mostTyping, ++typing)
+        await Bun.sleep(150)
+        typing--
+        if (failNext) { failNext = false; return Response.json({ error: 'the session is paused, so nothing was typed' }, { status: 409 }) }
+        typedKeys.push({ thread: keysAt[1]!, ...body })
+        return Response.json({})
+      }
       const panel = /^\/api\/chats\/([^/]+)\/(panel|screen)$/.exec(url.pathname)
       if (panel) {
         const [, thread, what] = panel as unknown as [string, string, string]
@@ -150,7 +164,7 @@ export async function startFake(port: number) {
         if (what === 'screen' && holdNext) { holdNext = false; await new Promise<void>(done => { held = done }) }
         if (thread === 'web-cedar') return Response.json({ error: 'no running session' }, { status: 404 })
         if (busy) return Response.json({ error: 'the other machine is down' }, { status: 503 })
-        if (what === 'screen') return Response.json({ text: running(thread).text })
+        if (what === 'screen') return Response.json({ text: running(thread).text, session: sessionOf.get(thread) ?? `s-${thread}` })
         return Response.json({ startedAt: Date.now() - 3 * 3_600_000, memory: running(thread).memory, links: thread === 'web-otter'
           ? [{ title: 'Fix the relaunch test', url: 'https://github.com/o/r/pull/212', repo: 'r', state: 'checks passed' }, { title: 'Notes', url: 'javascript:alert(1)' }]
           : [] })
@@ -172,7 +186,7 @@ export async function startFake(port: number) {
       return new Response('no such path', { status: 404 })
     },
   })
-  return { url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, listeners: () => streams.size, stop: () => void server.stop(true) }
+  return { url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
 }
 
 if (import.meta.main) console.log(`fake hydra on ${(await startFake(Number(process.env.FAKE_PORT ?? 7641))).url}`)
