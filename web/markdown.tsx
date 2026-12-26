@@ -2,6 +2,7 @@
 // nodes: no HTML is parsed, no image is loaded, and a link is followed only to the web or a mail address.
 
 import type { ComponentChildren } from 'preact'
+import { parsePrUrl } from '../shared/pr-url.js'
 import { NO_REFS, type ChatRefs, type Pr } from './chatrefs.js'
 import { Copy } from './copy.js'
 
@@ -33,7 +34,8 @@ function inline(text: string, refs: ChatRefs): ComponentChildren[] {
     else if (bold !== undefined) out.push(<b>{inline(bold, refs)}</b>)
     else if (star ?? under) out.push(<i>{inline((star ?? under)!, refs)}</i>)
     else if (url !== undefined) out.push(!SAFE_URL.test(url) ? all : prAt(url) ? chip(prAt(url)!, label || url) : link(url, label || url))
-    else if (bare !== undefined) out.push(prAt(bare) ? chip(prAt(bare)!, `#${prAt(bare)!.number}`) : link(bare, bare))
+    // An address written out keeps its repo: #92 alone can be two different pull requests.
+    else if (bare !== undefined) out.push(prAt(bare) ? chip(prAt(bare)!, `${parsePrUrl(bare)?.repo ?? ''} #${prAt(bare)!.number}`.trim()) : link(bare, bare))
     else {
       // A bare number can mean another repo: only one that matches exactly one of this session's.
       const [pr, other] = refs.prs.filter(p => p.number === number)

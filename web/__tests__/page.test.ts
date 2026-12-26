@@ -237,6 +237,9 @@ test('links only what is surely meant, and keeps a code block exact', () => {
   expect(drawn('see #7')).toEqual(['p', 'a https://github.com/o/a/pull/7', 'span'])
   expect(drawn('see #7', [pr('a'), pr('b')])).toEqual(['p'])
   expect(drawn('see #8, o/r#7 and a&#7;')).toEqual(['p'])
+  // An address written out names its repo.
+  const [said] = markdown('https://github.com/o/a/pull/7', refs([pr('a')])) as VNode<{ children: any[] }>[]
+  expect((said!.props.children.find((c: any) => c?.type === 'a')).props.children[0]).toBe('a #7')
   // A link's own words stay, with the state beside them.
   const [p] = markdown('[the fix](https://github.com/o/a/pull/7)', refs([pr('a')])) as VNode<{ children: any[] }>[]
   expect((p!.props.children.find((c: any) => c?.type === 'a')).props.children[0]).toBe('the fix')
