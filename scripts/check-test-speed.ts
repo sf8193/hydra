@@ -24,7 +24,7 @@ export const CI_MAX_TOTAL_SEC = 180
 
 /** Existing test/helper files with non-trivial real sleeps (count ceiling). Only shrinks. */
 export const ALLOWED_SLEEPS: Readonly<Record<string, number>> = {
-  'web/__tests__/browser-more.test.ts': 16,
+  'web/__tests__/browser-more.test.ts': 14,
   'web/__tests__/browser-panel.test.ts': 13,
   'config/__tests__/server-sandbox.test.ts': 10,
   'web/__tests__/browser-home.test.ts': 10,

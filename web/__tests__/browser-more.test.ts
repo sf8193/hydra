@@ -367,7 +367,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     const clear = `(() => { const last = [...document.querySelectorAll('.msgs > .m')].at(-1).getBoundingClientRect(); return last.bottom <= document.querySelector('.dock').getBoundingClientRect().top + 1 })()`
     await until(clear)
     await type('.send textarea', 'one\ntwo\nthree\nfour')
-    await Bun.sleep(400)
+    await until(`document.querySelector('.send textarea').offsetHeight > 80 && ${clear}`)
     expect(await js(`[document.querySelector('.send textarea').offsetHeight > 80, ${clear}]`)).toEqual([true, true])
     await type('.send textarea', '')
     // A button scrolled under the box is behind it: it would otherwise take the tap meant for the box.
@@ -433,10 +433,16 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await find('hand off')
     await choose('Hand off otter')
     await until(`[...document.querySelectorAll('.msgs .m.mine')].at(-1)?.textContent.includes('handoff')`)
-    // Once the search is back, Enter runs an action as it would a session.
+    // Wait for /api/ended?q=new%20session body to finish and Preact to commit found.ended before pressing Enter.
+    await js(`window.endedDone = false; const prevFetch = window.fetch; window.fetch = (u, o) => {
+      const p = prevFetch(u, o);
+      if (String(u).includes('/api/ended?q=new%20session')) p.then(r => r.clone().text(), () => '').finally(() => setTimeout(() => requestAnimationFrame(() => { window.endedDone = true }), 0));
+      return p;
+    }`)
     await find('new session')
     await until(`${acts}.includes('New session')`)
-    await Bun.sleep(600)
+    await until(`window.endedDone`)
+    await js(`window.fetch = window.real`)
     await press('Enter', 13)
     await until(`location.hash === '#/home' && document.activeElement === document.querySelector('main .box')`)
     // No chat open, none of a chat's actions.
