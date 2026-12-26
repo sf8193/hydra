@@ -203,7 +203,6 @@ test('a key belongs to its chat, and a session starts once for one key, never wh
   const counted = serve({ threadId: thread }, false, () => { started++ })
   await Promise.all([counted.post('/api/sessions', { key: 's', topic: 'x' }), counted.post('/api/sessions', { key: 's', topic: 'x' })])
   expect(started).toBe(1)
-  expect((await serve(undefined, true).post('/api/sessions', { key: 's', topic: 'x' })).status).toBe(409)
 })
 
 test('the page hears its key back, deletes, and that main got a message', async () => {
@@ -331,7 +330,6 @@ test('fix and ended answer the page: started, or why not; and the sessions that 
   const refused = await post('/api/sessions/stuck-2/fix', { shown: 'plan_mode' })
   expect([refused.status, await refused.json()]).toEqual([409, { error: 'that screen is gone' }])
   expect(((await (await fetch(`${base}/api/ended?q=notes`)).json()) as { sessions: unknown[] }).sessions).toHaveLength(1)
-  expect((await serve(undefined, true).post('/api/sessions/stuck-1/fix', { shown: 'plan_mode' })).status).toBe(409)
 })
 
 test('a search finds an ended session behind more than fifty newer ones, up to 30 days back', () => {
@@ -479,12 +477,25 @@ test('Decisions shows an answer the page sent before any log holds it', async ()
 })
 
 // Guards: a write that forgets to ask, so hydra acts for the page while the web gateway is off.
-test('with the web gateway off every write is refused, and only Restart goes on', async () => {
+test('with the web gateway off every write is refused but a restart and the phone\'s alert address', async () => {
   const { post } = serve(undefined, true)
   const said = async (path: string) => ((await (await post(path, {})).json()) as { error: string }).error
   const chat = `/api/chats/${thread}`
   for (const path of ['/api/sessions', '/api/sessions/s1/fix', `${chat}/messages`, `${chat}/act`, `${chat}/keys`, '/api/push/test', '/api/settings/model', '/api/settings/computers', '/api/anything-new'])
     expect([path, await said(path)]).toEqual([path, 'hydra is not taking messages: no web operator, or [gateways.web] is off'])
+  // This door's own answer, not the gateway's.
+  expect(await said('/api/push')).toBe('alerts are turned on from the phone')
   const refusal = spyOn(liveSettings, 'refusal').mockReturnValue('hydra.toml does not load' as never), restart = spyOn(liveSettings, 'restart').mockImplementation(() => {})
   try { expect(await said('/api/settings/restart')).toBe('hydra.toml does not load') } finally { refusal.mockRestore(); restart.mockRestore() }
+})
+
+// Guards: a message that was let in and then waited (for its session, or behind another) going out after the gateway was turned off.
+test('a message still waiting when the web gateway is turned off does not go', async () => {
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] }), heard: string[] = []
+  web.onMessage(async msg => { heard.push(msg.content) })
+  let on = true
+  const server = startWebServer(web.page, 0, '', { ...liveDeps, takes: () => on, isThreadId: () => true, revive: async () => { on = false; return undefined } })
+  stops.push(server.stop)
+  const res = await fetch(`http://127.0.0.1:${server.port}/api/chats/${thread}/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: 'k', text: 'too late' }) })
+  expect([res.status, heard]).toEqual([409, []])
 })

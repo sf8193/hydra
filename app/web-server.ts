@@ -116,6 +116,7 @@ export const liveDeps = {
   takes: (thread: string, user: string): boolean => heardIn({ isDM: true, channelId: thread, parentChannelId: null }, user),
 }
 
+const UNHEARD = 'hydra is not taking messages: no web operator, or [gateways.web] is off'
 /** The writes taken while `[gateways.web]` is off: a restart, which may be what mends it, and where a phone says it is, which every open of the app sends. */
 const OPEN_WHILE_OFF: ReadonlySet<string> = new Set(['POST /api/settings/restart', 'POST /api/push'])
 
@@ -302,7 +303,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /api/here') return Response.json({})
     // Only a file may be larger; a body that does not say its size is not read.
     if (req.method !== 'GET' && !uploadTo(req) && !(Number(req.headers.get('content-length') ?? NaN) <= MAX_BODY_BYTES)) return refuse(413, 'it is too long')
-    if (req.method === 'POST' && !OPEN_WHILE_OFF.has(route) && !deps.takes(DEFAULT_SESSION_CHANNEL, page.operator())) return refuse(409, 'hydra is not taking messages: no web operator, or [gateways.web] is off')
+    if (req.method === 'POST' && !OPEN_WHILE_OFF.has(route) && !deps.takes(DEFAULT_SESSION_CHANNEL, page.operator())) return refuse(409, UNHEARD)
     // No other site may frame the page and steal clicks.
     if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "frame-ancestors 'none'" } })
     if (route === 'GET /manifest.webmanifest') return new Response(MANIFEST, { headers: { 'content-type': 'application/manifest+json' } })
@@ -418,6 +419,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       if (!areWaiting(ids)) return { refused: `a file is no longer here: it was sent already, or attached over ${KEEP_DAYS} days ago` }
       const refused = await deps.revive(thread, page.operator(), text)
       if (refused !== undefined) return { refused }
+      // Again: it may have waited, for the session or behind another, since it was let in.
+      if (!deps.takes(thread, page.operator())) return { refused: UNHEARD }
       const revived = registry.getByThread(thread)
       if (crashed !== undefined && revived && revived !== crashed && !broughtBack.has(crashed)) broughtBack.set(crashed, revived)
       const id = page.post(thread, text, key, ids)
