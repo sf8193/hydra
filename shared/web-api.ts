@@ -17,6 +17,10 @@ export type BoardResponse = {
   own: string[]
   /** Crashed sessions still on `board.onYou`, by session id. */
   crashed: string[]
+  /** The PRs sessions ask the operator to merge: the only ones hydra will. */
+  merges?: MergeAsk[]
+  /** Each chat's open decision cards, oldest first. */
+  cards?: Record<string, Card[]>
   /** Sessions not connected yet but not given up on, by session id: a board's `disconnected` for one of these means starting. */
   starting: string[]
   /** The page this hydra serves (its `hydra-page` mark): one open since before an update loads itself again. */
@@ -71,6 +75,17 @@ export type PostResponse = { id: string }
 export type FixRequest = { shown: string }
 /** GET /api/ended?q=...: ended sessions of the last 30 days whose name or description holds `q`, newest first, at most 50. */
 export type EndedResponse = { sessions: { name: string; emoji: string; description: string; thread: string; endedAt: string }[] }
+/** A PR as GitHub had it just now. `sha`: its head commit. `open`: review threads not resolved. `about`: the first lines of its description. */
+export type PrFacts = {
+  url: string; repo: string; number: number; title: string; sha: string; /** The branch it merges into, and the repo's default one. */ base: string; mainBranch: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; draft: boolean; /** Absent while GitHub is still working it out. */ conflict?: boolean
+  checks: { name: string; state: 'passed' | 'running' | 'failed' }[]; failed: boolean; open: number; additions: number; deletions: number; files: number; about: string; /** Past what was read: more than 100 threads or checks, or checks GitHub would not give. */ moreThreads?: true; checksUnread?: true
+}
+/** A merge a chat's session asks for. `need` names it and its PR; `url` is the PR. */
+export type MergeAsk = { thread: string; need: string; url: string }
+/** One merge asked of the operator. `need`: what names the question, sent back to merge. */
+export type MergeCard = { need: string } & (PrFacts | { url: string; error: string })
+/** GET /api/chats/:thread/merge: asked only while the question is on screen. */
+export type MergeResponse = { merges: MergeCard[] }
 /** `at`: when Linear last said so (ms); `status` is no fresher than that. */
 export type Ticket = { key: string; title: string; url: string; status?: string; at: number }
 /** The last thing said in a Slack thread, when (ms), and the people heard there. */
@@ -104,6 +119,9 @@ export type DecisionsResponse = {
   calls: { id: string; thread: string; session: string; emoji: string; question: string; answer: string; at: string; hit?: boolean }[]
   rules: { text: string; file?: string; uses: number }[]
 }
+export type Card = { id: string; question: string; /** The session's lines on it, one a line. */ context?: string; options: { choice: string; label: string; pick?: true }[] }
+/** POST /api/chats/:thread/act: `{ key, act }`, something tapped. 200 {} or 409 { error }; the same key again does nothing more. */
+export type Act = { kind: 'answer'; id: string; choice: string } | { kind: 'merge'; need: string; /** As shown: a retargeted or pushed PR is refused. */ sha: string; base: string; url: string; /** As the card showed them: worse by the tap is refused. */ failed: boolean; open: number }
 export type ErrorResponse = { error: string }
 
 /**

@@ -16,7 +16,7 @@ export class Unreachable extends Error {
 export type Url = string & { readonly url: unique symbol }
 
 export async function request<T>(url: Url, body?: object, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(url, body ? { method: 'POST', signal, ...(body instanceof Blob ? { headers: { 'content-type': 'application/octet-stream' }, body } : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) } : { signal })
+  const res = await fetch(url, body ? { method: 'POST', signal, /* a tap must still arrive as the page is put away */ keepalive: url.endsWith('/act'), ...(body instanceof Blob ? { headers: { 'content-type': 'application/octet-stream' }, body } : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) } : { signal })
     .catch(() => { throw new Unreachable() })
   const out = await res.json().catch(() => undefined)
   // A body past the limit is turned away before anything reads it, so it has no words of its own.

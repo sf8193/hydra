@@ -30,6 +30,8 @@ import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { mainDownSince, restartMain, withMain } from './main-down.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
+import { actOn, actRequest, cardLines, openCardsByThread } from './web-act.js'
+import { mergeAsks, mergeCards, prState } from './web-merge.js'
 import { changesSince, fleetNow } from './web-fleet.js'
 import { decisionsOf } from './web-decisions.js'
 import { alertsFile, HEARD_MS, startAlerts } from './web-alerts.js'
@@ -73,14 +75,15 @@ export const liveDeps = {
   conversationOf: (thread: string, session: string): string | undefined =>
     registry.get(session)?.claudeSessionId ?? threadRegistry.get(thread)?.sessionHistory.findLast(h => h.sessionId === session)?.claudeSessionId,
   mainDownSince,
-  board: async (): Promise<BoardResponse> => withMain({
+  board: async (): Promise<BoardResponse> => { const threads = boardThreads(); const res = withMain({
     board: withInFlight(withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS, DEFAULT_LAYOUT))),
     own: ownThreads(),
     crashed: crashedSessions(),
-    threads: boardThreads(),
+    cards: openCardsByThread(),
+    threads,
     mainThread: DEFAULT_SESSION_CHANNEL,
     starting: startingSessions(),
-  }),
+  }); return { ...res, merges: mergeAsks(res.board, res.threads) } },
   starting: startingSessions,
   spawn: runHomeSpawnAction,
   fix: (id: string, shown: string, user: string) => id === 'main' ? restartMain() : fixSession(id, shown, user),
@@ -88,9 +91,13 @@ export const liveDeps = {
     sessions: endedSessions(ENDED_DAYS, undefined, undefined, s => `${s.name} ${s.description}`.toLowerCase().includes(q.toLowerCase()))
       .map(s => ({ name: s.name, emoji: emojiOfName(s.name), description: s.description, thread: s.thread_id, endedAt: s.ended_at })),
   }),
+  act: actOn,
   decisions: () => decisionsOf(thread => chatOf(thread, sessionsOf(thread), resolveEngine).messages),
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
-  chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => ({ ...chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending), ...(chatState(thread) === 'ended' && { ended: true as const }) }),
+  chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => {
+    const read = chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending)
+    return { ...read, notices: [...read.notices, ...cardLines(thread)], ...(chatState(thread) === 'ended' && { ended: true as const }) }
+  },
   /** Brings the chat's session back where it has to be before `text` can reach it; a string says why it can't be. */
   revive: async (thread: string, user: string, text: string): Promise<string | undefined> => {
     // A session being killed still looks live: a message would be lost with it, and `respawn` refused for it.
@@ -232,6 +239,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   // The sends on their way, by chat and key, so a retry gets the same answer; `done` remembers those that went.
   const done = sentOnce(deps.sentFile)
   const sent = new Map<string, ReturnType<typeof deliver>>()
+  const acted = new Map<string, Promise<string | undefined>>()
   // What the page sent, until a log holds it: a message waiting for a session, or taken by hydra as a command, is in none.
   // ponytail: in memory, so a restart shows a queued one only once it is delivered.
   const posted = new Map<string, Map<string, ChatMessage>>()
@@ -344,6 +352,21 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       pruneWebFiles()
       return Response.json({ id: saveWaiting(new URL(req.url).searchParams.get('name') ?? '', new Uint8Array(await req.arrayBuffer())) })
     }
+    const merges = /^GET \/api\/chats\/([^/]+)\/merge$/.exec(route)
+    if (merges) { const pr = new URL(req.url).searchParams.get('pr'); return Response.json({ merges: pr === null ? await mergeCards(merges[1]!, { board: deps.board }) : await prState(pr) }) }
+    const act = /^POST \/api\/chats\/([^/]+)\/act$/.exec(route)
+    if (act) {
+      const thread = act[1]!, body = actRequest(await req.json().catch(() => undefined))
+      if (!body) return refuse(400, 'send {"key": "...", "act": {...}}')
+      if (!deps.takes(thread, page.operator())) return refuse(409, unheard)
+      const key = `act ${thread} ${body.key}`
+      let done = acted.get(key)
+      if (!done) acted.set(key, done = deps.act(thread, body.act, page.operator(), { board: deps.board, say }))
+      const why = await done
+      if (why === undefined) return Response.json({})
+      acted.delete(key)
+      return refuse(409, why)
+    }
     const chat = /^(GET|POST) \/api\/chats\/([^/]+)(\/messages)?$/.exec(route)
     if (!chat || (chat[1] === 'POST') !== !!chat[3]) return refuse(404, 'no such path')
     const thread = chat[2]!
@@ -390,6 +413,13 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       process.stderr.write(`web server: a message to ${thread} was not sent: ${err instanceof Error ? err.stack : err}\n`)
       return { refused: err instanceof Error ? err.message : String(err) }
     }
+  }
+
+  /** Says something in a chat as the operator, once a key: what a tapped act tells the session. */
+  async function say(thread: string, key: string, text: string): Promise<void> {
+    // Looked for inside the lock: two devices tapping at once tell it once.
+    const said = await withTargetLock(`web-send ${thread}`, async () => done.get(`${thread} ${key}`) ? { id: '' } : deliver(thread, key, text, [], {}))
+    if (said === 'later' || 'refused' in said) throw new Error(said === 'later' ? 'sessions are still coming back' : said.refused)
   }
 
   const listen = (port: number, door: RemoteDoor | undefined) => Bun.serve({

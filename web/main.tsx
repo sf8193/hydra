@@ -4,12 +4,15 @@ import { render, type ComponentChildren } from 'preact'
 import { flushSync } from 'preact/compat'
 import { useEffect, useErrorBoundary, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { nowMs } from '../shared/clock.js'
-import type { BoardResponse, ChatResponse, EndedResponse, PageEvent, PostResponse, SpawnResponse } from '../shared/web-api.js'
+import type { Act, BoardResponse, ChatResponse, EndedResponse, PageEvent, PostResponse, SpawnResponse } from '../shared/web-api.js'
 import { Reply, Restart, Unsent, type Fix } from './act.js'
 import { useAlerts, useAlertsFrom } from './alerts.js'
 import { useAway } from './away.js'
 import { Refused, Unreachable } from './call.js'
+import { Cards } from './cards.js'
+import { Merges } from './merge.js'
 import { ChatView } from './chat.js'
+import { Held, UNDO_MS } from './held.js'
 import { Decisions } from './decisions.js'
 import { useDrawer } from './drawer.js'
 import { MAIN_EMOJI, MenuButton, Sidebar, SessionHeader, Tabs, TABS } from './frame.js'
@@ -22,7 +25,7 @@ import { Panel, type View } from './panel.js'
 import { Question } from './question.js'
 import { Divider } from './divider.js'
 import { Fleet } from './fleet.js'
-import { apply, finishLoad, kept, settle, startLoad, type Chats, type Outgoing } from './store.js'
+import { apply, finishLoad, kept, waits, settle, startLoad, type Chats, type Outgoing } from './store.js'
 import { deviceKey, useStored } from './stored.js'
 import { Switch, type Facts } from './switch.js'
 import { Turn } from './turn.js'
@@ -275,7 +278,21 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   /** False: hydra could not be reached, and it is held. */
   const post = (out: Outgoing): Promise<boolean> => {
     const set = (next: Partial<Outgoing>) => setOutbox(all => all.map(o => o.key === out.key ? { ...o, ...next } : o))
-    set({ state: 'sending' })
+    set({ state: 'sending', error: undefined })
+    const { act } = out
+    // Surely not sent, so it can be said: past this, a lost answer leaves a merge unknown.
+    if (act && !waits(act) && !navigator.onLine) { set({ state: 'failed', error: 'Not merged: no signal' }); return Promise.resolve(false) }
+    const reread = () => { void loadBoard(); if (open.current === out.thread) loadChat(out.thread) }
+    if (act) return call<object>(`/api/chats/${encodeURIComponent(out.thread)}/act`, { key: out.key, act }, AbortSignal.timeout(SEND_MS)).then(
+      () => { set({ state: 'sent' }); reread(); setTimeout(pump); return true },
+      (err: Error) => {
+        // Sent again with its key, an act is done once, so a lost answer is as good as no signal.
+        const later = !(err instanceof Refused) && waits(act)
+        set({ state: later ? 'waiting' : err instanceof Refused ? 'failed' : 'unsure', error: err.message })
+        // What was tapped may have closed meanwhile.
+        if (err instanceof Refused) reread()
+        return !later
+      })
     const { key, text, session, asks, after } = out
     const files = out.files?.map(f => f.id)
     return call<PostResponse>(`/api/chats/${encodeURIComponent(out.thread)}/messages`, { key, text, files, session, asks, after }, AbortSignal.timeout(SEND_MS)).then(
@@ -305,6 +322,23 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
       })()
     }
   }
+  /** Sends the held acts that `due` picks. */
+  const release = (due: (o: Outgoing) => boolean) => unsentNow.current.filter(o => o.state === 'held' && due(o)).forEach(o => void post(o))
+  const next = Math.min(...outbox.filter(o => o.state === 'held').map(o => o.goAt!))
+  useEffect(() => {
+    if (next === Infinity) return
+    const wait = setTimeout(() => release(o => o.goAt! <= next), Math.max(0, next - nowMs()))
+    return () => clearTimeout(wait)
+  }, [next])
+  // Undo is for a slip while looking: a page put away, or left, sends at once.
+  useEffect(() => {
+    const away = () => { if (document.hidden) release(() => true) }
+    document.addEventListener('visibilitychange', away)
+    return () => { document.removeEventListener('visibilitychange', away); release(() => true) }
+  }, [])
+  const tap = (to: string, label: string, act: Act) => setOutbox(all => [
+    // An earlier row of the same PR would stay saying "not merged" beside what this one does.
+    ...all.filter(o => !(act.kind === 'merge' && o.act?.kind === 'merge' && o.act.url === act.url)), { key: newKey(), thread: to, text: label, act, state: 'held', goAt: nowMs() + UNDO_MS }])
   const held = outbox.some(o => o.state === 'waiting')
   useEffect(() => {
     if (!held) return
@@ -399,12 +433,21 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   }
   // What a message answers. A stuck session's first line, or main's being down, is its state: it goes once that clears.
   const asked = (w: Waiting) => w.id === 'main' ? [] : w.mark === 'stuck' && w.row ? w.asks.slice(1) : w.asks
+  /** The buttons under a chat's question: its decision cards, and the PRs it asks to merge. */
+  const cardsOf = (to: string, asks: string[]) => data && <>
+    {data.cards?.[to] && <Cards asks={asks} cards={data.cards[to]} outbox={outbox} tap={(label, act) => tap(to, label, act)} />}
+    <Merges thread={to} board={data} outbox={outbox} tap={(label, act) => tap(to, label, act)} />
+  </>
   const controls = (w: Waiting) => {
     const to = threadOf(w.id), fix = restart(w)
     return <>
       {fix && <Restart fix={fix} />}
-      {to && data!.own.includes(w.id) && <Reply key={to} name={w.name} draft={drafts[to] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [to]: text }))}
-        send={text => send(to, text, { asks: asked(w) })} last={outbox.findLast(o => o.thread === to && sameAsks(o, asked(w)))} />}
+      {to && data!.own.includes(w.id) && <>
+        {cardsOf(to, w.asks)}
+        <Held thread={to} outbox={outbox} undo={dismiss} />
+        <Reply key={to} name={w.name} draft={drafts[to] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [to]: text }))}
+          send={text => send(to, text, { asks: asked(w) })} last={outbox.findLast(o => o.thread === to && sameAsks(o, asked(w)))} />
+      </>}
     </>
   }
 
@@ -422,7 +465,11 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   ] : []
 
   const tab = 'tab' in route ? route.tab : undefined
-  const dismiss = (o: Outgoing) => setOutbox(all => all.filter(x => x.key !== o.key))
+  const dismiss = (o: Outgoing) => {
+    setOutbox(all => all.filter(x => x.key !== o.key))
+    // Hydra may hold a tap whose answer was lost, so the page reads what stands.
+    if (o.act && o.state !== 'held') void loadBoard()
+  }
   const nameOf = (id: string) => {
     const own = data?.own.findLast(s => data.threads[s] === id)
     return all.find(r => r.s.sessionId === own)?.s.name ?? (id === main ? 'main' : found.current[id]?.name ?? 'a session')
@@ -450,7 +497,12 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
           command={owner && !lost && fresh && !crashed.has(owner) && thread !== main && chats[thread]?.loaded && !chats[thread].ended ? text => { setOver(undefined); send(thread, text, { command: true }) } : undefined} />
         <div class={width ? 'cols sized' : 'cols'} style={{ '--_work': `${width}px` }}>
           <ChatView key={thread} solo={!panelOpen} covered={drawer.open || (panelOpen && covers)} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread && !lost} reload={() => loadChat(thread)}
-            question={questions.length > 0 && <Question key={questions.join('\n')} asks={questions} stuck={here.some(w => w.mark === 'stuck')} fix={here.filter(w => w.id === 'main').map(restart)[0]} />}
+            question={<>
+              <div class="tapped"><Held thread={thread} outbox={outbox} undo={dismiss} chat /></div>
+              {(questions.length > 0 || data?.cards?.[thread]) && <Question key={questions.join('\n')} asks={questions} stuck={here.some(w => w.mark === 'stuck')} fix={here.filter(w => w.id === 'main').map(restart)[0]}>
+                {cardsOf(thread, questions)}
+              </Question>}
+            </>}
             draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={(text, files) => send(thread, text, { asks: questions.length ? here.flatMap(asked) : undefined, files })} retry={post} dismiss={dismiss} />
           {panelOpen && !covers && <Divider width={width} setWidth={setWidth} close={togglePanel} />}
           {panelOpen && <Panel key={`${thread} ${owner}`} phone={covers} thread={thread} name={name} mark={cur?.mark} view={panel.view} setView={view => setPanel(p => ({ ...p, view }))}

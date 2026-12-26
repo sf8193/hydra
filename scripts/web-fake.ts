@@ -76,6 +76,11 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   /** Every restart asked for. */
   const fixed: string[] = []
   const html = withHydras(await buildPage(), hydras)
+  /** POST /_fake/card?thread= opens a decision card; `acts` is every tap that arrived. */
+  const cards: Record<string, { id: string; question: string; options: { choice: string; label: string; pick?: true }[] }[]> = {}
+  const acts: string[] = []
+  let mergeAsked = false
+  let asks = 0
 
   const HOUR = 3_600_000
   const fleet = (): FleetResponse => {
@@ -154,6 +159,24 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       // A board of one session.
       if (route === 'POST /_fake/one') { sessions.splice(0, sessions.length, session('otter', '🦦', 'Fix the flaky relaunch test', 'working')); emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/board') { emit({ type: 'board' }); return Response.json({}) }
+      if (route === 'POST /_fake/card') {
+        cards[thread] = [{ id: `c${++asks}`, question: 'Merge today or wait until Monday?', options: [{ choice: 'a', label: 'Merge today', pick: true }, { choice: 'b', label: 'Wait until Monday' }] }]
+        emit({ type: 'board' })
+        return Response.json({})
+      }
+      // `POST /_fake/merge` puts a PR to merge on otter.
+      if (route === 'POST /_fake/merge') { mergeAsked = true; emit({ type: 'board' }); return Response.json({}) }
+      if (/^\/api\/chats\/web-otter\/merge$/.test(url.pathname)) return Response.json({ merges: [{ need: 'otter', url: relaunch, repo: 'o/r', number: 212, title: 'Fix the relaunch test', sha: 'a'.repeat(40), base: 'sf/first-part', mainBranch: 'main', state: 'OPEN', draft: false, conflict: false, failed: false, open: 2, additions: 41, deletions: 12, files: 3, about: 'The test waited on a real clock. It now waits on the fake one.\nNo change to what the app does.', checks: [{ name: 'unit tests', state: 'passed' }, { name: 'typecheck', state: 'passed' }, { name: 'browser', state: 'running' }] }] })
+      const tapped = /^\/api\/chats\/([^/]+)\/act$/.exec(url.pathname)
+      if (tapped) {
+        const { key, act } = await req.json() as { key: string; act: { choice: string } }
+        acts.push(`${key} ${act.choice}`)
+        // Taken, and the answer lost on the way back.
+        if (loseNext) { loseNext = false; return new Response('gateway timeout', { status: 504 }) }
+        delete cards[tapped[1]!]
+        emit({ type: 'board' })
+        return Response.json({})
+      }
       if (route === 'POST /_fake/fail') { failNext = true; return Response.json({}) }
       if (route === 'POST /_fake/lose') { loseNext = true; return Response.json({}) }
       if (route === 'POST /_fake/toolong') { tooLong = true; return Response.json({}) }
@@ -170,7 +193,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (Date.now() < downUntil) return new Response('down', { status: 503 })
       if (route === 'GET /api/board' && boardDelayMs) { const wait = boardDelayMs; boardDelayMs = 0; await Bun.sleep(wait) }
       if (route === 'GET /api/board' && broken) return Response.json({ of: 'another version' })
-      if (route === 'GET /api/board') return Response.json({ board: board(), threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch', ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
+      if (route === 'GET /api/board') return Response.json({ ...(mergeAsked && { merges: [{ thread: 'web-otter', need: 'otter', url: relaunch }] }), board: board(), cards, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch', ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
       const fix = /^\/api\/sessions\/([^/]+)\/fix$/.exec(url.pathname)
       if (fix) {
         const { shown } = await req.json() as FixRequest
@@ -294,7 +317,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       return res
     },
   })
-  return { posts, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
+  return { acts, posts, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
 }
 
 if (import.meta.main) console.log(`fake hydra on ${(await startFake(Number(process.env.FAKE_PORT ?? 7641))).url}`)

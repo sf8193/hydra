@@ -1,3 +1,5 @@
+/* A card's context keeps its lines. */
+.card p{white-space:pre-line}
 /* The Decisions tab: what the shared .split, .call and .rule rules leave out. */
 .call .said{display:flex;flex-direction:column;overflow-wrap:anywhere}
 .call .q,.call b{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
