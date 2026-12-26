@@ -311,11 +311,13 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
   test('leaves the scrollbar clear when a short chat fills', async () => {
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
+    // Force a classic 15 px scrollbar so the test does not depend on macOS AppleShowScrollBars (overlay scrollbars report width 0).
+    await js(`document.head.append(Object.assign(document.createElement('style'), { textContent: '.msgs::-webkit-scrollbar{width:15px}.msgs::-webkit-scrollbar-thumb{background:#888}' }))`)
     await js(`location.hash = '#/s/web-quiet'`)
     await until(`parseFloat(${log}?.style.getPropertyValue('--_dock')) > 0 && ${log}.getAttribute('aria-label').includes('session')`)
     await Bun.sleep(200)
     await js(`(() => { const tall = document.createElement('div'); tall.id = 'tall'; tall.style.cssText = 'height:2000px;flex:none'; ${log}.append(tall) })()`)
-    await Bun.sleep(200)
+    await until(`${log}.offsetWidth - ${log}.clientWidth === 15 && parseFloat(document.querySelector('.dock').style.right) === 15`)
     const hit = await js(`(() => { const r = ${log}.getBoundingClientRect(); return ${log}.contains(document.elementFromPoint(r.right - 4, r.bottom - 10)) })()`)
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
