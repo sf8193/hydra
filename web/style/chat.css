@@ -22,3 +22,21 @@
 .tx .chip:hover{border-color:var(--border-control)}
 .tx .chip .state{margin-left:7px;white-space:nowrap;color:var(--text-muted);font-weight:var(--weight-regular)}.tx .chip .state.bad{color:var(--status-stuck-text);background:var(--status-stuck-fill);border-radius:calc(var(--radius)*.5);padding:0 5px}
 .tx a.who-link{text-decoration:none}.tx a.who-link code{color:var(--link);font-weight:var(--weight-strong)}.tx a.who-link:hover code{text-decoration:underline}
+
+/* Closer within a turn, wider where it passes from the operator to the sessions and back. */
+.app .msgs{gap:14px}
+.msgs>.m.mine+:not(.mine),.msgs>:not(.mine)+.m.mine{margin-top:14px}
+/* The copy button sits in that gap, and takes no tap while unseen. */
+@media(min-width:801px){.app .copy{height:18px;pointer-events:none}.app .m:hover>.copy,.app .copy:focus-visible,.app .tx .cardhead .copy{pointer-events:auto}}
+.m.waits .step{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.m.waits .for{font-variant-numeric:tabular-nums}
+.m.waits{max-width:100%}
+
+/* What arrives fades up, and folds open and close; nothing moves for someone who asked for no motion. A browser without the fold
+   properties opens them at once, as before. */
+@media(prefers-reduced-motion:no-preference){
+.m.fresh{animation:rise .16s ease-out}
+@keyframes rise{from{opacity:0;transform:translateY(5px)}}
+.msgs{interpolate-size:allow-keywords}
+.msgs details::details-content{height:0;overflow:clip;transition:height .16s ease-out,content-visibility .16s allow-discrete}
+.msgs details[open]::details-content{height:auto}
+}

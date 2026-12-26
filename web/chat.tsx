@@ -9,7 +9,7 @@ import { Copy } from './copy.js'
 import { markdown } from './markdown.js'
 import { useNewLine } from './seen.js'
 import { timeline, unshown, type Chat, type Entry, type Outgoing } from './store.js'
-import { Work } from './work.js'
+import { Now, Work } from './work.js'
 
 /** On a phone Return is a new line and the button sends: iOS holds Shift by itself where a sentence starts, so Return would do either. */
 const touch = () => matchMedia('(pointer: coarse)').matches
@@ -26,17 +26,24 @@ function Text({ text, refs = NO_REFS }: { text: string; refs?: ChatRefs }) {
 const gist = (text: string) => text.trim().split('\n')[0]!.replace(/[*_`#>]/g, '')
 
 /** `toggled`: opening a folded one changes where the end of the chat is. */
-function Message({ thread, e, toggled, refs }: { thread: string; e: Entry; toggled: () => void; refs: ChatRefs }) {
-  if ('notice' in e || e.latest) return <div class="m quiet"><Text text={e.text} refs={refs} /></div>
+/** `fresh`: it came while the chat was on screen, so it fades in. */
+function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry; toggled: () => void; refs: ChatRefs; fresh: boolean }) {
+  const came = fresh ? ' fresh' : ''
+  if ('notice' in e) return <div class={`m quiet${came}`}><Text text={e.text} refs={refs} /></div>
+  // The words a session leaves after its reply are a footnote: one line until asked for. One never sent is the answer, and stays open.
+  if (e.latest && !e.unsent) return <details class={`m quiet folded${came}`} onToggle={toggled}>
+    <summary><span class="gist">{gist(e.text)}</span></summary>
+    <Text text={e.text} refs={refs} />
+  </details>
   const who = e.from.who
   // What sessions tell each other is theirs to act on: the operator sees that it was said, and opens it to read.
-  if (e.from.who === 'other' && e.from.toSession) return <details class="m peer folded" onToggle={toggled}>
+  if (e.from.who === 'other' && e.from.toSession) return <details class={`m peer folded${came}`} onToggle={toggled}>
     <summary><span class="mute">from {e.from.name}</span> <span class="gist">{gist(e.text)}</span></summary>
     {e.text && <Text text={e.text} refs={refs} />}
     <Files thread={thread} message={e} />
     {e.text && <Copy text={e.text} />}
   </details>
-  return <div class={who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm'}>
+  return <div class={(who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm') + came}>
     <span class="vh">{who === 'operator' ? 'You: ' : who === 'session' ? 'Session: ' : ''}</span>
     {e.from.who === 'other' && <div class="mute sm">from {e.from.name}</div>}
     {e.text && <Text text={e.text} refs={refs} />}
@@ -67,6 +74,14 @@ export function ChatView({ refs = NO_REFS, solo, covered, name, thread, chat, ou
   /** The operator spoke last and nothing has answered: the seconds before a session's first words, which would otherwise look like nothing happening. */
   const newest = entries.at(-1)
   const waits = !chat?.ended && !sending.some(o => o.state === 'failed' || o.state === 'unsure') && (sending.length > 0 || (!!newest && 'from' in newest && newest.from.who === 'operator'))
+  /** The step under way, when the log says there is one. */
+  const running = chat?.activity.findLast(a => a.running)
+  // What arrives after the chat is drawn fades in: not what it was opened with, nor history read later, nor the operator's own words,
+  // which were on screen already as they were sent.
+  const newestSeen = useRef<string | undefined>(undefined)
+  const fresh = useRef(new Set<string>())
+  if (newestSeen.current !== undefined) for (const e of entries) if (e.at > newestSeen.current && !('from' in e && e.from.who === 'operator')) fresh.current.add(e.id)
+  if (chat?.loaded) newestSeen.current = entries.at(-1)?.at ?? ''
   const log = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
   /** The log's size as last seen, and its messages': a scroll that comes with a new one is the text reflowing, a picture taking its place or the question under it growing, not the reader. */
@@ -121,6 +136,8 @@ export function ChatView({ refs = NO_REFS, solo, covered, name, thread, chat, ou
     <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0}
       // A picture's width is known only once it loads, and what stood beside it can then move below.
       onLoadCapture={() => { if (log.current && atEnd.current) toEnd() }}
+      // A fold that opens smoothly has its height only now.
+      onTransitionEnd={() => log.current && here(log.current)}
       onScroll={e => {
         const el = e.currentTarget
         const reflowed = sizeOf(el) !== size.current
@@ -131,8 +148,8 @@ export function ChatView({ refs = NO_REFS, solo, covered, name, thread, chat, ou
       }}>
       {failed && <p role="alert" class="failed">Couldn't load this chat. <button class="btn" onClick={reload}>Try again</button></p>}
       {timeline(entries, chat?.activity ?? []).map(e => 'did' in e ? <Work key={e.id} a={e} toggled={() => log.current && here(log.current)} />
-        : <Fragment key={e.id}>{e.id === line && <div class="m new">New since you left</div>}<Message thread={thread} refs={refs} e={e} toggled={() => log.current && here(log.current)} /></Fragment>)}
-      {sending.map(o => <div key={o.key} class="m mine">
+        : <Fragment key={e.id}>{e.id === line && <div class="m new">New since you left</div>}<Message thread={thread} refs={refs} fresh={fresh.current.has(e.id)} e={e} toggled={() => log.current && here(log.current)} /></Fragment>)}
+      {sending.map(o => <div key={o.key} class={o.state === 'sending' ? 'm mine fresh' : 'm mine'}>
         {o.text && <Text text={o.text} />}
         {o.files?.map(f => <div class="file">{f.name}</div>)}
         {o.state === 'failed' || o.state === 'unsure'
@@ -141,7 +158,9 @@ export function ChatView({ refs = NO_REFS, solo, covered, name, thread, chat, ou
           </div>
           : <div class="mute sm">{o.state === 'waiting' && o.error ? <>Waiting for signal <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></> : o.state === 'sent' ? 'Sent' : 'Sending…'}</div>}
       </div>)}
-      {waits && <div class="m mute waits" role="status"><i class="live" data-s="working" />{name} is on it</div>}
+      {(waits || running) && <div class="m mute waits"><i class="live" data-s="working" /><span class="step">{running ? <Now name={name} a={running} /> : `${name} is on it`}</span></div>}
+      {/* A screen reader hears that work began, not each step and second of it. */}
+      <span class="vh" role="status">{waits || running ? `${name} is on it` : ''}</span>
     </div>
     {behind && <button class="btn newer" onClick={() => { toEnd(); focus() }}>New messages ↓</button>}
     {chat?.ended && <p class="else sm mute" role="status">This session has ended. Writing here brings it back, which can take a minute.</p>}
