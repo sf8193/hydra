@@ -654,7 +654,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
   }
   const focused = `document.activeElement === ${term}`
   /** What arrived, characters joined and named keys in brackets, once it has settled. */
-  const arrived = async () => { await Bun.sleep(1800); return fake.typedKeys.map(k => 'text' in k ? k.text : `<${k.key}>`).join('') }
+  const arrived = async () => { await Bun.sleep(1800); return fake.typedKeys.map(k => 'text' in k ? k.text : `<${k.key}>`.repeat(k.times ?? 1)).join('') }
   const terminal = async (name: string) => {
     await chat(name)
     if (!await js(`!!${panel}`)) await click('.ico.flip')
@@ -688,6 +688,15 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await js(`document.querySelector('.send textarea').value = ''; document.querySelector('.send textarea').dispatchEvent(new Event('input', { bubbles: true }))`)
     expect(thrown).toEqual([])
   }, 30_000)
+
+  // Guards: a held key falling behind, one request per press, or joining changing the order.
+  test('joins the presses of a held key, in order', async () => {
+    await terminal('otter')
+    await clickIn('.term pre')
+    for (const k of ['a', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter', 'ArrowDown', 'b']) await hit(k)
+    await arrived()
+    expect(fake.typedKeys.map(k => 'text' in k ? k.text : [k.key, k.times ?? 1])).toEqual(['a', ['Down', 3], ['Enter', 1], ['Down', 1], 'b'])
+  }, 20_000)
 
   // Guards: the click that takes focus also selecting text, and text that can no longer be selected to copy.
   test('selects nothing with the first press, and selects by dragging after', async () => {
