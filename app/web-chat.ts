@@ -21,6 +21,13 @@ export type ChatRecord = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'en
 /** The agent's own conversation a session was in, whichever engine ran it: a resumed session keeps it, under a new session id. */
 export const conversationOf = (r: Pick<ChatRecord, 'claudeSessionId' | 'codexThreadId'>) => r.claudeSessionId ?? r.codexThreadId
 
+/** Longer than a restart takes: a session brought back later was ended, and then brought back. */
+const RESTART_MS = 5 * 60_000
+
+/** Whether an ended record's session was started again right after, in the same chat. */
+export const cameBack = (records: readonly Pick<ChatRecord, 'sessionId' | 'tmuxName' | 'startedAt' | 'endedAt' | 'visitor'>[], ended: Pick<ChatRecord, 'sessionId' | 'tmuxName' | 'endedAt'>): boolean =>
+  records.some(r => !r.visitor && r.sessionId !== ended.sessionId && r.tmuxName === ended.tmuxName && r.startedAt >= ended.endedAt! && r.startedAt - ended.endedAt! < RESTART_MS)
+
 /** A resumed session is listed again under the same conversation, which is read once. */
 const oncePerConversation = (records: readonly ChatRecord[]): ChatRecord[] =>
   records.filter((r, i) => !conversationOf(r) || records.findIndex(o => conversationOf(o) === conversationOf(r)) === i)
@@ -83,7 +90,8 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
         supplied.add(m.id)
       }
     }
-    if (r.endedAt != null) notice(`end-${r.sessionId}`, r.endedAt, `${r.tmuxName} ${r.endedAs ?? 'ended'}`)
+    if (r.endedAt != null) notice(`end-${r.sessionId}`, r.endedAt, r.endedAs !== 'killed by hydra' ? `${r.tmuxName} ${r.endedAs ?? 'ended'}`
+      : cameBack(records, r) ? `${r.tmuxName} restarted` : `hydra ended ${r.tmuxName}`)
   }
   // Only the word of a session that is in the chat now: its engine's on when the turn ended, its engine's or its log's on why.
   // Every such record, not one a conversation: a resumed one is read under the ended record before it.

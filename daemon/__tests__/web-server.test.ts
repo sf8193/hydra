@@ -191,6 +191,12 @@ test('a chat says which history it cannot show, and how its sessions ended', () 
   // Guards: an ended session whose log was read called gone.
   const read = chatOf(thread, [{ ...record('acorn'), endedAt: at(2), endedAs: 'handed off' }, record('new')], () => ({ chat: () => ({ messages: [], edits: [], deletes: [] }) }))
   expect(read.notices.map(n => n.text)).toEqual(['acorn handed off'])
+  // Guards: "killed by hydra" shown to a person, or a session that was only restarted said to have ended.
+  const hydras = { ...record('acorn'), endedAt: at(2), endedAs: 'killed by hydra' as const }
+  const ends = (...after: ReturnType<typeof record>[]) => chatOf(thread, [hydras, ...after], () => ({ chat: () => ({ messages: [], edits: [], deletes: [] }) })).notices.map(n => n.text)
+  expect(ends({ ...record('acorn'), sessionId: 'again', startedAt: at(2) })).toEqual(['acorn restarted'])
+  expect(ends({ ...record('acorn'), sessionId: 'days later', startedAt: at(2) + 86_400_000 })).toEqual(['hydra ended acorn'])
+  expect(ends()).toEqual(['hydra ended acorn'])
   // Guards: an interrupted or unanswered turn left saying it works, because only its engine knows it ended.
   const ended = chatOf(thread, [record('a', 'codex')], () => ({ chat: () => null, turnEndedAt: () => at(5) }))
   expect(ended.stopped).toEqual({ at: new Date(at(5)).toISOString() })
