@@ -57,14 +57,13 @@ export function usePanel(thread: string | undefined, { choice, setChoice, width,
   }
 }
 
-export function Session({ place, thread, live, outbox, send, retry, dismiss, panel, sessions, known, restart, cards, draft, setDraft, open, questions }: {
+export function Session({ place, thread, live, outbox, send, panel, sessions, known, restart, cards, draft, setDraft, open, questions }: {
   /** Whose session, where the page shows another hydra. */
   place: string
   thread: string
   live: ReturnType<typeof useLive>
-  outbox: Outgoing[]
+  outbox: ReturnType<typeof useOutbox>
   send: (text: string, about: Pick<Outgoing, 'asks' | 'command' | 'files'>) => void
-  retry: ReturnType<typeof useOutbox>['retry']; dismiss: ReturnType<typeof useOutbox>['dismiss']
   panel: ReturnType<typeof usePanel>
   /** The phone's list of sessions, which covers the chat. */
   sessions: { open: boolean; show: () => void }
@@ -96,15 +95,15 @@ export function Session({ place, thread, live, outbox, send, retry, dismiss, pan
       // Not while the page may be behind: a command to an ended session would bring it back.
       command={owner && !lost && live.fresh && !board?.crashed(owner) && !main && chat?.loaded && !chat.ended ? text => { panel.uncover(); send(text, { command: true }) } : undefined} />
     <div class={panel.width ? 'cols sized' : 'cols'} style={{ '--_work': `${panel.width}px` }}>
-      <ChatView key={thread} solo={!panel.open} covered={sessions.open || (panel.open && panel.covers)} name={name} thread={thread} chat={chat} outbox={outbox} failed={live.unread === thread && !lost} reload={() => live.loadChat(thread)}
+      <ChatView key={thread} solo={!panel.open} covered={sessions.open || (panel.open && panel.covers)} name={name} thread={thread} chat={chat} outbox={outbox.all} failed={live.failedChat === thread && !lost} reload={() => live.loadChat(thread)}
         question={<>
           {!lost && live.fresh && chat?.working && <Interrupt key={chat.working} thread={thread} session={chat.working} name={name} />}
-          <div class="tapped"><Held thread={thread} outbox={outbox} undo={dismiss} chat /></div>
+          <div class="tapped"><Held thread={thread} outbox={outbox.all} undo={outbox.dismiss} chat /></div>
           {(asks.length > 0 || data?.cards?.[thread]) && <Question key={asks.join('\n')} asks={asks} stuck={needs.some(w => w.mark === 'stuck')} fix={needs.filter(w => w.id === 'main').map(restart)[0]}>
             {cards(asks)}
           </Question>}
         </>}
-        draft={draft} setDraft={setDraft} send={(text, files) => send(text, { asks: asks.length ? needs.flatMap(w => w.answers) : undefined, files })} retry={retry} dismiss={dismiss} />
+        draft={draft} setDraft={setDraft} send={(text, files) => send(text, { asks: asks.length ? needs.flatMap(w => w.answers) : undefined, files })} retry={outbox.retry} dismiss={outbox.dismiss} />
       {panel.open && !panel.covers && <Divider width={panel.width} setWidth={panel.setWidth} close={panel.toggle} />}
       {panel.open && <Panel key={`${thread} ${owner}`} phone={panel.covers} thread={thread} name={name} mark={row?.mark} view={panel.view} setView={panel.setView}
         board={data} kids={row ? board!.kidsOf(row) : []} open={open} />}
