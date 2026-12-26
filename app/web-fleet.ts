@@ -4,7 +4,7 @@
 import { readFileSync } from 'fs'
 import { listWatches } from '../connectors/github/pr-watch.js'
 import { STATE_DIR } from '../infra/config.js'
-import { standingProgress } from '../infra/home-status.js'
+import { standingProgress, turnSeenOf } from '../infra/home-status.js'
 import { readDaemonState } from '../infra/job-files.js'
 import { schedulesAreSource } from '../infra/schedule-source.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
@@ -48,7 +48,7 @@ const threadOf = (sessionId: string, logged: string): string => {
 }
 
 /** When the session stopped, as hydra's history has it; undefined while it runs. */
-function until(e: ProgressEntry): number | 'unknown' | undefined {
+function stoppedAt(e: ProgressEntry): number | 'unknown' | undefined {
   const live = registry.get(e.session_id)
   if (live && !live.deadAt) return undefined
   return threadRegistry.get(e.thread_id)?.sessionHistory.find(h => h.sessionId === e.session_id)?.endedAt ?? 'unknown'
@@ -58,7 +58,7 @@ function until(e: ProgressEntry): number | 'unknown' | undefined {
 function heldTurns(): ProgressEntry[] {
   return [...registry.values()].flatMap(s => {
     const p = s.deadAt ? undefined : standingProgress(s)
-    return p?.holder ? [{ ts: new Date(Math.max(p.turnSeen ?? p.at, s.createdAt)).toISOString(), session: s.tmuxName, session_id: s.sessionId, thread_id: s.threadId, key: s.tmuxName, turn: true as const, holder: { to: p.holder } }] : []
+    return p?.holder ? [{ ts: new Date(Math.max(turnSeenOf(p), s.createdAt)).toISOString(), session: s.tmuxName, session_id: s.sessionId, thread_id: s.threadId, key: s.tmuxName, turn: true as const, holder: { to: p.holder } }] : []
   })
 }
 
@@ -77,7 +77,7 @@ export function fleetNow(): FleetResponse {
   const now = nowMs()
   const midnight = nowDate()
   midnight.setHours(0, 0, 0, 0)
-  const { from, lanes } = lanesOf([...progressSince(now - CARRY_DAYS * DAY_MS, now), ...heldTurns()], midnight.getTime(), now, until)
+  const { from, lanes } = lanesOf([...progressSince(now - CARRY_DAYS * DAY_MS, now), ...heldTurns()], midnight.getTime(), now, stoppedAt)
   const prs = new Map<string, FleetResponse['prs'][number]>()
   for (const w of listWatches()) {
     // A watch that only waits for the close never learns the checks.
@@ -104,7 +104,7 @@ export function changesSince(from: number): SinceResponse {
   if (start < now) {
     for (const e of progressSince(start, now)) note(e.session, threadOf(e.session_id, e.thread_id), Date.parse(e.ts), e.move?.to, e.answered ? 'answered' : '')
     // A start, an end and a new "in flight" line alone write nothing to the log.
-    for (const s of registry.values()) note(s.tmuxName, threadOf(s.sessionId, s.threadId), Math.max(s.createdAt, s.progress?.at ?? 0), s.progress?.inFlight, s.createdAt > start ? 'started' : '')
+    for (const s of registry.values()) note(s.tmuxName, threadOf(s.sessionId, s.threadId), Math.max(s.createdAt, s.progress?.at ?? 0), s.progress?.inFlight || s.progress?.next, s.createdAt > start ? 'started' : '')
     for (const t of threadRegistry.values()) for (const h of t.sessionHistory) if (h.endedAt) note(h.tmuxName, threadOf(h.sessionId, t.threadId), h.endedAt, '', h.endedAs === 'died from crash' ? 'crashed' : h.endedAs ?? 'ended')
   }
   // A name with nothing to say of it says nothing changed, so it is left out.

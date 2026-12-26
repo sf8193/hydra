@@ -31,9 +31,9 @@ const LEAST_MS = 60_000
 
 /**
  * Each session's turns between `start` and `now`, the most waited-on first. `entries` may reach back before `start`, to say
- * whose turn it already was. `until` says when a session stopped: undefined while it runs; `'unknown'` ends it at its last line.
+ * whose turn it already was. `stoppedAt` says when a session stopped: undefined while it runs; `'unknown'` ends it at its last line.
  */
-export function lanesOf(entries: readonly ProgressEntry[], start: number, now: number, until: (e: ProgressEntry) => number | 'unknown' | undefined): { from: number; lanes: Lane[] } {
+export function lanesOf(entries: readonly ProgressEntry[], start: number, now: number, stoppedAt: (e: ProgressEntry) => number | 'unknown' | undefined): { from: number; lanes: Lane[] } {
   const bySession = new Map<string, ProgressEntry[]>()
   for (const e of entries) {
     if (!e.turn) continue
@@ -45,7 +45,7 @@ export function lanesOf(entries: readonly ProgressEntry[], start: number, now: n
     const lines = list.map(e => ({ e, at: Date.parse(e.ts) })).filter(l => l.at <= now).sort((a, b) => a.at - b.at)
     const last = lines.at(-1)
     if (!last) return []
-    const stopped = until(last.e)
+    const stopped = stoppedAt(last.e)
     const end = Math.min(now, stopped === 'unknown' ? last.at : stopped ?? now)
     const segments: Segment[] = []
     let state: Turn | undefined, since = 0

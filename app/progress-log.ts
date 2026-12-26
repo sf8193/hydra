@@ -3,7 +3,7 @@
 // Bound at daemon boot in `app/bind.ts` (no work at import).
 
 import { on } from '../infra/event-bus.js'
-import { standingProgress } from '../infra/home-status.js'
+import { standingProgress, turnSeenOf } from '../infra/home-status.js'
 import { recordProgressChanges } from '../infra/progress-log.js'
 import { authorityId, registry, type SessionInfo } from '../sessions/registry.js'
 import { occupied } from '../sessions/occupancy.js'
@@ -46,7 +46,7 @@ function onOperatorAnswered(ev: { sessionId: string; tmuxName: string; threadId:
   const forRefs = followersFor({ sessionId: ev.sessionId, name: ev.tmuxName })
   const info = registry.get(ev.sessionId), p = info?.progress
   // Not before the session existed: a resume carries its predecessor's progress.
-  const askedAt = p && Math.max(p.turnSeen ?? p.at, info.createdAt)
+  const askedAt = p && Math.max(turnSeenOf(p), info.createdAt)
   const change = { ...answeredChange(ev.tmuxName, { asks: ev.asks, message: ev.message, askedAt }), ...(forRefs.length ? { for: forRefs } : {}) }
   recordProgressChanges({ session: ev.tmuxName, sessionId: ev.sessionId, threadId: ev.threadId }, [change], ev.at)
 }
