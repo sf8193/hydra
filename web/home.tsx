@@ -9,7 +9,7 @@ import { SinceYouLeft, type useAway } from './away.js'
 import { KEYS_HINT } from './finder.js'
 import { PrLinks } from './links.js'
 import { useSearch, type Ended } from './search.js'
-import { doing, type Row, type Waiting } from './tree.js'
+import { doing, FILTERS, passes, withParents, type Filter, type Row, type Waiting } from './tree.js'
 import { ago } from './age.js'
 
 const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
@@ -39,8 +39,16 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
   const [peek, setPeek] = useState<string>()
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string>()
-  const { query, rows: matches, rowless: owedRows, ended } = useSearch(task, every, rowless, search)
-  const shown = query ? matches : rows
+  const [filter, setFilter] = useState<Filter>('all')
+  const { query, rows: matches, rowless: found, ended: endedFound } = useSearch(task, every, rowless, search)
+  const filtered = filter !== 'all'
+  /** Not the tree as folded: what was typed or picked can be under a fold. */
+  const listed = query || filtered
+  const match = new Set(matches)
+  const shown = filtered ? withParents(every, r => match.has(r) && passes(filter, r.mark, !!r.need)) : query ? matches : rows
+  const owedRows = found.filter(w => passes(filter, w.mark, true))
+  // An ended session is under no filter.
+  const ended = filtered ? [] : endedFound
 
   /** A row's fold-out button. */
   const chevron = (id: string, name: string) => <button class="chev" aria-expanded={peek === id} aria-label={`${peek === id ? 'Hide' : 'Show'} details for ${name}`} onClick={() => setPeek(peek === id ? undefined : id)}>
@@ -66,17 +74,18 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
     <p role="status" class="sm mute">{starting ? 'Starting…' : ''}</p>
     {error && <p role="alert" class="failed">{error}</p>}
     {!query && <SinceYouLeft away={away} />}
+    {every.length > 0 && <div class="filters sm" role="group" aria-label="Show">{FILTERS.map(([id, label]) => <button key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}</div>}
     <div class="heads sm mute" aria-hidden="true"><span>Session</span><span>Working on</span><span>Needs you</span></div>
     <div class="list">
       {shown.map(r => {
         const { s } = r
         const under = r.hiddenNeeds ? `${r.hiddenNeeds} under it need${r.hiddenNeeds === 1 ? 's' : ''} you` : ''
         const need = [r.need, under].filter(Boolean).join(' · ')
-        return <div class="item" key={s.sessionId} style={`--_depth:${query ? 0 : r.depth}`}>
-          {!query && r.guides.map(g => <i class={GUIDE[g.kind]} style={`--_col:${g.col}`} />)}
+        return <div class="item" key={s.sessionId} style={`--_depth:${query && !filtered ? 0 : r.depth}`}>
+          {!listed && r.guides.map(g => <i class={GUIDE[g.kind]} style={`--_col:${g.col}`} />)}
           <div class="line">
             <span class="tog">
-              {!query && r.kids > 0 && <button aria-expanded={!folded.has(s.sessionId)} aria-label={`${folded.has(s.sessionId) ? 'Show' : 'Hide'} sessions under ${s.name}`} onClick={() => fold(r)}>
+              {!listed && r.kids > 0 && <button aria-expanded={!folded.has(s.sessionId)} aria-label={`${folded.has(s.sessionId) ? 'Show' : 'Hide'} sessions under ${s.name}`} onClick={() => fold(r)}>
                 <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" class={folded.has(s.sessionId) ? 'shut' : ''}>{FOLD}</svg>
               </button>}
             </span>
@@ -113,9 +122,9 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
         {peek === w.id && <div class="peek"><div class="pk">{w.asks.map(a => <p>{a}</p>)}{controls(w)}</div></div>}
       </div>
     })}
-    {!query && unread && !every.length && !rowless.length && !unread.longIdle.length && <p class="mute none">No sessions yet. Type a task above and press Enter to start one.</p>}
-    {!query && !!unread?.longIdle.length && <p class="mute sm none">Idle over a day: {unread.longIdle.map(s => s.name).join(', ')}</p>}
-    {!query && !!unread?.more && <p class="mute sm none">{unread.more} more sessions are not shown.</p>}
+    {!listed && unread && !every.length && !rowless.length && !unread.longIdle.length && <p class="mute none">No sessions yet. Type a task above and press Enter to start one.</p>}
+    {!listed && !!unread?.longIdle.length && <p class="mute sm none">Idle over a day: {unread.longIdle.map(s => s.name).join(', ')}</p>}
+    {!listed && !!unread?.more && <p class="mute sm none">{unread.more} more sessions are not shown.</p>}
     {ended && 'error' in ended
       ? <p class="failed none" role="alert">Couldn't search ended sessions: {ended.error}</p>
       : !!ended?.length && <section aria-label="Ended sessions">
@@ -127,7 +136,8 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
           <span class="mute age sm">{ago(e.endedAt)}</span>
         </button><span class="chev" aria-hidden="true" /></div></div>)}
       </section>}
-    {query && !shown.length && Array.isArray(ended) && !ended.length && <p class="mute none">No session matches. Press Enter to start this as a new one.</p>}
+    {filtered && !shown.length && !owedRows.length && <p class="mute none" role="status">No session{query ? ' matching that' : ''} {filter === 'you' ? 'needs you' : `is ${filter}`}.</p>}
+    {query && !filtered && !shown.length && Array.isArray(ended) && !ended.length && <p class="mute none">No session matches. Press Enter to start this as a new one.</p>}
     {!query && alerts.link}
   </div>
 }

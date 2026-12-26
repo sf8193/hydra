@@ -27,6 +27,7 @@ import { Panel, type View } from './panel.js'
 import { Question } from './question.js'
 import { Divider } from './divider.js'
 import { Fleet } from './fleet.js'
+import { tabIcon } from './tab-icon.js'
 import { Settings } from './settings.js'
 import { apply, finishLoad, kept, waits, settle, startLoad, type Chats, type Outgoing } from './store.js'
 import { deviceKey, useStored } from './stored.js'
@@ -102,6 +103,7 @@ function Page() {
   useEffect(() => {
     if (!Object.values(facts).some(f => f.fresh)) return
     document.title = total ? `(${total}) hydra` : 'hydra'
+    tabIcon(total > 0)
     void (navigator as { setAppBadge?: (n: number) => Promise<void> }).setAppBadge?.(total)?.catch(() => {})
   }, [facts])
   const choice = <Switch hydras={hydras.filter(h => h.home || h === current || facts[h.name]?.known)} facts={facts} current={current} />
@@ -474,6 +476,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   ] : []
 
   const tab = 'tab' in route ? route.tab : undefined
+  const command = thread && owner && !lost && fresh && !crashed.has(owner) && thread !== main && chats[thread]?.loaded && !chats[thread].ended ? (text: string) => { setOver(undefined); send(thread, text, { command: true }) } : undefined
   const dismiss = (o: Outgoing) => {
     setOutbox(all => all.filter(x => x.key !== o.key))
     // Hydra may hold a tap whose answer was lost, so the page reads what stands.
@@ -503,7 +506,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
           panel={{ open: panelOpen, covers, toggle: togglePanel }}
           // Where the panel lies over the chat, it closes to show what became of the command.
           // Not while the page may be behind: a command to an ended session would bring it back.
-          command={owner && !lost && fresh && !crashed.has(owner) && thread !== main && chats[thread]?.loaded && !chats[thread].ended ? text => { setOver(undefined); send(thread, text, { command: true }) } : undefined} />
+          command={command} />
         <div class={width ? 'cols sized' : 'cols'} style={{ '--_work': `${width}px` }}>
           <ChatView key={thread} solo={!panelOpen} covered={drawer.open || (panelOpen && covers)} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread && !lost} reload={() => loadChat(thread)}
             question={<>
@@ -515,7 +518,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
             draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={(text, files) => send(thread, text, { asks: questions.length ? here.flatMap(asked) : undefined, files })} retry={post} dismiss={dismiss} />
           {panelOpen && !covers && <Divider width={width} setWidth={setWidth} close={togglePanel} />}
           {panelOpen && <Panel key={`${thread} ${owner}`} phone={covers} thread={thread} name={name} mark={cur?.mark} view={panel.view} setView={view => setPanel(p => ({ ...p, view }))}
-            board={data} kids={all.filter(r => cur && r.parent === cur.s)} open={openRow} />}
+            board={data} kids={all.filter(r => cur && r.parent === cur.s)} open={openRow} handOff={command && (() => command('handoff'))} />}
         </div>
       </div>
       : tab === 'settings' ? <Settings alerts={alerts.phone} on={!!alerts.subscribed} working={all.filter(r => r.mark === 'working').length} />

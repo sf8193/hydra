@@ -9,12 +9,14 @@ export type Turn = 'working' | 'you' | 'others'
 export type Segment = { state: Turn; from: number; to: number }   // ms
 export type Lane = { name: string; sessionId: string; thread: string; segments: Segment[]; waitedMs: number }
 
+export type Watching = { name: string; emoji: string; thread: string }
+
 /** GET /api/fleet */
 export type FleetResponse = {
   /** The day drawn, ms: from the hour of its first declared turn to now. */
   from: number; to: number
   lanes: (Lane & { emoji: string })[]
-  prs: { number: number; repo: string; title?: string; url: string; check: CheckStatusType }[]
+  prs: { number: number; repo: string; title?: string; url: string; check: CheckStatusType; /** The sessions watching it, each by the chat it is in. */ by: Watching[] }[]
   /** `resets`: an ISO time, or the terminal footer's own words. Absent when hydra was not told. */
   limits: { label: string; percent: number; resets?: string; at: number }[]
   coming: { name: string; at: number }[]

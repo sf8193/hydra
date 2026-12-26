@@ -2,8 +2,8 @@
 // Main keeps no progress, so it is in neither.
 
 import { readFileSync } from 'fs'
-import { listWatches } from '../connectors/github/pr-watch.js'
-import { STATE_DIR } from '../infra/config.js'
+import { listWatches, watchedBy, type WatchEntry } from '../connectors/github/pr-watch.js'
+import { DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
 import { standingProgress, turnSeenOf } from '../infra/home-status.js'
 import { readDaemonState } from '../infra/job-files.js'
 import { schedulesAreSource } from '../infra/schedule-source.js'
@@ -20,7 +20,7 @@ import { DAY_MS, dayOf } from '../shared/day-files.js'
 import { parseProgressEntry, progressDayFile, type ProgressEntry } from '../shared/progress-log.js'
 import { jobsFromSchedules } from '../shared/schedules.js'
 import { oneLine } from '../shared/untrusted-text.js'
-import { lanesOf, type FleetResponse, type SinceResponse } from '../shared/web-fleet.js'
+import { lanesOf, type FleetResponse, type SinceResponse, type Watching } from '../shared/web-fleet.js'
 import { currentUsage } from './usage-alerts.js'
 
 /** How far back a turn still held today is looked for. */
@@ -75,6 +75,12 @@ function clockJobs(): Job[] {
   return []
 }
 
+/** The running sessions a watch delivers to. */
+const watchers = (w: WatchEntry): Watching[] => w.to === 'main'
+  ? [{ name: 'main', emoji: emojiOfName('main'), thread: DEFAULT_SESSION_CHANNEL }]
+  : [...registry.values()].filter(s => occupied(occupancy(s)) && watchedBy(w, s))
+    .map(s => ({ name: s.tmuxName, emoji: emojiOfName(s.tmuxName), thread: routeThreadId(s) ?? s.threadId }))
+
 export function fleetNow(): FleetResponse {
   const now = nowMs()
   const midnight = nowDate()
@@ -83,8 +89,9 @@ export function fleetNow(): FleetResponse {
   const prs = new Map<string, FleetResponse['prs'][number]>()
   for (const w of listWatches()) {
     // A watch that only waits for the close never learns the checks.
-    const known = prs.get(w.prUrl)?.check
-    prs.set(w.prUrl, { number: w.prNumber, repo: w.repo, ...(w.title && { title: w.title }), url: w.prUrl, check: w.lastCheckStatus === 'unknown' ? known ?? 'unknown' : w.lastCheckStatus })
+    const known = prs.get(w.prUrl)
+    const by = [...new Map([...known?.by ?? [], ...watchers(w)].map(s => [s.name, s])).values()]
+    prs.set(w.prUrl, { number: w.prNumber, repo: w.repo, ...(w.title && { title: w.title }), url: w.prUrl, check: w.lastCheckStatus === 'unknown' ? known?.check ?? 'unknown' : w.lastCheckStatus, by })
   }
   const coming = clockJobs()
     .flatMap(j => { const next = j.paused ? undefined : nextSlot(j.schedule, nowDate(), j.timezone); return next ? [{ name: j.name, at: next.at.getTime() }] : [] })

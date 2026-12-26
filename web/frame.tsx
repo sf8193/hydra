@@ -2,6 +2,7 @@
 
 import type { ComponentChildren, Ref } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { ago } from './age.js'
 import { PrStates } from './links.js'
 import type { Row } from './tree.js'
 
@@ -94,6 +95,16 @@ function Menu({ name, command }: { name: string; command: (text: string) => void
   </div>
 }
 
+/** How long the step named beside it has run: drawn again each minute, alone. */
+function For({ since }: { since: number | undefined }) {
+  const [, tick] = useState(0)
+  useEffect(() => {
+    const again = setInterval(() => tick(n => n + 1), 60_000)
+    return () => clearInterval(again)
+  }, [])
+  return since === undefined ? null : <span class="mute sm">· {ago(new Date(since).toISOString())}</span>
+}
+
 export function SessionHeader({ place, name, emoji, title, cur, kin, others, open, show, questions, panel, command }: {
   /** Whose session, where the page shows another hydra: two can both have a main. */
   place: string
@@ -119,7 +130,7 @@ export function SessionHeader({ place, name, emoji, title, cur, kin, others, ope
       </div>
     </div>
     <div class="hr">
-      {cur && <div class="next"><span class="st"><i class="dot" data-s={cur.mark} />{cur.status}</span>{now && <span class="mute sm" title={now}>Now: {now}</span>}</div>}
+      {cur && <div class="next"><span class="st"><i class="dot" data-s={cur.mark} />{cur.status}</span>{now && <span class="step"><span class="mute sm" title={now}>Now: {now}</span><For since={cur.s.progress!.inFlightSeen} /></span>}</div>}
       <button class="ico flip" aria-label={panel.open ? 'Close panel' : 'Open panel'} aria-pressed={panel.open} onClick={panel.toggle}>
         <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d={panel.open && panel.covers ? 'M4.5 4.5l9 9M13.5 4.5l-9 9' : 'M2.5 3.5h13v11h-13zM11 3.5v11'} fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
       </button>

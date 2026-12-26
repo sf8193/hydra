@@ -55,9 +55,12 @@ export function Fleet() {
     </div>)}
     <div class="trio">
       {prs.length > 0 && <section><h2>Pull requests</h2>
-        {prs.map(p => <a class="pr" key={p.url} href={p.url} target="_blank" rel="noreferrer noopener">
-          <b>{p.number}</b><span>{p.title ?? p.repo}</span><span class="mute sm">{[p.repo, CHECK_WORDS[p.check]].filter(Boolean).join(' · ')}</span>
-        </a>)}
+        {prs.map(p => <div class="watched" key={p.url}>
+          <a class="pr" href={p.url} target="_blank" rel="noreferrer noopener">
+            <b>{p.number}</b><span>{p.title ?? p.repo}</span><span class="mute sm">{[p.repo, CHECK_WORDS[p.check]].filter(Boolean).join(' · ')}</span>
+          </a>
+          {p.by.length > 0 && <div class="by sm">{p.by.map(w => <button key={w.name} aria-label={`Chat with ${w.name}`} onClick={() => hydra.go(`/s/${encodeURIComponent(w.thread)}`)}><span aria-hidden="true">{w.emoji}</span> {w.name}</button>)}</div>}
+        </div>)}
       </section>}
       {limits.length > 0 && <section><h2>Usage limits</h2>
         {limits.map(l => <div class="lim" key={l.label}>

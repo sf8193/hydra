@@ -1207,6 +1207,19 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await shown()).toBe('a.png')
   }, 20_000)
 
+  // Guards: a session that needs the operator missing from Needs you, its parent folded or no row holding it.
+  test('filters Home to what needs the operator, folded or not', async () => {
+    await fresh('#/home')
+    await until(`!!document.querySelector('.filters')`)
+    await click('[aria-label="Hide sessions under lead"]')
+    const names = `[...document.querySelectorAll('.item .nm b')].map(b => b.textContent)`
+    await click('.filters button', 'Needs you')
+    await until(`!${names}.includes('pixel')`)
+    expect(await js(names)).toEqual(expect.arrayContaining(['lead', 'otter', 'sparrow', 'birch']))
+    await click('.filters button', 'All')
+    await click('[aria-label="Show sessions under lead"]')
+  }, 20_000)
+
   // Guards: every button on a phone's chat dead until the app is restarted. iOS leaves the page scrolled once its keyboard is gone, and
   // judges taps by that. Chrome has no such keyboard, so the page is made tall and scrolled by hand.
   test('a phone chat puts a page left scrolled back once nothing is typed in, and leaves it while there is', async () => {
