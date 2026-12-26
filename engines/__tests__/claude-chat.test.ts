@@ -91,13 +91,13 @@ describe('claude chat', () => {
     expect(read(idle(operator, 'q'), quiet, nudge, say).messages.map(m => m.id)).toEqual(['1'])
   })
 
-  // Guards: what main does for one chat listed as its work in another, or progress hydra refused counted.
+  // Guards: what main does for one chat listed as its work in another, progress hydra refused counted, or words that differ from the ones hydra keeps, which lists the step twice.
   it('takes progress only from the chat it was said in, and only what hydra took', () => {
     const progress = (in_flight: string) => ({ progress: { in_flight, next: '', needs_you: [], holder: 'me' } })
     const from = (chat: string, id: string) => idle(`message_id="${id}" user="ann" user_id="77" operator="true"`, 'go').replaceAll('chat_id=\\"9\\"', `chat_id=\\"${chat}\\"`)
     const lines = [
       from('9', '1'), call('a', 'set_progress', { chat_id: undefined, ...progress('mine, by the turn') }), result('a', 'ok'),
-      call('b', 'reply', { text: 'x', ...progress('mine') }), result('b', 'sent (id: 5)'),
+      call('b', 'reply', { text: 'x', ...progress('mine,\non two lines') }), result('b', 'sent (id: 5)'),
       call('c', 'reply', { text: 'x', ...progress('refused') }), result('c', 'no', true),
       call('g', 'reply', { text: 'x', ...progress('no holder') }), result('g', `sent (id: 8)\n${PROGRESS_IGNORED} holder is required`),
       call('d', 'reply', { text: 'x', progress: null }), result('d', 'sent (id: 6)'),
@@ -105,7 +105,7 @@ describe('claude chat', () => {
       call('f', 'reply', { chat_id: '8', text: 'x', ...progress('theirs') }), result('f', 'sent (id: 7)'),
     ]
     for (const own of [true, false]) expect(chatFrom(lines, '9', own).said).toEqual([
-      { at: Date.parse(AT), doing: 'mine, by the turn' }, { at: Date.parse(AT), doing: 'mine' }])
+      { at: Date.parse(AT), doing: 'mine, by the turn' }, { at: Date.parse(AT), doing: 'mine, on two lines' }])
   })
 
   // Guards: a half-written line read as a message, or the whole log dropped for it.

@@ -1,12 +1,12 @@
+import type { CheckStatusType } from '../../shared/board-links.js'
 import { DEFAULT_WAKE_ON, WAKE_ON_VALUES, type WakeEvent } from '../../shared/constants.js'
 
 // CI check-status rollup, merge-conflict tracking, and wake/green-CI rules for PR watches.
 // Kept separate from connectors/github/pr-watch.ts so state transitions and formatting stay small and directly testable.
 
+export type { CheckStatusType }
 export { DEFAULT_WAKE_ON, WAKE_ON_VALUES, type WakeEvent }
 
-import type { CheckStatusType } from '../../shared/board-links.js'
-export type { CheckStatusType }
 
 const WAKE_LABELS: Record<WakeEvent, string> = {
   feedback: 'review feedback',

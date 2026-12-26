@@ -868,6 +868,12 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await Bun.sleep(300)
     await click('.flip')
     await until(`${after}?.includes('Behind the panel')`)
+    await click('.flip')
+    await until(`document.querySelector('.flip').ariaLabel === 'Close panel'`)
+    await click('.flip')
+    await until(`document.querySelector('.flip').ariaLabel === 'Open panel'`)
+    await Bun.sleep(150)
+    expect(await js(after)).toContain('Behind the panel')
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
     // Opened in a background tab, it has not been seen.
     await js(`location.hash = '#/home'`)

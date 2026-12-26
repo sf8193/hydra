@@ -68,7 +68,7 @@ export type PanelResponse = {
   links: { title: string; url: string; repo?: string; state?: string }[]
   /** What the chat's sessions said they were working on, oldest first, each from when it was first said (ms). A record, not a plan. `now`: the running session is on it. */
   steps: { text: string; at: number; now?: true }[]
-  /** What the running session said comes next, and whose turn that is; absent once the operator has answered it. */
+  /** What the running session said comes next, and whose turn that is; no holder once the operator has answered it. */
   next?: { text: string; holder?: OverviewHolder }
 }
 /** GET /api/chats/:thread/screen: the terminal as it is now, ANSI colour codes included. 404 { error } with no running session, 503 { error } when its terminal cannot be read. */
