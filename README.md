@@ -105,6 +105,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | Feature | Add it when | Until then |
 |---|---|---|
 | Gateway, operator and places (what `hydra init` writes) | always | — |
+| [Web app on a phone](#web-app-on-a-phone) (`hydra web phone`) | you want the web app away from this Mac | open it on this Mac |
 | [Linux watchdog](#linux-startup) (automatic with user systemd) | you want Hydra to recover after a crash | start it with `hydra up <platform>` |
 | A teammate in a place's `allow` ([ACCESS.md](ACCESS.md)) | they should drive sessions in that channel | 👍 the bot's "Stranger danger" prompt: that one person, in that one thread (they may still need to tag the bot) |
 | A session bound to a thread ([ACCESS.md](ACCESS.md#binding-a-session-to-a-thread)) | a session started elsewhere should follow a channel thread | — |
@@ -135,6 +136,18 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | What a thread shows of the sends between sessions (`[threads] session_notes`, [reference.md](docs/reference.md#configuration)) | you want to change the notes between sessions that your threads show | a line per question or result; sessions get each other's full messages either way (`"rolling"` keeps one message, `"off"` shows none) |
 | A connector app, router, `[[rules]]` and `[guard]` ([slack.md](docs/slack.md#which-setup-do-you-want)) | people other than you tag a bot and need a session picked for them | the gateway alone |
 | Latest status (`[threads] latest_status`, [reference.md](docs/reference.md#configuration)) | you want a session's unposted text shown in its thread (`[threads] latest_status = true`) | off by default. On: a silent "Latest from" message in threads only you can talk in (Discord), skipped on timer turns and repeated text; anyone who can view the channel can read it |
+
+## Web app on a phone
+
+The web app listens on this Mac only. To open it from a phone over Tailscale, give hydra.toml your login and the addresses of the devices that may come in:
+
+```toml
+[gateways.web]
+tailscale_login = "you@example.com"
+tailscale_devices = ["100.64.0.7", "fd7a:115c:a1e0::7"]   # a device has two addresses: list both
+```
+
+Restart hydra, then run `tailscale serve --bg 7434`. `hydra web phone` says what is still missing and lists your devices. Never point Serve at 7433, use `--tcp`, or turn on Funnel.
 
 ## Docs
 
