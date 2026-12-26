@@ -20,7 +20,8 @@ export function useDrawer(phone: boolean, where: string) {
   useEffect(() => {
     if (!open) return
     // Also closes a phone's keyboard without scrolling the page behind the drawer.
-    nav.current!.querySelector('button')!.focus({ preventScroll: true })
+    // The first one shown: a phone hides the desk's fold button.
+    Array.from(nav.current!.querySelectorAll('button')).find(b => b.offsetWidth)!.focus({ preventScroll: true })
     const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOn(undefined) } }
     document.addEventListener('keydown', escape, true)
     return () => {

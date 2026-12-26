@@ -17,7 +17,7 @@ import { recall, useStored } from './stored.js'
 import { useDrawer } from './drawer.js'
 import type { Ended } from './search.js'
 import { Finder } from './finder.js'
-import { MenuButton, Sidebar, Tabs, TABS } from './frame.js'
+import { MenuButton, Sidebar, TABS } from './frame.js'
 import { chatScreen, HOME, HYDRAS, HydraProvider, placeOf, type Hydra } from './hydra.js'
 import { useLive } from './live.js'
 import { Home } from './home.js'
@@ -197,10 +197,9 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
     {/* Picking the hydra already shown changes no screen, which is what shuts the panel. Opening the list of them picks none. */}
     <Sidebar hydras={<div onClick={e => { if ((e.target as Element).closest('[aria-pressed]')) drawer.hide() }}>{choice}</div>} rows={board?.starredFirst(stars, folded) ?? []} star={rowStar} folded={folded} fold={fold} slim={slim && !panel.covers} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : board?.rowOf(thread)?.s.sessionId}
       main={!!main} openMain={() => openThread(main!)} open={openRow}
-      views={{ current: tab, asks, open: openTab }} newTask={newTask} nav={drawer.nav} />
+      views={{ current: tab, asks, open: openTab, questions: toTurn }} newTask={newTask} nav={drawer.nav} />
     {drawer.open && <button class="scrim" aria-label="Close sessions" onClick={drawer.hide} />}
     <main class="main" inert={drawer.open}>
-      <Tabs current={tab} asks={asks} open={id => go(`/${id}`)} questions={toTurn} />
       {tab && <header class="top"><MenuButton show={drawer.show} asks={asks} questions={toTurn} /><span>{place}{TABS.find(t => t[0] === tab)?.[1] ?? 'Settings'}</span></header>}
       <p class="lost" role="status">{asOf ? `${lost ? 'Offline, as' : 'As'} of ${new Date(asOf).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : lost ? 'Connection lost. Reconnecting…' : ''}</p>
       {live.failed && !lost && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={loadBoard}>Try again</button></p>}
