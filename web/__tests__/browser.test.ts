@@ -641,6 +641,8 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect([await js(`!!document.querySelector('.divide')`), await wide('.work')]).toEqual([false, 390])
     await js(`localStorage.clear()`)
     await size(1100)
+    // The page hears of its new width a frame later. Left open here, the next spec could find this phone's panel still drawn, and lose it.
+    await cdp('Page.navigate', { url: 'about:blank' })
   }, 30_000)
 
   const hit = async (key: string, modifiers = 0) => {
