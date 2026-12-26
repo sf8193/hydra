@@ -1,6 +1,5 @@
 // The server behind the web page: the board, starting a session, writing to one, and live events. It listens on 127.0.0.1 only, on two
-// doors: any request from the operator's own machine is theirs (no login), and one forwarded from another device must name
-// this machine and carry their Tailscale login from a listed device. What the first must refuse is another website open in their browser.
+// doors (web-door.ts says who comes in by each).
 
 import { runPosts } from './protocol/run-posts.js'
 import type { PageLink } from '../gateways/gateway.js'
@@ -11,10 +10,10 @@ import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardResponse, ChatResponse, EndedResponse, PageEvent, PostRequest } from '../shared/web-api.js'
 import { CHAT_KEPT_DAYS, HEARD_MS, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import { areWaiting, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
-import { fileResponse, postRequest } from './web-files.js'
+import { throughDoor, type RemoteDoor, type Visitor } from './web-door.js'
+import { fileResponse, postRequest, uploadTo } from './web-files.js'
 import { homeBoardFor } from './dashboard.js'
 import { homeStatusAction } from '../infra/home-status.js'
-import { COPIES } from '../shared/web-hydras.js'
 import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
 import type { BoardSession, HomeBoard } from '../shared/home-board.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
@@ -120,75 +119,6 @@ const OPEN_WHILE_OFF: ReadonlySet<string> = new Set(['POST /api/settings/restart
 
 const refuse = (status: number, error: string): Response => Response.json({ error }, { status })
 
-/** The second door, where every request is from another device: who may pass, and what this machine is called. */
-export type RemoteDoor = { port: number; login: () => string | undefined; devices: () => readonly string[]; machine: () => Promise<string | undefined>
-  /** The other hydras' pages it also answers, by origin. */
-  pages: () => readonly string[]
-  /** The other hydras its own page shows, by name. */
-  hydras: Readonly<Record<string, string>> }
-
-/**
- * Why the door a request came in by does not take it, or undefined. The door decides what a request is, never what it says of itself:
- * another device can send any Host.
- */
-async function notHere(req: Request, remote: RemoteDoor | undefined): Promise<string | undefined> {
-  const host = (req.headers.get('host') ?? '').toLowerCase()
-  const name = host.replace(/:\d+$/, ''), wrong = `host "${host}" is not this machine`
-  if (!remote) {
-    // Serve adds these to all it forwards, so one pointed here by mistake gets nothing in, whatever Host it carries.
-    if ([...req.headers.keys()].some(k => k === 'x-forwarded-for' || k.startsWith('tailscale-'))) return 'this was forwarded from another device'
-    // A hostile page can point its own name at 127.0.0.1; the Host it then sends is still its own.
-    return name === 'localhost' || name === '127.0.0.1' ? undefined : wrong
-  }
-  const machine = await remote.machine()
-  if (!machine) return 'tailscale has not said what this machine is called'
-  if (name !== machine) return wrong
-  return mayEnter(req, remote)
-}
-
-/** Whether the operator's login and a listed device sent it; asked again for a stream that is still open. */
-function mayEnter(req: Request, remote: RemoteDoor): string | undefined {
-  // Serve sets both itself, replacing what a client sent; a tagged device gets no login.
-  const login = remote.login()?.toLowerCase()
-  if (!login || req.headers.get('tailscale-user-login')?.toLowerCase() !== login) return 'this hydra is not yours'
-  // A second address in the header matches no listed one.
-  return remote.devices().includes(req.headers.get('x-forwarded-for') ?? '') ? undefined : 'this device is not on the list'
-}
-
-/** Drops the page and what it read, of the other hydras it shows too, which a device off the list must not open again. What it never sent stays: those are the operator's words. */
-const NOT_YOURS = `<!doctype html><meta name="viewport" content="width=device-width"><p>This hydra isn't yours.</p><script>
-for (const k of Object.keys(localStorage)) if (${COPIES}.test(k)) localStorage.removeItem(k)
-self.caches?.keys().then(all => all.forEach(k => caches.delete(k)))
-</script>`
-
-/** A line for a refused device, at most once a minute each: it retries by itself, and a stranger can ask without end. */
-const REFUSAL_EVERY_MS = 60_000
-const refusedAt = new Map<string, number>()
-function noteRefusal(from: string, why: string): void {
-  if (nowMs() - (refusedAt.get(from) ?? -Infinity) < REFUSAL_EVERY_MS) return
-  if (refusedAt.size > 100) refusedAt.clear()   // only something on this Mac can make up addresses
-  refusedAt.set(from, nowMs())
-  process.stderr.write(`daemon: web: refused ${from.slice(0, 80)}: ${why.slice(0, 200)}\n`)
-}
-
-/** The chat a file is being sent to; undefined for any other request. */
-const uploadTo = (req: Request): string | undefined => req.method === 'POST' ? /^\/api\/chats\/([^/]+)\/files$/.exec(URL.parse(req.url)?.pathname ?? '')?.[1] : undefined
-
-/** The listed page of another hydra a request came from. It says nothing of whether its device may come in. */
-const otherPage = (req: Request, door: RemoteDoor | undefined): string | undefined => door?.pages().find(p => p === req.headers.get('origin'))
-
-/** Why a request is another website's doing, or undefined. No Origin (curl, an agent) is not a browser's cross-site write. `page`: a listed one it came from. */
-export function crossSite(req: Request, page?: string): string | undefined {
-  const host = req.headers.get('host') ?? ''
-  const origin = req.headers.get('origin')
-  if (origin !== null && origin !== page && origin.replace(/^https?:\/\//, '') !== host) return `origin "${origin}" is not this page`
-  if (req.method === 'GET') return undefined
-  // A form on another site can post text without asking first; it can post neither of these.
-  const takes = uploadTo(req) ? 'application/octet-stream' : 'application/json'
-  if (!req.headers.get('content-type')?.startsWith(takes)) return `a write takes ${takes}`
-  return undefined
-}
-
 /** The strings at `names` in a JSON body, each non-blank; undefined when the body is anything else. */
 async function fields<K extends string>(req: Request, ...names: K[]): Promise<Record<K, string> | undefined> {
   const body: unknown = await req.json().catch(() => undefined)
@@ -261,7 +191,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   page.setChatReader(chatIn)
   const spawns = new Map<string, ReturnType<typeof deps.spawn>>()
 
-  const events = (allowed?: () => boolean, device?: string | null): Response => {
+  const events = (allowed?: () => boolean, device?: string): Response => {
     let stream: ReadableStreamDefaultController<string>
     return new Response(new ReadableStream<string>({
       start(c) { stream = c; streams.add(c); if (allowed) stillAllowed.set(c, allowed); if (device) deviceOf.set(c, device); c.enqueue(': connected\n\n') },
@@ -269,30 +199,10 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     }, new CountQueuingStrategy({ highWaterMark: MAX_UNREAD_EVENTS })), { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } })
   }
 
-  /** Another hydra's page may read what it is told, a refusal too: it tells one that will not have this device from one that is asleep. */
-  async function answer(req: Request, door: RemoteDoor | undefined): Promise<Response> {
-    const page = otherPage(req, door)
-    const res = await answerTo(req, door, page)
-    if (page) { res.headers.set('access-control-allow-origin', page); res.headers.append('vary', 'origin') }
-    return res
-  }
-
-  async function answerTo(req: Request, door: RemoteDoor | undefined, from: string | undefined): Promise<Response> {
-    const html = door ? served.remote : served.local
-    const route = `${req.method} ${URL.parse(req.url)?.pathname ?? ''}`   // no Host, or a bad one, leaves no URL: checked all the same
-    // No refusal of the device, so it says nothing: the page holds what it has and tries again.
-    if (door && !await door.machine()) return new Response('tailscale has not said what this machine is called', { status: 503 })
-    // First, so the page, a read, a write and the event stream all pass it.
-    const stranger = await notHere(req, door)
-    if (stranger && door) noteRefusal(req.headers.get('x-forwarded-for') || 'an unnamed device', stranger)
-    if (stranger && door && route === 'GET /') return new Response(NOT_YOURS, { status: 403, headers: { 'content-type': 'text/html; charset=utf-8' } })
-    // A browser asks before another page's write. Only a listed page's is answered; this hydra's own never asks.
-    if (!stranger && from && req.method === 'OPTIONS') return new Response(null, { status: 204, headers: { 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '600' } })
-    const why = stranger ?? crossSite(req, from)
-    // `off`: this device may no longer come in, and the page clears what it kept.
-    if (why) return Response.json({ error: why, ...(stranger && door && { off: true }) }, { status: 403 })
-    if (door) {
-      const device = req.headers.get('x-forwarded-for')!
+  async function answer(req: Request, { device, from, mayStay }: Visitor): Promise<Response> {
+    const html = device === undefined ? served.local : served.remote
+    const route = `${req.method} ${URL.parse(req.url)?.pathname ?? ''}`   // a bad port in the Host leaves no URL
+    if (device !== undefined) {
       if (new URL(req.url).searchParams.has('behind')) behind.add(device)
       else if (route === 'GET /api/here' || route === 'GET /api/events') behind.delete(device)
       // The page itself is asked for before it can say which hydra it shows.
@@ -308,17 +218,17 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /icon.png') return new Response(Bun.file(ICON))
     if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' } })
     if (route === 'GET /api/board') return Response.json({ ...await deps.board(), page: markOf(html) })
-    if (route === 'GET /api/events') return events(door && (() => mayEnter(req, door) === undefined && (!from || otherPage(req, door) !== undefined)), door && req.headers.get('x-forwarded-for'))
+    if (route === 'GET /api/events') return events(mayStay, device)
     if (route === 'GET /api/push') return alerts ? Response.json({ key: alerts.publicKey }) : refuse(404, 'no alerts here')
     if (route === 'POST /api/push') {
       // The device's own address comes with the request, so only one from another device can ask.
-      if (!door || !alerts) return refuse(403, 'alerts are turned on from the phone')
-      const why = alerts.subscribe(await req.json().catch(() => undefined), req.headers.get('x-forwarded-for')!, from)
+      if (device === undefined || !alerts) return refuse(403, 'alerts are turned on from the phone')
+      const why = alerts.subscribe(await req.json().catch(() => undefined), device, from)
       return why === undefined ? Response.json({}) : refuse(400, why)
     }
     if (route === 'POST /api/push/test') {
-      if (!door || !alerts) return refuse(403, 'alerts are tested from the phone')
-      const why = await alerts.test(req.headers.get('x-forwarded-for')!)
+      if (device === undefined || !alerts) return refuse(403, 'alerts are tested from the phone')
+      const why = await alerts.test(device)
       return why === undefined ? Response.json({}) : refuse(409, why)
     }
     const setting = await settings(route, req, from)
@@ -450,7 +360,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     fetch(req, server) {
       // An event stream is quiet for as long as nothing happens.
       server.timeout(req, 0)
-      return answer(req, door)
+      return throughDoor(req, door, who => answer(req, who))
     },
   })
   const server = listen(port, undefined)
