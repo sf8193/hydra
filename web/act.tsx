@@ -48,7 +48,8 @@ export function wordsFor(o: Outgoing): ComponentChildren {
     // A refused merge says itself what did not happen.
     case 'failed': return merge ? o.error : `Not sent: ${o.error}`
     case 'unsure': return merge ? <Outcome thread={o.thread} url={merge.url} /> : "Couldn't confirm it was sent."
-    case 'waiting': return o.error ? 'Waiting for signal' : 'Waiting to send'
+    // With no error and a time, another tab is sending it: stored as waiting.
+    case 'waiting': return o.error ? 'Waiting for signal' : o.at ? 'Sending…' : 'Waiting to send'
     case 'sending': return 'Sending…'
   }
 }
@@ -56,12 +57,15 @@ export function wordsFor(o: Outgoing): ComponentChildren {
 /** A message's words and the names of its files. */
 const said = (o: Outgoing) => [o.text, ...o.files?.map(f => f.name) ?? []].filter(Boolean).join(', ')
 
+/** It waits, and is not on its way: one tried with no error may be in another tab's hands. */
+export const cancellable = (o: Outgoing) => o.state === 'waiting' && (!!o.error || !o.at)
+
 /** Every send that was refused or got no answer, wherever it was typed: it stays until it is tried again or dismissed. */
 export function Unsent({ outbox, nameOf, retry, dismiss }: {
   outbox: Outgoing[]; nameOf: (thread: string) => string
   retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void
 }) {
-  return <>{outbox.filter(o => o.state === 'waiting').map(o => <div key={o.key} class="unsent sm mute" role="status">
+  return <>{outbox.filter(cancellable).map(o => <div key={o.key} class="unsent sm mute" role="status">
     <span class="sent">To {nameOf(o.thread)}: {said(o)}</span><span>{wordsFor(o)}</span><button class="btn" onClick={() => dismiss(o)}>Cancel</button>
   </div>)}{outbox.filter(o => o.state === 'failed' || o.state === 'unsure').map(o => <div key={o.key} class="unsent sm failed" role="alert">
     <span class="sent">To {nameOf(o.thread)}: {said(o)}</span>

@@ -3,7 +3,7 @@
 import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { nowDate, nowMs } from '../shared/clock.js'
-import { Go, wordsFor } from './act.js'
+import { cancellable, Go, wordsFor } from './act.js'
 import { Quick, useSuggest } from './suggest.js'
 import { Attach, Files, HeldFiles, takePasted, useDrop, useHeld } from './files.js'
 import { elsewhere, NO_REFS, type ChatRefs } from './chatrefs.js'
@@ -278,7 +278,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, covered, name, names
           ? <div class="sm failed" role="alert">
             {wordsFor(o)} <button class="btn" onClick={() => { (o.command ? dismiss : retry)(o); focus() }}>{o.command ? 'Dismiss' : 'Try again'}</button>
           </div>
-          : <div class="mute sm">{wordsFor(o)}{o.state === 'waiting' && <> <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></>}</div>}
+          : <div class="mute sm">{wordsFor(o)}{cancellable(o) && <> <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></>}</div>}
       </div>)}
       {why && <div class="m quiet" role="status">{why}</div>}
       {live && !chat?.ended && chat?.otherModel && <div class="m quiet" role="status">{name}: asked for {chat.otherModel.asked}, running {chat.otherModel.running}</div>}
