@@ -8,6 +8,7 @@ import { chatOf } from '../../app/web-chat.js'
 import type { SessionChat } from '../../engines/engine-adapter.js'
 import { runHomeStatusAction } from '../../app/home-actions.js'
 import { liveDeps, startWebServer, withRealButtons } from '../../app/web-server.js'
+import { liveSettings } from '../../app/web-settings.js'
 import { boardThreads, endedTurns, sessionsOf, ownThreads, startingSessions, taskOf } from '../../app/web-sessions.js'
 import { claudeConfigDir } from '../../shared/constants.js'
 import { onYouOf } from '../../shared/home-board.js'
@@ -40,7 +41,7 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     spawn: async () => { onSpawn(); return spawned },
     isThreadId: id => web.isThreadId(id),
     chat: (_thread, pending) => ({ messages: [...pending.values()], notices: [], activity: [] }),
-    takes: (_thread, user) => user === 'sam' && !off,
+    takes: user => user === 'sam' && !off,
     decisions: async () => ({ calls: [], rules: [] }),
     act: async () => undefined,
     endedTurns: () => [],
@@ -202,7 +203,6 @@ test('a key belongs to its chat, and a session starts once for one key, never wh
   const counted = serve({ threadId: thread }, false, () => { started++ })
   await Promise.all([counted.post('/api/sessions', { key: 's', topic: 'x' }), counted.post('/api/sessions', { key: 's', topic: 'x' })])
   expect(started).toBe(1)
-  expect((await serve(undefined, true).post('/api/sessions', { key: 's', topic: 'x' })).status).toBe(409)
 })
 
 test('the page hears its key back, deletes, and that main got a message', async () => {
@@ -330,7 +330,6 @@ test('fix and ended answer the page: started, or why not; and the sessions that 
   const refused = await post('/api/sessions/stuck-2/fix', { shown: 'plan_mode' })
   expect([refused.status, await refused.json()]).toEqual([409, { error: 'that screen is gone' }])
   expect(((await (await fetch(`${base}/api/ended?q=notes`)).json()) as { sessions: unknown[] }).sessions).toHaveLength(1)
-  expect((await serve(undefined, true).post('/api/sessions/stuck-1/fix', { shown: 'plan_mode' })).status).toBe(409)
 })
 
 test('a search finds an ended session behind more than fifty newer ones, up to 30 days back', () => {
@@ -475,4 +474,31 @@ test('Decisions shows an answer the page sent before any log holds it', async ()
     const { calls } = await (await fetch(`${base}/api/decisions`)).json() as { calls: { question: string; answer: string }[] }
     expect(calls.map(c => [c.question, c.answer])).toEqual([['A or B?', 'Use B']])
   } finally { rmSync(file) }
+})
+
+// Guards: a write that forgets to ask, so hydra acts for the page while the web gateway is off.
+test('with the web gateway off every write is refused but a restart and the phone\'s alert address', async () => {
+  const { base, post } = serve(undefined, true)
+  const said = async (path: string) => ((await (await post(path, {})).json()) as { error: string }).error
+  const chat = `/api/chats/${thread}`
+  for (const path of ['/api/sessions', '/api/sessions/s1/fix', `${chat}/messages`, `${chat}/act`, `${chat}/keys`, '/api/push/test', '/api/settings/model', '/api/settings/computers', '/api/anything-new'])
+    expect([path, await said(path)]).toEqual([path, 'hydra is not taking messages: no web operator, or [gateways.web] is off'])
+  const upload = await fetch(`${base}${chat}/files?name=a.txt`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: 'x' })
+  // Reading goes on.
+  expect([upload.status, (await fetch(`${base}${chat}`)).status]).toEqual([409, 200])
+  // This door's own answer, not the gateway's.
+  expect(await said('/api/push')).toBe('alerts are turned on from the phone')
+  const refusal = spyOn(liveSettings, 'refusal').mockReturnValue('hydra.toml does not load' as never), restart = spyOn(liveSettings, 'restart').mockImplementation(() => {})
+  try { expect(await said('/api/settings/restart')).toBe('hydra.toml does not load') } finally { refusal.mockRestore(); restart.mockRestore() }
+})
+
+// Guards: a message that was let in and then waited going out after the gateway was turned off, or bringing its session back for nothing.
+test.each([['behind another', 1, 0], ['for its session', 2, 1]])('a message still waiting %s when the web gateway is turned off does not go', async (_, asked, revived) => {
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] }), heard: string[] = []
+  web.onMessage(async msg => { heard.push(msg.content) })
+  let left = asked, revives = 0
+  const server = startWebServer(web.page, 0, '', { ...liveDeps, takes: () => left-- > 0, isThreadId: () => true, revive: async () => { revives++; return undefined } })
+  stops.push(server.stop)
+  const res = await fetch(`http://127.0.0.1:${server.port}/api/chats/${thread}/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: 'k', text: 'too late' }) })
+  expect([res.status, heard, revives]).toEqual([409, [], revived])
 })

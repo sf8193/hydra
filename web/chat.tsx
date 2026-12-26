@@ -2,9 +2,9 @@
 
 import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { Go } from './act.js'
+import { Go, wordsFor } from './act.js'
 import { Attach, dragsFiles, Files, HeldFiles, pasted, useHeld } from './files.js'
-import { NO_REFS, type ChatRefs } from './chatrefs.js'
+import { elsewhere, NO_REFS, type ChatRefs } from './chatrefs.js'
 import { Copy } from './copy.js'
 import { markdown } from './markdown.js'
 import { useNewLine } from './seen.js'
@@ -17,7 +17,7 @@ const touch = () => matchMedia('(pointer: coarse)').matches
 /** How far from the end still counts as reading the end. */
 export const AT_END_PX = 40
 
-/** Parsed once per text, not on every keystroke in the box below. */
+/** Parsed once per text and what it can link to, not on every keystroke in the box below. */
 function Text({ text, refs = NO_REFS }: { text: string; refs?: ChatRefs }) {
   return <div class="tx">{useMemo(() => markdown(text, refs), [text, refs.key])}</div>
 }
@@ -36,6 +36,7 @@ function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry
     <Text text={e.text} refs={refs} />
   </details>
   const who = e.from.who
+  if (who === 'other') refs = elsewhere(refs)
   // What sessions tell each other is theirs to act on: the operator sees that it was said, and opens it to read.
   if (e.from.who === 'other' && e.from.toSession) return <details class={`m peer folded${came}`} onToggle={toggled}>
     <summary><span class="mute">from {e.from.name}</span> <span class="gist">{gist(e.text)}</span></summary>
@@ -108,7 +109,7 @@ export function ChatView({ refs = NO_REFS, solo, covered, name, thread, chat, ou
     seen.current = new Set(ids)
     if (atEnd.current) toEnd()
     else if (news) setBehind(true)
-  }, [chat?.entries, outbox, line, waits])
+  }, [chat?.entries, outbox, line, waits, refs.key])
   const focus = () => log.current!.focus({ preventScroll: true })
   // Whatever opened the chat (a row, a new session) is gone or behind it: the keyboard starts at the messages.
   useEffect(focus, [])
@@ -154,9 +155,9 @@ export function ChatView({ refs = NO_REFS, solo, covered, name, thread, chat, ou
         {o.files?.map(f => <div class="file">{f.name}</div>)}
         {o.state === 'failed' || o.state === 'unsure'
           ? <div class="sm failed" role="alert">
-            {o.state === 'failed' ? `Not sent: ${o.error}` : "Couldn't confirm it was sent."} <button class="btn" onClick={() => { (o.command ? dismiss : retry)(o); focus() }}>{o.command ? 'Dismiss' : 'Try again'}</button>
+            {wordsFor(o)} <button class="btn" onClick={() => { (o.command ? dismiss : retry)(o); focus() }}>{o.command ? 'Dismiss' : 'Try again'}</button>
           </div>
-          : <div class="mute sm">{o.state === 'waiting' && o.error ? <>Waiting for signal <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></> : o.state === 'sent' ? 'Sent' : 'Sending…'}</div>}
+          : <div class="mute sm">{wordsFor(o)}{o.state === 'waiting' && o.error && <> <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></>}</div>}
       </div>)}
       {(waits || running) && <div class="m mute waits"><i class="live" data-s="working" /><span class="step">{running ? <Now name={name} a={running} /> : `${name} is on it`}</span></div>}
       {/* A screen reader hears that work began, not each step and second of it. */}
