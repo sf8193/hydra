@@ -63,6 +63,17 @@ test('text is typed as is, with no Enter, in the order sent; a paste keeps its l
   expect(read()).toBe(`${texts.join('')}\n\x1b[200~one\ntwo\x1b[201~\n`)
 })
 
+// Guards: a held key pressed the wrong number of times, or landing out of order with the text around it.
+test('a key with times is pressed that many times, in its place', async () => {
+  const read = terminal('wk-times')
+  seed('wk-times')
+  const session = 'wk-times'
+  await Promise.all([typeKeys(THREAD, { session, text: 'a' }), typeKeys(THREAD, keysRequest({ session, key: 'Left', times: 3 })!), typeKeys(THREAD, { session, text: 'b' }), typeKeys(THREAD, { session, key: 'Enter' })])
+  expect(read()).toBe(`a${'\x1b[D'.repeat(3)}b\n`)
+  expect([0, 101, 1.5, '3', -1].map(times => keysRequest({ session, key: 'Left', times }))).toEqual([undefined, undefined, undefined, undefined, undefined])
+  expect(keysRequest({ session, text: 'a', times: 2 })).toBeUndefined()
+})
+
 // Guards: with the pane scrolled back, tmux ran the typed text as its own commands and the page was told it went in.
 test('keys typed into a scrolled-back pane reach the program', async () => {
   const read = terminal('wk-copy')
