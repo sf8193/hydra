@@ -1,0 +1,117 @@
+// One session's screen: its header, its chat with the open question over the box, and the panel beside it or, on a phone, over it.
+
+import type { ComponentChildren } from 'preact'
+import { useEffect, useLayoutEffect, useState } from 'preact/hooks'
+import type { Fix } from './act.js'
+import type { Board } from './board.js'
+import { ChatView } from './chat.js'
+import { Divider } from './divider.js'
+import { MAIN_EMOJI, SessionHeader } from './frame.js'
+import { Held } from './held.js'
+import type { useLive } from './live.js'
+import type { useOutbox } from './outbox.js'
+import { Panel, type View } from './panel.js'
+import { Question } from './question.js'
+import type { Outgoing } from './store.js'
+import { deviceKey, useStored } from './stored.js'
+import type { Row, Waiting } from './tree.js'
+
+/** What of the panel is the same for every chat and hydra: its view, whether it was closed where it starts open, and the width it was dragged to. */
+export function usePanelChoice() {
+  const [choice, setChoice] = useStored<{ view: View; shut: boolean }>(deviceKey('panel'), { view: 'sum', shut: false })
+  const [width, setWidth] = useStored<number | null>(deviceKey('panel.width'), null, undefined, () => localStorage)
+  return { choice, setChoice, width, setWidth }
+}
+
+/** layout.css says whether a session opens with its panel. Where it does not, the panel lies over the chat. */
+const startsShut = () => getComputedStyle(document.documentElement).getPropertyValue('--_panel').trim() === 'shut'
+
+/** The panel of the chat on screen. `covers`: this is a phone, where it lies over the chat. */
+export function usePanel(thread: string | undefined, { choice, setChoice, width, setWidth }: ReturnType<typeof usePanelChoice>) {
+  /** Where it starts shut, the chat it was opened on: it closes on leaving. */
+  const [over, setOver] = useState<string>()
+  const [covers, setCovers] = useState(startsShut)
+  useEffect(() => {
+    const on = () => setCovers(startsShut())
+    addEventListener('resize', on)
+    return () => removeEventListener('resize', on)
+  }, [])
+  const open = !!thread && (covers ? over === thread : !choice.shut)
+  const uncover = () => setOver(undefined)
+  // Before the next click can land, or it would be undone by this.
+  useLayoutEffect(uncover, [thread])
+  // Listening as soon as it shows: a key pressed right after opening it counts.
+  useLayoutEffect(() => {
+    if (!covers || !over) return
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') uncover() }
+    document.addEventListener('keydown', escape)
+    return () => document.removeEventListener('keydown', escape)
+  }, [covers, over])
+  return {
+    covers, open, width, setWidth, view: choice.view,
+    setView: (view: View) => setChoice(p => ({ ...p, view })),
+    toggle: () => covers ? setOver(open ? undefined : thread) : setChoice(p => ({ ...p, shut: open })),
+    /** Shuts it where it lies over the chat; beside one it stays. */
+    uncover,
+  }
+}
+
+export function Session({ place, thread, live, outbox, send, retry, dismiss, panel, sessions, known, restart, cards, draft, setDraft, open, questions }: {
+  /** Whose session, where the page shows another hydra. */
+  place: string
+  thread: string
+  live: ReturnType<typeof useLive>
+  outbox: Outgoing[]
+  send: (text: string, about: Pick<Outgoing, 'asks' | 'command' | 'files'>) => void
+  retry: ReturnType<typeof useOutbox>['retry']; dismiss: ReturnType<typeof useOutbox>['dismiss']
+  panel: ReturnType<typeof usePanel>
+  /** The phone's list of sessions, which covers the chat. */
+  sessions: { open: boolean; show: () => void }
+  /** Who an ended session was, when it was opened from a search: no board row says so. */
+  known: { name: string; description: string } | undefined
+  restart: (w: Waiting) => Fix | undefined
+  /** The buttons under these questions. */
+  cards: (asks: string[]) => ComponentChildren
+  draft: string; setDraft: (text: string) => void
+  open: (row: Row) => void
+  /** Goes to the question screen. */
+  questions: () => void
+}) {
+  const { data, board, lost } = live, chat = live.chats[thread]
+  const main = thread === data?.mainThread
+  const owner = board?.ownerOf(thread), row = board?.rowOf(thread)
+  // Every need Home opens this chat for: the session's own, and any guest's.
+  const needs = board?.needsIn(thread) ?? []
+  // A session with no row (crashed, ended, or off the board) is still called by its name.
+  const offBoard = needs.find(w => !w.row && w.id === owner)
+  const gone = offBoard ? { name: offBoard.name, description: offBoard.work } : known
+  const name = board?.nameOf(thread) ?? gone?.name ?? 'session'
+  // A guest's under its name: an answer typed here goes to the session.
+  const asks = needs.flatMap(w => w.asks.map(a => w.id === owner ? a : `${w.name}: ${a}`))
+  return <div class={panel.open ? 'sess paneled' : 'sess'}>
+    <SessionHeader key={`${thread} ${owner}`} place={place} name={name} emoji={main ? MAIN_EMOJI : row?.s.emoji} title={row?.s.description ?? gone?.description ?? name} cur={row} kin={row ? kinOf(board!, row) : []}
+      others={(board?.waiting.length ?? 0) - needs.length} open={open} show={sessions.show} questions={questions} panel={panel}
+      // Where the panel lies over the chat, it closes to show what became of the command.
+      // Not while the page may be behind: a command to an ended session would bring it back.
+      command={owner && !lost && live.fresh && !board?.crashed(owner) && !main && chat?.loaded && !chat.ended ? text => { panel.uncover(); send(text, { command: true }) } : undefined} />
+    <div class={panel.width ? 'cols sized' : 'cols'} style={{ '--_work': `${panel.width}px` }}>
+      <ChatView key={thread} solo={!panel.open} covered={sessions.open || (panel.open && panel.covers)} name={name} thread={thread} chat={chat} outbox={outbox} failed={live.unread === thread && !lost} reload={() => live.loadChat(thread)}
+        question={<>
+          <div class="tapped"><Held thread={thread} outbox={outbox} undo={dismiss} chat /></div>
+          {(asks.length > 0 || data?.cards?.[thread]) && <Question key={asks.join('\n')} asks={asks} stuck={needs.some(w => w.mark === 'stuck')} fix={needs.filter(w => w.id === 'main').map(restart)[0]}>
+            {cards(asks)}
+          </Question>}
+        </>}
+        draft={draft} setDraft={setDraft} send={(text, files) => send(text, { asks: asks.length ? needs.flatMap(w => w.answers) : undefined, files })} retry={retry} dismiss={dismiss} />
+      {panel.open && !panel.covers && <Divider width={panel.width} setWidth={panel.setWidth} close={panel.toggle} />}
+      {panel.open && <Panel key={`${thread} ${owner}`} phone={panel.covers} thread={thread} name={name} mark={row?.mark} view={panel.view} setView={panel.setView}
+        board={data} kids={row ? board!.kidsOf(row) : []} open={open} />}
+    </div>
+  </div>
+}
+
+/** Its parent and its children, each with the word before it. */
+const kinOf = (board: Board, row: Row) => [
+  ...board.every.filter(r => r.s === row.parent).map(r => ['Parent', r] as const),
+  ...board.kidsOf(row).map((r, i) => [i ? '' : row.kids > 1 ? 'Children' : 'Child', r] as const),
+]
