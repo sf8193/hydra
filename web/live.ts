@@ -32,9 +32,11 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
   // What was put off or muted comes back by the clock, which changes no board.
   useEffect(() => {
     if (!board?.wake) return
-    const back = setTimeout(() => void loadBoard(), Math.max(0, board.wake - nowMs()) + 1000)
+    const left = board.wake - nowMs()
+    // A device clock ahead of hydra's gets here early and reads the same board: it asks again, not at once.
+    const back = setTimeout(() => void loadBoard(), left > 0 ? left + 1000 : 30_000)
     return () => clearTimeout(back)
-  }, [board?.wake])
+  }, [board])
   const [readAt, setReadAt] = useState(saved?.at)
   const [fresh, setFresh] = useState(false)
   const [late, setLate] = useState(false)

@@ -40,7 +40,7 @@ export function Finder({ every, rowless, search, current, threadOf, openThread, 
 
   /** The next in Home's order after the chat on screen, round and round. */
   const next = () => {
-    const owed = [...rows(every.filter(r => r.need)), ...rowless.flatMap(w => item(w.id, '', w.name, w.work, true))]
+    const owed = [...rows(every.filter(r => r.need && !r.later)), ...rowless.flatMap(w => item(w.id, '', w.name, w.work, true))]
     // By chat, once each: guests share their host's.
     const chats = [...new Set(owed.map(i => i.thread))]
     const to = chats[(chats.indexOf(current!) + 1) % chats.length]

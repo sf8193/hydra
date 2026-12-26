@@ -41,9 +41,8 @@ type Seen = { since: number; gone?: number; told?: true; retryAt?: number; skipp
 export type Told = Record<string, Seen>
 export type Alert = { id: string; title: string; body: string; keys: string[] }
 
-/** Pure: what to say now, what is known afterwards, and when to look again if nothing else calls for it. */
-/** `muted`: when a session's alerts come back on, null never by itself, undefined while they are on. */
-export function decide(list: readonly Waiting[], was: Told, now: number, muted: (w: Waiting) => number | null | undefined = () => undefined): { send: Alert[]; told: Told; wakeAt?: number } {
+/** Pure: what to say now, what is known afterwards, and when to look again if nothing else calls for it. A muted one waits. */
+export function decide(list: readonly Waiting[], was: Told, now: number, muted: (w: Waiting) => boolean = () => false): { send: Alert[]; told: Told; wakeAt?: number } {
   const told: Told = {}, send: Alert[] = [], wake: number[] = []
   for (const w of list) {
     const due: { key: string; ask: string }[] = []
@@ -53,8 +52,7 @@ export function decide(list: readonly Waiting[], was: Told, now: number, muted: 
       const { gone, ...seen }: Seen = old && !(old.gone !== undefined && now - old.gone >= FORGET_MS) ? old : { since: now }
       told[key] = seen
       if (seen.told) continue
-      const off = muted(w)
-      if (off !== undefined) { if (off !== null) wake.push(off); continue }
+      if (muted(w)) continue
       const at = seen.retryAt ?? seen.since + STANDS_MS
       if (now >= at) due.push({ key, ask })
       else wake.push(at)
@@ -166,8 +164,8 @@ export function startAlerts({ file, board, devices, machine, pages, onScreen, la
 
   /** `quiet`: only note what waits now, for a phone that just joined hears of what comes after. */
   async function read(quiet: boolean): Promise<number | undefined> {
-    const res = await board(), { waiting: list, wake } = boardOf(res)
-    const decided = decide(list, state.told, now(), w => res.quiet?.muted[res.threads?.[w.id]!])
+    const { waiting: list, wake, threadOf, mutedIn } = boardOf(await board())
+    const decided = decide(list, state.told, now(), w => mutedIn(threadOf(w.id)!) !== undefined)
     const { send, told } = decided
     const wakeAt = wake === undefined ? decided.wakeAt : Math.min(wake, decided.wakeAt ?? wake)
     state.told = told

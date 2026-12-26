@@ -1,5 +1,7 @@
 /* A card's context keeps its lines. */
 .card p{white-space:pre-line}
+/* A card and Later each take a line of a question's block. */
+.pin>.card,.pin>.later{flex-basis:100%}
 /* The wait before a tap goes, and the letter that taps. */
 .left{flex:0 0 100%;height:2px;background:var(--text-muted);transform-origin:left;animation:left linear forwards}
 @keyframes left{to{transform:scaleX(0)}}

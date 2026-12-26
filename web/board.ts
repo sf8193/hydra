@@ -9,8 +9,9 @@ export function boardOf(res: BoardResponse) {
   const starting = new Set(res.starting), crashed = new Set(res.crashed)
   const all = waiting(res.board, starting, crashed)
   const later = res.quiet?.later ?? {}, muted = res.quiet?.muted ?? {}
-  /** The questions of one that are put off. A crash, a login or a dialog is never put off. */
-  const held = (w: (typeof all)[number]) => w.mark === 'you' ? w.asks.filter(a => later[res.threads?.[w.id]!]?.[a]) : []
+  /** What of one can be put off: its questions, never a crash, a login, a dialog or a bare "Needs you". */
+  const puttable = (w: (typeof all)[number]) => w.mark === 'you' ? w.answers : []
+  const held = (w: (typeof all)[number]) => puttable(w).filter(a => later[res.threads?.[w.id]!]?.[a])
   const owed = all.flatMap(w => {
     const off = held(w)
     return !off.length ? [w] : off.length < w.asks.length ? [{ ...w, asks: w.asks.filter(a => !off.includes(a)) }] : []
@@ -40,12 +41,14 @@ export function boardOf(res: BoardResponse) {
     waiting: owed, rowless: all.filter(w => !w.row),
     rows: (folded: ReadonlySet<string>) => rows(res.board, folded, starting).map(quieted),
     laterIn,
+    puttableIn: (thread: string): string[] => needsIn(thread).flatMap(puttable),
+    putOff: (thread: string, question: string): boolean => !!later[thread]?.[question],
     mutedIn: (thread: string): number | null | undefined => muted[thread],
     /** When something put off or muted next comes back. */
     wake: times.length ? Math.min(...times as number[]) : undefined,
     crashed: (id: string) => crashed.has(id),
     /** The chat of a session, when the board can name it. */
-    threadOf: (id: string): string | undefined => res.threads[id],
+    threadOf: (id: string): string | undefined => res.threads?.[id],
     /** Whether writing in its chat reaches this session. */
     owns: (id: string) => res.own.includes(id),
     ownerOf, rowOf, needsIn,

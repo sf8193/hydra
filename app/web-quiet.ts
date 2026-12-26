@@ -2,6 +2,7 @@
 
 import { changeQuiet } from '../infra/web-quiet.js'
 import { nowMs } from '../shared/clock.js'
+import { isWebThread } from '../shared/specialist-name.js'
 import type { QuietRequest } from '../shared/web-api.js'
 import { chatState } from './web-sessions.js'
 
@@ -11,7 +12,7 @@ const AHEAD_MS = 7 * 24 * 3600_000
 /** Outside input: a request body as a change, or undefined. */
 export function quietRequest(body: unknown, now = nowMs()): QuietRequest | undefined {
   const { kind, thread, asks, until } = (body ?? {}) as { kind?: unknown; thread?: unknown; asks?: unknown; until?: unknown }
-  if (typeof thread !== 'string' || !/^web-[\w-]+$/.test(thread)) return undefined
+  if (typeof thread !== 'string' || !isWebThread(thread)) return undefined
   const time = typeof until === 'number' && Number.isFinite(until) && until <= now + AHEAD_MS ? until : undefined
   if (kind === 'unmute') return { kind, thread }
   if (kind === 'mute' && (until === null || (time !== undefined && time > now))) return { kind, thread, until: until === null ? null : time! }

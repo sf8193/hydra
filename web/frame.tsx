@@ -119,7 +119,7 @@ export function SessionHeader({ place, name, emoji, title, cur, kin, others, ope
     <MenuButton show={show} asks={others} questions={questions} />
     <div class="ttl">
       {/* A phone hides the line under the title that says who this is, so its emoji leads the title there. */}
-      <h1>{emoji && <span class="htag" aria-hidden="true">{emoji} </span>}{place}{title}</h1>
+      <h1>{emoji && <span class="htag" aria-hidden="true">{emoji} </span>}{mute.until !== undefined && <span class="htag"><Muted /> </span>}{place}{title}</h1>
       <div class="kin sm">
         <span class="mute">{cur ? `${cur.s.emoji} ${name}` : name}</span>
         {cur && <PrStates s={cur.s} />}

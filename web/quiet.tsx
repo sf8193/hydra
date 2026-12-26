@@ -20,7 +20,7 @@ export const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour:
 /** Under a chat's questions. A crash, a login or a dialog cannot be put off, so only questions show it. */
 export function Later({ board, thread, set }: { board: Board; thread: string; set: (change: QuietRequest) => void }) {
   const [choosing, setChoosing] = useState(false)
-  const asks = board.needsIn(thread).filter(w => w.mark === 'you').flatMap(w => w.asks)
+  const asks = board.puttableIn(thread)
   if (!asks.length) return null
   const until = board.laterIn(thread)
   const put = (at: number) => { setChoosing(false); set({ kind: 'later', thread, asks, until: at }) }

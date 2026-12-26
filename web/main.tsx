@@ -129,9 +129,10 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const chatFor = (w: Waiting) => { const id = threadOf(w.id); return id ? () => openThread(id) : undefined }
 
   /** The buttons under a chat's question: its decision cards, and the PRs it asks to merge. */
-  const hush = (change: QuietRequest) => void hydra.call('/api/quiet', change).then(loadBoard, () => {})
+  const hush = (change: QuietRequest) => void hydra.call('/api/quiet', change).then(loadBoard, (err: Error) => alert(`Not saved: ${err.message}`))
   const cardsOf = (to: string, asks: string[], letters: boolean) => data && <>
-    {data.cards?.[to] && <Cards asks={asks} cards={data.cards[to]} outbox={outbox} keys={letters ? to : undefined} tap={(label, act) => tap(to, label, act)} />}
+    {/* The question screen leaves out what was put off, its card too: a letter must answer what is shown. */}
+    {data.cards?.[to] && <Cards asks={asks} cards={'turn' in route ? data.cards[to].filter(c => !board?.putOff(to, c.question)) : data.cards[to]} outbox={outbox} lettersFor={letters ? to : undefined} tap={(label, act) => tap(to, label, act)} />}
     <Merges thread={to} board={data} outbox={outbox} tap={(label, act) => tap(to, label, act)} />
     {board && <Later board={board} thread={to} set={hush} />}
   </>
