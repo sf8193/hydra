@@ -77,6 +77,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   let typing = 0, mostTyping = 0, unsure = false
   let turnOver = false
   const sessionOf = new Map<string, string>()
+  /** How long a chat's read is held, ms. */
+  let slow = 0
   const work = new Map<string, Activity[]>()
   /** Every restart asked for. */
   const fixed: string[] = []
@@ -336,6 +338,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         }) })
       }
       // A stretch of work after the first message; each call adds a step, and `running` keeps it going.
+      if (route === 'POST /_fake/slow') { slow = Number(url.searchParams.get('ms')); return Response.json({}) }
       if (route === 'POST /_fake/work') {
         const was = work.get(thread)?.[0]?.did ?? []
         const at = chats.get(thread)?.[0]?.at ?? new Date().toISOString()
@@ -355,6 +358,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (req.method === 'POST' && url.pathname.endsWith('/fork')) { forks.push((await req.json() as { message: string }).message); await Bun.sleep(400); return Response.json({ threadId: 'web-pixel' }) }
       const chat = /^\/api\/chats\/([^/]+)(\/messages)?$/.exec(url.pathname)
       if (chat && !chat[2]) reads.push(url.pathname)
+      if (chat && !chat[2] && slow) await Bun.sleep(slow)
       if (chat && !chat[2]) return Response.json({ activity: work.get(chat[1]!) ?? [], ...(chat[1] === 'web-pixel' && !turnOver && { working: 'pixel' }), messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] })
       if (chat) {
         const { key, text, files = [], session, asks } = await req.json() as PostRequest

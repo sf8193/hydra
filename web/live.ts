@@ -65,6 +65,8 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
 
   // Only the newest read counts, of the board and of each chat: an older one can answer last.
   const boardReads = useRef(0), chatReads = useRef<Record<string, number>>({})
+  /** Reads of each chat still unanswered, and the chats hydra said to read again meanwhile. */
+  const reading = useRef<Record<string, number>>({}), again = useRef(new Set<string>())
   const loadBoard = () => {
     const read = ++boardReads.current
     return call<BoardResponse>(markBehind('/api/board')).then(
@@ -90,6 +92,8 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     setChats(all => ({ ...all, [id]: startLoad(all[id]) }))
     const read = chatReads.current[id] = (chatReads.current[id] ?? 0) + 1
     const sent = sentIn(id)
+    reading.current[id] = (reading.current[id] ?? 0) + 1
+    again.current.delete(id)
     call<ChatResponse>(chatPath(id)).then(
       res => {
         if (chatReads.current[id] !== read) return
@@ -97,7 +101,11 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
         heard({ messages: res.messages, sent })
       },
       () => { if (chatReads.current[id] === read) setFailedChat(id) })
+      .finally(() => { if (!--reading.current[id]! && again.current.has(id) && open.current === id) loadChat(id) })
   }
+  /** Hydra's word that a chat has more. A busy one says so every few seconds, so a slow read is waited for: a newer one would throw its
+   * answer away, and on a weak signal every answer. */
+  const rereadChat = (id: string) => { if (reading.current[id]) again.current.add(id); else loadChat(id) }
 
   useEffect(() => { if (thread) loadChat(thread) }, [thread])
   // Main has no row to say whether it is working, so its chat is read either way.
@@ -138,7 +146,7 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
         const event = JSON.parse(data) as PageEvent
         if (event.type === 'board') return void loadBoard()
         // A chat not on screen is read again when it is opened.
-        if (event.type === 'reread') return void (event.thread === open.current && loadChat(event.thread))
+        if (event.type === 'reread') return void (event.thread === open.current && rereadChat(event.thread))
         heard({ event })
         // A chat never opened is read whole when it is.
         setChats(all => all[event.thread] ? { ...all, [event.thread]: apply(all[event.thread]!, event) } : all)

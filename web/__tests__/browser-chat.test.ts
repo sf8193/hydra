@@ -66,6 +66,18 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await js(`document.querySelector('.msgs details').open = false; getSelection().removeAllRanges(); ${log}.scrollTop = ${log}.scrollHeight`)
   }, 20_000)
 
+  // Guards: a chat that reads more slowly than hydra says it grew never showing anything new, each answer thrown away for the next.
+  test('waits for a slow read, then reads once more', async () => {
+    const reads = () => h.asked('/api/chats/web-otter')
+    const was = reads()
+    await make('slow?ms=600')
+    try {
+      for (let i = 0; i < 4; i++) { await make(`reply?text=slow+${i}`); await make('work?thread=web-otter'); await Bun.sleep(50) }
+      await Bun.sleep(1800)
+      expect(reads() - was).toBe(2)
+    } finally { await make('slow?ms=0') }
+  }, 20_000)
+
   // Guards: a new message yanking someone who is reading further up.
   test('does not move a reader who scrolled up, and offers the new messages', async () => {
     await js(`${log}.scrollTop = 0`)
