@@ -12,9 +12,9 @@ export function ModelSelect({ value, choices, pick }: { value: string; choices: 
 }
 
 /** `model`: the one picked, undefined while it is the default. Nothing is shown where the list can't be read. */
-export function StartModel({ model, pick }: { model: string | undefined; pick: (model: string) => void }) {
+export function StartModel({ model, pick }: { model: string | undefined; pick: (model: string | undefined) => void }) {
   const hydra = useHydra()
   const [read, setRead] = useState<SettingsResponse['model']>()
   useEffect(() => { hydra.call<SettingsResponse>('/api/settings').then(s => setRead(s.model), () => {}) }, [hydra])
-  return read ? <ModelSelect value={model ?? read.now} choices={read.choices} pick={pick} /> : null
+  return read ? <ModelSelect value={model ?? read.now} choices={read.choices} pick={m => pick(m === read.now ? undefined : m)} /> : null
 }

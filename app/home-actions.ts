@@ -66,13 +66,14 @@ export async function fixSession(sessionId: string, shown: string, user: string)
 /** The Home tab's "spawn" box: a topic, optionally `template [model]:` prefixed and `--codex` flagged, becomes a session. */
 export async function runHomeSpawnAction(topic: string, userId: string, picked?: Picked): Promise<{ threadId: string } | { error: string }> {
   try {
-    let parsed = parseTemplateTopic(topic)
+    // A typed `spawn` form is what chat makes of it: its task is never read again for a template.
+    let parsed = picked?.typed ? null : parseTemplateTopic(topic)
     let modelOverride: string | undefined
     let engine: ProviderId | undefined
 
     // "review sonnet: topic" — parseTemplateTopic sees "review sonnet" as candidate, misses it.
     // Fall back: split prefix on space to find "template model: topic".
-    if (!parsed) {
+    if (!parsed && !picked?.typed) {
       const colonIdx = topic.indexOf(':')
       if (colonIdx > 0) {
         const prefix = topic.slice(0, colonIdx).trim().toLowerCase()
@@ -103,12 +104,13 @@ export async function runHomeSpawnAction(topic: string, userId: string, picked?:
       return { error: 'a session needs a topic' }
     }
 
+    // The picker's gives way to a model or engine the text chose; a typed model wins.
+    const chosen = picked && (picked.named || (!modelOverride && !engine)) ? picked : undefined
     const spawnOpts = {
       ...(parsed && buildTemplateSpawnOpts(parsed.templateName, parsed.template, modelOverride)),
       ...(engine && { engine }),
-      // Asked for by name, so over a template's own.
-      ...(picked?.model && { model: picked.model }),
-      ...(picked?.engine && { engine: picked.engine }),
+      ...(chosen?.model && { model: chosen.model }),
+      ...(chosen?.engine && { engine: chosen.engine }),
       initiator: userId,
     }
 

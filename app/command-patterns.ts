@@ -61,6 +61,12 @@ export function bareSpawnAlias(topic: string): string | undefined {
   return match ? match[1] || 'codex' : undefined
 }
 
+/** The alias of a `spawn <alias>:` or `spawn: <alias>:` with no task after it. */
+export function spawnWithoutTask(text: string): string | undefined {
+  const prefixed = /^(?:new session|spawn)\s+|^(?:new session:|spawn:|\/spawn)\s*/i.exec(text)
+  return prefixed ? bareSpawnAlias(text.slice(prefixed[0].length).trim()) : undefined
+}
+
 // Chat command patterns, matched in routeMessage. Exported for tests.
 export const SPAWN_RE = /^(?:new session:|spawn:|\/spawn)\s*([\s\S]+)/i
 export const SPAWN_WT_RE = /^(?:spawn-wt:|\/spawn-wt)\s*(\S+)\s+([\s\S]+)/i
