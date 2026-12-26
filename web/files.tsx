@@ -17,7 +17,7 @@ export function Files({ thread, message }: { thread: string; message: ChatMessag
   return <div class="files">
     {message.files.map((f, i) => gone.has(i) ? <div key={i} class="file mute">{fileName(f)} is gone</div>
       : imageType(f) ? <button key={i} class="pic" aria-label={`Open ${fileName(f)}`} onClick={() => setLarge(i)}><img src={url(i)} alt={fileName(f)} onError={() => setGone(was => new Set(was).add(i))} /></button>
-      : <a key={i} class="file" href={url(i)} download={fileName(f)}><b>{fileName(f)}</b></a>)}
+      : <a key={i} class="file" href={url(i)} download={fileName(f)}><b>{fileName(f)}</b>{/\.hei[cf]$/i.test(f) && <span class="mute">HEIC photo, can't be shown here</span>}</a>)}
     {large !== undefined && <Large src={url(large)} name={fileName(message.files[large]!)} close={() => setLarge(undefined)} />}
   </div>
 }
@@ -70,8 +70,15 @@ export function HeldFiles({ held, drop }: { held: Held[]; drop: (h: Held) => voi
   </div>)}</div> : null
 }
 
+/**
+ * An iPhone gives a photo as JPEG only when the types asked for name some pictures and not all of them; otherwise it can be HEIC, which
+ * only Safari shows. The last type is any file at all there. A desk's chooser would grey out most files by this list, so it gets none.
+ */
+const IPHONE = 'image/jpeg,image/png,image/gif,image/webp,video/mp4,video/quicktime,application/octet-stream'
+const accept = globalThis.CSS?.supports('-webkit-touch-callout', 'none') ? IPHONE : undefined
+
 export function Attach({ add }: { add: (files: Iterable<File>) => void }) {
-  return <label class="clip"><input type="file" multiple aria-label="Attach files" onChange={e => { add([...e.currentTarget.files ?? []]); e.currentTarget.value = '' }} />
+  return <label class="clip"><input type="file" multiple accept={accept} aria-label="Attach files" onChange={e => { add([...e.currentTarget.files ?? []]); e.currentTarget.value = '' }} />
     <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3.5v11M3.5 9h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg></label>
 }
 
