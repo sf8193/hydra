@@ -5,13 +5,13 @@ import { STATE_DIR } from '../infra/config.js'
 import { closedLine, decisionOf, LETTERS, NONE, openCards, readLog, type Asked, type Closed } from '../infra/decision-log.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
 import type { Act, Card } from '../shared/web-api.js'
-import { decisionClick } from './decisions.js'
+import { decisionClick, optionOf } from './decisions.js'
 
 /** Each chat's open cards, oldest first. */
-export function cardsByThread(stateDir = STATE_DIR): Record<string, Card[]> {
+export function openCardsByThread(stateDir = STATE_DIR): Record<string, Card[]> {
   const out: Record<string, Card[]> = {}
   if (!decisionsEnabled()) return out
-  for (const a of openCards(stateDir)) (out[a.thread] ??= []).push({ id: a.id, question: a.question, options: a.options.map((label, i) => ({ choice: LETTERS[i]!, label, ...(LETTERS[i] === a.pick && { pick: true as const }) })) })
+  for (const a of openCards(stateDir)) (out[a.thread] ??= []).push({ id: a.id, question: a.question, ...(a.context && { context: a.context }), options: a.options.map((label, i) => ({ choice: LETTERS[i]!, label, ...(LETTERS[i] === a.pick && { pick: true as const }) })) })
   return out
 }
 
@@ -24,7 +24,7 @@ const HOW: Record<Closed['how'], (a: Asked, c: Closed) => string> = {
   override: () => 'overridden',
 }
 const chosen = (a: Asked, c: Closed): string =>
-  'choice' in c && c.choice !== NONE ? a.options[LETTERS.indexOf(c.choice)] ?? c.choice : c.evidence.text
+  'choice' in c && c.choice !== NONE ? optionOf(a, c.choice) : c.evidence.text
 
 /** One line for each card of the chat that has closed, among its messages by when it did. */
 export function cardLines(thread: string, stateDir = STATE_DIR): { id: string; at: string; text: string }[] {
@@ -66,5 +66,6 @@ export function actOn(thread: string, act: Act, operator: string, stateDir = STA
 export function actRequest(body: unknown): { key: string; act: Act } | undefined {
   const { key, act } = (body ?? {}) as { key?: unknown; act?: Partial<Record<string, unknown>> }
   if (typeof key !== 'string' || !key || act?.kind !== 'answer' || typeof act.id !== 'string' || typeof act.choice !== 'string') return undefined
-  return /^[a-d]$/.test(act.choice) && /^[\w-]+$/.test(act.id) ? { key, act: { kind: 'answer', id: act.id, choice: act.choice } } : undefined
+  const choice = LETTERS.find(l => l === act.choice)
+  return choice && /^[\w-]+$/.test(act.id) ? { key, act: { kind: 'answer', id: act.id, choice } } : undefined
 }

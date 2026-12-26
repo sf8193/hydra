@@ -12,7 +12,7 @@ export function Question({ asks, stuck, fix, children }: { children?: ComponentC
   const box = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     if (full) return
-    const measure = () => setLong([...box.current!.querySelectorAll('h2')].some(h => h.scrollHeight > h.clientHeight + 1))
+    const measure = () => setLong([...box.current!.querySelectorAll('h2, p')].some(h => h.scrollHeight > h.clientHeight + 1))
     measure()
     const resized = new ResizeObserver(measure)
     resized.observe(box.current!)

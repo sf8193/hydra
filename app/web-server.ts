@@ -29,7 +29,7 @@ import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { mainDownSince, restartMain, withMain } from './main-down.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
-import { actOn, actRequest, cardLines, cardsByThread } from './web-act.js'
+import { actOn, actRequest, cardLines, openCardsByThread } from './web-act.js'
 import { changesSince, fleetNow } from './web-fleet.js'
 import { decisionsOf } from './web-decisions.js'
 import { HEARD_MS, startAlerts } from './web-alerts.js'
@@ -77,7 +77,7 @@ export const liveDeps = {
     board: withInFlight(withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS, DEFAULT_LAYOUT))),
     own: ownThreads(),
     crashed: crashedSessions(),
-    cards: cardsByThread(),
+    cards: openCardsByThread(),
     threads: boardThreads(),
     mainThread: DEFAULT_SESSION_CHANNEL,
     starting: startingSessions(),

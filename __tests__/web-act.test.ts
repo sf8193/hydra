@@ -2,10 +2,11 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { actOn, cardLines, cardsByThread } from '../app/web-act.js'
+import { actOn, cardLines, openCardsByThread } from '../app/web-act.js'
 import { asked, operatorConfig } from '../daemon/__tests__/decision-fixtures.js'
 import { DECISIONS_LOG, readLog, type Entry } from '../infra/decision-log.js'
 import { _setHydraConfigForTesting } from '../infra/hydra-config.js'
+import { WebGateway } from '../gateways/web.js'
 
 const open = { ...asked, expiresAt: '2099-01-01T00:00:00Z' }
 const logWith = (...entries: Entry[]) => {
@@ -17,6 +18,13 @@ const tap = (dir: string, choice = 'b', thread = 't1') => actOn(thread, { kind: 
 afterEach(() => _setHydraConfigForTesting(undefined))
 
 describe('a tapped answer', () => {
+  // Guards against a finished review striking its posts from the page: a by-id read that answers lets save-and-strike delete them.
+  test('web reads a typed reply without becoming able to strike', async () => {
+    const web = new WebGateway('/unused')
+    await expect(web.fetchMessageById()).rejects.toThrow('keeps no messages')
+    web.page.setChatReader(() => ({ messages: [{ id: 'm1', at: open.at, from: { who: 'session' }, text: 'x', files: [] }], notices: [], activity: [] }))
+    expect((await web.readTyped('web-00000000-0000-4000-8000-000000000001', 'm1'))?.content).toBe('x')
+  })
   // Guards against a retry after a lost answer being told "already answered", or closing the card twice.
   test('records once, and the same tap again succeeds', async () => {
     operatorConfig()
@@ -32,7 +40,7 @@ describe('a tapped answer', () => {
     operatorConfig()
     const dir = logWith(open, { event: 'closed', id: open.id, how: 'voided', by: 'sloth', evidence: { text: 'moved on', at: open.at }, at: open.at })
     expect(await tap(dir)).toContain('voided')
-    expect(cardsByThread(dir)).toEqual({})
+    expect(openCardsByThread(dir)).toEqual({})
     expect(cardLines('t1', dir).map(l => l.text)).toEqual(['Start where? → the session withdrew the question'])
   })
   // Guards against another chat's page closing this chat's card.

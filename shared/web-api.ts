@@ -109,7 +109,7 @@ export type DecisionsResponse = {
   calls: { id: string; thread: string; session: string; emoji: string; question: string; answer: string; at: string; hit?: boolean }[]
   rules: { text: string; file?: string; uses: number }[]
 }
-export type Card = { id: string; question: string; options: { choice: string; label: string; pick?: true }[] }
+export type Card = { id: string; question: string; /** The session's lines on it, one a line. */ context?: string; options: { choice: string; label: string; pick?: true }[] }
 /** POST /api/chats/:thread/act: `{ key, act }`, something tapped. 200 {} or 409 { error }; the same key again does nothing more. */
 export type Act = { kind: 'answer'; id: string; choice: string }
 export type ErrorResponse = { error: string }

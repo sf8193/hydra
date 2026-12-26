@@ -456,7 +456,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
         <div class={width ? 'cols sized' : 'cols'} style={{ '--_work': `${width}px` }}>
           <ChatView key={thread} solo={!panelOpen} covered={drawer.open || (panelOpen && covers)} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread && !lost} reload={() => loadChat(thread)}
             question={<>
-              <div class="held"><Held thread={thread} outbox={outbox} undo={dismiss} failures /></div>
+              <div class="held"><Held thread={thread} outbox={outbox} undo={dismiss} chat /></div>
               {(questions.length > 0 || data?.cards?.[thread]) && <Question key={questions.join('\n')} asks={questions} stuck={here.some(w => w.mark === 'stuck')} fix={here.filter(w => w.id === 'main').map(restart)[0]}>
                 {data?.cards?.[thread] && <Cards asks={questions} cards={data.cards[thread]} outbox={outbox} tap={(label, act) => tap(thread, label, act)} />}
               </Question>}
