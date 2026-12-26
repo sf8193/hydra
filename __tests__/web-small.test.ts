@@ -21,6 +21,12 @@ test('a press stops only the session shown, while it works', async () => {
   info.paused = false
   expect(await stopTurn('web-a', 's1')).toBeUndefined()
   expect(stopped).toBe(1)
+  // The clock of a report it owes restarts, so idle alone can't relay the stopped turn.
+  info.reportOwedSince = 0
+  info.originType = 'spawn'
+  info.originFrom = 'boss'
+  await stopTurn('web-a', 's1')
+  expect(info.reportOwedSince).toBeGreaterThan(0)
   registry.delete('s1')
 })
 

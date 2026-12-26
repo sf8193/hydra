@@ -21,7 +21,7 @@ async function atWork(thread: string, session: string): Promise<(() => Promise<v
   if (!s || s.sessionId !== session || s.paused || (await sessionLiveAsync(s)).live !== 'working') return undefined
   return async () => {
     await s.adapter.interrupt(s)
-    // Idle alone must not now relay this turn to its spawner: that would start the spawner.
+    // Idle alone must not now relay this turn to its spawner. Codex still reports it: an interrupted turn completes, as after `!`.
     if (s.reportOwedSince !== undefined) noteReportOwed(s, nowMs(), 'carried')
   }
 }
