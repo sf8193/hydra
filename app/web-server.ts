@@ -190,7 +190,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const streams = new Set<ReadableStreamDefaultController<string>>()
   /** The device each stream goes to. A page holds one only while it is on screen (web/main.tsx). */
   const deviceOf = new WeakMap<ReadableStreamDefaultController<string>, string>()
-  /** When each device last asked for anything with this hydra on its screen, ms; and those that show another hydra. */
+  /** When each device last made an `/api/` request with this hydra on its screen, ms; and those that show another hydra. */
   const heard = new Map<string, number>(), behind = new Set<string>()
   /** For a stream from another device: whether it may still be told anything. */
   const stillAllowed = new WeakMap<ReadableStreamDefaultController<string>, () => boolean>()
