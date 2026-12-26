@@ -140,6 +140,17 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         emit({ type: 'board' })
         return Response.json({})
       }
+      // A message with everything the chat draws.
+      if (route === 'POST /_fake/rich') {
+        say(thread, message({ who: 'session' }, [
+          '## The relaunch test is fixed', '', 'It read the real clock. `pixel` saw the same in the board tests, and #212 carries the fix.', '',
+          '### What changed', '', '- The test takes a fake clock', '  - no more `sleep(2)`', '  - the timeout is named', '- Nothing in the daemon moved', '',
+          '```ts', 'const clock = fakeClock(0)', 'await relaunch({ clock })', 'expect(clock.now()).toBe(5_000)', '```', '',
+          '| Run | Passed | Failed | Took |', '|---|---|---|---|', '| before | 46 | 4 | 212 s |', '| after | 50 | 0 | 61 s |', '',
+          '> A spec that passes by luck is worse than no spec.', '', 'Say the word and I merge https://github.com/o/r/pull/212.',
+        ].join('\n')))
+        return Response.json({})
+      }
       // A guest in pixel's chat, listed before pixel; and a running session idle too long to have a row.
       if (route === 'POST /_fake/guest') {
         sessions.unshift(session('wasp', '🐝', 'Visit', 'working'))
@@ -259,6 +270,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         return Response.json({})
       }
       if (route === 'POST /_fake/unsure') { unsure = true; return Response.json({}) }
+      if (/^\/api\/chats\/[^/]+\/interrupt$/.test(url.pathname)) return Response.json({})
       const panel = /^\/api\/chats\/([^/]+)\/(panel|screen)$/.exec(url.pathname)
       if (panel) {
         const [, thread, what] = panel as unknown as [string, string, string]
@@ -294,7 +306,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       }
       const chat = /^\/api\/chats\/([^/]+)(\/messages)?$/.exec(url.pathname)
       if (chat && !chat[2]) reads.push(url.pathname)
-      if (chat && !chat[2]) return Response.json({ activity: work.get(chat[1]!) ?? [], messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] })
+      if (chat && !chat[2]) return Response.json({ activity: work.get(chat[1]!) ?? [], ...(chat[1] === 'web-pixel' && { working: 'pixel' }), messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] })
       if (chat) {
         const { key, text, files = [], session, asks } = await req.json() as PostRequest
         writtenTo.push({ session, asks })
@@ -314,7 +326,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port,
-    // As the real door does (app/web-server.ts), but by origin alone.
+    // As the real door does (app/web-door.ts), but by origin alone.
     async fetch(req, server) {
       const page = pages().find(p => p === req.headers.get('origin'))
       if (asleep) await asleep

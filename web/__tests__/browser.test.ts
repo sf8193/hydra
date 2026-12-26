@@ -951,11 +951,11 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await Bun.sleep(1700)
     expect(read('pixel')).toBe(n)
     await hide(false)
-    await chat('otter')   // waiting on the operator, not working
+    await chat('birch')   // crashed
     await Bun.sleep(300)
-    n = read('otter')
+    n = read('birch')
     await Bun.sleep(1700)
-    expect(read('otter')).toBe(n)
+    expect(read('birch')).toBe(n)
   }, 20_000)
 
   // Guards: a phone with no way to send, or one whose Return sends half a message.
@@ -1140,6 +1140,73 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await js(`document.querySelectorAll('.held .file').length`)).toBe(1)
     await paste('')
     await until(`document.querySelectorAll('.held .file').length === 2`)
+  }, 20_000)
+
+  // Guards: a failed upload that can't be tried again, or goes twice or not with the message once it is; and the button on a file that can never fit.
+  test('tries a failed upload again, and offers that only where it can help', async () => {
+    await fresh('#/s/web-otter')
+    await until(`!!document.querySelector('.clip input')`)
+    await js(`(() => { window.uploads = 0; const real = fetch; window.fetch = (u, o) => String(u).includes('/files?') && ++uploads === 1 ? Promise.reject(new TypeError('no signal')) : real(u, o)
+      const d = new DataTransfer(); d.items.add(new File(['x'], 'again.txt')); d.items.add(new File([new Uint8Array(26 * 1024 * 1024)], 'huge.bin'))
+      const i = document.querySelector('.clip input'); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    const rows = `[...document.querySelectorAll('.held .file')].map(f => [f.querySelector('b').textContent, f.textContent.includes('Try again')])`
+    await until(`document.querySelector('.held .btn') !== null`)
+    expect(await js(rows)).toEqual([['again.txt', true], ['huge.bin', false]])
+    await click('.held .btn', 'Try again')
+    await click('.held button[aria-label="Remove huge.bin"]')
+    await until(`document.querySelector('.send .btn')?.disabled === false`)
+    await click('.send .btn', 'Send')
+    await until(`[...document.querySelectorAll('.m.mine a.file')].some(f => f.textContent === 'again.txt')`)
+    expect(await js(`uploads`)).toBe(2)
+  }, 20_000)
+
+  // Guards: a picture of the chat, dragged by accident and let go over it, attached to the next message.
+  test('does not attach a picture of the chat dragged back onto it', async () => {
+    await fresh('#/s/web-otter')
+    await until(`!!document.querySelector('.clip input')`)
+    await make('files')
+    await until(`document.querySelector('.pic img')?.naturalWidth > 0`)
+    await js(`document.querySelector('.pic img').scrollIntoView({ block: 'center' })`)
+    const [x, y] = await js(`(r => [r.x + r.width / 2, r.y + r.height / 2])(document.querySelector('.pic img').getBoundingClientRect())`) as [number, number]
+    const mouse = (type: string, dx = 0, dy = 0) => cdp('Input.dispatchMouseEvent', { type, x: x + dx, y: y + dy, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
+    await mouse('mousePressed')
+    for (const d of [10, 30, 60]) await mouse('mouseMoved', d, d)
+    await mouse('mouseReleased', 60, 60)
+    await Bun.sleep(300)
+    expect(await js(`document.querySelectorAll('.held .file').length`)).toBe(0)
+  }, 20_000)
+
+  // Guards: a download of a picture that fails saying nothing, as if the tap were lost.
+  test('says when a large picture could not be downloaded', async () => {
+    await fresh('#/s/web-otter')
+    await until(`!!document.querySelector('.clip input')`)
+    await make('files')
+    await until(`document.querySelector('.pic img')?.naturalWidth > 0`)
+    await js(`window.fetch = () => Promise.reject(new TypeError('no signal'))`)
+    await click('.pic')
+    await click('.large .btn', 'Download')
+    await until(`document.querySelector('.large')?.textContent.includes("Didn't work")`)
+  }, 20_000)
+
+  // Guards: arrow keys that stop after one picture, the button they were on having been rebuilt under them.
+  test('steps through the pictures of a message by the arrow keys', async () => {
+    await fresh('#/s/web-otter')
+    await until(`!!document.querySelector('.clip input')`)
+    await js(`(async () => { const d = new DataTransfer(), c = document.createElement('canvas')
+      for (const name of ['a.png', 'b.png']) d.items.add(new File([await new Promise(r => c.toBlob(r))], name))
+      const i = document.querySelector('.clip input'); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    await until(`document.querySelector('.send .btn')?.disabled === false`)
+    await click('.send .btn', 'Send')
+    await until(`!!document.querySelector('.m.mine [aria-label="Open a.png"]')`)
+    await js(`document.querySelector('.m.mine [aria-label="Open a.png"]').click()`)
+    await until(`document.querySelector('.large')?.open`)
+    await js(`document.querySelector('.large [aria-label="Copy image"]').focus()`)
+    const shown = () => js(`document.querySelector('.large img').alt`)
+    await press('ArrowRight', 39)
+    await until(`document.querySelector('.large img').alt === 'b.png'`)
+    await press('ArrowRight', 39)
+    await Bun.sleep(100)
+    expect(await shown()).toBe('a.png')
   }, 20_000)
 
   // Guards: every button on a phone's chat dead until the app is restarted. iOS leaves the page scrolled once its keyboard is gone, and

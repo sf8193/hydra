@@ -187,6 +187,12 @@ test('a refused device gets the page that clears what it keeps; an unread machin
   expect(await page([PHONE], async () => undefined)).toEqual([503, false])
 })
 
+// Guards: a phone taken off the list keeping what it had read, since the open app clears it only on `off`, and an app that cannot read why.
+test('a refused read says the device is off, as data and not as a page', async () => {
+  const res = await fetch(`${serve(undefined, []).at}/api/ended`, { headers: theirs })
+  expect(await res.json()).toEqual({ error: 'this device is not on the list', off: true })
+})
+
 // Guards: a question seen on screen alerting after all, one of the hydra behind the one on screen being called told though nobody saw it, and a page no longer listed still reading.
 test('an open app that shows another hydra is still alerted by this one, and its stream ends once its page is off the list', async () => {
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })

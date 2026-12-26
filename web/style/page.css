@@ -2,10 +2,6 @@
 .app textarea{flex:1;font:inherit;font-size:16px;color:inherit;border:1px solid var(--border-control);border-radius:var(--radius);padding:11px 14px;background:var(--surface-raised);resize:none;line-height:1.4}
 .app textarea::placeholder{color:var(--text-muted)}
 .m .tx{white-space:normal;max-width:100%}.m.peer,.m.mine{flex:none}.m{flex:none;overflow-wrap:anywhere}
-.tx p{white-space:pre-line}.tx>*+*{margin-top:8px!important}.tx ul,.tx ol{margin:0;padding-left:22px}
-.tx code{font-family:var(--font-mono);font-size:.9em;background:var(--surface-sunken);border-radius:calc(var(--radius)*.5);padding:1px 4px}
-.tx pre{background:var(--surface-sunken);border-radius:var(--radius);padding:10px 12px;margin:0;overflow-x:auto;max-width:100%}.tx pre code{background:none;padding:0}
-.tx blockquote{margin:0;padding-left:10px;border-left:3px solid var(--border)}.tx hr{border:0;border-top:1px solid var(--border)}.scrolls{overflow-x:auto;max-width:100%}.tx table{border-collapse:collapse}.tx th,.tx td{border:1px solid var(--border);padding:4px 8px;text-align:left;overflow-wrap:normal}
 .failed{color:var(--text)}.sm.failed{background:var(--status-stuck-fill);color:var(--status-stuck-text);border-radius:var(--radius);padding:6px 8px}
 .lost:empty{display:none}.lost{background:var(--status-stuck-fill);color:var(--status-stuck-text);padding:6px 16px}
 .home [role=status]:empty{display:none}

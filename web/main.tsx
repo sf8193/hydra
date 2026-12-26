@@ -11,6 +11,7 @@ import { Cards } from './cards.js'
 import { Merges } from './merge.js'
 import { Held } from './held.js'
 import { Decisions } from './decisions.js'
+import { useDrafts } from './drafts.js'
 import { useDrawer } from './drawer.js'
 import type { Ended } from './search.js'
 import { Finder } from './finder.js'
@@ -26,7 +27,6 @@ import { Fleet } from './fleet.js'
 import { useRestarts } from './restarts.js'
 import { routeOf, useHash, type Route } from './route.js'
 import { Settings } from './settings.js'
-import { useStored } from './stored.js'
 import { Switch, type Facts } from './switch.js'
 import { Turn } from './turn.js'
 import type { Row, Waiting } from './tree.js'
@@ -87,8 +87,8 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const { data, board, fresh, lost, asOf, loadBoard } = live
   const send = (to: string, text: string, about: Omit<Parameters<typeof outbox.send>[2], 'session'>) => outbox.send(to, text, { ...about, session: board?.writtenTo(to) })
   const restart = useRestarts(hydra, board)
-  const [drafts, setDrafts] = useStored<Record<string, string>>(hydra.key('drafts'), {})
-  const draftOf = (id: string) => ({ draft: drafts[id] ?? '', setDraft: (text: string) => setDrafts(all => ({ ...all, [id]: text })) })
+  const [drafts, setDraft] = useDrafts(hydra.key('drafts'))
+  const draftOf = (id: string) => ({ draft: drafts[id] ?? '', setDraft: (text: string) => setDraft(id, text) })
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
   /** The ended sessions opened from a search, by thread: no board row says who they were. */
   const found = useRef<Record<string, { name: string; description: string }>>({})

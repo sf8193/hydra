@@ -1,4 +1,5 @@
-// What makes a message from the page go once, and only to what it was written for. The page may hold one for hours, and send it again.
+// What makes a message or a tap from the page count once, and a message go only to what it was written for. The page may hold a message for
+// hours, and send it again.
 
 import { existsSync, readFileSync } from 'fs'
 import type { PageLink } from '../gateways/gateway.js'
@@ -35,7 +36,7 @@ export function sentOnce(file: string) {
 }
 
 /** What hydra knows beside the board. */
-export type Lineage = {
+type Lineage = {
   /** The agent's own conversation of a session: a resumed one keeps it, under a new session id. */
   conversationOf: (thread: string, session: string) => string | undefined
   /** Past the time a restart takes to bring sessions back. */
@@ -65,15 +66,15 @@ export function overtaken(res: BoardResponse, thread: string, { session, asks }:
 
 export const UNHEARD = 'hydra is not taking messages: no web operator, or [gateways.web] is off'
 
-/** Runs a request once a key: a repeat gets the first one's answer, and one that failed may try again. */
-export function oncePerKey<T>(failed: (answer: T) => boolean) {
+/** Runs a request once a key: a repeat gets the first one's answer. `forget`: the answers after which the key may run again. */
+export function oncePerKey<T>(forget: (answer: T) => boolean) {
   const runs = new Map<string, Promise<T>>()
   return async (key: string, run: () => Promise<T>): Promise<T> => {
     // Nothing is awaited between the read and the write, so two of one key cannot both run.
     let answer = runs.get(key)
     if (!answer) runs.set(key, answer = run())
     const got = await answer
-    if (failed(got)) runs.delete(key)
+    if (forget(got)) runs.delete(key)
     return got
   }
 }
@@ -89,12 +90,13 @@ type SendDeps = Lineage & {
 /** `later`: sessions are still coming back, so it can't be told yet. */
 type Outcome = { id: string } | { refused: string } | 'later'
 
-/** What the page sends, each once a key and in order within a chat, and what hydra remembers of it. */
+/** What the page sends: each message and tap once a key, the messages of a chat in order, and what hydra remembers of them. */
 export function webSends(page: PageLink, deps: SendDeps) {
-  /** Those that went, by chat and key. */
   const done = sentOnce(deps.sentFile)
-  // One that went is in `done`; any other may be tried again.
-  const sending = oncePerKey<Outcome>(() => true), acting = oncePerKey<string | undefined>(why => why !== undefined)
+  // Always forgotten: a message that went is in `done`, and any other may be tried again.
+  const sending = oncePerKey<Outcome>(() => true)
+  // A tap that did its work is kept until hydra restarts.
+  const acting = oncePerKey<string | undefined>(why => why !== undefined)
   // What the page sent, until a log holds it: a message waiting for a session, or taken by hydra as a command, is in none.
   // ponytail: in memory, so a restart shows a queued one only once it is delivered.
   const posted = new Map<string, Map<string, ChatMessage>>()

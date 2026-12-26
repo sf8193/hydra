@@ -41,6 +41,7 @@ import { openPages } from './web-streams.js'
 import { daemonPastOrphanGrace } from '../sessions/occupancy.js'
 import { ICON, MANIFEST, WORKER, withHydras } from '../web/build.js'
 import { panelOf, screenOf } from './web-panel.js'
+import { interruptTurn, workingIn } from './web-interrupt.js'
 import { keysRequest, typeKeys } from './session-keys.js'
 import { boardThreads, chatState, crashedSessions, endedTurns, noteConversations, ownThreads, sessionsOf, startingSessions, taskOf, withInFlight } from './web-sessions.js'
 
@@ -164,11 +165,13 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   page.setChatReader(chatIn)
   const starts = oncePerKey<Awaited<ReturnType<typeof deps.spawn>>>(started => 'error' in started)
 
-  async function answer(req: Request, { device, from, mayStay }: Visitor): Promise<Response> {
+  async function answer(req: Request, who: Visitor): Promise<Response> {
+    const { device, from } = who
     const html = device === undefined ? served.local : served.remote
-    const route = `${req.method} ${URL.parse(req.url)?.pathname ?? ''}`   // a bad port in the Host leaves no URL
+    const url = URL.parse(req.url)   // a bad port in the Host leaves none
+    const route = `${req.method} ${url?.pathname ?? ''}`
     // A spoken brief is not the app on screen: alerts stay due.
-    if (device !== undefined && !route.includes(' /api/brief')) pages.noteAsked(device, req)
+    if (device !== undefined && url && !route.includes(' /api/brief')) pages.noteAsked(device, req.method, url)
     if (route === 'GET /api/here') return Response.json({})
     // Only a file may be larger; a body that does not say its size is not read.
     if (req.method !== 'GET' && !uploadTo(req) && !(Number(req.headers.get('content-length') ?? NaN) <= MAX_BODY_BYTES)) return refuse(413, 'it is too long')
@@ -179,7 +182,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /icon.png') return new Response(Bun.file(ICON))
     if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' } })
     if (route === 'GET /api/board') return Response.json({ ...await deps.board(), page: markOf(html) })
-    if (route === 'GET /api/events') return pages.open({ device, mayStay })
+    if (route === 'GET /api/events') return pages.open(who)
     if (route === 'GET /api/push') return alerts ? Response.json({ key: alerts.publicKey }) : refuse(404, 'no alerts here')
     if (route === 'POST /api/push') {
       // The device's own address comes with the request, so only one from another device can ask.
@@ -214,6 +217,13 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       if (typeof asked === 'string') return refuse(422, asked)
       const started = await starts(body.key, () => deps.spawn(asked.topic, page.operator(), asked.picked))
       return 'error' in started ? refuse(422, started.error) : Response.json(started)
+    }
+    const interrupt = /^POST \/api\/chats\/([^/]+)\/interrupt$/.exec(route)
+    if (interrupt) {
+      const body = await fields(req, 'session')
+      if (!body) return refuse(400, 'send {"session": "..."}')
+      const why = await interruptTurn(interrupt[1]!, body.session)
+      return why === undefined ? Response.json({}) : refuse(409, why)
     }
     const beside = /^GET \/api\/chats\/([^/]+)\/(panel|screen)$/.exec(route)
     if (beside) {
@@ -251,7 +261,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (!deps.isThreadId(thread)) return refuse(404, `${thread} is not a chat`)
     if (chat[1] === 'GET') {
       const read = chatIn(thread)
-      return Response.json({ ...read, messages: read.messages.map(m => { const key = sends.keyOf(m.id); return key === undefined ? m : { ...m, key } }) })
+      return Response.json({ ...read, working: await workingIn(thread), messages: read.messages.map(m => { const key = sends.keyOf(m.id); return key === undefined ? m : { ...m, key } }) })
     }
     const body = await postRequest(req)
     if (!body) return refuse(400, 'send {"key": "...", "text": "..."}, and "files" for any')
