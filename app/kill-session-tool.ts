@@ -5,6 +5,7 @@ import { killSession } from './session-lifecycle.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { resolveSessionId } from '../sessions/session-reachability.js'
 import { destroyEndedWithDecisions, killWithDecisions } from './decisions.js'
+import { activeHoldsKillNote } from './holds.js'
 import type { ToolArgsMap } from '../shared/tool-args.js'
 
 /** Main's kill: not a session's, so it has no session's name. */
@@ -50,7 +51,9 @@ export async function killSessionTool(callerSessionId: string | undefined, args:
   const kill = await killWithDecisions(info, destroy, args.drop_decisions === true, () => destroy ? killThenDestroy(info, reason, by) : killSession(info, reason, { ended: 'killed' }).then(() => undefined))
   if ('refusal' in kill) throw new Error(kill.refusal)
   const res = kill.result
-  if (!res) return { content: [{ type: 'text', text: kill.reply(killedText) }] }
-  if (!res.out.ok) return { content: [{ type: 'text', text: kill.reply(destroyDeclinedText(info.tmuxName, res)) }], ...(res.killed ? {} : { isError: true }) }
+  const holdNote = !res || (res && !res.out.ok && res.killed) ? activeHoldsKillNote(info.threadId) : undefined
+  const withHolds = (text: string) => holdNote ? `${text} (${holdNote})` : text
+  if (!res) return { content: [{ type: 'text', text: withHolds(kill.reply(killedText)) }] }
+  if (!res.out.ok) return { content: [{ type: 'text', text: withHolds(kill.reply(destroyDeclinedText(info.tmuxName, res))) }], ...(res.killed ? {} : { isError: true }) }
   return { content: [{ type: 'text', text: kill.reply(`killed session ${targetId} and deleted its thread ${info.threadId}`) }] }
 }

@@ -23,7 +23,7 @@ const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b =>
 const sameAsks = (o: Outgoing, asks: string[]) => o.asks?.join('\n') === asks.join('\n')
 
 /** What hydra said that settles something here: it answers again, an event, a chat's messages as read, or the board as read. */
-export type Heard = { up: true } | { event: PageEvent } | { messages: ChatResponse['messages'] } | { board: Board }
+export type Heard = { up: true } | { event: PageEvent } | { messages: ChatResponse['messages']; /** See sentIn. */ sent: ReadonlySet<string> } | { board: Board }
 
 /** `reread`: reads the board again, and this chat if it is on screen. */
 export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string) => void) {
@@ -52,7 +52,8 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
     const files = out.files?.map(f => f.id)
     return call<PostResponse>(chatPath(out.thread, '/messages'), { key, text, files, session, asks, after }, AbortSignal.timeout(SEND_MS)).then(
       // What waited behind it goes now.
-      ({ id }) => { set({ state: 'sent', id }); setTimeout(pump); return true },
+      // One that was not going out as it was written (it waited, or was tried again) may have had no echo, so its chat is read.
+      ({ id }) => { set({ state: 'sent', id }); if (out.state !== 'sending') reread(out.thread); setTimeout(pump); return true },
       (err: Error) => {
         // One from the menu never goes by itself later: by then the chat may hold another session.
         const later = err instanceof Unreachable && !out.command
@@ -123,6 +124,8 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
     /** The newest send under exactly these questions, one that failed too. */
     lastFor: (thread: string, asks: string[]) => all.findLast(o => o.thread === thread && sameAsks(o, asks)),
     retry: (o: Outgoing) => void post(o),
+    /** The sends of a chat marked sent by now: asked as a read of it begins. */
+    sentIn: (thread: string) => new Set(now.current.filter(o => o.thread === thread && o.state === 'sent').map(o => o.key)),
     /** Takes it off the list: an Undo, a Cancel or a Dismiss. */
     dismiss(o: Outgoing) {
       setAll(all => all.filter(x => x.key !== o.key))
@@ -132,7 +135,7 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
     heard(what: Heard) {
       if ('up' in what) return pump()
       // Hydra's history names the sends it holds, which settles those whose answer never came.
-      if ('messages' in what) return setAll(all => settle(all, what.messages))
+      if ('messages' in what) return setAll(all => settle(all, what.messages, what.sent))
       if ('event' in what) {
         const { event } = what
         // Hydra has it, whether or not the answer to the send ever arrives.

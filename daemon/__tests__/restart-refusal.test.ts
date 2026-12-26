@@ -4,7 +4,8 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import * as childProcess from 'child_process'
 import { gateway } from '../../infra/config.js'
-import { handleRestartIntercept } from '../../app/commands/global.js'
+import { handleRestartIntercept, restartInBackground } from '../../app/commands/global.js'
+import { pathWithBun } from '../../cli/helpers.js'
 
 const spies: Array<{ mockRestore(): void }> = []
 afterEach(() => { for (const s of spies.splice(0)) s.mockRestore() })
@@ -40,4 +41,25 @@ test('a dry run that timed out (no stderr) still gives a reason, and a long cras
   const b = refuse('x'.repeat(5000))
   await restart()
   expect(b.sent[0].length).toBeLessThan(1700)
+})
+
+// Guards: sessions started after a restart from chat or Settings running another checkout's `hydra`, since the folder first on the daemon's PATH
+// was gone; and a PATH that grows at each such restart until tmux refuses the command it is in, with the old daemon already stopped.
+test('a restart keeps the PATH the daemon was started with, however often', () => {
+  const was = process.env.PATH
+  let env: NodeJS.ProcessEnv = {}
+  spies.push(spyOn(childProcess, 'execSync').mockImplementation(((_command: string, opts: { env: NodeJS.ProcessEnv }) => { env = opts.env; return '' }) as any))
+  try {
+    process.env.PATH = '/own/bin:/pinned/bin:/usr/bin'
+    const paths = [1, 2, 3].map(() => {
+      restartInBackground()
+      process.env.PATH = pathWithBun('/pinned/bin/bun')
+      expect(env.PATH).toContain('/own/bin')
+      const started = process.env.PATH
+      process.env.PATH = `/repo/node_modules/.bin:/node_modules/.bin:${started}`   // as `bun run` starts it
+      return started
+    })
+    expect(paths[0]).toBe('/pinned/bin:/own/bin:/usr/bin')
+    expect(paths[2]).toBe(paths[1]!)
+  } finally { process.env.PATH = was }
 })

@@ -12,6 +12,7 @@ import type { ChatMessage } from '../shared/chat-entry.js'
 import { nowDate } from '../shared/clock.js'
 import { CHAT_KEPT_DAYS } from '../shared/constants.js'
 import type { Act, BoardResponse, PostRequest } from '../shared/web-api.js'
+import { hydraAnswers } from './typed-commands.js'
 import type { MergeDeps } from './web-merge.js'
 import { boardOf } from '../web/board.js'
 
@@ -123,12 +124,13 @@ export function webSends(page: PageLink, deps: SendDeps) {
       const revived = registry.getByThread(thread)
       if (crashed !== undefined && revived && revived !== crashed && !broughtBack.has(crashed)) broughtBack.set(crashed, revived)
       if (!deps.takes(page.operator())) return { refused: UNHEARD }
-      const id = page.post(thread, text, key, files)
+      const command = hydraAnswers(text, { liveThread: !!revived }) || undefined
+      const id = page.post(thread, text, key, files, command)
       answeredLater(thread)
       // Before the next of this chat is checked, which may name it.
       done.put(`${thread} ${key}`, id)
       keys.set(id, key)
-      pending(thread).set(id, { id, at: nowDate().toISOString(), from: { who: 'operator' }, text, files: [] })
+      pending(thread).set(id, { id, at: nowDate().toISOString(), from: { who: 'operator' }, text, files: [], ...(command && { command }) })
       return { id }
     } catch (err) {
       process.stderr.write(`web server: a message to ${thread} was not sent: ${err instanceof Error ? err.stack : err}\n`)

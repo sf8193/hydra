@@ -4,13 +4,14 @@
  */
 import { caseOf, type StepHolder } from './feed.js'
 import { chipOfNeed, oldestFirst, type BoardChip, type BoardNeed } from './home-board.js'
+import { dedupeHolds, type BoardHold } from './holds.js'
 import type { Phase } from './phases.js'
 
 /**
  * A block's head: the emoji of the session whose case it is, the case's key as its steps write it, its name, page and phase or label, and the builder on it,
  * each the case's own step's, else the first step's that has one. A keyless need has no key; the block of cards with no case is `decisions`.
  */
-export type CaseBlockHead = { emoji?: string; key?: string; name?: string; url?: string; label?: string; phase?: Phase[]; chip?: BoardChip; notStarted?: true; decisions?: true }
+export type CaseBlockHead = { emoji?: string; key?: string; name?: string; url?: string; label?: string; phase?: Phase[]; chip?: BoardChip; holds?: BoardHold[]; notStarted?: true; decisions?: true }
 /**
  * A case on the small board: its head and its steps, oldest first. A need with no key that is not a card (a session's line) is a block of its own, one step.
  * `id` is the case and the session it rolls up to, so a case drawn under two people counts once; a keyless block has none.
@@ -94,12 +95,14 @@ function onceEach(steps: readonly BoardNeed[]): BoardNeed[] {
     else {
       const win = weight(s) > weight(had) ? s : had
       const lose = win === s ? had : s
+      const mergedHolds = dedupeHolds([...(win.holds ?? []), ...(lose.holds ?? [])])
       out.set(k, {
         ...win,
         since: had.since,
         ...(had.wait ? { wait: had.wait } : {}),
         ...(!win.waitLine && lose.waitLine ? { waitLine: lose.waitLine } : {}),
         ...(!win.meanwhile && lose.meanwhile ? { meanwhile: lose.meanwhile } : {}),
+        ...(mergedHolds.length ? { holds: mergedHolds } : {}),
       })
     }
   }
@@ -111,13 +114,14 @@ function headOf(steps: readonly BoardNeed[], elsewhere: readonly BoardNeed[]): C
   const chip = chipOfNeed(first)
   const emoji = steps.find(s => s.emoji)?.emoji
   const notStarted = steps.some(s => s.notStarted) ? true as const : undefined
+  const holds = dedupeHolds(steps.flatMap(s => s.holds ?? []))
   const key = caseKey(first)
-  if (!key) return { ...(emoji ? { emoji } : {}), ...(first.label ? { label: first.label } : {}), ...(first.phase ? { phase: first.phase } : {}), ...(chip ? { chip } : {}), ...(notStarted ? { notStarted } : {}) }
+  if (!key) return { ...(emoji ? { emoji } : {}), ...(first.label ? { label: first.label } : {}), ...(first.phase ? { phase: first.phase } : {}), ...(chip ? { chip } : {}), ...(holds.length ? { holds } : {}), ...(notStarted ? { notStarted } : {}) }
   const all = [...steps, ...elsewhere].filter(s => s.key)
   const own = all.find(s => s.key!.toLowerCase() === key.toLowerCase())
   const pick = <K extends 'name' | 'url' | 'label' | 'phase'>(f: K): BoardNeed[K] => (own?.[f] !== undefined ? own : all.find(s => s[f] !== undefined))?.[f]
   const [name, url, label, phase] = [pick('name'), pick('url'), pick('label'), pick('phase')]
-  return { ...(emoji ? { emoji } : {}), key, ...(name ? { name } : {}), ...(url ? { url } : {}), ...(label ? { label } : {}), ...(phase ? { phase } : {}), ...(chip ? { chip } : {}), ...(notStarted ? { notStarted } : {}) }
+  return { ...(emoji ? { emoji } : {}), key, ...(name ? { name } : {}), ...(url ? { url } : {}), ...(label ? { label } : {}), ...(phase ? { phase } : {}), ...(chip ? { chip } : {}), ...(holds.length ? { holds } : {}), ...(notStarted ? { notStarted } : {}) }
 }
 
 /** How many cases `blocks` hold: a case drawn under two people once, each keyless block once. */

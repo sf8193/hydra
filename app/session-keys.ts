@@ -4,7 +4,7 @@ import type { TmuxKeyAction } from '../engines/engine-adapter.js'
 import type { InboundMessage } from '../gateways/gateway.js'
 import { gateway } from '../infra/config.js'
 import { tmuxExitedWithStatus } from '../infra/tmux.js'
-import type { SessionInfo } from '../sessions/registry.js'
+import { ownerHoldsOf, registry, type SessionInfo } from '../sessions/registry.js'
 import type { InteractAction } from '../shared/host-protocol.js'
 import { MAX_PRESSES } from '../shared/constants.js'
 import type { KeyName, KeysRequest } from '../shared/web-api.js'
@@ -21,6 +21,13 @@ export function keysCommand(msg: InboundMessage, info: SessionInfo, raw: string)
   // Collapse multiline to single line — CC slash commands are single-line
   const text = raw.replace(/\n/g, ' ').trim()
   return text ? typeLine(msg, info, text) : undefined
+}
+
+/** The session may have forgotten its thread's holds (a `/clear`): its next message brings them again (bridge-transport deliverToAdapter). */
+function holdsForgotten(info: SessionInfo): void {
+  if (!ownerHoldsOf(info)?.length) return
+  info.holdsUntold = true
+  registry.debouncedPersist()
 }
 
 /** A line as `keys` reads it: all key names are pressed; other text is typed and entered, a last word naming a key pressed instead. */
@@ -50,6 +57,7 @@ async function typeLine(msg: InboundMessage, info: SessionInfo, text: string): P
       : action.mode === 'literal' && 'trailingKey' in action ? { trailingKey: action.trailingKey } : undefined
     const keyText = allKeyNames ? resolved.join(' ') : (action.mode === 'literal' ? action.text ?? text : text)
     const result = await adapter.sendKeys(info, keyText, keyOpts)
+    if (!allKeyNames && /^\/clear(?:\s|$)/.test(keyText.trim())) holdsForgotten(info)
     if (result.queued) {
       void gateway.react(msg.channelId, msg.id, '⏳').catch(() => {})
       process.stderr.write(`daemon: queued keys for ${info.tmuxName}: ${text.slice(0, 100)}\n`)
@@ -100,11 +108,18 @@ export async function typeKeys(thread: string, req: KeysRequest): Promise<string
   if (at.paused) return 'the session is paused, so nothing was typed'
   const what = action(req)
   if ('refused' in what) return what.refused
+  let unsure: string | undefined
   try {
     // Nothing is awaited between the check above and this: the host queues writes to one pane in the order they arrive.
     await at.host.interact(at.pane, what)
   } catch (err) {
     process.stderr.write(`daemon: web keys to ${at.pane.tmuxName}: ${err instanceof Error ? err.message : err}\n`)
-    return tmuxExitedWithStatus(err) ? 'tmux refused the keys, so nothing was typed' : 'no answer from the terminal: the keys may or may not have gone in'
+    if (tmuxExitedWithStatus(err)) return 'tmux refused the keys, so nothing was typed'
+    unsure = 'no answer from the terminal: the keys may or may not have gone in'
   }
+  // The page sends each key as it is typed, so no request holds a whole `/clear`: any line entered may be one. Not needed where delivery
+  // watches the conversation id (`currentConversationId`).
+  const info = registry.get(req.session)
+  if (info && 'key' in req && req.key === 'Enter' && !info.adapter.currentConversationId) holdsForgotten(info)
+  return unsure
 }

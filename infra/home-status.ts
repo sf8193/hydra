@@ -14,6 +14,8 @@ export type HomeStatusInputs = {
   live: LiveState | null
   working: boolean
   stuck: BlockingKind | null
+  /** The engine ran out of usage with no dialog to dismiss: unlike `usage_limit`, nothing for the operator to press. */
+  outOfUsage?: boolean
   /** needsOperator: something the operator has not answered since it was asked. */
   waitsOnOperator: boolean
 }
@@ -27,6 +29,7 @@ const BUTTONS = {
   blocked: { glyph: '■', label: 'Blocked', tone: 'danger' },
   login_required: { glyph: '■', label: 'Login needed', tone: 'danger' },
   usage_limit: { glyph: '■', label: 'Usage limit', tone: 'danger' },
+  out_of_usage: { glyph: '■', label: 'Usage limit', tone: 'danger' },
   plan_mode: { glyph: '■', label: 'Plan approval', tone: 'danger' },
   resume_prompt: { glyph: '■', label: 'Resume prompt', tone: 'danger' },
   unknown_dialog: { glyph: '■', label: 'Dialog open', tone: 'danger' },
@@ -126,7 +129,7 @@ export const homeTroubleLabel = (status: HomeStatus): string => `⚠ ${BUTTONS[s
 /** The move a held status puts on the operator: the words of its button, except a dialog hydra does not know, which the operator may need to answer, not cancel (its button only presses Esc). */
 export const homeStatusMove = (status: HomeStatus): string | undefined => status === 'unknown_dialog' ? 'Answer the dialog' : OPERATOR_STATUSES.includes(status) ? ACTIONS[status]?.title.replace(/\?$/, '') : undefined
 /** The move a session in trouble puts on whoever must act, so the trouble is an item and not only a status word: the operator's own button for a held status, else recover a disconnected session or unblock a blocked one; undefined for a status that is no trouble. */
-export const homeTroubleMove = (status: HomeStatus): string | undefined => homeStatusMove(status) ?? (status === 'disconnected' ? 'Recover the session' : status === 'blocked' ? 'Unblock the session' : undefined)
+export const homeTroubleMove = (status: HomeStatus): string | undefined => homeStatusMove(status) ?? (status === 'disconnected' ? 'Recover the session' : status === 'blocked' ? 'Unblock the session' : status === 'out_of_usage' ? 'Wait for the usage to reset' : undefined)
 
 /** What hydra holds that decides whose turn a session has. */
 export type TurnFacts = {
@@ -222,6 +225,7 @@ export function homeStatus(s: HomeStatusInputs): HomeStatus {
   if (!s.connected) return 'disconnected'
   if (s.stuck) return s.stuck
   if (s.working) return 'working'
+  if (s.outOfUsage) return 'out_of_usage'
   if (s.live === 'blocked') return 'blocked'
   if (s.waitsOnOperator) return 'needs_you'
   return 'idle'

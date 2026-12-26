@@ -116,3 +116,34 @@ describe('claude chat', () => {
     expect(readChat(join(dir, 'gone.jsonl'), '9')).toBeNull()
   })
 })
+
+// Guards: a turn that died on an API error left spinning, its reason never shown; or an old error outliving the turn after it.
+it('a turn that ends on an API error says it stopped, until the session goes on', () => {
+  const said = (text: string, isApiErrorMessage?: true) => JSON.stringify({ type: 'assistant', uuid: 'e', timestamp: AT, isApiErrorMessage, message: { content: [{ type: 'text', text }] } })
+  expect(read(said('You\'ve hit your session limit · resets 3pm', true)).stopped).toEqual({ at: AT, error: { words: 'You\'ve hit your session limit · resets 3pm' } })
+  expect(read(said('API Error', true), said('Back.')).stopped).toBeUndefined()
+})
+
+// Guards: main's chat quoting the error of a turn that was for another chat.
+it('an API error belongs to the chat whose turn it ended', () => {
+  const asked = (chat: string) => JSON.stringify({ type: 'user', uuid: chat, timestamp: AT, isMeta: true, origin, message: { content: tag(operator, 'hi').replace('chat_id="9"', `chat_id="${chat}"`) } })
+  const failed = JSON.stringify({ type: 'assistant', uuid: 'e', timestamp: AT, isApiErrorMessage: true, message: { content: [{ type: 'text', text: 'API Error' }] } })
+  expect(read(asked('other'), failed).stopped).toBeUndefined()
+  expect(read(asked('9'), failed).stopped).toBeDefined()
+})
+
+// Guards: an old error dated onto a later turn that left no line of its own.
+it('a new message or an interrupt drops the error before it', () => {
+  const failed = JSON.stringify({ type: 'assistant', uuid: 'e', timestamp: AT, isApiErrorMessage: true, message: { content: [{ type: 'text', text: 'API Error' }] } })
+  const interrupted = JSON.stringify({ type: 'user', uuid: 'i', timestamp: AT, message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } })
+  expect(read(idle(operator, 'go'), failed).stopped).toBeDefined()
+  expect(read(idle(operator, 'go'), failed, idle(operator, 'try again')).stopped).toBeUndefined()
+  expect(read(idle(operator, 'go'), failed, interrupted).stopped).toBeUndefined()
+})
+
+// Guards: a woken session showing the last turn's error before its first line.
+it('a wake-up drops the error before it', () => {
+  const failed = JSON.stringify({ type: 'assistant', uuid: 'e', timestamp: AT, isApiErrorMessage: true, message: { content: [{ type: 'text', text: 'API Error' }] } })
+  const woken = JSON.stringify({ type: 'user', uuid: 'w', timestamp: AT, isMeta: true, message: { content: 'A task finished.' } })
+  expect(read(idle(operator, 'go'), failed, woken).stopped).toBeUndefined()
+})

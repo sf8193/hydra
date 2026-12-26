@@ -17,7 +17,9 @@ export type SenderStanding = 'operator' | 'approved' | 'other'
  */
 export type Item = {
   ts: string; user?: string; name?: string; person?: string; roles?: string[]; operator?: boolean
-  kind: 'mention' | 'follow-up' | 'dm' | 'reaction'; text: string; files?: SlackFile[]; saved?: FileRef[]
+  kind: 'mention' | 'follow-up' | 'dm' | 'reaction' | 'edit'; text: string; files?: SlackFile[]; saved?: FileRef[]
+  /** Slack's `edited.ts` when this item is an operator edit (`kind === 'edit'`). */
+  editedTs?: string
   /** The `[voice transcript]` block for the item's audio, kept apart from the typed `text` so it has its own cap (`SPOKEN_MAX_BYTES`) and note. */
   spoken?: string
   /** The part of `spoken` the guard judged for the conversation's own specialist, when `spoken` holds more: what a delivery that falls back to that specialist carries. */
@@ -43,6 +45,14 @@ function spokenChars(text: string): number {
 }
 export const BATCH_MAX_BYTES = 8000
 
+/** Unique token for an item within a thread: an `[edit]` pairs `ts` with `editedTs`; originals always keep their plain `ts`. */
+export const itemKey = (i: Pick<Item, 'ts' | 'kind' | 'editedTs'>): string =>
+  i.kind === 'edit' && i.editedTs ? `${i.ts}:${i.editedTs}` : i.ts
+
+/** Chronological timestamp of an item: when an edit happened, else when the message was posted. */
+export const itemOrderTs = (i: Pick<Item, 'ts' | 'kind' | 'editedTs'>): string =>
+  i.kind === 'edit' && i.editedTs ? i.editedTs : i.ts
+
 /**
  * One message, as the specialist reads it. Who sent it rides as attributes on its header line, never as prose, and the
  * words are quoted line by line so they cannot pose as a header.
@@ -59,7 +69,8 @@ export function renderItem(i: Item): string {
   ]
   // File names are the sender's words too: one line each, cleaned, and never at the start of a line where they could pose as an item.
   const files = (i.saved ?? []).map(f => `  file: ${oneLine(f.name, 120) || '(unnamed)'}${f.size !== undefined ? ` (${formatBytes(f.size)})` : ''}${f.path ? ` → ${f.path}` : `: ${f.note}`}`)
-  return [`[${i.kind} ts=${attr(i.ts)} ${who.join(' ')}]`, quoteBody(i.text), ...(i.spoken ? [quoteBody(i.spoken, spokenChars(i.spoken), audioIsListed)] : []), ...files].join('\n')
+  const head = `[${i.kind} ts=${attr(i.ts)}${i.kind === 'edit' && i.editedTs ? ` edited_ts=${attr(i.editedTs)}` : ''} ${who.join(' ')}]`
+  return [head, quoteBody(i.text), ...(i.spoken ? [quoteBody(i.spoken, spokenChars(i.spoken), audioIsListed)] : []), ...files].join('\n')
 }
 
 const formatBytes = (n: number): string => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`

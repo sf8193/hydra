@@ -29,7 +29,7 @@ const NONE: ReadonlySet<string> = new Set()
 const WORDS: Record<State, string> = {
   starting: 'Starting',
   working: 'Working', idle: 'Idle', needs_you: 'Needs you', blocked: 'Blocked', disconnected: 'Disconnected', login_required: 'Login needed',
-  usage_limit: 'Usage limit', plan_mode: 'Plan mode', resume_prompt: 'Resume prompt', unknown_dialog: 'Stuck on a dialog',
+  usage_limit: 'Usage limit', out_of_usage: 'Usage limit', plan_mode: 'Plan mode', resume_prompt: 'Resume prompt', unknown_dialog: 'Stuck on a dialog',
 }
 
 /** By id: names are reused, and on the web every address is empty. */

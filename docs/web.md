@@ -1,0 +1,138 @@
+# Web app
+
+A page in your browser, and on your phone, for talking to Claude Code sessions that run on your own computer. No Discord or Slack, no bot token. You write in the main chat, start sessions, read what they do and answer what they ask.
+
+**Sessions run commands on your computer without asking first.** Anyone who can use the page can make them do so. Read [Who can reach it](#who-can-reach-it) before you open it to a phone.
+
+## What you need
+
+- macOS or Linux. These steps were followed on macOS only.
+- [Bun](https://bun.sh), the version in [`.tool-versions`](../.tool-versions), on your `PATH`.
+- [tmux](https://github.com/tmux/tmux) (Linux: 3.2 or later).
+- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) 2.1.80 or later, and a Claude account to sign in with.
+- On a Team or Enterprise plan, `"channelsEnabled": true` in Claude's [managed settings](slack.md#run). Without it Claude drops your messages without an error.
+
+## Start it on your computer
+
+**1. Get the code.** Use the address of this repository, and `-b <branch>` if the web app was shared with you as a branch.
+
+```bash
+git clone <repository address> hydra
+cd hydra
+bun install --frozen-lockfile
+```
+
+**2. Give hydra's sessions their own Claude setup**, apart from your own Claude. This opens Claude: pick a theme, sign in, choose **Yes, I trust this folder** (the default is No), then type `/exit`.
+
+```bash
+mkdir -p "$HOME/hydra-work" && cd "$HOME/hydra-work"
+CLAUDE_CONFIG_DIR="$HOME/.claude-hydra" claude
+cd -
+```
+
+**3. Let sessions run without permission prompts.** A session has nobody at its terminal, so a prompt would stop it. In `$HOME/.claude-hydra/settings.json`, add this key (make the file if it is not there):
+
+```json
+{ "skipDangerousModePermissionPrompt": true }
+```
+
+**4. Write hydra's two settings files.** `you` is only a name for you: lowercase letters, digits or dashes.
+
+```bash
+mkdir -p "$HOME/.hydra-web"
+cat > "$HOME/.hydra-web/.env" <<EOF
+SPAWN_CWD='$HOME/hydra-work'
+CLAUDE_CONFIG_DIR='$HOME/.claude-hydra'
+EOF
+cat > "$HOME/.hydra-web/hydra.toml" <<EOF
+operator = "operator"
+
+[people.operator]
+addresses = ["web:you"]
+EOF
+```
+
+`SPAWN_CWD` is the folder sessions work in. Point it at your code if you like, but not at your home folder.
+
+**5. Install and start**, from the `hydra` folder.
+
+```bash
+unset CLAUDE_CONFIG_DIR SPAWN_CWD   # an exported one would win over .env
+bun cli/hydra.ts install web
+```
+
+It adds Claude's chat plugin, a `hydra` command in `~/.local/bin`, and a watchdog that starts hydra and restarts it if it dies. Its checks should end with no `✗`. Only if it then says to start hydra manually, run `bun cli/hydra.ts up web`.
+
+If your `~/.zshrc` or `~/.bashrc` exports either of those, remove the export: it would win again later. Then open a new terminal. If `hydra` is still not found, add `~/.local/bin` to your `PATH`.
+
+**6. Open <http://localhost:7433>**, type `hello` in the main chat and wait for the answer. To start a session, type `spawn: <what to do>`. `hydra --daemon web list` names the sessions. To watch one in a terminal: `tmux attach -t <name>` (`web-byte` is the main one).
+
+### If a Discord or Slack hydra already runs here
+
+The two run side by side. The web one keeps its state in `~/.hydra-web`, its tmux sessions are `web-daemon` and `web-byte`, and it listens on port 7433, and on 7434 once a phone is set up. Two things to keep:
+
+- Keep the separate `CLAUDE_CONFIG_DIR` above. Hydra links its chat plugin to the checkout that runs it, so two checkouts sharing one folder would take it from each other.
+- `install web` points the `hydra` command at this checkout. To point it back, run `bun cli/hydra.ts install discord` (or `slack`) in the other one.
+
+Port taken? Add `HYDRA_WEB_PORT=7500` (and `HYDRA_WEB_REMOTE_PORT=7501` for the phone) to `~/.hydra-web/.env`.
+
+## Open it on a phone
+
+The computer and the phone both need [Tailscale](https://tailscale.com), signed in as you, and your Tailscale network needs HTTPS certificates on (admin console, under DNS). The computer has to stay awake. If `tailscale` is not found on a Mac, use `/Applications/Tailscale.app/Contents/MacOS/Tailscale`.
+
+1. Add your Tailscale login to `~/.hydra-web/hydra.toml`:
+
+   ```toml
+   [gateways.web]
+   tailscale_login = "you@example.com"
+   ```
+
+2. Run `hydra web phone`. It changes nothing: it says what is still missing and lists your devices and their addresses. Add the phone's two addresses under that login:
+
+   ```toml
+   tailscale_devices = ["100.64.0.7", "fd7a:115c:a1e0::7"]
+   ```
+
+3. `hydra restart web`, then `tailscale serve --bg 7434` (your remote port, if you changed it). Never serve 7433, the local port. Do not use `--tcp` or Funnel.
+4. Run `hydra web phone` again. When it says Ready, open the address it prints on the phone, then Share, **Add to Home Screen**.
+5. For alerts on an iPhone (iOS 18.4 or later), open the app from the Home Screen and tap **Turn on** at the top of Home.
+
+More: [several computers in one app](../README.md#several-hydras-in-one-app), [hands-free with Siri](../README.md#hands-free).
+
+## Who can reach it
+
+- **The page listens on this computer only** (`127.0.0.1`). Nobody on your network can connect to it.
+- **It has no password here.** Every program and every user account on this computer can use it. Do not run it on a computer you share.
+- **Other websites in your browser cannot drive it**: hydra checks where a request came from.
+- **The phone address is closed until you set `tailscale_login`.** Then a request needs your Tailscale login and a device listed in `tailscale_devices`. Tailscale adds both facts; the phone does not choose them.
+- **A listed device can do all that you can**: read every chat, type to any session and into its terminal, start sessions, merge a pull request a session asks about, change settings and restart hydra. The page has no button for who may come in, but a session can edit `hydra.toml`. **Treat a listed phone as full control of this computer.** If you lose it, take its addresses out of `hydra.toml` **and** remove it in Tailscale. Then run `hydra config check web`, and check the file for a device or login you did not add.
+
+## Update, stop, remove
+
+From the `hydra` folder:
+
+```bash
+git pull && bun install --frozen-lockfile && hydra restart web   # update
+hydra down web                                                   # stop
+```
+
+`down` stops hydra and the main session. **Sessions you spawned keep running.** End each one first with `hydra --daemon web kill <name>`, using the names from `hydra --daemon web list`.
+
+To remove it, end the sessions that way, then run the commands below. The two folders hold your settings and chats. Left behind: `~/hydra-web-daemon.log`, `~/hydra-web-byte.log`, `~/hydra-watchdog-web.log`, `~/hydra-watchdog.log` (a Discord or Slack hydra writes it too), the `PATH` line in `~/.zshrc`, and `~/hydra-work`, which is your own work.
+
+```bash
+hydra down web && hydra uninstall web
+tailscale serve --https=443 off   # only if you served it
+CLAUDE_CONFIG_DIR="$HOME/.claude-hydra" claude auth logout   # a Mac keeps the sign-in in its keychain
+rm -rf "$HOME/.hydra-web" "$HOME/.claude-hydra"
+rm "$HOME/.local/bin/hydra"       # unless another hydra uses it
+```
+
+## Known limits
+
+- Signing in to Claude (step 2), signing out, and `tailscale serve` were not run while writing this page.
+- A first install was not tried with the real macOS background starter (launchd).
+- The page was tried in Chrome. It is **not proven in Safari**, on a real iPhone, or with Siri.
+- The computer asleep or off means no sessions and no alerts.
+- Only Claude sessions are covered here. Codex and agy need their own sign-in: see the [README](../README.md).
+- The watchdog on Linux needs systemd for your user: see [Linux startup](../README.md#linux-startup).

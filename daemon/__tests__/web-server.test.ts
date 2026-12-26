@@ -183,6 +183,19 @@ test('main answers in more than one chat, and each chat shows only its own', () 
 test('a chat says which history it cannot show, and how its sessions ended', () => {
   const chat = chatOf(thread, [{ ...record('acorn'), endedAt: at(2), endedAs: 'handed off' }, record('new'), record('birch', 'codex'), { ...record('main'), visitor: true }], engine => engine === 'codex' ? {} : { chat: () => null })
   expect(chat.notices.map(n => n.text)).toEqual(['the history of acorn is gone', 'acorn handed off', "the history of birch can't be shown: hydra can't read codex chats"])
+  // Guards: an ended session whose log was read called gone.
+  const read = chatOf(thread, [{ ...record('acorn'), endedAt: at(2), endedAs: 'handed off' }, record('new')], () => ({ chat: () => ({ messages: [], edits: [], deletes: [] }) }))
+  expect(read.notices.map(n => n.text)).toEqual(['acorn handed off'])
+  // Guards: an interrupted or unanswered turn left saying it works, because only its engine knows it ended.
+  const ended = chatOf(thread, [record('a', 'codex')], () => ({ chat: () => null, turnEndedAt: () => at(5) }))
+  expect(ended.stopped).toEqual({ at: new Date(at(5)).toISOString() })
+  // Guards: main's chat asked about a terminal session named `main`, which does not exist.
+  let asked = ''
+  chatOf(thread, [{ ...record('main'), main: true }], () => ({ chat: () => null, turnEndedAt: s => { asked = s.tmuxName; return undefined } }))
+  expect(asked).toBe(mainTmux())
+  // Guards: a resumed session never asked, its conversation already read under the record that ended.
+  const resumed = chatOf(thread, [{ ...record('a'), claudeSessionId: 'c', endedAt: at(1), endedAs: 'handed off' }, { ...record('b'), claudeSessionId: 'c' }], () => ({ chat: () => ({ messages: [], edits: [], deletes: [], stopped: { at: new Date(at(3)).toISOString(), error: { words: 'x' } } }), turnEndedAt: () => at(5) }))
+  expect(resumed.stopped).toEqual({ at: new Date(at(5)).toISOString(), error: { words: 'x' }, errorAt: new Date(at(3)).toISOString() })
 })
 
 test('the operator\'s DM alert and a relayed answer show up live', async () => {
@@ -556,4 +569,13 @@ test.each([['behind another', 1, 0], ['for its session', 2, 1]])('a message stil
   stops.push(server.stop)
   const res = await fetch(`http://127.0.0.1:${server.port}/api/chats/${thread}/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: 'k', text: 'too late' }) })
   expect([res.status, heard, revives]).toEqual([409, [], revived])
+})
+
+// Guards: the page told to wait on nothing for a message the session gets, or on a session for one hydra answers.
+test('a posted message is marked a command only when hydra answers it', async () => {
+  const { post, base } = serve()
+  await post(`/api/chats/${thread}/messages`, { key: 'bang', text: '!retry' })
+  await post(`/api/chats/${thread}/messages`, { key: 'list', text: 'list sessions' })
+  const read = await (await fetch(`${base}/api/chats/${thread}`)).json() as { messages: { text: string; command?: true }[] }
+  expect(['!retry', 'list sessions'].map(t => !!read.messages.find(m => m.text === t)!.command)).toEqual([false, true])
 })

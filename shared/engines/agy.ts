@@ -1,5 +1,8 @@
 import type { EngineProfile } from './profile.js'
 
+/** hydra's id for Helium, which agy knows by another name with an API key (engines/agy-engine.ts). */
+export const AGY_HELIUM = 'gemini-helium-high'
+
 /** agy (Google Antigravity CLI). Gemini models run only on agy, so an alias needs no prefix. The ids are agy's: Google's model id plus a thinking level (`-high`). `agy models` can list a stale subset of what a login runs, so it is not the source of this table. */
 export const agy: EngineProfile = {
   label: 'agy', limitsAccess: false, forkable: false, enforcesReadOnly: false, takesTemplates: false,
@@ -11,7 +14,7 @@ export const agy: EngineProfile = {
     'carbon': 'gemini-4-carbon-high',
     'hydrogen': 'gemini-4-hydrogen-high',
     'argon': 'gemini-4-argon-high',
-    'helium': 'gemini-helium-high',
+    'helium': AGY_HELIUM,
     'flash': 'gemini-3.8-flash-high',
   },
   idPrefix: 'gemini-',

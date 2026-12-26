@@ -144,11 +144,12 @@ export function readSlack(doc: Table, r: Readers, env: LoadEnv) {
     return { id, botTokenEnv, ...(socketTokenEnv && { socketTokenEnv }), ...(operatorTokenEnv && { operatorTokenEnv }), displayName, description }
   }
   const slackTable = table(doc.slack, 'slack') ?? {}
-  unknownKeys(slackTable, ['apps', 'line_emoji'], 'slack')
+  unknownKeys(slackTable, ['apps', 'line_emoji', 'deliver_edits'], 'slack')
   const lineEmojiRaw = str(slackTable, 'line_emoji', 'slack')
   const lineEmojiIssue = lineEmojiRaw === undefined ? undefined : lineEmojiProblem(lineEmojiRaw)
   if (lineEmojiIssue) error('slack.line_emoji', lineEmojiIssue)
   const slackLineEmoji = lineEmojiIssue ? undefined : lineEmojiRaw
+  const slackDeliverEdits = bool(slackTable, 'deliver_edits', 'slack')
   for (const [id, raw] of Object.entries(table(slackTable.apps, 'slack.apps') ?? {})) {
     const path = `slack.apps.${id}`
     if (!SLACK_APP_ID_RE.test(id)) { error(path, `"${id}" is not a valid app name: lowercase letters, digits, "-" and "_", starting with a letter, at most 35 characters`); continue }
@@ -164,5 +165,5 @@ export function readSlack(doc: Table, r: Readers, env: LoadEnv) {
     if (first) error(`slack.apps.${app.id}.display_name`, `"${app.displayName}" is already the name of [slack.apps.${first}]: alerts and \`hydra health\` name an app by it, so each app needs its own`)
     else nameOwner.set(app.displayName.toLowerCase(), app.id)
   }
-  return { tailscaleLogin, tailscaleDevices, hydras, pages, connectors, gateways, gateSettings, slackApps, slackLineEmoji, envOwner, routerAt }
+  return { tailscaleLogin, tailscaleDevices, hydras, pages, connectors, gateways, gateSettings, slackApps, slackLineEmoji, slackDeliverEdits, envOwner, routerAt }
 }

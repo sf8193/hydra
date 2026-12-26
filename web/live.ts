@@ -11,7 +11,7 @@ import { chatPath, HYDRAS, type Hydra } from './hydra.js'
 import { loadNewer } from './newer.js'
 import { forget, saveBoard, saveChats, savedBoard, savedChats } from './offline.js'
 import type { Heard } from './outbox.js'
-import { apply, finishLoad, startLoad, type Chats } from './store.js'
+import { atWork, isAtWork, apply, finishLoad, startLoad, type Chats } from './store.js'
 
 /** How long before asking again after the event stream is refused (the browser retries a dropped one itself). */
 const RECONNECT_MS = 2000
@@ -25,8 +25,8 @@ const REREAD_MS = 15_000
 /** How often a time that has come is looked for. */
 const RECHECK_MS = 15_000
 
-/** `shown`: this hydra is the one on screen. `thread`: the chat on screen. `heard`: told all that hydra says. */
-export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined, heard: (what: Heard) => void) {
+/** `shown`: this hydra is the one on screen. `thread`: the chat on screen. `heard`: told all that hydra says. `sentIn`: see useOutbox. */
+export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined, heard: (what: Heard) => void, sentIn: (thread: string) => ReadonlySet<string>) {
   const { call } = hydra
   /** The board kept from last time, until hydra answers. `at`: when what is shown was read. */
   const [saved] = useState(() => savedBoard(hydra))
@@ -89,18 +89,21 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     setFailedChat(undefined)
     setChats(all => ({ ...all, [id]: startLoad(all[id]) }))
     const read = chatReads.current[id] = (chatReads.current[id] ?? 0) + 1
+    const sent = sentIn(id)
     call<ChatResponse>(chatPath(id)).then(
       res => {
         if (chatReads.current[id] !== read) return
         setChats(all => ({ ...all, [id]: finishLoad(all[id]!, res) }))
-        heard({ messages: res.messages })
+        heard({ messages: res.messages, sent })
       },
       () => { if (chatReads.current[id] === read) setFailedChat(id) })
   }
 
   useEffect(() => { if (thread) loadChat(thread) }, [thread])
   // Main has no row to say whether it is working, so its chat is read either way.
-  const working = !!thread && (thread === data?.mainThread || board?.rowOf(thread)?.mark === 'working' || board?.rowOf(thread)?.s.status.state === 'working' || !!chats[thread]?.working)
+  const working = !!thread && (thread === data?.mainThread || board?.rowOf(thread)?.mark === 'working' || board?.rowOf(thread)?.s.status.state === 'working' || !!chats[thread]?.working
+    // A turn that dies at once never shows as working on the board, and the chat must still be read until it says it stopped.
+    || (!!board?.runningIn(thread).length && isAtWork(atWork(chats[thread], []))))
   useEffect(() => {
     if (!working) return
     const again = setInterval(() => { if (!document.hidden) loadChat(thread) }, REREAD_MS)

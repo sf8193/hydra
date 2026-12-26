@@ -3,8 +3,8 @@ import { join } from 'path'
 import { FALLBACK_TOKEN_VAR } from '../shared/claude-signin.js'
 import { parseEnvLine, sourceEnvText } from '../shared/env-parse.js'
 
-/** Backfill process.env from .env files, in order (sourceEnvText). A missing file is skipped; an unreadable one is said. */
-export function sourceEnvFiles(paths: string[]): void {
+/** Load process.env from .env files, in order (sourceEnvText). A missing file is skipped; an unreadable one is said. */
+export function sourceEnvFiles(paths: string[], opts?: { override?: boolean }): void {
   for (const path of paths) {
     let body: string
     try { body = readFileSync(path, 'utf8') } catch (err) {
@@ -12,7 +12,7 @@ export function sourceEnvFiles(paths: string[]): void {
       if (code !== 'ENOENT') process.stderr.write(`hydra: cannot read ${path} (${code}) — falling back to defaults\n`)
       continue
     }
-    sourceEnvText(body)
+    sourceEnvText(body, opts)
   }
 }
 

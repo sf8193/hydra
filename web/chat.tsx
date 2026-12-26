@@ -10,7 +10,7 @@ import { elsewhere, NO_REFS, type ChatRefs } from './chatrefs.js'
 import { Copy } from './copy.js'
 import { markdown } from './markdown.js'
 import { useNewLine } from './seen.js'
-import { timeline, unshown, type Chat, type Entry, type Outgoing } from './store.js'
+import { atWork, isAtWork, timeline, unshown, whyStopped, type Chat, type Entry, type Outgoing } from './store.js'
 import { Work } from './work.js'
 
 /** On a phone Return is a new line and the button sends: iOS holds Shift by itself where a sentence starts, so Return would do either. */
@@ -93,13 +93,10 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   const suggest = useSuggest(draft, setDraft, names)
   const line = useNewLine(thread, chat, covered)
   const sending = unshown(outbox, thread, entries)
-  /** The operator spoke last and nothing has answered: the seconds before a session's first words, which would otherwise look like nothing happening. */
-  const newest = entries.at(-1)
-  const waits = !chat?.ended && !sending.some(o => o.state === 'failed' || o.state === 'unsure') && (sending.some(o => o.state !== 'waiting') || (!!newest && 'from' in newest && newest.from.who === 'operator'))
-  /** The stretch under way, when the log says there is one. */
-  const running = chat?.activity.findLast(a => a.running)
+  const { running, waits } = atWork(chat, sending)
+  const why = live ? whyStopped(chat, sending, name) : undefined
   // A page that may be behind says nothing of what runs now.
-  const working = live && (waits || !!running)
+  const working = live && isAtWork({ running, waits })
   const onIt = `${name} is on it`
   const doing = running?.now ? `${name}: ${running.now}` : onIt
   // What arrives just now, after the chat is drawn, fades in: not what it was opened with, nor what was sent while the reader was away.
@@ -175,7 +172,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   }, [chat?.entries, outbox, line, waits, refs.key, failed])
   const focus = () => log.current!.focus({ preventScroll: true })
   // Whatever opened the chat (a row, a new session) is gone or behind it: the keyboard starts at the messages.
-  useEffect(focus, [])
+  useLayoutEffect(focus, [])
 
   // The box grows with what is typed, smoothly where motion is wanted: from the height it had to the height its words need.
   const box = useRef<HTMLTextAreaElement>(null)
@@ -231,7 +228,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
         else here(el)
       }}>
       {failed && <p role="alert" class="failed">Couldn't load this chat. <button class="btn" onClick={reload}>Try again</button></p>}
-      {timeline(entries, chat?.activity ?? []).map(e => 'did' in e ? <Work key={e.id} a={e} toggled={() => log.current && here(log.current)} />
+      {timeline(entries, (chat?.activity ?? []).map(a => a.running && a !== running ? { ...a, running: undefined } : a)).map(e => 'did' in e ? <Work key={e.id} a={e} toggled={() => log.current && here(log.current)} />
         : <Fragment key={e.id}>{e.id === line && <div class="m new">New since you left</div>}<Message thread={thread} refs={refs} fresh={fresh.current.has(e.id)} e={e} toggled={() => log.current && here(log.current)} /></Fragment>)}
       {sending.map(o => <div key={o.key} class={fresh.current.has(o.key) ? 'm mine fresh' : 'm mine'}>
         {o.text && <Text text={o.text} />}
@@ -242,6 +239,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
           </div>
           : <div class="mute sm">{wordsFor(o)}{o.state === 'waiting' && o.error && <> <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></>}</div>}
       </div>)}
+      {why && <div class="m quiet" role="status">{why}</div>}
     </div>
     <div class="dock" ref={dock}>
     {(behind || away) && <button class="btn newer" onClick={() => { toEnd(); focus() }}>{behind ? 'New message' : 'Latest'} ↓</button>}

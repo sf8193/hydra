@@ -31,6 +31,7 @@ import { byHolder, caseBlocks, caseCount, caseWords, type CaseBlock } from '../s
 import { discordSubtext } from './discord-subtext.js'
 import { linkFace } from '../shared/link-icons.js'
 import { actFace, type Act } from '../shared/acts.js'
+import { compactHoldText, holdByLabel, MAX_HOLDS_PER_CASE_ON_BOARD, type BoardHold } from '../shared/holds.js'
 
 const SCOPE_OPTIONS = [{
   type: ApplicationCommandOptionType.String as const,
@@ -112,8 +113,38 @@ const codeTag = (text: string): string => `\`${text.replaceAll('`', "'")}\``
 /** Where an item stands, as its line's label field: its phase's dot, then its tag in code (shared/phases.ts tagOf). */
 const tagPart = (i: { label?: string; phase?: Phase[] }): { label?: string } => { const t = tagOf(i); return t.text ? { label: `${t.dot ? `${t.dot} ` : ''}${codeTag(t.text)}` } : {} }
 
-/** An item on one line, its fields in the order of the module's `line` (the default: "- [KEY](url) **Name** · `phase` · the bank · [the move](move_url) · ⚠ 2d · 🛠 worker-a · PR #12 ✓"), then under it its wait/meanwhile and what its builder holds open. */
-function itemLine(i: BoardItem, kind: OverviewGroup['kind'], ink: Ink, line: readonly ItemField[]): string {
+/** Per-board hold drawing state: ensures each hold draws once per board and tracks inline holds omitted so asks fit. */
+type HoldDraw = { seen: Set<string>; hide?: true; hiddenIds?: Set<string> }
+
+/** One shortened hold line drawn under an item, session row, or small case block. */
+const holdLine = (h: BoardHold, prefix: string, sessionName?: string): string => {
+  const { dont, until } = compactHoldText(h)
+  return `${prefix}🛑 ${oneLine(dont)} · until ${oneLine(until)} (${esc(holdByLabel(h.by, h.owner ?? h.session?.name ?? sessionName))})`
+}
+
+/** Formats holds for one item/case: each hold drawn once per board, shortened, at most 3 shown + linked "and N more holds". */
+function formatHoldLines(holds: readonly BoardHold[] | undefined, prefix: string, hd: HoldDraw, sessionName?: string, threadUrl?: string): string[] {
+  if (!holds?.length) return []
+  if (hd.hide) {
+    if (hd.hiddenIds) for (const h of holds) hd.hiddenIds.add(h.id)
+    return []
+  }
+  const fresh = holds.filter(h => !hd.seen.has(h.id))
+  if (!fresh.length) return []
+  for (const h of fresh) hd.seen.add(h.id)
+  const shown = fresh.slice(0, MAX_HOLDS_PER_CASE_ON_BOARD)
+  const extra = fresh.length - shown.length
+  const lines = shown.map(h => holdLine(h, prefix, sessionName))
+  if (extra > 0) {
+    const url = fresh[0]?.threadUrl ?? fresh[0]?.session?.url ?? threadUrl
+    const label = `and ${extra} more hold${extra === 1 ? '' : 's'}`
+    lines.push(`${prefix}🛑 ${url ? `[${label}](<${url}>)` : label}`)
+  }
+  return lines
+}
+
+/** An item on one line, its fields in the order of the module's `line` (the default: "- [KEY](url) **Name** · `phase` · the bank · [the move](move_url) · ⚠ 2d · 🛠 worker-a · PR #12 ✓"), then under it its wait/meanwhile, holds and what its builder holds open. */
+function itemLine(i: BoardItem, kind: OverviewGroup['kind'], ink: Ink, line: readonly ItemField[], hd: HoldDraw): string {
   const links = (i.links ?? []).map(l => linkText(l, ink)).join(' · ')
   const builder = i.notStarted ? (i.chip ? `no builder yet · ${chipText(i.chip)}` : 'no builder yet') : i.chip ? chipText(i.chip) : undefined
   const text = fieldLine(line, {
@@ -122,7 +153,7 @@ function itemLine(i: BoardItem, kind: OverviewGroup['kind'], ink: Ink, line: rea
     move: `${actLabel(i.act)}${moveText(i.move, actUrl(i), i.moveMark ? ink(i.moveMark) : undefined)}${i.direct ? directText(i.direct, ink, i.act) : ''}`,
     ...(i.wait ? { since: i.wait } : {}), ...(builder ? { builder } : {}), ...(links ? { links } : {}),
   })
-  return [`- ${text}`, ...(i.waitLine ? [`  ${i.waitLine}`] : []), ...(i.meanwhile ? [`  Meanwhile: ${oneLine(i.meanwhile)}`] : []), ...(i.chip ? needLines(i.chip) : [])].join('\n')
+  return [`- ${text}`, ...(i.waitLine ? [`  ${i.waitLine}`] : []), ...(i.meanwhile ? [`  Meanwhile: ${oneLine(i.meanwhile)}`] : []), ...formatHoldLines(i.holds, '  ', hd, i.chip?.name, i.chip?.url), ...(i.chip ? needLines(i.chip) : [])].join('\n')
 }
 
 /** A feed's line: an item's line with what changed as old → new, and the session at its end. A session's own turn is named by the session, in bold, linked to its thread. */
@@ -152,8 +183,8 @@ export function handoffLines(h: Handoff, emoji: string, style: HandoffStyle): st
 }
 
 /** A group's title and its count, in the form every group has (`🫵 On you · 7`, `· nothing` when empty), over its items, then how many are listed in the top On you. In a session's row (`compact`) the holder groups are the board's outer level, not the row's: the row draws its items, one line each, and no title. */
-function groupLines(g: OverviewGroup, ink: Ink, compact: boolean, line: BoardLines): string[] {
-  const items = g.items.map(i => itemLine(i, g.kind, ink, compact ? line.tree : g.kind === 'not_started' ? line.on_others : line[`on_${g.kind}`]))
+function groupLines(g: OverviewGroup, ink: Ink, compact: boolean, line: BoardLines, hd: HoldDraw): string[] {
+  const items = g.items.map(i => itemLine(i, g.kind, ink, compact ? line.tree : g.kind === 'not_started' ? line.on_others : line[`on_${g.kind}`], hd))
   if (compact) return items
   const count = g.items.length + (g.above ?? 0)
   // An empty group says so in its title (`· nothing`), once: no second line.
@@ -162,10 +193,10 @@ function groupLines(g: OverviewGroup, ink: Ink, compact: boolean, line: BoardLin
 }
 
 /** An overview as lines: the lead, then each group's title over its items, then what was cut. Its counts are the groups' own (and `+N listed above` where the top block holds some), so no line repeats them. */
-function overviewLines(o: BoardOverview, hidden: number, ink: Ink, line: BoardLines): string[] {
+function overviewLines(o: BoardOverview, hidden: number, ink: Ink, line: BoardLines, hd: HoldDraw): string[] {
   return [
     ...(o.lead ? [oneLine(o.lead)] : []),
-    ...o.groups.flatMap(g => groupLines(g, ink, o.compact, line)),
+    ...o.groups.flatMap(g => groupLines(g, ink, o.compact, line, hd)),
     ...(hidden ? [`_+${hidden} more_`] : []),
     ...(o.others ? [`+${o.others.length} other builder${o.others.length === 1 ? '' : 's'}: ${o.others.map(chipText).join(' · ')}`, ...o.others.flatMap(needLines)] : []),
   ]
@@ -175,7 +206,7 @@ function overviewLines(o: BoardOverview, hidden: number, ink: Ink, line: BoardLi
 const described = (text: string, tickets: TicketLinks | undefined): string => ticketRuns(text.replace(/\s*\n\s*/g, ' '), tickets).map(r => r.url ? link(r.url, r.text) : esc(r.text)).join('')
 
 /** A session's row: its text, and the CI marks it drew. */
-function rowText(s: BoardSession, tickets: TicketLinks | undefined, line: BoardLines): Row {
+function rowText(s: BoardSession, tickets: TicketLinks | undefined, line: BoardLines, hd: HoldDraw): Row {
   const { marks, ink } = inkOf()
   const parent = s.parent ? ` ← ${link(s.parent.url, s.parent.name)}` : ''
   // The board's own session, with an overview, has no header: the title names it. A status that nothing else on the row says (blocked, disconnected) takes its place.
@@ -184,7 +215,7 @@ function rowText(s: BoardSession, tickets: TicketLinks | undefined, line: BoardL
   if (p) {
     const linked = (text: string) => prMentions(text, p.prs).map(r => r.url ? link(r.url, r.text) : esc(r.text)).join('')
     // What the session itself is on, one item line, with the PRs it names linked.
-    const selfLines = (limit: number) => {
+    const selfLines = (limit: number, hdraw: HoldDraw) => {
       const own = p.self
       if (!own) return []
       const move = cutAtWord(own.move, limit)
@@ -193,6 +224,7 @@ function rowText(s: BoardSession, tickets: TicketLinks | undefined, line: BoardL
         `- ${tag ? `${tag} · ` : ''}${own.declared ? `${esc(holderWords(own.holder, s.name))} · ` : ''}${actLabel(own.act)}${own.moveUrl ? moveText(move, own.moveUrl) : linked(move)}`,
         ...(own.waitLine ? [`  ${own.waitLine}`] : []),
         ...(own.meanwhile ? [`  Meanwhile: ${oneLine(cutAtWord(own.meanwhile, limit))}`] : []),
+        ...formatHoldLines(own.holds, '  ', hdraw, s.name, s.url),
       ]
     }
     // The watched PRs no drawn item holds, on one line (labelled when an overview is drawn above it); then the flag when the progress is stale, which stays last.
@@ -202,10 +234,13 @@ function rowText(s: BoardSession, tickets: TicketLinks | undefined, line: BoardL
     }
     // The overview comes first and takes what the rest of the row leaves: unpinned items cut from the end, then what a folded session said cut at a word (fitOverview).
     const trial = inkOf().ink   // the trial draws that fit the overview are not the row
-    const fitted = p.overview ? fitOverview(p.overview, (o, hidden, sl) => [...lines, ...selfLines(sl), ...overviewLines(o, hidden, trial, line), ...restOf(o, trial)].join('\n').length <= ROW_MAX) : undefined
+    const fitted = p.overview ? fitOverview(p.overview, (o, hidden, sl) => {
+      const th: HoldDraw = { seen: new Set(hd.seen), hide: hd.hide }
+      return [...lines, ...selfLines(sl, th), ...overviewLines(o, hidden, trial, line, th), ...restOf(o, trial)].join('\n').length <= ROW_MAX
+    }) : undefined
     // What the session is on comes first: the counts and items under it are about the work it carries.
-    lines.push(...selfLines(fitted?.selfLimit ?? Infinity))
-    if (fitted) lines.push(...overviewLines(fitted.overview, fitted.hidden, ink, line))
+    lines.push(...selfLines(fitted?.selfLimit ?? Infinity, hd))
+    if (fitted) lines.push(...overviewLines(fitted.overview, fitted.hidden, ink, line, hd))
     lines.push(...restOf(fitted?.overview, ink))
   } else {
     lines.push(...s.links.map(l => {
@@ -225,7 +260,7 @@ type Row = { text: string; marks?: ReadonlySet<string>; /** How many asks (item 
 const plain = (text: string): Row => ({ text })
 
 /** `each`: how many sessions one of its rows stands for, when not one (the idle line names them all), so what does not fit is counted in sessions. */
-type Group = { title: string; rows: Row[]; each?: number; /** The board's sessions: the group whose heading counts its rows, and the sessions the board counted without a row are counted in. */ sessions?: true }
+type Group = { title: string; rows: Row[]; each?: number; /** The board's sessions: the group whose heading counts its rows, and the sessions the board counted without a row are counted in. */ sessions?: true; /** Operator asks group: asks are never dropped to make room for holds. */ onYou?: true }
 
 /** The sessions idle over a day as one row, each name its link; the names past what one row holds are counted. */
 function longIdleRow(sessions: HomeBoard['longIdle']): string {
@@ -241,7 +276,7 @@ function longIdleRow(sessions: HomeBoard['longIdle']): string {
   return names.join(' · ')
 }
 
-const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => {
+const onYouLine = (n: BoardNeed, line: readonly ItemField[], hd: HoldDraw): string => {
   const c = chipOfNeed(n)
   const builder = n.notStarted ? (c ? `no builder yet · ${chipText(c)}` : 'no builder yet') : c ? chipText(c) : undefined
   const head = `- ${fieldLine(line, {
@@ -249,11 +284,11 @@ const onYouLine = (n: BoardNeed, line: readonly ItemField[]): string => {
     ...(n.holder ? { holder: `**${esc(n.holder)}**` } : {}), move: `${actLabel(n.act)}${moveText(n.text, n.key ? actUrl(n) : n.moveUrl)}${n.direct ? directText(n.direct, m => m, n.act) : ''}`,
     ...(n.wait ? { since: n.wait } : {}), ...(builder ? { builder } : {}),
   })}`
-  return [head, ...(n.waitLine ? [`  ${n.waitLine}`] : []), ...(n.meanwhile ? [`  Meanwhile: ${oneLine(n.meanwhile)}`] : [])].join('\n')
+  return [head, ...(n.waitLine ? [`  ${n.waitLine}`] : []), ...(n.meanwhile ? [`  Meanwhile: ${oneLine(n.meanwhile)}`] : []), ...formatHoldLines(n.holds, '  ', hd, c?.name ?? n.session?.name, c?.url ?? n.session?.url)].join('\n')
 }
 /** One line per need, oldest first; the builder or the session that sent it is the chip at its end. */
-const onYouText = (needs: BoardNeed[], more: number, pastDay: number, line: readonly ItemField[] = DEFAULT_LINE): string =>
-  [...oldestFirst(needs).map(n => onYouLine(n, line)), ...(more ? [`_${moreText(more, pastDay)}_`] : [])].join('\n')
+const onYouText = (needs: BoardNeed[], more: number, pastDay: number, line: readonly ItemField[] = DEFAULT_LINE, hd: HoldDraw = { seen: new Set() }): string =>
+  [...oldestFirst(needs).map(n => onYouLine(n, line, hd)), ...(more ? [`_${moreText(more, pastDay)}_`] : [])].join('\n')
 
 /** Whether one row has room for the On you with these `needs` listed, `more` counted past them (`pastDay` of those past a day). */
 export const onYouFits: OnYouFits = (needs, more, pastDay) => onYouText(needs, more, pastDay).length <= ROW_MAX
@@ -276,22 +311,37 @@ function chunked(text: string): Row[] {
 }
 
 /** The On you as one group (none when the board's own row draws it): its title says how many, and under it one line per thing waiting, oldest first, then the counts of the rest. */
-function onYouGroup(o: BoardOnYou | null, line: readonly ItemField[]): Group {
+function onYouGroup(o: BoardOnYou | null, line: readonly ItemField[], hd: HoldDraw): Group {
   if (!o) return { title: '', rows: [] }
   const total = o.needs.length + o.more
-  return { title: `${holderTitle('you')} · ${total || 'nothing'}`, rows: total ? chunked(onYouText(o.needs, o.more, o.pastDay, line)) : [] }
+  return { title: `${holderTitle('you')} · ${total || 'nothing'}`, rows: total ? chunked(onYouText(o.needs, o.more, o.pastDay, line, hd)) : [], onYou: true }
 }
 
 /** On me or On others as one group (none when nothing is held, or the board's own row draws it): its title says how many, and under it one line per item, oldest first, then the count of the rest. */
-function heldGroup(kind: 'me' | 'others', h: BoardHeld | null, line: readonly ItemField[], agent?: string): Group {
+function heldGroup(kind: 'me' | 'others', h: BoardHeld | null, line: readonly ItemField[], hd: HoldDraw, agent?: string): Group {
   if (!h || !(h.items.length + h.more)) return { title: '', rows: [] }
-  return { title: `${holderTitle(kind, agent)} · ${h.items.length + h.more}`, rows: chunked(onYouText(h.items, h.more, h.pastDay, line)) }
+  return { title: `${holderTitle(kind, agent)} · ${h.items.length + h.more}`, rows: chunked(onYouText(h.items, h.more, h.pastDay, line, hd)) }
+}
+
+/** Standalone / outlived / ended-thread holds group (shown only when `board.holds` has holds not already drawn inline). */
+function holdsGroup(holds: readonly BoardHold[], small: boolean, hd: HoldDraw): Group | undefined {
+  const fresh = holds.filter(h => !hd.seen.has(h.id))
+  if (!fresh.length) return undefined
+  for (const h of fresh) hd.seen.add(h.id)
+  const line = (h: BoardHold): string => {
+    const key = h.key ? `**${esc(h.key)}** · ` : ''
+    const who = h.session ? ` · ${h.session.url ? `[${esc(h.session.name)}](<${h.session.url}>)` : esc(h.session.name)}${h.session.ended ? ' (ended)' : ''}` : ''
+    const { dont, until } = compactHoldText(h)
+    const body = `${key}🛑 ${oneLine(dont)} · until ${oneLine(until)} (${esc(holdByLabel(h.by, h.owner ?? h.session?.name))})${who}`
+    return small ? lineSafe(body) : `- ${body}`
+  }
+  return { title: `🛑 Holds · ${fresh.length}`, rows: packed(fresh.map(h => ({ text: line(h), cases: 1 }))) }
 }
 
 /** Not started as one group (none when nothing is queued, or the board's own row draws it): drawn after On others as `Not started · N cases`. */
-function notStartedGroup(h: BoardHeld | null | undefined, line: readonly ItemField[]): Group {
+function notStartedGroup(h: BoardHeld | null | undefined, line: readonly ItemField[], hd: HoldDraw): Group {
   if (!h || !(h.items.length + h.more)) return { title: '', rows: [] }
-  return { title: casesTitle('Not started', h.items.length, h.more), rows: chunked(onYouText(h.items, h.more, h.pastDay, line)) }
+  return { title: casesTitle('Not started', h.items.length, h.more), rows: chunked(onYouText(h.items, h.more, h.pastDay, line, hd)) }
 }
 
 /** The small board's marks: the small hand-off feed's (shared/feed.ts TREE), so a case reads the same on the board and in the feed. */
@@ -324,7 +374,7 @@ const DECISIONS_HEAD = `${actFace(CARD_ACT, '')!.icon} **Decisions**`
  * feed heads a case), the key linked to the case's page (a Slack tag's key is "Slack ask"), the name, the phase's dot and tag, and the builder; each step on its
  * numbered ◦ line, a decision card among them. A need with no key is its head alone; the cards with no case are one block headed Decisions.
  */
-function blockLines(b: CaseBlock, depth: number): string[] {
+function blockLines(b: CaseBlock, depth: number, hd: HoldDraw): string[] {
   const c = b.head.chip
   const emoji = b.head.emoji ?? c?.emoji
   const start = `${indent(depth)}${emoji ? `${emoji} ` : ''}`
@@ -333,12 +383,13 @@ function blockLines(b: CaseBlock, depth: number): string[] {
     ...(n.meanwhile ? [`${indent(depth + 1)}Meanwhile: ${oneLine(n.meanwhile)}`] : []),
   ]
   const steps = (chip?: BoardChip) => b.steps.flatMap((n, i) => [`${indent(depth + 1)}◦ ${stepNumber(i, 'circles')} ${smallStep(n, chip)}`, ...waitLines(n)])
+  const holdLines = formatHoldLines(b.head.holds, indent(depth + 1), hd, c?.name ?? b.steps[0]?.session?.name, c?.url ?? b.steps[0]?.session?.url)
   if (b.head.decisions) return [`${indent(depth)}${DECISIONS_HEAD}`, ...steps()]
   const tail = [tagPart(b.head).label, ...(b.head.notStarted ? ['no builder yet'] : []), ...(c ? [chipName(c)] : [])].filter(Boolean)
   // A head at the left edge with no emoji before it starts with session text: made inert.
-  if (!b.head.key) return [lineSafe([`${start}${smallStep(b.steps[0]!, c)}`, ...tail].join(' · ')), ...waitLines(b.steps[0]!)]
+  if (!b.head.key) return [lineSafe([`${start}${smallStep(b.steps[0]!, c)}`, ...tail].join(' · ')), ...waitLines(b.steps[0]!), ...holdLines]
   const head = fieldLine(['key', 'name'], { key: keyPart(caseWords(b.head.key), b.head.url, b.head.name), name: namePart(b.head.name) })
-  return [lineSafe([`${start}${head}`, ...tail].join(' · ')), ...steps(c)]
+  return [lineSafe([`${start}${head}`, ...tail].join(' · ')), ...steps(c), ...holdLines]
 }
 /** A unit of a small group: lines that stay together in one row, and how many cases they hold. */
 type Unit = { text: string; cases: number }
@@ -355,20 +406,20 @@ function packed(units: Unit[]): Row[] {
 const casesTitle = (title: string, cases: number, more: number): string => `${title} · ${cases + more ? `${cases + more} case${cases + more === 1 ? '' : 's'}` : 'nothing'}`
 const moreUnit = (more: number, pastDay: number): Unit[] => more ? [{ text: `_${moreText(more, pastDay)}_`, cases: 0 }] : []
 /** On you or On me drawn small: one block per case, oldest first, a card under its case and those with no case last. `elsewhere`: the board's other groups, where a case only a card names here finds its name. */
-function smallCasesGroup(title: string, needs: BoardNeed[], more: number, pastDay: number, elsewhere: readonly BoardNeed[]): Group {
+function smallCasesGroup(title: string, needs: BoardNeed[], more: number, pastDay: number, elsewhere: readonly BoardNeed[], hd: HoldDraw, onYou?: true): Group {
   const blocks = caseBlocks(needs, elsewhere)
-  return { title: casesTitle(title, blocks.length, more), rows: blocks.length + more ? packed([...blocks.map(b => ({ text: blockLines(b, 0).join('\n'), cases: 1 })), ...moreUnit(more, pastDay)]) : [] }
+  return { title: casesTitle(title, blocks.length, more), rows: blocks.length + more ? packed([...blocks.map(b => ({ text: blockLines(b, 0, hd).join('\n'), cases: 1 })), ...moreUnit(more, pastDay)]) : [], ...(onYou ? { onYou } : {}) }
 }
 /** On others drawn small: each person on a line of their own (a session by name, anyone outside hydra tagged `External`, then ›), their cases a level in. */
-function smallOthersGroup(h: BoardHeld | null, elsewhere: readonly BoardNeed[]): Group {
+function smallOthersGroup(h: BoardHeld | null, elsewhere: readonly BoardNeed[], hd: HoldDraw): Group {
   if (!h || !(h.items.length + h.more)) return { title: '', rows: [] }
   const people = byHolder(h.items, elsewhere)
-  const units = people.flatMap(p => p.blocks.map((b, i) => ({ text: [...(i === 0 ? [holderHead(p.holder, 'small', { bold: t => `**${esc(t)}**`, code: codeTag })] : []), ...blockLines(b, 1)].join('\n'), cases: 1 })))
+  const units = people.flatMap(p => p.blocks.map((b, i) => ({ text: [...(i === 0 ? [holderHead(p.holder, 'small', { bold: t => `**${esc(t)}**`, code: codeTag })] : []), ...blockLines(b, 1, hd)].join('\n'), cases: 1 })))
   return { title: casesTitle(holderTitle('others'), caseCount(people.flatMap(p => p.blocks)), h.more), rows: packed([...units, ...moreUnit(h.more, h.pastDay)]) }
 }
 
 /** A case block split into rows of at most ROW_MAX so `who` in small mode never clips a block with `…` and no count. */
-function splitBlock(b: CaseBlock): Unit[] {
+function splitBlock(b: CaseBlock, hd: HoldDraw): Unit[] {
   const c = b.head.chip
   const emoji = b.head.emoji ?? c?.emoji
   const start = emoji ? `${emoji} ` : ''
@@ -376,15 +427,16 @@ function splitBlock(b: CaseBlock): Unit[] {
     ...(n.waitLine ? [`${indent(1)}${n.waitLine}`] : []),
     ...(n.meanwhile ? [`${indent(1)}Meanwhile: ${oneLine(n.meanwhile)}`] : []),
   ]
+  const holdLines = formatHoldLines(b.head.holds, indent(1), hd, c?.name ?? b.steps[0]?.session?.name, c?.url ?? b.steps[0]?.session?.url)
   if (!b.head.decisions && !b.head.key) {
     const tail = [tagPart(b.head).label, ...(b.head.notStarted ? ['no builder yet'] : []), ...(c ? [chipName(c)] : [])].filter(Boolean)
-    return [{ text: [lineSafe([`${start}${smallStep(b.steps[0]!, c)}`, ...tail].join(' · ')), ...waitLines(b.steps[0]!)].join('\n'), cases: 1 }]
+    return [{ text: [lineSafe([`${start}${smallStep(b.steps[0]!, c)}`, ...tail].join(' · ')), ...waitLines(b.steps[0]!), ...holdLines].join('\n'), cases: 1 }]
   }
   const head = b.head.decisions
     ? DECISIONS_HEAD
     : lineSafe([`${start}${fieldLine(['key', 'name'], { key: keyPart(caseWords(b.head.key!), b.head.url, b.head.name), name: namePart(b.head.name) })}`, tagPart(b.head).label, ...(b.head.notStarted ? ['no builder yet'] : []), ...(c ? [chipName(c)] : [])].filter(Boolean).join(' · '))
   const chip = b.head.decisions ? undefined : c
-  const stepChunks = b.steps.map((n, i) => [`${indent(1)}◦ ${stepNumber(i, 'circles')} ${smallStep(n, chip)}`, ...waitLines(n)].join('\n'))
+  const stepChunks = [...b.steps.map((n, i) => [`${indent(1)}◦ ${stepNumber(i, 'circles')} ${smallStep(n, chip)}`, ...waitLines(n)].join('\n')), ...holdLines]
   const whole = [head, ...stepChunks].join('\n')
   if (whole.length <= ROW_MAX) return [{ text: whole, cases: b.head.decisions ? b.steps.length : 1 }]
   const units: Unit[] = []
@@ -406,20 +458,20 @@ function splitBlock(b: CaseBlock): Unit[] {
 }
 
 /** Small-mode group for `/action_items who`: counts decision cards accurately in the title and splits oversized blocks across rows. */
-function smallWhoGroup(title: string, needs: BoardNeed[], elsewhere: readonly BoardNeed[]): Group {
+function smallWhoGroup(title: string, needs: BoardNeed[], elsewhere: readonly BoardNeed[], hd: HoldDraw, onYou?: true): Group {
   const blocks = caseBlocks(needs, elsewhere)
-  if (!blocks.length) return { title: `${title} · nothing`, rows: [] }
+  if (!blocks.length) return { title: `${title} · nothing`, rows: [], ...(onYou ? { onYou } : {}) }
   const dec = blocks.find(b => b.head.decisions)
   const cases = blocks.length - (dec ? 1 : 0)
   const parts = [
     ...(cases ? [`${cases} case${cases === 1 ? '' : 's'}`] : []),
     ...(dec ? [`${dec.steps.length} decision${dec.steps.length === 1 ? '' : 's'}`] : []),
   ]
-  return { title: `${title} · ${parts.join(', ')}`, rows: packed(blocks.flatMap(splitBlock)) }
+  return { title: `${title} · ${parts.join(', ')}`, rows: packed(blocks.flatMap(b => splitBlock(b, hd))), ...(onYou ? { onYou } : {}) }
 }
 
 /** The groups for a `/action_items who` filtered board: only the matched holder(s), or one escaped no-match line. */
-function whoGroups(board: HomeBoard, w: BoardWho): { groups: Group[]; footer: string } {
+function whoGroups(board: HomeBoard, w: BoardWho, hd: HoldDraw): { groups: Group[]; footer: string } {
   const scopeTag = w.scope ? ` (in ${w.scope})` : ''
   const elsewhere = [...board.onYou?.needs ?? [], ...board.onMe?.items ?? [], ...board.onOthers?.items ?? []]
   const ns = board.notStarted ? board.notStarted.items.length + board.notStarted.more : 0
@@ -432,28 +484,40 @@ function whoGroups(board: HomeBoard, w: BoardWho): { groups: Group[]; footer: st
     ...(board.more ? [`_+${board.more} sessions not read_`] : []),
     `Updated <t:${Math.floor(board.at / 1000)}:t>`,
   ].join('\n')
+  const matchingHolds = (board.holds ?? []).filter(h => {
+    if (w.kind === 'you') return h.by === 'you'
+    if (w.kind === 'me') return h.by === 'me'
+    const ext = typeof h.by === 'object' ? h.by.external.toLowerCase() : undefined
+    if (!ext) return false
+    return w.kind === 'others' ? w.holders.some(g => g.name.toLowerCase() === ext) : ext.includes(w.query.toLowerCase())
+  })
+  const withHolds = (groups: Group[]) => {
+    const hg = matchingHolds.length ? holdsGroup(matchingHolds, board.size === 'small', hd) : undefined
+    return { groups: [...groups, ...(hg ? [hg] : [])], footer }
+  }
   if (w.kind === 'you') {
     const title = `${holderTitle('you')}${scopeTag}`
-    if (board.size === 'small') return { groups: [board.onYou ? smallWhoGroup(title, board.onYou.needs, [...board.onMe?.items ?? [], ...board.onOthers?.items ?? []]) : { title: `${title} · nothing`, rows: [] }], footer }
+    if (board.size === 'small') return withHolds([board.onYou ? smallWhoGroup(title, board.onYou.needs, [...board.onMe?.items ?? [], ...board.onOthers?.items ?? []], hd, true) : { title: `${title} · nothing`, rows: [], onYou: true }])
     const total = board.onYou ? board.onYou.needs.length + board.onYou.more : 0
-    return { groups: [{ title: `${title} · ${total || 'nothing'}`, rows: total && board.onYou ? chunked(onYouText(board.onYou.needs, board.onYou.more, board.onYou.pastDay, board.line.on_you)) : [] }], footer }
+    return withHolds([{ title: `${title} · ${total || 'nothing'}`, rows: total && board.onYou ? chunked(onYouText(board.onYou.needs, board.onYou.more, board.onYou.pastDay, board.line.on_you, hd)) : [], onYou: true }])
   }
   if (w.kind === 'me') {
     const base = w.scope && board.agent?.toLowerCase() === w.scope.toLowerCase() ? holderTitle('me') : holderTitle('me', board.agent)
     const title = `${base}${scopeTag}`
-    if (board.size === 'small') return { groups: [board.onMe && board.onMe.items.length + board.onMe.more ? smallWhoGroup(title, board.onMe.items, elsewhere) : { title: `${title} · nothing`, rows: [] }], footer }
+    if (board.size === 'small') return withHolds([board.onMe && board.onMe.items.length + board.onMe.more ? smallWhoGroup(title, board.onMe.items, elsewhere, hd) : { title: `${title} · nothing`, rows: [] }])
     const total = board.onMe ? board.onMe.items.length + board.onMe.more : 0
-    return { groups: [{ title: `${title} · ${total || 'nothing'}`, rows: total && board.onMe ? chunked(onYouText(board.onMe.items, board.onMe.more, board.onMe.pastDay, board.line.on_me)) : [] }], footer }
+    return withHolds([{ title: `${title} · ${total || 'nothing'}`, rows: total && board.onMe ? chunked(onYouText(board.onMe.items, board.onMe.more, board.onMe.pastDay, board.line.on_me, hd)) : [] }])
   }
   if (w.kind === 'others') {
     const groups = w.holders.map(h => {
       const title = `${HOLDER_MARKS.others} ${h.name}${scopeTag}`
       return board.size === 'small'
-        ? smallWhoGroup(title, h.items, elsewhere)
-        : { title: `${title} · ${h.items.length}`, rows: chunked(onYouText(h.items, 0, 0, board.line.on_others)) }
+        ? smallWhoGroup(title, h.items, elsewhere, hd)
+        : { title: `${title} · ${h.items.length}`, rows: chunked(onYouText(h.items, 0, 0, board.line.on_others, hd)) }
     })
-    return { groups, footer }
+    return withHolds(groups)
   }
+  if (matchingHolds.length) return withHolds([])
   const echoed = esc(cutAtWord(w.query.replace(/\s*\n\s*/g, ' '), 100))
   const where = w.scope ? ` in ${esc(w.scope)}'s tree (use scope: all for every session)` : ''
   const live = w.liveSession ? ` — ${esc(w.liveSession.name)} is a live session (${w.liveSession.meCount} item${w.liveSession.meCount === 1 ? '' : 's'} under \`me\`)` : ''
@@ -462,28 +526,33 @@ function whoGroups(board: HomeBoard, w: BoardWho): { groups: Group[]; footer: st
 }
 
 /** The board as titled groups of rows (its sessions, those idle over a day, then the finished ones), and the line that closes it. */
-function groupsOf(board: HomeBoard): { groups: Group[]; footer: string } {
-  if (board.who) return whoGroups(board, board.who)
+function groupsOf(board: HomeBoard, hd: HoldDraw): { groups: Group[]; footer: string } {
+  if (board.who) return whoGroups(board, board.who, hd)
   const count = board.sessions.length + board.more + board.longIdle.length
   // The heading is left out when there is nothing under it; once drawn, discordHomePages counts the rows that fit under it.
   const heading = board.sessions.length || board.more || !count ? board.title.slice(0, EMBED_LIMITS.title) : ''
   const outside = board.outside ? [`_+${board.outside.count} more outside ${esc(board.outside.root)}_`] : []
-  const sessions: Group = { title: heading, rows: count ? [...board.sessions.map(s => rowText(s, board.tickets, board.line)), ...outside.map(plain)] : [board.outside ? '_Nothing in this tree is running._' : '_No sessions running._', ...outside].map(plain), sessions: true }
+  const sessions: Group = { title: heading, rows: count ? [...board.sessions.map(s => rowText(s, board.tickets, board.line, hd)), ...outside.map(plain)] : [board.outside ? '_Nothing in this tree is running._' : '_No sessions running._', ...outside].map(plain), sessions: true }
   const of: Record<string, () => Group[]> = {
     // A small board draws each case as a block of numbered steps, as a small hand-off feed draws it.
-    on_you: () => [board.size !== 'small' ? onYouGroup(board.onYou, board.line.on_you) : board.onYou ? smallCasesGroup(holderTitle('you'), board.onYou.needs, board.onYou.more, board.onYou.pastDay, [...board.onMe?.items ?? [], ...board.onOthers?.items ?? []]) : { title: '', rows: [] }],
-    on_me: () => [board.size !== 'small' ? heldGroup('me', board.onMe, board.line.on_me, board.agent) : board.onMe && board.onMe.items.length + board.onMe.more ? smallCasesGroup(holderTitle('me', board.agent), board.onMe.items, board.onMe.more, board.onMe.pastDay, [...board.onYou?.needs ?? [], ...board.onOthers?.items ?? []]) : { title: '', rows: [] }],
+    on_you: () => [board.size !== 'small' ? onYouGroup(board.onYou, board.line.on_you, hd) : board.onYou ? smallCasesGroup(holderTitle('you'), board.onYou.needs, board.onYou.more, board.onYou.pastDay, [...board.onMe?.items ?? [], ...board.onOthers?.items ?? []], hd, true) : { title: '', rows: [] }],
+    on_me: () => [board.size !== 'small' ? heldGroup('me', board.onMe, board.line.on_me, hd, board.agent) : board.onMe && board.onMe.items.length + board.onMe.more ? smallCasesGroup(holderTitle('me', board.agent), board.onMe.items, board.onMe.more, board.onMe.pastDay, [...board.onYou?.needs ?? [], ...board.onOthers?.items ?? []], hd) : { title: '', rows: [] }],
     on_others: () => [
-      board.size !== 'small' ? heldGroup('others', board.onOthers, board.line.on_others) : smallOthersGroup(board.onOthers, [...board.onYou?.needs ?? [], ...board.onMe?.items ?? []]),
+      board.size !== 'small' ? heldGroup('others', board.onOthers, board.line.on_others, hd) : smallOthersGroup(board.onOthers, [...board.onYou?.needs ?? [], ...board.onMe?.items ?? []], hd),
       ...(board.notStarted && board.notStarted.items.length + board.notStarted.more
-        ? [board.size !== 'small' ? notStartedGroup(board.notStarted, board.line.on_others) : smallCasesGroup('Not started', board.notStarted.items, board.notStarted.more, board.notStarted.pastDay, [...board.onYou?.needs ?? [], ...board.onMe?.items ?? [], ...board.onOthers?.items ?? []])]
+        ? [board.size !== 'small' ? notStartedGroup(board.notStarted, board.line.on_others, hd) : smallCasesGroup('Not started', board.notStarted.items, board.notStarted.more, board.notStarted.pastDay, [...board.onYou?.needs ?? [], ...board.onMe?.items ?? [], ...board.onOthers?.items ?? []], hd)]
         : []),
     ],
     tree: () => [sessions],
     idle: () => board.longIdle.length ? [{ title: `${LONG_IDLE_TITLE} (${board.longIdle.length})`, rows: [plain(longIdleRow(board.longIdle))], each: board.longIdle.length }] : [],
     recent: () => board.recent.length ? [{ title: `Recent (${board.recent.length})`, rows: board.recent.map(r => plain(`${link(r.url, r.name)} — ${oneLine(r.description)}${r.duration ? ` · _${r.duration}_` : ''}`)) }] : [],
   }
-  return { groups: board.layout.flatMap(m => of[m]!()), footer: `${footnoteText(board, esc) ? `_${footnoteText(board, esc)}_\n` : ''}Updated <t:${Math.floor(board.at / 1000)}:t>` }
+  const built = board.layout.flatMap(m => of[m]!())
+  const hg = board.holds?.length ? holdsGroup(board.holds, board.size === 'small', hd) : undefined
+  return {
+    groups: [...built, ...(hg ? [hg] : [])],
+    footer: `${footnoteText(board, esc) ? `_${footnoteText(board, esc)}_\n` : ''}Updated <t:${Math.floor(board.at / 1000)}:t>`,
+  }
 }
 
 const ROW_GAP = '\n\n'
@@ -529,65 +598,68 @@ const legendOf = (kept: readonly Piece[]): string | undefined => {
  * by module on the last embed, then the legend of the CI marks and the footer: rows come off the end until all fit.
  */
 export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmbed[][] {
-  const { groups, footer } = groupsOf(board)
-  const pages: Embed[][] = [[[]]]
-  const sessionsAt = groups.findIndex(g => g.sessions)
-  const hidden = groups.map((_, i) => i === sessionsAt ? board.more : 0)
-  const page = () => pages.at(-1)!
-  const here = () => page().at(-1)!
-  const descOf = (e: Embed, extra: string[] = []): string => [...e.map(p => pieceText(p, p.group === sessionsAt ? COUNT_ROOM : '')), ...extra].join(ROW_GAP)
-  const pageSize = (p: Embed[]) => p.reduce((n, e) => n + descOf(e).length, 0)
-  const room = (e: Embed, p: Embed[], add: Piece[]) => descOf([...e, ...add]).length <= EMBED_LIMITS.description && pageSize(p) - descOf(e).length + descOf([...e, ...add]).length <= EMBED_LIMITS.total - MORE_ROOM
-  /** A new embed to take `first` (`need`: the length of all it is to take), on a new page when this one has no room for it; false when there is no page left. */
-  const next = (first: Piece, need = descOf([first]).length): boolean => {
-    if (page().length === EMBED_LIMITS.embeds || pageSize(page()) + need > EMBED_LIMITS.total - MORE_ROOM) {
-      if (pages.length === maxPages) return false
-      pages.push([])
+  const render = (hideInlineHolds: boolean) => {
+    const hd: HoldDraw = { seen: new Set(), ...(hideInlineHolds ? { hide: true as const, hiddenIds: new Set<string>() } : {}) }
+    const { groups, footer } = groupsOf(board, hd)
+    const pages: Embed[][] = [[[]]]
+    const sessionsAt = groups.findIndex(g => g.sessions)
+    const hidden = groups.map((_, i) => i === sessionsAt ? board.more : 0)
+    const page = () => pages.at(-1)!
+    const here = () => page().at(-1)!
+    const descOf = (e: Embed, extra: string[] = []): string => [...e.map(p => pieceText(p, p.group === sessionsAt ? COUNT_ROOM : '')), ...extra].join(ROW_GAP)
+    const pageSize = (p: Embed[]) => p.reduce((n, e) => n + descOf(e).length, 0)
+    const room = (e: Embed, p: Embed[], add: Piece[]) => descOf([...e, ...add]).length <= EMBED_LIMITS.description && pageSize(p) - descOf(e).length + descOf([...e, ...add]).length <= EMBED_LIMITS.total - MORE_ROOM
+    const next = (first: Piece, need = descOf([first]).length): boolean => {
+      if (page().length === EMBED_LIMITS.embeds || pageSize(page()) + need > EMBED_LIMITS.total - MORE_ROOM) {
+        if (pages.length === maxPages) return false
+        pages.push([])
+      }
+      page().push([])
+      return true
     }
-    page().push([])
-    return true
-  }
-  let full = false
-  groups.forEach((g, gi) => {
-    const rows = g.rows.map(r => ({ ...r, text: clipRow(r.text) }))
-    if (!g.title && !rows.length) return
-    const each = g.each ?? 1
-    // The heading goes over the module's first row; a module that goes on into the next embed says "(cont.)" in a heading there.
-    let started = false
-    const headed = (row: Row, goesOn = false): Piece => ({ group: gi, text: row.text, ...(row.count ? { count: row.count } : {}), ...(row.marks ? { marks: row.marks } : {}), ...(g.title ? (!started ? { head: g.title } : goesOn ? { head: g.title.replace(/ (\(\d+\)| · \d+(?: cases?)?)$/, ''), cont: true as const } : {}) : {}) })
-    const whole = (rows.length ? rows : [plain('')]).map((row, k): Piece => ({ group: gi, text: row.text, ...(row.count ? { count: row.count } : {}), ...(row.marks ? { marks: row.marks } : {}), ...(k === 0 && g.title ? { head: g.title } : {}) }))
-    // A module that fits an embed and a page whole is never split: it starts the next embed (or page) when what is left does not hold it. Only a module longer than that goes on over embeds.
-    if (!full && here().length && !room(here(), page(), whole) && room([], [[]], whole)) next(whole[0]!, descOf(whole).length)
-    for (const row of rows.length ? rows : [plain('')]) {
-      let piece = headed(row)
-      if (!full && !room(here(), page(), [piece]) && here().length) { piece = headed(row, true); full = !next(piece) }
-      if (full) hidden[gi] += rows.length ? row.count ?? each : 0
-      else { here().push(piece); started = true }
+    let full = false
+    groups.forEach((g, gi) => {
+      const rows = g.rows.map(r => ({ ...r, text: clipRow(r.text) }))
+      if (!g.title && !rows.length) return
+      const each = g.each ?? 1
+      let started = false
+      const headed = (row: Row, goesOn = false): Piece => ({ group: gi, text: row.text, ...(row.count ? { count: row.count } : {}), ...(row.marks ? { marks: row.marks } : {}), ...(g.title ? (!started ? { head: g.title } : goesOn ? { head: g.title.replace(/ (\(\d+\)| · \d+(?: cases?)?)$/, ''), cont: true as const } : {}) : {}) })
+      const whole = (rows.length ? rows : [plain('')]).map((row, k): Piece => ({ group: gi, text: row.text, ...(row.count ? { count: row.count } : {}), ...(row.marks ? { marks: row.marks } : {}), ...(k === 0 && g.title ? { head: g.title } : {}) }))
+      if (!full && here().length && !room(here(), page(), whole) && room([], [[]], whole)) next(whole[0]!, descOf(whole).length)
+      for (const row of rows.length ? rows : [plain('')]) {
+        let piece = headed(row)
+        if (!full && !room(here(), page(), [piece]) && here().length) { piece = headed(row, true); full = !next(piece) }
+        if (full) hidden[gi] += rows.length ? row.count ?? each : 0
+        else { here().push(piece); started = true }
+      }
+    })
+    const omittedHolds = hd.hiddenIds?.size ?? 0
+    const holdsHiddenLine = omittedHolds ? `_${omittedHolds} hold${omittedHolds === 1 ? '' : 's'} not shown_` : undefined
+    const extras = () => [notShown(groups, hidden), holdsHiddenLine, legendOf(pages.flat(2)), footer].filter((x): x is string => !!x)
+    for (;;) {
+      const last = here()
+      if (descOf(last, extras()).length <= EMBED_LIMITS.description && pageSize(page()) - descOf(last).length + descOf(last, extras()).length <= EMBED_LIMITS.total) break
+      if (last.length && page().length < EMBED_LIMITS.embeds && pageSize(page()) + descOf([], extras()).length <= EMBED_LIMITS.total) { page().push([]); continue }
+      const from = [...page()].reverse().find(e => e.some(p => p.text))
+      if (!from) break
+      const at = from.findLastIndex(p => p.text)
+      const [gone] = from.splice(at, 1)
+      hidden[gone!.group] += gone!.count ?? groups[gone!.group]!.each ?? 1
+      if (gone!.head && at < from.length && from[at]!.group === gone!.group) from[at] = { ...from[at]!, head: gone!.head }
+      if (!last.length && page().length > 1) page().pop()
     }
-  })
-  // The count, the legend and the footer go last; a row comes off the end (and is counted) until they fit.
-  const extras = () => [notShown(groups, hidden), legendOf(pages.flat(2)), footer].filter((x): x is string => !!x)
-  for (;;) {
-    const last = here()
-    if (descOf(last, extras()).length <= EMBED_LIMITS.description && pageSize(page()) - descOf(last).length + descOf(last, extras()).length <= EMBED_LIMITS.total) break
-    // The count, the legend and the footer take an embed of their own on this page when there is room, before a row is given up for them; never a page of their own.
-    if (last.length && page().length < EMBED_LIMITS.embeds && pageSize(page()) + descOf([], extras()).length <= EMBED_LIMITS.total) { page().push([]); continue }
-    const from = [...page()].reverse().find(e => e.some(p => p.text))
-    if (!from) break
-    const at = from.findLastIndex(p => p.text)
-    const [gone] = from.splice(at, 1)
-    hidden[gone!.group] += gone!.count ?? groups[gone!.group]!.each ?? 1
-    if (gone!.head && at < from.length && from[at]!.group === gone!.group) from[at] = { ...from[at]!, head: gone!.head }
-    if (!last.length && page().length > 1) page().pop()
+    const lastEmbed = here()
+    const drawn = pages.flat(2).filter(p => p.group === sessionsAt && p.text).length
+    const count = drawn && board.sessions.length && !board.scoped ? ` (${drawn})` : ''
+    const out = pages.map(p => p.map(e => {
+      const description = [...e.map(x => pieceText(x, x.group === sessionsAt ? count : '')), ...(e === lastEmbed ? extras() : [])].join(ROW_GAP)
+      return { color: COLOR, ...(description ? { description } : {}) }
+    }))
+    return { out, askDropped: groups.some((g, i) => g.onYou && hidden[i]! > 0), hadHolds: hd.seen.size > 0 }
   }
-  const lastEmbed = here()
-  // The sessions heading counts the rows drawn under it: those left off the pages are in the line that counts what did not fit.
-  const drawn = pages.flat(2).filter(p => p.group === sessionsAt && p.text).length
-  const count = drawn && board.sessions.length && !board.scoped ? ` (${drawn})` : ''
-  return pages.map(p => p.map(e => {
-    const description = [...e.map(x => pieceText(x, x.group === sessionsAt ? count : '')), ...(e === lastEmbed ? extras() : [])].join(ROW_GAP)
-    return { color: COLOR, ...(description ? { description } : {}) }
-  }))
+  const first = render(false)
+  // An operator ask is never dropped to make room for a hold: retry without inline holds if any On you row was hidden.
+  return first.askDropped && first.hadHolds ? render(true).out : first.out
 }
 
 /** Answers one `/action_items`: deferred at once (Discord waits 3 s for a first answer), then the handler's board or refusal, seen by the asker alone. */

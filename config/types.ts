@@ -572,6 +572,8 @@ export type HydraConfig = {
   slackApps: Record<string, SlackApp>
   /** `[slack] line_emoji`: what stands for Slack in the lines a session's thread shows about its Slack traffic. Absent: `DEFAULT_LINE_EMOJI`. A custom emoji exists in one Discord server only: the line falls back when the gateway cannot render it. */
   slackLineEmoji?: string
+  /** `[slack] deliver_edits`: deliver the operator's edits to their own messages in already-bound Slack threads. Absent: true (on); `false` turns it off. */
+  slackDeliverEdits?: false
   people: Record<string, Person>
   specialists: Record<string, Specialist>
   /** The channels the daemon admits, by `placeKey`: an exact key, never a wildcard. Absent when none. Not `places`: a channel that only has access is not named for the connectors. */

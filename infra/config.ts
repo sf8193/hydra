@@ -39,7 +39,9 @@ for (const envFile of [LOCAL_ENV_FILE, ENV_FILE]) {
   try { if (!process.env.HYDRA_PROBE_SOCK) chmodSync(envFile, 0o600) } catch {}
 }
 sourceFallbackToken(join(import.meta.dir, '..'), STATE_DIR)
-sourceEnvFiles([LOCAL_ENV_FILE, ENV_FILE])
+// The checkout's .env backfills; the state dir's .env wins over stale ambient/tmux values for every non-caller-wins var.
+sourceEnvFiles([LOCAL_ENV_FILE])
+sourceEnvFiles([ENV_FILE], { override: true })
 // Names hydra.toml declares as tokens (Slack apps, the Discord gateway, each server's token_env) join the scrubbed set before anything is captured, so no session can inherit them.
 scrubTokenVarsInFile(join(STATE_DIR, 'hydra.toml'))
 // What is scrubbed from the environment is kept for the daemon's own use (capturedSpawnVars): the gateway's tokens and every token hydra.toml names.

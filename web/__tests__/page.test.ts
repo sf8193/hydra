@@ -12,7 +12,7 @@ import { PrLinks } from '../links.js'
 import { chatRefs } from '../chatrefs.js'
 import { markdown } from '../markdown.js'
 import { firstNew } from '../seen.js'
-import { apply, finishLoad, kept, settle, startLoad, timeline, unshown } from '../store.js'
+import { apply, atWork, whyStopped, finishLoad, kept, settle, startLoad, timeline, unshown } from '../store.js'
 import { rows, waiting } from '../tree.js'
 // @ts-expect-error the two checks are plain scripts that also run under node
 import { check } from '../style/check-theme.mjs'
@@ -68,6 +68,20 @@ describe('page', () => {
   it('stops showing a send once the chat holds its id', () => {
     const out = [{ key: 'k', thread: 't', text: 'x', state: 'sent' as const, id: '7' }]
     expect([unshown(out, 't', []).length, unshown(out, 't', [msg('7', '1')]).length, unshown(out, 'u', []).length]).toEqual([1, 0, 0])
+  })
+
+  // Guards: "Kill", "Sent" for good under a chat once a restart has made hydra forget it.
+  it('drops a sent message that a read begun after it does not have', () => {
+    const sent = { key: 'k', thread: 't', text: 'kill', state: 'sent' as const, id: '7' }
+    expect(settle([sent], [], new Set(['k']))).toEqual([])
+  })
+
+  // Guards: a real message vanishing: one not yet marked sent when the read began, one not sent, and one only a log still holds.
+  it('keeps what a read cannot speak for', () => {
+    const out = (['held', 'sending', 'waiting', 'failed', 'unsure', 'sent'] as const).map(state => ({ key: state, thread: 't', text: 'x', state, id: state === 'sent' ? '7' : undefined }))
+    expect(settle(out.slice(0, 5), [], new Set())).toEqual(out.slice(0, 5))
+    expect(settle([out[5]!], [], new Set())).toEqual([out[5]!])
+    expect(settle([out[5]!], [msg('7', '1')], new Set(['sent']))).toEqual([out[5]!])
   })
 
   // Guards: an old status line staying under the session's newer words.
@@ -218,6 +232,36 @@ test('leaves Cmd, Ctrl and Shift+Tab to the browser', () => {
   expect([press('c', { ctrlKey: true }), press('d', { ctrlKey: true }), press('v', { metaKey: true }), press('Tab', { shiftKey: true }), press('Shift'), press('F5')]).toEqual(Array(6).fill(undefined))
   expect([press('Enter', { shiftKey: true }), press('Enter', { altKey: true }), press('ArrowLeft', { altKey: true })]).toEqual(Array(3).fill(undefined))
   expect([press('a'), press(' '), press('@', { ctrlKey: true, altKey: true }), press('Tab'), press('ArrowDown')]).toEqual([{ text: 'a' }, { text: ' ' }, { text: '@' }, { key: 'Tab' }, { key: 'Down' }])
+})
+
+// Guards: a spinner that never ends on a turn that died, and one that blinks off as a turn starts.
+test('a stop ends both the stretch under way and the wait, but only for what came before it', () => {
+  const asked = { ...msg('q', '2026-01-01T00:00:10Z'), from: { who: 'operator' as const } }
+  const stretch = { id: 'w', from: '2026-01-01T00:00:11Z', to: '2026-01-01T00:00:12Z', ms: 1000, did: [], running: true as const }
+  const chat = (stoppedAt: string) => ({ entries: [asked], activity: [stretch], pending: null, loaded: true, stopped: { at: stoppedAt } })
+  expect(atWork(chat('2026-01-01T00:00:13Z'), [])).toEqual({ running: undefined, waits: false })
+  // The stop of the turn before: the new message's turn has not told the engine yet.
+  expect(atWork(chat('2026-01-01T00:00:05Z'), [])).toEqual({ running: stretch, waits: true })
+})
+
+// Guards: a turn that died said to have answered nothing when it had, or an old error shown under a new message.
+test('says why a turn stopped, and that a message went unanswered only when it did', () => {
+  const asked = { ...msg('q', '2026-01-01T00:00:10Z'), from: { who: 'operator' as const } }
+  const chat = (...entries: (typeof asked | ReturnType<typeof msg>)[]) => ({ entries: [asked, ...entries], activity: [], pending: null, loaded: true, stopped: { at: '2026-01-01T00:00:20Z', error: { words: 'API Error: it broke' } } })
+  expect(whyStopped(chat(), [], 'reef')).toBe('reef stopped on an error: API Error: it broke. Your message was not answered.')
+  expect(whyStopped(chat(msg('a', '2026-01-01T00:00:15Z')), [], 'reef')).toBe('reef stopped on an error: API Error: it broke')
+  expect(whyStopped(chat({ ...asked, id: 'again', at: '2026-01-01T00:00:30Z' }), [], 'reef')).toBeUndefined()
+  // A later turn, another chat's, answered here and ended: the error is under that answer, not after it.
+  const later = chat(msg('done', '2026-01-01T00:00:25Z'))
+  expect(whyStopped({ ...later, stopped: { ...later.stopped, at: '2026-01-01T00:00:40Z', errorAt: later.stopped.at } }, [], 'reef')).toBeUndefined()
+})
+
+// Guards: a command waited on as if a session would answer it, or one hiding why the last turn stopped.
+test('a command waits for no session and leaves the last error up', () => {
+  const command = { ...msg('c', '2026-01-01T00:00:30Z'), from: { who: 'operator' as const }, command: true as const }
+  const chat = { entries: [command], activity: [], pending: null, loaded: true, stopped: { at: '2026-01-01T00:00:20Z', error: { words: 'boom' } } }
+  expect(atWork(chat, []).waits).toBe(false)
+  expect(whyStopped(chat, [], 'reef')).toBe('reef stopped on an error: boom')
 })
 
 // Guards: a stretch of work drawn under the reply it led to, or a wrong time on it.

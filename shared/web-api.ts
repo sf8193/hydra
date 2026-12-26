@@ -31,6 +31,8 @@ export type BoardResponse = {
 /** `key` is the page's own: the same key again starts nothing and answers as the first did. */
 export type SpawnRequest = { topic: string; key: string }
 export type SpawnResponse = { threadId: string }
+/** Why a turn ended on an error: out of `usageOf`'s usage until `resetsAt` where the engine says, or else its own words, cut short. */
+export type StopError = { usageOf: string; resetsAt?: string } | { words: string }
 /**
  * GET /api/chats/:thread, oldest first. Live only, or different in history: a reply cut off by a crash; a reply past the gateway's message
  * limit (several ids live, one here); files sent with send_to_thread; and a message typed delivery pasted (HYDRA_TYPED_DELIVERY_MODE).
@@ -44,6 +46,11 @@ export type ChatResponse = {
   notices: { id: string; at: string; text: string }[]
   /** The session whose turn an Interrupt would end now. */
   working?: string
+  /**
+   * A running session's turn ended at `at`: absent while it works, and where nothing can say. `errorAt`: when the turn that ended on
+   * `error` did, which a later turn's end leaves behind.
+   */
+  stopped?: { at: string; error?: StopError; errorAt?: string }
   /** Messages and notices a run's end removed: a page that was away drops what it still holds of them. */
   struck?: string[]
   /**

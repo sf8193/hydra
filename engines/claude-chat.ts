@@ -2,6 +2,7 @@
 // In comes each channel delivery hydra made; out goes each reply, edit_message and delete_message that succeeded, and the last words
 // of a turn a person started: one that sent no reply is the answer (`unsent`), and more said after a reply is the `latest` status.
 
+import { errorWords } from '../shared/stop-error.js'
 import { readFileSync } from 'fs'
 import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
 import { progressField } from '../shared/text.js'
@@ -123,8 +124,11 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
     const sent = delivery(line)
     const got = received(line, sent)
     const at = line.timestamp ?? ''
-    if (got?.chat === chat) work.cut(at)
-    if (line.type === 'user' && textOf(line.message?.content).startsWith('[Request interrupted')) { work.end(); newTurn(); continue }
+    if (got?.chat === chat) { work.cut(at); delete out.stopped }
+    if (line.type === 'user' && textOf(line.message?.content).startsWith('[Request interrupted')) {
+      if (work.here()) delete out.stopped
+      work.end(); newTurn(); continue
+    }
     // A delivery or a typed prompt starts a turn. Every other prompt line (a wake-up, a nudge, a task's notice, a compaction) goes on
     // with the turn before it, in its chat. Either way the wait before the line is not work, though the log never ended a turn.
     const chatId = sent?.meta.chat_id
@@ -132,6 +136,8 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
     if (prompt && at) {
       if (chatId !== undefined || typed) work.start(at, chatId)
       else work.resume(at)
+      // A turn under way again, a wake-up's too: the reason the last one stopped is past.
+      if (work.here()) delete out.stopped
     } else if (chatId !== undefined) {
       // Arrived while queued: between turns it starts one; within one only a message, not a reaction or a notice, moves the work.
       if (!work.running()) work.start(at, chatId)
@@ -145,7 +151,13 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
     if ((line.type !== 'assistant' && line.type !== 'user') || !Array.isArray(line.message?.content)) continue
     const blocks = line.message.content as Block[]
     work.line(at)
-    if (line.type === 'assistant' && line.isApiErrorMessage) work.end()
+    const failed = line.type === 'assistant' && line.isApiErrorMessage
+    // Why this chat's last turn ended: another chat's turn, in the same log, neither sets nor clears it.
+    if (work.here()) {
+      delete out.stopped
+      if (failed && line.timestamp) out.stopped = { at: line.timestamp, error: { words: errorWords(textOf(blocks.filter(b => b?.type === 'text'))) } }
+    }
+    if (failed) work.end()
     if (line.type === 'assistant' && !line.isApiErrorMessage && endsTurn(line.message.stop_reason, blocks.filter(b => b?.type === 'tool_use').length)) {
       ended = true
       work.end()

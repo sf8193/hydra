@@ -264,8 +264,10 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     const thread = chat[2]!
     if (!deps.isThreadId(thread)) return refuse(404, `${thread} is not a chat`)
     if (chat[1] === 'GET') {
+      // In this order, a turn that ends between the two reads is in the chat's `stopped`.
+      const working = await workingIn(thread)
       const read = chatIn(thread)
-      return Response.json({ ...read, working: await workingIn(thread), messages: read.messages.map(m => { const key = sends.keyOf(m.id); return key === undefined ? m : { ...m, key } }) })
+      return Response.json({ ...read, working, messages: read.messages.map(m => { const key = sends.keyOf(m.id); return key === undefined ? m : { ...m, key } }) })
     }
     const body = await postRequest(req)
     if (!body) return refuse(400, 'send {"key": "...", "text": "..."}, and "files" for any')
