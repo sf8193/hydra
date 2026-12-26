@@ -26,7 +26,7 @@ export function Finder({ every, rowless, search, current, threadOf, openThread, 
   const found = useSearch(open ? typed : '', every, rowless, search)
 
   // A row or a waiting one with no chat of its own has nowhere to go.
-  const item = (id: string, emoji: string, name: string, what: string, need: boolean): Item[] => {
+  const item = (id: string, emoji: string, name: string, what: string, need: boolean): (Item & { thread: string })[] => {
     const thread = threadOf(id)
     return thread ? [{ key: id, thread, emoji, name, what, need, go: () => openThread(thread) }] : []
   }
@@ -42,7 +42,7 @@ export function Finder({ every, rowless, search, current, threadOf, openThread, 
   const next = () => {
     const owed = [...rows(every.filter(r => r.need)), ...rowless.flatMap(w => item(w.id, '', w.name, w.work, true))]
     // By chat, once each: guests share their host's.
-    const chats = [...new Set(owed.map(i => i.thread!))]
+    const chats = [...new Set(owed.map(i => i.thread))]
     const to = chats[(chats.indexOf(current!) + 1) % chats.length]
     if (to) openThread(to)
   }
