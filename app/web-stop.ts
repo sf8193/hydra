@@ -5,10 +5,10 @@ import { defaultTurnSources } from '../engines/codex-observation.js'
 import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
 import { mainSubject, mainTmux } from '../sessions/main.js'
-import type { SessionInfo } from '../sessions/registry.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
 import { liveOccupant } from '../sessions/session-reachability.js'
-import { clearPendingReply } from './reply-guard.js'
+import { nowMs } from '../shared/clock.js'
+import { clearPendingReply, noteReportOwed } from './reply-guard.js'
 
 /** The turn's end of what runs in `thread`; undefined when `session` is no longer it, or it is between turns. */
 async function atWork(thread: string, session: string): Promise<(() => Promise<void>) | undefined> {
@@ -16,11 +16,20 @@ async function atWork(thread: string, session: string): Promise<(() => Promise<v
     if (session !== 'main' || claudeTurnOutcome({ ...mainSubject(), sessionId: 'main' }, 0, defaultTurnSources).live !== 'working') return undefined
     return () => hosts.local.interact({ tmuxName: mainTmux(), exact: true }, { kind: 'interrupt' })
   }
-  const s: SessionInfo | undefined = liveOccupant(thread)
-  if (!s || s.sessionId !== session || s.paused) return undefined
-  const { live, working } = await sessionLiveAsync(s)
-  // A turn gone quiet is still one to stop; only an engine that can't say is judged by its terminal's movement.
-  return live === 'working' || (live === null && working) ? () => s.adapter.interrupt(s) : undefined
+  const s = liveOccupant(thread)
+  // Only the engine's own word: a terminal that moved lately may be a turn that just ended. So omp, which has none, is never stopped.
+  if (!s || s.sessionId !== session || s.paused || (await sessionLiveAsync(s)).live !== 'working') return undefined
+  return async () => {
+    await s.adapter.interrupt(s)
+    // Idle alone must not now relay this turn to its spawner: that would start the spawner.
+    if (s.reportOwedSince !== undefined) noteReportOwed(s, nowMs(), 'carried')
+  }
+}
+
+/** The session in `thread` whose turn an Interrupt would end now; the page shows the button by it. */
+export async function workingIn(thread: string): Promise<string | undefined> {
+  const session = thread === DEFAULT_SESSION_CHANNEL ? 'main' : liveOccupant(thread)?.sessionId
+  return session && await atWork(thread, session) ? session : undefined
 }
 
 /** A string says why it may not have stopped. A press that comes too late does nothing. */
@@ -30,6 +39,7 @@ export async function stopTurn(thread: string, session: string): Promise<string 
     if (!stop) return undefined
     await stop()
     // The operator ended this turn, so no answer is owed for their message in this chat. Other chats' still are.
+    // A message queued behind it in this chat loses its guard too: there is one a chat.
     clearPendingReply(session, thread)
   } catch (err) {
     process.stderr.write(`daemon: web: could not interrupt ${session}: ${err instanceof Error ? err.message : err}\n`)

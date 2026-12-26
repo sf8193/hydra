@@ -42,7 +42,7 @@ import { overtaken, sentOnce } from './web-sends.js'
 import { daemonPastOrphanGrace } from '../sessions/occupancy.js'
 import { ICON, MANIFEST, WORKER, withHydras } from '../web/build.js'
 import { panelOf, screenOf } from './web-panel.js'
-import { stopTurn } from './web-stop.js'
+import { stopTurn, workingIn } from './web-stop.js'
 import { keysRequest, typeKeys } from './session-keys.js'
 import { boardThreads, chatState, crashedSessions, endedTurns, noteConversations, ownThreads, sessionsOf, startingSessions, taskOf, withInFlight } from './web-sessions.js'
 
@@ -396,7 +396,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (!deps.isThreadId(thread)) return refuse(404, `${thread} is not a chat`)
     if (chat[1] === 'GET') {
       const read = chatIn(thread)
-      return Response.json({ ...read, messages: read.messages.map(m => keys.has(m.id) ? { ...m, key: keys.get(m.id) } : m) })
+      return Response.json({ ...read, working: await workingIn(thread), messages: read.messages.map(m => keys.has(m.id) ? { ...m, key: keys.get(m.id) } : m) })
     }
     const body = await postRequest(req)
     if (!body) return refuse(400, 'send {"key": "...", "text": "..."}, and "files" for any')

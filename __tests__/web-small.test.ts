@@ -1,8 +1,9 @@
 // Guards: a late Interrupt reaching a session that finished or was replaced, a draft kept past its sending or its 30 days, and links lost with their session.
 import { expect, test } from 'bun:test'
+import { panelOf } from '../app/web-panel.js'
 import { stopTurn } from '../app/web-stop.js'
 import { keepEndedProgress } from '../sessions/ended-progress.js'
-import { registry, type SessionInfo, type ThreadMetadata } from '../sessions/registry.js'
+import { registry, threadRegistry, type SessionInfo, type ThreadMetadata } from '../sessions/registry.js'
 import { current, written } from '../web/drafts.js'
 
 test('a press stops only the session shown, while it works', async () => {
@@ -36,4 +37,10 @@ test('a thread keeps the links of every session that ended in it', () => {
   keepEndedProgress([], thread, { artifacts: ['https://github.com/o/r/pull/1'] }, 0)
   keepEndedProgress([], thread, { contextLinks: ['https://www.notion.so/x'] }, 0)
   expect(thread.links).toEqual({ artifacts: ['https://github.com/o/r/pull/1'], contextLinks: ['https://www.notion.so/x'] })
+})
+
+test('a chat with no session still shows its links', () => {
+  threadRegistry.set('web-gone', { threadId: 'web-gone', createdAt: 0, sessionHistory: [], links: { artifacts: ['https://github.com/o/r/pull/1'] } } as unknown as ThreadMetadata)
+  expect((panelOf('web-gone') as { links: { url: string }[] }).links.map(l => l.url)).toEqual(['https://github.com/o/r/pull/1'])
+  threadRegistry.delete('web-gone')
 })
