@@ -4,6 +4,7 @@ import { render } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { BoardResponse, ChatResponse, EndedResponse, PageEvent, PostResponse, SpawnResponse } from '../shared/web-api.js'
 import { Reply, Restart, Unsent, type Fix } from './act.js'
+import { useAlerts } from './alerts.js'
 import { call, Refused } from './call.js'
 import { ChatView } from './chat.js'
 import { Sidebar, SessionHeader, Tabs, TABS } from './frame.js'
@@ -201,6 +202,9 @@ function App() {
   }, [thread, working])
   const owed = data ? waiting(data.board, starting, crashed) : []
   const asks = owed.length
+  const alerts = useAlerts()
+  // The icon's count, as each alert set it, made true again whenever the board is read here.
+  useEffect(() => { if (data) void (navigator as { setAppBadge?: (n: number) => Promise<void> }).setAppBadge?.(asks)?.catch(() => {}) }, [data])
   const chatFor = (w: Waiting) => { const id = threadOf(w.id); return id ? () => openThread(id) : undefined }
 
   const restart = (w: Waiting): Fix | undefined => {
@@ -277,7 +281,7 @@ function App() {
         </div>
       </div>
       : tab !== 'home' ? <div class="page"><p class="mute">{TABS.find(t => t[0] === tab)![1]} comes in a later step.</p></div>
-      : <Home unsent={unsent} rows={tree} every={all} rowless={owed.filter(w => !w.row)} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start}
+      : <Home alerts={alerts} unsent={unsent} rows={tree} every={all} rowless={owed.filter(w => !w.row)} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start}
         openThread={chatFor} controls={controls} search={q => call<EndedResponse>(`/api/ended?q=${encodeURIComponent(q)}`)}
         openEnded={e => { found.current[e.thread] = e; openThread(e.thread) }} />}
     </main>

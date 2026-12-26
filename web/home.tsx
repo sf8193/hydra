@@ -15,7 +15,8 @@ export type Ended = EndedResponse['sessions'][number]
 const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }
 
-export function Home({ unsent, rows, every, rowless, unread, open, fold, folded, start, openThread, controls, search, openEnded }: {
+export function Home({ alerts, unsent, rows, every, rowless, unread, open, fold, folded, start, openThread, controls, search, openEnded }: {
+  alerts: ComponentChildren
   unsent: ComponentChildren
   rows: Row[]; folded: ReadonlySet<string>
   /** Folded or not: what the box searches. */
@@ -68,6 +69,7 @@ export function Home({ unsent, rows, every, rowless, unread, open, fold, folded,
 
   return <div class="page home">
     <h1 class="vh">Home</h1>
+    {alerts}
     <input class="box" aria-label="Find a session, or type a task and press Enter to start a new one" placeholder="Find any session, or start a task"
       value={task} readOnly={starting} onInput={e => { setTask(e.currentTarget.value); setError(undefined) }}
       onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) void submit() }} />

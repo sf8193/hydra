@@ -3,7 +3,7 @@
 // this machine and carry their Tailscale login from a listed device. What the first must refuse is another website open in their browser.
 
 import type { PageLink } from '../gateways/gateway.js'
-import { gateway, DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
+import { gateway, DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
 import { heardIn } from '../sessions/access.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
@@ -14,6 +14,7 @@ import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
 import type { BoardSession, HomeBoard } from '../shared/home-board.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
 import { endedSessions } from '../sessions/ended-sessions.js'
+import { join } from 'path'
 import { DESTROY_RE, HEALTH_RE, LIST_RE, PEEK_RE, USAGE_RE, COMMANDS_RE, KILL_RE, RESTART_RE, RESUME_RE, THREAD_KILL_RE } from './command-patterns.js'
 import { RESPAWN_RE } from '../infra/recovery-selection.js'
 import { untilKilled } from './lifecycle/kill.js'
@@ -24,6 +25,7 @@ import { on } from '../infra/event-bus.js'
 import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
+import { startAlerts } from './web-alerts.js'
 import { ICON, MANIFEST } from '../web/build.js'
 import { panelOf, screenOf } from './web-panel.js'
 import { keysRequest, typeKeys } from './session-keys.js'
@@ -56,6 +58,7 @@ export const withRealButtons = (board: HomeBoard): HomeBoard => {
 
 export const liveDeps = {
   endedTurns,
+  alertsFile: join(STATE_DIR, 'web-push.json'),
   board: async (): Promise<BoardResponse> => ({
     board: withInFlight(withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS, DEFAULT_LAYOUT))),
     own: ownThreads(),
@@ -152,7 +155,14 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const streams = new Set<ReadableStreamDefaultController<string>>()
   /** For a stream from another device: whether it may still be told anything. */
   const stillAllowed = new WeakMap<ReadableStreamDefaultController<string>, () => boolean>()
+  // Only where a phone can come in. A file that cannot be read costs the alerts, not the page.
+  let alerts: ReturnType<typeof startAlerts> | undefined
+  try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine }) } catch (err) {
+    process.stderr.write(`daemon: web: no alerts: ${err instanceof Error ? err.message : err}\n`)
+  }
   const tell = (event: PageEvent): void => {
+    // A session getting stuck changes the board with no page open (the dashboard's status check).
+    if (event.type === 'board') void alerts?.look()
     for (const s of streams) {
       if (stillAllowed.get(s)?.() === false) { streams.delete(s); s.close(); continue }
       s.enqueue(`data: ${JSON.stringify(event)}\n\n`)
@@ -209,6 +219,13 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /icon.png') return new Response(Bun.file(ICON))
     if (route === 'GET /api/board') return Response.json(await deps.board())
     if (route === 'GET /api/events') return events(door && (() => mayEnter(req, door) === undefined))
+    if (route === 'GET /api/push') return alerts ? Response.json({ key: alerts.publicKey }) : refuse(404, 'no alerts here')
+    if (route === 'POST /api/push') {
+      // The device's own address comes with the request, so only one from another device can ask.
+      if (!door || !alerts) return refuse(403, 'alerts are turned on from the phone')
+      const why = alerts.subscribe(await req.json().catch(() => undefined), req.headers.get('x-forwarded-for')!)
+      return why === undefined ? Response.json({}) : refuse(400, why)
+    }
     if (route === 'GET /api/ended') return Response.json(deps.ended(new URL(req.url).searchParams.get('q') ?? ''))
     const fix = /^POST \/api\/sessions\/([^/]+)\/fix$/.exec(route)
     if (fix) {
@@ -301,5 +318,5 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   try { away = remote && listen(remote.port, remote) } catch (err) {
     process.stderr.write(`daemon: web: no second door on 127.0.0.1:${remote!.port}: ${err instanceof Error ? err.message : err}\n`)
   }
-  return { port: server.port!, ...(away && { remotePort: away.port! }), stop: () => { clearInterval(noting); clearInterval(watching); unlisten(); for (const off of subscribed) off(); void server.stop(true); void away?.stop(true) } }
+  return { port: server.port!, ...(away && { remotePort: away.port! }), stop: () => { alerts?.stop(); clearInterval(noting); clearInterval(watching); unlisten(); for (const off of subscribed) off(); void server.stop(true); void away?.stop(true) } }
 }

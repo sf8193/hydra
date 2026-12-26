@@ -1,0 +1,204 @@
+// Alerts on the operator's phone when a session starts needing them. What needs them is Home's own list (web/tree.ts).
+
+import { createECDH, createHash, randomBytes } from 'crypto'
+import { existsSync, readFileSync } from 'fs'
+import { atomicWriteFileSync } from '../infra/atomic-write.js'
+import { nowMs } from '../shared/clock.js'
+import { firstChars } from '../shared/text.js'
+import type { BoardResponse } from '../shared/web-api.js'
+import { authorization, encrypt, newVapidKeys, type Phone, type VapidKeys } from '../shared/web-push.js'
+import { waiting, type Waiting } from '../web/tree.js'
+
+/** A question that settles by itself within this stays quiet. */
+const STANDS_MS = 10_000
+/** Gone this long, the same words are a new question. Longer than a restart takes to see a stuck dialog again (two probes, a minute apart). */
+const FORGET_MS = 10 * 60_000
+const RETRY_MS = 60_000
+const SEND_TIMEOUT_MS = 10_000
+const TOKEN_REUSE_MS = 3600_000
+/** How long Apple holds an alert for a phone it cannot reach. */
+const TTL_S = 24 * 3600
+/** Proposed for declarative messages, not settled: only a real iPhone says. */
+const CONTENT_TYPE = 'application/notification+json'
+/** Where a tap on the alert goes: the question screen. */
+const navigateTo = (machine: string) => `https://${machine}/#/turn`
+/** What marks a message iOS shows by itself (declarative Web Push). */
+const DECLARATIVE = 8030
+/** The most characters Apple takes in a Topic. */
+const TOPIC_MAX = 32
+/** In characters; with these the message stays well under Apple's 4 KB. */
+const TITLE_MAX = 80, BODY_MAX = 300
+
+/** One question seen waiting. `gone`: since when it has not been. */
+type Seen = { since: number; gone?: number; told?: true; retryAt?: number }
+export type Told = Record<string, Seen>
+export type Alert = { id: string; title: string; body: string; keys: string[] }
+
+/** Pure: what to say now, what is known afterwards, and when to look again if nothing else calls for it. */
+export function decide(list: readonly Waiting[], was: Told, now: number): { send: Alert[]; told: Told; wakeAt?: number } {
+  const told: Told = {}, send: Alert[] = [], wake: number[] = []
+  for (const w of list) {
+    const due: { key: string; ask: string }[] = []
+    for (const [i, ask] of w.asks.entries()) {
+      // Two items worded alike are two questions, told apart by which of them this is.
+      const key = `${w.id}\n${ask}\n${w.asks.slice(0, i).filter(a => a === ask).length}`, old = was[key]
+      const { gone, ...seen }: Seen = old && !(old.gone !== undefined && now - old.gone >= FORGET_MS) ? old : { since: now }
+      told[key] = seen
+      if (seen.told) continue
+      const at = seen.retryAt ?? seen.since + STANDS_MS
+      if (now >= at) due.push({ key, ask })
+      else wake.push(at)
+    }
+    if (due.length) send.push({ id: w.id, title: w.name, body: due.map(d => d.ask).join(' · '), keys: due.map(d => d.key) })
+  }
+  // One that was never told and has gone is nothing to remember.
+  for (const [key, s] of Object.entries(was)) {
+    if (told[key] || !s.told) continue
+    const gone = s.gone ?? now
+    if (now - gone < FORGET_MS) told[key] = { ...s, gone }
+  }
+  return { send, told, ...(wake.length && { wakeAt: Math.min(...wake) }) }
+}
+
+/** `device`: the Tailscale address it subscribed from. */
+type Listed = Phone & { device: string }
+type State = { vapid: VapidKeys; phones: Listed[]; told: Told }
+
+/** The subscription a page posted, or why it is refused. Outside input: hydra posts to this address, so only Apple's push service passes. */
+export function phoneFrom(body: unknown): Phone | string {
+  const b = body as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null | undefined
+  const endpoint = b?.endpoint, p256dh = b?.keys?.p256dh, auth = b?.keys?.auth
+  if (typeof endpoint !== 'string' || typeof p256dh !== 'string' || typeof auth !== 'string') return 'send the subscription as the browser gives it'
+  const url = URL.parse(endpoint)
+  if (!url || url.protocol !== 'https:' || !url.hostname.endsWith('.push.apple.com') || url.port || url.username || url.password) return 'only Apple\'s push service is taken'
+  try {
+    const key = createECDH('prime256v1')
+    key.generateKeys()
+    key.computeSecret(Buffer.from(p256dh, 'base64url'))   // throws on anything but a point on the curve
+  } catch { return 'the subscription\'s key is not one' }
+  if (Buffer.from(auth, 'base64url').length !== 16) return 'the subscription\'s secret is not one'
+  return { endpoint: url.href, p256dh, auth }
+}
+
+export type AlertDeps = {
+  /** Keys, phones and what was told, readable by the operator only. */
+  file: string
+  board: () => Promise<BoardResponse>
+  devices: () => readonly string[]
+  machine: () => Promise<string | undefined>
+  fetch?: typeof fetch
+  now?: () => number
+}
+
+export function startAlerts({ file, board, devices, machine, fetch: post = fetch, now = nowMs }: AlertDeps) {
+  const state: State = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { vapid: newVapidKeys(), phones: [], told: {} }
+  const save = () => atomicWriteFileSync(file, JSON.stringify(state), 0o600)
+  save()
+  /** A phone taken off the list gets nothing from then on. */
+  const listed = () => state.phones.filter(p => devices().includes(p.device))
+  const tokens = new Map<string, { at: number; header: string }>()
+  const token = (audience: string) => {
+    let t = tokens.get(audience)
+    if (!t || now() - t.at >= TOKEN_REUSE_MS) tokens.set(audience, t = { at: now(), header: authorization(state.vapid, audience, Math.floor(now() / 1000)) })
+    return t.header
+  }
+  const log = (line: string) => process.stderr.write(`daemon: web alerts: ${line}\n`)
+
+  /** `again`: a failure that may pass, so worth one more try. */
+  async function push(phone: Listed, message: string, topic: string): Promise<'sent' | 'again' | 'dropped'> {
+    try {
+      const sender = createECDH('prime256v1')
+      sender.generateKeys()
+      const res = await post(phone.endpoint, {
+        method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+        headers: { TTL: String(TTL_S), Urgency: 'high', Topic: topic, 'Content-Type': CONTENT_TYPE, 'Content-Encoding': 'aes128gcm', Authorization: token(new URL(phone.endpoint).origin) },
+        body: new Uint8Array(encrypt(message, phone, sender, randomBytes(16))),
+      })
+      if (res.ok) return 'sent'
+      if (res.status === 404 || res.status === 410) {
+        log(`forgot the phone at ${phone.device}: the push service answered ${res.status}`)
+        state.phones = state.phones.filter(p => p.endpoint !== phone.endpoint)
+        return 'dropped'
+      }
+      log(`the push service answered ${res.status}: ${firstChars(await res.text(), 200)}`)
+      return res.status === 429 || res.status >= 500 ? 'again' : 'dropped'
+    } catch (err) {
+      log(`a send failed: ${err instanceof Error ? err.message : err}`)
+      return 'again'
+    }
+  }
+
+  /** `quiet`: only note what waits now, for a phone that just joined hears of what comes after. */
+  async function read(quiet: boolean): Promise<number | undefined> {
+    const { board: b, starting, crashed } = await board()
+    const list = waiting(b, new Set(starting), new Set(crashed))
+    const { send, told, wakeAt } = decide(list, state.told, now())
+    state.told = told
+    if (quiet) for (const s of Object.values(told)) s.told = true
+    save()
+    if (quiet || !send.length) return quiet ? undefined : wakeAt
+    const name = await machine()
+    const wakes = [wakeAt]
+    await Promise.all(send.map(async alert => {
+      const message = name && JSON.stringify({ web_push: DECLARATIVE, notification: { title: firstChars(alert.title, TITLE_MAX), body: firstChars(alert.body, BODY_MAX), navigate: navigateTo(name), app_badge: String(list.length) } })
+      // Apple replaces an undelivered message of the same topic, so only the same questions share one.
+      const topic = createHash('sha256').update(alert.keys.join('\n')).digest('base64url').slice(0, TOPIC_MAX)
+      const results = message ? await Promise.all(listed().map(p => push(p, message, topic))) : ['again' as const]
+      // Once any phone has it, a second try would alert that one twice.
+      const retry = !results.includes('sent') && results.includes('again')
+      for (const key of alert.keys) {
+        const s = state.told[key]!
+        if (retry && s.retryAt === undefined) wakes.push(s.retryAt = now() + RETRY_MS)
+        else {
+          s.told = true
+          if (retry) log('gave up on an alert after two tries')
+        }
+      }
+    }))
+    save()
+    const due = wakes.filter(w => w !== undefined)
+    return due.length ? Math.min(...due) : undefined
+  }
+
+  // One read at a time, so nothing is sent twice; asks that arrive meanwhile make one more.
+  let running: Promise<void> | undefined, again = false, quietNext = false, stopped = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  function look(): Promise<void> {
+    if (stopped || !listed().length) return Promise.resolve()
+    if (running) { again = true; return running }
+    return running = (async () => {
+      let wakeAt: number | undefined
+      do {
+        again = false
+        const quiet = quietNext
+        try {
+          wakeAt = await read(quiet)
+          if (quiet) quietNext = false
+        } catch (err) {
+          log(`could not look: ${err instanceof Error ? err.stack : err}`)
+          wakeAt = now() + RETRY_MS
+        }
+      } while (again && !stopped)
+      clearTimeout(timer)
+      if (wakeAt !== undefined && !stopped) timer = setTimeout(() => void look(), Math.max(0, wakeAt - now()))
+      running = undefined
+    })()
+  }
+  void look()
+
+  return {
+    publicKey: state.vapid.publicKey,
+    look,
+    /** Keeps the phone, or says why not. */
+    subscribe(body: unknown, device: string): string | undefined {
+      const phone = phoneFrom(body)
+      if (typeof phone === 'string') return phone
+      if (!listed().length) quietNext = true
+      state.phones = [...state.phones.filter(p => p.endpoint !== phone.endpoint && p.device !== device), { ...phone, device }]
+      save()
+      void look()
+      return undefined
+    },
+    stop() { stopped = true; clearTimeout(timer) },
+  }
+}

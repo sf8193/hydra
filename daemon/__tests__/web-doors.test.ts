@@ -1,8 +1,12 @@
 // The web server's two doors: this Mac's, and the one Tailscale Serve forwards to, where every request is from another device.
 import { afterEach, expect, spyOn, test } from 'bun:test'
-import { readFileSync } from 'fs'
+import { createECDH } from 'crypto'
+import { mkdtempSync, readFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import { liveDeps, startWebServer } from '../../app/web-server.js'
 import { WebGateway } from '../../gateways/web.js'
+import type { BoardResponse } from '../../shared/web-api.js'
 import { exposed, forwardsTo } from '../../infra/tailscale.js'
 import './arm-gate.js'
 
@@ -123,4 +127,33 @@ test('an open event stream is closed at the next event once its device leaves th
   listed.length = 0
   await web.publishHomeTab()
   expect((await reader.read()).done).toBe(true)
+})
+
+// Guards: this Mac's page registering for alerts by accident: the phone's address is the request's. A process here can still forge one, as above.
+test('alerts are turned on through the remote door only', async () => {
+  const { ask } = serve()
+  expect(await ask('local', '/api/push', {}, true)).toBe(403)
+  // Past the door, and refused for what it sent.
+  expect(await ask('remote', '/api/push', theirs, true)).toBe(400)
+})
+
+// Guards: alerts that only work while a page is open. A board change is the one thing that calls for a look.
+test('a board change makes the server look for something to alert, with no page open', async () => {
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+  const file = join(mkdtempSync(join(tmpdir(), 'alerts-')), 'push.json')
+  let reads = 0
+  // Nothing waits on this board, so nothing is ever sent.
+  const board = async () => { reads++; return { starting: [], crashed: [], board: { sessions: [], recent: [], longIdle: [], more: 0 } } as unknown as BoardResponse }
+  const server = startWebServer(web.page, 0, '', { ...liveDeps, board, alertsFile: file }, { port: 0, login: () => LOGIN, devices: () => [PHONE], machine: async () => NAME })
+  stops.push(server.stop)
+  const ecdh = createECDH('prime256v1')
+  ecdh.generateKeys()
+  const sub = { endpoint: 'https://web.push.apple.com/a', keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: Buffer.alloc(16).toString('base64url') } }
+  const res = await fetch(`http://127.0.0.1:${server.remotePort}/api/push`, { method: 'POST', headers: { ...theirs, 'content-type': 'application/json' }, body: JSON.stringify(sub) })
+  expect(res.status).toBe(200)
+  await Bun.sleep(20)
+  const before = reads
+  await web.publishHomeTab()
+  await Bun.sleep(20)
+  expect(reads).toBe(before + 1)
 })
