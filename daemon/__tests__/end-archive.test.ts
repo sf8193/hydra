@@ -1,3 +1,4 @@
+import * as discord from 'discord.js'
 // An ended session's thread: a deliberate end repaints it ✅ and archives it; a crash, a handoff, a replacement and a resumable idle end do not.
 // Four layers, each pinned here: the decision (`endMark`, per end path), the repaint-then-archive order in killSession, a gateway with no
 // `archiveThread`, and Discord's one-edit rename+archive and its unarchive on a revive.
@@ -158,7 +159,7 @@ function fakeDiscord(archived: boolean) {
     setArchived: async (v: boolean) => { calls.push(`setArchived:${v}`); thread.archived = v },
     send: async () => { calls.push(`send:archived=${thread.archived}`); return { id: 'm1', channelId: 'th' } },
   }
-  ;(gw as any).client = { channels: { fetch: async () => thread }, user: { id: 'bot' } }
+  ;(gw as any).conn = { discord, client: { channels: { fetch: async () => thread }, user: { id: 'bot' } } }
   ;(gw as any).threadEditQueue.drainMs = DRAIN_MS
   return { gw, calls, thread }
 }

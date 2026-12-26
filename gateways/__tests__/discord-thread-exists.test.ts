@@ -1,3 +1,4 @@
+import * as discord from 'discord.js'
 import { expect, test } from 'bun:test'
 import { DiscordGateway } from '../discord.js'
 
@@ -7,7 +8,7 @@ type FetchOpts = { force?: boolean } | undefined
 function gatewayWhereDiscordAnswers(err: unknown, cached = true) {
   const gw = Object.create(DiscordGateway.prototype) as DiscordGateway
   const calls: FetchOpts[] = []
-  ;(gw as any).client = {
+  ;(gw as any).conn = { discord, client: {
     channels: {
       fetch: async (_id: string, opts?: FetchOpts) => {
         calls.push(opts)
@@ -16,7 +17,7 @@ function gatewayWhereDiscordAnswers(err: unknown, cached = true) {
         return { id: '1' }
       },
     },
-  }
+  } }
   return { gw, calls }
 }
 

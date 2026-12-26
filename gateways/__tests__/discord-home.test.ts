@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
+import * as discord from 'discord.js'
 import type { APIEmbed } from 'discord.js'
-import { discordHomePages, EMBED_LIMITS, HOME_COMMAND, SESSIONS_COMMAND, MAX_PAGES, onYouFits, registerHomeCommand } from '../discord-home.js'
+import { discordHomePages, EMBED_LIMITS, homeCommands, MAX_PAGES, onYouFits, registerHomeCommand } from '../discord-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { DiscordGateway } from '../discord.js'
 import { UNIVERSAL_TOOLS } from '../../shared/tool-definitions.js'
@@ -276,13 +277,15 @@ describe('discordHomePages: the board inside Discord\'s message limits', () => {
 })
 
 test('the command offers scope: all', () => {
-  expect(HOME_COMMAND.name).toBe('action_items')
-  expect(JSON.stringify(HOME_COMMAND.options)).toContain('"value":"all"')
+  const [HOME_COMMAND] = homeCommands(discord).map(c => c.command)
+  expect(HOME_COMMAND!.name).toBe('action_items')
+  expect(JSON.stringify(HOME_COMMAND!.options)).toContain('"value":"all"')
 })
 
 // Guards: the gateway answering the old /home, or not the new one; and sessions being told the old command (the set_progress text they read).
-test('the gateway answers /action_items and not /home; the tools tell sessions /action_items', () => {
+test('the gateway answers /action_items and not /home; the tools tell sessions /action_items', async () => {
   const gw = new DiscordGateway({ heartbeatPath: null })
+  await (gw as any).open()
   // Test hook: `home` is private, set when the gateway offers the command.
   ;(gw as any).home = { handler: async () => {}, operators: () => [] }
   const answered: string[] = []
@@ -363,16 +366,17 @@ describe('registerHomeCommand: /action_items in the guilds an operator is in, cr
   type Cmd = { name: string; description: string; options: unknown[]; edit: (d: unknown) => Promise<void>; delete: () => Promise<void>; integrationTypes?: number[]; contexts?: number[] }
   const calls: string[] = []
   // What Discord returns: options in discord.js's own shape, and the fields Discord fills in itself.
-  const scopeOption = { type: 3, name: 'scope', description: (HOME_COMMAND.options![0] as { description: string }).description, required: false, choices: [{ name: 'all', value: 'all' }] }
-  const whoOption = { type: 3, name: 'who', description: (HOME_COMMAND.options![1] as { description: string }).description, required: false, autocomplete: true }
+  const [HOME_COMMAND, SESSIONS_COMMAND] = homeCommands(discord).map(c => c.command)
+  const scopeOption = { type: 3, name: 'scope', description: (HOME_COMMAND!.options![0] as { description: string }).description, required: false, choices: [{ name: 'all', value: 'all' }] }
+  const whoOption = { type: 3, name: 'who', description: (HOME_COMMAND!.options![1] as { description: string }).description, required: false, autocomplete: true }
   const ours = (over: Partial<Cmd> = {}): Cmd => ({
-    name: 'action_items', description: HOME_COMMAND.description,
+    name: 'action_items', description: HOME_COMMAND!.description,
     options: [scopeOption, whoOption],
     integrationTypes: [0], contexts: [0, 1, 2],
     edit: async () => { calls.push('edit') }, delete: async () => { calls.push(`delete ${over.name ?? 'action_items'}`) }, ...over,
   })
   // `/sessions` as Discord holds it, beside `/action_items` (keeps only `scope`, no `who`).
-  const sessions = (): Cmd => ours({ name: 'sessions', description: SESSIONS_COMMAND.description, options: [scopeOption] })
+  const sessions = (): Cmd => ours({ name: 'sessions', description: SESSIONS_COMMAND!.description, options: [scopeOption] })
   const both = (): Cmd[] => [ours(), sessions()]
   const guild = (name: string, opts: { member?: boolean; commands?: Cmd[]; fails?: boolean; createFails?: boolean }) => ({
     id: name, name,
@@ -386,17 +390,17 @@ describe('registerHomeCommand: /action_items in the guilds an operator is in, cr
 
   test('missing: created; the same as ours (whatever Discord adds): left alone; changed: edited', async () => {
     calls.length = 0
-    expect(await registerHomeCommand(client(guild('a', {}), guild('b', { commands: both() }), guild('c', { commands: [ours({ description: 'old' }), sessions()] })), ['op'])).toEqual(['a', 'b', 'c'])
+    expect(await registerHomeCommand(client(guild('a', {}), guild('b', { commands: both() }), guild('c', { commands: [ours({ description: 'old' }), sessions()] })), ['op'], discord)).toEqual(['a', 'b', 'c'])
     expect(calls).toEqual(['create a', 'create a', 'edit'])   // both commands: /action_items and /sessions
   })
 
   // Guards: the command's old name, /home, staying registered beside /action_items after the rename.
   test('the retired /home is removed where it is registered, and not touched where it is not', async () => {
     calls.length = 0
-    await registerHomeCommand(client(guild('a', { commands: [ours({ name: 'home' }), ...both()] }), guild('b', { commands: both() })), ['op'])
+    await registerHomeCommand(client(guild('a', { commands: [ours({ name: 'home' }), ...both()] }), guild('b', { commands: both() })), ['op'], discord)
     expect(calls).toEqual(['delete home'])
     calls.length = 0
-    await registerHomeCommand(client(guild('c', { commands: [ours({ name: 'home' })] })), ['op'])
+    await registerHomeCommand(client(guild('c', { commands: [ours({ name: 'home' })] })), ['op'], discord)
     expect(calls).toEqual(['create c', 'create c', 'delete home'])
   })
 
@@ -410,15 +414,15 @@ describe('registerHomeCommand: /action_items in the guilds an operator is in, cr
       guild('b', { commands: [home()], createFails: true }),
       guild('c', { commands: [ours({ description: 'old', edit: failEdit }), home()] }),
       guild('d', { commands: [home()], member: false }),
-    ), ['op'])
+    ), ['op'], discord)
     expect(calls).toEqual([])
   })
 
   test("a guild Discord refuses is logged and the next still registers; a guild without an operator is skipped; no operator, no guild", async () => {
     calls.length = 0
-    expect(await registerHomeCommand(client(guild('a', { fails: true }), guild('b', { member: false }), guild('c', {})), ['op'])).toEqual(['c'])
+    expect(await registerHomeCommand(client(guild('a', { fails: true }), guild('b', { member: false }), guild('c', {})), ['op'], discord)).toEqual(['c'])
     expect(calls).toEqual(['create c', 'create c'])
-    expect(await registerHomeCommand(client(guild('d', {})), [])).toEqual([])
+    expect(await registerHomeCommand(client(guild('d', {})), [], discord)).toEqual([])
   })
 })
 
