@@ -1,3 +1,4 @@
+import * as discord from 'discord.js'
 // A session proposes a hydra.toml change; only an operator's click writes it, exactly as shown, and only onto the file it was shown against.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
@@ -557,7 +558,6 @@ describe("through each gateway's own click: an edited proposal message is refuse
       user: { id: '100' }, customId, message: { content: text, editedTimestamp },
       update: async (p: { content: string }) => { said.push(p.content) }, reply: async (p: { content: string }) => { said.push(p.content) },
     })
-    ;(g as any).client.destroy()
     return { click: got!, said }
   }
 
@@ -874,7 +874,7 @@ describe('a change too long for one message', () => {
   test('Discord sends text, buttons and file as one message; Slack posts a file as its own message, so it has no such call; the operator notice sends nothing without one', async () => {
     const sent: any[] = []
     const gw = Object.create(DiscordGateway.prototype) as DiscordGateway
-    ;(gw as any).client = { users: { fetch: async () => ({ send: async (p: any) => { sent.push(p); return { id: 'm1', channelId: 'dm7' } } }) } }
+    ;(gw as any).conn = { discord, client: { users: { fetch: async () => ({ send: async (p: any) => { sent.push(p); return { id: 'm1', channelId: 'dm7' } } }) } } }
     const file = { name: 'rules.md.diff', data: Buffer.from('+x\n') }
     const buttons: ButtonDef[] = [{ id: 'a', label: 'Approve', style: 'success' }]
     expect(await gw.sendDMWithFile('7', 'read it', file, buttons)).toEqual({ id: 'm1', channelId: 'dm7' })

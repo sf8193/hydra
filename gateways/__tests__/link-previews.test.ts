@@ -1,3 +1,4 @@
+import * as discordJs from 'discord.js'
 // `[places]` `link_previews = false`, at the two gateways every message hydra posts goes through: Slack's unfurl_links and
 // unfurl_media, Discord's suppress-embeds flag. A place that does not say keeps today's call, byte for byte.
 import { afterEach, describe, expect, test } from 'bun:test'
@@ -119,7 +120,7 @@ describe('Discord', () => {
       send: async (p: any) => { sent.push(p); return { id: 'm1', channelId: '100' } },
       messages: { fetch: async () => ({ edit: async (p: any) => { edits.push(p); return { id: 'm1' } } }) },
     }
-    ;(gw as any).client = { channels: { fetch: async () => ch } }
+    ;(gw as any).conn = { discord: discordJs, client: { channels: { fetch: async () => ch } } }
     ;(gw as any).noteSent = () => {}
     return { gw, sent, edits }
   }
@@ -183,7 +184,7 @@ describe('every way a gateway posts goes through its one seam', () => {
     const thread = { id: '555', guildId: 'g', send: async (p: any) => { sent.push(p); return { id: 'm1' } } }
     const ch = { id: '100', isTextBased: () => true, isThread: () => false, threads: { create: async () => thread } }
     const gw = Object.create(DiscordGateway.prototype) as DiscordGateway
-    ;(gw as any).client = { channels: { fetch: async () => ch }, users: { fetch: async () => ({ send: async (p: any) => { sent.push(p); return { id: 'm2', channelId: 'dm7' } } }) } }
+    ;(gw as any).conn = { discord: discordJs, client: { channels: { fetch: async () => ch }, users: { fetch: async () => ({ send: async (p: any) => { sent.push(p); return { id: 'm2', channelId: 'dm7' } } }) } } }
     ;(gw as any).noteSent = () => {}
     await gw.createThread('100', 'Topic', { text: 'first https://example.com' })
     await gw.sendDM('7', 'dm https://example.com')
@@ -199,6 +200,7 @@ describe('every way a gateway posts goes through its one seam', () => {
 describe('a Discord button click edits or answers through the same seam', () => {
   test('update (with and without buttons) and reply carry the flag in a place that turns previews off, and do not elsewhere', async () => {
     const gw = new DiscordGateway({ heartbeatPath: null })
+    await (gw as any).open()
     const handler: any[] = []
     gw.onButtonClick(c => { handler.push(c) })
     const calls: any[] = []
@@ -238,7 +240,7 @@ describe('link_previews = "single": at most one preview per post', () => {
       send: async (p: any) => { sent.push(p); return { id: 'm1', channelId: '100' } },
       messages: { fetch: async () => ({ edit: async (p: any) => { edits.push(p); return { id: 'm1' } } }) },
     }
-    ;(gw as any).client = { channels: { fetch: async () => ch } }
+    ;(gw as any).conn = { discord: discordJs, client: { channels: { fetch: async () => ch } } }
     ;(gw as any).noteSent = () => {}
     return { gw, sent, edits }
   }

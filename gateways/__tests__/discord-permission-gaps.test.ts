@@ -1,3 +1,4 @@
+import * as discord from 'discord.js'
 import { expect, test } from 'bun:test'
 import { PermissionFlagsBits, PermissionsBitField } from 'discord.js'
 import { DiscordGateway } from '../discord.js'
@@ -48,7 +49,7 @@ test('a guild whose bot member is not cached is skipped, not reported', () => {
 
 test('the gateway reads its client\'s guilds', () => {
   const gw = Object.create(DiscordGateway.prototype) as DiscordGateway
-  ;(gw as any).client = { guilds: { cache: new Map([['1', guild('Old server', [F.ViewChannel])]]) } }
+  ;(gw as any).conn = { discord, client: { guilds: { cache: new Map([['1', guild('Old server', [F.ViewChannel])]]) } } }
   expect(gw.permissionGaps()).toHaveLength(1)
   expect(gw.permissionGaps()[0]!.server).toBe('Old server')
 })
@@ -57,7 +58,7 @@ test('the gateway reads its client\'s guilds', () => {
 function gatewayWhosePinIs(err: unknown, guildName: string | undefined, channelName: string | undefined = 'pins') {
   const gw = Object.create(DiscordGateway.prototype) as DiscordGateway
   const msg = { guild: guildName ? { name: guildName } : null, channel: { name: channelName }, pin: async () => { throw err }, unpin: async () => { throw err } }
-  ;(gw as any).client = { channels: { fetch: async () => ({ isTextBased: () => true, messages: { fetch: async () => msg } }) } }
+  ;(gw as any).conn = { discord, client: { channels: { fetch: async () => ({ isTextBased: () => true, messages: { fetch: async () => msg } }) } } }
   return gw
 }
 

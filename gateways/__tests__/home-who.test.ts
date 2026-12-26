@@ -1,7 +1,8 @@
 // `/action_items who:<holder>`: shows everything one holder owes in full, oldest first, without the 10- and 5-line caps.
 import { describe, expect, test } from 'bun:test'
+import * as discord from 'discord.js'
 import type { APIEmbed } from 'discord.js'
-import { answerHomeAutocompleteCommand, answerHomeCommand, discordHomePages, EMBED_LIMITS, HOME_COMMAND, MAX_PAGES, onYouFits, SESSIONS_COMMAND } from '../discord-home.js'
+import { answerHomeAutocompleteCommand, answerHomeCommand, discordHomePages, EMBED_LIMITS, homeCommands, MAX_PAGES, onYouFits } from '../discord-home.js'
 import { DiscordGateway } from '../discord.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { DEFAULT_LAYOUT, NEEDS_LAYOUT, type HomeLayout } from '../../shared/home-layout.js'
@@ -66,9 +67,10 @@ describe('unchanged without who', () => {
   })
 
   test('HOME_COMMAND offers scope and who (with autocomplete); SESSIONS_COMMAND keeps only scope', () => {
-    expect(HOME_COMMAND.options?.map(o => o.name)).toEqual(['scope', 'who'])
-    expect((HOME_COMMAND.options![1] as { autocomplete?: boolean }).autocomplete).toBe(true)
-    expect(SESSIONS_COMMAND.options?.map(o => o.name)).toEqual(['scope'])
+    const [home, sessions] = homeCommands(discord).map(c => c.command)
+    expect(home!.options?.map(o => o.name)).toEqual(['scope', 'who'])
+    expect((home!.options![1] as { autocomplete?: boolean }).autocomplete).toBe(true)
+    expect(sessions!.options?.map(o => o.name)).toEqual(['scope'])
   })
 })
 
@@ -382,14 +384,15 @@ describe('Discord command & autocomplete wiring', () => {
       editReply: async () => {},
       followUp: async () => {},
     }) as never
-    await answerHomeCommand(makeInteraction('Ops', 'all'), async req => { seen.push(req) })
-    await answerHomeCommand(makeInteraction('Ops', null), async req => { seen.push(req) }, { modules: ['tree', 'idle'] })
+    await answerHomeCommand(makeInteraction('Ops', 'all'), async req => { seen.push(req) }, discord)
+    await answerHomeCommand(makeInteraction('Ops', null), async req => { seen.push(req) }, discord, { modules: ['tree', 'idle'] })
     expect(seen[0]).toMatchObject({ userId: 'op', channelId: 'C-1', all: true, who: 'Ops' })
     expect(seen[1]!.who).toBeUndefined()
   })
 
   test('DiscordGateway routes autocomplete for /action_items who and caps at 25 choices', async () => {
     const gw = new DiscordGateway({ heartbeatPath: null })
+    await (gw as any).open()
     const got: { req?: HomeAutocompleteRequest; replied?: unknown[] } = {}
     gw.onHomeRequest(() => ['op'], async () => {}, async req => {
       got.req = req

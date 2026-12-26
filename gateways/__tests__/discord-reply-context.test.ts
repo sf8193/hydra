@@ -1,3 +1,4 @@
+import * as discord from 'discord.js'
 import { expect, test } from 'bun:test'
 import { MessageReferenceType } from 'discord.js'
 import { DiscordGateway } from '../discord.js'
@@ -12,7 +13,7 @@ const inbound = (referenceMessageId: string | null): InboundMessage => ({
 /** A gateway whose channel returns `discordMsg` for message m2. */
 function gatewayWith(discordMsg: unknown) {
   const gw = Object.create(DiscordGateway.prototype) as DiscordGateway
-  ;(gw as any).client = { user: { id: 'bot' } }
+  ;(gw as any).conn = { discord, client: { user: { id: 'bot' } } }
   ;(gw as any).recentSentIds = new Set<string>()
   ;(gw as any).fetchTextChannel = async (id: string) => {
     expect(id).toBe('c1')
