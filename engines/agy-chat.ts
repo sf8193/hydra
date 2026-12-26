@@ -13,7 +13,8 @@ type Args = Record<string, unknown> & { ServerName?: string; ToolName?: string; 
 type Line = { step_index?: number; type?: string; status?: string; created_at?: string; content?: string; tool_calls?: { name?: string; args?: Args }[] }
 type Call = { id: string; step: Step | null; tool?: string; input: ToolInput }
 
-const REQUEST = /<USER_REQUEST>\n([\s\S]*?)\n<\/USER_REQUEST>/
+/** hydra's envelopes in one input: a busy agy queues what is pasted and records several in one request. */
+const ENVELOPES = /<channel source="hydra"(?: [\w-]+="[^"]*")*>\n[\s\S]*?\n<\/channel>/g
 
 /** A tool call as claude-activity names it; `tool` is set for hydra's own. */
 function call(id: string, name: string, args: Args): Call {
@@ -48,14 +49,16 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
     if (!at) continue
     const id = `agy-${conversation}-${line.step_index}`
     if (line.type === 'USER_INPUT') {
-      const got = pasted(REQUEST.exec(line.content ?? '')?.[1] ?? '', id, at)
+      const all = (line.content?.match(ENVELOPES) ?? []).flatMap((raw, i) => pasted(raw, `${id}-${i}`, at) ?? [])
       // Queued onto a turn under way, only a message of this chat moves the work.
-      if (!work.running()) { work.start(at, got?.chat); person = unanswered = replied = false }
-      if (got?.chat !== chat) continue
-      work.cut(at)
-      latest = undefined
-      out.messages.push(got.message)
-      if (got.person) person = unanswered = true
+      if (!work.running()) { work.start(at, (all.find(g => g.chat === chat) ?? all[0])?.chat); person = unanswered = replied = false }
+      for (const got of all) {
+        if (got.chat !== chat) continue
+        work.cut(at)
+        latest = undefined
+        out.messages.push(got.message)
+        if (got.person) person = unanswered = true
+      }
     } else if (line.type === 'PLANNER_RESPONSE') {
       work.line(at)
       calls = (line.tool_calls ?? []).map((c, i) => call(`${id}-${i}`, c.name ?? '', c.args ?? {}))

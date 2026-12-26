@@ -132,7 +132,9 @@ export class AgyEngine implements EngineAdapter {
   // paste reached the pane, not that Enter sent it.
   private async paste(info: SessionInfo, msg: Notification): Promise<DeliveryResult> {
     const { content, meta } = withoutIntents(msg)
-    const text = formatNotification(content, meta as Record<string, string> | undefined)
+    // No text may look like an envelope of its own: the chat reader takes each one as a message hydra sent (agy-chat.ts).
+    const clean = (s: unknown) => String(s).replace(/<(\/?)channel/gi, '<\\$1channel')
+    const text = formatNotification(typeof content === 'string' ? clean(content) : content, Object.fromEntries(Object.entries(meta ?? {}).map(([k, v]) => [k, clean(v)])))
     const pollMs = this.timing.pollMs ?? 250
     const landedWaitMs = this.timing.landedWaitMs ?? LANDED_WAIT_MS
     if (nowMs() - info.createdAt < FRESH_START_MS) {
