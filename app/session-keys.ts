@@ -70,17 +70,21 @@ const MAX_TEXT_BYTES = 8 * 1024
 // An Escape inside a paste could end it early and run the rest as keys; Ctrl+C and Ctrl+D can quit the session.
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/
 
-/** A request body as keys, or undefined: the session, and one of text or a named key. */
+/** The most presses of a held key one request carries. */
+const MAX_TIMES = 100
+
+/** A request body as keys, or undefined: the session, and one of text or a named key, perhaps repeated. */
 export function keysRequest(body: unknown): KeysRequest | undefined {
-  const { session, text, key } = (body ?? {}) as Record<string, unknown>
+  const { session, text, key, times } = (body ?? {}) as Record<string, unknown>
   if (typeof session !== 'string') return undefined
-  if (typeof text === 'string' && text && key === undefined) return { session, text }
-  if (typeof key === 'string' && Object.hasOwn(KEYS, key) && text === undefined) return { session, key: key as KeyName }
-  return undefined
+  if (typeof text === 'string' && text && key === undefined && times === undefined) return { session, text }
+  if (typeof key !== 'string' || !Object.hasOwn(KEYS, key) || text !== undefined) return undefined
+  if (times === undefined) return { session, key: key as KeyName }
+  return Number.isInteger(times) && (times as number) >= 1 && (times as number) <= MAX_TIMES ? { session, key: key as KeyName, times: times as number } : undefined
 }
 
 function action(req: KeysRequest): InteractAction | { refused: string } {
-  if ('key' in req) return { kind: 'keys', keys: [KEYS[req.key]] }
+  if ('key' in req) return { kind: 'keys', keys: [...(req.times ? ['-N', String(req.times)] : []), KEYS[req.key]] }
   const text = req.text.replace(/\r\n/g, '\n')
   if (CONTROL.test(text)) return { refused: 'the text holds a control character, so nothing was typed' }
   if (Buffer.byteLength(text) > MAX_TEXT_BYTES) return { refused: `the text is over ${MAX_TEXT_BYTES / 1024} KB, so nothing was typed` }
