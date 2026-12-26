@@ -5,7 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { overtaken, sentOnce } from '../../app/web-sends.js'
 import type { BoardResponse } from '../../shared/web-api.js'
-import { merged } from '../offline.js'
+import { merged, mustWait } from '../offline.js'
 import type { Outgoing } from '../store.js'
 
 const board = (asks: string[], crashed: string[] = []) => ({
@@ -53,4 +53,10 @@ test('another tab\'s additions and removals are taken, and this tab\'s own are k
   const failed = { ...out('a'), state: 'failed' } as Outgoing, mine = [out('a')]
   expect(merged(mine, [out('a')], [failed])).toEqual([failed])
   expect(merged(mine, [out('a')], [out('a')])).toBe(mine)
+})
+
+// Guards: a second message arriving before the first, which is still out.
+test('a new message queues behind one of its chat that is out or held, not behind another chat or a command', () => {
+  const out = (extra: Partial<Outgoing>) => [{ key: 'a', thread: 'web-1', text: 'a', state: 'sending', ...extra } as Outgoing]
+  expect([mustWait(out({}), 'web-1'), mustWait(out({ state: 'waiting' }), 'web-1'), mustWait(out({ state: 'sent' }), 'web-1'), mustWait(out({ command: true }), 'web-1'), mustWait(out({}), 'web-2')]).toEqual([true, true, false, false, false])
 })

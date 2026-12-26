@@ -178,7 +178,9 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const stillAllowed = new WeakMap<ReadableStreamDefaultController<string>, () => boolean>()
   // Only where a phone can come in. A file that cannot be read costs the alerts, not the page.
   let alerts: ReturnType<typeof startAlerts> | undefined
-  try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine, onScreen: device => nowMs() - (heard.get(device) ?? 0) < HEARD_MS && [...streams].some(s => deviceOf.get(s) === device), lastHeard: device => heard.get(device) ?? 0 }) } catch (err) {
+  const lastHeard = (device: string) => heard.get(device) ?? 0
+  const onScreen = (device: string) => nowMs() - lastHeard(device) < HEARD_MS && [...streams].some(s => deviceOf.get(s) === device)
+  try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine, onScreen, lastHeard }) } catch (err) {
     process.stderr.write(`daemon: web: no alerts: ${err instanceof Error ? err.message : err}\n`)
   }
   const tell = (event: PageEvent): void => {
@@ -208,7 +210,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const reread = ({ threadId }: { threadId: string }) => tell({ type: 'reread', thread: threadId })
   const subscribed = [on('main:bridge-registered', () => tell({ type: 'board' }), 'web: main is back'), on('session:bridge-registered', reread, 'web: a chat has its session'), on('session:death', reread, 'web: a chat lost its session'),
     on('session:marked-dead', ({ sessionId }) => { const threadId = boardThreads()[sessionId]; if (threadId) reread({ threadId }) }, 'web: a chat\'s session crashed')]
-  // Each send's answer by chat and key, a retry's too while the first is still on its way; `done` remembers those that went.
+  // The sends on their way, by chat and key, so a retry gets the same answer; `done` remembers those that went.
   const done = sentOnce(deps.sentFile)
   const sent = new Map<string, ReturnType<typeof deliver>>()
   // What the page sent, until a log holds it: a message waiting for a session, or taken by hydra as a command, is in none.
@@ -317,8 +319,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       sent.set(key, answer)
     }
     const outcome = await answer
+    sent.delete(key)   // one that went is in `done`; any other may be tried again
     if (outcome !== 'later' && 'id' in outcome) return Response.json(outcome)
-    sent.delete(key)   // nothing was sent, so the same key may try again
     if (outcome === 'later') return new Response('sessions are still coming back', { status: 503 })
     return refuse(409, outcome.refused)
   }

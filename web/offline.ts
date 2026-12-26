@@ -12,12 +12,12 @@ const BOARD = 'hydra.off.board', KEPT_CHATS = 'hydra.off.chats'
 /** The page's own policy names its script's hash, so it changes with every version: data kept by another version is not drawn. */
 const build = () => document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content') ?? ''
 
-type Saved<T> = { build: string; at: number; data: T }
+type Saved<T> = { build: string; at?: number; data: T }
 const load = <T,>(key: string): Saved<T> | undefined => {
   const saved = recall<Saved<T>>(key, store)
   return saved?.build === build() ? saved : undefined
 }
-const save = (key: string, data: unknown, at = 0) => keep(key, { build: build(), at, data }, store)
+const save = (key: string, data: unknown, at?: number) => keep(key, { build: build(), at, data }, store)
 
 export const savedBoard = () => load<BoardResponse>(BOARD)
 export const saveBoard = (data: BoardResponse, at: number) => save(BOARD, data, at)
@@ -26,9 +26,9 @@ export const savedChats = (): Chats => load<Chats>(KEPT_CHATS)?.data ?? {}
 export const saveChats = (chats: Chats) => save(KEPT_CHATS, Object.fromEntries(Object.entries(chats).filter(([, c]) => c.loaded).slice(-CHATS)
   .map(([thread, c]) => [thread, { ...c, entries: c.entries.slice(-ENTRIES), pending: null }])))
 
-/** The session running in the chat. */
-export const runningIn = (board: BoardResponse, thread: string): string | undefined =>
-  board.own.findLast(id => board.threads[id] === thread && !board.crashed.includes(id))
+/** Something of this chat has not arrived yet, so a new message queues behind it. A menu command waits for nothing. */
+export const mustWait = (outbox: Outgoing[], thread: string): boolean =>
+  outbox.some(o => o.thread === thread && !o.command && (o.state === 'waiting' || o.state === 'sending'))
 
 /** This tab's unsent messages after another tab wrote its own, from `was` to `is`. The same list when nothing changed, so two tabs settle. */
 export function merged(mine: Outgoing[], was: Outgoing[], is: Outgoing[]): Outgoing[] {

@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'fs'
 import { atomicWriteFileSync } from '../infra/atomic-write.js'
 import type { BoardResponse, PostRequest } from '../shared/web-api.js'
-import { waiting } from '../web/tree.js'
+import { runningIn, waiting } from '../web/tree.js'
 
 /** How many sends are remembered: far more than a page can hold unsent. */
 const REMEMBERED = 500
@@ -34,10 +34,11 @@ export type Lineage = {
   settled: () => boolean
 }
 
-/** Why a message must no longer go, `later` when it can't be told yet, or nothing. `after` went: see PostRequest. */
-export function overtaken({ board, threads, own, crashed, starting }: BoardResponse, thread: string, { session, asks }: Pick<PostRequest, 'session' | 'asks'>, { conversationOf, settled }: Lineage, after = false): { why: string } | 'later' | undefined {
+/** Why a message must no longer go, `later` when it can't be told yet, or nothing. `afterWent`: see PostRequest.after. */
+export function overtaken(res: BoardResponse, thread: string, { session, asks }: Pick<PostRequest, 'session' | 'asks'>, { conversationOf, settled }: Lineage, afterWent = false): { why: string } | 'later' | undefined {
+  const { board, threads, crashed, starting } = res
   if (session) {
-    const running = own.filter(id => threads[id] === thread && !crashed.includes(id))
+    const running = runningIn(res, thread)
     const was = conversationOf(thread, session)
     if (!running.some(id => id === session || (was !== undefined && conversationOf(thread, id) === was))) {
       // A resumed session names its conversation only once it connects.
@@ -45,7 +46,7 @@ export function overtaken({ board, threads, own, crashed, starting }: BoardRespo
       return coming || (!running.length && !settled()) ? 'later' : { why: 'the session it was written to has ended' }
     }
   }
-  if (!asks?.length || after) return undefined
+  if (!asks?.length || afterWent) return undefined
   const open = waiting(board, new Set(starting), new Set(crashed)).filter(w => threads[w.id] === thread).flatMap(w => w.asks)
   return asks.some(ask => open.includes(ask)) ? undefined : { why: 'the question it answers is no longer open' }
 }

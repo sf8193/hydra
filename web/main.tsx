@@ -14,7 +14,7 @@ import { useDrawer } from './drawer.js'
 import { MenuButton, Sidebar, SessionHeader, Tabs, TABS } from './frame.js'
 import { Home } from './home.js'
 import { watchKeyboard } from './keyboard.js'
-import { keepThePage, merged, runningIn, saveBoard, saveChats, savedBoard, savedChats } from './offline.js'
+import { keepThePage, merged, mustWait, saveBoard, saveChats, savedBoard, savedChats } from './offline.js'
 import { Panel, type View } from './panel.js'
 import { Question } from './question.js'
 import { Divider } from './divider.js'
@@ -22,7 +22,7 @@ import { Fleet } from './fleet.js'
 import { apply, finishLoad, kept, settle, startLoad, type Chats, type Outgoing } from './store.js'
 import { useStored } from './stored.js'
 import { Turn } from './turn.js'
-import { everyRow, rows, statusOf, waiting, type Row, type Waiting } from './tree.js'
+import { everyRow, rows, runningIn, statusOf, waiting, type Row, type Waiting } from './tree.js'
 
 /** How long a restart is waited for before it is called unconfirmed. */
 const RESTART_MS = 120_000
@@ -39,6 +39,9 @@ const REREAD_MS = 15_000
 
 /** Not randomUUID: that exists only on https or localhost, and a phone reaches this page by name. */
 const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+
+/** Written under exactly these questions. */
+const sameAsks = (o: Outgoing, asks: string[]) => o.asks?.join('\n') === asks.join('\n')
 
 /** `#/s/<thread>` is a chat; `#/<tab>` a tab. */
 const useRoute = () => {
@@ -102,8 +105,9 @@ function App() {
         if (boardReads.current !== read) return
         setData(res)
         setFresh(true)
-        setReadAt(nowMs())
-        saveBoard(res, nowMs())
+        const at = nowMs()
+        setReadAt(at)
+        saveBoard(res, at)
         setBoardFailed(false)
         closeAnswered(res)
         setFixes(was => Object.fromEntries(Object.entries(was).filter(([id, f]) => statusOf(res.board, res.crashed, id) === f.from)))
@@ -155,11 +159,11 @@ function App() {
   useEffect(() => {
     let source: EventSource | undefined, retry: ReturnType<typeof setTimeout> | undefined
     // A phone that drops off the network leaves its stream looking open, and would be taken to be showing the app.
-    const here = setInterval(() => { if (!document.hidden) void call('/api/here').catch(() => {}) }, HERE_MS)
+    const ping = setInterval(() => { if (!document.hidden) void call('/api/here').catch(() => {}) }, HERE_MS)
     const connect = () => {
       const stream = source = new EventSource('/api/events')
       // Nothing is kept for a page that was away: on every (re)connect it reads again.
-      source.onopen = () => { setLost(false); void pump(); void loadBoard(); if (open.current) loadChat(open.current) }
+      source.onopen = () => { setLost(false); pump(); void loadBoard(); if (open.current) loadChat(open.current) }
       source.onerror = () => {
         setLost(true)
         if (stream.readyState === EventSource.CLOSED) retry = setTimeout(connect, RECONNECT_MS)
@@ -182,7 +186,7 @@ function App() {
     addEventListener('online', shown)
     void loadBoard()
     if (!document.hidden) connect()
-    return () => { document.removeEventListener('visibilitychange', shown); removeEventListener('online', shown); clearInterval(here); disconnect() }
+    return () => { document.removeEventListener('visibilitychange', shown); removeEventListener('online', shown); clearInterval(ping); disconnect() }
   }, [])
 
   /** False: hydra could not be reached, and it is held. */
@@ -192,28 +196,35 @@ function App() {
     const { key, text, session, asks, after } = out
     return call<PostResponse>(`/api/chats/${encodeURIComponent(out.thread)}/messages`, { key, text, session, asks, after }, AbortSignal.timeout(SEND_MS)).then(
       // What waited behind it goes now.
-      ({ id }) => { set({ state: 'sent', id }); setTimeout(() => void pump()); return true },
+      ({ id }) => { set({ state: 'sent', id }); setTimeout(pump); return true },
       (err: Error) => {
         // One from the menu never goes by itself later: by then the chat may hold another session.
         const held = err instanceof Unreachable && !out.command
+        // A 502 or 503 says it did not go; a lost or timed-out answer says nothing.
+        const refused = err instanceof Refused || (out.command && err instanceof Unreachable && (err.status === 502 || err.status === 503))
         // Not over an echo that already said it arrived.
-        setOutbox(all => all.map(o => o.key === key && o.state !== 'sent' ? { ...o, state: err instanceof Refused ? 'failed' : held ? 'waiting' : 'unsure', error: err.message } : o))
+        setOutbox(all => all.map(o => o.key === key && o.state !== 'sent' ? { ...o, state: refused ? 'failed' : held ? 'waiting' : 'unsure', error: err.message } : o))
         return !held
       })
   }
-  /** Sends what is held, each chat's in the order written: one still out, or that cannot go, holds back only its own chat. */
-  const pumping = useRef(false)
-  const pump = async () => {
-    if (pumping.current) return
-    pumping.current = true
-    const stopped = new Set(unsentNow.current.filter(o => o.state === 'sending').map(o => o.thread))
-    for (const out of unsentNow.current.filter(o => o.state === 'waiting')) if (!stopped.has(out.thread) && !await post(out)) stopped.add(out.thread)
-    pumping.current = false
+  /** Sends what is held, one loop a chat, in the order written: one still out, or that cannot go, holds back only its own chat. */
+  const pumping = useRef(new Set<string>())
+  const pump = () => {
+    const held = () => unsentNow.current.filter(o => o.state === 'waiting')
+    for (const thread of new Set(held().map(o => o.thread))) {
+      if (pumping.current.has(thread) || unsentNow.current.some(o => o.thread === thread && o.state === 'sending')) continue
+      pumping.current.add(thread)
+      void (async () => {
+        // One cancelled meanwhile is not sent.
+        for (const out of held().filter(o => o.thread === thread)) if (held().some(o => o.key === out.key) && !await post(out)) break
+        pumping.current.delete(thread)
+      })()
+    }
   }
   const held = outbox.some(o => o.state === 'waiting')
   useEffect(() => {
     if (!held) return
-    const again = setInterval(() => void pump(), HELD_MS)
+    const again = setInterval(pump, HELD_MS)
     return () => clearInterval(again)
   }, [held])
   useEffect(() => {
@@ -223,9 +234,9 @@ function App() {
   }, [])
   const send = (to: string, text: string, asks?: string[], command?: true) => {
     // Behind what of this chat has not arrived yet, so they arrive in the order written.
-    const behind = !command && outbox.some(o => o.thread === to && !o.command && (o.state === 'waiting' || o.state === 'sending'))
-    const before = asks && outbox.findLast(o => o.thread === to && o.state !== 'failed' && o.asks?.join('\n') === asks.join('\n'))
-    const out: Outgoing = { key: newKey(), thread: to, text, state: behind ? 'waiting' : 'sending', asks, command, after: before?.key, session: data && runningIn(data, to) }
+    const behind = !command && mustWait(outbox, to)
+    const before = asks && outbox.findLast(o => o.thread === to && o.state !== 'failed' && sameAsks(o, asks))
+    const out: Outgoing = { key: newKey(), thread: to, text, state: behind ? 'waiting' : 'sending', asks, command, after: before?.key, session: data && runningIn(data, to).at(-1) }
     setOutbox(all => [...all, out])
     if (!behind) void post(out)
   }
@@ -309,7 +320,7 @@ function App() {
     return <>
       {fix && <Restart fix={fix} />}
       {to && data!.own.includes(w.id) && <Reply key={to} name={w.name} draft={drafts[to] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [to]: text }))}
-        send={text => send(to, text, asked(w))} last={outbox.findLast(o => o.thread === to && o.asks?.join('\n') === asked(w).join('\n'))} />}
+        send={text => send(to, text, asked(w))} last={outbox.findLast(o => o.thread === to && sameAsks(o, asked(w)))} />}
     </>
   }
 

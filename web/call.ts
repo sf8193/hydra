@@ -7,7 +7,8 @@ export class Refused extends Error {
 
 /** The request never got an answer: no signal, or hydra is not up. */
 export class Unreachable extends Error {
-  constructor() { super('hydra is not reachable') }
+  /** `status`: of an answer that came from in front of hydra, or from a hydra not yet ready. */
+  constructor(readonly status?: number) { super('hydra is not reachable') }
 }
 
 export async function call<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
@@ -20,7 +21,7 @@ export async function call<T>(path: string, body?: object, signal?: AbortSignal)
   if (res.status === 403 && out?.off) location.reload()
   if (!res.ok && out?.error) throw new Refused(out.error, res.status)
   // What stands in front of a hydra that is down answers for it, in no words of hydra's.
-  if (res.status >= 502 && res.status <= 504) throw new Unreachable()
+  if (res.status >= 502 && res.status <= 504) throw new Unreachable(res.status)
   if (!res.ok || out === undefined) throw new Error(`hydra answered ${res.status}`)
   return out as T
 }

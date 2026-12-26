@@ -7,7 +7,9 @@ export function recall<T>(key: string, store: () => Storage): T | null {
   try { return JSON.parse(store().getItem(key)!) } catch { return null }
 }
 export function keep(key: string, value: unknown, store: () => Storage): void {
-  try { store().setItem(key, JSON.stringify(value)) } catch {}
+  const write = () => store().setItem(key, JSON.stringify(value))
+  // Full: the kept chats are only a copy, and what is written now may be a message nothing else has.
+  try { write() } catch { try { store().removeItem('hydra.off.chats'); write() } catch {} }
 }
 
 /** `save` picks what of it is worth keeping. */

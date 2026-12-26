@@ -108,6 +108,10 @@ export function waiting(board: HomeBoard, starting = NONE, crashed = NONE): Wait
   ].sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity))
 }
 
+/** The sessions running in a chat: a crashed one is not. */
+export const runningIn = (board: { own: readonly string[]; threads: Record<string, string>; crashed: readonly string[] }, thread: string): string[] =>
+  board.own.filter(id => board.threads[id] === thread && !board.crashed.includes(id))
+
 /** The status a restart would be asked from, if the session still has one. */
 export const statusOf = (board: HomeBoard, crashed: readonly string[], id: string): string | undefined =>
   everyRow(board).find(r => r.s.sessionId === id)?.s.status.state ?? (crashed.includes(id) ? 'crashed' : undefined)
