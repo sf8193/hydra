@@ -56,6 +56,7 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     conversationOf: () => undefined,
     lastIn: () => undefined,
     starting: () => [...stillStarting],
+  running: () => [],
     mainDownSince: () => mainDown,
     fix: async (id, shown) => id === 'stuck-1' && shown === 'plan_mode' ? undefined : 'that screen is gone',
     ended: q => ({ sessions: q === 'notes' ? [{ name: 'acorn', emoji: '🌰', description: 'notes', thread, endedAt: '2026-01-01T00:00:00.000Z' }] : [] }),
