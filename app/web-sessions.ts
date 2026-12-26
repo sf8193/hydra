@@ -9,6 +9,8 @@ import { occupied } from '../sessions/occupancy.js'
 import { heldFor } from '../sessions/relaunch-hold.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { operatorIds } from '../sessions/access.js'
+import { hosts } from '../infra/host/pool.js'
+import { LOCAL_HOST } from '../shared/host-protocol.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import { mainTmux } from '../sessions/main.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
@@ -72,6 +74,15 @@ const ownRunning = () => [...registry.values()].filter(s => registry.getByThread
 
 /** Who can be told something or asked by name: main, and the running sessions whose chat is their own. */
 export const runningChats = () => [{ name: 'main', thread: DEFAULT_SESSION_CHANNEL }, ...ownRunning().map(s => ({ name: s.tmuxName, thread: s.threadId }))]
+
+/** The folders of the sessions of a chat that are on this computer: the worktrees they made, and where they were launched. */
+export function foldersOf(thread: string): { worktrees: string[]; launches: string[] } {
+  const mine = [...registry.values()].filter(s => (routeThreadId(s) ?? s.threadId) === thread && hosts.nameOf(s) === LOCAL_HOST)
+  return {
+    worktrees: mine.flatMap(s => [...(s.worktree ? [s.worktree.path] : []), ...(s.adoptedWorktrees ?? []).map(w => w.path)]),
+    launches: mine.flatMap(s => s.launchCwd ?? s.sessionMetadata?.cwd ?? []),
+  }
+}
 
 /** The crashed sessions Home still asks about, the only ones with no row that can be restarted. */
 export const crashedSessions = (): string[] => threadRegistry.unseenCrashes().map(c => c.last.sessionId)

@@ -105,6 +105,10 @@ A `.html`, `.md`, `.svg` or `.mmd` file a session sends shows in the panel besid
 
 A page is shut off from hydra and the network, and its scripts are off. **Run them** turns them on until you leave that version of the page (Safari 16.4 or later). A running page still can't read hydra, but it can send out what it holds and what you type into it, and a script that never ends can freeze the app on an iPhone until you close it.
 
+A file a session names in a message, such as `web/chat.tsx:142`, is a link where hydra can tell which file it means: it opens in the same panel, at that line. hydra looks in the session's worktrees, then the folder it started in, then the git projects in that folder. It shows only plain text files up to 400 KB that sit in a git project there and that git does not ignore; never hidden files or keys. **Open in Cursor** is there for a browser on the computer hydra runs on.
+
+Anyone who can open the app can read those files, a phone included.
+
 ## Who can reach it
 
 - **The page listens on this computer only** (`127.0.0.1`). Nobody on your network can connect to it.

@@ -7,7 +7,7 @@ import { prsOf, type Pr } from './links.js'
  * `key` changes when `prs` or `chats` do, so a message is drawn again only then. `numbers`, whether a bare "#212" means one of these, is
  * fixed by who sent the message.
  */
-export type ChatRefs = { key: string; prs: Pr[]; numbers: boolean; chats: ReadonlyMap<string, string> }
+export type ChatRefs = { key: string; prs: Pr[]; numbers: boolean; chats: ReadonlyMap<string, string>; /** The words of this message that open a file. */ files?: ReadonlyMap<string, () => void> }
 
 export const NO_REFS: ChatRefs = { key: '', prs: [], numbers: false, chats: new Map() }
 
