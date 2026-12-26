@@ -276,11 +276,11 @@ const CI_WATCHES_MAX = 10
 const PROGRESS_STALE_MS = 30 * 60_000
 
 /** What a row's overview draws of the sessions folded into it, and the CI of the PRs it and they watch. */
-function overviewContext(r: SessionRow, kids: readonly SessionRow[], shown: ReadonlySet<string>, others: readonly SessionRow[]): OverviewContext {
+function overviewContext(r: SessionRow, kids: readonly SessionRow[], shown: ReadonlySet<string>, known: readonly BoardKid[]): OverviewContext {
   return {
     ...(r.statusNeed && !r.turnCarried ? { statusNeed: true as const } : {}),
     kids: kids.map(boardKid),
-    known: others.map(boardKid),
+    known,
     shown,
     ci: new Map([r, ...kids].flatMap(k => k.watches.map(w => [w.prUrl, w.lastCheckStatus] as const))),
   }
@@ -295,13 +295,13 @@ const boardKid = (k: SessionRow): BoardKid => {
 }
 
 /** `own`: the board is of this session (its own thread's), so its overview is drawn in full; in a list of sessions it is compact. `kids`: the sessions folded into its overview (foldRows). */
-function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: ReadonlySet<string>, own = false, kids: readonly SessionRow[] = [], others: readonly SessionRow[] = [], draw: Omit<OverviewDraw, 'order'> = {}): BoardSession {
+function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: ReadonlySet<string>, own = false, kids: readonly SessionRow[] = [], known: readonly BoardKid[] = [], draw: Omit<OverviewDraw, 'order'> = {}): BoardSession {
   const p = r.progress
   // Everything the row says of its session's work is its items (itemsOf), stated or not: one overview, one drawing. An answered need is not an item (openLines). The board's own overview says what it is on, so its own line would say it twice.
   // A decision card is an item whether or not the session sent progress: a row with cards and no progress still draws them.
   const it = itemsOf(r)
   const stated = !!it.stated
-  const overview = p || it.items.length ? boardOverview({ ...(it.stated?.lead ? { lead: it.stated.lead } : {}), items: it.items }, stated, !own, r.now, i => (i.derived ? shown : listed).has(itemMark(r.sessionId, i)), overviewContext(r, kids, shown, others), { ...draw, ...(r.holders ? { order: r.holders } : {}) }) : undefined
+  const overview = p || it.items.length ? boardOverview({ ...(it.stated?.lead ? { lead: it.stated.lead } : {}), items: it.items }, stated, !own, r.now, i => (i.derived ? shown : listed).has(itemMark(r.sessionId, i)), overviewContext(r, kids, shown, known), { ...draw, ...(r.holders ? { order: r.holders } : {}) }) : undefined
   const selfOf = (own: OwnItem): OwnItem => {
     const { waitUntil, wokenAt, ...rest } = own
     const waitLine = waitStatusText(waitUntil, wokenAt, r.now)
@@ -455,7 +455,8 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   const others = has('on_others') ? heldOf(gather, 'others', fits, at, groupScope, uncut, distinctHolders) : { held: null, listed: new Set<string>() }
   const notStarted = has('on_others') ? heldOf(gather, 'not_started', fits, at, groupScope, uncut) : { held: null, listed: new Set<string>() }
   const listed = new Set([...youListed, ...me.listed, ...others.listed, ...notStarted.listed])
-  const session = (r: SessionRow, isOwn = false) => boardSession(r, shown, listed, isOwn, folded.get(r.sessionId), rows.filter(o => o !== r && !foldedIds.has(o.sessionId)), { ...(nested ? { plain: true as const } : {}), ...(opts.agent ? { agent: opts.agent } : {}) })
+  const visibleKids = rows.filter(o => !foldedIds.has(o.sessionId)).map(boardKid)
+  const session = (r: SessionRow, isOwn = false) => boardSession(r, shown, listed, isOwn, folded.get(r.sessionId), visibleKids.filter(k => k.sessionId !== r.sessionId), { ...(nested ? { plain: true as const } : {}), ...(opts.agent ? { agent: opts.agent } : {}) })
   // A subtree is on the idle line only when every session in it, at any depth, is idle over a day: one that is not (working, or in trouble) keeps its row.
   const activeBelow = (r: SessionRow): boolean => (under?.get(r.sessionId) ?? []).some(c => !idleRow(c) || activeBelow(c))
   // The tree_root is never on the idle line: it is the board's own row.
