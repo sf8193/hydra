@@ -227,8 +227,9 @@ function App() {
   const offBoard = owed.find(w => !w.row && w.id === owner)
   const gone = offBoard ? { name: offBoard.name, description: offBoard.work } : thread ? found.current[thread] : undefined
   const name = cur?.s.name ?? (thread === main ? 'main' : gone?.name ?? 'session')
-  // Every need Home opens this chat for, a guest's under its own name: it shares the chat.
+  // Every need Home opens this chat for: the session's own, and any guest's.
   const here = thread ? owed.filter(w => threadOf(w.id) === thread) : []
+  // A guest's under its name: an answer typed here goes to the session.
   const questions = here.flatMap(w => w.asks.map(a => w.id === owner ? a : `${w.name}: ${a}`))
   const kin = cur ? [
     ...all.filter(r => r.s === cur.parent).map(r => ['Parent', r] as const),

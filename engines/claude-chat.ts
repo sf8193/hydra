@@ -4,6 +4,7 @@
 
 import { readFileSync } from 'fs'
 import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
+import { progressField } from '../shared/text.js'
 import { PROGRESS_IGNORED } from '../shared/tool-args.js'
 import type { ChatAuthor, ChatMessage } from '../shared/chat-entry.js'
 import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
@@ -143,9 +144,9 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
         delete pending[block.tool_use_id]
         if (block.is_error) continue
         const { tool, input } = call
-        const doing = input.progress?.in_flight
-        if (typeof doing === 'string' && doing.trim() && (tool === 'set_progress' ? work.here() : tool === 'reply' && input.chat_id === chat) && !textOf(block.content).includes(PROGRESS_IGNORED)) {
-          said.push({ at: Date.parse(at), doing: doing.trim() })
+        const doing = progressField(input.progress?.in_flight)
+        if (doing && (tool === 'set_progress' ? work.here() : tool === 'reply' && input.chat_id === chat) && !textOf(block.content).includes(PROGRESS_IGNORED)) {
+          said.push({ at: Date.parse(at), doing })
         }
         if (tool === 'reply') {
           if (input.chat_id) work.replied(input.chat_id)

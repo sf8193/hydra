@@ -43,9 +43,9 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
   const activity = new Map<string, ChatResponse['activity'][number]>()
   // Only a conversation a session is in now can be at work: a crashed or left one reads as mid-turn for good.
   const live = new Set(records.filter(r => r.endedAt == null && !r.past).map(r => r.claudeSessionId))
-  const read = new Set(oncePerConversation(records))
+  const toRead = new Set(oncePerConversation(records))
   for (const r of records) {
-    if (read.has(r)) {
+    if (toRead.has(r)) {
       const engine = engineOf(r.engine)
       const chat = engine.chat?.(r, thread)
       if (chat) chats.push(chat)
