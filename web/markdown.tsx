@@ -16,8 +16,9 @@ const INLINE = /`([^`\n]+)`|\*\*([^\n]{1,2000}?)\*\*|(?<![\w*])\*(?!\s)([^*\n]+?
 const link = (url: string, label: ComponentChildren) => <a href={url} target="_blank" rel="noreferrer noopener">{label}</a>
 
 /** A pull request whose state is known is drawn as a chip that says it. */
-const chip = (pr: Pr, label: ComponentChildren) => pr.state
-  ? <a class="chip" href={pr.url} target="_blank" rel="noreferrer noopener">{label}<span class={pr.state.endsWith('failed') ? 'state bad' : 'state'}>{pr.state.replace('checks ', '')}</span></a>
+const STATE = { success: 'passed', failure: 'failed', pending: 'running', unknown: undefined }
+const chip = (pr: Pr, label: ComponentChildren) => pr.check && STATE[pr.check]
+  ? <a class="chip" href={pr.url} target="_blank" rel="noreferrer noopener">{label}<span class={pr.check === 'failure' ? 'state bad' : 'state'}>{STATE[pr.check]}</span></a>
   : link(pr.url, label)
 
 function inline(text: string, refs: ChatRefs): ComponentChildren[] {
@@ -27,7 +28,8 @@ function inline(text: string, refs: ChatRefs): ComponentChildren[] {
     const [all, code, bold, star, under, label, url, bare, number] = m
     out.push(text.slice(from, m.index))
     // A name alone in code leads to that session's chat; in running text it is only a word.
-    const chat = code === undefined ? undefined : refs.chats.get(code)
+    // `main` is the git branch far more often than the session.
+    const chat = code === undefined || code === 'main' ? undefined : refs.chats.get(code)
     const prAt = (u: string) => refs.prs.find(p => p.url === u)
     if (chat !== undefined) out.push(<a class="who-link" href={chat}><code>{code}</code></a>)
     else if (code !== undefined) out.push(<code>{code}</code>)
@@ -77,10 +79,12 @@ export function markdown(source: string, refs: ChatRefs = NO_REFS): ComponentChi
   const flush = () => { if (para.length) out.push(<p>{inline(para.join('\n'), refs)}</p>); para = [] }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!
-    if (line.startsWith('```')) {
+    // A fence is a run of backticks with none after it on the line, and closes only on a run at least as long.
+    const fence = /^(`{3,})([^`]*)$/.exec(line)
+    if (fence) {
       flush()
-      const code: string[] = [], language = /^```\s*([\w+#.-]{1,20})/.exec(line)?.[1]
-      while (++i < lines.length && !lines[i]!.startsWith('```')) code.push(lines[i]!)
+      const code: string[] = [], language = /^\s*([\w+#.-]{1,20})/.exec(fence[2]!)?.[1]
+      while (++i < lines.length && !lines[i]!.startsWith(fence[1]!)) code.push(lines[i]!)
       const text = code.join('\n')
       out.push(<div class="card-code">
         <div class="cardhead"><span>{language}</span><Copy text={text} what="code" /></div>
@@ -92,7 +96,7 @@ export function markdown(source: string, refs: ChatRefs = NO_REFS): ComponentChi
       for (i += 2; i < lines.length && lines[i]!.includes('|'); i++) body.push(cells(lines[i]!))
       i--
       // Figures line up at the right: where the rule says so (--:), or where every cell of a column starts with a number.
-      const right = head.map((_, n) => /-:$/.test(rule[n] ?? '') && !rule[n]!.startsWith(':') || body.length > 0 && body.every(r => /^[-+~$]?\d/.test(r[n] ?? '')))
+      const right = head.map((_, n) => !rule[n]?.startsWith(':') && (/-:$/.test(rule[n] ?? '') || body.length > 0 && body.every(r => /^[-+~$]?\d/.test(r[n] ?? ''))))
       const side = (n: number) => right[n] ? 'num' : undefined
       out.push(<div class="scrolls"><table>
         <thead><tr>{head.map((c, n) => <th class={side(n)}>{inline(c, refs)}</th>)}</tr></thead>
@@ -109,8 +113,9 @@ export function markdown(source: string, refs: ChatRefs = NO_REFS): ComponentChi
       }
     } else if (/^#{1,6}\s/.test(line)) {
       flush()
+      const level = line.length - line.replace(/^#+/, '').length
       // The page's own h1 is the chat's title, so a message's headings start below it.
-      const Heading = (['h3', 'h4', 'h5'] as const)[Math.min(2, line.indexOf(' ') - 1)]!
+      const Heading = (['h3', 'h4', 'h5'] as const)[Math.min(2, level - 1)]!
       out.push(<Heading>{inline(line.replace(/^#+\s+/, ''), refs)}</Heading>)
     } else if (/^>( |$)/.test(line)) {
       flush()

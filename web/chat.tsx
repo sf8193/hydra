@@ -4,7 +4,7 @@ import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { Go } from './act.js'
 import { Attach, dragsFiles, Files, HeldFiles, pasted, useHeld } from './files.js'
-import { NO_REFS, type ChatRefs } from './chatrefs.js'
+import { elsewhere, NO_REFS, type ChatRefs } from './chatrefs.js'
 import { Copy } from './copy.js'
 import { markdown } from './markdown.js'
 import { useNewLine } from './seen.js'
@@ -29,6 +29,7 @@ const gist = (text: string) => text.trim().split('\n')[0]!.replace(/[*_`#>]/g, '
 function Message({ thread, e, toggled, refs }: { thread: string; e: Entry; toggled: () => void; refs: ChatRefs }) {
   if ('notice' in e || e.latest) return <div class="m quiet"><Text text={e.text} refs={refs} /></div>
   const who = e.from.who
+  if (who === 'other') refs = elsewhere(refs)
   // What sessions tell each other is theirs to act on: the operator sees that it was said, and opens it to read.
   if (e.from.who === 'other' && e.from.toSession) return <details class="m peer folded" onToggle={toggled}>
     <summary><span class="mute">from {e.from.name}</span> <span class="gist">{gist(e.text)}</span></summary>
@@ -93,7 +94,7 @@ export function ChatView({ refs = NO_REFS, solo, covered, name, thread, chat, ou
     seen.current = new Set(ids)
     if (atEnd.current) toEnd()
     else if (news) setBehind(true)
-  }, [chat?.entries, outbox, line, waits])
+  }, [chat?.entries, outbox, line, waits, refs.key])
   const focus = () => log.current!.focus({ preventScroll: true })
   // Whatever opened the chat (a row, a new session) is gone or behind it: the keyboard starts at the messages.
   useEffect(focus, [])

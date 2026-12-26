@@ -9,6 +9,7 @@ import type { VNode } from 'preact'
 import type { BoardSession, HomeBoard, HomeStatus } from '../../shared/home-board.js'
 import { buildPage } from '../build.js'
 import { PrLinks } from '../links.js'
+import { chatRefs } from '../chatrefs.js'
 import { markdown } from '../markdown.js'
 import { firstNew } from '../seen.js'
 import { apply, finishLoad, kept, settle, startLoad, timeline, unshown } from '../store.js'
@@ -173,7 +174,7 @@ describe('page', () => {
   it('has readable themes and no raw colour, font or corner', () => {
     const style = join(import.meta.dir, '../style')
     for (const theme of readdirSync(join(style, 'themes'))) expect([theme, check(readFileSync(join(style, 'themes', theme), 'utf8')).errs]).toEqual([theme, []])
-    const files = ['components.css', 'layout.css', 'page.css', '../main.tsx', '../home.tsx', '../chat.tsx', '../frame.tsx', '../markdown.tsx']
+    const files = ['components.css', 'layout.css', 'page.css', 'chat.css', '../main.tsx', '../home.tsx', '../chat.tsx', '../frame.tsx', '../markdown.tsx']
     const read = (f: string) => readFileSync(join(style, f), 'utf8')
     expect(files.flatMap(f => lint(f, read(f)))).toEqual([])
     // A look in the layout file, or a width rule in the look file, means a change has two files.
@@ -231,7 +232,7 @@ test('puts work after the message that began it, and says how long', () => {
 // Guards: a bare number taken for this session's PR when it could be another's, a name linked in running text, and a code block whose
 // copy is not exactly its code.
 test('links only what is surely meant, and keeps a code block exact', () => {
-  const pr = (repo: string) => ({ url: `https://github.com/o/${repo}/pull/7`, number: '7', state: 'checks passed' })
+  const pr = (repo: string) => ({ url: `https://github.com/o/${repo}/pull/7`, number: '7', check: 'success' as const })
   const refs = (prs: ReturnType<typeof pr>[]) => ({ key: 'k', prs, chats: new Map([['reef', '#/s/web-reef']]) })
   const drawn = (text: string, prs = [pr('a')]) => elements(markdown(text, refs(prs)))
   expect(drawn('see #7')).toEqual(['p', 'a https://github.com/o/a/pull/7', 'span'])
@@ -250,4 +251,14 @@ test('links only what is surely meant, and keeps a code block exact', () => {
   const [head, pre] = card!.props.children
   expect((head!.props as any).children[1].props.text).toBe('  echo "#7 **x**"\n')
   expect((pre!.props as any).children.props.children).toBe('  echo "#7 **x**"\n')
+})
+
+// Guards: a copy button giving the wrong text where backticks are nested or only look like a fence, and the whole history drawn again
+// because two rows of the board changed places.
+test('reads fences as they are written, and keys a message by what it links to, not by order', () => {
+  const copied = (source: string) => (markdown(source) as VNode<any>[]).filter(n => n.props.class === 'card-code').map(n => n.props.children[0].props.children[1].props.text)
+  expect(copied('````\n```js\nx\n```\n````')).toEqual(['```js\nx\n```'])
+  expect(copied('```ls -la``` lists them\nnext')).toEqual([])
+  const chats = [['a', '#/s/a'], ['b', '#/s/b']] as [string, string][]
+  expect(chatRefs(undefined, new Map(chats)).key).toBe(chatRefs(undefined, new Map(chats.toReversed())).key)
 })
