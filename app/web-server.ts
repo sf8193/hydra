@@ -42,7 +42,7 @@ import { overtaken, sentOnce } from './web-sends.js'
 import { daemonPastOrphanGrace } from '../sessions/occupancy.js'
 import { ICON, MANIFEST, WORKER, withHydras } from '../web/build.js'
 import { panelOf, screenOf } from './web-panel.js'
-import { stopTurn, workingIn } from './web-stop.js'
+import { interruptTurn, workingIn } from './web-interrupt.js'
 import { keysRequest, typeKeys } from './session-keys.js'
 import { boardThreads, chatState, crashedSessions, endedTurns, noteConversations, ownThreads, sessionsOf, startingSessions, taskOf, withInFlight } from './web-sessions.js'
 
@@ -348,11 +348,11 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       spawns.delete(body.key)   // nothing started, so the same key may try again
       return refuse(422, started.error)
     }
-    const stop = /^POST \/api\/chats\/([^/]+)\/stop$/.exec(route)
-    if (stop) {
+    const interrupt = /^POST \/api\/chats\/([^/]+)\/interrupt$/.exec(route)
+    if (interrupt) {
       const body = await fields(req, 'session')
       if (!body) return refuse(400, 'send {"session": "..."}')
-      const why = await stopTurn(stop[1]!, body.session)
+      const why = await interruptTurn(interrupt[1]!, body.session)
       return why === undefined ? Response.json({}) : refuse(409, why)
     }
     const beside = /^GET \/api\/chats\/([^/]+)\/(panel|screen)$/.exec(route)
