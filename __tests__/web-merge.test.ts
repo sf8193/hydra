@@ -3,13 +3,16 @@ import { expect, test } from 'bun:test'
 import { mergeAct, mergeAsks, type MergeDeps } from '../app/web-merge.js'
 import { MERGE, READ } from '../connectors/github/pr-merge.js'
 import { kept } from '../web/store.js'
+import type { HomeBoard } from '../shared/home-board.js'
 import type { BoardResponse } from '../shared/web-api.js'
 
 const url = 'https://github.com/o/r/pull/7'
 const merge = { verb: 'merge' as const, via: 'pr' as const }
 // A session that asks, and says it in a `needs_you` line too.
 const progress = { inFlight: '', next: 'PR 7', needsYou: ['Merge #7?'], at: 0, holder: 'you' as const, act: merge, nextUrl: url }
-const asks = (p: object) => mergeAsks({ s1: 'web-otter' }, () => p as typeof progress)
+const threads = { s1: 'web-otter' }
+const boardNeeds = (...needs: object[]) => ({ onYou: { needs } }) as unknown as HomeBoard
+const asks = (p: object) => mergeAsks(boardNeeds(), threads, () => p as typeof progress)
 const boardOf = (p: object) => ({ merges: asks(p) }) as unknown as BoardResponse
 const mark = asks(progress)[0]!.need
 
@@ -36,9 +39,11 @@ function github(o: { sha?: string; state?: string; lose?: boolean; refuse?: stri
 }
 const tap = (deps: MergeDeps) => mergeAct('web-otter', { need: mark, sha: 'aaa', base: 'main', url, failed: false, open: 0 }, deps)
 
-test('only a turn or item that asks the operator to merge a PR counts, whatever lines the session also sent', () => {
+test('only a need or a turn behind a line that asks the operator to merge a PR counts', () => {
   expect(asks(progress).map(a => a.url)).toEqual([url])
-  expect(asks({ ...progress, holder: undefined, overview: { items: [{ holder: 'you', act: merge, moveUrl: url }] } })).toHaveLength(1)
+  // The board's own need: an item that follows its builder carries the builder's act and link.
+  const followed = { session: { sessionId: 's1' }, text: 'Merge PR 7', act: merge, moveUrl: url }
+  expect(mergeAsks(boardNeeds(followed), threads, () => undefined).map(a => a.url)).toEqual([url])
   for (const other of [{ act: { verb: 'review', via: 'pr' } }, { nextUrl: 'https://evil.test/o/r/pull/7' }, { act: undefined }, { holder: 'me' }])
     expect(asks({ ...progress, ...other })).toEqual([])
 })

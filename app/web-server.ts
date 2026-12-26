@@ -74,16 +74,15 @@ export const liveDeps = {
   conversationOf: (thread: string, session: string): string | undefined =>
     registry.get(session)?.claudeSessionId ?? threadRegistry.get(thread)?.sessionHistory.findLast(h => h.sessionId === session)?.claudeSessionId,
   mainDownSince,
-  board: async (): Promise<BoardResponse> => { const threads = boardThreads(); return withMain({
+  board: async (): Promise<BoardResponse> => { const threads = boardThreads(); const res = withMain({
     board: withInFlight(withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS, DEFAULT_LAYOUT))),
     own: ownThreads(),
     crashed: crashedSessions(),
     cards: cardsByThread(),
     threads,
-    merges: mergeAsks(threads),
     mainThread: DEFAULT_SESSION_CHANNEL,
     starting: startingSessions(),
-  }) },
+  }); return { ...res, merges: mergeAsks(res.board, res.threads) } },
   starting: startingSessions,
   spawn: runHomeSpawnAction,
   fix: (id: string, shown: string, user: string) => id === 'main' ? restartMain() : fixSession(id, shown, user),

@@ -4,6 +4,7 @@ import { githubGql, mergePr, readPr, type Gql } from '../connectors/github/pr-me
 import { standingProgress } from '../infra/home-status.js'
 import { registry, type SessionProgress } from '../sessions/registry.js'
 import { anyFailed, PR } from '../shared/merge-needs.js'
+import { linesAreNeeds, type BoardNeed, type HomeBoard } from '../shared/home-board.js'
 import type { BoardResponse, MergeAsk, MergeCard } from '../shared/web-api.js'
 import { attr } from '../shared/untrusted-text.js'
 
@@ -17,21 +18,24 @@ export type MergeDeps = {
 const standing = (sessionId: string): SessionProgress | undefined => { const s = registry.get(sessionId); return s && standingProgress(s) }
 
 /**
- * The merges asked of the operator: the progress act and its link, of the session's turn or of an item it holds them for, never a link in
- * prose. Read from the progress itself, since the board draws a `needs_you` line in the turn's place, without either.
+ * The merges asked of the operator: an act "merge PR" with its link, never a link in prose. The board's needs carry them, a followed
+ * builder's step too. A turn the board drew a `needs_you` line in place of has neither, so that one is read from the progress itself
+ * (a status that replaces the turn, such as an open dialog, is not applied to it: the session still asked).
  */
-export function mergeAsks(threads: Record<string, string>, progressOf = standing): MergeAsk[] {
-  return Object.entries(threads).flatMap(([sessionId, thread]) => {
+export function mergeAsks(board: HomeBoard, threads: Record<string, string>, progressOf = standing): MergeAsk[] {
+  const all = (needs: BoardNeed[]): BoardNeed[] => needs.flatMap(n => [n, ...all(n.folded ?? [])])
+  const drawn = all(board.onYou?.needs ?? []).map(n => ({ sessionId: n.session?.sessionId, act: n.act, urls: [n.direct?.url, n.moveUrl] }))
+  const hidden = Object.keys(threads).flatMap(sessionId => {
     const p = progressOf(sessionId)
-    if (!p) return []
-    const said = [
-      ...(p.holder === 'you' ? [{ act: p.act, urls: [p.nextUrl] }] : []),
-      ...(p.overview?.items ?? []).filter(i => i.holder === 'you').map(i => ({ act: i.act, urls: [i.directUrl, i.moveUrl] })),
-    ]
-    const prs = said.flatMap(({ act, urls }) => act?.verb === 'merge' && act.via === 'pr' ? urls.find(u => u && PR.test(u)) ?? [] : [])
-    // With the PR, so a tap for one never stands for another.
-    return [...new Set(prs)].map(url => ({ thread, need: `${sessionId}\n${url}`, url }))
+    return p?.holder === 'you' && p.needsYou.length && linesAreNeeds(p) ? [{ sessionId, act: p.act, urls: [p.nextUrl] }] : []
   })
+  const asks = [...drawn, ...hidden].flatMap(({ sessionId, act, urls }) => {
+    const thread = sessionId === undefined ? undefined : threads[sessionId]
+    const url = urls.find(u => u && PR.test(u))
+    // With the PR, so a tap for one never stands for another.
+    return act?.verb === 'merge' && act.via === 'pr' && thread && url ? [{ thread, need: `${sessionId}\n${url}`, url }] : []
+  })
+  return [...new Map(asks.map(a => [a.need, a])).values()]
 }
 
 const asksIn = (board: BoardResponse, thread: string): MergeAsk[] => board.merges?.filter(m => m.thread === thread) ?? []
