@@ -77,6 +77,16 @@ test('a question a parent lists for the session counts as a second one', async (
   expect(sent.map(m => m.text)).toEqual(['You asked "Ship it?" I say: yes'])
 })
 
+// Guards: a question put off with Later read aloud all the same, or ended unnamed by the answer to another.
+test('a question put off is not read, and the one read is named', async () => {
+  const off = (...asks: string[]): BoardResponse => ({ ...board('Ship it?', ...asks), quiet: { later: { [thread]: { 'Ship it?': 9e15 } }, muted: {} } })
+  expect(briefOf(off())).toEqual({ say: 'Nothing needs you.' })
+  const { sent, deps, question } = setup(off('Delete the table?'))
+  expect(briefOf(off('Delete the table?')).say).toBe('One needs you. otter asks: Delete the table?')
+  await answerBrief({ question, text: 'no' }, deps)
+  expect(sent.map(m => m.text)).toEqual(['You asked "Delete the table?" I say: no'])
+})
+
 // Guards: a yes to a question only half heard.
 test('a question too long to read in full is not answered by voice', () => {
   expect(briefOf(board(`Ship it, ${'and '.repeat(120)}not keep it?`))).toEqual({ say: 'One needs you. Answer on screen: otter, too long to read.' })

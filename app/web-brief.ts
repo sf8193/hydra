@@ -39,18 +39,20 @@ type Owed = Waiting & { thread?: string; /** Why it is not answered by voice. */
 function owedBy(res: BoardResponse) {
   const board = boardOf(res)
   return board.waiting.map((w): Owed => {
-    const thread = board.threadOf(w.id), ask = w.answers[0]
-    const onScreen = (screen: string): Owed => ({ ...w, thread, screen })
+    // A question put off has left `asks` and not `answers`: neither is it read.
+    const answers = w.answers.filter(a => w.asks.includes(a))
+    const thread = board.threadOf(w.id), ask = answers[0]
+    const onScreen = (screen: string): Owed => ({ ...w, answers, thread, screen })
     if (w.mark === 'stuck') return onScreen('stuck')
     if (thread !== undefined && res.merges?.some(m => m.thread === thread)) return onScreen('a merge')
     // A guest shares another session's chat, so words written there would reach that one.
     if (thread === undefined || !board.owns(w.id) || ask === undefined) return onScreen('on screen only')
     const card = res.cards?.[thread]?.find(c => c.question === ask)
     const choices = card ? ` Choices: ${card.options.map(o => `${o.choice}, ${aloud(o.label)}`).join('; ')}.` : ''
-    const more = w.answers.length > 1 ? ` They have ${w.answers.length - 1} more.` : ''
+    const more = answers.length > 1 ? ` They have ${answers.length - 1} more.` : ''
     const spoken = `${w.name} asks: ${sentence(aloud(ask))}${choices}${more}`
     if (spoken.length > QUESTION_MAX) return onScreen('too long to read')
-    return { ...w, thread, voice: { thread, ask, session: board.writtenTo(thread), spoken } }
+    return { ...w, answers, thread, voice: { thread, ask, session: board.writtenTo(thread), spoken } }
   })
 }
 
@@ -90,16 +92,18 @@ export async function answerBrief(body: unknown, deps: BriefDeps): Promise<strin
   if (!q || !deps.isThreadId(q[0])) return NOT_OPEN
   if (typeof text !== 'string' || !text.trim()) return 'Not sent: I heard no words.'
   const [thread, key, session, ask] = q
-  const res = await deps.board(), name = boardOf(res).nameOf(thread) ?? 'the session'
+  const res = await deps.board(), board = boardOf(res), name = board.nameOf(thread) ?? 'the session'
   // Its first send closed the question, so a repeat is told what happened before the board is asked.
   if (deps.went(thread, key)) return `Sent to ${name}.`
   const asking = owedBy(res).filter(w => w.thread === thread && w.asks.includes(ask))
   if (!asking.some(w => w.voice && w.answers.includes(ask))) return asking.length ? 'Not sent: answer that one on screen.' : NOT_OPEN
   // Posted as said, which a session records on its card far more often than words with the question in front. Named where the session holds
   // more than the one read, since any reply clears them all, or where hydra would run the words as a command.
+  // Every question the session holds, put off too: a reply ends those as well.
+  const held = board.needsIn(thread).filter(w => w.asks.includes(ask))
   // A followed session's own turn is listed under its parent's item, not with it, and a reply ends that too.
-  const followed = res.board.onYou?.needs.some(n => asking.some(w => w.name.toLowerCase() === n.chip?.name.toLowerCase()) && n.text !== ask)
-  const words = text.trim(), alone = asking.every(w => w.answers.length === 1) && !followed && !isTypedCommand(words, { liveThread: false })
+  const followed = res.board.onYou?.needs.some(n => held.some(w => w.name.toLowerCase() === n.chip?.name.toLowerCase()) && n.text !== ask)
+  const words = text.trim(), alone = held.every(w => w.answers.length === 1) && !followed && !isTypedCommand(words, { liveThread: false })
   const outcome = await deps.send(thread, { key, text: alone ? words : `You asked "${ask}" I say: ${words}`, asks: [ask], ...(session !== null && { session }) })
   if (outcome === 'later') return 'Not sent: sessions are still coming back. Try again in a minute.'
   return 'id' in outcome ? `Sent to ${name}.` : sentence(`Not sent: ${aloud(outcome.refused)}`)

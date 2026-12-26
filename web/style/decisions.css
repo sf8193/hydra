@@ -1,5 +1,17 @@
 /* A card's context keeps its lines. */
 .card p{white-space:pre-line}
+/* A card and Later each take a line of a question's block. */
+.pin>.card,.pin>.later{flex-basis:100%}
+.pin .later{align-items:center}
+.ask[data-s=later]{background:var(--surface-sunken);color:var(--text-muted)}
+.app .ask[data-s=later] .btn.pri{background:var(--action);border-color:var(--action);color:var(--action-text)}
+.app .ask[data-s=later] .btn:not(.pri){border-color:var(--border-control)}
+/* The wait before a tap goes, and the letter that taps. */
+.left{flex:0 0 100%;height:2px;background:var(--text-muted);transform-origin:left;animation:left linear forwards}
+@keyframes left{to{transform:scaleX(0)}}
+@media(prefers-reduced-motion:reduce){.left{display:none}}
+.card kbd{display:none;font:inherit;opacity:.65;margin-right:8px}
+@media(hover:hover) and (pointer:fine){.card kbd{display:inline}}
 /* The Decisions tab: what the shared .split, .call and .rule rules leave out. */
 .call .said{display:flex;flex-direction:column;overflow-wrap:anywhere}
 .call .q,.call b{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}

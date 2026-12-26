@@ -179,6 +179,8 @@ For alerts from all of them, each must sign with the same key. Stop the other we
 
 On an iPhone (iOS 18.4 or later), add the web app to the Home Screen and tap **Turn on** at the top of Home. When a session starts needing you, the phone shows its name and question; a tap opens the question screen. Apple carries the message and cannot read it. Only a device still in `tailscale_devices` is sent to.
 
+**Later** on a question takes it off the count and the alerts for 2 hours or until 8:00. **Mute alerts**, in a session's ⋯ menu, stops its alerts only. On a keyboard, `a` to `d` tap the open card's answers.
+
 ### Hands-free
 
 An iPhone Shortcut run by Siri can read what needs you and send what you say back. It uses the phone access above: `GET /api/brief` answers `{ say, question }`, and `POST /api/brief/answer` with that `question` and your words as `text` answers `{ say }`. It sends only while that question still waits; stuck sessions, long questions and merges a session declares are answered on screen. Anyone who can run the Shortcut can answer, so turn Siri off on the locked phone if that matters.

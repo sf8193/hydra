@@ -21,6 +21,7 @@ export type BoardResponse = {
   merges?: MergeAsk[]
   /** Each chat's open decision cards, oldest first. */
   cards?: Record<string, Card[]>
+  quiet?: Quiet
   /** Sessions not connected yet but not given up on, by session id: a board's `disconnected` for one of these means starting. */
   starting: string[]
   /** The page this hydra serves (its `hydra-page` mark): one open since before an update loads itself again. */
@@ -127,6 +128,11 @@ export type DecisionsResponse = {
 export type Card = { id: string; question: string; /** The session's lines on it, one a line. */ context?: string; options: { choice: string; label: string; pick?: true }[] }
 /** POST /api/chats/:thread/act: `{ key, act }`, something tapped. 200 {} or 409 { error }; the same key again does nothing more. */
 export type Act = { kind: 'answer'; id: string; choice: string } | { kind: 'merge'; need: string; /** As shown: a retargeted or pushed PR is refused. */ sha: string; base: string; url: string; /** As the card showed them: worse by the tap is refused. */ failed: boolean; open: number }
+
+/** What the operator put off or muted, by chat. `later`: a question's words, and until when (ms). `muted`: until when, null until turned on. */
+export type Quiet = { later: Record<string, Record<string, number>>; muted: Record<string, number | null> }
+/** POST /api/quiet. A `later` time not ahead brings the questions back. */
+export type QuietRequest = { thread: string } & ({ kind: 'later'; asks: string[]; until: number } | { kind: 'mute'; until: number | null } | { kind: 'unmute' })
 
 /**
  * GET /api/events, one per `data:` line. A message's id is the same here and in the chat, so the page keeps one of each. Nothing is kept: after a lost connection, read the board and the open chat again.

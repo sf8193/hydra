@@ -1,6 +1,7 @@
 // What makes a message or a tap from the page count once, and a message go only to what it was written for. The page may hold a message for
 // hours, and send it again.
 
+import { answeredLater } from '../infra/web-quiet.js'
 import { existsSync, readFileSync } from 'fs'
 import type { PageLink } from '../gateways/gateway.js'
 import { atomicWriteFileSync } from '../infra/atomic-write.js'
@@ -123,6 +124,7 @@ export function webSends(page: PageLink, deps: SendDeps) {
       if (crashed !== undefined && revived && revived !== crashed && !broughtBack.has(crashed)) broughtBack.set(crashed, revived)
       if (!deps.takes(page.operator())) return { refused: UNHEARD }
       const id = page.post(thread, text, key, files)
+      answeredLater(thread)
       // Before the next of this chat is checked, which may name it.
       done.put(`${thread} ${key}`, id)
       keys.set(id, key)
