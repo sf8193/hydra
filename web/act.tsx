@@ -27,7 +27,7 @@ export function Reply({ name, draft, setDraft, send, last }: {
   return <>
     <div class="go"><input class="reply" enterkeyhint="send" aria-label={`Reply to ${name}`} placeholder={`Reply to ${name}`} value={draft} onInput={e => setDraft(e.currentTarget.value)}
       onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) submit() }} /><Go label="Send" text={draft} run={submit} /></div>
-    {(last?.state === 'sending' || last?.state === 'sent') && <p class="sm mute sent" role="status">{last.state === 'sending' ? 'Sending…' : `Sent: ${last.text}`}</p>}
+    {(last?.state === 'sending' || last?.state === 'sent' || last?.state === 'waiting') && <p class="sm mute sent" role="status">{last.state === 'sending' ? 'Sending…' : `${last.state === 'sent' ? 'Sent' : 'Waiting for signal'}: ${last.text}`}</p>}
   </>
 }
 

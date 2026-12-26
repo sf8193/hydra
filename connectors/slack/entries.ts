@@ -33,5 +33,11 @@ export const insertTs = (list: string[] | undefined, ts: string, keep: number): 
   return out.length > keep ? out.slice(out.length - keep) : out
 }
 
+/** Notes what was just said in a conversation. `heard`: the people whose messages these were; none for the session's own. */
+export const noteTalk = (entry: ConversationEntry, who: string, text: string, at: number, heard: (string | undefined)[] = []): void => {
+  const people = [...new Set([...entry.talk?.people ?? [], ...heard.filter((n): n is string => !!n)])].slice(-8)
+  entry.talk = { who, text: text.replace(/\s+/g, ' ').trim().slice(0, 200) || '(a file)', at, people }
+}
+
 /** A message the specialist must not be owed: recorded as seen without being delivered. */
 export const markSeen = (entry: ConversationEntry, ts: string): void => { entry.delivered = insertTs(entry.delivered, ts, DELIVERED_KEEP) }

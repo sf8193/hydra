@@ -5,9 +5,14 @@ export class Refused extends Error {
   constructor(message: string, readonly status: number) { super(message) }
 }
 
+/** The request never got an answer: no signal, or hydra is not up. */
+export class Unreachable extends Error {
+  constructor() { super('hydra is not reachable') }
+}
+
 export async function call<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
   const res = await fetch(path, body ? { method: 'POST', signal, ...(body instanceof Blob ? { headers: { 'content-type': 'application/octet-stream' }, body } : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) } : { signal })
-    .catch(() => { throw new Error('hydra is not reachable') })
+    .catch(() => { throw new Unreachable() })
   const out = await res.json().catch(() => undefined)
   // A body past the limit is turned away before anything reads it, so it has no words of its own.
   if (res.status === 413) throw new Refused('it is too long', res.status)

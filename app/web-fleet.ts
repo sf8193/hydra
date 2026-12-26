@@ -1,0 +1,112 @@
+// What the page's Fleet tab and "Since you left" read: the progress log, the sessions, the watched PRs, usage and the clock's jobs.
+// Main keeps no progress, so it is in neither.
+
+import { readFileSync } from 'fs'
+import { listWatches } from '../connectors/github/pr-watch.js'
+import { STATE_DIR } from '../infra/config.js'
+import { standingProgress } from '../infra/home-status.js'
+import { readDaemonState } from '../infra/job-files.js'
+import { schedulesAreSource } from '../infra/schedule-source.js'
+import { currentHydraConfig } from '../infra/hydra-config.js'
+import { emojiOfName } from '../sessions/anchor-state.js'
+import { endedSessions } from '../sessions/ended-sessions.js'
+import { registry, threadRegistry } from '../sessions/registry.js'
+import { routeThreadId } from '../sessions/thread-route.js'
+import { nowDate, nowMs } from '../shared/clock.js'
+import { nextSlot } from '../shared/cron-local.js'
+import { jobsToml, parseJobs, type Job } from '../shared/jobs.js'
+import { DAY_MS, dayOf } from '../shared/day-files.js'
+import { parseProgressEntry, progressDayFile, type ProgressEntry } from '../shared/progress-log.js'
+import { jobsFromSchedules } from '../shared/schedules.js'
+import { oneLine } from '../shared/untrusted-text.js'
+import { lanesOf, type FleetResponse, type SinceResponse } from '../shared/web-fleet.js'
+import { currentUsage } from './usage-alerts.js'
+
+/** How far back a turn still held today is looked for. */
+const CARRY_DAYS = 7
+/** The furthest back "since you left" reads: the log's own default retention. */
+const SINCE_DAYS = 30
+const BULLETS = 12
+const COMING = 5
+
+/** The log's lines of the UTC days from `since` to now. A day with no file had no change. */
+function progressSince(since: number, now: number): ProgressEntry[] {
+  const out: ProgressEntry[] = []
+  for (let at = since; dayOf(at) <= dayOf(now); at += DAY_MS) {
+    let text: string
+    try { text = readFileSync(progressDayFile(STATE_DIR, at), 'utf8') } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') process.stderr.write(`daemon: web: progress log unread: ${err}\n`)
+      continue
+    }
+    for (const line of text.split('\n')) { const e = parseProgressEntry(line); if (e) out.push(e) }
+  }
+  return out
+}
+
+const threadOf = (sessionId: string, logged: string): string => {
+  const live = registry.get(sessionId)
+  return (live && routeThreadId(live)) ?? logged
+}
+
+/** When the session stopped, as hydra's history has it; undefined while it runs. */
+function until(e: ProgressEntry): number | 'unknown' | undefined {
+  const live = registry.get(e.session_id)
+  if (live && !live.deadAt) return undefined
+  return threadRegistry.get(e.thread_id)?.sessionHistory.find(h => h.sessionId === e.session_id)?.endedAt ?? 'unknown'
+}
+
+/** The turn each running session holds now, from when hydra first saw it: one held longer than the log is read still shows. */
+function heldTurns(): ProgressEntry[] {
+  return [...registry.values()].flatMap(s => {
+    const p = s.deadAt ? undefined : standingProgress(s)
+    return p?.holder ? [{ ts: new Date(p.turnSeen ?? p.at).toISOString(), session: s.tmuxName, session_id: s.sessionId, thread_id: s.threadId, key: s.tmuxName, turn: true as const, holder: { to: p.holder } }] : []
+  })
+}
+
+/** The jobs the clock is running: jobs.toml while it is the source (infra/schedule-source.ts), else hydra.toml's schedules. */
+function clockJobs(): Job[] {
+  try {
+    return schedulesAreSource(STATE_DIR, readDaemonState(STATE_DIR).state) ? jobsFromSchedules(currentHydraConfig()) : parseJobs(readFileSync(jobsToml(STATE_DIR), 'utf8'))
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') process.stderr.write(`daemon: web: jobs unread: ${err}\n`)
+    return []
+  }
+}
+
+export function fleetNow(): FleetResponse {
+  const now = nowMs()
+  const midnight = nowDate()
+  midnight.setHours(0, 0, 0, 0)
+  const { from, lanes } = lanesOf([...progressSince(now - CARRY_DAYS * DAY_MS, now), ...heldTurns()], midnight.getTime(), now, until)
+  const prs = new Map<string, FleetResponse['prs'][number]>()
+  for (const w of listWatches()) {
+    // A watch that only waits for the close never learns the checks.
+    const known = prs.get(w.prUrl)?.check
+    prs.set(w.prUrl, { number: w.prNumber, repo: w.repo, ...(w.title && { title: w.title }), url: w.prUrl, check: w.lastCheckStatus === 'unknown' ? known ?? 'unknown' : w.lastCheckStatus })
+  }
+  const coming = clockJobs()
+    .flatMap(j => { const next = j.paused ? undefined : nextSlot(j.schedule, nowDate(), j.timezone); return next ? [{ name: j.name, at: next.at.getTime() }] : [] })
+    .sort((a, b) => a.at - b.at).slice(0, COMING)
+  return { from, to: now, lanes: lanes.map(l => ({ ...l, emoji: emojiOfName(l.name), thread: threadOf(l.sessionId, l.thread) })), prs: [...prs.values()], limits: currentUsage(), coming }
+}
+
+/** `from` is the browser's, so it is held to the days kept. */
+export function changesSince(from: number): SinceResponse {
+  const now = nowMs()
+  const start = Math.max(Number.isFinite(from) ? from : now, now - SINCE_DAYS * DAY_MS)
+  // One per session in a chat: its newest time, and the newest words it has.
+  const changed = new Map<string, { name: string; thread: string; at: number; said: string }>()
+  const note = (name: string, thread: string, at: number, said = ''): void => {
+    if (!(at > start)) return
+    const key = `${thread} ${name}`, was = changed.get(key)
+    changed.set(key, { name, thread, at: Math.max(at, was?.at ?? 0), said: said || was?.said || '' })
+  }
+  if (start < now) {
+    for (const e of progressSince(start, now)) if (!e.answered) note(e.session, threadOf(e.session_id, e.thread_id), Date.parse(e.ts), e.turn ? e.move?.to : undefined)
+    // A new "in flight" line alone writes nothing to the log, and neither does an end.
+    for (const s of registry.values()) if (s.progress) note(s.tmuxName, threadOf(s.sessionId, s.threadId), s.progress.at, s.progress.inFlight)
+    for (const s of endedSessions(SINCE_DAYS)) note(s.name, s.thread_id, Date.parse(s.ended_at))
+  }
+  const all = [...changed.values()].sort((a, b) => b.at - a.at).map(({ said, ...c }) => ({ ...c, text: oneLine(said, 160) }))
+  return { changes: all.slice(0, BULLETS), more: Math.max(0, all.length - BULLETS) }
+}

@@ -9,6 +9,7 @@ import { call, noSession } from './call.js'
 import { AT_END_PX } from './chat.js'
 import { terminalKeys, typed } from './keys.js'
 import { usePaper } from './paper.js'
+import { Refs } from './refs.js'
 import type { Row } from './tree.js'
 
 /** Between one answer and the next ask for the screen. */
@@ -76,7 +77,8 @@ function Summary({ path, board, kids, open }: { path: string; board: unknown; ki
           {/* Only a web address is followed: a link can come from anywhere a session read it. */}
           <span>{/^https?:/i.test(l.url) ? <a href={l.url} target="_blank" rel="noreferrer noopener">{l.title}</a> : l.title}{l.repo && <span class="mute"> ({l.repo})</span>}</span>
           <span class="mute sm">{l.state}</span>
-        </li>)}</ul> : <p class="mute">No links yet.</p>}
+        </li>)}</ul> : !panel.tickets && !panel.threads && <p class="mute">No links yet.</p>}
+        <Refs panel={panel} />
       </section>
     </>}
     {kids.length > 0 && <section class="tile wide">

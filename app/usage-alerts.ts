@@ -76,7 +76,7 @@ const defaultIO: UsageAlertsIO = {
 let io = defaultIO
 let state: State | undefined
 // Last reading per source and window, for the cross-check. Memory only: the mod re-reports after a restart.
-const last = new Map<string, { percentUsed: number; at: number }>()
+const last = new Map<string, { percentUsed: number; at: number; resetsAt?: string }>()
 
 export function _setUsageAlertsIO(custom: UsageAlertsIO): void { io = custom; state = undefined; last.clear() }
 export function _resetUsageAlertsIO(): void { io = defaultIO; state = undefined; last.clear() }
@@ -117,7 +117,7 @@ export function reportUsage(r: UsageReading): void {
   const now = io.now()
   const other: UsageSource = r.source === 'claude' ? 'pane' : 'claude'
   const prior = last.get(`${other}:${r.kind}`)
-  last.set(`${r.source}:${r.kind}`, { percentUsed: r.percentUsed, at: now })
+  last.set(`${r.source}:${r.kind}`, { percentUsed: r.percentUsed, at: now, resetsAt: r.resetsAt })
   const claudeFresh = r.source === 'pane' && !!prior && now - prior.at < CLAUDE_FRESH_MS
   if (prior && now - prior.at < CLAUDE_FRESH_MS && Math.abs(prior.percentUsed - r.percentUsed) > DISAGREE_POINTS) {
     io.log(`${r.kind}: ${r.source} says ${r.percentUsed}%, ${other} said ${prior.percentUsed}% (claude wins)`)
@@ -139,6 +139,18 @@ export function reportUsage(r: UsageReading): void {
     }
   }
   if (JSON.stringify(w) !== before) io.save(state!)
+}
+
+/** Each window's latest reading, Claude's own figure before the pane's. None for a window that has reset since it was read. */
+export function currentUsage(): { label: string; percent: number; resets?: string; at: number }[] {
+  return (Object.keys(LABELS) as UsageKind[]).flatMap(kind => {
+    const claude = last.get(`claude:${kind}`), pane = last.get(`pane:${kind}`)
+    // As for the alerts: Claude's figure decides while it is fresh, then whichever was read last.
+    const r = claude && (!pane || io.now() - claude.at < CLAUDE_FRESH_MS || claude.at >= pane.at) ? claude : pane
+    // The pane's reset time is words, which parse to NaN and pass.
+    if (!r || Date.parse(r.resetsAt ?? '') <= io.now()) return []
+    return [{ label: LABELS[kind], percent: r.percentUsed, ...(r.resetsAt && { resets: r.resetsAt }), at: r.at }]
+  })
 }
 
 /**

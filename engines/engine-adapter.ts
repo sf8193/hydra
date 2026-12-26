@@ -332,11 +332,11 @@ export interface EngineAdapter {
   /** Whether the session's last turn was started by its own timer (Claude: CronCreate, ScheduleWakeup, /loop, read from its transcript) with no later non-timer prompt, or 'unknown' when that cannot be read. Absent when the engine cannot say. */
   lastTurnWasTimer?(info: SessionInfo): boolean | 'unknown'
   /** What a session said and was told in the chat `chatId`, from wherever this engine keeps it; null when it is gone. Absent when hydra cannot read this engine's chats. */
-  chat?(record: Pick<SessionInfo, 'claudeSessionId'> & { main?: true }, chatId: string): SessionChat | null
+  chat?(record: Pick<SessionInfo, 'sessionId' | 'claudeSessionId' | 'codexThreadId' | 'codexHomeName' | 'tmuxName'> & { main?: true }, chatId: string): SessionChat | null
   /** The id of the conversation a running session is in now, which a /clear changes. */
   conversationNow?(info: Pick<SessionInfo, 'tmuxName'>): string | undefined
   /** When a running session's last turn ended, while it is not in another; a change means a turn ended. */
-  turnEndedAt?(info: Pick<SessionInfo, 'tmuxName'>): number | undefined
+  turnEndedAt?(info: Pick<SessionInfo, 'tmuxName' | 'sessionId'>): number | undefined
   /** The second sign-in this session's launches take when its login is gone (Claude: the fallback token); null when it has none. */
   loginFallback?(info: SessionInfo): LoginFallback | null
 
