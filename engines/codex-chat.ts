@@ -23,6 +23,8 @@ const textOf = (content: unknown): string =>
 
 /** What hydra says on its own account. */
 const NOTICE = /^\[(system|PR Feedback|Delegated Build|Adversarial Review)\b/
+/** A kickoff, as hydra wraps it (shared/prompts/request.ts). What it was asked is the thread's task, which the chat already shows. */
+const KICKOFF = '<hydra-prompt>'
 /** A message from another session (bridge-dispatch.ts, send_to_thread). */
 const FROM_SESSION = /^\[(?:private )?(?:progress|question|result) from ([\w-]+)(?: · [^\n]*?)?\] /
 const ANSWER_HOW = /\nRespond via send_to_thread\(target="[^\n]*\)\.$/
@@ -71,7 +73,6 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
   const out: SessionChat = { messages: [], edits: [], deletes: [] }
   const work = activityOf(chat, true)
   const said: SaidProgress[] = []
-  let kickoff = true
   // The turn so far.
   let person = false, unanswered = false, replied = false
   let answer: ChatMessage | undefined, latest: ChatMessage | undefined
@@ -97,8 +98,8 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
     work.line(at)
     if (item.type === 'UserMessage') {
       const text = textOf(item.content)
-      // The first thing a session is told is hydra's kickoff; what it was asked is the thread's task, which the chat already shows.
-      if (kickoff) { kickoff = false; if (/^(You are |Read )/.test(text)) continue }
+      // A kickoff with a task in it was asked by someone: an answer that was never sent is shown.
+      if (text.startsWith(KICKOFF)) { unanswered = text.includes('<request>'); continue }
       const got = received(text)
       if (!got) continue
       work.cut(at)

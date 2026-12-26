@@ -13,7 +13,7 @@ describe('a Codex rollout as a chat', () => {
   // Guards: hydra's own wording read as the operator's words, or the operator's words dropped with it.
   test('tells the operator, another session and hydra apart by how hydra wraps them', () => {
     const chat = codexChatFrom([
-      sent('k', 'You are nova, a spawned session. Topic: x'),
+      sent('k', '<hydra-prompt>\nYou are nova, a spawned session. Topic: <request>x</request>\n</hydra-prompt>'),
       sent('s', '[system] ⚠️ Reply check: you did not reply'),
       sent('p', '[PR Feedback] **o/r#1** red\n\n---\n\nPull latest main'),
       sent('o', 'Look at this\n\n[attachments: /tmp/a.jpg]'),
@@ -24,6 +24,12 @@ describe('a Codex rollout as a chat', () => {
       ['o', { who: 'operator' }, 'Look at this', ['/tmp/a.jpg']],
       ['m', { who: 'other', name: 'moss' }, 'Ready?', []],
     ])
+  })
+
+  // Guards: the kickoff shown as the operator's words, or an unsent answer to its task lost.
+  test('a kickoff is not a message, and the answer to its task is shown', () => {
+    const chat = codexChatFrom(turn(sent('k', '<hydra-prompt>\nTopic: <request>date</request>\n</hydra-prompt>'), item('AgentMessage', 'z', { content: [{ text: 'CODEX-OK' }] })), 'web-1')
+    expect(chat.messages.map(m => [m.id, m.unsent])).toEqual([['z', true]])
   })
 
   // Guards: a reply lost, an answer with no reply lost, or work shown without its steps.
