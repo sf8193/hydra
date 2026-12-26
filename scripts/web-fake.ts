@@ -6,7 +6,7 @@ import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
 import type { FixRequest, PageEvent, PostRequest, SpawnRequest, KeysRequest, Activity } from '../shared/web-api.js'
 import type { FleetResponse, Turn } from '../shared/web-fleet.js'
-import { buildPage } from '../web/build.js'
+import { buildPage, WORKER } from '../web/build.js'
 
 /** A fresh fake hydra on `port` (0: any free one). */
 export async function startFake(port: number) {
@@ -108,6 +108,7 @@ export async function startFake(port: number) {
         emit({ type: 'board' })
         return Response.json({})
       }
+      if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript' } })
       if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }
       if (route === 'POST /_fake/ask') {
         const id = url.searchParams.get('id')!

@@ -109,7 +109,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
   // Guards: what arrived while the stream was down never showing.
   test('says when the connection is lost, and catches up when it is back', async () => {
     await make('drop')
-    await until(`document.querySelector('.lost').textContent.includes('Connection lost')`)
+    await until(`document.querySelector('.lost').textContent.includes('Offline, as of')`)
     await until(`document.querySelector('.lost').textContent === '' && ${log}.textContent.includes('while you were disconnected')`)
   }, 20_000)
 
@@ -251,7 +251,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await cdp('Input.insertText', { text })
   }
   const fresh = async (hash: string) => {
-    await js(`sessionStorage.clear()`)
+    await js(`sessionStorage.clear(); ['hydra.outbox', 'hydra.off.board', 'hydra.off.chats'].forEach(k => localStorage.removeItem(k))`)
     await cdp('Page.navigate', { url: `${fake.url}/?${Math.random()}${hash}` })
   }
 
