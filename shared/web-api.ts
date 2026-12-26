@@ -20,6 +20,8 @@ export type BoardResponse = {
   own: string[]
   /** Crashed sessions still on `board.onYou`, by session id. */
   crashed: string[]
+  /** The PRs sessions ask the operator to merge: the only ones hydra will. */
+  merges?: MergeAsk[]
   /** Each chat's open decision cards, oldest first. */
   cards?: Record<string, Card[]>
   /** Sessions not connected yet but not given up on, by session id: a board's `disconnected` for one of these means starting. */
@@ -81,6 +83,8 @@ export type PrFacts = {
   url: string; repo: string; number: number; title: string; sha: string; /** The branch it merges into, and the repo's default one. */ base: string; mainBranch: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; draft: boolean; /** Absent while GitHub is still working it out. */ conflict?: boolean
   checks: { name: string; state: 'passed' | 'running' | 'failed' }[]; failed: boolean; open: number; additions: number; deletions: number; files: number; about: string
 }
+/** A merge a chat's session asks for. `need` names it and its PR; `url` is the PR. */
+export type MergeAsk = { thread: string; need: string; url: string }
 /** One merge asked of the operator. `need`: what names the question, sent back to merge. */
 export type MergeCard = { need: string } & (PrFacts | { url: string; error: string })
 /** GET /api/chats/:thread/merge: asked only while the question is on screen. */

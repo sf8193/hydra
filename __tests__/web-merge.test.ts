@@ -1,22 +1,24 @@
 // Guards: merging what the operator did not see or was not asked to, merging twice, or calling a merged PR unmerged.
 import { expect, test } from 'bun:test'
-import { mergeAct, type MergeDeps } from '../app/web-merge.js'
+import { mergeAct, mergeAsks, type MergeDeps } from '../app/web-merge.js'
 import { MERGE, READ } from '../connectors/github/pr-merge.js'
 import { kept } from '../web/store.js'
-import { mergesOn } from '../shared/merge-needs.js'
 import type { BoardResponse } from '../shared/web-api.js'
 
 const url = 'https://github.com/o/r/pull/7'
-const need = { session: { sessionId: 's1', name: 'otter', url: '' }, text: 'Merge PR 7', key: 'PR 7', act: { verb: 'merge', via: 'pr' }, moveUrl: url, since: 0 }
-const boardOf = (...needs: object[]) => ({ board: { onYou: { needs } }, threads: { s1: 'web-otter' } }) as unknown as BoardResponse
-const mark = mergesOn(boardOf(need), 'web-otter')[0]!.need
+const merge = { verb: 'merge' as const, via: 'pr' as const }
+// A session that asks, and says it in a `needs_you` line too.
+const progress = { inFlight: '', next: 'PR 7', needsYou: ['Merge #7?'], at: 0, holder: 'you' as const, act: merge, nextUrl: url }
+const asks = (p: object) => mergeAsks({ s1: 'web-otter' }, () => p as typeof progress)
+const boardOf = (p: object) => ({ merges: asks(p) }) as unknown as BoardResponse
+const mark = asks(progress)[0]!.need
 
 /** A GitHub stand-in. `lose`: it merges and the answer never arrives. */
 function github(o: { sha?: string; state?: string; lose?: boolean; refuse?: string; base?: string; timeout?: boolean } = {}) {
   const seen = { merges: 0, said: [] as string[] }
   let state = o.state ?? 'OPEN'
   const deps: MergeDeps = {
-    board: async () => boardOf(need),
+    board: async () => boardOf(progress),
     say: async (_thread, _key, text) => { seen.said.push(text) },
     gql: async query => {
       if (query.startsWith('mutation')) {
@@ -34,10 +36,11 @@ function github(o: { sha?: string; state?: string; lose?: boolean; refuse?: stri
 }
 const tap = (deps: MergeDeps) => mergeAct('web-otter', { need: mark, sha: 'aaa', base: 'main', url, failed: false, open: 0 }, deps)
 
-test('only a merge need of this chat with a PR link counts', () => {
-  for (const other of [{ ...need, act: { verb: 'review', via: 'pr' } }, { ...need, moveUrl: 'https://evil.test/o/r/pull/7' }, { ...need, act: undefined }])
-    expect(mergesOn(boardOf(other), 'web-otter')).toEqual([])
-  expect(mergesOn(boardOf(need), 'web-pixel')).toEqual([])
+test('only a turn or item that asks the operator to merge a PR counts, whatever lines the session also sent', () => {
+  expect(asks(progress).map(a => a.url)).toEqual([url])
+  expect(asks({ ...progress, holder: undefined, overview: { items: [{ holder: 'you', act: merge, moveUrl: url }] } })).toHaveLength(1)
+  for (const other of [{ act: { verb: 'review', via: 'pr' } }, { nextUrl: 'https://evil.test/o/r/pull/7' }, { act: undefined }, { holder: 'me' }])
+    expect(asks({ ...progress, ...other })).toEqual([])
 })
 
 test('a moved head, a closed need and a refusal merge nothing and tell nothing', async () => {
@@ -45,7 +48,7 @@ test('a moved head, a closed need and a refusal merge nothing and tell nothing',
   expect(await tap(moved.deps)).toBe('It changed since you looked')
   expect(await tap(github({ base: 'other' }).deps)).toBe('It changed since you looked')
   const gone = github()
-  expect(await tap({ ...gone.deps, board: async () => boardOf() })).toContain('Nobody is asking')
+  expect(await tap({ ...gone.deps, board: async () => boardOf({}) })).toContain('Nobody is asking')
   const no = github({ refuse: 'Required status check is failing' })
   expect(await tap(no.deps)).toBe('Not merged: Required status check is failing')
   expect([moved.seen.merges, gone.seen.merges, moved.seen.said, gone.seen.said, no.seen.said]).toEqual([0, 0, [], [], []])

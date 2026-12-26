@@ -308,7 +308,9 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     document.addEventListener('visibilitychange', away)
     return () => { document.removeEventListener('visibilitychange', away); release(() => true) }
   }, [])
-  const tap = (to: string, label: string, act: Act) => setOutbox(all => [...all, { key: newKey(), thread: to, text: label, act, state: 'held', goAt: nowMs() + UNDO_MS }])
+  const tap = (to: string, label: string, act: Act) => setOutbox(all => [
+    // An earlier row of the same PR would stay saying "not merged" beside what this one does.
+    ...all.filter(o => !(act.kind === 'merge' && o.act?.kind === 'merge' && o.act.url === act.url)), { key: newKey(), thread: to, text: label, act, state: 'held', goAt: nowMs() + UNDO_MS }])
   const held = outbox.some(o => o.state === 'waiting')
   useEffect(() => {
     if (!held) return

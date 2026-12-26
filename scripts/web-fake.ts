@@ -29,7 +29,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const flat = (list: BoardSession[]): BoardSession[] => list.flatMap(s => [s, ...flat(s.children ?? [])])
   const board = (): HomeBoard => ({
     title: 'Sessions', scoped: false, sessions, more: 3, longIdle: [{ name: 'fern', url: '' }], recent: [],
-    onYou: { needs: [...asked, ...(mergeAsked ? [{ session: { sessionId: 'otter', name: 'otter', url: '' }, key: 'PR 212', text: 'Merge PR 212', act: { verb: 'merge' as const, via: 'pr' as const }, moveUrl: relaunch, since: 1 }] : []), { session: { sessionId: 'birch', name: 'birch', url: '' }, text: 'birch crashed while you were away', since: 0 }], more: 0, pastDay: 0 }, layout: [], line: {} as HomeBoard['line'],
+    onYou: { needs: [...asked, { session: { sessionId: 'birch', name: 'birch', url: '' }, text: 'birch crashed while you were away', since: 0 }], more: 0, pastDay: 0 }, layout: [], line: {} as HomeBoard['line'],
     onMe: null, onOthers: null, nested: false, at: 0,
   })
   const threads = new Map([...flat(sessions).map(s => [s.sessionId, `web-${s.name}`] as const), ['birch', 'web-birch']])
@@ -162,7 +162,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       }
       // `POST /_fake/merge` puts a PR to merge on otter.
       if (route === 'POST /_fake/merge') { mergeAsked = true; emit({ type: 'board' }); return Response.json({}) }
-      if (/^\/api\/chats\/web-otter\/merge$/.test(url.pathname)) return Response.json({ merges: [{ need: 'otter\nPR 212', url: relaunch, repo: 'o/r', number: 212, title: 'Fix the relaunch test', sha: 'a'.repeat(40), base: 'sf/first-part', mainBranch: 'main', state: 'OPEN', draft: false, conflict: false, failed: false, open: 2, additions: 41, deletions: 12, files: 3, about: 'The test waited on a real clock. It now waits on the fake one.\nNo change to what the app does.', checks: [{ name: 'unit tests', state: 'passed' }, { name: 'typecheck', state: 'passed' }, { name: 'browser', state: 'running' }] }] })
+      if (/^\/api\/chats\/web-otter\/merge$/.test(url.pathname)) return Response.json({ merges: [{ need: 'otter', url: relaunch, repo: 'o/r', number: 212, title: 'Fix the relaunch test', sha: 'a'.repeat(40), base: 'sf/first-part', mainBranch: 'main', state: 'OPEN', draft: false, conflict: false, failed: false, open: 2, additions: 41, deletions: 12, files: 3, about: 'The test waited on a real clock. It now waits on the fake one.\nNo change to what the app does.', checks: [{ name: 'unit tests', state: 'passed' }, { name: 'typecheck', state: 'passed' }, { name: 'browser', state: 'running' }] }] })
       const tapped = /^\/api\/chats\/([^/]+)\/act$/.exec(url.pathname)
       if (tapped) {
         const { key, act } = await req.json() as { key: string; act: { choice: string } }
@@ -189,7 +189,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (Date.now() < downUntil) return new Response('down', { status: 503 })
       if (route === 'GET /api/board' && boardDelayMs) { const wait = boardDelayMs; boardDelayMs = 0; await Bun.sleep(wait) }
       if (route === 'GET /api/board' && broken) return Response.json({ of: 'another version' })
-      if (route === 'GET /api/board') return Response.json({ board: board(), cards, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch', ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
+      if (route === 'GET /api/board') return Response.json({ ...(mergeAsked && { merges: [{ thread: 'web-otter', need: 'otter', url: relaunch }] }), board: board(), cards, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch', ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
       const fix = /^\/api\/sessions\/([^/]+)\/fix$/.exec(url.pathname)
       if (fix) {
         const { shown } = await req.json() as FixRequest

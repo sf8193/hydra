@@ -1,8 +1,10 @@
 // Merging a PR from a session's question in the web app: only what the board asks of the operator, and only the commit they saw.
 
 import { githubGql, mergePr, readPr, type Gql } from '../connectors/github/pr-merge.js'
-import { anyFailed, mergesOn, PR } from '../shared/merge-needs.js'
-import type { BoardResponse, MergeCard } from '../shared/web-api.js'
+import { standingProgress } from '../infra/home-status.js'
+import { registry, type SessionProgress } from '../sessions/registry.js'
+import { anyFailed, PR } from '../shared/merge-needs.js'
+import type { BoardResponse, MergeAsk, MergeCard } from '../shared/web-api.js'
 import { attr } from '../shared/untrusted-text.js'
 
 export type MergeDeps = {
@@ -12,6 +14,28 @@ export type MergeDeps = {
   gql?: Gql
 }
 
+const standing = (sessionId: string): SessionProgress | undefined => { const s = registry.get(sessionId); return s && standingProgress(s) }
+
+/**
+ * The merges asked of the operator: the progress act and its link, of the session's turn or of an item it holds them for, never a link in
+ * prose. Read from the progress itself, since the board draws a `needs_you` line in the turn's place, without either.
+ */
+export function mergeAsks(threads: Record<string, string>, progressOf = standing): MergeAsk[] {
+  return Object.entries(threads).flatMap(([sessionId, thread]) => {
+    const p = progressOf(sessionId)
+    if (!p) return []
+    const said = [
+      ...(p.holder === 'you' ? [{ act: p.act, urls: [p.nextUrl] }] : []),
+      ...(p.overview?.items ?? []).filter(i => i.holder === 'you').map(i => ({ act: i.act, urls: [i.directUrl, i.moveUrl] })),
+    ]
+    const prs = said.flatMap(({ act, urls }) => act?.verb === 'merge' && act.via === 'pr' ? urls.find(u => u && PR.test(u)) ?? [] : [])
+    // With the PR, so a tap for one never stands for another.
+    return [...new Set(prs)].map(url => ({ thread, need: `${sessionId}\n${url}`, url }))
+  })
+}
+
+const asksIn = (board: BoardResponse, thread: string): MergeAsk[] => board.merges?.filter(m => m.thread === thread) ?? []
+
 const why = (err: unknown): string => err instanceof Error ? err.message : String(err)
 
 /** The merges under way, by PR: a read or a second tap waits, so neither calls a merge still running "not merged". */
@@ -19,7 +43,7 @@ const running = new Map<string, Promise<unknown>>()
 
 /** `pr`: that one alone, asked of or not, to say what became of a merge whose answer was lost. Reading only. */
 export async function mergeCards(thread: string, deps: Pick<MergeDeps, 'board' | 'gql'>, pr?: string): Promise<MergeCard[]> {
-  const asked = pr === undefined ? mergesOn(await deps.board(), thread) : PR.test(pr) ? [{ need: '', url: pr }] : []
+  const asked = pr === undefined ? asksIn(await deps.board(), thread) : PR.test(pr) ? [{ need: '', url: pr }] : []
   if (pr !== undefined) await running.get(pr)
   return Promise.all(asked.map(({ need, url }) => readPr(url, deps.gql ?? githubGql).then(
     ({ facts }) => ({ need, ...facts }),
@@ -42,7 +66,7 @@ async function merge(thread: string, act: Tapped, deps: MergeDeps): Promise<stri
   // Nothing here throws: a thrown act would answer every retry of its key with the same failure.
   try {
     // Looked up again now: the question may have closed since it was shown.
-    const asked = mergesOn(await deps.board(), thread).find(m => m.need === act.need)
+    const asked = asksIn(await deps.board(), thread).find(m => m.need === act.need)
     if (!asked) return 'Nobody is asking for this merge any more'
     let pr = await readPr(asked.url, gql)
     if (pr.facts.state === 'CLOSED') return 'It was closed without merging'

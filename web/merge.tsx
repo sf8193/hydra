@@ -1,7 +1,7 @@
 // The PRs a chat's question asks the operator to merge: what GitHub says of each now, and the button.
 
 import { useEffect, useState } from 'preact/hooks'
-import { anyFailed, mergesOn } from '../shared/merge-needs.js'
+import { anyFailed } from '../shared/merge-needs.js'
 import type { Act, BoardResponse, MergeCard, MergeResponse } from '../shared/web-api.js'
 import { useHydra } from './hydra.js'
 import type { Outgoing } from './store.js'
@@ -51,7 +51,7 @@ export function Merges({ thread, board, outbox, tap }: { thread: string; board: 
     return () => clearInterval(timer)
   }, [unfinished])
   // GitHub is asked only while the board asks a merge here.
-  const asked = mergesOn(board, thread).map(m => m.need + m.url).join()
+  const asked = board.merges?.filter(m => m.thread === thread).map(m => m.need).join() ?? ''
   useEffect(() => {
     if (!asked) return setMerges(undefined)
     let old = false

@@ -30,7 +30,7 @@ import { mainDownSince, restartMain, withMain } from './main-down.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
 import { actOn, actRequest, cardLines, cardsByThread } from './web-act.js'
-import { mergeCards } from './web-merge.js'
+import { mergeAsks, mergeCards } from './web-merge.js'
 import { changesSince, fleetNow } from './web-fleet.js'
 import { decisionsOf } from './web-decisions.js'
 import { HEARD_MS, startAlerts } from './web-alerts.js'
@@ -74,15 +74,16 @@ export const liveDeps = {
   conversationOf: (thread: string, session: string): string | undefined =>
     registry.get(session)?.claudeSessionId ?? threadRegistry.get(thread)?.sessionHistory.findLast(h => h.sessionId === session)?.claudeSessionId,
   mainDownSince,
-  board: async (): Promise<BoardResponse> => withMain({
+  board: async (): Promise<BoardResponse> => { const threads = boardThreads(); return withMain({
     board: withInFlight(withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS, DEFAULT_LAYOUT))),
     own: ownThreads(),
     crashed: crashedSessions(),
     cards: cardsByThread(),
-    threads: boardThreads(),
+    threads,
+    merges: mergeAsks(threads),
     mainThread: DEFAULT_SESSION_CHANNEL,
     starting: startingSessions(),
-  }),
+  }) },
   starting: startingSessions,
   spawn: runHomeSpawnAction,
   fix: (id: string, shown: string, user: string) => id === 'main' ? restartMain() : fixSession(id, shown, user),
