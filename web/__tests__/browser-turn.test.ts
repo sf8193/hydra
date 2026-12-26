@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the question screen in a browser', (h) => {
-  const { cdp, js, until, make, click, press, hit, fresh, type } = h
+  const { cdp, js, until, settledRect, make, click, press, hit, fresh, type } = h
   const who = `document.querySelector('.qa .who span:nth-child(2)')?.textContent`
   const asks = `[...document.querySelectorAll('.qa .ask h2')].map(e => e.textContent).join('|')`
   const ready = `!!document.querySelector('.picks') && !document.querySelector('.picks').inert`
@@ -156,7 +156,8 @@ describeBrowser('the question screen in a browser', (h) => {
       expect(await js(`document.querySelector('.deck').getBoundingClientRect().bottom <= document.querySelector('.undo').getBoundingClientRect().top`)).toBe(true)
       await until(`!document.querySelector('.undo .unsent')`)
       expect(await place()).toBe(during)
-      const [x, y] = await js(`(r => [r.right - 10, r.y + 20])(document.querySelector('.ans .card .btn').getBoundingClientRect())`)
+      const r = await settledRect('.ans .card .btn')
+      const [x, y] = [r.right - 10, r.y + 20]
       const before = h.fake.acts.length
       await swipe([200, 200], [180, 420])
       await swipe([200, 200], [160, 200])
