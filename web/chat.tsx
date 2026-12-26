@@ -109,7 +109,7 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
           ? <div class="sm failed" role="alert">
             {o.state === 'failed' ? `Not sent: ${o.error}` : "Couldn't confirm it was sent."} <button class="btn" onClick={() => { (o.command ? dismiss : retry)(o); focus() }}>{o.command ? 'Dismiss' : 'Try again'}</button>
           </div>
-          : <div class="mute sm">{o.state === 'sending' ? 'Sending…' : 'Sent'}</div>}
+          : <div class="mute sm">{o.state === 'sending' ? 'Sending…' : o.state === 'waiting' ? 'Waiting for signal' : 'Sent'}</div>}
       </div>)}
     </div>
     {behind && <button class="btn newer" onClick={() => { toEnd(); focus() }}>New messages ↓</button>}

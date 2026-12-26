@@ -16,6 +16,9 @@ const file = (path: string) => Bun.file(join(import.meta.dir, path))
 export const ICON = join(import.meta.dir, 'icon.png')
 export const MANIFEST = JSON.stringify({ name: 'hydra', short_name: 'hydra', start_url: '/', display: 'standalone', icons: [{ src: '/icon.png', sizes: '512x512', type: 'image/png' }] })
 
+/** Keeps the page for when there is no signal. */
+export const WORKER = join(import.meta.dir, 'sw.js')
+
 export async function buildPage(): Promise<string> {
   const built = await Bun.build({ entrypoints: [join(import.meta.dir, 'main.tsx')], target: 'browser', minify: true, throw: false })
   if (!built.success) throw new Error(`the page did not build: ${built.logs.join('; ')}`)
@@ -28,7 +31,7 @@ export async function buildPage(): Promise<string> {
     `@font-face{font-family:'${family}';font-weight:100 900;font-display:swap;src:url(data:font/woff2;base64,${Buffer.from(await file(`fonts/${name}-latin-wght-normal.woff2`).arrayBuffer()).toString('base64')}) format('woff2')}`))
   const hash = new Bun.CryptoHasher('sha256').update(script).digest('base64')
   // The second guard behind markdown.tsx: only this script runs, and nothing is loaded from another origin.
-  const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'`
+  const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'`
   return `<!doctype html>
 <html lang="en">
 <head>
