@@ -75,6 +75,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   /** Every keys request taken, in order, and the most that were out at once. */
   const typedKeys: ({ thread: string } & KeysRequest)[] = []
   let typing = 0, mostTyping = 0, unsure = false
+  let turnOver = false
   const sessionOf = new Map<string, string>()
   const work = new Map<string, Activity[]>()
   /** Every restart asked for. */
@@ -300,6 +301,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         typedKeys.push({ thread: keysAt[1]!, ...body })
         return Response.json({})
       }
+      if (route === 'POST /_fake/turnover') { turnOver = !turnOver; return Response.json({}) }
       if (route === 'POST /_fake/unsure') { unsure = true; return Response.json({}) }
       if (/^\/api\/chats\/[^/]+\/interrupt$/.test(url.pathname)) return Response.json({})
       const panel = /^\/api\/chats\/([^/]+)\/(panel|screen)$/.exec(url.pathname)
@@ -338,7 +340,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (req.method === 'POST' && url.pathname.endsWith('/fork')) { forks.push((await req.json() as { message: string }).message); await Bun.sleep(400); return Response.json({ threadId: 'web-pixel' }) }
       const chat = /^\/api\/chats\/([^/]+)(\/messages)?$/.exec(url.pathname)
       if (chat && !chat[2]) reads.push(url.pathname)
-      if (chat && !chat[2]) return Response.json({ activity: work.get(chat[1]!) ?? [], ...(chat[1] === 'web-pixel' && { working: 'pixel' }), messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] })
+      if (chat && !chat[2]) return Response.json({ activity: work.get(chat[1]!) ?? [], ...(chat[1] === 'web-pixel' && !turnOver && { working: 'pixel' }), messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] })
       if (chat) {
         const { key, text, files = [], session, asks } = await req.json() as PostRequest
         writtenTo.push({ session, asks })

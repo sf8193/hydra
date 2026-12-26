@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdirSync, readdirSync, readlinkSync } from 'fs'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { AGY_API_KEY_FILE, AgyEngine, agySettings } from '../../engines/agy-engine.js'
@@ -320,6 +320,58 @@ test('the turn reports agy\'s own word: working or idle, the answer once it is o
   say('idle', true)
   expect(engine.turn(t, since)).toMatchObject({ confirmedComplete: false, live: 'idle', backgroundWork: true })
   expect(engine.usage({ ...t, sessionMetadata: { model: 'gemini-4-neon-high' } })).toEqual({ usedTokens: 0, contextWindow: 1_048_576, percent: 0 })
+})
+
+// Guards: a chat left "on it" after Interrupt, since agy runs no hook on Escape; and a turn that goes on, or a new one, read as over.
+test('a turn Escape ended reads as idle from agy\'s transcript, and is no answer', () => {
+  const t = { sessionId: 'turn-2', tmuxName: 'agy-turn-2' } as any
+  mkdirSync(agyStateDir(), { recursive: true })
+  const transcriptPath = join(configDir, 'canceled.jsonl')
+  const steps = (...more: object[]) => writeFileSync(transcriptPath, [{ type: 'USER_INPUT', created_at: '2026-11-21T04:55:17Z' }, ...more].map(s => JSON.stringify(s)).join('\n'))
+  const canceled = { type: 'PLANNER_RESPONSE', status: 'CANCELED', content: 'half an ans' }
+  const hookSaid = (agoMs: number) => { writeFileSync(agyStateFile('turn-2'), JSON.stringify({ conversationId: 'c', transcriptPath, live: 'working', backgroundWork: false })); const at = new Date(Date.now() - agoMs); utimesSync(agyStateFile('turn-2'), at, at) }
+  steps(canceled)
+  hookSaid(60_000)
+  expect(engine.turn(t, 0)).toMatchObject({ confirmedComplete: false, live: 'idle' })
+  expect(engine.turnEndedAt(t)).toBe(statSync(transcriptPath).mtimeMs)
+  hookSaid(-60_000)   // the model was called again after the canceled step
+  expect(engine.turn(t, 0).live).toBe('working')
+  hookSaid(60_000)
+  steps(canceled, { type: 'USER_INPUT', created_at: '2026-11-21T04:56:00Z' })
+  expect(engine.turn(t, 0).live).toBe('working')
+  // A command still running in the background keeps the interrupted session busy; its own message ends that.
+  const started = { type: 'GENERIC', status: 'RUNNING', content: 'Tool is running as a background task with task id: c/task-4\nTask Description: tests' }
+  steps(started, canceled)
+  expect(engine.turn(t, 0)).toMatchObject({ live: 'idle', backgroundWork: true })
+  const said = (content: string) => ({ type: 'SYSTEM_MESSAGE', content })
+  // Guards: a task reporting after the Escape read as the turn going on.
+  steps(started, canceled, said('Task id "c/task-4" finished with result:'))
+  expect(engine.turn(t, 0).live).toBe('idle')
+  const launched = { type: 'GENERIC', status: 'DONE', content: 'Created At: a\nCompleted At: b\nCreated the following subagent:\n{\n  "conversationId":  "sub-1"\n}' }
+  steps(launched, canceled)
+  expect(engine.turn(t, 0).backgroundWork).toBe(true)
+  steps(launched, said('sender=sub-1 priority=high content=done'), canceled)
+  expect(engine.turn(t, 0).backgroundWork).toBeUndefined()
+  // agy writes the time header twice on some launches, and can start several subagents in one.
+  const two = { ...launched, content: 'Created At: a\nCompleted At: b\nCreated At: a\nCompleted At: b\nCreated the following subagents:\n{"conversationId": "sub-1"}\n{"conversationId": "sub-2"}' }
+  steps(two, said('sender=sub-1 content=done'), said('sender=sub-20 content=done'), canceled)
+  expect(engine.turn(t, 0).backgroundWork).toBe(true)
+  steps({ ...launched, content: `the log says:\n${launched.content}` }, canceled)   // only quoted
+  expect(engine.turn(t, 0).backgroundWork).toBeUndefined()
+  // A start further back than the first read of the transcript.
+  steps(started, { type: 'GENERIC', content: 'x'.repeat(300 * 1024) }, canceled)
+  expect(engine.turn(t, 0).backgroundWork).toBe(true)
+  // An older restart line, a start step itself and a tool's output end nothing.
+  steps(said('background tasks have been stopped due to server restart'), started, { type: 'GENERIC', content: 'Task id "c/task-4" finished' }, canceled)
+  expect(engine.turn(t, 0).backgroundWork).toBe(true)
+  steps(started, said('sender=c/task-4 content=Background command is still running after 90s'), said('Task id "c/task-40" finished with result:'), canceled)
+  expect(engine.turn(t, 0).backgroundWork).toBe(true)
+  for (const end of ['Task id "c/task-4" finished with result:', 'Task id "c/task-4" was canceled with result:', 'sender=system [Notice] All your background tasks have been stopped due to server restart.']) {
+    steps(started, said(end), canceled)
+    expect(engine.turn(t, 0).backgroundWork).toBeUndefined()
+  }
+  steps({ ...started, status: 'DONE' }, canceled)   // a tool's output that only quotes the words
+  expect(engine.turn(t, 0).backgroundWork).toBeUndefined()
 })
 
 test('a resume continues the dead session\'s conversation, found in the dead session\'s record', async () => {
