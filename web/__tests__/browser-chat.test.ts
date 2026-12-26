@@ -245,4 +245,16 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await until(`!!document.querySelector('.peek')`)
     expect(await js(`!!document.querySelector('.peek input')`)).toBe(false)
   }, 20_000)
+
+  // Guards: two forks from two presses, a press that shows nothing while the fork is made, and the new chat not opening.
+  test('forks from a message once, says so while it runs, and opens the new chat', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    const button = `document.querySelector('.msgs .forkhere')`
+    await js(`${button}.click()`)
+    await until(`${button}?.textContent === 'Forking…' && ${button}.disabled`)
+    await js(`${button}.click()`)
+    await until(`location.hash === '#/s/web-pixel'`)
+    expect(h.fake.forks).toHaveLength(1)
+  }, 20_000)
 })

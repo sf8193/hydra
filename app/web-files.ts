@@ -6,12 +6,15 @@ import { imageType, MAX_FILES } from '../shared/web-files.js'
 
 export const isWrittenTo = (v: unknown): v is WrittenTo => typeof v === 'string' || typeof (v as { crashed?: unknown } | null)?.crashed === 'string'
 
+/** The ids of uploads one message or start may name. */
+export const isFileIds = (v: unknown): v is string[] => Array.isArray(v) && v.length <= MAX_FILES && v.every(f => typeof f === 'string')
+
 /** A page's message, or undefined for anything else: words, files, or both. */
 export async function postRequest(req: Request): Promise<PostRequest & { files: string[] } | undefined> {
   const body = await req.json().catch(() => undefined) as Partial<Record<keyof PostRequest, unknown>> | null | undefined
   const { key, text, files = [], session, asks, after } = body ?? {}
   if (typeof key !== 'string' || !key.trim() || typeof text !== 'string') return undefined
-  if (!Array.isArray(files) || files.length > MAX_FILES || !files.every(f => typeof f === 'string')) return undefined
+  if (!isFileIds(files)) return undefined
   if (session !== undefined && !isWrittenTo(session) || after !== undefined && typeof after !== 'string') return undefined
   if (asks !== undefined && !(Array.isArray(asks) && asks.every(a => typeof a === 'string'))) return undefined
   return text.trim() || files.length ? { key, text, files, session, asks, after } : undefined

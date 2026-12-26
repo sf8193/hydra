@@ -7,7 +7,7 @@ const CONTRACT=new URL('./contract.css',import.meta.url);
 /* Every pair the components draw: [front, behind, least contrast]. Text 4.5, marks and control edges 3. */
 const PAIRS=[
 ...['--surface-page','--surface-raised','--surface-sunken'].flatMap(b=>[['--text',b,4.5],['--text-muted',b,4.5]]),
-['--link','--surface-page',4.5],['--action-text','--action',4.5],['--focus','--surface-page',3],['--border-control','--surface-page',3],
+['--link','--surface-page',4.5],['--status-needs-you-edge','--surface-raised',4.5],...['--surface-page','--surface-raised','--surface-sunken'].map(b=>['--status-stuck',b,4.5]),['--action-text','--action',4.5],['--focus','--surface-page',3],['--border-control','--surface-page',3],
 ['--status-needs-you-text','--status-needs-you',4.5],['--status-stuck-text','--status-stuck-fill',4.5],
 ...['needs-you-edge','stuck','working','waiting','ended'].map(s=>['--status-'+s,'--surface-page',3]),
 ...['needs-you-edge','working','waiting'].map(s=>['--status-'+s,'--surface-sunken',3]),
@@ -17,7 +17,8 @@ const PAIRS=[
 /* Pairs that must not look alike: [a, b, least OKLab distance]. 0.02 is about the smallest step an eye can see. */
 const APART=[...['--status-','--frame-'].flatMap(p=>[['needs-you','stuck'],['needs-you','working'],['needs-you','waiting'],['stuck','working'],['stuck','waiting'],['working','waiting']].map(([a,b])=>[p+a,p+b,.1])),
 ['--status-needs-you','--status-stuck-fill',.05],['--status-needs-you','--surface-page',.08],['--status-stuck-fill','--surface-page',.08]];
-const FONTS=['Figtree','Geist Mono','Atkinson Hyperlegible Next','Atkinson Hyperlegible Mono','Instrument Sans','system-ui','sans-serif','serif','ui-monospace','monospace','ui-sans-serif','ui-serif'];
+/* Iowan Old Style and Georgia come with the system and are not shipped: a device without them takes the next font in the theme's list. */
+const FONTS=['Figtree','Geist Mono','Atkinson Hyperlegible Next','Atkinson Hyperlegible Mono','Instrument Sans','system-ui','sans-serif','serif','ui-monospace','monospace','ui-sans-serif','ui-serif','Iowan Old Style','Georgia'];
 
 const strip=s=>s.replace(/\/\*[\s\S]*?\*\//g,'');
 export function readContract(){

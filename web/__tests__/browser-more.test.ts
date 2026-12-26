@@ -28,7 +28,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await js(`(async () => { const c = document.createElement('canvas'); c.width = 900; c.height = 300; const d = new DataTransfer()
       d.items.add(new File([await new Promise(r => c.toBlob(r))], 'wide.png')); d.items.add(new File(['a,b'], 'costs.csv'))
       const i = document.querySelector('.clip input'); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })) })()`)
-    await until(`document.querySelector('.send .btn')?.disabled === false`)
+    await until(`document.querySelector('.send .btn')?.ariaDisabled === 'false'`)
     await click('.send .btn', 'Send')
     await until(`[...document.querySelectorAll('.m.mine .pic img')].at(-1)?.naturalWidth === 900`)
     await until(end)
@@ -46,7 +46,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await js(`(() => { const d = new DataTransfer(); d.items.add(new File(['x'], 'slow.txt')); const i = document.querySelector('.clip input'); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })) })()`)
     await chat('pixel')
     await chat('otter')
-    await until(`document.querySelector('.held')?.textContent.includes('slow.txt') && document.querySelector('.send .btn')?.disabled === false`)
+    await until(`document.querySelector('.held')?.textContent.includes('slow.txt') && document.querySelector('.send .btn')?.ariaDisabled === 'false'`)
     const paste = (html: string) => js(`(() => { const d = new DataTransfer(); d.setData('text/plain', 'copied.txt'); ${html} d.items.add(new File(['x'], 'copied.txt')); document.querySelector('textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })) })()`)
     await paste(`d.setData('text/html', '<b>cells</b>');`)
     expect(await js(`document.querySelectorAll('.held .file').length`)).toBe(1)
@@ -66,7 +66,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     expect(await js(rows)).toEqual([['again.txt', true], ['huge.bin', false]])
     await click('.held .btn', 'Try again')
     await click('.held button[aria-label="Remove huge.bin"]')
-    await until(`document.querySelector('.send .btn')?.disabled === false`)
+    await until(`document.querySelector('.send .btn')?.ariaDisabled === 'false'`)
     await click('.send .btn', 'Send')
     await until(`[...document.querySelectorAll('.m.mine a.file')].some(f => f.textContent === 'again.txt')`)
     expect(await js(`uploads`)).toBe(2)
@@ -107,11 +107,15 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await js(`(async () => { const d = new DataTransfer(), c = document.createElement('canvas')
       for (const name of ['a.png', 'b.png']) d.items.add(new File([await new Promise(r => c.toBlob(r))], name))
       const i = document.querySelector('.clip input'); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })) })()`)
-    await until(`document.querySelector('.send .btn')?.disabled === false`)
+    await until(`document.querySelector('.send .btn')?.ariaDisabled === 'false'`)
     await click('.send .btn', 'Send')
     await until(`!!document.querySelector('.m.mine [aria-label="Open a.png"]')`)
     await js(`document.querySelector('.m.mine [aria-label="Open a.png"]').click()`)
     await until(`document.querySelector('.large')?.open`)
+    // A phone has no arrow keys: both buttons show there.
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
+    expect(await js(`['.prev', '.next'].map(s => document.querySelector('.large ' + s).offsetWidth >= 44)`)).toEqual([true, true])
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
     await js(`document.querySelector('.large [aria-label="Copy image"]').focus()`)
     const shown = () => js(`document.querySelector('.large img').alt`)
     await press('ArrowRight', 39)
@@ -366,5 +370,152 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
       const r = button.getBoundingClientRect()
       return [r.top > dock.getBoundingClientRect().top, dock.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))]
     })()`)).toEqual([true, true])
+  }, 20_000)
+
+  // Guards: a file pasted into Home's box not going with the session it starts; and a start of a file alone, which hydra can't make, sent anyway.
+  test('starts a session with a pasted file, once it has words', async () => {
+    await fresh('#/home')
+    await until(`!!document.querySelector('.home .box')`)
+    await js(`(() => { const d = new DataTransfer(); d.items.add(new File(['x'], 'button.txt')); document.querySelector('.home .box').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })) })()`)
+    await until(`document.querySelector('.go .btn')?.ariaDisabled === 'false'`)
+    await click('.go .btn', 'Start')
+    await until(`document.querySelector('.home [role=alert]')?.textContent.includes('needs a task')`)
+    await js(`document.querySelector('.home .box').focus()`)
+    await cdp('Input.insertText', { text: 'why is this so big' })
+    await click('.go .btn', 'Start')
+    await until(`location.hash.startsWith('#/s/web-finch') && [...document.querySelectorAll('.m.mine a.file')].some(f => f.textContent === 'button.txt')`)
+  }, 20_000)
+
+  // Guards: an action in ⌘K shown with nothing typed or for a chat that has none, taking the keyboard nowhere, or restarting unasked.
+  test('does from ⌘K what its buttons do, and asks before a restart', async () => {
+    const command = async () => {
+      const k = { key: 'k', code: 'KeyK', modifiers: process.platform === 'darwin' ? 4 : 2, windowsVirtualKeyCode: 75 }
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...k })
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
+    }
+    const acts = `[...document.querySelectorAll('.finder li.do b')].map(e => e.textContent)`
+    const find = async (words: string) => {
+      // The page hears a close a moment late, and a press before that only closes again.
+      await Bun.sleep(200)
+      await command()
+      await until(`document.querySelector('.finder').open`)
+      await cdp('Input.insertText', { text: words })
+    }
+    const choose = async (name: string) => {
+      await until(`${acts}.includes(${JSON.stringify(name)})`)
+      await js(`[...document.querySelectorAll('.finder li.do')].find(e => e.querySelector('b').textContent === ${JSON.stringify(name)}).click()`)
+    }
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await command()
+    await until(`document.querySelectorAll('.finder li').length > 0`)
+    expect(await js(acts)).toEqual([])
+    await command()
+    // Ended sessions still being looked for: Enter runs no action that may be about to move down.
+    const sent = `document.querySelectorAll('.msgs .m.mine').length`
+    await js(`window.real = window.fetch; window.fetch = (u, o) => String(u).includes('/api/ended') ? new Promise(() => {}) : window.real(u, o)`)
+    const was = await js(sent)
+    await find('hand off')
+    await until(`${acts}.length > 0`)
+    await press('Enter', 13)
+    await Bun.sleep(300)
+    expect(await js(`[document.querySelector('.finder').open, ${sent}]`)).toEqual([true, was])
+    await command()
+    await js(`window.fetch = window.real`)
+    await find('hand off')
+    await choose('Hand off otter')
+    await until(`[...document.querySelectorAll('.msgs .m.mine')].at(-1)?.textContent.includes('handoff')`)
+    // Once the search is back, Enter runs an action as it would a session.
+    await find('new session')
+    await until(`${acts}.includes('New session')`)
+    await Bun.sleep(600)
+    await press('Enter', 13)
+    await until(`location.hash === '#/home' && document.activeElement === document.querySelector('main .box')`)
+    // No chat open, none of a chat's actions.
+    await find('hand off')
+    await Bun.sleep(200)
+    expect(await js(acts)).toEqual([])
+    await command()
+    await find('restart')
+    await choose('Restart hydra')
+    await until(`document.activeElement?.textContent === 'Cancel'`)
+    await js(`window.posted = []; const real = window.fetch; window.fetch = (u, o) => (window.posted.push(String(u)), real(u, o))`)
+    await press('Enter', 13)
+    await press('Enter', 13)
+    await Bun.sleep(300)
+    expect(await js(`window.posted.filter(u => u.includes('restart'))`)).toEqual([])
+    await open()
+  }, 30_000)
+
+  // Guards: Interrupt standing alone in the row, with no words for what it would interrupt, and either of the two outlasting the other.
+  test('says a session is at work wherever it offers Interrupt, and drops both at once', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    // A chat for the fake to read again.
+    await make('reply?thread=web-pixel')
+    // Working by the server's word alone: the session spoke last and no step is under way.
+    await js(`window.busy = 'pixel'; const real = window.fetch; window.fetch = async (u, o) => {
+      const r = await real(u, o)
+      if (!String(u).endsWith('/api/chats/web-pixel')) return r
+      return Response.json({ ...await r.json(), activity: [], working: window.busy, messages: [{ id: 'said', at: '2026-01-01T00:00:00Z', from: { who: 'session' }, text: 'Done with the first part.', files: [] }] })
+    }; location.hash = '#/s/web-pixel'`)
+    await until(`document.querySelector('.doing .step')?.textContent === 'pixel is on it' && !!document.querySelector('.interrupt')`)
+    await js(`window.alone = 0; new MutationObserver(() => { if (!!document.querySelector('.doing .waits') !== !!document.querySelector('.interrupt')) window.alone++ }).observe(document.body, { subtree: true, childList: true }); window.busy = undefined`)
+    await make('reread?thread=web-pixel')
+    await until(`!document.querySelector('.interrupt') && !document.querySelector('.doing .waits')`)
+    expect(await js('window.alone')).toBe(0)
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+  }, 20_000)
+
+  // Guards: a chosen look losing to the device's own, forgotten on reload, or drawn only after a first paint in the other one.
+  test('a forced look wins over the device\'s and survives a reload', async () => {
+    const dark = `matchMedia('(prefers-color-scheme: dark)').matches`, scheme = `getComputedStyle(document.documentElement).colorScheme`
+    await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
+    await cdp('Page.navigate', { url: `${h.fake.url}/#/settings` })
+    await until(`!!document.querySelector('[aria-label=Look]')`)
+    await js(`(() => { const s = document.querySelector('[aria-label=Look]'); s.value = 'dark'; s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    expect(await js(`[${dark}, ${scheme}]`)).toEqual([false, 'dark'])
+    await cdp('Page.reload')
+    // Already set when the body is first there, before the page's own script has drawn anything.
+    const early = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `new MutationObserver((_, o) => { if (document.body) { window.firstLook = document.documentElement.dataset.theme; o.disconnect() } }).observe(document, { childList: true, subtree: true })` })
+    await cdp('Page.reload')
+    await until(`!!document.querySelector('[aria-label=Look]')`)
+    expect(await js(`[window.firstLook, ${scheme}, document.querySelector('[aria-label=Look]').value]`)).toEqual(['dark', 'dark', 'dark'])
+    await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: early.identifier })
+    await js(`localStorage.removeItem('hydra.look')`)
+    await cdp('Emulation.setEmulatedMedia', { features: [] })
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+  }, 20_000)
+
+  // Guards: a PR's text loading a picture, a Re-check asking twice, or one GitHub did not answer wiping the last result.
+  test('a merge card draws the PR\'s text, and keeps its last check when GitHub does not answer', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await make('merge')
+    const card = `document.querySelector('.merge')`, button = `[...${card}.querySelectorAll('button')].find(b => /Re-check|Checking/.test(b.textContent))`
+    await until(`!!${card}`)
+    expect(await js(`[!!${card}.querySelector('.about h4'), !!${card}.querySelector('.about li a[rel="noreferrer noopener"]'), ${card}.querySelectorAll('img').length, ${card}.textContent.includes('Checked 4 min ago.')]`)).toEqual([true, true, 0, true])
+    // On a phone the whole description folds to two lines, and there is a button to read it.
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+    await until(`(() => { const about = ${card}.querySelector('.about'), line = parseFloat(getComputedStyle(about).lineHeight); return about.clientHeight <= 2 * line + 1 && about.scrollHeight > about.clientHeight && !!document.querySelector('.pin.long .unfold') })()`)
+    // With the keyboard up the one row still says the question, beside a Later button too.
+    expect(await js(`(() => { document.documentElement.dataset.keyboard = ''; const wide = document.querySelector('.pin h2').clientWidth; delete document.documentElement.dataset.keyboard; return wide > 100 })()`)).toBe(true)
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    await make('github-down')
+    await js(`(() => { const real = fetch; window.asked = 0; window.fetch = async (url, o) => { if (String(url).endsWith('/merge')) { window.asked++; await new Promise(r => setTimeout(r, 400)) } return real(url, o) } })()`)
+    await js(`${button}.click()`)
+    await until(`${button}.disabled && ${button}.textContent === 'Checking…'`)
+    await js(`${button}.click()`)
+    await until(`${card}.textContent.includes("Couldn't check with GitHub") && ${button}.textContent === 'Re-check'`)
+    expect(await js(`[window.asked, ${card}.textContent.includes('Checked 4 min ago.'), !!${card}.querySelector('.about h4')]`)).toEqual([1, true, true])
+    await make('github-down')
+    // Commits pushed since the session asked are said above the button, which then says "anyway".
+    await make('push')
+    await js(`${button}.click()`)
+    await until(`${card}.textContent.includes('New commits since otter asked.') && !!${card}.querySelector('a[href$="/compare/${'b'.repeat(40)}...${'a'.repeat(40)}"]') && ${card}.querySelector('.btn.pri').textContent.endsWith(' anyway')`)
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
   }, 20_000)
 })

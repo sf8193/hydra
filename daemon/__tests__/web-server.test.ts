@@ -1,13 +1,15 @@
 // The server behind the web page, over real HTTP on a free port.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { executeTool } from '../../app/bridge-dispatch.js'
 import { replyAuthor } from '../../app/party.js'
 import { chatOf } from '../../app/web-chat.js'
 import type { SessionChat } from '../../engines/engine-adapter.js'
-import { runHomeStatusAction } from '../../app/home-actions.js'
+import { runHomeSpawnAction, runHomeStatusAction } from '../../app/home-actions.js'
+import * as lifecycle from '../../app/session-lifecycle.js'
+import { filesOf } from '../../infra/web-files.js'
 import { webSends } from '../../app/web-sends.js'
 import { liveDeps, startWebServer, TURN_END_MS, withRealButtons } from '../../app/web-server.js'
 import { liveSettings } from '../../app/web-settings.js'
@@ -34,17 +36,18 @@ afterEach(() => { for (const stop of stops.splice(0)) stop() })
 /** What the served page is told is still starting. */
 const stillStarting = new Set<string>()
 let mainDown: number | undefined
-function serve(spawned: { threadId: string } | { error: string } = { threadId: thread }, off = false, onSpawn = () => {}) {
+function serve(spawned: { threadId: string } | { error: string } = { threadId: thread }, off = false, onSpawn = () => {}, spawn?: typeof runHomeSpawnAction) {
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
   const heard: InboundMessage[] = []
   web.onMessage(async msg => { heard.push(msg) })
   const server = startWebServer(web.page, 0, '<!doctype html>the page', {
     board: async () => { throw new Error('not asked') },
-    spawn: async () => { onSpawn(); return spawned },
+    spawn: spawn ?? (async () => { onSpawn(); return spawned }),
     isThreadId: id => web.isThreadId(id),
     chat: (_thread, pending) => ({ messages: [...pending.values()], notices: [], activity: [] }),
     takes: user => user === 'sam' && !off,
     decisions: async () => ({ calls: [], rules: [] }),
+    forkFrom: async () => ({ error: 'not asked' }),
     act: async () => undefined,
     endedTurns: () => [],
     alertsFile: '/unused',
@@ -582,4 +585,36 @@ test('a posted message is marked a command only when hydra answers it', async ()
   await post(`/api/chats/${thread}/messages`, { key: 'list', text: 'list sessions' })
   const read = await (await fetch(`${base}/api/chats/${thread}`)).json() as { messages: { text: string; command?: true }[] }
   expect(['!retry', 'list sessions'].map(t => !!read.messages.find(m => m.text === t)!.command)).toEqual([false, true])
+})
+
+// Guards: a file sent at Start not reaching the first prompt or the topic's message, or a repeat of the start making a second session.
+test('a start with a file puts it in the first prompt and under the topic, once for two of one key', async () => {
+  const prompts: string[] = []
+  let let_go = () => {}
+  const held = new Promise<void>(done => { let_go = done })
+  const spy = spyOn(lifecycle, 'doSpawnSession').mockImplementation((async (_topic: string, _chat: unknown, _message: unknown, opts: { promptPrefix: string }) => { prompts.push(opts.promptPrefix); await held; return { threadId: thread, sessionId: 'first', name: 'sage', url: '' } }) as any)
+  try {
+    const { base, post } = serve(undefined, false, undefined, runHomeSpawnAction)
+    const { id } = await (await fetch(`${base}/api/chats/new/files?name=a.txt`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: 'hello' })).json() as { id: string }
+    const start = { key: 'with-file', topic: 'look at this', files: [id] }
+    const first = post('/api/sessions', start)
+    while (!prompts.length) await Bun.sleep(5)
+    // Another start may not take the file while the first still runs.
+    expect((await post('/api/sessions', { ...start, key: 'another' })).status).toBe(422)
+    let_go()
+    expect(await (await first).json()).toEqual({ threadId: thread })
+    expect(await (await post('/api/sessions', start)).json()).toEqual({ threadId: thread })
+    expect(prompts).toHaveLength(1)
+    expect(readFileSync(/\[attachments: (.+?)\]/.exec(prompts[0]!)![1]!, 'utf8')).toBe('hello')
+    expect(filesOf(thread, 'task-first').map(f => f.name)).toEqual(['a.txt'])
+    expect((await post('/api/sessions', { key: 'gone', topic: 'x', files: ['not-there'] })).status).toBe(422)
+    expect((await post('/api/sessions', { key: 'bad', topic: 'x', files: [1] })).status).toBe(400)
+  } finally { spy.mockRestore() }
+})
+
+// Guards: a resumed session's model never asked about, its conversation read under the record that ended.
+test('a resumed session is asked which model it runs, with the one it was launched with', () => {
+  const asked: (string | undefined)[] = []
+  const chat = chatOf(thread, [{ ...record('a'), claudeSessionId: 'c', endedAt: at(1) }, { ...record('b'), claudeSessionId: 'c', model: 'm' }], () => ({ chat: () => null, otherModel: r => { asked.push(r.model); return { asked: 'm', running: 'n' } } }))
+  expect([asked, chat.otherModel]).toEqual([['m'], { asked: 'm', running: 'n' }])
 })

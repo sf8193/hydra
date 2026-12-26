@@ -118,11 +118,14 @@ export function sessionsOf(thread: string): ChatRecord[] {
   return [...own, ...main.map(r => ({ ...r, visitor: true as const })), ...others]
 }
 
+/** The id of that message, by which its files are kept too. */
+export const taskId = (sessionId: string): string => `task-${sessionId}`
+
 /** What the thread's first session was asked to do, as a message from whoever asked. A specialist's kickoff is nobody's words. */
 export function taskOf(thread: string): ChatMessage | undefined {
   const meta = threadRegistry.get(thread)
   const first = meta?.sessionHistory[0]
   if (!first?.initiator || first.kickoffHash !== undefined || (first.originType !== 'spawn' && first.originType !== 'fork')) return undefined
   const from: ChatMessage['from'] = operatorIds().includes(first.initiator) ? { who: 'operator' } : { who: 'other', name: first.initiator }
-  return { id: `task-${first.sessionId}`, at: new Date(first.startedAt).toISOString(), from, text: meta!.topic, files: [] }
+  return { id: taskId(first.sessionId), at: new Date(first.startedAt).toISOString(), from, text: meta!.topic, files: [] }
 }

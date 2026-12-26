@@ -1,6 +1,7 @@
 // The server behind the web page: the board, starting a session, writing to one, and live events. It listens on 127.0.0.1 only, on two
 // doors (web-door.ts says who comes in by each).
 
+import { MAX_FILES, NEW_CHAT } from '../shared/web-files.js'
 import { runPosts } from './protocol/run-posts.js'
 import type { PageLink } from '../gateways/gateway.js'
 import { gateway, DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
@@ -9,16 +10,16 @@ import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardResponse, ChatResponse, EndedResponse, PageEvent } from '../shared/web-api.js'
 import { CHAT_KEPT_DAYS, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
-import { named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
+import { areWaiting, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
 import { throughDoor, type RemoteDoor, type Visitor } from './web-door.js'
-import { fileResponse, postRequest, uploadTo } from './web-files.js'
+import { fileResponse, postRequest, uploadTo, isFileIds } from './web-files.js'
 import { homeBoardFor } from './dashboard.js'
 import { homeStatusAction } from '../infra/home-status.js'
 import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
 import type { BoardSession, HomeBoard } from '../shared/home-board.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
 import { endedSessions } from '../sessions/ended-sessions.js'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { DESTROY_RE, HEALTH_RE, LIST_RE, PEEK_RE, USAGE_RE, COMMANDS_RE, KILL_RE, RESTART_RE, RESUME_RE, THREAD_KILL_RE } from './command-patterns.js'
 import { RESPAWN_RE } from '../infra/recovery-selection.js'
 import { untilKilled } from './lifecycle/kill.js'
@@ -32,6 +33,7 @@ import { readQuiet } from '../infra/web-quiet.js'
 import { quietRoute } from './web-quiet.js'
 import { actOn, actRequest, cardLines, openCardsByThread } from './web-act.js'
 import { mergeAsks, mergeCards, prState } from './web-merge.js'
+import { askedHeads } from './web-merge-heads.js'
 import { changesSince, fleetNow } from './web-fleet.js'
 import { webSettings } from './web-settings.js'
 import { webBrief } from './web-brief.js'
@@ -45,6 +47,7 @@ import { ICON, MANIFEST, WORKER, withHydras } from '../web/build.js'
 import { panelOf, screenOf } from './web-panel.js'
 import { interruptTurn, workingIn } from './web-interrupt.js'
 import { keysRequest, typeKeys } from './session-keys.js'
+import { forkFrom } from './web-fork.js'
 import { boardThreads, chatState, crashedSessions, endedTurns, noteConversations, ownThreads, sessionsOf, startingSessions, taskOf, withInFlight } from './web-sessions.js'
 
 /** The most sessions the board reads; the rest are counted. */
@@ -94,12 +97,15 @@ export const liveDeps = {
       .map(s => ({ name: s.name, emoji: emojiOfName(s.name), description: s.description, thread: s.thread_id, endedAt: s.ended_at })),
   }),
   act: actOn,
+  forkFrom,
   /** `chat`: the page's read of a chat, which also holds sent messages no log has yet. */
   decisions: (chat: (thread: string) => ChatResponse) => decisionsOf(thread => chat(thread).messages),
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
   chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => {
     const read = withRunPosts(chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending), runPosts(thread))
-    return { ...read, notices: [...read.notices, ...cardLines(thread)], ...(chatState(thread) === 'ended' && { ended: true as const }) }
+    const record = threadRegistry.get(thread), from = record?.forkedFrom, name = record?.sessionHistory[0]?.originFrom
+    const origin = from && name ? [{ id: 'forked', at: new Date(0).toISOString(), text: `Forked from ${name}`, fork: { ...from, name } }] : []
+    return { ...read, notices: [...origin, ...read.notices, ...cardLines(thread)], ...(chatState(thread) === 'ended' && { ended: true as const }) }
   },
   /** Brings the chat's session back where it has to be before `text` can reach it; a string says why it can't be. */
   revive: async (thread: string, user: string, text: string): Promise<string | undefined> => {
@@ -137,9 +143,11 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine, pages: remote.pages, onScreen: pages.onScreen, lastHeard: pages.lastHeard }) } catch (err) {
     process.stderr.write(`daemon: web: no alerts: ${err instanceof Error ? err.message : err}\n`)
   }
+  const heads = askedHeads(join(dirname(deps.sentFile), 'web-merge-heads.json'), deps.board)
+  void heads.note()
   const tell = (event: PageEvent): void => {
     // A session getting stuck changes the board with no page open (the dashboard's status check).
-    if (event.type === 'board') void alerts?.look()
+    if (event.type === 'board') { void alerts?.look(); void heads.note() }
     pages.tell(event)
   }
   const unlisten = page.listen(tell)
@@ -167,6 +175,10 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const chatIn = (thread: string): ChatResponse => { const read = deps.chat(thread, sends.pending(thread)); return { ...read, messages: named(thread, read.messages) } }
   page.setChatReader(chatIn)
   const starts = oncePerKey<Awaited<ReturnType<typeof deps.spawn>>>(started => 'error' in started)
+  // A press keeps its key until it is answered, so one repeated after a lost connection gets the fork already made.
+  const forks = oncePerKey<Awaited<ReturnType<typeof deps.forkFrom>>>(forked => 'error' in forked)
+  /** The files of starts still running: they wait until one ends, and no second may take them. */
+  const taken = new Set<string>()
 
   async function answer(req: Request, who: Visitor): Promise<Response> {
     const { device, from } = who
@@ -219,8 +231,23 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       if (!body) return refuse(400, 'send {"key": "...", "topic": "..."}')
       const asked = startRequest(body.topic)
       if (typeof asked === 'string') return refuse(422, asked)
-      const started = await starts(body.key, () => deps.spawn(asked.topic, page.operator(), asked.picked))
+      const files = (body as Record<string, unknown>).files ?? []
+      if (!isFileIds(files)) return refuse(400, `"files" is up to ${MAX_FILES} ids of uploads`)
+      // Looked for inside the once: a repeat of a start that went gets its answer, though its files have moved.
+      const started = await starts(body.key, async () => {
+        if (!areWaiting(files) || files.some(f => taken.has(f))) return { error: 'a file is gone, or another start has it, which may have worked: check for it, or remove the file and attach it again' }
+        for (const f of files) taken.add(f)
+        try { return await deps.spawn(asked.topic, page.operator(), asked.picked, files) } finally { for (const f of files) taken.delete(f) }
+      })
       return 'error' in started ? refuse(422, started.error) : Response.json(started)
+    }
+    const fork = /^POST \/api\/chats\/([^/]+)\/fork$/.exec(route)
+    if (fork) {
+      const body = await fields(req, 'key', 'message')
+      if (!body) return refuse(400, 'send {"key": "...", "message": "..."}')
+      if (!deps.isThreadId(fork[1]!)) return refuse(404, `${fork[1]} is not a chat`)
+      const forked = await forks(`${fork[1]} ${body.message} ${body.key}`, () => deps.forkFrom(fork[1]!, body.message, page.operator()))
+      return 'error' in forked ? refuse(422, forked.error) : Response.json(forked)
     }
     const interrupt = /^POST \/api\/chats\/([^/]+)\/interrupt$/.exec(route)
     if (interrupt) {
@@ -246,12 +273,12 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (file) return deps.isThreadId(file[1]!) && fileResponse(file[1]!, file[2]!, Number(file[3])) || refuse(404, 'no such file')
     const to = uploadTo(req)
     if (to) {
-      if (!deps.isThreadId(to)) return refuse(404, `${to} is not a chat`)
+      if (to !== NEW_CHAT && !deps.isThreadId(to)) return refuse(404, `${to} is not a chat`)
       pruneWebFiles()
       return Response.json({ id: saveWaiting(new URL(req.url).searchParams.get('name') ?? '', new Uint8Array(await req.arrayBuffer())) })
     }
     const merges = /^GET \/api\/chats\/([^/]+)\/merge$/.exec(route)
-    if (merges) { const pr = new URL(req.url).searchParams.get('pr'); return Response.json({ merges: pr === null ? await mergeCards(merges[1]!, { board: deps.board }) : await prState(pr) }) }
+    if (merges) { const pr = new URL(req.url).searchParams.get('pr'); return Response.json({ merges: pr === null ? await mergeCards(merges[1]!, { board: deps.board, askedAt: heads.of }) : await prState(pr) }) }
     const act = /^POST \/api\/chats\/([^/]+)\/act$/.exec(route)
     if (act) {
       const body = actRequest(await req.json().catch(() => undefined))

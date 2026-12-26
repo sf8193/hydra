@@ -2,7 +2,7 @@ import { afterAll, beforeEach, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { agyContextTokens, agyError, agyState, agyStateDir, agyStateFile, agyTurn } from '../../engines/agy-session.js'
+import { agyContextTokens, agyError, agyOtherModel, agyState, agyStateDir, agyStateFile, agyTurn } from '../../engines/agy-session.js'
 
 // A transcript as agy writes it (the shape of a real one: a user input, a tool call, its result, the answer).
 const at = (s: number) => new Date(Date.UTC(2026, 10, 21, 4, 55, s)).toISOString().replace('.000Z', 'Z')
@@ -94,4 +94,12 @@ test('reads the quota error\'s time left from when it came, and quotes any other
   expect(agyError('RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 158h3m14s.', at)).toEqual({ usageOf: 'Antigravity', resetsAt: '2027-01-02T05:47:50.000Z' })
   expect(agyError('Individual quota reached.', at)).toEqual({ usageOf: 'Antigravity' })
   expect(agyError('model not found\nstack', at)).toEqual({ words: 'model not found' })
+})
+
+// Guards: a session on another model than asked with no word of it, or a warning on a helium under its key-mode name,
+// which is what agy 1.6.4's Stop hook reported for a launch with the flag.
+test('says which model runs only when it is not the one asked for', () => {
+  expect(agyOtherModel('gemini-helium-high', 'gemini-4-neon-high')).toEqual({ asked: 'gemini-helium-high', running: 'gemini-4-neon-high' })
+  expect(agyOtherModel('gemini-helium-high', 'gemini-api://gemini-helium')).toBeUndefined()
+  expect(agyOtherModel('gemini-api://gemini-helium', 'gemini-api://gemini-helium')).toBeUndefined()
 })

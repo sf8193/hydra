@@ -1,0 +1,26 @@
+/* Warm: obsidian and brass at night, paper and terracotta by day. The serif is for what is read first: titles, headings, the open question. */
+:root{
+--surface-page:light-dark(#f6f4ef,#11100e);
+--surface-frame:light-dark(#ece8df,#0c0b09);
+--text:light-dark(#1c1a17,#eae5dc);
+--status-needs-you:light-dark(#e5a93c,#dfa948);
+--status-stuck:light-dark(#b01a2b,#f0806a);
+--status-working:light-dark(#3d6c9e,#86aad2);
+--status-waiting:light-dark(#7a7265,#8f887d);
+
+--surface-raised:light-dark(#fcfbf8,#1a1815);
+--surface-sunken:light-dark(#e9e4da,#1d1b17);
+--text-muted:light-dark(#6a6358,#8f887d);
+--link:light-dark(#a04e13,#e7c88a);
+--status-needs-you-edge:light-dark(#a85616,#dfa948);
+--status-needs-you-text:light-dark(#261804,#1f1503);
+--status-stuck-fill:light-dark(#f3bdb0,#5c231a);
+--status-stuck-text:light-dark(#551009,#ffd8ce);
+--frame-selected:light-dark(#fcfbf8,#24211c);
+--font-display:ui-serif,'Iowan Old Style',Georgia,serif;
+--font-mono:'Geist Mono',ui-monospace,monospace;
+--radius:12px;
+--shadow-raised:0 6px 20px light-dark(#1c1a1712,#0000006b);
+--glass:24%;
+--glass-blur:24px;
+}

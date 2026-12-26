@@ -17,6 +17,6 @@ export function Cards({ cards, asks, outbox, tap, lettersFor }: { /** The chat w
     {(asks.length !== 1 || asks[0] !== c.question) && <p class="sm">{c.question}</p>}
     {c.context && <p class="sm">{c.context}</p>}
     <div class="acts">{c.options.map(o => <button key={o.choice} class={o.pick ? 'btn pri' : 'btn'} title={o.pick ? "The session's pick" : undefined}
-      aria-keyshortcuts={lettered && !n ? o.choice : undefined} onClick={() => answer(c, o.choice)}>{lettered && !n && <kbd aria-hidden="true">{o.choice}</kbd>}{o.label}{o.pick && <span class="vh"> (the session's pick)</span>}</button>)}</div>
+      aria-keyshortcuts={lettered && !n ? o.choice : undefined} onClick={() => answer(c, o.choice)}>{lettered && !n && <kbd aria-hidden="true">{o.choice}</kbd>}<span>{o.label}</span>{o.pick && <><span class="pick" aria-hidden="true">pick</span><span class="vh"> (the session's pick)</span></>}</button>)}</div>
   </div>)}</>
 }

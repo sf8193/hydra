@@ -75,7 +75,7 @@ export function oncePerKey<T>(forget: (answer: T) => boolean) {
     // Nothing is awaited between the read and the write, so two of one key cannot both run.
     let answer = runs.get(key)
     if (!answer) runs.set(key, answer = run())
-    const got = await answer
+    const got = await answer.catch(err => { runs.delete(key); throw err })
     if (forget(got)) runs.delete(key)
     return got
   }
