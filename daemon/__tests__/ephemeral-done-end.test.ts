@@ -77,11 +77,22 @@ const specialist = (threadId: string) => {
   return name
 }
 
-/** The session posts `text` to its thread with the reply tool, as its bridge would. */
-async function post(info: SessionInfo, text: string) {
-  const conn = { sessionId: info.sessionId, socket: { destroyed: false, write: () => true } } as any
-  bridgeServerTest!.handleBridgeMessage(conn, JSON.stringify({ type: 'tool_call', id: `tc-${++n}`, name: 'reply', args: { chat_id: info.threadId, text } }))
-  await sleep(50)   // the reply's hooks run after the tool's promise
+/** The session posts `text` to its thread with the reply tool, as its bridge would; returns any DONE_POLL_MS callback it registered. */
+async function post(info: SessionInfo, text: string): Promise<(() => void) | undefined> {
+  const real = globalThis.setInterval
+  let poll: (() => void) | undefined
+  const spy = spyOn(globalThis, 'setInterval').mockImplementation(((fn: () => void, ms?: number, ...args: unknown[]) => {
+    if (ms === DONE_POLL_MS) poll = fn
+    return real(fn, ms, ...(args as []))
+  }) as typeof setInterval)
+  try {
+    const conn = { sessionId: info.sessionId, socket: { destroyed: false, write: () => true } } as any
+    bridgeServerTest!.handleBridgeMessage(conn, JSON.stringify({ type: 'tool_call', id: `tc-${++n}`, name: 'reply', args: { chat_id: info.threadId, text } }))
+    await sleep(50)   // the reply's hooks run after the tool's promise
+    return poll
+  } finally {
+    spy.mockRestore()
+  }
 }
 
 beforeEach(() => {
@@ -159,26 +170,23 @@ describe('a delivery to an idle ephemeral specialist is answered before the sess
     expect(await deliverToTarget({ to: name }, 'please post this note', { initiator: 'tester' })).toMatchObject({ ok: true, sessionId: info.sessionId })
     expect(written.some(l => l.includes('please post this note'))).toBe(true)
     // It answers the notice alone with [done]; its turn goes on (the message is handed to it after the tool call).
-    const pollSpy = spyOn(globalThis, 'setInterval')
-    try {
-      await post(info, 'Restarted. Nothing new.\n[done]')
-      expect(pollSpy.mock.calls.some(c => c[1] === DONE_POLL_MS)).toBe(true)
-    } finally { pollSpy.mockRestore() }
+    const poll = await post(info, 'Restarted. Nothing new.\n[done]')
+    expect(poll).toBeDefined()
     expect(_endingForTesting().has(info.sessionId)).toBe(true)
-    t += DONE_GRACE_MS + DONE_POLL_MS   // past the old 2 s timer
+    t += DONE_GRACE_MS + DONE_POLL_MS
     setSystemTime(t)
-    checkDoneEnd(info.sessionId)
+    poll!()
     expect(stopped).not.toContain(info.sessionId)
     expect(registry.get(info.sessionId)).toBeDefined()
     // It answers the message and its turn ends: wait the full grace before ending.
     turn.live = 'idle'; turn.liveSince = t
     t += DONE_GRACE_MS - 1
     setSystemTime(t)
-    checkDoneEnd(info.sessionId)
+    poll!()
     expect(stopped).not.toContain(info.sessionId)
     t += 1
     setSystemTime(t)
-    checkDoneEnd(info.sessionId)
+    poll!()
     expect(stopped).toContain(info.sessionId)
     expect(_endingForTesting().has(info.sessionId)).toBe(false)
   }, 20_000)
@@ -188,7 +196,8 @@ describe('a delivery to an idle ephemeral specialist is answered before the sess
     setSystemTime(t)
     const { info, turn } = occupy('ed-thread-late', { ephemeral: true, turn: { live: 'working', liveSince: t } })
     const name = specialist('ed-thread-late')
-    await post(info, '[done]')
+    const poll = await post(info, '[done]')
+    expect(poll).toBeDefined()
     expect(_endingForTesting().has(info.sessionId)).toBe(true)
     turn.live = 'idle'; turn.liveSince = t
     t += 500
@@ -197,17 +206,17 @@ describe('a delivery to an idle ephemeral specialist is answered before the sess
     expect(_endingForTesting().get(info.sessionId)?.lastWrittenAt).toBe(t)
     t += DONE_GRACE_MS + DONE_POLL_MS
     setSystemTime(t)
-    checkDoneEnd(info.sessionId)
+    poll!()
     // Its status still reads the idle from before the message: that idle does not count.
     expect(stopped).not.toContain(info.sessionId)
     turn.liveSince = t
     t += DONE_GRACE_MS - 1
     setSystemTime(t)
-    checkDoneEnd(info.sessionId)
+    poll!()
     expect(stopped).not.toContain(info.sessionId)
     t += 1
     setSystemTime(t)
-    checkDoneEnd(info.sessionId)
+    poll!()
     expect(stopped).toContain(info.sessionId)
   }, 20_000)
 })
@@ -221,11 +230,12 @@ describe('a fresh session ends on [done] only after it has read the messages hel
     transport.settleThenFlush(info.sessionId, () => turn.live === 'idle', 30_000, 20)
     expect(transport.writeOrQueue(info.sessionId, { type: 'notification', content: 'held for the first idle' })).toBe('queued')
     // The kickoff turn ends with [done]: the held message has not been written yet.
-    await post(info, 'Kickoff read.\n[done]')
+    const poll = await post(info, 'Kickoff read.\n[done]')
+    expect(poll).toBeDefined()
     expect(_endingForTesting().has(info.sessionId)).toBe(true)
-    t += DONE_GRACE_MS + DONE_POLL_MS   // past the old 2 s timer
+    t += DONE_GRACE_MS + DONE_POLL_MS
     setSystemTime(t)
-    checkDoneEnd(info.sessionId)
+    poll!()
     expect(stopped).not.toContain(info.sessionId)
     expect(written.some(l => l.includes('held for the first idle'))).toBe(false)
     // The kickoff turn ends: the held message is written, and the idle before it does not count.
@@ -235,17 +245,17 @@ describe('a fresh session ends on [done] only after it has read the messages hel
     expect(_endingForTesting().get(info.sessionId)?.lastWrittenAt).toBe(t)
     t += DONE_GRACE_MS + DONE_POLL_MS
     setSystemTime(t)
-    checkDoneEnd(info.sessionId)
+    poll!()
     expect(stopped).not.toContain(info.sessionId)
     // It answers the message and goes idle again: wait the full grace before ending.
     turn.liveSince = t
     t += DONE_GRACE_MS - 1
     setSystemTime(t)
-    checkDoneEnd(info.sessionId)
+    poll!()
     expect(stopped).not.toContain(info.sessionId)
     t += 1
     setSystemTime(t)
-    checkDoneEnd(info.sessionId)
+    poll!()
     expect(stopped).toContain(info.sessionId)
   }, 20_000)
 })

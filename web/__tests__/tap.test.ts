@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { startFake } from '../../scripts/web-fake.js'
+import { UNDO_MS, WAITING_MS } from '../outbox.js'
 
 const chrome = [process.env.CHROME, '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && existsSync(p))
 if (!chrome && process.env.CI) throw new Error('no Chrome found: set CHROME')
@@ -47,13 +48,13 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
       const _held = new Map();
       let _nextId = 1_000_000;
       window.setTimeout = (fn, ms, ...a) => {
-        if (ms >= 2500 && ms <= 3000) { const id = _nextId++; _held.set(id, () => fn(...a)); return id }
+        if (ms >= ${UNDO_MS - 500} && ms <= ${UNDO_MS}) { const id = _nextId++; _held.set(id, () => fn(...a)); return id }
         return _st(fn, ms, ...a);
       };
       window.clearTimeout = (id) => { if (_held.delete(id)) return; return _ct(id) };
       window.__heldCount = () => _held.size;
       window.__flushHeld = () => { const fns = [..._held.values()]; _held.clear(); for (const fn of fns) fn() };
-      const _si = window.setInterval; window.setInterval = (fn, ms, ...a) => _si(fn, ms === 5000 ? 150 : ms, ...a);
+      const _si = window.setInterval; window.setInterval = (fn, ms, ...a) => _si(fn, ms === ${WAITING_MS} ? 150 : ms, ...a);
     ` })
   }, 30_000)
   afterAll(async () => { browser?.kill(); await browser?.exited; fake?.stop(); rmSync(profile, { recursive: true, force: true }) })
@@ -62,6 +63,7 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
   test('Undo sends nothing', async () => {
     await ask()
     await js(`${button('Wait until Monday')}.click()`)
+    await until(`window.__heldCount() > 0`)
     await until(button('Undo'))
     await js(`${button('Undo')}.click()`)
     await js(`window.__flushHeld()`)

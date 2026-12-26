@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { startFake } from '../../scripts/web-fake.js'
+import { WAITING_MS } from '../outbox.js'
 import { hydraAt, placeOf } from '../hydra.js'
 import { keep } from '../stored.js'
 
@@ -80,7 +81,7 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
     await cdp('Network.enable')
     await cdp('Page.enable')
     // Shorten the 5 s outbox retry interval so the held-message test doesn't sleep 5 s waiting for the retry tick.
-    await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `const _si = window.setInterval; window.setInterval = (f, ms, ...a) => _si(f, ms === 5000 ? 150 : ms, ...a)` })
+    await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `const _si = window.setInterval; window.setInterval = (f, ms, ...a) => _si(f, ms === ${WAITING_MS} ? 150 : ms, ...a)` })
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
   }, 30_000)
   afterAll(async () => {

@@ -24,7 +24,7 @@ fi
 # (e.g. a spawned session leaks HYDRA_MODEL into model-name assertions). Keep explicit test opt-in knobs.
 for _v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
   case "$_v" in
-    HYDRA_TEST_*|HYDRA_LIVE_*|HYDRA_*_E2E|HYDRA_*_E2E_*|HYDRA_REAL_*) ;;
+    HYDRA_TEST_*|HYDRA_LIVE_*|HYDRA_*_E2E|HYDRA_*_E2E_*|HYDRA_REAL_*|HYDRA_OMP_BIN|HYDRA_AGY_BIN|HYDRA_CODEX_BIN) ;;
     HYDRA_*|DAEMON_SOCK|CHAT_PLATFORM|CLAUDE_CODE_PLUGIN_DIRS|DISCORD_*|SLACK_*|SPAWN_CWD|DEFAULT_SESSION*) unset "$_v" ;;
   esac
 done
@@ -42,6 +42,14 @@ unset CLAUDE_CODE_OAUTH_TOKEN HYDRA_FALLBACK_OAUTH_TOKEN
 # /tmp keeps Unix socket paths well below macOS's ~104-char limit. If HYDRA_TEST_STATE_DIR is set, keep
 # the caller's TMPDIR so testStateDirRefusal still recognizes that override.
 uid=$(id -u)
+# Sweep /tmp/ht-* leftovers older than a day (e.g. from kill -9), stopping each exact tmux socket first.
+for stale in $(find /tmp/ -maxdepth 1 -type d -name 'ht-*' -mtime +0 2>/dev/null); do
+  [ -S "$stale/t/tmux-$uid/default" ] && tmux -S "$stale/t/tmux-$uid/default" kill-server 2>/dev/null || true
+  for sock in "$stale"/hydra-test-*/tmux/tmux-"$uid"/default; do
+    [ -S "$sock" ] && tmux -S "$sock" kill-server 2>/dev/null || true
+  done
+  rm -rf "$stale"
+done
 run_tmp=""
 if [ -z "${HYDRA_TEST_STATE_DIR:-}" ]; then
   run_tmp=$(mktemp -d /tmp/ht-XXXXXX) || exit 1

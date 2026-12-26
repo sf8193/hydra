@@ -1,4 +1,3 @@
-// Split from web/__tests__/browser.test.ts (pure move; own Chrome and fake server).
 import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 

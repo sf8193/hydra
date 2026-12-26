@@ -1,6 +1,6 @@
 // Shared Chrome + fake-server harness for the split web/__tests__/browser-*.test.ts files.
 // Each file calling describeBrowser() spawns its own headless Chrome, profile dir, and fake server on a random port.
-import { afterAll, beforeAll, describe } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect } from 'bun:test'
 import { existsSync, mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -130,6 +130,9 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
       await open()
     }, 30_000)
+    afterEach(() => {
+      expect(thrown.splice(0)).toEqual([])
+    })
     afterAll(async () => {
       socket?.close()
       browser?.kill()

@@ -1,4 +1,3 @@
-// Split from home-tree.test.ts so the 600-forest Slack fuzz runs in parallel with the rest of home-tree's fuzzing.
 import { describe, expect, test } from 'bun:test'
 import { LONG_IDLE_MS } from '../../shared/home-board.js'
 import { NOW, row } from './fixtures/rollup-board.js'

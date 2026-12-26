@@ -9,7 +9,7 @@ import { chatOf } from '../../app/web-chat.js'
 import type { SessionChat } from '../../engines/engine-adapter.js'
 import { runHomeStatusAction } from '../../app/home-actions.js'
 import { webSends } from '../../app/web-sends.js'
-import { liveDeps, startWebServer, withRealButtons } from '../../app/web-server.js'
+import { liveDeps, startWebServer, TURN_END_MS, withRealButtons } from '../../app/web-server.js'
 import { liveSettings } from '../../app/web-settings.js'
 import { boardThreads, endedTurns, sessionsOf, ownThreads, startingSessions, taskOf } from '../../app/web-sessions.js'
 import { claudeConfigDir } from '../../shared/constants.js'
@@ -445,7 +445,7 @@ function serveWithTick() {
   const real = globalThis.setInterval
   let tick: (() => void) | undefined
   const spy = spyOn(globalThis, 'setInterval').mockImplementation(((fn: () => void, ms?: number, ...args: unknown[]) => {
-    if (ms === 2_000) {
+    if (ms === TURN_END_MS) {
       tick = fn
       const dummy = { unref() {} } as unknown as ReturnType<typeof setInterval>
       return dummy
