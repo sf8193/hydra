@@ -6,7 +6,7 @@ import { join } from 'path'
 import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { HYDRA_TOML, isTable, type Doc } from '../config/toml-doc.js'
 import type { LoadEnv } from '../config/types.js'
-import { HYDRA_NAME_RE } from '../shared/constants.js'
+import { isHydraName } from '../shared/constants.js'
 import type { ComputersRequest } from '../shared/web-settings.js'
 import { withHydraTomlLock, writeIfUnchanged } from './append.js'
 import { atomicWriteFileSync } from './atomic-write.js'
@@ -53,7 +53,7 @@ export function changeComputers(stateDir: string, env: LoadEnv, change: Computer
     const had = computersIn(doc)
     const name = 'add' in change ? change.add.name : Object.keys(had).find(n => had[n] === change.remove)
     if (name === undefined) return 'there is no computer at that address'
-    if (!HYDRA_NAME_RE.test(name)) return 'a name is 1 to 20 letters, digits, spaces or dashes'
+    if (!isHydraName(name)) return 'a name is 1 to 20 letters, digits, spaces or dashes'
     if ('add' in change && Object.keys(had).some(n => n.toLowerCase() === name.toLowerCase())) return `there is already a computer called ${name}`
     const want: Doc = { ...had }
     if ('add' in change) want[name] = change.add.address; else delete want[name]

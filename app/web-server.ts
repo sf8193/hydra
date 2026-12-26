@@ -220,7 +220,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     }
   }
   const unlisten = page.listen(tell)
-  const settings = webSettings(remote?.hydras ?? {}, remote?.machine ?? (async () => undefined))
+  const settings = webSettings(remote?.hydras, remote?.machine ?? (async () => undefined))
   pruneWebFiles()
   const noting = setInterval(noteConversations, NOTE_CONVERSATIONS_MS)
   const turns = new Map<string, number>()

@@ -1,6 +1,7 @@
 // Settings: the computers in the switch and this phone's alerts (the page's own hydra), and the model and restart of the one on screen.
 
 import { useEffect, useState } from 'preact/hooks'
+import { nowMs } from '../shared/clock.js'
 import type { ComputersRequest, SettingsResponse } from '../shared/web-settings.js'
 import { HOME, useHydra, type Hydra } from './hydra.js'
 import type { useAlerts } from './alerts.js'
@@ -27,19 +28,23 @@ function useSettings(hydra: Hydra) {
   }
   useEffect(() => {
     if (restarting === undefined) return
-    const started = Date.now()
+    const started = nowMs()
+    /** The old run still answered the last time it was asked. */
+    let old = false
     const again = setInterval(() => read().then(d => {
       // A new start time is the new run. The page it serves may differ, so it is loaded again.
       if (d.since !== restarting) location.reload()
-    }).catch(() => {}).finally(() => {
-      if (Date.now() - started > RESTART_MS) { setRestarting(undefined); setError("It hasn't come back. Check it on its computer.") }
+      old = true
+    }, () => { old = false }).finally(() => {
+      if (nowMs() - started > RESTART_MS) { setRestarting(undefined); setError(old ? 'It did not restart. Its log says why.' : "It hasn't come back. Check it on its computer.") }
     }), ASK_MS)
     return () => clearInterval(again)
   }, [restarting])
   return { data, error, post, restart, restarting: restarting !== undefined }
 }
 
-function Computers({ own }: { own: ReturnType<typeof useSettings> }) {
+/** `here`: the screen is the page's own hydra, so its Restart is below. */
+function Computers({ own, here }: { own: ReturnType<typeof useSettings>; here: boolean }) {
   const [name, setName] = useState(''), [address, setAddress] = useState('')
   const [added, setAdded] = useState<string>(), [removing, setRemoving] = useState<string>()
   const data = own.data!
@@ -60,7 +65,8 @@ function Computers({ own }: { own: ReturnType<typeof useSettings> }) {
     </form>
     {added && <><p>Now, on {added}: put these in its hydra.toml and restart it.</p><pre class="sm">{lines}</pre>
       <p>Then send it this computer's alert key, with its web hydra stopped:</p><pre class="sm">hydra web key | ssh {'<'}{added}{'>'} hydra web key --set</pre></>}
-    {data.restartNeeded && <div class="line2"><span role="status">{own.restarting ? 'Restarting…' : 'The switch changes after a restart.'}</span>{!own.restarting && <button class="btn" onClick={() => void own.restart()}>Restart</button>}</div>}
+    {!data.login && data.computers.length > 0 && <p role="status">The switch needs tailscale_login in hydra.toml.</p>}
+    {data.restartNeeded && <p role="status">The switch changes after a restart{here ? ', below' : ` of ${HOME.name}, from its settings`}.</p>}
     <p class="mute sm">Who may come in is set in hydra.toml, not here. Login: {data.login ?? 'none'}. Devices: {data.devices.join(', ') || 'none'}.</p>
   </section>
 }
@@ -86,7 +92,7 @@ export function Settings({ alerts, on, working }: { alerts: ReturnType<typeof us
   const [asked, setAsked] = useState(false)
   const data = shown.data
   return <div class="page settings">
-    {home.data ? <Computers own={home} /> : home.error && <p class="failed sm" role="alert">{home.error}</p>}
+    {home.data ? <Computers own={home} here={hydra.home} /> : home.error && <p class="failed sm" role="alert">{home.error}</p>}
     <Alerts phone={alerts} on={on} />
     {shown.error && <p class="failed sm" role="alert">{!hydra.home && `${hydra.name}: `}{shown.error}</p>}
     {!data ? <p class="mute" role="status">{shown.error ? '' : 'Reading…'}</p> : <>
@@ -98,7 +104,7 @@ export function Settings({ alerts, on, working }: { alerts: ReturnType<typeof us
       </section>
       <section><h2>{hydra.home ? 'Hydra' : `Hydra on ${hydra.name}`}</h2>
         <p>{data.version ? `Version ${data.version}, running` : 'Running'} since {new Date(data.since).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.
-          {data.watched !== undefined && ` The background check is ${data.watched ? 'on' : 'off'}.`}</p>
+          {` The background check is ${data.watched ? 'on' : 'off'}.`}</p>
         <div class="line2">{shown.restarting ? <span role="status">Restarting… this page loads again when it is back.</span>
           : asked ? <><span>{working === 1 ? '1 session is' : `${working} sessions are`} working. Restart?</span><button class="btn pri" onClick={() => { setAsked(false); void shown.restart() }}>Yes, restart</button><button class="btn" onClick={() => setAsked(false)}>Cancel</button></>
           : <button class="btn" onClick={() => setAsked(true)}>Restart</button>}</div>

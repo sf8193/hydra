@@ -10,10 +10,9 @@ export type SettingsResponse = {
   here?: string; devices: readonly string[]; login?: string
   /** What a spawn that names no model starts on. */
   model: { now: string; choices: string[] }
-  /** The commit this run started from, when it started (ms), and whether the background check is installed (macOS only). */
-  version?: string; since: number; watched?: boolean
+  /** The commit this run started from, when it started (ms), and whether the background check is loaded. */
+  version?: string; since: number; watched: boolean
 }
-/** POST /api/settings/computers, answered with `{}` or `{ error }`. */
+/** POST /api/settings/model takes `{ model }`, one of `model.choices`.
+ * POST /api/settings/computers, answered with `{}` or `{ error }`. */
 export type ComputersRequest = { add: { name: string; address: string } } | { remove: string }
-/** POST /api/settings/model: one of `model.choices`. */
-export type ModelRequest = { model: string }

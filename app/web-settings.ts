@@ -1,18 +1,14 @@
 // The settings screen's requests. It changes two named settings and restarts hydra; who may come in has no request here.
 
-import { existsSync } from 'fs'
 import { join } from 'path'
 import { ENV_FILE, PLATFORM, STATE_DIR } from '../infra/config.js'
 import { currentHydraConfig, hydraLoadEnv, reloadHydraConfig } from '../infra/hydra-config.js'
-import { plistPath } from '../infra/launch-agents.js'
+import { watchdogLoaded } from '../infra/watchdog-loaded.js'
 import { changeComputers, writeSpawnModel } from '../infra/web-settings.js'
 import { nowMs } from '../shared/clock.js'
-import { spawnModel } from '../shared/constants.js'
-import { ENGINE_PROFILES } from '../shared/engines/index.js'
+import { ENGINE_ALIAS_KEYS, spawnModel } from '../shared/constants.js'
 import type { ComputersRequest, SettingsResponse } from '../shared/web-settings.js'
 import { restartInBackground, restartRefusal } from './commands/global.js'
-
-const MODELS = [ENGINE_PROFILES.claude, ENGINE_PROFILES.codex, ENGINE_PROFILES.agy].flatMap(e => Object.keys(e.aliases))
 
 const refuse = (status: number, error: string): Response => Response.json({ error }, { status })
 const text = (v: unknown): v is string => typeof v === 'string' && !!v.trim()
@@ -31,8 +27,8 @@ export const liveSettings = {
   restart: () => restartInBackground(),
 }
 
-/** Made at boot, so the version is the one running. `built`: the computers the page was built with. */
-export function webSettings(built: Readonly<Record<string, string>>, machine: () => Promise<string | undefined>, deps: typeof liveSettings = liveSettings) {
+/** Made at boot, so the version is the one running. `built`: the computers the page was built with; undefined where it shows none. */
+export function webSettings(built: Readonly<Record<string, string>> | undefined, machine: () => Promise<string | undefined>, deps: typeof liveSettings = liveSettings) {
   const since = nowMs() - Math.round(process.uptime() * 1000)
   const git = Bun.spawnSync(['git', '-C', join(import.meta.dir, '..'), 'rev-parse', '--short', 'HEAD'])
   const version = git.success ? git.stdout.toString().trim() : undefined
@@ -41,10 +37,10 @@ export function webSettings(built: Readonly<Record<string, string>>, machine: ()
     const config = currentHydraConfig(), name = await machine()
     return {
       computers: Object.entries(config.hydras ?? {}).map(([name, address]) => ({ name, address })),
-      restartNeeded: !Bun.deepEquals({ ...config.hydras }, { ...built }),
+      restartNeeded: !!built && !Bun.deepEquals({ ...config.hydras }, { ...built }),
       ...(name && { here: `https://${name}` }), devices: config.tailscaleDevices ?? [], ...(config.tailscaleLogin && { login: config.tailscaleLogin }),
-      model: { now: spawnModel(), choices: MODELS },
-      ...(version && { version }), since, ...(process.platform === 'darwin' && { watched: existsSync(plistPath(PLATFORM)) }),
+      model: { now: spawnModel(), choices: [...ENGINE_ALIAS_KEYS] },
+      ...(version && { version }), since, watched: watchdogLoaded(PLATFORM),
     }
   }
 
@@ -62,7 +58,7 @@ export function webSettings(built: Readonly<Record<string, string>>, machine: ()
     }
     if (route === 'POST /api/settings/model') {
       const model = (body as { model?: unknown } | undefined)?.model
-      if (typeof model !== 'string' || !MODELS.includes(model)) return refuse(400, 'send one of the models listed')
+      if (typeof model !== 'string' || !ENGINE_ALIAS_KEYS.includes(model)) return refuse(400, 'send one of the models listed')
       deps.setModel(model)
       return Response.json({})
     }
