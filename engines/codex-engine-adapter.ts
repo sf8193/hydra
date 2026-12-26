@@ -3,6 +3,8 @@
 // Codex engine adapter — wraps the CodexEngine (app-server + unix socket)
 // and the disposable tmux TUI.
 
+import { filesOf } from '../infra/web-files.js'
+import { messageIdLine } from './codex-chat.js'
 import { engineCommand } from './engine-program.js'
 import { execFile, execFileSync } from 'child_process'
 import { promisify } from 'util'
@@ -263,6 +265,8 @@ export class CodexEngineAdapter implements EngineAdapter {
     if (reply) deliveryText += `\n\n[${reply}]`
     const downloadedFiles = meta?.downloaded_files
     if (downloadedFiles) deliveryText += `\n\n[attachments: ${downloadedFiles}]`
+    // A rollout keeps no id of hydra's, and the web chat finds a message's files by it. Only there: elsewhere no message has any.
+    if (meta?.chat_id && meta.message_id && filesOf(meta.chat_id, meta.message_id).length) deliveryText += messageIdLine(meta.message_id)
 
     if (mode === 'next-turn') {
       const accepted = this.engine.queueTurn(info.sessionId, deliveryText)

@@ -29,19 +29,23 @@ const KICKOFF = '<hydra-prompt>'
 const FROM_SESSION = /^\[(?:private )?(?:progress|question|result) from ([\w-]+)(?: · [^\n]*?)?\] /
 const ANSWER_HOW = /\nRespond via send_to_thread\(target="[^\n]*\)\.$/
 const ATTACHED = /\n\n\[attachments: ([^\n]*)\]$/
+/** Last of all, on a message with files (codex-engine-adapter.ts). */
+export const messageIdLine = (id: string): string => `\n\n[message id: ${id}]`
+const MESSAGE_ID = /\n\n\[message id: ([\w-]+)\]$/
 const REPLYING = /\n\n\[in reply to [^\n]*\]$/
 /** Ahead of a message: the PR notices kept back to ride with it (sessions/codex-piggyback.ts). */
 const RIDDEN = /^\[PR Feedback\][\s\S]*\n\n---\n\n/
 
 /** Who wrote what the session was sent, and their words without hydra's wrapping; null for hydra's own notices. */
-function received(sent: string): { from: ChatAuthor; text: string; files: string[] } | null {
-  let text = sent.replace(RIDDEN, '')
+function received(sent: string): { id?: string; from: ChatAuthor; text: string; files: string[] } | null {
+  const id = MESSAGE_ID.exec(sent)?.[1]
+  let text = sent.replace(MESSAGE_ID, '').replace(RIDDEN, '')
   if (NOTICE.test(text)) return null
   const files = ATTACHED.exec(text)?.[1]!.split('; ') ?? []
   text = text.replace(ATTACHED, '').replace(REPLYING, '')
   const session = FROM_SESSION.exec(text)
-  if (session) return { from: { who: 'other', name: session[1]! }, text: text.slice(session[0].length).replace(ANSWER_HOW, ''), files }
-  return { from: { who: 'operator' }, text: text === '(attachment)' && files.length ? '' : text, files }
+  if (session) return { ...(id && { id }), from: { who: 'other', name: session[1]! }, text: text.slice(session[0].length).replace(ANSWER_HOW, ''), files }
+  return { ...(id && { id }), from: { who: 'operator' }, text: text === '(attachment)' && files.length ? '' : text, files }
 }
 
 /** The tool calls one finished item stands for, as claude-activity names them. */

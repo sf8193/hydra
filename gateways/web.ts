@@ -82,7 +82,8 @@ export class WebGateway implements ChatGateway {
   async send(channelId: string, text: string, opts?: SendOptions): Promise<SentMessage> {
     const sent = this.mint(channelId)
     const at = nowDate().toISOString()
-    keep(channelId, sent.id, opts?.files ?? [])
+    // Hydra's own notice shows none.
+    if (opts?.author) keep(channelId, sent.id, opts.files ?? [])
     this.hear(opts?.author === 'in-log'
       ? { type: 'reread', thread: channelId }
       : opts?.author

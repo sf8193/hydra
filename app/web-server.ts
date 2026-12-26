@@ -320,7 +320,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   async function deliver(thread: string, key: string, text: string, ids: readonly string[]): Promise<{ id: string } | { refused: string }> {
     try {
       if (!deps.takes(thread, page.operator())) return { refused: unheard }
-      if (!areWaiting(ids)) return { refused: 'a file is no longer here: it was sent already, or attached over a day ago' }
+      if (!areWaiting(ids)) return { refused: 'a file is no longer here: it was sent already, or attached over 30 days ago' }
       const refused = await deps.revive(thread, page.operator(), text)
       if (refused !== undefined) return { refused }
       const id = page.post(thread, text, key, ids)

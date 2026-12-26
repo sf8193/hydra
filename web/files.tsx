@@ -12,6 +12,7 @@ export function Files({ thread, message }: { thread: string; message: ChatMessag
   const [large, setLarge] = useState<number>()
   /** The ones that did not load: no signal, from before hydra kept files, or past its history. */
   const [gone, setGone] = useState<ReadonlySet<number>>(new Set())
+  useEffect(() => { const again = () => setGone(new Set()); addEventListener('online', again); return () => removeEventListener('online', again) }, [])
   const url = (i: number) => `/api/chats/${encodeURIComponent(thread)}/files/${encodeURIComponent(message.id)}/${i}`
   if (!message.files.length) return null
   return <div class="files">

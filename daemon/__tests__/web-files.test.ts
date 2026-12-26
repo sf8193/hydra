@@ -4,9 +4,11 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'f
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { liveDeps, startWebServer } from '../../app/web-server.js'
+import { codexChatFrom } from '../../engines/codex-chat.js'
+import { CodexEngineAdapter } from '../../engines/codex-engine-adapter.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 import { WebGateway } from '../../gateways/web.js'
-import { areWaiting, filesOf, pruneWebFiles } from '../../infra/web-files.js'
+import { areWaiting, filesOf, named, pruneWebFiles } from '../../infra/web-files.js'
 import type { ChatMessage } from '../../shared/chat-entry.js'
 import { MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
 
@@ -85,14 +87,28 @@ test('gives only what was sent in that chat', async () => {
     status(`files/${encodeURIComponent(`../${chat}/${id}`)}/0`, other), status('files/%2e%2e/0')])).toEqual([404, 404, 404, 404, 404, 404, 404])
 })
 
-// Guards: files kept for ever, or thrown out while their chat still shows them.
-test('forgets what no message named after a day, and a message\'s files after a month', async () => {
-  const day = 86_400_000, { id } = await (await up('idle.txt', 'x')).json() as { id: string }
+// Guards: files kept for ever, or thrown out while their chat still shows them or their message still waits for a signal.
+test('forgets files after a month', async () => {
+  const day = 86_400_000, { id } = await (await up('..', 'x')).json() as { id: string }
   const sent = await web.send(chat, '', { files: [put('kept.txt', 'x')], author: { who: 'session' } })
-  pruneWebFiles(Date.now() + 2 * day)
-  expect([areWaiting([id]), filesOf(chat, sent.id).length]).toEqual([false, 1])
+  const kept = () => [areWaiting([id]), filesOf(chat, sent.id).length]
+  pruneWebFiles(Date.now() + 29 * day)
+  expect(kept()).toEqual([true, 1])
   pruneWebFiles(Date.now() + 31 * day)
-  expect(filesOf(chat, sent.id)).toEqual([])
+  expect(kept()).toEqual([false, 0])
+})
+
+// Guards: a Codex chat losing its files once hydra restarts, since its log knows a message by another id; or the line that prevents it reaching a session on Discord.
+test('a Codex session is told the id of a message with files, and its chat finds them by it', async () => {
+  const told: string[] = []
+  const adapter = Object.assign(Object.create(CodexEngineAdapter.prototype), { engine: { steer: async (_: string, text: string) => { told.push(text); return { status: 'accepted', via: 'x' } } } }) as CodexEngineAdapter
+  const { id } = await web.send(chat, 'look', { files: [put('plot.png', 'x')], author: { who: 'other', name: 'lead' } })
+  const deliver = (message_id: string, content: string) => adapter.deliverTurn({ sessionId: 'c' } as never, { type: 'notification', content, meta: { chat_id: chat, message_id } } as never)
+  await deliver(id, '[result from lead] look')
+  await deliver('123', 'no files')
+  expect(told[1]).toBe('no files')
+  const line = JSON.stringify({ timestamp: '2026-01-01T00:00:00.000Z', type: 'event_msg', payload: { type: 'item_completed', item: { type: 'UserMessage', id: 'codex-own', content: [{ type: 'text', text: told[0] }] } } })
+  expect(named(chat, codexChatFrom([line], chat).messages).map(m => [m.id, m.from, m.text, m.files])).toEqual([[id, { who: 'other', name: 'lead' }, 'look', ['plot.png']]])
 })
 
 // Guards: a body of any size read into memory, and another website sending one (a form can send text, not these types).
