@@ -151,7 +151,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       }
       // A stretch under way in pixel's chat, where Interrupt shows.
       if (route === 'POST /_fake/running') {
-        work.set('web-pixel', [{ id: 'r1', from: new Date(Date.now() - 180_000).toISOString(), to: new Date().toISOString(), ms: 180_000, did: ['Read 6 files', 'Ran the relaunch test 50 times'], running: true }])
+        work.set('web-pixel', [{ id: 'r1', from: new Date(Date.now() - 180_000).toISOString(), to: new Date().toISOString(), ms: 180_000, did: ['Read 6 files'], more: 3, running: true, now: 'Ran the relaunch test 50 times' }])
         chats.set('web-pixel', [message({ who: 'operator' }, 'Can you check the board tests too?')])
         emit({ type: 'reread', thread: 'web-pixel' })
         return Response.json({})

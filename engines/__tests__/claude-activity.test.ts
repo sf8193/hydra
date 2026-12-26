@@ -61,11 +61,17 @@ describe('claude activity', () => {
   // Guards: a half-finished turn not saying it runs, or a second read giving new ids.
   it('says a turn still going is running, with the same id each read', () => {
     const lines = [said(0), bash(1, 'a', 'x', 'Ran a'), done(3, 'a')]
-    expect(read(lines)).toEqual([{ id: 'a', from: at(0), to: at(3), ms: 3 * 60_000, did: ['Ran a'], running: true }])
+    expect(read(lines)).toEqual([{ id: 'a', from: at(0), to: at(3), ms: 3 * 60_000, did: ['Ran a'], running: true, now: 'Ran a' }])
     expect(read([...lines, ...reply(4)]).map(a => [a.id, a.running])).toEqual([['a', undefined]])
   })
 
   // Guards: work after a wake-up or a retried API error dropped; the wait after an error or on a question counted as work.
+  // Guards: a long run naming its 40th step for good, as the one under way.
+  it('names the newest step of a running turn, past the ones it lists', () => {
+    const [a] = read([said(0), ...Array.from({ length: 45 }, (_, i) => bash(1, `n${i}`, `echo ${i}`))])
+    expect([a!.more, a!.now, a!.did.includes('echo 44')]).toEqual([5, 'echo 44', false])
+  })
+
   it('goes on after a wake-up or a retry, and counts no wait on an error or a question', () => {
     const wake = JSON.stringify({ type: 'user', timestamp: at(10), isMeta: true, message: { content: 'wake' } })
     const error = JSON.stringify({ type: 'assistant', timestamp: at(12), isApiErrorMessage: true, message: { content: [{ type: 'text', text: 'overloaded' }] } })

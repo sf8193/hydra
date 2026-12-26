@@ -86,8 +86,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   // A page that may be behind says nothing of what runs now.
   const working = live && (waits || !!running)
   const onIt = `${name} is on it`
-  // Past the steps the server lists (`more`), the last one listed is not the one under way.
-  const doing = running?.did.length && !running.more ? `${name}: ${running.did.at(-1)}` : onIt
+  const doing = running?.now ? `${name}: ${running.now}` : onIt
   // What arrives just now, after the chat is drawn, fades in: not what it was opened with, nor what was sent while the reader was away.
   // Decided once for each, so a send tried again does not fade again.
   const newestSeen = useRef<string | undefined>(undefined)

@@ -64,6 +64,8 @@ export type Activity = {
   more?: number
   /** The turn is still going. */
   running?: true
+  /** On a running one, the step it is on, listed in `did` or not. */
+  now?: string
 }
 /** POST /api/chats/:thread/files?name=..., the file itself as application/octet-stream, at most 25 MB: saved until a message names it by this id.
  *  GET /api/chats/:thread/files/:message/:index answers one of a message's `files`: a picture to show, anything else to download. */
