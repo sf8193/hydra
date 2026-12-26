@@ -87,16 +87,27 @@
 .work{position:relative}
 
 /* One question at a time */
-.turn{flex:1;display:flex;flex-direction:column;min-height:0;width:100%;max-width:640px;margin:0 auto}
+.turn{position:relative;flex:1;display:flex;flex-direction:column;min-height:0;width:100%;max-width:760px;margin:0 auto}
+.app .turn .bar{flex:none;display:flex;align-items:center;justify-content:space-between;padding:22px 16px 0}
+.app .leave{min-height:44px}
 .told{padding:10px 16px 0}
 .told:empty{padding:0}
-.qa{flex:1;min-height:0;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:14px}
-.qa .ask{flex:none;padding:16px 18px;gap:8px}
-.ctx{margin:0;display:grid;gap:12px}
-.ans{flex:none;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:8px}
-.ans .acts{margin:0;padding:0}
-.ans .btn{flex:1 1 auto;min-width:40%;height:auto;min-height:48px;padding:11px 14px;white-space:normal}.ans .card .acts .btn{min-height:48px}
-.rest{display:flex;justify-content:space-between}
+/* The question, its reasons and the answers scroll as one, so a long merge never squeezes the reasons out. */
+.deck{flex:0 1 auto;min-height:0;overflow:hidden auto;display:flex;flex-direction:column}
+.qa{flex:none;padding:10px 16px;display:flex;flex-direction:column;gap:14px}
+.who .on{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reason{display:flex;flex-direction:column;gap:4px}.reason .few{max-height:4lh;overflow:hidden}.app .reason>button{align-self:flex-start;min-height:44px}
+/* Over the page, so it moves nothing. */
+.undo{position:absolute;inset:auto 16px 22px;z-index:2}.undo .unsent{margin:8px 0 0;padding:8px 8px 0 14px}.undo .sent{flex:1;min-width:0}.undo .left{margin-inline:-14px -8px}
+.qa .ask{padding:16px 18px;gap:8px}
+.ctx{margin:0}
+.ans{flex:none;padding:4px 16px 12px;display:flex;flex-direction:column;gap:8px}
+.picks{display:contents}.ans .acts{margin:0;padding:0}
+.ans .btn{flex:1 1 auto;height:auto;min-height:48px;padding:11px 14px;white-space:normal}.ans .card .acts .btn{min-height:48px}
+.rest{flex:none;display:flex;flex-wrap:wrap;gap:0 14px;align-items:center;padding:4px 6px}.rest .acts{margin:0;padding:0}
+.turn kbd{margin-right:8px}
+.nth+h2{margin-top:-6px}.ctx:empty{display:none}
+.app .tab .toturn{height:44px;margin-left:-10px;padding:0 12px 0 0}
 .clear{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px 24px 15vh;text-align:center}
 
 /* Fleet */
@@ -165,7 +176,17 @@ html,body{overscroll-behavior-x:none}
 
 /* The header: 52px plus the notch. Title over state, a button each side. */
 .bar{display:grid;grid-template:"back title star panel more" auto/auto minmax(0,1fr) auto auto auto;align-content:center;gap:0;height:calc(53px + env(safe-area-inset-top,0px));padding:env(safe-area-inset-top,0px) 6px 0}
-.turn .bar{grid-template:"back title" auto/auto minmax(0,1fr)}
+.app .turn .bar{display:grid;grid-template:"back title" auto/auto minmax(0,1fr);padding:env(safe-area-inset-top,0px) 6px 0}
+.leave{display:none}
+/* The answers are at the bottom, by the thumb. */
+.deck{flex:1 1 auto}.qa{padding-top:14px}.ans{margin-top:auto}.ans .btn{min-width:40%}
+.app .rest{justify-content:space-between;gap:0;padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px))}
+/* The times to put it off to need its room. */
+.rest:has(.later .btn+.btn) .tochat{display:none}
+/* What the swipe under way will do. */
+.turn[data-swiped]::after{position:absolute;top:210px}.turn[data-swiped=left]::after{content:'Skip';right:26px}.turn[data-swiped=right]::after{content:'Back';left:26px}
+/* Over the row under the answers: it moves none of them, now or as it goes, and hides none. */
+.undo{inset:auto 6px calc(2px + env(safe-area-inset-bottom,0px))}.undo .unsent{margin:0;padding-top:2px}
 .hr{display:contents}.ttl{grid-area:title;gap:2px 8px;flex-wrap:nowrap}
 .back,.bar .lead{grid-area:back}
 .bar h1{--_title:1.1}

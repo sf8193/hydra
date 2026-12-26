@@ -11,13 +11,16 @@ import type { Row } from './tree.js'
 export { MAIN_EMOJI }
 export const TABS = [['home', 'Home'], ['fleet', 'Fleet'], ['decisions', 'Decisions']] as const
 
-/** A phone's way into the sessions, with the number that opens the question screen. A desk shows neither (layout.css). */
+/** The number that opens the question screen. */
+const ToTurn = ({ asks, questions }: { asks: number; questions: () => void }) => asks > 0 ? <button class="toturn" aria-label={`${asks} need you, one at a time`} title="Go through what needs you" onClick={questions}><span class="count">{asks}</span></button> : null
+
+/** A phone's way into the sessions, with that number. A desk shows neither (layout.css). */
 export function MenuButton({ show, asks, questions }: { show: () => void; asks: number; questions: () => void }) {
   return <div class="lead">
     <button class="ico menubtn" aria-label="Sessions" onClick={show}>
       <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 5h12M3 9h12M3 13h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
     </button>
-    {asks > 0 && <button class="toturn" aria-label={`${asks} need you, one at a time`} onClick={questions}><span class="count">{asks}</span></button>}
+    <ToTurn asks={asks} questions={questions} />
   </div>
 }
 
@@ -68,12 +71,13 @@ export function Sidebar({ hydras, rows, star, folded, fold, slim, toggle, curren
   </nav>
 }
 
-export function Tabs({ current, asks, open }: { current: string | undefined; asks: number; open: (tab: string) => void }) {
+export function Tabs({ current, asks, open, questions }: { current: string | undefined; asks: number; open: (tab: string) => void; questions: () => void }) {
   return <nav class="tabs" aria-label="Views">
     {TABS.map(([id, label]) => <div class={current === id ? 'tab on' : 'tab'}>
       <button class="t" aria-current={current === id ? 'page' : undefined} onClick={() => open(id)}>
-        <span>{label}</span>{id === 'home' && asks > 0 && <span class="count">{asks}</span>}
+        <span>{label}</span>
       </button>
+      {id === 'home' && <ToTurn asks={asks} questions={questions} />}
     </div>)}
   </nav>
 }

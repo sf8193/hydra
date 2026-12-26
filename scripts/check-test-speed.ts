@@ -24,11 +24,10 @@ export const CI_MAX_TOTAL_SEC = 180
 
 /** Existing test/helper files with non-trivial real sleeps (count ceiling). Only shrinks. */
 export const ALLOWED_SLEEPS: Readonly<Record<string, number>> = {
-  'web/__tests__/browser-more.test.ts': 18,
+  'web/__tests__/browser-more.test.ts': 16,
   'web/__tests__/browser-panel.test.ts': 13,
   'config/__tests__/server-sandbox.test.ts': 10,
   'web/__tests__/browser-home.test.ts': 10,
-  'daemon/__tests__/cpu-watch.test.ts': 7,
   'daemon/__tests__/end-archive.test.ts': 7,
   'daemon/__tests__/codex-model.test.ts': 6,
   'daemon/__tests__/send-refusal.test.ts': 6,
@@ -38,7 +37,7 @@ export const ALLOWED_SLEEPS: Readonly<Record<string, number>> = {
   'web/__tests__/browser-chat.test.ts': 5,
   'web/__tests__/browser-phone.test.ts': 5,
   'web/__tests__/browser-terminal.test.ts': 4,
-  'web/__tests__/hydras.test.ts': 4,
+  'web/__tests__/hydras.test.ts': 2,
   'daemon/__tests__/ephemeral-done-end.test.ts': 3,
   'daemon/__tests__/hydra-config.test.ts': 3,
   'daemon/__tests__/pre-handoff-hook.test.ts': 3,
@@ -109,7 +108,6 @@ export const ALLOWED_SPAWNS: Readonly<Record<string, number>> = {
   'daemon/__tests__/agy-engine.tmux.test.ts': 2,
   'daemon/__tests__/bridge-transport.test.ts': 2,
   'daemon/__tests__/config-proposals.test.ts': 2,
-  'daemon/__tests__/cpu-watch.test.ts': 2,
   'daemon/__tests__/decision-measures.test.ts': 2,
   'daemon/__tests__/name-collision.tmux.test.ts': 2,
   'daemon/__tests__/revive-worktree.test.ts': 2,

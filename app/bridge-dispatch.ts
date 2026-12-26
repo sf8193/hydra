@@ -351,7 +351,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           const info = registry.get(callerSessionId)
           if (info) {
             noteReply(info, chat_id)
-            { const r = recordProgress(info, progress, { askUrl: ownConversation(info, chat_id) ? gateway.getMessageUrl(chat_id, sentIds[0]!) || undefined : undefined }); said.note = r.note; said.lead = r.lead }   // the refresh below shows new progress; a line it asks is linked to this reply's first message, when the reply is in the session's own conversation
+            { const r = recordProgress(info, progress, ownConversation(info, chat_id) ? { askUrl: gateway.getMessageUrl(chat_id, sentIds[0]!) || undefined, askId: sentIds[0] } : {}); said.note = r.note; said.lead = r.lead }   // the refresh below shows new progress; a line it asks is linked to this reply's first message, when the reply is in the session's own conversation
             info.lastReplyId = sentIds[sentIds.length - 1]
             if (markReplied(info, chat_id)) registry.debouncedPersist()
             // lastReplyId drives the session's dashboard/list link — refresh (debounced) so it tracks the latest reply.

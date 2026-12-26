@@ -1,6 +1,6 @@
 // Later and Mute: what the operator puts off, and whose alerts are off.
 
-import { useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { nowDate, nowMs } from '../shared/clock.js'
 import type { QuietRequest } from '../shared/web-api.js'
 import type { Board } from './board.js'
@@ -18,16 +18,19 @@ export const morning = (from = nowDate()): number => {
 export const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
 /** Under a chat's questions. A crash, a login or a dialog cannot be put off, so only questions show it. */
-export function Later({ board, thread, set }: { board: Board; thread: string; set: (change: QuietRequest) => void }) {
+export function Later({ board, thread, set, letter }: { board: Board; thread: string; set: (change: QuietRequest) => void; /** The key that presses it. */ letter?: string }) {
   const [choosing, setChoosing] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  // The button pressed is gone: a keyboard goes on from the first choice.
+  useEffect(() => { if (choosing) box.current!.querySelector('button')!.focus() }, [choosing])
   const asks = board.puttableIn(thread)
   if (!asks.length) return null
   const until = board.laterIn(thread)
   const put = (at: number) => { setChoosing(false); set({ kind: 'later', thread, asks, until: at }) }
-  return <div class="acts later">
+  return <div class="acts later" ref={box}>
     {until ? <><span class="sm">Later, back {clock(until)}</span><button class="btn" onClick={() => put(0)}>Bring back</button></>
       : choosing ? <><button class="btn" onClick={() => put(nowMs() + SOON_MS)}>In 2 hours</button><button class="btn" onClick={() => put(morning())}>Tomorrow {MORNING}:00</button></>
-        : <button class="btn putoff" onClick={() => setChoosing(true)}>Later</button>}
+        : <button class="btn putoff" aria-keyshortcuts={letter} onClick={() => setChoosing(true)}>{letter && <kbd aria-hidden="true">{letter}</kbd>}Later</button>}
   </div>
 }
 

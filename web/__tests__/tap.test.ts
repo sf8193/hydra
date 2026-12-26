@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { startFake } from '../../scripts/web-fake.js'
-import { UNDO_MS } from '../outbox.js'
+import { UNDO_MS, WAITING_MS } from '../outbox.js'
 
 const chrome = [process.env.CHROME, '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && existsSync(p))
 if (!chrome && process.env.CI) throw new Error('no Chrome found: set CHROME')
@@ -40,11 +40,12 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     socket = new WebSocket(pages.find(p => p.type === 'page')!.webSocketDebuggerUrl)
     await new Promise(done => { socket.onopen = done })
     socket.onmessage = ({ data }) => { const m = JSON.parse(data as string); waiting.get(m.id)?.(m.result) }
-    // Hold the page's 3 s Undo timers instead of racing real time; clearTimeout cancels them and __flushHeld fires any left.
+    // Hold the page's 3 s Undo timers and 5 s waiting-retry intervals instead of racing real time; clearTimeout cancels them and __flushHeld / __fireRetry invoke the page's own callbacks.
     await cdp('Page.enable')
     await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
       const _st = window.setTimeout, _ct = window.clearTimeout;
-      const _held = new Map();
+      const _si = window.setInterval, _ci = window.clearInterval;
+      const _held = new Map(), _retries = new Map();
       let _nextId = 1_000_000;
       window.setTimeout = (fn, ms, ...a) => {
         if (ms >= ${UNDO_MS - 500} && ms <= ${UNDO_MS}) { const id = _nextId++; _held.set(id, () => fn(...a)); return id }
@@ -53,6 +54,13 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
       window.clearTimeout = (id) => { if (_held.delete(id)) return; return _ct(id) };
       window.__heldCount = () => _held.size;
       window.__flushHeld = () => { const fns = [..._held.values()]; _held.clear(); for (const fn of fns) fn() };
+      window.setInterval = (fn, ms, ...a) => {
+        if (ms === ${WAITING_MS}) { const id = _nextId++; _retries.set(id, () => fn(...a)); window.__retryMs = ms; return id }
+        return _si(fn, ms, ...a);
+      };
+      window.clearInterval = (id) => { if (_retries.delete(id)) return; return _ci(id) };
+      window.__retryCount = () => _retries.size;
+      window.__fireRetry = () => { for (const fn of [..._retries.values()]) fn() };
     ` })
   }, 30_000)
   afterAll(async () => { browser?.kill(); await browser?.exited; fake?.stop(); rmSync(profile, { recursive: true, force: true }) })
@@ -87,9 +95,13 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     await js(`${button('Merge today')}.click()`)
     await until(`window.__heldCount() > 0`)
     await js(`window.__flushHeld()`)
-    for (let i = 0; i < 600 && fake.acts.length < 2; i++) await Bun.sleep(15)
+    await until(`window.__retryCount() > 0`)
+    expect(await js(`window.__retryMs`)).toBe(WAITING_MS)
+    for (let i = 0; i < 200 && fake.acts.length < 1; i++) await Bun.sleep(15)
+    await js(`window.__fireRetry()`)
+    for (let i = 0; i < 200 && fake.acts.length < 2; i++) await Bun.sleep(15)
     expect(fake.acts, `outbox=${await js(`localStorage.getItem('hydra.outbox')`)} hidden=${await js(`document.hidden`)}`).toEqual([fake.acts[0]!, fake.acts[0]!])
-  }, 30_000)
+  })
   // Guards against a letter typed in the message box, or a second press, answering a question.
   test('a letter answers the card on screen, never while typing', async () => {
     fake.acts.length = 0

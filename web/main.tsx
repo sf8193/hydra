@@ -3,7 +3,7 @@
 import { render, type ComponentChildren } from 'preact'
 import { flushSync } from 'preact/compat'
 import { useEffect, useErrorBoundary, useRef, useState } from 'preact/hooks'
-import type { QuietRequest, EndedResponse } from '../shared/web-api.js'
+import type { Act, Card, QuietRequest, EndedResponse } from '../shared/web-api.js'
 import { Reply, Restart, Unsent } from './act.js'
 import { useAlerts, useAlertsFrom } from './alerts.js'
 import { useAway } from './away.js'
@@ -30,6 +30,7 @@ import { tabIcon } from './tab-icon.js'
 import { useRestarts } from './restarts.js'
 import { routeOf, useHash, type Route } from './route.js'
 import { Settings } from './settings.js'
+import { unanswered } from './store.js'
 import { Switch, type Facts } from './switch.js'
 import { Turn } from './turn.js'
 import type { Row, Waiting } from './tree.js'
@@ -122,8 +123,12 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const main = data?.mainThread
   /** A guest's row shares its chat with the owner, whose row carries the star. */
   const rowStar = (r: Row) => { const id = board?.threadOf(r.s.sessionId); return id && board!.ownerOf(id) === r.s.sessionId ? star(id) : undefined }
-  const drawer = useDrawer(shown && panel.covers && !('turn' in route), ('tab' in route ? route.tab : thread) ?? '')
+  const drawer = useDrawer(shown && panel.covers, ('tab' in route ? route.tab : thread) ?? '')
+  const inTurn = 'turn' in route
   const toTurn = () => go('/turn')
+  /** Where the question screen was opened from. */
+  const before = useRef('/home')
+  if (!inTurn) before.current = thread ? chatScreen(thread) : `/${'tab' in route ? route.tab : 'home'}`
   // Drawn and focused within the tap: an iPhone opens its keyboard only then.
   const newTask = () => {
     flushSync(() => { drawer.hide(); show(hydra.hash('/home')) })
@@ -141,19 +146,26 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
 
   /** The buttons under a chat's question: its decision cards, and the PRs it asks to merge. */
   const hush = (change: QuietRequest) => void hydra.call('/api/quiet', change).then(loadBoard, (err: Error) => alert(`Not saved: ${err.message}`))
+  const later = (to: string) => board && <Later board={board} thread={to} set={hush} letter={inTurn ? 'l' : undefined} />
+  const tapIn = (to: string) => (label: string, act: Act) => outbox.tap(to, label, act, board?.answeredBy(to, act) ?? [])
+  /** Its question was answered in words, which closes no card. */
+  const answered = (to: string, c: Card) => { const asks = board?.askedByCard(to, c.id) ?? []; return asks.length > 0 && !unanswered(outbox.all, to, asks).length }
   const cardsOf = (to: string, asks: string[], letters: boolean) => data && <>
     {/* The question screen leaves out what was put off, its card too: a letter must answer what is shown. */}
-    {data.cards?.[to] && <Cards asks={asks} cards={'turn' in route ? data.cards[to].filter(c => !board?.putOff(to, c.question)) : data.cards[to]} outbox={outbox.all} lettersFor={letters ? to : undefined} tap={(label, act) => outbox.tap(to, label, act)} />}
-    <Merges thread={to} board={data} outbox={outbox.all} tap={(label, act) => outbox.tap(to, label, act)} />
-    {board && <Later board={board} thread={to} set={hush} />}
+    {data.cards?.[to] && <Cards asks={asks} cards={inTurn ? data.cards[to].filter(c => !board?.putOff(to, c.question) && !answered(to, c)) : data.cards[to]} outbox={outbox.all} lettersFor={letters ? to : undefined} tap={tapIn(to)} />}
+    <Merges thread={to} board={data} outbox={outbox.all} tap={tapIn(to)} />
+    {!inTurn && later(to)}
   </>
-  const controls = (w: Waiting) => {
-    const to = threadOf(w.id), fix = restart(w)
+  /** `early`: too soon after they came for a press to be meant for them. The box takes words at any time. `closed`: its chat, once nothing waits there. */
+  const controls = (w: Waiting, early = false, closed?: string) => {
+    const to = closed ?? threadOf(w.id), fix = closed ? undefined : restart(w), ours = !!closed || board!.owns(w.id)
     return <>
-      {fix && <Restart fix={fix} />}
-      {to && board!.owns(w.id) && <>
-        {cardsOf(to, w.asks, 'turn' in route)}
-        <Held thread={to} outbox={outbox.all} undo={outbox.dismiss} />
+      <div class="picks" inert={early}>
+        {fix && <Restart fix={fix} />}
+        {to && ours && !closed && cardsOf(to, w.asks, inTurn)}
+      </div>
+      {to && ours && <>
+        {!inTurn && <Held thread={to} outbox={outbox.all} undo={outbox.dismiss} />}
         <Reply key={to} name={w.name} {...draftOf(to)}
           send={text => send(to, text, { asks: w.answers })} last={outbox.lastFor(to, w.answers)} />
       </>}
@@ -174,24 +186,26 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
     ...(command && here.mute.until === undefined ? [{ name: `Mute ${who} until tomorrow`, go: () => here.mute.set(morning()) }, { name: `Mute ${who}`, go: () => here.mute.set(null) }] : []),
     // Wherever the header offers Turn on: an ended chat can still be muted.
     ...(here && here.mute.until !== undefined ? [{ name: `Unmute ${who}`, go: () => here.mute.set(undefined) }] : []),
+    ...(asks ? [{ name: 'Go through what needs you', go: toTurn }] : []),
     { name: 'Fleet', go: () => openTab('fleet') },
     { name: 'Decisions', go: () => openTab('decisions') },
     { name: 'Settings', go: () => openTab('settings') },
     { name: 'Restart hydra', go: () => { setRestartAsked(true); openTab('settings') } },
     { name: 'New session', go: newTask },
   ]
-  return <div class={[thread || 'turn' in route ? 'app insession' : 'app', drawer.open ? 'sessions-open' : ''].join(' ').trim()} onTouchStart={drawer.onTouchStart}>
+  return <div class={[thread || inTurn ? 'app insession' : 'app', drawer.open ? 'sessions-open' : ''].join(' ').trim()} onTouchStart={drawer.onTouchStart}>
     {/* Picking the hydra already shown changes no screen, which is what shuts the panel. Opening the list of them picks none. */}
     <Sidebar hydras={<div onClick={e => { if ((e.target as Element).closest('[aria-pressed]')) drawer.hide() }}>{choice}</div>} rows={board?.starredFirst(stars, folded) ?? []} star={rowStar} folded={folded} fold={fold} slim={slim && !panel.covers} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : board?.rowOf(thread)?.s.sessionId}
       main={!!main} openMain={() => openThread(main!)} open={openRow}
       views={{ current: tab, asks, open: openTab }} newTask={newTask} nav={drawer.nav} />
     {drawer.open && <button class="scrim" aria-label="Close sessions" onClick={drawer.hide} />}
     <main class="main" inert={drawer.open}>
-      <Tabs current={tab} asks={asks} open={id => go(`/${id}`)} />
+      <Tabs current={tab} asks={asks} open={id => go(`/${id}`)} questions={toTurn} />
       {tab && <header class="top"><MenuButton show={drawer.show} asks={asks} questions={toTurn} /><span>{place}{TABS.find(t => t[0] === tab)?.[1] ?? 'Settings'}</span></header>}
       <p class="lost" role="status">{asOf ? `${lost ? 'Offline, as' : 'As'} of ${new Date(asOf).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : lost ? 'Connection lost. Reconnecting…' : ''}</p>
       {live.failed && !lost && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={loadBoard}>Try again</button></p>}
-      {'turn' in route ? <Turn place={place} queue={data && owed} stale={live.failed} unsent={unsent} home={() => go('/home')} open={chatFor} controls={controls} />
+      {inTurn ? <Turn place={place} queue={data && owed} stale={live.failed} unsent={unsent} home={() => go('/home')} leave={() => go(before.current)} open={chatFor}
+        live={live} outbox={outbox} nameOf={nameOf} draftOf={id => draftOf(id).draft} controls={controls} later={w => { const to = threadOf(w.id); return to && board!.owns(w.id) ? later(to) : null }} />
       : thread ? <Session place={place} thread={thread} live={live} outbox={outbox} send={(text, about) => send(thread, text, about)} panel={panel} sessions={drawer} known={found.current[thread]}
         restart={restart} hush={hush} star={star(thread)} cards={asks => cardsOf(thread, asks, true)} {...draftOf(thread)} open={openRow} questions={toTurn} />
       : tab === 'settings' ? <Settings alerts={alerts.phone} on={!!alerts.subscribed} working={all.filter(r => r.mark === 'working').length} asked={restartAsked} setAsked={setRestartAsked} />
@@ -200,7 +214,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       : <Home away={away} alerts={{ ...alerts, line: <>{alerts.line}{otherKey}</> }} unsent={unsent} rows={tree} every={all} rowless={board?.rowless ?? []} waiting={owed} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start}
         openThread={chatFor} controls={controls} search={searchEnded} openEnded={openEnded} />}
     </main>
-    <Finder every={all} rowless={board?.rowless ?? []} search={searchEnded} current={thread} threadOf={threadOf} openThread={openThread} openEnded={openEnded} actions={actions} />
+    <Finder every={all} rowless={board?.rowless ?? []} search={searchEnded} questions={inTurn ? undefined : toTurn} threadOf={threadOf} openThread={openThread} openEnded={openEnded} actions={actions} />
   </div>
 }
 

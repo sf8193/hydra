@@ -64,8 +64,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   let failNext = false, loseNext = false, tooLong = false, downUntil = 0, boardDelayMs = 0, panelDelayMs = 0
   /** The key of every send that arrived, in order. */
   const keys: string[] = []
-  /** Questions added by hand: POST /_fake/ask?id=&text=&since= */
-  const asked: { session: { sessionId: string; name: string; url: string }; text: string; since: number }[] = []
+  /** Questions added by hand: POST /_fake/ask?id=&text=&since=. `said`: what its session says as it asks. `card`: with a card to answer it. */
+  const asked: { session: { sessionId: string; name: string; url: string }; text: string; since: number; decision?: string }[] = []
   /** Every screen and summary asked for, by path. */
   const reads: string[] = []
   /** What the running session shows and uses, by thread; `hold` leaves the next screen ask unanswered until /_fake/let. */
@@ -88,6 +88,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const acts: string[] = []
   /** What POST /api/quiet put off; mute is not faked. */
   const later: Record<string, Record<string, number>> = {}
+  /** The reply that asked each question, as the board names it. */
+  const askedIn: Record<string, Record<string, string>> = {}
   let mergeAsked = false, githubDown = false, pushed = false
   let asks = 0
 
@@ -123,6 +125,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         const s = flat(sessions).find(s => s.sessionId === url.searchParams.get('id'))!
         Object.assign(s, { holds: false, status: { ...s.status, state: 'working' }, progress: undefined })
         for (let i = asked.length; i--;) if (asked[i]!.session.sessionId === s.sessionId) asked.splice(i, 1)
+        delete cards[`web-${s.sessionId}`]
         emit({ type: 'board' })
         return Response.json({})
       }
@@ -142,8 +145,11 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /_fake/slowpanel') { panelDelayMs = Number(url.searchParams.get('ms')); return Response.json({}) }
       if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }
       if (route === 'POST /_fake/ask') {
-        const id = url.searchParams.get('id')!
-        asked.push({ session: { sessionId: id, name: id, url: '' }, text: url.searchParams.get('text')!, since: Number(url.searchParams.get('since') ?? 10) })
+        const id = url.searchParams.get('id')!, text = url.searchParams.get('text')!, words = url.searchParams.get('said'), decision = url.searchParams.has('card') ? `c${++asks}` : undefined
+        const m = words ? message({ who: 'session' }, words) : undefined
+        if (m) { say(`web-${id}`, m); (askedIn[id] ??= {})[text.toLowerCase()] = m.id }
+        if (decision) (cards[`web-${id}`] ??= []).push({ id: decision, question: text, options: [{ choice: 'a', label: 'Today', pick: true }, { choice: 'b', label: 'Monday' }] })
+        asked.push({ session: { sessionId: id, name: id, url: '' }, text, since: Number(url.searchParams.get('since') ?? (m ? Date.parse(m.at) : 10)), ...(decision && { decision }) })
         emit({ type: 'board' })
         return Response.json({})
       }
@@ -215,11 +221,13 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (/^\/api\/chats\/web-otter\/merge$/.test(url.pathname)) return Response.json({ merges: [githubDown ? { need: 'otter', url: relaunch, error: 'GitHub answered 502' } : { ...(pushed && { asked: 'b'.repeat(40) }), at: Date.now() - 4 * 60_000, need: 'otter', url: relaunch, repo: 'o/r', number: 212, title: 'Fix the relaunch test', sha: 'a'.repeat(40), base: 'sf/first-part', mainBranch: 'main', state: 'OPEN', draft: false, conflict: false, failed: false, open: 2, additions: 41, deletions: 12, files: 3, about: '## Why\nThe test waited on a **real** clock. It now waits on `fakeClock`.\n\n- No change to what the app does\n- [The CI run](https://example.com/run) that failed\n\n![shot](https://example.com/x.png) <img src=x>', checks: [{ name: 'unit tests', state: 'passed' }, { name: 'typecheck', state: 'passed' }, { name: 'browser', state: 'running' }] }] })
       const tapped = /^\/api\/chats\/([^/]+)\/act$/.exec(url.pathname)
       if (tapped) {
-        const { key, act } = await req.json() as { key: string; act: { choice: string } }
+        const { key, act } = await req.json() as { key: string; act: { choice: string; id?: string } }
         acts.push(`${key} ${act.choice}`)
         // Taken, and the answer lost on the way back.
         if (loseNext) { loseNext = false; return new Response('gateway timeout', { status: 504 }) }
-        delete cards[tapped[1]!]
+        const left = cards[tapped[1]!]?.filter(c => c.id !== act.id)
+        if (left?.length) cards[tapped[1]!] = left; else delete cards[tapped[1]!]
+        for (let i = asked.length; i--;) if (act.id && asked[i]!.decision === act.id) asked.splice(i, 1)
         emit({ type: 'board' })
         return Response.json({})
       }
@@ -239,7 +247,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (Date.now() < downUntil) return new Response('down', { status: 503 })
       if (route === 'GET /api/board' && boardDelayMs) { const wait = boardDelayMs; boardDelayMs = 0; await Bun.sleep(wait) }
       if (route === 'GET /api/board' && broken) return Response.json({ of: 'another version' })
-      if (route === 'GET /api/board') return Response.json({ ...(mergeAsked && { merges: [{ thread: 'web-otter', need: 'otter', url: relaunch }] }), board: board(), cards, quiet: { later, muted: {} }, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch', ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
+      if (route === 'GET /api/board') return Response.json({ ...(mergeAsked && { merges: [{ thread: 'web-otter', need: 'otter', url: relaunch, words: 'Merge PR 212?', ask: 'Merge PR 212?' }] }), askedIn, board: board(), cards, quiet: { later, muted: {} }, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch', ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
       const fix = /^\/api\/sessions\/([^/]+)\/fix$/.exec(url.pathname)
       if (fix) {
         const { shown } = await req.json() as FixRequest

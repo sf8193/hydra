@@ -13,10 +13,11 @@ import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { operatorConfig } from './decision-fixtures.js'
 import type { BoardSession } from '../../shared/home-board.js'
 
+const BASE = Date.now()
 const ids = Array.from({ length: 200 }, (_, i) => `board-${i}`)
 for (const [i, id] of ids.entries()) {
   registry.set(id, {
-    sessionId: id, tmuxName: `board${i}`, threadId: `${id}-thread`, topic: 't', createdAt: Date.now(), lastActive: Date.now() - i,
+    sessionId: id, tmuxName: `board${i}`, threadId: `${id}-thread`, topic: 't', createdAt: BASE, lastActive: BASE - i,
     listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }),
   } as never)
 }
@@ -72,8 +73,8 @@ test('a board asked for in a thread lists the needs of that thread\'s tree only;
 // Guards: `uncut` dropped between the gateway's drawing and the board it builds (the live /action_items path), which cuts On you at 10 lines and counts the rest.
 test('the board a command asks for is the gateway\'s drawing: 14 sessions waiting on the operator are 14 needs in On you, none only counted', async () => {
   const mk = (i: number) => { const id = `uncut-${i}`; registry.setThread(`${id}-thread`, id); registry.set(id, {
-    sessionId: id, tmuxName: id, threadId: `${id}-thread`, topic: 't', createdAt: Date.now(), lastActive: Date.now() - i, listening: false, engine: 'claude', sessionType: 'thread_owner',
-    progress: { inFlight: 'x', next: 'y', needsYou: [`ask ${i}`], at: Date.now() }, adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }),
+    sessionId: id, tmuxName: id, threadId: `${id}-thread`, topic: 't', createdAt: BASE, lastActive: BASE - i, listening: false, engine: 'claude', sessionType: 'thread_owner',
+    progress: { inFlight: 'x', next: 'y', needsYou: [`ask ${i}`], at: BASE }, adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }),
   } as never) }
   const names = Array.from({ length: 14 }, (_, i) => `uncut-${i}`)
   names.forEach((_, i) => mk(i))

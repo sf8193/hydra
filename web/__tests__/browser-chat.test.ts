@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: chat and home basics', (h) => {
-  const { cdp, js, until, log, mine, send, click, press, make, open } = h
+  const { cdp, js, until, waitFor, log, mine, send, click, press, make, open } = h
   // Guards: a refused send looking sent, a retry sending twice, or the page forgetting a failed message on reload.
   test('a refused send says so, survives a reload, and is tried again under the same key', async () => {
     await make('fail')
@@ -12,7 +12,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await until(`!window.__beforeReload && ${log}?.textContent.includes('Not sent')`)
     await click('.msgs .btn', 'Try again')
     await until(`!${log}.textContent.includes('Not sent') && !${log}.textContent.includes('Sending…') && ${mine('refused once')} === 1`)
-    for (let w = 0; w < 8000 && h.fake.keys.length < 2; w += 20) await Bun.sleep(20)
+    await waitFor(() => h.fake.keys.length >= 2, 'retry send')
     expect(h.fake.keys).toEqual([h.fake.keys[0]!, h.fake.keys[0]!])
     expect(await js(`document.activeElement === ${log}`)).toBe(true)
   }, 20_000)
@@ -123,6 +123,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await until(`document.querySelector('.home [role=alert]')?.textContent.includes("Couldn't confirm")`)
     await press()
     await until(`document.querySelector('.bar h1')?.textContent.endsWith('count the ducks')`)
+    await waitFor(() => h.fake.keys.length >= 2, 'start retry')
     expect(h.fake.keys).toEqual([h.fake.keys[0]!, h.fake.keys[0]!])
   }, 20_000)
 
@@ -164,8 +165,10 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await until(`location.hash === '#/s/web-birch' && document.querySelector('h1')?.textContent === 'session ended'`)
     // Hydra's line about the crash is no question: held for a signal, the words must still go once the session is back.
     await until(`document.activeElement?.className === 'msgs'`)   // where opening a chat leaves the keyboard
+    const sent = h.fake.writtenTo.length
     await send('go on')
     await until(`document.querySelector('.msgs').textContent.includes('go on')`)
+    await waitFor(() => h.fake.writtenTo.length > sent, 'writtenTo birch')
     expect(h.fake.writtenTo.at(-1)).toEqual({ session: { crashed: 'birch' }, asks: [] })
   }, 20_000)
 
@@ -197,6 +200,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await Bun.sleep(150)
     expect(await js(`document.querySelector('.peek').textContent.includes('Restarting')`)).toBe(true)
     await until(`!document.querySelector('.peek').textContent.includes('Restarting')`)
+    await waitFor(() => h.fake.fixed.length >= 2, 'fold-out restarts')
     expect(h.fake.fixed).toEqual(['sparrow login_required', 'birch crashed'])
   }, 20_000)
 
@@ -215,8 +219,9 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
   // Guards: a question missing from a phone's question screen, or the screen not reachable from the number.
   test('asks a phone one question at a time', async () => {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
-    await js(`location.hash = '#/home'`)
-    await until(`getComputedStyle(document.querySelector('.toturn')).display !== 'none'`)
+    // With nothing sent from here: an answered question is not asked again.
+    await h.fresh('#/home')
+    await until(`!!document.querySelector('.toturn') && getComputedStyle(document.querySelector('.toturn')).display !== 'none'`)
     const badge = await js(`document.querySelector('.toturn').textContent`)
     await js(`document.querySelector('.toturn').click()`)
     await until(`document.querySelector('.turn h1')?.textContent === '${badge} need you'`)

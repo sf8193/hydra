@@ -332,6 +332,9 @@ describe('PR 2 differential fuzz: parent child-thread release/move vs hand-writt
   }
 
   test('agrees with parent commit everywhere except eligible parent release/move of a child session thread', async () => {
+    const table = getConversationTable() as any
+    const realPersistNow = table.persistNow.bind(table)
+    table.persistNow = () => {}
     const counts = {
       cases: 0,
       agree: 0,
@@ -340,69 +343,74 @@ describe('PR 2 differential fuzz: parent child-thread release/move vs hand-writt
       differParentMove: 0,
     }
     const unexpected: string[] = []
+    try {
+      for (const caller of CALLERS) for (const action of ACTIONS) for (const holder of HOLDERS) {
+        counts.cases++
+        seed(holder)
 
-    for (const caller of CALLERS) for (const action of ACTIONS) for (const holder of HOLDERS) {
-      counts.cases++
-      seed(holder)
-
-      const callerInfo = caller === 'main' ? undefined : registry.get(caller)
-      const callerSessionId = caller === 'main' ? 'main' : caller
-      let newOk = true
-      try {
-        if (action === 'unbind') {
-          await unbindConversation(callerInfo, CONV, 'fuzz release')
-        } else if (action === 'bind-why-self') {
-          await bindConversation(callerInfo, CONV, { why: 'fuzz take', callerSessionId })
-        } else {
-          const target =
-            action === 'bind-target-self' ? caller
-            : action === 'bind-target-child-b' ? 'child-b'
-            : action === 'bind-target-grandchild' ? 'grandchild'
-            : action === 'bind-target-unrelated' ? 'unrelated'
-            : action === 'bind-target-restricted-child' ? 'child-restricted'
-            : action === 'bind-target-ended-child' ? 'ended-child'
-            : 'slack-router'
-          await bindConversation(callerInfo, CONV, { target, why: 'fuzz move', callerSessionId })
+        const callerInfo = caller === 'main' ? undefined : registry.get(caller)
+        const callerSessionId = caller === 'main' ? 'main' : caller
+        let newOk = true
+        try {
+          if (action === 'unbind') {
+            await unbindConversation(callerInfo, CONV, 'fuzz release')
+          } else if (action === 'bind-why-self') {
+            await bindConversation(callerInfo, CONV, { why: 'fuzz take', callerSessionId })
+          } else {
+            const target =
+              action === 'bind-target-self' ? caller
+              : action === 'bind-target-child-b' ? 'child-b'
+              : action === 'bind-target-grandchild' ? 'grandchild'
+              : action === 'bind-target-unrelated' ? 'unrelated'
+              : action === 'bind-target-restricted-child' ? 'child-restricted'
+              : action === 'bind-target-ended-child' ? 'ended-child'
+              : 'slack-router'
+            await bindConversation(callerInfo, CONV, { target, why: 'fuzz move', callerSessionId })
+          }
+        } catch {
+          newOk = false
         }
-      } catch {
-        newOk = false
-      }
-      const newOwner = getConversationTable().get('C9', THREAD_TS)?.specialist
-      const newDelivered = await runInbound()
+        const newOwner = getConversationTable().get('C9', THREAD_TS)?.specialist
+        const newDelivered = await runInbound()
 
-      // Compare against parent commit model + real Intake delivery
-      const old = parentCommitOutcome(caller, action, holder)
-      const w = getConversationTable()
-      for (const e of w.list()) w.unwatch(e.channel, e.threadTs, e.app)
-      if (old.owner) w.bind('C9', THREAD_TS, old.owner, 'tool')
-      const oldDelivered = await runInbound()
+        // Compare against parent commit model + real Intake delivery
+        const old = parentCommitOutcome(caller, action, holder)
+        const w = getConversationTable()
+        for (const e of w.list()) w.unwatch(e.channel, e.threadTs, e.app)
+        if (old.owner) w.bind('C9', THREAD_TS, old.owner, 'tool')
+        const oldDelivered = await runInbound()
 
-      const same =
-        newOk === old.ok
-        && newOwner === old.owner
-        && JSON.stringify(newDelivered) === JSON.stringify(oldDelivered)
+        const same =
+          newOk === old.ok
+          && newOwner === old.owner
+          && JSON.stringify(newDelivered) === JSON.stringify(oldDelivered)
 
-      const expected = isExpectedPr2Diff(caller, action, holder)
-      if (same) {
-        counts.agree++
-        if (expected) unexpected.push(`agreed but expected diff: ${caller} ${action} ${holder}`)
-      } else {
-        counts.differ++
-        const expectedOwner =
-          action === 'unbind' ? undefined
-          : action === 'bind-why-self' || action === 'bind-target-self' ? CALLER_THREAD[caller as Exclude<CallerKey, 'main'>]
-          : action === 'bind-target-child-b' ? CHILD_B_THREAD
-          : GRANDCHILD_THREAD
-        const expectedDelivered = expectedOwner ? [expectedOwner] : []
-        if (expected && newOk && !old.ok && newOwner === expectedOwner && JSON.stringify(newDelivered) === JSON.stringify(expectedDelivered)) {
-          if (action === 'unbind') counts.differParentRelease++
-          else counts.differParentMove++
+        const expected = isExpectedPr2Diff(caller, action, holder)
+        if (same) {
+          counts.agree++
+          if (expected) unexpected.push(`agreed but expected diff: ${caller} ${action} ${holder}`)
         } else {
-          unexpected.push(
-            `unexpected diff on ${caller} ${action} ${holder}: new={ok:${newOk},owner:${newOwner},del:${JSON.stringify(newDelivered)}} old={ok:${old.ok},owner:${old.owner},del:${JSON.stringify(oldDelivered)}} expectedOwner=${expectedOwner}`,
-          )
+          counts.differ++
+          const expectedOwner =
+            action === 'unbind' ? undefined
+            : action === 'bind-why-self' || action === 'bind-target-self' ? CALLER_THREAD[caller as Exclude<CallerKey, 'main'>]
+            : action === 'bind-target-child-b' ? CHILD_B_THREAD
+            : GRANDCHILD_THREAD
+          const expectedDelivered = expectedOwner ? [expectedOwner] : []
+          if (expected && newOk && !old.ok && newOwner === expectedOwner && JSON.stringify(newDelivered) === JSON.stringify(expectedDelivered)) {
+            if (action === 'unbind') counts.differParentRelease++
+            else counts.differParentMove++
+          } else {
+            unexpected.push(
+              `unexpected diff on ${caller} ${action} ${holder}: new={ok:${newOk},owner:${newOwner},del:${JSON.stringify(newDelivered)}} old={ok:${old.ok},owner:${old.owner},del:${JSON.stringify(oldDelivered)}} expectedOwner=${expectedOwner}`,
+            )
+          }
         }
       }
+    } finally {
+      // One real store write at the end so persistence itself is still exercised.
+      table.persistNow = realPersistNow
+      table.persistNow()
     }
 
     process.stdout.write(`parent-child-bind fuzz: ${JSON.stringify(counts)}\n`)
@@ -411,7 +419,7 @@ describe('PR 2 differential fuzz: parent child-thread release/move vs hand-writt
     expect(counts.differ).toBe(counts.differParentRelease + counts.differParentMove)
     expect(counts.differParentRelease).toBeGreaterThan(0)
     expect(counts.differParentMove).toBeGreaterThan(0)
-  }, 30_000)
+  })
 
   test('queued-delivery fuzz behind a slow delivery: ordinary deliveries unchanged, moves deliver once to new holder, releases deliver to nobody', async () => {
     const tick = (ms = 5) => new Promise(r => setTimeout(r, ms))

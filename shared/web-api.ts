@@ -20,6 +20,8 @@ export type BoardResponse = {
   crashed: string[]
   /** The PRs sessions ask the operator to merge: the only ones hydra will. */
   merges?: MergeAsk[]
+  /** The reply that first asked each question, by session, then by `lineAskKey` or `itemAskKey`. */
+  askedIn?: Record<string, Record<string, string>>
   /** Each chat's open decision cards, oldest first. */
   cards?: Record<string, Card[]>
   quiet?: Quiet
@@ -100,8 +102,8 @@ export type PrFacts = {
   url: string; repo: string; number: number; title: string; sha: string; /** The branch it merges into, and the repo's default one. */ base: string; mainBranch: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; draft: boolean; /** Absent while GitHub is still working it out. */ conflict?: boolean
   checks: { name: string; state: 'passed' | 'running' | 'failed' }[]; failed: boolean; open: number; additions: number; deletions: number; files: number; about: string; /** Past what was read: more than 100 threads or checks, or checks GitHub would not give. */ moreThreads?: true; checksUnread?: true
 }
-/** A merge a chat's session asks for. `need` names it and its PR; `url` is the PR; `words`: what the ask says. */
-export type MergeAsk = { thread: string; need: string; url: string; words: string }
+/** A merge a chat's session asks for. `need` names it and its PR; `url` is the PR; `words`: what the ask says; `ask`: the board's line that asks it, where one does. */
+export type MergeAsk = { thread: string; need: string; url: string; words: string; ask?: string }
 /** One merge asked of the operator. `need`: what names the question, sent back to merge. */
 export type MergeCard = { need: string; /** The head when the session asked, where hydra saw it then. */ asked?: string } & (PrFacts | { url: string; error: string })
 /** GET /api/chats/:thread/merge: asked only while the question is on screen. */

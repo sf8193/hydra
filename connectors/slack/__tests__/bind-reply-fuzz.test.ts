@@ -249,6 +249,9 @@ describe('PR 1 differential fuzz: new reply-resolving bind vs parent commit (193
   }
 
   test('agrees with parent commit everywhere outside online replies, and online replies match binding the parent directly', async () => {
+    const table = getConversationTable() as any
+    const realPersistNow = table.persistNow.bind(table)
+    table.persistNow = () => {}
     const counts = {
       cases: 0,
       agreeParentCommit: 0,
@@ -262,79 +265,84 @@ describe('PR 1 differential fuzz: new reply-resolving bind vs parent commit (193
     }
     const unexpected: string[] = []
     const newParentCache = new Map<string, Outcome>()
-
-    // Precompute online parent outcomes so every online reply case is checked against its parent twin.
-    for (const path of PATHS) for (const channel of CHANNELS) for (const slack of SLACKS) for (const pre of PRES) {
-      newParentCache.set(`${path}|${channel}|${slack}|${pre}`, await runNew(path, channel, PARENT, slack, pre))
-    }
-
-    for (const path of PATHS) for (const channel of CHANNELS) for (const given of GIVENS) for (const slack of SLACKS) for (const pre of PRES) {
-      counts.cases++
-      const givenTs = given === 'parent' ? PARENT : REPLY
-      const newOutcome = given === 'parent'
-        ? newParentCache.get(`${path}|${channel}|${slack}|${pre}`)!
-        : await runNew(path, channel, REPLY, slack, pre)
-
-      // Online reply equivalence oracle: binding a reply while Slack is reachable must match binding the parent directly
-      // (on parentOwner, bindOk, deliveredTo; and if the caller owned a stale reply row, the online reply bind also drops it).
-      if (given === 'reply' && (slack === 'bot' || slack === 'user')) {
-        const parentTwin = newParentCache.get(`${path}|${channel}|${slack}|${pre}`)!
-        const callerOwnedStaleReply =
-          (path === 'self-session' && pre === 'stale-reply-mine')
-          || (path === 'self-specialist' && pre === 'stale-reply-food')
-          || (path === 'router-target' && (pre === 'stale-reply-router' || pre === 'stale-reply-and-parent-router'))
-          || (path === 'operator-bind' && pre.startsWith('stale-reply-'))
-        const expectedReplyOwner = newOutcome.bindOk && callerOwnedStaleReply ? undefined : parentTwin.replyOwner
-        const matchesCore =
-          newOutcome.bindOk === parentTwin.bindOk
-          && newOutcome.parentOwner === parentTwin.parentOwner
-          && newOutcome.replyOwner === expectedReplyOwner
-          && JSON.stringify(newOutcome.deliveredTo) === JSON.stringify(parentTwin.deliveredTo)
-        if (matchesCore) counts.onlineReplyMatchesParent++
-        else unexpected.push(`online reply != parent twin on ${path} ${channel} ${slack} ${pre}: reply=${JSON.stringify(newOutcome)} parent=${JSON.stringify(parentTwin)}`)
+    try {
+      // Precompute online parent outcomes so every online reply case is checked against its parent twin.
+      for (const path of PATHS) for (const channel of CHANNELS) for (const slack of SLACKS) for (const pre of PRES) {
+        newParentCache.set(`${path}|${channel}|${slack}|${pre}`, await runNew(path, channel, PARENT, slack, pre))
       }
 
-      // Compare against parent-commit model + real Intake delivery
-      seedPre(channel, pre)
-      const w = getConversationTable()
-      const oldRes = parentCommitBind(path, channel, givenTs, slack, pre)
-      if (oldRes.bindOk && oldRes.newEntry) {
-        w.bind(channel, oldRes.newEntry.ts, oldRes.newEntry.to, path === 'operator-bind' ? 'cli' : path === 'router-target' ? 'router' : 'tool')
-        if (oldRes.newEntry.via) w.setVia(channel, oldRes.newEntry.ts, oldRes.newEntry.via)
-      }
-      const oldOutcome: Outcome = {
-        bindOk: oldRes.bindOk,
-        parentOwner: w.get(channel, PARENT)?.specialist,
-        replyOwner: w.get(channel, REPLY)?.specialist,
-        parentVia: w.get(channel, PARENT)?.via,
-        deliveredTo: await runInbound(channel),
-      }
+      for (const path of PATHS) for (const channel of CHANNELS) for (const given of GIVENS) for (const slack of SLACKS) for (const pre of PRES) {
+        counts.cases++
+        const givenTs = given === 'parent' ? PARENT : REPLY
+        const newOutcome = given === 'parent'
+          ? newParentCache.get(`${path}|${channel}|${slack}|${pre}`)!
+          : await runNew(path, channel, REPLY, slack, pre)
 
-      const sameCore =
-        newOutcome.bindOk === oldOutcome.bindOk
-        && newOutcome.parentOwner === oldOutcome.parentOwner
-        && newOutcome.replyOwner === oldOutcome.replyOwner
-        && JSON.stringify(newOutcome.deliveredTo) === JSON.stringify(oldOutcome.deliveredTo)
-      const sameAll = sameCore && newOutcome.parentVia === oldOutcome.parentVia
-
-      if (sameAll) {
-        counts.agreeParentCommit++
-        if (given === 'parent') counts.agreeParentTs++
-        else if (slack === 'offline' || slack === 'error') counts.agreeOfflineOrErrorReply++
-        else counts.agreeOnlineReply++
-      } else {
-        counts.differParentCommit++
+        // Online reply equivalence oracle: binding a reply while Slack is reachable must match binding the parent directly
+        // (on parentOwner, bindOk, deliveredTo; and if the caller owned a stale reply row, the online reply bind also drops it).
         if (given === 'reply' && (slack === 'bot' || slack === 'user')) {
-          counts.differOnlineReply++
-        } else if (sameCore && (path === 'operator-bind' || path === 'router-target' || path === 'main-target') && slack === 'user' && newOutcome.parentVia === 'user' && oldOutcome.parentVia === undefined) {
-          // operatorBind and target hand-offs now record `via: 'user'` when Slack confirms the thread is read via the operator token.
-          counts.differOperatorVia++
+          const parentTwin = newParentCache.get(`${path}|${channel}|${slack}|${pre}`)!
+          const callerOwnedStaleReply =
+            (path === 'self-session' && pre === 'stale-reply-mine')
+            || (path === 'self-specialist' && pre === 'stale-reply-food')
+            || (path === 'router-target' && (pre === 'stale-reply-router' || pre === 'stale-reply-and-parent-router'))
+            || (path === 'operator-bind' && pre.startsWith('stale-reply-'))
+          const expectedReplyOwner = newOutcome.bindOk && callerOwnedStaleReply ? undefined : parentTwin.replyOwner
+          const matchesCore =
+            newOutcome.bindOk === parentTwin.bindOk
+            && newOutcome.parentOwner === parentTwin.parentOwner
+            && newOutcome.replyOwner === expectedReplyOwner
+            && JSON.stringify(newOutcome.deliveredTo) === JSON.stringify(parentTwin.deliveredTo)
+          if (matchesCore) counts.onlineReplyMatchesParent++
+          else unexpected.push(`online reply != parent twin on ${path} ${channel} ${slack} ${pre}: reply=${JSON.stringify(newOutcome)} parent=${JSON.stringify(parentTwin)}`)
+        }
+
+        // Compare against parent-commit model + real Intake delivery
+        seedPre(channel, pre)
+        const w = getConversationTable()
+        const oldRes = parentCommitBind(path, channel, givenTs, slack, pre)
+        if (oldRes.bindOk && oldRes.newEntry) {
+          w.bind(channel, oldRes.newEntry.ts, oldRes.newEntry.to, path === 'operator-bind' ? 'cli' : path === 'router-target' ? 'router' : 'tool')
+          if (oldRes.newEntry.via) w.setVia(channel, oldRes.newEntry.ts, oldRes.newEntry.via)
+        }
+        const oldOutcome: Outcome = {
+          bindOk: oldRes.bindOk,
+          parentOwner: w.get(channel, PARENT)?.specialist,
+          replyOwner: w.get(channel, REPLY)?.specialist,
+          parentVia: w.get(channel, PARENT)?.via,
+          deliveredTo: await runInbound(channel),
+        }
+
+        const sameCore =
+          newOutcome.bindOk === oldOutcome.bindOk
+          && newOutcome.parentOwner === oldOutcome.parentOwner
+          && newOutcome.replyOwner === oldOutcome.replyOwner
+          && JSON.stringify(newOutcome.deliveredTo) === JSON.stringify(oldOutcome.deliveredTo)
+        const sameAll = sameCore && newOutcome.parentVia === oldOutcome.parentVia
+
+        if (sameAll) {
+          counts.agreeParentCommit++
+          if (given === 'parent') counts.agreeParentTs++
+          else if (slack === 'offline' || slack === 'error') counts.agreeOfflineOrErrorReply++
+          else counts.agreeOnlineReply++
         } else {
-          unexpected.push(
-            `unexpected diff on ${path} ${channel} ${given} ${slack} ${pre}: new=${JSON.stringify(newOutcome)} old=${JSON.stringify(oldOutcome)}`,
-          )
+          counts.differParentCommit++
+          if (given === 'reply' && (slack === 'bot' || slack === 'user')) {
+            counts.differOnlineReply++
+          } else if (sameCore && (path === 'operator-bind' || path === 'router-target' || path === 'main-target') && slack === 'user' && newOutcome.parentVia === 'user' && oldOutcome.parentVia === undefined) {
+            // operatorBind and target hand-offs now record `via: 'user'` when Slack confirms the thread is read via the operator token.
+            counts.differOperatorVia++
+          } else {
+            unexpected.push(
+              `unexpected diff on ${path} ${channel} ${given} ${slack} ${pre}: new=${JSON.stringify(newOutcome)} old=${JSON.stringify(oldOutcome)}`,
+            )
+          }
         }
       }
+    } finally {
+      // One real store write at the end so persistence itself is still exercised.
+      table.persistNow = realPersistNow
+      table.persistNow()
     }
 
     process.stdout.write(`bind-reply fuzz: ${JSON.stringify(counts)}\n`)

@@ -127,6 +127,17 @@ test('a reply that carries a needs_you line records the link of its first messag
   expect(registry.get(SID)!.progress?.askUrls).toEqual({ [lineAskKey('approve the refund')]: `https://discord.com/channels/1/${THREAD_ID}/m1` })
 })
 
+// Guards: the web app showing no reason beside a question, or an old one beside new words.
+test('a line records the reply that first asked it in these words, by its id', async () => {
+  const progress = { in_flight: 'a', next: 'b', needs_you: ['Which venue?'], holder: 'me' as const }
+  const ids = () => registry.get(SID)!.progress?.askIds
+  await executeTool('reply', { chat_id: THREAD_ID, text: 'two fit', progress }, SID)
+  await executeTool('reply', { chat_id: THREAD_ID, text: 'still waiting', progress }, SID)
+  expect(ids()).toEqual({ [lineAskKey('Which venue?')]: 'm1' })
+  await executeTool('set_progress', { progress: { ...progress, needs_you: ['Raise the cap?'] } }, SID)
+  expect(ids()).toBeUndefined()
+})
+
 test('a reply into another session\'s thread records no link; one into a chat the session is bound to does', async () => {
   const progress = { in_flight: 'a', next: 'b', needs_you: ['approve the refund'], holder: 'me' as const }
   await executeTool('reply', { chat_id: 'someone-elses-thread', text: 'hello there', progress }, SID)

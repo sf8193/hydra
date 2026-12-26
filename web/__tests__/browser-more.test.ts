@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: files, finder and layout', (h) => {
-  const { cdp, js, until, log, click, press, make, open, type, fresh, hide, panel, chat, clickIn, arrived, terminal } = h
+  const { cdp, js, until, waitFor, log, click, press, make, open, type, fresh, hide, panel, chat, clickIn, arrived, terminal } = h
   // Guards: main's chat looking fine while it is down, with no way there to bring it back.
   test('says in main\'s chat and on Home that main is down, and restarts it from there', async () => {
     await fresh('#/s/web-main')
@@ -17,6 +17,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await click('.pin .btn', 'Restart')
     await until(`document.querySelector('.pin')?.textContent.includes('Restarting…')`)
     await until(`!document.querySelector('.pin')`)
+    await waitFor(() => h.fake.fixed.includes('main crashed'), 'main restart')
     expect(h.fake.fixed).toContain('main crashed')
   }, 20_000)
 
@@ -182,7 +183,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     expect(await js(names)).toEqual(before)
   }, 20_000)
 
-  // Guards: ⌘K or ⌘J typed into a session's terminal or left in a draft, and the next that needs the operator being skipped.
+  // Guards: ⌘K or ⌘J typed into a session's terminal or left in a draft, and ⌘J losing the chat it was pressed in.
   test('switches sessions by ⌘K and ⌘J, with nothing reaching a terminal or a draft', async () => {
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
@@ -206,23 +207,11 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await press('Escape', 27)
     await until(`!${finder}.open`)
     expect(await js(`[document.activeElement.tagName, document.querySelector('.send textarea').value]`)).toEqual(['TEXTAREA', ''])
-    // From a chat that needs nothing, the first in Home's order that does; then each in turn and round, a guest's chat once.
-    await make('guest')
-    await make('ask?id=wasp&text=A+visit&since=3')
-    await make('ask?id=pixel&text=Which+one&since=4')
-    await until(`[...document.querySelectorAll('.side .row')].some(e => e.textContent.includes('wasp'))`)
-    await Bun.sleep(500)
-    const seen: string[] = []
-    for (let i = 0; i < 6; i++) {
-      const was = await js(`location.hash`)
-      await command('j')
-      await until(`location.hash !== ${JSON.stringify(was)}`)
-      // The address changes before the chat is drawn, and the next press goes from what is drawn.
-      await Bun.sleep(200)
-      seen.push(await js(`location.hash.slice(8)`))
-    }
-    const round = seen.slice(0, seen.indexOf('otter', 1))
-    expect([seen[0], new Set(round).size === round.length, round.length > 2, seen[round.length]]).toEqual(['otter', true, true, 'otter'])
+    // ⌘J leaves the chat for what needs the operator, and nothing in the draft.
+    await command('j')
+    await until(`location.hash === '#/turn' && !!document.querySelector('.qa')`)
+    await press('Escape', 27)
+    await until(`location.hash === '#/s/web-pixel' && document.querySelector('.send textarea')?.value === ''`)
     // The one arrowed to stays picked when a question re-sorts the list under it.
     await command('k')
     await until(`${finder}.open`)

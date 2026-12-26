@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { startFake } from '../../scripts/web-fake.js'
+import { WAITING_MS } from '../outbox.js'
 import { hydraAt, placeOf } from '../hydra.js'
 import { keep } from '../stored.js'
 
@@ -47,7 +48,7 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
   const cdp = (method: string, params: object = {}) => new Promise<any>(done => { waiting.set(++calls, done); socket.send(JSON.stringify({ id: calls, method, params })) })
   const js = async (expression: string) => (await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value
   const until = async (expression: string) => {
-    for (let waited = 0; waited < 10_000; waited += 50) { if (await js(expression)) return; await Bun.sleep(50) }
+    for (let waited = 0; waited < 10_000; waited += 20) { if (await js(expression)) return; await Bun.sleep(20) }
     throw new Error(`never true: ${expression}\n${await js('document.body.innerText')}`)
   }
   /** Works on requests to one hydra only, as when that computer sleeps. */
@@ -92,28 +93,50 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
   // Guards: a message held for one hydra's main going to the other's, whose chat has the same id; one asleep holding the other up; and a
   // hydra that refuses this device staying in the switch, or making the page load itself again and again.
   test('a held message goes only to the hydra it was written for, once that one is back', async () => {
-    await open('#/home')
-    await until(`${choice}.includes('Work')`)
-    await js(`window.sameLoad = true`)
-    await Bun.sleep(500)
-    expect([await js(`window.sameLoad`), await js(choice).then((c: string) => c.includes('Shut'))]).toEqual([true, false])
-    await sleep(true)
-    await open('#/at/Work/s/web-main')
-    await until(`${choice}.includes('Offline')`)
-    await send('for work')
-    await until(`document.body.innerText.includes('Waiting for signal')`)
-    await js(`location.hash = '#/s/web-main'`)
-    await until(`!document.body.innerText.includes('for work')`)
-    await send('for home')
-    await until(`[...document.querySelectorAll('.m.mine')].some(e => e.textContent.includes('for home') && !e.textContent.includes('Sending'))`)
-    expect([home.posts, work.posts]).toEqual([[{ thread: 'web-main', text: 'for home' }], []])
-    // It wakes after the app was closed and opened again, while Home is the one on screen.
-    await open('#/home')
-    await sleep(false)
-    for (let i = 0; i < 200 && !work.posts.length; i++) await Bun.sleep(50)
-    await Bun.sleep(500)
-    expect([home.posts, work.posts]).toEqual([[{ thread: 'web-main', text: 'for home' }], [{ thread: 'web-main', text: 'for work' }]])
-  }, 40_000)
+    // Hold the page's 5 s waiting-retry interval and fire its own callback once Work is back, checking the real interval is WAITING_MS.
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
+      const _si = window.setInterval, _ci = window.clearInterval;
+      const _retries = new Map();
+      let _nextId = 2_000_000;
+      window.setInterval = (fn, ms, ...a) => {
+        if (ms === ${WAITING_MS}) { const id = _nextId++; _retries.set(id, () => fn(...a)); window.__retryMs = ms; return id }
+        return _si(fn, ms, ...a);
+      };
+      window.clearInterval = (id) => { if (_retries.delete(id)) return; return _ci(id) };
+      window.__retryCount = () => _retries.size;
+      window.__fireRetry = () => { for (const fn of [..._retries.values()]) fn() };
+    ` })
+    try {
+      await open('#/home')
+      await js(`window.sameLoad = true`)
+      // Wait for Work to appear and Shut's 403 to remove it from the switch (web/live.ts noteOff runs before any reload).
+      await until(`${choice}.includes('Work') && !${choice}.includes('Shut')`)
+      await Bun.sleep(50)
+      expect([await js(`window.sameLoad`), await js(choice).then((c: string) => c.includes('Shut'))]).toEqual([true, false])
+      await sleep(true)
+      await open('#/at/Work/s/web-main')
+      await until(`${choice}.includes('Offline')`)
+      await send('for work')
+      await until(`document.body.innerText.includes('Waiting for signal')`)
+      await js(`location.hash = '#/s/web-main'`)
+      await until(`!document.body.innerText.includes('for work')`)
+      await send('for home')
+      await until(`[...document.querySelectorAll('.m.mine')].some(e => e.textContent.includes('for home') && !e.textContent.includes('Sending'))`)
+      expect([home.posts, work.posts]).toEqual([[{ thread: 'web-main', text: 'for home' }], []])
+      // It wakes after the app was closed and opened again, while Home is the one on screen.
+      await open('#/home')
+      await sleep(false)
+      await until(`window.__retryCount() > 0`)
+      expect(await js(`window.__retryMs`)).toBe(WAITING_MS)
+      await js(`window.__fireRetry()`)
+      // Waiting for the retry interval to clear proves Work's response settled and useOutbox ran setTimeout(pump).
+      await until(`window.__retryCount() === 0`)
+      await Bun.sleep(50)
+      expect([home.posts, work.posts]).toEqual([[{ thread: 'web-main', text: 'for home' }], [{ thread: 'web-main', text: 'for work' }]])
+    } finally {
+      await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+    }
+  })
 
   // Guards: another hydra's alerts failing in silence because it signs with another key, and one with the right key called wrong.
   test('says on a hydra\'s own Home that its alerts can\'t arrive, and only there', async () => {

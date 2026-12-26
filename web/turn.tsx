@@ -1,15 +1,46 @@
-// The phone's question screen: one session that needs the operator at a time, the longest wait first.
+// The question screen: one session that needs the operator at a time, the longest wait first, with what it said when it asked. The next
+// comes by itself after an answer. The same at a desk and on a phone; its keys are here, its swipe is in swipe.ts.
 
-import { useLayoutEffect, useState } from 'preact/hooks'
-import type { ComponentChildren } from 'preact'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { Fragment, type ComponentChildren } from 'preact'
+import { nowMs } from '../shared/clock.js'
+import type { ChatMessage } from '../shared/chat-entry.js'
+import { Text } from './chat.js'
+import { commandOf } from './finder.js'
+import { Held } from './held.js'
+import { elsewhere } from './letters.js'
 import { PrLinks } from './links.js'
+import type { useLive } from './live.js'
+import type { useOutbox } from './outbox.js'
 import { Eyebrow } from './question.js'
-import { doing, type Waiting } from './tree.js'
+import { askedBy, nextLapse, unanswered } from './store.js'
+import { useSwipe } from './swipe.js'
+import type { Waiting } from './tree.js'
 
-/** A skip holds only for the questions it was made on: a new one brings the session back. */
-const skipKey = (w: Waiting) => `${w.id} ${w.asks.join(' ')}`
+/** A press this soon after a question came was meant for the one before it. */
+const SETTLE_MS = 500
 
-export function Turn({ place, queue, stale, unsent, home, open, controls }: {
+/** A session with the questions it has now: a new one makes it another, so a skipped session comes back with it. */
+const questionsKey = (w: Waiting) => `${w.id} ${w.asks.join(' ')}`
+
+/** The words a question came with, cut to a few lines until asked for. */
+function Said({ message }: { message: ChatMessage }) {
+  const [full, setFull] = useState(false), [long, setLong] = useState(false)
+  const words = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (full) return
+    const seen = new ResizeObserver(() => setLong(words.current!.scrollHeight > words.current!.clientHeight + 1))
+    seen.observe(words.current!)
+    return () => seen.disconnect()
+  }, [full])
+  return <section class="reason" aria-label="What it said when it asked">
+    <span class="sm mute">What it said when it asked</span>
+    <div ref={words} class={full ? 'words' : long ? 'words few cut' : 'words few'}><Text text={message.text} /></div>
+    {(long || full) && <button aria-expanded={full} onClick={() => setFull(!full)}>{full ? 'Show less' : 'Show all of it'}</button>}
+  </section>
+}
+
+export function Turn({ place, queue, stale, unsent, home, leave, open, live, outbox, nameOf, draftOf, controls, later }: {
   /** Whose questions, where the page shows another hydra. */
   place: string
   /** Undefined until the board has been read. */
@@ -18,43 +49,166 @@ export function Turn({ place, queue, stale, unsent, home, open, controls }: {
   stale: boolean
   unsent: ComponentChildren
   home: () => void
+  /** Back to where this was opened from. */
+  leave: () => void
   /** Opens its chat, when hydra still has one. */
   open: (w: Waiting) => (() => void) | undefined
-  /** The answer box and the restart button for it. */
-  controls: (w: Waiting) => ComponentChildren
+  live: ReturnType<typeof useLive>
+  outbox: ReturnType<typeof useOutbox>
+  nameOf: (thread: string) => string
+  /** What is typed to it and not sent. */
+  draftOf: (thread: string) => string
+  /** The answers, the box and the restart button for it. `early`: a press on one was meant for what was there before. `closed`: its chat, once nothing waits there: only the box. */
+  controls: (w: Waiting, early: boolean, closed: string | undefined) => ComponentChildren
+  /** The button that puts it off. */
+  later: (w: Waiting) => ComponentChildren
 }) {
   const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set())
   // The session on screen stays until it is skipped or needs nothing: one that has waited longer must not replace it under the typing.
   const [held, setHeld] = useState<string>()
-  const left = queue?.filter(w => !skipped.has(skipKey(w)))
-  const q = left?.find(w => w.id === held) ?? left?.[0]
+  const threadOf = (w: Waiting) => live.board?.threadOf(w.id)
+  // An answer on its way has answered: its question goes now, not when the board next says so.
+  const waiting = queue?.flatMap(w => { const asks = unanswered(outbox.all, threadOf(w), w.asks); return asks.length ? [{ ...w, asks }] : [] })
+  const left = waiting?.filter(w => !skipped.has(questionsKey(w)))
+  // Nor may one take its place because its question closed elsewhere: words half typed would go on as keys.
+  const box = useRef<HTMLDivElement>(null), deck = useRef<HTMLDivElement>(null), shown = useRef<{ w: Waiting; thread: string | undefined } | undefined>(undefined)
+  const [, redraw] = useState(0)
+  const writing = !!document.activeElement?.matches('.turn input.reply')
+  const was = shown.current
+  const closed = writing && was?.thread && draftOf(was.thread) && waiting?.every(w => w.id !== was.w.id) ? was.thread : undefined
+  const q = closed ? was!.w : left?.find(w => w.id === held) ?? left?.[0]
+  /** Its chat; as it was, for one that closed: the board may no longer say. */
+  const chatOf = closed ?? (q && threadOf(q))
+  shown.current = q && { w: q, thread: chatOf }
+  const after = left?.find(w => w !== q)
+  const key = q && questionsKey(q)
   useLayoutEffect(() => setHeld(q?.id), [q?.id])
-  const chat = q && open(q)
 
-  return <div class="turn">
+  // The questions each has had since it last needed nothing, so that one back with its second says so.
+  const had = useRef(new Map<string, string[]>())
+  if (waiting) had.current = new Map(waiting.map(w => [w.id, [...new Set([...had.current.get(w.id) ?? [], ...w.asks.filter(a => w.answers.includes(a))])]]))
+  const all = (q && had.current.get(q.id)) ?? []
+
+  // A second press of a letter or a tap must not answer the question that has just come.
+  const cards = q && live.data?.cards?.[chatOf!]?.filter(c => !outbox.all.some(o => o.act?.kind === 'answer' && o.act.id === c.id && o.state !== 'failed')).map(c => c.id).join()
+  const [early, setEarly] = useState(false), [moved, setMoved] = useState(0), opened = useRef(false)
+  useLayoutEffect(() => {
+    if (!opened.current) return void (opened.current = true)
+    setEarly(true)
+    const wait = setTimeout(() => setEarly(false), SETTLE_MS)
+    return () => clearTimeout(wait)
+  }, [key, cards, moved])
+  // Nor one that lands where a button was: a merge's facts and the reason come later than their question, and move the buttons.
+  useEffect(() => {
+    if (!deck.current) return
+    let first = true
+    const sized = new ResizeObserver(() => { if (!first) setMoved(n => n + 1); first = false })
+    for (const part of deck.current.children) sized.observe(part)
+    return () => sized.disconnect()
+  }, [key])
+
+  // The clock alone brings back a question whose answer has stood long enough.
+  const lapse = nextLapse(outbox.all)
+  useEffect(() => {
+    if (lapse === undefined) return
+    const wait = setTimeout(() => redraw(n => n + 1), lapse - nowMs() + 50)
+    return () => clearTimeout(wait)
+  }, [lapse])
+
+  // The chat on screen and the next one's are read, once a question, and no other.
+  const said = q && askedBy(live.board!.askedWith(q), live.chats[chatOf!])
+  const read = useRef(new Set<string>())
+  useEffect(() => {
+    for (const w of [q, after]) {
+      const to = w && threadOf(w)
+      if (!to || live.board!.askedWith(w).every(a => !a) || read.current.has(questionsKey(w))) continue
+      read.current.add(questionsKey(w))
+      live.loadChat(to)
+    }
+  }, [key, after && questionsKey(after)])
+
+  const chat = q && open(q)
+  const again = () => setSkipped(new Set())
+  /** Out of the reply box, where it has the focus. */
+  const leaveBox = () => { if (document.activeElement?.matches('.turn input.reply')) (document.activeElement as HTMLElement).blur() }
+  // Out of the box first, which an iPhone leaves its focus: one that closed is held only by it.
+  const skip = () => { leaveBox(); if (closed) redraw(n => n + 1); else if (q) setSkipped(was => new Set(was).add(questionsKey(q))) }
+  /** The one skipped last that still waits. */
+  const last = [...skipped].reverse().flatMap(k => waiting?.find(w => questionsKey(w) === k) ?? [])[0]
+  const back = last && (() => {
+    setHeld(last.id)
+    setSkipped(was => { const less = new Set(was); less.delete(questionsKey(last)); return less })
+  })
+  const onTouchStart = useSwipe(deck, { left: q && skip, right: back })
+
+  const press = useRef((_: KeyboardEvent) => {})
+  press.current = e => {
+    // Heard while typing too: the draft stays with its chat.
+    if (commandOf(e) === 'j' && !document.querySelector('dialog[open]')) { e.preventDefault(); return q ? skip() : again() }
+    // Still typing what was meant for the one before.
+    if (early) setMoved(n => n + 1)
+    const typing = elsewhere(e.target) || !!box.current!.closest('[inert]')
+    const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.repeat && !e.isComposing && !e.defaultPrevented
+    if (e.key === 'Escape' && plain) {
+      // From the reply box, first out of the box.
+      if ((e.target as Element).matches?.('.turn input.reply')) leaveBox()
+      else if (!typing) leave()
+      return
+    }
+    if (typing || !plain) return
+    if (e.key === 'Enter') {
+      if ((e.target as Element).closest?.('button, a')) return
+      e.preventDefault()
+      return box.current!.querySelector<HTMLElement>('input.reply')?.focus()
+    }
+    if (/^[slo]$/i.test(e.key)) box.current!.querySelector<HTMLElement>(`.rest [aria-keyshortcuts=${e.key.toLowerCase()}]`)?.click()
+  }
+  // Off with the screen itself: a key right after it left finds nothing here.
+  useLayoutEffect(() => {
+    const on = (e: KeyboardEvent) => press.current(e)
+    addEventListener('keydown', on)
+    return () => removeEventListener('keydown', on)
+  }, [])
+
+  /** The last answer tapped, while it is on its way; before it a merge, which nothing takes back later. */
+  const going = outbox.all.filter(o => o.act && (o.state === 'held' || o.state === 'sending'))
+  const tapped = going.findLast(o => o.act!.kind === 'merge') ?? going.at(-1)
+  // Not a guest's: no merge is drawn under it, so its links stay.
+  const merges = q && live.board!.owns(q.id) ? live.data?.merges?.filter(m => m.thread === chatOf).map(m => m.url) : undefined
+  return <div class="turn" ref={box} onTouchStart={onTouchStart}>
     <header class="bar">
       <button class="back" aria-label="All sessions" onClick={home}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 3.5L5.5 9l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
-      <div class="ttl"><h1>{place}{queue?.length ? `${queue.length} need${queue.length === 1 ? 's' : ''} you` : 'All sessions'}</h1></div>
+      <div class="ttl"><h1>{place}{waiting?.length ? `${waiting.length} need${waiting.length === 1 ? 's' : ''} you` : 'All sessions'}</h1></div>
+      <button class="leave sm mute" onClick={leave}><kbd aria-hidden="true">esc</kbd>Leave</button>
     </header>
     {unsent}
-    {!queue || (stale && !q) ? <div class="clear"><p class="mute" role="status">{stale ? "Couldn't read the sessions." : 'Reading the sessions…'}</p></div> : q ? <>
-      <div class="qa" key={skipKey(q)}>
-        <div class="who"><span class="em" aria-hidden="true">{q.row?.s.emoji}</span><span>{q.name}</span><span class="mute sm">{q.row?.s.age}</span></div>
-        <section class="ask" data-s={q.mark}><Eyebrow mark={q.mark} />{q.asks.map(a => <h2>{a}</h2>)}</section>
-        <dl class="ctx">
-          <div><dt>Working on</dt><dd>{q.work}</dd></div>
-          {q.row && doing(q.row.s) && <div><dt>So far</dt><dd>{doing(q.row.s)}</dd></div>}
-          {q.row && <PrLinks s={q.row.s} />}
-        </dl>
+    {!waiting || (stale && !q) ? <div class="clear"><p class="mute" role="status">{stale ? "Couldn't read the sessions." : 'Reading the sessions…'}</p></div> : q ? <>
+      <div class="deck" ref={deck} key={q.id}>
+        <div class="qa" key={key}>
+          <div class="who"><span class="em" aria-hidden="true">{q.row?.s.emoji}</span><span>{q.name}</span><span class="on sm mute">{q.work}</span><span class="mute sm">{q.row?.s.age}</span></div>
+          <section class="ask" data-s={q.mark}><Eyebrow mark={q.mark} />{q.asks.map(a => <>{all.length > 1 && all.includes(a) && <span class="nth sm mute">{all.indexOf(a) + 1} of {all.length}</span>}<h2>{a}</h2></>)}</section>
+          {said && <Said message={said} />}
+          {q.row && <dl class="ctx"><PrLinks s={q.row.s} but={merges} /></dl>}
+        </div>
+        {/* Not by its questions: a new one must not take the box from under the typing. */}
+        <div class="ans" onFocusOut={() => redraw(n => n + 1)}
+          // An answer tapped is no typing on, though an iPhone leaves the box its focus.
+          onClickCapture={e => { if ((e.target as Element).closest('.picks button')) leaveBox() }}>
+          {closed && <p class="sm mute" role="status">This no longer waits. What you send still goes to {q.name}.</p>}
+          {controls(q, early, closed)}
+        </div>
       </div>
-      <div class="ans" key={q.id}>
-        {controls(q)}
-        <div class="rest"><button onClick={() => setSkipped(was => new Set(was).add(skipKey(q)))}>Skip for now</button>{chat && <button onClick={chat}>Open chat</button>}</div>
+      <div class="rest" key={`rest ${q.id}`}>
+        <button aria-keyshortcuts="s" onClick={skip}><kbd aria-hidden="true">s</kbd>Skip for now</button>
+        <Fragment key={key}>{later(q)}</Fragment>
+        {chat && <button class="tochat" aria-keyshortcuts="o" onClick={chat}><kbd aria-hidden="true">o</kbd>Open chat</button>}
       </div>
     </> : <div class="clear">
-      <h2>{queue.length ? `You skipped ${queue.length}` : 'Nothing needs you'}</h2>
-      {queue.length > 0 && <button class="btn pri" onClick={() => setSkipped(new Set())}>Go through them</button>}
+      <h2>{waiting.length ? `You skipped ${waiting.length}` : 'Nothing needs you'}</h2>
+      {waiting.length > 0 && <button class="btn pri" onClick={again}>Go through them</button>}
       <button class="btn" onClick={home}>All sessions</button>
     </div>}
+    {/* The answer before, while it can be taken back: its question comes back with it. */}
+    <div class="undo"><Held nameOf={nameOf} outbox={tapped ? [tapped] : []} undo={o => { outbox.dismiss(o); const there = queue?.filter(w => threadOf(w) === o.thread) ?? []; setHeld((there.find(w => w.asks.some(a => o.asks?.includes(a))) ?? there[0])?.id) }} /></div>
   </div>
 }

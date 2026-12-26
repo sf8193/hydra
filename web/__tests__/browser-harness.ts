@@ -26,6 +26,11 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       for (let waited = 0; waited < 8000; waited += 50) { if (await js(expression)) return; await Bun.sleep(50) }
       throw new Error(`never true: ${expression}`)
     }
+    /** Waits for a fake-server condition (a request reaching a recorded list); the failure names it. */
+    const waitFor = async (ready: () => boolean, what: string, timeoutMs = 8000) => {
+      for (let waited = 0; waited < timeoutMs; waited += 20) { if (ready()) return; await Bun.sleep(20) }
+      throw new Error(`never true: ${what}`)
+    }
     const log = `document.querySelector('.msgs')`
     const mine = (text: string) => `[...document.querySelectorAll('.m.mine')].filter(e => e.textContent.includes(${JSON.stringify(text)})).length`
     const send = async (text: string) => {
@@ -141,7 +146,7 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
     })
 
-    register({ get fake() { return fake }, thrown, cdp, js, until, log, mine, send, click, press, say, make, open, show, type, fresh, hide, asked, panel, term, chat, size, wide, dragTo, reopen, hit, clickIn, focused, arrived, waitTyped, terminal })
+    register({ get fake() { return fake }, thrown, cdp, js, until, waitFor, log, mine, send, click, press, say, make, open, show, type, fresh, hide, asked, panel, term, chat, size, wide, dragTo, reopen, hit, clickIn, focused, arrived, waitTyped, terminal })
   })
 }
 
@@ -151,6 +156,7 @@ export type BrowserHarness = {
   cdp: (method: string, params?: object) => Promise<any>
   js: (expression: string) => Promise<any>
   until: (expression: string) => Promise<void>
+  waitFor: (ready: () => boolean, what: string, timeoutMs?: number) => Promise<void>
   log: string
   mine: (text: string) => string
   send: (text: string) => Promise<void>
