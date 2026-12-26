@@ -73,6 +73,8 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
         const { s } = r
         const under = r.hiddenNeeds ? `${r.hiddenNeeds} under it need${r.hiddenNeeds === 1 ? 's' : ''} you` : ''
         const need = [r.need, r.later && `Later, back ${clock(r.later)}`, under].filter(Boolean).join(' · ')
+        /** Unset where nothing waits, or what does is put off: the cell is then quiet. */
+        const tone = need && !r.later ? (r.mark === 'stuck' ? 'stuck' : 'you') : undefined
         return <div class="item" key={s.sessionId} style={`--_depth:${query ? 0 : r.depth}`}>
           {!query && r.guides.map(g => <i class={GUIDE[g.kind]} style={`--_col:${g.col}`} />)}
           <div class="line">
@@ -87,8 +89,8 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
                 <i class={r.mark === 'you' ? 'live none' : 'live'} data-s={r.mark} role="img" aria-label={r.status} />
               </span>
               <span class="job"><span>{s.description}</span><span class="mute sm">{doing(s) !== r.need && doing(s)}</span></span>
-              <span class="need" data-s={need && !r.later ? (r.mark === 'stuck' ? 'stuck' : 'you') : undefined}>
-                {need && <>{!r.later && <i class="dot" data-s={r.mark === 'stuck' ? 'stuck' : 'you'} />}<span><span class={r.later ? 'mute' : undefined}>{!r.later && <span class="vh">Needs you: </span>}{need}</span></span></>}
+              <span class="need" data-s={tone}>
+                {tone ? <><i class="dot" data-s={tone} /><span><span class="vh">Needs you: </span>{need}</span></> : need && <span class="mute">{need}</span>}
               </span>
               <span class="mute age sm">{s.age.replace(/ ago$/, '')}</span>
             </button>

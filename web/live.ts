@@ -22,10 +22,10 @@ const MARK_MS = 1000
 /** How often the chat of a working session is read again: a running stretch of work comes with no event. */
 const REREAD_MS = 15_000
 
-/** `shown`: this hydra is the one on screen. `thread`: the chat on screen. `heard`: told all that hydra says. */
 /** How often a time that has come is looked for. */
 const RECHECK_MS = 15_000
 
+/** `shown`: this hydra is the one on screen. `thread`: the chat on screen. `heard`: told all that hydra says. */
 export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined, heard: (what: Heard) => void) {
   const { call } = hydra
   /** The board kept from last time, until hydra answers. `at`: when what is shown was read. */

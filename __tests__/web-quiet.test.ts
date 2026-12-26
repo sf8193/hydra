@@ -44,6 +44,8 @@ describe('Later and mute', () => {
     const board = boardOf(chat)
     expect(board.laterIn(THREAD)).toBe(NOW + 10)
     expect(board.every.map(r => [r.s.sessionId, r.later])).toEqual([['guest', undefined]])
+    // The guest still waits, so the block is not quiet.
+    expect(board.quietIn(THREAD)).toBe(false)
   })
   // Guards against a muted session alerting, or one that waited through the mute never alerting.
   test('mute holds the alert until its time', () => {

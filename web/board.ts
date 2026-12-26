@@ -16,18 +16,19 @@ export function boardOf(res: BoardResponse) {
     const off = held(w)
     return !off.length ? [w] : off.length < w.asks.length ? [{ ...w, asks: w.asks.filter(a => !off.includes(a)) }] : []
   })
+  /** What waits on the operator in a chat: its own session's, and any guest's. */
+  const needsIn = (thread: string) => all.filter(w => res.threads[w.id] === thread)
   /** When a chat's questions come back, if every one that can be put off is. */
   const laterIn = (thread: string): number | undefined => {
-    const mine = needsOf(thread), off = mine.flatMap(held)
+    const mine = needsIn(thread), off = mine.flatMap(held)
     return off.length && off.length === mine.flatMap(puttable).length ? Math.min(...off.map(a => later[thread]![a]!)) : undefined
   }
-  const needsOf = (thread: string) => all.filter(w => res.threads[w.id] === thread)
   /** A row all of whose lines are put-off questions reads as its session does, not as waiting on the operator. */
   const quieted = (r: Row): Row => {
     const thread = res.threads[r.s.sessionId]
     if (!thread) return r
     // A folded parent is 'you' for what is under it, with no lines of its own.
-    const off = r.mark === 'you' && r.asks.length > 0 && r.asks.every(a => later[thread]?.[a])
+    const off = r.mark === 'you' && !r.hiddenNeeds && r.asks.length > 0 && r.asks.every(a => later[thread]?.[a])
     const working = r.s.status.state === 'working'
     return { ...r, ...(muted[thread] !== undefined && { muted: muted[thread] }),
       ...(off && { later: Math.min(...r.asks.map(a => later[thread]![a]!)), mark: working ? 'working' as const : 'others' as const, status: working ? 'Working' : 'Idle' }) }
@@ -44,8 +45,10 @@ export function boardOf(res: BoardResponse) {
     waiting: owed, rowless: all.filter(w => !w.row),
     rows: (folded: ReadonlySet<string>) => rows(res.board, folded, starting).map(quieted),
     laterIn,
-    puttableIn: (thread: string): string[] => needsOf(thread).flatMap(puttable),
-    putOff: (thread: string, question: string): boolean => needsOf(thread).some(w => held(w).includes(question)),
+    /** Everything waiting in the chat is put off, so its block may read as quiet. */
+    quietIn: (thread: string): boolean => needsIn(thread).every(w => w.asks.every(a => held(w).includes(a))),
+    puttableIn: (thread: string): string[] => needsIn(thread).flatMap(puttable),
+    putOff: (thread: string, question: string): boolean => needsIn(thread).some(w => held(w).includes(question)),
     mutedIn: (thread: string): number | null | undefined => muted[thread],
     /** When something put off or muted next comes back. */
     wake: times.length ? Math.min(...times as number[]) : undefined,
@@ -55,14 +58,13 @@ export function boardOf(res: BoardResponse) {
     /** Whether writing in its chat reaches this session. */
     owns: (id: string) => res.own.includes(id),
     ownerOf, rowOf,
-    /** What waits on the operator in a chat: its own session's, and any guest's. */
-    needsIn: needsOf,
+    needsIn,
     kidsOf: (row: Row) => every.filter(r => r.parent === row.s),
     nameOf: (thread: string): string | undefined => rowOf(thread)?.s.name ?? (thread === res.mainThread ? 'main' : undefined),
     runningIn: (thread: string) => runningIn(res, thread),
     writtenTo: (thread: string) => writtenTo(res, thread),
     /** Whether any of these questions still waits in the chat. */
-    stillOpen: (thread: string, asks: readonly string[]) => needsOf(thread).some(w => w.asks.some(a => asks.includes(a))),
+    stillOpen: (thread: string, asks: readonly string[]) => needsIn(thread).some(w => w.asks.some(a => asks.includes(a))),
     /** The status a restart would be asked from, if the session still has one. */
     statusOf: (id: string): string | undefined => every.find(r => r.s.sessionId === id)?.s.status.state ?? (crashed.has(id) ? 'crashed' : undefined),
   }
