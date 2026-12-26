@@ -7,6 +7,9 @@ import { on } from '../infra/event-bus.js'
 import { markOperatorWrote } from '../infra/home-status.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { ProgressEntry } from '../shared/progress-log.js'
+import { discord } from '../shared/gateways/discord.js'
+
+discord.drawsChats = true   // as web's entry: what only a page reads is kept
 
 const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 10, minute)).toISOString()
 const said = (minute: number, who: 'operator' | 'session', text: string): ChatMessage => ({ id: text, at: at(minute), from: { who }, text, files: [] })

@@ -1,4 +1,5 @@
 // End-to-end progress-log writer: permissions (0700/0600), `for` stamping, operator answers, no-op silence, error swallowing and retention.
+import type { ThreadMetadata } from '../../sessions/registry.js'
 import { describe, test, expect, beforeEach, afterEach, setSystemTime } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
@@ -118,6 +119,20 @@ describe('recording progress changes', () => {
       phase: { to: ['fixed'] },
       move: { to: 'Review PR #42' },
     })
+  })
+
+  // Guards: a merge writing the web page's extra fields into the files of a hydra that has no page.
+  test('where hydra draws no chat, the records keep no question, message, link or start time', () => {
+    const a = makeSession('alpha', 'alpha')
+    applyProgress(a, { in_flight: 'ready', next: 'Merge it?', needs_you: [], holder: 'you' })
+    setSystemTime(NOW + 60_000)
+    markOperatorWrote(a, Date.now(), 'm1')
+    applyProgress(a, { in_flight: 'merging', next: 'Watch', needs_you: [], holder: 'me' })
+    const thread = {} as ThreadMetadata
+    keepEndedProgress([], thread, { ...a, artifacts: ['https://github.com/o/r/pull/1'] }, Date.now())
+    const kept = JSON.stringify([readEntries(), a.progress, thread])
+    expect(kept).toContain('"answered":true')
+    expect(kept).not.toMatch(/"(asks|askedAt|message|links|inFlightSeen)"/)
   })
 
   test('operator answer logs answered: true once per "you" turn with `for`, and resets standing holder for the next update', () => {

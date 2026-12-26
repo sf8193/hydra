@@ -4,6 +4,9 @@ import { recordTicket, ticketsOf } from '../infra/linear-tickets.js'
 import { noteTalk } from '../connectors/slack/entries.js'
 import type { ConversationEntry } from '../connectors/slack/conversation-types.js'
 import { linearTicket } from '../mod/hooks/watch.js'
+import { discord } from '../shared/gateways/discord.js'
+
+discord.drawsChats = true   // as web's entry: what only a page reads is kept
 
 const url = 'https://linear.app/acme/issue/ENG-7/fix-the-thing'
 

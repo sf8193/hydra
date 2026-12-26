@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { keepRunLine } from '../../sessions/protocol-registry.js'
 import { basename, dirname, join } from 'path'
 import { oneLine } from '../../shared/untrusted-text.js'
-import { DEFAULT_SESSION_CHANNEL, ENV_FILE, gateway, PLATFORM } from '../../infra/config.js'
+import { DEFAULT_SESSION_CHANNEL, drawsChats, ENV_FILE, gateway, PLATFORM } from '../../infra/config.js'
 import { formatSpawnLine, safeSend } from '../../infra/util.js'
 import { emit } from '../../infra/event-bus.js'
 import { occupancy } from '../../sessions/session-reachability.js'
@@ -729,7 +729,7 @@ export function recordAndAnnounceSpawn(params: {
     const spawnerThread = policy?.specialist ? undefined : (spawner && spawner.sessionType !== 'thread_guest' ? spawner.threadId : undefined)
       ?? (continues ? threadRegistry.get(threadId)?.sessionHistory.findLast(h => h.spawnerThreadId)?.spawnerThreadId : undefined)
     threadRegistry.recordSpawn(threadId, {
-      anchorMessageId, anchorChannelId, threadUrl: url || undefined, topic, respawnCount, initiator: opts?.initiator,
+      anchorMessageId, anchorChannelId, threadUrl: url || undefined, topic, respawnCount, ...(drawsChats() && { initiator: opts?.initiator }),
       sessionId, tmuxName, originType, originFrom, model: launched.model, parentChannelId,
       label: sessionLabel,
       claudeSessionId: launched.identity.claudeSessionId,
@@ -745,7 +745,7 @@ export function recordAndAnnounceSpawn(params: {
       // its lineage (who could destroy it anyway); a spawn into it by anyone else (main, the operator) does not.
       continuesThread: (!!opts?.existingThreadId && !rehomedFrom) || ownerSpawnsInto,
     })
-    if (rehomedFrom) threadRegistry.markEndSeen(rehomedFrom)   // its successor sits in another thread, so no newer entry there takes its crash off the board
+    if (rehomedFrom && gateway.homeDrawing?.eachCrash) threadRegistry.markEndSeen(rehomedFrom)   // its successor sits in another thread, so no newer entry there takes its crash off the board
   }
 
   // A quiet start (a private protocol helper, a relaunch for the tools) announces nothing: no spawn line, no change to the thread's title.

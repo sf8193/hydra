@@ -10,7 +10,7 @@ import { scrubTokenVarsInFile } from './token-vars-file.js'
 import { claudeConfigDir, platformStateDir } from '../shared/constants.js'
 import { STATE_DIR } from './state-dir.js'
 import { isUnder } from './path-containment.js'
-import { GATEWAY_PLATFORMS, isChatPlatform } from '../shared/gateways/index.js'
+import { GATEWAY_PLATFORMS, gatewayProfile, isChatPlatform } from '../shared/gateways/index.js'
 import type { ChatPlatform } from '../config/types.js'
 
 // ---------------------------------------------------------------------------
@@ -169,3 +169,6 @@ process.on('uncaughtException', err => {
 export const heartbeatPath = join(STATE_DIR, 'daemon.alive')
 
 export const gateway: ChatGateway = await setup.create({ held, heartbeatPath, stateFile: name => STATE_WRITABLE ? join(STATE_DIR, name) : null })
+
+/** Whether what only a page of hydra's own reads is kept (GatewayProfile.drawsChats). */
+export const drawsChats = (): boolean => !!gatewayProfile(PLATFORM).drawsChats

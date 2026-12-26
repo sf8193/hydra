@@ -25,6 +25,16 @@ export type GatewayProfile = {
    * the web platform, running beside it, takes every folder in channels for a daemon it could mean, and then refuses to choose.
    */
   stateDir?: string
+  /**
+   * Its daemon is made to run beside another platform's, perhaps with a `hydra` command of its own: a command that names no platform means the
+   * other one while that runs, and a restart keeps the PATH the daemon was started with.
+   */
+  besideAnother?: true
+  /**
+   * Hydra draws this platform's chats itself, from the engines' logs and its own records. So it keeps what only such a page reads: who sent each
+   * message a session gets, what was asked and answered, the tickets, Slack threads and links beside a chat.
+   */
+  drawsChats?: true
   /** Slash-command skill that edits hydra.toml for this platform, if one exists. */
   accessSkill?: string
   /** The longest button label, in characters, the platform shows whole. */

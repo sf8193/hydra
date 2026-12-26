@@ -709,7 +709,7 @@ export async function replyInConversation(callerSessionId: string | undefined, c
   const said = { who: caller?.tmuxName ?? 'main', text }
   const opening = (): string | undefined => opened ? bindOpenedThread(h, me!, c.channel, opened, app, `reply in the thread of message ${opened}`, 'tool', said) : undefined
   const afterPost = () => {
-    getConversationTable().touch(c.channel, c.threadTs, app); onPosted?.(); if (!opened) getConversationTable().touch(c.channel, thread ?? TOP_LEVEL, app, said)
+    getConversationTable().touch(c.channel, c.threadTs, app); onPosted?.(); if (!opened) getConversationTable().said(c.channel, thread ?? TOP_LEVEL, app, said)
     // 📤 in the replier's own thread, where 📨 is shown: a conversation bound to a plain session's own thread (a specialist's conversation gets neither).
     const own = plain && bound && isSessionThread(bound) && caller ? routeThreadId(caller) : undefined
     const link = slackConversationLink(id)
@@ -755,7 +755,7 @@ function bindOpenedThread(h: HydraConfig, me: string, channel: string, ts: strin
   if (open?.specialist && currentId(h, open.specialist) !== me) return `it is already bound to ${open.specialist}`
   // The bot's own post may have opened it first (routing's, evictable): binding it makes it this session's by hand, counted like any other.
   const held = w.list().filter(e => heldBySession(e) && e.specialist && currentId(h, e.specialist) === me).length
-  if ((held < TOOL_BIND_MAX || (!!open && heldBySession(open))) && w.bind(channel, ts, me, by, app)) return void (said && w.touch(channel, ts, app, said))
+  if ((held < TOOL_BIND_MAX || (!!open && heldBySession(open))) && w.bind(channel, ts, me, by, app)) return void (said && w.said(channel, ts, app, said))
   const why = held >= TOOL_BIND_MAX ? `${me} already holds ${TOOL_BIND_MAX} conversations it opened itself` : 'the conversation table is full'
   alert(`⚠️ ${me}'s ${what} opened no conversation (${why}): replies under it go to whoever hears there, not back to ${me}.`, me)
   return why

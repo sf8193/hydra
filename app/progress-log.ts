@@ -3,6 +3,7 @@
 // live ancestor items following them (`for`), and writes via `infra/progress-log.ts`.
 // Bound at daemon boot in `app/bind.ts` (no work at import).
 
+import { drawsChats } from '../infra/config.js'
 import { on } from '../infra/event-bus.js'
 import { standingProgress, turnSeenOf } from '../infra/home-status.js'
 import { recordProgressChanges } from '../infra/progress-log.js'
@@ -37,7 +38,7 @@ function onProgressSet(info: SessionInfo, was: FeedState | undefined, items: Fee
   // the next update compares against the answered state rather than repeating `{ from: "you" }` or hiding a fresh `"you"` turn.
   const priorTurn = wasAnswered && was ? (({ holder: _h, ...rest }) => rest)(was) : was
   const prior = items ? { next: '', ...priorTurn, overview: items } : priorTurn
-  const changes = progressChanges(info.tmuxName, prior, now).map(c => c.turn && c.holder?.from && heldSince !== undefined ? { ...c, askedAt: heldSince } : c)
+  const changes = progressChanges(info.tmuxName, prior, now).map(c => c.turn && c.holder?.from && heldSince !== undefined && drawsChats() ? { ...c, askedAt: heldSince } : c)
   if (!changes.length) return
   const forRefs = changes.some(c => c.turn) ? followersFor({ sessionId: info.sessionId, name: info.tmuxName }) : []
   const stamped = forRefs.length ? changes.map(c => c.turn ? { ...c, for: forRefs } : c) : changes
@@ -50,7 +51,7 @@ function onOperatorAnswered(ev: { sessionId: string; tmuxName: string; threadId:
   const info = registry.get(ev.sessionId), p = info?.progress
   // Not before the session existed: a resume carries its predecessor's progress.
   const askedAt = p && Math.max(turnSeenOf(p), info.createdAt)
-  const change = { ...answeredChange(ev.tmuxName, { asks: ev.asks, message: ev.message, askedAt }), ...(forRefs.length ? { for: forRefs } : {}) }
+  const change = { ...answeredChange(ev.tmuxName, drawsChats() ? { asks: ev.asks, message: ev.message, askedAt } : {}), ...(forRefs.length ? { for: forRefs } : {}) }
   recordProgressChanges({ session: ev.tmuxName, sessionId: ev.sessionId, threadId: ev.threadId }, [change], ev.at)
 }
 

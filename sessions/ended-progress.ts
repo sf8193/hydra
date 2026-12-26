@@ -2,6 +2,7 @@
  * What the last session of a thread had said of its work when it ended, kept on the thread (threads.json) so the next session there is
  * compared with it: a handoff or a fresh start goes on with the same items, and they are not new because the session is.
  */
+import { drawsChats } from '../infra/config.js'
 import { nowMs } from '../shared/clock.js'
 import { standingProgress } from '../infra/home-status.js'
 import { mergeArtifacts } from '../infra/artifacts.js'
@@ -26,7 +27,7 @@ export function keepEndedProgress(
   info: Pick<SessionInfo, 'progress' | 'lastOperatorMessageAt' | 'lastUserMessageAt' | 'artifacts' | 'contextLinks'>,
   endedAt: number,
 ): void {
-  if (info.artifacts?.length || info.contextLinks?.length) thread.links = { artifacts: mergeArtifacts(thread.links?.artifacts, info.artifacts ?? []).next, contextLinks: mergeArtifacts(thread.links?.contextLinks, info.contextLinks ?? []).next }
+  if (drawsChats() && (info.artifacts?.length || info.contextLinks?.length)) thread.links = { artifacts: mergeArtifacts(thread.links?.artifacts, info.artifacts ?? []).next, contextLinks: mergeArtifacts(thread.links?.contextLinks, info.contextLinks ?? []).next }
   for (const t of all) if (t.endedProgress && expired(t.endedProgress)) delete t.endedProgress
   const p = standingProgress(info)
   if (!p) return

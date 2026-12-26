@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { codexChatFrom } from '../codex-chat.js'
 import { escape, markForCodex } from '../codex-mark.js'
+import { discord } from '../../shared/gateways/discord.js'
+
+discord.drawsChats = true   // as web's entry: what only a page reads is kept
 
 let second = 0
 const event = (payload: object) => JSON.stringify({ timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, ++second)).toISOString(), type: 'event_msg', payload })

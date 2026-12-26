@@ -105,7 +105,7 @@ export function splitOwnFromHistory(allIds: readonly string[], ownId: string | u
 // person or agent's kill ('killed', 'killed & destroyed' when the thread goes too), hydra's own doing on purpose
 // (a budget, a replaced spawn, a protocol closing: 'killed by hydra', the reason is its cause), a crash; 'finished' for a session that ended itself; 'handed off' when a successor took its thread (the reason would only repeat it);
 // left out, no one has classified the end and the notice says 'died'. keepWatches: the thread goes on (a handoff,
-// a replacement, a revive's teardown), so its PR watches do too, and a crash nobody has seen stays unseen; any other kill ends the watches.
+// a replacement, a revive's teardown), so its PR watches do too, and where each crash has its own line, one nobody has seen stays unseen; any other kill ends the watches.
 /** Test seams: the deferred tmux kill delay after killSession, and how long untilKilled waits for a kill by default. */
 export const killTiming = { deferredKillMs: 3_000, untilKilledMs: 30_000 }
 
@@ -272,7 +272,7 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
       markDead(info, opts.ended ?? null)
     } else {
       if (info.sessionType !== 'thread_guest') {
-        threadRegistry.closeHistoryEntry(info.threadId, info, opts?.ended, opts?.keepWatches)
+        threadRegistry.closeHistoryEntry(info.threadId, info, opts?.ended, opts?.keepWatches && !!gateway.homeDrawing?.eachCrash)
         // A thread another live session is bound to stays bound to it (a refused start must not unbind its predecessor's successor).
         if (registry.getByThread(info.threadId) === info.sessionId) registry.deleteThread(info.threadId)
       }

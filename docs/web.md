@@ -69,7 +69,7 @@ If your `~/.zshrc` or `~/.bashrc` exports either of those, remove the export: it
 
 ### If a Discord or Slack hydra already runs here
 
-The two run side by side. The web one keeps its state in `~/.hydra-web`, its tmux sessions are `web-daemon` and `web-byte`, and it listens on port 7433, and on 7434 once a phone is set up. Two things to keep:
+The two run side by side. The web one keeps its state in `~/.hydra-web`, its tmux sessions are `web-daemon` and `web-byte`, and it listens on port 7433, and on 7434 once a phone is set up. A `hydra` command that names no platform means the other one: name this one, as in `hydra --daemon web list`. Two things to keep:
 
 - Keep the separate `CLAUDE_CONFIG_DIR` above. Hydra links its chat plugin to the checkout that runs it, so two checkouts sharing one folder would take it from each other.
 - `install web` points the `hydra` command at this checkout. To point it back, run `bun cli/hydra.ts install discord` (or `slack`) in the other one.
@@ -115,6 +115,8 @@ From the `hydra` folder:
 git pull && bun install --frozen-lockfile && hydra restart web   # update
 hydra down web                                                   # stop
 ```
+
+**Going back to a hydra from before the web app:** first take `[gateways.web]` and any `web:` address out of every `hydra.toml` that hydra reads. An older hydra refuses the whole file for them. It also cannot run the web app: `hydra down web && hydra uninstall web` first.
 
 `down` stops hydra and the main session. **Sessions you spawned keep running.** End each one first with `hydra --daemon web kill <name>`, using the names from `hydra --daemon web list`.
 

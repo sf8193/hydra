@@ -3,7 +3,7 @@
  */
 
 import { stillOut } from '../shared/stop-error.js'
-import { STATE_DIR, gateway, PLATFORM } from '../infra/config.js'
+import { STATE_DIR, drawsChats, gateway, PLATFORM } from '../infra/config.js'
 import { boardOverview, type BuilderTurn, carriedText, itemMark, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, needMark, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, waitStatusText, type BoardDecision, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type OwnItem, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
 import { filterBoardWho, holdersOf } from '../shared/home-who.js'
 import { authorityId, ownerHoldsOf, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
@@ -105,7 +105,7 @@ const sessionStatus: Probe = async (s, waitsOnOperator) => {
     live,
     working,
     stuck: stuck?.kind ?? null,
-    outOfUsage: outOfUsage(s),
+    outOfUsage: drawsChats() && outOfUsage(s),
     waitsOnOperator,
   })
   return { status, ...buttonTarget(status, stuck, s.sessionType, daemonPastOrphanGrace()) }
@@ -705,7 +705,7 @@ export function refreshDashboardNow(): void {
 export function bindDashboard(): () => void {
   const offs = [
     on('session:woken', () => refreshDashboard(), 'dashboard: refresh when a waiting session is woken'),
-    on('session:need-answered', () => refreshDashboard(), 'dashboard: refresh when the operator answers a session'),
+    ...(drawsChats() ? [on('session:need-answered', () => refreshDashboard(), 'dashboard: refresh when the operator answers a session')] : []),
   ]
   return () => { for (const off of offs) off() }
 }

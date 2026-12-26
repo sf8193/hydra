@@ -341,7 +341,7 @@ export const BASE_TOOLS: Readonly<Record<ToolBase, ReadonlySet<ToolName>>> = {
     'reply', 'react', 'edit_message', 'delete_message', 'pin_message', 'unpin_message', 'fetch_messages',
     'download_attachment', 'send_to_thread', 'set_description',
     'list_sessions', 'peek_session', 'create_thread',
-    'watch_pr', 'unwatch_pr', 'list_watches', 'adopt_worktree', 'report_github_post', 'report_linear_ticket',
+    'watch_pr', 'unwatch_pr', 'list_watches', 'adopt_worktree', 'report_github_post',
     'spawn_session', 'kill_session', 'disown_session', 'review_session', 'bind_session',
     // Account-wide usage: byte's mod reports it, so one reporter feeds the alerts.
     'report_usage',
@@ -350,7 +350,7 @@ export const BASE_TOOLS: Readonly<Record<ToolBase, ReadonlySet<ToolName>>> = {
     'reply', 'react', 'edit_message', 'delete_message', 'pin_message', 'unpin_message', 'fetch_messages',
     'download_attachment', 'send_to_thread', 'set_description', 'set_progress',
     'list_sessions', 'peek_session', 'spawn_session', 'kill_session', 'disown_session', 'review_session', 'bind_session',
-    'watch_pr', 'unwatch_pr', 'list_watches', 'adopt_worktree', 'report_github_post', 'report_linear_ticket', 'handoff', 'decision', 'answer_decision', 'void_decision', 'act_and_report',
+    'watch_pr', 'unwatch_pr', 'list_watches', 'adopt_worktree', 'report_github_post', 'handoff', 'decision', 'answer_decision', 'void_decision', 'act_and_report',
   ]),
   thread_guest: new Set([
     'reply', 'fetch_messages', 'react', 'edit_message', 'pin_message', 'unpin_message',
@@ -510,6 +510,8 @@ export const LEGIBILITY_TOOL_NAMES: ReadonlySet<string> = new Set(['report_legib
 
 /** The tool that exists only while `[threads] latest_status` is on, for a thread's own unrestricted session on an engine that runs hydra's mod. */
 export const LATEST_STATUS_TOOL = 'report_unposted'
+/** Advertised only where the page lists tickets (sessions/tool-surface.ts reportsTickets). */
+export const LINEAR_TICKET_TOOL = 'report_linear_ticket'
 
 /** Events a PR watch (`watch_pr`) can wake its session on; omitted defaults to `['feedback', 'close']`. */
 export const WAKE_ON_VALUES = ['feedback', 'green', 'close'] as const

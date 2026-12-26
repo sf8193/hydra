@@ -18,7 +18,7 @@ import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
 import { permissionGapLine, type PermissionGap } from '../shared/permission-gaps.js'
 import { macosGateIssue } from '../config/server-sandbox.js'
 import { nowDate, nowMs } from '../shared/clock.js'
-import { GATEWAY_PLATFORMS, isChatPlatform, type ChatPlatform } from '../shared/gateways/index.js'
+import { GATEWAY_PLATFORMS, gatewayProfile, isChatPlatform, type ChatPlatform } from '../shared/gateways/index.js'
 
 // ---------------------------------------------------------------------------
 // Config resolution (replaces env-setup.sh)
@@ -413,8 +413,8 @@ export function discoverSockets(): Record<string, string> {
 
 /**
  * The daemon socket a command talks to: the one `--daemon` names; else the only one; else, with several, the one CHAT_PLATFORM names
- * (`defaultPlatform` reads the variable first; here a lone daemon is the only thing a command can reach, so it wins). Throws, with the words
- * to print, when none is chosen. A daemon is found by its state dir's name, so CHAT_PLATFORM names only one called after its platform.
+ * (`defaultPlatform` reads the variable first; here a lone daemon is the only thing a command can reach, so it wins); else the only one not
+ * `besideAnother`. Throws, with the words to print, when none is chosen. A daemon is found by its state dir's name, so CHAT_PLATFORM names only one called after its platform.
  */
 export function pickSocket(discovered: Record<string, string>, daemonName: string | undefined, chatPlatform: string | undefined): string {
   const keys = Object.keys(discovered)
@@ -432,6 +432,8 @@ export function pickSocket(discovered: Record<string, string>, daemonName: strin
     if (discovered[platform]) return discovered[platform]
     throw missing(platform)
   }
+  const meant = keys.filter(k => !(isChatPlatform(k) && gatewayProfile(k).besideAnother))
+  if (meant.length === 1) return discovered[meant[0]]
   throw new Error(`multiple daemons found: ${keys.join(', ')}\nset CHAT_PLATFORM, or use --daemon <name> to select one`)
 }
 

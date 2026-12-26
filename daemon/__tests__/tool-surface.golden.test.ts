@@ -8,6 +8,7 @@ import { UNIVERSAL_TOOLS } from '../../shared/tool-definitions.js'
 import { DECISION_TOOL_NAMES, LEGIBILITY_TOOL_NAMES } from '../../shared/constants.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { EMPTY_CONFIG } from '../../config/load.js'
+import { discord } from '../../shared/gateways/discord.js'
 
 process.stderr.write = (() => true) as any
 
@@ -49,6 +50,21 @@ test('turning decisions on adds the decision tools to the sessions that have the
     for (const id of ['g-orch', 'g-guest', 'main']) expect(gained(id)).toEqual([[], []])
   } finally {
     for (const id of ['g-owner', 'g-guest', 'g-orch']) registry.delete(id)
+  }
+})
+
+// Guards: the ticket reporter offered where nothing lists tickets, or to an engine whose word for Linear's answer nothing checks.
+test('where hydra draws the chats, main and a mod-running owner gain the ticket reporter, and no other session', () => {
+  mk('g-owner', 'thread_owner'); mk('g-guest', 'thread_guest'); mk('g-agy', 'thread_owner', { engine: 'agy' })
+  const has = (id: string) => [isToolAllowed(id, 'report_linear_ticket'), getToolsForSession(id).some(t => t.name === 'report_linear_ticket')]
+  try {
+    expect(has('g-owner')).toEqual([false, false])
+    discord.drawsChats = true
+    for (const id of ['main', 'g-owner']) expect(has(id)).toEqual([true, true])
+    for (const id of ['g-guest', 'g-agy']) expect(has(id)).toEqual([false, false])
+  } finally {
+    delete discord.drawsChats
+    for (const id of ['g-owner', 'g-guest', 'g-agy']) registry.delete(id)
   }
 })
 

@@ -1,9 +1,9 @@
 import { registry, threadRegistry } from './registry.js'
-import { gateway } from '../infra/config.js'
+import { drawsChats, gateway } from '../infra/config.js'
 import { operatorAloneIn } from './access.js'
 import { transport } from './bridge-transport.js'
 import { computeToolsForSession, type SessionTool } from '../engines/bridge-tools.js'
-import { CONFINED_TOOLS as TYPED_CONFINED_TOOLS, BASE_TOOLS as TYPED_BASE_TOOLS, ALL_CAPABILITY_TOOLS as TYPED_ALL_CAPABILITY_TOOLS, DECISION_TOOL_NAMES, LEGIBILITY_TOOL_NAMES, LATEST_STATUS_TOOL } from '../shared/constants.js'
+import { CONFINED_TOOLS as TYPED_CONFINED_TOOLS, BASE_TOOLS as TYPED_BASE_TOOLS, ALL_CAPABILITY_TOOLS as TYPED_ALL_CAPABILITY_TOOLS, DECISION_TOOL_NAMES, LEGIBILITY_TOOL_NAMES, LATEST_STATUS_TOOL, LINEAR_TICKET_TOOL } from '../shared/constants.js'
 import { KILL_DECISIONS_NOTE, KILL_DROP_DECISIONS, UNIVERSAL_TOOLS } from '../shared/tool-definitions.js'
 import type { ToolBase, ToolName, Capability, DerivedCapability } from '../shared/constants.js'
 import { isRestricted } from '../shared/policy-record.js'
@@ -90,12 +90,19 @@ const reportsUnposted = (sessionId: string): boolean => {
   return latestStatusEnabled() && !!gateway.silentSends && info?.sessionType === 'thread_owner' && !confinedToWorkdir(info) && operatorAloneIn(thread) && engineProfile(info.engine)?.runsHydraMod === true
 }
 
-/** The tool list a session is offered: what its kind and capabilities give, less the decision tools while `[decisions] enabled` is off, plus the legibility-gate reporter while `[experiments] legibility_gate` is on for mod-enabled engines, plus the latest-status reporter where `reportsUnposted` allows. */
+/** Main, and a thread's own unconfined session, where hydra lists tickets beside the chat. Only the mod can tell Linear's words from the model's. */
+const reportsTickets = (sessionId: string): boolean => {
+  const info = registry.get(sessionId)
+  return drawsChats() && (sessionId === 'main' || (!!info && info.sessionType !== 'thread_guest' && !confinedToWorkdir(info) && engineProfile(info.engine).runsHydraMod))
+}
+
+/** The tool list a session is offered: what its kind and capabilities give, less the decision tools while `[decisions] enabled` is off, plus the legibility-gate reporter while `[experiments] legibility_gate` is on for mod-enabled engines, plus the latest-status and ticket reporters where `reportsUnposted` and `reportsTickets` allow. */
 export function getToolsForSession(sessionId: string): SessionTool[] {
   const tools = toolsOf(sessionId)
   const base = decisionsEnabled() ? tools : tools.filter(t => !DECISION_TOOL_NAMES.has(t.name)).map(withoutDecisions)
   const status = reportsUnposted(sessionId) ? UNIVERSAL_TOOLS.filter(t => t.name === LATEST_STATUS_TOOL) : []
-  return [...base, ...(usesModLegibilityReporter(sessionId) ? LEGIBILITY_TOOLS : []), ...status]
+  const tickets = reportsTickets(sessionId) ? UNIVERSAL_TOOLS.filter(t => t.name === LINEAR_TICKET_TOOL) : []
+  return [...base, ...(usesModLegibilityReporter(sessionId) ? LEGIBILITY_TOOLS : []), ...status, ...tickets]
 }
 
 /** A tool as it was before decisions, for the one that says something of them: `kill_session`, less its note and its `drop_decisions`. */
@@ -135,6 +142,7 @@ function toolsOf(sessionId: string): SessionTool[] {
 export function isToolAllowed(sessionId: string, toolName: string): boolean {
   if (LEGIBILITY_TOOL_NAMES.has(toolName)) return usesModLegibilityReporter(sessionId)
   if (toolName === LATEST_STATUS_TOOL) return reportsUnposted(sessionId)
+  if (toolName === LINEAR_TICKET_TOOL) return reportsTickets(sessionId)
   if (DECISION_TOOL_NAMES.has(toolName) && !decisionsEnabled()) return false
   if (sessionId === 'main') {
     return BASE_TOOLS.master_orchestrator.has(toolName) || ALL_CAPABILITY_TOOLS.main_handoff.has(toolName)

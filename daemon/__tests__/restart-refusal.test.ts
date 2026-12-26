@@ -6,6 +6,7 @@ import * as childProcess from 'child_process'
 import { gateway } from '../../infra/config.js'
 import { handleRestartIntercept, restartInBackground } from '../../app/commands/global.js'
 import { pathWithBun } from '../../cli/helpers.js'
+import { discord } from '../../shared/gateways/discord.js'
 
 const spies: Array<{ mockRestore(): void }> = []
 afterEach(() => { for (const s of spies.splice(0)) s.mockRestore() })
@@ -45,8 +46,9 @@ test('a dry run that timed out (no stderr) still gives a reason, and a long cras
 
 // Guards: sessions started after a restart from chat or Settings running another checkout's `hydra`, since the folder first on the daemon's PATH
 // was gone; and a PATH that grows at each such restart until tmux refuses the command it is in, with the old daemon already stopped.
-test('a restart keeps the PATH the daemon was started with, however often', () => {
+test('a restart keeps the PATH the daemon was started with, however often, where it runs beside another', () => {
   const was = process.env.PATH
+  discord.besideAnother = true
   let env: NodeJS.ProcessEnv = {}
   spies.push(spyOn(childProcess, 'execSync').mockImplementation(((_command: string, opts: { env: NodeJS.ProcessEnv }) => { env = opts.env; return '' }) as any))
   try {
@@ -61,5 +63,5 @@ test('a restart keeps the PATH the daemon was started with, however often', () =
     })
     expect(paths[0]).toBe('/pinned/bin:/own/bin:/usr/bin')
     expect(paths[2]).toBe(paths[1]!)
-  } finally { process.env.PATH = was }
+  } finally { process.env.PATH = was; delete discord.besideAnother }
 })

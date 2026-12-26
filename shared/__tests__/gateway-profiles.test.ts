@@ -1,7 +1,7 @@
 // One table over both platforms: each capability of a GatewayProfile, and the two pure sites that read it (placesFor, linksPreviewed), say what Discord and Slack each did before the profile.
 import { describe, expect, test } from 'bun:test'
 import { EVERY, placeKey } from '../../config/types.js'
-import { GATEWAY_PLATFORMS, GATEWAY_PROFILES, gatewayProfile, utcClock } from '../gateways/index.js'
+import { GATEWAY_PLATFORMS, gatewayProfile, utcClock } from '../gateways/index.js'
 import { linksPreviewed, placesFor } from '../link-previews.js'
 import type { ChatGateway } from '../../gateways/gateway.js'
 import { DiscordGateway } from '../../gateways/discord.js'
@@ -15,8 +15,10 @@ describe('the table', () => {
   test.each([
     ['discord', { label: 'Discord', channelNames: false, perAppDms: false, previewsWrappedLinks: false, postsReactions: true, reactionsInThreads: true, accessSkill: '/hydra:access', maxButtonLabel: 80 }],
     ['slack', { label: 'Slack', channelNames: true, perAppDms: true, previewsWrappedLinks: true, postsReactions: false, reactionsInThreads: false, maxButtonLabel: 75 }],
+    // Guards: a merge dropping one of web's own flags, which takes its senders, tickets, Slack words and past questions with it and fails nothing else.
+    ['web', { label: 'Web', channelNames: false, perAppDms: false, previewsWrappedLinks: false, postsReactions: false, reactionsInThreads: false, maxButtonLabel: 80, stateDir: '.hydra-web', besideAnother: true, drawsChats: true }],
   ] as const)('%s flags', (platform, flags) => {
-    const { isDmId: _i, clockTime: _c, relativeTime: _r, ...rest } = GATEWAY_PROFILES[platform]
+    const { isDmId: _i, clockTime: _c, relativeTime: _r, ...rest } = gatewayProfile(platform)
     expect(rest).toEqual(flags)
   })
   test.each([

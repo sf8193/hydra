@@ -1,3 +1,4 @@
+import { drawsChats } from '../../infra/config.js'
 import { slackUnescape } from '../../gateways/slack-buttons.js'
 import { scopeKey } from '../../shared/slack-conversation.js'
 import type { ConversationEntry } from './conversation-types.js'
@@ -42,8 +43,9 @@ export const insertTs = (list: string[] | undefined, ts: string, keep: number): 
   return out.length > keep ? out.slice(out.length - keep) : out
 }
 
-/** Notes what was just said in a conversation. `heard`: the people whose messages these were; none for the session's own. */
+/** Notes what was just said in a conversation, where a page shows it: elsewhere no words are kept. `heard`: the people whose messages these were; none for the session's own. */
 export const noteTalk = (entry: ConversationEntry, who: string, text: string, at: number, heard: (string | undefined)[] = []): void => {
+  if (!drawsChats()) return
   const people = [...new Set([...entry.talk?.people ?? [], ...heard.filter((n): n is string => !!n)])].slice(-8)
   // Slack's markup as words: a link's or channel's label kept, a tag dropped, its entities decoded.
   const plain = slackUnescape(text.replace(/<((?:[@#!]|https?:|mailto:)[^|>]*)(?:\|([^>]*))?>/g, (_, ref: string, label?: string) => label ?? (/^[@!]/.test(ref) ? '' : ref)))

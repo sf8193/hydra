@@ -370,6 +370,16 @@ describe('pickSocket: which daemon a command talks to', () => {
     for (const v of [undefined, ' ']) expect(() => pickSocket(both, undefined, v)).toThrow(/multiple daemons found: discord, slack\nset CHAT_PLATFORM, or use --daemon/)
   })
 
+  // Guards: a scheduled `hydra deliver` losing its message because a web hydra was started beside the one it always reached.
+  test('a web daemon beside another is meant only by its name', () => {
+    const beside = { discord: '/d.sock', web: '/w.sock' }
+    expect(pickSocket(beside, undefined, undefined)).toBe('/d.sock')
+    expect(pickSocket(beside, undefined, 'web')).toBe('/w.sock')
+    expect(pickSocket(beside, 'web', undefined)).toBe('/w.sock')
+    expect(pickSocket({ web: '/w.sock' }, undefined, undefined)).toBe('/w.sock')
+    expect(() => pickSocket({ ...both, web: '/w.sock' }, undefined, undefined)).toThrow('multiple daemons found')
+  })
+
   test('CHAT_PLATFORM naming no running daemon, or not a platform, is refused', () => {
     expect(() => pickSocket({ ...both, extra: '/e.sock' }, undefined, 'discord')).not.toThrow()
     expect(() => pickSocket({ slack: '/s.sock', other: '/o.sock' }, undefined, 'discord')).toThrow('daemon "discord" not found\ndiscovered: slack, other')

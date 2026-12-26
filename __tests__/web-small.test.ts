@@ -6,6 +6,9 @@ import { interruptTurn } from '../app/web-interrupt.js'
 import { keepEndedProgress } from '../sessions/ended-progress.js'
 import { registry, threadRegistry, type SessionInfo, type ThreadMetadata } from '../sessions/registry.js'
 import { current, written } from '../web/drafts.js'
+import { discord } from '../shared/gateways/discord.js'
+
+discord.drawsChats = true   // as web's entry: what only a page reads is kept
 
 test('a press stops only the session shown, while it works', async () => {
   let live: 'working' | 'idle' = 'working', stopped = 0

@@ -1,5 +1,6 @@
 // Operator edits to their own messages in already-bound Slack threads (live-only contract):
 // Rule: an edit never changes how its original is delivered (one exception: an original still in the coalescing window has its text updated in place).
+import { discord } from '../../../shared/gateways/discord.js'
 import { describe, test, expect, afterEach } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
@@ -161,8 +162,20 @@ describe('[slack] deliver_edits config', () => {
 })
 
 describe('toEvent, whose edits, where, and what counts', () => {
+  // Guards: other people's Slack words on disk for a hydra that has no page to show them.
+  test('where hydra draws no chat, no words are kept', async () => {
+    const { w } = setup(makeCfg())
+    w.bind(CH, ROOT, SESSION, 'tool')
+    w.handle(toEvent(CH, msg('200000.000001', 'first'))!)
+    await w.flush()
+    w.said(CH, ROOT, 'default', { who: 'cedar', text: 'an answer' })
+    expect(w.get(CH, ROOT)).toBeDefined()
+    expect(w.get(CH, ROOT)!.talk).toBeUndefined()
+  })
+
   // Guards: an edit of an old message shown as the last thing said in the conversation.
   test('an edit is not the last thing said', async () => {
+    discord.drawsChats = true
     const { w } = setup(makeCfg())
     w.bind(CH, ROOT, SESSION, 'tool')
     w.handle(toEvent(CH, msg('200000.000001', 'first'))!)
@@ -170,6 +183,7 @@ describe('toEvent, whose edits, where, and what counts', () => {
     await w.flush()
     w.handle(chg('first, fixed', 'first', '200001.000001', '200000.000001'))
     await w.flush()
+    delete discord.drawsChats
     expect(w.get(CH, ROOT)).toMatchObject({ talk: { text: 'second' }, edits: { '200000.000001': '200001.000001' } })
   })
 

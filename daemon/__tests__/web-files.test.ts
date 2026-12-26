@@ -11,6 +11,9 @@ import { WebGateway } from '../../gateways/web.js'
 import { areWaiting, filesOf, named, pruneWebFiles } from '../../infra/web-files.js'
 import type { ChatMessage } from '../../shared/chat-entry.js'
 import { MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
+import { discord } from '../../shared/gateways/discord.js'
+
+discord.drawsChats = true   // as web's entry: what only a page reads is kept
 
 const chat = 'web-00000000-0000-4000-8000-0000000000f1', other = 'web-00000000-0000-4000-8000-0000000000f2'
 const dir = mkdtempSync(join(tmpdir(), 'hydra-web-files-'))

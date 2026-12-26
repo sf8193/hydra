@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setSystem
 import type { APIEmbed } from 'discord.js'
 import { parseProgress, recordProgress, storedParts } from '../../app/progress.js'
 import { handleCLIRequest } from '../../app/cli-handler.js'
+import { discord } from '../../shared/gateways/discord.js'
 import { bindDashboard, __test as dashboardTest } from '../../app/dashboard.js'
 import { effectiveTurnOf, itemsListed, lenderOf, lendersOf, liveNamesOf, overviewOf, turnOf } from '../../app/turn.js'
 import { notePendingReply, clearPendingReply } from '../../app/reply-guard.js'
@@ -260,6 +261,7 @@ describe('woken_at delivery chokepoint', () => {
       ['nothing', { progress: { ...progress, holder: 'me' } }, []],
     ]
     let scheduled: number[] = []
+    discord.drawsChats = true
     const unsubDash = bindDashboard()
     const timerSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((_fn: unknown, ms?: number) => { scheduled.push(Number(ms)); return 0 }) as unknown as typeof setTimeout)
     try {
@@ -271,6 +273,7 @@ describe('woken_at delivery chokepoint', () => {
     } finally {
       timerSpy.mockRestore()
       unsubDash()
+      delete discord.drawsChats
     }
   })
 })

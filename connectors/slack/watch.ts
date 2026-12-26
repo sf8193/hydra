@@ -348,12 +348,19 @@ export class ConversationTable {
   }
 
   /** The specialist answered in it: its quiet clock restarts, so a conversation it is still speaking in is not the one let go first. */
-  touch(channel: string, threadTs: string, app?: string, said?: { who: string; text: string }): void {
+  touch(channel: string, threadTs: string, app?: string): void {
     const e = this.get(channel, threadTs, app)
     if (!e) return
-    if (said) noteTalk(e, said.who, said.text, this.deps.now())
     e.lastEventAt = this.deps.now()
     delete e.unansweredAt
+    this.persist()
+  }
+
+  /** A session's own words were posted in it. No clock moves: `touch` says it answered. */
+  said(channel: string, threadTs: string, app: string, { who, text }: { who: string; text: string }): void {
+    const e = this.get(channel, threadTs, app)
+    if (!e) return
+    noteTalk(e, who, text, this.deps.now())
     this.persist()
   }
 

@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { fixSession } from '../../app/home-actions.js'
 import { autoRecoverAfterBoot } from '../../app/recovery.js'
 import { doSpawnSession } from '../../app/session-lifecycle.js'
+import { WebGateway } from '../../gateways/web.js'
 import { gateway } from '../../infra/config.js'
 import { _resetBackoff } from '../../infra/recovery-backoff.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -23,6 +24,7 @@ const fakeClaude = {
 }
 const orig: Record<string, any> = {}
 const fakes = {
+  homeDrawing: new WebGateway('/dev/null').homeDrawing,   // web's own: each crash has its line to restart it from
   send: async (c: string) => ({ id: 'm', channelId: c }), fetchChannel: async (id: string) => ({ isThread: true, isDM: false, parentId: '1563248896690626651', id }),
   getThreadUrl: async () => '', threadExists: async () => true, createThread: async () => ({ id: '1573000000000000199' }),
 }

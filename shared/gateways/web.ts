@@ -9,5 +9,7 @@ export const web: GatewayProfile = {
   reactionsInThreads: false,
   maxButtonLabel: 80,
   stateDir: '.hydra-web',
+  besideAnother: true,
+  drawsChats: true,
   isDmId: id => id[18] === WEB_DM_DIGIT,
 }

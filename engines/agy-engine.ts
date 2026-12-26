@@ -19,7 +19,7 @@ import type { BlockingState } from './engine-adapter.js'
 import type { SessionLiveness } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
 import { CLAUDE_WORKING_SILENCE_S, type ClaudeEngine } from './claude-engine.js'
-import { FRESH_START_MS, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
+import { drawsChats, FRESH_START_MS, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
 import { removeTokenFiles, removeSpawnPrompt, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
 import { tmuxWindowActivity } from '../infra/tmux.js'
 import { currentHydraConfig, decisionsEnabled, hydraConfigLoadedOk } from '../infra/hydra-config.js'
@@ -145,8 +145,8 @@ export class AgyEngine implements EngineAdapter {
   // paste reached the pane, not that Enter sent it.
   private async paste(info: SessionInfo, msg: Notification): Promise<DeliveryResult> {
     const { content, meta } = withoutIntents(msg)
-    // No text may look like an envelope of its own: the chat reader takes each one as a message hydra sent (agy-chat.ts).
-    const clean = (s: unknown) => String(s).replace(/<(\/?)channel/gi, '<\\$1channel')
+    // Where hydra draws the chat, no text may look like an envelope of its own: the chat reader takes each one as a message hydra sent (agy-chat.ts).
+    const clean = (s: unknown) => drawsChats() ? String(s).replace(/<(\/?)channel/gi, '<\\$1channel') : String(s)
     const text = formatNotification(typeof content === 'string' ? clean(content) : content, Object.fromEntries(Object.entries(meta ?? {}).map(([k, v]) => [k, clean(v)])))
     const pollMs = this.timing.pollMs ?? 250
     const landedWaitMs = this.timing.landedWaitMs ?? LANDED_WAIT_MS
