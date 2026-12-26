@@ -26,8 +26,16 @@ function Text({ text, refs = NO_REFS }: { text: string; refs?: ChatRefs }) {
 /** The first line's plain words, for a folded message. */
 const gist = (text: string) => text.trim().split('\n')[0]!.replace(/[*_`#>]/g, '')
 
+/** When a message was sent, with the day where that is not today. */
+function When({ at }: { at: string }) {
+  const sent = new Date(at), today = sent.toDateString() === new Date().toDateString()
+  return <time class="when sm mute" dateTime={at}>{sent.toLocaleString([], { hour: 'numeric', minute: '2-digit', ...(!today && { month: 'short', day: 'numeric' }) })}</time>
+}
+
 /** `toggled`: opening a folded one changes where the end of the chat is. */
 function Message({ thread, e, toggled, refs }: { thread: string; e: Entry; toggled: () => void; refs: ChatRefs }) {
+  /** A phone has no hover: a tap shows when it was sent. */
+  const [timed, setTimed] = useState(false)
   if ('notice' in e || e.latest) return <div class="m quiet"><Text text={e.text} refs={refs} /></div>
   const who = e.from.who
   if (who === 'other') refs = elsewhere(refs)
@@ -37,14 +45,16 @@ function Message({ thread, e, toggled, refs }: { thread: string; e: Entry; toggl
     {e.text && <Text text={e.text} refs={refs} />}
     <Files thread={thread} message={e} />
     {e.text && <Copy text={e.text} />}
+    <When at={e.at} />
   </details>
-  return <div class={who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm'}>
+  return <div class={`${who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm'}${timed ? ' timed' : ''}`} onClick={() => setTimed(was => !was)}>
     <span class="vh">{who === 'operator' ? 'You: ' : who === 'session' ? 'Session: ' : ''}</span>
     {e.from.who === 'other' && <div class="mute sm">from {e.from.name}</div>}
     {e.text && <Text text={e.text} refs={refs} />}
     <Files thread={thread} message={e} />
     {e.edited && <div class="mute sm">edited</div>}
     {who !== 'operator' && e.text && <Copy text={e.text} />}
+    <When at={e.at} />
   </div>
 }
 
