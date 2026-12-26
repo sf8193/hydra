@@ -1,12 +1,11 @@
-// sampleCpu against real processes: a busy child of this test stands in for a spinning bridge,
-// found the way the daemon finds one, through its bridge-life record.
+// sampleCpu logic over synthetic process snapshots and fake clock (fast, deterministic), plus one real psAll() smoke check on this machine.
 
-import { describe, test, expect, beforeAll, afterAll, afterEach } from 'bun:test'
+import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach, setSystemTime } from 'bun:test'
 import { mkdirSync, writeFileSync, rmSync } from 'fs'
 import { join } from 'path'
-import { spawn, execFileSync, type ChildProcess } from 'child_process'
 import { sampleCpu, getCpuVitals, _setSpinThresholdForTesting } from '../../sessions/cpu-watch.js'
 import { psAll } from '../../infra/vitals-snapshot.js'
+import type { ProcStat } from '../../infra/cpu-spin.js'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { setHydra } from './test-hydra.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
@@ -15,17 +14,20 @@ import type { SessionInfo } from '../../sessions/registry.js'
 import { fakeAdapter } from './test-harness.js'
 
 const PRESSURE = { load1: 1, cores: 10 }
-// The busy child is the bridge. Its Claude is its nearest `claude` ancestor, which exists when the suite runs
-// inside a Claude session and not otherwise; then the pane fallback (this process) stands in. Which one is the
-// environment's business: claudeAncestor itself is pinned on the live tree shapes in cpu-spin.test.ts.
-const PANE = { pid: process.pid }
-const BUSY = 'for(;;){}'
-let busy: ChildProcess
-let busyStartedAt = 0
+const BASE = 1_760_000_000_000
+const CLAUDE_PID = 200
+const BRIDGE_PID = 300
+const LAUNCHER_PID = 250
+const ORPHAN_PID = 400
+const DEAD_LAUNCHER_PID = 999
+const PANE = { pid: CLAUDE_PID }
+const LOW_THRESHOLD = 10
+
+let now = BASE
+let bridgeCpu = 0
 let dms: string[] = []
 let origSendDM: any
 const records: string[] = []
-const strays: number[] = []
 
 function session(id: string, live: 'idle' | 'working' = 'idle'): SessionInfo {
   return {
@@ -42,19 +44,28 @@ function record(sessionId: string, pid: number, ppid: number, ts: number): void 
   records.push(path)
 }
 
-type Args = Parameters<typeof sampleCpu> extends [unknown, ...infer R] ? R : never
-const sampleNow = async (...args: Args) => sampleCpu(await psAll(), ...args)
-// macOS `ps -o time=` has centisecond resolution (0:00.20), so 200ms ticks measure real CPU cleanly; Linux `ps` reports whole seconds.
-const tick = () => new Promise(r => setTimeout(r, process.platform === 'darwin' ? 200 : 1000))
-// Real processes on a shared machine: a busy loop may get far less than a core, so these tests classify at a
-// threshold any running loop clears (the 90% rule is pinned in cpu-spin.test.ts), and allow time for the ticks.
-const LOW_THRESHOLD = 10
-const LOOP_TIMEOUT_MS = 30_000
+function makeSnap(opts: { bridgePpid?: number; includeBridge?: boolean; orphan?: boolean; claudeCpu?: number } = {}): Map<number, ProcStat> {
+  const elapsedSec = Math.floor((now - BASE) / 1000) + 10
+  const map = new Map<number, ProcStat>()
+  map.set(CLAUDE_PID, { ppid: 1, elapsedSec, cpuSec: opts.claudeCpu ?? 0, comm: 'claude' })
+  map.set(LAUNCHER_PID, { ppid: CLAUDE_PID, elapsedSec, cpuSec: 0, comm: 'bun' })
+  if (opts.includeBridge !== false) {
+    map.set(BRIDGE_PID, { ppid: opts.bridgePpid ?? LAUNCHER_PID, elapsedSec, cpuSec: bridgeCpu, comm: 'bun' })
+  }
+  if (opts.orphan) {
+    map.set(ORPHAN_PID, { ppid: 1, elapsedSec, cpuSec: bridgeCpu, comm: 'bun' })
+  }
+  return map
+}
+
+const advance = (ms = 10_000, cpuDeltaSec = 10) => {
+  now += ms
+  bridgeCpu += cpuDeltaSec
+  setSystemTime(now)
+}
 
 beforeAll(() => {
   _setSpinThresholdForTesting(LOW_THRESHOLD)
-  busyStartedAt = Date.now()
-  busy = spawn(process.execPath, ['-e', BUSY], { stdio: 'ignore' })
   origSendDM = gateway.sendDM
   ;(gateway as any).sendDM = async (_u: string, text: string) => { dms.push(text); return { id: 'm', channelId: 'dm' } }
   setHydra({ operators: ['U-op'] })
@@ -62,133 +73,152 @@ beforeAll(() => {
 
 afterAll(() => {
   _setSpinThresholdForTesting(undefined)
-  busy.kill('SIGKILL')
-  for (const pid of strays) try { process.kill(pid, 'SIGKILL') } catch {}
   ;(gateway as any).sendDM = origSendDM
   _setHydraConfigForTesting(undefined)
+  setSystemTime()
+})
+
+beforeEach(() => {
+  now = BASE
+  bridgeCpu = 0
+  setSystemTime(now)
 })
 
 afterEach(async () => {
   for (const p of records.splice(0)) rmSync(p, { force: true })
-  await sampleNow([], () => undefined, PRESSURE) // forget every session and orphan between cases
+  await sampleCpu(makeSnap({ includeBridge: false }), [], () => undefined, PRESSURE) // forget every session and orphan between cases
   dms = []
+  setSystemTime()
 })
 
 describe('sampleCpu', () => {
   test('an idle session whose bridge spins is classified from the third sample on and alerted once', async () => {
     const s = session('spin-1')
-    record(s.sessionId, busy.pid!, process.pid, busyStartedAt)
-    const states = []
-    // Bounded: under a loaded test run a single busy loop can dip below the threshold for a tick.
-    for (let i = 0; i < 10 && !states.at(-1)?.spinning; i++) {
-      states.push((await sampleNow([s], () => PANE, PRESSURE)).sessions.get(s.sessionId)!)
-      await tick()
-    }
-    expect(states[0].bridgePid).toBe(busy.pid)
-    expect(states[0].claudePid).toBeNumber()
-    expect(states[0].claudePid).not.toBe(busy.pid)
-    expect(states[0].bridgePct).toBeUndefined()   // first reading has no percentage
-    expect(states[1].spinning).toBeNull()         // one hot sample is not enough
-    expect(states.at(-1)!.spinning).toBe('bridge')
+    record(s.sessionId, BRIDGE_PID, LAUNCHER_PID, BASE - 10_000)
+    const s0 = (await sampleCpu(makeSnap(), [s], () => PANE, PRESSURE)).sessions.get(s.sessionId)!
+    advance(10_000, 10)
+    const s1 = (await sampleCpu(makeSnap(), [s], () => PANE, PRESSURE)).sessions.get(s.sessionId)!
+    advance(10_000, 10)
+    const s2 = (await sampleCpu(makeSnap(), [s], () => PANE, PRESSURE)).sessions.get(s.sessionId)!
+    expect(s0.bridgePid).toBe(BRIDGE_PID)
+    expect(s0.claudePid).toBe(CLAUDE_PID)
+    expect(s0.bridgePct).toBeUndefined()   // first reading has no percentage
+    expect(s1.spinning).toBeNull()         // one hot sample is not enough
+    expect(s2.spinning).toBe('bridge')
     expect(getCpuVitals(s.sessionId)?.spinning).toBe('bridge')
-    await sampleNow([s], () => PANE, PRESSURE)
+    advance(10_000, 10)
+    await sampleCpu(makeSnap(), [s], () => PANE, PRESSURE)
     expect(dms.length).toBe(1)
     expect(dms[0]).toContain('1 idle process is spinning')
-    expect(dms[0]).toContain(`bridge pid ${busy.pid}`)
-  }, LOOP_TIMEOUT_MS)
+    expect(dms[0]).toContain(`bridge pid ${BRIDGE_PID}`)
+  })
 
   test('main (byte) is sampled from its `main` records, though it has no registry record, and alerted by name', async () => {
-    record('main', busy.pid!, process.pid, busyStartedAt)
-    const main = { tmuxName: 'hydra-cpu-byte', pid: process.pid }
-    let sample
-    for (let i = 0; i < 10 && !sample?.main?.spinning; i++) { sample = await sampleNow([], () => undefined, PRESSURE, main); if (!sample?.main?.spinning) await tick() }
-    expect(sample!.main).toMatchObject({ bridgePid: busy.pid, spinning: 'bridge' })
-    expect(sample!.orphans).toEqual([])
+    record('main', BRIDGE_PID, LAUNCHER_PID, BASE - 10_000)
+    const main = { tmuxName: 'hydra-cpu-byte', pid: CLAUDE_PID }
+    await sampleCpu(makeSnap(), [], () => undefined, PRESSURE, main)
+    advance(10_000, 10)
+    await sampleCpu(makeSnap(), [], () => undefined, PRESSURE, main)
+    advance(10_000, 10)
+    const sample = await sampleCpu(makeSnap(), [], () => undefined, PRESSURE, main)
+    expect(sample.main).toMatchObject({ bridgePid: BRIDGE_PID, spinning: 'bridge' })
+    expect(sample.orphans).toEqual([])
     expect(dms.length).toBe(1)
     expect(dms[0]).toContain('`hydra-cpu-byte (main)`')
-  }, LOOP_TIMEOUT_MS)
+  })
 
   test('a tick with no snapshot (ps failed) yields no readings', async () => {
     const s = session('spin-8')
-    record(s.sessionId, busy.pid!, process.pid, busyStartedAt)
-    let v
-    for (let i = 0; i < 10 && !v?.spinning; i++) { v = (await sampleNow([s], () => PANE, PRESSURE)).sessions.get(s.sessionId); if (!v?.spinning) await tick() }
+    record(s.sessionId, BRIDGE_PID, LAUNCHER_PID, BASE - 10_000)
+    await sampleCpu(makeSnap(), [s], () => PANE, PRESSURE)
+    advance(10_000, 10)
+    await sampleCpu(makeSnap(), [s], () => PANE, PRESSURE)
+    advance(10_000, 10)
+    const v = (await sampleCpu(makeSnap(), [s], () => PANE, PRESSURE)).sessions.get(s.sessionId)
     expect(v!.spinning).toBe('bridge')
     expect((await sampleCpu(undefined, [s], () => PANE, PRESSURE)).sessions.size).toBe(0)
-  }, LOOP_TIMEOUT_MS)
+  })
 
   test('a working session is not spinning, however hot its bridge', async () => {
     const s = session('spin-2', 'working')
-    record(s.sessionId, busy.pid!, process.pid, busyStartedAt)
-    let last
-    // Linux `ps -o time=` reports whole seconds, so under parallel load a busy loop can read 0% on one tick.
-    for (let i = 0; i < 10 && (last?.bridgePct ?? -1) < LOW_THRESHOLD; i++) {
-      last = (await sampleNow([s], () => PANE, PRESSURE)).sessions.get(s.sessionId)!
-      expect(last.spinning).toBeNull()
-      expect(dms.length).toBe(0)
-      if ((last.bridgePct ?? -1) < LOW_THRESHOLD) await tick()
-    }
-    expect(last!.bridgePct!).toBeGreaterThanOrEqual(LOW_THRESHOLD)
-  }, LOOP_TIMEOUT_MS)
+    record(s.sessionId, BRIDGE_PID, LAUNCHER_PID, BASE - 10_000)
+    await sampleCpu(makeSnap(), [s], () => PANE, PRESSURE)
+    advance(10_000, 10)
+    await sampleCpu(makeSnap(), [s], () => PANE, PRESSURE)
+    advance(10_000, 10)
+    const last = (await sampleCpu(makeSnap(), [s], () => PANE, PRESSURE)).sessions.get(s.sessionId)!
+    expect(last.bridgePct!).toBeGreaterThanOrEqual(LOW_THRESHOLD)
+    expect(last.spinning).toBeNull()
+    expect(dms.length).toBe(0)
+  })
 
   test('a record older than its pid (recycled pid) is neither the bridge nor an orphan', async () => {
     const s = session('spin-3')
-    record(s.sessionId, busy.pid!, process.pid, busyStartedAt - 86_400_000)
-    const sample = await sampleNow([s], () => PANE, PRESSURE)
+    record(s.sessionId, BRIDGE_PID, LAUNCHER_PID, BASE - 86_400_000)
+    const sample = await sampleCpu(makeSnap(), [s], () => PANE, PRESSURE)
     expect(sample.sessions.get(s.sessionId)!.bridgePid).toBeUndefined()
     expect(sample.orphans).toEqual([])
   })
 
   test('a live bridge whose launcher still runs is not an orphan, even with no session (the main bridge)', async () => {
-    record('main-123', busy.pid!, process.pid, busyStartedAt)
-    expect((await sampleNow([], () => undefined, PRESSURE)).orphans).toEqual([])
+    record('main-123', BRIDGE_PID, LAUNCHER_PID, BASE - 10_000)
+    expect((await sampleCpu(makeSnap(), [], () => undefined, PRESSURE)).orphans).toEqual([])
   })
 
   test('a reparented bridge spinning with no launcher is alerted as an orphan', async () => {
-    // sh starts the busy loop in the background and exits, so the loop is reparented away from sh.
-    const out = execFileSync('sh', ['-c', `"${process.execPath}" -e '${BUSY}' >/dev/null 2>&1 & echo $! $$`], { encoding: 'utf8' })
-    const [pid, shPid] = out.trim().split(' ').map(Number)
-    strays.push(pid)
-    record('gone-session', pid, shPid, Date.now())
-    let sample
-    for (let i = 0; i < 10 && !sample?.orphans[0]?.spinning; i++) { sample = await sampleNow([], () => undefined, PRESSURE); if (!sample?.orphans[0]?.spinning) await tick() }
-    expect(sample!.orphans).toEqual([expect.objectContaining({ pid, key: 'gone-session', spinning: true })])
+    record('gone-session', ORPHAN_PID, DEAD_LAUNCHER_PID, BASE - 10_000)
+    await sampleCpu(makeSnap({ includeBridge: false, orphan: true }), [], () => undefined, PRESSURE)
+    advance(10_000, 10)
+    await sampleCpu(makeSnap({ includeBridge: false, orphan: true }), [], () => undefined, PRESSURE)
+    advance(10_000, 10)
+    const sample = await sampleCpu(makeSnap({ includeBridge: false, orphan: true }), [], () => undefined, PRESSURE)
+    expect(sample.orphans).toEqual([expect.objectContaining({ pid: ORPHAN_PID, key: 'gone-session', spinning: true })])
     expect(dms.length).toBe(1)
-    expect(dms[0]).toContain(`orphan bridge pid ${pid}`)
-  }, LOOP_TIMEOUT_MS)
+    expect(dms[0]).toContain(`orphan bridge pid ${ORPHAN_PID}`)
+  })
 
   test('with no bridge record the pane\'s first child is sampled as Claude', async () => {
     const s = session('spin-4')
-    await sampleNow([s], () => PANE, PRESSURE)
-    await tick()
-    const v = (await sampleNow([s], () => PANE, PRESSURE)).sessions.get(s.sessionId)!
-    expect(v.claudePid).toBe(process.pid)
+    await sampleCpu(makeSnap({ includeBridge: false, claudeCpu: 0 }), [s], () => PANE, PRESSURE)
+    advance(10_000, 0)
+    const v = (await sampleCpu(makeSnap({ includeBridge: false, claudeCpu: 1 }), [s], () => PANE, PRESSURE)).sessions.get(s.sessionId)!
+    expect(v.claudePid).toBe(CLAUDE_PID)
     expect(v.claudePct).toBeGreaterThanOrEqual(0)
     expect(v.bridgePid).toBeUndefined()
   })
 
   test('a failed pane lookup keeps last tick\'s Claude', async () => {
     const s = session('spin-5')
-    await sampleNow([s], () => PANE, PRESSURE)
-    expect((await sampleNow([s], () => undefined, PRESSURE)).sessions.get(s.sessionId)!.claudePid).toBe(process.pid)
+    await sampleCpu(makeSnap({ includeBridge: false }), [s], () => PANE, PRESSURE)
+    expect((await sampleCpu(makeSnap({ includeBridge: false }), [s], () => undefined, PRESSURE)).sessions.get(s.sessionId)!.claudePid).toBe(CLAUDE_PID)
   })
 
   test('a half-written record is picked up once its start line lands', async () => {
     const s = session('spin-6')
-    const path = bridgeLifePath(STATE_DIR, s.sessionId, busy.pid!)
+    const path = bridgeLifePath(STATE_DIR, s.sessionId, BRIDGE_PID)
     mkdirSync(join(STATE_DIR, 'bridge-life'), { recursive: true })
     writeFileSync(path, '')
     records.push(path)
-    expect((await sampleNow([s], () => PANE, PRESSURE)).sessions.get(s.sessionId)!.bridgePid).toBeUndefined()
-    writeFileSync(path, JSON.stringify({ ev: 'start', ts: busyStartedAt, pid: busy.pid, ppid: process.pid, sessionId: s.sessionId }) + '\n')
-    expect((await sampleNow([s], () => PANE, PRESSURE)).sessions.get(s.sessionId)!.bridgePid).toBe(busy.pid)
+    expect((await sampleCpu(makeSnap(), [s], () => PANE, PRESSURE)).sessions.get(s.sessionId)!.bridgePid).toBeUndefined()
+    writeFileSync(path, JSON.stringify({ ev: 'start', ts: BASE - 10_000, pid: BRIDGE_PID, ppid: LAUNCHER_PID, sessionId: s.sessionId }) + '\n')
+    expect((await sampleCpu(makeSnap(), [s], () => PANE, PRESSURE)).sessions.get(s.sessionId)!.bridgePid).toBe(BRIDGE_PID)
   })
 
   test('a session no longer live is dropped from the readings', async () => {
     const s = session('spin-7')
-    await sampleNow([s], () => PANE, PRESSURE)
+    await sampleCpu(makeSnap({ includeBridge: false }), [s], () => PANE, PRESSURE)
     expect(getCpuVitals(s.sessionId)).toBeDefined()
-    await sampleNow([], () => undefined, PRESSURE)
+    await sampleCpu(makeSnap({ includeBridge: false }), [], () => undefined, PRESSURE)
     expect(getCpuVitals(s.sessionId)).toBeUndefined()
+  })
+
+  test('psAll reads this machine and returns this process with valid cpu and elapsed seconds', async () => {
+    setSystemTime()
+    const all = await psAll()
+    const self = all?.get(process.pid)
+    expect(self).toBeDefined()
+    expect(self!.ppid).toBe(process.ppid)
+    expect(self!.cpuSec).toBeGreaterThanOrEqual(0)
+    expect(self!.elapsedSec).toBeGreaterThanOrEqual(0)
   })
 })
