@@ -58,6 +58,10 @@ export type PostResponse = { id: string }
 export type FixRequest = { shown: string }
 /** GET /api/ended?q=...: ended sessions of the last 30 days whose name or description holds `q`, newest first, at most 50. */
 export type EndedResponse = { sessions: { name: string; emoji: string; description: string; thread: string; endedAt: string }[] }
+/** `at`: when Linear last said so (ms); `status` is no fresher than that. */
+export type Ticket = { key: string; title: string; url: string; status?: string; at: number }
+/** The last thing said in a Slack thread, when (ms), and the people heard there. */
+export type Talk = { who: string; text: string; at: number; people: string[] }
 /** GET /api/chats/:thread/panel: read when the panel opens and when the board changes. 404 { error } with no running session. */
 export type PanelResponse = {
   /** When this chat's first session started; ms. */
@@ -66,10 +70,10 @@ export type PanelResponse = {
   memory?: number
   /** `state` is hydra's last known one, such as "checks passed". Absent when hydra has none: never guess. */
   links: { title: string; url: string; repo?: string; state?: string }[]
-  /** Linear tickets the chat's sessions looked up, newest first; `status` as of `at` (ms). */
-  tickets?: { key: string; title: string; url: string; status?: string; at: number }[]
-  /** Slack threads the running session is having: the people heard, the last thing said and when (ms). No `url` while Slack isn't connected. */
-  threads?: { place: string; url?: string; people: string[]; who: string; text: string; at: number }[]
+  /** Linear tickets the chat's sessions looked up, newest first. */
+  tickets?: Ticket[]
+  /** Slack threads the running session is having. No `url` while Slack isn't connected. */
+  threads?: (Talk & { place: string; url?: string })[]
   /** What the chat's sessions said they were working on, oldest first, each from when it was first said (ms). A record, not a plan. `now`: the running session is on it. */
   steps: { text: string; at: number; now?: true }[]
   /** What the running session said comes next, and whose turn that is; no holder once the operator has answered it. */
