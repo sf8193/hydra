@@ -105,17 +105,28 @@ test('an exact screen read never matches a session by the start of its name', as
   } finally { tmux.restore() }
 })
 
-// Guards: a hand off or a fork listing earlier steps again or out of order, a visitor's work shown as the chat's, or a next step that is no longer the last said.
-test('the steps of a chat are its own sessions\', in order, each once', () => {
-  const said = (at: number, doing: string, next = '') => ({ at, doing, next })
+// Guards: a fork or a resumed session listing earlier steps again or out of order, a visitor's work shown as the chat's, or the session before a hand off still being called at work.
+test('the steps of a chat are its own sessions\', in order, each once, and only the running one is at work', () => {
+  const said = (at: number, doing: string) => ({ at, doing })
   const logs: Record<string, ReturnType<typeof said>[]> = {
-    first: [said(1, 'look'), said(2, 'fix', 'old next')], fork: [said(1, 'look'), said(2, 'fix', 'old next'), said(3, 'fix'), said(4, 'test', 'merge'), said(5, '', 'ask'), said(6, 'fix', 'done')], guest: [said(3, 'visit')],
+    first: [said(1, 'look'), said(2, 'fix')], fork: [said(1, 'look'), said(2, 'fix'), said(3, 'fix'), said(4, 'test'), said(6, 'fix')], guest: [said(3, 'visit')],
   }
   const record = (claudeSessionId: string, more = {}) => ({ sessionId: claudeSessionId, tmuxName: claudeSessionId, engine: 'claude' as const, claudeSessionId, startedAt: 0, ...more })
   const engine = { chat: (r: { claudeSessionId?: string }) => ({ messages: [], edits: [], deletes: [], said: logs[r.claudeSessionId!] }) }
-  expect(stepsOf(THREAD, [record('fork'), record('first'), record('guest', { visitor: true })], () => engine)).toEqual({
-    steps: [{ text: 'look', at: 1 }, { text: 'fix', at: 2 }, { text: 'test', at: 4 }, { text: 'fix', at: 6 }], next: 'done' })
-  expect(stepsOf(THREAD, [record('first')], () => ({}))).toEqual({ steps: [] })
+  const steps = (now?: ReturnType<typeof said>) => stepsOf(THREAD, [record('fork'), record('first'), record('guest', { visitor: true })], () => engine, now)
+  const past = [{ text: 'look', at: 1 }, { text: 'fix', at: 2 }, { text: 'test', at: 4 }, { text: 'fix', at: 6 }]
+  expect(steps()).toEqual(past)
+  expect(steps(said(7, 'fix'))).toEqual([...past.slice(0, 3), { text: 'fix', at: 6, now: true }])
+  expect(steps(said(7, 'ship'))).toEqual([...past, { text: 'ship', at: 7, now: true }])
+})
+
+// Guards: a step the session keeps for itself, or one already answered, reading as waiting for the operator.
+test('the next step is the running session\'s own, with whose turn it is until it is answered', () => {
+  const next = (holder: unknown, lastOperatorMessageAt = 0) => {
+    seed('alive', { lastOperatorMessageAt, progress: { inFlight: 'a', next: 'b', needsYou: ['c?'], at: 5, holder } })
+    return (panelOf(THREAD) as PanelResponse).next
+  }
+  expect([next('me'), next('you'), next({ external: 'moss' }), next('you', 9)]).toEqual([{ text: 'b', holder: 'me' }, { text: 'b', holder: 'you' }, { text: 'b', holder: { external: 'moss' } }, { text: 'b' }])
 })
 
 // Guards: "Now" and Home's "Working on" naming the next step, which is all the shared board says once a session names a holder.

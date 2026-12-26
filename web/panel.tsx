@@ -41,11 +41,11 @@ export function Panel({ thread, name, mark, view, setView, board, kids, open, ph
     <div class="ptabs">{VIEWS.map(([id, label]) => <button key={id} class={view === id ? 'on' : ''} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}</div>
     {view === 'term'
       ? <Terminal path={path} name={name} phone={phone} />
-      : <Summary waits={mark === 'you'} path={`${path}/panel`} board={board} kids={kids} open={open} />}
+      : <Summary path={`${path}/panel`} board={board} kids={kids} open={open} />}
   </aside>
 }
 
-function Summary({ waits, path, board, kids, open }: { /** The session waits on the operator. */ waits: boolean; path: string; board: unknown; kids: Row[]; open: (row: Row) => void }) {
+function Summary({ path, board, kids, open }: { path: string; board: unknown; kids: Row[]; open: (row: Row) => void }) {
   const [panel, setPanel] = useState<PanelResponse>()
   const [problem, setProblem] = useState<string>()
   useEffect(() => {
@@ -66,7 +66,7 @@ function Summary({ waits, path, board, kids, open }: { /** The session waits on 
   return <div class="wgrid">
     {problem && <p class="sum mute" role="status">{problem}</p>}
     {panel && <>
-      <section class="sum"><Steps panel={panel} waits={waits} /><dl>
+      <section class="sum"><Steps panel={panel} /><dl>
         <div><dt>Started</dt><dd>{ago(new Date(panel.startedAt).toISOString())} ago</dd></div>
         {panel.memory !== undefined && <div><dt>Memory</dt><dd>{panel.memory}% used</dd></div>}
       </dl></section>
@@ -90,20 +90,20 @@ function Summary({ waits, path, board, kids, open }: { /** The session waits on 
 }
 
 /** What it has worked on, and what it said comes next. */
-function Steps({ panel: { steps, next, waitsOn }, waits }: { panel: PanelResponse; waits: boolean }) {
+function Steps({ panel: { steps, next } }: { panel: PanelResponse }) {
   const [all, setAll] = useState(false)
   const earlier = steps.length - STEPS
-  // Waiting on the operator, nothing is being worked on: what waits is the next step, or the last one when it named none.
-  const last = waits ? (next ? 'done' : 'wait') : 'now'
+  const waits = next?.holder === 'you'
   if (!steps.length && !next) return null
   return <>
     {earlier > 0 && <button class="sm" aria-expanded={all} onClick={() => setAll(!all)}>{all ? `Show the last ${STEPS}` : `${earlier} earlier`}</button>}
     <ol aria-label="What it has worked on">
-      {steps.slice(all ? 0 : -STEPS).map((s, i, shown) => {
-        const how = i === shown.length - 1 ? last : 'done'
-        return <li key={`${s.at} ${s.text}`} class={how} aria-current={how === 'done' ? undefined : 'step'}><span>{s.text}</span><span class="mute sm">{how === 'wait' ? 'waiting for you' : `${ago(new Date(s.at).toISOString())} ago`}</span></li>
+      {steps.slice(all ? 0 : -STEPS).map(s => {
+        // Waiting on the operator, it is not at work on the last one.
+        const now = s.now && !waits
+        return <li key={`${s.at} ${s.text}`} class={now ? 'now' : 'done'} aria-current={now ? 'step' : undefined}><span>{s.text}</span><span class="mute sm">{ago(new Date(s.at).toISOString())} ago</span></li>
       })}
-      {next && <li class={waits ? 'wait' : 'later'}><span>{next}</span><span class="mute sm">{waits ? 'waiting for you' : waitsOn ? `waiting for ${waitsOn}` : 'next'}</span></li>}
+      {next && <li class={waits ? 'wait' : 'later'}><span>{next.text}</span><span class="mute sm">{waits ? 'waiting for you' : typeof next.holder === 'object' ? `waiting for ${next.holder.external}` : 'next'}</span></li>}
     </ol>
   </>
 }

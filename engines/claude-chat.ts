@@ -4,12 +4,13 @@
 
 import { readFileSync } from 'fs'
 import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
+import { PROGRESS_IGNORED } from '../shared/tool-args.js'
 import type { ChatAuthor, ChatMessage } from '../shared/chat-entry.js'
 import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
 import { endsTurn } from './conversation-forensics.js'
 import type { SaidProgress, SessionChat } from './engine-adapter.js'
 
-type ToolInput = Record<string, unknown> & { chat_id?: string; text?: string; files?: string[]; message_id?: string; progress?: { in_flight?: unknown; next?: unknown; holder?: unknown } | null }
+type ToolInput = Record<string, unknown> & { chat_id?: string; text?: string; files?: string[]; message_id?: string; progress?: { in_flight?: unknown } | null }
 type Call = { tool: 'reply' | 'edit_message' | 'delete_message' | 'set_progress'; input: ToolInput }
 /** The channel hydra delivers on. Only its own mark on a delivery makes a message the operator's. */
 const CHANNEL = BRIDGE_MCP_SERVER_KEY
@@ -67,8 +68,6 @@ function received(line: Line, got: ReturnType<typeof delivery>): { message: Chat
 
 const textOf = (content: unknown): string =>
   typeof content === 'string' ? content : Array.isArray(content) ? content.map((b: Block) => b?.text ?? '').join('') : ''
-
-const words = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
 
 /**
  * Pure. One log can talk in several chats (main answers wherever it was asked), so only the messages of `chat` come out, by the chat a
@@ -144,9 +143,9 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
         delete pending[block.tool_use_id]
         if (block.is_error) continue
         const { tool, input } = call
-        if (input.progress && (tool === 'set_progress' ? work.here() : tool === 'reply' && input.chat_id === chat)) {
-          const waitsOn = words((input.progress.holder as { external?: unknown } | undefined)?.external)
-          said.push({ at: Date.parse(at), doing: words(input.progress.in_flight), next: words(input.progress.next), ...(waitsOn && { waitsOn }) })
+        const doing = input.progress?.in_flight
+        if (typeof doing === 'string' && doing.trim() && (tool === 'set_progress' ? work.here() : tool === 'reply' && input.chat_id === chat) && !textOf(block.content).includes(PROGRESS_IGNORED)) {
+          said.push({ at: Date.parse(at), doing: doing.trim() })
         }
         if (tool === 'reply') {
           if (input.chat_id) work.replied(input.chat_id)

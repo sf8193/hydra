@@ -1,6 +1,7 @@
 import { readPhase } from '../shared/phases.js'
 import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import type { ReplyProgress } from '../shared/tool-args.js'
+import { PROGRESS_IGNORED } from '../shared/tool-args.js'
 import { readAct } from '../shared/acts.js'
 import { ITEM_LABEL_MAX, ITEM_NAME_MAX, itemAskKey, lineAskKey, linkKey, type OverviewHolder, type ProgressOverview, type SentItem } from '../shared/home-board.js'
 import { readNotes, turnNotes } from '../shared/overview-reads.js'
@@ -281,7 +282,7 @@ export function recordProgress(info: SessionInfo, progress: ReplyProgress | null
   return {
     changed: r.kind === 'set',
     lead: r.kind === 'set' && r.refused ? `${refusalLead(r)}\n` : '',
-    note: r.kind === 'invalid' ? `\nprogress ignored: ${r.why}; send null to keep what you last said` : r.kind === 'set' && r.note ? `\n${r.note}` : '',
+    note: r.kind === 'invalid' ? `\n${PROGRESS_IGNORED} ${r.why}; send null to keep what you last said` : r.kind === 'set' && r.note ? `\n${r.note}` : '',
   }
 }
 

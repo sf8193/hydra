@@ -6,8 +6,9 @@
 /** A URL as one key, so the same page spelled two ways is one link. */
 export const linkKey = (url: string): string => { try { return new URL(url).href } catch { return url } }
 
-/** A watched PR's checks in words, by the state the watch keeps; undefined while hydra does not know. */
-export const checkWords = (check: string): string | undefined => ({ success: 'checks passed', failure: 'checks failed', pending: 'checks running' } as Record<string, string>)[check]
+export type CheckStatusType = 'pending' | 'success' | 'failure' | 'unknown'
+/** A watched PR's checks in words. */
+export const CHECK_WORDS: Record<CheckStatusType, string | undefined> = { success: 'checks passed', failure: 'checks failed', pending: 'checks running', unknown: undefined }
 
 /** Whether two URLs are one link: as linkKey, a trailing slash apart. */
 export const sameLink = (a: string, b: string): boolean => linkKey(a).replace(/\/+$/, '') === linkKey(b).replace(/\/+$/, '')

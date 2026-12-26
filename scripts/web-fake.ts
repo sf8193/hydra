@@ -64,9 +64,9 @@ export async function startFake(port: number) {
 
   const HOUR = 3_600_000
   const stepsIn = (thread: string) => {
-    const said = (texts: string[]) => texts.map((text, i) => ({ text, at: Date.now() - (texts.length - i) * HOUR / 2 }))
-    if (thread === 'web-otter') return { steps: said([...Array.from({ length: 9 }, (_, i) => `Look at failed run ${i + 1}`), 'Find why the test fails', 'Give the test a fake clock', 'Run it 50 times', 'Its checks passed']), next: 'Merge PR 212?' }
-    if (thread === 'web-pixel') return { steps: said(['Group the rows', 'Writing the tests for the grouped view']), next: 'Read the tests', waitsOn: 'moss' }
+    const said = (texts: string[]) => texts.map((text, i) => ({ text, at: Date.now() - (texts.length - i) * HOUR / 2, ...(i === texts.length - 1 && { now: true }) }))
+    if (thread === 'web-otter') return { steps: said([...Array.from({ length: 9 }, (_, i) => `Look at failed run ${i + 1}`), 'Find why the test fails', 'Give the test a fake clock', 'Run it 50 times', 'Its checks passed']), next: { text: 'Merge PR 212?', holder: 'you' } }
+    if (thread === 'web-pixel') return { steps: said(['Group the rows', 'Writing the tests for the grouped view']), next: { text: 'Read the tests', holder: { external: 'moss' } } }
     return { steps: [] }
   }
 

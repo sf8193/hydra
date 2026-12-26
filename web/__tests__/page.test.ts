@@ -34,9 +34,9 @@ describe('page', () => {
     expect(elements(markdown(hostile))).toEqual(['p', 'a https://x.test/p.png', 'a https://x.test'])
   })
 
-  // Guards: a link on a row running script.
-  it('links only pull requests on the web', () => {
-    const links = ['javascript:alert(1)//pull/1', 'https://x.test/a/pull/2'].map(url => ({ kind: 'watch', url }))
+  // Guards: a link on a row running script, or a PR someone only mentioned to a session passing for its own.
+  it('links only a session\'s own pull requests, on the web', () => {
+    const links = ['javascript:alert(1)//pull/1', 'https://x.test/a/pull/2'].map(url => ({ kind: 'watch', url })).concat({ kind: 'context', url: 'https://x.test/a/pull/100' })
     expect(elements(PrLinks({ s: { links } as unknown as BoardSession })).filter(e => e.startsWith('a '))).toEqual(['a https://x.test/a/pull/2'])
   })
 

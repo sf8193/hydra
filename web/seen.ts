@@ -14,28 +14,35 @@ export function firstNew(entries: readonly Entry[], seen: Seen | null): string |
   return (at >= 0 ? entries[at + 1] : entries.find(e => e.at > seen.at))?.id
 }
 
-/** The entry the line stands above. It is placed by the first read after the chat opens or the page is shown again, and then stays. */
-export function useNewLine(thread: string, chat: Chat | undefined): string | undefined {
+/**
+ * The entry the line stands above. It is placed by the first read after the chat opens or the page is shown again, or as soon as what
+ * `covered` the chat is gone, and then stays.
+ */
+export function useNewLine(thread: string, chat: Chat | undefined, covered: boolean): string | undefined {
   const [line, setLine] = useState<string>()
-  /** What was seen before this look at the chat, until the line is placed. */
-  const before = useRef<{ seen: Seen | null; reading: boolean } | undefined>(undefined)
+  /** What was seen before this look at the chat, until the line is placed. `read`: a read has begun since, so what it brings counts. */
+  const before = useRef<{ seen: Seen | null; read: boolean } | undefined>(undefined)
+  const look = (read: boolean) => { before.current = { seen: recall<Seen>(key(thread), () => localStorage), read } }
   const [looks, setLooks] = useState(0)
   useEffect(() => {
     const shown = () => { if (!document.hidden) setLooks(n => n + 1) }
     document.addEventListener('visibilitychange', shown)
     return () => document.removeEventListener('visibilitychange', shown)
   }, [])
-  useLayoutEffect(() => { before.current = { seen: recall<Seen>(key(thread), () => localStorage), reading: false } }, [looks])
+  const was = useRef(covered)
+  // A covered chat went on hearing its messages, so uncovering it starts no read.
+  useLayoutEffect(() => { if (was.current && !covered && !before.current) look(true); was.current = covered }, [covered])
+  useLayoutEffect(() => look(false), [looks])
   useLayoutEffect(() => {
     if (!chat) return
     if (before.current) {
-      if (chat.pending) before.current.reading = true
-      if (chat.pending || !before.current.reading) return
+      if (chat.pending) before.current.read = true
+      if (chat.pending || !before.current.read) return
       setLine(firstNew(chat.entries, before.current.seen))
       before.current = undefined
     }
     const newest = chat.entries.at(-1)
-    if (newest && !document.hidden) keep(key(thread), { id: newest.id, at: newest.at } satisfies Seen, () => localStorage)
-  }, [chat])
+    if (newest && !document.hidden && !covered) keep(key(thread), { id: newest.id, at: newest.at } satisfies Seen, () => localStorage)
+  }, [chat, covered])
   return line
 }

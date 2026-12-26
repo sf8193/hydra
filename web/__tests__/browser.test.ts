@@ -859,6 +859,16 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await hide(false)
     await chat('otter')
     await until(`${after}?.includes('Missed by the page')`)
+    // On a phone the panel hides the chat.
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
+    await until(`document.querySelector('.flip').ariaLabel === 'Open panel'`)
+    await click('.flip')
+    await until(`document.querySelector('.flip').ariaLabel === 'Close panel'`)
+    await say('Behind the panel')
+    await Bun.sleep(300)
+    await click('.flip')
+    await until(`${after}?.includes('Behind the panel')`)
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
     // Opened in a background tab, it has not been seen.
     await js(`location.hash = '#/home'`)
     await until(`!!document.querySelector('.home')`)

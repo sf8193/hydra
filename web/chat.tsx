@@ -25,9 +25,11 @@ function Message({ e }: { e: Entry }) {
   </div>
 }
 
-export function ChatView({ solo, name, thread, chat, outbox, failed, reload, question, draft, setDraft, send, retry, dismiss }: {
+export function ChatView({ solo, covered, name, thread, chat, outbox, failed, reload, question, draft, setDraft, send, retry, dismiss }: {
   /** No panel beside it. */
   solo: boolean
+  /** The panel lies over it. */
+  covered: boolean
   name: string; thread: string; chat: Chat | undefined; outbox: Outgoing[]
   /** The read of this chat failed. */
   failed: boolean; reload: () => void
@@ -37,7 +39,7 @@ export function ChatView({ solo, name, thread, chat, outbox, failed, reload, que
   send: (text: string) => void; retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void
 }) {
   const entries = chat?.entries ?? []
-  const line = useNewLine(thread, chat)
+  const line = useNewLine(thread, chat, covered)
   const sending = unshown(outbox, thread, entries)
   const log = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)

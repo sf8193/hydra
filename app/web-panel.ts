@@ -1,15 +1,16 @@
 // The panel beside a web chat: what hydra knows of the chat's running session, and its terminal. Read-only.
 
 import { getWatchesBySession } from '../connectors/github/pr-watch.js'
+import { standingProgress } from '../infra/home-status.js'
 import { boardLinks } from '../infra/artifacts.js'
 import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
 import { claudeEngine, resolveEngine } from '../sessions/engine-instances.js'
 import { mainAlive, mainCreatedAt, mainSubject, mainTmux } from '../sessions/main.js'
-import { threadRegistry } from '../sessions/registry.js'
+import { threadRegistry, type SessionProgress } from '../sessions/registry.js'
 import { liveOccupant } from '../sessions/session-reachability.js'
 import { type Host, type PaneTarget } from '../shared/host-protocol.js'
-import { checkWords } from '../shared/board-links.js'
+import { CHECK_WORDS } from '../shared/board-links.js'
 import { parsePrUrl } from '../shared/pr-url.js'
 import type { PanelResponse, ScreenResponse } from '../shared/web-api.js'
 import { stepsOf } from './web-chat.js'
@@ -25,7 +26,7 @@ type Running = {
   paused?: boolean
   host: Host
   pane: PaneTarget
-  facts(): { watcher: string; startedAt?: number; memory?: number; artifacts?: string[]; contextLinks?: string[] }
+  facts(): { watcher: string; startedAt?: number; memory?: number; artifacts?: string[]; contextLinks?: string[]; progress?: SessionProgress }
 }
 
 /** Main, which has no record, or the session the thread is bound to while anything of it runs: one starting or not connected included, when its terminal says why. */
@@ -55,6 +56,7 @@ export function running(thread: string): Running | undefined {
       memory: hosts.of(s) === hosts.local ? engine.usage(s)?.percent : undefined,
       artifacts: s.artifacts,
       contextLinks: s.contextLinks,
+      progress: standingProgress(s),
     }),
   }
 }
@@ -62,18 +64,19 @@ export function running(thread: string): Running | undefined {
 export function panelOf(thread: string): PanelResponse | { unread: string } | undefined {
   const at = running(thread)
   if (!at) return undefined
-  const { watcher, startedAt, memory, artifacts = [], contextLinks = [] } = at.facts()
+  const { watcher, startedAt, memory, artifacts = [], contextLinks = [], progress } = at.facts()
   // Every link: one left out without a word looks like it does not exist.
   if (startedAt === undefined) return { unread: NO_MAIN_TIME }
   const links = boardLinks({ watches: getWatchesBySession(watcher), artifacts, contextLinks, max: Infinity })
   return {
     startedAt,
-    ...stepsOf(thread, sessionsOf(thread), resolveEngine),
+    steps: stepsOf(thread, sessionsOf(thread), resolveEngine, progress?.inFlight ? { at: progress.at, doing: progress.inFlight } : undefined),
+    ...(progress?.next && { next: { text: progress.next, holder: progress.holder } }),
     ...(memory !== undefined && { memory }),
     links: links.flatMap(link => {
       if (!('url' in link)) return []   // a Slack channel has no address
       const repo = parsePrUrl(link.url)?.repo
-      const state = link.kind === 'watch' ? checkWords(link.check) : undefined
+      const state = link.kind === 'watch' ? CHECK_WORDS[link.check] : undefined
       return [{ title: link.label, url: link.url, ...(repo && { repo }), ...(state && { state }) }]
     }),
   }
