@@ -1,9 +1,8 @@
 // Decisions: what the operator decided, and the rules sessions have acted on.
 
-import { useEffect, useState } from 'preact/hooks'
 import type { DecisionsResponse } from '../shared/web-api.js'
 import { ago } from './age.js'
-import { useHydra } from './hydra.js'
+import { useRead } from './read.js'
 
 type Call = DecisionsResponse['calls'][number]
 
@@ -12,16 +11,7 @@ export function Decisions({ changed, open }: {
   changed: string
   open: (c: Call) => void
 }) {
-  const hydra = useHydra()
-  const [data, setData] = useState<DecisionsResponse>()
-  const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    let old = false
-    hydra.call<DecisionsResponse>('/api/decisions').then(
-      res => { if (!old) { setData(res); setFailed(false) } },
-      () => { if (!old) setFailed(true) })
-    return () => { old = true }
-  }, [changed])
+  const { data, error: failed } = useRead<DecisionsResponse>('/api/decisions', { again: changed })
 
   const guessed = data?.calls.filter(c => c.hit !== undefined) ?? []
   return <div class="page decisions">
