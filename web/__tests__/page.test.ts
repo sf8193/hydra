@@ -9,6 +9,7 @@ import type { VNode } from 'preact'
 import type { BoardSession, HomeBoard, HomeStatus } from '../../shared/home-board.js'
 import { buildPage } from '../build.js'
 import { PrLinks } from '../links.js'
+import { chatRefs } from '../chatrefs.js'
 import { markdown } from '../markdown.js'
 import { firstNew } from '../seen.js'
 import { apply, finishLoad, kept, settle, startLoad, timeline, unshown } from '../store.js'
@@ -173,7 +174,7 @@ describe('page', () => {
   it('has readable themes and no raw colour, font or corner', () => {
     const style = join(import.meta.dir, '../style')
     for (const theme of readdirSync(join(style, 'themes'))) expect([theme, check(readFileSync(join(style, 'themes', theme), 'utf8')).errs]).toEqual([theme, []])
-    const files = ['components.css', 'layout.css', 'page.css', '../main.tsx', '../home.tsx', '../chat.tsx', '../frame.tsx', '../markdown.tsx']
+    const files = ['components.css', 'layout.css', 'page.css', 'chat.css', '../main.tsx', '../home.tsx', '../chat.tsx', '../frame.tsx', '../markdown.tsx']
     const read = (f: string) => readFileSync(join(style, f), 'utf8')
     expect(files.flatMap(f => lint(f, read(f)))).toEqual([])
     // A look in the layout file, or a width rule in the look file, means a change has two files.
@@ -226,4 +227,45 @@ test('puts work after the message that began it, and says how long', () => {
   const drawn = timeline([said('asked', '2026-01-01T00:00:00Z'), said('answer', '2026-01-01T00:05:00Z')], [stretch('first', '2026-01-01T00:00:00.000Z'), stretch('now', '2026-01-01T00:06:00Z')])
   expect(drawn.map(e => e.id)).toEqual(['asked', 'first', 'answer', 'now'])
   expect([40_000, 12 * 60_000, 95 * 60_000, 120 * 60_000].map(lasted)).toEqual(['40 s', '12 min', '1 h 35 min', '2 h'])
+})
+
+// Guards: a bare number taken for this session's PR when it could be another's, a name linked in running text, and a code block whose
+// copy is not exactly its code.
+test('links only what is surely meant, and keeps a code block exact', () => {
+  const pr = (repo: string) => ({ url: `https://github.com/o/${repo}/pull/7`, number: '7', check: 'success' as const })
+  const refs = (prs: ReturnType<typeof pr>[]) => ({ key: 'k', prs, numbers: true, chats: new Map([['reef', '#/s/web-reef']]) })
+  const drawn = (text: string, prs = [pr('a')]) => elements(markdown(text, refs(prs)))
+  expect(drawn('see #7')).toEqual(['p', 'a https://github.com/o/a/pull/7', 'span'])
+  expect(drawn('see #7', [pr('a'), pr('b')])).toEqual(['p'])
+  expect(drawn('see #8, o/r#7 and a&#7;')).toEqual(['p'])
+  // An address written out names its repo.
+  const [said] = markdown('https://github.com/o/a/pull/7', refs([pr('a')])) as VNode<{ children: any[] }>[]
+  expect((said!.props.children.find((c: any) => c?.type === 'a')).props.children[0]).toBe('a #7')
+  // A link's own words stay, with the state beside them.
+  const [p] = markdown('[the fix](https://github.com/o/a/pull/7)', refs([pr('a')])) as VNode<{ children: any[] }>[]
+  expect((p!.props.children.find((c: any) => c?.type === 'a')).props.children[0]).toBe('the fix')
+  const [table] = markdown('| n | took | x |\n|---|---|--:|\n| a | 212 s | b |') as VNode<any>[]
+  expect(JSON.stringify(table, ['type', 'props', 'children', 'class']).match(/"class":"num"/g)).toHaveLength(4)
+  expect(drawn('ask reef or `reef` or `reef x`')).toEqual(['p', 'a #/s/web-reef', 'code', 'code'])
+  const [card] = markdown('```sh\n  echo "#7 **x**"\n\n```') as VNode<{ children: VNode<any>[] }>[]
+  const [head, pre] = card!.props.children
+  expect((head!.props as any).children[1].props.text).toBe('  echo "#7 **x**"\n')
+  expect((pre!.props as any).children.props.children).toBe('  echo "#7 **x**"\n')
+})
+
+// Guards: a copy button giving the wrong text where backticks are nested or only look like a fence, and the whole history drawn again
+// because two rows of the board changed places.
+test('reads fences as they are written, and keys a message by what it links to, not by order', () => {
+  const copied = (source: string) => (markdown(source) as VNode<any>[]).filter(n => n.props.class === 'card-code').map(n => n.props.children[0].props.children[1].props.text)
+  expect(copied('````\n```js\nx\n```\n````')).toEqual(['```js\nx\n```'])
+  expect(copied('```ls -la``` lists them\nnext')).toEqual([])
+  expect(copied('```\n```js\nx\n```')).toEqual(['```js\nx'])
+  expect(copied('- run:\n  ```\n  git log #7\n    deeper\n  ```')).toEqual(['git log #7\n  deeper'])
+  expect(copied('- ```sh\n  ls\n  ```\nafter it')).toEqual(['ls'])
+  expect(copied('- a\n1. ```\n   x\n   ```\n- b')).toEqual(['x'])
+  expect(copied('```py\ns = """\n    ```\n"""\n```')).toEqual(['s = """\n    ```\n"""'])
+  // Two items at one indent are side by side, whatever came before.
+  expect(JSON.stringify(markdown('- a\n    - b\n  - c\n  - d'), ['type', 'props', 'children'])).not.toContain('"c",{"type":"ul"')
+  const chats = [['a', '#/s/a'], ['b', '#/s/b']] as [string, string][]
+  expect(chatRefs(undefined, new Map(chats)).key).toBe(chatRefs(undefined, new Map(chats.toReversed())).key)
 })

@@ -140,6 +140,17 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         emit({ type: 'board' })
         return Response.json({})
       }
+      // A message with everything the chat draws.
+      if (route === 'POST /_fake/rich') {
+        say(thread, message({ who: 'session' }, [
+          '## The relaunch test is fixed', '', 'It read the real clock. `pixel` saw the same in the board tests, and #212 carries the fix.', '',
+          '### What changed', '', '- The test takes a fake clock', '  - no more `sleep(2)`', '  - the timeout is named', '- Nothing in the daemon moved', '',
+          '```ts', 'const clock = fakeClock(0)', 'await relaunch({ clock })', 'expect(clock.now()).toBe(5_000)', '```', '',
+          '| Run | Passed | Failed | Took |', '|---|---|---|---|', '| before | 46 | 4 | 212 s |', '| after | 50 | 0 | 61 s |', '',
+          '> A spec that passes by luck is worse than no spec.', '', 'Say the word and I merge https://github.com/o/r/pull/212.',
+        ].join('\n')))
+        return Response.json({})
+      }
       // A guest in pixel's chat, listed before pixel; and a running session idle too long to have a row.
       if (route === 'POST /_fake/guest') {
         sessions.unshift(session('wasp', '🐝', 'Visit', 'working'))
