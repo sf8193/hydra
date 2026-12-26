@@ -9,8 +9,8 @@ import { heardIn } from '../sessions/access.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardResponse, ChatResponse, EndedResponse, PageEvent, PostRequest } from '../shared/web-api.js'
-import { MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
-import { areWaiting, KEEP_DAYS, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
+import { CHAT_KEPT_DAYS, HEARD_MS, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
+import { areWaiting, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
 import { fileResponse, postRequest } from './web-files.js'
 import { homeBoardFor } from './dashboard.js'
 import { homeStatusAction } from '../infra/home-status.js'
@@ -37,7 +37,7 @@ import { changesSince, fleetNow } from './web-fleet.js'
 import { webSettings } from './web-settings.js'
 import { startRequest } from './spawn-models.js'
 import { decisionsOf } from './web-decisions.js'
-import { alertsFile, HEARD_MS, startAlerts } from './web-alerts.js'
+import { alertsFile, startAlerts } from './web-alerts.js'
 import { overtaken, sentOnce } from './web-sends.js'
 import { daemonPastOrphanGrace } from '../sessions/occupancy.js'
 import { ICON, MANIFEST, WORKER, withHydras } from '../web/build.js'
@@ -46,8 +46,6 @@ import { interruptTurn, workingIn } from './web-interrupt.js'
 import { keysRequest, typeKeys } from './session-keys.js'
 import { boardThreads, chatState, crashedSessions, endedTurns, noteConversations, ownThreads, sessionsOf, startingSessions, taskOf, withInFlight } from './web-sessions.js'
 
-/** How far back the search for ended sessions goes: as long as chat history is kept. */
-const ENDED_DAYS = 30
 /** The most sessions the board reads; the rest are counted. */
 const BOARD_SESSIONS = 60
 /** How often each running session's conversation id is noted. */
@@ -93,7 +91,7 @@ export const liveDeps = {
   spawn: runHomeSpawnAction,
   fix: (id: string, shown: string, user: string) => id === 'main' ? restartMain() : fixSession(id, shown, user),
   ended: (q: string): EndedResponse => ({
-    sessions: endedSessions(ENDED_DAYS, undefined, undefined, s => `${s.name} ${s.description}`.toLowerCase().includes(q.toLowerCase()))
+    sessions: endedSessions(CHAT_KEPT_DAYS, undefined, undefined, s => `${s.name} ${s.description}`.toLowerCase().includes(q.toLowerCase()))
       .map(s => ({ name: s.name, emoji: emojiOfName(s.name), description: s.description, thread: s.thread_id, endedAt: s.ended_at })),
   }),
   act: actOn,
@@ -424,7 +422,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       const stale = session || written.asks?.length
         ? overtaken(await deps.board(), thread, { ...written, session }, deps, done.get(`${thread} ${written.after}`) !== undefined) : undefined
       if (stale) return stale === 'later' ? stale : { refused: stale.why }
-      if (!areWaiting(ids)) return { refused: `a file is no longer here: it was sent already, or attached over ${KEEP_DAYS} days ago` }
+      if (!areWaiting(ids)) return { refused: `a file is no longer here: it was sent already, or attached over ${CHAT_KEPT_DAYS} days ago` }
       // Asked again here and before the post: the gateway may go off while this waits.
       if (!deps.takes(page.operator())) return { refused: UNHEARD }
       const refused = await deps.revive(thread, page.operator(), text)

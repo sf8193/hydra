@@ -16,7 +16,7 @@ import { routeThreadId } from '../sessions/thread-route.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { nextSlot } from '../shared/cron-local.js'
 import { jobsToml, parseJobs, type Job } from '../shared/jobs.js'
-import { DAY_MS, dayOf } from '../shared/day-files.js'
+import { DAY_MS, dayOf, KEEP_DAYS_DEFAULT } from '../shared/day-files.js'
 import { parseProgressEntry, progressDayFile, type ProgressEntry } from '../shared/progress-log.js'
 import { jobsFromSchedules } from '../shared/schedules.js'
 import { oneLine } from '../shared/untrusted-text.js'
@@ -25,8 +25,6 @@ import { currentUsage } from './usage-alerts.js'
 
 /** How far back a turn still held today is looked for. */
 const CARRY_DAYS = 7
-/** The furthest back "since you left" reads: the log's own default retention. */
-const SINCE_DAYS = 30
 const BULLETS = 12
 const COMING = 5
 
@@ -95,7 +93,7 @@ export function fleetNow(): FleetResponse {
 /** `from` is the browser's, so it is held to the days kept. */
 export function changesSince(from: number): SinceResponse {
   const now = nowMs()
-  const start = Math.max(Number.isFinite(from) ? from : now, now - SINCE_DAYS * DAY_MS)
+  const start = Math.max(Number.isFinite(from) ? from : now, now - KEEP_DAYS_DEFAULT * DAY_MS)
   // One per session in a chat: its newest time, its newest own words, and what hydra knows happened to it.
   const changed = new Map<string, { name: string; thread: string; at: number; said: string; fact: string }>()
   const note = (name: string, thread: string, at: number, said = '', fact = ''): void => {

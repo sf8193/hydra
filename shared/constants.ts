@@ -519,6 +519,15 @@ export const DEFAULT_WAKE_ON: readonly WakeEvent[] = ['feedback', 'close']
 /** Room kept on a message that carries buttons for the line its close adds, so the edit that adds it still fits: a decision card's outcome, a config proposal's Approve or Reject line. */
 export const OUTCOME_ROOM = 300
 
+/** How long a web chat's history is kept, and all that goes with it: its files, a run's posts, its tickets, the ended sessions a search finds. */
+export const CHAT_KEPT_DAYS = 30
+/** The most presses of one key a request to a terminal carries (a held key). */
+export const MAX_PRESSES = 100
+/** How often a page on screen says it is there. */
+export const HERE_MS = 20_000
+/** A device quiet for longer, two misses and a little, is not taken to have the app on screen, whatever its stream says. */
+export const HEARD_MS = 2 * HERE_MS + 5_000
+
 /** What a page calls the hydra it came from, where it shows others too. */
 export const HOME_NAME = 'Home'
 /** What it may call another. */
