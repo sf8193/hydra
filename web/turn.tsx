@@ -199,7 +199,8 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
         <div class="qa" key={key}>
           <div class="who"><span class="em" aria-hidden="true">{q.row?.s.emoji}</span><span>{q.name}</span><span class="on sm mute">{q.work}</span><span class="mute sm">{q.row?.s.age}</span></div>
           <section class="ask" data-s={q.mark}><Eyebrow mark={q.mark} />{q.asks.map(a => <>{all.length > 1 && all.includes(a) && <span class="nth sm mute">{all.indexOf(a) + 1} of {all.length}</span>}<h2>{a}</h2></>)}</section>
-          {said && <Said thread={chatOf!} message={said} />}
+          {/* By the message: a viewer left open, or scripts let run, must not pass to another's file. */}
+          {said && <Said key={said.id} thread={chatOf!} message={said} />}
           {q.row && <dl class="ctx"><PrLinks s={q.row.s} but={merges} /></dl>}
         </div>
         {/* Not by its questions: a new one must not take the box from under the typing. */}

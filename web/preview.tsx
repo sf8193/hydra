@@ -1,7 +1,7 @@
 // Preview: the pages, plans and drawings a chat's messages carry, shown in the panel beside it. What a page holds can come from
 // anywhere, so it is shown shut off (shared/web-files.ts).
 
-import type { RefObject } from 'preact'
+import type { ComponentChildren, RefObject } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { PREVIEW_PATH, type PreviewKind } from '../shared/web-files.js'
@@ -94,11 +94,10 @@ export function Preview({ thread, preview }: { thread: string; preview: ReturnTy
   /** The version whose scripts were asked for, until another is shown. */
   const [ran, setRan] = useState<string>()
   useLayoutEffect(() => setRan(undefined), [shown?.key])
-  const box = useRef<HTMLDialogElement>(null), hydra = useHydra()
-  useLayoutEffect(() => { if (full) box.current!.showModal() }, [full])
+  const hydra = useHydra()
   if (cited) return <CitedFile key={`${cited.message}/${cited.n}`} thread={thread} message={cited.message} n={cited.n} close={closeNamed} />
   if (!shown) return null
-  const at = hydra.url(chatPath(thread, `/files/${encodeURIComponent(shown.message)}/${shown.index}`))
+  const at = hydra.url(filePath(thread, shown.message, shown.index))
   const listed = files.includes(shown) ? files : [shown, ...files]
   const body = <Body key={shown.key} thread={thread} file={shown} at={at} running={ran === shown.key} run={() => setRan(shown.key)} />
   return <section class="pv" aria-label="Preview">
@@ -109,27 +108,32 @@ export function Preview({ thread, preview }: { thread: string; preview: ReturnTy
       <Save at={at} name={shown.name} />
     </header>
     {/* One of it at a time: a page would run twice. */}
-    {full ? <dialog ref={box} class="large pv" aria-label={shown.name} onClose={() => setFull(false)} onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation() }} onTouchStart={e => e.stopPropagation()}>
-      <header class="pvh"><b>{shown.name}</b><button class="btn" autofocus onClick={() => box.current!.close()}>Close</button></header>{body}
-    </dialog> : body}
+    {full ? <Full name={shown.name} close={() => setFull(false)}>{body}</Full> : body}
   </section>
 }
+
+const filePath = (thread: string, message: string, index: number) => chatPath(thread, `/files/${encodeURIComponent(message)}/${index}`)
 
 function Save({ at, name }: { at: string; name: string }) {
   return <a class="ico" href={at} download={name} target={useHydra().home ? undefined : '_blank'} aria-label={`Download ${name}`} title="Download">{SAVE}</a>
 }
 
-/** One file of a message over the whole screen, where there is no panel to show it in. Only for a file Preview can show (kindIn). */
+/** A file over the whole screen. Its Escape and its touches stay here, or what is behind takes them. */
+function Full({ name, close, actions, children }: { name: string; close: () => void; actions?: ComponentChildren; children: ComponentChildren }) {
+  const box = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => box.current!.showModal(), [])
+  return <dialog ref={box} class="large pv" aria-label={name} onClose={close} onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation() }} onTouchStart={e => e.stopPropagation()}>
+    <header class="pvh"><b>{name}</b>{actions}<button class="btn" autofocus onClick={() => box.current!.close()}>Close</button></header>{children}
+  </dialog>
+}
+
+/** One file of a message, where there is no panel to show it in. Only for a file Preview can show (kindIn). */
 export function Over({ thread, message, index, close }: { thread: string; message: ChatMessage; index: number; close: () => void }) {
   const [running, setRunning] = useState(false)
-  const box = useRef<HTMLDialogElement>(null), hydra = useHydra()
-  useLayoutEffect(() => box.current!.showModal(), [])
-  const name = message.files[index]!, at = hydra.url(chatPath(thread, `/files/${encodeURIComponent(message.id)}/${index}`))
-  // The touch stays here, or what is behind takes it for a swipe.
-  return <dialog ref={box} class="large pv" aria-label={name} onClose={close} onTouchStart={e => e.stopPropagation()}>
-    <header class="pvh"><b>{name}</b><Save at={at} name={name} /><button class="btn" autofocus onClick={() => box.current!.close()}>Close</button></header>
+  const name = message.files[index]!, at = useHydra().url(filePath(thread, message.id, index))
+  return <Full name={name} close={close} actions={<Save at={at} name={name} />}>
     <Body thread={thread} file={{ message: message.id, index, name, kind: kindIn(message, name)! }} at={at} running={running} run={() => setRunning(true)} />
-  </dialog>
+  </Full>
 }
 
 /** Past this a file is not drawn as words, in characters: the page would stall. */

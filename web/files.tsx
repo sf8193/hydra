@@ -25,7 +25,7 @@ export function Files({ thread, message }: { thread: string; message: ChatMessag
   return <div class="files">
     {message.files.map((f, i) => gone.has(i) ? <div key={i} class="file mute">{f} couldn't be loaded</div>
       : imageType(f) ? <button key={i} class="pic" aria-label={`Open ${f}`} onClick={() => setLarge(i)}><img draggable={false} src={url(i)} crossOrigin="anonymous" alt={f} onError={() => setGone(was => new Set(was).add(i))} /></button>
-      : preview && kindIn(message, f) ? <button key={i} class="file" title="Show it beside the chat" onClick={() => preview(message.id, i)}><b>{f}</b><span class="mute sm">Preview</span></button>
+      : preview && kindIn(message, f) ? <button key={i} class="file" title="Open in Preview" onClick={() => preview(message.id, i)}><b>{f}</b><span class="mute sm">Preview</span></button>
       : <a key={i} class="file" href={url(i)} download={f} target={hydra.home ? undefined : '_blank'}><b>{f}</b>{/\.hei[cf]$/i.test(f) && <span class="mute">HEIC photo, can't be shown here</span>}</a>)}
     {large !== undefined && <Large src={url(large)} name={message.files[large]!} step={pictures.length > 1 ? step : undefined} close={() => setLarge(undefined)} />}
   </div>

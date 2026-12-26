@@ -180,6 +180,22 @@ describeBrowser('the question screen in a browser', (h) => {
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
     }
     expect(h.fake.acts.length).toBe(before)
+    // A message nearer the card takes over as what was said: what was let run must not pass to its file.
+    await make('answered?id=lead')
+    const send = (name: string) => fetch(`${h.fake.url}/_fake/file?thread=web-lead&name=${name}`, { method: 'POST', body: '<script>1</script>' })
+    await send('one.html')
+    const said = (await (await fetch(`${h.fake.url}/api/chats/web-lead`)).json()).messages.at(-1)
+    await ask('lead', 'Which one?', `&card&since=${Date.parse(said.at) + 60_000}`)
+    await fresh('#/turn')
+    await skipTo('lead')
+    await until(`!!document.querySelector('.reason button.file') && ${ready}`)
+    await click('.reason button.file', 'one.html')
+    await until(`!!document.querySelector('.pvn button')`)
+    await click('.pvn button', 'Run them')
+    await until(`document.querySelector('dialog.pv iframe').getAttribute('sandbox') === 'allow-scripts'`)
+    await send('two.html')
+    await until(`document.querySelector('.reason button.file b')?.textContent === 'two.html'`)
+    expect(await js(`document.querySelectorAll('dialog.large, iframe').length`)).toBe(0)
     await press('Escape', 27)
     await until(`location.hash !== '#/turn'`)
     // The next test counts on its own questions coming first.
