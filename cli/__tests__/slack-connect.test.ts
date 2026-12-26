@@ -190,6 +190,7 @@ describe('hydra slack connect', () => {
     const h2 = makeIO(dir, [BOT_TOKEN, 'U0123ABCDEF', 'n'], slackFetch({ create: () => { createCalls++; return new Response('', { status: 500 }) } }))
     expect(await slackConnect({ daemonName: 'web' }, h2.io)).toBe(0)
     expect(createCalls).toBe(0)
+    expect(readFileSync(join(dir, '.env'), 'utf8')).toContain(`${CONNECTOR_BOT_VAR}=${BOT_TOKEN}`)
     expect(readFileSync(join(dir, '.env.bak'), 'utf8')).toBe("SPAWN_CWD='/orig'\n")
     expect(h2.allText()).not.toContain('undo: mv ' + join(dir, '.env.bak'))
     expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toContain('router = "main"')
@@ -205,6 +206,11 @@ describe('hydra slack connect', () => {
     expect(await slackConnect({ daemonName: 'web' }, h1.io)).toBe(1)
     expect(readFileSync(join(d1, '.env'), 'utf8')).toBe(env)
     expect(h1.allText()).toContain('kept existing tokens')
+
+    const d1b = makeStateDir(toml, env)
+    const h1b = makeIO(d1b, [], slackFetch({ authTest: () => new Response(JSON.stringify({ ok: false, error: 'internal_error' })) }))
+    expect(await slackConnect({ daemonName: 'web' }, h1b.io)).toBe(1)
+    expect(readFileSync(join(d1b, '.env'), 'utf8')).toBe(env)
 
     const d2 = makeStateDir(toml, `${CONNECTOR_BOT_VAR}=xoxb-old\n${CONNECTOR_APP_VAR}=xapp-old\n`)
     const h2 = makeIO(d2, ['', CONFIG_TOKEN, ''], slackFetch({

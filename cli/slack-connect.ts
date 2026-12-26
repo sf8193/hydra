@@ -255,10 +255,16 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
   const checkCmd = opts.stateDirOpt ? `hydra --state-dir ${opts.stateDirOpt}` : opts.daemonName ? `hydra --daemon ${opts.daemonName}` : 'hydra'
   let createdApp: { appId: string; appUrl: string } | undefined
 
+  let wroteEnv = false
+  let wroteEnvBak = false
   const fail = (msg: string): number => {
     io.close()
     warn(`error: ${msg}`)
-    if (createdApp) warn(`Your Slack app ${createdApp.appId} is at ${createdApp.appUrl}. To reuse it, run ${checkCmd} slack connect again, press Enter at the configuration token prompt, skip the creation link, and paste its xapp- and xoxb- tokens.`)
+    if (createdApp) {
+      warn(wroteEnv
+        ? `Your Slack app ${createdApp.appId} is at ${createdApp.appUrl}. Run ${checkCmd} slack connect again; it resumes from the saved tokens.`
+        : `Your Slack app ${createdApp.appId} is at ${createdApp.appUrl}. To reuse it, run ${checkCmd} slack connect again, press Enter at the configuration token prompt, skip the creation link, and paste its xapp- and xoxb- tokens.`)
+    }
     return 1
   }
 
@@ -295,8 +301,6 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
   let botToken = existingBot
   let userId = existingOpSlack ?? ''
   let appName = existingDefault?.displayName || opts.name || SLACK_APP_DEFAULTS.name
-  let wroteEnv = false
-  let wroteEnvBak = false
   let verified: { ok: true; botName: string; teamName: string } | undefined
   const nameTaken = (name: string) => Object.values(baseLoad.config.slackApps).find(a => a.id !== DEFAULT_SLACK_APP && a.displayName.toLowerCase() === name.toLowerCase())
   if (opts.name) {
@@ -326,8 +330,11 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
       if (appToken && botToken) {
         const check = await verifySlackTokens(botToken, appToken, io.fetch, io.signal)
         if (io.signal?.aborted) return fail('input closed before setup finished')
-        if (check.ok) verified = check
-        else if (!check.rejected) return fail(`${check.error}; kept existing tokens untouched`)
+        if (check.ok) {
+          verified = check
+          saveEnv({ [CONNECTOR_APP_VAR]: appToken, [CONNECTOR_BOT_VAR]: botToken })
+          wroteEnv = true
+        } else if (!check.rejected) return fail(`${check.error}; kept existing tokens untouched`)
         else { warn(`Saved/entered token pair was rejected (${redactSlackSecrets(check.error, secrets)}); starting over.`); appToken = undefined; botToken = undefined }
       }
     }
@@ -390,6 +397,11 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
     const otherOwner = Object.entries(baseLoad.config.people).find(([id, p]) => id !== opId && p.addresses.includes(addr))
     if (otherOwner) return fail(`${addr} already belongs to people.${otherOwner[0]}; ${tomlPath} was not changed`)
 
+    if (!isOurDefault && nameTaken(appName)) {
+      const chosen = await io.ask(`App name "${appName}" is already used by another Slack app; choose a unique display name: `)
+      if (!chosen || [...chosen].length > 35 || nameTaken(chosen)) return fail(`need a unique app name of at most 35 characters; ${tomlPath} was not changed`)
+      appName = chosen
+    }
     const hadTomlBak = backedUp.has(tomlPath)
     const savedToml = saveSlackConnectToml(io.stateDir, tomlPath, envForLoad(io.stateDir, io.platform, io.configDir), opId, addr, appName, !existingOpSlack, !isOurDefault, backedUp)
     if (!savedToml.ok) return fail(savedToml.error)

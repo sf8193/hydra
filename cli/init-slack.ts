@@ -153,6 +153,8 @@ export type SlackSocketResult =
   | { ok: true; wsUrl: string }
   | { ok: false; error: string; rejected?: boolean }
 
+const SLACK_TOKEN_ERRORS = new Set(['invalid_auth', 'not_authed', 'token_revoked', 'token_expired', 'account_inactive', 'invalid_token', 'missing_scope'])
+
 /** Request a fresh Socket Mode WebSocket URL from Slack (`apps.connections.open`). */
 export async function openSlackSocket(appToken: string, fetchFn: FetchLike = fetch, signal?: AbortSignal): Promise<SlackSocketResult> {
   let connResp: Response
@@ -171,7 +173,7 @@ export async function openSlackSocket(appToken: string, fetchFn: FetchLike = fet
     return { ok: false, error: 'Slack apps.connections.open returned invalid JSON' }
   }
   if (!connData.ok || !connData.url) {
-    return { ok: false, error: `Slack app-level token rejected (${redactSlackSecrets(connData.error || 'missing socket URL', [appToken])}) — check Socket Mode and connections:write scope`, rejected: true }
+    return { ok: false, error: `Slack app-level token rejected (${redactSlackSecrets(connData.error || 'missing socket URL', [appToken])}) — check Socket Mode and connections:write scope`, rejected: Boolean(connData.error && SLACK_TOKEN_ERRORS.has(connData.error)) }
   }
   return { ok: true, wsUrl: connData.url }
 }
@@ -196,7 +198,7 @@ export async function verifySlackTokens(botToken: string, appToken: string, fetc
   try { authData = await authResp.json() as typeof authData } catch {
     return { ok: false, error: 'Slack auth.test returned invalid JSON' }
   }
-  if (!authData.ok) return { ok: false, error: `Slack bot token rejected (${redactSlackSecrets(authData.error || 'unknown error', [botToken, appToken])})`, rejected: true }
+  if (!authData.ok) return { ok: false, error: `Slack bot token rejected (${redactSlackSecrets(authData.error || 'unknown error', [botToken, appToken])})`, rejected: Boolean(authData.error && SLACK_TOKEN_ERRORS.has(authData.error)) }
 
   const conn = await openSlackSocket(appToken, fetchFn, signal)
   if (!conn.ok) return conn
