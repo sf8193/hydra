@@ -6,6 +6,7 @@ import { MAIN_EMOJI } from '../shared/web-fleet.js'
 import { ago } from './age.js'
 import { PrStates } from './links.js'
 import { clock, morning, Muted } from './quiet.js'
+import { EYE, NewMark } from './to-preview.js'
 import type { Row } from './tree.js'
 
 export { MAIN_EMOJI }
@@ -130,7 +131,9 @@ function For({ since }: { since: number | undefined }) {
   return since === undefined ? null : <span class="mute sm">· {ago(new Date(since).toISOString())}</span>
 }
 
-export function SessionHeader({ place, name, emoji, title, cur, kin, star, others, open, show, questions, panel, command, mute }: {
+export function SessionHeader({ place, name, emoji, title, cur, kin, star, others, open, show, questions, panel, preview, command, mute }: {
+  /** Absent where the chat has nothing for Preview. */
+  preview: { open: boolean; fresh: boolean; toggle: () => void } | undefined
   /** Whose session, where the page shows another hydra: two can both have a main. */
   place: string
   name: string; emoji: string | undefined; title: string; cur: Row | undefined
@@ -165,8 +168,11 @@ export function SessionHeader({ place, name, emoji, title, cur, kin, star, other
       {star && <button class="ico star" aria-label="Star: keep at the top" aria-pressed={star.on} title={star.on ? 'Starred: kept at the top' : 'Keep at the top'} onClick={star.toggle}>
         <Star on={star.on} />
       </button>}
+      {preview && <button class="ico pvbtn" aria-label="Preview" title="Preview" aria-pressed={preview.open} onClick={preview.toggle}>{EYE}{preview.fresh && <NewMark />}</button>}
       <button class="ico flip" aria-label={panel.open ? 'Close panel' : 'Open panel'} aria-pressed={panel.open} onClick={panel.toggle}>
         <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d={panel.open && panel.covers ? 'M4.5 4.5l9 9M13.5 4.5l-9 9' : 'M2.5 3.5h13v11h-13zM11 3.5v11'} fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        {/* A phone has no button of Preview's own. */}
+        {preview?.fresh && panel.covers && !panel.open && <NewMark />}
       </button>
       {command && <Menu name={name} command={command} mute={mute} />}
     </div>

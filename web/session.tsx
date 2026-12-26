@@ -9,29 +9,36 @@ import { ChatView } from './chat.js'
 import { chatRefs } from './chatrefs.js'
 import { Divider } from './divider.js'
 import { MAIN_EMOJI, SessionHeader } from './frame.js'
+import { useGlide } from './glide.js'
 import { Held } from './held.js'
 import { Interrupt } from './interrupt.js'
 import { chatScreen, useHydra } from './hydra.js'
 import type { useLive } from './live.js'
 import type { useOutbox } from './outbox.js'
 import { Panel, type View } from './panel.js'
+import { Preview, usePreview } from './preview.js'
 import { Question } from './question.js'
 import type { Outgoing } from './store.js'
 import { deviceKey, useStored } from './stored.js'
+import { OpenPreview } from './to-preview.js'
 import type { Row, Waiting } from './tree.js'
 
 /** What of the panel is the same for every chat and hydra: its view, whether it was closed where it starts open, and the width it was dragged to. */
 export function usePanelChoice() {
   const [choice, setChoice] = useStored<{ view: View; shut: boolean }>(deviceKey('panel'), { view: 'sum', shut: false })
   const [width, setWidth] = useStored<number | null>(deviceKey('panel.width'), null, undefined, () => localStorage)
-  return { choice, setChoice, width, setWidth }
+  const [previewWidth, setPreviewWidth] = useStored<number | null>(deviceKey('preview.width'), null, undefined, () => localStorage)
+  return { choice, setChoice, width, setWidth, previewWidth, setPreviewWidth }
 }
+
+/** What a wide Preview leaves the chat, as preview.css has it. */
+const CHAT_BESIDE_PREVIEW_PX = 560
 
 /** layout.css says whether a session opens with its panel. Where it does not, the panel lies over the chat. */
 const startsShut = () => getComputedStyle(document.documentElement).getPropertyValue('--_panel').trim() === 'shut'
 
 /** The panel of the chat on screen. `covers`: this is a phone, where it lies over the chat. */
-export function usePanel(thread: string | undefined, { choice, setChoice, width, setWidth }: ReturnType<typeof usePanelChoice>) {
+export function usePanel(thread: string | undefined, { choice, setChoice, width, setWidth, previewWidth, setPreviewWidth }: ReturnType<typeof usePanelChoice>) {
   /** Where it starts shut, the chat it was opened on: it closes on leaving. */
   const [over, setOver] = useState<string>()
   const [covers, setCovers] = useState(startsShut)
@@ -52,9 +59,10 @@ export function usePanel(thread: string | undefined, { choice, setChoice, width,
     return () => document.removeEventListener('keydown', escape)
   }, [covers, over])
   return {
-    covers, open, width, setWidth, view: choice.view,
+    covers, open, width, setWidth, ofPreview: { width: previewWidth, setWidth: setPreviewWidth }, view: choice.view,
     setView: (view: View) => setChoice(p => ({ ...p, view })),
     toggle: () => covers ? setOver(open ? undefined : thread) : setChoice(p => ({ ...p, shut: open })),
+    show: () => covers ? setOver(thread) : setChoice(p => ({ ...p, shut: false })),
     /** Shuts it where it lies over the chat; beside one it stays. */
     uncover,
   }
@@ -119,12 +127,19 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
   const { command, mute } = sessionActions(thread, live, panel, send, hush)
   /** Every session's name and the address of its chat, for the names a message puts in code. */
   const chats = new Map(board?.every.flatMap(r => { const to = board.threadOf(r.s.sessionId); return to ? [[r.s.name, hydra.hash(chatScreen(to))]] : [] }))
-  return <div class={panel.open ? 'sess paneled' : 'sess'}>
+  const cols = useRef<HTMLDivElement>(null)
+  const preview = usePreview(thread, chat?.entries ?? [], cols, panel.covers ? { open: panel.open, show: panel.show } : undefined)
+  // Beside the chat, Preview opens the panel over the choice to keep it shut, which stands for every other chat.
+  const beside = panel.open || preview.open, sizes = preview.open ? panel.ofPreview : panel
+  const shut = () => { preview.leave(); if (panel.open) panel.toggle() }
+  useGlide(cols, thread, beside ? preview.open ? 'preview' : panel.view : '')
+  return <OpenPreview.Provider value={preview.showFile}><div class={beside ? 'sess paneled' : 'sess'}>
     <SessionHeader key={ofSession} place={place} name={name} emoji={main ? MAIN_EMOJI : row?.s.emoji} title={row?.s.description ?? gone?.description ?? name} cur={row} kin={row ? kinOf(board!, row) : []}
-      star={row && star} others={board?.waiting.filter(w => board.threadOf(w.id) !== thread).length ?? 0} open={open} show={sessions.show} questions={questions} panel={panel}
+      star={row && star} others={board?.waiting.filter(w => board.threadOf(w.id) !== thread).length ?? 0} open={open} show={sessions.show} questions={questions} panel={{ open: beside, covers: panel.covers, toggle: beside ? shut : panel.toggle }}
+      preview={preview.files.length ? { open: preview.open, fresh: preview.fresh, toggle: preview.open ? preview.leave : preview.show } : undefined}
       mute={mute} command={command} />
-    <div class={panel.width ? 'cols sized' : 'cols'} style={{ '--_work': `${panel.width}px` }}>
-      <ChatView key={thread} refs={chatRefs(row?.s, chats)} solo={!panel.open} covered={sessions.open || (panel.open && panel.covers)} name={name} names={board?.every.map(r => r.s.name) ?? []} thread={thread} chat={chat} outbox={outbox.all} failed={live.failedChat === thread && !lost} reload={() => live.loadChat(thread)}
+    <div ref={cols} class={sizes.width ? 'cols sized' : 'cols'} style={{ '--_work': `${sizes.width}px` }}>
+      <ChatView key={thread} refs={chatRefs(row?.s, chats)} covered={sessions.open || (panel.open && panel.covers)} name={name} names={board?.every.map(r => r.s.name) ?? []} thread={thread} chat={chat} outbox={outbox.all} failed={live.failedChat === thread && !lost} reload={() => live.loadChat(thread)}
         live={!lost && live.fresh} interrupt={!lost && live.fresh && chat?.working && <Interrupt key={chat.working} thread={thread} session={chat.working} name={name} reread={() => live.reread(thread)} />}
         question={<>
           <div class="tapped"><Held thread={thread} outbox={outbox.all} undo={outbox.dismiss} chat /></div>
@@ -133,11 +148,15 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
           </Question>}
         </>}
         draft={draft} setDraft={setDraft} send={(text, files) => send(text, { asks: asks.length ? needs.flatMap(w => w.answers) : undefined, files })} retry={outbox.retry} dismiss={outbox.dismiss} />
-      {panel.open && !panel.covers && <Divider width={panel.width} setWidth={panel.setWidth} close={panel.toggle} />}
-      {panel.open && <Panel key={ofSession} phone={panel.covers} thread={thread} name={name} mark={row?.mark} view={panel.view} setView={panel.setView}
+      {beside && !panel.covers && <Divider width={sizes.width} setWidth={sizes.setWidth} chatMin={preview.open ? CHAT_BESIDE_PREVIEW_PX : undefined} close={shut} />}
+      {beside && <Panel key={ofSession} phone={panel.covers} thread={thread} name={name} mark={row?.mark}
+        view={panel.view}
+        // Asks for the panel, as its own button does, so it stays open in the next chat too.
+        setView={view => { preview.leave(); panel.setView(view); panel.show() }}
+        preview={preview.files.length ? { on: preview.open, fresh: preview.fresh, pick: preview.show, body: <Preview key={thread} thread={thread} preview={preview} /> } : undefined}
         board={data} kids={row ? board!.kidsOf(row) : []} open={open} handOff={command && (() => command('handoff'))} />}
     </div>
-  </div>
+  </div></OpenPreview.Provider>
 }
 
 /** Its parent and its children, each with the word before it. */

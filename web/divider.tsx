@@ -11,11 +11,11 @@ const CLOSE_UNDER = PANEL_MIN - 100
 const STEP = 24
 
 /** `width`: the panel's, or null for the design's. It goes between the chat and the panel. */
-export function Divider({ width, setWidth, close }: { width: number | null; setWidth: Dispatch<StateUpdater<number | null>>; close: () => void }) {
+export function Divider({ width, setWidth, close, chatMin = CHAT_MIN }: { /** The narrowest the chat gets. */ chatMin?: number; width: number | null; setWidth: Dispatch<StateUpdater<number | null>>; close: () => void }) {
   const line = useRef<HTMLDivElement>(null)
   const drag = useRef<{ from: number | null; grab: number; to?: number } | undefined>(undefined)
   const panel = () => line.current!.nextElementSibling!.getBoundingClientRect()
-  const max = () => Math.max(PANEL_MIN, line.current!.parentElement!.clientWidth - CHAT_MIN)
+  const max = () => Math.max(PANEL_MIN, line.current!.parentElement!.clientWidth - chatMin)
   const held = (to: number) => Math.round(Math.max(PANEL_MIN, Math.min(to, max())))
   // From the width as it now stands, held: two keys can come before the page draws. A move that changes nothing on screen keeps a
   // saved width that is wider than a small window shows.
