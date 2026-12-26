@@ -116,7 +116,7 @@ export function sessionsOf(thread: string): ChatRecord[] {
     conversations(v.sessionId, v.engine, undefined, registry.get(v.sessionId)?.tmuxName)))
   if (thread === DEFAULT_SESSION_CHANNEL) return [...main, ...others]
   const own = (threadRegistry.get(thread)?.sessionHistory ?? []).flatMap(h =>
-    expand({ ...h, ...(h.endedAt == null && codexThread(h.sessionId)) }, conversations(h.sessionId, h.engine, h.claudeSessionId, h.endedAt == null ? registry.get(h.sessionId)?.tmuxName : undefined)))
+    expand({ ...h, ...(h.endedAt == null && codexThread(h.sessionId)) }, conversations(h.sessionId, h.engine, h.claudeSessionId ?? h.codexThreadId, h.endedAt == null ? registry.get(h.sessionId)?.tmuxName : undefined)))
   return [...own, ...main.map(r => ({ ...r, visitor: true as const })), ...others]
 }
 

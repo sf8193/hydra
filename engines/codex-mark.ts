@@ -5,7 +5,7 @@ import { authorOf } from './claude-chat.js'
 
 const TAG = 'hydra-message'
 /** No text can open or close the mark by spelling it. */
-const escape = (text: string): string => text.replace(/<(\/?)hydra-message/gi, '<\\$1hydra-message')
+export const escape = (text: string): string => text.replace(/<(\/?)hydra-message/gi, '<\\$1hydra-message')
 const attr = (value: string): string => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('>', '&gt;').replaceAll('\n', ' ')
 const plain = (value: string): string => value.replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&')
 

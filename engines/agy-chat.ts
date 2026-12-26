@@ -47,7 +47,8 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
     try { line = JSON.parse(raw) as Line } catch { continue }
     const at = line?.created_at
     if (!at) continue
-    const id = `agy-${conversation}-${line.step_index}`
+    // A restarted agy numbers steps over again.
+    const id = `agy-${conversation}-${line.step_index}-${at}`
     if (line.type === 'USER_INPUT') {
       // A pasted input starts with an envelope; one that only quotes one (a kickoff's task) is not a message.
       const all = (line.content?.startsWith('<USER_REQUEST>\n<channel source="hydra"') ? line.content.match(ENVELOPES) ?? [] : []).flatMap((raw, i) => pasted(raw, `${id}-${i}`, at) ?? [])
@@ -70,10 +71,11 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
       const answer: ChatMessage = { id, at, from: { who: 'session' }, text, files: [] }
       latest = person && replied ? { ...answer, latest: true } : undefined
       if (unanswered) { work.cut(at); out.messages.push({ ...answer, unsent: true }); unanswered = false }
-    } else if (line.type === 'GENERIC' && line.status !== 'RUNNING') {
+    } else if (line.type === 'GENERIC') {
       work.line(at)
       const c = calls.shift()
-      if (!c) continue
+      // A command left running has only this result: it is the call's, with nothing known yet.
+      if (!c || line.status === 'RUNNING') continue
       const result = line.content ?? ''
       const failed = line.status === 'ERROR'
       if (c.step) finished(c.step, failed, result)
