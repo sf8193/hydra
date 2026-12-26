@@ -1212,7 +1212,7 @@ describe('auto handoff', () => {
 
   describe('finished sessions (progress complete)', () => {
     const completeProgress = (over: Partial<NonNullable<SessionInfo['progress']>> = {}): NonNullable<SessionInfo['progress']> => ({
-      inFlight: 'done', next: 'none', needsYou: [], at: NOW, phase: ['complete'], ...over,
+      inFlight: 'done', next: 'none', needsYou: [], at: Date.now(), phase: ['complete'], ...over,
     })
 
     test('complete progress skips converge nudge, full handoff, and cache handoff (one or two complete tracks)', () => {

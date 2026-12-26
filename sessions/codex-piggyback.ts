@@ -1,7 +1,7 @@
 import { readFileSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import { STATE_DIR } from '../infra/config.js'
-import { registry } from './registry.js'
+import { registry, threadRegistry } from './registry.js'
 import { atomicWriteFileSync } from '../infra/util.js'
 import { on } from '../infra/event-bus.js'
 import { deliverToAdapter, reportDeliveryFailure, transport } from './bridge-transport.js'
@@ -139,7 +139,10 @@ export class CodexPiggyback {
     const meta = { chat_id: info.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() }
     const complete = (result: DeliveryResult) => {
       const outcome = this.finish(sessionId, prefix, result)
-      if (outcome.status !== 'accepted') reportDeliveryFailure(sessionId, outcome)
+      if (outcome.status === 'accepted') {
+        const thread = threadRegistry.get(info.threadId)
+        if (thread) { thread.lastHeard = nowMs(); threadRegistry.persist() }
+      } else reportDeliveryFailure(sessionId, outcome)
     }
     try {
       void deliverToAdapter(info, { type: 'notification', content: prefix.items.join('\n\n'), meta, deferUntilTurnComplete: true }, transport.bridgeState(sessionId)).then(complete, err => {

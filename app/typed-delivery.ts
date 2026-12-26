@@ -28,6 +28,7 @@ import { engineProfile } from '../shared/engines/index.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
 import type { ChatPlatform } from '../config/types.js'
 import { countDelivery } from '../sessions/message-tally.js'
+import { noteHeard } from './recover-idle.js'
 import { nowMs } from '../shared/clock.js'
 
 // ---------------------------------------------------------------------------
@@ -144,6 +145,7 @@ const needsTyping = (info: SessionInfo | undefined): info is SessionInfo =>
 async function release(info: SessionInfo | undefined, h: Held, how: 'channel' | 'paste', reason: 'idle' | 'max-hold' | 'death'): Promise<void> {
   const pasted = how === 'paste' && needsTyping(info) && await deps.paste(info, h.content, h.meta)
   if (!pasted) h.channel()
+  if (info && reason !== 'death') noteHeard(info.threadId, deps.now())   // re-stamp at actual delivery so a message held past a turn's `phase: "complete"` still shows new work
   deps.onOutcome(info?.sessionId ?? '', h.meta, { by: 'flushed', via: pasted ? 'paste' : 'channel', reason })
 }
 

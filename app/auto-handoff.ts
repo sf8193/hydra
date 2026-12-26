@@ -1,7 +1,6 @@
-import { registry } from '../sessions/registry.js'
+import { registry, threadRegistry, type AutoHandoffMarks, type SessionInfo } from '../sessions/registry.js'
 import { isToolAllowed } from '../sessions/tool-surface.js'
 import { autoHandoffOn, envPercent } from '../infra/config.js'
-import type { SessionInfo } from '../sessions/registry.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { isSessionWorking } from '../sessions/session-activity.js'
 import { getProtocolContext } from './protocol-runner.js'
@@ -23,25 +22,31 @@ import { nowMs } from '../shared/clock.js'
 const CACHE_HANDOFF_IDLE_MS = 50 * 60_000
 // An automatic request is repeated once if, this long after, the session is still the same one, has written no letter and is idle again.
 const HANDOFF_RETRY_MS = 3 * 60_000
-const cacheHandoffAsked = new Set<string>()
 // lastActive moves only on chat messages and hydra tool calls, not on a session's own Bash or Edit work, so the idle clock also
 // counts from the first poll at 50%+ that saw the session not working (cleared when a poll sees it working or context drops below 50%).
 const idleSince = new Map<string, number>()
 
-// Full handoff, opt-in with AUTO_HANDOFF_FULL=1: an idle worker at 85%+ context (AUTO_HANDOFF_FULL_PCT moves the line) hands off
-// before it hits "Prompt is too long" (a full session cannot answer anything, including a handoff request). Any engine.
-// A specialist's `handoff_at_pct` turns it on for that specialist's sessions at its own line, whatever the env vars say.
-// What happens at the line is its `handoff_protocol`: a letter (ask the session to write one), or kill_and_respawn (a fresh session, no ask).
-const fullHandoffAsked = new Set<string>()
+// Per-climb markers (convergeTold, fullAsked, cacheAsked, askedThisClimb) live on `info.autoHandoff` (persisted in
+// sessions.json) so daemon restarts and crash resumes do not re-nudge or re-ask a session already past a line.
+// `askedThisClimb` stays its own mark cleared by the converge line so a session asked to hand off above the converge
+// line is not sent a pointless converge nudge (even after a restart), while neither handoff's re-arming mutes a later climb.
+type AutoHandoffMark = keyof AutoHandoffMarks
 
-// Converge nudge, opt-in with AUTO_CONVERGE_PCT=<percent>: once per climb to it, a worker is told to start converging toward a
-// handoff (land side work, write down what it learned). Only told, never asked to hand off: it may be mid-task, so no idle check.
-// Known limit: a manual `handoff` already in progress does not stop it (only automatic requests are tracked here).
-const convergeTold = new Set<string>()
-// Sessions asked to hand off automatically since their context reached the converge line: told then would be pointless. An ask
-// made below the line is cleared on that same poll, so a session that ignored it is still told when it climbs to the line.
-// Its own set, cleared by the converge line, so neither handoff's re-arming (each marks the other's set) can mute a later climb.
-const askedThisClimb = new Set<string>()
+const hasMark = (info: SessionInfo, mark: AutoHandoffMark): boolean => info.autoHandoff?.[mark] === true
+
+function setMarks(info: SessionInfo, ...marks: AutoHandoffMark[]): void {
+  for (const mark of marks) {
+    if (info.autoHandoff?.[mark]) continue
+    info.autoHandoff ??= {}
+    info.autoHandoff[mark] = true
+  }
+}
+
+function clearMarks(info: SessionInfo, ...marks: AutoHandoffMark[]): void {
+  if (!info.autoHandoff) return
+  for (const mark of marks) delete info.autoHandoff[mark]
+  if (Object.keys(info.autoHandoff).length === 0) delete info.autoHandoff
+}
 
 /** The declared specialist a session fills, read the way every other per-specialist setting is (its stored policy's specialist, else the one it fills). */
 function declaredOf(info: SessionInfo) {
@@ -58,13 +63,20 @@ function fullHandoffLine(info: SessionInfo): { pct: number; on: boolean } {
   return own !== undefined ? { pct: own, on: true } : { pct: envPercent('AUTO_HANDOFF_FULL_PCT', FULL_HANDOFF_DEFAULT_LINE), on: autoHandoffOn('FULL') }
 }
 
+/** When a message last reached this session (thread.lastHeard from noteHeard, or direct user/operator message marks). */
+function lastHeardAt(info: SessionInfo): number {
+  const threadHeard = info.sessionType === 'thread_guest' ? 0 : (threadRegistry.get(info.threadId)?.lastHeard ?? 0)
+  return Math.max(threadHeard, info.lastUserMessageAt ?? 0, info.lastOperatorMessageAt ?? 0)
+}
+
 /**
  * Whether this session's own progress says its work is complete: every phase track is `complete`, `needs_you` is empty,
- * and it owes no parent report. A finished session has nothing for a letter handoff successor to pick up.
+ * it owes no parent report, and no message has reached it since that progress was set (a new message means it took on
+ * new work, even when it only sends `progress: null`). A finished session has nothing for a letter handoff successor to pick up.
  */
 export function isSessionComplete(info: SessionInfo): boolean {
   const p = info.progress
-  return !!p && isCompletePhase(p.phase) && p.needsYou.length === 0 && info.reportOwedSince === undefined
+  return !!p && isCompletePhase(p.phase) && p.needsYou.length === 0 && info.reportOwedSince === undefined && lastHeardAt(info) <= p.at
 }
 
 /** For the context alert: what hydra will do on its own for this session, as one sentence, or '' when nothing automatic is on. */
@@ -104,11 +116,12 @@ function restartFresh(info: SessionInfo, pct: number, line: 'full' | 'cache'): v
   ).catch(() => {})
 }
 
-function askHandoff(info: SessionInfo): void {
+function askHandoff(info: SessionInfo, pct: number): void {
   const ask = () => requestHandoff(info, { channelId: info.threadId, threadId: info.threadId })
   const askedAt = nowMs()
   const letter = ask()
-  if (envPercent('AUTO_CONVERGE_PCT') !== undefined) askedThisClimb.add(info.sessionId)  // only the nudge reads or clears it
+  const at = envPercent('AUTO_CONVERGE_PCT')
+  if (at !== undefined && pct >= at) setMarks(info, 'askedThisClimb')  // only the nudge reads or clears it
   setTimeout(() => {
     // A handed-off session has left the registry; a newer request (a manual `handoff`) owns the session now; a session that wrote its letter is already on its way;
     // one that marked itself complete has nothing to hand off; one that was messaged or called a hydra tool since the ask is not ignoring it.
@@ -140,17 +153,18 @@ export function canAskHandoff(info: SessionInfo, protocol: HandoffProtocol = han
 /** Replace a session that is safe to interrupt, by its protocol: ask for a letter, or restart it fresh. */
 function replace(info: SessionInfo, protocol: HandoffProtocol, pct: number, line: 'full' | 'cache'): void {
   if (protocol === 'kill_and_respawn') restartFresh(info, pct, line)
-  else askHandoff(info)
+  else askHandoff(info, pct)
 }
 
 function cacheHandoff(info: SessionInfo, pct: number, now: number): void {
-  if (!autoHandoffOn('CACHE') || Number.isNaN(pct)) return
+  if (!autoHandoffOn('CACHE')) { clearMarks(info, 'cacheAsked'); idleSince.delete(info.sessionId); return }
+  if (Number.isNaN(pct)) return
   const protocol = handoffProtocolFor(info)
   // Below the threshold, or finished under a letter protocol: re-arm so taking new work (or a later climb) applies on the next poll.
   if (pct < CACHE_HANDOFF_LINE || (protocol === 'letter' && isSessionComplete(info))) {
-    cacheHandoffAsked.delete(info.sessionId); idleSince.delete(info.sessionId); return
+    clearMarks(info, 'cacheAsked'); idleSince.delete(info.sessionId); return
   }
-  if (cacheHandoffAsked.has(info.sessionId) || !engineProfile(info.engine).hasHourPromptCache) return
+  if (hasMark(info, 'cacheAsked') || !engineProfile(info.engine).hasHourPromptCache) return
   if (isSessionWorking(info)) { idleSince.delete(info.sessionId); return }
   const since = idleSince.get(info.sessionId) ?? idleSince.set(info.sessionId, now).get(info.sessionId)!
   const idleMs = now - Math.max(info.lastActive, since)
@@ -158,20 +172,20 @@ function cacheHandoff(info: SessionInfo, pct: number, now: number): void {
   process.stderr.write(`daemon: cache handoff: ${info.tmuxName} at ${pct}%, idle ${Math.round(idleMs / 60_000)}m\n`)
   replace(info, protocol, pct, 'cache')
   // Marked once the request went out: one that threw (disk) is tried again on the next poll.
-  cacheHandoffAsked.add(info.sessionId)
-  if (pct >= fullHandoffLine(info).pct) fullHandoffAsked.add(info.sessionId)  // this request already answers the full-context case
+  const full = fullHandoffLine(info)
+  setMarks(info, 'cacheAsked', ...(full.on && pct >= full.pct ? ['fullAsked' as const] : []))  // this request already answers the full-context case
 }
 
 function fullHandoff(info: SessionInfo, pct: number): void {
   const line = fullHandoffLine(info)
-  if (!line.on || Number.isNaN(pct)) return
+  if (!line.on) { clearMarks(info, 'fullAsked'); return }
+  if (Number.isNaN(pct)) return
   const protocol = handoffProtocolFor(info)
-  if (pct < line.pct || (protocol === 'letter' && isSessionComplete(info))) { fullHandoffAsked.delete(info.sessionId); return }
-  if (fullHandoffAsked.has(info.sessionId) || !canAskHandoff(info, protocol)) return
+  if (pct < line.pct || (protocol === 'letter' && isSessionComplete(info))) { clearMarks(info, 'fullAsked'); return }
+  if (hasMark(info, 'fullAsked') || !canAskHandoff(info, protocol)) return
   if (protocol === 'letter') process.stderr.write(`daemon: full handoff: ${info.tmuxName} at ${pct}%\n`)
   replace(info, protocol, pct, 'full')
-  fullHandoffAsked.add(info.sessionId)
-  cacheHandoffAsked.add(info.sessionId)  // this request already answers the cold-cache case
+  setMarks(info, 'fullAsked', ...(autoHandoffOn('CACHE') && pct >= CACHE_HANDOFF_LINE ? ['cacheAsked' as const] : []))  // this request already answers the cold-cache case
 }
 
 /** The nudge's last sentence, for the built-in text and a local converge.md's {{then}}: when the handoff comes, and whether hydra will ask. */
@@ -179,14 +193,15 @@ function convergeThen(info: SessionInfo, pct: number, line: { pct: number; on: b
   if (!line.on) return 'Hand off at the next natural break.'
   const full = line.pct
   if (pct < full) return `At ${full}% hydra asks you to hand off.`
-  return fullHandoffAsked.has(info.sessionId) ? 'Hydra has already asked you to hand off: do it at the next natural break.' : 'Hydra asks you to hand off the next time you are idle.'
+  return hasMark(info, 'fullAsked') ? 'Hydra has already asked you to hand off: do it at the next natural break.' : 'Hydra asks you to hand off the next time you are idle.'
 }
 
 function convergeNudge(info: SessionInfo, pct: number, now: number): void {
   const at = envPercent('AUTO_CONVERGE_PCT')
-  if (at === undefined || Number.isNaN(pct)) return
-  if (pct < at || isSessionComplete(info)) { convergeTold.delete(info.sessionId); askedThisClimb.delete(info.sessionId); return }
-  if (askedThisClimb.has(info.sessionId) || convergeTold.has(info.sessionId)) return
+  if (at === undefined) { clearMarks(info, 'convergeTold', 'askedThisClimb'); return }
+  if (Number.isNaN(pct)) return
+  if (pct < at || isSessionComplete(info)) { clearMarks(info, 'convergeTold', 'askedThisClimb'); return }
+  if (hasMark(info, 'askedThisClimb') || hasMark(info, 'convergeTold')) return
   // Only a session that writes a letter has anything to converge toward: a kill_and_respawn successor reads no letter.
   if (!canHandOff(info) || handoffProtocolFor(info) !== 'letter' || !transport.has(info.sessionId) || getProtocolContext(info.sessionId)) return
   const line = fullHandoffLine(info)
@@ -199,12 +214,17 @@ function convergeNudge(info: SessionInfo, pct: number, now: number): void {
     content: `${body}\n${FINISHED_SESSION_ESCAPE}`,
     meta: { chat_id: info.threadId, message_id: '', user: 'system', user_id: 'system', ts: new Date(now).toISOString() },
   })
-  convergeTold.add(info.sessionId)
+  setMarks(info, 'convergeTold')
 }
 
 /** The converge nudge and both automatic handoffs for one session; called by the session-health poll with the session's context percent. */
 export function autoHandoff(info: SessionInfo, pct: number, now: number): void {
-  cacheHandoff(info, pct, now)
-  fullHandoff(info, pct)
-  convergeNudge(info, pct, now)  // last, so a nudge that throws can't stop a handoff
+  const before = JSON.stringify(info.autoHandoff)
+  try {
+    cacheHandoff(info, pct, now)
+    fullHandoff(info, pct)
+    convergeNudge(info, pct, now)  // last, so a nudge that throws can't stop a handoff
+  } finally {
+    if (JSON.stringify(info.autoHandoff) !== before) registry.persist()
+  }
 }
