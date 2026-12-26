@@ -11,7 +11,7 @@ describeBrowser('the page in a browser: phone', (h) => {
       await fresh('#/s/web-pixel')
       await until(`!!document.querySelector('.send textarea')`)
       // Pressed with nothing to send, it leaves the box its focus.
-      expect(await js(`(() => { const t = document.querySelector('.send textarea'), b = document.querySelector('.send button'); t.focus(); const kept = !b.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); b.click(); return [b.ariaDisabled, kept] })()`)).toEqual(['true', true])
+      expect(await js(`(() => { const t = document.querySelector('.send textarea'), b = document.querySelector('.send .btn'); t.focus(); const kept = !b.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); b.click(); return [b.ariaDisabled, kept] })()`)).toEqual(['true', true])
       const before = h.fake.keys.length
       await type('.send textarea', 'one')
       const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }
@@ -20,7 +20,7 @@ describeBrowser('the page in a browser: phone', (h) => {
       await cdp('Input.insertText', { text: 'two' })
       await until(`document.querySelector('.send textarea').value === 'one\\ntwo'`)
       expect(h.fake.keys.length).toBe(before)
-      await click('.send button', 'Send')
+      await click('.send .btn', 'Send')
       await until(`[...document.querySelectorAll('.m.mine')].at(-1)?.textContent.includes('two') && document.querySelector('.send textarea').value === ''`)
       expect(h.fake.keys.length).toBe(before + 1)
       await js(`location.hash = '#/home'`)

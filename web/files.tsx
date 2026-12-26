@@ -164,6 +164,7 @@ export function Attach({ add }: { add: (files: Iterable<File>) => void }) {
   // Tab key in its place.
   const finger = touch()
   return <label class="clip" tabIndex={finger ? 0 : undefined} onKeyDown={e => { if (finger && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.currentTarget.querySelector('input')!.click() } }}><input type="file" multiple accept={accept} aria-label="Attach files" tabIndex={finger ? -1 : undefined} onChange={e => { add([...e.currentTarget.files ?? []]); e.currentTarget.value = '' }} />
+    {finger && <span class="vh">Attach files</span>}
     <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3.5v11M3.5 9h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg></label>
 }
 

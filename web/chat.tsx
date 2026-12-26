@@ -227,6 +227,8 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   const finger = useRef<{ x: number; y: number } | null>(null)
   const selected = () => !getSelection()?.isCollapsed
   const putAway = {
+    // A mouse beside a touch screen is not held to where a finger once landed.
+    onPointerDown: (e: PointerEvent) => { if (e.pointerType === 'mouse') finger.current = null },
     onTouchStart: (e: TouchEvent) => { finger.current = document.activeElement === box.current ? { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY } : null },
     onTouchMove: (e: TouchEvent) => {
       const from = finger.current, to = e.touches[0]!
@@ -296,7 +298,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
     <div class="send">
       <Attach add={add} />
       <Quick draft={draft} setDraft={setDraft} box={box} />
-      <textarea ref={box} rows={1} enterkeyhint="enter" autocapitalize="sentences" onFocus={fit} onBlur={fit} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
+      <textarea ref={box} rows={1} enterkeyhint="enter" autocapitalize="sentences" onFocus={fit} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
         onInput={e => setDraft(e.currentTarget.value)}
         onPaste={e => takePasted(e, add)}
         // On a phone Return is a new line and the button sends: iOS holds Shift by itself where a sentence starts, so Return would do either.
