@@ -14,7 +14,7 @@ import { useStored } from './stored.js'
 /** How often a waiting message is tried, and how long one try is waited on: bringing a session back takes tens of seconds. */
 const WAITING_MS = 5000, SEND_MS = 60_000
 /** How long a tap can be taken back. */
-const UNDO_MS = 5000
+export const UNDO_MS = 3000
 
 /** Not randomUUID: that exists only on https or localhost, and a phone reaches this page by name. */
 const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')

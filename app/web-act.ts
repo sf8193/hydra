@@ -5,6 +5,7 @@ import { STATE_DIR } from '../infra/config.js'
 import { closedLine, decisionOf, isAnswer, LETTERS, NONE, openCards, readLog, type Answer, type Asked, type Closed } from '../infra/decision-log.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
 import type { Act, Card } from '../shared/web-api.js'
+import { answeredLater } from '../infra/web-quiet.js'
 import { decisionClick, optionOf } from './decisions.js'
 import { mergeAct, type MergeDeps } from './web-merge.js'
 
@@ -57,7 +58,7 @@ function answer(thread: string, { id, choice }: Extract<Act, { kind: 'answer' }>
 /** Does what was tapped: undefined when done, else why not. */
 export function actOn(thread: string, act: Act, operator: string, merging: MergeDeps, stateDir = STATE_DIR): Promise<string | undefined> {
   switch (act.kind) {
-    case 'answer': return answer(thread, act, operator, stateDir)
+    case 'answer': return answer(thread, act, operator, stateDir).then(why => { if (why === undefined) answeredLater(thread); return why })
     case 'merge': return mergeAct(thread, act, merging)
   }
 }

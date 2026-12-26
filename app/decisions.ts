@@ -27,6 +27,7 @@ import type { ParsedToolCall, ToolArgsMap } from '../shared/tool-args.js'
 import { gatewayProfile, utcClock } from '../shared/gateways/index.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { deliberateEnd } from './lifecycle/kill.js'
+import { answeredLater } from '../infra/web-quiet.js'
 import { nowMs } from '../shared/clock.js'
 
 /** Every line the log takes goes through here. A card opening or closing changes what a board shows, and a board whose session already
@@ -254,6 +255,8 @@ export async function askDecision(callerSessionId: string | undefined, args: { k
   try {
     const [sent] = await safeSend(caller.threadId, text, { buttons, oneMessage: true, card: true })
     if (!sent) throw new Error('decision: the message could not be posted as one message (too long once formatted, or the post failed); nothing is open')
+    // A new card can take an item's old words, so nothing put off in this chat may hide it.
+    answeredLater(caller.threadId)
     // A crash between the post and this line leaves buttons that refuse ("no record"): accepted.
     append(stateDir, { event: 'asked', kind, id, session: caller.tmuxName, thread: caller.threadId, messageId: sent, ...fields, pick: pick as Letter, ...(rule && { rule }), ...(ruleLine && { ruleLine }), ...(ruleFile && { ruleFile }), ...(args.token?.trim() && { token: args.token.trim() }) })
     withdrawIfDestroyed(caller.threadId, stateDir, now)
