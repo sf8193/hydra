@@ -30,12 +30,12 @@ export const previewAt = (path: string): [thread: string, message: string, index
 
 /**
  * How one is served: apart from hydra. Its scripts run only where the app asked, in its own frame: the browser says what it is loading for,
- * which no link can set. Undefined in a tab of its own, where the app's policy would not hold it (web/build.ts, framePolicy). No policy
+ * which no link can set. Undefined for any other file, and in a tab of its own, where the app's policy would not hold it (web/build.ts, framePolicy). No policy
  * stops a running page's WebRTC, so it can send out what it holds itself. `framedBy`: the other hydras' pages that may show it.
  */
-export function previewHeaders(req: Request, kind: 'page' | 'drawing', framedBy: readonly string[] = []): Record<string, string> | undefined {
-  const loadedFor = req.headers.get('sec-fetch-dest')
-  if (loadedFor === 'document') return undefined
+export function previewHeaders(req: Request, name: string, framedBy: readonly string[] = []): Record<string, string> | undefined {
+  const kind = previewKind(name), loadedFor = req.headers.get('sec-fetch-dest')
+  if ((kind !== 'page' && kind !== 'drawing') || loadedFor === 'document') return undefined
   const run = kind === 'page' && loadedFor === 'iframe' && new URL(req.url).searchParams.has('run')
   return {
     'content-type': kind === 'page' ? 'text/html; charset=utf-8' : 'image/svg+xml',

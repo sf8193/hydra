@@ -5,11 +5,11 @@ import { useContext, useEffect, useRef, useState } from 'preact/hooks'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { UploadResponse } from '../shared/web-api.js'
 import { MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
-import { imageType, MAX_FILES, previewKind } from '../shared/web-files.js'
+import { imageType, MAX_FILES } from '../shared/web-files.js'
 import { useFlash } from './copy.js'
 import { useHydra } from './hydra.js'
 import type { Key } from './stored.js'
-import { OpenPreview } from './to-preview.js'
+import { kindIn, OpenPreview } from './to-preview.js'
 
 /** A picture opens large, what Preview can show opens there, and any other file downloads. No picture drags: the chat would take its own back as a new file. */
 export function Files({ thread, message }: { thread: string; message: ChatMessage }) {
@@ -17,7 +17,7 @@ export function Files({ thread, message }: { thread: string; message: ChatMessag
   /** The ones that did not load: no signal, from before hydra kept files, or past its history. */
   const [gone, setGone] = useState<ReadonlySet<number>>(new Set())
   useEffect(() => { const again = () => setGone(new Set()); addEventListener('online', again); return () => removeEventListener('online', again) }, [])
-  const hydra = useHydra(), opens = useContext(OpenPreview), preview = message.from.who === 'operator' ? undefined : opens
+  const hydra = useHydra(), preview = useContext(OpenPreview)
   const url = (i: number) => hydra.url(`/api/chats/${encodeURIComponent(thread)}/files/${encodeURIComponent(message.id)}/${i}`)
   if (!message.files.length) return null
   const pictures = message.files.flatMap((f, i) => imageType(f) && !gone.has(i) ? [i] : [])
@@ -25,7 +25,7 @@ export function Files({ thread, message }: { thread: string; message: ChatMessag
   return <div class="files">
     {message.files.map((f, i) => gone.has(i) ? <div key={i} class="file mute">{f} couldn't be loaded</div>
       : imageType(f) ? <button key={i} class="pic" aria-label={`Open ${f}`} onClick={() => setLarge(i)}><img draggable={false} src={url(i)} crossOrigin="anonymous" alt={f} onError={() => setGone(was => new Set(was).add(i))} /></button>
-      : preview && previewKind(f) ? <button key={i} class="file" title="Show it beside the chat" onClick={() => preview(message.id, i)}><b>{f}</b><span class="mute sm">Preview</span></button>
+      : preview && kindIn(message, f) ? <button key={i} class="file" title="Show it beside the chat" onClick={() => preview(message.id, i)}><b>{f}</b><span class="mute sm">Preview</span></button>
       : <a key={i} class="file" href={url(i)} download={f} target={hydra.home ? undefined : '_blank'}><b>{f}</b>{/\.hei[cf]$/i.test(f) && <span class="mute">HEIC photo, can't be shown here</span>}</a>)}
     {large !== undefined && <Large src={url(large)} name={message.files[large]!} step={pictures.length > 1 ? step : undefined} close={() => setLarge(undefined)} />}
   </div>

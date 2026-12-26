@@ -3,21 +3,21 @@
 
 import type { RefObject } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { previewKind, PREVIEW_PATH, type PreviewKind } from '../shared/web-files.js'
+import { PREVIEW_PATH, type PreviewKind } from '../shared/web-files.js'
 import { ago } from './age.js'
 import { Text } from './chat.js'
 import { chatPath, useHydra } from './hydra.js'
 import type { Entry } from './store.js'
 import { useStored } from './stored.js'
-import { icon } from './to-preview.js'
+import { icon, kindIn } from './to-preview.js'
 import { Zoom } from './zoom.js'
 
 /** One version of a file: the same name sent again is the next one. */
 export type Shown = { key: string; message: string; index: number; name: string; at: string; kind: PreviewKind }
 
-/** Every version of every file a chat has for Preview, the newest first. The operator's own files stay downloads. */
-export const previewsIn = (entries: readonly Entry[]): Shown[] => entries.flatMap(e => 'from' in e && e.from.who !== 'operator'
-  ? e.files.flatMap((name, index) => { const kind = previewKind(name); return kind ? [{ key: `${e.id}/${index}`, message: e.id, index, name, at: e.at, kind }] : [] }) : []).reverse()
+/** Every version of every file a chat has for Preview, the newest first. */
+export const previewsIn = (entries: readonly Entry[]): Shown[] => entries.flatMap(e => 'from' in e
+  ? e.files.flatMap((name, index) => { const kind = kindIn(e, name); return kind ? [{ key: `${e.id}/${index}`, message: e.id, index, name, at: e.at, kind }] : [] }) : []).reverse()
 
 /** The newest version of each, the newest first. */
 export const newestOf = (all: readonly Shown[]): Shown[] => all.filter((f, i) => all.findIndex(o => o.name === f.name) === i)
@@ -55,14 +55,23 @@ export function usePreview(thread: string, entries: readonly Entry[], row: RefOb
     if (shown === newest && kept[thread]?.seen !== newest!.key) note({ seen: newest!.key })
   }, [open, shown?.key, newest?.key])
 
+  const leave = () => { if (on === thread) { note({ shut: true }); setOn(undefined); setPicked(undefined) } }
+  // Over the chat, Escape shuts the panel (session.tsx), and this with it. Heard first, since shutting takes this away; a dialog's is its own.
+  useLayoutEffect(() => {
+    if (!phone || !open) return
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) leave() }
+    document.addEventListener('keydown', escape, true)
+    return () => document.removeEventListener('keydown', escape, true)
+  }, [!phone, open])
+
   const choose = (f: Shown) => setPicked({ thread, name: f.name, ...(files.includes(f) ? {} : { key: f.key }) })
   const show = () => { note({ shut: false }); setOn(thread); phone?.show() }
   return {
     files, shown, choose, open, show,
+    /** Shut, or left for another view: in this chat it opens by itself no more. */
+    leave,
     /** A file came that has not been looked at. */
     fresh: !!newest && kept[thread]?.seen !== newest.key,
-    /** Shut, or left for another view: in this chat it opens by itself no more. */
-    leave: () => { if (on === thread) { note({ shut: true }); setOn(undefined); setPicked(undefined) } },
     /** A message's file, as tapped in the chat. */
     showFile: (message: string, index: number) => { const f = all.find(f => f.message === message && f.index === index); if (f) { choose(f); show() } },
   }

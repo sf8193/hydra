@@ -8,7 +8,7 @@ import type { FixRequest, PageEvent, PostRequest, PushRequest, SpawnRequest, Key
 import type { FleetResponse, Turn } from '../shared/web-fleet.js'
 import type { SettingsResponse } from '../shared/web-settings.js'
 import { buildPage, FAVICON, framePolicy, withHydras, WORKER } from '../web/build.js'
-import { previewAt, previewHeaders, previewKind } from '../shared/web-files.js'
+import { previewAt, previewHeaders } from '../shared/web-files.js'
 
 /** What makes one of several: the others its page shows, the pages it answers, that it lets no device in, or the key it signs alerts with. */
 type Among = { hydras?: Record<string, string>; pages?: () => string[]; refuses?: boolean; alertKey?: string }
@@ -130,8 +130,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html', 'content-security-policy': framePolicy(url.origin, hydras) } })
       // A file its session sends, with the request's body in it.
       if (route === 'POST /_fake/file') { const name = url.searchParams.get('name')!, m = { ...message({ who: 'session' }, url.searchParams.get('text') ?? 'Here it is.'), files: [name] }; made.set(m.id, await req.text()); say(thread, m); return Response.json({}) }
-      const shown = req.method === 'GET' ? previewAt(url.pathname) : undefined, kind = shown && previewKind(chats.get(shown[0])?.find(m => m.id === shown[1])?.files[0] ?? '')
-      if (kind === 'page' || kind === 'drawing') { const headers = previewHeaders(req, kind, pages()); return headers ? new Response(made.get(shown![1]), { headers }) : new Response('no such page', { status: 404 }) }
+      const shown = req.method === 'GET' ? previewAt(url.pathname) : undefined
+      if (shown) { const headers = previewHeaders(req, chats.get(shown[0])?.find(m => m.id === shown[1])?.files[0] ?? '', pages()); return headers ? new Response(made.get(shown[1]), { headers }) : new Response('no such page', { status: 404 }) }
       // The operator's answer is in: the session asks nothing and works on.
       if (route === 'POST /_fake/answered') {
         const s = flat(sessions).find(s => s.sessionId === url.searchParams.get('id'))!

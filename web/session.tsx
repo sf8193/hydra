@@ -27,8 +27,8 @@ import type { Row, Waiting } from './tree.js'
 export function usePanelChoice() {
   const [choice, setChoice] = useStored<{ view: View; shut: boolean }>(deviceKey('panel'), { view: 'sum', shut: false })
   const [width, setWidth] = useStored<number | null>(deviceKey('panel.width'), null, undefined, () => localStorage)
-  const [preview, setPreview] = useStored<number | null>(deviceKey('preview.width'), null, undefined, () => localStorage)
-  return { choice, setChoice, width, setWidth, preview, setPreview }
+  const [previewWidth, setPreviewWidth] = useStored<number | null>(deviceKey('preview.width'), null, undefined, () => localStorage)
+  return { choice, setChoice, width, setWidth, previewWidth, setPreviewWidth }
 }
 
 /** What a wide Preview leaves the chat, as preview.css has it. */
@@ -38,7 +38,7 @@ const CHAT_BESIDE_PREVIEW_PX = 560
 const startsShut = () => getComputedStyle(document.documentElement).getPropertyValue('--_panel').trim() === 'shut'
 
 /** The panel of the chat on screen. `covers`: this is a phone, where it lies over the chat. */
-export function usePanel(thread: string | undefined, { choice, setChoice, width, setWidth, preview, setPreview }: ReturnType<typeof usePanelChoice>) {
+export function usePanel(thread: string | undefined, { choice, setChoice, width, setWidth, previewWidth, setPreviewWidth }: ReturnType<typeof usePanelChoice>) {
   /** Where it starts shut, the chat it was opened on: it closes on leaving. */
   const [over, setOver] = useState<string>()
   const [covers, setCovers] = useState(startsShut)
@@ -59,7 +59,7 @@ export function usePanel(thread: string | undefined, { choice, setChoice, width,
     return () => document.removeEventListener('keydown', escape)
   }, [covers, over])
   return {
-    covers, open, width, setWidth, preview: { width: preview, setWidth: setPreview }, view: choice.view,
+    covers, open, width, setWidth, ofPreview: { width: previewWidth, setWidth: setPreviewWidth }, view: choice.view,
     setView: (view: View) => setChoice(p => ({ ...p, view })),
     toggle: () => covers ? setOver(open ? undefined : thread) : setChoice(p => ({ ...p, shut: open })),
     show: () => covers ? setOver(thread) : setChoice(p => ({ ...p, shut: false })),
@@ -130,7 +130,7 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
   const cols = useRef<HTMLDivElement>(null)
   const preview = usePreview(thread, chat?.entries ?? [], cols, panel.covers ? { open: panel.open, show: panel.show } : undefined)
   // Beside the chat, Preview opens the panel over the choice to keep it shut, which stands for every other chat.
-  const beside = panel.open || preview.open, sizes = preview.open ? panel.preview : panel
+  const beside = panel.open || preview.open, sizes = preview.open ? panel.ofPreview : panel
   const shut = () => { preview.leave(); if (panel.open) panel.toggle() }
   useGlide(cols, thread, beside ? preview.open ? 'preview' : panel.view : '')
   return <OpenPreview.Provider value={preview.showFile}><div class={beside ? 'sess paneled' : 'sess'}>
@@ -148,8 +148,10 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
           </Question>}
         </>}
         draft={draft} setDraft={setDraft} send={(text, files) => send(text, { asks: asks.length ? needs.flatMap(w => w.answers) : undefined, files })} retry={outbox.retry} dismiss={outbox.dismiss} />
-      {beside && !panel.covers && <Divider key={String(preview.open)} width={sizes.width} setWidth={sizes.setWidth} chatMin={preview.open ? CHAT_BESIDE_PREVIEW_PX : undefined} close={shut} />}
-      {beside && <Panel key={ofSession} phone={panel.covers} thread={thread} name={name} mark={row?.mark} view={panel.view} // Asks for the panel, as its own button does, so it stays open in the next chat too.
+      {beside && !panel.covers && <Divider width={sizes.width} setWidth={sizes.setWidth} chatMin={preview.open ? CHAT_BESIDE_PREVIEW_PX : undefined} close={shut} />}
+      {beside && <Panel key={ofSession} phone={panel.covers} thread={thread} name={name} mark={row?.mark}
+        view={panel.view}
+        // Asks for the panel, as its own button does, so it stays open in the next chat too.
         setView={view => { preview.leave(); panel.setView(view); panel.show() }}
         preview={preview.files.length ? { on: preview.open, fresh: preview.fresh, pick: preview.show, body: <Preview key={thread} thread={thread} preview={preview} /> } : undefined}
         board={data} kids={row ? board!.kidsOf(row) : []} open={open} handOff={command && (() => command('handoff'))} />}
