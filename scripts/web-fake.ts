@@ -179,6 +179,12 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         ].join('\n')))
         return Response.json({})
       }
+      if (route === 'POST /_fake/idle') {
+        sessions.push(session('quince', '🍐', 'Rest', 'idle'))
+        threads.set('quince', 'web-quince')
+        emit({ type: 'board' })
+        return Response.json({})
+      }
       // A guest in pixel's chat, listed before pixel; and a running session idle too long to have a row.
       if (route === 'POST /_fake/guest') {
         sessions.unshift(session('wasp', '🐝', 'Visit', 'working'))

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: chat and home basics', (h) => {
-  const { cdp, js, until, waitFor, log, mine, send, click, press, make, open } = h
+  const { cdp, js, until, waitFor, log, mine, send, click, press, make, open, size } = h
   // Guards: a refused send looking sent, a retry sending twice, or the page forgetting a failed message on reload.
   test('a refused send says so, survives a reload, and is tried again under the same key', async () => {
     await make('fail')
@@ -24,6 +24,28 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await until(`${mine('answer lost')} === 1 && !${log}.textContent.includes('Sending…')`)
     await Bun.sleep(500)
     expect(await js(`${log}.textContent.includes('Not sent') || ${log}.textContent.includes("Couldn't confirm")`)).toBe(false)
+  }, 20_000)
+
+  // Guards: with no panel, a scrollbar beside the words instead of at the window's edge, one that pushes them off centre, or empty sides
+  // where the wheel does nothing.
+  test('scrolls a chat with no panel from the window\'s edge, its words centred', async () => {
+    await size(1920)
+    await js(`document.querySelector('.ico.flip[aria-pressed=true]')?.click()`)
+    try {
+      await until(`!!document.querySelector('.chat.solo')`)
+      const middle = (of: string) => `(r => (r.left + r.right) / 2)(document.querySelector('${of}').getBoundingClientRect())`
+      await until(`Math.abs(${middle('.send')} - ${middle('.cols')}) < 1 && Math.abs(${middle('.msgs > .m.session')} - ${middle('.cols')}) < 1`)
+      expect(await js(`${log}.getBoundingClientRect().right === innerWidth`)).toBe(true)
+      await js(`${log}.scrollTop = ${log}.scrollHeight`)
+      const [x, y] = await js(`(r => [${log}.getBoundingClientRect().left + 30, r.top + r.height / 2])(document.querySelector('.send').getBoundingClientRect())`)
+      const top = await js(`${log}.scrollTop`)
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: -200 })
+      await until(`${log}.scrollTop < ${top}`)
+    } finally {
+      await js(`document.querySelector('.ico.flip[aria-pressed=false]')?.click()`)
+      await size(1100)
+      await js(`${log}.scrollTop = ${log}.scrollHeight`)
+    }
   }, 20_000)
 
   // Guards: a new message yanking someone who is reading further up.
