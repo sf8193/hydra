@@ -3,7 +3,10 @@
 import type { BoardSession } from '../shared/home-board.js'
 import { prsOf, type Pr } from './links.js'
 
-/** `key` changes when anything here does, so a message is drawn again only then. `numbers`: a bare "#212" means one of these. */
+/**
+ * `key` changes when `prs` or `chats` do, so a message is drawn again only then. `numbers`, whether a bare "#212" means one of these, is
+ * fixed by who sent the message.
+ */
 export type ChatRefs = { key: string; prs: Pr[]; numbers: boolean; chats: ReadonlyMap<string, string> }
 
 export const NO_REFS: ChatRefs = { key: '', prs: [], numbers: false, chats: new Map() }
