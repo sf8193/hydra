@@ -11,7 +11,7 @@ import { MAX_FILES } from '../shared/web-files.js'
 import { attach, drop, filesOf, keep } from '../infra/web-files.js'
 import { isWebThread } from '../shared/specialist-name.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
-import type { ButtonClick, ChannelInfo, ChatGateway, DownloadedFile, FetchedMessage, HomeDrawing, InboundMessage, InboundOutcome, InboxStore, PageLink, SendOptions, SentMessage, ThreadInfo } from './gateway.js'
+import type { ButtonClick, ChannelInfo, ChatGateway, DownloadedFile, FetchedMessage, HomeDrawing, InboundMessage, InboundOutcome, InboxStore, PageLink, SendOptions, SentMessage, ThreadInfo, EditOptions } from './gateway.js'
 
 /** Well inside the age at which the watchdog calls a heartbeat stale. */
 const HEARTBEAT_MS = 10_000
@@ -84,7 +84,7 @@ export class WebGateway implements ChatGateway {
     const at = nowDate().toISOString()
     // Hydra's own notice shows none.
     if (opts?.author) keep(channelId, sent.id, opts.files ?? [])
-    // A question's card: the page draws it from the decision log, never from this post.
+    // A question's card (two buttons or more; an act report has one): the page draws it from the decision log, never from this post.
     this.hear(opts?.author === 'in-log' || (opts?.card && (opts.buttons?.length ?? 0) > 1)
       ? { type: 'reread', thread: channelId }
       : opts?.author
@@ -95,9 +95,11 @@ export class WebGateway implements ChatGateway {
   private ours(messageId: string): void {
     if (this.theirs.has(messageId)) throw new Error(`message ${messageId} is the operator's: only its writer changes it`)
   }
-  async edit(channelId: string, messageId: string, text: string): Promise<string> {
+  async edit(channelId: string, messageId: string, text: string, opts?: EditOptions): Promise<string> {
     this.ours(messageId)
     this.hear({ type: 'edit', thread: channelId, id: messageId, text })
+    // A card the page never drew: its closing line is in the log, so the page reads again.
+    if (opts?.card) this.hear({ type: 'reread', thread: channelId })
     return messageId
   }
   async delete(channelId: string, messageId: string): Promise<void> {
@@ -136,11 +138,10 @@ export class WebGateway implements ChatGateway {
   async readLinkedMessage(): Promise<undefined> { return undefined }
   // Empty on purpose: a page is what a transcript save deletes after writing it out, and the logs would bring those messages back.
   async fetchMessagePage(): Promise<{ messages: [] }> { return { messages: [] } }
-  /** From the chat's logs. Never "deleted" (null): with no store, web cannot tell. */
-  async fetchMessageById(channelId: string, messageId: string): Promise<FetchedMessage> {
-    const found = (await this.fetchMessages(channelId, Infinity)).find(m => m.id === messageId)
-    if (!found) throw new Error(`web cannot read message ${messageId}`)
-    return found
+  // Not "deleted" (null): with no store, web cannot tell. It throws for every id, so no transcript save strikes anything.
+  async fetchMessageById(): Promise<never> { throw new Error('web keeps no messages') }
+  async readTyped(channelId: string, messageId: string): Promise<FetchedMessage | null> {
+    return (await this.fetchMessages(channelId, Infinity)).find(m => m.id === messageId) ?? null
   }
   async createThread(): Promise<ThreadInfo> {
     const id = newThreadId()

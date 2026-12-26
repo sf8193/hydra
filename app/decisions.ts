@@ -137,7 +137,7 @@ async function tellRulesChanged(threadId: string, stateDir: string, { file, text
 /** The longest a decision may wait before it expires: a case that needs longer asks again. */
 export const MAX_DECISION_EXPIRY_MS = 7 * 86_400_000
 
-const optionOf = (a: Asked, choice: Letter) => a.options[LETTERS.indexOf(choice)]
+export const optionOf = (a: Asked, choice: Letter) => a.options[LETTERS.indexOf(choice)]
 
 /** A closed card: the card without its expiry, which no longer applies, and how it ended. Drawn from the record, which a tap's card
  *  matches (a tap on an edited card is refused). */
@@ -297,7 +297,7 @@ export async function answerDecision(callerSessionId: string | undefined, args: 
   const valid: readonly string[] = [...LETTERS.slice(0, asked.options.length), NONE]
   const choice = args.choice.trim().toLowerCase()
   if (!valid.includes(choice)) throw new Error(`answer_decision: choice is one of ${valid.join(', ')}`)
-  const m = await gateway.fetchMessageById(asked.thread, args.message_id)
+  const m = await (gateway.readTyped?.(asked.thread, args.message_id) ?? gateway.fetchMessageById(asked.thread, args.message_id))
   if (!m) throw new Error(`answer_decision: no message ${args.message_id} in your thread`)
   if (!operatorIds().includes(m.authorId)) throw new Error(`answer_decision: message ${args.message_id} is not the operator's`)
   if (m.createdAt.getTime() < Date.parse(asked.at)) throw new Error(`answer_decision: message ${args.message_id} was sent before decision ${asked.id} was asked`)
