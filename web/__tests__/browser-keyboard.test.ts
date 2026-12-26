@@ -38,8 +38,17 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
   test('a tap or a drag down on the messages puts the keyboard away, and nothing else there does', async () => {
     try {
       await writing('otter', 'half a thought')
-      // Words of a message, in the upper part of the chat: nothing there to press.
-      const words: [number, number] = await js(`(() => { const view = ${log}.getBoundingClientRect(); const r = [...${log}.querySelectorAll('.m.session .tx p')].map(p => p.getBoundingClientRect()).find(r => r.top > view.top + 10 && r.bottom < view.top + 150); return [r.x + 10, r.y + r.height / 2] })()`)
+      // Words of a message in the upper part of the chat, and nothing there to press. Asked just before each use: the drags here scroll the
+      // chat, by more on one machine than another, and a button or a fold can then be where the words were.
+      const find = async (): Promise<[number, number]> => {
+        // Until the chat has stopped moving: a drag's scroll can land late, and the words are then not where they were measured.
+        await js(`new Promise(done => { const quiet = () => { clearTimeout(timer); timer = setTimeout(() => { ${log}.removeEventListener('scroll', quiet); done(1) }, 300) }; let timer; ${log}.addEventListener('scroll', quiet); quiet() })`)
+        // A paragraph that is what a finger would hit, whatever floats over the chat; failing that, say what was there instead.
+        const at = await js(`(() => { const view = ${log}.getBoundingClientRect(); const all = [...${log}.querySelectorAll('.m.session .tx p')].map(p => { const r = p.getBoundingClientRect(); return { p, x: r.x + 10, y: r.y + r.height / 2 } }).filter(a => a.y > view.top && a.y < view.bottom); const hit = all.find(a => document.elementFromPoint(a.x, a.y) === a.p); return hit ? [hit.x, hit.y] : all.map(a => Math.round(a.y) + ' ' + document.elementFromPoint(a.x, a.y)?.className).join(', ') })()`)
+        expect(at).toBeArray()
+        return at
+      }
+      let words = await find()
       // A link keeps it.
       await js(`const a = Object.assign(document.createElement('a'), { id: 'link', textContent: 'a link', href: location.hash }); a.style.cssText = 'position:fixed;left:40px;top:120px;z-index:3'; ${log}.append(a)`)
       await tapOn('#link')
@@ -52,11 +61,13 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       }
       await Bun.sleep(100)
       expect(await js(typing)).toBe(true)
+      words = await find()
       await touch('touchStart', [200, words[1]])
       await touch('touchMove', [200, words[1] + 90])
       expect(await js(typing)).toBe(false)
       await touch('touchEnd')
       await js(`${box}.focus()`)
+      words = await find()
       await tap(...words)
       expect(await js(`[${typing}, ${box}.value, !!document.querySelector('.m.timed')]`)).toEqual([false, 'half a thought', false])
     } finally { await desk() }
