@@ -7,9 +7,10 @@ import { since } from './age.js'
 import { ansiRuns } from './ansi.js'
 import { noSession, request, type Url } from './call.js'
 import { AT_END_PX } from './chat.js'
-import { useHydra } from './hydra.js'
+import { chatPath, useHydra } from './hydra.js'
 import { terminalKeys, typed } from './keys.js'
 import { usePaper } from './paper.js'
+import { useRead } from './read.js'
 import { Refs } from './refs.js'
 import type { Row } from './tree.js'
 
@@ -38,35 +39,19 @@ export function Panel({ thread, name, mark, view, setView, board, kids, open, ph
   board: unknown
   kids: Row[]; open: (row: Row) => void
 }) {
-  const hydra = useHydra(), chat = `/api/chats/${encodeURIComponent(thread)}`
+  const hydra = useHydra()
   return <aside class="work" data-s={mark} aria-label="Panel">
     <div class="ptabs">{VIEWS.map(([id, label]) => <button key={id} class={view === id ? 'on' : ''} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}</div>
     {view === 'term'
-      ? <Terminal screenAt={hydra.url(`${chat}/screen`)} keysAt={hydra.url(`${chat}/keys`)} name={name} phone={phone} />
-      : <Summary url={hydra.url(`${chat}/panel`)} board={board} kids={kids} open={open} />}
+      ? <Terminal screenAt={hydra.url(chatPath(thread, '/screen'))} keysAt={hydra.url(chatPath(thread, '/keys'))} name={name} phone={phone} />
+      : <Summary path={chatPath(thread, '/panel')} board={board} kids={kids} open={open} />}
   </aside>
 }
 
-function Summary({ url, board, kids, open }: { url: Url; board: unknown; kids: Row[]; open: (row: Row) => void }) {
-  const [panel, setPanel] = useState<PanelResponse>()
-  const [problem, setProblem] = useState<string>()
-  useEffect(() => {
-    // Only the newest read counts: an older one can answer last.
-    let old = false, timer: ReturnType<typeof setTimeout> | undefined
-    // Not for a hidden page: showing it reads the board again, and this with it.
-    const ask = () => void (document.hidden || request<PanelResponse>(url).then(
-      res => { if (!old) { setPanel(res); setProblem(undefined) } },
-      (err: Error) => {
-        if (old) return
-        if (noSession(err)) setPanel(undefined)
-        else timer = setTimeout(ask, RETRY_MS)
-        setProblem(noSession(err) ? GONE : `Not updating: ${err.message}`)
-      }))
-    ask()
-    return () => { old = true; clearTimeout(timer) }
-  }, [url, board])
+function Summary({ path, board, kids, open }: { path: string; board: unknown; kids: Row[]; open: (row: Row) => void }) {
+  const { data: panel, error } = useRead<PanelResponse>(path, { again: board, every: ({ error }) => error && !noSession(error) ? RETRY_MS : undefined })
   return <div class="wgrid">
-    {problem && <p class="sum mute" role="status">{problem}</p>}
+    {error && <p class="sum mute" role="status">{noSession(error) ? GONE : `Not updating: ${error.message}`}</p>}
     {panel && <>
       <section class="sum"><Steps panel={panel} /><dl>
         <div><dt>Started</dt><dd>{since(panel.startedAt)}</dd></div>

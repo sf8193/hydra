@@ -7,7 +7,7 @@ import { HERE_MS } from '../shared/constants.js'
 import type { BoardResponse, ChatResponse, PageEvent } from '../shared/web-api.js'
 import { boardOf } from './board.js'
 import { Refused, Unreachable } from './call.js'
-import { HYDRAS, type Hydra } from './hydra.js'
+import { chatPath, HYDRAS, type Hydra } from './hydra.js'
 import { loadNewer } from './newer.js'
 import { forget, saveBoard, saveChats, savedBoard, savedChats } from './offline.js'
 import type { Heard } from './outbox.js'
@@ -78,7 +78,7 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     setUnread(undefined)
     setChats(all => ({ ...all, [id]: startLoad(all[id]) }))
     const read = chatReads.current[id] = (chatReads.current[id] ?? 0) + 1
-    call<ChatResponse>(`/api/chats/${encodeURIComponent(id)}`).then(
+    call<ChatResponse>(chatPath(id)).then(
       res => {
         if (chatReads.current[id] !== read) return
         setChats(all => ({ ...all, [id]: finishLoad(all[id]!, res) }))

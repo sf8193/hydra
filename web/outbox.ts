@@ -6,7 +6,7 @@ import { nowMs } from '../shared/clock.js'
 import type { Act, ChatResponse, PageEvent, PostResponse, SpawnResponse } from '../shared/web-api.js'
 import type { Board } from './board.js'
 import { Refused, Unreachable } from './call.js'
-import type { Hydra } from './hydra.js'
+import { chatPath, type Hydra } from './hydra.js'
 import { merged, mustWait } from './offline.js'
 import { kept, settle, waits, type Outgoing } from './store.js'
 import { useStored } from './stored.js'
@@ -38,7 +38,7 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
     const { act } = out
     // Surely not sent, so it can be said: past this, a lost answer leaves a merge unknown.
     if (act && !waits(act) && !navigator.onLine) { set({ state: 'failed', error: 'Not merged: no signal' }); return Promise.resolve(false) }
-    if (act) return call<object>(`/api/chats/${encodeURIComponent(out.thread)}/act`, { key: out.key, act }, AbortSignal.timeout(SEND_MS)).then(
+    if (act) return call<object>(chatPath(out.thread, '/act'), { key: out.key, act }, AbortSignal.timeout(SEND_MS)).then(
       () => { set({ state: 'sent' }); reread(out.thread); setTimeout(pump); return true },
       (err: Error) => {
         // Sent again with its key, an act is done once, so a lost answer is as good as no signal.
@@ -50,7 +50,7 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
       })
     const { key, text, session, asks, after } = out
     const files = out.files?.map(f => f.id)
-    return call<PostResponse>(`/api/chats/${encodeURIComponent(out.thread)}/messages`, { key, text, files, session, asks, after }, AbortSignal.timeout(SEND_MS)).then(
+    return call<PostResponse>(chatPath(out.thread, '/messages'), { key, text, files, session, asks, after }, AbortSignal.timeout(SEND_MS)).then(
       // What waited behind it goes now.
       ({ id }) => { set({ state: 'sent', id }); setTimeout(pump); return true },
       (err: Error) => {

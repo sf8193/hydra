@@ -15,7 +15,7 @@ import { useDrawer } from './drawer.js'
 import type { Ended } from './search.js'
 import { Finder } from './finder.js'
 import { MenuButton, Sidebar, Tabs, TABS } from './frame.js'
-import { HOME, HYDRAS, HydraProvider, placeOf, type Hydra } from './hydra.js'
+import { chatScreen, HOME, HYDRAS, HydraProvider, placeOf, type Hydra } from './hydra.js'
 import { useLive } from './live.js'
 import { Home } from './home.js'
 import { watchKeyboard } from './keyboard.js'
@@ -99,14 +99,14 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
     const got = await startNow(topic)
     if ('error' in got) return got.error
     loadBoard()
-    go(`/s/${encodeURIComponent(got.thread)}`)
+    go(chatScreen(got.thread))
   }
 
   // A folded parent hides rows from the lists, not from the counts or an open chat.
   const tree = board?.rows(folded) ?? [], all = board?.every ?? []
   const threadOf = (id: string) => board?.threadOf(id)
   /** A pick can lead to the chat already open (a guest's row): the screen does not change, so the phone's panel is shut here. */
-  const openThread = (id: string) => { if (id === thread) drawer.hide(); go(`/s/${encodeURIComponent(id)}`) }
+  const openThread = (id: string) => { if (id === thread) drawer.hide(); go(chatScreen(id)) }
   const openRow = (r: Row) => { const id = threadOf(r.s.sessionId); if (id) openThread(id) }
   const fold = (r: Row) => setFolded(was => { const next = new Set(was); if (!next.delete(r.s.sessionId)) next.add(r.s.sessionId); return next })
   const main = data?.mainThread
