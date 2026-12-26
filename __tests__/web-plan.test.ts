@@ -4,7 +4,7 @@ import { keepPlan } from '../app/plan.js'
 import { codexStaticTools } from '../engines/bridge-tools.js'
 import { buildInitialPrompt } from '../app/lifecycle/spawn-stages.js'
 import { threadRegistry } from '../sessions/registry.js'
-import { atRest, planCount } from '../shared/plan.js'
+import { atRest, planCount, readPlan } from '../shared/plan.js'
 import { discord } from '../shared/gateways/discord.js'
 
 discord.drawsChats = true   // as web's entry: what only a page reads is kept
@@ -49,4 +49,9 @@ test('only a start that goes on with the thread is told its list', () => {
 test('the sidecar\'s tools carry the checklist only when the launch says so', () => {
   const field = 'plan":{"type":"array"'
   expect([JSON.stringify(codexStaticTools(false, true)).split(field).length - 1, JSON.stringify(codexStaticTools(false, false)).includes(field)]).toEqual([2, false])
+})
+
+// Guards: a short step of emoji ending in a cut mark it was not cut by.
+test('a step is cut by its characters, not their code units', () => {
+  expect(readPlan([{ step: '😀'.repeat(41), state: 'now' }])).toEqual({ steps: [{ step: '😀'.repeat(41), state: 'now' }] })
 })

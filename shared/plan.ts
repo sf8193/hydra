@@ -17,7 +17,7 @@ export function readPlan(raw: unknown): { steps: PlanStep[] } | { why: string } 
     const step = typeof item?.step === 'string' ? item.step.trim() : ''
     const state = STATES.find(s => s === item?.state)
     if (!step || !state) return { why: `each plan step has a "step" and a "state": ${STATES.join(', ')}` }
-    steps.push({ step: step.length > STEP_MAX ? `${firstChars(step, STEP_MAX - 1)}…` : step, state })
+    steps.push({ step: Array.from(step).length > STEP_MAX ? `${firstChars(step, STEP_MAX - 1)}…` : step, state })
   }
   return { steps }
 }
