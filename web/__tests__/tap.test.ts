@@ -65,6 +65,8 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     await until(button('Undo'))
     await js(`${button('Undo')}.click()`)
     await js(`window.__flushHeld()`)
+    // Allow any in-flight HTTP /act POST to reach the fake server before asserting nothing was sent.
+    await Bun.sleep(200)
     expect(fake.acts).toEqual([])
   }, 20_000)
   // Guards against a tap waiting in a pocketed phone until the app is next opened.
@@ -101,8 +103,11 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     await until(button('Undo'))
     await press('a')
     await until(`window.__heldCount() > 0`)
-    await js(`window.__flushHeld()`)
+    // Drain chained Undo timers too: if a second press queued a later goAt, its effect registers only after the first fires.
+    for (let i = 0; i < 3; i++) { await js(`window.__flushHeld()`); await Bun.sleep(50) }
     for (let i = 0; i < 200 && fake.acts.length < 1; i++) await Bun.sleep(15)
+    // Wait past any second HTTP /act POST triggered by the ignored second key press.
+    await Bun.sleep(200)
     expect(fake.acts.map(a => a.split(' ')[1])).toEqual(['b'])
   }, 20_000)
   // Guards against Later leaving the count as it was, or hiding the question from its chat.

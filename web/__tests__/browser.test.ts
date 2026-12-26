@@ -482,7 +482,6 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await js(`window.asks`)).toBe(held)
     await make('let')
     const n = asked('/screen')
-    await until(`true`)
     for (let w = 0; w < 2000 && asked('/screen') <= n; w += 15) await Bun.sleep(15)
     expect(asked('/screen')).toBeGreaterThan(n)
     await hide(true)
