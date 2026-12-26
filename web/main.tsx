@@ -172,7 +172,7 @@ function App() {
   const post = (out: Outgoing) => {
     const set = (next: Partial<Outgoing>) => setOutbox(all => all.map(o => o.key === out.key ? { ...o, ...next } : o))
     set({ state: 'sending' })
-    return call<PostResponse>(`/api/chats/${encodeURIComponent(out.thread)}/messages`, { key: out.key, text: out.text }).then(
+    return call<PostResponse>(`/api/chats/${encodeURIComponent(out.thread)}/messages`, { key: out.key, text: out.text, files: out.files?.map(f => f.id) }).then(
       ({ id }) => set({ state: 'sent', id }),
       // Not over an echo that already said it arrived.
       // One from the menu never goes by itself later: by then the chat may hold another session.
@@ -190,8 +190,8 @@ function App() {
     }
     flushing.current = false
   }
-  const send = (to: string, text: string, on?: string, command?: true) => {
-    const out: Outgoing = { key: newKey(), thread: to, text, state: 'sending', on, command, ...(data && runsIn(data, to) && { had: true }) }
+  const send = (to: string, text: string, on?: string, command?: true, files?: Outgoing['files']) => {
+    const out: Outgoing = { key: newKey(), thread: to, text, state: 'sending', on, command, files, ...(data && runsIn(data, to) && { had: true }) }
     setOutbox(all => [...all, out])
     post(out)
   }
@@ -318,7 +318,7 @@ function App() {
         <div class={width ? 'cols sized' : 'cols'} style={{ '--_work': `${width}px` }}>
           <ChatView key={thread} solo={!panelOpen} covered={panelOpen && covers} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread && !lost} reload={() => loadChat(thread)}
             question={questions.length > 0 && <Question key={questions.join('\n')} asks={questions} stuck={here.some(w => w.mark === 'stuck')} fix={here.filter(w => w.id === 'main').map(restart)[0]} />}
-            draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={text => send(thread, text, questions.length ? here.flatMap(w => w.asks).join('\n') : undefined)} retry={post} dismiss={dismiss} />
+            draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={(text, files) => send(thread, text, questions.length ? here.flatMap(w => w.asks).join('\n') : undefined, undefined, files)} retry={post} dismiss={dismiss} />
           {panelOpen && !covers && <Divider width={width} setWidth={setWidth} close={togglePanel} />}
           {panelOpen && <Panel key={`${thread} ${owner}`} phone={covers} thread={thread} name={name} mark={cur?.mark} view={panel.view} setView={view => setPanel(p => ({ ...p, view }))}
             board={data} kids={all.filter(r => cur && r.parent === cur.s)} open={openRow} />}

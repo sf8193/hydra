@@ -3,6 +3,7 @@
 import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { Go } from './act.js'
+import { Attach, dragsFiles, Files, HeldFiles, pasted, useHeld } from './files.js'
 import { markdown } from './markdown.js'
 import { useNewLine } from './seen.js'
 import { timeline, unshown, type Chat, type Entry, type Outgoing } from './store.js'
@@ -19,13 +20,14 @@ function Text({ text }: { text: string }) {
   return <div class="tx">{useMemo(() => markdown(text), [text])}</div>
 }
 
-function Message({ e }: { e: Entry }) {
+function Message({ thread, e }: { thread: string; e: Entry }) {
   if ('notice' in e || e.latest) return <div class="m quiet"><Text text={e.text} /></div>
   const who = e.from.who
   return <div class={who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm'}>
     <span class="vh">{who === 'operator' ? 'You: ' : who === 'session' ? 'Session: ' : ''}</span>
     {e.from.who === 'other' && <div class="mute sm">from {e.from.name}</div>}
-    {e.text ? <Text text={e.text} /> : e.files.map(f => <div class="tx mute">File: {f.slice(f.lastIndexOf('/') + 1)}</div>)}
+    {e.text && <Text text={e.text} />}
+    <Files thread={thread} message={e} />
     {e.edited && <div class="mute sm">edited</div>}
   </div>
 }
@@ -41,7 +43,7 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
   /** What the session needs of the operator, over the box. */
   question: ComponentChildren
   draft: string; setDraft: (text: string) => void
-  send: (text: string) => void; retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void
+  send: (text: string, files?: Outgoing['files']) => void; retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void
 }) {
   const entries = chat?.entries ?? []
   const line = useNewLine(thread, chat, covered)
@@ -51,9 +53,9 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
   const waits = !chat?.ended && !sending.some(o => o.state === 'failed' || o.state === 'unsure') && (sending.length > 0 || (!!newest && 'from' in newest && newest.from.who === 'operator'))
   const log = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
-  /** The log's size as last seen: a scroll that comes with a new one is the text reflowing or the question under it growing, not the reader. */
+  /** The log's size as last seen, and its messages': a scroll that comes with a new one is the text reflowing, a picture taking its place or the question under it growing, not the reader. */
   const size = useRef('')
-  const sizeOf = (el: HTMLElement) => `${el.clientWidth} ${el.clientHeight}`
+  const sizeOf = (el: HTMLElement) => `${el.clientWidth} ${el.clientHeight} ${el.scrollHeight}`
   const [behind, setBehind] = useState(false)
   const toEnd = () => {
     atEnd.current = true
@@ -63,6 +65,7 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
   }
   /** Whether the reader is at the end, as the log stands. */
   const here = (el: HTMLElement) => {
+    size.current = sizeOf(el)
     atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX
     if (atEnd.current) setBehind(false)
   }
@@ -86,15 +89,22 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
     return () => resized.disconnect()
   }, [])
 
+  const { held, unready, add, drop, clear } = useHeld(thread)
+  const [dropping, setDropping] = useState(false)
   const submit = () => {
-    if (!draft.trim()) return
+    if (unready || (!draft.trim() && !held.length)) return
     atEnd.current = true
-    send(draft.trim())
+    send(draft.trim(), held.length ? held.map(h => ({ id: h.id!, name: h.name })) : undefined)
     setDraft('')
+    clear()
   }
 
-  return <div class={solo ? 'chat solo' : 'chat'}>
+  return <div class={`chat${solo ? ' solo' : ''}${dropping ? ' dropping' : ''}`}
+    onDragOver={e => setDropping(dragsFiles(e))} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false) }}
+    onDrop={e => { setDropping(false); if (dragsFiles(e)) add(e.dataTransfer!.files) }}>
     <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0}
+      // A picture's width is known only once it loads, and what stood beside it can then move below.
+      onLoadCapture={() => { if (log.current && atEnd.current) toEnd() }}
       onScroll={e => {
         const el = e.currentTarget
         const reflowed = sizeOf(el) !== size.current
@@ -105,9 +115,10 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
       }}>
       {failed && <p role="alert" class="failed">Couldn't load this chat. <button class="btn" onClick={reload}>Try again</button></p>}
       {timeline(entries, chat?.activity ?? []).map(e => 'did' in e ? <Work key={e.id} a={e} toggled={() => log.current && here(log.current)} />
-        : <Fragment key={e.id}>{e.id === line && <div class="m new">New since you left</div>}<Message e={e} /></Fragment>)}
+        : <Fragment key={e.id}>{e.id === line && <div class="m new">New since you left</div>}<Message thread={thread} e={e} /></Fragment>)}
       {sending.map(o => <div key={o.key} class="m mine">
-        <Text text={o.text} />
+        {o.text && <Text text={o.text} />}
+        {o.files?.map(f => <div class="file">{f.name}</div>)}
         {o.state === 'failed' || o.state === 'unsure'
           ? <div class="sm failed" role="alert">
             {o.state === 'failed' ? `Not sent: ${o.error}` : "Couldn't confirm it was sent."} <button class="btn" onClick={() => { (o.command ? dismiss : retry)(o); focus() }}>{o.command ? 'Dismiss' : 'Try again'}</button>
@@ -119,11 +130,14 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
     {behind && <button class="btn newer" onClick={() => { toEnd(); focus() }}>New messages ↓</button>}
     {chat?.ended && <p class="else sm mute" role="status">This session has ended. Writing here brings it back, which can take a minute.</p>}
     {question}
+    <HeldFiles held={held} drop={drop} />
     <div class="send">
+      <Attach add={add} />
       <textarea rows={Math.min(6, draft.split('\n').length)} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
         onInput={e => setDraft(e.currentTarget.value)}
+        onPaste={e => { const files = pasted(e.clipboardData); if (files.length) { e.preventDefault(); add(files) } }}
         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch()) { e.preventDefault(); submit() } }} />
-      <Go label="Send" text={draft} run={submit} />
+      <Go label="Send" text={draft || held.map(h => h.name).join()} busy={unready} run={submit} />
     </div>
   </div>
 }

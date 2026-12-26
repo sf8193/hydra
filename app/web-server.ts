@@ -8,6 +8,9 @@ import { heardIn } from '../sessions/access.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardResponse, ChatResponse, EndedResponse, PageEvent } from '../shared/web-api.js'
+import { MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
+import { areWaiting, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
+import { fileResponse, postRequest } from './web-files.js'
 import { homeBoardFor } from './dashboard.js'
 import { homeStatusAction } from '../infra/home-status.js'
 import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
@@ -137,14 +140,18 @@ function noteRefusal(from: string, why: string): void {
   process.stderr.write(`daemon: web: refused ${from.slice(0, 80)}: ${why.slice(0, 200)}\n`)
 }
 
+const UPLOAD = /^\/api\/chats\/([^/]+)\/files$/
+const isUpload = (req: Request) => UPLOAD.test(URL.parse(req.url)?.pathname ?? '')
+
 /** Why a request is another website's doing, or undefined. No Origin (curl, an agent) is not a browser's cross-site write. */
 export function crossSite(req: Request): string | undefined {
   const host = req.headers.get('host') ?? ''
   if (req.method === 'GET') return undefined
   const origin = req.headers.get('origin')
   if (origin !== null && origin.replace(/^https?:\/\//, '') !== host) return `origin "${origin}" is not this page`
-  // A form on another site can post text without asking first; it cannot post JSON.
-  if (!req.headers.get('content-type')?.startsWith('application/json')) return 'a write takes application/json'
+  // A form on another site can post text without asking first; it can post neither of these.
+  const takes = isUpload(req) ? 'application/octet-stream' : 'application/json'
+  if (!req.headers.get('content-type')?.startsWith(takes)) return `a write takes ${takes}`
   return undefined
 }
 
@@ -177,6 +184,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     }
   }
   const unlisten = page.listen(tell)
+  pruneWebFiles()
   const noting = setInterval(noteConversations, NOTE_CONVERSATIONS_MS)
   const turns = new Map<string, number>()
   let starting = '', mainDown = false
@@ -203,7 +211,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const pendingIn = (thread: string) => posted.get(thread) ?? posted.set(thread, new Map()).get(thread)!
   /** The page's key for each message it sent, by the message's id. */
   const keys = new Map<string, string>()
-  page.setChatReader(thread => deps.chat(thread, pendingIn(thread)))
+  const chatIn = (thread: string): ChatResponse => { const read = deps.chat(thread, pendingIn(thread)); return { ...read, messages: named(thread, read.messages) } }
+  page.setChatReader(chatIn)
   const spawns = new Map<string, ReturnType<typeof deps.spawn>>()
   const unheard = 'hydra is not taking messages: no web operator, or [gateways.web] is off'
 
@@ -223,6 +232,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (stranger && door && route === 'GET /') return new Response('<!doctype html><meta name="viewport" content="width=device-width"><p>This hydra isn\'t yours.</p>', { status: 403, headers: { 'content-type': 'text/html; charset=utf-8' } })
     const why = stranger ?? crossSite(req)
     if (why) return refuse(403, why)
+    // Only a file may be larger; a body that does not say its size is not read.
+    if (req.method !== 'GET' && !isUpload(req) && !(Number(req.headers.get('content-length') ?? NaN) <= MAX_BODY_BYTES)) return refuse(413, 'it is too long')
     // No other site may frame the page and steal clicks.
     if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "frame-ancestors 'none'" } })
     if (route === 'GET /manifest.webmanifest') return new Response(MANIFEST, { headers: { 'content-type': 'application/manifest+json' } })
@@ -275,22 +286,31 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       const why = await typeKeys(typing[1]!, body)
       return why === undefined ? Response.json({}) : refuse(409, why)
     }
+    const file = /^GET \/api\/chats\/([^/]+)\/files\/([^/]+)\/(\d+)$/.exec(route)
+    if (file) return deps.isThreadId(file[1]!) && fileResponse(file[1]!, file[2]!, Number(file[3])) || refuse(404, 'no such file')
+    if (req.method === 'POST' && isUpload(req)) {
+      const thread = UPLOAD.exec(new URL(req.url).pathname)![1]!
+      if (!deps.isThreadId(thread)) return refuse(404, `${thread} is not a chat`)
+      if (!deps.takes(thread, page.operator())) return refuse(409, unheard)
+      pruneWebFiles()
+      return Response.json({ id: saveWaiting(new URL(req.url).searchParams.get('name') ?? '', new Uint8Array(await req.arrayBuffer())) })
+    }
     const chat = /^(GET|POST) \/api\/chats\/([^/]+)(\/messages)?$/.exec(route)
     if (!chat || (chat[1] === 'POST') !== !!chat[3]) return refuse(404, 'no such path')
     const thread = chat[2]!
     if (!deps.isThreadId(thread)) return refuse(404, `${thread} is not a chat`)
     if (chat[1] === 'GET') {
-      const read = deps.chat(thread, pendingIn(thread))
+      const read = chatIn(thread)
       return Response.json({ ...read, messages: read.messages.map(m => keys.has(m.id) ? { ...m, key: keys.get(m.id) } : m) })
     }
-    const body = await fields(req, 'key', 'text')
-    if (!body) return refuse(400, 'send {"key": "...", "text": "..."}')
+    const body = await postRequest(req)
+    if (!body) return refuse(400, 'send {"key": "...", "text": "..."}, and "files" for any')
     const key = `${thread} ${body.key}`
     // Nothing is awaited between the read and the write, so two sends of one key cannot both pass.
     let answer = sent.get(key)
     if (!answer) {
       // One at a time, so they go in order. Its own key: the revive takes the thread's lock.
-      answer = withTargetLock(`web-send ${thread}`, () => deliver(thread, body.key, body.text))
+      answer = withTargetLock(`web-send ${thread}`, () => deliver(thread, body.key, body.text, body.files))
       sent.set(key, answer)
     }
     const outcome = await answer
@@ -299,12 +319,13 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     return refuse(409, outcome.refused)
   }
 
-  async function deliver(thread: string, key: string, text: string): Promise<{ id: string } | { refused: string }> {
+  async function deliver(thread: string, key: string, text: string, ids: readonly string[]): Promise<{ id: string } | { refused: string }> {
     try {
       if (!deps.takes(thread, page.operator())) return { refused: unheard }
+      if (!areWaiting(ids)) return { refused: 'a file is no longer here: it was sent already, or attached over 30 days ago' }
       const refused = await deps.revive(thread, page.operator(), text)
       if (refused !== undefined) return { refused }
-      const id = page.post(thread, text, key)
+      const id = page.post(thread, text, key, ids)
       keys.set(id, key)
       pendingIn(thread).set(id, { id, at: nowDate().toISOString(), from: { who: 'operator' }, text, files: [] })
       return { id }
@@ -319,7 +340,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     port,
     // Off, so an error never answers with a page that shows source code.
     development: false,
-    maxRequestBodySize: MAX_BODY_BYTES,
+    maxRequestBodySize: MAX_ATTACHMENT_BYTES,
     fetch(req, server) {
       // An event stream is quiet for as long as nothing happens.
       server.timeout(req, 0)

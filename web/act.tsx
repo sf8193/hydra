@@ -37,7 +37,7 @@ export function Unsent({ outbox, nameOf, retry, dismiss }: {
   retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void
 }) {
   return <>{outbox.filter(o => o.state === 'failed' || o.state === 'unsure').map(o => <div key={o.key} class="unsent sm failed" role="alert">
-    <span class="sent">To {nameOf(o.thread)}: {o.text}</span>
+    <span class="sent">To {nameOf(o.thread)}: {[o.text, ...o.files?.map(f => f.name) ?? []].filter(Boolean).join(', ')}</span>
     <span>{o.state === 'failed' ? `Not sent: ${o.error}` : "Couldn't confirm it was sent."}</span>
     {!o.command && <button class="btn" onClick={() => retry(o)}>Try again</button>}<button class="btn" onClick={() => dismiss(o)}>Dismiss</button>
   </div>)}</>
