@@ -47,6 +47,10 @@ describe('Later and mute', () => {
     // The guest still waits, so the block is not quiet.
     expect(board.quietIn(THREAD)).toBe(false)
   })
+  // Guards against a card with no need of its own reading as put off.
+  test('a chat with nothing on the board is not quiet', () => {
+    expect(boardOf(res([], later())).quietIn(THREAD)).toBe(false)
+  })
   // Guards against a muted session alerting, or one that waited through the mute never alerting.
   test('mute holds the alert until its time', () => {
     const { waiting } = boardOf(res(['Merge?'], { later: {}, muted: {} }))

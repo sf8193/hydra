@@ -46,7 +46,11 @@ export function boardOf(res: BoardResponse) {
     rows: (folded: ReadonlySet<string>) => rows(res.board, folded, starting).map(quieted),
     laterIn,
     /** Everything waiting in the chat is put off, so its block may read as quiet. */
-    quietIn: (thread: string): boolean => needsIn(thread).every(w => w.asks.every(a => held(w).includes(a))),
+    quietIn: (thread: string): boolean => {
+      // A chat whose card is listed under another's line has no need of its own, and nothing put off.
+      const mine = needsIn(thread)
+      return mine.length > 0 && mine.every(w => w.asks.every(a => held(w).includes(a)))
+    },
     puttableIn: (thread: string): string[] => needsIn(thread).flatMap(puttable),
     putOff: (thread: string, question: string): boolean => needsIn(thread).some(w => held(w).includes(question)),
     mutedIn: (thread: string): number | null | undefined => muted[thread],
