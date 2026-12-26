@@ -82,7 +82,7 @@ export function endedTurns(seen: Map<string, number>): string[] {
     ...[...registry.values()].map(s => ({ key: s.sessionId, engine: s.engine, tmuxName: s.tmuxName, thread: routeThreadId(s) ?? s.threadId })),
   ]
   return running.flatMap(({ key, engine, tmuxName, thread }) => {
-    const at = resolveEngine(engine).turnEndedAt?.({ tmuxName })
+    const at = resolveEngine(engine).turnEndedAt?.({ tmuxName, sessionId: key })
     const before = seen.get(key)
     if (at === undefined) {
       if (before === undefined) seen.set(key, 0)

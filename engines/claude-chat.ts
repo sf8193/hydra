@@ -67,6 +67,13 @@ function received(line: Line, got: ReturnType<typeof delivery>): { message: Chat
   return { message: { id, at, from, text: files.length && body === '(attachment)' ? '' : body, files }, chat: meta.chat_id, person }
 }
 
+/** A message hydra pasted into a session that has no channel: the same envelope, read the same way. */
+export function pasted(raw: string, id: string, at: string): ReturnType<typeof received> {
+  if (!raw.startsWith('<channel source="hydra"')) return null
+  const head = HEADER.exec(raw)
+  return head && received({ uuid: id, timestamp: at }, { meta: attributes(head[1]!), raw, head: head[0] })
+}
+
 const textOf = (content: unknown): string =>
   typeof content === 'string' ? content : Array.isArray(content) ? content.map((b: Block) => b?.text ?? '').join('') : ''
 
