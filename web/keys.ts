@@ -31,7 +31,8 @@ export function typed(e: Pressed): { text: string } | { key: KeyName } | undefin
  * everything waiting and nothing is sent again by itself: a late key on a changed screen can do harm.
  */
 function queue(path: string) {
-  let waiting: { req: KeysRequest; joins: boolean }[] = [], out = false, halted = false, quietFrom = 0
+  /** `quietFrom`: when a failure, or a typed key dropped since, began the hold; 0 with none. */
+  let waiting: { req: KeysRequest; joins: boolean }[] = [], out = false, quietFrom = 0
   const watchers = new Set<() => void>()
   const next = () => {
     const first = out ? undefined : waiting.shift()
@@ -42,7 +43,6 @@ function queue(path: string) {
     void call(path, first.req, ctl.signal)
       .then(() => { keys.lost = undefined }, (err: Error) => {
         waiting = []
-        halted = true
         quietFrom = nowMs()
         // Hydra's own words, which say whether the keys went in; with no answer, nobody knows.
         keys.lost = err instanceof Refused ? err.message : 'The keys may not have gone in; look at the screen.'
@@ -50,14 +50,13 @@ function queue(path: string) {
       .finally(() => { clearTimeout(late); out = false; watchers.forEach(told => told()); next() })
   }
   const keys = {
-    /** Why the last keys did not go in; it stays until some do. */
+    /** Why the last keys did not, or may not have, gone in; it stays until some do. */
     lost: undefined as string | undefined,
     /** The operator acted on purpose (a click, a paste): keys go in again. */
-    resume: () => { halted = false },
-    /** A key or a button. `joins`: typed characters, which may share a request. */
-    press: (req: KeysRequest, joins = false) => {
-      if (halted && nowMs() - quietFrom < PAUSE_MS) { quietFrom = nowMs(); return }
-      halted = false
+    resume: () => { quietFrom = 0 },
+    /** A key or a button. `joins`: typed characters, which may share a request. A tap is on purpose, so a dropped one adds no wait. */
+    press: (req: KeysRequest, joins = false, tap = false) => {
+      if (nowMs() - quietFrom < PAUSE_MS) { if (!tap) quietFrom = nowMs(); return }
       const last = waiting.at(-1)
       if (joins && last?.joins && last.req.session === req.session && 'text' in last.req && 'text' in req) last.req = { ...last.req, text: last.req.text + req.text }
       else waiting.push({ req, joins })

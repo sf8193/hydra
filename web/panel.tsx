@@ -84,8 +84,8 @@ function Summary({ path, board, kids, open }: { path: string; board: unknown; ki
 }
 
 /**
- * The screen, asked for only while it is on screen and the page is visible, and never again before the last answer. While it has focus, what
- * is typed goes to the session it shows.
+ * The screen, asked for only while it is on screen and the page is visible, and never again before the last answer. What is typed while it
+ * has focus, or tapped under it on a phone, goes to the session it shows.
  */
 function Terminal({ path, name, phone }: { path: string; name: string; phone: boolean }) {
   const [screen, setScreen] = useState<ScreenResponse>()
@@ -171,6 +171,8 @@ function Terminal({ path, name, phone }: { path: string; name: string; phone: bo
           e.currentTarget.focus({ preventScroll: true })
         }}
         onKeyDown={e => {
+          // Select all means the terminal here: the whole page selected would take the next paste.
+          if ((e.metaKey || e.ctrlKey) && e.key === 'a') { e.preventDefault(); getSelection()?.selectAllChildren(e.currentTarget); return }
           const what = phone ? undefined : typed(e)
           if (!what) return
           e.preventDefault()
@@ -188,7 +190,7 @@ function Terminal({ path, name, phone }: { path: string; name: string; phone: bo
       </pre>}
     </div>
     {phone && screen && <div class="keys" role="group" aria-label={`Keys for ${name}'s terminal`}>
-      {BUTTONS.map(([key, label]) => <button key={key} class="btn" aria-label={key} onClick={() => keys.press({ session: screen.session, key })}>{label}</button>)}
+      {BUTTONS.map(([key, label]) => <button key={key} class="btn" aria-label={key} onClick={() => keys.press({ session: screen.session, key }, false, true)}>{label}</button>)}
     </div>}
   </>
 }

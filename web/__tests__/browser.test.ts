@@ -676,6 +676,8 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await js(`navigator.clipboard.writeText('two\\nlines')`)
     await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'v', windowsVirtualKeyCode: 86, modifiers: 4, commands: ['paste'] })
     expect(await arrived()).toBe('two\nlines')
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', windowsVirtualKeyCode: 65, modifiers: 4, commands: ['selectAll'] })
+    expect(await js(`${term}.contains(getSelection().anchorNode)`)).toBe(true)
   }, 20_000)
 
   // Guards: keys carrying over to the session that took this one's place.
@@ -705,6 +707,17 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await js(`[...document.querySelectorAll('.keys button')].every(b => b.getBoundingClientRect().bottom <= innerHeight && b.getBoundingClientRect().height >= 44)`)).toBe(true)
     for (const k of ['Down', 'Enter']) await click(`.keys button[aria-label="${k}"]`)
     expect(await arrived()).toBe('<Down><Enter>')
+    // Refused: a tap at once is dropped, and one a second after the refusal goes in, however recent the last tap.
+    fake.typedKeys.length = 0
+    await make('fail')
+    const tap = () => click('.keys button[aria-label="Down"]')
+    await tap()
+    await until(`!!${panel}.querySelector('[role=alert]')`)
+    await Bun.sleep(500)
+    await tap()
+    await Bun.sleep(700)
+    await tap()
+    expect(await arrived()).toBe('<Down>')
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
   }, 30_000)
 })
