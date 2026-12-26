@@ -4,6 +4,7 @@ import { useEffect, useState } from 'preact/hooks'
 import type { ComponentChildren } from 'preact'
 import type { HomeBoard } from '../shared/home-board.js'
 import type { EndedResponse } from '../shared/web-api.js'
+import { Go } from './act.js'
 import { PrLinks } from './links.js'
 import { doing, type Row, type Waiting } from './tree.js'
 import { ago } from './age.js'
@@ -70,9 +71,9 @@ export function Home({ alerts, unsent, rows, every, rowless, unread, open, fold,
   return <div class="page home">
     <h1 class="vh">Home</h1>
     {alerts}
-    <input class="box" aria-label="Find a session, or type a task and press Enter to start a new one" placeholder="Find any session, or start a task"
+    <div class="go"><input class="box" enterkeyhint="go" aria-label="Find a session, or type a task and press Enter to start a new one" placeholder="Find any session, or start a task"
       value={task} readOnly={starting} onInput={e => { setTask(e.currentTarget.value); setError(undefined) }}
-      onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) void submit() }} />
+      onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) void submit() }} /><Go label="Start" text={task} run={() => void submit()} busy={starting} /></div>
     {unsent}
     <p role="status" class="sm mute">{starting ? 'Starting…' : ''}</p>
     {error && <p role="alert" class="failed">{error}</p>}

@@ -45,7 +45,8 @@
 .cols{flex:1;display:flex;min-height:0}
 .chat{flex:1 1 400px;display:flex;flex-direction:column}
 .chat.solo{flex:0 1 800px;margin:0 auto}
-.app .send{display:flex;gap:8px;padding:4px 28px 18px}
+.app .send{display:flex;align-items:flex-end;gap:8px;padding:4px 28px 18px}
+.go{display:flex;gap:8px}.go>input{flex:1;min-width:0}.app .go>.btn{height:auto}.home>.go>.btn{margin-bottom:14px}
 .app .send>input{flex:1}
 .work{flex:1.35 1 460px;display:flex;flex-direction:column}
 .ptabs{display:flex;gap:4px;padding:10px 28px 0;flex:none}

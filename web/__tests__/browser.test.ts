@@ -942,4 +942,34 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await Bun.sleep(1700)
     expect(read('otter')).toBe(n)
   }, 20_000)
+
+  // Guards: a phone with no way to send, or one whose Return sends half a message.
+  test('sends from a phone with a button, and Return there is a new line', async () => {
+    await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
+    try {
+      await fresh('#/s/web-pixel')
+      await until(`!!document.querySelector('.send textarea')`)
+      expect(await js(`!!document.querySelector('.send button')`)).toBe(false)
+      const before = fake.keys.length
+      await type('.send textarea', 'one')
+      const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', ...enter })
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...enter })
+      await cdp('Input.insertText', { text: 'two' })
+      await until(`document.querySelector('.send textarea').value === 'one\\ntwo'`)
+      expect(fake.keys.length).toBe(before)
+      await click('.send button', 'Send')
+      await until(`[...document.querySelectorAll('.m.mine')].at(-1)?.textContent.includes('two') && document.querySelector('.send textarea').value === ''`)
+      expect(fake.keys.length).toBe(before + 1)
+      await js(`location.hash = '#/home'`)
+      await until(`!!document.querySelector('.home .box')`)
+      await type('.home .box', 'count the geese')
+      await click('.home .go button', 'Start')
+      await until(`location.hash.startsWith('#/s/')`)
+    } finally {
+      await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    }
+  }, 20_000)
 })

@@ -2,10 +2,14 @@
 
 import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { Go } from './act.js'
 import { markdown } from './markdown.js'
 import { useNewLine } from './seen.js'
 import { timeline, unshown, type Chat, type Entry, type Outgoing } from './store.js'
 import { Work } from './work.js'
+
+/** On a phone Return is a new line and the button sends: iOS holds Shift by itself where a sentence starts, so Return would do either. */
+const touch = () => matchMedia('(pointer: coarse)').matches
 
 /** How far from the end still counts as reading the end. */
 export const AT_END_PX = 40
@@ -114,7 +118,8 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
     <div class="send">
       <textarea rows={Math.min(6, draft.split('\n').length)} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
         onInput={e => setDraft(e.currentTarget.value)}
-        onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit() } }} />
+        onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch()) { e.preventDefault(); submit() } }} />
+      <Go label="Send" text={draft} run={submit} />
     </div>
   </div>
 }
