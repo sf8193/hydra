@@ -41,8 +41,8 @@ function linesOf(board: HomeBoard, s: BoardSession): Line[] {
   // Listed under another session's line (it is that one's builder): that line asks it, once.
   if (board.onYou?.needs.some(n => n.folded?.some(f => isOf(f, s)))) return []
   const own = s.progress?.self
-  const said = s.progress?.overview?.groups.find(g => g.kind === 'you')?.items[0]?.move ?? (own?.holder === 'you' ? own.move : undefined)
-  return said ? [{ text: said }] : s.holds || s.status.state === 'needs_you' ? [{ text: 'Needs you', state: true }] : []
+  const said = s.progress?.overview?.groups.find(g => g.kind === 'you')?.items[0] ?? (own?.holder === 'you' ? own : undefined)
+  return said ? [{ text: said.move, state: said.state }] : s.holds || s.status.state === 'needs_you' ? [{ text: 'Needs you', state: true }] : []
 }
 const summary = (asks: string[]): string | undefined => asks.length > 1 ? `${asks[0]} (+${asks.length - 1} more)` : asks[0]
 

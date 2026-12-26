@@ -9,6 +9,7 @@ import { itemAskKey } from '../../shared/home-board.js'
 import { occupied } from '../../sessions/occupancy.js'
 import { occupancy } from '../../sessions/session-reachability.js'
 import type { HomeStatus } from '../../shared/home-board.js'
+import { waiting } from '../../web/tree.js'
 
 process.stderr.write = (() => true) as any
 const now = Date.now()
@@ -165,6 +166,20 @@ describe('an item that sends no holder follows its builder\'s effective turn', (
     const board = await boardOf([owner, b1], s => s === b1 ? 'login_required' : 'working')
     expect(board.onYou!.needs.filter(n => n.text === 'Send /login')).toHaveLength(1)
     expect(headline(board, 'b1')).toMatch(/^0 on you/)
+  })
+
+  // Guards: a message typed on the web under hydra's own "Send /login" taken for the answer to a question, and refused once the login is done.
+  test('a builder\'s status is hydra\'s line, not a question, on its own row and on the item that follows it', async () => {
+    const owner = ownerOf([follow('T-1', 'b1')])
+    const b1 = mk('bt-b1', 'b1', { parentId: 'bt-o', progress: progress({ holder: 'me' }) })
+    const answers = async (status: HomeStatus) => {
+      const { rows } = await dashboardTest!.rowsOf([owner, b1], 50, new Map(), async s => ({ status: s.sessionId === 'bt-b1' ? status : 'working', actionable: false, oauthUrl: null }))
+      return waiting(dashboardTest!.buildBoard(rows, 0, [], { at: now, nests: true, fits: () => true })).map(w => [w.name, w.asks.at(-1), w.answers])
+    }
+    expect(await answers('login_required')).toEqual([['owner', 'Send /login', []], ['b1', 'Send /login', []]])
+    // Its own word is still a question.
+    Object.assign(b1.progress!, { holder: 'you', next: 'which clock?' })
+    expect(await answers('working')).toContainEqual(['owner', 'which clock?', ['which clock?']])
   })
 
   test('what an item says of a builder\'s turn is not said again under its chip or in the line of the other builders', async () => {
