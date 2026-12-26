@@ -1,5 +1,5 @@
-// What the operator decided, put together when asked. A question a session asked and what was typed back: the progress log says
-// which and when, the chat holds the words. A decision card, where one was posted, also holds the session's guess and its rule.
+// What the operator was asked and wrote back, put together when asked: the progress log's answered lines say what was asked and
+// when, the chat holds the words. A decision card, where one was posted, also holds the session's guess and its rule.
 
 import { basename } from 'path'
 import { readDayFiles } from '../infra/day-reads.js'
@@ -12,79 +12,68 @@ import type { ChatMessage } from '../shared/chat-entry.js'
 import { parseProgressEntry, progressLogDir, type ProgressEntry } from '../shared/progress-log.js'
 import type { DecisionsResponse } from '../shared/web-api.js'
 
-/** The most decisions the page shows: each one's chat is read. */
+/** The most answers read from chats: each one's chat is read whole. */
 const SHOWN = 40
-/** The log's time of an answer and the message's own time come from different clocks of the same moment. */
-const SAME_MOMENT_MS = 10_000
-
-type Call = DecisionsResponse['calls'][number]
-type Asked = { session: string; thread: string; question: string; from: number; to: number }
-
-/** Each "needs you" turn that asked a question or a choice and the operator ended by writing, newest first. */
-function answered(entries: readonly ProgressEntry[]): Asked[] {
-  const standing = new Map<string, { next?: string; since: number }>()
-  const out: Asked[] = []
-  for (const e of entries) {
-    if (!e.turn) continue
-    const was = standing.get(e.session_id), at = Date.parse(e.ts)
-    if (e.answered) {
-      // "Awaiting instructions" asks nothing, so what was typed next decided nothing.
-      if (was?.next && readsAsChoice(was.next)) out.push({ session: e.session, thread: e.thread_id, question: was.next, from: was.since, to: at })
-      // The same words asked again are not logged as a new move, so they stand.
-      standing.set(e.session_id, { next: was?.next, since: at })
-    } else standing.set(e.session_id, { next: typeof e.move?.to === 'string' ? e.move.to : was?.next, since: at })
-  }
-  return out.reverse()
-}
-
 /** How long a log may lag behind the answer it will hold. */
 const LOG_LAG_MS = 60_000
 
-/** `found`: each answer's words once read ('' for none), since reading a chat reads its logs whole. */
-export function decisionsFrom(entries: readonly ProgressEntry[], cards: Entry[], chat: (thread: string) => readonly ChatMessage[], found = new Map<string, string>()): DecisionsResponse {
+type Call = DecisionsResponse['calls'][number]
+/** An answer's words as the chat holds them; null when it has none. */
+type Said = { id: string; text: string } | null
+
+/** Each answered line whose ask was a question or a choice, newest first. "Awaiting instructions" asks nothing. */
+const answered = (entries: readonly ProgressEntry[]) => entries.flatMap(e => {
+  const question = e.asks?.filter(readsAsChoice).join('\n')
+  return question ? [{ session: e.session, thread: e.thread_id, question, from: e.since ?? 0, to: Date.parse(e.ts) }] : []
+}).reverse().slice(0, SHOWN)
+
+/** `found`: each answer's words once read, since reading a chat reads its logs whole. */
+export async function decisionsFrom(entries: readonly ProgressEntry[], cards: Entry[], chat: (thread: string) => readonly ChatMessage[], found = new Map<string, Said>()): Promise<DecisionsResponse> {
   const calls: Call[] = []
   const rules = new Map<string, DecisionsResponse['rules'][number]>()
+  /** The messages a card already shows, with more. */
+  const carded = new Set<string>()
   for (const d of cards) {
     if (d.event !== 'asked' && d.event !== 'acted') continue
-    if (d.rule !== undefined) {
-      const text = d.ruleLine ?? d.rule, seen = rules.get(text)
-      rules.set(text, { text, ...(d.ruleFile && { file: basename(d.ruleFile) }), uses: (seen?.uses ?? 0) + 1 })
-    }
     const answer = d.event === 'asked' ? answerOf(cards, d.id) : undefined
+    // Acted on: an act inside its rule, or an answered ask, with the rule found in a rules file.
+    if (d.ruleLine && (d.event === 'acted' ? !d.breach : answer)) {
+      rules.set(d.ruleLine, { text: d.ruleLine, ...(d.ruleFile && { file: basename(d.ruleFile) }), uses: (rules.get(d.ruleLine)?.uses ?? 0) + 1 })
+    }
     if (d.event !== 'asked' || !answer) continue
+    if ('operatorMessageId' in answer.evidence) carded.add(answer.evidence.operatorMessageId)
     calls.push({
       id: d.id, thread: d.thread, session: d.session, emoji: emojiOfName(d.session), question: d.question, at: answer.evidence.at,
       answer: answer.choice === NONE ? answer.evidence.text : d.options[LETTERS.indexOf(answer.choice)] ?? answer.evidence.text,
       hit: guessHeld(cards, d),
     })
   }
-  const carded = [...calls]
   const chats = new Map<string, readonly ChatMessage[]>()
   for (const a of answered(entries)) {
-    if (calls.length >= SHOWN + carded.length) break
-    // The card already says it, and says more.
-    if (carded.some(c => c.thread === a.thread && Math.abs(Date.parse(c.at) - a.to) < SAME_MOMENT_MS)) continue
     const id = `${a.thread} ${a.to}`
-    let text = found.get(id)
-    if (text === undefined) {
-      const messages = chats.get(a.thread) ?? chats.set(a.thread, chat(a.thread)).get(a.thread)!
-      text = messages.findLast(m => {
-        const at = Date.parse(m.at)
-        return m.from.who === 'operator' && at >= a.from - SAME_MOMENT_MS && at <= a.to + SAME_MOMENT_MS
-      })?.text ?? ''
-      if (text || nowMs() - a.to > LOG_LAG_MS) found.set(id, text)
+    let said = found.get(id)
+    if (said === undefined) {
+      if (!chats.has(a.thread)) {
+        chats.set(a.thread, chat(a.thread))
+        // A read is synchronous and can be large: let the daemon answer others between two.
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      // The message that ended the turn: the last one sent before hydra marked it, never a later one.
+      const last = chats.get(a.thread)!.findLast(m => m.from.who === 'operator' && Date.parse(m.at) >= a.from && Date.parse(m.at) <= a.to)
+      said = last?.text ? { id: last.id, text: last.text } : null
+      if (said || nowMs() - a.to > LOG_LAG_MS) found.set(id, said)
     }
     // With no words to show (the log is gone, or the answer was only files), it is left out rather than guessed.
-    if (!text) continue
-    calls.push({ id, thread: a.thread, session: a.session, emoji: emojiOfName(a.session), question: a.question, answer: text, at: new Date(a.to).toISOString() })
+    if (!said || carded.has(said.id)) continue
+    calls.push({ id, thread: a.thread, session: a.session, emoji: emojiOfName(a.session), question: a.question, answer: said.text, at: new Date(a.to).toISOString() })
   }
   return { calls: calls.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, SHOWN), rules: [...rules.values()].sort((a, b) => b.uses - a.uses) }
 }
 
 // ponytail: kept until restart, one short string per answer; the first read after one still reads each chat.
-const found = new Map<string, string>()
+const found = new Map<string, Said>()
 
-export function decisionsOf(chat: (thread: string) => readonly ChatMessage[]): DecisionsResponse {
-  const entries = readDayFiles(progressLogDir(STATE_DIR), undefined, parseProgressEntry, e => !!e.turn, undefined)
+export function decisionsOf(chat: (thread: string) => readonly ChatMessage[]): Promise<DecisionsResponse> {
+  const entries = readDayFiles(progressLogDir(STATE_DIR), undefined, parseProgressEntry, e => !!e.asks, undefined)
   return decisionsFrom(entries, readLog(STATE_DIR), chat, found)
 }

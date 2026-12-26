@@ -237,7 +237,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /api/fleet') return Response.json(fleetNow())
     if (route === 'GET /api/since') { const q = new URL(req.url).searchParams; return Response.json(changesSince(Number(q.get('from') || NaN))) }
     if (route === 'GET /api/ended') return Response.json(deps.ended(new URL(req.url).searchParams.get('q') ?? ''))
-    if (route === 'GET /api/decisions') return Response.json(deps.decisions())
+    if (route === 'GET /api/decisions') return Response.json(await deps.decisions())
     const fix = /^POST \/api\/sessions\/([^/]+)\/fix$/.exec(route)
     if (fix) {
       const body = await fields(req, 'shown')
