@@ -1,9 +1,8 @@
 // A start that replaces a crashed session kills its record before the launch runs. A launch that fails must leave the crash on Home.
-import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, expect, spyOn, test } from 'bun:test'
 import { fixSession } from '../../app/home-actions.js'
 import { autoRecoverAfterBoot } from '../../app/recovery.js'
-import { doSpawnSession } from '../../app/session-lifecycle.js'
-import { WebGateway } from '../../gateways/web.js'
+import { doSpawnSession, HEALTH_TIMEOUT_MS, killSession } from '../../app/session-lifecycle.js'
 import { gateway } from '../../infra/config.js'
 import { _resetBackoff } from '../../infra/recovery-backoff.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -15,16 +14,15 @@ import './arm-gate.js'
 
 process.stderr.write = (() => true) as any
 
-let launches = false, attempts = 0
+let launches = false, attempts = 0, resume: { kind: 'await-bridge'; resumeFrom: string } | null = null
 const fakeClaude = {
   provider: 'claude', channel: 'bridge',
   launch: async () => { attempts++; if (!launches) throw new Error('no launch'); return { provider: 'claude', model: 'm', identity: { claudeSessionId: 'c2' } } },
   stop: async () => ({ status: 'stopped' }), liveness: () => 'dead', surface: () => null, isConnected: () => false,
-  recoveryPlan: () => ({ generic: true, resume: null, fork: null }),
+  recoveryPlan: () => ({ generic: true, resume, fork: null }),
 }
 const orig: Record<string, any> = {}
 const fakes = {
-  homeDrawing: new WebGateway('/dev/null').homeDrawing,   // web's own: each crash has its line to restart it from
   send: async (c: string) => ({ id: 'm', channelId: c }), fetchChannel: async (id: string) => ({ isThread: true, isDM: false, parentId: '1563248896690626651', id }),
   getThreadUrl: async () => '', threadExists: async () => true, createThread: async () => ({ id: '1573000000000000199' }),
 }
@@ -73,6 +71,24 @@ test('a Restart whose launch fails leaves the crash on Home, and the next one ca
   launches = true
   expect(await fixSession(id, 'crashed', 'sam')).toBeUndefined()
   expect(crashed(threadId)).toEqual([])
+})
+
+// Guards: the same loss when the resumed process dies before it connects, and the fresh start after it fails: the last end on record was hydra's own.
+test('a resume that dies before it connects, with nothing started after it, leaves a crash on Home', async () => {
+  const { id, threadId } = crash()
+  resume = { kind: 'await-bridge', resumeFrom: 'c1' }
+  threadRegistry.get(threadId)!.sessionHistory[0]!.claudeSessionId = 'c1'
+  const launch = spyOn(fakeClaude, 'launch').mockImplementationOnce(async () => ({ provider: 'claude', model: 'm', identity: { claudeSessionId: 'c1' } }))
+  const real = globalThis.setTimeout
+  const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => real(fn, ms === HEALTH_TIMEOUT_MS ? 0 : ms)) as typeof setTimeout)
+  try {
+    expect(await fixSession(id, 'crashed', 'sam')).toContain('no launch')
+    expect(launch).toHaveBeenCalledTimes(2)
+    expect(crashed(threadId)).toHaveLength(1)
+    // Ended on purpose, the restored record takes the later attempt's crash with it.
+    await killSession(registry.get(id)!, 'killed', { ended: 'killed' })
+    expect(crashed(threadId)).toEqual([])
+  } finally { timers.mockRestore(); launch.mockRestore(); resume = null }
 })
 
 // Guards: the same loss from boot recovery, where nobody is watching.

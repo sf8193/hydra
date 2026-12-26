@@ -26,8 +26,7 @@ export type GatewayProfile = {
    */
   stateDir?: string
   /**
-   * Its daemon is made to run beside another platform's, perhaps with a `hydra` command of its own: a command that names no platform means the
-   * other one while that runs, and a restart keeps the PATH the daemon was started with.
+   * Its daemon is made to run beside another platform's: a command that names no platform means the other one while that runs.
    */
   besideAnother?: true
   /**

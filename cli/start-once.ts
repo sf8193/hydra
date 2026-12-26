@@ -6,8 +6,8 @@ import { nowMs } from '../shared/clock.js'
 /** A start that ended without letting go of the lock (it exits on an error) holds it no longer than this. */
 const START_LOCK_MS = 60_000
 /**
- * Two ticks (the timer's, and the web page's Restart) can run at once. The second waits, then finds main up: starting it again would end
- * a main that already has the messages that waited for it.
+ * Two ticks (the timer's, and the web page's Restart), or a tick and `hydra up`, can run at once. The second waits, then finds main up:
+ * starting it again would end a main that already has the messages that waited for it.
  */
 export async function startOnce(lock: string, up: () => boolean, start: () => Promise<void>): Promise<void> {
   for (;;) {

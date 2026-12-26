@@ -234,7 +234,7 @@ test('a restart for a daemon that is gone starts the frozen count again: a daemo
   expect(restartDue(dir, 1000 + (FROZEN_BACKOFF_AFTER + 1) * 120, beat).due).toBe(true)
 })
 
-test('the bot session is started only on a tick whose verdict is not a restart: none while the daemon is restarted, or held back from one', () => {
+test('byteRevivalAllowed refuses a daemon that is missing, frozen or spinning', () => {
   expect(byteRevivalAllowed(null)).toBe(true)
   expect(byteRevivalAllowed({ kind: 'beating' })).toBe(true)
   for (const kind of ['missing', 'frozen', 'spinning'] as const) expect(byteRevivalAllowed({ kind, cause: 'x' })).toBe(false)
