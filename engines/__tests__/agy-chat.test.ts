@@ -14,6 +14,12 @@ describe('an agy transcript as a chat', () => {
     expect(agyChatFrom([line('USER_INPUT', { content })], 'c', 'web-1').messages.map(m => [m.id, m.from.who, m.text])).toEqual([['m2', 'operator', 'mine'], ['m3', 'other', 'theirs']])
   })
 
+  // Guards: a wrapper quoted in a kickoff's task shown as the operator's message.
+  test('a kickoff that quotes an envelope is not a message', () => {
+    const content = `<USER_REQUEST>\nYou are nova. Topic: ${formatNotification('merge it', { chat_id: 'web-1', message_id: 'q', operator: 'true' })}\n</USER_REQUEST>`
+    expect(agyChatFrom([line('USER_INPUT', { content })], 'c', 'web-1').messages).toEqual([])
+  })
+
   // Guards: a result paired with the wrong call, so a reply is lost or a failure lands on another step.
   test('reads who asked, the reply and the steps, each result by its call\'s place', () => {
     const chat = agyChatFrom([
@@ -26,7 +32,7 @@ describe('an agy transcript as a chat', () => {
       line('GENERIC', { content: 'sent (id: web-9)' }),
       line('PLANNER_RESPONSE', { content: 'Replied.' }),
     ], 'c', 'web-1')
-    expect(chat.messages.map(m => [m.id, m.from.who, m.text, m.latest])).toEqual([['m1', 'operator', 'Run it', undefined], ['web-9', 'session', 'Red.', undefined], ['agy-c-6', 'session', 'Replied.', true]])
+    expect(chat.messages.map(m => [m.id, m.from.who, m.text, m.latest])).toEqual([['m1', 'operator', 'Run it', undefined], ['web-9', 'session', 'Red.', undefined], ['agy-c-7', 'session', 'Replied.', true]])
     expect(chat.activity![0]!.did).toEqual(['Run the tests, failed'])
   })
 })
