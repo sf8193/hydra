@@ -29,7 +29,7 @@ export type BoardResponse = {
 }
 /** POST /api/sessions */
 /** `key` is the page's own: the same key again starts nothing and answers as the first did. */
-export type SpawnRequest = { topic: string; key: string }
+export type SpawnRequest = { topic: string; key: string; /** Ids of uploads sent to NEW_CHAT (web-files.ts). */ files?: string[] }
 export type SpawnResponse = { threadId: string }
 /** Why a turn ended on an error: out of `usageOf`'s usage until `resetsAt` where the engine says, or else its own words, cut short. */
 export type StopError = { usageOf: string; resetsAt?: string } | { words: string }

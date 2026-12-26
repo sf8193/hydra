@@ -105,8 +105,8 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const [restartAsked, setRestartAsked] = useState(false)
 
   const startNow = useStart(hydra)
-  const start = async (topic: string) => {
-    const got = await startNow(topic)
+  const start = async (topic: string, files?: string[]) => {
+    const got = await startNow(topic, files)
     if ('error' in got) return got.error
     loadBoard()
     go(chatScreen(got.thread))

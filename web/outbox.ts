@@ -153,17 +153,19 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
 /** Starts a session on a topic: its chat, or why it did not. A topic whose start got no answer keeps its key, so trying it again starts no second one. */
 export function useStart({ call }: Hydra) {
   const keys = useRef(new Map<string, string>())
-  return async (topic: string): Promise<{ thread: string } | { error: string }> => {
-    const key = keys.current.get(topic) ?? newKey()
-    keys.current.set(topic, key)
+  return async (topic: string, files: readonly string[] = []): Promise<{ thread: string } | { error: string }> => {
+    // The same words with other files are another start.
+    const asked = [topic, ...files].join('\n')
+    const key = keys.current.get(asked) ?? newKey()
+    keys.current.set(asked, key)
     try {
-      const { threadId } = await call<SpawnResponse>('/api/sessions', { topic, key })
-      keys.current.delete(topic)
+      const { threadId } = await call<SpawnResponse>('/api/sessions', { topic, key, ...(files.length > 0 && { files }) })
+      keys.current.delete(asked)
       return { thread: threadId }
     } catch (err) {
       if (!(err instanceof Refused)) return { error: "Couldn't confirm it started. Press Enter to try again." }
       // A refusal is the key's answer for good, so the next try takes a new one.
-      keys.current.delete(topic)
+      keys.current.delete(asked)
       return { error: err.message }
     }
   }

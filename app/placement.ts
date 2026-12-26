@@ -14,7 +14,8 @@ export const PENDING_BOUND_MS = 2 * 60_000
  * A session cannot start on another machine yet: its worktree, token, prompt, exit and log files, trust entry and plugin sync are written on the daemon's disk
  * (app/lifecycle/spawn-stages.ts, engines/claude-engine.ts, the launch's pipe-pane and capture-pane, and the death check that reads the exit and log files in
  * app/bridge-server.ts), and the tmux command `cd`s into a daemon path the other machine does not have. So placement offers `local` only and a continuation of a
- * session on another machine is refused. Each of those moves to the host (`put`, `worktree`, `runTask`) before either changes.
+ * session on another machine is refused. Each of those moves to the host (`put`, `worktree`, `runTask`) before either changes, and so do a Start box's files
+ * (app/home-actions.ts), saved to this machine's inbox.
  */
 
 /** One host as placement sees it. `freeRamMB` undefined: the host has not said. `sessions`: live records on it; `pending`: starts begun there that no snapshot shows yet. */

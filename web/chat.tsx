@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { nowDate, nowMs } from '../shared/clock.js'
 import { Go, wordsFor } from './act.js'
 import { useSuggest } from './suggest.js'
-import { Attach, dragsFiles, Files, HeldFiles, pasted, useHeld } from './files.js'
+import { Attach, Files, HeldFiles, takePasted, useDrop, useHeld } from './files.js'
 import { elsewhere, NO_REFS, type ChatRefs } from './chatrefs.js'
 import { Copy } from './copy.js'
 import { ForkHere } from './fork.js'
@@ -209,7 +209,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   }, [])
 
   const { held, unready, add, drop, clear } = useHeld(thread)
-  const [dropping, setDropping] = useState(false)
+  const dropped = useDrop(add)
   const submit = () => {
     if (unready || (!draft.trim() && !held.length)) return
     toEnd()
@@ -218,9 +218,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
     clear()
   }
 
-  return <div class={`chat${solo ? ' solo' : ''}${dropping ? ' dropping' : ''}`}
-    onDragOver={e => setDropping(dragsFiles(e))} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false) }}
-    onDrop={e => { setDropping(false); if (dragsFiles(e)) add(e.dataTransfer!.files) }}>
+  return <div class={`chat${solo ? ' solo' : ''}${dropped.over ? ' dropping' : ''}`} {...dropped.on}>
     <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0}
       // A picture's width is known only once it loads, and what stood beside it can then move below.
       onLoadCapture={follow}
@@ -263,7 +261,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
       <Attach add={add} />
       <textarea ref={box} rows={1} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
         onInput={e => setDraft(e.currentTarget.value)}
-        onPaste={e => { const files = pasted(e.clipboardData); if (files.length) { e.preventDefault(); add(files) } }}
+        onPaste={e => takePasted(e, add)}
         onKeyDown={e => { if (!suggest.key(e) && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch()) { e.preventDefault(); submit() } }} />
       <Go label="Send" ready={!!draft.trim() || held.length > 0} busy={unready} run={submit} />
     </div>

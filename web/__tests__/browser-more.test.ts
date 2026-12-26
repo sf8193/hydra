@@ -470,4 +470,18 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
   }, 20_000)
+
+  // Guards: a file pasted into Home's box not going with the session it starts; and a start of a file alone, which hydra can't make, sent anyway.
+  test('starts a session with a pasted file, once it has words', async () => {
+    await fresh('#/home')
+    await until(`!!document.querySelector('.home .box')`)
+    await js(`(() => { const d = new DataTransfer(); d.items.add(new File(['x'], 'button.txt')); document.querySelector('.home .box').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })) })()`)
+    await until(`document.querySelector('.go .btn')?.disabled === false`)
+    await click('.go .btn', 'Start')
+    await until(`document.querySelector('.home [role=alert]')?.textContent.includes('needs a task')`)
+    await js(`document.querySelector('.home .box').focus()`)
+    await cdp('Input.insertText', { text: 'why is this so big' })
+    await click('.go .btn', 'Start')
+    await until(`location.hash.startsWith('#/s/web-finch') && [...document.querySelectorAll('.m.mine a.file')].some(f => f.textContent === 'button.txt')`)
+  }, 20_000)
 })

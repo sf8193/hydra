@@ -271,7 +271,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         return new Response(new ReadableStream<string>({ start(c) { stream = c; streams.add(c); c.enqueue(': connected\n\n') }, cancel() { streams.delete(stream) } }), { headers: { 'content-type': 'text/event-stream' } })
       }
       if (route === 'POST /api/sessions') {
-        const { topic, key } = await req.json() as SpawnRequest
+        const { topic, key, files = [] } = await req.json() as SpawnRequest
         keys.push(key)
         const before = started.get(key)
         if (before) return Response.json({ threadId: before })
@@ -280,6 +280,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         sessions.push(s)
         threads.set(s.sessionId, `web-${s.name}`)
         started.set(key, `web-${s.name}`)
+        if (files.length) say(`web-${s.name}`, { ...message({ who: 'operator' }, topic), files: files.map(id => uploads.get(id)!.name) })
         emit({ type: 'board' })
         if (loseNext) { loseNext = false; return new Response('gateway timeout', { status: 504 }) }
         return Response.json({ threadId: `web-${s.name}` })

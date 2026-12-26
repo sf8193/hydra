@@ -1,6 +1,7 @@
 // The server behind the web page: the board, starting a session, writing to one, and live events. It listens on 127.0.0.1 only, on two
 // doors (web-door.ts says who comes in by each).
 
+import { MAX_FILES, NEW_CHAT } from '../shared/web-files.js'
 import { runPosts } from './protocol/run-posts.js'
 import type { PageLink } from '../gateways/gateway.js'
 import { gateway, DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
@@ -9,9 +10,9 @@ import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardResponse, ChatResponse, EndedResponse, PageEvent } from '../shared/web-api.js'
 import { CHAT_KEPT_DAYS, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
-import { named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
+import { areWaiting, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
 import { throughDoor, type RemoteDoor, type Visitor } from './web-door.js'
-import { fileResponse, postRequest, uploadTo } from './web-files.js'
+import { fileResponse, postRequest, uploadTo, isFileIds } from './web-files.js'
 import { homeBoardFor } from './dashboard.js'
 import { homeStatusAction } from '../infra/home-status.js'
 import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
@@ -173,6 +174,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const starts = oncePerKey<Awaited<ReturnType<typeof deps.spawn>>>(started => 'error' in started)
   // A press keeps its key until it is answered, so one repeated after a lost connection gets the fork already made.
   const forks = oncePerKey<Awaited<ReturnType<typeof deps.forkFrom>>>(forked => 'error' in forked)
+  /** The files of starts still running: they wait until one ends, and no second may take them. */
+  const taken = new Set<string>()
 
   async function answer(req: Request, who: Visitor): Promise<Response> {
     const { device, from } = who
@@ -225,7 +228,14 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       if (!body) return refuse(400, 'send {"key": "...", "topic": "..."}')
       const asked = startRequest(body.topic)
       if (typeof asked === 'string') return refuse(422, asked)
-      const started = await starts(body.key, () => deps.spawn(asked.topic, page.operator(), asked.picked))
+      const files = (body as Record<string, unknown>).files ?? []
+      if (!isFileIds(files)) return refuse(400, `"files" is up to ${MAX_FILES} ids of uploads`)
+      // Looked for inside the once: a repeat of a start that went gets its answer, though its files have moved.
+      const started = await starts(body.key, async () => {
+        if (!areWaiting(files) || files.some(f => taken.has(f))) return { error: 'a file is gone, or another start has it, which may have worked: check for it, or remove the file and attach it again' }
+        for (const f of files) taken.add(f)
+        try { return await deps.spawn(asked.topic, page.operator(), asked.picked, files) } finally { for (const f of files) taken.delete(f) }
+      })
       return 'error' in started ? refuse(422, started.error) : Response.json(started)
     }
     const fork = /^POST \/api\/chats\/([^/]+)\/fork$/.exec(route)
@@ -260,7 +270,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (file) return deps.isThreadId(file[1]!) && fileResponse(file[1]!, file[2]!, Number(file[3])) || refuse(404, 'no such file')
     const to = uploadTo(req)
     if (to) {
-      if (!deps.isThreadId(to)) return refuse(404, `${to} is not a chat`)
+      if (to !== NEW_CHAT && !deps.isThreadId(to)) return refuse(404, `${to} is not a chat`)
       pruneWebFiles()
       return Response.json({ id: saveWaiting(new URL(req.url).searchParams.get('name') ?? '', new Uint8Array(await req.arrayBuffer())) })
     }

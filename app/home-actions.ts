@@ -1,4 +1,7 @@
 import { registry, threadRegistry } from '../sessions/registry.js'
+import { attach, waitingFiles } from '../infra/web-files.js'
+import { attachmentStore } from './attachment-target.js'
+import { taskId } from './web-sessions.js'
 import type { Picked } from './spawn-models.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { safeSend } from '../infra/util.js'
@@ -63,8 +66,11 @@ export async function fixSession(sessionId: string, shown: string, user: string)
   return revived.ok ? undefined : revived.reason
 }
 
-/** The Home tab's "spawn" box: a topic, optionally `template [model]:` prefixed and `--codex` flagged, becomes a session. */
-export async function runHomeSpawnAction(topic: string, userId: string, picked?: Picked): Promise<{ threadId: string } | { error: string }> {
+/**
+ * The Home tab's "spawn" box: a topic, optionally `template [model]:` prefixed and `--codex` flagged, becomes a session.
+ * `files`: ids of uploads waiting, which it gets with its first prompt and its chat shows with the topic.
+ */
+export async function runHomeSpawnAction(topic: string, userId: string, picked?: Picked, files: readonly string[] = []): Promise<{ threadId: string } | { error: string }> {
   try {
     // A typed `spawn` form is what chat makes of it: its task is never read again for a template.
     let parsed = picked?.typed ? null : parseTemplateTopic(topic)
@@ -104,8 +110,13 @@ export async function runHomeSpawnAction(topic: string, userId: string, picked?:
       return { error: 'a session needs a topic' }
     }
 
+    const template = parsed ? buildTemplateSpawnOpts(parsed.templateName, parsed.template, modelOverride) : undefined
+    // In the first prompt, so it has them from its first turn; not in the topic, which names it.
+    const paths = files.length ? await attachmentStore(undefined)(waitingFiles(files)) : []
+    const promptPrefix = [template?.promptPrefix, paths.length && `[attachments: ${paths.join('; ')}] Attached to the request below: read them first.`].filter(Boolean).join('\n\n')
     const spawnOpts = {
-      ...(parsed && buildTemplateSpawnOpts(parsed.templateName, parsed.template, modelOverride)),
+      ...template,
+      ...(promptPrefix && { promptPrefix }),
       ...(engine && { engine }),
       // A typed `spawn` form's, as chat passes them.
       ...(picked?.model && { model: picked.model }),
@@ -114,6 +125,8 @@ export async function runHomeSpawnAction(topic: string, userId: string, picked?:
     }
 
     const result = await doSpawnSession(cleanTopic, undefined, undefined, spawnOpts)
+    // The session runs whatever becomes of this: a failure here must not ask for a second one.
+    try { attach(result.threadId, taskId(result.sessionId), files) } catch (err) { process.stderr.write(`daemon: home:spawn: the files of ${result.name} are not shown in its chat: ${err}\n`) }
 
     if (parsed) {
       const parts: string[] = [`**${parsed.templateName}** template`]
