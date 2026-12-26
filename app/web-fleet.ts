@@ -21,6 +21,7 @@ import { parseProgressEntry, progressDayFile, type ProgressEntry } from '../shar
 import { jobsFromSchedules } from '../shared/schedules.js'
 import { oneLine } from '../shared/untrusted-text.js'
 import { lanesOf, MAIN_EMOJI, type FleetResponse, type SinceResponse, type Watching } from '../shared/web-fleet.js'
+import { engineLimits } from '../sessions/engine-instances.js'
 import { currentUsage } from './usage-alerts.js'
 
 /** How far back a turn still held today is looked for. */
@@ -94,7 +95,7 @@ export function fleetNow(): FleetResponse {
   const coming = clockJobs()
     .flatMap(j => { const next = j.paused ? undefined : nextSlot(j.schedule, nowDate(), j.timezone); return next ? [{ name: j.name, at: next.at.getTime() }] : [] })
     .sort((a, b) => a.at - b.at).slice(0, COMING)
-  return { from, to: now, lanes: lanes.map(l => ({ ...l, emoji: emojiOfName(l.name), thread: threadOf(l.sessionId, l.thread) })), prs: [...prs.values()], limits: currentUsage(), coming }
+  return { from, to: now, lanes: lanes.map(l => ({ ...l, emoji: emojiOfName(l.name), thread: threadOf(l.sessionId, l.thread) })), prs: [...prs.values()], limits: [...currentUsage(), ...engineLimits()], coming }
 }
 
 /** `from` is the browser's, so it is held to the days kept. */

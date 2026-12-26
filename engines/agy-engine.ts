@@ -30,6 +30,7 @@ import { AGY_CONFIG, copyClaudeMcpServers, hooksConfigIn, linkClaudeCustomizatio
 import { AGY_HELIUM, AGY_HELIUM_BY_KEY } from '../shared/engines/agy.js'
 import { agyContextTokens, agyError, agyOtherModel, agyState, agyStateDir, agyStateFile, agyTurn } from './agy-session.js'
 import { readAgyChat } from './agy-chat.js'
+import { agyUsage } from './agy-usage.js'
 import { nowMs } from '../shared/clock.js'
 
 /** A Gemini API key, if the operator keeps one: agy then runs in its API-key mode, else on its own login. Only this file's path is on a command line. */
@@ -59,6 +60,8 @@ export class AgyEngine implements EngineAdapter {
   ) {}
 
   async start(): Promise<void> {}
+
+  readonly limits = agyUsage(() => existsSync(AGY_API_KEY_FILE))
 
   chat(record: Parameters<NonNullable<EngineAdapter['chat']>>[0], chatId: string) {
     const state = agyState(record.sessionId)

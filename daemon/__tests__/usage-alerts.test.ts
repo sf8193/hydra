@@ -221,7 +221,7 @@ test('the last of Claude\'s readings survives a restart, and does not show once 
   expect((stored.seven_day as any).read.at).toBe(T0 + H)   // before the pane, whose report saves everything
   reportUsage(pane(86))   // never kept: its reset time is words
   install()   // a restart: only the file is left
-  expect(currentUsage()).toEqual([{ label: 'weekly limit', percent: 85, resets: RESET_B, at: T0 + H }])
+  expect(currentUsage()).toEqual([{ label: 'Claude, weekly', left: 15, resets: RESET_B, at: T0 + H }])
 })
 
 test('a broken kept reading is no reading', () => {

@@ -17,6 +17,7 @@ import { join } from 'path'
 import { STATE_DIR, gateway, DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { atomicWriteFileSync, formatDuration, safeSend } from '../infra/util.js'
 import { nowMs } from '../shared/clock.js'
+import type { Limit } from '../shared/web-fleet.js'
 
 export type UsageKind = 'five_hour' | 'seven_day'
 export type UsageSource = 'claude' | 'pane'
@@ -33,6 +34,7 @@ export const USAGE_THRESHOLDS: Readonly<Record<UsageKind, readonly number[]>> = 
   seven_day: [80, 90, 95],
 }
 const LABELS: Record<UsageKind, string> = { five_hour: '5-hour limit', seven_day: 'weekly limit' }
+const PAGE_LABELS: Record<UsageKind, string> = { five_hour: 'Claude, 5-hour', seven_day: 'Claude, weekly' }
 // Usage must fall this far below the last alerted threshold before it re-arms.
 const REARM_HYSTERESIS = 5
 // A claude reading this recent keeps the pane from alerting for that window.
@@ -152,14 +154,14 @@ function keptReading(kind: UsageKind): Read | undefined {
 }
 
 /** Each window's latest reading, Claude's own figure before the pane's. None for a window that has reset since it was read. */
-export function currentUsage(): { label: string; percent: number; resets?: string; at: number }[] {
+export function currentUsage(): Limit[] {
   return (Object.keys(LABELS) as UsageKind[]).flatMap(kind => {
     const claude = last.get(`claude:${kind}`) ?? keptReading(kind), pane = last.get(`pane:${kind}`)
     // As for the alerts: Claude's figure decides while it is fresh, then whichever was read last.
     const r = claude && (!pane || io.now() - claude.at < CLAUDE_FRESH_MS || claude.at >= pane.at) ? claude : pane
     // The pane's reset time is words, which parse to NaN and pass.
     if (!r || Date.parse(r.resetsAt ?? '') <= io.now()) return []
-    return [{ label: LABELS[kind], percent: r.percentUsed, ...(r.resetsAt && { resets: r.resetsAt }), at: r.at }]
+    return [{ label: PAGE_LABELS[kind], left: Math.max(0, Math.round((100 - r.percentUsed) * 10) / 10), ...(r.resetsAt && { resets: r.resetsAt }), at: r.at }]
   })
 }
 

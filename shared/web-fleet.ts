@@ -11,6 +11,9 @@ export type Lane = { name: string; sessionId: string; thread: string; segments: 
 
 export const MAIN_EMOJI = '🐉'
 
+/** `left`: percent of it not yet used. `resets`: an ISO time, or the terminal footer's own words. Absent when hydra was not told. */
+export type Limit = { label: string; left: number; resets?: string; at: number; /** Why no session here draws on it; absent when they do. */ unused?: string }
+
 export type Watching = { name: string; emoji: string; thread: string }
 
 /** GET /api/fleet */
@@ -19,8 +22,7 @@ export type FleetResponse = {
   from: number; to: number
   lanes: (Lane & { emoji: string })[]
   prs: { number: number; repo: string; title?: string; url: string; check: CheckStatusType; /** The sessions watching it, each by the chat it is in. */ by: Watching[] }[]
-  /** `resets`: an ISO time, or the terminal footer's own words. Absent when hydra was not told. */
-  limits: { label: string; percent: number; resets?: string; at: number }[]
+  limits: Limit[]
   coming: { name: string; at: number }[]
 }
 

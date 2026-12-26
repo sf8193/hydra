@@ -4,6 +4,7 @@
 // implements this interface. The adapter instance lives on SessionInfo so
 // callers go through deliverToAdapter (sessions/bridge-transport.ts) — no dispatch logic needed.
 
+import type { Limit } from '../shared/web-fleet.js'
 import type { SessionInfo, SpawnOpts } from '../sessions/registry.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { Activity, ChatResponse, StopError } from '../shared/web-api.js'
@@ -337,6 +338,8 @@ export interface EngineAdapter {
   readonly conversationField?: 'codexThreadId'
   /** The error its last turn ended on, by the engine's own word. Absent when only the chat's log can say, or nothing can. */
   stopError?(info: Pick<SessionInfo, 'sessionId'>): StopError | undefined
+  /** The quota of the subscription this engine's own login draws on, as last read; a call may start a new read. */
+  limits?(): Limit[]
   /** A running session is on another model than `model`, the one hydra launched it with. */
   otherModel?(record: { sessionId: string; model?: string }): ChatResponse['otherModel']
   /** The id of the conversation a running session is in now, which a /clear changes. */
