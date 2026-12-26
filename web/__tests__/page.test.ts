@@ -1,3 +1,4 @@
+import { lasted } from '../work.js'
 import { typed } from '../keys.js'
 import { ansiRuns } from '../ansi.js'
 import { contrast, mix, type Paper, type Rgb } from '../shade.js'
@@ -10,7 +11,7 @@ import { buildPage } from '../build.js'
 import { PrLinks } from '../links.js'
 import { markdown } from '../markdown.js'
 import { firstNew } from '../seen.js'
-import { apply, finishLoad, kept, settle, startLoad, unshown } from '../store.js'
+import { apply, finishLoad, kept, settle, startLoad, timeline, unshown } from '../store.js'
 import { rows, waiting } from '../tree.js'
 // @ts-expect-error the two checks are plain scripts that also run under node
 import { check } from '../style/check-theme.mjs'
@@ -210,4 +211,13 @@ test('leaves Cmd, Ctrl and Shift+Tab to the browser', () => {
   expect([press('c', { ctrlKey: true }), press('d', { ctrlKey: true }), press('v', { metaKey: true }), press('Tab', { shiftKey: true }), press('Shift'), press('F5')]).toEqual(Array(6).fill(undefined))
   expect([press('Enter', { shiftKey: true }), press('Enter', { altKey: true }), press('ArrowLeft', { altKey: true })]).toEqual(Array(3).fill(undefined))
   expect([press('a'), press(' '), press('@', { ctrlKey: true, altKey: true }), press('Tab'), press('ArrowDown')]).toEqual([{ text: 'a' }, { text: ' ' }, { text: '@' }, { key: 'Tab' }, { key: 'Down' }])
+})
+
+// Guards: a stretch of work drawn under the reply it led to, or a wrong time on it.
+test('puts work after the message that began it, and says how long', () => {
+  const said = (id: string, at: string) => ({ id, at, from: { who: 'session' as const }, text: id, files: [] })
+  const stretch = (id: string, from: string) => ({ id, from, to: from, ms: 0, did: [] })
+  const drawn = timeline([said('asked', '2026-01-01T00:00:00Z'), said('answer', '2026-01-01T00:05:00Z')], [stretch('first', '2026-01-01T00:00:00.000Z'), stretch('now', '2026-01-01T00:06:00Z')])
+  expect(drawn.map(e => e.id)).toEqual(['asked', 'first', 'answer', 'now'])
+  expect([40_000, 12 * 60_000, 95 * 60_000, 120 * 60_000].map(lasted)).toEqual(['40 s', '12 min', '1 h 35 min', '2 h'])
 })

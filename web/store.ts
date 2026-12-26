@@ -1,12 +1,12 @@
 // What the page knows of a chat, and how an event or a fresh read changes it. Pure.
 
 import type { ChatMessage } from '../shared/chat-entry.js'
-import type { ChatResponse, PageEvent } from '../shared/web-api.js'
+import type { Activity, ChatResponse, PageEvent } from '../shared/web-api.js'
 
 export type Notice = { notice: true; id: string; at: string; text: string }
 export type Entry = ChatMessage | Notice
 /** `pending` holds the events that arrived while a read was out, so the read cannot undo them; null when none is out. */
-export type Chat = { entries: Entry[]; pending: PageEvent[] | null; loaded: boolean; /** No session runs here: writing brings it back. */ ended?: true }
+export type Chat = { entries: Entry[]; /** As of the last read: no event carries it. */ activity: Activity[]; pending: PageEvent[] | null; loaded: boolean; /** No session runs here: writing brings it back. */ ended?: true }
 export type Chats = Record<string, Chat>
 /** A message this page sent. `key` goes with every try, so the server sends it once; `id` is known once it has. `failed`: hydra refused it. `unsure`: no answer came, so it may have arrived. */
 export type Outgoing = { key: string; thread: string; text: string; state: 'sending' | 'sent' | 'failed' | 'unsure'; id?: string; error?: string; /** The questions it answered, when it was sent beside them. */ on?: string; /** From the menu: never sent again by itself, since by then the chat may hold another session. */ command?: true }
@@ -33,14 +33,25 @@ function change(entries: Entry[], event: PageEvent): Entry[] {
   }
 }
 
-export const startLoad = (chat: Chat | undefined): Chat => ({ entries: chat?.entries ?? [], pending: [], loaded: chat?.loaded ?? false, ended: chat?.ended })
+export const startLoad = (chat: Chat | undefined): Chat => ({ entries: chat?.entries ?? [], activity: chat?.activity ?? [], pending: [], loaded: chat?.loaded ?? false, ended: chat?.ended })
 
 export const apply = (chat: Chat, event: PageEvent): Chat => ({ ...chat, entries: change(chat.entries, event), pending: chat.pending && [...chat.pending, event] })
 
 /** The read replaces what was held, except live notices: hydra keeps none of those, so the page's copy is the only one. */
-export function finishLoad(chat: Chat, { messages, notices, ended }: ChatResponse): Chat {
+export function finishLoad(chat: Chat, { messages, notices, activity, ended }: ChatResponse): Chat {
   const kept = [...chat.entries.filter(e => 'notice' in e), ...notices.map(n => ({ ...n, notice: true as const }))].reduce(place, messages as Entry[])
-  return { entries: (chat.pending ?? []).reduce(change, kept), pending: null, loaded: true, ended }
+  return { entries: (chat.pending ?? []).reduce(change, kept), activity, pending: null, loaded: true, ended }
+}
+
+/** The chat as drawn: each stretch of work after the message that began it. */
+export function timeline(entries: Entry[], activity: Activity[]): (Entry | Activity)[] {
+  const out: (Entry | Activity)[] = []
+  let next = 0
+  for (const e of entries) {
+    while (next < activity.length && Date.parse(activity[next]!.from) < Date.parse(e.at)) out.push(activity[next++]!)
+    out.push(e)
+  }
+  return [...out, ...activity.slice(next)]
 }
 
 /** The outbox after a read: a message carrying a send's key is that send, arrived. */

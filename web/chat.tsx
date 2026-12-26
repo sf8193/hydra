@@ -4,7 +4,8 @@ import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { markdown } from './markdown.js'
 import { useNewLine } from './seen.js'
-import { unshown, type Chat, type Entry, type Outgoing } from './store.js'
+import { timeline, unshown, type Chat, type Entry, type Outgoing } from './store.js'
+import { Work } from './work.js'
 
 /** How far from the end still counts as reading the end. */
 export const AT_END_PX = 40
@@ -53,6 +54,11 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
     log.current!.scrollTop = log.current!.scrollHeight
     size.current = sizeOf(log.current!)
   }
+  /** Whether the reader is at the end, as the log stands. */
+  const here = (el: HTMLElement) => {
+    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX
+    if (atEnd.current) setBehind(false)
+  }
   const seen = useRef(new Set<string>())
   // Any change can move the end (an edit can grow the last message); only a new entry is news to someone reading further up.
   useLayoutEffect(() => {
@@ -88,11 +94,11 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
         size.current = sizeOf(el)
         // By `el`: a last scroll can come after the log is gone.
         if (reflowed && atEnd.current) { el.scrollTop = el.scrollHeight; return }
-        atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX
-        if (atEnd.current) setBehind(false)
+        here(el)
       }}>
       {failed && <p role="alert" class="failed">Couldn't load this chat. <button class="btn" onClick={reload}>Try again</button></p>}
-      {entries.map(e => <Fragment key={e.id}>{e.id === line && <div class="m new">New since you left</div>}<Message e={e} /></Fragment>)}
+      {timeline(entries, chat?.activity ?? []).map(e => 'did' in e ? <Work key={e.id} a={e} toggled={() => log.current && here(log.current)} />
+        : <Fragment key={e.id}>{e.id === line && <div class="m new">New since you left</div>}<Message e={e} /></Fragment>)}
       {sending.map(o => <div key={o.key} class="m mine">
         <Text text={o.text} />
         {o.state === 'failed' || o.state === 'unsure'

@@ -900,4 +900,39 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await Bun.sleep(300)
     await until(`${after}?.includes('Before the tab was looked at')`)
   }, 20_000)
+
+  // Guards: an opened line shutting itself at the next read, its text becoming elements, and a running one standing still.
+  test('opens a line of work, keeps it open through reads, and ticks while it runs', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await make('work?thread=web-otter')
+    const line = `document.querySelector('.msgs details')`
+    await until(`${line}?.querySelector('summary').textContent === 'Worked for 1 h 35 min'`)
+    await js(`${line}.querySelector('summary').click()`)
+    await make('work?thread=web-otter&running')
+    await until(`${line}.querySelectorAll('li').length === 3`)
+    expect(await js(`[${line}.open, ${line}.querySelectorAll('b').length, ${line}.querySelector('li').textContent, ${line}.querySelector('li:last-child').textContent]`)).toEqual([true, 0, 'Read 1 <b>files</b>', 'and 3 more'])
+    const before = await js(`${line}.querySelector('summary').textContent`)
+    expect(before).toContain('Working for 1 h 35 min')
+  }, 20_000)
+
+  // Guards: a working session's line appearing only when its turn ends, and a hidden or idle page reading for ever.
+  test('reads a working chat again while it is seen, and no other', async () => {
+    const read = (name: string) => fake.reads.filter(p => p === `/api/chats/web-${name}`).length
+    await chat('pixel')
+    await Bun.sleep(500)
+    let n = read('pixel')
+    await Bun.sleep(15_500)
+    expect(read('pixel')).toBe(n + 1)
+    await hide(true)
+    n = read('pixel')
+    await Bun.sleep(15_500)
+    expect(read('pixel')).toBe(n)
+    await hide(false)
+    await chat('otter')   // waiting on the operator, not working
+    await Bun.sleep(500)
+    n = read('otter')
+    await Bun.sleep(15_500)
+    expect(read('otter')).toBe(n)
+  }, 70_000)
 })
