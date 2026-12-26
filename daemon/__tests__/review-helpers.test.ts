@@ -12,10 +12,11 @@ import delegatedBuildProto from '../../protocols/delegated-build.js'
 
 const { runs, threadToRun, sessionToRun } = __test!
 
+const BASE_TIME = Date.now()
 function sess(sessionId: string, extra: Record<string, unknown> = {}) {
   registry.set(sessionId, {
     sessionId, tmuxName: sessionId, topic: '', threadId: `thread-${sessionId}`,
-    createdAt: Date.now(), lastActive: Date.now(), listening: false,
+    createdAt: BASE_TIME, lastActive: BASE_TIME, listening: false,
     engine: 'claude', sessionType: 'thread_owner', adapter: { liveness: (i: any) => i.deadAt ? 'dead' : 'alive', isConnected: () => false }, ...extra,
   } as any)
 }
@@ -44,8 +45,8 @@ beforeEach(() => {
   // other test files wipe the registry's hooks; restore the real runner hooks
   resetProtocolRegistry(); __test!.registerRunnerHooks()
   process.stderr.write = (() => true) as any
-  sess('rh-critic', { sessionType: 'thread_guest', initiator: 'rh-owner' })
   sess('rh-owner')
+  sess('rh-critic', { sessionType: 'thread_guest', initiator: 'rh-owner' })
   sess('rh-helper', { initiator: 'rh-critic' })
   sess('rh-stranger')
   sends = []; gwSends = []
