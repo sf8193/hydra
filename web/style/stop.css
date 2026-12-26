@@ -1,0 +1,3 @@
+/* Ends the turn, above the message box. */
+.interrupt{display:flex;justify-content:flex-end;align-items:center;gap:12px;padding:0 28px 8px}
+@media (max-width:720px){.interrupt{padding-inline:16px}}

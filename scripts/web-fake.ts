@@ -258,6 +258,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         return Response.json({})
       }
       if (route === 'POST /_fake/unsure') { unsure = true; return Response.json({}) }
+      if (/^\/api\/chats\/[^/]+\/stop$/.test(url.pathname)) return Response.json({})
       const panel = /^\/api\/chats\/([^/]+)\/(panel|screen)$/.exec(url.pathname)
       if (panel) {
         const [, thread, what] = panel as unknown as [string, string, string]
