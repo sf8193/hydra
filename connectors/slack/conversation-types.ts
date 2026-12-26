@@ -103,6 +103,8 @@ export type ConversationEntry = {
   createdAt: number
   /** Last matching event, delivered or not: the idle clock. */
   lastEventAt: number
+  /** The last thing said here, by a person heard or the session answering, and the people heard: shown beside the session's web chat. */
+  talk?: { who: string; text: string; at: number; people: string[] }
   /** ts of messages already delivered (recent ones, oldest dropped): the exact dedupe. */
   delivered?: string[]
   /** ts of messages accepted but not yet delivered. Persisted before sending; tells catch-up where to look. */
