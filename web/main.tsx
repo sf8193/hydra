@@ -13,6 +13,7 @@ import { watchKeyboard } from './keyboard.js'
 import { Panel, type View } from './panel.js'
 import { Question } from './question.js'
 import { Divider } from './divider.js'
+import { Fleet } from './fleet.js'
 import { apply, finishLoad, kept, settle, startLoad, type Chats, type Outgoing } from './store.js'
 import { useStored } from './stored.js'
 import { Turn } from './turn.js'
@@ -280,6 +281,7 @@ function App() {
             board={data} kids={all.filter(r => cur && r.parent === cur.s)} open={openRow} />}
         </div>
       </div>
+      : tab === 'fleet' ? <Fleet />
       : tab !== 'home' ? <div class="page"><p class="mute">{TABS.find(t => t[0] === tab)![1]} comes in a later step.</p></div>
       : <Home alerts={alerts} unsent={unsent} rows={tree} every={all} rowless={owed.filter(w => !w.row)} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start}
         openThread={chatFor} controls={controls} search={q => call<EndedResponse>(`/api/ended?q=${encodeURIComponent(q)}`)}

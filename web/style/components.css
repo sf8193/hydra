@@ -102,7 +102,7 @@ a{color:var(--link)}a:hover{color:var(--text)}
 .bob{animation:bob .9s steps(2) infinite}.scr{animation:scr 1.1s steps(2) infinite}
 @media (prefers-reduced-motion:reduce){.bob,.scr{animation:none}.app .guy{transition:none}}
 .trio h2,.split h2{font-size:var(--text-size);font-weight:var(--weight-strong);margin-bottom:8px!important}
-.app .pr{border-top:1px solid var(--border)}.app .pr:hover,.app .call:hover{background:var(--surface-sunken)}
+.app .pr{border-top:1px solid var(--border);color:inherit;text-decoration:none}.app .pr:hover,.app .call:hover{background:var(--surface-sunken)}
 .lim{border-top:1px solid var(--border)}.lim>div:first-child{display:flex;justify-content:space-between}.lim .track{height:10px}
 .job2{border-top:1px solid var(--border)}
 .app .call{border-top:1px solid var(--border)}

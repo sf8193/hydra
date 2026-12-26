@@ -26,6 +26,7 @@ import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { mainDownSince, restartMain, withMain } from './main-down.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
+import { changesSince, fleetNow } from './web-fleet.js'
 import { startAlerts } from './web-alerts.js'
 import { ICON, MANIFEST } from '../web/build.js'
 import { panelOf, screenOf } from './web-panel.js'
@@ -231,6 +232,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       const why = alerts.subscribe(await req.json().catch(() => undefined), req.headers.get('x-forwarded-for')!)
       return why === undefined ? Response.json({}) : refuse(400, why)
     }
+    if (route === 'GET /api/fleet') return Response.json(fleetNow())
+    if (route === 'GET /api/since') { const q = new URL(req.url).searchParams; return Response.json(changesSince(Number(q.get('from') || NaN), Number(q.get('to') || NaN))) }
     if (route === 'GET /api/ended') return Response.json(deps.ended(new URL(req.url).searchParams.get('q') ?? ''))
     const fix = /^POST \/api\/sessions\/([^/]+)\/fix$/.exec(route)
     if (fix) {
