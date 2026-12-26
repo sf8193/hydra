@@ -10,7 +10,7 @@ type Choice = { label: string; about: string; /** The draft once chosen. */ draf
 export function choicesFor(draft: string, names: readonly string[]): Choice[] {
   // One word and nothing after it: a path has a second slash, and a command already written has a space.
   const command = /^\/([a-z-]*)$/i.exec(draft)
-  if (command) return COMMANDS.filter(c => c.word.startsWith(command[1]!.toLowerCase())).map(c => ({ label: c.syntax, about: c.about, draft: `${c.word} ` }))
+  if (command) return COMMANDS.filter(c => c.word.startsWith(command[1]!.toLowerCase())).map(c => ({ label: c.syntax, about: c.about.replace(/`/g, ''), draft: `${c.word} ` }))
   const at = /(^|\s)@([\w-]*)$/.exec(draft)
   if (!at) return []
   const before = draft.slice(0, draft.length - at[2]!.length)

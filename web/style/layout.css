@@ -163,7 +163,7 @@
 .back{display:flex}
 
 /* The header: 52px plus the notch. Title over state, a button each side. */
-.bar{display:grid;grid-template:"back title panel more" auto "back state panel more" auto/auto minmax(0,1fr) auto auto;align-content:center;gap:0 4px;height:calc(53px + env(safe-area-inset-top,0px));padding:env(safe-area-inset-top,0px) 6px 0}
+.bar{display:grid;grid-template:"back title star panel more" auto "back state star panel more" auto/auto minmax(0,1fr) auto auto auto;align-content:center;gap:0 4px;height:calc(53px + env(safe-area-inset-top,0px));padding:env(safe-area-inset-top,0px) 6px 0}
 .turn .bar{grid-template:"back title" auto/auto minmax(0,1fr)}
 .ttl,.hr{display:contents}
 .back,.bar .lead{grid-area:back}
@@ -171,7 +171,7 @@
 .next{grid-area:state;display:block;margin:0}
 .next .st{display:inline-flex}
 .next .mute,.kin{display:none}
-.flip{grid-area:panel}.more{grid-area:more}
+.star{grid-area:star}.flip{grid-area:panel}.more{grid-area:more}
 
 /* The chat fills the rest. The panel lies over it, so closing it finds the chat where it was. */
 .cols{position:relative}
@@ -180,7 +180,7 @@
 .app .send{padding:6px 12px calc(8px + env(safe-area-inset-bottom,0px))}
 .work{position:absolute;inset:0;z-index:4}
 .paneled .chat{visibility:hidden}
-.paneled .bar{height:auto;padding-block:calc(4px + env(safe-area-inset-top,0px)) 4px;grid-template:"back title panel more" auto "back state panel more" auto "back kin panel more" auto/auto minmax(0,1fr) auto auto}
+.paneled .bar{height:auto;padding-block:calc(4px + env(safe-area-inset-top,0px)) 4px;grid-template:"back title star panel more" auto "back state star panel more" auto "back kin star panel more" auto/auto minmax(0,1fr) auto auto auto}
 .paneled .kin{display:flex;grid-area:kin}
 .wgrid{padding-bottom:calc(28px + env(safe-area-inset-bottom,0px))}
 

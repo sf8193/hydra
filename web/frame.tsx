@@ -141,7 +141,7 @@ export function SessionHeader({ place, name, emoji, title, cur, kin, star, other
     </div>
     <div class="hr">
       {cur && <div class="next"><span class="st"><i class="dot" data-s={cur.mark} />{cur.status}</span>{now && <span class="step"><span class="mute sm" title={now}>Now: {now}</span><For since={cur.s.progress!.inFlightSeen} /></span>}</div>}
-      {star && <button class="ico" aria-label="Star: keep at the top" aria-pressed={star.on} title={star.on ? 'Starred: kept at the top' : 'Keep at the top'} onClick={star.toggle}>
+      {star && <button class="ico star" aria-label="Star: keep at the top" aria-pressed={star.on} title={star.on ? 'Starred: kept at the top' : 'Keep at the top'} onClick={star.toggle}>
         <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.5l2 4.2 4.500.6-3.300 3.1.900 4.600L9 12.800 4.900 15l.900-4.600-3.300-3.100 4.500-.6z" fill={star.on ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
       </button>}
       <button class="ico flip" aria-label={panel.open ? 'Close panel' : 'Open panel'} aria-pressed={panel.open} onClick={panel.toggle}>
