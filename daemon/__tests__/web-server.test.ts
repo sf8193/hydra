@@ -1,4 +1,5 @@
 // The server behind the web page, over real HTTP on a free port.
+import { hydraAnswers } from '../../app/typed-commands.js'
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -544,4 +545,9 @@ test.each([['behind another', 1, 0], ['for its session', 2, 1]])('a message stil
   stops.push(server.stop)
   const res = await fetch(`http://127.0.0.1:${server.port}/api/chats/${thread}/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: 'k', text: 'too late' }) })
   expect([res.status, heard, revives]).toEqual([409, [], revived])
+})
+
+// Guards: a message the session gets marked as hydra's own to answer, so the page never says it is being worked on.
+test('text that reaches the session is not marked a command', () => {
+  expect(['!retry', 'approve', 'cancel.', 'retry it', 'list sessions'].map(t => hydraAnswers(t, { liveThread: true }))).toEqual([false, false, false, false, true])
 })

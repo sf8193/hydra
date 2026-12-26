@@ -261,6 +261,14 @@ test('says why a turn stopped, and that a message went unanswered only when it d
   expect(whyStopped({ ...later, stopped: { ...later.stopped, at: '2026-01-01T00:00:40Z', errorAt: later.stopped.at } }, [], 'reef')).toBeUndefined()
 })
 
+// Guards: a command waited on as if a session would answer it, or one hiding why the last turn stopped.
+test('a command waits for no session and leaves the last error up', () => {
+  const command = { ...msg('c', '2026-01-01T00:00:30Z'), from: { who: 'operator' as const }, command: true as const }
+  const chat = { entries: [command], activity: [], pending: null, loaded: true, stopped: { at: '2026-01-01T00:00:20Z', error: { words: 'boom' } } }
+  expect(atWork(chat, []).waits).toBe(false)
+  expect(whyStopped(chat, [], 'reef')).toBe('reef stopped on an error: boom')
+})
+
 // Guards: a stretch of work drawn under the reply it led to, or a wrong time on it.
 test('puts work after the message that began it, and says how long', () => {
   const said = (id: string, at: string) => ({ id, at, from: { who: 'session' as const }, text: id, files: [] })
