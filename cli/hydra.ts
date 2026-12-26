@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { spawnSync } from 'child_process'
+import { webAllowed, webPhone } from './web-phone.js'
 import { randomUUID } from 'crypto'
 import { join, resolve } from 'path'
 import { resolveConfig, resolveSocket, discoverSockets, pickSocket, sendRequest, printResponse, SPAWNING_REQUEST_TIMEOUT_MS } from './helpers.js'
@@ -54,6 +55,8 @@ Setup:
     --cwd <path>                       Working directory for spawned sessions
     --config-dir <path>                Claude config dir (default: ~/.claude)
   hydra uninstall <platform>           Remove the watchdog
+
+  hydra web phone                      What is still missing before the web app opens on a phone (changes nothing)
 
 Schedules (hydra.toml's [schedules]; <state dir>/jobs.toml until \`hydra migrate\` moves it there):
   hydra schedules list <platform>      Each schedule's runner, next run and last result
@@ -726,6 +729,11 @@ async function main(): Promise<void> {
 
     case 'post': {
       process.exit(await postCommand(filtered.slice(1), socketPath(), json))
+    }
+
+    case 'web': {
+      if (filtered[1] !== 'phone') { console.error('usage: hydra web phone'); process.exit(64) }
+      process.exit(await webPhone(webAllowed(resolveConfig('web', stateDirOpt))) ? 0 : 1)
     }
 
     case 'route': {
