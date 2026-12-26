@@ -8,6 +8,7 @@ import { join } from 'path'
 import { STATE_DIR, gateway } from '../../infra/config.js'
 import { registry } from '../../sessions/registry.js'
 import { transport, setDeliveryGate } from '../../sessions/bridge-transport.js'
+import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
 import { asksOf } from '../../sessions/asks.js'
 import { executeTool, restrictedRefusal } from '../../app/bridge-dispatch.js'
 import { deliveryRefusal } from '../../app/restricted.js'
@@ -366,11 +367,12 @@ describe('what any session sends INTO a restricted session is fenced and capped 
   const realSend = { transport: transport.deliver, gateway: gateway.send, url: gateway.getThreadUrl }
   beforeEach(() => {
     sent.length = 0
+    _setDaemonStartedAtForTesting(Date.now())
     ;(transport as any).deliver = async (id: string, msg: Record<string, unknown>) => { sent.push({ id, ...msg }); return { status: 'accepted' } }
     ;(gateway as any).send = async () => ({ id: 'm1' })
     ;(gateway as any).getThreadUrl = async () => ''
   })
-  afterEach(() => { (transport as any).deliver = realSend.transport; (gateway as any).send = realSend.gateway; (gateway as any).getThreadUrl = realSend.url })
+  afterEach(() => { _setDaemonStartedAtForTesting(undefined); (transport as any).deliver = realSend.transport; (gateway as any).send = realSend.gateway; (gateway as any).getThreadUrl = realSend.url })
 
   test('a result from an operator-access session arrives as the envelope, whose header the sender cannot write into', async () => {
     const policy = { specialist: 'deep', restricted: true, workdir: '/home/op/agents/deep', tools: ['Read', 'Grep', 'Glob'], servers: [], id: 'x' }
