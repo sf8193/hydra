@@ -39,8 +39,10 @@ export function Finder({ every, rowless, search, current, threadOf, openThread, 
   /** The next in Home's order after the chat on screen, round and round. */
   const next = () => {
     const owed = [...rows(every.filter(r => r.need)), ...rowless.flatMap(w => item(w.id, '', w.name, w.work, true))]
-    const threads = owed.map(i => threadOf(i.key))
-    owed[(threads.lastIndexOf(current) + 1) % owed.length]?.go()
+    // By chat, once each: guests share their host's.
+    const chats = [...new Set(owed.map(i => threadOf(i.key)!))]
+    const to = chats[(chats.indexOf(current!) + 1) % chats.length]
+    if (to) openThread(to)
   }
 
   const shut = () => box.current!.close()
@@ -66,14 +68,16 @@ export function Finder({ every, rowless, search, current, threadOf, openThread, 
   useEffect(() => { box.current!.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' }) }, [picked])
 
   // The browser's own dialog: Escape shuts it, and the focus goes back where it was.
-  return <dialog class="finder" ref={box} aria-label="Find a session" onClose={() => setOpen(false)} onClick={e => { if (e.target === box.current) shut() }}>
+  // Its Escape is its own: the panel behind hears none of it.
+  return <dialog class="finder" ref={box} aria-label="Find a session" onClose={() => setOpen(false)} onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation() }} onClick={e => { if (e.target === box.current) shut() }}>
     <input class="box" aria-label="Find a session" placeholder="Find a session · ⌘J: next that needs you" value={typed} autofocus
       role="combobox" aria-expanded={open} aria-controls="found" aria-activedescendant={items[picked] && `found-${picked}`}
       onInput={e => { setTyped(e.currentTarget.value); setAt(0) }}
       onKeyDown={e => {
+        if (e.isComposing) return
         const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
         if (step && items.length) { e.preventDefault(); setAt((picked + step + items.length) % items.length) }
-        if (e.key === 'Enter' && !e.isComposing && items[picked]) { e.preventDefault(); pick(items[picked]) }
+        if (e.key === 'Enter' && items[picked]) { e.preventDefault(); pick(items[picked]) }
       }} />
     <ul id="found" role="listbox" aria-label="Sessions">
       {items.map((i, n) => <li key={i.key} id={`found-${n}`} role="option" aria-selected={n === picked} onClick={() => pick(i)}>

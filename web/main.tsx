@@ -95,11 +95,13 @@ function Page() {
   const total = hydras.reduce((n, h) => n + (facts[h.name]?.asks ?? 0), 0)
   const elsewhere = (h: Hydra) => total - (facts[h.name]?.asks ?? 0)
   const alerts = useAlerts(elsewhere(HOME))
-  // The icon's count, as each alert set it, made true again whenever a board is read here.
+  // The icon's count, as each alert set it, made true again whenever a board is read here, and the browser's tab with it.
   // Not from kept boards alone: their counts are older than the one the last alert set.
-  useEffect(() => { if (Object.values(facts).some(f => f.fresh)) void (navigator as { setAppBadge?: (n: number) => Promise<void> }).setAppBadge?.(total)?.catch(() => {}) }, [facts])
-  // The same number as the app's badge, on the browser's tab.
-  useEffect(() => { document.title = total ? `(${total}) hydra` : 'hydra' }, [total])
+  useEffect(() => {
+    if (!Object.values(facts).some(f => f.fresh)) return
+    document.title = total ? `(${total}) hydra` : 'hydra'
+    void (navigator as { setAppBadge?: (n: number) => Promise<void> }).setAppBadge?.(total)?.catch(() => {})
+  }, [facts])
   const choice = <Switch hydras={hydras.filter(h => h.home || h === current || facts[h.name]?.known)} facts={facts} current={current} />
   return <>{hydras.map(h => <HydraProvider key={h.name} value={h}><Alone name={h.name} shown={h === current} choice={choice}
     // What it could not draw was kept first, and would break it again once hydra is fixed.
@@ -169,7 +171,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   }
   const front = useRef(shown)
   front.current = shown
-  const said = (path: string) => front.current ? path : `${path}?behind`
+  const said = (path: string) => front.current && !document.hidden ? path : `${path}?behind`
   const boardReads = useRef(0)
   const loadBoard = () => {
     const read = ++boardReads.current
@@ -247,6 +249,8 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
       })
     }
     const ping = setInterval(() => sayHere.current(), HERE_MS)
+    // A hidden tab has no stream, and its title is all that is read of it.
+    const unseen = setInterval(() => { if (document.hidden) void loadBoard() }, HERE_MS)
     const connect = () => {
       const stream = source = new EventSource(hydra.url(said('/api/events')))
       // Nothing is kept for a page that was away: on every (re)connect it reads again.
@@ -273,7 +277,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     addEventListener('online', shown)
     void loadBoard()
     if (!document.hidden) connect()
-    return () => { document.removeEventListener('visibilitychange', shown); removeEventListener('online', shown); clearInterval(ping); disconnect() }
+    return () => { document.removeEventListener('visibilitychange', shown); removeEventListener('online', shown); clearInterval(ping); clearInterval(unseen); disconnect() }
   }, [])
 
   useEffect(() => { if (HYDRAS.length > 1) sayHere.current() }, [shown])

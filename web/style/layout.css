@@ -99,13 +99,6 @@
 .rest{display:flex;justify-content:space-between}
 .clear{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px 24px 15vh;text-align:center}
 
-/* Office */
-.office{display:flex;flex-direction:column;gap:14px;padding-top:22px}
-.room{overflow-x:auto}
-.stage{position:relative;aspect-ratio:240/126;min-width:760px;max-height:calc(100vh - 190px);margin:0 auto}
-.talk{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center;justify-content:space-between;min-height:62px}
-.talk .acts{margin:0;padding:0}
-
 /* Fleet */
 .trio{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:28px 44px;margin-top:38px}
 .app .pr{display:grid;grid-template-columns:36px minmax(0,1fr);gap:0 10px;width:100%;padding:9px 0}

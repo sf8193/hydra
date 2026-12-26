@@ -1,6 +1,6 @@
 // Home: the box that finds or starts a session, the tree of sessions with each one's fold-out, and the ended ones a search finds.
 
-import { useEffect, useState } from 'preact/hooks'
+import { useState } from 'preact/hooks'
 import type { ComponentChildren } from 'preact'
 import type { HomeBoard } from '../shared/home-board.js'
 import type { EndedResponse } from '../shared/web-api.js'
@@ -12,8 +12,6 @@ import { useSearch, type Ended } from './search.js'
 import { doing, type Row, type Waiting } from './tree.js'
 import { ago } from './age.js'
 
-/** Typing pauses this long before the ended sessions are asked for. */
-const SEARCH_MS = 200
 
 const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }

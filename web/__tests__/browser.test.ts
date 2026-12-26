@@ -1157,7 +1157,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await terminal('otter')
     await clickIn('.term pre')
     const command = async (key: string) => {
-      const k = { key, code: `Key${key.toUpperCase()}`, modifiers: 4, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) }
+      const k = { key, code: `Key${key.toUpperCase()}`, modifiers: process.platform === 'darwin' ? 4 : 2, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) }
       await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...k })
       await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
     }
@@ -1174,11 +1174,33 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await press('Escape', 27)
     await until(`!${finder}.open`)
     expect(await js(`[document.activeElement.tagName, document.querySelector('.send textarea').value]`)).toEqual(['TEXTAREA', ''])
-    // From a chat that needs nothing, the first in Home's order that does; then the one after it.
-    await command('j')
-    await until(`${log}.getAttribute('aria-label') === 'Messages with otter'`)
-    await command('j')
-    await until(`location.hash !== '#/s/web-otter'`)
+    // From a chat that needs nothing, the first in Home's order that does; then each in turn and round, a guest's chat once.
+    await make('guest')
+    await until(`[...document.querySelectorAll('.side .row')].some(e => e.textContent.includes('wasp'))`)
+    const seen: string[] = []
+    for (let i = 0; i < 6; i++) {
+      const was = await js(`location.hash`)
+      await command('j')
+      await until(`location.hash !== ${JSON.stringify(was)}`)
+      // The address changes before the chat is drawn, and the next press goes from what is drawn.
+      await Bun.sleep(200)
+      seen.push(await js(`location.hash.slice(8)`))
+    }
+    const round = seen.slice(0, seen.indexOf('otter', 1))
+    expect([seen[0], new Set(round).size === round.length, round.length > 2, seen[round.length]]).toEqual(['otter', true, true, 'otter'])
+    // Over a panel that lies on the chat, the box's Escape is not the panel's.
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 780, height: 700, deviceScaleFactor: 1, mobile: false })
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await click('.ico.flip')
+    await until(`!!${panel}`)
+    await command('k')
+    await press('Escape', 27)
+    await until(`!${finder}.open`)
+    expect(await js(`!!${panel}`)).toBe(true)
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
     expect(await js(`document.title`)).toMatch(/^\(\d+\) hydra$/)
   }, 30_000)
 
@@ -1190,5 +1212,21 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await js(`[...document.querySelectorAll('.msgs .m')].find(e => e.textContent.includes('real clock')).querySelector('.copy').click()`)
     await until(`document.querySelector('.msgs [role=status]')?.parentElement.textContent.includes('Copied') || [...document.querySelectorAll('.msgs .m .vh')].some(e => e.textContent === 'Copied')`)
     expect(await js(`window.copied[0]`)).toStartWith('The test read the **real clock**.')
+  }, 20_000)
+
+  // Guards: the tab's number standing still while the tab is in the background, which is when it is read.
+  test('keeps the tab\'s number true while it is hidden', async () => {
+    await cdp('Page.enable')
+    // The page's 20 s between reads, as 0.3 s.
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = setInterval; window.setInterval = (fn, ms) => real(fn, ms === 20000 ? 300 : ms) }` })
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+    await until(`/^\\(\\d+\\) hydra$/.test(document.title)`)
+    const was = await js(`document.title`)
+    await hide(true)
+    await make('ask?id=unseen&text=Still+there&since=2')
+    await until(`document.title !== ${JSON.stringify(was)}`)
+    await hide(false)
   }, 20_000)
 })
