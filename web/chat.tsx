@@ -2,7 +2,7 @@
 
 import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { Go } from './act.js'
+import { Go, wordsFor } from './act.js'
 import { Attach, dragsFiles, Files, HeldFiles, pasted, useHeld } from './files.js'
 import { elsewhere, NO_REFS, type ChatRefs } from './chatrefs.js'
 import { Copy } from './copy.js'
@@ -138,9 +138,9 @@ export function ChatView({ refs = NO_REFS, solo, covered, name, thread, chat, ou
         {o.files?.map(f => <div class="file">{f.name}</div>)}
         {o.state === 'failed' || o.state === 'unsure'
           ? <div class="sm failed" role="alert">
-            {o.state === 'failed' ? `Not sent: ${o.error}` : "Couldn't confirm it was sent."} <button class="btn" onClick={() => { (o.command ? dismiss : retry)(o); focus() }}>{o.command ? 'Dismiss' : 'Try again'}</button>
+            {wordsFor(o)} <button class="btn" onClick={() => { (o.command ? dismiss : retry)(o); focus() }}>{o.command ? 'Dismiss' : 'Try again'}</button>
           </div>
-          : <div class="mute sm">{o.state === 'waiting' && o.error ? <>Waiting for signal <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></> : o.state === 'sent' ? 'Sent' : 'Sending…'}</div>}
+          : <div class="mute sm">{wordsFor(o)}{o.state === 'waiting' && o.error && <> <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></>}</div>}
       </div>)}
       {waits && <div class="m mute waits" role="status"><i class="live" data-s="working" />{name} is on it</div>}
     </div>

@@ -1,8 +1,8 @@
 // The PRs a chat's question asks the operator to merge: what GitHub says of each now, and the button.
 
-import { useEffect, useState } from 'preact/hooks'
 import type { Act, BoardResponse, MergeCard, MergeResponse } from '../shared/web-api.js'
-import { useHydra } from './hydra.js'
+import { chatPath } from './hydra.js'
+import { useRead } from './read.js'
 import type { Outgoing } from './store.js'
 
 /** While GitHub has not finished with a PR, it is read again this often. */
@@ -10,59 +10,25 @@ const AGAIN_MS = 20_000
 
 /** What became of a merge whose answer was lost, read from GitHub once it can be. */
 export function Outcome({ thread, url }: { thread: string; url: string }) {
-  const { call } = useHydra()
-  const [state, setState] = useState<string>()
-  const back = useBack()
-  useEffect(() => {
-    call<MergeResponse>(`/api/chats/${encodeURIComponent(thread)}/merge?pr=${encodeURIComponent(url)}`).then(
-      ({ merges: [m] }) => setState(m && 'state' in m ? m.state : undefined), () => {})
-  }, [url, back])
+  const { data } = useRead<MergeResponse>(chatPath(thread, `/merge?pr=${encodeURIComponent(url)}`))
+  const m = data?.merges[0], state = m && 'state' in m ? m.state : undefined
   return <>{state === 'MERGED' ? 'Merged.' : state === 'OPEN' ? "Couldn't confirm the merge: GitHub still shows it open." : state === 'CLOSED' ? 'Closed without merging.' : "Couldn't confirm whether it merged."}</>
-}
-
-/** Counts the times the signal or the page came back. */
-function useBack(): number {
-  const [times, setTimes] = useState(0)
-  useEffect(() => {
-    const back = () => { if (!document.hidden) setTimes(n => n + 1) }
-    addEventListener('online', back)
-    document.addEventListener('visibilitychange', back)
-    return () => { removeEventListener('online', back); document.removeEventListener('visibilitychange', back) }
-  }, [])
-  return times
 }
 
 const size = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
 
 export function Merges({ thread, board, outbox, tap }: { thread: string; board: BoardResponse; outbox: Outgoing[]; tap: (label: string, act: Act) => void }) {
-  const { call } = useHydra()
-  const [merges, setMerges] = useState<MergeCard[]>()
-  const [problem, setProblem] = useState<string>()
   const taps = outbox.filter(o => o.act?.kind === 'merge' && o.thread === thread)
-  // Read again after a tap settles (a refusal, a lost answer), and when the signal or the page is back.
+  // Read again after a tap settles: a refusal, a lost answer.
   const settled = taps.filter(o => o.state !== 'held' && o.state !== 'sending').map(o => o.key + o.state).join()
-  const again = useBack()
-  const [tick, setTick] = useState(0)
-  const unfinished = merges?.some(m => 'state' in m && m.state === 'OPEN' && (m.conflict === undefined || m.checks.some(c => c.state === 'running')))
-  useEffect(() => {
-    if (!unfinished) return
-    const timer = setInterval(() => { if (!document.hidden) setTick(n => n + 1) }, AGAIN_MS)
-    return () => clearInterval(timer)
-  }, [unfinished])
   // GitHub is asked only while the board asks a merge here.
   const asked = board.merges?.filter(m => m.thread === thread).map(m => m.need).join() ?? ''
-  useEffect(() => {
-    if (!asked) return setMerges(undefined)
-    let old = false
-    call<MergeResponse>(`/api/chats/${encodeURIComponent(thread)}/merge`).then(
-      res => { if (!old) { setMerges(res.merges); setProblem(undefined) } },
-      (err: Error) => { if (!old) setProblem(`The PR could not be read: ${err.message}`) })
-    return () => { old = true }
-  }, [thread, asked, settled, again, tick])
+  const unfinished = (merges: MergeCard[] = []) => merges.some(m => 'state' in m && m.state === 'OPEN' && (m.conflict === undefined || m.checks.some(c => c.state === 'running')))
+  const { data, error } = useRead<MergeResponse>(asked ? chatPath(thread, '/merge') : undefined, { again: `${asked} ${settled}`, every: now => unfinished(now.data?.merges) ? AGAIN_MS : undefined })
   if (!asked) return null
   return <>
-    {problem && <p class="sm mute" role="status">{problem}</p>}
-    {merges?.map(m => {
+    {error && <p class="sm mute" role="status">The PR could not be read: {error.message}</p>}
+    {data?.merges.map(m => {
       if ('error' in m) return <p key={m.need} class="sm failed"><a href={m.url} target="_blank" rel="noreferrer noopener">{m.url}</a>: {m.error}</p>
       // One tap a PR: until it is refused or taken back, its button is gone.
       const mine = taps.filter(o => o.act!.kind === 'merge' && o.act!.need === m.need)

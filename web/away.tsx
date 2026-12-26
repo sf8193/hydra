@@ -4,7 +4,7 @@ import { useEffect, useState } from 'preact/hooks'
 import { nowMs } from '../shared/clock.js'
 import { arrived, type Away, type SinceResponse } from '../shared/web-fleet.js'
 import { ago } from './age.js'
-import { useHydra, type Hydra } from './hydra.js'
+import { chatScreen, useHydra, type Hydra } from './hydra.js'
 import { keep, recall } from './stored.js'
 
 /** How often the time on screen is noted: well under what counts as having left. */
@@ -54,7 +54,7 @@ export function SinceYouLeft({ away: { from, to, done } }: { away: ReturnType<ty
     <div>
       <h2>Since you left, {ago(new Date(from).toISOString())} ago</h2>
       <ul>
-        {got.changes.map(c => <li key={`${c.thread} ${c.name}`}><button onClick={() => hydra.go(`/s/${encodeURIComponent(c.thread)}`)}>{c.name}</button> {c.text}</li>)}
+        {got.changes.map(c => <li key={`${c.thread} ${c.name}`}><button onClick={() => hydra.go(chatScreen(c.thread))}>{c.name}</button> {c.text}</li>)}
       </ul>
       {got.more > 0 && <p class="mute sm">{got.more} more changed.</p>}
     </div>
