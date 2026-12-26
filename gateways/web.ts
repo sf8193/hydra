@@ -99,7 +99,7 @@ export class WebGateway implements ChatGateway {
   }
   async edit(channelId: string, messageId: string, text: string, opts?: EditOptions): Promise<string> {
     this.ours(messageId)
-    changeLine(channelId, messageId, text)
+    changeLine(channelId, messageId, text, opts?.keep)
     this.hear({ type: 'edit', thread: channelId, id: messageId, text })
     // A card the page never drew: its closing line is in the log, so the page reads again.
     if (opts?.card) this.hear({ type: 'reread', thread: channelId })

@@ -3,7 +3,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { noteDeps } from '../../app/rolling-notes.js'
-import { runPosts } from '../../app/protocol/run-posts.js'
+import { keepPosts, runPosts } from '../../app/protocol/run-posts.js'
 import { withRunPosts } from '../../app/web-chat.js'
 import { showLine } from '../../connectors/slack/runtime.js'
 import { postedLine } from '../../connectors/slack/lines.js'
@@ -66,4 +66,27 @@ test('off web the option changes nothing in what is sent', async () => {
     expect(send.mock.calls[1]).toEqual(send.mock.calls[0])
     expect(send.mock.calls[2]![2]).not.toHaveProperty('keep')
   } finally { send.mockRestore(); isThread.mockRestore() }
+})
+
+// Guards: a rolling note rewritten in place vanishing on a reload: one older than a line is kept, or posted before lines were.
+test('an edited rolling note is kept though its copy aged out or never was, and its age counts from the edit', async () => {
+  onWeb()
+  const id = thread()
+  const old = new Date(Date.now() - 31 * 86_400_000).toISOString()
+  mkdirSync(join(STATE_DIR, 'web-run-posts'), { recursive: true })
+  writeFileSync(join(STATE_DIR, 'web-run-posts', `${id}.json`), JSON.stringify({ posts: [{ id: '5', at: old, text: 'then', line: true }], struck: [] }))
+  await noteDeps.edit(id, '5', 'now')
+  expect(reload(id).notices.map(n => [n.text, n.at])).toEqual([['now', old]])
+  await noteDeps.edit(id, '6', 'posted before')
+  expect(reload(id).notices.map(n => n.text)).toEqual(['now', 'posted before'])
+})
+
+// Guards: an edit or a delete of a run's message changing what its run kept, which only the run changes.
+test('a run\'s post is not changed by an edit or a delete', async () => {
+  onWeb()
+  const id = thread()
+  keepPosts(id, [{ id: '7', at: new Date().toISOString(), text: 'round 1' }])
+  await web.edit(id, '7', 'edited')
+  await web.delete(id, '7')
+  expect(reload(id).notices.map(n => n.text)).toEqual(['round 1'])
 })

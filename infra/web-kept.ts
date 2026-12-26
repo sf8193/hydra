@@ -10,10 +10,10 @@ import { CHAT_KEPT_DAYS } from '../shared/constants.js'
 import { DAY_MS } from '../shared/day-files.js'
 import { isWebThread } from '../shared/specialist-name.js'
 import { atomicWriteFileSync } from './atomic-write.js'
-import { STATE_DIR, STATE_WRITABLE } from './config.js'
+import { STATE_DIR, STATE_WRITABLE } from './state-dir.js'
 
 /** `line`: one of the gateway's own to change: an edit or a delete of its message does the same here. */
-export type KeptPost = { id: string; at: string; from?: ChatAuthor; text: string; line?: true }
+export type KeptPost = { id: string; at: string; from?: ChatAuthor; text: string; line?: true; /** When a line was last rewritten: its age counts from then, its place from `at`. */ changed?: string }
 export type Kept = { posts: KeptPost[]; struck: { id: string; at: string }[] }
 
 /** An older post goes at the thread's next write. */
@@ -31,7 +31,7 @@ export function loadKept(thread: string): Kept {
 
 function save(thread: string, { posts, struck }: Kept): void {
   if (!STATE_WRITABLE || !isWebThread(thread)) return
-  const fresh = (e: { at: string }) => nowMs() - Date.parse(e.at) < KEPT_MS
+  const fresh = (e: { at: string; changed?: string }) => nowMs() - Date.parse(e.changed ?? e.at) < KEPT_MS
   try {
     mkdirSync(dir(), { recursive: true })
     atomicWriteFileSync(fileOf(thread), JSON.stringify({ posts: posts.filter(fresh), struck: struck.filter(fresh) }))
@@ -52,9 +52,16 @@ export function strike(thread: string, id: string): void {
   save(thread, { posts: saved.posts.filter(p => p.id !== id), struck: [...saved.struck, { id, at: nowDate().toISOString() }] })
 }
 
-/** A kept line was edited (`text`) or deleted (none). Any other message is left alone. */
-export function changeLine(thread: string, id: string, text?: string): void {
+/**
+ * A line was edited (`text`) or deleted (none); any other message is left alone. `add`: it is a line whether or not it is held yet, as
+ * a rolling note's message is that was posted before lines were kept, or whose copy has aged out.
+ */
+export function changeLine(thread: string, id: string, text?: string, add = false): void {
   const saved = loadKept(thread)
-  if (!saved.posts.some(p => p.id === id && p.line)) return
-  save(thread, { ...saved, posts: saved.posts.flatMap(p => p.id !== id ? [p] : text === undefined ? [] : [{ ...p, text }]) })
+  const at = nowDate().toISOString()
+  const held = saved.posts.some(p => p.id === id && p.line)
+  if (!held && (text === undefined || !add || saved.posts.some(p => p.id === id))) return
+  save(thread, { ...saved, posts: held
+    ? saved.posts.flatMap(p => p.id !== id ? [p] : text === undefined ? [] : [{ ...p, text, changed: at }])
+    : [...saved.posts, { id, at, text: text!, line: true }] })
 }
