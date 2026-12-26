@@ -20,7 +20,7 @@ export const engines: Record<ProviderId, EngineAdapter> = {
   agy: new AgyEngine(claudeEngine),
 }
 
-/** Every subscription's quota, as the engines last read it. */
+/** The quotas the engines read for themselves, as last read. Claude's comes by report (app/usage-alerts.ts). */
 export const engineLimits = () => Object.values(engines).flatMap(e => e.limits?.() ?? [])
 
 export function resolveEngine(provider: ProviderId | undefined): EngineAdapter {

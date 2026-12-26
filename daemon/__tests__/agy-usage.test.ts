@@ -62,7 +62,7 @@ test('a failed ask keeps the line until the reading is old; a reset window goes'
 // Guards: the engine no longer reading agy, asking with the hydra's API key, or not marking a figure its key sessions don't draw on.
 test('the engine reads agy\'s own answer, without the API key, and says its key sessions do not use it', async () => {
   const bin = join(mkdtempSync(join(tmpdir(), 'agy-usage-')), 'agy')
-  writeFileSync(bin, `#!/bin/sh\n[ -z "$GEMINI_API_KEY" ] && [ "$AGY_CLI_DISABLE_AUTO_UPDATE" = 1 ] && echo '${answer(['Gemini Models', [weekly(0.25)]])}'\n`, { mode: 0o755 })
+  writeFileSync(bin, `#!/bin/sh\n[ -z "$GEMINI_API_KEY" ] && [ "$AGY_CLI_DISABLE_AUTO_UPDATE" = 1 ] && [ "$(basename "$PWD")" = agy-usage ] && echo '${answer(['Gemini Models', [weekly(0.25)]])}'\n`, { mode: 0o755 })
   const was = { bin: process.env.HYDRA_AGY_BIN, key: process.env.GEMINI_API_KEY }
   process.env.HYDRA_AGY_BIN = bin
   process.env.GEMINI_API_KEY = 'not-a-key'

@@ -36,6 +36,7 @@ import { nowMs } from '../shared/clock.js'
 
 /** A Gemini API key, if the operator keeps one: agy then runs in its API-key mode, else on its own login. Only this file's path is on a command line. */
 export const AGY_API_KEY_FILE = join(STATE_DIR, AGY_API_KEY_NAME)
+const usesApiKey = () => existsSync(AGY_API_KEY_FILE)
 const LANDED_WAIT_MS = 8_000
 // A session still in FRESH_START_MS may be on agy's boot, login or folder-trust screen: its first hook event (turn().live is null until then) says agy takes input.
 const READY_WAIT_MS = 60_000
@@ -62,7 +63,7 @@ export class AgyEngine implements EngineAdapter {
 
   async start(): Promise<void> {}
 
-  readonly limits = agyUsage(() => existsSync(AGY_API_KEY_FILE))
+  readonly limits = agyUsage(usesApiKey)
 
   chat(record: Parameters<NonNullable<EngineAdapter['chat']>>[0], chatId: string) {
     const state = agyState(record.sessionId)
@@ -108,7 +109,7 @@ export class AgyEngine implements EngineAdapter {
     }
     mkdirSync(agyStateDir(), { recursive: true, mode: 0o700 })
     rmSync(agyStateFile(sessionId), { force: true })   // a relaunch of this session id starts with no word from agy
-    const apiKeyMode = existsSync(AGY_API_KEY_FILE)
+    const apiKeyMode = usesApiKey()
     // The key reaches the pane's environment, which agy's own commands can print: it must not also be readable by other users.
     if (apiKeyMode && statSync(AGY_API_KEY_FILE).mode & 0o077) throw new Error(`${AGY_API_KEY_FILE} is readable by other users: chmod 600 it`)
     const stderrLog = join(SPAWN_LOGS_DIR, `stderr-${tmuxName}-${sessionId}.log`)
