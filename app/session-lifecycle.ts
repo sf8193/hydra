@@ -50,6 +50,7 @@ export {
 export { doSpawnSession } from './lifecycle/spawn.js'
 
 export {
+  beginWorkerHandoff,
   endForFreshStart,
   FINISHED_SESSION_ESCAPE,
   handOff,
@@ -59,6 +60,8 @@ export {
   handoffNoteFate,
   handoffRequest,
   handoffSpawnOpts,
+  handoffSubjectOf,
+  onHandoffRefused,
   requestHandoff,
   type HandoffNoteFate,
 } from './lifecycle/handoff.js'

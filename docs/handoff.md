@@ -54,3 +54,7 @@ Both hooks run with a session's name and id but not its token, so `hydra kill` a
 #!/bin/sh
 grep -q '^#* *Next action' "$1" || { echo "letter has no Next action heading"; exit 1; }
 ```
+
+## Handoff log
+
+Every handoff (manual, automatic full/cache, `kill_and_respawn`, self-initiated, and `main`) leaves one JSON line in `<STATE_DIR>/handoffs.jsonl`, updated atomically across transitions so a daemon restart mid-handoff continues the same record. Each record holds `{ id, session, sessionId, threadId, engine, protocol, trigger, contextPct, askedAt, startedAt, finishedAt, outcome, refusals: [{ at, kind, reason }], successor, error }` — no message text, handoff note, or letter text. A handoff that is asked for and never finishes stays `pending` (or is marked `superseded` on a newer ask, or `abandoned` if the session ends first).

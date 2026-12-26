@@ -5,7 +5,8 @@ import { transport } from '../sessions/bridge-transport.js'
 import { isSessionWorking } from '../sessions/session-activity.js'
 import { getProtocolContext } from './protocol-runner.js'
 import { pendingPermissions } from './permission.js'
-import { FINISHED_SESSION_ESCAPE, requestHandoff } from './session-lifecycle.js'
+import { FINISHED_SESSION_ESCAPE, handoffSubjectOf, requestHandoff } from './session-lifecycle.js'
+import { abandonInProgressHandoff, recordHandoffAsked, recordHandoffFailed, recordHandoffFinished } from '../infra/handoff-log.js'
 import { readHandoffTemplate } from './handoff-templates.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { declaredSpecialist, handoffProtocolOf, type HandoffProtocol } from '../config/types.js'
@@ -102,28 +103,35 @@ export const autoHandoffIO = { killAndRespawn: (info: SessionInfo): Promise<unkn
 function restartFresh(info: SessionInfo, pct: number, line: 'full' | 'cache'): void {
   process.stderr.write(`daemon: ${line} handoff: ${info.tmuxName} at ${pct}%, restarting fresh (handoff_protocol = "kill_and_respawn")\n`)
   const name = info.tmuxName
+  const handoffId = recordHandoffAsked({ ...handoffSubjectOf(info, pct), protocol: 'kill_and_respawn', trigger: line === 'cache' ? 'auto-cache' : 'auto-full', startedNow: true })
   void autoHandoffIO.killAndRespawn(info).then(
-    () => safeSend(info.threadId, `🔄 \`${name}\` restarted fresh from its kickoff at ${pct}% context (handoff_protocol = "kill_and_respawn"): no letter, and its old conversation is not continued.`),
+    (next: unknown) => {
+      const successor = (next as { tmuxName?: string; name?: string } | undefined)?.tmuxName ?? (next as { name?: string } | undefined)?.name ?? name
+      recordHandoffFinished(handoffId, successor)
+      return safeSend(info.threadId, `🔄 \`${name}\` restarted fresh from its kickoff at ${pct}% context (handoff_protocol = "kill_and_respawn"): no letter, and its old conversation is not continued.`)
+    },
     (err: unknown) => {
       const why = err instanceof Error ? err.message : String(err)
       process.stderr.write(`daemon: kill_and_respawn of ${name} ${err instanceof NotReplaced ? 'not started' : 'failed'}: ${why}\n`)
-      if (err instanceof NotReplaced) return
+      if (err instanceof NotReplaced) { abandonInProgressHandoff(handoffId, why); return }
+      recordHandoffFailed(handoffId, err)
       return safeSend(info.threadId, `⚠️ restarting \`${name}\` fresh failed: ${why}\nThe next message to it starts it again, fresh.`)
     },
   ).catch(() => {})
 }
 
-function askHandoff(info: SessionInfo, pct: number): void {
-  const ask = () => requestHandoff(info, { channelId: info.threadId, threadId: info.threadId })
+function askHandoff(info: SessionInfo, pct: number, line: 'full' | 'cache'): void {
+  const trigger = line === 'cache' ? 'auto-cache' : 'auto-full'
+  const ask = (retry = false) => requestHandoff(info, { channelId: info.threadId, threadId: info.threadId, trigger, contextPct: pct, retry })
   const askedAt = nowMs()
-  const letter = ask()
+  const letter = ask(false)
   const at = envPercent('AUTO_CONVERGE_PCT')
   if (at !== undefined && pct >= at) setMarks(info, 'convergeTold')  // already asked to hand off at/above the converge line
   setTimeout(() => {
     // A handed-off session has left the registry; a newer request (a manual `handoff`) owns the session now; a session that wrote its letter is already on its way;
     // one that marked itself complete has nothing to hand off; one that was messaged or called a hydra tool since the ask is not ignoring it.
     if (registry.get(info.sessionId) !== info || info.handoffArtifact !== letter || Bun.file(letter).size > 0 || info.lastActive > askedAt || isSessionComplete(info) || !canAskHandoff(info)) return
-    try { ask() } catch (err) { process.stderr.write(`daemon: auto-handoff retry failed for ${info.tmuxName}: ${err}\n`) }
+    try { ask(true) } catch (err) { process.stderr.write(`daemon: auto-handoff retry failed for ${info.tmuxName}: ${err}\n`) }
   }, HANDOFF_RETRY_MS)
 }
 
@@ -150,7 +158,7 @@ export function canAskHandoff(info: SessionInfo, protocol: HandoffProtocol = han
 /** Replace a session that is safe to interrupt, by its protocol: ask for a letter, or restart it fresh. */
 function replace(info: SessionInfo, protocol: HandoffProtocol, pct: number, line: 'full' | 'cache'): void {
   if (protocol === 'kill_and_respawn') restartFresh(info, pct, line)
-  else askHandoff(info, pct)
+  else askHandoff(info, pct, line)
 }
 
 function cacheHandoff(info: SessionInfo, pct: number, now: number): void {

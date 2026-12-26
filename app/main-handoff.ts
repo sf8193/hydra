@@ -9,7 +9,8 @@ import { readClaudeStatus } from '../engines/claude-status.js'
 import { handoffRequest, preHandoffRefusal, type HookSubject } from './session-lifecycle.js'
 import { hosts } from '../infra/host/pool.js'
 import { transcriptPathFor } from '../infra/usage.js'
-import { mainAlive, mainChannel, mainSubject, mainTmux } from '../sessions/main.js'
+import { mainAlive, mainChannel, mainContext, mainSubject, mainTmux } from '../sessions/main.js'
+import { parseContextPct, recordHandoffAsked, recordHandoffFailed, recordHandoffFinished, recordHandoffRefusal, recordHandoffStarted } from '../infra/handoff-log.js'
 import { reportError, safeSend } from '../infra/util.js'
 import type { InboundMessage } from '../gateways/gateway.js'
 import { nowDate, nowMs } from '../shared/clock.js'
@@ -37,6 +38,7 @@ export async function handleMainHandoffIntercept(msg: InboundMessage, cmd: { mod
   const artifact = join(STATE_DIR, 'handoffs', `main-${nowMs()}.md`)
   mkdirSync(join(STATE_DIR, 'handoffs'), { recursive: true })
   requested = { artifact, note, channelId: msg.channelId }  // a new command replaces a pending one
+  recordHandoffAsked({ session: mainTmux(), sessionId: 'main', threadId: '', engine: 'claude', protocol: 'letter', trigger: 'manual', contextPct: parseContextPct(mainContext()) })
   const requester = msg.authorUsername || 'the user'
   const vars = { artifact, session: mainTmux(), requester, model: '', note: note ?? '', cwd: hookSubject().sessionMetadata?.cwd ?? '', worktree: '', branch: '', label: '' }
   transport.sendOrQueue('main', {
@@ -68,14 +70,21 @@ export async function beginMainHandoff(path: string): Promise<void> {
   try {
     // Main has no session record: its letter and hook run on this machine; the SSH-host slice needs the record.
     const check = await hosts.local.runTask({ kind: 'pre_handoff', subject: hookSubject(), letter: path })
-    if (!check.ok) throw new Error(preHandoffRefusal(check))
+    if (!check.ok) {
+      recordHandoffRefusal({ session: mainTmux(), sessionId: 'main', threadId: '', engine: 'claude', contextPct: parseContextPct(mainContext()) }, check)
+      throw new Error(preHandoffRefusal(check))
+    }
   } catch (err) { running = false; throw err }
   const asked = requested
+  const handoffId = recordHandoffStarted({
+    session: mainTmux(), sessionId: 'main', threadId: '', engine: 'claude',
+    contextPct: parseContextPct(mainContext()), fallbackTrigger: asked ? 'manual' : 'self',
+  })
   requested = undefined
-  setTimeout(() => void finish(path, asked), _timing.settleMs)
+  setTimeout(() => void finish(path, asked, handoffId), _timing.settleMs)
 }
 
-async function finish(path: string, asked?: Request): Promise<void> {
+async function finish(path: string, asked?: Request, handoffId?: string): Promise<void> {
   // The note rides only with the letter that was asked for; a note on another letter is reported, not passed.
   const req = asked?.artifact === path ? asked : undefined
   const channel = (asked?.channelId) || mainChannel()
@@ -95,8 +104,10 @@ async function finish(path: string, asked?: Request): Promise<void> {
     const noteLine = req?.note ? '\nYour note was passed on.'
       : asked?.note ? `\n⚠️ Your note was **not** passed on: main wrote \`${path}\`, not the letter that request asked for (\`${asked.artifact}\`). Tell main the note yourself.`
       : ''
+    recordHandoffFinished(handoffId ?? 'main', mainTmux())
     say(`🤝 main cleared its context and will continue from \`${path}\`${noteLine}`)
   } catch (err) {
+    recordHandoffFailed(handoffId ?? 'main', err)
     if (!requested) requested = asked  // a retry on the same letter keeps its note
     say(`⚠️ main handoff failed: ${err instanceof Error ? err.message : err}\nRecover: tell main to read \`${path}\` and continue from its Next action.`)
   } finally { running = false }

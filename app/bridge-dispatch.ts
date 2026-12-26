@@ -16,7 +16,7 @@ import { getSpecialist } from '../sessions/specialists.js'
 import { ensureSpecialist } from './specialist-deliver.js'
 import { envelopeFor, sendToThread, sendsToRefusal } from './sends-to.js'
 import { countsOf, noteReply, noteSent } from '../sessions/message-tally.js'
-import { READ_ONLY_DISALLOWED_TOOLS, claudeLaunchCwd, doSpawnSession, handOff, handoffNoteFate, reportHandoffFailure, killSession, predecessorOf, preHandoffRefusal, hookSubjectOf, type PreHandoffAnswer } from './session-lifecycle.js'
+import { READ_ONLY_DISALLOWED_TOOLS, beginWorkerHandoff, claudeLaunchCwd, doSpawnSession, handOff, onHandoffRefused, reportHandoffFailure, killSession, predecessorOf, hookSubjectOf, type PreHandoffAnswer } from './session-lifecycle.js'
 import { fallbackDescription, formatDuration, chunk, checkSendable, parseDuration, safeSend, withOutbound, retrySend } from '../infra/util.js'
 import { hosts } from '../infra/host/pool.js'
 import { hasSession } from '../infra/host/session-presence.js'
@@ -615,12 +615,12 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         let check: PreHandoffAnswer
         // The check resolves on every path it knows; this guards the claim against one it doesn't (a leaked claim blocks every later handoff).
         try { check = await hosts.of(info).runTask({ kind: 'pre_handoff', subject: hookSubjectOf(info), letter: call.args.path }) } catch (err) { release(); throw err }
-        if (!check.ok) { release(); throw new Error(preHandoffRefusal(check)) }
+        if (!check.ok) { release(); throw new Error(onHandoffRefused(info, check)) }
         const path = check.path
         if (registry.get(info.sessionId) !== info) { release(); throw new Error(`${info.tmuxName} ended during the pre-handoff check`) }
         // Read before handOff: the kill deletes the record. The notice echoed the note as "to pass
         // on", so the handed-off message reports whether it was.
-        const fate = handoffNoteFate(info, path)
+        const { fate, recordId } = beginWorkerHandoff(info, path)
         if (fate.kind === 'dropped') process.stderr.write(`daemon: handoff ${info.tmuxName}: note not carried — letter ${path} is not the requested ${fate.requested}\n`)
         const noteLine = (successor: string) => fate.kind === 'carried' ? '\nYour note was passed on.'
           : fate.kind === 'dropped' ? `\n⚠️ Your note was **not** passed on: the session wrote \`${path}\`, not the letter that request asked for. Tell \`${successor}\` the note yourself.`
@@ -628,7 +628,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         // Answer before acting: the kill inside handOff ends this very session.
         setTimeout(() => {
           release()  // handOff holds its own in-flight guard from here
-          handOff(info, path).then(
+          handOff(info, path, recordId).then(
             r => safeSend(info.threadId, `🤝 \`${info.tmuxName}\` handed off to \`${r.name}\` — fresh context from \`${path}\`${noteLine(r.name)}`),
             err => reportHandoffFailure(info, path, err),
           )
