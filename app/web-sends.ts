@@ -32,18 +32,21 @@ export type Lineage = {
   conversationOf: (thread: string, session: string) => string | undefined
   /** Past the time a restart takes to bring sessions back. */
   settled: () => boolean
+  /** The last session the chat had, running or not. */
+  lastIn: (thread: string) => string | undefined
 }
 
 /** Why a message must no longer go, `later` when it can't be told yet, or nothing. `afterWent`: see PostRequest.after. */
-export function overtaken(res: BoardResponse, thread: string, { session, asks }: Pick<PostRequest, 'session' | 'asks'>, { conversationOf, settled }: Lineage, afterWent = false): { why: string } | 'later' | undefined {
+export function overtaken(res: BoardResponse, thread: string, { session, asks }: Pick<PostRequest, 'session' | 'asks'>, { conversationOf, settled, lastIn }: Lineage, afterWent = false): { why: string } | 'later' | undefined {
   const { board, threads, crashed, starting } = res
   const running = runningIn(res, thread)
   const to = typeof session === 'object' ? session.crashed : session
-  // Still down with nobody in its place: this message is what brings it back.
-  const revives = typeof session === 'object' && crashed.includes(to!) && !running.length
-  if (to && !revives) {
+  if (to) {
     const was = conversationOf(thread, to)
-    if (!running.some(id => id === to || (was !== undefined && conversationOf(thread, id) === was))) {
+    const same = (id: string | undefined) => id !== undefined && (id === to || (was !== undefined && conversationOf(thread, id) === was))
+    // Still down with nobody after it: this message is what brings it back. Not told from the board, which drops a crash once it is seen.
+    const revives = typeof session === 'object' && !running.length && same(lastIn(thread))
+    if (!revives && !running.some(same)) {
       // A resumed session names its conversation only once it connects.
       const coming = running.some(id => starting.includes(id) && conversationOf(thread, id) === undefined)
       return coming || (!running.length && !settled()) ? 'later' : { why: 'the session it was written to has ended' }

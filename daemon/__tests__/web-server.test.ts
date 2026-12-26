@@ -48,6 +48,7 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     sentFile: '/unused',
     settled: () => true,
     conversationOf: () => undefined,
+    lastIn: () => undefined,
     starting: () => [...stillStarting],
     mainDownSince: () => mainDown,
     fix: async (id, shown) => id === 'stuck-1' && shown === 'plan_mode' ? undefined : 'that screen is gone',

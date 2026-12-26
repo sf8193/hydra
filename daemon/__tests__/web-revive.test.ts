@@ -219,12 +219,15 @@ test('every message written to a crashed session follows the first, and none goe
   const thread = seed(), old = `old-${n}`
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
   web.onMessage(async () => {})
-  const board = async () => { const id = registry.getByThread(thread)!; return { board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: null }, threads: { [id]: thread }, own: [id], crashed: id === old ? [old] : [], starting: [], mainThread: 'web-main' } as never }
+  let seen = false
+  const board = async () => { const id = registry.getByThread(thread)!; return { board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: null }, threads: { [id]: thread }, own: id === old && seen ? [] : [id], crashed: id === old && !seen ? [old] : [], starting: [], mainThread: 'web-main' } as never }
   const server = startWebServer(web.page, 0, '', { ...liveDeps, board, settled: () => true, takes: () => true, isThreadId: () => true })
   stops.push(server.stop)
   const post = (key: string) => fetch(`http://127.0.0.1:${server.port}/api/chats/${thread}/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, text: key, session: { crashed: old } }) })
   // A command starts nothing by being sent.
   expect((await post('respawn')).status).toBe(200)
+  // Any word of the operator's takes the crash off the board, and the session is as down as before.
+  seen = true
   expect((await post('one')).status).toBe(200)
   expect(registry.getByThread(thread)).not.toBe(old)
   expect((await post('two')).status).toBe(200)

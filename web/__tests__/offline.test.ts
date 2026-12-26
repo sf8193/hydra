@@ -17,7 +17,7 @@ const board = (asks: string[], crashed: string[] = []) => ({
   board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: { needs: asks.map(text => ({ text, since: 0, session: { sessionId: 's1', name: 'acorn', url: '' } })) } },
 }) as unknown as BoardResponse
 
-const lineage = (settled = true) => ({ settled: () => settled, conversationOf: (_: string, id: string) => ({ s1: 'c1', 'before-reboot': 'c1', 'before-the-handoff': 'c0' })[id] })
+const lineage = (settled = true) => ({ settled: () => settled, lastIn: () => 's1', conversationOf: (_: string, id: string) => ({ s1: 'c1', 'before-reboot': 'c1', 'before-the-handoff': 'c0' })[id] })
 const why = (...args: Parameters<typeof overtaken>) => { const o = overtaken(...args); return typeof o === 'object' ? o.why : o }
 
 // Guards: a "yes" landing on a question already answered, or in a session other than the one it was written to.

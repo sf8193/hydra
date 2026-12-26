@@ -75,6 +75,7 @@ export const liveDeps = {
   settled: () => daemonPastOrphanGrace() && !recovering(),
   conversationOf: (thread: string, session: string): string | undefined =>
     conversationOf(registry.get(session) ?? {}) ?? conversationOf(threadRegistry.get(thread)?.sessionHistory.findLast(h => h.sessionId === session) ?? {}),
+  lastIn: (thread: string): string | undefined => threadRegistry.get(thread)?.sessionHistory.at(-1)?.sessionId,
   mainDownSince,
   board: async (): Promise<BoardResponse> => { const threads = boardThreads(); const res = withMain({
     board: withInFlight(withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS, DEFAULT_LAYOUT))),
@@ -93,7 +94,7 @@ export const liveDeps = {
       .map(s => ({ name: s.name, emoji: emojiOfName(s.name), description: s.description, thread: s.thread_id, endedAt: s.ended_at })),
   }),
   act: actOn,
-  /** `chat`: the whole one the page shows, so an answer no log holds yet is found. */
+  /** `chat`: the page's read of a chat, which also holds sent messages no log has yet. */
   decisions: (chat: (thread: string) => ChatResponse) => decisionsOf(thread => chat(thread).messages),
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
   chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => {
@@ -246,7 +247,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   // ponytail: in memory, so a restart shows a queued one only once it is delivered.
   const posted = new Map<string, Map<string, ChatMessage>>()
   const pendingIn = (thread: string) => posted.get(thread) ?? posted.set(thread, new Map()).get(thread)!
-  /** The session each crashed one's chat got from the first message written to it: the rest are for that one, started afresh or not. */
+  /** Crashed session id → the session its first message brought back. Later messages for the crashed one go only there. */
   const broughtBack = new Map<string, string>()
   /** The page's key for each message it sent, by the message's id. */
   const keys = new Map<string, string>()
@@ -410,8 +411,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       if (!areWaiting(ids)) return { refused: `a file is no longer here: it was sent already, or attached over ${KEEP_DAYS} days ago` }
       const refused = await deps.revive(thread, page.operator(), text)
       if (refused !== undefined) return { refused }
-      const now = registry.getByThread(thread)
-      if (crashed !== undefined && now && now !== crashed && !broughtBack.has(crashed)) broughtBack.set(crashed, now)
+      const revived = registry.getByThread(thread)
+      if (crashed !== undefined && revived && revived !== crashed && !broughtBack.has(crashed)) broughtBack.set(crashed, revived)
       const id = page.post(thread, text, key, ids)
       // Before the next of this chat is checked, which may name it.
       done.put(`${thread} ${key}`, id)
