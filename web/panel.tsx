@@ -11,10 +11,10 @@ import { AT_END_PX } from './chat.js'
 import { Copy } from './copy.js'
 import { chatPath, useHydra } from './hydra.js'
 import { terminalKeys, typed } from './keys.js'
-import { NewMark } from './newmark.js'
 import { usePaper } from './paper.js'
 import { useRead } from './read.js'
 import { Refs } from './refs.js'
+import { NewMark } from './to-preview.js'
 import type { Row } from './tree.js'
 
 /** Between one answer and the next ask for the screen. */

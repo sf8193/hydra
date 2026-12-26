@@ -1,10 +1,11 @@
 // Golden: which tools every non-restricted session may call, over every tool the daemon defines. Written against the
 // code before the restricted tool set and kept green through it: adding a type must not move any other type.
 import { afterEach, expect, spyOn, test } from 'bun:test'
+import { codexStaticTools } from '../../engines/bridge-tools.js'
 import { registry } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { advertiseTools, getToolsForSession, isToolAllowed, pushChangedToolSurfaces } from '../../sessions/tool-surface.js'
-import { PREVIEW_NOTE, UNIVERSAL_TOOLS } from '../../shared/tool-definitions.js'
+import { UNIVERSAL_TOOLS } from '../../shared/tool-definitions.js'
 import { DECISION_TOOL_NAMES, LEGIBILITY_TOOL_NAMES } from '../../shared/constants.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { EMPTY_CONFIG } from '../../config/load.js'
@@ -58,13 +59,14 @@ test('where hydra draws the chats, main and a mod-running owner gain the ticket 
   mk('g-owner', 'thread_owner'); mk('g-guest', 'thread_guest'); mk('g-agy', 'thread_owner', { engine: 'agy' })
   const has = (id: string) => [isToolAllowed(id, 'report_linear_ticket'), getToolsForSession(id).some(t => t.name === 'report_linear_ticket')]
   // What a page it sends becomes, said only where that is so.
-  const told = () => getToolsForSession('g-owner').find(t => t.name === 'reply')!.description.includes(PREVIEW_NOTE)
+  const told = (tools = getToolsForSession('g-owner')) => tools.find(t => t.name === 'reply')!.description.includes('is shown beside the chat')
   try {
     expect([has('g-owner'), told()]).toEqual([[false, false], false])
     discord.drawsChats = true
     for (const id of ['main', 'g-owner']) expect(has(id)).toEqual([true, true])
     for (const id of ['g-guest', 'g-agy']) expect(has(id)).toEqual([false, false])
-    expect(told()).toBe(true)
+    // Codex and Antigravity take their list at launch.
+    expect([told(), told(codexStaticTools(false, true)), told(codexStaticTools(false, false))]).toEqual([true, true, false])
   } finally {
     delete discord.drawsChats
     for (const id of ['g-owner', 'g-guest', 'g-agy']) registry.delete(id)

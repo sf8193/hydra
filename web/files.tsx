@@ -8,8 +8,8 @@ import { MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import { imageType, MAX_FILES, previewKind } from '../shared/web-files.js'
 import { useFlash } from './copy.js'
 import { useHydra } from './hydra.js'
-import { OpenPreview } from './preview.js'
 import type { Key } from './stored.js'
+import { OpenPreview } from './to-preview.js'
 
 /** A picture opens large, what Preview can show opens there, and any other file downloads. No picture drags: the chat would take its own back as a new file. */
 export function Files({ thread, message }: { thread: string; message: ChatMessage }) {

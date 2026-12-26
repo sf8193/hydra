@@ -15,10 +15,11 @@ import { chatScreen, useHydra } from './hydra.js'
 import type { useLive } from './live.js'
 import type { useOutbox } from './outbox.js'
 import { Panel, type View } from './panel.js'
-import { OpenPreview, Preview, usePreview } from './preview.js'
+import { Preview, usePreview } from './preview.js'
 import { Question } from './question.js'
 import type { Outgoing } from './store.js'
 import { deviceKey, useStored } from './stored.js'
+import { OpenPreview } from './to-preview.js'
 import type { Row, Waiting } from './tree.js'
 
 /** What of the panel is the same for every chat and hydra: its view, whether it was closed where it starts open, and the width it was dragged to. */

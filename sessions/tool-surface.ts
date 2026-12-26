@@ -2,9 +2,9 @@ import { registry, threadRegistry } from './registry.js'
 import { drawsChats, gateway, drawsPlan } from '../infra/config.js'
 import { operatorAloneIn } from './access.js'
 import { transport } from './bridge-transport.js'
-import { withPlan, computeToolsForSession, type SessionTool } from '../engines/bridge-tools.js'
+import { withPlan, withPreview, computeToolsForSession, type SessionTool } from '../engines/bridge-tools.js'
 import { CONFINED_TOOLS as TYPED_CONFINED_TOOLS, BASE_TOOLS as TYPED_BASE_TOOLS, ALL_CAPABILITY_TOOLS as TYPED_ALL_CAPABILITY_TOOLS, DECISION_TOOL_NAMES, LEGIBILITY_TOOL_NAMES, LATEST_STATUS_TOOL, LINEAR_TICKET_TOOL } from '../shared/constants.js'
-import { KILL_DECISIONS_NOTE, KILL_DROP_DECISIONS, PREVIEW_NOTE, UNIVERSAL_TOOLS } from '../shared/tool-definitions.js'
+import { KILL_DECISIONS_NOTE, KILL_DROP_DECISIONS, UNIVERSAL_TOOLS } from '../shared/tool-definitions.js'
 import type { ToolBase, ToolName, Capability, DerivedCapability } from '../shared/constants.js'
 import { isRestricted } from '../shared/policy-record.js'
 import type { SessionInfo } from './registry.js'
@@ -109,7 +109,7 @@ export function getToolsForSession(sessionId: string): SessionTool[] {
   const status = reportsUnposted(sessionId) ? UNIVERSAL_TOOLS.filter(t => t.name === LATEST_STATUS_TOOL) : []
   const tickets = reportsTickets(sessionId) ? UNIVERSAL_TOOLS.filter(t => t.name === LINEAR_TICKET_TOOL) : []
   const planned = keepsPlan(sessionId) ? base.map(withPlan) : base
-  const offered = drawsChats() ? planned.map(t => t.name === 'reply' ? { ...t, description: t.description + PREVIEW_NOTE } : t) : planned
+  const offered = drawsChats() ? planned.map(withPreview) : planned
   return [...offered, ...(usesModLegibilityReporter(sessionId) ? LEGIBILITY_TOOLS : []), ...status, ...tickets]
 }
 

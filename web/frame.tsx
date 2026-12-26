@@ -5,9 +5,8 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { MAIN_EMOJI } from '../shared/web-fleet.js'
 import { ago } from './age.js'
 import { PrStates } from './links.js'
-import { NewMark } from './newmark.js'
-import { EYE } from './preview.js'
 import { clock, morning, Muted } from './quiet.js'
+import { EYE, NewMark } from './to-preview.js'
 import type { Row } from './tree.js'
 
 export { MAIN_EMOJI }

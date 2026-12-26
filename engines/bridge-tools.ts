@@ -83,6 +83,11 @@ export function withPlan(t: SessionTool): SessionTool {
   return { ...t, ...(t.name === 'reply' && { description: `${t.description} ${PLAN_SENTENCE}` }), inputSchema: { ...schema, properties: { ...schema.properties, progress } } }
 }
 
+const PREVIEW_SENTENCE = 'A .html, .md or .svg file you send with `reply` is shown beside the chat.'
+
+/** `reply` with what a file it sends becomes where hydra draws the chats (the web app). */
+export const withPreview = (t: SessionTool): SessionTool => t.name === 'reply' ? { ...t, description: `${t.description} ${PREVIEW_SENTENCE}` } : t
+
 /** Codex MCP cannot accept tools_update, so advertise the union of dynamic
  * protocol tools and enforce the live subset at the daemon boundary. */
 export function codexStaticTools(decisions = process.env.HYDRA_DECISIONS === '1', plan = process.env.HYDRA_PLAN === '1'): SessionTool[] {
@@ -90,5 +95,5 @@ export function codexStaticTools(decisions = process.env.HYDRA_DECISIONS === '1'
   // The sidecar cannot read hydra.toml: the daemon tells it at launch (HYDRA_DECISIONS=1, only while [decisions] enabled is on).
   const offered = decisions ? tools : tools.filter(t => !DECISION_TOOL_NAMES.has(t.name))
   // HYDRA_PLAN=1: a thread's own session where hydra draws the chats.
-  return plan ? offered.map(withPlan) : offered
+  return plan ? offered.map(withPlan).map(withPreview) : offered
 }

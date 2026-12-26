@@ -1,7 +1,6 @@
 // Preview: the pages, plans and drawings a chat's messages carry, shown beside it. On a wide screen it has a column of its own, left of
 // the chat; elsewhere it is a view of the panel. What a page holds can come from anywhere, so it is shown shut off (shared/web-files.ts).
 
-import { createContext } from 'preact'
 import type { RefObject } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { previewKind, PREVIEW_PATH, type PreviewKind } from '../shared/web-files.js'
@@ -10,6 +9,7 @@ import { Text } from './chat.js'
 import { chatPath, useHydra } from './hydra.js'
 import type { Entry } from './store.js'
 import { useStored } from './stored.js'
+import { icon } from './to-preview.js'
 import { Zoom } from './zoom.js'
 
 /** One version of a file: the same name sent again is the next one. */
@@ -85,11 +85,6 @@ export function usePreview(thread: string, entries: readonly Entry[], cols: RefO
   }
 }
 
-/** Opens a file of the chat on screen in Preview. */
-export const OpenPreview = createContext<((message: string, index: number) => void) | undefined>(undefined)
-
-const icon = (d: string) => <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d={d} fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
-export const EYE = icon('M1.8 9S4.300 4.200 9 4.200 16.200 9 16.200 9 13.700 13.800 9 13.800 1.800 9 1.800 9zM9 11.200a2.200 2.200 0 1 0 0-4.400 2.200 2.200 0 0 0 0 4.400z')
 const FULL = icon('M3 7V3h4M11 3h4v4M15 11v4h-4M7 15H3v-4'), SAVE = icon('M9 3v8M5.500 8L9 11.500 12.500 8M3.500 14.500h11'), CLOSE = icon('M4.500 4.500l9 9M13.500 4.500l-9 9')
 
 export function Preview({ thread, preview: { files, shown, choose, running, run, close, place } }: { thread: string; preview: ReturnType<typeof usePreview> }) {
