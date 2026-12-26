@@ -76,7 +76,7 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
       // A command left running has only this result: it is the call's, with nothing known yet.
       if (!c || line.status === 'RUNNING') continue
       const result = line.content ?? ''
-      const failed = line.status === 'ERROR'
+      const failed = line.status !== 'DONE'
       if (c.step) finished(c.step, failed, result)
       if (!c.tool || failed) continue
       const { input, tool } = c

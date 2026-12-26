@@ -45,4 +45,16 @@ describe('an agy transcript as a chat', () => {
     expect(chat.messages.map(m => [m.id, m.from.who, m.text, m.latest])).toEqual([['m1', 'operator', 'Run it', undefined], ['web-9', 'session', 'Red.', undefined], [expect.stringMatching(/^agy-c-\d+-/), 'session', 'Replied.', true]])
     expect(chat.activity![0]!.did).toEqual(['Run the tests, failed'])
   })
+
+  // Guards: a rejected reply (e.g. status INVALID) drawn as sent alongside the retry.
+  test('ignores a reply whose result status is not DONE', () => {
+    const chat = agyChatFrom([
+      asked('Ideas?', { chat_id: 'web-1', message_id: 'm1', operator: 'true', ts: '2026-01-01T00:00:00.000Z' }),
+      line('PLANNER_RESPONSE', { tool_calls: [{ name: 'call_mcp_tool', args: { ServerName: 'hydra', ToolName: 'reply', Arguments: { chat_id: 'web-1', text: 'Answer' } } }] }),
+      line('GENERIC', { status: 'INVALID', content: 'invalid arguments' }),
+      line('PLANNER_RESPONSE', { tool_calls: [{ name: 'call_mcp_tool', args: { ServerName: 'hydra', ToolName: 'reply', Arguments: { chat_id: 'web-1', text: 'Answer' } } }] }),
+      line('GENERIC', { status: 'DONE', content: 'sent (id: web-2)' }),
+    ], 'c', 'web-1')
+    expect(chat.messages.map(m => [m.id, m.text])).toEqual([['m1', 'Ideas?'], ['web-2', 'Answer']])
+  })
 })
