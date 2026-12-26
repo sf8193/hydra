@@ -18,9 +18,9 @@ const file = (path: string) => Bun.file(join(import.meta.dir, path))
 
 /** The Home Screen: what a phone needs to open the page like an app. */
 export const ICON = join(import.meta.dir, 'icon.png')
+export const MANIFEST = JSON.stringify({ name: 'hydra', short_name: 'hydra', start_url: '/', display: 'standalone', icons: [{ src: '/icon.png', sizes: '512x512', type: 'image/png' }] })
 /** The browser tab's: heavier, on its own dark tile, to read at 16 px on a light tab and a dark one. */
 export const FAVICON = join(import.meta.dir, 'favicon.png')
-export const MANIFEST = JSON.stringify({ name: 'hydra', short_name: 'hydra', start_url: '/', display: 'standalone', icons: [{ src: '/icon.png', sizes: '512x512', type: 'image/png' }] })
 
 /** Keeps the page for when there is no signal. */
 export const WORKER = join(import.meta.dir, 'sw.js')

@@ -163,7 +163,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
 
   // Guards: a start whose answer is lost starting a second session when tried again.
   test('tries a start again under the same key', async () => {
-    await click('.tab .t', 'Home')
+    await click('.views .row', 'Home')
     await until(`!!document.querySelector('input.box')`)
     await make('lose')
     const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }
@@ -196,7 +196,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
 
   // Guards: the box not finding a session because its parent is folded, and a send too long reading as maybe sent.
   test('searches under folded parents, and says a send past the limit was refused', async () => {
-    await click('.tab .t', 'Home')
+    await click('.views .row', 'Home')
     await until(`!!document.querySelector('[aria-label="Hide sessions under lead"]')`)
     await js(`document.querySelector('[aria-label="Hide sessions under lead"]').click(); document.querySelector('input.box').focus()`)
     await cdp('Input.insertText', { text: 'maple' })
@@ -211,7 +211,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
 
   // Guards: a crashed session's question being a dead end.
   test('opens the chat of a need that has no session row', async () => {
-    await click('.tab .t', 'Home')
+    await click('.views .row', 'Home')
     await until(`!!document.querySelector('.list')`)
     await click('button.open', 'birch crashed')
     await until(`location.hash === '#/s/web-birch' && document.querySelector('h1')?.textContent === 'session ended'`)
@@ -226,7 +226,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
 
   // Guards: a row's question that cannot be read in full or answered where it is, and a restart that says nothing.
   test('answers and restarts from a row\'s fold-out', async () => {
-    await click('.tab .t', 'Home')
+    await click('.views .row', 'Home')
     await until(`!!document.querySelector('.list')`)
     // An earlier test folded it.
     await js(`document.querySelector('[aria-label="Show sessions under lead"]')?.click()`)
@@ -258,7 +258,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
 
   // Guards: an ended session that cannot be found, or written to without knowing that brings it back.
   test('finds an ended session, opens its chat and says what writing does', async () => {
-    await click('.tab .t', 'Home')
+    await click('.views .row', 'Home')
     await until(`!!document.querySelector('input.box')`)
     await js(`document.querySelector('input.box').focus()`)
     await cdp('Input.insertText', { text: 'setup docs' })
@@ -273,9 +273,11 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
     // With nothing sent from here: an answered question is not asked again.
     await h.fresh('#/home')
-    await until(`!!document.querySelector('.toturn') && getComputedStyle(document.querySelector('.toturn')).display !== 'none'`)
-    const badge = await js(`document.querySelector('.toturn').textContent`)
-    await js(`document.querySelector('.toturn').click()`)
+    // The sidebar's number is a desk's: here it stays in Home's row, as a word of it.
+    await until(`!!document.querySelector('.views .toturn') && getComputedStyle(document.querySelector('.views .toturn')).display === 'none'`)
+    await until(`!!document.querySelector('.lead .toturn') && getComputedStyle(document.querySelector('.lead .toturn')).display !== 'none'`)
+    const badge = await js(`document.querySelector('.lead .toturn').textContent`)
+    await js(`document.querySelector('.lead .toturn').click()`)
     await until(`document.querySelector('.turn h1')?.textContent === '${badge} need you'`)
     const seen: string[] = []
     while (await js(`!!document.querySelector('.qa')`)) {

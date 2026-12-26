@@ -24,7 +24,7 @@ describeBrowser('the question screen in a browser', (h) => {
     await ask('pixel', 'Tell the docs when?', '&since=-8&card')
     await ask('lead', 'Which name?', '&since=-7')
     await js(`location.hash = '#/s/web-pixel'`)
-    await until(`!!document.querySelector('.send textarea') && document.querySelector('.tab .count')?.textContent === '5'`)
+    await until(`!!document.querySelector('.send textarea') && document.querySelector('.views .toturn .count')?.textContent === '5'`)
     await jump()
     await until(`${who} === 'pixel' && ${ready}`)
     expect(await js(`[${asks}, [...document.querySelectorAll('.nth')].map(e => e.textContent).join()]`)).toEqual(['Ship it when?|Tell the docs when?', '1 of 2,2 of 2'])
@@ -119,7 +119,7 @@ describeBrowser('the question screen in a browser', (h) => {
     await ask('sparrow', 'Which gate?', '&since=-198&said=The+green+one')
     const chats = () => [...new Set(h.fake.reads.filter(p => /^\/api\/chats\/[^/]+$/.test(p)))]
     await fresh('#/home')
-    await until(`document.querySelector('.tab .count')?.textContent === '5'`)
+    await until(`document.querySelector('.views .toturn .count')?.textContent === '5'`)
     h.fake.reads.length = 0
     await js(`location.hash = '#/turn'`)
     await until(`${who} === 'pixel'`)
