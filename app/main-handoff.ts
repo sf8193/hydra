@@ -84,7 +84,7 @@ export async function beginMainHandoff(path: string): Promise<void> {
   setTimeout(() => void finish(path, asked, handoffId), _timing.settleMs)
 }
 
-async function finish(path: string, asked?: Request, handoffId?: string): Promise<void> {
+async function finish(path: string, asked: Request | undefined, handoffId: string): Promise<void> {
   // The note rides only with the letter that was asked for; a note on another letter is reported, not passed.
   const req = asked?.artifact === path ? asked : undefined
   const channel = (asked?.channelId) || mainChannel()
@@ -104,10 +104,10 @@ async function finish(path: string, asked?: Request, handoffId?: string): Promis
     const noteLine = req?.note ? '\nYour note was passed on.'
       : asked?.note ? `\n⚠️ Your note was **not** passed on: main wrote \`${path}\`, not the letter that request asked for (\`${asked.artifact}\`). Tell main the note yourself.`
       : ''
-    recordHandoffFinished(handoffId ?? 'main', mainTmux())
+    recordHandoffFinished(handoffId)
     say(`🤝 main cleared its context and will continue from \`${path}\`${noteLine}`)
   } catch (err) {
-    recordHandoffFailed(handoffId ?? 'main', err)
+    recordHandoffFailed(handoffId, err)
     if (!requested) requested = asked  // a retry on the same letter keeps its note
     say(`⚠️ main handoff failed: ${err instanceof Error ? err.message : err}\nRecover: tell main to read \`${path}\` and continue from its Next action.`)
   } finally { running = false }

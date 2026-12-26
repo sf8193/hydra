@@ -29,13 +29,13 @@ export function handoffSubjectOf(info: SessionInfo, contextPct?: number | null):
   return { session: info.tmuxName, sessionId: info.sessionId, threadId: info.threadId, engine: info.engine, contextPct: pct }
 }
 
-/** Record a pre-handoff gate refusal in handoffs.jsonl and return the error message for the session. */
+/** Record a pre-handoff check refusal in handoffs.jsonl and return the error message for the session. */
 export function onHandoffRefused(info: SessionInfo, answer: Exclude<PreHandoffAnswer, { ok: true }>): string {
   recordHandoffRefusal(handoffSubjectOf(info), answer)
   return preHandoffRefusal(answer)
 }
 
-/** Record that a worker passed the pre-handoff gate and is now handing off; returns its note fate and handoff record id. */
+/** Record that a worker passed the pre-handoff check and is now handing off; returns its note fate and handoff record id. */
 export function beginWorkerHandoff(info: SessionInfo, artifact: string): { fate: HandoffNoteFate; recordId: string } {
   const recordId = recordHandoffStarted(handoffSubjectOf(info))
   return { fate: handoffNoteFate(info, artifact), recordId }
@@ -123,7 +123,6 @@ export const handoffIO = { killSession: (i: SessionInfo, r: string, o: { skipWor
  * Holds the thread's target lock from kill to spawn, so no revive slips into the gap.
  */
 export async function handOff(info: SessionInfo, artifact: string, recordId?: string): Promise<SpawnResult> {
-  const key = recordId ?? info.sessionId
   return withThreadLock(info.threadId, async () => {
     try {
       // A second handoff of the same session waited behind the first, which has since replaced it.
@@ -135,10 +134,10 @@ export async function handOff(info: SessionInfo, artifact: string, recordId?: st
       await handoffIO.killSession(info, 'handed off', { skipWorktreeDestroy: true, keepWatches: true, ended: 'handed off' })
       const r = await restoreIfNotStarted(info, () => handoffIO.doSpawnSession(info.topic, undefined, undefined, opts), 'handoff')
       repointChildren(info, r.sessionId)  // its children now answer to the successor
-      recordHandoffFinished(key, r.name)
+      if (recordId) recordHandoffFinished(recordId)
       return r
     } catch (err) {
-      recordHandoffFailed(key, err)
+      if (recordId) recordHandoffFailed(recordId, err)
       throw err
     }
   })

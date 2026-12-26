@@ -6,7 +6,7 @@ import { isSessionWorking } from '../sessions/session-activity.js'
 import { getProtocolContext } from './protocol-runner.js'
 import { pendingPermissions } from './permission.js'
 import { FINISHED_SESSION_ESCAPE, handoffSubjectOf, requestHandoff } from './session-lifecycle.js'
-import { abandonInProgressHandoff, recordHandoffAsked, recordHandoffFailed, recordHandoffFinished } from '../infra/handoff-log.js'
+import { abandonPendingHandoff, recordHandoffAsked, recordHandoffFailed, recordHandoffFinished } from '../infra/handoff-log.js'
 import { readHandoffTemplate } from './handoff-templates.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { declaredSpecialist, handoffProtocolOf, type HandoffProtocol } from '../config/types.js'
@@ -105,16 +105,15 @@ function restartFresh(info: SessionInfo, pct: number, line: 'full' | 'cache'): v
   const name = info.tmuxName
   const handoffId = recordHandoffAsked({ ...handoffSubjectOf(info, pct), protocol: 'kill_and_respawn', trigger: line === 'cache' ? 'auto-cache' : 'auto-full', startedNow: true })
   void autoHandoffIO.killAndRespawn(info).then(
-    (next: unknown) => {
-      const successor = (next as { tmuxName?: string; name?: string } | undefined)?.tmuxName ?? (next as { name?: string } | undefined)?.name ?? name
-      recordHandoffFinished(handoffId, successor)
+    () => {
+      recordHandoffFinished(handoffId)
       return safeSend(info.threadId, `🔄 \`${name}\` restarted fresh from its kickoff at ${pct}% context (handoff_protocol = "kill_and_respawn"): no letter, and its old conversation is not continued.`)
     },
     (err: unknown) => {
       const why = err instanceof Error ? err.message : String(err)
       process.stderr.write(`daemon: kill_and_respawn of ${name} ${err instanceof NotReplaced ? 'not started' : 'failed'}: ${why}\n`)
-      if (err instanceof NotReplaced) { abandonInProgressHandoff(handoffId, why); return }
       recordHandoffFailed(handoffId, err)
+      if (err instanceof NotReplaced) return
       return safeSend(info.threadId, `⚠️ restarting \`${name}\` fresh failed: ${why}\nThe next message to it starts it again, fresh.`)
     },
   ).catch(() => {})
@@ -162,11 +161,15 @@ function replace(info: SessionInfo, protocol: HandoffProtocol, pct: number, line
 }
 
 function cacheHandoff(info: SessionInfo, pct: number, now: number): void {
-  if (!autoHandoffOn('CACHE')) { clearMarks(info, 'cacheAsked'); idleSince.delete(info.sessionId); return }
+  if (!autoHandoffOn('CACHE')) {
+    if (hasMark(info, 'cacheAsked')) abandonPendingHandoff(info.sessionId, 'auto-cache')
+    clearMarks(info, 'cacheAsked'); idleSince.delete(info.sessionId); return
+  }
   if (Number.isNaN(pct)) return
   const protocol = handoffProtocolFor(info)
-  // Below the threshold, or finished under a letter protocol: re-arm so taking new work (or a later climb) applies on the next poll.
+  // Below the threshold, or finished under a letter protocol: re-arm and close any pending automatic cache ask so a later handoff cannot claim it.
   if (pct < CACHE_HANDOFF_LINE || (protocol === 'letter' && isSessionComplete(info))) {
+    if (hasMark(info, 'cacheAsked')) abandonPendingHandoff(info.sessionId, 'auto-cache')
     clearMarks(info, 'cacheAsked'); idleSince.delete(info.sessionId); return
   }
   if (hasMark(info, 'cacheAsked') || !engineProfile(info.engine).hasHourPromptCache) return
@@ -183,10 +186,16 @@ function cacheHandoff(info: SessionInfo, pct: number, now: number): void {
 
 function fullHandoff(info: SessionInfo, pct: number): void {
   const line = fullHandoffLine(info)
-  if (!line.on) { clearMarks(info, 'fullAsked'); return }
+  if (!line.on) {
+    if (hasMark(info, 'fullAsked')) abandonPendingHandoff(info.sessionId, 'auto-full')
+    clearMarks(info, 'fullAsked'); return
+  }
   if (Number.isNaN(pct)) return
   const protocol = handoffProtocolFor(info)
-  if (pct < line.pct || (protocol === 'letter' && isSessionComplete(info))) { clearMarks(info, 'fullAsked'); return }
+  if (pct < line.pct || (protocol === 'letter' && isSessionComplete(info))) {
+    if (hasMark(info, 'fullAsked')) abandonPendingHandoff(info.sessionId, 'auto-full')
+    clearMarks(info, 'fullAsked'); return
+  }
   if (hasMark(info, 'fullAsked') || !canAskHandoff(info, protocol)) return
   if (protocol === 'letter') process.stderr.write(`daemon: full handoff: ${info.tmuxName} at ${pct}%\n`)
   replace(info, protocol, pct, 'full')

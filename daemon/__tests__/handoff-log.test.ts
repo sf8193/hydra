@@ -1,7 +1,7 @@
-// R5: one persistent record per handoff in <STATE_DIR>/handoffs.jsonl (no message/letter text),
-// surviving daemon restarts mid-handoff and recording asked-but-unfinished handoffs and gate refusals.
+// One persistent record per handoff in <STATE_DIR>/handoffs.jsonl, surviving daemon restarts
+// mid-handoff, closing stale automatic asks, and never throwing into or erasing history on error.
 import { describe, expect, test, beforeEach, afterEach, setSystemTime } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
@@ -24,13 +24,14 @@ import { gateway, STATE_DIR } from '../../infra/config.js'
 import { requestHandoff, handOff, handoffIO, onHandoffRefused, beginWorkerHandoff } from '../../app/lifecycle/handoff.js'
 import { autoHandoff, autoHandoffIO } from '../../app/auto-handoff.js'
 import { handleHandoffIntercept } from '../../app/commands/thread.js'
+import { NotReplaced } from '../../app/specialist-deliver.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import type { HydraConfig } from '../../config/types.js'
 import { fakeAdapter } from './test-harness.js'
 
 const ROOT = join(import.meta.dir, '..', '..')
 
-describe('R5: handoff-log persistence and schema', () => {
+describe('handoff log persistence and schema', () => {
   let dir: string
   const T0 = 1_770_000_000_000
 
@@ -44,7 +45,7 @@ describe('R5: handoff-log persistence and schema', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  test('records full letter handoff lifecycle with gate refusals, and never stores message or letter text', () => {
+  test('records full letter handoff lifecycle with pre-handoff check refusals, without adding message or letter text', () => {
     const id = recordHandoffAsked({
       session: 'worker-1', sessionId: 'sess-1', threadId: 'T1', engine: 'claude',
       protocol: 'letter', trigger: 'auto-full', contextPct: 42,
@@ -65,12 +66,13 @@ describe('R5: handoff-log persistence and schema', () => {
     )
 
     setSystemTime(T0 + 180_000)
-    recordHandoffStarted({
+    const startedId = recordHandoffStarted({
       session: 'worker-1', sessionId: 'sess-1', threadId: 'T1', engine: 'claude', contextPct: 45,
     }, dir)
+    expect(startedId).toBe(id)
 
     setSystemTime(T0 + 210_000)
-    recordHandoffFinished('sess-1', 'worker-2', dir)
+    recordHandoffFinished(startedId, dir)
 
     const records = readHandoffLog(dir)
     expect(records).toHaveLength(1)
@@ -91,7 +93,6 @@ describe('R5: handoff-log persistence and schema', () => {
         { at: new Date(T0 + 60_000).toISOString(), kind: 'letter', reason: 'letter missing or empty' },
         { at: new Date(T0 + 120_000).toISOString(), kind: 'hook', reason: 'uncommitted changes in worktree please commit first' },
       ],
-      successor: 'worker-2',
       error: null,
     })
     const raw = readFileSync(handoffLogPath(dir), 'utf8')
@@ -119,20 +120,20 @@ describe('R5: handoff-log persistence and schema', () => {
 
     // Session dies before calling handoff: pending record is closed as abandoned.
     setSystemTime(T0 + 20_000)
-    abandonPendingHandoff('sess-a', dir)
+    abandonPendingHandoff('sess-a', undefined, dir)
     log = readHandoffLog(dir)
     expect(log[1]).toMatchObject({ id: id2, outcome: 'abandoned', startedAt: null, finishedAt: new Date(T0 + 20_000).toISOString() })
 
     // An in-progress handoff is NOT closed as abandoned by the handoff's own killSession.
     setSystemTime(T0 + 30_000)
-    recordHandoffStarted({ session: 'worker-b', sessionId: 'sess-b', threadId: 'Tb', engine: 'codex', contextPct: 60 }, dir)
-    abandonPendingHandoff('sess-b', dir)
-    const b = readHandoffLog(dir).find(r => r.sessionId === 'sess-b')!
+    const idB = recordHandoffStarted({ session: 'worker-b', sessionId: 'sess-b', threadId: 'Tb', engine: 'codex', contextPct: 60 }, dir)
+    abandonPendingHandoff('sess-b', undefined, dir)
+    const b = readHandoffLog(dir).find(r => r.id === idB)!
     expect(b).toMatchObject({ trigger: 'self', askedAt: null, outcome: 'in_progress', contextPct: 60 })
 
     setSystemTime(T0 + 40_000)
-    recordHandoffFailed('sess-b', new Error('spawn failed'), dir)
-    expect(readHandoffLog(dir).find(r => r.sessionId === 'sess-b')).toMatchObject({
+    recordHandoffFailed(idB, new Error('spawn failed'), dir)
+    expect(readHandoffLog(dir).find(r => r.id === idB)).toMatchObject({
       outcome: 'failed', finishedAt: new Date(T0 + 40_000).toISOString(), error: 'spawn failed',
     })
   })
@@ -153,11 +154,11 @@ describe('R5: handoff-log persistence and schema', () => {
         { ok: false, kind: 'hook', output: 'dirty tree' },
         dir,
       );
-      recordHandoffStarted(
+      const id = recordHandoffStarted(
         { session: 'mid-restart', sessionId: 'sess-mid', threadId: 'T-mid', engine: 'claude', contextPct: 57 },
         dir,
       );
-      recordHandoffFinished('sess-mid', 'mid-restart-2', dir);
+      recordHandoffFinished(id, dir);
       console.log(JSON.stringify(readHandoffLog(dir)));
       process.exit(0);
     `
@@ -178,11 +179,62 @@ describe('R5: handoff-log persistence and schema', () => {
     expect(records[0].startedAt).not.toBeNull()
     expect(records[0].finishedAt).not.toBeNull()
     expect(records[0].outcome).toBe('completed')
-    expect(records[0].successor).toBe('mid-restart-2')
   }, 30_000)
+
+  test('malformed lines (including null) never throw into callers, survive rewrite, and an unreadable file skips writes without erasing history', () => {
+    const id1 = recordHandoffAsked({
+      session: 'worker-1', sessionId: 'sess-1', threadId: 'T1', engine: 'claude',
+      protocol: 'letter', trigger: 'manual', contextPct: 40,
+    }, dir)
+    const logPath = handoffLogPath(dir)
+    const before = readFileSync(logPath, 'utf8')
+    writeFileSync(logPath, `${before}null\n{not-json\n`, { mode: 0o600 })
+
+    // Neither reading nor mutating may throw, and both unparseable lines survive rewrite intact.
+    let startedId = ''
+    expect(() => {
+      startedId = recordHandoffStarted({ session: 'worker-1', sessionId: 'sess-1', threadId: 'T1', engine: 'claude', contextPct: 41 }, dir)
+    }).not.toThrow()
+    expect(startedId).toBe(id1)
+    expect(() => recordHandoffFinished(startedId, dir)).not.toThrow()
+    const rawAfter = readFileSync(logPath, 'utf8').trim().split('\n')
+    expect(rawAfter).toContain('null')
+    expect(rawAfter).toContain('{not-json')
+    expect(readHandoffLog(dir)).toHaveLength(1)
+    expect(readHandoffLog(dir)[0].outcome).toBe('completed')
+
+    // Unreadable file (chmod 000): recorder must log and skip write rather than truncating history to 1 record.
+    chmodSync(logPath, 0o000)
+    try {
+      expect(() => recordHandoffAsked({
+        session: 'worker-2', sessionId: 'sess-2', threadId: 'T2', engine: 'claude',
+        protocol: 'letter', trigger: 'manual', contextPct: 50,
+      }, dir)).not.toThrow()
+    } finally {
+      chmodSync(logPath, 0o600)
+    }
+    const afterUnreadable = readFileSync(logPath, 'utf8').trim().split('\n')
+    expect(afterUnreadable).toHaveLength(3)
+    expect(readHandoffLog(dir)).toHaveLength(1)
+    expect(readHandoffLog(dir)[0].id).toBe(id1)
+  })
+
+  test('long pre-handoff hook refusal keeps the tail (last 300 chars) where hooks print their reason', () => {
+    const noise = 'x'.repeat(400)
+    const tail = 'REFUSAL_REASON_AT_THE_END'
+    recordHandoffRefusal(
+      { session: 'worker-tail', sessionId: 'sess-tail', threadId: 'T-tail', engine: 'claude', contextPct: 50 },
+      { ok: false, kind: 'hook', output: `${noise}\n${tail}` },
+      dir,
+    )
+    const rec = readHandoffLog(dir)[0]!
+    expect(rec.refusals[0]!.reason.length).toBeLessThanOrEqual(300)
+    expect(rec.refusals[0]!.reason).toContain(tail)
+    expect(rec.refusals[0]!.reason.startsWith('…')).toBe(true)
+  })
 })
 
-describe('R5: wired into requestHandoff, autoHandoff (incl. 3m retry & kill_and_respawn), and manual command', () => {
+describe('handoff log wiring across requestHandoff, autoHandoff, and manual command', () => {
   const createdSessions: string[] = []
   const createdThreads: string[] = []
   const savedEnv: Record<string, string | undefined> = {}
@@ -279,7 +331,34 @@ describe('R5: wired into requestHandoff, autoHandoff (incl. 3m retry & kill_and_
     expect(readHandoffLog(STATE_DIR)).toHaveLength(1)
   })
 
-  test('kill_and_respawn (automatic and manual) records protocol=kill_and_respawn and outcome=completed', async () => {
+  test('automatic ask is abandoned when session marks complete or drops below the line, while a manual ask stays pending', () => {
+    process.env.AUTO_HANDOFF_FULL = '1'
+    process.env.AUTO_HANDOFF_FULL_PCT = '40'
+    delete process.env.AUTO_HANDOFF_CACHE
+    delete process.env.AUTO_CONVERGE_PCT
+
+    // Auto-full ask followed by marking phase: complete closes the pending auto-full record as abandoned.
+    const autoDone = seedWorker('w-auto-complete', 44)
+    autoHandoff(autoDone, 44, 1_770_000_100_000)
+    expect(readHandoffLog(STATE_DIR).find(r => r.sessionId === autoDone.sessionId)?.outcome).toBe('pending')
+    autoDone.progress = { inFlight: 'done', next: 'none', needsYou: [], at: 1_770_000_110_000, phase: ['complete'] }
+    autoHandoff(autoDone, 44, 1_770_000_120_000)
+    expect(readHandoffLog(STATE_DIR).find(r => r.sessionId === autoDone.sessionId)?.outcome).toBe('abandoned')
+
+    // Auto-full ask followed by context dropping below 40% also closes it as abandoned, so a later self handoff does not claim it.
+    const autoDrop = seedWorker('w-auto-drop', 44)
+    autoHandoff(autoDrop, 44, 1_770_000_130_000)
+    autoHandoff(autoDrop, 20, 1_770_000_140_000)
+    expect(readHandoffLog(STATE_DIR).find(r => r.sessionId === autoDrop.sessionId)?.outcome).toBe('abandoned')
+
+    // A manual ask stays pending even when context drops below the auto line or the session marks complete.
+    const manual = seedWorker('w-manual-stay', 44)
+    requestHandoff(manual, { channelId: manual.threadId, threadId: manual.threadId, requester: 'the-operator' })
+    autoHandoff(manual, 20, 1_770_000_150_000)
+    expect(readHandoffLog(STATE_DIR).find(r => r.sessionId === manual.sessionId)?.outcome).toBe('pending')
+  })
+
+  test('kill_and_respawn records completed on success and failed on NotReplaced', async () => {
     _setHydraConfigForTesting({
       specialists: {
         router: { workdir: '/w', reachableBy: [], sessions: 'shared', maxSessions: 20, restricted: false, renamedFrom: [], handoffAtPct: 30, handoffProtocol: 'kill_and_respawn' },
@@ -299,16 +378,23 @@ describe('R5: wired into requestHandoff, autoHandoff (incl. 3m retry & kill_and_
         id: 'm1', authorId: 'U1', authorUsername: 'op', content: 'handoff', attachments: [],
       } as never)
 
+      autoHandoffIO.killAndRespawn = async () => { throw new NotReplaced('already replacing') }
+      const refused = seedWorker('w-kr-refused', 36, { policy: { specialist: 'router', restricted: false, id: 'p1' } })
+      autoHandoff(refused, 36, 1_770_000_210_000)
+      await Promise.resolve()
+      await Promise.resolve()
+
       const log = readHandoffLog(STATE_DIR)
-      expect(log).toHaveLength(2)
+      expect(log).toHaveLength(3)
       expect(log[0]).toMatchObject({ session: 'w-kr-auto', protocol: 'kill_and_respawn', trigger: 'auto-full', contextPct: 35, outcome: 'completed' })
       expect(log[1]).toMatchObject({ session: 'w-kr-man', protocol: 'kill_and_respawn', trigger: 'manual', contextPct: 22, outcome: 'completed' })
+      expect(log[2]).toMatchObject({ session: 'w-kr-refused', protocol: 'kill_and_respawn', trigger: 'auto-full', contextPct: 36, outcome: 'failed', error: 'already replacing' })
     } finally {
       autoHandoffIO.killAndRespawn = realKR
     }
   })
 
-  test('worker gate refusal -> start -> handOff completion records one full lifecycle, and session:death abandons pending only', async () => {
+  test('worker pre-handoff check refusal -> start -> handOff completion records one full lifecycle, and session death abandons pending only', async () => {
     const unbind = bindHandoffLog()
     const info = seedWorker('w-done', 50)
     const letter = requestHandoff(info, { channelId: info.threadId, threadId: info.threadId, requester: 'op' })
@@ -324,7 +410,7 @@ describe('R5: wired into requestHandoff, autoHandoff (incl. 3m retry & kill_and_
       const log = readHandoffLog(STATE_DIR)
       expect(log).toHaveLength(1)
       expect(log[0]).toMatchObject({
-        id: recordId, trigger: 'manual', outcome: 'completed', successor: 'w-next',
+        id: recordId, trigger: 'manual', outcome: 'completed',
         refusals: [{ kind: 'hook', reason: 'uncommitted file' }],
       })
 

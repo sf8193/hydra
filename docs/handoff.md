@@ -57,4 +57,12 @@ grep -q '^#* *Next action' "$1" || { echo "letter has no Next action heading"; e
 
 ## Handoff log
 
-Every handoff (manual, automatic full/cache, `kill_and_respawn`, self-initiated, and `main`) leaves one JSON line in `<STATE_DIR>/handoffs.jsonl`, updated atomically across transitions so a daemon restart mid-handoff continues the same record. Each record holds `{ id, session, sessionId, threadId, engine, protocol, trigger, contextPct, askedAt, startedAt, finishedAt, outcome, refusals: [{ at, kind, reason }], successor, error }` — no message text, handoff note, or letter text. A handoff that is asked for and never finishes stays `pending` (or is marked `superseded` on a newer ask, or `abandoned` if the session ends first).
+Every handoff (manual, automatic full/cache, `kill_and_respawn`, self-initiated, and `main`) leaves one JSON line in `<STATE_DIR>/handoffs.jsonl`, updated atomically across transitions so a daemon restart between the ask and the `handoff` tool call continues the same record. A daemon restart after `startedAt` leaves the record `in_progress`.
+
+Fields: `{ id, session, sessionId, threadId, engine, protocol, trigger, contextPct, askedAt, startedAt, finishedAt, outcome, refusals: [{ at, kind, reason }], error }`.
+
+- `trigger`: `manual`, `auto-full`, `auto-cache`, or `self`.
+- `outcome`: `pending`, `in_progress`, `completed`, `failed`, `abandoned`, or `superseded`.
+- **What to measure:** writing the letter and running reviews happen before the `handoff` tool call, so `startedAt` to `finishedAt` measures only the kill and successor spawn. Compare `askedAt` to `startedAt`; self-started handoffs (`trigger: "self"`, `askedAt: null`) are left out of that comparison.
+- **Unfinished handoffs:** an unanswered manual ask stays `pending` until it is used, `superseded` by a newer ask, or `abandoned` when the session ends. An automatic ask is also marked `abandoned` when the session marks itself complete or its context falls below the line. A handoff refused before anything ended (`HandoffNotStarted`, `NotReplaced`) is marked `failed`.
+- **Content:** hydra adds no message text, handoff note, or letter text of its own, and keeps up to the last 300 characters of the pre-handoff hook's own output on a refusal (so a hook that prints letter text would put that tail in the log).
