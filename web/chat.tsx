@@ -152,8 +152,8 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   }
   /**
    * Keeps a reader who was at the end there as the log changes. One who has just scrolled up is still down as at the end, since the scroll is
-   * told a frame late, so where the log is now decides. The browser moves it up too: by as much as the log got taller (the files under it
-   * gone as they are sent), even if the text has grown since, and by any amount at a new width, where the text can get shorter and longer again.
+   * told a frame late, so where the log is now decides. The browser moves it up too: by as much as the log got taller (a phone's keyboard
+   * shut), even if the text has grown since, and by any amount at a new width, where the text can get shorter and longer again.
    */
   const follow = () => {
     const el = log.current
@@ -167,11 +167,12 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   // Any change can move the end (an edit can grow the last message); only a new entry is news to someone reading further up.
   useLayoutEffect(() => {
     const ids = [...entries.map(e => e.id), ...sending.map(o => o.key)]
-    const news = ids.some(id => !seen.current.has(id))
+    // The echo of a message sent from here comes under a new id, and is not news.
+    const news = ids.some(id => !seen.current.has(id) && !outbox.some(o => o.id === id))
     seen.current = new Set(ids)
     follow()
     if (news && !atEnd.current) setBehind(true)
-  }, [chat?.entries, outbox, line, waits, refs.key])
+  }, [chat?.entries, outbox, line, waits, refs.key, failed])
   const focus = () => log.current!.focus({ preventScroll: true })
   // Whatever opened the chat (a row, a new session) is gone or behind it: the keyboard starts at the messages.
   useEffect(focus, [])
@@ -209,7 +210,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   const [dropping, setDropping] = useState(false)
   const submit = () => {
     if (unready || (!draft.trim() && !held.length)) return
-    atEnd.current = true
+    toEnd()
     send(draft.trim(), held.length ? held.map(h => ({ id: h.id!, name: h.name })) : undefined)
     setDraft('')
     clear()

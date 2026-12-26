@@ -163,6 +163,18 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(left).toBeLessThan(2)
   }, 20_000)
 
+  // Guards: the browser's own move up, as the log gets taller, taken for a scroll up when a message is drawn before the page has looked.
+  test('keeps a reader at the end when the log gets taller as a message comes', async () => {
+    await js(`${log}.scrollTop = ${log}.scrollHeight`)
+    await drawn()
+    // The height is read between the two, so the browser has moved the log before it grows.
+    await js(`(() => { const el = ${log}; el.style.marginTop = '-100px'; void el.scrollTop; const came = document.createElement('div'); came.id = 'came'; came.style.cssText = 'flex:none;height:120px'; el.append(came); came.dispatchEvent(new Event('load')) })()`)
+    await drawn()
+    const left = await js(fromEnd)
+    await js(`document.querySelector('#came').remove(); ${log}.style.marginTop = ''; ${log}.scrollTop = ${log}.scrollHeight`)
+    expect(left).toBeLessThan(2)
+  }, 20_000)
+
   // Guards: what arrived while the stream was down never showing.
   test('says when the connection is lost, and catches up when it is back', async () => {
     await make('drop')
