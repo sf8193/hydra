@@ -5,6 +5,8 @@
 .files{align-items:flex-start}.m .files{margin-top:0;max-width:100%}.file{overflow-wrap:anywhere}.m.mine .file,.m.mine .pic{background:var(--surface-page)}
 .large{border:0;padding:0;margin:0;width:100vw;height:100dvh;max-width:none;max-height:none;background:var(--surface-page)}
 .large img{width:100%;height:100%;object-fit:contain}
-.app .large .btn{position:absolute;right:16px;top:calc(16px + env(safe-area-inset-top,0px))}
+.large .acts{position:absolute;right:16px;top:calc(16px + env(safe-area-inset-top,0px));display:flex;gap:8px}
+.app .large .prev,.app .large .next{position:absolute;top:calc(50% - 22px);min-width:44px;font-size:24px}.app .large .prev{left:8px}.app .large .next{right:8px}
 .held{margin:0;padding-block:0 8px}
-.chat.dropping{outline:2px solid var(--focus);outline-offset:-4px}
+.chat.dropping{position:relative;outline:2px dashed var(--focus);outline-offset:-4px}
+.chat.dropping::after{content:"Drop to attach";position:absolute;inset:0;z-index:2;display:grid;place-items:center;pointer-events:none;background:color-mix(in oklab,var(--surface-page) 80%,transparent);font-weight:var(--weight-strong)}

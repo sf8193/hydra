@@ -1140,6 +1140,24 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until(`document.querySelectorAll('.held .file').length === 2`)
   }, 20_000)
 
+  // Guards: a failed upload that can't be tried again, or goes twice or not with the message once it is; and the button on a file that can never fit.
+  test('tries a failed upload again, and offers that only where it can help', async () => {
+    await fresh('#/s/web-otter')
+    await until(`!!document.querySelector('.clip input')`)
+    await js(`(() => { window.uploads = 0; const real = fetch; window.fetch = (u, o) => String(u).includes('/files?') && ++uploads === 1 ? Promise.reject(new TypeError('no signal')) : real(u, o)
+      const d = new DataTransfer(); d.items.add(new File(['x'], 'again.txt')); d.items.add(new File([new Uint8Array(26 * 1024 * 1024)], 'huge.bin'))
+      const i = document.querySelector('.clip input'); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    const rows = `[...document.querySelectorAll('.held .file')].map(f => [f.querySelector('b').textContent, f.textContent.includes('Try again')])`
+    await until(`document.querySelector('.held .btn') !== null`)
+    expect(await js(rows)).toEqual([['again.txt', true], ['huge.bin', false]])
+    await click('.held .btn', 'Try again')
+    await click('.held button[aria-label="Remove huge.bin"]')
+    await until(`document.querySelector('.send .btn')?.disabled === false`)
+    await click('.send .btn', 'Send')
+    await until(`[...document.querySelectorAll('.m.mine .file')].some(f => f.textContent === 'again.txt')`)
+    expect(await js(`uploads`)).toBe(2)
+  }, 20_000)
+
   // Guards: every button on a phone's chat dead until the app is restarted. iOS leaves the page scrolled once its keyboard is gone, and
   // judges taps by that. Chrome has no such keyboard, so the page is made tall and scrolled by hand.
   test('a phone chat puts a page left scrolled back once nothing is typed in, and leaves it while there is', async () => {
