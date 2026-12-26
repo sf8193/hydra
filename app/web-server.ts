@@ -48,7 +48,7 @@ import { panelOf, screenOf } from './web-panel.js'
 import { interruptTurn, workingIn } from './web-interrupt.js'
 import { keysRequest, typeKeys } from './session-keys.js'
 import { forkFrom } from './web-fork.js'
-import { boardThreads, chatState, crashedSessions, endedTurns, noteConversations, ownThreads, sessionsOf, startingSessions, taskOf, withInFlight } from './web-sessions.js'
+import { boardThreads, chatState, crashedSessions, endedTurns, noteConversations, ownThreads, runningChats, sessionsOf, startingSessions, taskOf, withInFlight } from './web-sessions.js'
 
 /** The most sessions the board reads; the rest are counted. */
 const BOARD_SESSIONS = 60
@@ -90,6 +90,7 @@ export const liveDeps = {
     starting: startingSessions(),
   }); return { ...res, merges: mergeAsks(res.board, res.threads) } },
   starting: startingSessions,
+  running: runningChats,
   spawn: runHomeSpawnAction,
   fix: (id: string, shown: string, user: string) => id === 'main' ? restartMain() : fixSession(id, shown, user),
   ended: (q: string): EndedResponse => ({
@@ -121,7 +122,7 @@ export const liveDeps = {
 }
 
 /** The writes taken while `[gateways.web]` is off: a restart, which may be what mends it, the phone's alert address, which every open of the app sends, and a spoken answer, which says so aloud. */
-const OPEN_WHILE_OFF: ReadonlySet<string> = new Set(['POST /api/settings/restart', 'POST /api/push', 'POST /api/brief/answer'])
+const OPEN_WHILE_OFF: ReadonlySet<string> = new Set(['POST /api/settings/restart', 'POST /api/push', 'POST /api/brief/answer', 'POST /api/brief/tell'])
 
 const refuse = (status: number, error: string): Response => Response.json({ error }, { status })
 
@@ -210,7 +211,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       const why = await alerts.test(device)
       return why === undefined ? Response.json({}) : refuse(409, why)
     }
-    const spoken = await webBrief(route, req, { board: deps.board, isThreadId: deps.isThreadId, went: sends.went, send: sends.send })
+    const spoken = await webBrief(route, req, { board: deps.board, isThreadId: deps.isThreadId, went: sends.went, send: sends.send, running: deps.running, chat: thread => chatIn(thread).messages, working: workingIn })
     if (spoken) return spoken
     const setting = await settings(route, req, from)
     if (setting) return setting
