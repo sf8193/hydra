@@ -2,70 +2,116 @@
 // nodes: no HTML is parsed, no image is loaded, and a link is followed only to the web or a mail address.
 
 import type { ComponentChildren } from 'preact'
+import { NO_REFS, type ChatRefs, type Pr } from './chatrefs.js'
+import { Copy } from './copy.js'
 
 const SAFE_URL = /^(https?:|mailto:)/i
-/** In order: code, bold, italic, a link or image, a bare address. The lengths are bounded so that a run of openers with no closer stays fast. */
-const INLINE = /`([^`\n]+)`|\*\*([^\n]{1,2000}?)\*\*|(?<![\w*])\*(?!\s)([^*\n]+?)\*(?![\w*])|(?<![\w_])_(?!\s)([^_\n]+?)_(?![\w_])|!?\[([^\]\n]{0,500})\]\(<?([^)\s>]{1,2000})>?\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g
+/**
+ * In order: code, bold, italic, a link or image, a bare address, a number like #629. The lengths are bounded so that a run of openers with
+ * no closer stays fast.
+ */
+const INLINE = /`([^`\n]+)`|\*\*([^\n]{1,2000}?)\*\*|(?<![\w*])\*(?!\s)([^*\n]+?)\*(?![\w*])|(?<![\w_])_(?!\s)([^_\n]+?)_(?![\w_])|!?\[([^\]\n]{0,500})\]\(<?([^)\s>]{1,2000})>?\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|(?<![\w\/#&])#(\d{1,7})(?![\w])/g
 
 const link = (url: string, label: ComponentChildren) => <a href={url} target="_blank" rel="noreferrer noopener">{label}</a>
 
-function inline(text: string): ComponentChildren[] {
+/** A pull request whose state is known is drawn as a chip that says it. */
+const chip = (pr: Pr, label: ComponentChildren) => pr.state
+  ? <a class="chip" href={pr.url} target="_blank" rel="noreferrer noopener">{label}<span class={pr.state.endsWith('failed') ? 'state bad' : 'state'}>{pr.state.replace('checks ', '')}</span></a>
+  : link(pr.url, label)
+
+function inline(text: string, refs: ChatRefs): ComponentChildren[] {
   const out: ComponentChildren[] = []
   let from = 0
   for (const m of text.matchAll(INLINE)) {
-    const [all, code, bold, star, under, label, url, bare] = m
+    const [all, code, bold, star, under, label, url, bare, number] = m
     out.push(text.slice(from, m.index))
-    if (code !== undefined) out.push(<code>{code}</code>)
-    else if (bold !== undefined) out.push(<b>{inline(bold)}</b>)
-    else if (star ?? under) out.push(<i>{inline((star ?? under)!)}</i>)
-    else if (url !== undefined) out.push(SAFE_URL.test(url) ? link(url, label || url) : all)
-    else out.push(link(bare!, bare))
+    // A name alone in code leads to that session's chat; in running text it is only a word.
+    const chat = code === undefined ? undefined : refs.chats.get(code)
+    const prAt = (u: string) => refs.prs.find(p => p.url === u)
+    if (chat !== undefined) out.push(<a class="who-link" href={chat}><code>{code}</code></a>)
+    else if (code !== undefined) out.push(<code>{code}</code>)
+    else if (bold !== undefined) out.push(<b>{inline(bold, refs)}</b>)
+    else if (star ?? under) out.push(<i>{inline((star ?? under)!, refs)}</i>)
+    else if (url !== undefined) out.push(!SAFE_URL.test(url) ? all : prAt(url) ? chip(prAt(url)!, label || url) : link(url, label || url))
+    else if (bare !== undefined) out.push(prAt(bare) ? chip(prAt(bare)!, `#${prAt(bare)!.number}`) : link(bare, bare))
+    else {
+      // A bare number can mean another repo: only one that matches exactly one of this session's.
+      const [pr, other] = refs.prs.filter(p => p.number === number)
+      out.push(pr && !other ? chip(pr, all) : all)
+    }
     from = m.index + all.length
   }
   out.push(text.slice(from))
   return out
 }
 
-const ITEM = /^\s*([-*+]|\d+[.)])\s+/
+const ITEM = /^(\s*)([-*+]|\d+[.)])\s+/
 /** The line under a table's head. */
 const isRule = (line: string) => /^[\s|:-]+$/.test(line) && line.includes('-') && line.includes('|')
 const cells = (line: string) => line.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim())
 
-export function markdown(source: string): ComponentChildren[] {
+/** The items from `at` on that sit at its indent or deeper, the deeper ones as a list inside the item above. */
+function list(items: string[], at: number, refs: ChatRefs): [ComponentChildren, number] {
+  const indent = (i: number) => ITEM.exec(items[i]!)![1]!.length
+  const own = indent(at), first = items[at]!.trim()
+  const rows: ComponentChildren[] = []
+  let i = at
+  while (i < items.length && indent(i) >= own) {
+    const text = items[i]!.replace(ITEM, '')
+    let inner: ComponentChildren
+    const next = i + 1
+    if (next < items.length && indent(next) > own) [inner, i] = list(items, next, refs)
+    else i = next
+    rows.push(<li>{inline(text, refs)}{inner}</li>)
+  }
+  const List = /^\d/.test(first) ? 'ol' : 'ul'
+  return [<List start={/^\d/.test(first) ? parseInt(first) : undefined}>{rows}</List>, i]
+}
+
+export function markdown(source: string, refs: ChatRefs = NO_REFS): ComponentChildren[] {
   const lines = source.split('\n')
   const out: ComponentChildren[] = []
   let para: string[] = []
-  const flush = () => { if (para.length) out.push(<p>{inline(para.join('\n'))}</p>); para = [] }
+  const flush = () => { if (para.length) out.push(<p>{inline(para.join('\n'), refs)}</p>); para = [] }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!
     if (line.startsWith('```')) {
       flush()
-      const code: string[] = []
+      const code: string[] = [], language = /^```\s*([\w+#.-]{1,20})/.exec(line)?.[1]
       while (++i < lines.length && !lines[i]!.startsWith('```')) code.push(lines[i]!)
-      out.push(<pre><code>{code.join('\n')}</code></pre>)
+      const text = code.join('\n')
+      out.push(<div class="card-code">
+        <div class="cardhead"><span>{language}</span><Copy text={text} what="code" /></div>
+        <pre><code>{text}</code></pre>
+      </div>)
     } else if (line.includes('|') && isRule(lines[i + 1] ?? '')) {
       flush()
       const head = cells(line), body: string[][] = []
       for (i += 2; i < lines.length && lines[i]!.includes('|'); i++) body.push(cells(lines[i]!))
       i--
       out.push(<div class="scrolls"><table>
-        <thead><tr>{head.map(c => <th>{inline(c)}</th>)}</tr></thead>
-        <tbody>{body.map(r => <tr>{r.map(c => <td>{inline(c)}</td>)}</tr>)}</tbody>
+        <thead><tr>{head.map(c => <th>{inline(c, refs)}</th>)}</tr></thead>
+        <tbody>{body.map(r => <tr>{r.map(c => <td>{inline(c, refs)}</td>)}</tr>)}</tbody>
       </table></div>)
     } else if (ITEM.test(line)) {
       flush()
-      const ordered = /^\s*\d/.test(line), items = [line]
+      const items = [line]
       while (ITEM.test(lines[i + 1] ?? '')) items.push(lines[++i]!)
-      const List = ordered ? 'ol' : 'ul'
-      out.push(<List start={ordered ? parseInt(line.trim()) : undefined}>{items.map(t => <li>{inline(t.replace(ITEM, ''))}</li>)}</List>)
+      for (let at = 0; at < items.length;) {
+        const [drawn, next] = list(items, at, refs)
+        out.push(drawn)
+        at = next
+      }
     } else if (/^#{1,6}\s/.test(line)) {
       flush()
-      out.push(<p><b>{inline(line.replace(/^#+\s+/, ''))}</b></p>)
+      // The page's own h1 is the chat's title, so a message's headings start below it.
+      const Heading = (['h3', 'h4', 'h5'] as const)[Math.min(2, line.indexOf(' ') - 1)]!
+      out.push(<Heading>{inline(line.replace(/^#+\s+/, ''), refs)}</Heading>)
     } else if (/^>( |$)/.test(line)) {
       flush()
       const quoted = [line]
       while (/^>( |$)/.test(lines[i + 1] ?? '')) quoted.push(lines[++i]!)
-      out.push(<blockquote>{markdown(quoted.map(q => q.slice(2)).join('\n'))}</blockquote>)
+      out.push(<blockquote>{markdown(quoted.map(q => q.slice(2)).join('\n'), refs)}</blockquote>)
     } else if (/^(-{3,}|\*{3,})\s*$/.test(line)) {
       flush()
       out.push(<hr />)

@@ -4,7 +4,7 @@ import { CHECK_WORDS } from '../shared/board-links.js'
 import type { BoardSession } from '../shared/home-board.js'
 
 /** Not a link someone only sent it: that PR is not its own. */
-const prsOf = (s: BoardSession): string[] => [...new Set([...s.links.flatMap(l => l.kind !== 'context' && 'url' in l && l.url ? [l.url] : []), ...s.progress?.prs ?? []])].filter(u => /^https?:/i.test(u) && u.includes('/pull/'))
+export const prsOf = (s: BoardSession): string[] => [...new Set([...s.links.flatMap(l => l.kind !== 'context' && 'url' in l && l.url ? [l.url] : []), ...s.progress?.prs ?? []])].filter(u => /^https?:/i.test(u) && u.includes('/pull/'))
 
 /** How many a session's header has room for: a PM can have a dozen. */
 const HEADER_PRS = 3
