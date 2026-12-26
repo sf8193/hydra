@@ -79,7 +79,8 @@ test('a reaction reaches the session exactly where a message from the same perso
   const comparable: Record<string, { cases: number; both: number; neither: number }> = Object.fromEntries(SHAPES.map(s => [s, { cases: 0, both: 0, neither: 0 }]))
   const design = { optionOff: 0, botMessagesOnPersonsMessage: 0, noConversation: 0, readWithOperatorToken: 0 }
   let total = 0, differ = 0, guarded = 0
-  for (let i = 0; i < 4000; i++) {
+  // Fixed seed 711, 1300 cases (5 breaks tested; worst caught at case 122, 4× = 488; kept 1300 so every shape clears the >20 floor).
+  for (let i = 0; i < 1300; i++) {
     const c: Case = {
       shape: pick(SHAPES), reach: pick(REACH), user: pick(USERS), guard: rnd(3) === 0, via: rnd(8) === 0, app: pick(['default', 'sales'] as const),
       mode: pick(['off', 'bot-messages', 'bot-messages', 'all', 'all', 'all'] as const), item: pick(['known', 'known', 'known', 'person', 'unknown'] as const),

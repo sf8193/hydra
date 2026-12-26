@@ -105,7 +105,7 @@ const sessionStatus: Probe = async (s, waitsOnOperator) => {
     live,
     working,
     stuck: stuck?.kind ?? null,
-    outOfUsage: drawsChats() && outOfUsage(s),
+    outOfUsage: outOfUsage(s),
     waitsOnOperator,
   })
   return { status, ...buttonTarget(status, stuck, s.sessionType, daemonPastOrphanGrace()) }
@@ -131,21 +131,21 @@ const confirmedStatus = (s: SessionInfo): HomeStatus | undefined => transport.ha
 /** Whether the operator holds this session's turn as far as hydra knows without a probe: what its progress or a decision card in its thread says (`needsOperator`) or the turn the board would read it at (effectiveTurnOf, at the status a confirmed dialog gives). The past-cap read takes exactly these, so the cap never hides a need. */
 const holdsOperatorTurn = (cards: CardsByThread, s: SessionInfo): boolean => cardsAndWaits(cards, s).waits || effectiveTurnOf(s, confirmedStatus(s)).holder === 'you'
 
-/** Trouble hydra holds without a probe of the screen: the session has no bridge (Disconnected), or a stuck dialog was already confirmed. */
-const knownTrouble = (s: SessionInfo): boolean => !transport.has(s.sessionId) || confirmedStuckState(s.tmuxName) !== null
+/** Trouble hydra holds without a probe of the screen: the session has no bridge (Disconnected), a stuck dialog was already confirmed, or its engine said it is out of usage. */
+const knownTrouble = (s: SessionInfo): boolean => !transport.has(s.sessionId) || confirmedStuckState(s.tmuxName) !== null || outOfUsage(s)
 
 /**
  * The live sessions `include` keeps, in the order their statuses are read: `first` (when given), then those in trouble that hydra knows of without reading a
- * screen (no bridge, or a stuck dialog a probe already confirmed), then those waiting on the operator (their Progress, hydra's call or a decision card in `cards`,
+ * screen (knownTrouble), then those waiting on the operator (their Progress, hydra's call or a decision card in `cards`,
  * known without a probe), then the most recently active. The cap limits how many rows are read from this order; rowsOf reads every session whose turn is the
  * operator's past it too, so a need is never past the cap. Trouble found only by reading a screen is not known here, so it still ranks by activity.
  */
 function liveSessions(cards: CardsByThread, include: (s: SessionInfo) => boolean = () => true, first?: string): SessionInfo[] {
   const kept = [...registry.values()].filter(include)
-  const waits = new Map(kept.map(s => [s.sessionId, Number(cardsAndWaits(cards, s).waits)]))
+  const waits = new Map(kept.map(s => [s.sessionId, Number(cardsAndWaits(cards, s).waits)])), trouble = new Map(kept.map(s => [s.sessionId, Number(knownTrouble(s))]))
   return kept
     .sort((a, b) => Number(b.sessionId === first) - Number(a.sessionId === first)
-      || Number(knownTrouble(b)) - Number(knownTrouble(a)) || waits.get(b.sessionId)! - waits.get(a.sessionId)! || b.lastActive - a.lastActive)
+      || trouble.get(b.sessionId)! - trouble.get(a.sessionId)! || waits.get(b.sessionId)! - waits.get(a.sessionId)! || b.lastActive - a.lastActive)
     .filter(s => occupied(occupancy(s)))
 }
 
