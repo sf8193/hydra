@@ -23,9 +23,9 @@ export function keysCommand(msg: InboundMessage, info: SessionInfo, raw: string)
   return text ? typeLine(msg, info, text) : undefined
 }
 
-/** A session whose `/clear` was typed has forgotten its thread's holds: its next message brings them again (bridge-transport deliverToAdapter). */
-function noteClear(info: SessionInfo | undefined, typed: string): void {
-  if (!info || !/^\/clear(?:\s|$)/.test(typed.trim()) || !ownerHoldsOf(info)?.length) return
+/** The session may have forgotten its thread's holds (a `/clear`): its next message brings them again (bridge-transport deliverToAdapter). */
+function holdsForgotten(info: SessionInfo): void {
+  if (!ownerHoldsOf(info)?.length) return
   info.holdsUntold = true
   registry.debouncedPersist()
 }
@@ -57,7 +57,7 @@ async function typeLine(msg: InboundMessage, info: SessionInfo, text: string): P
       : action.mode === 'literal' && 'trailingKey' in action ? { trailingKey: action.trailingKey } : undefined
     const keyText = allKeyNames ? resolved.join(' ') : (action.mode === 'literal' ? action.text ?? text : text)
     const result = await adapter.sendKeys(info, keyText, keyOpts)
-    if (!allKeyNames) noteClear(info, keyText)
+    if (!allKeyNames && /^\/clear(?:\s|$)/.test(keyText.trim())) holdsForgotten(info)
     if (result.queued) {
       void gateway.react(msg.channelId, msg.id, '⏳').catch(() => {})
       process.stderr.write(`daemon: queued keys for ${info.tmuxName}: ${text.slice(0, 100)}\n`)
@@ -111,7 +111,9 @@ export async function typeKeys(thread: string, req: KeysRequest): Promise<string
   try {
     // Nothing is awaited between the check above and this: the host queues writes to one pane in the order they arrive.
     await at.host.interact(at.pane, what)
-    if ('text' in req) noteClear(registry.get(req.session), req.text)
+    // The page sends each key as it is typed, so no request holds a whole `/clear`: any line entered may be one, unless the engine shows it.
+    const info = registry.get(req.session)
+    if (info && 'key' in req && req.key === 'Enter' && !info.adapter.currentConversationId) holdsForgotten(info)
   } catch (err) {
     process.stderr.write(`daemon: web keys to ${at.pane.tmuxName}: ${err instanceof Error ? err.message : err}\n`)
     return tmuxExitedWithStatus(err) ? 'tmux refused the keys, so nothing was typed' : 'no answer from the terminal: the keys may or may not have gone in'

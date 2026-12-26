@@ -57,13 +57,20 @@ test('a typed /clear has the next message bring the holds again', async () => {
     threadRegistry.set(THREAD, { threadId: THREAD, sessionHistory: [], holds: [{ id: 'h-1', dont: 'merge', until: 'approved', by: 'you', setAt: 1, setBy: 'a' }] } as never)
     seed('wk-clear', { adapter: fakeAdapter({ liveness: () => 'alive', surface: () => 'pane', sendKeys: async () => ({ queued: true }) }) })
     const info = registry.get('wk-clear')!
-    for (const type of [(text: string) => typeKeys(THREAD, { session: 'wk-clear', text }), (text: string) => keysCommand({ id: 'm', channelId: THREAD } as never, info, text)]) {
-      await type('/clearly not')
-      expect(info.holdsUntold).toBeUndefined()
-      await type('/clear')
-      expect(info.holdsUntold).toBe(true)
-      delete info.holdsUntold
-    }
+    const page = async (...keys: object[]) => { for (const k of keys) expect(await typeKeys(THREAD, { session: 'wk-clear', ...k } as never)).toBeUndefined() }
+    const forgot = () => { const was = info.holdsUntold; delete info.holdsUntold; return was }
+    await page({ text: '/' }, { text: 'clear' })
+    expect(forgot()).toBeUndefined()
+    await page({ key: 'Enter' })
+    expect(forgot()).toBe(true)
+    await keysCommand({ id: 'm', channelId: THREAD } as never, info, '/clearly not')
+    expect(forgot()).toBeUndefined()
+    await keysCommand({ id: 'm', channelId: THREAD } as never, info, '/clear')
+    expect(forgot()).toBe(true)
+    // Claude's new conversation says it by itself.
+    info.adapter.currentConversationId = () => 'c'
+    await page({ key: 'Enter' })
+    expect(forgot()).toBeUndefined()
   } finally { interact.mockRestore(); threadRegistry.delete(THREAD) }
 })
 
