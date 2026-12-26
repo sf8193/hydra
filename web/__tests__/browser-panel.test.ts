@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
-  const { say, hide, thrown, cdp, js, until, log, click, press, make, open, fresh, panel, chat, size, wide, dragTo, reopen } = h
+  const { say, hide, thrown, cdp, js, until, waitFor, log, click, press, make, open, fresh, panel, chat, size, wide, dragTo, reopen } = h
   // Guards: hydra's notices showing their Markdown as written.
   test('draws a notice as Markdown', async () => {
     await open()
@@ -28,6 +28,7 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     await menu()
     await click('.more button', 'Hand off')
     await until(`[...document.querySelectorAll('.msgs .m.mine')].at(-1)?.textContent.includes('handoff')`)
+    await waitFor(() => h.fake.keys.length >= sends + 2, 'command sends')
     expect(h.fake.keys.length).toBe(sends + 2)
   }, 20_000)
 

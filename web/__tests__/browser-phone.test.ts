@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: phone', (h) => {
-  const { thrown, cdp, js, until, log, click, press, make, open, type, fresh } = h
+  const { thrown, cdp, js, until, waitFor, log, click, press, make, open, type, fresh } = h
   // Guards: a phone with no way to send, or one whose Return sends half a message.
   test('sends from a phone with a button, and Return there is a new line', async () => {
     await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
@@ -22,6 +22,7 @@ describeBrowser('the page in a browser: phone', (h) => {
       expect(h.fake.keys.length).toBe(before)
       await click('.send .btn', 'Send')
       await until(`[...document.querySelectorAll('.m.mine')].at(-1)?.textContent.includes('two') && document.querySelector('.send textarea').value === ''`)
+      await waitFor(() => h.fake.keys.length > before, 'phone send')
       expect(h.fake.keys.length).toBe(before + 1)
       await js(`location.hash = '#/home'`)
       await until(`!!document.querySelector('.home .box')`)
@@ -83,7 +84,7 @@ describeBrowser('the page in a browser: phone', (h) => {
     const reads = () => h.fake.reads.filter(p => p === '/api/chats/web-otter').length
     const before = reads()
     await open()
-    while (reads() < before + 2) await Bun.sleep(50)
+    await waitFor(() => reads() >= before + 2, 'two chat reads on open')
     await until(`${log}.getAttribute('aria-busy') === 'false'`)
     await Bun.sleep(100)
     expect(await js(shown)).toBe(false)
