@@ -267,4 +267,35 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     await Bun.sleep(1700)
     expect(read('birch')).toBe(n)
   }, 20_000)
+
+  // Guards: the views lost or unnamed with the sidebar folded, scrolled out of reach by the sessions, a star or fold arrow drawn over
+  // the emojis there, the number covering Home, or no longer stepping through what needs the operator.
+  test('keeps the views in the sidebar, folded and unfolded', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    const views = `[...document.querySelectorAll('.side .views .row')]`
+    await until(`!!document.querySelector('.views .toturn')`)
+    // A short window, with the sessions scrolled to their end.
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 340, deviceScaleFactor: 1, mobile: false })
+    expect(await js(`(() => {
+      for (const e of [document.querySelector('.side'), document.querySelector('.sessions')]) e.scrollTop = e.scrollHeight
+      return ['.views .row', '.views .toturn'].map(s => { const b = document.querySelector(s), r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) })
+    })()`)).toEqual([true, true])
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    await js(`document.querySelector('.side .starbtn').click()`)
+    await js(`document.querySelector('[aria-label="Collapse sidebar"]').click()`)
+    await until(`!!document.querySelector('.side.slim')`)
+    expect(await js(`(() => {
+      const icon = document.querySelector('.views svg').getBoundingClientRect(), count = document.querySelector('.views .toturn .count').getBoundingClientRect()
+      return [count.left >= icon.right || count.bottom <= icon.top, [...document.querySelectorAll('.side .starbtn')].some(s => s.offsetParent)]
+    })()`)).toEqual([true, false])
+    expect(await js(`[${views}.map(b => [b.title, b.querySelector('.sid').textContent, b.querySelector('svg').getBoundingClientRect().width > 0]), [...document.querySelectorAll('.side .fold')].some(f => f.offsetParent)]`))
+      .toEqual([[['Home', 'Home', true], ['Fleet', 'Fleet', true], ['Decisions', 'Decisions', true]], false])
+    await js(`document.querySelector('.views .toturn').click()`)
+    await until(`location.hash === '#/turn'`)
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await js(`document.querySelector('[aria-label="Expand sidebar"]').click()`)
+    await js(`document.querySelector('.side .starbtn[aria-pressed=true]')?.click()`)
+  }, 20_000)
 })
