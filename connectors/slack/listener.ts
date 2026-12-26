@@ -1,7 +1,7 @@
 import { LogLevel } from '@slack/bolt'
 import { WebClient } from '@slack/web-api'
 import { SocketSupervisor, START_TIMEOUT_MS, type SocketEmitter } from '../../infra/socket-supervisor.js'
-import { catchUp, toEvent, BIND_SKEW_S, type CatchUpResult, type RawMessage, type SlackApi, readReplies } from './catchup.js'
+import { catchUp, retryOwedEdits, toEvent, BIND_SKEW_S, type CatchUpResult, type RawMessage, type SlackApi, readReplies } from './catchup.js'
 import { downloadSlackFile, uploadSlackFiles, SLACK_UPLOAD_TIMEOUT_MS, type Upload, type UploadResult } from './files.js'
 import type { OneMessage } from './post-once.js'
 import { boltHeldCalls, type HeldCalls } from './held.js'
@@ -826,6 +826,7 @@ export class SlackListener {
     }
     // Not awaited: a pass (the boot one is awaited by start) never waits on the check's reads and posts; held.ts runs one key at a time.
     if (this.sup?.state.connected) void this.d.afterCatchUp?.().catch(err => this.d.log(`daemon: slack connector: the held-post check crashed: ${err instanceof Error ? err.stack ?? err.message : err}\n`))
+    if (this.started && this.view() && this.app) void retryOwedEdits(this.w, this.catchUpApi(), { log: this.d.log }).catch(err => this.d.log(`daemon: slack connector: owed edit retry crashed: ${err instanceof Error ? err.stack ?? err.message : err}\n`))
     if (!result?.complete && !this.retryTimer) {
       this.retryTimer = setTimeout(() => { this.retryTimer = undefined; void this.runCatchUp(true, 'retry') }, CATCH_UP_RETRY_MS)
       ;(this.retryTimer as { unref?: () => void }).unref?.()
@@ -1024,7 +1025,7 @@ export function boltApp(tokens: { app: string; bot: string; user?: string }): Sl
       return r.user?.profile?.display_name || r.user?.real_name || r.user?.name || undefined
     },
     api: {
-      history: async a => page(await client.conversations.history({ token: tokens.bot, channel: a.channel, oldest: a.oldest, limit: 200, ...(a.cursor && { cursor: a.cursor }) }).catch(e => { throw explainSlackError(e) })),
+      history: async a => page(await client.conversations.history({ token: tokens.bot, channel: a.channel, oldest: a.oldest, ...(a.latest && { latest: a.latest }), ...(a.inclusive && { inclusive: true }), limit: a.limit ?? 200, ...(a.cursor && { cursor: a.cursor }) }).catch(e => { throw explainSlackError(e) })),
       dms: async () => {
         const out: { channel: string; user?: string }[] = []
         let cursor: string | undefined
