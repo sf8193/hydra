@@ -29,7 +29,7 @@
 .msgs>.m.mine+:not(.mine),.msgs>:not(.mine)+.m.mine{margin-top:14px}
 /* The copy button sits in that gap, and takes no tap while unseen. */
 @media(min-width:801px){.app .copy{height:18px;pointer-events:none}.app .m:hover>.copy,.app .copy:focus-visible,.app .tx .cardhead .copy{pointer-events:auto}}
-.m.waits .step{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.m.waits .step{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .m.waits{max-width:100%}
 
 /* What arrives fades up, and folds open and close; nothing moves for someone who asked for no motion. A browser without the fold
@@ -44,7 +44,7 @@
 /* The step under way and Interrupt read as one row. */
 .doing{display:flex;align-items:center;gap:12px;padding:0 28px 8px;min-width:0}
 .doing:has(>.vh:only-child){padding:0}
-.doing>.waits{flex:1;min-width:0}
+.doing>.waits{flex:0 1 auto;min-width:0}
 @media(max-width:800px){.doing{padding-inline:16px}}
 
 /* What floats over the foot of the chat, which scrolls under it: light glass, half the theme's see-through so words on it stay
@@ -60,7 +60,7 @@
 .dock>.pin{flex:0 1 auto;min-height:0;max-height:calc(var(--_view,100dvh)*.5)}
 .dock>.pin[data-s=you]{box-shadow:0 0 0 min(3px,var(--glass-blur)) color-mix(in oklab,var(--status-needs-you) var(--glass),transparent)}
 .dock>.pin[data-s=stuck]{box-shadow:0 0 0 min(3px,var(--glass-blur)) color-mix(in oklab,var(--status-stuck) var(--glass),transparent)}
-.app .dock>.newer{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);margin:0 0 8px;white-space:nowrap;background:color-mix(in oklab,var(--surface-raised) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur));box-shadow:var(--shadow-raised)}
+.app .dock>.newer{position:absolute;z-index:1;bottom:100%;left:50%;transform:translateX(-50%);margin:0 0 8px;white-space:nowrap;background:color-mix(in oklab,var(--surface-raised) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur));box-shadow:var(--shadow-raised)}
 /* On a phone it sits at the right edge, where the end of a narrow table seldom reaches. */
 @media(max-width:800px){.app .dock>.newer{left:auto;right:8px;transform:none}}
 .app .send textarea{max-height:calc(6*1.4em + 24px)}

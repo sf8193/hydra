@@ -13,7 +13,7 @@ export function Interrupt({ thread, session, name }: { thread: string; session: 
   }
   return <div class="interrupt">
     {typeof state === 'object' && <span class="sm failed" role="alert">{state.error}</span>}
-    <button class="btn" disabled={state === 'asked'} aria-label={`Interrupt ${name}`} onClick={press}>
+    <button disabled={state === 'asked'} aria-label={`Interrupt ${name}`} onClick={press}>
       <span aria-hidden="true">■ </span>Interrupt
     </button>
   </div>
