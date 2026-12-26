@@ -454,8 +454,6 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     }
     const acts = `[...document.querySelectorAll('.finder li.do b')].map(e => e.textContent)`
     const find = async (words: string) => {
-      // The page hears a close a moment late, and a press before that only closes again.
-      await Bun.sleep(200)
       await command()
       await until(`document.querySelector('.finder').open`)
       await cdp('Input.insertText', { text: words })
