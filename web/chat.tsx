@@ -97,14 +97,15 @@ export function ChatView({ refs = NO_REFS, solo, covered, name, thread, chat, ou
   }
   /**
    * Keeps a reader who was at the end there as the log changes. One who has just scrolled up is still down as at the end, since the scroll is
-   * told a frame late, so where the log is now decides. Not after a new width: the text can get shorter and longer again before this looks,
-   * which moves the log up too.
+   * told a frame late, so where the log is now decides. The browser moves it up too: by as much as the log got taller (the files under it
+   * gone as they are sent), even if the text has grown since, and by any amount at a new width, where the text can get shorter and longer again.
    */
   const follow = () => {
     const el = log.current
     if (!el || !atEnd.current) return
-    const sameWidth = size.current.startsWith(`${el.clientWidth} `)
-    if (sameWidth && el.scrollTop < Math.min(top.current, el.scrollHeight - el.clientHeight) - AT_END_PX) here(el)
+    const [width, , textHeight] = size.current.split(' ').map(Number)
+    const lowest = Math.min(top.current, textHeight! - el.clientHeight, el.scrollHeight - el.clientHeight)
+    if (width === el.clientWidth && el.scrollTop < lowest - AT_END_PX) here(el)
     else toEnd()
   }
   const seen = useRef(new Set<string>())
