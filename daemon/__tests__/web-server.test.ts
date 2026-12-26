@@ -494,6 +494,8 @@ test('tells of a board when main goes, once, and when it is back', async () => {
     await waitBoards(1)
     emit('main:bridge-registered', {})
     await waitBoards(2)
+    await Bun.sleep(50)
+    expect(boards()).toBe(2)
   } finally { mainDown = undefined; await reader.cancel() }
 }, 10_000)
 
