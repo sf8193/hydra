@@ -7,7 +7,7 @@ import type { BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.j
 import type { FixRequest, PageEvent, PostRequest, PushRequest, SpawnRequest, KeysRequest, Activity } from '../shared/web-api.js'
 import type { FleetResponse, Turn } from '../shared/web-fleet.js'
 import type { SettingsResponse } from '../shared/web-settings.js'
-import { buildPage, withHydras, WORKER } from '../web/build.js'
+import { buildPage, FAVICON, withHydras, WORKER } from '../web/build.js'
 
 /** What makes one of several: the others its page shows, the pages it answers, that it lets no device in, or the key it signs alerts with. */
 type Among = { hydras?: Record<string, string>; pages?: () => string[]; refuses?: boolean; alertKey?: string }
@@ -141,7 +141,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       // A picture, a document, and a picture deleted since.
       if (route === 'POST /_fake/files') { say(thread, { ...message({ who: 'session' }, 'The chart, and the numbers behind it.'), files: ['chart.png', 'numbers.csv', 'gone.png'] }); return Response.json({}) }
       if (route === 'GET /icon.png') return new Response(Bun.file(new URL('../web/icon.png', import.meta.url)))
-      if (route === 'GET /favicon.png') return new Response(Bun.file(new URL('../web/favicon.png', import.meta.url)))
+      if (route === 'GET /favicon.png') return new Response(Bun.file(FAVICON))
       if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript' } })
       if (route === 'POST /_fake/slowpanel') { panelDelayMs = Number(url.searchParams.get('ms')); return Response.json({}) }
       if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }
