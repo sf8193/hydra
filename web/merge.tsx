@@ -18,7 +18,7 @@ export function Outcome({ thread, url }: { thread: string; url: string }) {
     call<MergeResponse>(`/api/chats/${encodeURIComponent(thread)}/merge?pr=${encodeURIComponent(url)}`).then(
       ({ merges: [m] }) => setState(m && 'state' in m ? m.state : undefined), () => {})
   }, [url, back])
-  return <>{state === 'MERGED' ? 'Merged.' : state === 'OPEN' ? 'Not merged: no answer from hydra.' : state === 'CLOSED' ? 'Closed without merging.' : "Couldn't confirm whether it merged."}</>
+  return <>{state === 'MERGED' ? 'Merged.' : state === 'OPEN' ? "Couldn't confirm the merge: GitHub still shows it open." : state === 'CLOSED' ? 'Closed without merging.' : "Couldn't confirm whether it merged."}</>
 }
 
 /** Counts the times the signal or the page came back. */
@@ -69,12 +69,12 @@ export function Merges({ thread, board, outbox, tap }: { thread: string; board: 
       const mine = taps.filter(o => o.act!.kind === 'merge' && o.act!.need === m.need)
       const sent = mine.some(o => o.state !== 'failed' && o.state !== 'unsure')
       const failedChecks = anyFailed(m)
-      const trouble = [m.draft && 'It is a draft.', m.conflict && 'It conflicts with its base branch.', m.conflict === undefined && 'GitHub has not said whether it conflicts.', m.open > 0 && `${size(m.open, 'review comment')} still open.`].filter(Boolean)
+      const trouble = [m.draft && 'It is a draft.', m.conflict && 'It conflicts with its base branch.', m.conflict === undefined && 'GitHub has not said whether it conflicts.', m.moreThreads && 'There may be more review comments.', m.checksUnread && 'Not all checks could be read.', m.open > 0 && `${size(m.open, 'review comment')} still open.`].filter(Boolean)
       return <div key={m.need} class="merge" role="group" aria-label={`Merge ${m.title}`}>
         <p><a href={m.url} target="_blank" rel="noreferrer noopener">{m.title}</a> <span class="mute">({m.repo}#{m.number})</span></p>
         <p class="sm mute">{m.files === 1 ? '1 file' : `${m.files} files`}, +{m.additions} −{m.deletions}</p>
         {m.about && <p class="sm mute about">{m.about}</p>}
-        <p class="sm">{m.checks.length === 0 ? 'No checks.' : (['failed', 'running', 'passed'] as const).map(state => {
+        <p class="sm">{m.checks.length === 0 && !m.checksUnread ? 'No checks.' : (['failed', 'running', 'passed'] as const).map(state => {
           const names = m.checks.filter(c => c.state === state).map(c => c.name)
           return names.length > 0 && <span class={state === 'failed' ? 'failed' : 'mute'}>{state[0]!.toUpperCase() + state.slice(1)}: {names.join(', ')}. </span>
         })}</p>

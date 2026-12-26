@@ -5,7 +5,7 @@ import { standingProgress } from '../infra/home-status.js'
 import { registry, type SessionProgress } from '../sessions/registry.js'
 import { anyFailed, PR } from '../shared/merge-needs.js'
 import { linesAreNeeds, type BoardNeed, type HomeBoard } from '../shared/home-board.js'
-import type { BoardResponse, MergeAsk, MergeCard } from '../shared/web-api.js'
+import type { Act, BoardResponse, MergeAsk, MergeCard } from '../shared/web-api.js'
 import { attr } from '../shared/untrusted-text.js'
 
 export type MergeDeps = {
@@ -18,7 +18,8 @@ export type MergeDeps = {
 const standing = (sessionId: string): SessionProgress | undefined => { const s = registry.get(sessionId); return s && standingProgress(s) }
 
 /**
- * The merges asked of the operator: an act "merge PR" with its link, never a link in prose. The board's needs carry them, a followed
+ * The merges asked of the operator: an act "merge PR" with its link, never a link in prose. The board's needs carry them (a board cut
+ * to a gateway's room, as Slack's is, has no button for what it cut), a followed
  * builder's step too. A turn the board drew a `needs_you` line in place of has neither, so that one is read from the progress itself
  * (a status that replaces the turn, such as an open dialog, is not applied to it: the session still asked).
  */
@@ -54,7 +55,7 @@ export async function mergeCards(thread: string, deps: Pick<MergeDeps, 'board' |
     (err: unknown) => ({ need, url, error: why(err) }))))
 }
 
-type Tapped = { need: string; sha: string; base: string; url: string; failed: boolean; open: number }
+type Tapped = Extract<Act, { kind: 'merge' }>
 
 /** undefined: it is merged and the session told. A string says why not. Safe to repeat: the PR is read first. */
 export function mergeAct(thread: string, act: Tapped, deps: MergeDeps): Promise<string | undefined> {

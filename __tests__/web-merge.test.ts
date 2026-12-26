@@ -27,7 +27,7 @@ function github(o: { sha?: string; state?: string; lose?: boolean; refuse?: stri
       if (query.startsWith('mutation')) {
         seen.merges++
         if (o.timeout) throw new Error('timed out')
-        if (o.refuse) return { errors: [{ message: o.refuse }] }
+        if (o.refuse) return { errors: [{ message: o.refuse, type: 'UNPROCESSABLE' }] }
         state = 'MERGED'
         if (o.lose) throw new Error('socket closed')
         return { data: {} }
@@ -37,7 +37,7 @@ function github(o: { sha?: string; state?: string; lose?: boolean; refuse?: stri
   }
   return { deps, seen }
 }
-const tap = (deps: MergeDeps) => mergeAct('web-otter', { need: mark, sha: 'aaa', base: 'main', url, failed: false, open: 0 }, deps)
+const tap = (deps: MergeDeps) => mergeAct('web-otter', { kind: 'merge', need: mark, sha: 'aaa', base: 'main', url, failed: false, open: 0 }, deps)
 
 test('only a need or a turn behind a line that asks the operator to merge a PR counts', () => {
   expect(asks(progress).map(a => a.url)).toEqual([url])
@@ -74,6 +74,10 @@ test('the braces of both queries balance', () => {
 
 test('no answer is never called not merged: from GitHub, or for a tap still on its way when the app closed', async () => {
   expect(await tap(github({ timeout: true }).deps)).toBe("Couldn't confirm the merge: timed out")
+  // GitHub's own timeout comes as an error with no type.
+  const slow = github()
+  const gql = slow.deps.gql!
+  expect(await tap({ ...slow.deps, gql: (q, v) => q.startsWith('mutation') ? Promise.resolve({ errors: [{ message: 'Something went wrong' }] }) : gql(q, v) })).toBe("Couldn't confirm the merge: Something went wrong")
   const sending = { key: 'k', thread: 't', text: 'Merge', state: 'sending' as const, act: { kind: 'merge' as const, need: mark, sha: 'aaa', base: 'main', url, failed: false, open: 0 } }
   for (const state of ['sending', 'held'] as const) expect(kept([{ ...sending, state }])[0]!.state).toBe('unsure')
 })
