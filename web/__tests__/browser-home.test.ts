@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: home, turn and screen', (h) => {
-  const { thrown, cdp, js, until, click, press, make, open, show, type, fresh, hide, asked, panel, term, chat, terminal } = h
+  const { thrown, cdp, js, until, click, press, make, open, show, type, fresh, hide, asked, panel, term, chat } = h
   // Guards: an answer to one question shown under the next, or under another session; a failed one disappearing; drafts shared.
   test('keeps each answer with its chat and its question, and every failure until dismissed', async () => {
     await fresh('#/home')

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: chat and home basics', (h) => {
-  const { cdp, js, until, log, mine, send, click, press, make, open, type, fresh, chat, size, focused, arrived } = h
+  const { cdp, js, until, log, mine, send, click, press, make, open } = h
   // Guards: a refused send looking sent, a retry sending twice, or the page forgetting a failed message on reload.
   test('a refused send says so, survives a reload, and is tried again under the same key', async () => {
     await make('fail')

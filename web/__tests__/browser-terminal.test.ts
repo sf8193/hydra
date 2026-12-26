@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: terminal and keys', (h) => {
-  const { thrown, cdp, js, until, send, click, press, say, make, open, type, fresh, panel, term, chat, size, hit, clickIn, focused, typed, arrived, waitTyped, terminal } = h
+  const { thrown, cdp, js, until, click, make, open, panel, term, hit, clickIn, focused, arrived, waitTyped, terminal } = h
   // Guards: keys lost, repeated or reordered, text read as a key name, and the chat box's typing reaching a terminal.
   test('types into the terminal only while it has focus, in order', async () => {
     await open()

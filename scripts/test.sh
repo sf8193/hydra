@@ -49,8 +49,9 @@ kill_run_tmux() {
     [ -S "$_sock" ] && tmux -S "$_sock" kill-server 2>/dev/null || true
   done
 }
-# Sweep /tmp/ht-?????? leftovers older than a day (e.g. from kill -9), stopping each exact tmux socket first.
-for stale in $(find /tmp/ -maxdepth 1 -type d -name 'ht-??????' -mtime +0 2>/dev/null); do
+# Sweep /tmp/ht-?????? leftovers older than a day owned by this user (e.g. from kill -9), stopping each exact tmux socket first.
+find /tmp/ -maxdepth 1 -type d -user "$uid" -name 'ht-??????' -mtime +0 2>/dev/null | while IFS= read -r stale; do
+  [ -n "$stale" ] || continue
   kill_run_tmux "$stale"
   rm -rf "$stale"
 done

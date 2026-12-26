@@ -141,7 +141,7 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
     })
 
-    register({ get fake() { return fake }, thrown, cdp, js, until, log, mine, send, click, press, say, make, open, show, type, fresh, hide, asked, panel, term, chat, size, wide, dragTo, reopen, hit, clickIn, focused, typed, arrived, waitTyped, terminal })
+    register({ get fake() { return fake }, thrown, cdp, js, until, log, mine, send, click, press, say, make, open, show, type, fresh, hide, asked, panel, term, chat, size, wide, dragTo, reopen, hit, clickIn, focused, arrived, waitTyped, terminal })
   })
 }
 
@@ -174,7 +174,6 @@ export type BrowserHarness = {
   hit: (key: string, modifiers?: number) => Promise<void>
   clickIn: (selector: string) => Promise<void>
   focused: string
-  typed: () => string
   arrived: (ms?: number) => Promise<string>
   waitTyped: (want: string, quietMs?: number) => Promise<string>
   terminal: (name: string) => Promise<void>

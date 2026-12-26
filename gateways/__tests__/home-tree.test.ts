@@ -2,7 +2,7 @@
 // spawned it; a builder an item names is a link, not a chip; the Slack tab stays inside Slack's block cap by folding the deepest rows into a count.
 import { describe, expect, test } from 'bun:test'
 import { onYouFits as discordFits } from '../discord-home.js'
-import { onYouFits as slackFits, slackHomeBlocks } from '../slack-home.js'
+import { onYouFits as slackFits } from '../slack-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { homeTroubleMove } from '../../infra/home-status.js'
 import { moreText, notListedText, boardOverview, needsOf, HOME_STATUSES, inTrouble, LONG_IDLE_MS, type BoardNeed, type BoardSession } from '../../shared/home-board.js'

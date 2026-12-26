@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: phone', (h) => {
-  const { thrown, cdp, js, until, log, mine, send, click, press, make, open, type, fresh, panel, chat, wide, typed } = h
+  const { thrown, cdp, js, until, log, click, press, make, open, type, fresh } = h
   // Guards: a phone with no way to send, or one whose Return sends half a message.
   test('sends from a phone with a button, and Return there is a new line', async () => {
     await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })

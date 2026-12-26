@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: files, finder and layout', (h) => {
-  const { cdp, js, until, log, mine, send, click, press, say, make, open, type, fresh, hide, panel, term, chat, size, wide, hit, clickIn, typed, arrived, terminal } = h
+  const { cdp, js, until, log, click, press, make, open, type, fresh, hide, panel, chat, clickIn, arrived, terminal } = h
   // Guards: main's chat looking fine while it is down, with no way there to bring it back.
   test('says in main\'s chat and on Home that main is down, and restarts it from there', async () => {
     await fresh('#/s/web-main')
