@@ -115,7 +115,7 @@ describe('re-arming', () => {
     expect(pcts()).toEqual(['81 5-hour', '81 weekly'])
   })
 
-  test('nothing changed: nothing is written', () => {
+  test('the same report again writes nothing', () => {
     reportUsage(claude('five_hour', 10, RESET_A))
     saved = undefined
     reportUsage(claude('five_hour', 10, RESET_A))
@@ -211,15 +211,20 @@ describe('parseRateLimits', () => {
 })
 
 // Guards: the page's limits gone after a restart until main takes another turn.
-test('a reading survives a restart, and does not show once its window has reset', () => {
+test('the last of Claude\'s readings survives a restart, and does not show once its window has reset', () => {
   reportUsage(claude('five_hour', 42, RESET_A))
+  reportUsage(claude('seven_day', 84, RESET_B))
   reportUsage(claude('seven_day', 85, RESET_B))
   now += 3 * H
+  reportUsage(pane(86))   // never kept: its reset time is words
   install()   // a restart: only the file is left
   expect(currentUsage()).toEqual([{ label: 'weekly limit', percent: 85, resets: RESET_B, at: T0 }])
-  reportUsage(pane(86))
-  expect(pcts()).toEqual(['85 weekly'])
-  stored = { seven_day: { alerted: 80, windows: {}, read: { percentUsed: '85' } } }
-  install()
-  expect(currentUsage()).toEqual([])
+})
+
+test('a broken kept reading is no reading', () => {
+  for (const read of [{ percentUsed: '85', at: T0 }, { percentUsed: 85 }, { percentUsed: 85, at: T0, resetsAt: {} }]) {
+    stored = { seven_day: { alerted: 80, windows: {}, read } }
+    install()
+    expect(currentUsage()).toEqual([])
+  }
 })
