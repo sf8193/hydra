@@ -483,15 +483,17 @@ test('tells of a board when main goes, once, and when it is back', async () => {
   let text = ''
   void (async () => { for (;;) { const { value, done } = await reader.read(); if (done) return; text += value } })().catch(() => {})
   const boards = () => text.match(/"type":"board"/g)?.length ?? 0
+  const waitBoards = async (n: number) => {
+    for (let i = 0; i < 200 && boards() < n; i++) await Bun.sleep(10)
+    expect(boards()).toBe(n)
+  }
   try {
     mainDown = 1
     tick()
     tick()
-    await Bun.sleep(50)
-    expect(boards()).toBe(1)
+    await waitBoards(1)
     emit('main:bridge-registered', {})
-    await Bun.sleep(50)
-    expect(boards()).toBe(2)
+    await waitBoards(2)
   } finally { mainDown = undefined; await reader.cancel() }
 }, 10_000)
 
