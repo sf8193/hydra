@@ -7,7 +7,7 @@ import { formatHoldsMeta } from '../shared/holds.js'
 import { atomicWriteFileSync } from '../infra/util.js'
 import { emit } from '../infra/event-bus.js'
 import { deliverable, occupancyOf, type BridgeState } from './occupancy.js'
-import { countDelivery } from './message-tally.js'
+import { countDelivery, isWorkMessage, noteDeferredWorkQueued } from './message-tally.js'
 import type { HostName } from '../shared/host-protocol.js'
 import { withoutIntents, type DeliveryResult, type Notification } from '../engines/engine-adapter.js'
 import { nowMs } from '../shared/clock.js'
@@ -77,6 +77,9 @@ export function deliverToAdapter(info: SessionInfo, msg: Notification, bridge: B
   void delivery.then(result => {
     if (result.status !== 'accepted') return
     countDelivery(msg, info)
+    if (result.via === 'queued-turn' && isWorkMessage(msg) && typeof msg.content === 'string') {
+      noteDeferredWorkQueued(info.sessionId, msg.content)
+    }
     let dirty = false
     if (curConv && info.holdsToldConvId !== curConv) { info.holdsToldConvId = curConv; dirty = true }
     if (info.idUntold) { delete info.idUntold; dirty = true }

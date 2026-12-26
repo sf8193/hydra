@@ -1,17 +1,22 @@
 // R1: auto-handoff climb markers survive daemon restarts on the session record and re-arm on drop below each line.
-// R2: a complete session that receives new work counts as working again even when it only sends progress: null.
-import { describe, expect, test, beforeEach, afterEach } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+// R2: a complete session that receives new work from a person or another session counts as working again even with
+// progress: null; hydra's own notices (PR watches, bindings, reactions) do not re-arm it.
+import { describe, expect, test, beforeEach, afterEach, setSystemTime } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { autoHandoff, automaticHandoffSentence, isSessionComplete } from '../../app/auto-handoff.js'
 import { applyProgress, recordProgress } from '../../app/progress.js'
-import { noteHeard } from '../../app/recover-idle.js'
+import { deliverToSession } from '../../app/targets.js'
+import { REACTION_META } from '../../app/reactions.js'
 import { _resetDelivery, _setDeliveryDeps, deliverUserMessage, flushAllHeld } from '../../app/typed-delivery.js'
 import { carryOver, recoveryCarry } from '../../app/lifecycle/channel.js'
-import { markUserMessaged } from '../../infra/home-status.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
-import { transport } from '../../sessions/bridge-transport.js'
+import { deliverToAdapter, setDeliveryGate, transport } from '../../sessions/bridge-transport.js'
+import { noteDeferredWorkStarted } from '../../sessions/message-tally.js'
+import { CodexEngine } from '../../engines/codex-engine.js'
+import { CodexEngineAdapter, codexLaunchProcess } from '../../engines/codex-engine-adapter.js'
+import { CodexPiggyback } from '../../sessions/codex-piggyback.js'
 import { nowMs } from '../../shared/clock.js'
 import { fakeAdapter } from './test-harness.js'
 
@@ -143,7 +148,7 @@ describe('R1: auto-handoff climb markers persist across restarts', () => {
     expect(reclimb.persisted).toEqual({ convergeTold: true })
   }, 30_000)
 
-  test('full handoff and askedThisClimb persist across restart (no re-ask and no spurious converge nudge) and re-arm on drop', () => {
+  test('full handoff sets convergeTold at/above the converge line, persists across restart (no re-ask and no spurious nudge), and re-arms on drop', () => {
     const sid = 'sess-r1-full'
     seedDiskState(dir, {
       sessionId: sid, topic: 'topic', threadId: 'T-r1-2',
@@ -152,19 +157,19 @@ describe('R1: auto-handoff climb markers persist across restarts', () => {
     })
     const env = { AUTO_CONVERGE_PCT: '30', AUTO_HANDOFF_FULL: '1', AUTO_HANDOFF_FULL_PCT: '40', AUTO_HANDOFF_CACHE: '0' }
 
-    // Jumps straight to 45% while idle: full handoff asks once, askedThisClimb mutes converge nudge.
+    // Jumps straight to 45% while idle: full handoff asks once and sets convergeTold to mute a redundant nudge.
     const first = runFreshPoll(dir, { sessionId: sid, pct: 45, now: BASE + MIN, env })
     expect(first.asks).toHaveLength(1)
     expect(first.nudges).toHaveLength(0)
-    expect(first.persisted).toEqual({ fullAsked: true, askedThisClimb: true })
+    expect(first.persisted).toEqual({ fullAsked: true, convergeTold: true })
 
     // Restart while still at 45%: neither re-asked nor sent a spurious converge nudge.
     const afterRestart = runFreshPoll(dir, { sessionId: sid, pct: 45, now: BASE + 6 * MIN, env })
     expect(afterRestart.asks).toHaveLength(0)
     expect(afterRestart.nudges).toHaveLength(0)
-    expect(afterRestart.persisted).toEqual({ fullAsked: true, askedThisClimb: true })
+    expect(afterRestart.persisted).toEqual({ fullAsked: true, convergeTold: true })
 
-    // Drop below both lines (15%) clears fullAsked and askedThisClimb cleanly on disk.
+    // Drop below both lines (15%) clears fullAsked and convergeTold cleanly on disk.
     const dropped = runFreshPoll(dir, { sessionId: sid, pct: 15, now: BASE + 11 * MIN, env })
     expect(dropped.asks).toHaveLength(0)
     expect(dropped.nudges).toHaveLength(0)
@@ -218,16 +223,19 @@ describe('R1: auto-handoff climb markers persist across restarts', () => {
     expect(reclimb.asks).toHaveLength(1)
   }, 30_000)
 
-  test('recoveryCarry preserves autoHandoff for resume while carryOver for handoff omits it', () => {
+  test('recoveryCarry preserves autoHandoff and lastWorkAt for resume while carryOver for handoff omits them', () => {
     const dead = {
       sessionId: 'sess-carry', topic: 't', threadId: 'T-carry',
       createdAt: BASE, lastActive: BASE, tmuxName: 'carry-test',
       listening: false, engine: 'claude', sessionType: 'thread_owner',
       adapter: fakeAdapter(),
+      lastWorkAt: BASE + 5_000,
       autoHandoff: { convergeTold: true as const, fullAsked: true as const },
     } as SessionInfo
     expect((carryOver(dead) as Record<string, unknown>).autoHandoff).toBeUndefined()
+    expect((carryOver(dead) as Record<string, unknown>).lastWorkAt).toBeUndefined()
     expect((recoveryCarry(dead) as Record<string, unknown>).autoHandoff).toEqual({ convergeTold: true, fullAsked: true })
+    expect((recoveryCarry(dead) as Record<string, unknown>).lastWorkAt).toBe(BASE + 5_000)
   })
 
   test('disabling AUTO_* clears persisted marks, and full handoff below 50% does not suppress later 50% cache handoff', () => {
@@ -237,13 +245,13 @@ describe('R1: auto-handoff climb markers persist across restarts', () => {
       createdAt: BASE, lastActive: BASE, tmuxName: 'r1-toggle',
       listening: false, engine: 'claude', sessionType: 'thread_owner',
     })
-    // Full ask at 35% (< 50% cache line) with AUTO_HANDOFF_CACHE=1: sets fullAsked + askedThisClimb, NOT cacheAsked.
+    // Full ask at 35% (< 50% cache line) with AUTO_HANDOFF_CACHE=1: sets fullAsked + convergeTold, NOT cacheAsked.
     const lowFull = runFreshPoll(dir, {
       sessionId: sid, pct: 35, now: BASE + MIN,
       env: { AUTO_CONVERGE_PCT: '30', AUTO_HANDOFF_FULL: '1', AUTO_HANDOFF_FULL_PCT: '35', AUTO_HANDOFF_CACHE: '1' },
     })
     expect(lowFull.asks).toHaveLength(1)
-    expect(lowFull.persisted).toEqual({ fullAsked: true, askedThisClimb: true })
+    expect(lowFull.persisted).toEqual({ fullAsked: true, convergeTold: true })
 
     // Climbing past 50% and idling 50m still fires cache handoff (was not suppressed by the 35% full ask).
     const laterCache = runFreshPoll(dir, {
@@ -252,7 +260,7 @@ describe('R1: auto-handoff climb markers persist across restarts', () => {
       env: { AUTO_CONVERGE_PCT: '30', AUTO_HANDOFF_FULL: '1', AUTO_HANDOFF_FULL_PCT: '35', AUTO_HANDOFF_CACHE: '1' },
     })
     expect(laterCache.asks).toHaveLength(1)
-    expect(laterCache.persisted).toEqual({ fullAsked: true, askedThisClimb: true, cacheAsked: true })
+    expect(laterCache.persisted).toEqual({ fullAsked: true, convergeTold: true, cacheAsked: true })
 
     // Disabling all three AUTO_* knobs clears persisted marks cleanly on disk.
     const disabled = runFreshPoll(dir, {
@@ -263,7 +271,7 @@ describe('R1: auto-handoff climb markers persist across restarts', () => {
   }, 30_000)
 })
 
-describe('R2: complete session taking on new work counts as working again even with progress: null', () => {
+describe('R2: messages from people or sessions re-arm complete sessions; hydra notices do not', () => {
   let seq = 0
   const createdSessions: string[] = []
   const createdThreads: string[] = []
@@ -277,6 +285,7 @@ describe('R2: complete session taking on new work counts as working again even w
     for (const k of ['AUTO_CONVERGE_PCT', 'AUTO_HANDOFF_FULL', 'AUTO_HANDOFF_FULL_PCT', 'AUTO_HANDOFF_CACHE']) {
       savedEnv[k] = process.env[k]
     }
+    setDeliveryGate(() => undefined)
     origSendOrQueue = transport.sendOrQueue
     origPersist = registry.persist
     origThreadPersist = threadRegistry.persist
@@ -289,6 +298,7 @@ describe('R2: complete session taking on new work counts as working again even w
   })
 
   afterEach(() => {
+    setSystemTime()
     for (const [k, v] of Object.entries(savedEnv)) {
       if (v === undefined) delete process.env[k]; else process.env[k] = v
     }
@@ -301,7 +311,7 @@ describe('R2: complete session taking on new work counts as working again even w
     createdThreads.length = 0
   })
 
-  function makeCompleteSession(completeAt: number): SessionInfo {
+  function makeCompleteSession(completeAt: number, extra: Partial<SessionInfo> = {}): SessionInfo {
     const n = ++seq
     const info: SessionInfo = {
       sessionId: `sess-r2-${n}`,
@@ -312,9 +322,14 @@ describe('R2: complete session taking on new work counts as working again even w
       tmuxName: `r2-${n}`,
       listening: false,
       engine: 'claude',
-      adapter: fakeAdapter({ turn: () => ({ live: 'idle' }) }),
+      adapter: fakeAdapter({
+        turn: () => ({ live: 'idle' }),
+        isConnected: () => true,
+        deliver: async () => ({ status: 'accepted' as const }),
+      }),
       sessionType: 'thread_owner',
       progress: { inFlight: 'done', next: 'none', needsYou: [], at: completeAt, phase: ['complete'] },
+      ...extra,
     }
     registry.set(info.sessionId, info)
     transport.bridges.set(info.sessionId, {} as never)
@@ -328,96 +343,239 @@ describe('R2: complete session taking on new work counts as working again even w
     return info
   }
 
-  test('chat message after complete + reply(progress: null) makes session working again for converge, full handoff, and context alert', () => {
+  test('hydra notices (PR-watch merged/comment, Slack binding notice, emoji reaction) leave a complete session complete and unasked', async () => {
     process.env.AUTO_CONVERGE_PCT = '30'
     process.env.AUTO_HANDOFF_FULL = '1'
     process.env.AUTO_HANDOFF_FULL_PCT = '40'
     delete process.env.AUTO_HANDOFF_CACHE
 
-    const t1 = nowMs() - 60_000
+    const t1 = 1_770_000_000_000
+    setSystemTime(t1)
+    const info = makeCompleteSession(t1)
+    expect(isSessionComplete(info)).toBe(true)
+
+    // 1. Real PR-watch "PR merged" notice via deliverToSession (and a lowPriority PR review comment).
+    setSystemTime(t1 + 5_000)
+    const prMerged = await deliverToSession(info, 'PR #1335 was merged.', { initiator: 'pr-watch', source: 'pr-watch', queue: true })
+    expect(prMerged.ok).toBe(true)
+    const prComment = await deliverToSession(info, 'New review comment on PR #1335.', { initiator: 'pr-watch', source: 'pr-watch', queue: true, lowPriority: true })
+    expect(prComment.ok).toBe(true)
+    await Bun.sleep(0)
+    expect(isSessionComplete(info)).toBe(true)
+    // Boot recovery's thread.lastHeard still moved as before.
+    expect(threadRegistry.get(info.threadId)!.lastHeard).toBe(t1 + 5_000)
+
+    // 2. Real Slack binding notice (`[system] ...` via source: 'slack-watch').
+    setSystemTime(t1 + 10_000)
+    const binding = await deliverToSession(info, '[system] Bound to Slack thread C1:123.', { initiator: 'slack-watch', source: 'slack-watch', queue: true })
+    expect(binding.ok).toBe(true)
+    await Bun.sleep(0)
+    expect(isSessionComplete(info)).toBe(true)
+
+    // 3. Real emoji reaction (`meta[REACTION_META]` via deliverToAdapter).
+    setSystemTime(t1 + 15_000)
+    const rx = await deliverToAdapter(info, {
+      type: 'notification',
+      content: '[reaction] the operator reacted 👍 to your message',
+      meta: { chat_id: info.threadId, message_id: 'm1', user: 'op', user_id: 'U-op', ts: new Date(t1 + 15_000).toISOString(), [REACTION_META]: '👍' },
+    }, transport.bridgeState(info.sessionId))
+    expect(rx.status).toBe('accepted')
+    await Bun.sleep(0)
+    expect(isSessionComplete(info)).toBe(true)
+
+    // None of the three notices trigger converge nudge or full handoff.
+    autoHandoff(info, 45, t1 + 20_000)
+    expect(notices.filter(n => n.sid === info.sessionId)).toHaveLength(0)
+  })
+
+  test('operator message + reply(progress: null) makes session working again for converge, full handoff, and context alert', async () => {
+    process.env.AUTO_CONVERGE_PCT = '30'
+    process.env.AUTO_HANDOFF_FULL = '1'
+    process.env.AUTO_HANDOFF_FULL_PCT = '40'
+    delete process.env.AUTO_HANDOFF_CACHE
+
+    const t1 = 1_770_000_000_000
+    setSystemTime(t1)
     const info = makeCompleteSession(t1)
     expect(isSessionComplete(info)).toBe(true)
     expect(automaticHandoffSentence(info)).toBe('')
 
     // Operator sends a new task; session replies with progress: null (keeping stale complete progress).
-    const t2 = t1 + 5_000
-    markUserMessaged(info, true, t2)
-    noteHeard(info.threadId, t2)
+    setSystemTime(t1 + 5_000)
+    const delivered = await deliverToAdapter(info, {
+      type: 'notification',
+      content: 'Now please fix R2 as well.',
+      meta: { chat_id: info.threadId, message_id: 'm2', user: 'op', user_id: 'U-op', ts: new Date(t1 + 5_000).toISOString() },
+    }, transport.bridgeState(info.sessionId))
+    expect(delivered.status).toBe('accepted')
+    await Bun.sleep(0)
     const r = recordProgress(info, null)
     expect(r.changed).toBe(false)
     expect(info.progress?.phase).toEqual(['complete'])
 
-    // Session now counts as working again even though progress stayed phase: complete.
     expect(isSessionComplete(info)).toBe(false)
     expect(automaticHandoffSentence(info)).toContain('At 40% hydra asks it to hand off')
 
-    autoHandoff(info, 35, t2 + 1_000)
+    autoHandoff(info, 35, t1 + 6_000)
     expect(notices.filter(n => n.sid === info.sessionId && n.content.includes('Start converging'))).toHaveLength(1)
   })
 
-  test('non-chat work (send_to_thread / deliver / connector via noteHeard alone) makes session working again, and re-marking complete restores skipped state', () => {
-    const t1 = nowMs() - 60_000
-    const info = makeCompleteSession(t1)
-    expect(isSessionComplete(info)).toBe(true)
+  test('send_to_thread (and human Slack message) makes session working again, and re-marking complete restores skipped state', async () => {
+    const t1 = 1_770_000_000_000
+    setSystemTime(t1)
+    const parent = makeCompleteSession(t1)
+    const worker = makeCompleteSession(t1)
+    expect(isSessionComplete(worker)).toBe(true)
 
-    // Another session or connector delivers new work (updates thread.lastHeard, not lastUserMessageAt; reportOwedSince unset).
-    const t2 = t1 + 5_000
-    noteHeard(info.threadId, t2)
-    expect(isSessionComplete(info)).toBe(false)
+    // Another session delivers via send_to_thread shape (`sender` + `user_id: 'session'`, no `reportOwedSince`).
+    setSystemTime(t1 + 5_000)
+    const res = await deliverToAdapter(worker, {
+      type: 'notification',
+      sender: parent.sessionId,
+      content: `[question from ${parent.tmuxName}] Please handle the follow-up.`,
+      meta: { chat_id: worker.threadId, message_id: '', user: parent.tmuxName, user_id: 'session', ts: new Date(t1 + 5_000).toISOString() },
+    }, transport.bridgeState(worker.sessionId))
+    expect(res.status).toBe('accepted')
+    await Bun.sleep(0)
+    expect(isSessionComplete(worker)).toBe(false)
 
-    // Once the session finishes the new work and marks phase: complete again (at nowMs() > t2), it is complete again.
-    applyProgress(info, { in_flight: 'done again', next: 'none', needs_you: [], holder: 'me', phase: 'complete' })
-    expect(isSessionComplete(info)).toBe(true)
+    // Re-marking phase: complete at t3 > t2 makes it complete again.
+    setSystemTime(t1 + 10_000)
+    applyProgress(worker, { in_flight: 'done again', next: 'none', needs_you: [], holder: 'me', phase: 'complete' })
+    expect(isSessionComplete(worker)).toBe(true)
+
+    // Human message forwarded from Slack connector (non-[system] slack-watch) also counts as new work.
+    setSystemTime(t1 + 15_000)
+    const slackMsg = await deliverToSession(worker, 'Can you check the invoice?', { initiator: 'slack-watch', source: 'slack-watch', queue: true })
+    expect(slackMsg.ok).toBe(true)
+    await Bun.sleep(0)
+    expect(isSessionComplete(worker)).toBe(false)
   })
 
   test('closeout tool activity, progress: null without new inbound work, or crash-resume does not falsely un-complete a finished session', () => {
     const t1 = nowMs() - 60_000
     const info = makeCompleteSession(t1)
-    // Outgoing closeout (e.g. parallel send_to_thread or reply(progress: null)) or crash-resume moves lastActive, not lastHeard.
     info.lastActive = t1 + 10_000
     recordProgress(info, null)
     expect(isSessionComplete(info)).toBe(true)
   })
 
-  test('a message held mid-turn under typed-delivery hold and released after phase: complete re-stamps lastHeard so the session counts as working again', async () => {
+  test('a message held mid-turn under typed-delivery hold and flushed via channel after phase: complete stamps lastWorkAt at flush time', async () => {
     const prevMode = process.env.HYDRA_TYPED_DELIVERY_MODE
     const prevUsers = process.env.HYDRA_TYPED_DELIVERY_USER_IDS
     process.env.HYDRA_TYPED_DELIVERY_MODE = 'hold'
     process.env.HYDRA_TYPED_DELIVERY_USER_IDS = 'U-op'
     try {
-      const t1 = nowMs() - 60_000
+      const t1 = 1_770_000_000_000
+      setSystemTime(t1)
       const info = makeCompleteSession(t1 - 10_000)
       let working = true
-      let clock = t1
       _setDeliveryDeps({
         isWorking: async () => working,
         paste: async () => false,
-        now: () => clock,
+        now: () => nowMs(),
         getSession: id => registry.get(id),
         occupancy: () => 'connected',
         onOutcome: () => {},
       })
-      // At t1, operator sends Task B while Task A is mid-turn: ingress records lastHeard = t1 and holds Task B.
-      noteHeard(info.threadId, t1)
-      let deliveredViaChannel = 0
-      const outcome = await deliverUserMessage(info.sessionId, 'Task B', { user_id: 'U-op', message_id: 'm2' }, () => { deliveredViaChannel++ })
+      const meta = { chat_id: info.threadId, user_id: 'U-op', message_id: 'm2', ts: new Date(t1).toISOString() }
+      const outcome = await deliverUserMessage(info.sessionId, 'Task B', meta, () => {
+        void deliverToAdapter(info, { type: 'notification', content: 'Task B', meta }, transport.bridgeState(info.sessionId))
+      })
       expect(outcome.by).toBe('held')
 
-      // At t2 > t1, Task A finishes its turn with phase: complete.
-      const t2 = t1 + 5_000
-      info.progress = { inFlight: 'Task A done', next: 'none', needsYou: [], at: t2, phase: ['complete'] }
+      // At t2 > t1, Task A finishes with phase: complete.
+      setSystemTime(t1 + 5_000)
+      info.progress = { inFlight: 'Task A done', next: 'none', needsYou: [], at: t1 + 5_000, phase: ['complete'] }
       expect(isSessionComplete(info)).toBe(true)
 
-      // At t3 > t2, session goes idle and held Task B is flushed: lastHeard re-stamps to t3 > t2.
+      // At t3 > t2, session goes idle and held Task B flushes through deliverToAdapter -> countDelivery -> lastWorkAt = t3.
       working = false
-      clock = t2 + 5_000
+      setSystemTime(t1 + 10_000)
       await flushAllHeld()
-      expect(deliveredViaChannel).toBe(1)
+      await Bun.sleep(0)
       expect(isSessionComplete(info)).toBe(false)
     } finally {
       _resetDelivery()
       if (prevMode === undefined) delete process.env.HYDRA_TYPED_DELIVERY_MODE; else process.env.HYDRA_TYPED_DELIVERY_MODE = prevMode
       if (prevUsers === undefined) delete process.env.HYDRA_TYPED_DELIVERY_USER_IDS; else process.env.HYDRA_TYPED_DELIVERY_USER_IDS = prevUsers
+    }
+  })
+
+  test('Codex deferred turn queued behind a running turn stamps lastWorkAt when the deferred turn starts (and ignores queued reactions)', async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'codex-defer-r2-'))
+    const engine = new CodexEngine()
+    const piggyback = new CodexPiggyback(join(tmpDir, 'piggyback.json'))
+    const adapter = new CodexEngineAdapter(engine, codexLaunchProcess, piggyback, registry)
+    // Wire the same listener bindCodexRuntime installs in production.
+    engine.on('deferredTurnStarted', (sid: string, text: string) => { noteDeferredWorkStarted(sid, text) })
+    try {
+      const t1 = 1_770_000_000_000
+      setSystemTime(t1)
+      const info = makeCompleteSession(t1 - 10_000, { engine: 'codex', adapter })
+
+      // Seed a fake live Codex connection with an active turn (`currentTurnId = 'turn-1'`).
+      const startedTexts: string[] = []
+      const fakeConn = {
+        sessionId: info.sessionId,
+        threadId: 'codex-thread-1',
+        currentTurnId: 'turn-1',
+        turnPending: false,
+        lastKnownTurnId: 'turn-1',
+        deferredTurnQueue: [] as string[],
+        retryTimers: new Set<ReturnType<typeof setTimeout>>(),
+        messageBuffer: [] as string[],
+      }
+      ;(engine as unknown as { connections: Map<string, unknown> }).connections.set(info.sessionId, fakeConn)
+      ;(engine as unknown as { startTurn: (sid: string, text: string) => Promise<void> }).startTurn = async (_sid, text) => {
+        startedTexts.push(text)
+      }
+      ;(engine as unknown as { reconcileBeforeDeferredDrain: () => void }).reconcileBeforeDeferredDrain = () => {}
+
+      // At t1, operator message is queued behind turn-1 (`deferUntilTurnComplete: true` -> `via: 'queued-turn'`).
+      const qWork = await deliverToAdapter(info, {
+        type: 'notification',
+        content: 'Follow-up Codex task',
+        deferUntilTurnComplete: true,
+        meta: { chat_id: info.threadId, message_id: 'm-c1', user: 'op', user_id: 'U-op', ts: new Date(t1).toISOString() },
+      }, transport.bridgeState(info.sessionId))
+      expect(qWork).toEqual({ status: 'accepted', via: 'queued-turn' })
+      await Bun.sleep(0)
+      expect(info.lastWorkAt).toBe(t1)
+
+      // At t2 > t1, turn-1 finishes and marks phase: complete.
+      setSystemTime(t1 + 5_000)
+      info.progress = { inFlight: 'turn-1 done', next: 'none', needsYou: [], at: t1 + 5_000, phase: ['complete'] }
+      expect(isSessionComplete(info)).toBe(true)
+
+      // At t3 > t2, turn-1 completes and the deferred work turn starts -> deferredTurnStarted re-stamps lastWorkAt = t3 > t2.
+      setSystemTime(t1 + 10_000)
+      fakeConn.currentTurnId = ''
+      ;(engine as unknown as { drainDeferredTurns: (c: unknown) => void }).drainDeferredTurns(fakeConn)
+      await Bun.sleep(0)
+      expect(startedTexts.some(t => t.includes('Follow-up Codex task'))).toBe(true)
+      expect(info.lastWorkAt).toBe(t1 + 10_000)
+      expect(isSessionComplete(info)).toBe(false)
+
+      // Re-mark complete at t4, then queue a REACTION behind an active turn: starting that deferred reaction must NOT un-complete.
+      setSystemTime(t1 + 15_000)
+      applyProgress(info, { in_flight: 'all done', next: 'none', needs_you: [], holder: 'me', phase: 'complete' })
+      expect(isSessionComplete(info)).toBe(true)
+      fakeConn.currentTurnId = 'turn-2'
+      const qRx = await deliverToAdapter(info, {
+        type: 'notification',
+        content: '[reaction] op reacted 👍',
+        deferUntilTurnComplete: true,
+        meta: { chat_id: info.threadId, message_id: 'm-c2', user: 'op', user_id: 'U-op', ts: new Date(t1 + 15_000).toISOString(), [REACTION_META]: '👍' },
+      }, transport.bridgeState(info.sessionId))
+      expect(qRx).toEqual({ status: 'accepted', via: 'queued-turn' })
+      setSystemTime(t1 + 20_000)
+      fakeConn.currentTurnId = ''
+      ;(engine as unknown as { drainDeferredTurns: (c: unknown) => void }).drainDeferredTurns(fakeConn)
+      await Bun.sleep(0)
+      expect(isSessionComplete(info)).toBe(true)
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true })
     }
   })
 })

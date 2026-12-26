@@ -1,4 +1,4 @@
-import { registry, threadRegistry, type AutoHandoffMarks, type SessionInfo } from '../sessions/registry.js'
+import { registry, type AutoHandoffMarks, type SessionInfo } from '../sessions/registry.js'
 import { isToolAllowed } from '../sessions/tool-surface.js'
 import { autoHandoffOn, envPercent } from '../infra/config.js'
 import { transport } from '../sessions/bridge-transport.js'
@@ -26,10 +26,10 @@ const HANDOFF_RETRY_MS = 3 * 60_000
 // counts from the first poll at 50%+ that saw the session not working (cleared when a poll sees it working or context drops below 50%).
 const idleSince = new Map<string, number>()
 
-// Per-climb markers (convergeTold, fullAsked, cacheAsked, askedThisClimb) live on `info.autoHandoff` (persisted in
+// Per-climb markers (convergeTold, fullAsked, cacheAsked) live on `info.autoHandoff` (persisted in
 // sessions.json) so daemon restarts and crash resumes do not re-nudge or re-ask a session already past a line.
-// `askedThisClimb` stays its own mark cleared by the converge line so a session asked to hand off above the converge
-// line is not sent a pointless converge nudge (even after a restart), while neither handoff's re-arming mutes a later climb.
+// An automatic handoff ask made at or above the converge line also sets `convergeTold`, so no redundant converge
+// nudge fires afterward (including across restarts), and dropping below the converge line clears it again.
 type AutoHandoffMark = keyof AutoHandoffMarks
 
 const hasMark = (info: SessionInfo, mark: AutoHandoffMark): boolean => info.autoHandoff?.[mark] === true
@@ -63,20 +63,17 @@ function fullHandoffLine(info: SessionInfo): { pct: number; on: boolean } {
   return own !== undefined ? { pct: own, on: true } : { pct: envPercent('AUTO_HANDOFF_FULL_PCT', FULL_HANDOFF_DEFAULT_LINE), on: autoHandoffOn('FULL') }
 }
 
-/** When a message last reached this session (thread.lastHeard from noteHeard, or direct user/operator message marks). */
-function lastHeardAt(info: SessionInfo): number {
-  const threadHeard = info.sessionType === 'thread_guest' ? 0 : (threadRegistry.get(info.threadId)?.lastHeard ?? 0)
-  return Math.max(threadHeard, info.lastUserMessageAt ?? 0, info.lastOperatorMessageAt ?? 0)
-}
+/** When a message from a person or another session last reached this session (excludes hydra's own notices: PR watches, bindings, reactions). */
+const lastWorkAt = (info: SessionInfo): number => Math.max(info.lastWorkAt ?? 0, info.lastUserMessageAt ?? 0)
 
 /**
  * Whether this session's own progress says its work is complete: every phase track is `complete`, `needs_you` is empty,
- * it owes no parent report, and no message has reached it since that progress was set (a new message means it took on
- * new work, even when it only sends `progress: null`). A finished session has nothing for a letter handoff successor to pick up.
+ * it owes no parent report, and no message from a person or another session has reached it since that progress was set
+ * (new work counts even when the session only replies with `progress: null`; hydra's own notices do not).
  */
 export function isSessionComplete(info: SessionInfo): boolean {
   const p = info.progress
-  return !!p && isCompletePhase(p.phase) && p.needsYou.length === 0 && info.reportOwedSince === undefined && lastHeardAt(info) <= p.at
+  return !!p && isCompletePhase(p.phase) && p.needsYou.length === 0 && info.reportOwedSince === undefined && lastWorkAt(info) <= p.at
 }
 
 /** For the context alert: what hydra will do on its own for this session, as one sentence, or '' when nothing automatic is on. */
@@ -121,7 +118,7 @@ function askHandoff(info: SessionInfo, pct: number): void {
   const askedAt = nowMs()
   const letter = ask()
   const at = envPercent('AUTO_CONVERGE_PCT')
-  if (at !== undefined && pct >= at) setMarks(info, 'askedThisClimb')  // only the nudge reads or clears it
+  if (at !== undefined && pct >= at) setMarks(info, 'convergeTold')  // already asked to hand off at/above the converge line
   setTimeout(() => {
     // A handed-off session has left the registry; a newer request (a manual `handoff`) owns the session now; a session that wrote its letter is already on its way;
     // one that marked itself complete has nothing to hand off; one that was messaged or called a hydra tool since the ask is not ignoring it.
@@ -198,10 +195,10 @@ function convergeThen(info: SessionInfo, pct: number, line: { pct: number; on: b
 
 function convergeNudge(info: SessionInfo, pct: number, now: number): void {
   const at = envPercent('AUTO_CONVERGE_PCT')
-  if (at === undefined) { clearMarks(info, 'convergeTold', 'askedThisClimb'); return }
+  if (at === undefined) { clearMarks(info, 'convergeTold'); return }
   if (Number.isNaN(pct)) return
-  if (pct < at || isSessionComplete(info)) { clearMarks(info, 'convergeTold', 'askedThisClimb'); return }
-  if (hasMark(info, 'askedThisClimb') || hasMark(info, 'convergeTold')) return
+  if (pct < at || isSessionComplete(info)) { clearMarks(info, 'convergeTold'); return }
+  if (hasMark(info, 'convergeTold')) return
   // Only a session that writes a letter has anything to converge toward: a kill_and_respawn successor reads no letter.
   if (!canHandOff(info) || handoffProtocolFor(info) !== 'letter' || !transport.has(info.sessionId) || getProtocolContext(info.sessionId)) return
   const line = fullHandoffLine(info)
