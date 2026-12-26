@@ -11,13 +11,14 @@ import { readFileSync, statSync } from 'fs'
 import { join } from 'path'
 import { STATE_DIR } from '../infra/config.js'
 import { readRange } from '../infra/usage.js'
-import type { StopError } from '../shared/web-api.js'
+import type { ChatResponse, StopError } from '../shared/web-api.js'
+import { agy, AGY_HELIUM, AGY_HELIUM_BY_KEY } from '../shared/engines/agy.js'
 import { errorWords } from '../shared/stop-error.js'
 
 export const agyStateDir = () => join(STATE_DIR, 'agy-sessions')
 export const agyStateFile = (sessionId: string): string => join(agyStateDir(), `${sessionId}.json`)
 
-export type AgyState = { conversationId: string; transcriptPath: string; live: 'working' | 'idle'; backgroundWork: boolean; /** The Stop hook's `error`, when the turn ended on one. */ error?: string }
+export type AgyState = { conversationId: string; transcriptPath: string; live: 'working' | 'idle'; backgroundWork: boolean; /** The Stop hook's `error`, when the turn ended on one. */ error?: string; /** The model agy says it runs (`modelName`). */ model?: string }
 type Step = { type?: string; created_at?: string; content?: string; tool_calls?: unknown[]; input_tokens?: number; cache_read_tokens?: number; output_tokens?: number }
 
 /** The hook's record for a session; null before agy has sent its first event. */
@@ -61,6 +62,15 @@ export function agyError(text: string, atMs: number): StopError {
   const [, h = 0, m = 0, s = 0] = /Resets in (?=\d)(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)(?:\.\d+)?s)?/.exec(text) ?? []
   const left = (Number(h) * 3600 + Number(m) * 60 + Number(s)) * 1000
   return { usageOf: 'Antigravity', ...(left > 0 && { resetsAt: new Date(atMs + left).toISOString() }) }
+}
+
+/** agy starts another model without a word when it does not know the one asked for; its hooks say which one runs. */
+export function agyOtherModel(asked: string | undefined, model: string | undefined): ChatResponse['otherModel'] {
+  const id = (name: string) => name === AGY_HELIUM_BY_KEY ? AGY_HELIUM : name
+  if (!asked || !model) return undefined
+  const running = id(model)
+  // Only a model id says which one runs: anything else agy might put there (`auto`) is not compared.
+  return running.startsWith(agy.idPrefix!) && running !== id(asked) ? { asked: id(asked), running } : undefined
 }
 
 const isAnswer = (s: Step | undefined): s is Step => s?.type === 'PLANNER_RESPONSE' && !s.tool_calls?.length && !!s.content?.trim()

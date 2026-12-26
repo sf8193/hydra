@@ -51,6 +51,8 @@ export type ChatResponse = {
    * `error` did, which a later turn's end leaves behind.
    */
   stopped?: { at: string; error?: StopError; errorAt?: string }
+  /** A running session is on another model than the one asked for. */
+  otherModel?: { asked: string; running: string }
   /** Messages and notices a run's end removed: a page that was away drops what it still holds of them. */
   struck?: string[]
   /**

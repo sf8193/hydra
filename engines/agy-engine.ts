@@ -14,7 +14,7 @@ import type {
   ContextUsage, RecoveryPlan, RecoverySource, Turn,
 } from './engine-adapter.js'
 import { withoutIntents } from './engine-adapter.js'
-import type { StopError } from '../shared/web-api.js'
+import type { ChatResponse, StopError } from '../shared/web-api.js'
 import type { BlockingState } from './engine-adapter.js'
 import type { SessionLiveness } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
@@ -27,8 +27,8 @@ import { AGY_API_KEY_NAME, claudeConfigDir, contextWindowOf, formatNotification 
 import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform } from '../shared/session-instructions.js'
 import { withRaisedFdLimit } from '../shared/spawn-env.js'
 import { AGY_CONFIG, copyClaudeMcpServers, hooksConfigIn, linkClaudeCustomizations, mcpConfigIn, registerHydraHooks, registerHydraTools } from './agy-config.js'
-import { AGY_HELIUM } from '../shared/engines/agy.js'
-import { agyContextTokens, agyError, agyState, agyStateDir, agyStateFile, agyTurn } from './agy-session.js'
+import { AGY_HELIUM, AGY_HELIUM_BY_KEY } from '../shared/engines/agy.js'
+import { agyContextTokens, agyError, agyOtherModel, agyState, agyStateDir, agyStateFile, agyTurn } from './agy-session.js'
 import { readAgyChat } from './agy-chat.js'
 import { nowMs } from '../shared/clock.js'
 
@@ -40,7 +40,7 @@ const READY_WAIT_MS = 60_000
 
 /** agy's model flags for hydra's id. With an API key agy does not know `gemini-helium-high`, and starts another model without a word. */
 const modelFlags = (model: string, apiKeyMode: boolean): string[] =>
-  apiKeyMode && model === AGY_HELIUM ? [`--model ${shq('gemini-api://gemini-helium')}`, '--effort high'] : [`--model ${shq(model)}`]
+  apiKeyMode && model === AGY_HELIUM ? [`--model ${shq(AGY_HELIUM_BY_KEY)}`, '--effort high'] : [`--model ${shq(model)}`]
 
 /** The `--settings` JSON for one launch (never saved by agy): the folder is trusted, so agy does not stop to ask, and a key file means API-key mode. */
 export function agySettings(cwd: string, apiKeyMode: boolean): string {
@@ -63,6 +63,10 @@ export class AgyEngine implements EngineAdapter {
   chat(record: Parameters<NonNullable<EngineAdapter['chat']>>[0], chatId: string) {
     const state = agyState(record.sessionId)
     return state ? readAgyChat(state.transcriptPath, state.conversationId, chatId) : null
+  }
+
+  otherModel(record: { sessionId: string; model?: string }): ChatResponse['otherModel'] {
+    return agyOtherModel(record.model, agyState(record.sessionId)?.model)
   }
 
   stopError(info: Pick<SessionInfo, 'sessionId'>): StopError | undefined {

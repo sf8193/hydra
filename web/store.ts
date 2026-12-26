@@ -8,7 +8,7 @@ import type { Act, Activity, ChatResponse, PageEvent, WrittenTo } from '../share
 export type Notice = { notice: true } & ChatResponse['notices'][number]
 export type Entry = ChatMessage | Notice
 /** `pending` holds the events that arrived while a read was out, so the read cannot undo them; null when none is out. */
-export type Chat = { entries: Entry[]; /** As of the last read: no event carries it. */ activity: Activity[]; pending: PageEvent[] | null; loaded: boolean; /** No session runs here: writing brings it back. */ ended?: true; /** As of the last read (ChatResponse.working). */ working?: string; stopped?: ChatResponse['stopped'] }
+export type Chat = { entries: Entry[]; /** As of the last read: no event carries it. */ activity: Activity[]; pending: PageEvent[] | null; loaded: boolean; /** No session runs here: writing brings it back. */ ended?: true; /** As of the last read (ChatResponse.working). */ working?: string; stopped?: ChatResponse['stopped']; otherModel?: ChatResponse['otherModel'] }
 export type Chats = Record<string, Chat>
 /** A message this page sent. `key` goes with every try, so the server sends it once; `id` is known once it has. `failed`: hydra refused it. `unsure`: no answer came, so it may have arrived. `waiting`: hydra could not be reached, so it goes when it can be. */
 export type Outgoing = { key: string; thread: string; text: string; /** Uploads, by id. */ files?: { id: string; name: string }[]; state: 'held' | 'sending' | 'sent' | 'failed' | 'unsure' | 'waiting'; /** Something tapped, not typed: it goes to /act and is never drawn as a message. */ act?: Act; /** While held: when it goes, ms. */ goAt?: number; id?: string; error?: string; /** The session in the chat, and the questions open under it, when it was written. */ session?: WrittenTo; asks?: string[]; /** The key of the message before it under the same questions. */ after?: string; /** From the menu: never sent again by itself, since by then the chat may hold another session. */ command?: true }
@@ -38,15 +38,15 @@ function change(entries: Entry[], event: PageEvent): Entry[] {
   }
 }
 
-export const startLoad = (chat: Chat | undefined): Chat => ({ entries: chat?.entries ?? [], activity: chat?.activity ?? [], pending: [], loaded: chat?.loaded ?? false, ended: chat?.ended, working: chat?.working, stopped: chat?.stopped })
+export const startLoad = (chat: Chat | undefined): Chat => ({ entries: chat?.entries ?? [], activity: chat?.activity ?? [], pending: [], loaded: chat?.loaded ?? false, ended: chat?.ended, working: chat?.working, stopped: chat?.stopped, otherModel: chat?.otherModel })
 
 export const apply = (chat: Chat, event: PageEvent): Chat => ({ ...chat, entries: change(chat.entries, event), pending: chat.pending && [...chat.pending, event] })
 
 /** The read replaces what was held, except live notices: hydra keeps none of those, so the page's copy is the only one. */
-export function finishLoad(chat: Chat, { messages, notices, activity, ended, struck, working, stopped }: ChatResponse): Chat {
+export function finishLoad(chat: Chat, { messages, notices, activity, ended, struck, working, stopped, otherModel }: ChatResponse): Chat {
   const kept = [...chat.entries.filter(e => 'notice' in e), ...notices.map(n => ({ ...n, notice: true as const }))].reduce(place, messages as Entry[])
   const gone = new Set(struck)
-  return { entries: (chat.pending ?? []).reduce(change, kept).filter(e => !gone.has(e.id)), activity, pending: null, loaded: true, ended, working, stopped }
+  return { entries: (chat.pending ?? []).reduce(change, kept).filter(e => !gone.has(e.id)), activity, pending: null, loaded: true, ended, working, stopped, otherModel }
 }
 
 /**

@@ -607,3 +607,10 @@ test('a start with a file puts it in the first prompt and under the topic, once 
     expect((await post('/api/sessions', { key: 'bad', topic: 'x', files: [1] })).status).toBe(400)
   } finally { spy.mockRestore() }
 })
+
+// Guards: a resumed session's model never asked about, its conversation read under the record that ended.
+test('a resumed session is asked which model it runs, with the one it was launched with', () => {
+  const asked: (string | undefined)[] = []
+  const chat = chatOf(thread, [{ ...record('a'), claudeSessionId: 'c', endedAt: at(1) }, { ...record('b'), claudeSessionId: 'c', model: 'm' }], () => ({ chat: () => null, otherModel: r => { asked.push(r.model); return { asked: 'm', running: 'n' } } }))
+  expect([asked, chat.otherModel]).toEqual([['m'], { asked: 'm', running: 'n' }])
+})

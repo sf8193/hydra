@@ -337,6 +337,8 @@ export interface EngineAdapter {
   readonly conversationField?: 'codexThreadId'
   /** The error its last turn ended on, by the engine's own word. Absent when only the chat's log can say, or nothing can. */
   stopError?(info: Pick<SessionInfo, 'sessionId'>): StopError | undefined
+  /** A running session is on another model than `model`, the one hydra launched it with. */
+  otherModel?(record: { sessionId: string; model?: string }): ChatResponse['otherModel']
   /** The id of the conversation a running session is in now, which a /clear changes. */
   conversationNow?(info: Pick<SessionInfo, 'tmuxName'>): string | undefined
   /** When a running session's last turn ended, while it is not in another; a change means a turn ended. */

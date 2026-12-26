@@ -243,6 +243,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
           : <div class="mute sm">{wordsFor(o)}{o.state === 'waiting' && o.error && <> <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></>}</div>}
       </div>)}
       {why && <div class="m quiet" role="status">{why}</div>}
+      {live && !chat?.ended && chat?.otherModel && <div class="m quiet" role="status">{name}: asked for {chat.otherModel.asked}, running {chat.otherModel.running}</div>}
     </div>
     <div class="dock" ref={dock}>
     {(behind || away) && <button class="btn newer" onClick={() => { toEnd(); focus() }}>{behind ? 'New message' : 'Latest'} ↓</button>}
