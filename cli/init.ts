@@ -350,7 +350,7 @@ export async function initPlatform(
       if (configToken) {
         const listener = io.oauthListener()
         try {
-          const created = await createSlackGatewayApp(configToken, botName, listener.redirectUrl, io.fetch, io.signal)
+          const created = await createSlackGatewayApp(configToken, slackGatewayManifest(botName), listener.redirectUrl, io.fetch, io.signal)
           if (io.signal?.aborted) return fail('input closed before setup finished')
           if (!created.ok) {
             if (created.appId) createdApp = { appId: created.appId, appUrl: slackAppUrl(created.appId) }

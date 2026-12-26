@@ -88,7 +88,7 @@ export const slackAppUrl = (appId: string): string => `https://api.slack.com/app
  * Create a Slack app from a manifest YAML and an app configuration token (api.slack.com/apps → "Your App Configuration Tokens"; it lives 12 hours).
  * Slack returns the xapp- token with the app. The bot token needs a browser install, so the caller sends the user to `installUrl`.
  */
-export async function createSlackAppFromManifest(configToken: string, manifestYaml: string, redirectUrl: string, fetchFn: FetchLike = fetch, signal?: AbortSignal): Promise<CreateSlackAppResult> {
+export async function createSlackGatewayApp(configToken: string, manifestYaml: string, redirectUrl: string, fetchFn: FetchLike = fetch, signal?: AbortSignal): Promise<CreateSlackAppResult> {
   let resp: Response
   try {
     resp = await fetchFn('https://slack.com/api/apps.manifest.create', {
@@ -111,14 +111,6 @@ export async function createSlackAppFromManifest(configToken: string, manifestYa
   const installUrl = new URL(data.oauth_authorize_url)
   installUrl.searchParams.set('redirect_uri', redirectUrl)
   return { ok: true, appId: data.app_id, appToken: data.app_token, appUrl: slackAppUrl(data.app_id), clientId, clientSecret, installUrl: installUrl.toString() }
-}
-
-/**
- * Create the gateway app from an app configuration token (api.slack.com/apps → "Your App Configuration Tokens"; it lives 12 hours).
- * Slack returns the xapp- token with the app. The bot token needs a browser install, so the caller sends the user to `appUrl`.
- */
-export function createSlackGatewayApp(configToken: string, botName: string, redirectUrl: string, fetchFn: FetchLike = fetch, signal?: AbortSignal): Promise<CreateSlackAppResult> {
-  return createSlackAppFromManifest(configToken, slackGatewayManifest(botName), redirectUrl, fetchFn, signal)
 }
 
 /** Swap the code Slack sent to the redirect for the app's bot token (xoxb-). */
