@@ -1,6 +1,7 @@
 // Guards: a checklist that lies: dropped by a reply that left it out, taken from a bad list, or shown as fresh after the session moved on.
 import { expect, test } from 'bun:test'
 import { keepPlan } from '../app/plan.js'
+import { buildInitialPrompt } from '../app/lifecycle/spawn-stages.js'
 import { threadRegistry } from '../sessions/registry.js'
 import { atRest, planCount } from '../shared/plan.js'
 import { discord } from '../shared/gateways/discord.js'
@@ -34,4 +35,11 @@ test('a list is kept until another is sent, and keeps the time it was', () => {
 test('at rest no step is under way', () => {
   expect(atRest([{ step: 'a', state: 'now' }], true)).toEqual([{ step: 'a', state: 'left' }])
   expect(atRest([{ step: 'a', state: 'now' }], false)).toEqual([{ step: 'a', state: 'now' }])
+})
+
+// Guards: a guest, or a newcomer to an ended thread, told to keep a list that is not theirs.
+test('only a start that goes on with the thread is told its list', () => {
+  threadRegistry.get(own.threadId)!.plan = { steps: [{ step: 'the owner step', state: 'now' }], at: 1 }
+  const told = (continuesThread: boolean, isResume = false) => buildInitialPrompt({ sessionId: 's', tmuxName: 'n', threadId: own.threadId, topic: 't', engine: 'claude', effectiveCwd: '/tmp', isHandoff: false, isFork: false, isResurrect: false, isResume, continuesThread, opts: {} }).prompt.includes('the owner step')
+  expect([told(true), told(false), told(true, true)]).toEqual([true, false, false])
 })

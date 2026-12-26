@@ -706,7 +706,7 @@ export class ThreadRegistry {
     const now = nowMs()
     let thread = this.threads.get(threadId)
     // Read before this start's entry is pushed: the entry it continues is the thread's last.
-    const madeForThis = !!opts.hydraMade || (!!opts.continuesThread && this.madeFor(threadId)); if (!opts.continuesThread) delete thread?.plan  // another's work: the checklist is not its
+    const madeForThis = !!opts.hydraMade || (!!opts.continuesThread && this.madeFor(threadId))
     if (!thread) {
       thread = {
         threadId,
@@ -715,14 +715,14 @@ export class ThreadRegistry {
         threadUrl: opts.threadUrl,
         topic: opts.topic,
         respawnCount: opts.respawnCount,
-        createdAt: now, lastActive: now, lastHeard: now,
-        totalMessages: 0,
+        createdAt: now, lastActive: now, lastHeard: now, totalMessages: 0,
         sessionHistory: [],
         parentChannelId: opts.parentChannelId,
         ...(opts.hydraMade && { hydraMade: true }),
       }
       this.threads.set(threadId, thread)
     } else {
+      if (!opts.continuesThread) delete thread.plan  // another's work: the checklist is not its
       thread.lastActive = now
       thread.threadUrl = opts.threadUrl || thread.threadUrl
       if (opts.anchorChannelId) thread.anchorChannelId = opts.anchorChannelId

@@ -14,7 +14,7 @@ import { hosts } from '../../infra/host/pool.js'
 import { claudeEngine } from '../../sessions/engine-instances.js'
 import { mainTmux } from '../../sessions/main.js'
 import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
-import { registry, type SessionInfo } from '../../sessions/registry.js'
+import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { withFakeTmux } from './fake-tmux.js'
 import type { PanelResponse } from '../../shared/web-api.js'
 import { fakeAdapter } from './test-harness.js'
@@ -135,4 +135,15 @@ test('the page\'s board says what a session is on, a nested one too', () => {
   const kid = { sessionId: 'wp', progress: { prs: [], ci: [], self: { move: 'ask for a review' } } }
   const board = withInFlight({ sessions: [{ sessionId: 'other', children: [kid] }] } as never)
   expect(doing(board.sessions[0]!.children![0]!)).toBe('writing the tests')
+})
+
+// Guards: a step shown under way in a session that waits on the operator or has finished its case.
+test('the checklist shows no step under way once the turn is the operator\'s or the case is complete', () => {
+  const state = (progress: Record<string, unknown>) => {
+    seed('alive', { progress: { inFlight: 'x', next: 'y', needsYou: [], at: 5, ...progress } })
+    threadRegistry.recordSpawn(THREAD, { topic: 't', respawnCount: 0, sessionId: 'wp', tmuxName: 'wp', originType: 'spawn', continuesThread: true } as any)
+    threadRegistry.get(THREAD)!.plan = { steps: [{ step: 'a', state: 'now' }], at: 1 }
+    return (panelOf(THREAD) as PanelResponse).plan!.steps[0]!.state
+  }
+  expect([state({ holder: 'me' }), state({ holder: 'you' }), state({ holder: 'me', phase: ['complete'] })]).toEqual(['now', 'left', 'left'])
 })

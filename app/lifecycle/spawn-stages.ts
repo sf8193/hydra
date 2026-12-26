@@ -372,6 +372,11 @@ export async function resolveOrCreateThread(
   }
 }
 
+/** Sitting in the thread again (resume, respawn, revive, handoff) continues its session, as does a spawn into it by the owner of
+ *  its lineage (who could destroy it anyway); a spawn into it by anyone else (main, the operator) does not. */
+export const continuesThread = (opts: SpawnOpts | undefined, thread: Pick<ResolvedThread, 'ownerSpawnsInto' | 'rehomedFrom'>): boolean =>
+  (!!opts?.existingThreadId && !thread.rehomedFrom) || thread.ownerSpawnsInto
+
 export type RestrictedPolicy = Extract<LaunchPolicy, { restricted: true }>
 export type WriteConfinedPolicy = LaunchPolicy & { canOnlyWriteTo: NonNullable<LaunchPolicy['canOnlyWriteTo']> }
 
@@ -559,6 +564,7 @@ export function buildInitialPrompt(params: {
   isFork: boolean
   isResurrect: boolean
   isResume: boolean
+  continuesThread?: boolean
   sessionType?: SessionType
   opts: SpawnOpts | undefined
 }): { prompt: string; armFirstReply: boolean } {
@@ -589,8 +595,8 @@ export function buildInitialPrompt(params: {
   if (opts?.promptPrefix) {
     prompt = `${opts.promptPrefix}\n\n${prompt}`
   }
-  // Any start into the thread that carries no conversation: a handoff, a respawn.
-  if (!isResume && !isFork && drawsChats()) prompt = withPlanNotice(prompt, threadRegistry.get(threadId)?.plan)
+  // A start that goes on with the thread's work and carries no conversation: a handoff, a respawn. A guest's is not the thread's.
+  if (params.continuesThread && !isResume && !isFork && drawsChats()) prompt = withPlanNotice(prompt, threadRegistry.get(threadId)?.plan)
   return { prompt: hydraPrompt(withHoldsNotice(withDoneNotice(prompt, opts?.ephemeral), ownerHoldsOf({ sessionType: sessionType ?? 'thread_owner', threadId }))), armFirstReply }
 }
 
@@ -679,7 +685,7 @@ export function recordAndAnnounceSpawn(params: {
   opts: SpawnOpts | undefined
 }): void {
   const { sessionId, tmuxName, topic, engine, adapter, launched, url, sessionLabel, phaseBudgetMs, originType, originFrom, isJoin, armFirstReply, thread, carry, policy, kickoffHash, opts } = params
-  const { threadId, anchorMessageId, anchorChannelId, parentChannelId, hydraMadeThread, ownerSpawnsInto, rehomedFrom, respawnCount, chatId } = thread
+  const { threadId, anchorMessageId, anchorChannelId, parentChannelId, hydraMadeThread, rehomedFrom, respawnCount, chatId } = thread
 
   if (phaseBudgetMs) startPhaseBudget(sessionId)
   if (opts?.ephemeral) resumeIdleLimit(sessionId)
@@ -744,9 +750,7 @@ export function recordAndAnnounceSpawn(params: {
       ...(carry.conversation && { conversation: carry.conversation }),
       ...(hydraMadeThread && { hydraMade: true }),
       ...(spawnerThread && { spawnerThreadId: spawnerThread }),
-      // Sitting in the thread again (resume, respawn, revive, handoff) continues its session, as does a spawn into it by the owner of
-      // its lineage (who could destroy it anyway); a spawn into it by anyone else (main, the operator) does not.
-      continuesThread: (!!opts?.existingThreadId && !rehomedFrom) || ownerSpawnsInto,
+      continuesThread: continuesThread(opts, thread),
     })
     if (rehomedFrom) threadRegistry.markEndSeen(rehomedFrom)   // its successor sits in another thread, so no newer entry there takes its crash off the board
   }
