@@ -1,6 +1,6 @@
 // Files on the web page. All of it is outside input: what is sent up, and which file is asked for.
 import { afterAll, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { liveDeps, startWebServer } from '../../app/web-server.js'
@@ -62,6 +62,9 @@ test('the chat shows a session\'s file as it was sent', async () => {
   rmSync(chart)
   symlinkSync(put('key', 'secret'), chart)
   expect(await (await fetch(at(`files/${id}/0`))).text()).toBe('as sent')
+  mkdirSync(join(dir, 'confined-send-x'))
+  const held = await web.send(chat, '', { files: [put('confined-send-x/0-report.pdf', 'x')], author: { who: 'session' } })
+  expect(filesOf(chat, held.id).map(f => f.name)).toEqual(['report.pdf'])
   logged.push({ id, at: '2026-01-01T00:00:00.000Z', from: { who: 'other', name: 'lead' }, text: 'look', files: [] })
   const { messages } = await (await fetch(at('').slice(0, -1))).json() as { messages: ChatMessage[] }
   expect(messages.find(m => m.id === id)!.files).toEqual(['chart.png'])

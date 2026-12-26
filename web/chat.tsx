@@ -137,7 +137,7 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
         onInput={e => setDraft(e.currentTarget.value)}
         onPaste={e => { const files = pasted(e.clipboardData); if (files.length) { e.preventDefault(); add(files) } }}
         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch()) { e.preventDefault(); submit() } }} />
-      <Go label="Send" text={draft || held.map(h => h.name).join()} busy={unready} run={submit} />
+      <Go label="Send" ready={!!draft.trim() || held.length > 0} busy={unready} run={submit} />
     </div>
   </div>
 }

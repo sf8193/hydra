@@ -2,13 +2,13 @@
 // A send mints an id and tells the page.
 
 import { createHash, randomUUID } from 'crypto'
-import { writeFileSync } from 'fs'
+import { readFileSync, writeFileSync } from 'fs'
 import { nowDate, nowMs } from '../shared/clock.js'
 import type { ChatResponse, PageEvent } from '../shared/web-api.js'
 import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
 import { WEB_DM_DIGIT } from '../shared/gateways/web.js'
 import { MAX_FILES } from '../shared/web-files.js'
-import { attach, contents, drop, filesOf, keep } from '../infra/web-files.js'
+import { attach, drop, filesOf, keep } from '../infra/web-files.js'
 import { isWebThread } from '../shared/specialist-name.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
 import type { ButtonClick, ChannelInfo, ChatGateway, DownloadedFile, FetchedMessage, HomeDrawing, InboundMessage, InboundOutcome, InboxStore, PageLink, SendOptions, SentMessage, ThreadInfo } from './gateway.js'
@@ -145,9 +145,9 @@ export class WebGateway implements ChatGateway {
   async getThreadStarterInfo(): Promise<null> { return null }
   /** Nothing is fetched: hydra has its own copy. */
   async downloadAttachments(channelId: string, messageId: string, store: InboxStore): Promise<DownloadedFile[]> {
-    const files = contents(channelId, messageId)
-    const paths = files.length ? await store(files) : []
-    return files.map((f, i) => ({ path: paths[i]!, name: f.name, contentType: Bun.file(f.name).type, sizeKB: (f.size / 1024).toFixed(0) }))
+    const files = filesOf(channelId, messageId)
+    const paths = files.length ? await store(files.map(f => ({ name: f.name, data: readFileSync(f.path) }))) : []
+    return files.map((f, i) => ({ path: paths[i]!, name: f.name, contentType: f.type, sizeKB: (f.size / 1024).toFixed(0) }))
   }
 
   noSessionFor(threadId: string): void { void this.send(threadId, 'No session is running in this chat, so main got your message.') }
@@ -173,7 +173,7 @@ export class WebGateway implements ChatGateway {
       void this.handlers.message!({
         id, channelId: thread, authorId: operator, authorUsername: operator, content: text, isDM: true, isThread, isBot: false,
         parentChannelId: isThread ? dmId(operator) : null, hasExistingThread: false, existingThreadId: null, referenceMessageId: null,
-        effectiveThreadId: isThread ? thread : null, attachments: attached.map((f, i) => ({ id: String(i), name: f.name, contentType: Bun.file(f.name).type, size: f.size, url: '' })), createdAt: at,
+        effectiveThreadId: isThread ? thread : null, attachments: attached.map((f, i) => ({ id: String(i), name: f.name, contentType: f.type, size: f.size, url: '' })), createdAt: at,
       }).catch(err => process.stderr.write(`web gateway: message ${id} in ${thread} was not delivered: ${err}\n`))
       this.hear({ type: 'message', thread, message: { id, at: at.toISOString(), from: { who: 'operator' }, text, files: attached.map(f => f.name) }, key })
       return id
