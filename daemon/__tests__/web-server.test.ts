@@ -633,8 +633,9 @@ test('a resumed session is asked which model it runs, with the one it was launch
 // Guards: a browser left to make up the tab's icon, since the page names none in its own HTML.
 test('names a tab icon in its HTML and serves it', async () => {
   const { base } = serve()
-  const icon = await fetch(`${base}/favicon.png`)
-  expect([(await buildPage()).includes('<link rel="icon" href="/favicon.png">'), icon.headers.get('content-type')]).toEqual([true, 'image/png'])
+  // And the name a browser asks for unprompted.
+  const [icon, unasked] = [await fetch(`${base}/favicon.png`), await fetch(`${base}/favicon.ico`)]
+  expect([(await buildPage()).includes('<link rel="icon" href="/favicon.png">'), icon.headers.get('content-type'), unasked.headers.get('content-type')]).toEqual([true, 'image/png', 'image/png'])
 })
 
 // Guards: a step that shows only at the next 15 s read, or a busy log making the page read without pause.

@@ -329,4 +329,19 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await until(`location.hash === '#/s/web-pixel'`)
     expect(h.fake.forks).toHaveLength(1)
   }, 20_000)
+
+  // Guards: Safari's pinned tab losing hydra's icon for a letter because the page changed the link, and the dot going with it elsewhere.
+  test('draws the dot on the tab icon, and leaves the icon alone in Safari', async () => {
+    const icon = `document.querySelector('link[rel=icon]')`
+    await h.fresh('#/s/web-otter')
+    await until(`document.title.startsWith('(') && ${icon}.href.startsWith('data:')`)
+    const { identifier } = await h.cdp('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(navigator, 'vendor', { get: () => 'Apple Computer, Inc.' })` })
+    try {
+      await h.fresh('#/s/web-otter')
+      await until(`document.title.startsWith('(')`)
+      expect(await js(`[${icon}.getAttribute('href'), ${icon}.dataset.dot ?? null]`)).toEqual(['/favicon.png', null])
+    } finally {
+      await h.cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+    }
+  }, 20_000)
 })
