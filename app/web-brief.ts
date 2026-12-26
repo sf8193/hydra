@@ -97,7 +97,9 @@ export async function answerBrief(body: unknown, deps: BriefDeps): Promise<strin
   if (!asking.some(w => w.voice && w.answers.includes(ask))) return asking.length ? 'Not sent: answer that one on screen.' : NOT_OPEN
   // Posted as said, which a session records on its card far more often than words with the question in front. Named where the session holds
   // more than the one read, since any reply clears them all, or where hydra would run the words as a command.
-  const words = text.trim(), alone = asking.every(w => w.answers.length === 1) && !isTypedCommand(words, { liveThread: false })
+  // A followed session's own turn is listed under its parent's item, not with it, and a reply ends that too.
+  const followed = res.board.onYou?.needs.some(n => asking.some(w => w.name.toLowerCase() === n.chip?.name.toLowerCase()) && n.text !== ask)
+  const words = text.trim(), alone = asking.every(w => w.answers.length === 1) && !followed && !isTypedCommand(words, { liveThread: false })
   const outcome = await deps.send(thread, { key, text: alone ? words : `You asked "${ask}" I say: ${words}`, asks: [ask], ...(session !== null && { session }) })
   if (outcome === 'later') return 'Not sent: sessions are still coming back. Try again in a minute.'
   return 'id' in outcome ? `Sent to ${name}.` : sentence(`Not sent: ${aloud(outcome.refused)}`)

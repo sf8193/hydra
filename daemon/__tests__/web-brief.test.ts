@@ -55,7 +55,8 @@ test('a guest is answered on screen, and a command word arrives behind the quest
   expect(briefOf(guest)).toEqual({ say: 'One needs you. Answer on screen: otter, on screen only.' })
   const { sent, state, deps, question } = setup(board('Ship it?'))
   await answerBrief({ question, text: 'restart' }, deps)
-  expect(sent.map(m => m.text)).toEqual(['You asked "Ship it?" I say: restart'])
+  await answerBrief({ question: briefOf(board('Ship it?'), 'k3').question, text: 'kill' }, deps)
+  expect(sent.map(m => m.text)).toEqual(['You asked "Ship it?" I say: restart', 'You asked "Ship it?" I say: kill'])
   state.res = guest
   expect(await answerBrief({ question: briefOf(board('Ship it?'), 'k2').question, text: 'yes' }, deps)).toBe('Not sent: answer that one on screen.')
 })
@@ -67,11 +68,13 @@ test('with a second question waiting, the answer names the one read', async () =
   expect(sent.map(m => m.text)).toEqual(['You asked "Ship it?" I say: yes'])
 })
 
-// Guards: a spoken "kill" ending the session it answers.
-test('a spoken "kill" reaches the session as words', async () => {
-  const { sent, deps, question } = setup(board('Stop it?'))
-  await answerBrief({ question, text: 'kill' }, deps)
-  expect(sent.map(m => m.text)).toEqual(['You asked "Stop it?" I say: kill'])
+// Guards: the same, where the second question is listed under a parent's item.
+test('a question a parent lists for the session counts as a second one', async () => {
+  const res = board('Ship it?')
+  res.board.onYou!.needs.push({ text: 'Delete the table?', since: 2, session: { sessionId: 'p1', name: 'wolf', url: '' }, chip: { name: 'otter' } })
+  const { sent, deps, question } = setup(res)
+  await answerBrief({ question, text: 'yes' }, deps)
+  expect(sent.map(m => m.text)).toEqual(['You asked "Ship it?" I say: yes'])
 })
 
 // Guards: a yes to a question only half heard.
