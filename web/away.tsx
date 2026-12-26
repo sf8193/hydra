@@ -18,11 +18,10 @@ const listeners = new Set<() => void>()
 // Watched from the page's load, whatever screen is open: time spent in a chat is not time away.
 if (typeof document !== 'undefined') {
   const come = () => { write(arrived(read(), nowMs())); for (const l of listeners) l() }
-  const beat = () => { const was = read(); if (was && !document.hidden) write({ ...was, seen: nowMs() }) }
   if (!document.hidden) come()
   document.addEventListener('visibilitychange', () => { if (!document.hidden) come(); else { const was = read(); if (was) write({ ...was, seen: nowMs() }) } })
-  // A Mac that slept with the page showing has been away too: a late beat is an arrival.
-  setInterval(() => { const was = read(); if (was && !document.hidden && nowMs() - was.seen > 3 * BEAT_MS) come(); else beat() }, BEAT_MS)
+  // Each beat is an arrival: too soon after the last to open a stretch, unless the Mac slept with the page showing.
+  setInterval(() => { if (!document.hidden) come() }, BEAT_MS)
 }
 
 export function SinceYouLeft() {
@@ -44,7 +43,8 @@ export function SinceYouLeft() {
       if (!live) return
       setGot(r)
       // With nothing to show there is no "Got it", so the stretch ends here.
-      if (!r.changes.length) done()
+      // `seen` stays as it is: the tab may have been hidden while this was read.
+      if (!r.changes.length) { const next = { seen: read()?.seen ?? nowMs() }; write(next); setAway(next) }
     }, () => {})
     return () => { live = false }
   }, [from, to])
