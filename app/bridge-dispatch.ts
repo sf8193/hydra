@@ -1,3 +1,5 @@
+import { recordTicket } from '../infra/linear-tickets.js'
+import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { existsSync } from 'fs'
 import { isAbsolute, join } from 'path'
 import { gateway, STATE_DIR } from '../infra/config.js'
@@ -673,6 +675,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       }
 
       case 'report_github_post': return { content: [{ type: 'text', text: reportGithubPost(callerSessionId ?? 'main', call.args.since, call.args) }] }
+      case 'report_linear_ticket': return { content: [{ type: 'text', text: recordTicket(callerSessionId && callerSessionId !== 'main' ? registry.get(callerSessionId)?.threadId ?? callerSessionId : DEFAULT_SESSION_CHANNEL, call.args) }] }
       case 'adopt_worktree': return { content: [{ type: 'text', text: await adoptWorktree(callerSessionId, call.args.path) }] }
       case 'unwatch_pr': return { content: [{ type: 'text', text: unwatchPr(call.args.pr_url, callerSessionId) }] }
 

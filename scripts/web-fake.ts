@@ -221,7 +221,10 @@ export async function startFake(port: number) {
         if (what === 'screen') return Response.json({ text: running(thread).text, session: sessionOf.get(thread) ?? `s-${thread}` })
         return Response.json({ startedAt: Date.now() - 3 * 3_600_000, memory: running(thread).memory, ...stepsIn(thread), links: thread === 'web-otter'
           ? [{ title: 'Fix the relaunch test', url: relaunch, repo: 'r', state: 'checks passed' }, { title: 'Notes', url: 'javascript:alert(1)' }]
-          : [] })
+          : [], ...(thread === 'web-pixel' && {
+          tickets: [{ key: 'ENG-7', title: 'Stop the relaunch test from flaking on slow machines', url: 'https://linear.app/acme/issue/ENG-7/x', status: 'In Progress', at: Date.now() - 20 * 60_000 }],
+          threads: [{ place: 'slack:#help', url: 'https://acme.slack.com/archives/C1/p1700000000000100', people: ['Ada', 'Grace'], who: 'Grace', text: 'Can it wait until the release is out? We would rather not change the clock this week.', at: Date.now() - 5 * 60_000 }],
+        }) })
       }
       // A stretch of work after the first message; each call adds a step, and `running` keeps it going.
       if (route === 'POST /_fake/work') {

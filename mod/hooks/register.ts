@@ -3,7 +3,7 @@
 // Needs Claude Code >= 2.1.287.
 import type { On } from 'claude-code'
 import { channelChats } from './reply.ts'
-import { addedWorktrees, githubMcpPost, githubPost, postedLinks, submittedPrUrls } from './watch.ts'
+import { addedWorktrees, githubMcpPost, githubPost, linearTicket, postedLinks, submittedPrUrls } from './watch.ts'
 import { usageReport } from './usage.ts'
 import { checkSkipRules, createLegibilityState, evaluateLegibility, hasActiveDeny, isLegibilityReporterTool, matchGatedTool, targetKeyOf } from './legibility.ts'
 
@@ -127,6 +127,8 @@ export function register(on: On) {
     if ((e.tool === 'mcp__plugin_discord_discord__reply' || e.tool === 'mcp__plugin_discord_discord__react') && !r.deny && !r.isError) unanswered.delete(String(e.chat_id))
     if (/^mcp__plugin_discord_discord__(reply|decision|act_and_report|advance)$/.test(e.tool) && !r.deny && !r.isError) posted = true
     if (post) await $.mcp.call(BRIDGE, 'report_github_post', { since, done: true, urls: [...post.prs, ...postedLinks(r.text ?? '')], pr_numbers: post.numbers, unlinked: post.unlinked }).catch(() => undefined)
+    const ticket = r.deny || r.isError ? undefined : linearTicket(e.tool, r.text ?? '')
+    if (ticket) await $.mcp.call(BRIDGE, 'report_linear_ticket', ticket).catch(() => undefined)
     if (softNote && !r.deny && !r.isError) return { ...r, context: [...(r.context ?? []), softNote] } as typeof r
     return r
   })

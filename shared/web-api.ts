@@ -66,6 +66,10 @@ export type PanelResponse = {
   memory?: number
   /** `state` is hydra's last known one, such as "checks passed". Absent when hydra has none: never guess. */
   links: { title: string; url: string; repo?: string; state?: string }[]
+  /** Linear tickets the chat's sessions looked up, newest first; `status` as of `at` (ms). */
+  tickets?: { key: string; title: string; url: string; status?: string; at: number }[]
+  /** Slack threads the running session is having: the people heard, the last thing said and when (ms). No `url` while Slack isn't connected. */
+  threads?: { place: string; url?: string; people: string[]; who: string; text: string; at: number }[]
   /** What the chat's sessions said they were working on, oldest first, each from when it was first said (ms). A record, not a plan. `now`: the running session is on it. */
   steps: { text: string; at: number; now?: true }[]
   /** What the running session said comes next, and whose turn that is; no holder once the operator has answered it. */

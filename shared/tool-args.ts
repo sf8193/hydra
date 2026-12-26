@@ -177,6 +177,11 @@ export type ToolArgsMap = {
   adopt_worktree: {
     path: string
   }
+  report_linear_ticket: {
+    url: string
+    title: string
+    status?: string
+  }
   report_github_post: {
     since: string
     done?: boolean
@@ -416,6 +421,11 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
   },
   adopt_worktree: {
     path: { kind: 'string', required: true },
+  },
+  report_linear_ticket: {
+    url: { kind: 'string', required: true },
+    title: { kind: 'string', required: true },
+    status: 'string',
   },
   report_github_post: {
     since: { kind: 'string', required: true },
