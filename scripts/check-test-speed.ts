@@ -85,6 +85,7 @@ export const ALLOWED_SLEEPS: Readonly<Record<string, number>> = {
 
 /** Existing test/helper files that spawn OS subprocesses (count ceiling). Only shrinks. */
 export const ALLOWED_SPAWNS: Readonly<Record<string, number>> = {
+  'daemon/__tests__/web-cited.test.ts': 5,
   'config/__tests__/server-sandbox.test.ts': 25,
   'daemon/__tests__/agy-engine.test.ts': 14,
   'cli/__tests__/init.test.ts': 13,

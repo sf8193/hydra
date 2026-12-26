@@ -52,6 +52,7 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     act: async () => undefined,
     endedTurns: () => [],
     grownLogs: () => [],
+    folders: () => ({ worktrees: [], launches: [] }),
     alertsFile: '/unused',
     sentFile: '/unused',
     settled: () => true,

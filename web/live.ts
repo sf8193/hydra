@@ -24,6 +24,8 @@ const REREAD_MS = 15_000
 
 /** How often a time that has come is looked for. */
 const RECHECK_MS = 15_000
+/** A chat read unanswered this long is given up: hydra's word that the chat has more waits behind it (rereadChat). */
+const CHAT_LATE_MS = 60_000
 
 /** `shown`: this hydra is the one on screen. `thread`: the chat on screen. `heard`: told all that hydra says. `sentIn`: see useOutbox. */
 export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined, heard: (what: Heard) => void, sentIn: (thread: string) => ReadonlySet<string>) {
@@ -94,7 +96,7 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     const sent = sentIn(id)
     reading.current[id] = (reading.current[id] ?? 0) + 1
     again.current.delete(id)
-    call<ChatResponse>(chatPath(id)).then(
+    call<ChatResponse>(chatPath(id), undefined, AbortSignal.timeout(CHAT_LATE_MS)).then(
       res => {
         if (chatReads.current[id] !== read) return
         setChats(all => ({ ...all, [id]: finishLoad(all[id]!, res) }))

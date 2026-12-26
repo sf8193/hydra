@@ -99,11 +99,19 @@ The computer and the phone both need [Tailscale](https://tailscale.com), signed 
 
 More: [several computers in one app](../README.md#several-hydras-in-one-app), [hands-free with Siri](../README.md#hands-free).
 
+## Checklist
+
+A session working through three or more steps sends them, and the app shows "3 of 6": the list in the panel's Summary, the count on Home. It moves when the session sends it, so in a long stretch of work it can lag; Summary says how long ago it was sent, and Home does after 30 minutes. A session already running on Codex or Antigravity gets it after a relaunch.
+
 ## Preview
 
 A `.html`, `.md`, `.svg` or `.mmd` file a session sends shows in the panel beside the chat. On a wide window it opens by itself, until you shut it in that chat; elsewhere the eye in the header, or a tap on the file, opens it.
 
 A page is shut off from hydra and the network, and its scripts are off. **Run them** turns them on until you leave that version of the page (Safari 16.4 or later). A running page still can't read hydra, but it can send out what it holds and what you type into it, and a script that never ends can freeze the app on an iPhone until you close it.
+
+A file a session names in a message, such as `web/chat.tsx:142`, is a link where hydra can tell which file it means: it opens in the same panel, at that line. hydra looks in the session's worktrees, then the folder it started in, then the git projects in that folder. It shows only plain text files up to 400 KB that sit in a git project there and that git does not ignore; never hidden files or keys. **Open in Cursor** is there for a browser on the computer hydra runs on.
+
+Anyone who can open the app can read those files, a phone included.
 
 ## Who can reach it
 
