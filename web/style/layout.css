@@ -4,7 +4,7 @@
 /* Whether a session opens with its Summary and Terminal panel: open, or shut. */
 :root{--_panel:open}
 
-/* The frame: sidebar, tabs, page */
+/* The frame: sidebar, page */
 .app{display:flex;height:100vh;overflow:hidden}
 .side{flex:0 0 248px;display:flex;flex-direction:column;padding:16px 10px;overflow-y:auto}
 .brand{padding:0 0 8px 10px;display:flex;align-items:center;justify-content:space-between}
@@ -15,8 +15,10 @@
 /* The views, above the sessions. On a desk the number is a button of its own; on a phone's panel it stays in Home's row. */
 .views{display:flex;flex-direction:column;flex:none;margin-bottom:8px}
 .view{position:relative}
+.sessions{display:flex;flex-direction:column;flex:1;min-height:0;overflow-y:auto}
+@media(max-width:800px){.sessions{display:contents}}
 .views svg{display:none}.slim .views svg{display:block}
-@media(min-width:801px){.views .row .count{display:none}.app .views .toturn{position:absolute;right:2px;top:0;height:40px;min-width:40px}.app .slim .views .toturn{right:-6px;top:-4px;height:24px;min-width:24px}}
+@media(min-width:801px){.views .row .count{display:none}.app .views .toturn{position:absolute;right:2px;top:0;height:40px;min-width:40px}.app .slim .views .toturn{right:-8px;top:-6px;height:20px;min-width:20px}}
 @media(max-width:800px){.app .views .toturn{display:none}}
 .page{flex:1;overflow-y:auto;padding:28px 32px 40px}
 .head{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justify-content:space-between;margin-bottom:22px}
@@ -135,7 +137,7 @@
 :root{--_panel:shut}
 html,body{overscroll-behavior-x:none}
 .app{flex-direction:column;height:auto;min-height:100dvh;overflow:visible}
-/* The sessions lie over the screen from the left, and are out of sight until asked for. The tabs are in there too. */
+/* The sessions lie over the screen from the left, and are out of sight until asked for. The views are in there too. */
 .side{position:fixed;z-index:20;top:0;bottom:0;left:0;width:min(300px,85vw);overflow-y:auto;overscroll-behavior:contain;transform:translateX(-100%);visibility:hidden;padding:calc(8px + env(safe-area-inset-top,0px)) 8px calc(8px + env(safe-area-inset-bottom,0px)) calc(8px + env(safe-area-inset-left,0px))}
 .sessions-open .side{transform:none;visibility:visible}
 .scrim{display:block;position:fixed;inset:0;z-index:19;touch-action:none}

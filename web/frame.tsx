@@ -48,13 +48,15 @@ export function Sidebar({ hydras, rows, star, folded, fold, slim, toggle, curren
     <div class="brand"><span>hydra</span><button aria-label={slim ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!slim} onClick={toggle}>
       <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 3.5h13v11h-13zM7 3.5v11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
     </button></div>
-    <div class="views">{TABS.map(([id, label]) => <div key={id} class="view">
+    <div class="views" role="group" aria-label="Views">{TABS.map(([id, label]) => <div key={id} class="view">
       <button class={views.current === id ? 'row on' : 'row'} aria-current={views.current === id ? 'page' : undefined} title={label} onClick={() => views.open(id)}>
         <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[id]} fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
         <span class="sid">{label}</span>{id === 'home' && views.asks > 0 && <span class="count end">{views.asks}</span>}
       </button>
       {id === 'home' && <ToTurn asks={views.asks} questions={views.questions} />}
     </div>)}</div>
+    {/* Scrolls by itself on a desk, so the views stay in reach above it; on a phone the whole panel scrolls (layout.css). */}
+    <div class="sessions">
     {main && <button class={current === 'main' ? 'row on' : 'row'} aria-current={current === 'main'} title="main" onClick={openMain}>
       <span class="em" aria-hidden="true">{MAIN_EMOJI}</span><span class="sid">main</span>
     </button>}
@@ -72,6 +74,7 @@ export function Sidebar({ hydras, rows, star, folded, fold, slim, toggle, curren
       </button>}
     </div> })}
     <button class="row newtask" onClick={newTask}><span class="em" aria-hidden="true">＋</span><span class="sid">New task</span></button>
+    </div>
     <button class={views.current === 'settings' ? 'row gear on' : 'row gear'} aria-label="Settings" title="Settings" onClick={() => views.open('settings')}>
       <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><circle cx="12" cy="12" r="3" /><path d="M10.3 3h3.4l.5 2.6 1.8 1 2.5-.9 1.7 3-2 1.7v2.2l2 1.7-1.7 3-2.5-.9-1.8 1-.5 2.6h-3.4l-.5-2.6-1.8-1-2.5.9-1.7-3 2-1.7v-2.2l-2-1.7 1.7-3 2.5.9 1.8-1z" /></svg>
     </button>

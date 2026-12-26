@@ -42,6 +42,7 @@
 @media(prefers-reduced-motion:reduce){.m.waits .live{animation:fade 1.2s ease-in-out infinite alternate}}@keyframes fade{to{opacity:.25}}
 /* The phone's sessions panel: what is behind it is dimmed, and it slides unless motion is unwanted. */
 .app .scrim{background:color-mix(in oklab,var(--terminal) 55%,transparent)}
+/* A line between the views and the sessions, on a desk and a phone. */
 .views{border-bottom:1px solid var(--border)}
 .top,.bar{background:var(--surface-page)}.top{border-bottom:1px solid var(--border)}.top>span{font-size:calc(var(--text-size)*1.07);font-weight:var(--weight-strong)}
 /* Visible at once on the way in, so it can take focus; hidden only when the way out is over. */
