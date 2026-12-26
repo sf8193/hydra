@@ -56,8 +56,9 @@ export function Fleet() {
       </section>}
       {limits.length > 0 && <section><h2>Usage limits</h2>
         {limits.map(l => <div class="lim" key={l.label}>
-          <div><span>{l.label}</span><b>{l.percent}%</b></div>
-          <div class="track" role="img" aria-label={`${l.percent}% of the ${l.label} used`}><span data-s="working" style={`width:${Math.min(100, l.percent)}%;height:100%`} /></div>
+          <div><span>{l.label}</span><b class={l.left > 0 ? undefined : 'failed'}>{l.left}% left</b></div>
+          {/* The bar fills with what is used, so a spent limit is a full one. */}
+          <div class="track" role="img" aria-label={`${l.label}: ${l.left}% left`}><span data-s={l.left > 0 ? 'working' : 'stuck'} style={`width:${100 - l.left}%;height:100%`} /></div>
           <span class="mute sm">{l.resets && `resets ${Number.isNaN(Date.parse(l.resets)) ? l.resets : when(Date.parse(l.resets))} · `}as of {when(l.at)}</span>
         </div>)}
       </section>}
