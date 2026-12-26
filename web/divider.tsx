@@ -13,7 +13,7 @@ const STEP = 24
 /** `width`: the panel's, or null for the design's. It goes between the chat and the panel. */
 export function Divider({ width, setWidth, close }: { width: number | null; setWidth: Dispatch<StateUpdater<number | null>>; close: () => void }) {
   const line = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ from: number | null; to?: number } | undefined>(undefined)
+  const drag = useRef<{ from: number | null; grab: number; to?: number } | undefined>(undefined)
   const panel = () => line.current!.nextElementSibling!.getBoundingClientRect()
   const max = () => Math.max(PANEL_MIN, line.current!.parentElement!.clientWidth - CHAT_MIN)
   const held = (to: number) => Math.round(Math.max(PANEL_MIN, Math.min(to, max())))
@@ -41,18 +41,19 @@ export function Divider({ width, setWidth, close }: { width: number | null; setW
       if (e.button) return
       e.preventDefault()   // or a browser that does not stop at the capture below selects the chat's words
       e.currentTarget.setPointerCapture(e.pointerId)
-      drag.current = { from: width }
+      drag.current = { from: width, grab: e.clientX - panel().left }   // held where it was taken, so taking it moves nothing
     }}
     onPointerMove={e => {
       if (!drag.current) return
-      const to = drag.current.to = panel().right - e.clientX
+      const to = drag.current.to = panel().right - e.clientX + drag.current.grab
       move(() => to)
     }}
     // A cancelled touch or pen is no release: it closes nothing.
     onPointerCancel={() => { if (drag.current) drag.current.to = undefined }}
     // Comes however the drag ends, a release outside the window included.
     onLostPointerCapture={() => {
-      const { from, to } = drag.current!
+      if (!drag.current) return   // a second button or pointer: its press started no drag
+      const { from, to } = drag.current
       drag.current = undefined
       if (to === undefined || to >= CLOSE_UNDER) return
       setWidth(from)

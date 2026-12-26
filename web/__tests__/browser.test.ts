@@ -565,7 +565,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
   const wide = (selector: string) => js(`Math.round(document.querySelector('${selector}').getBoundingClientRect().width)`) as Promise<number>
   /** Presses on the line and lets go at `x`, which may be off the window. */
   const dragTo = async (x: number) => {
-    const at = await js(`(r => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 }))(document.querySelector('.divide').getBoundingClientRect())`)
+    const at = await js(`(r => ({ x: r.x, y: r.y + r.height / 2 }))(document.querySelector('.divide').getBoundingClientRect())`)
     const mouse = (type: string, to: number) => cdp('Input.dispatchMouseEvent', { type, x: to, y: at.y, button: 'left', buttons: 1, clickCount: 1 })
     await mouse('mousePressed', at.x)
     // In steps, as a hand moves: one jump selects nothing even where a drag would.
@@ -579,7 +579,8 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until(`!!${panel}`)
   }
 
-  // Guards: a drag that moves one side only, selects the chat's words, or is forgotten on reload.
+  // Guards: a drag that moves one side only, selects the chat's words, or is forgotten on reload. The reflow check needs the chat's
+  // long history, which the specs above send.
   test('dragging the line sizes both sides and is remembered; a double click and the keys work too', async () => {
     await reopen(1400)
     const design = await wide('.work'), chat0 = await wide('.chat')
