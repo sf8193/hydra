@@ -147,6 +147,18 @@ test('macOS loads the plist before a failing preflight, even when the CLI wrappe
   expect(readFileSync(plist, 'utf8')).toContain('<key>RunAtLoad</key>')
 }, 15_000)
 
+// Guards: `hydra: command not found` after install, because resolveConfig had already added ~/.local/bin to the PATH that was checked.
+test('install adds the hydra command to .zshrc once, when the shell PATH lacks it', () => {
+  const script = `
+    import { installCLILink } from ${JSON.stringify(join(import.meta.dir, '../launch-tools.ts'))}
+    import { resolveConfig } from ${JSON.stringify(join(import.meta.dir, '../helpers.ts'))}
+    resolveConfig('slack')
+    installCLILink('/repo', 'darwin')`
+  const run = () => Bun.spawnSync([process.execPath, '-e', script], { env: { HOME: home, PATH: `${home}/.local/bin-old:/usr/bin:/bin` }, cwd: home })
+  expect([run().exitCode, run().exitCode]).toEqual([0, 0])
+  expect(readFileSync(join(home, '.zshrc'), 'utf8').match(/\.local\/bin/g)).toHaveLength(1)
+})
+
 test.skipIf(process.platform !== 'linux')('install resumes saved Slack setup without a user manager or a macOS LaunchAgent', () => {
   const cli = join(import.meta.dir, '..', 'hydra.ts')
   const config = join(home, '.claude')
