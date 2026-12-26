@@ -6,6 +6,8 @@ import { pathWithBun, pinnedBun, resolveConfig, shq, type HydraConfig } from './
 
 const CHANNELS_MIN_VERSION = '2.1.80'
 const TMUX_MIN_VERSION = '3.2'
+/** The person's own PATH: read on import, before resolveConfig adds the tool folders, `~/.local/bin` among them. */
+const SHELL_PATH = process.env.PATH ?? ''
 
 export function linuxToolIssue(cmd: string, version: string): string | undefined {
   if (cmd === 'tmux') {
@@ -59,7 +61,8 @@ export function installCLILink(hydraDir: string, os = process.platform): void {
     console.log(`⚠ failed to install hydra CLI: ${err instanceof Error ? err.message : String(err)}`)
     return
   }
-  if (!(process.env.PATH ?? '').includes(binDir)) {
+  // Never in a test run: a spec must not edit the .zshrc of whoever runs it.
+  if (!SHELL_PATH.split(':').includes(binDir) && process.env.HYDRA_TEST_PRELOADED !== '1') {
     const rcFile = join(homedir(), '.zshrc')
     const exportLine = `export PATH="$HOME/.local/bin:$PATH"`
     try {
