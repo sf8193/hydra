@@ -114,8 +114,8 @@ export class CodexEngineAdapter implements EngineAdapter {
     return path ? readCodexChat(path, chatId) : null
   }
 
-  turnEndedAt(info: Pick<SessionInfo, 'tmuxName'>): number | undefined {
-    const s = [...this.registry.values()].find(s => s.tmuxName === info.tmuxName && s.engine === 'codex')
+  turnEndedAt(info: Pick<SessionInfo, 'sessionId'>): number | undefined {
+    const s = this.registry.get(info.sessionId)
     const last = s?.codexThreadId ? codexLastTurn(codexHomeDirFn(s.codexHomeName ?? s.tmuxName), s.codexThreadId) : null
     return last?.boundary === 'closed' ? last.at ?? undefined : undefined
   }
