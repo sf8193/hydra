@@ -951,11 +951,11 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await Bun.sleep(1700)
     expect(read('pixel')).toBe(n)
     await hide(false)
-    await chat('otter')   // waiting on the operator, not working
+    await chat('birch')   // crashed
     await Bun.sleep(300)
-    n = read('otter')
+    n = read('birch')
     await Bun.sleep(1700)
-    expect(read('otter')).toBe(n)
+    expect(read('birch')).toBe(n)
   }, 20_000)
 
   // Guards: a phone with no way to send, or one whose Return sends half a message.

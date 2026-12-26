@@ -182,7 +182,7 @@ function Terminal({ screenAt, keysAt, name, phone }: { screenAt: Url; keysAt: Ur
   const typing = focused && !phone
   return <>
     <div class="term" ref={box}>
-      {screen && <Copy label="Copy the screen's text" text={() => runs.map(r => r.text).join('').split('\n').map(l => l.trimEnd()).join('\n')} />}
+      {screen && <Copy what="the screen's text" text={() => runs.map(r => r.text).join('').split('\n').map(l => l.trimEnd()).join('\n')} />}
       {(shown || !problem) && <div class="sm" role="status">{typing ? `Typing into ${name}'s terminal. Shift+Tab leaves.` : `Live view of ${name}'s screen.${phone ? '' : ' Click it to type.'}`}</div>}
       {problem && <div class="sm" role="status">{problem}</div>}
       {lost && <div class="sm failed" role="alert">{lost}</div>}

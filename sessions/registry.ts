@@ -1,5 +1,5 @@
 import { endIsTrouble, seeEnd, type SessionEnd, type SessionEndRecord } from './session-end.js'
-import { keepEndedProgress, type EndedProgress } from './ended-progress.js'
+import { keepEndedProgress, type EndedProgress, type KeptLinks } from './ended-progress.js'
 import { randomBytes } from 'crypto'
 import { readFileSync } from 'fs'
 import { join } from 'path'
@@ -252,7 +252,7 @@ export type ThreadMetadata = {
   lastHeard?: number // a message last reached this thread's session, or the thread was made; a start does not move it (app/recover-idle.ts)
   totalMessages: number
   sessionHistory: ThreadSessionEntry[]
-  endedProgress?: EndedProgress  // what its last session had said of its work when it ended, for the next one to be compared with
+  endedProgress?: EndedProgress; links?: KeptLinks  // what its last session had said of its work when it ended, for the next one to be compared with; and its ended sessions' links
   listenOverride?: boolean
   /** Non-operators the operator has acknowledged in this thread: their messages reach the session here and nowhere else. */
   allowedSenders?: string[]

@@ -66,8 +66,8 @@ function Computers({ own, here }: { own: ReturnType<typeof useSettings>; here: b
       <input aria-label="Address" placeholder="https://mac.tail1234.ts.net" value={address} onInput={e => setAddress(e.currentTarget.value)} />
       <button class="btn" disabled={!name.trim() || !address.trim()}>Add</button>
     </form>
-    {added && <><p>Now, on {added}: put these in its hydra.toml and restart it.</p><div class="copied"><pre class="sm">{lines}</pre><Copy text={lines} label="Copy the settings lines" /></div>
-      <p>Then send it this computer's alert key, with its web hydra stopped:</p><div class="copied"><pre class="sm">{keyCommand(added)}</pre><Copy text={keyCommand(added)} label="Copy the command" /></div></>}
+    {added && <><p>Now, on {added}: put these in its hydra.toml and restart it.</p><div class="copied"><pre class="sm">{lines}</pre><Copy text={lines} what="the settings lines" /></div>
+      <p>Then send it this computer's alert key, with its web hydra stopped:</p><div class="copied"><pre class="sm">{keyCommand(added)}</pre><Copy text={keyCommand(added)} what="the command" /></div></>}
     {!data.login && data.computers.length > 0 && <p role="status">The switch needs tailscale_login in hydra.toml.</p>}
     {data.restartNeeded && <p role="status">The switch changes after a restart{here ? ', below' : ` of ${HOME.name}, from its settings`}.</p>}
     <p class="mute sm">Who may come in is set in hydra.toml, not here. Login: {data.login ?? 'none'}. Devices: {data.devices.join(', ') || 'none'}.</p>
