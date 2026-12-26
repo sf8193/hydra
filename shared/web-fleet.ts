@@ -11,7 +11,7 @@ export type Lane = { name: string; thread: string; segments: Segment[]; waitedMs
 export type FleetResponse = {
   /** The day drawn, ms: from the hour of its first declared turn to now. */
   from: number; to: number
-  lanes: Lane[]
+  lanes: (Lane & { emoji: string })[]
   prs: { number: number; repo: string; title?: string; url: string; check: string }[]
   /** `resets`: an ISO time, or the terminal footer's own words. Absent when hydra was not told. */
   limits: { label: string; percent: number; resets?: string; at: number }[]
@@ -22,6 +22,8 @@ export type FleetResponse = {
 export type SinceResponse = { changes: { name: string; thread: string; text: string; at: number }[]; more: number }
 
 const HOUR = 3_600_000
+/** A session with less than this declared in the day has nothing to draw. */
+const LEAST_MS = 60_000
 
 /**
  * Each session's turns between `start` and `now`, the most waited-on first. `entries` may reach back before `start`, to say
@@ -52,7 +54,7 @@ export function lanesOf(entries: readonly ProgressEntry[], start: number, now: n
       since = at
     }
     close(end)
-    if (!segments.length) return []
+    if (segments.reduce((n, s) => n + s.to - s.from, 0) < LEAST_MS) return []
     const waitedMs = segments.reduce((n, s) => n + (s.state === 'you' ? s.to - s.from : 0), 0)
     return [{ name: last.e.session, thread: last.e.thread_id, segments, waitedMs }]
   }).sort((a, b) => b.waitedMs - a.waitedMs || a.segments[0]!.from - b.segments[0]!.from)

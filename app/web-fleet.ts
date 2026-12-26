@@ -4,6 +4,7 @@ import { readFileSync } from 'fs'
 import { listWatches } from '../connectors/github/pr-watch.js'
 import { DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
+import { emojiOfName } from '../sessions/anchor-state.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { nowDate, nowMs } from '../shared/clock.js'
@@ -57,7 +58,7 @@ export function fleetNow(): FleetResponse {
   const coming = jobsFromSchedules(currentHydraConfig())
     .flatMap(j => { const next = j.paused ? undefined : nextSlot(j.schedule, nowDate(), j.timezone); return next ? [{ name: j.name, at: next.at.getTime() }] : [] })
     .sort((a, b) => a.at - b.at).slice(0, COMING)
-  return { from, to: now, lanes: lanes.map(l => ({ ...l, thread: l.name === 'main' ? DEFAULT_SESSION_CHANNEL : l.thread })), prs: [...prs.values()], limits: currentUsage(), coming }
+  return { from, to: now, lanes: lanes.map(l => l.name === 'main' ? { ...l, emoji: '🐉', thread: DEFAULT_SESSION_CHANNEL } : { ...l, emoji: emojiOfName(l.name) }), prs: [...prs.values()], limits: currentUsage(), coming }
 }
 
 /** `from` and `to` are the browser's, so they are held to the days kept. */

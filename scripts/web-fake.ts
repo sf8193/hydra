@@ -70,11 +70,11 @@ export async function startFake(port: number) {
     const lane = (name: string, ...parts: [Turn | null, number][]) => {
       let at = from
       const segments = parts.flatMap(([state, hours]) => { const s = at; at += hours * HOUR; return state ? [{ state, from: s, to: at }] : [] })
-      return { name, thread: `web-${name}`, segments, waitedMs: segments.reduce((n, s) => n + (s.state === 'you' ? s.to - s.from : 0), 0) }
+      return { name, emoji: '🦦', thread: `web-${name}`, segments, waitedMs: segments.reduce((n, s) => n + (s.state === 'you' ? s.to - s.from : 0), 0) }
     }
     return {
       from, to,
-      lanes: [lane('otter', ['working', 2], ['you', 1.5], ['working', 0.5], ['you', 1]), lane('lead', ['working', 1], ['others', 3], ['working', 1]), lane('pixel', [null, 3], ['working', 2])],
+      lanes: [lane('otter', ['working', 2], ['you', 1.5], ['working', 0.5], ['you', 1]), lane('lead', ['working', 1], ['others', 3], ['working', 1]), lane('pixel', [null, 3], ['working', 0.01], [null, 0.5], ['you', 0.01], [null, 0.5], ['working', 0.98])],
       prs: [{ number: 212, repo: 'r', title: 'Fix the relaunch test', url: relaunch, check: 'success' }, { number: 214, repo: 'r', url: 'https://github.com/o/r/pull/214', check: 'pending' }],
       limits: [{ label: '5-hour limit', percent: 42, resets: new Date(to + 2 * HOUR).toISOString(), at: to }, { label: 'weekly limit', percent: 81, resets: 'Oct 2, 6am', at: to }],
       coming: [{ name: 'morning', at: to + 14 * HOUR }, { name: 'ledger-review', at: to + 90 * HOUR }],
