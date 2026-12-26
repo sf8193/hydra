@@ -67,7 +67,10 @@ test('a typed /clear has the next message bring the holds again', async () => {
     expect(forgot()).toBeUndefined()
     await keysCommand({ id: 'm', channelId: THREAD } as never, info, '/clear')
     expect(forgot()).toBe(true)
-    // Claude's new conversation says it by itself.
+    interact.mockRejectedValueOnce(new Error('no answer'))
+    expect(await typeKeys(THREAD, { session: 'wk-clear', key: 'Enter' })).toContain('may or may not')
+    expect(forgot()).toBe(true)
+    // Enter marks nothing where delivery watches the conversation id.
     info.adapter.currentConversationId = () => 'c'
     await page({ key: 'Enter' })
     expect(forgot()).toBeUndefined()

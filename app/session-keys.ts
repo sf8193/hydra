@@ -108,14 +108,18 @@ export async function typeKeys(thread: string, req: KeysRequest): Promise<string
   if (at.paused) return 'the session is paused, so nothing was typed'
   const what = action(req)
   if ('refused' in what) return what.refused
+  let unsure: string | undefined
   try {
     // Nothing is awaited between the check above and this: the host queues writes to one pane in the order they arrive.
     await at.host.interact(at.pane, what)
-    // The page sends each key as it is typed, so no request holds a whole `/clear`: any line entered may be one, unless the engine shows it.
-    const info = registry.get(req.session)
-    if (info && 'key' in req && req.key === 'Enter' && !info.adapter.currentConversationId) holdsForgotten(info)
   } catch (err) {
     process.stderr.write(`daemon: web keys to ${at.pane.tmuxName}: ${err instanceof Error ? err.message : err}\n`)
-    return tmuxExitedWithStatus(err) ? 'tmux refused the keys, so nothing was typed' : 'no answer from the terminal: the keys may or may not have gone in'
+    if (tmuxExitedWithStatus(err)) return 'tmux refused the keys, so nothing was typed'
+    unsure = 'no answer from the terminal: the keys may or may not have gone in'
   }
+  // The page sends each key as it is typed, so no request holds a whole `/clear`: any line entered may be one. Not needed where delivery
+  // watches the conversation id (`currentConversationId`).
+  const info = registry.get(req.session)
+  if (info && 'key' in req && req.key === 'Enter' && !info.adapter.currentConversationId) holdsForgotten(info)
+  return unsure
 }
