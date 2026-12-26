@@ -409,8 +409,10 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     const clear = `(() => { const last = [...document.querySelectorAll('.msgs > .m')].at(-1).getBoundingClientRect(); return last.bottom <= document.querySelector('.dock').getBoundingClientRect().top + 1 })()`
     await until(clear)
     await type('.send textarea', 'one\ntwo\nthree\nfour')
-    await until(`document.querySelector('.send textarea').offsetHeight > 80 && ${clear}`)
-    expect(await js(`[document.querySelector('.send textarea').offsetHeight > 80, ${clear}]`)).toEqual([true, true])
+    // Wait until the textarea finishes its 0.12 s height transition and ResizeObserver settles, so `clear` checks the final height.
+    await until(`document.querySelector('.send textarea').offsetHeight > 80 && !document.querySelector('.send textarea').getAnimations().length`)
+    await js(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`)
+    expect(await js(clear)).toBe(true)
     await type('.send textarea', '')
     // A button scrolled under the box is behind it: it would otherwise take the tap meant for the box.
     expect(await js(`(() => {

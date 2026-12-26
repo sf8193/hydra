@@ -12,6 +12,7 @@ import delegatedBuildProto from '../../protocols/delegated-build.js'
 
 const { runs, threadToRun, sessionToRun } = __test!
 
+// One time for all: a parent created after its child is rejected.
 const BASE_TIME = Date.now()
 function sess(sessionId: string, extra: Record<string, unknown> = {}) {
   registry.set(sessionId, {

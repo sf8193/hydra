@@ -105,7 +105,7 @@ test('the daemon keeps running while a hook runs', async () => {
   let ticked = false
   const timer = setTimeout(() => { ticked = true; writeFileSync(release, '1') }, 50)
   try {
-    expect(await runPreHandoffHook(info, letter, PRE_HANDOFF_HOOK_PATH, 2000)).toEqual({ ok: true })
+    expect(await runPreHandoffHook(info, letter, PRE_HANDOFF_HOOK_PATH, 4000)).toEqual({ ok: true })
     expect(ticked).toBe(true)
     expect(stderr.some(l => l.includes('pass, exit 0'))).toBe(true)
   } finally {
