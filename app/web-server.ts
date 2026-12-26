@@ -202,7 +202,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const served = { local: html, remote: withHydras(html, remote?.hydras ?? {}) }
   const markOf = (html: string) => /<meta name="hydra-page" content="(\w+)">/.exec(html)?.[1]
   const streams = new Set<ReadableStreamDefaultController<string>>()
-  /** The device each stream goes to. A page holds one only while it is on screen (web/main.tsx). */
+  /** The device each stream goes to. A page holds one only while it is on screen (web/live.ts). */
   const deviceOf = new WeakMap<ReadableStreamDefaultController<string>, string>()
   /** When each device last made an `/api/` request with this hydra on its screen, ms; and those that show another hydra. */
   const heard = new Map<string, number>(), behind = new Set<string>()

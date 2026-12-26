@@ -58,7 +58,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   let asleep: Promise<void> | undefined, wake = () => {}
   /** What the page last said of where it is: on this hydra's screen, or behind another's. */
   let front: boolean | undefined
-  let failNext = false, loseNext = false, tooLong = false, downUntil = 0, boardDelayMs = 0
+  let failNext = false, loseNext = false, tooLong = false, downUntil = 0, boardDelayMs = 0, panelDelayMs = 0
   /** The key of every send that arrived, in order. */
   const keys: string[] = []
   /** Questions added by hand: POST /_fake/ask?id=&text=&since= */
@@ -133,6 +133,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /_fake/files') { say(thread, { ...message({ who: 'session' }, 'The chart, and the numbers behind it.'), files: ['chart.png', 'numbers.csv', 'gone.png'] }); return Response.json({}) }
       if (route === 'GET /icon.png') return new Response(Bun.file(new URL('../web/icon.png', import.meta.url)))
       if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript' } })
+      if (route === 'POST /_fake/slowpanel') { panelDelayMs = Number(url.searchParams.get('ms')); return Response.json({}) }
       if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }
       if (route === 'POST /_fake/ask') {
         const id = url.searchParams.get('id')!
@@ -266,6 +267,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         if (what === 'screen' && holdNext) { holdNext = false; await new Promise<void>(done => { held = done }) }
         if (thread === 'web-cedar') return Response.json({ error: 'no running session' }, { status: 404 })
         if (busy) return Response.json({ error: 'the other machine is down' }, { status: 503 })
+        if (what === 'panel') await Bun.sleep(panelDelayMs)
         if (what === 'screen') return Response.json({ text: running(thread).text, session: sessionOf.get(thread) ?? `s-${thread}` })
         return Response.json({ startedAt: Date.now() - 3 * 3_600_000, memory: running(thread).memory, ...stepsIn(thread), links: thread === 'web-otter'
           ? [{ title: 'Fix the relaunch test', url: relaunch, repo: 'r', state: 'checks passed' }, { title: 'Notes', url: 'javascript:alert(1)' }]

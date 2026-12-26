@@ -477,9 +477,11 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await js(`${term}.textContent.includes('web-otter') && !${panel}.textContent.includes('No running session')`)).toBe(true)
     await click('.ptabs button', 'Summary')
     await until(`${panel}.textContent.includes('Not updating: the other machine is down')`)
-    // Nothing on the board changes: the summary has to ask again by itself.
+    // Nothing on the board changes: the summary has to ask again by itself, and wait out an answer slower than its tries are apart.
+    await make('slowpanel?ms=3200')
     await make('busy')
     await until(`${panel}.textContent.includes('42% used') && !${panel}.textContent.includes('Not updating')`)
+    await make('slowpanel?ms=0')
     await click('.ptabs button', 'Terminal')
   }, 20_000)
 
