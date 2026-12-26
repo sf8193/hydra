@@ -304,9 +304,10 @@ export function bindRouter(): void {
       if (msg.isThread) threadRegistry.markEndSeen(registry.resolveThreadId(msg))   // the operator wrote here: a crash that ended the thread's last session is seen, no longer trouble (endIsTrouble)
       // A run in its prelude (`review +owner-prompted`) takes the operator's prose; every command still goes to its handler.
       const takenByRun = async () => {
-        const taken = await takeOperatorAnswer(registry.resolveThreadId(msg), bare, emoji => { void gateway.react(msg.channelId, msg.id, emoji).catch(() => {}) })
-        if (taken) keepCommand(msg)
-        return !!taken
+        const thread = registry.resolveThreadId(msg), run = getRunByThread(thread)
+        // Kept before the run acts: an `approve` launches the critic, and a restart there must not lose the word.
+        if (run && (run.protocol.isPrelude(run.phase) || run._leavingPrelude || run.heldOperatorWords)) keepCommand(msg)
+        return !!(await takeOperatorAnswer(thread, bare, emoji => { void gateway.react(msg.channelId, msg.id, emoji).catch(() => {}) }))
       }
       // Pane-probe intercept for non-thread messages (byte plan-mode posts to root channel)
       if (!msg.isThread) {

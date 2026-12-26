@@ -5,6 +5,7 @@ import { engines } from '../../sessions/engine-instances.js'
 import { gateway, STATE_DIR } from '../../infra/config.js'
 import { WebGateway } from '../../gateways/web.js'
 import { keepCommand } from '../../app/protocol/run-posts.js'
+import { keepRunLine } from '../../sessions/protocol-registry.js'
 import { liveDeps } from '../../app/web-server.js'
 import { runs, sessionToRun, threadToRun } from '../../app/protocol/state.js'
 import review from '../../protocols/review.js'
@@ -54,6 +55,7 @@ describe('a review on web', () => {
     keepCommand({ id: '1', channelId: thread, content: 'review 1 the retry', createdAt: new Date(h.run.startedAt - 1) } as never)
     await h.advance('critic', 'Fix the retry.\nStructural: 0 · Bounded: 1', 'approve')
     expect(await read(thread)).toContain('Fix the retry.')
+    keepRunLine(thread, '2', 'spawned the critic')
 
     expect(saved.flatMap(f => f.posts.filter(p => !f.messageIds.includes(p.id)))).toEqual([])
     const file = saved.at(-1)!
@@ -64,8 +66,8 @@ describe('a review on web', () => {
     await closing
 
     const left = await read(thread)
-    expect(left.slice(0, 2)).toEqual(['review 1 the retry', 'Review Summary: approved.'])
-    expect(left.slice(2).filter(l => !l.includes('transcript saved'))).toEqual([])
+    expect(left.slice(0, 3)).toEqual(['review 1 the retry', 'spawned the critic', 'Review Summary: approved.'])
+    expect(left.slice(3).filter(l => !l.includes('transcript saved'))).toEqual([])
     expect(liveDeps.chat(thread, new Map()).struck!.length).toBeGreaterThan(0)
   })
 })
