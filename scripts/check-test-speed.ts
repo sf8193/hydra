@@ -37,7 +37,7 @@ export const ALLOWED_SLEEPS: Readonly<Record<string, number>> = {
   'web/__tests__/browser-chat.test.ts': 5,
   'web/__tests__/browser-phone.test.ts': 5,
   'web/__tests__/browser-terminal.test.ts': 4,
-  'web/__tests__/hydras.test.ts': 4,
+  'web/__tests__/hydras.test.ts': 2,
   'daemon/__tests__/ephemeral-done-end.test.ts': 3,
   'daemon/__tests__/hydra-config.test.ts': 3,
   'daemon/__tests__/pre-handoff-hook.test.ts': 3,
