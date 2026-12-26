@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: files, finder and layout', (h) => {
-  const { cdp, js, until, waitFor, log, click, press, make, open, type, fresh, hide, panel, chat, clickIn, arrived, terminal } = h
+  const { cdp, js, until, waitFor, settledRect, log, click, press, make, open, type, fresh, hide, panel, chat, clickIn, arrived, terminal } = h
   // Guards: main's chat looking fine while it is down, with no way there to bring it back.
   test('says in main\'s chat and on Home that main is down, and restarts it from there', async () => {
     await fresh('#/s/web-main')
@@ -80,7 +80,8 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await make('files')
     await until(`document.querySelector('.pic img')?.naturalWidth > 0`)
     await js(`document.querySelector('.pic img').scrollIntoView({ block: 'center' })`)
-    const [x, y] = await js(`(r => [r.x + r.width / 2, r.y + r.height / 2])(document.querySelector('.pic img').getBoundingClientRect())`) as [number, number]
+    const r = await settledRect('.pic img')
+    const [x, y] = [r.x + r.width / 2, r.y + r.height / 2]
     const mouse = (type: string, dx = 0, dy = 0) => cdp('Input.dispatchMouseEvent', { type, x: x + dx, y: y + dy, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
     await mouse('mousePressed')
     for (const d of [10, 30, 60]) await mouse('mouseMoved', d, d)

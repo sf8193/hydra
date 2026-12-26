@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: terminal and keys', (h) => {
-  const { thrown, cdp, js, until, click, make, open, panel, term, hit, clickIn, focused, arrived, waitTyped, terminal } = h
+  const { thrown, cdp, js, until, settledRect, click, make, open, panel, term, hit, clickIn, focused, arrived, waitTyped, terminal } = h
   // Guards: keys lost, repeated or reordered, text read as a key name, and the chat box's typing reaching a terminal.
   test('types into the terminal only while it has focus, in order', async () => {
     await open()
@@ -43,7 +43,8 @@ describeBrowser('the page in a browser: terminal and keys', (h) => {
     await terminal('otter')
     await js(`document.activeElement.blur(); getSelection().removeAllRanges()`)
     const drag = async () => {
-      const [x, y] = await js(`(r => [r.x + 30, r.y + 22])(document.querySelector('.term pre').getBoundingClientRect())`)
+      const r = await settledRect('.term pre')
+      const [x, y] = [r.x + 30, r.y + 22]
       const mouse = (type: string, dx: number) => cdp('Input.dispatchMouseEvent', { type, x: x + dx, y, button: 'left', buttons: 1, clickCount: 1 })
       await mouse('mousePressed', 0)
       await mouse('mouseMoved', 120)

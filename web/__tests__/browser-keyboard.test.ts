@@ -3,14 +3,14 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
-  const { cdp, js, until, log, click, make, fresh } = h
+  const { cdp, js, until, settledRect, log, click, make, fresh } = h
   const box = `document.querySelector('.send textarea')`
   const typing = `document.activeElement === ${box}`
   const screen = (height: number) => cdp('Emulation.setDeviceMetricsOverride', { width: 390, height, deviceScaleFactor: 1, mobile: true })
   const frames = () => js(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(1))))`)
   const touch = (type: string, ...at: [number, number][]) => cdp('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y]) => ({ x, y })) })
   const tap = async (x: number, y: number) => { await touch('touchStart', [x, y]); await touch('touchEnd'); await Bun.sleep(100) }
-  const middle = (selector: string): Promise<[number, number]> => js(`(r => [r.x + r.width / 2, r.y + r.height / 2])(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect())`)
+  const middle = async (selector: string): Promise<[number, number]> => { const r = await settledRect(selector); return [r.x + r.width / 2, r.y + r.height / 2] }
   const tapOn = async (selector: string) => tap(...await middle(selector))
 
   /** A phone on `thread`, the box being written in and the keyboard up. */
