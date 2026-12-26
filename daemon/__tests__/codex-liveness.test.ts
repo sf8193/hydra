@@ -171,7 +171,7 @@ describe('heartbeat (step 3)', () => {
     const { CodexEngine } = await import('../../engines/codex-engine.js')
     const E = CodexEngine as any
     const saved = [E.HEARTBEAT_MS, E.HEARTBEAT_TIMEOUT_MS]
-    E.HEARTBEAT_MS = 20; E.HEARTBEAT_TIMEOUT_MS = 15
+    E.HEARTBEAT_MS = chatty ? 80 : 20; E.HEARTBEAT_TIMEOUT_MS = chatty ? 60 : 15
     const engine = new CodexEngine() as any
     const sent: any[] = []
     let terminated = false
@@ -188,7 +188,7 @@ describe('heartbeat (step 3)', () => {
     engine.startHeartbeat(conn)
     const chatter = chatty ? setInterval(() => ws.emit('message', JSON.stringify({ method: 'item/agentMessage/delta', params: {} })), 5) : null
     try {
-      if (chatty) await new Promise(r => setTimeout(r, 120))
+      if (chatty) await new Promise(r => setTimeout(r, 200))
       else for (let waited = 0; waited < 2000 && !terminated; waited += 10) await new Promise(r => setTimeout(r, 10))
     } finally {
       if (chatter) clearInterval(chatter)

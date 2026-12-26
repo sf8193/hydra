@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { registry, threadRegistry } from '../../sessions/registry.js'
+import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
 import { __test as classic, classicTab } from '../../app/home-classic.js'
 import { classicLinks } from '../../app/home-classic-links.js'
 import { classicStatus, classicStatusAction, classicStatusLabel, classicStatusTone } from '../../shared/home-board-classic.js'
@@ -27,16 +28,21 @@ test('classicTab: newest first, capped at 25, key names each status', async () =
   const live = [...Array.from({ length: 27 }, (_, i) => mk(i)),
     { ...mk(90), lastActive: 90, lastReplyAt: 5, lastUserMessageAt: 9 }, { ...mk(91), lastActive: 91, lastReplyAt: 9, lastUserMessageAt: 5 }]
   for (const s of live) registry.set(s.sessionId, s as never)
-  const { board, key } = await classicTab()
-  expect(board.sessions).toHaveLength(25)
-  expect(board.more).toBe(4)
-  expect(board.sessions[0]!.name).toBe('kn91')
-  expect(key.split('|')).toHaveLength(25)
-  expect(key).toContain('k90=idle:')
-  expect(key).toContain('k91=your_turn:')
-  expect(key).toContain('k26=idle:')
-  expect(key).toContain('k25=disconnected:false:')
-  for (const s of live) registry.delete(s.sessionId)
+  _setDaemonStartedAtForTesting(Date.now())
+  try {
+    const { board, key } = await classicTab()
+    expect(board.sessions).toHaveLength(25)
+    expect(board.more).toBe(4)
+    expect(board.sessions[0]!.name).toBe('kn91')
+    expect(key.split('|')).toHaveLength(25)
+    expect(key).toContain('k90=idle:')
+    expect(key).toContain('k91=your_turn:')
+    expect(key).toContain('k26=idle:')
+    expect(key).toContain('k25=disconnected:false:')
+  } finally {
+    _setDaemonStartedAtForTesting(undefined)
+    for (const s of live) registry.delete(s.sessionId)
+  }
 })
 
 // Guards: pressing a status acting when it should not: a stuck login not at its login prompt, a guest thread that cannot be recovered.
