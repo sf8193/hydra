@@ -220,6 +220,6 @@ export async function runTick(d: TickDeps, verdict: Verdict, beatAt: number | nu
 
 /**
  * Whether this tick may start the bot session: not while the daemon is being restarted, or held back from one by the back-off
- * (no socket to start it against). A hold for the network leaves it as before; lifecycle.ts also skips a tick that restarted.
+ * (no socket to start it against). A hold for the network leaves it as before; after a restart, lifecycle.ts waits for the socket instead.
  */
 export const byteRevivalAllowed = (v: Verdict): boolean => v === null || v.kind === 'beating' || v.kind === 'held'
