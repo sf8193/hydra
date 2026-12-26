@@ -161,7 +161,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         const id = url.searchParams.get('id')!, text = url.searchParams.get('text')!, words = url.searchParams.get('said'), decision = url.searchParams.has('card') ? `c${++asks}` : undefined
         const m = words ? message({ who: 'session' }, words) : undefined
         // `files`: names its message carries, comma between; the request's body is what the ones that are no picture hold.
-        if (m) { m.files = url.searchParams.get('files')?.split(',') ?? []; if (m.files.length) made.set(m.id, await req.text()); say(`web-${id}`, m); (askedIn[id] ??= {})[text.toLowerCase()] = m.id }
+        if (m) { m.files = url.searchParams.get('files')?.split(',') ?? []; made.set(m.id, await req.text()); say(`web-${id}`, m); (askedIn[id] ??= {})[text.toLowerCase()] = m.id }
         if (decision) (cards[`web-${id}`] ??= []).push({ id: decision, question: text, options: [{ choice: 'a', label: 'Today', pick: true }, { choice: 'b', label: 'Monday' }] })
         asked.push({ session: { sessionId: id, name: id, url: '' }, text, since: Number(url.searchParams.get('since') ?? (m ? Date.parse(m.at) : 10)), ...(decision && { decision }) })
         emit({ type: 'board' })

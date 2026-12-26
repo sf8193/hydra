@@ -8,7 +8,7 @@ import { PREVIEW_PATH, type PreviewKind } from '../shared/web-files.js'
 import { ago } from './age.js'
 import { CitedFile } from './cited.js'
 import { Text } from './chat.js'
-import { chatPath, useHydra } from './hydra.js'
+import { filePath, useHydra } from './hydra.js'
 import type { Entry } from './store.js'
 import { useStored } from './stored.js'
 import { icon, kindIn } from './to-preview.js'
@@ -111,8 +111,6 @@ export function Preview({ thread, preview }: { thread: string; preview: ReturnTy
     {full ? <Full name={shown.name} close={() => setFull(false)}>{body}</Full> : body}
   </section>
 }
-
-const filePath = (thread: string, message: string, index: number) => chatPath(thread, `/files/${encodeURIComponent(message)}/${index}`)
 
 function Save({ at, name }: { at: string; name: string }) {
   return <a class="ico" href={at} download={name} target={useHydra().home ? undefined : '_blank'} aria-label={`Download ${name}`} title="Download">{SAVE}</a>

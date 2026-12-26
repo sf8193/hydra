@@ -7,7 +7,7 @@ import type { UploadResponse } from '../shared/web-api.js'
 import { MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import { imageType, MAX_FILES } from '../shared/web-files.js'
 import { useFlash } from './copy.js'
-import { useHydra } from './hydra.js'
+import { filePath, useHydra } from './hydra.js'
 import type { Key } from './stored.js'
 import { kindIn, OpenPreview } from './to-preview.js'
 
@@ -18,7 +18,7 @@ export function Files({ thread, message }: { thread: string; message: ChatMessag
   const [gone, setGone] = useState<ReadonlySet<number>>(new Set())
   useEffect(() => { const again = () => setGone(new Set()); addEventListener('online', again); return () => removeEventListener('online', again) }, [])
   const hydra = useHydra(), preview = useContext(OpenPreview)
-  const url = (i: number) => hydra.url(`/api/chats/${encodeURIComponent(thread)}/files/${encodeURIComponent(message.id)}/${i}`)
+  const url = (i: number) => hydra.url(filePath(thread, message.id, i))
   if (!message.files.length) return null
   const pictures = message.files.flatMap((f, i) => imageType(f) && !gone.has(i) ? [i] : [])
   const step = (by: number) => setLarge(was => pictures[(pictures.indexOf(was!) + by + pictures.length) % pictures.length])
