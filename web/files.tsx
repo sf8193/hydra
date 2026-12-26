@@ -75,7 +75,10 @@ async function png(src: string): Promise<Blob> {
 /** A button that says for a moment what came of it. */
 function Act({ label, done, run }: { label: string; done?: string; run: () => Promise<unknown> }) {
   const [said, say] = useFlash<string>()
-  return <button class="btn" onClick={() => void run().then(() => say(done), () => say("Didn't work"))}><span role="status">{said ?? label}</span></button>
+  return <>
+    <button class="btn" aria-label={label} onClick={() => void run().then(() => say(done), () => say("Didn't work"))}>{said ?? label}</button>
+    <span class="vh" role="status">{said}</span>
+  </>
 }
 
 export type Held = { key: number; name: string; preview?: string; /** Once hydra has it. */ id?: string; error?: string; /** Sends it once more. Absent where that can't help. */ again?: () => void }
