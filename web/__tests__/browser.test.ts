@@ -1176,7 +1176,10 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await js(`[document.activeElement.tagName, document.querySelector('.send textarea').value]`)).toEqual(['TEXTAREA', ''])
     // From a chat that needs nothing, the first in Home's order that does; then each in turn and round, a guest's chat once.
     await make('guest')
+    await make('ask?id=wasp&text=A+visit&since=3')
+    await make('ask?id=pixel&text=Which+one&since=4')
     await until(`[...document.querySelectorAll('.side .row')].some(e => e.textContent.includes('wasp'))`)
+    await Bun.sleep(500)
     const seen: string[] = []
     for (let i = 0; i < 6; i++) {
       const was = await js(`location.hash`)
