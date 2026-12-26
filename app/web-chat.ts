@@ -4,7 +4,7 @@
 import type { EngineAdapter, SessionChat } from '../engines/engine-adapter.js'
 import type { ThreadSessionEntry } from '../sessions/registry.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
-import type { ChatResponse } from '../shared/web-api.js'
+import type { ChatResponse, PanelResponse } from '../shared/web-api.js'
 
 export type ChatRecord = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'engine' | 'claudeSessionId' | 'startedAt' | 'endedAt' | 'endedAs'> & {
   /** Not one of the chat's own sessions: what it said is shown under its name, and nothing is noted when it can't be read. */
@@ -63,4 +63,14 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
   for (const id of supplied) pending.delete(id)
   const messages = merge([...chats, { messages: [...task ? [task] : [], ...pending.values()], edits: [], deletes: [] }])
   return { messages: messages.map(m => visiting.has(m.id) ? { ...m, from: { who: 'other', name: visiting.get(m.id)! } } : m), notices, activity: [...activity.values()].sort((a, b) => Date.parse(a.from) - Date.parse(b.from)) }
+}
+
+/** What the chat's own sessions said they were on, one after another. A fork or a resumed session repeats earlier lines, which come out once. */
+export function stepsOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat'>): Pick<PanelResponse, 'steps' | 'next' | 'waitsOn'> {
+  const conversations = new Map(records.filter(r => !r.visitor).map(r => [r.claudeSessionId, r]))
+  const said = [...conversations.values()].flatMap(r => engineOf(r.engine).chat?.(r, thread)?.said ?? []).sort((a, b) => a.at - b.at)
+  const steps: PanelResponse['steps'] = []
+  for (const { doing, at } of said) if (doing && doing !== steps.at(-1)?.text) steps.push({ text: doing, at })
+  const last = said.at(-1)
+  return { steps, ...(last?.next && { next: last.next, waitsOn: last.waitsOn }) }
 }

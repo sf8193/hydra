@@ -1,7 +1,9 @@
 // One chat: the messages, oldest first, and the box to write in.
 
+import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { markdown } from './markdown.js'
+import { useNewLine } from './seen.js'
 import { unshown, type Chat, type Entry, type Outgoing } from './store.js'
 
 /** How far from the end still counts as reading the end. */
@@ -23,27 +25,31 @@ function Message({ e }: { e: Entry }) {
   </div>
 }
 
-export function ChatView({ solo, name, thread, chat, outbox, failed, reload, draft, setDraft, send, retry, dismiss }: {
+export function ChatView({ solo, name, thread, chat, outbox, failed, reload, question, draft, setDraft, send, retry, dismiss }: {
   /** No panel beside it. */
   solo: boolean
   name: string; thread: string; chat: Chat | undefined; outbox: Outgoing[]
   /** The read of this chat failed. */
   failed: boolean; reload: () => void
+  /** What the session needs of the operator, over the box. */
+  question: ComponentChildren
   draft: string; setDraft: (text: string) => void
   send: (text: string) => void; retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void
 }) {
   const entries = chat?.entries ?? []
+  const line = useNewLine(thread, chat)
   const sending = unshown(outbox, thread, entries)
   const log = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
-  /** The log's width as last seen: a scroll that comes with a new one is the text reflowing, not the reader. */
-  const width = useRef(0)
+  /** The log's size as last seen: a scroll that comes with a new one is the text reflowing or the question under it growing, not the reader. */
+  const size = useRef('')
+  const sizeOf = (el: HTMLElement) => `${el.clientWidth} ${el.clientHeight}`
   const [behind, setBehind] = useState(false)
   const toEnd = () => {
     atEnd.current = true
     setBehind(false)
     log.current!.scrollTop = log.current!.scrollHeight
-    width.current = log.current!.clientWidth
+    size.current = sizeOf(log.current!)
   }
   const seen = useRef(new Set<string>())
   // Any change can move the end (an edit can grow the last message); only a new entry is news to someone reading further up.
@@ -53,7 +59,7 @@ export function ChatView({ solo, name, thread, chat, outbox, failed, reload, dra
     seen.current = new Set(ids)
     if (atEnd.current) toEnd()
     else if (news) setBehind(true)
-  }, [chat?.entries, outbox])
+  }, [chat?.entries, outbox, line])
   const focus = () => log.current!.focus({ preventScroll: true })
   // Whatever opened the chat (a row, a new session) is gone or behind it: the keyboard starts at the messages.
   useEffect(focus, [])
@@ -76,15 +82,15 @@ export function ChatView({ solo, name, thread, chat, outbox, failed, reload, dra
     <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0}
       onScroll={e => {
         const el = e.currentTarget
-        const reflowed = el.clientWidth !== width.current
-        width.current = el.clientWidth
+        const reflowed = sizeOf(el) !== size.current
+        size.current = sizeOf(el)
         // By `el`: a last scroll can come after the log is gone.
         if (reflowed && atEnd.current) { el.scrollTop = el.scrollHeight; return }
         atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX
         if (atEnd.current) setBehind(false)
       }}>
       {failed && <p role="alert" class="failed">Couldn't load this chat. <button class="btn" onClick={reload}>Try again</button></p>}
-      {entries.map(e => <Message key={e.id} e={e} />)}
+      {entries.map(e => <Fragment key={e.id}>{e.id === line && <div class="m new">New since you left</div>}<Message e={e} /></Fragment>)}
       {sending.map(o => <div key={o.key} class="m mine">
         <Text text={o.text} />
         {o.state === 'failed' || o.state === 'unsure'
@@ -96,6 +102,7 @@ export function ChatView({ solo, name, thread, chat, outbox, failed, reload, dra
     </div>
     {behind && <button class="btn newer" onClick={() => { toEnd(); focus() }}>New messages ↓</button>}
     {chat?.ended && <p class="else sm mute" role="status">This session has ended. Writing here brings it back, which can take a minute.</p>}
+    {question}
     <div class="send">
       <textarea rows={Math.min(6, draft.split('\n').length)} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
         onInput={e => setDraft(e.currentTarget.value)}

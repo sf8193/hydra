@@ -269,7 +269,9 @@ export type ForkPlan = NonNullable<SpawnOpts['forkFrom']>
 // ---------------------------------------------------------------------------
 
 /** What one session said and was told in its chat. `edits` and `deletes` may name an earlier session's messages. */
-export type SessionChat = { messages: ChatMessage[]; edits: { id: string; text: string }[]; deletes: string[]; activity?: Activity[] }
+export type SessionChat = { messages: ChatMessage[]; edits: { id: string; text: string }[]; deletes: string[]; activity?: Activity[]; said?: SaidProgress[] }
+/** What a session said, at `at` (ms), it was on and would do next, in the progress a reply or set_progress carried. Either can be empty. `waitsOn`: who the next step is with, when that is neither the operator nor the session. */
+export type SaidProgress = { at: number; doing: string; next: string; waitsOn?: string }
 
 export interface EngineAdapter {
   readonly provider: ProviderId

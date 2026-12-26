@@ -12,6 +12,7 @@ import { mainTmux } from '../sessions/main.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
+import type { BoardSession, HomeBoard } from '../shared/home-board.js'
 import { backoffRefusal } from './recovery.js'
 import { whoseThread } from './specialist-thread.js'
 import type { ChatRecord } from './web-chat.js'
@@ -45,6 +46,15 @@ export const boardThreads = (): Record<string, string> => Object.fromEntries([
   ...threadRegistry.unseenCrashes().map(c => [c.last.sessionId, c.thread.threadId]),
   ...[...registry.values()].map(s => [s.sessionId, routeThreadId(s) ?? s.threadId]),
 ])
+
+/** The board with what each session is on. Not on the shared one: Slack and Discord draw it again whenever it changes, and show no such line. */
+export function withInFlight(board: HomeBoard): HomeBoard {
+  const each = (s: BoardSession): BoardSession => {
+    const inFlight = registry.get(s.sessionId)?.progress?.inFlight
+    return { ...s, ...(s.progress && inFlight && { progress: { ...s.progress, inFlight } }), ...(s.children && { children: s.children.map(each) }) }
+  }
+  return { ...board, sessions: board.sessions.map(each) }
+}
 
 /** The sessions a message in their chat reaches: a guest, or a session with no thread of its own, writes into another's. */
 export const ownThreads = (): string[] => [

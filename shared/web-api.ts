@@ -66,6 +66,12 @@ export type PanelResponse = {
   memory?: number
   /** `state` is hydra's last known one, such as "checks passed". Absent when hydra has none: never guess. */
   links: { title: string; url: string; repo?: string; state?: string }[]
+  /** What the chat's sessions said they were working on, oldest first, each from when it was first said (ms). A record, not a plan. Empty when hydra can't read the engine's chats. */
+  steps: { text: string; at: number }[]
+  /** What the last of them said comes next. */
+  next?: string
+  /** Who that is with, when it is neither the operator nor the session. */
+  waitsOn?: string
 }
 /** GET /api/chats/:thread/screen: the terminal as it is now, ANSI colour codes included. 404 { error } with no running session, 503 { error } when its terminal cannot be read. */
 /** `session`: the one whose terminal this is. */

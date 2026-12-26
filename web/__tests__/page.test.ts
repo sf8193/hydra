@@ -9,6 +9,7 @@ import type { BoardSession, HomeBoard, HomeStatus } from '../../shared/home-boar
 import { buildPage } from '../build.js'
 import { PrLinks } from '../links.js'
 import { markdown } from '../markdown.js'
+import { firstNew } from '../seen.js'
 import { apply, finishLoad, kept, settle, startLoad, unshown } from '../store.js'
 import { rows, waiting } from '../tree.js'
 // @ts-expect-error the two checks are plain scripts that also run under node
@@ -73,6 +74,12 @@ describe('page', () => {
   it('keeps over a reload what is not known to be sent', () => {
     const out = (key: string, state: 'sending' | 'sent' | 'failed') => ({ key, thread: 't', text: key, state })
     expect(kept([out('a', 'sending'), out('b', 'sent'), out('c', 'failed')]).map(o => [o.key, o.state])).toEqual([['a', 'unsure'], ['c', 'failed']])
+  })
+
+  // Guards: no line at all once the last thing seen was a status, which goes when the session says more; a line in a chat never opened before.
+  it('finds what is new by time when the last one seen is gone', () => {
+    const entries = [msg('1', '1'), msg('2', '2'), msg('3', '3')]
+    expect([firstNew(entries, { id: 'gone', at: msg('x', '1').at }), firstNew(entries, { id: '2', at: '' }), firstNew(entries, { id: '3', at: '' }), firstNew(entries, null)]).toEqual(['2', '3', undefined, undefined])
   })
 
   // Guards: a send that arrived showing again beside its "Couldn't confirm" copy after a reload.

@@ -7,13 +7,13 @@ import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
 import type { ChatAuthor, ChatMessage } from '../shared/chat-entry.js'
 import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
 import { endsTurn } from './conversation-forensics.js'
-import type { SessionChat } from './engine-adapter.js'
+import type { SaidProgress, SessionChat } from './engine-adapter.js'
 
-type ToolInput = Record<string, unknown> & { chat_id?: string; text?: string; files?: string[]; message_id?: string }
-type Call = { tool: 'reply' | 'edit_message' | 'delete_message'; input: ToolInput }
+type ToolInput = Record<string, unknown> & { chat_id?: string; text?: string; files?: string[]; message_id?: string; progress?: { in_flight?: unknown; next?: unknown; holder?: unknown } | null }
+type Call = { tool: 'reply' | 'edit_message' | 'delete_message' | 'set_progress'; input: ToolInput }
 /** The channel hydra delivers on. Only its own mark on a delivery makes a message the operator's. */
 const CHANNEL = BRIDGE_MCP_SERVER_KEY
-const TOOL = new RegExp(`^mcp__${BRIDGE_MCP_SERVER_KEY.replaceAll(':', '_')}__(reply|edit_message|delete_message)$`)
+const TOOL = new RegExp(`^mcp__${BRIDGE_MCP_SERVER_KEY.replaceAll(':', '_')}__(reply|edit_message|delete_message|set_progress)$`)
 const HEADER = /^<channel ((?:[\w-]+="[^"]*"\s*)*)>\n/
 
 type Block = { type?: string; id?: string; name?: string; input?: ToolInput; tool_use_id?: string; is_error?: boolean; content?: unknown; text?: string }
@@ -68,6 +68,8 @@ function received(line: Line, got: ReturnType<typeof delivery>): { message: Chat
 const textOf = (content: unknown): string =>
   typeof content === 'string' ? content : Array.isArray(content) ? content.map((b: Block) => b?.text ?? '').join('') : ''
 
+const words = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
+
 /**
  * Pure. One log can talk in several chats (main answers wherever it was asked), so only the messages of `chat` come out, by the chat a
  * delivery or a reply names. A delivery that names none of them (the Home spawn note to main names `home`) is in no chat. Edits and
@@ -78,6 +80,7 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
   const work = activityOf(chat, own)
   const steps = new Map<string, Step>()
   const pending: Record<string, Call> = {}
+  const said: SaidProgress[] = []
   // The turn so far, as this chat sees it.
   let person = false, unanswered = false, replied = false, ended = false
   let latest: ChatMessage | undefined
@@ -141,6 +144,10 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
         delete pending[block.tool_use_id]
         if (block.is_error) continue
         const { tool, input } = call
+        if (input.progress && (tool === 'set_progress' ? work.here() : tool === 'reply' && input.chat_id === chat)) {
+          const waitsOn = words((input.progress.holder as { external?: unknown } | undefined)?.external)
+          said.push({ at: Date.parse(at), doing: words(input.progress.in_flight), next: words(input.progress.next), ...(waitsOn && { waitsOn }) })
+        }
         if (tool === 'reply') {
           if (input.chat_id) work.replied(input.chat_id)
           // "sent (id: 1)" or "sent 2 parts (ids: 1, 2)": one message, under its first part's id.
@@ -161,6 +168,7 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
   if (latest) out.messages.push(latest)
   const activity = work.result(latest?.at)
   if (activity.length) out.activity = activity
+  if (said.length) out.said = said
   return out
 }
 

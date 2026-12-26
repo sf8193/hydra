@@ -1,7 +1,6 @@
 // The panel beside a web chat: what hydra knows of the chat's running session, and its terminal. Read-only.
 
 import { getWatchesBySession } from '../connectors/github/pr-watch.js'
-import type { CheckStatusType } from '../connectors/github/pr-checks.js'
 import { boardLinks } from '../infra/artifacts.js'
 import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
@@ -10,12 +9,14 @@ import { mainAlive, mainCreatedAt, mainSubject, mainTmux } from '../sessions/mai
 import { threadRegistry } from '../sessions/registry.js'
 import { liveOccupant } from '../sessions/session-reachability.js'
 import { type Host, type PaneTarget } from '../shared/host-protocol.js'
+import { checkWords } from '../shared/board-links.js'
 import { parsePrUrl } from '../shared/pr-url.js'
 import type { PanelResponse, ScreenResponse } from '../shared/web-api.js'
+import { stepsOf } from './web-chat.js'
+import { sessionsOf } from './web-sessions.js'
 
 /** Why nothing is shown or typed while `id` or main's start time is missing. */
 export const NO_MAIN_TIME = 'tmux did not say when main started'
-const CHECK_STATE: Record<CheckStatusType, string | undefined> = { success: 'checks passed', failure: 'checks failed', pending: 'checks running', unknown: undefined }
 
 /** What runs in a chat: where its terminal is, and what hydra knows of it, asked only by the panel. */
 type Running = {
@@ -67,11 +68,12 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
   const links = boardLinks({ watches: getWatchesBySession(watcher), artifacts, contextLinks, max: Infinity })
   return {
     startedAt,
+    ...stepsOf(thread, sessionsOf(thread), resolveEngine),
     ...(memory !== undefined && { memory }),
     links: links.flatMap(link => {
       if (!('url' in link)) return []   // a Slack channel has no address
       const repo = parsePrUrl(link.url)?.repo
-      const state = link.kind === 'watch' ? CHECK_STATE[link.check as CheckStatusType] : undefined
+      const state = link.kind === 'watch' ? checkWords(link.check) : undefined
       return [{ title: link.label, url: link.url, ...(repo && { repo }), ...(state && { state }) }]
     }),
   }

@@ -39,6 +39,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...(key === 'Enter' && { text: '\r' }), ...k })
     await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
   }
+  const say = (text: string) => make(`reply?text=${encodeURIComponent(text)}`)
   const make = (what: string) => fetch(`${fake.url}/_fake/${what}`, { method: 'POST' })
   const open = async () => {
     await cdp('Page.navigate', { url: `${fake.url}/#/s/web-otter` })
@@ -802,4 +803,74 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await arrived()).toBe('<Down>')
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
   }, 30_000)
+
+  // Guards: a question on Home missing from its chat or outliving it there, a guest's passing for the session's own, or the block pushing the newest message out of sight.
+  test('shows above the box what Home says needs the operator, until it is answered', async () => {
+    const pin = `[...document.querySelectorAll('.pin h2')].map(h => h.textContent).join('|')`
+    const home = async (name: string) => { await js(`location.hash = '#/home'`); await until(`!!document.querySelector('.home')`); return await js(`[...document.querySelectorAll('.item')].find(e => e.querySelector('.nm b')?.textContent === '${name}').querySelector('.need').textContent`) }
+    await fresh('#/home')
+    await until(`!!document.querySelector('.item')`)
+    const first = (await home('otter')).replace('Needs you: ', '').replace(/ \(\+\d+ more\)$/, '')
+    expect(first).not.toBe('')
+    await chat('otter')
+    await until(`${pin}.split('|')[0] === ${JSON.stringify(first)}`)
+    await make(`ask?id=otter&text=${'a+long+question+'.repeat(20)}&since=5`)
+    await until(`document.querySelector('.pin h2:last-child')?.textContent.startsWith('a long')`)
+    // The block shrinks the messages, and a scroll already on its way can land before the page hears of the new size.
+    await js(`${log}.style.maxHeight = '200px'; ${log}.dispatchEvent(new Event('scroll'))`)
+    await Bun.sleep(300)
+    expect(await js(`${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight < 2`)).toBe(true)
+    await make('guest')
+    await js(`location.hash = '#/s/web-quiet'`)
+    await until(`${pin}.includes('moth: May I?')`)
+    await make('answered?id=otter')
+    await chat('otter')
+    await until(`!document.querySelector('.pin')`)
+    expect(await home('otter')).toBe('')
+  }, 20_000)
+
+  // Guards: the line missing or misplaced after a reload, shown when nothing is new, or put above a message that came while the chat was on screen.
+  test('marks what came since the chat was last on screen', async () => {
+    const after = `document.querySelector('.m.new')?.nextElementSibling?.textContent`
+    await open()
+    await until(`${log}.getAttribute('aria-busy') === 'false'`)
+    await make('reply')
+    await Bun.sleep(300)
+    expect(await js(`!!document.querySelector('.m.new')`)).toBe(false)
+    await js(`location.hash = '#/home'`)
+    await until(`!!document.querySelector('.home')`)
+    await say('First while away')
+    await say('Second while away')
+    await fresh('#/s/web-otter')
+    await until(`${after}?.includes('First while away')`)
+    await fresh('#/s/web-otter')
+    await until(`${log}?.getAttribute('aria-busy') === 'false'`)
+    await Bun.sleep(300)
+    expect(await js(`!!document.querySelector('.m.new')`)).toBe(false)
+    await hide(true)
+    await say('While hidden')
+    await hide(false)
+    await until(`${after}?.includes('While hidden')`)
+    // Kept by the page from before, so what came while it was hidden is only in the read that opening it starts.
+    await js(`location.hash = '#/home'`)
+    await until(`!!document.querySelector('.home')`)
+    await hide(true)
+    await say('Missed by the page')
+    await hide(false)
+    await chat('otter')
+    await until(`${after}?.includes('Missed by the page')`)
+    // Opened in a background tab, it has not been seen.
+    await js(`location.hash = '#/home'`)
+    await until(`!!document.querySelector('.home')`)
+    await say('Before the tab was looked at')
+    await cdp('Page.enable')
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })` })
+    await fresh('#/s/web-otter')
+    await until(`${log}?.getAttribute('aria-busy') === 'false'`)
+    expect(await js('document.hidden')).toBe(true)
+    await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+    await hide(false)
+    await Bun.sleep(300)
+    await until(`${after}?.includes('Before the tab was looked at')`)
+  }, 20_000)
 })

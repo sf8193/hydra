@@ -19,6 +19,8 @@ const RETRY_MS = 3000
 const SCREEN_TIMEOUT_MS = 15_000
 /** A phone types nothing, and answers a menu with these. */
 const BUTTONS: [KeyName, string][] = [['Up', '↑'], ['Down', '↓'], ['Enter', 'Enter'], ['Escape', 'Esc']]
+/** How many steps show before the rest is asked for. */
+const STEPS = 12
 const GONE = 'No running session.'
 const VIEWS = [['sum', 'Summary'], ['term', 'Terminal']] as const
 export type View = typeof VIEWS[number][0]
@@ -39,31 +41,32 @@ export function Panel({ thread, name, mark, view, setView, board, kids, open, ph
     <div class="ptabs">{VIEWS.map(([id, label]) => <button key={id} class={view === id ? 'on' : ''} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}</div>
     {view === 'term'
       ? <Terminal path={path} name={name} phone={phone} />
-      : <Summary path={`${path}/panel`} board={board} kids={kids} open={open} />}
+      : <Summary waits={mark === 'you'} path={`${path}/panel`} board={board} kids={kids} open={open} />}
   </aside>
 }
 
-function Summary({ path, board, kids, open }: { path: string; board: unknown; kids: Row[]; open: (row: Row) => void }) {
+function Summary({ waits, path, board, kids, open }: { /** The session waits on the operator. */ waits: boolean; path: string; board: unknown; kids: Row[]; open: (row: Row) => void }) {
   const [panel, setPanel] = useState<PanelResponse>()
   const [problem, setProblem] = useState<string>()
   useEffect(() => {
     // Only the newest read counts: an older one can answer last.
     let old = false, timer: ReturnType<typeof setTimeout> | undefined
-    const ask = () => void call<PanelResponse>(path).then(
+    // Not for a hidden page: showing it reads the board again, and this with it.
+    const ask = () => void (document.hidden || call<PanelResponse>(path).then(
       res => { if (!old) { setPanel(res); setProblem(undefined) } },
       (err: Error) => {
         if (old) return
         if (noSession(err)) setPanel(undefined)
         else timer = setTimeout(ask, RETRY_MS)
         setProblem(noSession(err) ? GONE : `Not updating: ${err.message}`)
-      })
+      }))
     ask()
     return () => { old = true; clearTimeout(timer) }
   }, [path, board])
   return <div class="wgrid">
     {problem && <p class="sum mute" role="status">{problem}</p>}
     {panel && <>
-      <section class="sum"><dl>
+      <section class="sum"><Steps panel={panel} waits={waits} /><dl>
         <div><dt>Started</dt><dd>{ago(new Date(panel.startedAt).toISOString())} ago</dd></div>
         {panel.memory !== undefined && <div><dt>Memory</dt><dd>{panel.memory}% used</dd></div>}
       </dl></section>
@@ -84,6 +87,25 @@ function Summary({ path, board, kids, open }: { path: string; board: unknown; ki
       </button>)}</div>
     </section>}
   </div>
+}
+
+/** What it has worked on, and what it said comes next. */
+function Steps({ panel: { steps, next, waitsOn }, waits }: { panel: PanelResponse; waits: boolean }) {
+  const [all, setAll] = useState(false)
+  const earlier = steps.length - STEPS
+  // Waiting on the operator, nothing is being worked on: what waits is the next step, or the last one when it named none.
+  const last = waits ? (next ? 'done' : 'wait') : 'now'
+  if (!steps.length && !next) return null
+  return <>
+    {earlier > 0 && <button class="sm" aria-expanded={all} onClick={() => setAll(!all)}>{all ? `Show the last ${STEPS}` : `${earlier} earlier`}</button>}
+    <ol aria-label="What it has worked on">
+      {steps.slice(all ? 0 : -STEPS).map((s, i, shown) => {
+        const how = i === shown.length - 1 ? last : 'done'
+        return <li key={`${s.at} ${s.text}`} class={how} aria-current={how === 'done' ? undefined : 'step'}><span>{s.text}</span><span class="mute sm">{how === 'wait' ? 'waiting for you' : `${ago(new Date(s.at).toISOString())} ago`}</span></li>
+      })}
+      {next && <li class={waits ? 'wait' : 'later'}><span>{next}</span><span class="mute sm">{waits ? 'waiting for you' : waitsOn ? `waiting for ${waitsOn}` : 'next'}</span></li>}
+    </ol>
+  </>
 }
 
 /**

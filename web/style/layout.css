@@ -41,6 +41,8 @@
 .sess{flex:1;display:flex;flex-direction:column;min-height:0}
 .bar{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;justify-content:space-between;padding:16px 28px 12px}
 .next{display:flex;flex-direction:column;align-items:flex-end;gap:2px;margin-right:10px}
+.next>.mute{max-width:min(38ch,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ttl{flex:1 1 240px}
 .cols{flex:1;display:flex;min-height:0}
 .chat{flex:1 1 400px;display:flex;flex-direction:column}
 .chat.solo{flex:0 1 800px;margin:0 auto}
@@ -58,6 +60,9 @@
 .pin{margin:0 28px 10px;padding:14px 18px;flex-direction:row;flex-wrap:wrap;gap:10px 24px;align-items:center;justify-content:space-between}
 .pin>div:first-child{flex:1 1 260px}
 .pin .acts{margin:0;padding:0}
+.pin{flex:none;max-height:60%;overflow-y:auto}
+.pin h2+h2{margin-top:8px}
+.pin:not(.long) .acts{display:none}
 .hr{display:flex;gap:6px;align-items:center}
 .more>div{position:absolute;right:0;top:48px;z-index:5;padding:6px;width:250px}
 .held{padding:0 28px}

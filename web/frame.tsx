@@ -1,6 +1,7 @@
 // The parts around a screen: the sessions on the side, the tabs, and a session's header.
 
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { PrStates } from './links.js'
 import type { Row } from './tree.js'
 
 export const TABS = [['home', 'Home'], ['fleet', 'Fleet'], ['decisions', 'Decisions'], ['office', 'Office']] as const
@@ -79,6 +80,7 @@ export function SessionHeader({ name, title, cur, kin, others, open, back, panel
   /** Absent where a command would reach no session, or bring an ended one back. */
   command: ((text: string) => void) | undefined
 }) {
+  const now = cur?.mark === 'working' && cur.s.progress?.inFlight
   return <header class="bar">
     <button class="back" aria-label={others ? `All sessions, ${others} other${others === 1 ? ' needs' : 's need'} you` : 'All sessions'} onClick={back}>
       <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 4l-5 5 5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -88,11 +90,12 @@ export function SessionHeader({ name, title, cur, kin, others, open, back, panel
       <h1>{title}</h1>
       <div class="kin sm">
         <span class="mute">{cur ? `${cur.s.emoji} ${name}` : name}</span>
+        {cur && <PrStates s={cur.s} />}
         {kin.map(([label, r]) => <><span class="mute">{label}</span><button onClick={() => open(r)}>{r.s.emoji} {r.s.name}</button></>)}
       </div>
     </div>
     <div class="hr">
-      {cur && <div class="next"><span class="st"><i class="dot" data-s={cur.mark} />{cur.status}</span></div>}
+      {cur && <div class="next"><span class="st"><i class="dot" data-s={cur.mark} />{cur.status}</span>{now && <span class="mute sm" title={now}>Now: {now}</span>}</div>}
       <button class="ico flip" aria-label={panel.open ? 'Close panel' : 'Open panel'} aria-pressed={panel.open} onClick={panel.toggle}>
         <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d={panel.open && panel.covers ? 'M4.5 4.5l9 9M13.5 4.5l-9 9' : 'M2.5 3.5h13v11h-13zM11 3.5v11'} fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
       </button>
