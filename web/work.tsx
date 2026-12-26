@@ -22,12 +22,6 @@ function useLasted(a: Activity): string {
   return lasted(a.running ? a.ms + Math.max(0, now - Date.parse(a.to)) : a.ms)
 }
 
-/** The step a running stretch is on, and for how long. */
-export function Now({ name, a }: { name: string; a: Activity }) {
-  const time = useLasted(a)
-  return <><span class="what">{a.did.length ? `${name}: ${a.did.at(-1)}` : `${name} is on it`}</span><span class="for">· {time}</span></>
-}
-
 /** `toggled`: opening it changes where the end of the chat is. */
 export function Work({ a, toggled }: { a: Activity; toggled: () => void }) {
   const time = useLasted(a)

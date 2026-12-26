@@ -9,7 +9,7 @@ import { Copy } from './copy.js'
 import { markdown } from './markdown.js'
 import { useNewLine } from './seen.js'
 import { timeline, unshown, type Chat, type Entry, type Outgoing } from './store.js'
-import { Now, Work } from './work.js'
+import { Work } from './work.js'
 
 /** On a phone Return is a new line and the button sends: iOS holds Shift by itself where a sentence starts, so Return would do either. */
 const touch = () => matchMedia('(pointer: coarse)').matches
@@ -77,7 +77,7 @@ export function ChatView({ interrupt, refs = NO_REFS, solo, covered, name, threa
   /** The operator spoke last and nothing has answered: the seconds before a session's first words, which would otherwise look like nothing happening. */
   const newest = entries.at(-1)
   const waits = !chat?.ended && !sending.some(o => o.state === 'failed' || o.state === 'unsure') && (sending.length > 0 || (!!newest && 'from' in newest && newest.from.who === 'operator'))
-  /** The step under way, when the log says there is one. */
+  /** The stretch under way, when the log says there is one. Its time is the whole stretch's, so it is not put beside one step. */
   const running = chat?.activity.findLast(a => a.running)
   // What arrives after the chat is drawn fades in: not what it was opened with, nor history read later, nor the operator's own words,
   // which were on screen already as they were sent.
@@ -166,7 +166,7 @@ export function ChatView({ interrupt, refs = NO_REFS, solo, covered, name, threa
     {chat?.ended && <p class="else sm mute" role="status">This session has ended. Writing here brings it back, which can take a minute.</p>}
     {/* What the session is doing now, and the way to stop it, over the box. */}
     <div class="doing">
-      {(waits || running) && <div class="m mute waits"><i class="live" data-s="working" /><span class="step">{running ? <Now name={name} a={running} /> : `${name} is on it`}</span></div>}
+      {(waits || running) && <div class="m mute waits"><i class="live" data-s="working" /><span class="step">{running?.did.length ? `${name}: ${running.did.at(-1)}` : `${name} is on it`}</span></div>}
       {/* A screen reader hears that work began, not each step and second of it. */}
       <span class="vh" role="status">{waits || running ? `${name} is on it` : ''}</span>
       {interrupt}

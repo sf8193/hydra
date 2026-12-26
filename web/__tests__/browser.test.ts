@@ -1318,19 +1318,16 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await hide(false)
   }, 20_000)
 
-  // Guards: an answer that was never sent folded away with the status lines, and the time of the step under way cut off on a phone.
+  // Guards: an answer that was never sent folded away with the status lines, and the step under way not named.
   test('folds a status line, keeps an unsent answer open, and names the step under way', async () => {
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
     await make('words')
     await until(`[...document.querySelectorAll('.msgs details.folded .gist')].some(e => e.textContent.includes('Left a status'))`)
     expect(await js(`[...document.querySelectorAll('.msgs .m')].find(e => e.textContent.includes('Never sent')).tagName`)).toBe('DIV')
-    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 700, deviceScaleFactor: 1, mobile: false })
     await make('running')
     await js(`location.hash = '#/s/web-pixel'`)
-    await until(`document.querySelector('.doing .for')?.textContent.includes('3 min')`)
-    expect(await js(`(r => r.width > 0 && r.right <= innerWidth)(document.querySelector('.doing .for').getBoundingClientRect())`)).toBe(true)
-    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    await until(`document.querySelector('.doing .step')?.textContent === 'pixel: Ran the relaunch test 50 times'`)
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
   }, 20_000)
