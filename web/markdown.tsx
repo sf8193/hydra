@@ -86,12 +86,15 @@ export function markdown(source: string, refs: ChatRefs = NO_REFS): ComponentChi
       </div>)
     } else if (line.includes('|') && isRule(lines[i + 1] ?? '')) {
       flush()
-      const head = cells(line), body: string[][] = []
+      const head = cells(line), rule = cells(lines[i + 1]!), body: string[][] = []
       for (i += 2; i < lines.length && lines[i]!.includes('|'); i++) body.push(cells(lines[i]!))
       i--
+      // Figures line up at the right: where the rule says so (--:), or where every cell of a column starts with a number.
+      const right = head.map((_, n) => /-:$/.test(rule[n] ?? '') && !rule[n]!.startsWith(':') || body.length > 0 && body.every(r => /^[-+~$]?\d/.test(r[n] ?? '')))
+      const side = (n: number) => right[n] ? 'num' : undefined
       out.push(<div class="scrolls"><table>
-        <thead><tr>{head.map(c => <th>{inline(c, refs)}</th>)}</tr></thead>
-        <tbody>{body.map(r => <tr>{r.map(c => <td>{inline(c, refs)}</td>)}</tr>)}</tbody>
+        <thead><tr>{head.map((c, n) => <th class={side(n)}>{inline(c, refs)}</th>)}</tr></thead>
+        <tbody>{body.map(r => <tr>{r.map((c, n) => <td class={side(n)}>{inline(c, refs)}</td>)}</tr>)}</tbody>
       </table></div>)
     } else if (ITEM.test(line)) {
       flush()

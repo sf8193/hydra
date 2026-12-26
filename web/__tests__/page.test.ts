@@ -237,6 +237,11 @@ test('links only what is surely meant, and keeps a code block exact', () => {
   expect(drawn('see #7')).toEqual(['p', 'a https://github.com/o/a/pull/7', 'span'])
   expect(drawn('see #7', [pr('a'), pr('b')])).toEqual(['p'])
   expect(drawn('see #8, o/r#7 and a&#7;')).toEqual(['p'])
+  // A link's own words stay, with the state beside them.
+  const [p] = markdown('[the fix](https://github.com/o/a/pull/7)', refs([pr('a')])) as VNode<{ children: any[] }>[]
+  expect((p!.props.children.find((c: any) => c?.type === 'a')).props.children[0]).toBe('the fix')
+  const [table] = markdown('| n | took | x |\n|---|---|--:|\n| a | 212 s | b |') as VNode<any>[]
+  expect(JSON.stringify(table, ['type', 'props', 'children', 'class']).match(/"class":"num"/g)).toHaveLength(4)
   expect(drawn('ask reef or `reef` or `reef x`')).toEqual(['p', 'a #/s/web-reef', 'code', 'code'])
   const [card] = markdown('```sh\n  echo "#7 **x**"\n\n```') as VNode<{ children: VNode<any>[] }>[]
   const [head, pre] = card!.props.children
