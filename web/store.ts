@@ -5,7 +5,7 @@ import { stillOut } from '../shared/stop-error.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { Act, Activity, ChatResponse, PageEvent, WrittenTo } from '../shared/web-api.js'
 
-export type Notice = { notice: true; id: string; at: string; text: string }
+export type Notice = { notice: true } & ChatResponse['notices'][number]
 export type Entry = ChatMessage | Notice
 /** `pending` holds the events that arrived while a read was out, so the read cannot undo them; null when none is out. */
 export type Chat = { entries: Entry[]; /** As of the last read: no event carries it. */ activity: Activity[]; pending: PageEvent[] | null; loaded: boolean; /** No session runs here: writing brings it back. */ ended?: true; /** As of the last read (ChatResponse.working). */ working?: string; stopped?: ChatResponse['stopped'] }

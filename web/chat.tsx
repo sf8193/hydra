@@ -8,6 +8,8 @@ import { useSuggest } from './suggest.js'
 import { Attach, dragsFiles, Files, HeldFiles, pasted, useHeld } from './files.js'
 import { elsewhere, NO_REFS, type ChatRefs } from './chatrefs.js'
 import { Copy } from './copy.js'
+import { ForkHere } from './fork.js'
+import { chatScreen, useHydra } from './hydra.js'
 import { markdown } from './markdown.js'
 import { useNewLine } from './seen.js'
 import { atWork, isAtWork, timeline, unshown, whyStopped, type Chat, type Entry, type Outgoing } from './store.js'
@@ -30,19 +32,21 @@ function Text({ text, refs = NO_REFS }: { text: string; refs?: ChatRefs }) {
 const gist = (text: string) => text.trim().split('\n')[0]!.replace(/[*_`#>]/g, '')
 
 /** When a message was sent, with the day where that is not today. */
-function When({ at }: { at: string }) {
+function When({ at, children }: { at: string; children?: ComponentChildren }) {
   const sent = new Date(at), today = sent.toDateString() === nowDate().toDateString()
-  return <time class="when sm mute" dateTime={at}>{sent.toLocaleString([], { hour: 'numeric', minute: '2-digit', ...(!today && { month: 'short', day: 'numeric' }) })}</time>
+  return <span class="when sm mute"><time dateTime={at}>{sent.toLocaleString([], { hour: 'numeric', minute: '2-digit', ...(!today && { month: 'short', day: 'numeric' }) })}</time>{children}</span>
 }
 
 /** `toggled`: opening a folded one changes where the end of the chat is. `fresh`: it has just come, so it fades in. */
 function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry; toggled: () => void; refs: ChatRefs; fresh: boolean }) {
   /** A phone has no hover: a tap shows when it was sent. */
   const [timed, setTimed] = useState(false)
+  const hydra = useHydra()
   const box = useRef<HTMLDivElement>(null)
   // The last message's would open below the end of the chat.
   useLayoutEffect(() => { if (timed && touch()) box.current!.querySelector('.when')!.scrollIntoView({ block: 'nearest' }) }, [timed])
   const came = fresh ? ' fresh' : ''
+  if ('notice' in e && e.fork) return <div class={`m quiet${came}`}>Forked from <a href={hydra.hash(chatScreen(e.fork.thread))}>{e.fork.name}</a>, after {new Date(e.fork.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div>
   if ('notice' in e) return <div class={`m quiet${came}`}><Text text={e.text} refs={refs} /></div>
   // The words a session leaves after its reply are a footnote: one line until asked for. One never sent is the answer, and stays open.
   if (e.latest && !e.unsent) return <details class={`m quiet folded${came}`} onToggle={toggled}>
@@ -66,7 +70,7 @@ function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry
     <Files thread={thread} message={e} />
     {e.edited && <div class="mute sm">edited</div>}
     {who !== 'operator' && e.text && <Copy text={e.text} />}
-    <When at={e.at} />
+    <When at={e.at}>{who === 'session' && e.cut && <ForkHere thread={thread} message={e.id} />}</When>
   </div>
 }
 

@@ -18,7 +18,7 @@ const SEND_MS = 60_000
 export const UNDO_MS = 3000
 
 /** Not randomUUID: that exists only on https or localhost, and a phone reaches this page by name. */
-const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+export const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
 
 /** Written under exactly these questions. */
 const sameAsks = (o: Outgoing, asks: string[]) => o.asks?.join('\n') === asks.join('\n')

@@ -29,3 +29,8 @@
 @media(max-width:800px){.when{opacity:1;position:static;line-height:1.4}.m:not(.timed,[open])>.when{position:absolute;clip-path:inset(50%)}}
 /* A long step wraps: `.now` alone, which the current one also is, cuts its words to one line. */
 .sum li.now{white-space:normal;overflow:visible}
+/* "Fork from here", in words beside when the message was sent. Kept in view while it runs or says why it failed. */
+.app .forkhere{margin-left:10px;color:var(--text-muted);text-decoration:underline;cursor:pointer}
+.when:focus-within,.when:has(.forkhere:disabled,.failed){opacity:1}
+.when .failed{margin-left:8px}
+@media(max-width:800px){.app .forkhere{min-height:44px;padding:0 6px}}

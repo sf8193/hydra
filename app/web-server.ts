@@ -45,6 +45,7 @@ import { ICON, MANIFEST, WORKER, withHydras } from '../web/build.js'
 import { panelOf, screenOf } from './web-panel.js'
 import { interruptTurn, workingIn } from './web-interrupt.js'
 import { keysRequest, typeKeys } from './session-keys.js'
+import { forkFrom } from './web-fork.js'
 import { boardThreads, chatState, crashedSessions, endedTurns, noteConversations, ownThreads, sessionsOf, startingSessions, taskOf, withInFlight } from './web-sessions.js'
 
 /** The most sessions the board reads; the rest are counted. */
@@ -94,12 +95,15 @@ export const liveDeps = {
       .map(s => ({ name: s.name, emoji: emojiOfName(s.name), description: s.description, thread: s.thread_id, endedAt: s.ended_at })),
   }),
   act: actOn,
+  forkFrom,
   /** `chat`: the page's read of a chat, which also holds sent messages no log has yet. */
   decisions: (chat: (thread: string) => ChatResponse) => decisionsOf(thread => chat(thread).messages),
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
   chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => {
     const read = withRunPosts(chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending), runPosts(thread))
-    return { ...read, notices: [...read.notices, ...cardLines(thread)], ...(chatState(thread) === 'ended' && { ended: true as const }) }
+    const record = threadRegistry.get(thread), from = record?.forkedFrom, name = record?.sessionHistory[0]?.originFrom
+    const origin = from && name ? [{ id: 'forked', at: new Date(0).toISOString(), text: `Forked from ${name}`, fork: { ...from, name } }] : []
+    return { ...read, notices: [...origin, ...read.notices, ...cardLines(thread)], ...(chatState(thread) === 'ended' && { ended: true as const }) }
   },
   /** Brings the chat's session back where it has to be before `text` can reach it; a string says why it can't be. */
   revive: async (thread: string, user: string, text: string): Promise<string | undefined> => {
@@ -167,6 +171,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const chatIn = (thread: string): ChatResponse => { const read = deps.chat(thread, sends.pending(thread)); return { ...read, messages: named(thread, read.messages) } }
   page.setChatReader(chatIn)
   const starts = oncePerKey<Awaited<ReturnType<typeof deps.spawn>>>(started => 'error' in started)
+  // A press keeps its key until it is answered, so one repeated after a lost connection gets the fork already made.
+  const forks = oncePerKey<Awaited<ReturnType<typeof deps.forkFrom>>>(forked => 'error' in forked)
 
   async function answer(req: Request, who: Visitor): Promise<Response> {
     const { device, from } = who
@@ -221,6 +227,14 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       if (typeof asked === 'string') return refuse(422, asked)
       const started = await starts(body.key, () => deps.spawn(asked.topic, page.operator(), asked.picked))
       return 'error' in started ? refuse(422, started.error) : Response.json(started)
+    }
+    const fork = /^POST \/api\/chats\/([^/]+)\/fork$/.exec(route)
+    if (fork) {
+      const body = await fields(req, 'key', 'message')
+      if (!body) return refuse(400, 'send {"key": "...", "message": "..."}')
+      if (!deps.isThreadId(fork[1]!)) return refuse(404, `${fork[1]} is not a chat`)
+      const forked = await forks(`${fork[1]} ${body.message} ${body.key}`, () => deps.forkFrom(fork[1]!, body.message, page.operator()))
+      return 'error' in forked ? refuse(422, forked.error) : Response.json(forked)
     }
     const interrupt = /^POST \/api\/chats\/([^/]+)\/interrupt$/.exec(route)
     if (interrupt) {

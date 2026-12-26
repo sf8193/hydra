@@ -223,7 +223,7 @@ export type ThreadSessionEntry = SessionEndRecord & {
   model?: string
   label?: SessionLabel
   /** The launch policy the session was born with: the only evidence left once a kill deletes the record (read by resolvePolicy through a revive). */
-  policy?: LaunchPolicy
+  policy?: LaunchPolicy; disallowedTools?: string[]
   /** The kickoff the conversation was born under: the evidence left once a kill deletes the record (read by reviveThread). */
   kickoffHash?: string
   /** The conversation it is the own session of: what a revive carries once a kill deletes the record. */
@@ -257,6 +257,7 @@ export type ThreadMetadata = {
   lastHeard?: number // a message last reached this thread's session, or the thread was made; a start does not move it (app/recover-idle.ts)
   totalMessages: number
   sessionHistory: ThreadSessionEntry[]
+  forkedFrom?: { thread: string; /** When the turn it was cut after ended. */ at: string }
   endedProgress?: EndedProgress; links?: KeptLinks; holds?: Hold[]  // endedProgress: last work for next-session diff; links: its ended sessions' links; holds: active thread holds (shared/holds.ts)
   listenOverride?: boolean
   /** Non-operators the operator has acknowledged in this thread: their messages reach the session here and nowhere else. */
@@ -697,7 +698,7 @@ export class ThreadRegistry {
     anchorMessageId?: string, anchorChannelId?: string, threadUrl?: string, topic: string,
     respawnCount: number, sessionId: string, tmuxName: string,
     originType: 'spawn' | 'fork' | 'handoff' | 'resurrect', originFrom?: string,
-    model?: string, parentChannelId?: string, claudeSessionId?: string, engine: ProviderId, codexThreadId?: string, codexHomeName?: string,
+    model?: string, parentChannelId?: string, disallowedTools?: string[], claudeSessionId?: string, engine: ProviderId, codexThreadId?: string, codexHomeName?: string,
     label: SessionLabel | undefined, policy?: LaunchPolicy, kickoffHash?: string, conversation?: SessionConversation, hydraMade?: boolean, spawnerThreadId?: string, initiator?: string,
     /** The start continues the thread's own session (resume, respawn, revive, handoff, or its lineage's owner spawning into it): it keeps that session's `hydraMade`. */
     continuesThread?: boolean,
@@ -740,7 +741,7 @@ export class ThreadRegistry {
       ...(opts.codexThreadId && { codexThreadId: opts.codexThreadId }),
       ...(opts.codexHomeName && { codexHomeName: opts.codexHomeName }),
       label: opts.label,
-      ...(opts.policy !== undefined && { policy: opts.policy }),
+      ...(opts.policy !== undefined && { policy: opts.policy }), ...(opts.disallowedTools && { disallowedTools: opts.disallowedTools }),
       ...(opts.kickoffHash !== undefined && { kickoffHash: opts.kickoffHash }),
       ...(opts.conversation && { conversation: opts.conversation }),
       ...(opts.spawnerThreadId && { spawnerThreadId: opts.spawnerThreadId }), ...(opts.initiator && { initiator: opts.initiator }),

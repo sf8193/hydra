@@ -43,7 +43,7 @@ export type ChatResponse = {
   /** `key`: the page's, on a message the page sent since the daemon started. */
   messages: (ChatMessage & { key?: string })[]
   /** How the thread's sessions ended, to be shown among the messages by `at`. */
-  notices: { id: string; at: string; text: string }[]
+  notices: { id: string; at: string; text: string; /** The first line of a fork: where it came from. */ fork?: { name: string; thread: string; at: string } }[]
   /** The session whose turn an Interrupt would end now. */
   working?: string
   /**

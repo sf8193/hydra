@@ -173,6 +173,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   const carried = dead && !req.respawnOnly ? recoveryCarry(dead) : undefined
   // A kill deleted the record: the parent comes from the history entry, if that session still has a record (a crashed one keeps its record, and its revive reuses the id).
   const entryParent = !dead && !req.respawnOnly && entry?.parentId && registry.get(entry.parentId) ? entry.parentId : undefined
+  const entryBlocks = !dead && !req.respawnOnly ? entry?.disallowedTools : undefined   // a read_only fork or spawn stays one
   // What the launch policy is read from when no record is left (a kill deleted it): the history entry's. Carried even by `respawn`,
   // which carries no restrictions: a restricted or write-confined thread whose specialist can no longer be resolved refuses, whichever way it is revived.
   const carriedPolicy = dead?.policy ?? entry?.policy
@@ -192,8 +193,8 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
   // parent (the report it owed is armed only with a parent: spawn-stages); `null` is "no parent" (absent would let a legacy record's name-matched parent come back).
   const ownerless = identity.specialist !== undefined ? { parentId: null } : undefined
   const sameCount = req.silent && dead?.respawnCount !== undefined ? { respawnCount: dead.respawnCount } : undefined  // a silent relaunch keeps the count: the title stays
-  const carriedOut = carried || entryParent || carriedPolicy || bornKickoff || ownerless || sameCount
-    ? { ...carried, ...(entryParent && { parentId: entryParent }), ...(carriedPolicy && { policy: carriedPolicy }), ...(bornKickoff && { kickoffHash: bornKickoff }), ...ownerless, ...sameCount, sessionName: lastTmuxName }
+  const carriedOut = carried || entryParent || entryBlocks || carriedPolicy || bornKickoff || ownerless || sameCount
+    ? { ...carried, ...(entryParent && { parentId: entryParent }), ...(entryBlocks && { disallowedTools: entryBlocks }), ...(carriedPolicy && { policy: carriedPolicy }), ...(bornKickoff && { kickoffHash: bornKickoff }), ...ownerless, ...sameCount, sessionName: lastTmuxName }
     : undefined
   // A specialist's kickoff is its definition: a conversation born under another kickoff is not continued under this one. This is the one
   // place that decides it, for every way a specialist's conversation is continued (a fill, resume, respawn, recover, vacant hold). A
