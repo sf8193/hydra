@@ -29,7 +29,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const flat = (list: BoardSession[]): BoardSession[] => list.flatMap(s => [s, ...flat(s.children ?? [])])
   const board = (): HomeBoard => ({
     title: 'Sessions', scoped: false, sessions, more: 3, longIdle: [{ name: 'fern', url: '' }], recent: [],
-    onYou: { needs: [...asked, { session: { sessionId: 'birch', name: 'birch', url: '' }, text: 'birch crashed while you were away', since: 0 }], more: 0, pastDay: 0 }, layout: [], line: {} as HomeBoard['line'],
+    onYou: { needs: [...asked, { session: { sessionId: 'birch', name: 'birch', url: '' }, text: 'birch crashed while you were away', state: true, since: 0 }], more: 0, pastDay: 0 }, layout: [], line: {} as HomeBoard['line'],
     onMe: null, onOthers: null, nested: false, at: 0,
   })
   const threads = new Map([...flat(sessions).map(s => [s.sessionId, `web-${s.name}`] as const), ['birch', 'web-birch']])
@@ -75,6 +75,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const work = new Map<string, Activity[]>()
   /** Every restart asked for. */
   const fixed: string[] = []
+  /** What each message sent was written to: its session, and the questions over it. */
+  const writtenTo: Pick<PostRequest, 'session' | 'asks'>[] = []
   const html = withHydras(await buildPage(), hydras)
   /** POST /_fake/card?thread= opens a decision card; `acts` is every tap that arrived. */
   const cards: Record<string, { id: string; question: string; options: { choice: string; label: string; pick?: true }[] }[]> = {}
@@ -289,7 +291,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (chat && !chat[2]) reads.push(url.pathname)
       if (chat && !chat[2]) return Response.json({ activity: work.get(chat[1]!) ?? [], messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] })
       if (chat) {
-        const { key, text, files = [] } = await req.json() as PostRequest
+        const { key, text, files = [], session, asks } = await req.json() as PostRequest
+        writtenTo.push({ session, asks })
         keys.push(key)
         posts.push({ thread: chat[1]!, text })
         await Bun.sleep(300)
@@ -317,7 +320,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       return res
     },
   })
-  return { acts, posts, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
+  return { acts, posts, writtenTo, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
 }
 
 if (import.meta.main) console.log(`fake hydra on ${(await startFake(Number(process.env.FAKE_PORT ?? 7641))).url}`)

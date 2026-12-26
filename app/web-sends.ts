@@ -37,10 +37,13 @@ export type Lineage = {
 /** Why a message must no longer go, `later` when it can't be told yet, or nothing. `afterWent`: see PostRequest.after. */
 export function overtaken(res: BoardResponse, thread: string, { session, asks }: Pick<PostRequest, 'session' | 'asks'>, { conversationOf, settled }: Lineage, afterWent = false): { why: string } | 'later' | undefined {
   const { board, threads, crashed, starting } = res
-  if (session) {
-    const running = runningIn(res, thread)
-    const was = conversationOf(thread, session)
-    if (!running.some(id => id === session || (was !== undefined && conversationOf(thread, id) === was))) {
+  const running = runningIn(res, thread)
+  const to = typeof session === 'object' ? session.crashed : session
+  // Still down with nobody in its place: this message is what brings it back.
+  const revives = typeof session === 'object' && crashed.includes(to!) && !running.length
+  if (to && !revives) {
+    const was = conversationOf(thread, to)
+    if (!running.some(id => id === to || (was !== undefined && conversationOf(thread, id) === was))) {
       // A resumed session names its conversation only once it connects.
       const coming = running.some(id => starting.includes(id) && conversationOf(thread, id) === undefined)
       return coming || (!running.length && !settled()) ? 'later' : { why: 'the session it was written to has ended' }

@@ -29,7 +29,7 @@ import { apply, finishLoad, kept, waits, settle, startLoad, type Chats, type Out
 import { deviceKey, useStored } from './stored.js'
 import { Switch, type Facts } from './switch.js'
 import { Turn } from './turn.js'
-import { everyRow, rows, runningIn, statusOf, waiting, type Row, type Waiting } from './tree.js'
+import { everyRow, rows, statusOf, waiting, writtenTo, type Row, type Waiting } from './tree.js'
 
 /** How long a restart is waited for before it is called unconfirmed. */
 const RESTART_MS = 120_000
@@ -354,7 +354,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     // Behind what of this chat has not arrived yet, so they arrive in the order written.
     const behind = !command && mustWait(outbox, to)
     const before = asks && outbox.findLast(o => o.thread === to && o.state !== 'failed' && sameAsks(o, asks))
-    const out: Outgoing = { key: newKey(), thread: to, text, state: behind ? 'waiting' : 'sending', asks, command, files, after: before?.key, session: data && runningIn(data, to).at(-1) }
+    const out: Outgoing = { key: newKey(), thread: to, text, state: behind ? 'waiting' : 'sending', asks, command, files, after: before?.key, session: data && writtenTo(data, to) }
     setOutbox(all => [...all, out])
     if (!behind) void post(out)
   }

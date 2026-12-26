@@ -1,8 +1,10 @@
 // A chat's files over HTTP. The browser never names a path: it names a message of the chat and which of its files.
 
 import { filesOf } from '../infra/web-files.js'
-import type { PostRequest } from '../shared/web-api.js'
+import type { PostRequest, WrittenTo } from '../shared/web-api.js'
 import { imageType, MAX_FILES } from '../shared/web-files.js'
+
+const isWrittenTo = (v: unknown): v is WrittenTo => typeof v === 'string' || typeof (v as { crashed?: unknown } | null)?.crashed === 'string'
 
 /** A page's message, or undefined for anything else: words, files, or both. */
 export async function postRequest(req: Request): Promise<PostRequest & { files: string[] } | undefined> {
@@ -10,7 +12,7 @@ export async function postRequest(req: Request): Promise<PostRequest & { files: 
   const { key, text, files = [], session, asks, after } = body ?? {}
   if (typeof key !== 'string' || !key.trim() || typeof text !== 'string') return undefined
   if (!Array.isArray(files) || files.length > MAX_FILES || !files.every(f => typeof f === 'string')) return undefined
-  if (session !== undefined && typeof session !== 'string' || after !== undefined && typeof after !== 'string') return undefined
+  if (session !== undefined && !isWrittenTo(session) || after !== undefined && typeof after !== 'string') return undefined
   if (asks !== undefined && !(Array.isArray(asks) && asks.every(a => typeof a === 'string'))) return undefined
   return text.trim() || files.length ? { key, text, files, session, asks, after } : undefined
 }

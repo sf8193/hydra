@@ -246,6 +246,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   // ponytail: in memory, so a restart shows a queued one only once it is delivered.
   const posted = new Map<string, Map<string, ChatMessage>>()
   const pendingIn = (thread: string) => posted.get(thread) ?? posted.set(thread, new Map()).get(thread)!
+  /** The session each crashed one's chat got from the first message written to it: the rest are for that one, started afresh or not. */
+  const broughtBack = new Map<string, string>()
   /** The page's key for each message it sent, by the message's id. */
   const keys = new Map<string, string>()
   /** The one way a chat is put together: for the page, a session's `fetch_messages` and Decisions. */
@@ -400,12 +402,16 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   async function deliver(thread: string, key: string, text: string, ids: readonly string[], written: Pick<PostRequest, 'session' | 'asks' | 'after'>): Promise<{ id: string } | { refused: string } | 'later'> {
     try {
       if (!deps.takes(thread, page.operator())) return { refused: unheard }
-      const stale = written.session || written.asks?.length
-        ? overtaken(await deps.board(), thread, written, deps, done.get(`${thread} ${written.after}`) !== undefined) : undefined
+      const crashed = typeof written.session === 'object' ? written.session.crashed : undefined
+      const session = crashed === undefined ? written.session : broughtBack.get(crashed) ?? written.session
+      const stale = session || written.asks?.length
+        ? overtaken(await deps.board(), thread, { ...written, session }, deps, done.get(`${thread} ${written.after}`) !== undefined) : undefined
       if (stale) return stale === 'later' ? stale : { refused: stale.why }
       if (!areWaiting(ids)) return { refused: `a file is no longer here: it was sent already, or attached over ${KEEP_DAYS} days ago` }
       const refused = await deps.revive(thread, page.operator(), text)
       if (refused !== undefined) return { refused }
+      const now = registry.getByThread(thread)
+      if (crashed !== undefined && now && now !== crashed && !broughtBack.has(crashed)) broughtBack.set(crashed, now)
       const id = page.post(thread, text, key, ids)
       // Before the next of this chat is checked, which may name it.
       done.put(`${thread} ${key}`, id)

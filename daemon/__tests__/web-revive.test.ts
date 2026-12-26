@@ -213,3 +213,21 @@ test('a message written to a Codex session still goes once the session is resume
   // Another conversation is still another session.
   expect((await post('never-here')).status).toBe(409)
 })
+
+// Guards: the second of two messages to a crashed session refused, because the first could only start it afresh; or one of them reaching a later session.
+test('every message written to a crashed session follows the first, and none goes on to a session after that', async () => {
+  const thread = seed(), old = `old-${n}`
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+  web.onMessage(async () => {})
+  const board = async () => { const id = registry.getByThread(thread)!; return { board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: null }, threads: { [id]: thread }, own: [id], crashed: id === old ? [old] : [], starting: [], mainThread: 'web-main' } as never }
+  const server = startWebServer(web.page, 0, '', { ...liveDeps, board, settled: () => true, takes: () => true, isThreadId: () => true })
+  stops.push(server.stop)
+  const post = (key: string) => fetch(`http://127.0.0.1:${server.port}/api/chats/${thread}/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, text: key, session: { crashed: old } }) })
+  // A command starts nothing by being sent.
+  expect((await post('respawn')).status).toBe(200)
+  expect((await post('one')).status).toBe(200)
+  expect(registry.getByThread(thread)).not.toBe(old)
+  expect((await post('two')).status).toBe(200)
+  occupant(thread, 'someone-else', 'alive')
+  expect((await post('three')).status).toBe(409)
+})

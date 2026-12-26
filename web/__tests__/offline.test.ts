@@ -5,10 +5,11 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { overtaken, sentOnce } from '../../app/web-sends.js'
 import { withMain } from '../../app/main-down.js'
+import { DEFAULT_SESSION_CHANNEL } from '../../infra/config.js'
 import { onYouOf } from '../../shared/home-board.js'
 import type { BoardResponse } from '../../shared/web-api.js'
 import { merged, mustWait } from '../offline.js'
-import { waiting } from '../tree.js'
+import { waiting, writtenTo } from '../tree.js'
 import type { Outgoing } from '../store.js'
 
 const board = (asks: string[], crashed: string[] = []) => ({
@@ -47,6 +48,23 @@ test('a message to a crashed or stuck session still goes once it is restarted, a
   expect(answers(made({ silentSince: 0 }, 'needs_you'))).toEqual([])
   expect(answers(withMain(board([]), 1))).toEqual([])
   expect(answers(board(['ship it?']))).toEqual(['ship it?'])
+  // With no needs listed the row's own state stands in, which is no question either.
+  const row = { sessionId: 's1', name: 'acorn', holds: true, status: { state: 'working' } }
+  expect(answers({ ...board([]), board: { ...board([]).board, sessions: [row] } } as unknown as BoardResponse)).toEqual([])
+})
+
+// Guards: what was typed to a crashed session landing in another conversation that runs in its chat by then.
+test('a message to a crashed session goes while it is down and once it is back, and to no other', () => {
+  const session = writtenTo(board([], ['s1']), 'web-1')
+  expect(session).toEqual({ crashed: 's1' })
+  expect(why(board([], ['s1']), 'web-1', { session }, lineage())).toBeUndefined()
+  const now = (id: string, crashed: string[] = []) => ({ ...board([], crashed), own: [...crashed, id], threads: { s1: 'web-1', [id]: 'web-1' } })
+  expect(why(now('before-reboot'), 'web-1', { session }, lineage())).toBeUndefined()
+  expect(why(now('before-the-handoff'), 'web-1', { session }, lineage())).toContain('ended')
+  expect(why(now('before-the-handoff', ['s1']), 'web-1', { session }, lineage())).toContain('ended')
+  // A running one is written to by its id; main comes back as no session the board can name, so its messages carry none.
+  expect(writtenTo(board([]), 'web-1')).toBe('s1')
+  expect(writtenTo(withMain({ ...board([]), mainThread: DEFAULT_SESSION_CHANNEL }, 1), DEFAULT_SESSION_CHANNEL)).toBeUndefined()
 })
 
 // Guards: a reboot turning every held message into "session ended".

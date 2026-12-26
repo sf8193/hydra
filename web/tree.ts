@@ -1,6 +1,7 @@
 // The board's sessions as the rows of the tree. Pure.
 
 import type { BoardNeed, BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
+import type { BoardResponse, WrittenTo } from '../shared/web-api.js'
 
 export type Mark = 'working' | 'you' | 'stuck' | 'others'
 export type Row = {
@@ -117,6 +118,12 @@ export function waiting(board: HomeBoard, starting = NONE, crashed = NONE): Wait
 /** The sessions running in a chat: a crashed one is not. */
 export const runningIn = (board: { own: readonly string[]; threads: Record<string, string>; crashed: readonly string[] }, thread: string): string[] =>
   board.own.filter(id => board.threads[id] === thread && !board.crashed.includes(id))
+
+/** Which session a message typed in a chat now is for. Main has none to name: what waits for it goes to whichever main is back. */
+export function writtenTo(board: BoardResponse, thread: string): WrittenTo | undefined {
+  const crashed = thread === board.mainThread ? undefined : board.own.findLast(id => board.threads[id] === thread && board.crashed.includes(id))
+  return runningIn(board, thread).at(-1) ?? (crashed === undefined ? undefined : { crashed })
+}
 
 /** The status a restart would be asked from, if the session still has one. */
 export const statusOf = (board: HomeBoard, crashed: readonly string[], id: string): string | undefined =>
