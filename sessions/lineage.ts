@@ -2,8 +2,9 @@
 // while the child lived (destroy it) its spawner keeps after the child ends. Two acts read it: destroying an ended thread
 // (destroy.ts endedDestroyRefusal) and spawning a new session into one (doSpawnSession).
 
-import { isParentOf, registry, threadRegistry, type SessionInfo } from './registry.js'
+import { authorityId, isParentOf, registry, threadRegistry, type SessionInfo } from './registry.js'
 import { continueSession, isProtocolParticipant } from './protocol-registry.js'
+import { isRestrictedSession, isWriteConfinedSession } from './tool-surface.js'
 
 /**
  * Whether `callerSessionId` owns the lineage of `threadId`: it owns the thread of the session that spawned the thread's last session (the
@@ -36,6 +37,55 @@ export function spawnIntoRefusal(askedBy: string | null, threadId: string, live:
     ? ' This caller runs in a hydra session but showed no valid session token, so it is treated as a session that spawned nothing.'
     : ''
   return `cannot spawn into thread ${threadId} — its session (${last}) has ended, and only the session that spawned it (or its handoff successor), the operator or main may start a new one there.${who} Nothing was started; spawn into a channel to get a new thread.`
+}
+
+/** Every session's parent by authority, ended ones (as their history entry closed) and live ones. */
+export function parentsOf(): Map<string, string | null> {
+  const parentOf = new Map<string, string | null>()
+  for (const t of threadRegistry.values()) for (const h of t.sessionHistory) if (h.endedAt !== undefined) parentOf.set(h.sessionId, h.parentId ?? null)
+  for (const s of registry.values()) parentOf.set(s.sessionId, authorityId(s))
+  return parentOf
+}
+
+/** Whether `caller` may act across threads: a live thread owner that is not a protocol participant, restricted, or write-confined. */
+export const canCrossThread = (caller: SessionInfo): boolean =>
+  caller.sessionType === 'thread_owner'
+  && !isProtocolParticipant(caller.sessionId)
+  && !isRestrictedSession(caller.sessionId)
+  && !isWriteConfinedSession(caller.sessionId)
+
+/**
+ * Whether `caller` is strictly above `targetThreadId` by `parentsOf()` authority alone (live occupant or latest
+ * ended history entry). `repointChildren` moves `parentId` on live and ended children on handoff and recovery, so an
+ * unrelated session spawned into an ended parent's thread never inherits authority over the old parent's lineage.
+ */
+export function isAboveThreadByParent(caller: SessionInfo, targetThreadId: string): boolean {
+  if (!canCrossThread(caller)) return false
+  const parentOf = parentsOf()
+  const startId = registry.getByThread(targetThreadId) ?? threadRegistry.get(targetThreadId)?.sessionHistory.at(-1)?.sessionId
+  if (!startId) return false
+  const seen = new Set<string>()
+  for (let at: string | null | undefined = parentOf.get(startId); at && !seen.has(at); at = parentOf.get(at)) {
+    if (at === caller.sessionId) return true
+    seen.add(at)
+  }
+  return false
+}
+
+/**
+ * Whether `caller` is above `targetThreadId` by authority (at any depth, live or ended):
+ * walks `parentsOf()` from the thread's live occupant or latest history entry, and also follows `spawnerThreadId`
+ * lineage so a parent that handed off keeps authority over its ended children's threads.
+ */
+export function isAboveThread(caller: SessionInfo, targetThreadId: string): boolean {
+  if (!canCrossThread(caller)) return false
+  if (ownsLineage(caller.sessionId, targetThreadId) || isAboveThreadByParent(caller, targetThreadId)) return true
+  const seenThreads = new Set<string>([targetThreadId])
+  for (let tid = threadRegistry.get(targetThreadId)?.sessionHistory.at(-1)?.spawnerThreadId; tid && !seenThreads.has(tid); tid = threadRegistry.get(tid)?.sessionHistory.at(-1)?.spawnerThreadId) {
+    seenThreads.add(tid)
+    if (registry.getByThread(tid) === caller.sessionId) return true
+  }
+  return false
 }
 
 /**

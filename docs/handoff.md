@@ -28,7 +28,11 @@ The lines live in `shared/context-lines.ts`.
 
 ## Automatic handoff
 
-Off by default. Set in the state dir's `.env` (a change takes a restart); a percent is a whole number 1 to 99. Only a session owner with a connected bridge, no protocol run and no pending permission is asked, and a request unanswered after 3 minutes is repeated once.
+Off by default. Set in the state dir's `.env` (a change takes a restart; `.env` wins over stale values inherited from a session or tmux's global environment, and a one-off like `AUTO_X=1 hydra restart` has no effect because the variable is dropped on launch — edit `.env` instead); a percent is a whole number 1 to 99. Only a session owner with a connected bridge, no protocol run and no pending permission is asked, and a request unanswered after 3 minutes is repeated once.
+
+A session whose own progress is complete (every phase track is `complete`, `needs_you` is empty, it owes no report, and no message from a person or another session has reached it since that progress was set) is skipped by the converge nudge and automatic letter handoffs so hydra does not spawn an idle successor. Once its phase moves off `complete` or a new message from a person or another session reaches it (even if it only replies with `progress: null`), all three apply again on the next poll until it marks itself complete again; hydra's own notices (PR watches, bindings, reactions) do not re-arm a complete session. Automatic handoff asks and converge nudges also tell a finished session to set `phase` `"complete"` and stop rather than write a letter, and the 3-minute retry skips a session that does. Specialists on `handoff_protocol = "kill_and_respawn"` still restart fresh at their line (they are standing roles with no letter ceremony), and an operator-typed `handoff` always goes ahead.
+
+Per-climb markers for the converge nudge and automatic handoffs are stored on the session record, so a daemon restart or crash resume does not re-nudge or re-ask a session already past a line; falling below a line (compaction or `/clear`) re-arms it.
 
 - `AUTO_CONVERGE_PCT=<percent>`: at that context a session is told once to finish or park side work and write down what it learned. It is told again after its context drops below the line and climbs back.
 - `AUTO_HANDOFF_FULL=1` (line `AUTO_HANDOFF_FULL_PCT`, default 85) asks an idle session to hand off exactly as if `handoff` had been typed. One specialist can set its own line with `handoff_at_pct`, applied within 5 minutes of a `hydra.toml` edit.
@@ -50,3 +54,15 @@ Both hooks run with a session's name and id but not its token, so `hydra kill` a
 #!/bin/sh
 grep -q '^#* *Next action' "$1" || { echo "letter has no Next action heading"; exit 1; }
 ```
+
+## Handoff log
+
+Every handoff (manual, automatic full/cache, `kill_and_respawn`, self-initiated, and `main`) leaves one JSON line in `<STATE_DIR>/handoffs.jsonl`, updated atomically across transitions so a daemon restart between the ask and the `handoff` tool call continues the same record. A daemon restart after `startedAt` leaves the record `in_progress`.
+
+Fields: `{ id, session, sessionId, threadId, engine, protocol, trigger, contextPct, askedAt, startedAt, finishedAt, outcome, refusals: [{ at, kind, reason }], error }`.
+
+- `trigger`: `manual`, `auto-full`, `auto-cache`, or `self`.
+- `outcome`: `pending`, `in_progress`, `completed`, `failed`, `abandoned`, or `superseded`.
+- **What to measure:** writing the letter and running reviews happen before the `handoff` tool call, so `startedAt` to `finishedAt` measures only the kill and successor spawn. Compare `askedAt` to `startedAt`; self-started handoffs (`trigger: "self"`, `askedAt: null`) are left out of that comparison.
+- **Unfinished handoffs:** an unanswered manual ask stays `pending` until it is used, `superseded` by a newer ask, or `abandoned` when the session ends. An automatic ask is also marked `abandoned` when the session marks itself complete or its context falls below the line. A handoff refused before anything ended (`HandoffNotStarted`, `NotReplaced`) is marked `failed`.
+- **Content:** hydra adds no message text, handoff note, or letter text of its own, and keeps up to the last 300 characters of the pre-handoff hook's own output on a refusal (so a hook that prints letter text would put that tail in the log).

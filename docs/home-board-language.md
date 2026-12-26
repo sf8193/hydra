@@ -100,6 +100,27 @@ A session's own turn takes an act too: `act` beside `next` in `reply`'s `progres
 
 A turn that a fact hydra holds decides (a status, an owed reply, an unanswered question) has its own next and no act. A turn of "you" with no act draws a warning in the result, as an item does, and one with an act draws no warning that `next` does not start with a verb. A stored turn from before has no act and draws as before; a pair this build does not know draws as no act.
 
+### Holds
+
+A hold records "do not do X until Y" on a thread (`ThreadMetadata.holds` in `threads.json`):
+
+| Field | Meaning | Type | Bound | Example |
+|---|---|---|---|---|
+| `dont` | What not to do, in plain words. Prose for people and sessions — hydra does not enforce or block tool calls on it. | string | required, 200 chars | `don't deploy the new certs` |
+| `until` | The reported fact or condition that lifts the hold. | string | required, 200 chars | `the bank grants the role` |
+| `by` | Who lifts it: `"you"` (the operator), `"me"` (this session), or `{ external: "<name>" }`. | enum or object | required; `external` 40 chars | `{ external: "the bank" }` |
+| `key` | Optional case or ticket key to attach the hold under on the board. | string | optional, 40 chars | `CERT-42` |
+
+Holds are **owned by the thread**, never by a step, and have **no replacement field and no `null` clear**:
+
+- **Set & lift:** pass optional deltas `add_holds: [{ dont, until, by, key? }]` and `lift_holds: [{ id, reason }]` inside `progress` (in `reply`, `set_progress`, or `hydra progress <platform>`). Omitting them, sending `progress: null` or `overview: null`, rewriting `overview.items`, or removing a case never drops a hold.
+- **Same `(key, dont)` sent again:** identical `until` and `by` is a no-op (keeps the same `id`, logs nothing); a different `until` or `by` updates the hold in place keeping its `id` and logs a new `set`.
+- **Bounds and refusals:** at most 12 active holds per thread (refused with the full list of active holds and their `id`s so the session can lift one). Text past its bound (`dont`, `until`, `reason` over 200 characters; `key` or `by.external` over 40) is refused with its length, never cut. An unknown or inaccessible `id` in `lift_holds` refuses the whole batch and lists this thread's active holds (with the same answer for real and fake ids where the caller has no authority). Only a `thread_owner` may change holds (`thread_guest` is refused; `main` cannot lift holds). If the progress itself is refused (for example missing `holder`), the error says explicitly that holds were NOT set/lifted; if a hold batch is refused when both `add_holds` and `lift_holds` were sent, both halves are named as not applied; if only `overview` is refused after holds applied, the refusal names the applied hold ids.
+- **Persistence and start context:** holds survive handoffs, respawns, crash recovery, revives, resumes, and `/clear` (when a session restarts in a new thread because its old thread is gone, its holds move to the new thread with a log line). The session's first start context names its active holds (`id`, `key`, `dont`, `until`, `by` as `"the operator"` or `"this thread's session"`) with no extra turn; after `/clear` or a silent resume, active holds ride in a separate labelled `active_holds` metadata field outside the operator's message body (tracked per conversation so bridge reconnects do not repeat them). Killing a session without destroying its thread keeps its holds active and notes them in the kill result.
+- **Ended threads and ancestor lifting:** active holds on an ended thread stay visible on the Home board in the `🛑 Holds` block, linked to the thread, until lifted or the thread is destroyed. Either the thread's own session or any unrestricted session above that thread by authority (live or ended) can lift them via `lift_holds` (`list_sessions(include_ended: true)` and `hydra list --ended --json` expose ended threads' active holds and `id`s). Destroying the thread (or deleting it in the chat app) drops its holds and logs a `lift` with `reason: "thread destroyed"`.
+- **On the board:** when a thread has no holds, both normal and small boards render identically to before. Active holds draw once per board (never repeated under multiple steps of the same case), shortened (`dont` to 80 chars, `until` to 60 chars), at most 3 per case followed by `and N more holds` linked to the thread, as `🛑 <dont> · until <until> (<by>)` (with `"me"` rendered as the owning session's name); holds that have no matching item or live on an ended thread appear in a `🛑 Holds · N` block. An operator ask is never dropped to make room for a hold.
+- **History:** every set and lift appends a self-contained line to `<state dir>/progress/YYYY-MM-DD.jsonl` (`hydra progress-log`; `--holder` matches `by` too, and unkeyed builder holds stamp `for: [{ session, key }]`).
+
 ## The overview
 
 What a session says about the work it carries, and how hydra draws it.

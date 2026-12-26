@@ -2,7 +2,6 @@ import { helpText } from '../../shared/chat-help.js'
 import { readFileSync, writeFileSync, unlinkSync, existsSync } from 'fs'
 import { join } from 'path'
 import { execFile, execSync } from 'child_process'
-import { homedir } from 'os'
 import { gateway, STATE_DIR, PLATFORM } from '../../infra/config.js'
 import { registry } from '../../sessions/registry.js'
 import { emojiOfName } from '../../sessions/anchor-state.js'
@@ -177,20 +176,19 @@ export async function handleKillIntercept(msg: InboundMessage, name: string): Pr
 }
 
 const HYDRA_CLI = join(import.meta.dir, '..', '..', 'cli', 'hydra.ts')
-const restartEnv = () => ({ ...process.env, PATH: `${homedir()}/.asdf/shims:${homedir()}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin` })
 
 /**
  * Why a restart would be refused, or undefined. The background `hydra restart` would say so only to /dev/null, so the build on disk
  * is asked first (a daemon that was running before a pull has the old build's checks in memory), without blocking while `bun` starts.
  */
 export const restartRefusal = (force = false): Promise<string | undefined> => new Promise(resolve => {
-  execFile('bun', [HYDRA_CLI, 'restart', PLATFORM, '--dry-run', ...(force ? ['--force'] : [])], { timeout: 30_000, env: restartEnv() },
+  execFile('bun', [HYDRA_CLI, 'restart', PLATFORM, '--dry-run', ...(force ? ['--force'] : [])], { timeout: 30_000, env: process.env },
     (err, _out, stderr) => resolve(err ? (String(stderr).trim() || err.message).slice(0, 1500) : undefined))
 })
 
-/** Starts `hydra restart` on its own, so it outlives this daemon. Throws when it could not be started. */
+/** Starts `hydra restart` on its own, so it outlives this daemon, with this daemon's environment. Throws when it could not be started. */
 export function restartInBackground(flags = ''): void {
-  execSync(`nohup bun "${HYDRA_CLI}" restart ${PLATFORM}${flags} > /dev/null 2>&1 &`, { stdio: 'pipe', timeout: 10_000, killSignal: 'SIGKILL', shell: '/bin/bash', env: restartEnv() })
+  execSync(`nohup bun "${HYDRA_CLI}" restart ${PLATFORM}${flags} > /dev/null 2>&1 &`, { stdio: 'pipe', timeout: 10_000, killSignal: 'SIGKILL', shell: '/bin/bash', env: process.env })
 }
 
 export async function handleRestartIntercept(msg: InboundMessage): Promise<void> {

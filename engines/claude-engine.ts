@@ -545,6 +545,11 @@ export class ClaudeEngine implements EngineAdapter {
     return hosts.of(info).view().liveness(info.tmuxName)
   }
 
+  /** Live Claude session id from the status file (changes immediately on `/clear`, before the stored record catches up). */
+  currentConversationId(info: SessionInfo): string | undefined {
+    return this.conversationNow(info)
+  }
+
   async peek(info: ClaudeSubject, lines: number = 50): Promise<string> {
     try {
       return (await hosts.of(info).screen({ tmuxName: info.tmuxName }, { lines })).trimEnd()

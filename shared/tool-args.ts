@@ -7,7 +7,7 @@ import type { OverviewHolder, ProgressOverview } from './home-board.js'
 /** What a posted reply's result says when its progress was refused: the session keeps the one it had. */
 export const PROGRESS_IGNORED = 'progress ignored:'
 /** A reply's progress, as the schema asks for it; app/progress.ts's parseProgress checks what the model really sent. */
-export type ReplyProgress = { in_flight: string; next: string; needs_you: string[]; holder: OverviewHolder; next_url?: string; /** One of ACTS' pairs, read by readAct: anything else refuses the progress. */ act?: unknown; /** Where the case stands (shared/phases.ts): one phase or a list of two (one per track); anything else refuses the progress. */ phase?: unknown; /** ISO 8601 timestamp for when the session checks again. */ wait_until?: unknown; /** What the session is doing meanwhile (≤200 chars). */ meanwhile?: unknown; overview?: Omit<ProgressOverview, 'at'> | null }
+export type ReplyProgress = { in_flight: string; next: string; needs_you: string[]; holder: OverviewHolder; next_url?: string; /** One of ACTS' pairs, read by readAct: anything else refuses the progress. */ act?: unknown; /** Where the case stands (shared/phases.ts): one phase or a list of two (one per track); anything else refuses the progress. */ phase?: unknown; /** ISO 8601 timestamp for when the session checks again. */ wait_until?: unknown; /** What the session is doing meanwhile (≤200 chars). */ meanwhile?: unknown; overview?: Omit<ProgressOverview, 'at'> | null; /** Explicit delta: add or update holds on this thread without replacing existing ones. */ add_holds?: unknown; /** Explicit delta: lift active holds by id with a required reason. */ lift_holds?: unknown }
 
 // ---------------------------------------------------------------------------
 // Per-tool argument types (one entry for every ToolName)
@@ -197,6 +197,7 @@ export type ToolArgsMap = {
   }
   unbind_conversation: {
     conversation?: unknown
+    why?: unknown
   }
   list_watches: {
     all?: boolean
@@ -441,6 +442,7 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
   },
   unbind_conversation: {
     conversation: 'unknown',
+    why: 'unknown',
   },
   list_watches: {
     all: 'boolean',

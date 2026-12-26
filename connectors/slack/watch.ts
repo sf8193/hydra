@@ -11,7 +11,7 @@ import { isLive, isSessionThread } from '../../routing/route.js'
 import { spelledBare } from '../../shared/target-kind.js'
 import { BOUND_BY, type BoundBy, type SlackActions, SLACK_LIMITS, type ConversationEntry, type ConversationDeps, type BindingEvent, type Removal, type SlackMessageEvent, type SlackReactionEvent, type HandleOutcome, type ReactionOutcome, type LateOwed, type ConversationStats } from './conversation-types.js'
 import { isDm, placeName, routedChannels, hearsDms, cantRead, channelInSlack, listenerOf, operatorReaders } from './places.js'
-import { cmpTs, keyOf, markSeen, watchKey, oneOff, noteTalk } from './entries.js'
+import { clearWaitIfDone, cmpTs, hasOwed, keyOf, markSeen, owedEditCount, watchKey, oneOff, noteTalk } from './entries.js'
 import { Notices } from './notices.js'
 import { Delivery } from './delivery.js'
 import { Intake } from './intake.js'
@@ -175,7 +175,11 @@ export class ConversationTable {
     const out: LateOwed[] = []
     try {
       for (const [key, e] of this.entries) {
-        const oldest = e.owed?.length ? [...e.owed].sort(cmpTs)[0] : undefined
+        // Count unique message ts so one message owed both as original and as edit counts once.
+        const byTs = new Map<string, string>()
+        for (const ts of e.owed ?? []) byTs.set(ts, ts)
+        for (const [ts, editedTs] of Object.entries(e.owedEdits ?? {})) if (!byTs.has(ts)) byTs.set(ts, editedTs)
+        const oldest = byTs.size ? [...byTs.values()].sort(cmpTs)[0] : undefined
         if (!oldest) continue
         const ageMs = now - parseFloat(oldest) * 1000
         if (ageMs < olderThanMs) continue
@@ -186,12 +190,20 @@ export class ConversationTable {
           : e.specialist && !isLive(h, e.specialist) ? `its specialist ${e.specialist} is not declared in hydra.toml: declare it, or bind the conversation elsewhere`
           : this.delivery.failureOf(key) !== undefined ? `delivery failing: ${this.delivery.failureOf(key)}`
           : 'not delivered yet and no failure recorded: the next catch-up pass replays it';
-        out.push({ conversation: conversationId(e), ...(e.specialist && { to: spelledBare(e.specialist) }), count: e.owed!.length, oldestAgeMin: Math.round(ageMs / 60_000), cause })
+        out.push({ conversation: conversationId(e), ...(e.specialist && { to: spelledBare(e.specialist) }), count: byTs.size, oldestAgeMin: Math.round(ageMs / 60_000), cause })
       }
     } catch (err) { this.deps.log(`daemon: slack connector: listing late owed messages failed: ${err}\n`) }
     return out.sort((a, b) => b.oldestAgeMin - a.oldestAgeMin)
   }
   get(channel: string, threadTs: string, app?: string): ConversationEntry | undefined { return this.entries.get(watchKey(app, channel, threadTs)) }
+  /** How many of this conversation's owed messages are actively inside a send RPC right now (not merely queued). */
+  sendingCount(channel: string, threadTs: string, app?: string): number {
+    const key = watchKey(app, channel, threadTs)
+    const entry = this.entries.get(key)
+    const sending = this.delivery.sendingOf(key)
+    if (!entry?.owed?.length || !sending?.size) return 0
+    return entry.owed.filter(ts => sending.has(ts)).length
+  }
 
   /**
    * Whether this Slack thread is a hydra session's own (on the Slack gateway, a thread hydra itself talks in). No new conversation may be bound to it,
@@ -260,7 +272,7 @@ export class ConversationTable {
     const victims = held.filter(e => {
       const key = keyOf(e)
       return !e.boundBy && (!onlyAmbient || !!e.ambient)
-        && !e.owed?.length && e.waitingSince === undefined && !this.delivery.isBusy(key) && now - e.lastEventAt >= EVICT_QUIET_MS
+        && !e.owed?.length && !owedEditCount(e) && e.waitingSince === undefined && !this.delivery.isBusy(key) && now - e.lastEventAt >= EVICT_QUIET_MS
         && !(e.unansweredAt !== undefined && now - e.unansweredAt < REPLY_WAIT_MS)
     }).sort((a, b) => a.lastEventAt - b.lastEventAt).slice(0, n)
     if (victims.length < n) return false
@@ -351,7 +363,9 @@ export class ConversationTable {
     this.delivery.cancel(key)
     const entry = this.entries.get(key)
     if (!entry) return false
-    if (entry.owed?.length) this.notices.drop('unbound', entry, entry.owed, 'its conversation was unbound before they were delivered', !quiet)
+    const sending = this.delivery.sendingOf(key)
+    const dropped = [...new Set([...(entry.owed?.filter(ts => !sending?.has(ts)) ?? []), ...Object.keys(entry.owedEdits ?? {})])]
+    if (dropped.length) this.notices.drop('unbound', entry, dropped, 'its conversation was unbound before they were delivered', !quiet)
     this.remove(entry, who)
     this.persist()
     return true
@@ -384,20 +398,34 @@ export class ConversationTable {
       const ambientCutoff = now - Math.min(idle, AMBIENT_IDLE_MS)
       // A session thread nobody has been in for VACANT_RELEASE_MS lets go of its conversations, and what they owed.
       if (vacancy && e.vacantSince !== undefined && e.specialist && isSessionThread(e.specialist) && now - e.vacantSince >= VACANT_RELEASE_MS && !this.delivery.hasPending(key)) {
-        note(e, 'vacant', idle, e.owed?.length ?? 0)
+        note(e, 'vacant', idle, new Set([...(e.owed ?? []), ...Object.keys(e.owedEdits ?? {})]).size)
         this.unwatch(e.channel, e.threadTs, e.app, true, { by: HYDRA_ACTOR, reason: 'vacant' })
         n++
         continue
       }
-      // An entry still owed messages is not idle: its owed ts expire first (and are alerted), then it goes.
-      if (e.lastEventAt < (e.ambient ? ambientCutoff : cutoff) && !this.delivery.hasPending(key) && !e.owed?.length) { note(e, 'idle', idle, 0); this.remove(e, { by: HYDRA_ACTOR, reason: 'idle' }); n++; continue }
+      // Owed edits are bounded strictly by 24h (`OWED_MAX_AGE_S`) or `deliver_edits = false`, independent of `waitingSince`.
+      if (e.owedEdits && cfg?.hydra.slackDeliverEdits === false) this.delivery.clearAllOwedEdits(e)
+      if (e.owedEdits) {
+        const expired = Object.entries(e.owedEdits).filter(([ts, editedTs]) => cmpTs(editedTs, owedFloor) < 0 && !this.delivery.pendingHasEdit(key, ts)).map(([ts]) => ts)
+        if (expired.length) {
+          this.deps.log(`daemon: slack connector: dropped ${expired.length} expired Slack edit${expired.length === 1 ? '' : 's'} in ${key} (ts ${expired.join(', ')}): still undelivered after ${OWED_MAX_AGE_S / 3600}h\n`)
+          for (const ts of expired) delete e.owedEdits[ts]
+          if (!Object.keys(e.owedEdits).length) delete e.owedEdits
+          this.persist()
+        }
+      }
+      // An entry still owed messages or edits is not idle: its owed items expire first (and are alerted), then it goes.
+      if (e.lastEventAt < (e.ambient ? ambientCutoff : cutoff) && !this.delivery.hasPending(key) && !e.owed?.length && !owedEditCount(e)) { note(e, 'idle', idle, 0); this.remove(e, { by: HYDRA_ACTOR, reason: 'idle' }); n++; continue }
       // Owed to a specialist hydra.toml no longer declares, at a place catch-up no longer reads: no replay will come to
       // route it anew, so it is lost now, not a day from now. (Where catch-up still reads, the replay routes it as its
       // sender: delivered anew, or dropped then.) Not while a batch for it waits in the window: that delivery decides.
-      if (e.owed?.length && cfg && e.specialist && !isLive(cfg.hydra, e.specialist) && !this.delivery.hasPending(key)
+      if (hasOwed(e) && cfg && e.specialist && !isLive(cfg.hydra, e.specialist) && !this.delivery.hasPending(key)
         && (isDm(e.channel) ? !hearsDms(cfg) : !routedChannels(cfg).includes(e.channel))) {
-        this.notices.drop('unrouted', e, e.owed, 'it was accepted, but its specialist is gone and no specialist hears this place now')
+        const lost = [...new Set([...(e.owed ?? []), ...Object.keys(e.owedEdits ?? {})])]
+        this.notices.drop('unrouted', e, lost, 'it was accepted, but its specialist is gone and no specialist hears this place now')
         delete e.owed
+        delete e.owedEdits
+        clearWaitIfDone(e)
         this.persist()
         continue
       }
@@ -414,11 +442,12 @@ export class ConversationTable {
         if (kept.length !== e.owed.length) {
           this.notices.drop('expired', e, e.owed.filter(ts => !kept.includes(ts)), `still undelivered after ${OWED_MAX_AGE_S / 3600}h`)
           if (kept.length) e.owed = kept; else delete e.owed
+          clearWaitIfDone(e)
           this.persist()
         }
       }
     }
-    this.delivery.pruneFailures(k => !!this.entries.get(k)?.owed?.length)
+    this.delivery.pruneFailures(k => { const e = this.entries.get(k); return !!(e && hasOwed(e)) })
     if (n) this.persist()
     for (const g of letGo.values()) {
       const list = g.names.join(', ')
@@ -461,6 +490,38 @@ export class ConversationTable {
     return this.list().filter(e => e.owed?.length && (app === undefined || appOfEntry(e) === app)).sort((a, b) => order(a) - order(b)).map(e => ({ channel: e.channel, threadTs: e.threadTs, fromTs: e.owed![0] }))
   }
 
+  /**
+   * Live edits whose delivery failed or was interrupted before settling: each retries by reading that single message `ts` only.
+   * When `deliver_edits = false`, clears any owed edits and returns none.
+   */
+  owedEditHints(app?: string): { channel: string; threadTs: string; ts: string; editedTs: string }[] {
+    const out: { channel: string; threadTs: string; ts: string; editedTs: string }[] = []
+    for (const e of this.list()) {
+      if (!e.owedEdits || (app !== undefined && appOfEntry(e) !== app)) continue
+      if (this.deps.config(e.app)?.hydra.slackDeliverEdits === false) { this.delivery.clearAllOwedEdits(e); continue }
+      const key = keyOf(e)
+      for (const [ts, editedTs] of Object.entries(e.owedEdits)) {
+        if (this.delivery.pendingHasEdit(key, ts) || this.delivery.inflightHasEdit(key, ts, editedTs)) continue
+        out.push({ channel: e.channel, threadTs: e.threadTs, ts, editedTs })
+      }
+    }
+    return out
+  }
+
+  /** Deliver a single refetched owed edit (never the fresh path, never touches cursors or `delivered`). */
+  retryOwedEdit(channel: string, threadTs: string, ev: SlackMessageEvent): HandleOutcome { return this.intake.retryOwedEdit(channel, threadTs, ev) }
+
+  /** Drop an owed edit whose source message is gone or unreadable (clears `waitingSince` if nothing remains owed). */
+  dropOwedEdit(channel: string, threadTs: string, ts: string, editedTs: string, why: string, app?: string): void {
+    const e = this.get(channel, threadTs, app)
+    if (!e?.owedEdits?.[ts] || cmpTs(e.owedEdits[ts], editedTs) > 0) return
+    this.deps.log(`daemon: slack connector: dropped owed Slack edit in ${keyOf(e)} (ts ${ts}, edited ${editedTs}): ${why}\n`)
+    delete e.owedEdits[ts]
+    if (!Object.keys(e.owedEdits).length) delete e.owedEdits
+    clearWaitIfDone(e)
+    this.persist()
+  }
+
   /** The conversations waiting for a session of `to` (current id, after renames), the oldest first. */
   waiters(isTo: (specialist: string) => boolean): ConversationEntry[] {
     return this.list().filter(e => e.waitingSince !== undefined && e.owed?.length && e.specialist && isTo(e.specialist)).sort((a, b) => a.waitingSince! - b.waitingSince!)
@@ -484,10 +545,12 @@ export class ConversationTable {
   threadGone(channel: string, threadTs: string, why: string, app?: string): void {
     const e = this.get(channel, threadTs, app)
     if (!e) return
-    const lost = e.owed?.length ?? 0
+    const owedAll = [...new Set([...(e.owed ?? []), ...Object.keys(e.owedEdits ?? {})])]
+    const lost = owedAll.length
     // Said once, in the alert below; an entry with no holder has its drop alerted where its channel is heard.
-    if (lost) this.notices.drop('expired', e, e.owed!, `its thread can't be read any more (${why})`, !e.specialist)
+    if (lost) this.notices.drop('expired', e, owedAll, `its thread can't be read any more (${why})`, !e.specialist)
     delete e.owed
+    delete e.owedEdits
     this.unwatch(channel, threadTs, app, false, { by: HYDRA_ACTOR, reason: 'thread-gone' })
     if (!e.specialist) return
     const session = isSessionThread(e.specialist)
@@ -575,6 +638,9 @@ export class AppConversations {
   list(): ConversationEntry[] { return this.w.list().filter(e => appOfEntry(e) === this.app) }
   channelCursor(channel: string): string | undefined { return this.w.channelCursor(channel, this.app) }
   owedHints(): { channel: string; threadTs: string; fromTs: string }[] { return this.w.owedHints(this.app) }
+  owedEditHints(): { channel: string; threadTs: string; ts: string; editedTs: string }[] { return this.w.owedEditHints(this.app) }
+  retryOwedEdit(channel: string, threadTs: string, ev: SlackMessageEvent): HandleOutcome { return this.w.retryOwedEdit(channel, threadTs, { ...ev, app: this.app }) }
+  dropOwedEdit(channel: string, threadTs: string, ts: string, editedTs: string, why: string): void { this.w.dropOwedEdit(channel, threadTs, ts, editedTs, why, this.app) }
   dmChannels(): string[] { return this.w.dmChannels(this.app) }
   taggedChannels(): string[] { return this.w.taggedChannels(this.app) }
   beginCatchUp(channels: string[]): void { this.w.beginCatchUp(channels, this.app) }
@@ -591,4 +657,4 @@ export class AppConversations {
 }
 
 /** What a catch-up pass needs of the watcher: the whole watcher (the app `default`), or one app's side of it. */
-export type CatchUpConversations = Pick<ConversationTable, 'handle' | 'list' | 'channelCursor' | 'owedHints' | 'dmChannels' | 'taggedChannels' | 'beginCatchUp' | 'endCatchUp' | 'markRead' | 'catchUpGap' | 'setVia' | 'threadGone' | 'operatorTokenRefused'>
+export type CatchUpConversations = Pick<ConversationTable, 'handle' | 'list' | 'channelCursor' | 'owedHints' | 'owedEditHints' | 'retryOwedEdit' | 'dropOwedEdit' | 'dmChannels' | 'taggedChannels' | 'beginCatchUp' | 'endCatchUp' | 'markRead' | 'catchUpGap' | 'setVia' | 'threadGone' | 'operatorTokenRefused'>

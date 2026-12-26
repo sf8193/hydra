@@ -54,7 +54,7 @@ function configure(toml = TOML, via: Record<string, 'bot' | 'user' | null> = {})
   _setHydraConfigForTesting(hydra(toml))
   const views = { default: view(toml, { maxConversations: 5 }), sales: view(toml, { maxConversations: 5, app: 'sales', botUserId: SALES_BOT }) }
   slackRuntimeDeps.view = (app = 'default') => (views as Record<string, ReturnType<typeof view>>)[app] ?? null
-  slackRuntimeDeps.readThread = async (_c, _t, app = 'default') => via[app] === undefined ? 'bot' : via[app]
+  slackRuntimeDeps.readThread = async (_c, ts, app = 'default') => via[app] === null ? null : { via: via[app] ?? 'bot', root: ts }
 }
 const realPost = slackRuntimeDeps.post
 const realRead = slackRuntimeDeps.readThread

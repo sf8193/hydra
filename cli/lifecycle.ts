@@ -9,6 +9,7 @@ import {
   compileCheck, killOrphanBytes, hasOrphanBytes, appendLog, shq,
   waitForSocket, buildDaemonEnvs, pinnedBun, pinnedBunVersion, requireSpawnCwd, probeDaemonHealth, byteModel,
 } from './helpers.js'
+import { daemonTmuxSpawn } from './daemon-env.js'
 import { installCLILink, launchConfig, linuxToolIssue } from './launch-tools.js'
 import { restartRefusedBy } from './restart-guard.js'
 import { CLAUDE_OAUTH_TOKEN_VAR, isKnownModel } from '../shared/constants.js'
@@ -194,7 +195,7 @@ export async function lifecycleUp(platform: string): Promise<void> {
   try { unlinkSync(cfg.sockPath) } catch {}
 
   console.log(`starting ${platform} daemon...`)
-  tmuxSpawn(cfg.daemonTmux,
+  daemonTmuxSpawn(cfg, cfg.daemonTmux,
     `cd ${shq(cfg.hydraDir)} && ${buildDaemonEnvs(cfg)} bun run daemon.ts 2>&1 | tee -a ${cfg.daemonLog}`)
   appendLog(cfg.daemonLog, `Daemon started in tmux session '${cfg.daemonTmux}' (SPAWN_CWD=${cfg.spawnCwd})`)
 
@@ -304,7 +305,7 @@ export async function lifecycleRestart(platform: string, opts?: { validate?: boo
   try { unlinkSync(cfg.sockPath) } catch {}
 
   console.log('starting daemon...')
-  tmuxSpawn(cfg.daemonTmux,
+  daemonTmuxSpawn(cfg, cfg.daemonTmux,
     `cd ${shq(cfg.hydraDir)} && ${buildDaemonEnvs(cfg)} bun run daemon.ts 2>&1 | tee -a ${cfg.daemonLog}`)
 
   if (!tmuxExists(cfg.daemonTmux)) {
@@ -339,7 +340,7 @@ async function validateModuleGraph(cfg: HydraConfig): Promise<{ ok: boolean; err
 
   const probeScript = join(cfg.hydraDir, 'boot-probe.ts')
   try {
-    tmuxSpawn(probeTmux,
+    daemonTmuxSpawn(cfg, probeTmux,
       `cd ${shq(cfg.hydraDir)} && ${buildDaemonEnvs(cfg)} HYDRA_PROBE_SOCK=${shq(scratchSock)} bun run ${shq(probeScript)}`)
 
     const socketReady = await waitForSocket(scratchSock, cfg.socketTimeout, true)
@@ -448,7 +449,7 @@ async function restartDaemonForWatchdog(cfg: HydraConfig, why: { reason: Restart
 
   tmuxKill(cfg.daemonTmux)
   try { unlinkSync(cfg.sockPath) } catch {}
-  tmuxSpawn(cfg.daemonTmux,
+  daemonTmuxSpawn(cfg, cfg.daemonTmux,
     `cd ${shq(cfg.hydraDir)} && ${buildDaemonEnvs(cfg)} bun run daemon.ts 2>&1 | tee -a ${cfg.daemonLog}`)
 }
 

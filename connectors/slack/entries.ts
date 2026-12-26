@@ -9,11 +9,18 @@ export const watchKey = (app: string | undefined, channel: string, threadTs: str
 export const keyOf = (e: Pick<ConversationEntry, 'app' | 'channel' | 'threadTs'>) => watchKey(e.app, e.channel, e.threadTs)
 export const scoped = (app: string | undefined, channel: string) => scopeKey(app, channel)
 
+/** How many owed edits a conversation currently holds. */
+export const owedEditCount = (e: Pick<ConversationEntry, 'owedEdits'>): number => e.owedEdits ? Object.keys(e.owedEdits).length : 0
+/** Whether a conversation has anything owed (ordinary messages or edits). */
+export const hasOwed = (e: Pick<ConversationEntry, 'owed' | 'owedEdits'>): boolean => !!(e.owed?.length || owedEditCount(e))
+/** Clear `waitingSince` once no ordinary message remains owed, so a later message starts a fresh wait clock. */
+export const clearWaitIfDone = (e: ConversationEntry): void => { if (!e.owed?.length) delete e.waitingSince }
+
 /**
  * Chatter answered by no one: a conversation opened by an untagged message, delivered, nothing owed, no reply under it.
  * It holds no slot in the table (it stays a day only so a late reply follows its binding and a replay is not delivered twice).
  */
-export const oneOff = (e: ConversationEntry): boolean => !!e.ambient && !e.owed?.length && (e.delivered?.length ?? 0) <= 1
+export const oneOff = (e: ConversationEntry): boolean => !!e.ambient && !e.owed?.length && !owedEditCount(e) && (e.delivered?.length ?? 0) <= 1
 
 export const TS_RE = /^\d{1,12}\.\d{1,6}$/
 
@@ -25,6 +32,7 @@ function tsValue(ts: string): bigint {
 export const cmpTs = (a: string, b: string): number => { const d = tsValue(a) - tsValue(b); return d < 0n ? -1 : d > 0n ? 1 : 0 }
 
 export const DELIVERED_KEEP = 300
+export const EDITS_KEEP = 300
 
 export const insertTs = (list: string[] | undefined, ts: string, keep: number): string[] => {
   const out = list ?? []
@@ -41,6 +49,21 @@ export const noteTalk = (entry: ConversationEntry, who: string, text: string, at
   const plain = slackUnescape(text.replace(/<((?:[@#!]|https?:|mailto:)[^|>]*)(?:\|([^>]*))?>/g, (_, ref: string, label?: string) => label ?? (/^[@!]/.test(ref) ? '' : ref)))
   entry.talk = { who, text: plain.replace(/\s+/g, ' ').trim().slice(0, 200) || (text.trim() ? '(a tag)' : '(a file)'), at, people }
 }
+
+/** Record `ts -> editedTs` in a bounded map (keeps the newest `keep` entries by `editedTs`, never regressing an existing `ts`). */
+export function insertEdit(map: Record<string, string> | undefined, ts: string, editedTs: string, keep: number): Record<string, string> {
+  const out: Record<string, string> = { ...map }
+  if (out[ts] && cmpTs(out[ts], editedTs) >= 0) return out
+  out[ts] = editedTs
+  const pairs = Object.entries(out)
+  if (pairs.length <= keep) return out
+  pairs.sort((a, b) => cmpTs(a[1], b[1]))
+  return Object.fromEntries(pairs.slice(pairs.length - keep))
+}
+
+/** Whether `(ts, editedTs)` — or a newer edit of `ts` — has already been delivered in this conversation. */
+export const hasDeliveredEdit = (entry: Pick<ConversationEntry, 'edits'>, ts: string, editedTs: string): boolean =>
+  !!entry.edits?.[ts] && cmpTs(entry.edits[ts], editedTs) >= 0
 
 /** A message the specialist must not be owed: recorded as seen without being delivered. */
 export const markSeen = (entry: ConversationEntry, ts: string): void => { entry.delivered = insertTs(entry.delivered, ts, DELIVERED_KEEP) }

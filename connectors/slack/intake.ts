@@ -2,12 +2,12 @@ import { appOfEntry, archiveUrl, conversationId, TOP_LEVEL } from '../../shared/
 import { isDmPlace } from '../../config/types.js'
 import { HYDRA_ACTOR } from '../../shared/events.js'
 import { hearsApp } from '../../config/hears.js'
-import { route, owningApp, isSessionThread, withoutFallbacks, routerOf, MAIN } from '../../routing/route.js'
+import { route, owningApp, isSessionThread, withoutFallbacks, routerOf, MAIN, identify, currentId, isLive, refusal } from '../../routing/route.js'
 import { spelledBare } from '../../shared/target-kind.js'
 import { ROUTED_REACTION, MENTION_WINDOW_MS, type BindingEvent, type ConversationConfig, type ConversationDeps, type ConversationEntry, type HandleOutcome, type ReactionOutcome, type SlackActions, type SlackMessageEvent, type SlackReactionEvent } from './conversation-types.js'
 import { placesOf, placeName, routedChannels, namedPlace, addressOf, placeOptions, listenerOf, isDm, mentionedApps, tagRe } from './places.js'
 import type { Item } from './items.js'
-import { TS_RE, keyOf, markSeen, oneOff, scoped, watchKey } from './entries.js'
+import { TS_RE, clearWaitIfDone, cmpTs, hasDeliveredEdit, keyOf, markSeen, oneOff, scoped, watchKey } from './entries.js'
 import type { Cursors } from './cursors.js'
 import type { Notices } from './notices.js'
 import type { Delivery } from './delivery.js'
@@ -26,7 +26,7 @@ export type IntakeHost = {
   appName(app: string | undefined): string
   persist(): void
   notices: Pick<Notices, 'drop' | 'noRoute' | 'refuse' | 'turnedAway' | 'reactAs' | 'droppedOnce' | 'guessedOnce'>
-  delivery: Pick<Delivery, 'enqueue' | 'enqueueReaction' | 'settle' | 'inflightHas'>
+  delivery: Pick<Delivery, 'enqueue' | 'enqueueEdit' | 'enqueueReaction' | 'settle' | 'pendingHas' | 'pendingHasEdit' | 'inflightHas' | 'inflightHasEdit' | 'updatePending' | 'clearAllOwedEdits'>
 }
 
 /** A reaction's name as Slack gives it: an emoji, and for a skin tone `+1::skin-tone-3`. */
@@ -37,6 +37,8 @@ const OURS_KEEP = 300
 
 // Event subtypes that are ordinary messages. Edits, deletes, joins and the rest are not.
 const PLAIN_SUBTYPES = new Set([undefined, 'thread_broadcast', 'file_share', 'bot_message'])
+// Human-authored message subtypes eligible for operator edit delivery (excludes bot_message and system notices).
+const HUMAN_SUBTYPES = new Set([undefined, 'thread_broadcast', 'file_share'])
 
 /**
  * What the table does with a Slack event: which app hears it, what it means (a tag, a DM, a follow-up, a reaction), whether the sender may be heard,
@@ -58,6 +60,8 @@ export class Intake {
     if (!cfg) return lost(() => 'the app has no live view of hydra.toml (not connected, or no longer declared)')
     if (!TS_RE.test(ev.ts) || (ev.threadTs !== undefined && !TS_RE.test(ev.threadTs))) return lost(() => `its timestamp ${ev.ts} is not one Slack writes`)
     const outcome = this.classify(ev, cfg)
+    // Live `message_changed` edits never move channel cursors or taggedIn.
+    if (ev.subtype === 'message_changed') return outcome
     // A cursor is kept only where catch-up scans: the channels hydra.toml names, and DM conversations once someone
     // admitted has written in them. A stranger's refused DM must not cost a history read on every pass.
     // A tag of this app in a channel no rule names keeps one too (`taggedChannels`): a tag missed there while the app was down is then caught up.
@@ -134,6 +138,7 @@ export class Intake {
   private classify(ev: SlackMessageEvent, cfg: ConversationConfig): HandleOutcome {
     // A message dropped before anything is counted or logged is said for a DM, and where `say`, where silence reads as a lost message (channels carry far too many to name).
     const skip = (why: () => string, say = false): HandleOutcome => { if (say || isDm(ev.channel) || cfg.directory.isGroupDm?.(ev.channel)) this.host.deps.log(`daemon: slack connector: dropped ${ev.channel} ${ev.ts} from ${ev.user ?? ev.botId ?? 'unknown'} (${this.host.appName(ev.app)}): ${why()}\n`); return 'ignored' }
+    if (ev.subtype === 'message_changed') return this.classifyEdit(ev, cfg)
     if (!PLAIN_SUBTYPES.has(ev.subtype)) return skip(() => `the message has subtype ${ev.subtype}, which is not heard`)
 
     const app = appOfEntry(cfg)
@@ -294,6 +299,98 @@ export class Intake {
     }
     this.host.delivery.enqueue(entry, { ts: ev.ts, user: ev.user, kind, text: ev.text ?? '', ...(ev.files?.length && { files: ev.files }), routed: { via: d.via, tagged } }, cfg)
     return kind
+  }
+
+  /**
+   * Which bound app in `(channel, threadTs)` owns an edit of `msgTs`: the app that took the original message (`delivered`, `owed`,
+   * `pending`, or `inflight`), else the most recently active bound app (`boundThrough`, hydra.toml order breaks ties), so one session
+   * is told in normal ordering (in a rare two-app root race, both apps could briefly see themselves as the fallback owner).
+   */
+  private editOwnerApp(cfg: ConversationConfig, channel: string, threadTs: string, msgTs: string, sender: ReturnType<typeof identify>): string | undefined {
+    const liveBound = this.boundThrough(cfg, channel, threadTs).filter(a => {
+      const e = this.host.get(channel, threadTs, a)
+      if (!e?.specialist) return false
+      const to = currentId(cfg.hydra, e.specialist)
+      return isLive(cfg.hydra, to) && !refusal(cfg.hydra, to, sender, { app: a })
+    })
+    const holder = liveBound.find(a => {
+      const e = this.host.get(channel, threadTs, a)!
+      const k = keyOf(e)
+      return !!e.delivered?.includes(msgTs) || !!e.owed?.includes(msgTs)
+        || !!e.edits?.[msgTs] || !!e.owedEdits?.[msgTs]
+        || this.host.delivery.pendingHas(k, msgTs) || this.host.delivery.pendingHasEdit(k, msgTs)
+        || this.host.delivery.inflightHas(k, msgTs)
+    })
+    return holder ?? liveBound[0]
+  }
+
+  /** Validate operator identity and non-bot shape for an edit event. Returns the operator Sender, or undefined. */
+  private operatorEditSender(ev: SlackMessageEvent, cfg: ConversationConfig, liveChange: boolean): ReturnType<typeof identify> | undefined {
+    if (cfg.hydra.slackDeliverEdits === false) return undefined
+    if (!ev.edited || !TS_RE.test(ev.edited.ts) || !ev.user || !ev.edited.user || ev.botId) return undefined
+    if (liveChange ? !HUMAN_SUBTYPES.has(ev.innerSubtype) : !HUMAN_SUBTYPES.has(ev.subtype)) return undefined
+    const app = appOfEntry(cfg)
+    const botId = cfg.botId ?? this.host.botIds.get(app)
+    const own = ev.user === cfg.botUserId || (!!ev.botId && ev.botId === botId)
+    const others = Object.entries(cfg.identities ?? {}).filter(([a]) => a !== app).map(([, i]) => i)
+    if (own || others.some(i => i.botUserId === ev.user || (!!ev.botId && i.botId === ev.botId))) return undefined
+    if (ev.edited.user !== ev.user) return undefined
+    const sender = identify(cfg.hydra, addressOf(ev.user))
+    return sender.operator ? sender : undefined
+  }
+
+  /**
+   * Live-only: the operator's own edit (`message_changed`) to their own message in an already-bound conversation.
+   * Never opens a conversation, moves a binding, changes which app answers, counts a tag, or adds a 🚫 reaction.
+   */
+  private classifyEdit(ev: SlackMessageEvent, cfg: ConversationConfig): HandleOutcome {
+    const sender = this.operatorEditSender(ev, cfg, true)
+    if (!sender) return 'ignored'
+    // Live message_changed fires on link unfurls, reply-count updates and attachment-only changes too: require a real text change.
+    const text = ev.text ?? ''
+    if (ev.previousText === undefined || text === ev.previousText) return 'ignored'
+    const app = appOfEntry(cfg)
+    const dm = isDm(ev.channel) || !!cfg.directory.isGroupDm?.(ev.channel)
+    const isReply = !!ev.threadTs && ev.threadTs !== ev.ts
+    const threadTs = dm && !isReply ? TOP_LEVEL : ev.threadTs ?? ev.ts
+    const existing = this.host.get(ev.channel, threadTs, app)
+    if (!existing?.specialist) return 'ignored'
+    const to = currentId(cfg.hydra, existing.specialist)
+    if (!isLive(cfg.hydra, to) || refusal(cfg.hydra, to, sender, { app })) return 'ignored'
+    if (!dm && this.editOwnerApp(cfg, ev.channel, existing.threadTs, ev.ts, sender) !== app) return 'ignored'
+    if (hasDeliveredEdit(existing, ev.ts, ev.edited!.ts)) return 'ignored'
+    const key = keyOf(existing)
+    // Original still in the coalescing window: the one exception — update its text in place so the session gets the latest text once.
+    const updated = this.host.delivery.updatePending(key, ev.ts, text, ev.edited!.ts)
+    if (updated === 'updated') return 'edit'
+    if (updated === 'stale') return 'ignored'
+    if (this.host.delivery.inflightHasEdit(key, ev.ts, ev.edited!.ts)) return 'ignored'
+    if (!this.host.delivery.enqueueEdit(existing, { ts: ev.ts, editedTs: ev.edited!.ts, user: ev.user, kind: 'edit', text }, cfg)) return 'ignored'
+    return 'edit'
+  }
+
+  /**
+   * Single-message retry of an already-owed live edit (never goes down the fresh path, never touches cursors or `delivered`).
+   * Returns `'edit'` when enqueued, else `'ignored'` (clearing `owedEdits[ts]` when already delivered or no longer eligible).
+   */
+  retryOwedEdit(channel: string, threadTs: string, ev: SlackMessageEvent): HandleOutcome {
+    const cfg = this.host.deps.config(ev.app)
+    if (!cfg || !TS_RE.test(ev.ts)) return 'ignored'
+    const app = appOfEntry(cfg)
+    const entry = this.host.get(channel, threadTs, app)
+    if (!entry?.owedEdits?.[ev.ts]) return 'ignored'
+    if (cfg.hydra.slackDeliverEdits === false) { this.host.delivery.clearAllOwedEdits(entry); return 'ignored' }
+    const clearOwed = () => { delete entry.owedEdits![ev.ts]; if (!Object.keys(entry.owedEdits!).length) delete entry.owedEdits; clearWaitIfDone(entry); this.host.persist() }
+    const sender = this.operatorEditSender(ev, cfg, false)
+    const to = entry.specialist ? currentId(cfg.hydra, entry.specialist) : undefined
+    if (!sender || !to || !isLive(cfg.hydra, to) || refusal(cfg.hydra, to, sender, { app })) { clearOwed(); return 'ignored' }
+    const owedTs = entry.owedEdits[ev.ts]
+    const editedTs = cmpTs(ev.edited!.ts, owedTs) > 0 ? ev.edited!.ts : owedTs
+    if (hasDeliveredEdit(entry, ev.ts, editedTs)) { clearOwed(); return 'ignored' }
+    const key = keyOf(entry)
+    if (this.host.delivery.inflightHasEdit(key, ev.ts, editedTs)) return 'ignored'
+    if (!this.host.delivery.enqueueEdit(entry, { ts: ev.ts, editedTs, user: ev.user, kind: 'edit', text: ev.text ?? '' }, cfg)) return 'ignored'
+    return 'edit'
   }
 
   /** One person tagging in a loop must not be able to keep opening watches and filling the specialist. `react`: false in a DM with a

@@ -24,6 +24,7 @@ import { notifyParentOfEnd } from './parent-notice.js'
 import type { EngineAdapter } from '../engines/engine-adapter.js'
 import type { CodexEngineAdapter } from '../engines/codex-engine-adapter.js'
 import { markAttention } from '../infra/home-status.js'
+import { noteDeferredWorkStarted } from '../sessions/message-tally.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 
 // The reconnect attempts are Codex-internal: not on EngineAdapter, but on every Codex record's adapter.
@@ -213,6 +214,10 @@ export function bindCodexRuntime(): void {
     // teardown window; the provider is idempotent when the surface stayed alive.
     scheduleCodexSurfaceRepairs(sessionId)
     handleSilenceEvent(info.tmuxName)
+  })
+
+  codexEngine.on('deferredTurnStarted', (sessionId: string, text: string) => {
+    noteDeferredWorkStarted(sessionId, text)
   })
 
   codexEngine.on('turnReconciled', onTurnReconciled)

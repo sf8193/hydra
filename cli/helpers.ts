@@ -56,13 +56,9 @@ export function readEnvFileValue(path: string, key: string): string | undefined 
 
 export function sourceStateDirEnv(stateDir: string, hydraDir: string): { configDir: string; spawnCwd: string; spawnCwdBlank: boolean } {
   sourceFallbackToken(hydraDir, stateDir)
-  sourceEnvFiles([join(stateDir, '.env')])
-  // sourceEnvFiles only backfills a blank var. A tmux server freezes its env at first
-  // launch (see CLAUDE.md), so HYDRA_MODEL can sit stale in every session's ambient env
-  // long after the state-dir .env is edited. .env is the intended source of truth for
-  // this one, so it wins here even over a non-blank ambient value.
-  const fileModel = readEnvFileValue(join(stateDir, '.env'), 'HYDRA_MODEL')
-  if (fileModel?.trim()) process.env.HYDRA_MODEL = fileModel.trim()
+  // State-dir .env wins over stale ambient/session/tmux values for daemon knobs (HYDRA_MODEL, AUTO_*, SPAWN_CWD, ...),
+  // while caller-wins vars (HYDRA_STATE_DIR, CHAT_PLATFORM, CLAUDE_CONFIG_DIR, PATH, ...) stay.
+  sourceEnvFiles([join(stateDir, '.env')], { override: true })
   // The CLI must not forward these to the daemon it launches.
   scrubTokenVarsInFile(join(stateDir, 'hydra.toml'))
   captureSpawnVars()
@@ -213,9 +209,9 @@ export function tmuxKill(name: string): void {
   try { execFileSync('tmux', ['kill-session', '-t', name], { stdio: 'pipe', env: execEnv() }) } catch {}
 }
 
-export function tmuxSpawn(name: string, command: string): void {
+export function tmuxSpawn(name: string, command: string, env?: NodeJS.ProcessEnv): void {
   // Its own, longer bound: the CLI has no event loop to protect, only an operator waiting on `hydra start`.
-  tmuxNewSession(['-d', '-s', name, withRaisedFdLimit(command)], { timeout: 30_000, killSignal: 'SIGKILL' })
+  tmuxNewSession(['-d', '-s', name, withRaisedFdLimit(command)], { timeout: 30_000, killSignal: 'SIGKILL', ...(env ? { env } : {}) })
 }
 
 /** The pid of the process tmux started in session `name`'s first pane; undefined when there is no such session. */
@@ -557,9 +553,9 @@ export function printResponse(response: CLIResponseView, json: boolean): void {
       return
     }
     case 'kill': {
-      const data = rawData as { killed?: string; destroyed?: string; withdrew?: string }
+      const data = rawData as { killed?: string; destroyed?: string; withdrew?: string; active_holds?: string }
       console.log(data.destroyed ? `destroyed: ${data.destroyed}` : `killed: ${data.killed}`)
-      if (data.withdrew) console.log(data.withdrew)
+      if (data.withdrew) console.log(data.withdrew); if (data.active_holds) console.log(data.active_holds)
       return
     }
     case 'relaunch': {
@@ -698,12 +694,11 @@ export function buildDaemonEnvs(cfg: HydraConfig, bun: { path: string; fallback?
 // The pinned bun
 // ---------------------------------------------------------------------------
 
+/** PATH with `bun`'s directory first. Each directory once: a restart asked for in chat passes the daemon's own PATH on, and `bun run` adds to it at every start. */
 export function pathWithBun(bun: string): string {
   const path = process.env.PATH ?? ''
   if (!bun.includes('/')) return path
-  const dir = dirname(bun)
-  if (process.platform !== 'linux') return `${dir}:${path}`
-  return [dir, ...path.split(':').filter(d => d !== dir)].join(':')
+  return [...new Set([dirname(bun), ...path.split(':')])].join(':')
 }
 
 /** The bun version .tool-versions pins: the one file asdf, CI (setup-bun) and scripts/test.sh all read. */

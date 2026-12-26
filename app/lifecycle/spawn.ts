@@ -86,6 +86,8 @@ async function spawnOnHost(host: HostName, args: { topic: string; chatId?: strin
     adoptedWorktrees: opts?.carryOver?.adoptedWorktrees,
     // The session's progress, from recovery (its record may be gone); a resume also takes it off the record it replaces (resolveOrCreateThread).
     progress: opts?.carryOver?.progress,
+    lastWorkAt: opts?.carryOver?.lastWorkAt,
+    autoHandoff: opts?.carryOver?.autoHandoff,
     lastOperatorMessageAt: opts?.carryOver?.lastOperatorMessageAt,
     attentionAt: opts?.carryOver?.attentionAt,
     // The launch policy of the conversation this start continues or replaces (resume, fork): see restricted.ts.
@@ -159,9 +161,10 @@ async function spawnOnHost(host: HostName, args: { topic: string; chatId?: strin
   })
 
   // Stage 4: build initial prompt and resolve model.
+  const spawnType: SessionType = restrictedPolicy ? 'thread_owner' : opts?.sessionType ?? (isJoin ? 'thread_guest' : 'thread_owner')
   const { prompt, armFirstReply } = buildInitialPrompt({
     sessionId, tmuxName, threadId: thread.threadId, topic, engine, effectiveCwd, worktree,
-    originFrom, carriedPredecessor: carry.predecessor, isHandoff, isFork, isResurrect, isResume: !!resume, opts,
+    originFrom, carriedPredecessor: carry.predecessor, isHandoff, isFork, isResurrect, isResume: !!resume, sessionType: spawnType, opts,
   })
   // --- Launch via engine adapter ---
   // Private protocol children use this hook to install their fail-closed policy
@@ -178,7 +181,6 @@ async function spawnOnHost(host: HostName, args: { topic: string; chatId?: strin
     }
   }
   const adapter = resolveEngine(engine)
-  const spawnType: SessionType = restrictedPolicy ? 'thread_owner' : opts?.sessionType ?? (isJoin ? 'thread_guest' : 'thread_owner')
   // Its token for the hydra CLI and bridge registration (cli-caller.ts): the session gets the token, its record only the hash.
   const issued = issueSessionToken()
   // Note the hash before launch so a bridge connecting before registry.set() is authenticated against it.
@@ -225,6 +227,7 @@ async function spawnOnHost(host: HostName, args: { topic: string; chatId?: strin
       threadUrl: url || undefined,
       engine,
       ...launched.identity,
+      ...(launched.identity.claudeSessionId ? { holdsToldConvId: launched.identity.claudeSessionId } : {}),
       ...(launched.signInVia ? { signInVia: launched.signInVia } : {}),
       ...(thread.respawnCount > 0 ? { respawnCount: thread.respawnCount } : {}),
       ...(thread.resumeCount > 0 ? { resumeCount: thread.resumeCount } : {}),
@@ -246,6 +249,8 @@ async function spawnOnHost(host: HostName, args: { topic: string; chatId?: strin
       ...(phaseBudgetMs ? { budgetDeadline: now + phaseBudgetMs } : {}),
       ...(carry.predecessor ? { predecessor: carry.predecessor } : {}),
       ...(resume && carry.progress ? { progress: carry.progress } : {}),   // the same conversation goes on; a handoff, fork or fresh start begins blank
+      ...(resume && carry.lastWorkAt !== undefined ? { lastWorkAt: carry.lastWorkAt } : {}),
+      ...(resume && carry.autoHandoff ? { autoHandoff: { ...carry.autoHandoff } } : {}),
       ...(resume && carry.attentionAt ? { attentionAt: carry.attentionAt } : {}),   // hydra's call for the operator stands until they answer it
       lastOperatorMessageAt: resume ? carry.lastOperatorMessageAt ?? 0 : 0,   // and when the operator answered in it; 0, never: the mark a record of this build carries
       ...(launchCwd ? { launchCwd } : {}),

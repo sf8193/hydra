@@ -81,11 +81,54 @@ const isSystemNotice = (msg: Notification): boolean =>
   msg.meta?.user_id === 'system' || (typeof msg.content === 'string' && /^\[(system|hydra)\]/.test(msg.content))
 
 /**
+ * Whether an accepted delivery is a message from a person or another session (new work), rather than hydra's own
+ * notice (system notices, redeliveries, PR watches, binding notices, reactions).
+ */
+export function isWorkMessage(msg: Notification): boolean {
+  if (typeof msg.content !== 'string' || !msg.content) return false
+  if (msg.again === true) return false
+  if (msg.heardFrom !== undefined) return true
+  if (isSystemNotice(msg)) return false
+  const source = msg.meta?.source
+  if (source === 'pr-watch' || source === 'config-propose' || source === 'welcome') return false
+  if (msg.meta?.reaction) return false
+  return true
+}
+
+// Codex deferred work turns queued behind a running turn: stamped again when the deferred turn actually starts,
+// so a message queued before the running turn marked `phase: "complete"` still counts as new work once it runs.
+const pendingDeferredWork = new Map<string, string[]>()
+
+/** Record a work message queued for a future Codex turn (`via: 'queued-turn'`). */
+export function noteDeferredWorkQueued(sessionId: string, content: string): void {
+  const list = pendingDeferredWork.get(sessionId) ?? []
+  if (list.length >= 50) list.shift()
+  list.push(content)
+  pendingDeferredWork.set(sessionId, list)
+}
+
+/** A deferred Codex turn started: if it carries a queued work message, re-stamp `lastWorkAt` now. */
+export function noteDeferredWorkStarted(sessionId: string, text: string): boolean {
+  const list = pendingDeferredWork.get(sessionId)
+  if (!list?.length) return false
+  const idx = list.findIndex(item => text.includes(item))
+  if (idx === -1) return false
+  list.splice(idx, 1)
+  if (list.length === 0) pendingDeferredWork.delete(sessionId)
+  const info = registry.get(sessionId)
+  if (!info) return false
+  info.lastWorkAt = Math.max(info.lastWorkAt ?? 0, nowMs())
+  registry.debouncedPersist()
+  return true
+}
+
+/**
  * One notification the session's engine accepted. `again`: the same message handed over a second time (a login outage's redelivery),
  * never a second message. A notice from hydra is no message. `sender` is the session that sent it, when one did.
  */
 export function countDelivery(msg: Notification, to: SessionInfo): void {
   if (typeof msg.content !== 'string' || !msg.content) return
+  if (isWorkMessage(msg)) to.lastWorkAt = Math.max(to.lastWorkAt ?? 0, nowMs())
   // A protocol turn hands a session's words on in a notice of hydra's: the receiver's message, its sender's send already counted where it posted.
   if (msg.heardFrom !== undefined && msg.again !== true) { noteReceived(to, registry.get(String(msg.heardFrom))); return }
   if (msg.again === true || isSystemNotice(msg)) return

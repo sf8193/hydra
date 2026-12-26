@@ -465,6 +465,15 @@ test('handoff command: reacts 🤝 to the command message, replies to it, and ta
   expect(r.meta.message_id).toBe('cmd-1')
 })
 
+test('handoff command typed by the operator always goes ahead even when the session is complete', async () => {
+  const r = await requestTies(t => {
+    t.info.progress = { inFlight: 'done', next: 'none', needsYou: [], at: Date.now(), phase: ['complete'] }
+    return t.intercept({ id: 'cmd-complete' })
+  })
+  expect(r.reacted.map(a => [a[1], a[2]])).toEqual([['cmd-complete', '🤝']])
+  expect(r.replyTo).toEqual(['cmd-complete'])
+})
+
 test('a daemon-started handoff has no message to react to or reply to', async () => {
   const r = await requestTies(async t => { requestHandoff(t.info, { channelId: t.info.threadId, threadId: t.info.threadId }) })
   expect(r.reacted).toEqual([])

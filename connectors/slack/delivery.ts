@@ -14,8 +14,8 @@ import { spelledBare } from '../../shared/target-kind.js'
 import { receivedLine } from './lines.js'
 import type { RouteTarget, FileRef, SlackActions, ConversationConfig, ConversationEntry, ConversationDeps, Removal } from './conversation-types.js'
 import { isDm, placeName, placesOf, placeOptions, addressOf } from './places.js'
-import { type Item, BATCH_MAX_BYTES, EXTERNAL_AUDIENCE_NOTE, formatDelivery, NEW_TO_MAIN_NOTE, boundSessionFacts, BOUND_NOTE_ROOM, boundSessionNote, packItems } from './items.js'
-import { cmpTs, insertTs, keyOf, noteTalk, DELIVERED_KEEP } from './entries.js'
+import { type Item, BATCH_MAX_BYTES, EXTERNAL_AUDIENCE_NOTE, formatDelivery, NEW_TO_MAIN_NOTE, boundSessionFacts, BOUND_NOTE_ROOM, boundSessionNote, packItems, itemKey, itemOrderTs } from './items.js'
+import { cmpTs, insertTs, insertEdit, hasOwed, clearWaitIfDone, keyOf, noteTalk, DELIVERED_KEEP, EDITS_KEEP } from './entries.js'
 import type { Notices } from './notices.js'
 
 type PendingBatch = { items: Item[]; timer: ReturnType<typeof setTimeout> }
@@ -87,6 +87,10 @@ export class Delivery {
   private readonly pending = new Map<string, PendingBatch>()
   // Handed to the delivery chain but not yet settled. A replay of one of these (a catch-up pass fires on every reconnect, and a refill can take a while) would otherwise open a second batch and deliver it twice.
   private readonly inflight = new Map<string, Set<string>>()
+  // Messages whose `this.post` RPC is actively running right now (distinct from merely queued in `inflight`).
+  private readonly sending = new Map<string, Set<string>>()
+  // Edit deliveries currently in flight: thread key -> message ts -> editedTs values in flight.
+  private readonly inflightEdits = new Map<string, Map<string, string[]>>()
   // Each thread's flushes run in order, but the work before sending (names, beforeDeliver) runs beside other threads': one slow guard holds back only its own thread.
   private readonly threadRuns = new Map<string, Promise<void>>()
   // Why each conversation's last delivery failed, until one lands or nothing is owed: what `lateOwed` says.
@@ -103,11 +107,35 @@ export class Delivery {
   /** A batch for the thread waits in the coalescing window. */
   hasPending(key: string): boolean { return this.pending.has(key) }
   /** A batch waits in the window, or is handed to the chain and not yet settled. */
-  isBusy(key: string): boolean { return this.pending.has(key) || !!this.inflight.get(key)?.size }
+  isBusy(key: string): boolean { return this.pending.has(key) || !!this.inflight.get(key)?.size || !!this.inflightEdits.get(key)?.size }
   /** The waiting batch holds the message at `ts`. */
-  pendingHas(key: string, ts: string): boolean { return !!this.pending.get(key)?.items.some(i => i.ts === ts) }
+  pendingHas(key: string, ts: string): boolean { return !!this.pending.get(key)?.items.some(i => i.ts === ts && i.kind !== 'edit') }
+  /** The waiting batch holds an edit of the message at `ts`. */
+  pendingHasEdit(key: string, ts: string): boolean { return !!this.pending.get(key)?.items.some(i => i.ts === ts && i.kind === 'edit') }
   /** The message at `ts` is handed to the chain and not yet settled. */
   inflightHas(key: string, ts: string): boolean { return !!this.inflight.get(key)?.has(ts) }
+  /** Messages currently inside `this.post` for `key` (already being sent, not merely queued). */
+  sendingOf(key: string): ReadonlySet<string> | undefined { return this.sending.get(key) }
+  /** An edit of `ts` at `editedTs` (or newer) is handed to the chain and not yet settled. */
+  inflightHasEdit(key: string, ts: string, editedTs: string): boolean {
+    return !!this.inflightEdits.get(key)?.get(ts)?.some(t => cmpTs(t, editedTs) >= 0)
+  }
+  /** Clear all owed edits on `entry` (e.g. when `deliver_edits = false`). */
+  clearAllOwedEdits(entry: ConversationEntry): void {
+    if (!entry.owedEdits) return
+    delete entry.owedEdits
+    clearWaitIfDone(entry)
+    this.host.persist()
+  }
+  /** Update a normal message still sitting in the coalescing window with the operator's edit, so only the latest text is delivered once. */
+  updatePending(key: string, ts: string, text: string, editedTs: string): 'updated' | 'stale' | 'absent' {
+    const item = this.pending.get(key)?.items.find(i => i.ts === ts && i.kind !== 'edit')
+    if (!item) return 'absent'
+    if (item.editedTs && cmpTs(editedTs, item.editedTs) <= 0) return 'stale'
+    item.text = text
+    item.editedTs = editedTs
+    return 'updated'
+  }
   /** Why the thread's last delivery failed, if it did. */
   failureOf(key: string): string | undefined { return this.failing.get(key) }
   /** Forget the failure text of every thread `owed` says has nothing owed. */
@@ -154,9 +182,16 @@ export class Delivery {
     // Refused now (a role taken away), or the guard says drop or deferred: nothing is sent, and the same reaction may come again. A redirect is not followed: it goes to the binding.
     if (!named.length || verdicts[0].verdict === 'drop' || verdicts[0].verdict === 'deferred') return this.undo(entry, mark)
     const send = this.chain.then(async () => {
-      const result = await this.post(entry, { to }, named, cfg)
-      if (result.ok) this.host.deps.log(`daemon: slack connector: delivered a reaction in ${key} (to ${item.ts}) to ${spelledBare(to)}${result.duplicate ? ' (already delivered)' : ''}\n`)
-      else { this.undo(entry, mark); this.host.deps.log(`daemon: slack connector: delivering a reaction in ${key} to ${spelledBare(to)} failed: ${result.reason}\n`) }
+      if (this.host.entries.get(key) !== entry) return
+      const latestCfg = this.host.deps.config(entry.app) ?? cfg
+      const latest = entry.specialist ? currentId(latestCfg.hydra, entry.specialist) : undefined
+      const movedSession = !!latest && latest !== to && isSessionThread(to) && isSessionThread(latest)
+      if (movedSession && this.releasedByHost(key, entry)) return
+      const dest = movedSession ? latest : to
+      const sendCfg = movedSession ? latestCfg : cfg
+      const result = await this.post(entry, { to: dest }, named, sendCfg)
+      if (result.ok) this.host.deps.log(`daemon: slack connector: delivered a reaction in ${key} (to ${item.ts}) to ${spelledBare(dest)}${result.duplicate ? ' (already delivered)' : ''}\n`)
+      else { this.undo(entry, mark); this.host.deps.log(`daemon: slack connector: delivering a reaction in ${key} to ${spelledBare(dest)} failed: ${result.reason}\n`) }
     })
     this.chain = send.catch(() => {})
     await send
@@ -170,16 +205,46 @@ export class Delivery {
     const key = keyOf(entry)
     const batch = this.pending.get(key)
     if (batch) {
-      if (!batch.items.some(i => i.ts === item.ts)) batch.items.push(item)
+      if (!batch.items.some(i => i.ts === item.ts && i.kind !== 'edit')) batch.items.push(item)
     } else {
       const timer = setTimeout(() => this.flushKey(key, cfg), cfg.coalesceMs)
       ;(timer as { unref?: () => void }).unref?.()
       this.pending.set(key, { items: [item], timer })
     }
     // Cut from owed but still in the window or in flight: that delivery may yet land, and a failure there is counted then.
-    const live = new Set([...(this.pending.get(key)?.items.map(i => i.ts) ?? []), ...(this.inflight.get(key) ?? [])])
+    const live = new Set([...(this.pending.get(key)?.items.filter(i => i.kind !== 'edit').map(i => i.ts) ?? []), ...(this.inflight.get(key) ?? [])])
     const lost = [...before, item.ts].filter(ts => !entry.owed!.includes(ts) && !live.has(ts))
     if (lost.length) this.host.notices.drop('owed-full', entry, lost, OWED_FULL_WHY)
+  }
+
+  /**
+   * An operator edit to an earlier message in a bound conversation: persisted in `owedEdits` before sending and coalesced in the existing
+   * window so rapid edits produce one delivery with the last text. Returns false when an equal or newer edit for `ts` is already pending.
+   */
+  enqueueEdit(entry: ConversationEntry, item: Item & { editedTs: string }, cfg: ConversationConfig): boolean {
+    const key = keyOf(entry)
+    const batch = this.pending.get(key)
+    const existing = batch?.items.find(i => i.ts === item.ts && i.kind === 'edit')
+    if (existing) {
+      if (existing.editedTs && cmpTs(item.editedTs, existing.editedTs) <= 0) return false
+      existing.text = item.text
+      existing.editedTs = item.editedTs
+    }
+    const before = entry.owedEdits ? { ...entry.owedEdits } : {}
+    entry.owedEdits = insertEdit(entry.owedEdits, item.ts, item.editedTs, OWED_KEEP)
+    this.host.persist()
+    if (!existing) {
+      if (batch) batch.items.push(item)
+      else {
+        const timer = setTimeout(() => this.flushKey(key, cfg), cfg.coalesceMs)
+        ;(timer as { unref?: () => void }).unref?.()
+        this.pending.set(key, { items: [item], timer })
+      }
+    }
+    const live = new Set([...(this.pending.get(key)?.items.filter(i => i.kind === 'edit').map(i => i.ts) ?? []), ...(this.inflightEdits.get(key)?.keys() ?? [])])
+    const lost = Object.keys(before).filter(ts => !entry.owedEdits?.[ts] && !live.has(ts))
+    if (lost.length) this.host.notices.drop('owed-full', entry, lost, OWED_FULL_WHY)
+    return true
   }
 
   /** Display name for a user id, cached. A slow or failing lookup yields no name, never a delay. */
@@ -215,10 +280,18 @@ export class Delivery {
     this.pending.delete(key)
     const entry = this.host.entries.get(key)
     if (!entry) return
-    const items = [...batch.items].sort((a, b) => cmpTs(a.ts, b.ts))
+    const items = [...batch.items].sort((a, b) => cmpTs(itemOrderTs(a), itemOrderTs(b)))
     const flying = this.inflight.get(key) ?? new Set<string>()
-    for (const i of items) flying.add(i.ts)
-    this.inflight.set(key, flying)
+    const flyingEdits = this.inflightEdits.get(key) ?? new Map<string, string[]>()
+    for (const i of items) {
+      if (i.kind === 'edit' && i.editedTs) {
+        const list = flyingEdits.get(i.ts) ?? []
+        list.push(i.editedTs)
+        flyingEdits.set(i.ts, list)
+      } else flying.add(i.ts)
+    }
+    if (flying.size) this.inflight.set(key, flying)
+    if (flyingEdits.size) this.inflightEdits.set(key, flyingEdits)
     this.onThread(key, () => this.deliverItems(key, entry, items, cfg), err => this.host.deps.log(`daemon: slack connector: delivering ${key} failed: ${err instanceof Error ? err.stack ?? err.message : err}\n`))
   }
 
@@ -236,12 +309,27 @@ export class Delivery {
   }
 
   private async deliverItems(key: string, entry: ConversationEntry, items: Item[], cfg: ConversationConfig): Promise<void> {
+    const startHolder = entry.specialist
     try {
       await this.deliverBatches(key, entry, items, cfg)
     } finally {
       const flying = this.inflight.get(key)
-      for (const i of items) flying?.delete(i.ts)
+      const flyingEdits = this.inflightEdits.get(key)
+      for (const i of items) {
+        if (i.kind === 'edit' && i.editedTs) {
+          const list = flyingEdits?.get(i.ts)
+          if (list) {
+            const idx = list.indexOf(i.editedTs)
+            if (idx !== -1) list.splice(idx, 1)
+            if (!list.length) flyingEdits!.delete(i.ts)
+          }
+        } else flying?.delete(i.ts)
+      }
       if (flying && flying.size === 0) this.inflight.delete(key)
+      if (flyingEdits && flyingEdits.size === 0) this.inflightEdits.delete(key)
+      if (this.host.entries.get(key) === entry && entry.specialist && entry.specialist !== startHolder && hasOwed(entry)) {
+        this.host.deps.onOwedMoved?.(entry)
+      }
     }
   }
 
@@ -252,42 +340,60 @@ export class Delivery {
     const app = appOfEntry(entry)
     const cfg = this.host.deps.config(entry.app) ?? enqueuedCfg
     const h = cfg.hydra
+    // `deliver_edits = false`: send no edits, clear any owed edits, and write nothing to `entry.edits`.
+    if (h.slackDeliverEdits === false) {
+      this.clearAllOwedEdits(entry)
+      items = items.filter(i => i.kind !== 'edit').map(i => i.editedTs ? { ...i, editedTs: undefined } : i)
+      if (!items.length) return
+    }
     const homes = new Map(items.map(i => {
       const raw = entry.specialist
-      return [i.ts, raw ? currentId(h, raw) : undefined] as const
+      return [itemKey(i), raw ? currentId(h, raw) : undefined] as const
     }))
     // A specialist hydra.toml no longer declares (removed since this arrived): routed anew, now. If nothing hears the
     // place any more, it is lost: a drop, surfaced. Otherwise it stays owed, and its replay binds to whoever hears it now.
-    const homeless = items.filter(i => { const to = homes.get(i.ts); return !to || !isLive(h, to) })
+    // An edit never moves a binding or re-routes: if its specialist is gone, clear its owed edit without re-routing.
+    const homeless = items.filter(i => { const to = homes.get(itemKey(i)); return !to || !isLive(h, to) })
     if (homeless.length) {
+      const homelessEdits = homeless.filter(i => i.kind === 'edit')
+      if (homelessEdits.length) {
+        for (const i of homelessEdits) if (i.editedTs) this.clearOwedEdit(entry, i.ts, i.editedTs)
+        this.host.persist()
+      }
+      const homelessMsgs = homeless.filter(i => i.kind !== 'edit')
       // Routed anew as its sender would be now: their rules, and the operator's DM to main, count.
-      const lost = homeless.filter(i => route(h, { from: addressOf(i.user), at: placesOf(cfg, entry.channel), addressed: true, app }).fate !== 'deliver')
+      const lost = homelessMsgs.filter(i => route(h, { from: addressOf(i.user), at: placesOf(cfg, entry.channel), addressed: true, app }).fate !== 'deliver')
       if (lost.length) {
         this.host.notices.drop('unrouted', entry, lost.map(i => i.ts), 'it was accepted, but its specialist is gone and nothing that hears this place now takes it from its sender')
         this.settle(key, entry, lost.map(i => i.ts))
       }
-      if (lost.length < homeless.length) this.host.deps.log(`daemon: slack connector: ${key}: ${homeless.length - lost.length} message(s) were for a specialist hydra.toml no longer declares; they stay owed and are routed anew when catch-up replays them\n`)
+      if (lost.length < homelessMsgs.length) this.host.deps.log(`daemon: slack connector: ${key}: ${homelessMsgs.length - lost.length} message(s) were for a specialist hydra.toml no longer declares; they stay owed and are routed anew when catch-up replays them\n`)
       items = items.filter(i => !homeless.includes(i))
     }
     const place = placeName(cfg, entry.channel)
     const g = h.guard
-    const { named, verdicts, senders, refused } = await this.admit(entry, cfg, items, i => homes.get(i.ts)!)
+    const { named, verdicts, senders, refused } = await this.admit(entry, cfg, items, i => homes.get(itemKey(i))!)
     for (const { item, why } of refused) {
       // Accepted, then `reachable_by` changed while it waited: a drop, settled and surfaced.
-      this.host.notices.drop('refused', entry, [item.ts], `it was accepted, but now ${why}`)
-      this.settle(key, entry, [item.ts])
+      if (item.kind === 'edit') {
+        if (item.editedTs) this.clearOwedEdit(entry, item.ts, item.editedTs)
+        this.host.persist()
+      } else {
+        this.host.notices.drop('refused', entry, [item.ts], `it was accepted, but now ${why}`)
+        this.settle(key, entry, [item.ts])
+      }
     }
     if (!named.length) return
     const groups = new Map<string, Item[]>()
     const fallbackOf = new Map<string, string>()
     named.forEach((item, n) => {
       const v = verdicts[n]
-      const home = homes.get(item.ts)!
+      const home = homes.get(itemKey(item))!
       if (v.verdict !== 'deferred' && entry.deferredSince?.[item.ts] !== undefined) { delete entry.deferredSince[item.ts]; this.host.persist() }
       if (v.verdict === 'drop') {
         this.host.notices.drop('guard', entry, [item.ts], 'the guard dropped it (exit 10)', false)
         if (item.routed?.tagged) recordEvent({ kind: 'route', app, conversation: conversationId(entry), by: addressOf(item.user), tagged: true, via: 'guard' })
-        this.settle(key, entry, [item.ts])
+        this.settleItems(key, entry, [item])
         return
       }
       if (v.verdict === 'deferred') {
@@ -315,7 +421,7 @@ export class Delivery {
       if (to !== home) {
         // A redirect does not get around `reachable_by`: the specialist it names must admit the sender too.
         // The app that heard the conversation is the one this message came through.
-        const why = refusal(h, to, senders.get(item.ts)!, { app })
+        const why = refusal(h, to, senders.get(itemKey(item))!, { app })
         if (why) {
           this.host.deps.log(`daemon: slack connector: the guard redirected ${key} ts ${item.ts} to ${to}, but ${why}; delivering to ${home}\n`)
           // A redirect to a specialist that doesn't exist, or that this app cannot be served by, is the guard misconfigured: said once per episode, or a typo would quietly send everything to the default forever.
@@ -333,9 +439,27 @@ export class Delivery {
     // Attachments are fetched only for what will be delivered, two messages at a time, before this thread's turn to send.
     const files = !!placeOptions(cfg, entry.channel)?.files
     for (const [to, group] of groups) groups.set(to, await mapLimit(group, 2, i => i.files?.length ? this.saveFiles(entry, cfg, i, files, to) : Promise.resolve(i)))
-    // Only the sending is serialized across threads.
+    // Only the sending is serialized across threads. Re-read the binding right before sending for a release or session-to-session move.
     const send = this.chain.then(async () => {
-      for (const [to, group] of groups) await this.deliverGroup(key, entry, { to }, group, cfg, fallbackOf.get(to))
+      for (const [to, group] of groups) {
+        if (this.host.entries.get(key) !== entry) return
+        const latestCfg = this.host.deps.config(entry.app) ?? cfg
+        const latest = entry.specialist ? currentId(latestCfg.hydra, entry.specialist) : undefined
+        const fallback = fallbackOf.get(to)
+        const home = fallback ?? to
+        const movedSession = !!latest && latest !== home && isSessionThread(home) && isSessionThread(latest)
+        if (!movedSession) {
+          await this.deliverGroup(key, entry, { to }, group, cfg, fallback)
+          continue
+        }
+        if (this.releasedByHost(key, entry)) return
+        // Keep a guard redirect to a specialist, changing only its fallback to the new session holder.
+        if (fallback) {
+          await this.deliverGroup(key, entry, { to }, group, latestCfg, latest)
+          continue
+        }
+        await this.deliverGroup(key, entry, { to: latest }, group, latestCfg)
+      }
     })
     this.chain = send.catch(() => {})
     await send
@@ -434,19 +558,19 @@ export class Delivery {
   private async admit(entry: ConversationEntry, cfg: ConversationConfig, items: Item[], homeOf: (i: Item) => string): Promise<{ named: Item[]; verdicts: GuardVerdict[]; senders: Map<string, ReturnType<typeof identify>>; refused: { item: Item; why: string }[] }> {
     const h = cfg.hydra
     const app = appOfEntry(entry)
-    const senders = new Map(items.map(i => [i.ts, identify(h, addressOf(i.user))] as const))
+    const senders = new Map(items.map(i => [itemKey(i), identify(h, addressOf(i.user))] as const))
     const refused: { item: Item; why: string }[] = []
     items = items.filter(i => {
-      const why = refusal(h, homeOf(i), senders.get(i.ts)!, { app })
+      const why = refusal(h, homeOf(i), senders.get(itemKey(i))!, { app })
       if (why) refused.push({ item: i, why })
       return !why
     })
     // The one place a sender gets a name: the roster's `name` wins; else Slack's display name (a stranger, or a person declared without a `name`),
     // else the person's id.
-    const users = [...new Set(items.filter(i => !senders.get(i.ts)!.person?.name).map(i => i.user).filter((u): u is string => !!u))]
+    const users = [...new Set(items.filter(i => !senders.get(itemKey(i))!.person?.name).map(i => i.user).filter((u): u is string => !!u))]
     const resolved = new Map(await Promise.all(users.map(async u => [u, await this.nameOf(u, app)] as const)))
     const named = items.map(i => {
-      const who = senders.get(i.ts)!
+      const who = senders.get(itemKey(i))!
       // A Slack display name is the sender's own free text: no mentions or special links (<@U…>, <!here>), so it cannot pose as another sender.
       const cleaned = (i.user ? resolved.get(i.user) : undefined)?.replace(/<[@!#][^>]*>/g, '')
       // A display name that reads as a rostered person or as `operator` is a disguise next to person="carol" operator=false: the sender's own id stands instead.
@@ -470,7 +594,7 @@ export class Delivery {
     const items = toSession ? boundSessionFacts(batch) : batch
     const note = fresh ? NEW_TO_MAIN_NOTE : toSession ? boundSessionNote(items, appName(cfg.hydra.slackApps, appOfEntry(entry)), !!this.host.deps.speaksIn?.(target.to)) : undefined
     const message = formatDelivery(entry, items, { place: placeName(cfg, entry.channel), ...(cfg.workspaceUrl && { workspaceUrl: cfg.workspaceUrl }), ...(note && { note }) })
-    const idempotencyKey = `slack-watch-${appPrefix(entry.app, '-')}${entry.channel}-${entry.threadTs}-${batch[0].ts}-${batch[batch.length - 1].ts}-${target.to}`
+    const idempotencyKey = `slack-watch-${appPrefix(entry.app, '-')}${entry.channel}-${entry.threadTs}-${itemKey(batch[0])}-${itemKey(batch[batch.length - 1])}-${target.to}`
     try { return await this.host.deps.deliver({ ...target, conversation: conversationId(entry) }, message, idempotencyKey, batch.some(i => i.operator && ANSWERING_KINDS.includes(i.kind))) } catch (err) {
       // A deliver that threw: exit 6 (failed), as targets.ts's `deliverVia` answers a throw.
       return { ok: false, exit: 6, reason: err instanceof Error ? err.message : String(err) }
@@ -496,31 +620,81 @@ export class Delivery {
     const settled = new Set(ts)
     const owed = (entry.owed ?? []).filter(t => !settled.has(t))
     if (owed.length) entry.owed = owed; else delete entry.owed
+    clearWaitIfDone(entry)
     if (entry.deferredSince) { for (const t of ts) delete entry.deferredSince[t]; if (!Object.keys(entry.deferredSince).length) delete entry.deferredSince }
     this.host.persist()
+  }
+
+  private clearOwedEdit(entry: ConversationEntry, ts: string, editedTs: string): void {
+    const cur = entry.owedEdits?.[ts]
+    if (!cur || cmpTs(cur, editedTs) > 0) return
+    delete entry.owedEdits![ts]
+    if (!Object.keys(entry.owedEdits!).length) delete entry.owedEdits
+    clearWaitIfDone(entry)
+  }
+
+  /** Settle a delivered or permanently-dropped batch: messages update `delivered`/`owed`, edits update `edits`/`owedEdits` (never `delivered`). */
+  private settleItems(key: string, entry: ConversationEntry, batch: Item[]): void {
+    if (this.host.entries.get(key) !== entry) return
+    const normalTs = batch.filter(i => i.kind !== 'edit').map(i => i.ts)
+    if (normalTs.length) this.settle(key, entry, normalTs)
+    let editChanged = false
+    for (const i of batch) {
+      if (!i.editedTs) continue
+      entry.edits = insertEdit(entry.edits, i.ts, i.editedTs, EDITS_KEEP)
+      this.clearOwedEdit(entry, i.ts, i.editedTs)
+      editChanged = true
+    }
+    if (editChanged) this.host.persist()
   }
 
   /** `fallback`: the binding, for a guard redirect whose specialist has no session record. A broken guard never holds a message back. */
   private async deliverGroup(key: string, entry: ConversationEntry, target: RouteTarget, items: Item[], cfg: ConversationConfig, fallback?: string): Promise<void> {
     // To a session's thread, each message says whether the app was tagged and by whom: added before packing, with room kept for the line, so no batch outgrows the cap.
     const toSession = isSessionThread(target.to)
-    for (const batch of toSession ? packItems(boundSessionFacts(items), BATCH_MAX_BYTES - BOUND_NOTE_ROOM) : packItems(items, BATCH_MAX_BYTES - EXTERNAL_AUDIENCE_NOTE.length)) {
-      const first = batch[0].ts
-      const last = batch[batch.length - 1].ts
-      let result = await this.post(entry, target, batch, cfg)
-      if (!result.ok && result.permanent && batch.some(i => i.spoken)) {
-        // The transcript is never why a message is lost: past the size limit, the same messages go again without it (as bare attachments).
-        this.host.deps.log(`daemon: slack connector: ${key} (${first}..${last}) is too large with its voice transcripts; delivering it without them\n`)
-        result = await this.post(entry, target, batch.map(({ spoken: _s, spokenCleared: _c, ...i }) => i), cfg)
+    const home = fallback ?? target.to
+    const maxBytes = toSession ? BATCH_MAX_BYTES - BOUND_NOTE_ROOM : BATCH_MAX_BYTES - EXTERNAL_AUDIENCE_NOTE.length
+    const pack = (xs: Item[]) => xs.length ? packItems(toSession ? boundSessionFacts(xs) : xs, maxBytes) : []
+    // Edits pack in their own batches so they never alter an ordinary batch's idempotency key, packing, or wait clock.
+    const batches = [...pack(items.filter(i => i.kind !== 'edit')), ...pack(items.filter(i => i.kind === 'edit'))]
+    for (const batch of batches) {
+      if (this.host.entries.get(key) !== entry) return
+      if (isSessionThread(home)) {
+        const latest = entry.specialist ? currentId((this.host.deps.config(entry.app) ?? cfg).hydra, entry.specialist) : undefined
+        if (latest && latest !== home && isSessionThread(latest)) return
+      }
+      const editOnly = batch.every(i => i.kind === 'edit')
+      const first = itemKey(batch[0])
+      const last = itemKey(batch[batch.length - 1])
+      const active = editOnly ? undefined : (this.sending.get(key) ?? new Set<string>())
+      if (active) { for (const i of batch) active.add(i.ts); this.sending.set(key, active) }
+      let result: DeliverOutcome
+      try {
+        result = await this.post(entry, target, batch, cfg)
+        if (!result.ok && result.permanent && batch.some(i => i.spoken)) {
+          // The transcript is never why a message is lost: past the size limit, the same messages go again without it (as bare attachments).
+          this.host.deps.log(`daemon: slack connector: ${key} (${first}..${last}) is too large with its voice transcripts; delivering it without them\n`)
+          result = await this.post(entry, target, batch.map(({ spoken: _s, spokenCleared: _c, ...i }) => i), cfg)
+        }
+      } finally {
+        if (active) {
+          for (const i of batch) active.delete(i.ts)
+          if (active.size === 0) this.sending.delete(key)
+        }
+      }
+      if (!result.ok && this.host.entries.get(key) !== entry) {
+        if (!editOnly) this.host.notices.drop('unbound', entry, batch.map(i => i.ts), `its conversation was unbound while it was being sent, and that send failed: ${result.reason}`)
+        return
       }
       if (!result.ok && result.wait) {
         // Not a failure: a turn. Said once an hour while it lasts, so a specialist stuck at max (no idle) is noticed.
-        if (entry.waitingSince === undefined) { entry.waitingSince = this.host.deps.now(); this.host.persist() }
+        // Edits use their own 24h retry bound and never start or hold an entry's `waitingSince` clock for ordinary messages.
+        if (!editOnly && entry.waitingSince === undefined) { entry.waitingSince = this.host.deps.now(); this.host.persist() }
         this.host.deps.log(`daemon: slack connector: ${key} waits: ${result.reason}\n`)
-        this.host.notices.alertOnce(`max:${target.to}`, target.to, `⏳ ${result.reason}. Its messages stay owed until then.`, appOfEntry(entry))
+        if (!editOnly) this.host.notices.alertOnce(`max:${target.to}`, target.to, `⏳ ${result.reason}. Its messages stay owed until then.`, appOfEntry(entry))
         continue
       }
-      if (entry.waitingSince !== undefined) { delete entry.waitingSince; this.host.persist() }
+      if (!editOnly && entry.waitingSince !== undefined) { delete entry.waitingSince; this.host.persist() }
       if (!result.ok && !result.permanent) {
         // Still owed: it stays in `owed`, so the catch-up pass fetches it again. Unless the owed list was full and cut it.
         this.host.deps.log(`daemon: slack connector: delivery to ${spelledBare(target.to)} failed for ${key} (${first}..${last}): ${result.reason}\n`)
@@ -533,22 +707,23 @@ export class Delivery {
           continue
         }
         if (result.exit === 8) this.host.notices.alertOnce(`no-such-specialist:${target.to}`, undefined, `⚠️ Slack messages in ${placeName(cfg, entry.channel)} are owed but undeliverable: ${result.reason}. The conversation is bound to "${target.to}", ${result.malformed ? 'which hydra cannot read as a target' : `which has no session record; check [specialists.${target.to}] in hydra.toml`}. They stay owed for up to a day.`, appOfEntry(entry))
-        const cut = batch.map(i => i.ts).filter(ts => !entry.owed?.includes(ts))
+        const cut = batch.filter(i => i.kind === 'edit' ? !entry.owedEdits?.[i.ts] : !entry.owed?.includes(i.ts)).map(itemKey)
         if (cut.length && this.host.entries.get(key) === entry) this.host.notices.drop('owed-full', entry, cut, OWED_FULL_WHY)
         continue
       }
-      if (!result.ok) this.host.notices.drop('too-large', entry, batch.map(i => i.ts), `it can never be delivered: ${result.reason}`)
+      if (!result.ok) this.host.notices.drop('too-large', entry, batch.map(itemKey), `it can never be delivered: ${result.reason}`)
       else {
-        this.failing.delete(key)
+        // An edit landing must not clear the failure reason of an ordinary message still owed and failing.
+        if (!editOnly || !entry.owed?.length) this.failing.delete(key)
         // Every landed delivery names its target, whoever it is (main, a specialist, a thread).
         this.host.deps.log(`daemon: slack connector: delivered ${key} (${first}..${last}) to ${spelledBare(target.to)}${result.duplicate ? ' (already delivered)' : ''}\n`)
         this.ack(entry, batch, cfg)
         if (!result.duplicate) this.recordRoutes(entry, batch, target.to, cfg)   // a duplicate is a replay of a delivery whose event was written when it first landed
-        if (!entry.ambient && !result.duplicate) entry.unansweredAt = this.host.deps.now()
-        const said = batch.filter(i => i.kind !== 'reaction').at(-1)
+        if (!entry.ambient && !result.duplicate && batch.some(i => i.kind !== 'edit')) entry.unansweredAt = this.host.deps.now()
+        const said = batch.filter(i => i.kind !== 'reaction' && i.kind !== 'edit').at(-1)
         if (said && !result.duplicate) noteTalk(entry, said.name ?? 'someone', said.text || (said.spoken ?? ''), this.host.deps.now(), batch.map(i => i.name))
       }
-      this.settle(key, entry, batch.map(i => i.ts))
+      this.settleItems(key, entry, batch)
     }
   }
 
@@ -580,6 +755,7 @@ export class Delivery {
     const slack = this.host.actions.get(appOfEntry(entry))   // the reaction goes through the app that heard the message
     if (!name || !slack) return
     for (const i of batch) {
+      if (i.kind === 'edit') continue
       this.host.notices.reactAs(slack, entry.app, entry.channel, i.ts, name)
     }
   }
