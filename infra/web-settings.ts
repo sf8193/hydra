@@ -16,7 +16,7 @@ const HEADER = /^[ \t]*\[gateways\.web\.hydras\][^\n]*\n?/m
 const INLINE = /^([ \t]*hydras[ \t]*=[ \t]*\{)([ \t]*\}?)/m
 
 const computersIn = (doc: Doc): Doc => { const h = ((doc.gateways as Doc | undefined)?.web as Doc | undefined)?.hydras; return isTable(h) ? h : {} }
-/** The file as a value with `computers` for its own: two that agree differ in nothing else. An empty list makes no table. */
+/** The file as a value with `computers` for its own: two that agree differ in nothing else. A missing table and an empty one compare equal. */
 const withComputers = (doc: Doc, computers: Doc): Doc => {
   const out = structuredClone(doc)
   const gateways = (out.gateways ??= {}) as Doc, web = (gateways.web ??= {}) as Doc
@@ -33,7 +33,7 @@ function candidates(text: string, change: ComputersRequest, name: string): strin
     return [`${text.replace(/\n*$/, '\n')}\n[gateways.web.hydras]\n${pair}\n`]
   }
   // The name is letters, digits, spaces and dashes, so it needs no escaping in a pattern.
-  // A pair starts a line, or follows `{` or `,`: never the middle of a comment.
+  // A pair starts a line, or follows `{` or `,`. A match inside a comment fails the check below.
   const pair = new RegExp(`(?<=^[ \\t]*|[{,][ \\t]*)(?:"${name}"|'${name}'|${name})[ \\t]*=[ \\t]*(?:"[^"\\n]*"|'[^'\\n]*')[ \\t]*`, 'gm')
   return [...text.matchAll(pair)].flatMap(m => {
     const before = text.slice(0, m.index), after = text.slice(m.index + m[0].length)
@@ -62,7 +62,7 @@ export function changeComputers(stateDir: string, env: LoadEnv, change: Computer
       try {
         const parsed = Bun.TOML.parse(t) as Doc
         // The parse sees no comments, so they are compared as text: a good edit leaves each as it was.
-        return Bun.deepEquals(withComputers(parsed, computersIn(parsed)), withComputers(doc, want)) && Bun.deepEquals(t.match(/#.*/g), text.match(/#.*/g))
+        return Bun.deepEquals(withComputers(parsed, computersIn(parsed)), withComputers(doc, want)) && Bun.deepEquals(('add' in change ? t.replace(JSON.stringify(change.add.address), '') : t).match(/#.*/g), text.match(/#.*/g))
       } catch { return false }
     })
     // An address the loader refuses is said in its words; a file written in a way this can't edit is left to a hand.
