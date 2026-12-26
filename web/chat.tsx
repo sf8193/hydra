@@ -96,7 +96,8 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   const { running, waits } = atWork(chat, sending)
   const why = live ? whyStopped(chat, sending, name) : undefined
   // A page that may be behind says nothing of what runs now.
-  const working = live && isAtWork({ running, waits })
+  // Whoever can be interrupted is at work, by the same read: the row never offers Interrupt alone.
+  const working = live && (!!chat?.working || isAtWork({ running, waits }))
   const onIt = `${name} is on it`
   const doing = running?.now ? `${name}: ${running.now}` : onIt
   // What arrives just now, after the chat is drawn, fades in: not what it was opened with, nor what was sent while the reader was away.

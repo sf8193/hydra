@@ -428,4 +428,25 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     expect(await js(`window.posted.filter(u => u.includes('restart'))`)).toEqual([])
     await open()
   }, 30_000)
+
+  // Guards: Interrupt standing alone in the row, with no words for what it would interrupt, and either of the two outlasting the other.
+  test('says a session is at work wherever it offers Interrupt, and drops both at once', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    // A chat for the fake to read again.
+    await make('reply?thread=web-pixel')
+    // Working by the server's word alone: the session spoke last and no step is under way.
+    await js(`window.busy = 'pixel'; const real = window.fetch; window.fetch = async (u, o) => {
+      const r = await real(u, o)
+      if (!String(u).endsWith('/api/chats/web-pixel')) return r
+      return Response.json({ ...await r.json(), activity: [], working: window.busy, messages: [{ id: 'said', at: '2026-01-01T00:00:00Z', from: { who: 'session' }, text: 'Done with the first part.', files: [] }] })
+    }; location.hash = '#/s/web-pixel'`)
+    await until(`document.querySelector('.doing .step')?.textContent === 'pixel is on it' && !!document.querySelector('.interrupt')`)
+    await js(`window.alone = 0; new MutationObserver(() => { if (!!document.querySelector('.doing .waits') !== !!document.querySelector('.interrupt')) window.alone++ }).observe(document.body, { subtree: true, childList: true }); window.busy = undefined`)
+    await make('reread?thread=web-pixel')
+    await until(`!document.querySelector('.interrupt') && !document.querySelector('.doing .waits')`)
+    expect(await js('window.alone')).toBe(0)
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+  }, 20_000)
 })
