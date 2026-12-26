@@ -30,7 +30,7 @@ import { on } from '../infra/event-bus.js'
 import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { mainDownSince, restartMain, withMain } from './main-down.js'
 import { nowDate, nowMs } from '../shared/clock.js'
-import { chatOf, withRunPosts } from './web-chat.js'
+import { chatOf, conversationOf, withRunPosts } from './web-chat.js'
 import { actOn, actRequest, cardLines, openCardsByThread } from './web-act.js'
 import { mergeAsks, mergeCards, prState } from './web-merge.js'
 import { changesSince, fleetNow } from './web-fleet.js'
@@ -74,7 +74,7 @@ export const liveDeps = {
   sentFile: join(STATE_DIR, 'web-sent.json'),
   settled: () => daemonPastOrphanGrace() && !recovering(),
   conversationOf: (thread: string, session: string): string | undefined =>
-    registry.get(session)?.claudeSessionId ?? threadRegistry.get(thread)?.sessionHistory.findLast(h => h.sessionId === session)?.claudeSessionId,
+    conversationOf(registry.get(session) ?? {}) ?? conversationOf(threadRegistry.get(thread)?.sessionHistory.findLast(h => h.sessionId === session) ?? {}),
   mainDownSince,
   board: async (): Promise<BoardResponse> => { const threads = boardThreads(); const res = withMain({
     board: withInFlight(withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS, DEFAULT_LAYOUT))),

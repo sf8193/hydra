@@ -194,3 +194,22 @@ test('a session that ends again as soon as it is back gets no message, and the p
   expect((await send(chat, 'a', 'one')).status).toBe(409)
   expect(heard).toEqual([])
 })
+
+// Guards: a message held through a crash refused because the engine that ran the session is not Claude.
+test('a message written to a Codex session still goes once the session is resumed under a new id', async () => {
+  const thread = seed({ alive: true }), old = `old-${n}`
+  const was = threadRegistry.get(thread)!.sessionHistory[0]!
+  Object.assign(was, { engine: 'codex', codexThreadId: 'conv-1', endedAt: 2 })
+  registry.delete(old)
+  occupant(thread, 'resumed', 'alive')
+  Object.assign(registry.get('resumed')!, { engine: 'codex', codexThreadId: 'conv-1' })
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+  web.onMessage(async () => {})
+  const board = async () => ({ board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: null }, threads: { resumed: thread }, own: ['resumed'], crashed: [], starting: [], mainThread: 'web-main' }) as never
+  const server = startWebServer(web.page, 0, '', { ...liveDeps, board, settled: () => true, takes: () => true, isThreadId: () => true })
+  stops.push(server.stop)
+  const post = (session: string) => fetch(`http://127.0.0.1:${server.port}/api/chats/${thread}/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: session, text: 'go on', session }) })
+  expect((await post(old)).status).toBe(200)
+  // Another conversation is still another session.
+  expect((await post('never-here')).status).toBe(409)
+})
