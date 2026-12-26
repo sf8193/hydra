@@ -343,7 +343,14 @@ test('a turn Escape ended reads as idle from agy\'s transcript, and is no answer
   const started = { type: 'GENERIC', status: 'RUNNING', content: 'Tool is running as a background task with task id: c/task-4\nTask Description: tests' }
   steps(started, canceled)
   expect(engine.turn(t, 0)).toMatchObject({ live: 'idle', backgroundWork: true })
-  steps(started, { type: 'SYSTEM_MESSAGE', content: 'sender=c/task-4 finished' }, canceled)
+  const said = (content: string) => ({ type: 'SYSTEM_MESSAGE', content })
+  steps(started, said('sender=c/task-4 content=Background command is still running after 90s'), said('Task id "c/task-40" finished with result:'), canceled)
+  expect(engine.turn(t, 0).backgroundWork).toBe(true)
+  for (const end of ['Task id "c/task-4" finished with result:', 'Task id "c/task-4" was canceled with result:', 'sender=system [Notice] All your background tasks have been stopped due to server restart.']) {
+    steps(started, said(end), canceled)
+    expect(engine.turn(t, 0).backgroundWork).toBeUndefined()
+  }
+  steps({ ...started, status: 'DONE' }, canceled)   // a tool's output that only quotes the words
   expect(engine.turn(t, 0).backgroundWork).toBeUndefined()
 })
 

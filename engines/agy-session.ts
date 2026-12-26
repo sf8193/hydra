@@ -40,12 +40,13 @@ function interruptedAt(path: string, saidAt: number): number | undefined {
 
 /**
  * Is a command agy moved to the background still unannounced? Only a stop says so, and Escape brings none. The step that started it stays RUNNING
- * for good; its end comes as a SYSTEM_MESSAGE from the task. A task started further back than the tail is not seen.
+ * for good. A SYSTEM_MESSAGE ends it: the task's "finished" or "was canceled" (its "still running" reminders are not one), or agy's word that a
+ * restart stopped them all. A task started further back than the tail is not seen.
  */
 function taskRunning(steps: Step[]): boolean {
   return steps.some((s, i) => {
     const task = s.status === 'RUNNING' && /background task with task id: \S*?(task-\d+)/.exec(s.content ?? '')?.[1]
-    return !!task && !steps.slice(i + 1).some(later => later.type === 'SYSTEM_MESSAGE' && new RegExp(`/${task}(?!\\d)`).test(later.content ?? ''))
+    return !!task && !steps.slice(i + 1).some(later => later.type === 'SYSTEM_MESSAGE' && new RegExp(`/${task}" (finished|was canceled)|background tasks have been stopped due to server restart`).test(later.content ?? ''))
   })
 }
 
