@@ -118,6 +118,32 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
     expect(thrown).toEqual([])
   }, 20_000)
 
+  // Guards: the panel vanishing for a moment on a fresh load, when the board says whose the chat is; no panel at all while the board can't be
+  // read; and one session's panel left up for its successor.
+  test('the panel is there before the board, stays when it comes, and starts afresh with another session', async () => {
+    // The page's own reads of the board wait for `__board()`; with `__next` set, another session is in otter's chat.
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{
+      const real = fetch, board = new Promise(done => { window.__board = done })
+      window.fetch = async (u, ...a) => {
+        if (!String(u.url ?? u).includes('/api/board')) return real(u, ...a)
+        await board
+        const text = await (await real(u, ...a)).text()
+        return new Response(window.__next ? text.replaceAll('"otter"', '"heron"') : text, { headers: { 'content-type': 'application/json' } })
+      }
+    }` })
+    try {
+      await fresh('#/s/web-otter')
+      await until(`!!${panel}?.querySelector('.links a')`)
+      await js(`${panel}.__drawn = 1; window.__board()`)
+      await until(`!!document.querySelector('.side [aria-current]') || document.body.textContent.includes('Fix the flaky relaunch test')`)
+      expect(await js(`${panel}.__drawn === 1 && ${panel}.querySelectorAll('.links a').length`)).toBe(1)
+      await js(`window.__next = 1`)
+      await make('board')
+      await until(`!!${panel} && !${panel}.__drawn`)
+    } finally { await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier }) }
+    await fresh('#/home')
+  }, 20_000)
+
   // Guards: terminal text becoming elements of the page, or a link from a session running script.
   test('shows the screen and the links as text', async () => {
     await open()
