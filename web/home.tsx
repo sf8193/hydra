@@ -59,10 +59,11 @@ export function Home({ away, alerts, unsent, rows, every, rowless, waiting, unre
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" class={peek === id ? 'up' : ''}>{FOLD}</svg>
   </button>
 
-  const submit = async () => {
-    if (!query || starting) return
+  const submit = async (text = task) => {
+    const topic = text.trim()
+    if (!topic || starting) return
     setStarting(true)
-    const why = await start(task.trim())
+    const why = await start(topic)
     setStarting(false)
     setError(why)
     if (!why) setTask('')
@@ -73,7 +74,7 @@ export function Home({ away, alerts, unsent, rows, every, rowless, waiting, unre
     {alerts.line}
     <div class="go"><input class="box" enterkeyhint="go" title={KEYS_HINT} aria-label="Find a session, or type a task and press Enter to start a new one" placeholder="Find any session, or start a task"
       value={task} readOnly={starting} onInput={e => { setTask(e.currentTarget.value); setError(undefined) }}
-      onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) void submit() }} /><Go label="Start" ready={!!task.trim()} run={() => void submit()} busy={starting} /></div>
+      onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) void submit(e.currentTarget.value) }} /><Go label="Start" ready={!!task.trim()} run={() => void submit()} busy={starting} /></div>
     {unsent}
     <p role="status" class="sm mute">{starting ? 'Starting…' : ''}</p>
     {error && <p role="alert" class="failed">{error}</p>}
