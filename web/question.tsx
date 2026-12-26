@@ -1,10 +1,11 @@
-// What a chat's session needs of the operator, above the message box. It is answered by typing.
+// What a chat's session needs of the operator, above the message box. It is answered by typing, or by a card's buttons (cards.tsx).
 
+import type { ComponentChildren } from 'preact'
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { Restart, type Fix } from './act.js'
 
 /** On a phone each question folds to two lines (layout.css). Its caller keys it by the questions, so new ones start folded. */
-export function Question({ asks, stuck, fix }: { asks: string[]; stuck: boolean; /** Main's: every other session is restarted from Home, or by writing to it. */ fix: Fix | undefined }) {
+export function Question({ asks, stuck, fix, children }: { children?: ComponentChildren; asks: string[]; stuck: boolean; /** Main's: every other session is restarted from Home, or by writing to it. */ fix: Fix | undefined }) {
   const [full, setFull] = useState(false)
   /** Folding cut some words, so there is something to unfold. */
   const [long, setLong] = useState(false)
@@ -20,6 +21,7 @@ export function Question({ asks, stuck, fix }: { asks: string[]; stuck: boolean;
   return <section ref={box} class={`ask pin${long ? ' long' : ''}${full ? ' full' : ''}`} data-s={stuck ? 'stuck' : 'you'} aria-label="Needs you">
     <div>{asks.map(a => <h2>{a}</h2>)}</div>
     {fix && <Restart fix={fix} />}
+    {children}
     <div class="acts"><button class="btn unfold" aria-expanded={full} onClick={() => setFull(!full)}>{full ? 'Show less' : 'Read and answer'}</button></div>
   </section>
 }

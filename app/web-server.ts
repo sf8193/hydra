@@ -29,6 +29,7 @@ import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { mainDownSince, restartMain, withMain } from './main-down.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
+import { actOn, actRequest, cardLines, cardsByThread } from './web-act.js'
 import { changesSince, fleetNow } from './web-fleet.js'
 import { decisionsOf } from './web-decisions.js'
 import { HEARD_MS, startAlerts } from './web-alerts.js'
@@ -76,6 +77,7 @@ export const liveDeps = {
     board: withInFlight(withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS, DEFAULT_LAYOUT))),
     own: ownThreads(),
     crashed: crashedSessions(),
+    cards: cardsByThread(),
     threads: boardThreads(),
     mainThread: DEFAULT_SESSION_CHANNEL,
     starting: startingSessions(),
@@ -87,9 +89,13 @@ export const liveDeps = {
     sessions: endedSessions(ENDED_DAYS, undefined, undefined, s => `${s.name} ${s.description}`.toLowerCase().includes(q.toLowerCase()))
       .map(s => ({ name: s.name, emoji: emojiOfName(s.name), description: s.description, thread: s.thread_id, endedAt: s.ended_at })),
   }),
+  act: actOn,
   decisions: () => decisionsOf(thread => chatOf(thread, sessionsOf(thread), resolveEngine).messages),
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
-  chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => ({ ...chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending), ...(chatState(thread) === 'ended' && { ended: true as const }) }),
+  chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => {
+    const read = chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending)
+    return { ...read, notices: [...read.notices, ...cardLines(thread)], ...(chatState(thread) === 'ended' && { ended: true as const }) }
+  },
   /** Brings the chat's session back where it has to be before `text` can reach it; a string says why it can't be. */
   revive: async (thread: string, user: string, text: string): Promise<string | undefined> => {
     // A session being killed still looks live: a message would be lost with it, and `respawn` refused for it.
@@ -231,6 +237,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   // The sends on their way, by chat and key, so a retry gets the same answer; `done` remembers those that went.
   const done = sentOnce(deps.sentFile)
   const sent = new Map<string, ReturnType<typeof deliver>>()
+  const acted = new Map<string, Promise<string | undefined>>()
   // What the page sent, until a log holds it: a message waiting for a session, or taken by hydra as a command, is in none.
   // ponytail: in memory, so a restart shows a queued one only once it is delivered.
   const posted = new Map<string, Map<string, ChatMessage>>()
@@ -336,6 +343,19 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       if (!deps.takes(to, page.operator())) return refuse(409, unheard)
       pruneWebFiles()
       return Response.json({ id: saveWaiting(new URL(req.url).searchParams.get('name') ?? '', new Uint8Array(await req.arrayBuffer())) })
+    }
+    const act = /^POST \/api\/chats\/([^/]+)\/act$/.exec(route)
+    if (act) {
+      const thread = act[1]!, body = actRequest(await req.json().catch(() => undefined))
+      if (!body) return refuse(400, 'send {"key": "...", "act": {...}}')
+      if (!deps.takes(thread, page.operator())) return refuse(409, unheard)
+      const key = `act ${thread} ${body.key}`
+      let done = acted.get(key)
+      if (!done) acted.set(key, done = deps.act(thread, body.act, page.operator()))
+      const why = await done
+      if (why === undefined) return Response.json({})
+      acted.delete(key)
+      return refuse(409, why)
     }
     const chat = /^(GET|POST) \/api\/chats\/([^/]+)(\/messages)?$/.exec(route)
     if (!chat || (chat[1] === 'POST') !== !!chat[3]) return refuse(404, 'no such path')

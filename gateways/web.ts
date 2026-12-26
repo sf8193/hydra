@@ -84,7 +84,8 @@ export class WebGateway implements ChatGateway {
     const at = nowDate().toISOString()
     // Hydra's own notice shows none.
     if (opts?.author) keep(channelId, sent.id, opts.files ?? [])
-    this.hear(opts?.author === 'in-log'
+    // A question's card: the page draws it from the decision log, never from this post.
+    this.hear(opts?.author === 'in-log' || (opts?.card && (opts.buttons?.length ?? 0) > 1)
       ? { type: 'reread', thread: channelId }
       : opts?.author
       ? { type: 'message', thread: channelId, message: { id: sent.id, at, from: opts.author, text, files: filesOf(channelId, sent.id).map(f => f.name) } }
@@ -135,8 +136,12 @@ export class WebGateway implements ChatGateway {
   async readLinkedMessage(): Promise<undefined> { return undefined }
   // Empty on purpose: a page is what a transcript save deletes after writing it out, and the logs would bring those messages back.
   async fetchMessagePage(): Promise<{ messages: [] }> { return { messages: [] } }
-  // Not "deleted" (null): with no store, web cannot tell.
-  async fetchMessageById(): Promise<never> { throw new Error('web keeps no messages') }
+  /** From the chat's logs. Never "deleted" (null): with no store, web cannot tell. */
+  async fetchMessageById(channelId: string, messageId: string): Promise<FetchedMessage> {
+    const found = (await this.fetchMessages(channelId, Infinity)).find(m => m.id === messageId)
+    if (!found) throw new Error(`web cannot read message ${messageId}`)
+    return found
+  }
   async createThread(): Promise<ThreadInfo> {
     const id = newThreadId()
     return { id, url: await this.getThreadUrl(id) }
