@@ -26,7 +26,7 @@ export type GatewayProfile = {
    */
   stateDir?: string
   /**
-   * Its daemon is made to run beside another platform's: a command that names no platform means the other one while that runs.
+   * Its daemon is made to run beside another platform's: a command that names no platform means the other one, even while that is down.
    */
   besideAnother?: true
   /**

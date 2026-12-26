@@ -412,11 +412,11 @@ export function discoverSockets(): Record<string, string> {
 }
 
 /**
- * The daemon socket a command talks to: the one `--daemon` names; else the only one; else, with several, the one CHAT_PLATFORM names
- * (`defaultPlatform` reads the variable first; here a lone daemon is the only thing a command can reach, so it wins); else the only one not
- * `besideAnother`. Throws, with the words to print, when none is chosen. A daemon is found by its state dir's name, so CHAT_PLATFORM names only one called after its platform.
+ * The daemon socket a command talks to: the one `--daemon` names; else the only one; else the one CHAT_PLATFORM names; else the only one not
+ * `besideAnother`. A lone `besideAnother` one is refused while another that has run here (`hadDaemon`) is down, unless it is named. Throws with
+ * the words to print. A daemon is found by its state dir's name, so CHAT_PLATFORM names only one called after its platform.
  */
-export function pickSocket(discovered: Record<string, string>, daemonName: string | undefined, chatPlatform: string | undefined): string {
+export function pickSocket(discovered: Record<string, string>, daemonName: string | undefined, chatPlatform: string | undefined, hadDaemon: readonly string[] = []): string {
   const keys = Object.keys(discovered)
   const missing = (name: string) => new Error(`daemon "${name}" not found\ndiscovered: ${keys.join(', ') || '(none)'}`)
 
@@ -424,7 +424,12 @@ export function pickSocket(discovered: Record<string, string>, daemonName: strin
     if (discovered[daemonName]) return discovered[daemonName]
     throw missing(daemonName)
   }
-  if (keys.length === 1) return discovered[keys[0]]
+  const besideAnother = (k: string) => isChatPlatform(k) && !!gatewayProfile(k).besideAnother
+  if (keys.length === 1) {
+    const [only] = keys, down = hadDaemon.filter(p => !besideAnother(p))
+    if (besideAnother(only) && chatPlatform?.trim() !== only && down.length) throw new Error(`no ${down.join(' or ')} daemon is running, only ${only}\nto use it: --daemon ${only}, or CHAT_PLATFORM=${only}`)
+    return discovered[only]
+  }
   if (keys.length === 0) throw new Error('no running daemons found')
 
   const platform = chatPlatformOf(chatPlatform)
@@ -432,13 +437,13 @@ export function pickSocket(discovered: Record<string, string>, daemonName: strin
     if (discovered[platform]) return discovered[platform]
     throw missing(platform)
   }
-  const meant = keys.filter(k => !(isChatPlatform(k) && gatewayProfile(k).besideAnother))
+  const meant = keys.filter(k => !besideAnother(k))
   if (meant.length === 1) return discovered[meant[0]]
   throw new Error(`multiple daemons found: ${keys.join(', ')}\nset CHAT_PLATFORM, or use --daemon <name> to select one`)
 }
 
 export function resolveSocket(daemonName?: string): string {
-  try { return pickSocket(discoverSockets(), daemonName, process.env.CHAT_PLATFORM) } catch (err) {
+  try { return pickSocket(discoverSockets(), daemonName, process.env.CHAT_PLATFORM, GATEWAY_PLATFORMS.filter(p => existsSync(join(platformStateDir(p), 'daemon.alive')))) } catch (err) {
     console.error(`error: ${(err as Error).message}`)
     process.exit(1)
   }
