@@ -1134,4 +1134,19 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await paste('')
     await until(`document.querySelectorAll('.held .file').length === 2`)
   }, 20_000)
+
+  // Guards: every button on a phone's chat dead until the app is restarted. iOS leaves the page scrolled once its keyboard is gone, and
+  // judges taps by that. Chrome has no such keyboard, so the page is made tall and scrolled by hand.
+  test('a phone chat puts a page left scrolled back once nothing is typed in, and leaves it while there is', async () => {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
+    await fresh('#/s/web-otter')
+    await until(`!!document.querySelector('.send textarea')`)
+    await js(`document.body.style.minHeight = '2000px'; document.querySelector('.send textarea').focus({ preventScroll: true }); void scrollTo(0, 80)`)
+    await Bun.sleep(150)
+    expect(await js('scrollY')).toBe(80)
+    // A Chrome with no window sends no focusout of its own.
+    await js(`(() => { const t = document.querySelector('.send textarea'); t.blur(); t.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })()`)
+    await until('scrollY === 0')
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+  }, 20_000)
 })

@@ -17,7 +17,17 @@ export function watchKeyboard(): void {
     root.style.setProperty('--_top', `${view.offsetTop}px`)
     root.toggleAttribute('data-keyboard', tallest[width]! - view.height > KEYBOARD_PX)
   }
-  view.addEventListener('resize', set)
-  view.addEventListener('scroll', set)
+  // Once the keyboard is gone iOS can leave the page scrolled behind a session's screen, which is fixed: it looks right, but taps are judged
+  // by the scroll and miss the buttons until the app is restarted. Nothing scrolls the page there, so it goes back to the top.
+  const unshift = () => {
+    const typing = document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement
+    if (!typing && view.scale <= 1.01 && (view.offsetTop || scrollY) && document.querySelector('.app.insession')) scrollTo(0, 0)
+  }
+  const changed = () => { set(); unshift() }
+  view.addEventListener('resize', changed)
+  view.addEventListener('scroll', changed)
+  addEventListener('scroll', unshift)
+  // iOS says nothing more after the field is left, and settles a little later.
+  addEventListener('focusout', () => { setTimeout(changed, 50); setTimeout(changed, 400) })
   set()
 }

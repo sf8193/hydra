@@ -132,6 +132,8 @@
 .views{display:flex;flex-direction:column;flex:none;margin-bottom:8px}
 .app .newtask{display:flex;margin-top:8px}
 .lead{display:flex;align-items:center}
+/* A finger may land anywhere from the button to the corner. */
+.menubtn{position:relative}.menubtn::before{content:'';position:absolute;inset:-4px -2px -5px -6px}
 .htag{display:inline}
 .app .toturn{display:flex;align-items:center;min-width:44px;height:44px;justify-content:center}
 .top{display:flex;gap:4px;align-items:center;flex:none;min-height:53px;padding:env(safe-area-inset-top,0px) 6px 0}
