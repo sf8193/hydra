@@ -51,7 +51,7 @@ export const ALLOWED_SLEEPS: Readonly<Record<string, number>> = {
   'daemon/__tests__/codex-runtime-boot.test.ts': 2,
   'daemon/__tests__/host-ssh.test.ts': 2,
   'daemon/__tests__/test-harness.ts': 2,
-  'daemon/__tests__/web-keys.test.ts': 2,
+  'daemon/__tests__/web-keys.test.ts': 1,
   'daemon/__tests__/web-revive.test.ts': 2,
   'daemon/__tests__/write-confinement-mcp.live.test.ts': 2,
   'gateways/__tests__/discord-backfill-gateway.test.ts': 2,

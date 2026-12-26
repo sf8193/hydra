@@ -1,7 +1,7 @@
 // The web page's keys into a session's terminal. The tmux here is scripts/test.sh's private server.
 import { afterAll, afterEach, expect, spyOn, test } from 'bun:test'
 import { execFileSync } from 'child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { keysCommand, keysRequest, typeKeys } from '../../app/session-keys.js'
@@ -26,13 +26,25 @@ function seed(name: string, over: Record<string, unknown> = {}) {
 }
 afterEach(() => { for (const s of [...registry.values()]) if (s.threadId === THREAD) registry.delete(s.sessionId); registry.deleteThread(THREAD); _setDaemonStartedAtForTesting(undefined) })
 
-/** A tmux session that writes what is typed into it to a file. */
-function terminal(name: string): () => string {
+/** A tmux session that writes what is typed into it to a file. Waits until `cat` has created the file instead of sleeping blindly. */
+async function terminal(name: string): Promise<(want?: string) => Promise<string>> {
   const file = join(dir, name)
   made.push(name)
   tmux('new-session', '-d', '-s', name, `stty -echo -ixon; printf '\\033[?2004h'; cat > ${file}`)   // asks for bracketed paste, as the TUIs do
-  Bun.sleepSync(300)
-  return () => { Bun.sleepSync(300); return readFileSync(file, 'utf8') }
+  for (let i = 0; i < 300 && !existsSync(file); i++) await Bun.sleep(15)
+  if (!existsSync(file)) throw new Error(`terminal ${name} never created ${file}`)
+  return async (want?: string) => {
+    if (want !== undefined) {
+      for (let i = 0; i < 300; i++) {
+        const got = readFileSync(file, 'utf8')
+        if (got === want) return got
+        await Bun.sleep(15)
+      }
+      return readFileSync(file, 'utf8')
+    }
+    await Bun.sleep(150)
+    return readFileSync(file, 'utf8')
+  }
 }
 
 // Guards: keys reaching a session the page was not showing, a paused one, or as control codes that quit or escape a paste.
@@ -79,7 +91,7 @@ test('a typed /clear has the next message bring the holds again', async () => {
 
 // Guards: text read as a key name or tmux command, an Enter added, or keys sent close together landing out of order.
 test('text is typed as is, with no Enter, in the order sent; a paste keeps its lines', async () => {
-  const read = terminal('wk-real')
+  const read = await terminal('wk-real')
   seed('wk-real')
   const texts = ['Enter', ' ', '; kill-session', 'ls;', 'a\\;', '-t x', ';']
   const sent = [...texts.map(text => typeKeys(THREAD, { session: 'wk-real', text })),
@@ -87,35 +99,38 @@ test('text is typed as is, with no Enter, in the order sent; a paste keeps its l
     typeKeys(THREAD, { session: 'wk-real', text: 'one\r\ntwo' }),
     typeKeys(THREAD, { session: 'wk-real', key: 'Enter' })]
   expect(await Promise.all(sent)).toEqual(sent.map(() => undefined))
-  expect(read()).toBe(`${texts.join('')}\n\x1b[200~one\ntwo\x1b[201~\n`)
+  const want = `${texts.join('')}\n\x1b[200~one\ntwo\x1b[201~\n`
+  expect(await read(want)).toBe(want)
 })
 
 // Guards: a held key pressed the wrong number of times, or landing out of order with the text around it.
 test('a key with times is pressed that many times, in its place', async () => {
-  const read = terminal('wk-times')
+  const read = await terminal('wk-times')
   seed('wk-times')
   const session = 'wk-times'
   await Promise.all([typeKeys(THREAD, { session, text: 'a' }), typeKeys(THREAD, keysRequest({ session, key: 'Left', times: 3 })!), typeKeys(THREAD, { session, text: 'b' }), typeKeys(THREAD, { session, key: 'Enter' })])
-  expect(read()).toBe(`a${'\x1b[D'.repeat(3)}b\n`)
+  const want = `a${'\x1b[D'.repeat(3)}b\n`
+  expect(await read(want)).toBe(want)
   expect([0, 101, 1.5, '3', -1].map(times => keysRequest({ session, key: 'Left', times }))).toEqual([undefined, undefined, undefined, undefined, undefined])
   expect(keysRequest({ session, text: 'a', times: 2 })).toBeUndefined()
 })
 
 // Guards: with the pane scrolled back, tmux ran the typed text as its own commands and the page was told it went in.
 test('keys typed into a scrolled-back pane reach the program', async () => {
-  const read = terminal('wk-copy')
+  const read = await terminal('wk-copy')
   seed('wk-copy')
   tmux('copy-mode', '-t', '=wk-copy:')
+  expect(tmux('display-message', '-p', '-t', '=wk-copy:', '#{pane_in_mode}').trim()).toBe('1')
   await typeKeys(THREAD, { session: 'wk-copy', text: 'hello' })
   await typeKeys(THREAD, { session: 'wk-copy', key: 'Enter' })
-  expect(read()).toBe('hello\n')
+  expect(await read('hello\n')).toBe('hello\n')
 })
 
 // Guards: with `wk-pre-2` running and `wk-pre` gone, its keys went to wk-pre-2.
 test('keys never reach a session whose name only starts with the one shown', async () => {
-  const read = terminal('wk-pre-2')
+  const read = await terminal('wk-pre-2')
   seed('wk-pre')
   expect(await typeKeys(THREAD, { session: 'wk-pre', text: 'rm' })).toContain('nothing was typed')
   await typeKeys(THREAD, { session: 'wk-pre', key: 'Enter' })
-  expect(read()).toBe('')
+  expect(await read()).toBe('')
 })

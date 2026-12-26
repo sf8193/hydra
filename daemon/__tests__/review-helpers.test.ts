@@ -44,10 +44,12 @@ beforeEach(() => {
   // other test files wipe the registry's hooks; restore the real runner hooks
   resetProtocolRegistry(); __test!.registerRunnerHooks()
   process.stderr.write = (() => true) as any
-  sess('rh-critic', { sessionType: 'thread_guest', initiator: 'rh-owner' })
-  sess('rh-owner')
-  sess('rh-helper', { initiator: 'rh-critic' })
-  sess('rh-stranger')
+  const now = Date.now()
+  // Create parent before child with ordered timestamps so legacy initiator checks (parent.createdAt <= child.createdAt) never flip across a ms tick.
+  sess('rh-owner', { createdAt: now, lastActive: now })
+  sess('rh-critic', { sessionType: 'thread_guest', initiator: 'rh-owner', createdAt: now + 1, lastActive: now + 1 })
+  sess('rh-helper', { initiator: 'rh-critic', createdAt: now + 2, lastActive: now + 2 })
+  sess('rh-stranger', { createdAt: now + 3, lastActive: now + 3 })
   sends = []; gwSends = []
   spyOn(transport, 'deliver').mockImplementation((async (sid: string, msg: any) => { sends.push({ sid, msg }); return { status: 'accepted' } }) as any)
   spyOn(gateway, 'send').mockImplementation((async (...a: any[]) => { gwSends.push(a); return { id: 'm1' } }) as any)
