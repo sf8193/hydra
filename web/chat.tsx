@@ -175,7 +175,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   }, [chat?.entries, outbox, line, waits, refs.key, failed])
   const focus = () => log.current!.focus({ preventScroll: true })
   // Whatever opened the chat (a row, a new session) is gone or behind it: the keyboard starts at the messages.
-  useEffect(focus, [])
+  useLayoutEffect(focus, [])
 
   // The box grows with what is typed, smoothly where motion is wanted: from the height it had to the height its words need.
   const box = useRef<HTMLTextAreaElement>(null)
