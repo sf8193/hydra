@@ -16,3 +16,7 @@
 .starred{color:var(--text-muted);font-size:calc(var(--text-size)*.8)}
 .slim .fold,.slim .starred{display:none}
 @media(max-width:800px){.app .srow>.fold{width:44px;height:44px}.srow:has(>.fold)>.row{padding-right:52px}}
+/* The message box's list. */
+.suggest{flex:none;max-height:min(264px,40vh);overflow-y:auto;margin:0 28px 6px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-raised)}
+.app .suggest button{display:block;width:100%;min-height:36px;padding:6px 12px}.app .suggest button[aria-selected=true],.app .suggest button:hover{background:var(--surface-sunken)}
+@media(max-width:800px){.suggest{margin-inline:16px}.app .suggest button{min-height:44px}}

@@ -1222,6 +1222,31 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await click('[aria-label="Show sessions under lead"]')
   }, 20_000)
 
+  // Guards: Enter in the message box running a command nobody chose, or not sending what only looks like one.
+  test('offers commands after a slash, and takes one only once it is chosen', async () => {
+    await fresh('#/s/web-otter')
+    await until(`!!document.querySelector('.send textarea')`)
+    const type = async (words: string) => {
+      await js(`(() => { const t = document.querySelector('.send textarea'); t.focus(); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+      await cdp('Input.insertText', { text: words })
+      await Bun.sleep(100)
+    }
+    const offered = () => js(`document.querySelectorAll('.suggest button').length`)
+    const value = () => js(`document.querySelector('.send textarea').value`)
+    await type('/Users/sam')
+    expect(await offered()).toBe(0)
+    await type('/hand')
+    expect(await offered()).toBe(1)
+    await press('ArrowDown', 40)
+    await press('Enter', 13)
+    await until(`document.querySelector('.send textarea').value === 'handoff '`)
+    await type('/hand')
+    await press('Enter', 13)
+    await until(`document.querySelector('.send textarea').value === ''`)
+    await until(`[...document.querySelectorAll('.m.mine')].some(m => m.textContent.includes('/hand'))`)
+    expect(await value()).toBe('')
+  }, 20_000)
+
   // Guards: every button on a phone's chat dead until the app is restarted. iOS leaves the page scrolled once its keyboard is gone, and
   // judges taps by that. Chrome has no such keyboard, so the page is made tall and scrolled by hand.
   test('a phone chat puts a page left scrolled back once nothing is typed in, and leaves it while there is', async () => {

@@ -3,6 +3,7 @@
 import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { Go, wordsFor } from './act.js'
+import { useSuggest } from './suggest.js'
 import { Attach, dragsFiles, Files, HeldFiles, pasted, useHeld } from './files.js'
 import { Copy } from './copy.js'
 import { markdown } from './markdown.js'
@@ -45,12 +46,12 @@ function Message({ thread, e, toggled }: { thread: string; e: Entry; toggled: ()
   </div>
 }
 
-export function ChatView({ solo, covered, name, thread, chat, outbox, failed, reload, question, draft, setDraft, send, retry, dismiss }: {
+export function ChatView({ solo, covered, name, names, thread, chat, outbox, failed, reload, question, draft, setDraft, send, retry, dismiss }: {
   /** No panel beside it. */
   solo: boolean
   /** The panel lies over it. */
   covered: boolean
-  name: string; thread: string; chat: Chat | undefined; outbox: Outgoing[]
+  name: string; /** Every session's, for `@` in the box. */ names: readonly string[]; thread: string; chat: Chat | undefined; outbox: Outgoing[]
   /** The read of this chat failed. */
   failed: boolean; reload: () => void
   /** What the session needs of the operator, over the box. */
@@ -59,6 +60,7 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
   send: (text: string, files?: Outgoing['files']) => void; retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void
 }) {
   const entries = chat?.entries ?? []
+  const suggest = useSuggest(draft, setDraft, names)
   const line = useNewLine(thread, chat, covered)
   const sending = unshown(outbox, thread, entries)
   /** The operator spoke last and nothing has answered: the seconds before a session's first words, which would otherwise look like nothing happening. */
@@ -144,12 +146,13 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
     {chat?.ended && <p class="else sm mute" role="status">This session has ended. Writing here brings it back, which can take a minute.</p>}
     {question}
     <HeldFiles held={held} drop={drop} />
+    {suggest.list}
     <div class="send">
       <Attach add={add} />
       <textarea rows={Math.min(6, draft.split('\n').length)} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
         onInput={e => setDraft(e.currentTarget.value)}
         onPaste={e => { const files = pasted(e.clipboardData); if (files.length) { e.preventDefault(); add(files) } }}
-        onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch()) { e.preventDefault(); submit() } }} />
+        onKeyDown={e => { if (!suggest.key(e) && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch()) { e.preventDefault(); submit() } }} />
       <Go label="Send" ready={!!draft.trim() || held.length > 0} busy={unready} run={submit} />
     </div>
   </div>
