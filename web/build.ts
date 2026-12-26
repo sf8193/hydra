@@ -32,10 +32,12 @@ export async function buildPage(): Promise<string> {
   const hash = new Bun.CryptoHasher('sha256').update(script).digest('base64')
   // The second guard behind markdown.tsx: only this script runs, and nothing is loaded from another origin.
   const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'`
+  const mark = new Bun.CryptoHasher('sha256').update(script + styles.join()).digest('hex').slice(0, 16)
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="hydra-page" content="${mark}">
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>hydra</title>

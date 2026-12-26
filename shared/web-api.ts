@@ -16,6 +16,8 @@ export type BoardResponse = {
   crashed: string[]
   /** Sessions not connected yet but not given up on, by session id: a board's `disconnected` for one of these means starting. */
   starting: string[]
+  /** The page this hydra serves (its `hydra-page` mark): one open since before an update loads itself again. */
+  page?: string
 }
 /** POST /api/sessions */
 /** `key` is the page's own: the same key again starts nothing and answers as the first did. */

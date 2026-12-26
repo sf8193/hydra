@@ -164,6 +164,7 @@ async function fields<K extends string>(req: Request, ...names: K[]): Promise<Re
 
 /** `html` is the page (web/build.ts), built before the server starts so that a page that does not build stops the boot. */
 export function startWebServer(page: PageLink, port: number, html: string, deps: typeof liveDeps = liveDeps, remote?: RemoteDoor): { port: number; remotePort?: number; stop(): void } {
+  const mark = /<meta name="hydra-page" content="(\w+)">/.exec(html)?.[1]
   const streams = new Set<ReadableStreamDefaultController<string>>()
   /** The device each stream goes to. A page holds one only while it is on screen (web/main.tsx). */
   const deviceOf = new WeakMap<ReadableStreamDefaultController<string>, string>()
@@ -239,7 +240,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /manifest.webmanifest') return new Response(MANIFEST, { headers: { 'content-type': 'application/manifest+json' } })
     if (route === 'GET /icon.png') return new Response(Bun.file(ICON))
     if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' } })
-    if (route === 'GET /api/board') return Response.json(await deps.board())
+    if (route === 'GET /api/board') return Response.json({ ...await deps.board(), page: mark })
     if (route === 'GET /api/events') return events(door && (() => mayEnter(req, door) === undefined), door && req.headers.get('x-forwarded-for'))
     if (route === 'GET /api/push') return alerts ? Response.json({ key: alerts.publicKey }) : refuse(404, 'no alerts here')
     if (route === 'POST /api/push') {

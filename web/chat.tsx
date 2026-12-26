@@ -20,9 +20,19 @@ function Text({ text }: { text: string }) {
   return <div class="tx">{useMemo(() => markdown(text), [text])}</div>
 }
 
-function Message({ thread, e }: { thread: string; e: Entry }) {
+/** The first line's plain words, for a folded message. */
+const gist = (text: string) => text.trim().split('\n')[0]!.replace(/[*_`#>]/g, '')
+
+/** `toggled`: opening a folded one changes where the end of the chat is. */
+function Message({ thread, e, toggled }: { thread: string; e: Entry; toggled: () => void }) {
   if ('notice' in e || e.latest) return <div class="m quiet"><Text text={e.text} /></div>
   const who = e.from.who
+  // What sessions tell each other is theirs to act on: the operator sees that it was said, and opens it to read.
+  if (e.from.who === 'other' && e.from.toSession) return <details class="m peer folded" onToggle={toggled}>
+    <summary><span class="mute">from {e.from.name}</span> <span class="gist">{gist(e.text)}</span></summary>
+    {e.text && <Text text={e.text} />}
+    <Files thread={thread} message={e} />
+  </details>
   return <div class={who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm'}>
     <span class="vh">{who === 'operator' ? 'You: ' : who === 'session' ? 'Session: ' : ''}</span>
     {e.from.who === 'other' && <div class="mute sm">from {e.from.name}</div>}
@@ -115,7 +125,7 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
       }}>
       {failed && <p role="alert" class="failed">Couldn't load this chat. <button class="btn" onClick={reload}>Try again</button></p>}
       {timeline(entries, chat?.activity ?? []).map(e => 'did' in e ? <Work key={e.id} a={e} toggled={() => log.current && here(log.current)} />
-        : <Fragment key={e.id}>{e.id === line && <div class="m new">New since you left</div>}<Message thread={thread} e={e} /></Fragment>)}
+        : <Fragment key={e.id}>{e.id === line && <div class="m new">New since you left</div>}<Message thread={thread} e={e} toggled={() => log.current && here(log.current)} /></Fragment>)}
       {sending.map(o => <div key={o.key} class="m mine">
         {o.text && <Text text={o.text} />}
         {o.files?.map(f => <div class="file">{f.name}</div>)}

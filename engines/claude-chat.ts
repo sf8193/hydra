@@ -34,9 +34,9 @@ const unescape = (s: string): string => s.replace(/&(quot|apos|lt|gt|amp);/g, (_
 function authorOf(meta: Record<string, string>): ChatAuthor | null {
   if (meta.reaction) return null
   if (meta.operator === 'true') return { who: 'operator' }
-  if (meta.initiator?.startsWith('sends_to:')) return { who: 'other', name: meta.initiator.slice('sends_to:'.length) }
+  if (meta.initiator?.startsWith('sends_to:')) return { who: 'other', name: meta.initiator.slice('sends_to:'.length), toSession: true }
   if (!meta.user_id || meta.user_id === 'system' || !meta.user) return null
-  return { who: 'other', name: meta.user }
+  return { who: 'other', name: meta.user, ...(meta.user_id === 'session' && { toSession: true as const }) }
 }
 
 export const attributes = (head: string): Record<string, string> => Object.fromEntries([...head.matchAll(/([\w-]+)="([^"]*)"/g)].map(m => [m[1]!, unescape(m[2]!)]))

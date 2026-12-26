@@ -12,6 +12,7 @@ import { ChatView } from './chat.js'
 import { Decisions } from './decisions.js'
 import { useDrawer } from './drawer.js'
 import { MenuButton, Sidebar, SessionHeader, Tabs, TABS } from './frame.js'
+import { loadNewer } from './newer.js'
 import { Home } from './home.js'
 import { watchKeyboard } from './keyboard.js'
 import { keepThePage, overtaken, runsIn, saveBoard, saveChats, savedBoard, savedChats } from './offline.js'
@@ -92,6 +93,7 @@ function App() {
     return call<BoardResponse>('/api/board').then(
       res => {
         if (boardReads.current !== read) return
+        loadNewer(res.page)
         setData(res)
         setFresh(true)
         setReadAt(nowMs())

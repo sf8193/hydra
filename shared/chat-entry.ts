@@ -1,5 +1,5 @@
 /** Who wrote a message, as the log shows it. */
-export type ChatAuthor = { who: 'operator' } | { who: 'session' } | { who: 'other'; name: string }
+export type ChatAuthor = { who: 'operator' } | { who: 'session' } | { who: 'other'; name: string; /** A session writing to the chat's own, not someone answering here. */ toSession?: true }
 export type ChatMessage = {
   /** Stable: the same message read twice, or from a later offset, has the same id. */
   id: string
