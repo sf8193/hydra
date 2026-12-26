@@ -51,7 +51,7 @@ export function usePreview(thread: string, entries: readonly Entry[], row: RefOb
   useEffect(() => {
     if (!open) return
     // Another file sent meanwhile must not take this one's place under the reader.
-    if (!pick) setPicked({ thread, name: shown!.name })
+    setPicked(was => was?.thread === thread ? was : { thread, name: shown!.name })
     if (shown === newest && kept[thread]?.seen !== newest!.key) note({ seen: newest!.key })
   }, [open, shown?.key, newest?.key])
 
