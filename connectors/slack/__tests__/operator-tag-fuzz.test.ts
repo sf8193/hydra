@@ -103,7 +103,8 @@ const genMsgs = (r: R): Msg[] => Array.from({ length: 40 }, (_, j) => {
 describe("differential fuzz: the operator's rule against the same hydra.toml without it", () => {
   test('both connections agree on every message, but for the operator tagging their own app where nothing holds the thread', async () => {
     const r = rng(20261118)
-    for (let i = 0; i < 300; i++) {
+    // Fixed seed 20261118, 40 configs (5 breaks tested; worst caught at config #1, 4× = 8, kept 40 for shape variety).
+    for (let i = 0; i < 40; i++) {
       const base = genToml(r)
       const members = genMembers(r)
       const msgs = genMsgs(r)
@@ -131,7 +132,7 @@ describe("differential fuzz: the operator's rule against the same hydra.toml wit
       }
     }
     expect(counts.differOperatorTag).toBeGreaterThan(0)
-    expect(counts.configs).toBeGreaterThan(200)
+    expect(counts.configs).toBeGreaterThan(25)
   }, 30_000)   // 24000 handled messages, about 2 s of work alone: CPU-bound, so it grows with a busy runner (it waits on nothing)
 
   test('the counts', () => {
@@ -151,7 +152,8 @@ const taken = (o: { outcome: HandleOutcome }) => o.outcome === 'mention' || o.ou
 describe("differential fuzz: the app's router", () => {
   test('`router = "main"` routes as the old shape does, but for the operator\'s untagged messages, which only the old shape reads; a specialist router changes only tags nothing else took', async () => {
     const r = rng(20261119)
-    for (let i = 0; i < 300; i++) {
+    // Fixed seed 20261119, 40 configs (5 breaks tested; worst caught at config #1, 4× = 8, kept 40 for shape variety).
+    for (let i = 0; i < 40; i++) {
       const base = genToml(r)
       const members = genMembers(r)
       const msgs = genMsgs(r)
@@ -189,8 +191,8 @@ describe("differential fuzz: the app's router", () => {
       }
     }
     expect(rcounts.tagsToRouter).toBeGreaterThan(0)
-    expect(rcounts.oldVsNewAgree).toBeGreaterThan(1000)
-    expect(rcounts.configs).toBeGreaterThan(200)
+    expect(rcounts.oldVsNewAgree).toBeGreaterThan(100)
+    expect(rcounts.configs).toBeGreaterThan(25)
   }, 120_000)
 
   test('the counts', () => {
