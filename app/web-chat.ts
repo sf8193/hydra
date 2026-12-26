@@ -21,6 +21,22 @@ export type ChatRecord = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'en
 /** The agent's own conversation a session was in, whichever engine ran it: a resumed session keeps it, under a new session id. */
 export const conversationOf = (r: Pick<ChatRecord, 'claudeSessionId' | 'codexThreadId'>) => r.claudeSessionId ?? r.codexThreadId
 
+/** Longer than a restart takes: a session brought back later was ended, and then brought back. */
+const RESTART_MS = 5 * 60_000
+
+type Ended = Pick<ChatRecord, 'sessionId' | 'tmuxName' | 'startedAt' | 'endedAt' | 'endedAs'>
+
+/**
+ * How an ended record's session ended, in words that follow its name. "killed by hydra" is never said to a person: hydra started it
+ * again in the same chat, or it did not. A new launch that crashed at once is no restart.
+ */
+export function endWords(records: readonly Ended[], ended: Ended & { endedAt: number }): string {
+  if (ended.endedAs !== 'killed by hydra') return ended.endedAs ?? 'ended'
+  const cameBack = records.some(r => r.sessionId !== ended.sessionId && r.tmuxName === ended.tmuxName && r.startedAt >= ended.endedAt && r.startedAt - ended.endedAt < RESTART_MS
+    && !(r.endedAs === 'died from crash' && r.endedAt! - r.startedAt < RESTART_MS))
+  return cameBack ? 'restarted' : 'ended by hydra'
+}
+
 /** A resumed session is listed again under the same conversation, which is read once. */
 const oncePerConversation = (records: readonly ChatRecord[]): ChatRecord[] =>
   records.filter((r, i) => !conversationOf(r) || records.findIndex(o => conversationOf(o) === conversationOf(r)) === i)
@@ -83,7 +99,10 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
         supplied.add(m.id)
       }
     }
-    if (r.endedAt != null) notice(`end-${r.sessionId}`, r.endedAt, `${r.tmuxName} ${r.endedAs ?? 'ended'}`)
+    if (r.endedAt != null) {
+      const words = endWords(records, { ...r, endedAt: r.endedAt })
+      notice(`end-${r.sessionId}`, r.endedAt, words === 'ended by hydra' ? `hydra ended ${r.tmuxName}` : `${r.tmuxName} ${words}`)
+    }
   }
   // Only the word of a session that is in the chat now: its engine's on when the turn ended, its engine's or its log's on why.
   // Every such record, not one a conversation: a resumed one is read under the ended record before it.
