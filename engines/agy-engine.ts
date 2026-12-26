@@ -14,11 +14,12 @@ import type {
   ContextUsage, RecoveryPlan, RecoverySource, Turn,
 } from './engine-adapter.js'
 import { withoutIntents } from './engine-adapter.js'
+import type { StopError } from '../shared/web-api.js'
 import type { BlockingState } from './engine-adapter.js'
 import type { SessionLiveness } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
 import { CLAUDE_WORKING_SILENCE_S, type ClaudeEngine } from './claude-engine.js'
-import { FRESH_START_MS, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
+import { drawsChats, FRESH_START_MS, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
 import { removeTokenFiles, removeSpawnPrompt, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
 import { tmuxWindowActivity } from '../infra/tmux.js'
 import { currentHydraConfig, decisionsEnabled, hydraConfigLoadedOk } from '../infra/hydra-config.js'
@@ -26,7 +27,9 @@ import { AGY_API_KEY_NAME, claudeConfigDir, contextWindowOf, formatNotification 
 import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform } from '../shared/session-instructions.js'
 import { withRaisedFdLimit } from '../shared/spawn-env.js'
 import { AGY_CONFIG, copyClaudeMcpServers, hooksConfigIn, linkClaudeCustomizations, mcpConfigIn, registerHydraHooks, registerHydraTools } from './agy-config.js'
-import { agyContextTokens, agyState, agyStateDir, agyStateFile, agyTurn } from './agy-session.js'
+import { AGY_HELIUM } from '../shared/engines/agy.js'
+import { agyContextTokens, agyError, agyState, agyStateDir, agyStateFile, agyTurn } from './agy-session.js'
+import { readAgyChat } from './agy-chat.js'
 import { nowMs } from '../shared/clock.js'
 
 /** A Gemini API key, if the operator keeps one: agy then runs in its API-key mode, else on its own login. Only this file's path is on a command line. */
@@ -34,6 +37,10 @@ export const AGY_API_KEY_FILE = join(STATE_DIR, AGY_API_KEY_NAME)
 const LANDED_WAIT_MS = 8_000
 // A session still in FRESH_START_MS may be on agy's boot, login or folder-trust screen: its first hook event (turn().live is null until then) says agy takes input.
 const READY_WAIT_MS = 60_000
+
+/** agy's model flags for hydra's id. With an API key agy does not know `gemini-helium-high`, and starts another model without a word. */
+const modelFlags = (model: string, apiKeyMode: boolean): string[] =>
+  apiKeyMode && model === AGY_HELIUM ? [`--model ${shq('gemini-api://gemini-helium')}`, '--effort high'] : [`--model ${shq(model)}`]
 
 /** The `--settings` JSON for one launch (never saved by agy): the folder is trusted, so agy does not stop to ask, and a key file means API-key mode. */
 export function agySettings(cwd: string, apiKeyMode: boolean): string {
@@ -52,6 +59,23 @@ export class AgyEngine implements EngineAdapter {
   ) {}
 
   async start(): Promise<void> {}
+
+  chat(record: Parameters<NonNullable<EngineAdapter['chat']>>[0], chatId: string) {
+    const state = agyState(record.sessionId)
+    return state ? readAgyChat(state.transcriptPath, state.conversationId, chatId) : null
+  }
+
+  stopError(info: Pick<SessionInfo, 'sessionId'>): StopError | undefined {
+    const at = this.turnEndedAt(info)
+    if (!at) return undefined
+    const error = agyState(info.sessionId)?.error
+    return error ? agyError(error, at) : undefined
+  }
+
+  turnEndedAt(info: Pick<SessionInfo, 'sessionId'>): number | undefined {
+    if (agyState(info.sessionId)?.live !== 'idle') return undefined
+    try { return statSync(agyStateFile(info.sessionId)).mtimeMs } catch { return undefined }
+  }
 
   async launch(input: LaunchInput): Promise<LaunchResult> {
     const { sessionId, tmuxName } = input
@@ -91,7 +115,7 @@ export class AgyEngine implements EngineAdapter {
       promptFile = writeSpawnPrompt(tmuxName, sessionId, `${instructions}\n\n${input.prompt}`)
       if (input.sessionToken) tokenFile = writeSessionToken(tmuxName, sessionId, input.sessionToken)
     } catch (err) { removeSpawnPrompt({ tmuxName, sessionId }); removeTokenFiles({ tmuxName, sessionId }); throw err }
-    const args = [agy, `--model ${shq(model)}`, `--settings ${shq(agySettings(input.cwd, apiKeyMode))}`, '--dangerously-skip-permissions', ...(conversation ? [`--conversation ${shq(conversation)}`] : []), `-i ${promptFile.ref}`]
+    const args = [agy, ...modelFlags(model, apiKeyMode), `--settings ${shq(agySettings(input.cwd, apiKeyMode))}`, '--dangerously-skip-permissions', ...(conversation ? [`--conversation ${shq(conversation)}`] : []), `-i ${promptFile.ref}`]
     const inner = [
       `cd ${shq(input.cwd)}`,
       `export HYDRA_SESSION_ID=${shq(sessionId)}`, `export HYDRA_SESSION_NAME=${shq(tmuxName)}`, ...(decisionsEnabled() ? ['export HYDRA_DECISIONS=1'] : []),
@@ -121,7 +145,9 @@ export class AgyEngine implements EngineAdapter {
   // paste reached the pane, not that Enter sent it.
   private async paste(info: SessionInfo, msg: Notification): Promise<DeliveryResult> {
     const { content, meta } = withoutIntents(msg)
-    const text = formatNotification(content, meta as Record<string, string> | undefined)
+    // Where hydra draws the chat, no text may look like an envelope of its own: the chat reader takes each one as a message hydra sent (agy-chat.ts).
+    const clean = (s: unknown) => drawsChats() ? String(s).replace(/<(\/?)channel/gi, '<\\$1channel') : String(s)
+    const text = formatNotification(typeof content === 'string' ? clean(content) : content, Object.fromEntries(Object.entries(meta ?? {}).map(([k, v]) => [k, clean(v)])))
     const pollMs = this.timing.pollMs ?? 250
     const landedWaitMs = this.timing.landedWaitMs ?? LANDED_WAIT_MS
     if (nowMs() - info.createdAt < FRESH_START_MS) {

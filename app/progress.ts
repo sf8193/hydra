@@ -1,14 +1,15 @@
 import { readPhase } from '../shared/phases.js'
 import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
-import type { ReplyProgress } from '../shared/tool-args.js'
+import { PROGRESS_IGNORED, type ReplyProgress } from '../shared/tool-args.js'
 import { readAct } from '../shared/acts.js'
 import { ITEM_LABEL_MAX, ITEM_NAME_MAX, itemAskKey, lineAskKey, linkKey, type OverviewHolder, type ProgressOverview, type SentItem } from '../shared/home-board.js'
 import { readNotes, turnNotes } from '../shared/overview-reads.js'
 import { answeredAt, turnSeenOf } from '../infra/home-status.js'
 import { formatDuration } from '../infra/util.js'
-import { firstChars } from '../shared/text.js'
+import { firstChars, progressField } from '../shared/text.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
 import { nowMs } from '../shared/clock.js'
+import { drawsChats } from '../infra/config.js'
 import { emit } from '../infra/event-bus.js'
 import { gateway } from '../infra/config.js'
 import { progressBefore } from '../sessions/ended-progress.js'
@@ -21,7 +22,6 @@ import { applyHoldMutations } from './holds.js'
  */
 export type ProgressResult = { kind: 'set'; progress: SessionProgress; note?: string; refused?: string; holdsNote?: string } | { kind: 'keep' } | { kind: 'invalid'; why: string }
 
-const MAX_FIELD = 200
 const MAX_NEEDS = 5
 const OVERVIEW_ITEMS = 24
 const OVERVIEW_LINKS = 3
@@ -29,9 +29,6 @@ const MAX_KEY = 40
 const MAX_URL = 500
 /** What a refused link is told it was not: the one wording for url, links and move_url (the cap is on the URL as encoded). */
 const URL_RULE = `http(s) URLs of at most ${MAX_URL} characters once encoded`
-
-// One line each, so the session's words cannot fake hydra's own lines (State:, PR watches:) beneath them.
-const clean = (v: unknown): string | undefined => typeof v === 'string' ? firstChars(v.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ').trim(), MAX_FIELD).trimEnd() : undefined
 
 type LinkDrops = { bad: number; why: string[] }
 
@@ -54,7 +51,7 @@ function link(v: unknown, drops: LinkDrops, resolve?: ProgressFrom['resolveLink'
 /** A holder as the session wrote it ("you", "me" or { external: name }): the one reading for an item's and for the session's own. Undefined when it is none of those. */
 function holderOf(h: unknown): OverviewHolder | undefined {
   if (h === 'you' || h === 'me') return h
-  const ext = clean(record(h)?.external)
+  const ext = progressField(record(h)?.external)
   return ext ? { external: firstChars(ext, MAX_KEY).trimEnd() } : undefined
 }
 
@@ -89,9 +86,9 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview, resol
   const items: SentItem[] = []
   for (const raw of o.items.slice(0, OVERVIEW_ITEMS)) {
     const it = record(raw)
-    const [key, move] = [clean(it?.key), clean(it?.move)]
+    const [key, move] = [progressField(it?.key), progressField(it?.move)]
     const holder = holderOf(it?.holder)
-    const builder = clean(it?.builder) ? firstChars(clean(it?.builder)!, MAX_KEY).trimEnd() : undefined
+    const builder = progressField(it?.builder) ? firstChars(progressField(it?.builder)!, MAX_KEY).trimEnd() : undefined
     // A holder is the session's word, so a bad one is refused, never read as left out. Left out, it is only for an item that names a builder (follows its turn) or sets not_started: true.
     const sentHolder = it?.holder !== undefined && it?.holder !== null
     const sentBuilder = it?.builder !== undefined && it?.builder !== null && (typeof it.builder !== 'string' || it.builder.trim().length > 0)
@@ -118,11 +115,11 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview, resol
     if (it.since !== undefined && it.since !== null && Number.isNaN(since) && typeof it.since === 'string') badTimes++
     const waitParsed = parseWaitUntil(it.wait_until)
     if (!waitParsed.ok) badTimes++
-    const meanwhile = clean(it.meanwhile) || undefined
+    const meanwhile = progressField(it.meanwhile) || undefined
     // A name past ITEM_NAME_MAX refuses the overview, like a missing key: a name is never cut mid-word, and the session is told why.
-    const short = clean(it.name)
+    const short = progressField(it.name)
     if (short && [...short].length > ITEM_NAME_MAX) return { why: `item ${itemKey} has a name of more than ${ITEM_NAME_MAX} characters: a name is 2 to 4 words` }
-    const label = clean(it.label)
+    const label = progressField(it.label)
     if (label && [...label].length > ITEM_LABEL_MAX) return { why: `item ${itemKey} has a label of more than ${ITEM_LABEL_MAX} characters: a label is a few words` }
     // An act outside the closed set refuses the overview, like a long name: the board would have no label or icon to draw for it.
     const read = readAct(it.act)
@@ -140,7 +137,7 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview, resol
   const twiceKeys = [...new Set(twice.map(it => it.key))]
   // A link written into a move is shown as text on a line that already links the move: the URL belongs in move_url, so the session is told and the overview is kept as sent.
   const linkedMoves = [...new Set(items.filter(it => MOVE_LINK.test(it.move)).map(it => it.key))]
-  const lead = clean(o.lead)
+  const lead = progressField(o.lead)
   const notes = [
     ...(twiceKeys.length ? [`overview has two items with the same key and holder (${twiceKeys.slice(0, 3).join(', ')}${twiceKeys.length > 3 ? ` and ${twiceKeys.length - 3} more` : ''}): only the first of each is drawn, so give each item its own key`] : []),
     ...(linkedMoves.length ? [`overview has a link inside the move of ${linkedMoves.slice(0, 3).join(', ')}${linkedMoves.length > 3 ? ` and ${linkedMoves.length - 3} more` : ''}: put the URL in move_url and keep move plain words`] : []),
@@ -176,11 +173,11 @@ function invalidProgress(raw: unknown, why: string): ProgressResult {
 export function parseProgress(progress: ReplyProgress | null | undefined, at: number, prior?: SessionProgress, from: ProgressFrom = {}): ProgressResult {
   if (progress === null) return { kind: 'keep' }
   if (typeof progress !== 'object') return { kind: 'invalid', why: 'progress is required: { in_flight, next, needs_you, holder }' }
-  const [inFlight, next] = [clean(progress.in_flight), clean(progress.next)]
+  const [inFlight, next] = [progressField(progress.in_flight), progressField(progress.next)]
   if (inFlight === undefined || next === undefined) return invalidProgress(progress, 'in_flight and next must be strings')
   if (!inFlight && !next) return invalidProgress(progress, 'in_flight and next are both empty')
   const needs: unknown = progress.needs_you
-  const needsYou = (Array.isArray(needs) ? needs : [needs]).map(clean).filter((x): x is string => !!x).slice(0, MAX_NEEDS)
+  const needsYou = (Array.isArray(needs) ? needs : [needs]).map(progressField).filter((x): x is string => !!x).slice(0, MAX_NEEDS)
   // The session's own turn: required, and must be one of the three forms.
   const holder = holderOf(progress.holder)
   if (!holder) {
@@ -203,7 +200,7 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   const nextUrl = link(progress.next_url, nextDropped, from.resolveLink)
   const waitParsed = parseWaitUntil(progress.wait_until)
   const waitUntil = waitParsed.ok ? waitParsed.ms : undefined
-  const meanwhile = clean(progress.meanwhile) || undefined
+  const meanwhile = progressField(progress.meanwhile) || undefined
   // Keeping the exact same wait_until preserves when the session was last woken during this wait; a new or cleared wait starts fresh.
   const wokenAt = waitUntil !== undefined && prior?.waitUntil === waitUntil ? prior.wokenAt : undefined
   let overview = prior?.overview, note = [
@@ -237,8 +234,9 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
     note = [note, 'your turn changed but your overview did not: re-send the overview so the board\'s steps match'].filter(Boolean).join('; ')
   // The same holder with the same next step (wording and case apart: for someone else's turn the holder alone), sent again, is the same turn: it keeps the time hydra first saw it (an item that follows this session counts its wait from it).
   const turnSeen = prior && sameTurn(prior, { holder, next }) ? turnSeenOf(prior) : at
+  const inFlightSeen = !inFlight || !drawsChats() ? undefined : prior?.inFlight === inFlight ? prior.inFlightSeen : at
   note = [note, ...turnNotes({ holder, next, act, waitUntil, meanwhile })].filter(Boolean).join('; ')
-  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, turnSeen, ...(Object.keys(askUrls).length ? { askUrls } : {}), ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(act ? { act } : {}), ...(phase ? { phase } : {}), ...(waitUntil !== undefined ? { waitUntil } : {}), ...(meanwhile ? { meanwhile } : {}), ...(wokenAt !== undefined ? { wokenAt } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}), ...(refused ? { refused } : {}) }
+  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, turnSeen, ...(inFlightSeen !== undefined ? { inFlightSeen } : {}), ...(Object.keys(askUrls).length ? { askUrls } : {}), ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(act ? { act } : {}), ...(phase ? { phase } : {}), ...(waitUntil !== undefined ? { waitUntil } : {}), ...(meanwhile ? { meanwhile } : {}), ...(wokenAt !== undefined ? { wokenAt } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}), ...(refused ? { refused } : {}) }
 }
 
 /** What of a progress was stored, by the names the session sent it under (a refused overview is not among them): the second half of a refusal's answer. */
@@ -275,7 +273,7 @@ export function applyProgress(info: SessionInfo, progress: ReplyProgress | null 
     const wasAnswered = Boolean(prev?.holder === 'you' && prev.at <= answeredAt(info))
     info.progress = r.progress
     registry.debouncedPersist()
-    emit('session:progress-set', { info, ...before, ...(wasAnswered ? { wasAnswered: true as const } : {}) })
+    emit('session:progress-set', { info, ...before, ...(prev && { heldSince: Math.max(turnSeenOf(prev), info.createdAt) }), ...(wasAnswered ? { wasAnswered: true as const } : {}) })
     if (progress?.add_holds !== undefined || progress?.lift_holds !== undefined) {
       const hm = applyHoldMutations(info, progress.add_holds, progress.lift_holds, r.progress.at)
       if (hm.events.length) emit('session:holds-changed', { info, events: hm.events, at: r.progress.at })
@@ -297,7 +295,7 @@ export function recordProgress(info: SessionInfo, progress: ReplyProgress | null
   return {
     changed: r.kind === 'set',
     lead: r.kind === 'set' && r.refused ? `${refusalLead(r)}\n` : '',
-    note: r.kind === 'invalid' ? `\nprogress ignored: ${r.why}; send null to keep what you last said` : r.kind === 'set' && r.note ? `\n${r.note}` : '',
+    note: r.kind === 'invalid' ? `\n${PROGRESS_IGNORED} ${r.why}; send null to keep what you last said` : r.kind === 'set' && r.note ? `\n${r.note}` : '',
   }
 }
 

@@ -121,10 +121,14 @@ describe('sampleCpu', () => {
     const s = session('spin-2', 'working')
     record(s.sessionId, busy.pid!, process.pid, busyStartedAt)
     let last
-    for (let i = 0; i < 3; i++) { last = (await sampleNow([s], () => PANE, PRESSURE)).sessions.get(s.sessionId)!; if (i < 2) await tick() }
+    // Linux `ps -o time=` reports whole seconds, so under parallel load a busy loop can read 0% on one tick.
+    for (let i = 0; i < 10 && (last?.bridgePct ?? -1) < LOW_THRESHOLD; i++) {
+      last = (await sampleNow([s], () => PANE, PRESSURE)).sessions.get(s.sessionId)!
+      expect(last.spinning).toBeNull()
+      expect(dms.length).toBe(0)
+      if ((last.bridgePct ?? -1) < LOW_THRESHOLD) await tick()
+    }
     expect(last!.bridgePct!).toBeGreaterThanOrEqual(LOW_THRESHOLD)
-    expect(last!.spinning).toBeNull()
-    expect(dms.length).toBe(0)
   }, LOOP_TIMEOUT_MS)
 
   test('a record older than its pid (recycled pid) is neither the bridge nor an orphan', async () => {

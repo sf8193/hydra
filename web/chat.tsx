@@ -1,0 +1,267 @@
+// One chat: the messages, oldest first, and the box to write in.
+
+import { Fragment, type ComponentChildren } from 'preact'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { nowDate, nowMs } from '../shared/clock.js'
+import { Go, wordsFor } from './act.js'
+import { useSuggest } from './suggest.js'
+import { Attach, dragsFiles, Files, HeldFiles, pasted, useHeld } from './files.js'
+import { elsewhere, NO_REFS, type ChatRefs } from './chatrefs.js'
+import { Copy } from './copy.js'
+import { markdown } from './markdown.js'
+import { useNewLine } from './seen.js'
+import { atWork, isAtWork, timeline, unshown, whyStopped, type Chat, type Entry, type Outgoing } from './store.js'
+import { Work } from './work.js'
+
+/** On a phone Return is a new line and the button sends: iOS holds Shift by itself where a sentence starts, so Return would do either. */
+const touch = () => matchMedia('(pointer: coarse)').matches
+
+/** How far from the end still counts as reading the end. */
+export const AT_END_PX = 40
+/** How lately a message must have been sent to fade in: one read after a time away, or after the connection dropped, is older. */
+const FRESH_MS = 10_000
+
+/** Parsed once per text and what it can link to, not on every keystroke in the box below. */
+function Text({ text, refs = NO_REFS }: { text: string; refs?: ChatRefs }) {
+  return <div class="tx">{useMemo(() => markdown(text, refs), [text, refs.key])}</div>
+}
+
+/** The first line's plain words, for a folded message. */
+const gist = (text: string) => text.trim().split('\n')[0]!.replace(/[*_`#>]/g, '')
+
+/** When a message was sent, with the day where that is not today. */
+function When({ at }: { at: string }) {
+  const sent = new Date(at), today = sent.toDateString() === nowDate().toDateString()
+  return <time class="when sm mute" dateTime={at}>{sent.toLocaleString([], { hour: 'numeric', minute: '2-digit', ...(!today && { month: 'short', day: 'numeric' }) })}</time>
+}
+
+/** `toggled`: opening a folded one changes where the end of the chat is. `fresh`: it has just come, so it fades in. */
+function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry; toggled: () => void; refs: ChatRefs; fresh: boolean }) {
+  /** A phone has no hover: a tap shows when it was sent. */
+  const [timed, setTimed] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  // The last message's would open below the end of the chat.
+  useLayoutEffect(() => { if (timed && touch()) box.current!.querySelector('.when')!.scrollIntoView({ block: 'nearest' }) }, [timed])
+  const came = fresh ? ' fresh' : ''
+  if ('notice' in e) return <div class={`m quiet${came}`}><Text text={e.text} refs={refs} /></div>
+  // The words a session leaves after its reply are a footnote: one line until asked for. One never sent is the answer, and stays open.
+  if (e.latest && !e.unsent) return <details class={`m quiet folded${came}`} onToggle={toggled}>
+    <summary><span class="mute">Status</span> <span class="gist">{gist(e.text)}</span></summary>
+    <Text text={e.text} refs={refs} />
+  </details>
+  const who = e.from.who
+  if (who === 'other') refs = elsewhere(refs)
+  // What sessions tell each other is theirs to act on: the operator sees that it was said, and opens it to read.
+  if (e.from.who === 'other' && e.from.toSession) return <details class={`m peer folded${came}`} onToggle={toggled}>
+    <summary><span class="mute">from {e.from.name}</span> <span class="gist">{gist(e.text)}</span></summary>
+    {e.text && <Text text={e.text} refs={refs} />}
+    <Files thread={thread} message={e} />
+    {e.text && <Copy text={e.text} />}
+    <When at={e.at} />
+  </details>
+  return <div ref={box} class={`${who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm'}${came}${timed ? ' timed' : ''}`} onClick={() => setTimed(was => !was)}>
+    <span class="vh">{who === 'operator' ? 'You: ' : who === 'session' ? 'Session: ' : ''}</span>
+    {e.from.who === 'other' && <div class="mute sm">from {e.from.name}</div>}
+    {e.text && <Text text={e.text} refs={refs} />}
+    <Files thread={thread} message={e} />
+    {e.edited && <div class="mute sm">edited</div>}
+    {who !== 'operator' && e.text && <Copy text={e.text} />}
+    <When at={e.at} />
+  </div>
+}
+
+export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name, names, thread, chat, outbox, failed, reload, question, draft, setDraft, send, retry, dismiss }: {
+  /** What the page shows is current: hydra is reached, and the board has been read since it was. */
+  live: boolean
+  /** Ends what the session is doing, while it is doing something. */
+  interrupt?: ComponentChildren
+  /** What messages can link to. */
+  refs?: ChatRefs
+  /** No panel beside it. */
+  solo: boolean
+  /** The panel lies over it. */
+  covered: boolean
+  name: string; /** Every session's, for `@` in the box. */ names: readonly string[]; thread: string; chat: Chat | undefined; outbox: Outgoing[]
+  /** The read of this chat failed. */
+  failed: boolean; reload: () => void
+  /** What the session needs of the operator, over the box. */
+  question: ComponentChildren
+  draft: string; setDraft: (text: string) => void
+  send: (text: string, files?: Outgoing['files']) => void; retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void
+}) {
+  const entries = chat?.entries ?? []
+  const suggest = useSuggest(draft, setDraft, names)
+  const line = useNewLine(thread, chat, covered)
+  const sending = unshown(outbox, thread, entries)
+  const { running, waits } = atWork(chat, sending)
+  const why = live ? whyStopped(chat, sending, name) : undefined
+  // A page that may be behind says nothing of what runs now.
+  const working = live && isAtWork({ running, waits })
+  const onIt = `${name} is on it`
+  const doing = running?.now ? `${name}: ${running.now}` : onIt
+  // What arrives just now, after the chat is drawn, fades in: not what it was opened with, nor what was sent while the reader was away.
+  // Decided once for each, so a send tried again does not fade again.
+  const newestSeen = useRef<string | undefined>(undefined)
+  const sentHere = useRef(new Set<string>())
+  const fresh = useRef(new Set<string>())
+  if (newestSeen.current !== undefined) {
+    for (const o of sending) if (!sentHere.current.has(o.key)) fresh.current.add(o.key)
+    for (const e of entries) {
+      const news = e.at > newestSeen.current && nowMs() - Date.parse(e.at) < FRESH_MS
+      // What was sent from this page was on screen already, as its bubble.
+      if (news && !outbox.some(o => o.id === e.id)) fresh.current.add(e.id)
+    }
+  }
+  if (chat?.loaded) {
+    newestSeen.current = entries.at(-1)?.at ?? ''
+    for (const o of sending) sentHere.current.add(o.key)
+  }
+  const log = useRef<HTMLDivElement>(null)
+  const atEnd = useRef(true)
+  /** The log's size as last seen, and its messages': a scroll that comes with a new one is the text reflowing, a picture taking its place or the question under it growing, not the reader. */
+  const size = useRef('')
+  /** Where the log was scrolled to as last seen. */
+  const top = useRef(0)
+  const sizeOf = (el: HTMLElement) => `${el.clientWidth} ${el.clientHeight} ${el.scrollHeight}`
+  /** `behind`: something came while the reader was up the chat. `away`: the reader is up it at all. */
+  const [behind, setBehind] = useState(false)
+  const [away, setAway] = useState(false)
+  /** At the end the browser must not shift the log to keep the text on screen in place: that would look like the reader scrolling up. */
+  const mark = (el: HTMLElement, end: boolean) => {
+    atEnd.current = end
+    el.style.overflowAnchor = end ? 'none' : ''
+  }
+  const toEnd = () => {
+    mark(log.current!, true)
+    setBehind(false)
+    setAway(false)
+    log.current!.scrollTop = log.current!.scrollHeight
+    size.current = sizeOf(log.current!)
+    top.current = log.current!.scrollTop
+  }
+  /** Whether the reader is at the end, as the log stands. */
+  const here = (el: HTMLElement) => {
+    size.current = sizeOf(el)
+    top.current = el.scrollTop
+    mark(el, el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX)
+    setAway(!atEnd.current)
+    if (atEnd.current) setBehind(false)
+  }
+  /**
+   * Keeps a reader who was at the end there as the log changes. One who has just scrolled up is still down as at the end, since the scroll is
+   * told a frame late, so where the log is now decides. The browser moves it up too: by as much as the log got taller (a phone's keyboard
+   * shut), even if the text has grown since, and by any amount at a new width, where the text can get shorter and longer again.
+   */
+  const follow = () => {
+    const el = log.current
+    if (!el || !atEnd.current) return
+    const [width, , textHeight] = size.current.split(' ').map(Number)
+    const lowest = Math.min(top.current, textHeight! - el.clientHeight, el.scrollHeight - el.clientHeight)
+    if (width === el.clientWidth && el.scrollTop < lowest - AT_END_PX) here(el)
+    else toEnd()
+  }
+  const seen = useRef(new Set<string>())
+  // Any change can move the end (an edit can grow the last message); only a new entry is news to someone reading further up.
+  useLayoutEffect(() => {
+    const ids = [...entries.map(e => e.id), ...sending.map(o => o.key)]
+    // The echo of a message sent from here comes under a new id, and is not news.
+    const news = ids.some(id => !seen.current.has(id) && !outbox.some(o => o.id === id))
+    seen.current = new Set(ids)
+    follow()
+    if (news && !atEnd.current) setBehind(true)
+  }, [chat?.entries, outbox, line, waits, refs.key, failed])
+  const focus = () => log.current!.focus({ preventScroll: true })
+  // Whatever opened the chat (a row, a new session) is gone or behind it: the keyboard starts at the messages.
+  useLayoutEffect(focus, [])
+
+  // The box grows with what is typed, smoothly where motion is wanted: from the height it had to the height its words need.
+  const box = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    const el = box.current!, was = el.style.height
+    el.style.height = 'auto'
+    const to = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`
+    el.style.height = was
+    void el.offsetHeight
+    el.style.height = to
+  }, [draft, solo])
+
+  // What floats over the foot of the chat: the log ends above it. A reader at the end stays there as either changes size: the box growing,
+  // a phone's keyboard shrinking the log, a scrollbar appearing.
+  const dock = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const grown = new ResizeObserver(() => {
+      if (!log.current || !dock.current) return
+      log.current.style.setProperty('--_dock', `${dock.current.offsetHeight}px`)
+      // Short of the log's scrollbar, so its thumb can be dragged to the end.
+      dock.current.style.right = `${log.current.offsetWidth - log.current.clientWidth}px`
+      if (atEnd.current) follow()
+      // A shorter log or floating box can leave a reader near enough the end, and no scroll says so.
+      else here(log.current)
+    })
+    grown.observe(dock.current!)
+    grown.observe(log.current!)
+    return () => grown.disconnect()
+  }, [])
+
+  const { held, unready, add, drop, clear } = useHeld(thread)
+  const [dropping, setDropping] = useState(false)
+  const submit = () => {
+    if (unready || (!draft.trim() && !held.length)) return
+    toEnd()
+    send(draft.trim(), held.length ? held.map(h => ({ id: h.id!, name: h.name })) : undefined)
+    setDraft('')
+    clear()
+  }
+
+  return <div class={`chat${solo ? ' solo' : ''}${dropping ? ' dropping' : ''}`}
+    onDragOver={e => setDropping(dragsFiles(e))} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false) }}
+    onDrop={e => { setDropping(false); if (dragsFiles(e)) add(e.dataTransfer!.files) }}>
+    <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0}
+      // A picture's width is known only once it loads, and what stood beside it can then move below.
+      onLoadCapture={follow}
+      // A fold that opens smoothly has its height only now.
+      onTransitionEnd={e => { if (e.propertyName === 'height' && log.current) here(log.current) }}
+      onScroll={e => {
+        const el = e.currentTarget
+        // A last scroll can come after the log is gone, which `follow` leaves alone.
+        if (sizeOf(el) !== size.current && atEnd.current) follow()
+        else here(el)
+      }}>
+      {failed && <p role="alert" class="failed">Couldn't load this chat. <button class="btn" onClick={reload}>Try again</button></p>}
+      {timeline(entries, (chat?.activity ?? []).map(a => a.running && a !== running ? { ...a, running: undefined } : a)).map(e => 'did' in e ? <Work key={e.id} a={e} toggled={() => log.current && here(log.current)} />
+        : <Fragment key={e.id}>{e.id === line && <div class="m new">New since you left</div>}<Message thread={thread} refs={refs} fresh={fresh.current.has(e.id)} e={e} toggled={() => log.current && here(log.current)} /></Fragment>)}
+      {sending.map(o => <div key={o.key} class={fresh.current.has(o.key) ? 'm mine fresh' : 'm mine'}>
+        {o.text && <Text text={o.text} />}
+        {o.files?.map(f => <div class="file">{f.name}</div>)}
+        {o.state === 'failed' || o.state === 'unsure'
+          ? <div class="sm failed" role="alert">
+            {wordsFor(o)} <button class="btn" onClick={() => { (o.command ? dismiss : retry)(o); focus() }}>{o.command ? 'Dismiss' : 'Try again'}</button>
+          </div>
+          : <div class="mute sm">{wordsFor(o)}{o.state === 'waiting' && o.error && <> <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></>}</div>}
+      </div>)}
+      {why && <div class="m quiet" role="status">{why}</div>}
+    </div>
+    <div class="dock" ref={dock}>
+    {(behind || away) && <button class="btn newer" onClick={() => { toEnd(); focus() }}>{behind ? 'New message' : 'Latest'} ↓</button>}
+    {chat?.ended && <p class="else sm mute" role="status">This session has ended. Writing here brings it back, which can take a minute.</p>}
+    {/* What the session is doing now, and the way to stop it, over the box. */}
+    <div class="doing">
+      {working && <div class="m mute waits"><i class="live" data-s="working" /><span class="step">{doing}</span></div>}
+      {/* A screen reader hears that work began, not each step and second of it. */}
+      <span class="vh" role="status">{working ? onIt : ''}</span>
+      {interrupt}
+    </div>
+    {question}
+    <HeldFiles held={held} drop={drop} />
+    {suggest.list}
+    <div class="send">
+      <Attach add={add} />
+      <textarea ref={box} rows={1} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
+        onInput={e => setDraft(e.currentTarget.value)}
+        onPaste={e => { const files = pasted(e.clipboardData); if (files.length) { e.preventDefault(); add(files) } }}
+        onKeyDown={e => { if (!suggest.key(e) && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch()) { e.preventDefault(); submit() } }} />
+      <Go label="Send" ready={!!draft.trim() || held.length > 0} busy={unready} run={submit} />
+    </div>
+    </div>
+  </div>
+}

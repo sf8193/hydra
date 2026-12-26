@@ -3,13 +3,14 @@
 import { connect } from 'net'
 import { platformStateDir } from '../shared/constants.js'
 import { basename, join, resolve } from 'path'
-import { readEnvFileValue, resolveConfig } from './helpers.js'
-import { watchdogLoaded } from './lifecycle.js'
+import { readEnvFileValue, resolveConfig, statePlatform } from './helpers.js'
+import { watchdogLoaded } from '../infra/watchdog-loaded.js'
 import { applyMigrate, finishMigrate, MIGRATE_JOURNAL, planMigrate } from '../infra/migrate.js'
 import { formatIssues } from '../config/load.js'
 import { systemEnv } from '../infra/load-env.js'
 import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
 import { existsSync } from 'fs'
+import { GATEWAY_PLATFORMS, isChatPlatform } from '../shared/gateways/index.js'
 
 /** A daemon answers on the state dir's socket. */
 function daemonListening(stateDir: string): Promise<boolean> {
@@ -27,8 +28,8 @@ export function watchdogCovers(stateDirOpt: string | undefined, platform: string
 }
 
 export async function migrateCommand(opts: { platform?: string; stateDir?: string; dryRun: boolean; operator?: string }): Promise<number> {
-  if (opts.platform && opts.platform !== 'discord' && opts.platform !== 'slack') {
-    console.error(`error: platform must be discord or slack, not "${opts.platform}"`)
+  if (opts.platform && !isChatPlatform(opts.platform)) {
+    console.error(`error: platform must be one of ${GATEWAY_PLATFORMS.join(', ')}, not "${opts.platform}"`)
     return 1
   }
   // Read before resolveConfig, which fills a blank SPAWN_CWD from the .env of the state dir it resolves.
@@ -36,12 +37,12 @@ export async function migrateCommand(opts: { platform?: string; stateDir?: strin
   const cfg = resolveConfig(opts.platform, opts.stateDir)
   const stateDir = cfg.stateDir
   // The ids in allowFrom are this state dir's platform's: a state dir named for one says which.
-  const dirPlatform = ['discord', 'slack'].includes(basename(stateDir)) ? basename(stateDir) : undefined
+  const dirPlatform = isChatPlatform(basename(stateDir)) ? basename(stateDir) : undefined
   if (opts.platform && dirPlatform && opts.platform !== dirPlatform) {
     console.error(`error: ${stateDir} is a ${dirPlatform} state dir, not ${opts.platform}`)
     return 1
   }
-  const platform = (opts.platform ?? dirPlatform ?? cfg.platform) === 'slack' ? 'slack' : 'discord'
+  const platform = statePlatform(stateDir, opts.platform, cfg.platform)
   // Its own .env says where its sessions start, then a SPAWN_CWD the caller set; another state dir's .env doesn't.
   const spawnCwd = readEnvFileValue(join(stateDir, '.env'), 'SPAWN_CWD')?.trim() || ambientSpawnCwd || cfg.spawnCwd
 

@@ -1,4 +1,5 @@
 import { markDead, registry } from '../../sessions/registry.js'
+import { runSend } from './run-posts.js'
 import { killsInProgress } from '../session-lifecycle.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { decideResume } from '../auto-resume.js'
@@ -189,8 +190,7 @@ export async function announceFallbackPhase(run: ProtocolRun, instructions: stri
   // Thread post is the human-visible record; the direct notification is what
   // actually wakes the idle owner session to start working (a safeSend to the
   // thread does not — every actor hand-off in this runner pushes via transport).
-  const ids = await safeSend(run.threadId, instructions)
-  run.messageIds.push(...ids)
+  await runSend(run, instructions, { tracked: true })
   notifyParticipant(run, run.ownerSessionId, instructions)
   await postStatusLine(run)
   // Deferred path only: this runs inside the owner's own advance() rather than
@@ -320,8 +320,7 @@ export async function cancelRun(run: ProtocolRun, reason: string, opts: { lost?:
       }
     }
 
-    const cancelIds = await safeSend(run.threadId, lostText ?? `${run.protocol.display} cancelled: ${reason}`)
-    if (!wasClosing) run.messageIds.push(...cancelIds)
+    await runSend(run, lostText ?? `${run.protocol.display} cancelled: ${reason}`, { tracked: !wasClosing })
   } finally {
     const completionEvent: CompletionEvent = {
       protocol: run.protocol.name,
@@ -387,7 +386,7 @@ export async function runHealthCheck(run: ProtocolRun): Promise<void> {
       // Only nudge the thread (not the session) and let disconnect handler sort it out.
       if (!run._bridgeEscalated) {
         run._bridgeEscalated = true
-        void safeSend(run.threadId, `_⚠️ ${info.tmuxName} is running but disconnected — bridge may be recovering_`)
+        void runSend(run, `_⚠️ ${info.tmuxName} is running but disconnected — bridge may be recovering_`)
         process.stderr.write(`daemon: health: ${info.tmuxName} alive but disconnected\n`)
       }
       return
@@ -400,7 +399,7 @@ export async function runHealthCheck(run: ProtocolRun): Promise<void> {
     if (idleMs > IDLE_ESCALATE_MS && !run._escalated) {
       run._escalated = true
       const ctx = info.adapter ? formatContextPercent(info.adapter, info) : '?'
-      void safeSend(run.threadId, `_⚠️ ${info.tmuxName} idle for ${Math.round(idleMs / 60_000)}m (${ctx} context)_`)
+      void runSend(run, `_⚠️ ${info.tmuxName} idle for ${Math.round(idleMs / 60_000)}m (${ctx} context)_`)
       notifyParticipant(run, actorSid, `[system] ⚠️ You've been idle for ${Math.round(idleMs / 60_000)} minutes. Use advance() to post your response, or the protocol will time out.`)
       process.stderr.write(`daemon: health: ${info.tmuxName} escalated — idle ${Math.round(idleMs / 60_000)}m\n`)
     } else if (idleMs > IDLE_NUDGE_MS && !run._nudged) {
@@ -476,7 +475,6 @@ function makeBehaviorCtx(run: ProtocolRun): BehaviorContext {
     postStatusLine: (r) => postStatusLine(r as ProtocolRun),
     resetTimeout: (r) => resetTimeout(r as ProtocolRun),
     afterTransition: (r, prev, c) => afterTransition(r as ProtocolRun, prev, c),
-    safeSend,
     sendToActor: (r, content) => {
       const actor = (r as ProtocolRun).protocol.phases[r.phase]?.actor
       if (!actor) return
@@ -694,7 +692,7 @@ export function resetTimeout(run: ProtocolRun): void {
           content: `[system] ⏰ Phase timeout in 2 minutes. ${advanceCall} or call extend_phase(reason: "...", minutes: N) if you need more time.${urgency} (context: ${ctx})`,
           meta: { chat_id: run.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
         })
-        void safeSend(run.threadId, `_⏰ ${info?.tmuxName ?? 'actor'} warned: 2m remaining (${ctx} context)_`)
+        void runSend(run, `_⏰ ${info?.tmuxName ?? 'actor'} warned: 2m remaining (${ctx} context)_`)
         process.stderr.write(`daemon: ${run.protocol.name} run: warning sent to ${info?.tmuxName ?? actorSessionId} (${ctx} context, ${elapsed}m elapsed)\n`)
       }
     }, ms - WARNING_BEFORE_TIMEOUT_MS)

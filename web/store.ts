@@ -1,0 +1,111 @@
+// What the page knows of a chat, and how an event or a fresh read changes it. Pure.
+
+import { nowMs } from '../shared/clock.js'
+import { stillOut } from '../shared/stop-error.js'
+import type { ChatMessage } from '../shared/chat-entry.js'
+import type { Act, Activity, ChatResponse, PageEvent, WrittenTo } from '../shared/web-api.js'
+
+export type Notice = { notice: true; id: string; at: string; text: string }
+export type Entry = ChatMessage | Notice
+/** `pending` holds the events that arrived while a read was out, so the read cannot undo them; null when none is out. */
+export type Chat = { entries: Entry[]; /** As of the last read: no event carries it. */ activity: Activity[]; pending: PageEvent[] | null; loaded: boolean; /** No session runs here: writing brings it back. */ ended?: true; /** As of the last read (ChatResponse.working). */ working?: string; stopped?: ChatResponse['stopped'] }
+export type Chats = Record<string, Chat>
+/** A message this page sent. `key` goes with every try, so the server sends it once; `id` is known once it has. `failed`: hydra refused it. `unsure`: no answer came, so it may have arrived. `waiting`: hydra could not be reached, so it goes when it can be. */
+export type Outgoing = { key: string; thread: string; text: string; /** Uploads, by id. */ files?: { id: string; name: string }[]; state: 'held' | 'sending' | 'sent' | 'failed' | 'unsure' | 'waiting'; /** Something tapped, not typed: it goes to /act and is never drawn as a message. */ act?: Act; /** While held: when it goes, ms. */ goAt?: number; id?: string; error?: string; /** The session in the chat, and the questions open under it, when it was written. */ session?: WrittenTo; asks?: string[]; /** The key of the message before it under the same questions. */ after?: string; /** From the menu: never sent again by itself, since by then the chat may hold another session. */ command?: true }
+
+/** Whether a tapped act that could not be sent waits and goes later. Only an answer: anything else would act on what the operator saw long ago. */
+export const waits = (act: Act): boolean => act.kind === 'answer'
+
+/** What a reload keeps: what hydra does not yet have for certain. A send still out when the page went is held, and sent again: hydra takes a key once. A merge not yet answered is never sent again: it becomes `unsure`. */
+export const kept = (outbox: Outgoing[]): Outgoing[] => outbox.filter(o => o.state !== 'sent').map((o): Outgoing => o.act && !waits(o.act) && o.state !== 'failed' ? { ...o, state: 'unsure' } : o.state === 'sending' ? { ...o, state: o.command ? 'unsure' : 'waiting' } : o)
+
+/** By when it was sent: a message can be delivered after a later one. */
+function place(entries: Entry[], entry: Entry): Entry[] {
+  const at = entries.findIndex(e => e.id === entry.id)
+  if (at >= 0) return entries.map((e, i) => i === at ? entry : e)
+  const after = entries.findIndex(e => e.at > entry.at)
+  return after < 0 ? [...entries, entry] : entries.toSpliced(after, 0, entry)
+}
+
+function change(entries: Entry[], event: PageEvent): Entry[] {
+  switch (event.type) {
+    // A status is old news once the session says something later: the server's history keeps only the newest.
+    case 'message': return place(event.message.from.who === 'session' ? entries.filter(e => !('latest' in e && e.latest)) : entries, event.message)
+    case 'notice': return place(entries, { notice: true, id: event.id, at: event.at, text: event.text })
+    case 'edit': return entries.map(e => e.id === event.id ? { ...e, text: event.text, edited: true } : e)
+    case 'delete': return entries.filter(e => e.id !== event.id)
+    case 'board': case 'reread': return entries
+  }
+}
+
+export const startLoad = (chat: Chat | undefined): Chat => ({ entries: chat?.entries ?? [], activity: chat?.activity ?? [], pending: [], loaded: chat?.loaded ?? false, ended: chat?.ended, working: chat?.working, stopped: chat?.stopped })
+
+export const apply = (chat: Chat, event: PageEvent): Chat => ({ ...chat, entries: change(chat.entries, event), pending: chat.pending && [...chat.pending, event] })
+
+/** The read replaces what was held, except live notices: hydra keeps none of those, so the page's copy is the only one. */
+export function finishLoad(chat: Chat, { messages, notices, activity, ended, struck, working, stopped }: ChatResponse): Chat {
+  const kept = [...chat.entries.filter(e => 'notice' in e), ...notices.map(n => ({ ...n, notice: true as const }))].reduce(place, messages as Entry[])
+  const gone = new Set(struck)
+  return { entries: (chat.pending ?? []).reduce(change, kept).filter(e => !gone.has(e.id)), activity, pending: null, loaded: true, ended, working, stopped }
+}
+
+/**
+ * Is a session at work here? `running` is the stretch under way; `waits` says the operator spoke last and nothing has answered, the
+ * seconds before a session's first words. Both end once the engine says it stopped after them: a turn can die with no answer.
+ */
+export function atWork(chat: Chat | undefined, sending: Outgoing[]): { running?: Activity; waits: boolean } {
+  const newest = lastSaid(chat?.entries ?? [])
+  const asked = !!newest && 'from' in newest && newest.from.who === 'operator' ? newest.at : undefined
+  const over = (at: string) => !!chat?.stopped && Date.parse(chat.stopped.at) >= Date.parse(at)
+  const running = chat?.activity.findLast(a => a.running && !over(a.to))
+  // A send the chat does not show yet is newer than any stop.
+  const waits = !chat?.ended && !sending.some(o => o.state === 'failed' || o.state === 'unsure') && (sending.some(o => o.state !== 'waiting') || (asked !== undefined && !over(asked)))
+  return { running, waits }
+}
+
+export const isAtWork = ({ running, waits }: ReturnType<typeof atWork>): boolean => !!running || waits
+
+/** Why the last turn ended with nothing to show, until something newer is said. */
+export function whyStopped(chat: Chat | undefined, sending: Outgoing[], name: string): string | undefined {
+  if (!chat?.stopped?.error || chat.ended || sending.some(o => o.state !== 'failed' && o.state !== 'unsure')) return undefined
+  const { error, errorAt = chat.stopped.at } = chat.stopped
+  const said = chat.entries.filter(e => 'from' in e).filter(e => !isCommand(e))
+  const newer = (e: Entry) => Date.parse(e.at) > Date.parse(errorAt)
+  const asked = said.findLastIndex(e => e.from.who === 'operator')
+  if (said.some(e => (e.from.who === 'operator' || e.from.who === 'session') && newer(e))) return undefined
+  const why = 'words' in error ? `${name} stopped on an error: ${error.words}`
+    : !stillOut(error, nowMs()) ? `${name} ran out of ${error.usageOf} usage.`
+    : `${name} is out of ${error.usageOf} usage${error.resetsAt ? ` until ${new Date(error.resetsAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}.`
+  const unanswered = asked >= 0 && !said.slice(asked + 1).some(e => e.from.who === 'session')
+  return unanswered ? `${why.replace(/([^.!?…])$/, '$1.')} Your message was not answered.` : why
+}
+
+/** The chat as drawn: each stretch of work after the message that began it. */
+export function timeline(entries: Entry[], activity: Activity[]): (Entry | Activity)[] {
+  const out: (Entry | Activity)[] = []
+  let next = 0
+  for (const e of entries) {
+    while (next < activity.length && Date.parse(activity[next]!.from) < Date.parse(e.at)) out.push(activity[next++]!)
+    out.push(e)
+  }
+  return [...out, ...activity.slice(next)]
+}
+
+/**
+ * The outbox after a read: a message carrying a send's key is that send, arrived. `sent`: the sends of this chat marked sent before the
+ * read began. Hydra holds what was sent, so a message among them that the read does not have is gone (a command, after a restart).
+ */
+export const settle = (outbox: Outgoing[], messages: (ChatMessage & { key?: string })[], sent?: ReadonlySet<string>): Outgoing[] => outbox.flatMap((o): Outgoing[] => {
+  const held = messages.find(m => m.key === o.key)
+  if (held) return [{ ...o, state: 'sent', id: held.id }]
+  // By id: after a restart hydra no longer knows which key a message in a log had.
+  return !o.act && sent?.has(o.key) && !messages.some(m => m.id === o.id) ? [] : [o]
+})
+
+/** The newest entry that can be waiting for a session: hydra answers a command itself. */
+export const lastSaid = (entries: Entry[]): Entry | undefined => entries.findLast(e => !isCommand(e))
+const isCommand = (e: Entry): boolean => 'command' in e && !!e.command
+
+/** The sends the chat does not show yet. */
+export const unshown = (outbox: Outgoing[], thread: string, entries: Entry[]): Outgoing[] =>
+  outbox.filter(o => !o.act && o.thread === thread && !entries.some(e => e.id === o.id))

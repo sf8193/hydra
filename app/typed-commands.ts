@@ -41,6 +41,11 @@ export function isTypedCommand(bare: string, where: { liveThread: boolean }): bo
     || (!where.liveThread && parseTemplateCommand(text) !== null) || (decisionsEnabled() && decisionsAsked(text))
 }
 
+/** Whether hydra answers the text itself, so no session is waited on: `!` text reaches the session, and so can a review's answer words and, with a session there, what only looks like a permission reply ("yes merge"). */
+export const hydraAnswers = (bare: string, where: { liveThread: boolean }): boolean =>
+  !bare.trim().startsWith('!') && !isPreludeWord(bare.trim()) && !(where.liveThread && PERMISSION_REPLY_RE.test(bare.trim()))
+  && isTypedCommand(bare, where)
+
 /**
  * A typed command the gateway fetched after an outage is not run: it was typed for a moment that has passed. The operator is told once, in
  * the conversation it was typed in, and sends it again if it still stands.

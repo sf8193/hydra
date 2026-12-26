@@ -37,6 +37,9 @@ test('a request with missing fields or a kind outside the set is refused', () =>
   for (const [op, args] of bad) expect(decodeRequest(req(op, args)).ok).toBe(false)
   expect(decodeRequest(req('start', { tmuxName: 's', command: 'sleep 1' })).ok).toBe(true)
   expect(decodeRequest(req('interact', { target: { tmuxName: 's' }, action: { kind: 'interrupt' } })).ok).toBe(true)
+  // The web page's reads and writes name the exact session; a host that refused the field would have no terminal.
+  const target = { tmuxName: 's', exact: true }
+  expect([decodeRequest(req('screen', { target, opts: {} })).ok, decodeRequest(req('interact', { target, action: { kind: 'interrupt' } })).ok]).toEqual([true, true])
 })
 
 // Regression: names on every object (`toString`, `__proto__`, `constructor`) are not ops.

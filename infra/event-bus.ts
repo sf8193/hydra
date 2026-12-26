@@ -23,9 +23,11 @@ export interface EventMap {
   // A session's stored progress was replaced (app/progress.ts applyProgress, its one writer). `was` is the one before: its own, else the turn the thread's last
   // session ended on; absent when there is neither. `items`: those that session left, on the report where this one first speaks of its items (sessions/ended-progress.ts).
   // `wasAnswered`: set when `was` was the session's own "you" turn and the operator had already answered it (`standingProgress`).
-  'session:progress-set': { info: SessionInfo; was?: FeedState; items?: FeedState['overview']; wasAnswered?: true }
+  'session:progress-set': { info: SessionInfo; was?: FeedState; items?: FeedState['overview']; wasAnswered?: true; /** When the turn this one replaces began, ms. */ heldSince?: number }
   // The operator's message reached a session whose standing turn was "you", ending that turn (infra/home-status.ts markOperatorWrote, its one writer).
-  'session:operator-answered': { sessionId: string; tmuxName: string; threadId: string; at: number }
+  'session:operator-answered': { sessionId: string; tmuxName: string; threadId: string; at: number; /** What was asked. */ asks: string[]; /** The answering message's id, where the path has one. */ message?: string }
+  // The operator's message closed something that waited on them: that turn, a `needs_you` line or hydra's own call (markOperatorWrote, its one writer).
+  'session:need-answered': { sessionId: string }
   // One or more thread holds were set, updated, or lifted via progress (app/holds.ts).
   'session:holds-changed': { info: SessionInfo; events: HoldEvent[]; at: number }
   // A session was woken by an inbound message while waiting (sessions/message-tally.ts).

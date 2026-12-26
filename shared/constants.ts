@@ -294,9 +294,11 @@ import { homedir } from 'os'
 import { join } from 'path'
 import type { ToolName } from './tool-definitions.js'
 import { ENGINE_PROFILES, type EngineName, type EngineProfile } from './engines/index.js'
+import { gatewayProfile, isChatPlatform } from './gateways/index.js'
 
-/** The state dir a platform's daemon uses unless HYDRA_STATE_DIR points elsewhere: ~/.claude/channels/<platform>. */
-export const platformStateDir = (platform: string) => join(homedir(), '.claude', 'channels', platform)
+/** The state dir a platform's daemon uses unless HYDRA_STATE_DIR points elsewhere: the one its profile names, else ~/.claude/channels/<platform>. */
+export const platformStateDir = (platform: string) =>
+  join(homedir(), (isChatPlatform(platform) && gatewayProfile(platform).stateDir) || join('.claude', 'channels', platform))
 
 // Spawned sessions launch with CLAUDE_CONFIG_DIR set to this, so transcripts land under it.
 export function claudeConfigDir(): string {
@@ -473,6 +475,15 @@ export const SLACK_GATEWAY_TOKEN_ENVS = { bot: 'SLACK_BOT_TOKEN', app: 'SLACK_AP
 /** The Discord gateway's token variable (infra/config.ts reads it from what the scrub held). */
 export const DISCORD_GATEWAY_TOKEN_ENV = 'DISCORD_BOT_TOKEN'
 
+/** Each platform's API answers here while it can be reached. */
+export const DISCORD_HEALTH_URL = 'https://discord.com/api/v10/gateway'
+export const SLACK_HEALTH_URL = 'https://slack.com/api/api.test'
+
+/** Where the web page is served, on 127.0.0.1, unless HYDRA_WEB_PORT says otherwise. */
+export const DEFAULT_WEB_PORT = 7433
+/** The web server's second port, open only when `tailscale_login` is set: Tailscale Serve forwards to it, and all on it is remote. */
+export const DEFAULT_WEB_REMOTE_PORT = 7434
+
 /** The largest file hydra takes in or sends on a session's behalf: attachments in, and a confined session's inbox. */
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 
@@ -499,6 +510,8 @@ export const LEGIBILITY_TOOL_NAMES: ReadonlySet<string> = new Set(['report_legib
 
 /** The tool that exists only while `[threads] latest_status` is on, for a thread's own unrestricted session on an engine that runs hydra's mod. */
 export const LATEST_STATUS_TOOL = 'report_unposted'
+/** Advertised only where the page lists tickets (sessions/tool-surface.ts reportsTickets). */
+export const LINEAR_TICKET_TOOL = 'report_linear_ticket'
 
 /** Events a PR watch (`watch_pr`) can wake its session on; omitted defaults to `['feedback', 'close']`. */
 export const WAKE_ON_VALUES = ['feedback', 'green', 'close'] as const
@@ -507,3 +520,18 @@ export const DEFAULT_WAKE_ON: readonly WakeEvent[] = ['feedback', 'close']
 
 /** Room kept on a message that carries buttons for the line its close adds, so the edit that adds it still fits: a decision card's outcome, a config proposal's Approve or Reject line. */
 export const OUTCOME_ROOM = 300
+
+/** How long a web chat's history is kept, and all that goes with it: its files, a run's posts, its tickets, the ended sessions a search finds. */
+export const CHAT_KEPT_DAYS = 30
+/** The most presses of one key a request to a terminal carries (a held key). */
+export const MAX_PRESSES = 100
+/** How often a page on screen says it is there. */
+export const HERE_MS = 20_000
+/** A device quiet for longer, two misses and a little, is not taken to have the app on screen, whatever its stream says. */
+export const HEARD_MS = 2 * HERE_MS + 5_000
+
+/** What a page calls the hydra it came from, where it shows others too. */
+export const HOME_NAME = 'Home'
+/** What it may call another. */
+export const HYDRA_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 -]{0,19}$/
+export const isHydraName = (name: string): boolean => HYDRA_NAME_RE.test(name) && name.toLowerCase() !== HOME_NAME.toLowerCase()

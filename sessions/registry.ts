@@ -1,5 +1,5 @@
 import { endIsTrouble, seeEnd, type SessionEnd, type SessionEndRecord } from './session-end.js'
-import { keepEndedProgress, type EndedProgress } from './ended-progress.js'
+import { keepEndedProgress, type EndedProgress, type KeptLinks } from './ended-progress.js'
 import { randomBytes } from 'crypto'
 import { readFileSync } from 'fs'
 import { join } from 'path'
@@ -38,7 +38,7 @@ export type SessionMetadata = {
 export type AutoHandoffMarks = { convergeTold?: true; fullAsked?: true; cacheAsked?: true }
 
 /** What a session last said is in flight and next, and what it needs from the operator; `at` epoch ms. */
-export type SessionProgress = { inFlight: string; next: string; needsYou: string[]; at: number; /** When each `needsYou` line was first seen by hydra (ms), by its lowercased text: a line sent again keeps its age. Absent on a record from before; `at` stands then. */ needsSeen?: Record<string, number>; /** When hydra first saw this turn (the holder with this next step), ms: sent again unchanged it keeps its age. Absent on a record from before; `needsSeen` or `at` stands then. */ turnSeen?: number; /** Whose turn the session's own next step is, in its own word; absent on a record from before the field (unknown). */ holder?: OverviewHolder; /** Where `next` is done, when the session said (http(s)): the board links `next` to it. */ nextUrl?: string; /** What kind of act `next` is, when the session said (one of ACTS' pairs): drawn as its bold label before `next`, which then starts after the verb. Absent on a record from before the field. */ act?: OverviewItem['act']; /** Where the case stands, one phase or one per track (shared/phases.ts): drawn on the row and followed by an overview item following this session as its builder. Absent on a record from before the field. */ phase?: OverviewItem['phase']; /** When the session checks again (ISO 8601 parsed to epoch ms). Dropped on a new progress that leaves it out. */ waitUntil?: number; /** What the session is doing meanwhile (≤200 chars). Dropped on a new progress that leaves it out. */ meanwhile?: string; /** When hydra last delivered an inbound message to this session after `waitUntil` was set (epoch ms). Stamped at delivery, never sent by the session. */ wokenAt?: number; /** The reply that first carried each line, and each overview item whoever holds it: its message link, by `lineAskKey` or `itemAskKey` (shared/home-board.ts). Only a reply that posts has one; a line or item set by `set_progress` has none. The board links the act to it (the item's `move_url` then follows as its tool), and an ask with none to the thread. */ askUrls?: Record<string, string>; overview?: ProgressOverview }
+export type SessionProgress = { inFlight: string; /** When hydra first saw this `inFlight`, ms; absent where it was not watching. */ inFlightSeen?: number; next: string; needsYou: string[]; at: number; /** When each `needsYou` line was first seen by hydra (ms), by its lowercased text: a line sent again keeps its age. Absent on a record from before; `at` stands then. */ needsSeen?: Record<string, number>; /** When hydra first saw this turn (the holder with this next step), ms: sent again unchanged it keeps its age. Absent on a record from before; `needsSeen` or `at` stands then. */ turnSeen?: number; /** Whose turn the session's own next step is, in its own word; absent on a record from before the field (unknown). */ holder?: OverviewHolder; /** Where `next` is done, when the session said (http(s)): the board links `next` to it. */ nextUrl?: string; /** What kind of act `next` is, when the session said (one of ACTS' pairs): drawn as its bold label before `next`, which then starts after the verb. Absent on a record from before the field. */ act?: OverviewItem['act']; /** Where the case stands, one phase or one per track (shared/phases.ts): drawn on the row and followed by an overview item following this session as its builder. Absent on a record from before the field. */ phase?: OverviewItem['phase']; /** When the session checks again (ISO 8601 parsed to epoch ms). Dropped on a new progress that leaves it out. */ waitUntil?: number; /** What the session is doing meanwhile (≤200 chars). Dropped on a new progress that leaves it out. */ meanwhile?: string; /** When hydra last delivered an inbound message to this session after `waitUntil` was set (epoch ms). Stamped at delivery, never sent by the session. */ wokenAt?: number; /** The reply that first carried each line, and each overview item whoever holds it: its message link, by `lineAskKey` or `itemAskKey` (shared/home-board.ts). Only a reply that posts has one; a line or item set by `set_progress` has none. The board links the act to it (the item's `move_url` then follows as its tool), and an ask with none to the thread. */ askUrls?: Record<string, string>; overview?: ProgressOverview }
 
 export type SessionInfo = ReplyMarks & {
   sessionId: string
@@ -215,7 +215,7 @@ export type ThreadSessionEntry = SessionEndRecord & {
   startedAt: number
   messageCount: number
   messageTally?: MessageTally
-  claudeSessionId?: string
+  claudeSessionId?: string; initiator?: string   // initiator: who asked for it, a user's id or a session's name
   /** The engine that ran the session, written at spawn: every reader takes it from here and none infers it. */
   engine: ProviderId
   codexThreadId?: string
@@ -257,7 +257,7 @@ export type ThreadMetadata = {
   lastHeard?: number // a message last reached this thread's session, or the thread was made; a start does not move it (app/recover-idle.ts)
   totalMessages: number
   sessionHistory: ThreadSessionEntry[]
-  endedProgress?: EndedProgress; holds?: Hold[]  // endedProgress: last work for next-session diff; holds: active thread holds (shared/holds.ts)
+  endedProgress?: EndedProgress; links?: KeptLinks; holds?: Hold[]  // endedProgress: last work for next-session diff; links: its ended sessions' links; holds: active thread holds (shared/holds.ts)
   listenOverride?: boolean
   /** Non-operators the operator has acknowledged in this thread: their messages reach the session here and nowhere else. */
   allowedSenders?: string[]
@@ -698,7 +698,7 @@ export class ThreadRegistry {
     respawnCount: number, sessionId: string, tmuxName: string,
     originType: 'spawn' | 'fork' | 'handoff' | 'resurrect', originFrom?: string,
     model?: string, parentChannelId?: string, claudeSessionId?: string, engine: ProviderId, codexThreadId?: string, codexHomeName?: string,
-    label: SessionLabel | undefined, policy?: LaunchPolicy, kickoffHash?: string, conversation?: SessionConversation, hydraMade?: boolean, spawnerThreadId?: string,
+    label: SessionLabel | undefined, policy?: LaunchPolicy, kickoffHash?: string, conversation?: SessionConversation, hydraMade?: boolean, spawnerThreadId?: string, initiator?: string,
     /** The start continues the thread's own session (resume, respawn, revive, handoff, or its lineage's owner spawning into it): it keeps that session's `hydraMade`. */
     continuesThread?: boolean,
   }): void {
@@ -743,7 +743,7 @@ export class ThreadRegistry {
       ...(opts.policy !== undefined && { policy: opts.policy }),
       ...(opts.kickoffHash !== undefined && { kickoffHash: opts.kickoffHash }),
       ...(opts.conversation && { conversation: opts.conversation }),
-      ...(opts.spawnerThreadId && { spawnerThreadId: opts.spawnerThreadId }),
+      ...(opts.spawnerThreadId && { spawnerThreadId: opts.spawnerThreadId }), ...(opts.initiator && { initiator: opts.initiator }),
       hydraMade: madeForThis,
     })
     this.persist()
@@ -769,10 +769,10 @@ export class ThreadRegistry {
   }
 
   // The durable record a later resume reads; killSession drops the registry entry.
-  closeHistoryEntry(threadId: string, info: SessionInfo, ended?: SessionEnd): void {
+  closeHistoryEntry(threadId: string, info: SessionInfo, ended?: SessionEnd, goesOn?: boolean): void {
     const thread = this.threads.get(threadId); if (!thread) return
     const entry = thread.sessionHistory.find(h => h.sessionId === info.sessionId && !h.endedAt)
-    if (entry) this.closeEntry(entry, info, nowMs(), ended); else if (ended !== 'died from crash') seeEnd(thread.sessionHistory.findLast(h => h.sessionId === info.sessionId))   // any close that is not a crash of a record whose crash is already on the board: the operator has dealt with it
+    if (entry) this.closeEntry(entry, info, nowMs(), ended); else if (ended !== 'died from crash' && !goesOn) seeEnd(thread.sessionHistory.findLast(h => h.sessionId === info.sessionId))   // closing a crashed record again, not as a crash, means the operator has dealt with it, unless the thread goes on: and this close leaves the crash unseen
     this.persist()
   }
 

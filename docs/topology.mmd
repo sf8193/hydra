@@ -170,7 +170,6 @@ graph TD
   app_protocol_tools --> app_protocol_state
   app_protocol_notify --> sessions_registry
   app_protocol_notify --> sessions_bridge-transport
-  app_protocol_notify --> infra_util
   app_protocol_notify --> infra_config
   app_protocol_notify --> sessions_anchor-state
   app_protocol_notify --> shared_constants
@@ -215,6 +214,7 @@ graph TD
   app_lifecycle_spawn --> sessions_anchor-state
   app_lifecycle_spawn --> app_lifecycle_channel
   app_lifecycle_spawn --> app_lifecycle_spawn-stages
+  app_lifecycle_spawn-stages --> sessions_protocol-registry
   app_lifecycle_spawn-stages --> infra_config
   app_lifecycle_spawn-stages --> infra_util
   app_lifecycle_spawn-stages --> sessions_access

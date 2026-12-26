@@ -1,0 +1,315 @@
+import { lasted } from '../work.js'
+import { typed } from '../keys.js'
+import { ansiRuns } from '../ansi.js'
+import { contrast, mix, type Paper, type Rgb } from '../shade.js'
+import { describe, expect, it, test } from 'bun:test'
+import { readdirSync, readFileSync } from 'fs'
+import { join } from 'path'
+import type { VNode } from 'preact'
+import type { BoardSession, HomeBoard, HomeStatus } from '../../shared/home-board.js'
+import { buildPage } from '../build.js'
+import { PrLinks } from '../links.js'
+import { chatRefs } from '../chatrefs.js'
+import { markdown } from '../markdown.js'
+import { firstNew } from '../seen.js'
+import { apply, atWork, whyStopped, finishLoad, kept, settle, startLoad, timeline, unshown } from '../store.js'
+import { rows, waiting } from '../tree.js'
+// @ts-expect-error the two checks are plain scripts that also run under node
+import { check } from '../style/check-theme.mjs'
+// @ts-expect-error as above
+import { lint, sides } from '../style/lint-raw.mjs'
+
+/** Every element drawn, as `tag` or `a href`. */
+const elements = (node: unknown): string[] => {
+  if (Array.isArray(node)) return node.flatMap(elements)
+  if (!node || typeof node !== 'object') return []
+  const { type, props } = node as VNode<{ href?: string; children?: unknown; dangerouslySetInnerHTML?: unknown }>
+  expect(props.dangerouslySetInnerHTML).toBeUndefined()
+  return [props.href ? `${String(type)} ${props.href}` : String(type), ...elements(props.children)]
+}
+const msg = (id: string, at: string, text = id) => ({ id, at, from: { who: 'session' as const }, text, files: [] })
+
+describe('page', () => {
+  // Guards: a message from an agent or another person running script, loading a picture or linking to a script.
+  it('draws message text as elements only, with no image and no unsafe link', () => {
+    const hostile = '<img src=x onerror=alert(1)> [a](javascript:alert(1)) [b](data:text/html,x) ![p](https://x.test/p.png) [c](https://x.test)'
+    expect(elements(markdown(hostile))).toEqual(['p', 'a https://x.test/p.png', 'a https://x.test'])
+  })
+
+  // Guards: a link on a row running script, or a PR someone only mentioned to a session passing for its own.
+  it('links only a session\'s own pull requests, on the web', () => {
+    const links = ['javascript:alert(1)//pull/1', 'https://x.test/a/pull/2'].map(url => ({ kind: 'watch', url })).concat({ kind: 'context', url: 'https://x.test/a/pull/100' })
+    expect(elements(PrLinks({ s: { links } as unknown as BoardSession })).filter(e => e.startsWith('a '))).toEqual(['a https://x.test/a/pull/2'])
+  })
+
+  // Guards: one pasted message freezing the box a reader types in.
+  it('draws a long run of openers with no closer quickly', () => {
+    const start = performance.now()
+    for (const run of ['[', '**', '|-', 'http://a.', '| ']) markdown(run.repeat(100_000))
+    expect(performance.now() - start).toBeLessThan(2000)
+  })
+
+  // Guards: a slow read wiping what arrived while it was out, losing hydra's notices, or showing a late delivery out of order.
+  it('keeps events that arrived during a read, and notices, in the order sent', () => {
+    let chat = apply(startLoad(undefined), { type: 'notice', thread: 't', id: 'n', at: '2', text: 'handed off' })
+    chat = apply(chat, { type: 'message', thread: 't', message: msg('c', '3') })
+    chat = apply(chat, { type: 'edit', thread: 't', id: 'a', text: 'fixed' })
+    chat = finishLoad(chat, { messages: [msg('a', '1'), msg('d', '4')], notices: [{ id: 'ended', at: '0', text: 'handed off before' }], activity: [] })
+    expect(chat.entries.map(e => [e.id, e.text])).toEqual([['ended', 'handed off before'], ['a', 'fixed'], ['n', 'handed off'], ['c', 'c'], ['d', 'd']])
+  })
+
+  // Guards: a line a run's end struck staying on a page that was away for it.
+  it('drops what a read says was struck', () => {
+    const held = apply(startLoad(undefined), { type: 'notice', thread: 't', id: 'n', at: '2', text: 'is working' })
+    expect(finishLoad(held, { messages: [], notices: [], activity: [], struck: ['n'] }).entries).toEqual([])
+  })
+
+  // Guards: a sent message showing twice, once as sent by the page and once as hydra echoes it.
+  it('stops showing a send once the chat holds its id', () => {
+    const out = [{ key: 'k', thread: 't', text: 'x', state: 'sent' as const, id: '7' }]
+    expect([unshown(out, 't', []).length, unshown(out, 't', [msg('7', '1')]).length, unshown(out, 'u', []).length]).toEqual([1, 0, 0])
+  })
+
+  // Guards: "Kill", "Sent" for good under a chat once a restart has made hydra forget it.
+  it('drops a sent message that a read begun after it does not have', () => {
+    const sent = { key: 'k', thread: 't', text: 'kill', state: 'sent' as const, id: '7' }
+    expect(settle([sent], [], new Set(['k']))).toEqual([])
+  })
+
+  // Guards: a real message vanishing: one not yet marked sent when the read began, one not sent, and one only a log still holds.
+  it('keeps what a read cannot speak for', () => {
+    const out = (['held', 'sending', 'waiting', 'failed', 'unsure', 'sent'] as const).map(state => ({ key: state, thread: 't', text: 'x', state, id: state === 'sent' ? '7' : undefined }))
+    expect(settle(out.slice(0, 5), [], new Set())).toEqual(out.slice(0, 5))
+    expect(settle([out[5]!], [], new Set())).toEqual([out[5]!])
+    expect(settle([out[5]!], [msg('7', '1')], new Set(['sent']))).toEqual([out[5]!])
+  })
+
+  // Guards: an old status line staying under the session's newer words.
+  it('drops the latest-status line when the session says something later', () => {
+    let chat = apply(startLoad(undefined), { type: 'message', thread: 't', message: { ...msg('1', '1'), latest: true } })
+    chat = apply(chat, { type: 'message', thread: 't', message: { ...msg('2', '2'), from: { who: 'operator' } } })
+    expect(chat.entries.map(e => e.id)).toEqual(['1', '2'])
+    expect(apply(chat, { type: 'message', thread: 't', message: msg('3', '3') }).entries.map(e => e.id)).toEqual(['2', '3'])
+  })
+
+  // Guards: a reload forgetting what hydra may not have, or calling an unanswered send refused.
+  it('keeps over a reload what is not known to be sent', () => {
+    const out = (key: string, state: 'sending' | 'sent' | 'failed') => ({ key, thread: 't', text: key, state })
+    expect(kept([out('a', 'sending'), out('b', 'sent'), out('c', 'failed')]).map(o => [o.key, o.state])).toEqual([['a', 'waiting'], ['c', 'failed']])
+  })
+
+  // Guards: no line at all once the last thing seen was a status, which goes when the session says more; a line in a chat never opened before.
+  it('finds what is new by time when the last one seen is gone', () => {
+    const entries = [msg('1', '1'), msg('2', '2'), msg('3', '3')]
+    expect([firstNew(entries, { id: 'gone', at: msg('x', '1').at }), firstNew(entries, { id: '2', at: '' }), firstNew(entries, { id: '3', at: '' }), firstNew(entries, null)]).toEqual(['2', '3', undefined, undefined])
+  })
+
+  // Guards: a send that arrived showing again beside its "Couldn't confirm" copy after a reload.
+  it('settles a send whose key the history carries', () => {
+    const out = [{ key: 'k', thread: 't', text: 'x', state: 'unsure' as const }, { key: 'other', thread: 't', text: 'y', state: 'unsure' as const }]
+    expect(settle(out, [{ ...msg('7', '1'), key: 'k' }]).map(o => [o.state, o.id])).toEqual([['sent', '7'], ['unsure', undefined]])
+  })
+
+  // Guards: a child drawn away from its parent, what needs the operator sinking below what does not, or a stuck session looking fine.
+  const s = (name: string, state: HomeStatus, children?: BoardSession[], id = name) =>
+    ({ sessionId: id, name, url: `u/${id}`, status: { state }, holds: state === 'needs_you', ...(children && { children }) }) as BoardSession
+  const board = (sessions: BoardSession[], needs: HomeBoard['onYou'] = null) => ({ sessions, onYou: needs, recent: [{ name: 'birch', url: '', description: 'Fix the relaunch test' }] }) as unknown as HomeBoard
+  const tree = board([s('quiet', 'working'), s('lead', 'working', [s('kid', 'idle'), s('asks', 'needs_you')]), s('stuck', 'login_required')])
+
+  // Guards: a stuck session's question reading as answerable, or its trouble hidden by the question.
+  it('says both when a stuck session also asks', () => {
+    const stuck = { ...s('otter', 'disconnected'), holds: true }
+    expect(rows(board([stuck]), new Set()).map(r => [r.mark, r.need])).toEqual([['stuck', 'Disconnected · Needs you']])
+  })
+
+  // Guards: a question missing from the count or the question screen, which are this list, or the newest shown before the longest wait.
+  it('queues every question once per session, the longest wait first', () => {
+    const need = (sessionId: string, text: string, since: number) => ({ session: { name: sessionId, url: '', sessionId }, text, since })
+    const got = waiting(board([s('lead', 'working', [s('kid', 'working')]), s('quiet', 'working'), s('stuck', 'blocked'), { ...s('said', 'working'), holds: true }],
+      { needs: [need('kid', 'new', 9), need('ended', 'old', 1), need('kid', 'older', 5), need('lead', 'mid', 7)], more: 0, pastDay: 0 }))
+    expect(got.map(w => [w.id, w.asks])).toEqual([['ended', ['old']], ['kid', ['new', 'older']], ['lead', ['mid']], ['stuck', ['Blocked']], ['said', ['Needs you']]])
+  })
+
+  // Guards: a new session reading as broken, or starting hiding something that does need the operator.
+  it('calls a starting session starting, and hides nothing but the disconnection', () => {
+    const b = board([s('new', 'disconnected'), { ...s('asking', 'disconnected'), holds: true }, s('signin', 'login_required'), s('lost', 'disconnected')])
+    const starting = new Set(['new', 'asking', 'signin'])
+    expect(rows(b, new Set(), starting).map(r => [r.s.name, r.status, r.mark, r.need])).toEqual([
+      ['asking', 'Starting', 'you', 'Needs you'], ['signin', 'Login needed', 'stuck', 'Login needed'], ['lost', 'Disconnected', 'stuck', 'Disconnected'], ['new', 'Starting', 'working', undefined]])
+    expect(waiting(b, starting).map(w => w.name)).toEqual(['asking', 'signin', 'lost'])
+  })
+
+  // Guards: one question counted and asked twice, under the session that lists it and under the builder that owns it.
+  it('counts a need listed under another\'s line once', () => {
+    const at = (sessionId: string) => ({ session: { name: sessionId, url: '', sessionId }, text: 'approve the refund', since: 0 })
+    const got = waiting(board([s('lead', 'working'), { ...s('builder', 'working'), holds: true }], { needs: [{ ...at('lead'), folded: [at('builder')] }], more: 0, pastDay: 0 }))
+    expect(got.map(w => w.id)).toEqual(['lead'])
+  })
+
+  it('draws the server\'s tree, what needs the operator first', () => {
+    expect(rows(tree, new Set()).map(r => [r.s.name, r.depth, r.mark])).toEqual(
+      [['lead', 0, 'working'], ['asks', 1, 'you'], ['kid', 1, 'others'], ['stuck', 0, 'stuck'], ['quiet', 0, 'working']])
+  })
+
+  // Guards: two sessions of one name hiding or looping each other, since names are not ids.
+  it('keeps sessions that share a name apart', () => {
+    const twins = board([s('otter', 'working', [s('otter', 'needs_you', undefined, 'second')], 'first')])
+    expect(rows(twins, new Set()).map(r => [r.s.sessionId, r.depth])).toEqual([['first', 0], ['second', 1]])
+  })
+
+  // Guards: folding a parent hiding that something under it needs the operator.
+  it('says on a folded parent what is under it, and counts it still', () => {
+    const asking = board([s('lead', 'needs_you', [s('asks', 'needs_you')]), s('calm', 'working', [s('stuck', 'blocked')])])
+    expect(rows(asking, new Set(['lead', 'calm'])).map(r => [r.s.name, r.mark, r.need, r.hiddenNeeds])).toEqual(
+      [['lead', 'you', 'Needs you', 1], ['calm', 'you', undefined, 1]])
+    expect(waiting(asking).map(w => w.name)).toEqual(['lead', 'asks', 'stuck'])
+  })
+
+  // Guards: a question with no session row (an ended session's crash, one past the board's limit) never showing.
+  it('lists the needs no row holds, and puts the others on their rows', () => {
+    const need = (name: string, sessionId: string, text: string) => ({ session: { name, url: '', sessionId }, text, since: 0 })
+    const got = waiting(board([s('otter', 'working')], { needs: [need('quiet', 'idle-a-day', 'still there?'), need('otter', 'otter', 'Merge?'), need('otter', 'an-ended-one', 'it crashed'), need('otter', 'otter', 'Also?'), need('birch', 'gone', 'it crashed too')], more: 0, pastDay: 0 }), new Set(), new Set(['an-ended-one', 'gone']))
+    expect(got.map(w => [w.name, w.mark, w.asks, w.row ? w.row.need : w.work])).toEqual([
+      ['otter', 'you', ['Merge?', 'Also?'], 'Merge? (+1 more)'], ['quiet', 'you', ['still there?'], 'not on the board'], ['otter', 'stuck', ['it crashed'], 'session ended'], ['birch', 'stuck', ['it crashed too'], 'Fix the relaunch test']])
+  })
+
+  // Guards: the page reaching another origin, or its own script being refused by the policy it ships with.
+  it('is one file whose policy allows exactly its own script', async () => {
+    const html = await buildPage()
+    const script = html.slice(html.indexOf('<script type="module">') + 22, html.lastIndexOf('</script>'))
+    expect(html).toContain(`script-src 'sha256-${new Bun.CryptoHasher('sha256').update(script).digest('base64')}'`)
+    expect(script).not.toContain('</script')
+    // The Home Screen's two links are this server's own.
+    expect(html).not.toMatch(/<link (?!rel="(manifest|apple-touch-icon)" href="\/[a-z])|<script src=|url\(["']?https?:/)
+    expect(html).toContain("font-family:'Figtree';")
+  })
+
+  // Guards: a theme that makes the page unreadable, or a colour written into the page where a theme cannot change it.
+  it('has readable themes and no raw colour, font or corner', () => {
+    const style = join(import.meta.dir, '../style')
+    for (const theme of readdirSync(join(style, 'themes'))) expect([theme, check(readFileSync(join(style, 'themes', theme), 'utf8')).errs]).toEqual([theme, []])
+    const files = ['components.css', 'layout.css', 'page.css', 'chat.css', '../main.tsx', '../home.tsx', '../chat.tsx', '../frame.tsx', '../markdown.tsx']
+    const read = (f: string) => readFileSync(join(style, f), 'utf8')
+    expect(files.flatMap(f => lint(f, read(f)))).toEqual([])
+    // A look in the layout file, or a width rule in the look file, means a change has two files.
+    expect(sides(read('layout.css'), read('components.css'))).toEqual([])
+    expect(check(read('themes/tuned.css') + '</style>').errs).toContain('a theme may not hold "<"')
+  })
+})
+
+// Guards: the terminal drawn in the wrong colours, or with its escape codes showing as text.
+test('reads the colour codes and drops every other escape', () => {
+  const black: Rgb = [22, 24, 29], solid: Paper = { back: black, text: [255, 255, 255], lightest: black }
+  const runs = ansiRuns('a\x1b[1;31mred\x1b[0m\x1b[38;5;196mcube\x1b[48;2;1;2;3mtrue\x1b[0;7minv\x1b[m\x1b[2K\x1b]0;title\x07\x1b[58;5;1;2mdim\x1b(Bz', solid)
+  expect(runs.map(r => r.text).join('')).toBe('aredcubetrueinvdimz')
+  expect(runs.map(r => [r.text, r.look])).toEqual([
+    ['a', {}], ['red', { color: 'rgb(224,108,117)', fontWeight: 'bold' }], ['cube', { color: 'rgb(255,0,0)' }],
+    ['true', { color: 'rgb(255,0,0)', background: 'rgb(1,2,3)' }], ['inv', { color: 'rgb(22,24,29)', background: 'rgb(255,255,255)' }],
+    ['dim', { opacity: 0.65 }], ['z', { opacity: 0.65 }],
+  ])
+  // Colon parts stay with their code: an underline style is not dim or a reset.
+  expect(ansiRuns('\x1b[1;4:2ma\x1b[4:0;38:2::1:2:3mb', solid).map(r => r.look)).toEqual([{ fontWeight: 'bold' }, { fontWeight: 'bold', color: 'rgb(1,2,3)' }])
+})
+
+// Guards: words that vanish when something light passes behind a glass terminal, in any of the 256 colours; and a picture drawn in blocks recoloured.
+test('keeps every terminal colour readable through glass with white behind it', () => {
+  const rgb = (s: string) => s.match(/\d+/g)!.map(Number) as unknown as Rgb
+  const glass: Paper = { back: [22, 24, 29], text: [255, 255, 255], lightest: [78, 80, 83] }
+  for (let n = 0; n < 256; n++)
+    for (const [codes, least] of [[`38;5;${n}`, 4.5], [`2;38;5;${n}`, 3], [`48;5;${n}`, 4.5], [`7;38;5;${n}`, 4.5], [`2;48;5;${n}`, 3], [`2;7;38;5;${n}`, 3]] as const) {
+      const { color, background, opacity = 1 } = ansiRuns(`\x1b[${codes}mx`, glass)[0]!.look
+      // As a browser draws it: opacity fades the block with its words.
+      const faded = (c: string) => mix(rgb(c), glass.lightest, opacity)
+      const seen = contrast(faded(color!), background ? faded(background) : glass.lightest)
+      if (seen < least) throw new Error(`${codes}: ${seen.toFixed(2)}`)
+    }
+  expect(ansiRuns('\x1b[38;2;40;40;40;48;2;30;30;30mx', glass)[0]!.look).toEqual({ color: 'rgb(40,40,40)', background: 'rgb(30,30,30)' })
+})
+
+// Guards: Ctrl+C or Ctrl+D quitting a session, the browser's shortcuts being swallowed, and no way out of the terminal by keyboard.
+test('leaves Cmd, Ctrl and Shift+Tab to the browser', () => {
+  const press = (key: string, over: object = {}) => typed({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, isComposing: false, ...over })
+  expect([press('c', { ctrlKey: true }), press('d', { ctrlKey: true }), press('v', { metaKey: true }), press('Tab', { shiftKey: true }), press('Shift'), press('F5')]).toEqual(Array(6).fill(undefined))
+  expect([press('Enter', { shiftKey: true }), press('Enter', { altKey: true }), press('ArrowLeft', { altKey: true })]).toEqual(Array(3).fill(undefined))
+  expect([press('a'), press(' '), press('@', { ctrlKey: true, altKey: true }), press('Tab'), press('ArrowDown')]).toEqual([{ text: 'a' }, { text: ' ' }, { text: '@' }, { key: 'Tab' }, { key: 'Down' }])
+})
+
+// Guards: a spinner that never ends on a turn that died, and one that blinks off as a turn starts.
+test('a stop ends both the stretch under way and the wait, but only for what came before it', () => {
+  const asked = { ...msg('q', '2026-01-01T00:00:10Z'), from: { who: 'operator' as const } }
+  const stretch = { id: 'w', from: '2026-01-01T00:00:11Z', to: '2026-01-01T00:00:12Z', ms: 1000, did: [], running: true as const }
+  const chat = (stoppedAt: string) => ({ entries: [asked], activity: [stretch], pending: null, loaded: true, stopped: { at: stoppedAt } })
+  expect(atWork(chat('2026-01-01T00:00:13Z'), [])).toEqual({ running: undefined, waits: false })
+  // The stop of the turn before: the new message's turn has not told the engine yet.
+  expect(atWork(chat('2026-01-01T00:00:05Z'), [])).toEqual({ running: stretch, waits: true })
+})
+
+// Guards: a turn that died said to have answered nothing when it had, or an old error shown under a new message.
+test('says why a turn stopped, and that a message went unanswered only when it did', () => {
+  const asked = { ...msg('q', '2026-01-01T00:00:10Z'), from: { who: 'operator' as const } }
+  const chat = (...entries: (typeof asked | ReturnType<typeof msg>)[]) => ({ entries: [asked, ...entries], activity: [], pending: null, loaded: true, stopped: { at: '2026-01-01T00:00:20Z', error: { words: 'API Error: it broke' } } })
+  expect(whyStopped(chat(), [], 'reef')).toBe('reef stopped on an error: API Error: it broke. Your message was not answered.')
+  expect(whyStopped(chat(msg('a', '2026-01-01T00:00:15Z')), [], 'reef')).toBe('reef stopped on an error: API Error: it broke')
+  expect(whyStopped(chat({ ...asked, id: 'again', at: '2026-01-01T00:00:30Z' }), [], 'reef')).toBeUndefined()
+  // A later turn, another chat's, answered here and ended: the error is under that answer, not after it.
+  const later = chat(msg('done', '2026-01-01T00:00:25Z'))
+  expect(whyStopped({ ...later, stopped: { ...later.stopped, at: '2026-01-01T00:00:40Z', errorAt: later.stopped.at } }, [], 'reef')).toBeUndefined()
+})
+
+// Guards: a command waited on as if a session would answer it, or one hiding why the last turn stopped.
+test('a command waits for no session and leaves the last error up', () => {
+  const command = { ...msg('c', '2026-01-01T00:00:30Z'), from: { who: 'operator' as const }, command: true as const }
+  const chat = { entries: [command], activity: [], pending: null, loaded: true, stopped: { at: '2026-01-01T00:00:20Z', error: { words: 'boom' } } }
+  expect(atWork(chat, []).waits).toBe(false)
+  expect(whyStopped(chat, [], 'reef')).toBe('reef stopped on an error: boom')
+})
+
+// Guards: a stretch of work drawn under the reply it led to, or a wrong time on it.
+test('puts work after the message that began it, and says how long', () => {
+  const said = (id: string, at: string) => ({ id, at, from: { who: 'session' as const }, text: id, files: [] })
+  const stretch = (id: string, from: string) => ({ id, from, to: from, ms: 0, did: [] })
+  const drawn = timeline([said('asked', '2026-01-01T00:00:00Z'), said('answer', '2026-01-01T00:05:00Z')], [stretch('first', '2026-01-01T00:00:00.000Z'), stretch('now', '2026-01-01T00:06:00Z')])
+  expect(drawn.map(e => e.id)).toEqual(['asked', 'first', 'answer', 'now'])
+  expect([40_000, 12 * 60_000, 95 * 60_000, 120 * 60_000].map(lasted)).toEqual(['40 s', '12 min', '1 h 35 min', '2 h'])
+})
+
+// Guards: a bare number taken for this session's PR when it could be another's, a name linked in running text, and a code block whose
+// copy is not exactly its code.
+test('links only what is surely meant, and keeps a code block exact', () => {
+  const pr = (repo: string) => ({ url: `https://github.com/o/${repo}/pull/7`, number: '7', check: 'success' as const })
+  const refs = (prs: ReturnType<typeof pr>[]) => ({ key: 'k', prs, numbers: true, chats: new Map([['reef', '#/s/web-reef']]) })
+  const drawn = (text: string, prs = [pr('a')]) => elements(markdown(text, refs(prs)))
+  expect(drawn('see #7')).toEqual(['p', 'a https://github.com/o/a/pull/7', 'span'])
+  expect(drawn('see #7', [pr('a'), pr('b')])).toEqual(['p'])
+  expect(drawn('see #8, o/r#7 and a&#7;')).toEqual(['p'])
+  // An address written out names its repo.
+  const [said] = markdown('https://github.com/o/a/pull/7', refs([pr('a')])) as VNode<{ children: any[] }>[]
+  expect((said!.props.children.find((c: any) => c?.type === 'a')).props.children[0]).toBe('a #7')
+  // A link's own words stay, with the state beside them.
+  const [p] = markdown('[the fix](https://github.com/o/a/pull/7)', refs([pr('a')])) as VNode<{ children: any[] }>[]
+  expect((p!.props.children.find((c: any) => c?.type === 'a')).props.children[0]).toBe('the fix')
+  const [table] = markdown('| n | took | x |\n|---|---|--:|\n| a | 212 s | b |') as VNode<any>[]
+  expect(JSON.stringify(table, ['type', 'props', 'children', 'class']).match(/"class":"num"/g)).toHaveLength(4)
+  expect(drawn('ask reef or `reef` or `reef x`')).toEqual(['p', 'a #/s/web-reef', 'code', 'code'])
+  const [card] = markdown('```sh\n  echo "#7 **x**"\n\n```') as VNode<{ children: VNode<any>[] }>[]
+  const [head, pre] = card!.props.children
+  expect((head!.props as any).children[1].props.text).toBe('  echo "#7 **x**"\n')
+  expect((pre!.props as any).children.props.children).toBe('  echo "#7 **x**"\n')
+})
+
+// Guards: a copy button giving the wrong text where backticks are nested or only look like a fence, and the whole history drawn again
+// because two rows of the board changed places.
+test('reads fences as they are written, and keys a message by what it links to, not by order', () => {
+  const copied = (source: string) => (markdown(source) as VNode<any>[]).filter(n => n.props.class === 'card-code').map(n => n.props.children[0].props.children[1].props.text)
+  expect(copied('````\n```js\nx\n```\n````')).toEqual(['```js\nx\n```'])
+  expect(copied('```ls -la``` lists them\nnext')).toEqual([])
+  expect(copied('```\n```js\nx\n```')).toEqual(['```js\nx'])
+  expect(copied('- run:\n  ```\n  git log #7\n    deeper\n  ```')).toEqual(['git log #7\n  deeper'])
+  expect(copied('- ```sh\n  ls\n  ```\nafter it')).toEqual(['ls'])
+  expect(copied('- a\n1. ```\n   x\n   ```\n- b')).toEqual(['x'])
+  expect(copied('```py\ns = """\n    ```\n"""\n```')).toEqual(['s = """\n    ```\n"""'])
+  // Two items at one indent are side by side, whatever came before.
+  expect(JSON.stringify(markdown('- a\n    - b\n  - c\n  - d'), ['type', 'props', 'children'])).not.toContain('"c",{"type":"ul"')
+  const chats = [['a', '#/s/a'], ['b', '#/s/b']] as [string, string][]
+  expect(chatRefs(undefined, new Map(chats)).key).toBe(chatRefs(undefined, new Map(chats.toReversed())).key)
+})

@@ -40,8 +40,9 @@ export function endedWithinDays(days: unknown): number {
 /**
  * The ended sessions whose latest end is within `withinDays`, newest first, at most ENDED_LIMIT: one per thread, the session that last
  * sat there. A thread with a live occupant, or whose latest session has not ended, is not here; a destroyed thread is gone from the history.
+ * The cap counts only those `match` takes, so a search finds an old one behind many newer.
  */
-export function endedSessions(withinDays: number = ENDED_WITHIN_DAYS_DEFAULT, now: number = nowMs(), threads: Iterable<ThreadMetadata> = threadRegistry.values()): EndedSession[] {
+export function endedSessions(withinDays: number = ENDED_WITHIN_DAYS_DEFAULT, now: number = nowMs(), threads: Iterable<ThreadMetadata> = threadRegistry.values(), match: (s: EndedSession) => boolean = () => true): EndedSession[] {
   const live = new Set([...registry.values()].filter(s => occupied(occupancy(s))).map(s => s.threadId))
   const floor = now - withinDays * 86_400_000
   const out: { at: number; item: EndedSession }[] = []
@@ -65,5 +66,5 @@ export function endedSessions(withinDays: number = ENDED_WITHIN_DAYS_DEFAULT, no
       },
     })
   }
-  return out.sort((a, b) => b.at - a.at).slice(0, ENDED_LIMIT).map(x => x.item)
+  return out.sort((a, b) => b.at - a.at).map(x => x.item).filter(match).slice(0, ENDED_LIMIT)
 }

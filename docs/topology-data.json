@@ -752,10 +752,6 @@
     ],
     [
       "app_protocol_notify",
-      "infra_util"
-    ],
-    [
-      "app_protocol_notify",
       "infra_config"
     ],
     [
@@ -929,6 +925,10 @@
     [
       "app_lifecycle_spawn",
       "app_lifecycle_spawn-stages"
+    ],
+    [
+      "app_lifecycle_spawn-stages",
+      "sessions_protocol-registry"
     ],
     [
       "app_lifecycle_spawn-stages",

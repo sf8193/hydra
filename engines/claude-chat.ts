@@ -1,0 +1,217 @@
+// The chat, read from a Claude session's own log: hydra stores no copy of a message.
+// In comes each channel delivery hydra made; out goes each reply, edit_message and delete_message that succeeded, and the last words
+// of a turn a person started: one that sent no reply is the answer (`unsent`), and more said after a reply is the `latest` status.
+
+import { errorWords } from '../shared/stop-error.js'
+import { readFileSync } from 'fs'
+import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
+import { progressField } from '../shared/text.js'
+import { PROGRESS_IGNORED } from '../shared/tool-args.js'
+import type { ChatAuthor, ChatMessage } from '../shared/chat-entry.js'
+import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
+import { endsTurn } from './conversation-forensics.js'
+import type { SaidProgress, SessionChat } from './engine-adapter.js'
+
+export type ToolInput = Record<string, unknown> & { chat_id?: string; text?: string; files?: string[]; message_id?: string; progress?: { in_flight?: unknown } | null }
+type Call = { tool: 'reply' | 'edit_message' | 'delete_message' | 'set_progress'; input: ToolInput }
+/** The channel hydra delivers on. Only its own mark on a delivery makes a message the operator's. */
+const CHANNEL = BRIDGE_MCP_SERVER_KEY
+const TOOL = new RegExp(`^mcp__${BRIDGE_MCP_SERVER_KEY.replaceAll(':', '_')}__(reply|edit_message|delete_message|set_progress)$`)
+const HEADER = /^<channel ((?:[\w-]+="[^"]*"\s*)*)>\n/
+
+type Block = { type?: string; id?: string; name?: string; input?: ToolInput; tool_use_id?: string; is_error?: boolean; content?: unknown; text?: string }
+type Line = {
+  type?: string; isSidechain?: boolean; isMeta?: boolean; isCompactSummary?: boolean; uuid?: string; timestamp?: string
+  origin?: { kind?: string; server?: string }
+  attachment?: { type?: string; prompt?: unknown; origin?: { kind?: string; server?: string } }
+  message?: { content?: unknown; stop_reason?: unknown }
+  isApiErrorMessage?: boolean
+}
+
+const ENTITIES: Record<string, string> = { quot: '"', apos: "'", lt: '<', gt: '>', amp: '&' }
+const unescape = (s: string): string => s.replace(/&(quot|apos|lt|gt|amp);/g, (_, e: string) => ENTITIES[e]!)
+
+/** Who wrote a delivery, or null for what is not a chat message: a reaction, or hydra's own notice. */
+function authorOf(meta: Record<string, string>): ChatAuthor | null {
+  if (meta.reaction) return null
+  if (meta.operator === 'true') return { who: 'operator' }
+  if (meta.initiator?.startsWith('sends_to:')) return { who: 'other', name: meta.initiator.slice('sends_to:'.length), toSession: true }
+  if (!meta.user_id || meta.user_id === 'system' || !meta.user) return null
+  return { who: 'other', name: meta.user, ...(meta.user_id === 'session' && { toSession: true as const }) }
+}
+
+export const attributes = (head: string): Record<string, string> => Object.fromEntries([...head.matchAll(/([\w-]+)="([^"]*)"/g)].map(m => [m[1]!, unescape(m[2]!)]))
+
+/** hydra's delivery on this line, parsed; null for any other line. */
+function delivery(line: Line): { meta: Record<string, string>; raw: string; head: string } | null {
+  const attached = line.type === 'attachment' && line.attachment?.type === 'queued_command'
+  const origin = attached ? line.attachment!.origin : line.type === 'user' ? line.origin : undefined
+  const raw = attached ? line.attachment!.prompt : line.message?.content
+  if (origin?.kind !== 'channel' || origin.server !== CHANNEL || typeof raw !== 'string') return null
+  const head = HEADER.exec(raw)
+  return head && { meta: attributes(head[1]!), raw, head: head[0] }
+}
+
+/** A message delivered to the session: a user line between turns, a queued_command attachment mid-turn. */
+const received = (line: Line, got: ReturnType<typeof delivery>) =>
+  got && messageOf(got.meta, got.raw.slice(got.head.length).replace(/\n<\/channel>\s*$/, ''), line.uuid, line.timestamp)
+
+/** A delivery's words as a chat message; null for one nobody wrote. `person`: no session wrote it. */
+export function messageOf(meta: Record<string, string>, body: string, fallbackId: string | undefined, fallbackAt: string | undefined): { message: ChatMessage; chat: string | undefined; person: boolean } | null {
+  const from = authorOf(meta)
+  const id = meta.message_id || fallbackId
+  const at = meta.ts || fallbackAt
+  if (!from || !id || !at) return null
+  const files = meta.downloaded_files?.split('; ') ?? []
+  // As the mod's channelChats has it: only a person is owed an answer.
+  const person = from.who === 'operator' || (!!meta.user_id && meta.user_id !== 'session')
+  // '(attachment)' is what hydra writes for a message that is only files.
+  return { message: { id, at, from, text: files.length && body === '(attachment)' ? '' : body, files }, chat: meta.chat_id, person }
+}
+
+/** A message hydra pasted into a session that has no channel: the same envelope, read the same way. */
+export function pasted(raw: string, id: string, at: string): ReturnType<typeof received> {
+  if (!raw.startsWith('<channel source="hydra"')) return null
+  const head = HEADER.exec(raw)
+  return head && received({ uuid: id, timestamp: at }, { meta: attributes(head[1]!), raw, head: head[0] })
+}
+
+export const textOf = (content: unknown): string =>
+  typeof content === 'string' ? content : Array.isArray(content) ? content.map((b: Block) => b?.text ?? '').join('') : ''
+
+type Sorting = { out: SessionChat; said: SaidProgress[]; chat: string; work: ReturnType<typeof activityOf> }
+
+/** What one of hydra's own calls that succeeded did to `chat`. `id`: the reply's, when its result names none. True: it was a reply here. */
+export function hydraCall({ out, said, chat, work }: Sorting, tool: string, input: ToolInput, result: string, at: string, id?: string): boolean {
+  const doing = progressField(input.progress?.in_flight)
+  if (doing && (tool === 'set_progress' ? work.here() : tool === 'reply' && input.chat_id === chat) && !result.includes(PROGRESS_IGNORED)) said.push({ at: Date.parse(at), doing })
+  if (tool === 'reply') {
+    if (input.chat_id) work.replied(input.chat_id)
+    if (input.chat_id !== chat) return false
+    work.cut(at)
+    // "sent (id: 1)" or "sent 2 parts (ids: 1, 2)": one message, under its first part's id.
+    const sent = /\(ids?: ([^,)\s]+)/.exec(result)?.[1] ?? id
+    if (sent && at) out.messages.push({ id: sent, at, from: { who: 'session' }, text: input.text ?? '', files: Array.isArray(input.files) ? input.files : [] })
+    return true
+  }
+  if (input.message_id && tool === 'delete_message') out.deletes.push(input.message_id)
+  else if (input.message_id && tool === 'edit_message') out.edits.push({ id: input.message_id, text: input.text ?? '' })
+  return false
+}
+
+/**
+ * Pure. One log can talk in several chats (main answers wherever it was asked), so only the messages of `chat` come out, by the chat a
+ * delivery or a reply names. A delivery that names none of them (the Home spawn note to main names `home`) is in no chat. Edits and
+ * deletes are not sorted: an id names one message. `own`: the log is of a session whose own chat this is, not main's (claude-activity.ts).
+ */
+export function chatFrom(lines: readonly string[], chat: string, own = true): SessionChat {
+  const out: SessionChat = { messages: [], edits: [], deletes: [] }
+  const work = activityOf(chat, own)
+  const steps = new Map<string, Step>()
+  const pending: Record<string, Call> = {}
+  const said: SaidProgress[] = []
+  // The turn so far, as this chat sees it.
+  let person = false, unanswered = false, replied = false, ended = false
+  let latest: ChatMessage | undefined
+  const newTurn = () => { person = unanswered = replied = ended = false }
+  for (const raw of lines) {
+    let line: Line
+    try { line = JSON.parse(raw) as Line } catch { continue }
+    if (!line || line.isSidechain) continue
+    // A prompt after a turn ended starts the next one; a tool's result does not.
+    const prompt = line.type === 'user' && !(Array.isArray(line.message?.content) && line.message.content.some((b: Block) => b?.type === 'tool_result'))
+    if (ended && prompt) newTurn()
+    const sent = delivery(line)
+    const got = received(line, sent)
+    const at = line.timestamp ?? ''
+    if (got?.chat === chat) { work.cut(at); delete out.stopped }
+    if (line.type === 'user' && textOf(line.message?.content).startsWith('[Request interrupted')) {
+      if (work.here()) delete out.stopped
+      work.end(); newTurn(); continue
+    }
+    // A delivery or a typed prompt starts a turn. Every other prompt line (a wake-up, a nudge, a task's notice, a compaction) goes on
+    // with the turn before it, in its chat. Either way the wait before the line is not work, though the log never ended a turn.
+    const chatId = sent?.meta.chat_id
+    const typed = !line.isMeta && !line.isCompactSummary && (line.origin?.kind ?? 'human') === 'human'
+    if (prompt && at) {
+      if (chatId !== undefined || typed) work.start(at, chatId)
+      else work.resume(at)
+      // A turn under way again, a wake-up's too: the reason the last one stopped is past.
+      if (work.here()) delete out.stopped
+    } else if (chatId !== undefined) {
+      // Arrived while queued: between turns it starts one; within one only a message, not a reaction or a notice, moves the work.
+      if (!work.running()) work.start(at, chatId)
+      else if (got?.chat) work.moved(at, got.chat)
+    }
+    if (got) {
+      if (got.chat === chat) { out.messages.push(got.message); if (got.person) person = unanswered = true }
+      continue
+    }
+    // Only these two types: an api-request-blob line repeats the calls of the turns before it.
+    if ((line.type !== 'assistant' && line.type !== 'user') || !Array.isArray(line.message?.content)) continue
+    const blocks = line.message.content as Block[]
+    work.line(at)
+    const failed = line.type === 'assistant' && line.isApiErrorMessage
+    // Why this chat's last turn ended: another chat's turn, in the same log, neither sets nor clears it.
+    if (work.here()) {
+      delete out.stopped
+      if (failed && line.timestamp) out.stopped = { at: line.timestamp, error: { words: errorWords(textOf(blocks.filter(b => b?.type === 'text'))) } }
+    }
+    if (failed) work.end()
+    if (line.type === 'assistant' && !line.isApiErrorMessage && endsTurn(line.message.stop_reason, blocks.filter(b => b?.type === 'tool_use').length)) {
+      ended = true
+      work.end()
+      const text = textOf(blocks.filter(b => b?.type === 'text')).trim()
+      if (text && line.uuid && line.timestamp) {
+        const said: ChatMessage = { id: line.uuid, at: line.timestamp, from: { who: 'session' }, text, files: [] }
+        latest = person && replied ? { ...said, latest: true } : undefined
+        if (unanswered) { work.cut(at); out.messages.push({ ...said, unsent: true }); unanswered = false }
+      }
+    }
+    for (const block of blocks) {
+      if (line.type === 'assistant' && block?.type === 'tool_use' && block.id) {
+        const tool = TOOL.exec(block.name ?? '')?.[1] as Call['tool'] | undefined
+        if (tool && block.input) pending[block.id] = { tool, input: block.input }
+        const step = stepOf(block.name ?? '', block.input ?? {})
+        if (step && !steps.has(block.id)) { steps.set(block.id, step); work.step(block.id, step, at) }
+        if (block.name === 'AskUserQuestion' || block.name === 'ExitPlanMode') work.asked(block.id, at)
+      } else if (line.type === 'user' && block?.type === 'tool_result' && block.tool_use_id) {
+        work.answered(block.tool_use_id, at)
+        const step = steps.get(block.tool_use_id)
+        if (step) finished(step, !!block.is_error, textOf(block.content))
+        const call = pending[block.tool_use_id]
+        if (!call) continue
+        delete pending[block.tool_use_id]
+        if (block.is_error) continue
+        if (hydraCall({ out, said, chat, work }, call.tool, call.input, textOf(block.content), line.timestamp ?? '')) {
+          unanswered = false
+          replied = true
+          latest = undefined
+        }
+      }
+    }
+  }
+  return closed({ out, said, work }, latest)
+}
+
+/** The chat once the whole log is read: the status said after the last reply, the work and the progress. */
+export function closed({ out, said, work }: Omit<Sorting, 'chat'>, latest: ChatMessage | undefined): SessionChat {
+  if (latest) out.messages.push(latest)
+  const activity = work.result(latest?.at)
+  if (activity.length) out.activity = activity
+  if (said.length) out.said = said
+  return out
+}
+
+/** Whole lines only: a half-written last line waits for the next read. Null when the file cannot be opened. */
+export function wholeLines(path: string): string[] | null {
+  let text: string
+  try { text = readFileSync(path, 'utf8') } catch { return null }
+  return text.slice(0, text.lastIndexOf('\n') + 1).split('\n')
+}
+
+/** Null when the log is gone: Claude deletes old ones. */
+export function readChat(path: string, chat: string, own = true): SessionChat | null {
+  const lines = wholeLines(path)
+  return lines && chatFrom(lines, chat, own)
+}

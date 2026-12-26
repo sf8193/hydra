@@ -4,7 +4,7 @@
 // The race this pins: a woken session is sent the resume notice and the message that woke it a moment apart. It answers the
 // notice with [done] while its engine still holds the message, which it is handed only after that tool call. A kill on a timer
 // from the [done] post ended the session before it answered.
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { gateway } from '../../infra/config.js'
@@ -77,11 +77,22 @@ const specialist = (threadId: string) => {
   return name
 }
 
-/** The session posts `text` to its thread with the reply tool, as its bridge would. */
-async function post(info: SessionInfo, text: string) {
-  const conn = { sessionId: info.sessionId, socket: { destroyed: false, write: () => true } } as any
-  bridgeServerTest!.handleBridgeMessage(conn, JSON.stringify({ type: 'tool_call', id: `tc-${++n}`, name: 'reply', args: { chat_id: info.threadId, text } }))
-  await sleep(50)   // the reply's hooks run after the tool's promise
+/** The session posts `text` to its thread with the reply tool, as its bridge would; returns any DONE_POLL_MS callback it registered. */
+async function post(info: SessionInfo, text: string): Promise<(() => void) | undefined> {
+  const real = globalThis.setInterval
+  let poll: (() => void) | undefined
+  const spy = spyOn(globalThis, 'setInterval').mockImplementation(((fn: () => void, ms?: number, ...args: unknown[]) => {
+    if (ms === DONE_POLL_MS) poll = fn
+    return real(fn, ms, ...(args as []))
+  }) as typeof setInterval)
+  try {
+    const conn = { sessionId: info.sessionId, socket: { destroyed: false, write: () => true } } as any
+    bridgeServerTest!.handleBridgeMessage(conn, JSON.stringify({ type: 'tool_call', id: `tc-${++n}`, name: 'reply', args: { chat_id: info.threadId, text } }))
+    await sleep(50)   // the reply's hooks run after the tool's promise
+    return poll
+  } finally {
+    spy.mockRestore()
+  }
 }
 
 beforeEach(() => {
@@ -95,6 +106,7 @@ beforeEach(() => {
   spies = [spyOn(gateway, 'fetchChannel').mockImplementation((async (id: string) => ({ id, isThread: true, isDM: false, parentId: 'p' })) as any), spyOn(access, 'channelPolicy').mockImplementation((() => ({ allowed: true })) as any)]
 })
 afterEach(() => {
+  setSystemTime()
   for (const s of spies.splice(0)) s.mockRestore()
   _setDaemonStartedAtForTesting(undefined)
   _resetRecoveryDeps(); _resetBackoff()
@@ -150,59 +162,100 @@ describe('decideDoneEnd: [done] ends a session only after its turn is over and e
 
 describe('a delivery to an idle ephemeral specialist is answered before the session ends on [done]', () => {
   test('the session posts [done] while the message that woke it is still queued in its turn: it is not killed until that turn ends', async () => {
-    const { info, turn, written } = occupy('ed-thread-wake', { ephemeral: true, turn: { live: 'working', liveSince: Date.now() } })
+    let t = Date.now()
+    setSystemTime(t)
+    const { info, turn, written } = occupy('ed-thread-wake', { ephemeral: true, turn: { live: 'working', liveSince: t } })
     const name = specialist('ed-thread-wake')
     // The waking message lands on the woken session, right behind its resume notice.
     expect(await deliverToTarget({ to: name }, 'please post this note', { initiator: 'tester' })).toMatchObject({ ok: true, sessionId: info.sessionId })
     expect(written.some(l => l.includes('please post this note'))).toBe(true)
     // It answers the notice alone with [done]; its turn goes on (the message is handed to it after the tool call).
-    await post(info, 'Restarted. Nothing new.\n[done]')
-    await sleep(DONE_GRACE_MS + DONE_POLL_MS)   // past the old 2 s timer
+    const poll = await post(info, 'Restarted. Nothing new.\n[done]')
+    expect(poll).toBeDefined()
+    expect(_endingForTesting().has(info.sessionId)).toBe(true)
+    t += DONE_GRACE_MS + DONE_POLL_MS
+    setSystemTime(t)
+    poll!()
     expect(stopped).not.toContain(info.sessionId)
     expect(registry.get(info.sessionId)).toBeDefined()
-    // It answers the message and its turn ends: now it ends.
-    turn.live = 'idle'; turn.liveSince = Date.now()
-    await sleep(DONE_GRACE_MS + 2 * DONE_POLL_MS)
+    // It answers the message and its turn ends: wait the full grace before ending.
+    turn.live = 'idle'; turn.liveSince = t
+    t += DONE_GRACE_MS - 1
+    setSystemTime(t)
+    poll!()
+    expect(stopped).not.toContain(info.sessionId)
+    t += 1
+    setSystemTime(t)
+    poll!()
     expect(stopped).toContain(info.sessionId)
     expect(_endingForTesting().has(info.sessionId)).toBe(false)
   }, 20_000)
 
   test('a message written after the [done] post holds the end until the session has been idle since it', async () => {
-    const { info, turn } = occupy('ed-thread-late', { ephemeral: true, turn: { live: 'working', liveSince: Date.now() } })
+    let t = Date.now()
+    setSystemTime(t)
+    const { info, turn } = occupy('ed-thread-late', { ephemeral: true, turn: { live: 'working', liveSince: t } })
     const name = specialist('ed-thread-late')
-    await post(info, '[done]')
-    turn.live = 'idle'; turn.liveSince = Date.now()
-    await sleep(500)
+    const poll = await post(info, '[done]')
+    expect(poll).toBeDefined()
+    expect(_endingForTesting().has(info.sessionId)).toBe(true)
+    turn.live = 'idle'; turn.liveSince = t
+    t += 500
+    setSystemTime(t)
     expect(await deliverToTarget({ to: name }, 'one more thing', { initiator: 'tester' })).toMatchObject({ ok: true, sessionId: info.sessionId })
-    await sleep(DONE_GRACE_MS + DONE_POLL_MS)
+    expect(_endingForTesting().get(info.sessionId)?.lastWrittenAt).toBe(t)
+    t += DONE_GRACE_MS + DONE_POLL_MS
+    setSystemTime(t)
+    poll!()
     // Its status still reads the idle from before the message: that idle does not count.
     expect(stopped).not.toContain(info.sessionId)
-    turn.liveSince = Date.now()
-    await sleep(DONE_GRACE_MS + 2 * DONE_POLL_MS)
+    turn.liveSince = t
+    t += DONE_GRACE_MS - 1
+    setSystemTime(t)
+    poll!()
+    expect(stopped).not.toContain(info.sessionId)
+    t += 1
+    setSystemTime(t)
+    poll!()
     expect(stopped).toContain(info.sessionId)
   }, 20_000)
 })
 
 describe('a fresh session ends on [done] only after it has read the messages held for its first idle', () => {
   test('a message that arrives while a fresh session runs its kickoff is held until its first idle; [done] in the kickoff turn waits for it to be read', async () => {
-    const { info, turn, written } = occupy('ed-thread-fresh', { ephemeral: true, turn: { live: 'working', liveSince: Date.now() } })
+    let t = Date.now()
+    setSystemTime(t)
+    const { info, turn, written } = occupy('ed-thread-fresh', { ephemeral: true, turn: { live: 'working', liveSince: t } })
     // A fresh session's bridge registers during its kickoff turn: what arrives now is held for its first idle (settleThenFlush).
-    transport.settleThenFlush(info.sessionId, () => turn.live === 'idle', 30_000, 50)
+    transport.settleThenFlush(info.sessionId, () => turn.live === 'idle', 30_000, 20)
     expect(transport.writeOrQueue(info.sessionId, { type: 'notification', content: 'held for the first idle' })).toBe('queued')
     // The kickoff turn ends with [done]: the held message has not been written yet.
-    await post(info, 'Kickoff read.\n[done]')
-    await sleep(DONE_GRACE_MS + DONE_POLL_MS)   // past the old 2 s timer
+    const poll = await post(info, 'Kickoff read.\n[done]')
+    expect(poll).toBeDefined()
+    expect(_endingForTesting().has(info.sessionId)).toBe(true)
+    t += DONE_GRACE_MS + DONE_POLL_MS
+    setSystemTime(t)
+    poll!()
     expect(stopped).not.toContain(info.sessionId)
     expect(written.some(l => l.includes('held for the first idle'))).toBe(false)
     // The kickoff turn ends: the held message is written, and the idle before it does not count.
-    turn.live = 'idle'; turn.liveSince = Date.now()
-    await sleep(200)
+    turn.live = 'idle'; turn.liveSince = t
+    for (let i = 0; i < 50 && !written.some(l => l.includes('held for the first idle')); i++) await sleep(10)
     expect(written.some(l => l.includes('held for the first idle'))).toBe(true)
-    await sleep(DONE_GRACE_MS + DONE_POLL_MS)
+    expect(_endingForTesting().get(info.sessionId)?.lastWrittenAt).toBe(t)
+    t += DONE_GRACE_MS + DONE_POLL_MS
+    setSystemTime(t)
+    poll!()
     expect(stopped).not.toContain(info.sessionId)
-    // It answers the message and goes idle again: now it ends.
-    turn.liveSince = Date.now()
-    await sleep(DONE_GRACE_MS + 2 * DONE_POLL_MS)
+    // It answers the message and goes idle again: wait the full grace before ending.
+    turn.liveSince = t
+    t += DONE_GRACE_MS - 1
+    setSystemTime(t)
+    poll!()
+    expect(stopped).not.toContain(info.sessionId)
+    t += 1
+    setSystemTime(t)
+    poll!()
     expect(stopped).toContain(info.sessionId)
   }, 20_000)
 })

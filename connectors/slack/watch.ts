@@ -11,7 +11,7 @@ import { isLive, isSessionThread } from '../../routing/route.js'
 import { spelledBare } from '../../shared/target-kind.js'
 import { BOUND_BY, type BoundBy, type SlackActions, SLACK_LIMITS, type ConversationEntry, type ConversationDeps, type BindingEvent, type Removal, type SlackMessageEvent, type SlackReactionEvent, type HandleOutcome, type ReactionOutcome, type LateOwed, type ConversationStats } from './conversation-types.js'
 import { isDm, placeName, routedChannels, hearsDms, cantRead, channelInSlack, listenerOf, operatorReaders } from './places.js'
-import { clearWaitIfDone, cmpTs, hasOwed, keyOf, markSeen, owedEditCount, watchKey, oneOff } from './entries.js'
+import { clearWaitIfDone, cmpTs, hasOwed, keyOf, markSeen, owedEditCount, watchKey, oneOff, noteTalk } from './entries.js'
 import { Notices } from './notices.js'
 import { Delivery } from './delivery.js'
 import { Intake } from './intake.js'
@@ -353,6 +353,14 @@ export class ConversationTable {
     if (!e) return
     e.lastEventAt = this.deps.now()
     delete e.unansweredAt
+    this.persist()
+  }
+
+  /** A session's own words were posted in it. No clock moves: `touch` says it answered. */
+  said(channel: string, threadTs: string, app: string, { who, text }: { who: string; text: string }): void {
+    const e = this.get(channel, threadTs, app)
+    if (!e) return
+    noteTalk(e, who, text, this.deps.now())
     this.persist()
   }
 

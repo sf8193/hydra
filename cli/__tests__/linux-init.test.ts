@@ -5,7 +5,8 @@ import { dirname, join } from 'path'
 import type { HydraConfig } from '../helpers.js'
 import { linuxToolIssue } from '../launch-tools.js'
 import { watchdogPaths } from '../lifecycle.js'
-import { controlTimer, installTimer, lingerWarning, timerActive, unitPaths, userUnits } from '../systemd-watchdog.js'
+import { timerActive, unitPaths, userUnits } from '../../infra/watchdog-loaded.js'
+import { controlTimer, installTimer, lingerWarning } from '../systemd-watchdog.js'
 import { bridgePluginCache } from '../../infra/plugin-manifest.js'
 
 let home: string
@@ -137,7 +138,9 @@ test('macOS loads the plist before a failing preflight, even when the CLI wrappe
   expect(out).toContain(`stub launchctl load ${plist}`)
   expect(out).toMatch(/stub launchctl load .*failed to install hydra CLI.*hydra preflight.*RESULT: NOT READY/s)
   expect(readFileSync(plist, 'utf8')).toContain('<string>com.hydra.watchdog.slack</string>')
-  expect(readFileSync(join(plugin, 'server.ts'), 'utf8')).toBe('original')
+  // Linked before preflight looks, or a fresh install ends NOT READY.
+  expect(readlinkSync(join(plugin, 'server.ts'))).toBe(join(import.meta.dir, '../..', 'bridge.ts'))
+  expect(out).not.toContain('is not a link')
   writeFileSync(plist, 'old')
   const rerun = run()
   expect(rerun.stdout.toString()).toMatch(/stub launchctl unload .*stub launchctl load .*RESULT: NOT READY/s)

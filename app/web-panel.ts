@@ -1,0 +1,119 @@
+// The panel beside a web chat: what hydra knows of the chat's running session, and its terminal. Read-only.
+
+import { getWatchesBySession } from '../connectors/github/pr-watch.js'
+import { talksOf } from '../connectors/slack/talk.js'
+import { ticketsOf } from '../infra/linear-tickets.js'
+import { standingProgress } from '../infra/home-status.js'
+import { boardLinks, linearIssue } from '../infra/artifacts.js'
+import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
+import { hosts } from '../infra/host/pool.js'
+import { claudeEngine, resolveEngine } from '../sessions/engine-instances.js'
+import { mainAlive, mainCreatedAt, mainSubject, mainTmux } from '../sessions/main.js'
+import { threadRegistry, type SessionProgress } from '../sessions/registry.js'
+import { liveOccupant } from '../sessions/session-reachability.js'
+import { type Host, type PaneTarget } from '../shared/host-protocol.js'
+import { CHECK_WORDS } from '../shared/board-links.js'
+import { parsePrUrl } from '../shared/pr-url.js'
+import type { PanelResponse, ScreenResponse } from '../shared/web-api.js'
+import { stepsOf } from './web-chat.js'
+import { sessionsOf } from './web-sessions.js'
+
+/** The newest few: a session can read many tickets on the way to the one it works on. */
+const TICKETS = 5
+/** Why nothing is shown or typed while `id` or main's start time is missing. */
+export const NO_MAIN_TIME = 'tmux did not say when main started'
+
+/** What runs in a chat: where its terminal is, and what hydra knows of it, asked only by the panel. */
+type Running = {
+  /** The session's id; main's changes each time its tmux session is made again, and is absent while tmux won't say when that was. */
+  id?: string
+  paused?: boolean
+  host: Host
+  pane: PaneTarget
+  facts(): { talks: ReturnType<typeof talksOf>; watcher: string; startedAt?: number; memory?: number; artifacts?: string[]; contextLinks?: string[]; progress?: SessionProgress }
+}
+
+/** Main, which has no record, or the session the thread is bound to while anything of it runs: one starting or not connected included, when its terminal says why. */
+export function running(thread: string): Running | undefined {
+  if (thread === DEFAULT_SESSION_CHANNEL) {
+    if (!mainAlive()) return undefined
+    const created = mainCreatedAt()
+    return {
+      id: created === undefined ? undefined : `main-${created}`,
+      host: hosts.local,
+      pane: { tmuxName: mainTmux(), exact: true },
+      facts: () => ({ talks: talksOf(undefined), watcher: 'main', startedAt: created, memory: claudeEngine.usage(mainSubject())?.percent }),
+    }
+  }
+  const s = liveOccupant(thread)
+  if (!s) return undefined
+  const engine = resolveEngine(s.engine)
+  return {
+    id: s.sessionId,
+    paused: s.paused,
+    host: hosts.of(s),
+    pane: { tmuxName: s.tmuxName, window: engine.window, exact: true },
+    facts: () => ({
+      watcher: s.sessionId,
+      talks: talksOf(s),
+      startedAt: threadRegistry.get(thread)?.sessionHistory[0]?.startedAt ?? s.createdAt,
+      // usage() reads this machine's tmux, synchronously: not asked of a session on another one.
+      memory: hosts.of(s) === hosts.local ? engine.usage(s)?.percent : undefined,
+      artifacts: s.artifacts,
+      contextLinks: s.contextLinks,
+      progress: standingProgress(s),
+    }),
+  }
+}
+
+export function panelOf(thread: string): PanelResponse | { unread: string } | undefined {
+  const facts = running(thread)?.facts() ?? keptFacts(thread)
+  if (!facts) return undefined
+  const { talks, watcher, startedAt, memory, progress } = facts
+  // With the ended sessions' of the thread, so a resumed chat does not lose them.
+  const kept = threadRegistry.get(thread)?.links
+  const artifacts = [...kept?.artifacts ?? [], ...facts.artifacts ?? []], contextLinks = [...kept?.contextLinks ?? [], ...facts.contextLinks ?? []]
+  // Every link: one left out without a word looks like it does not exist.
+  if (startedAt === undefined) return { unread: NO_MAIN_TIME }
+  const links = boardLinks({ watches: getWatchesBySession(watcher), artifacts, contextLinks, max: Infinity })
+  const tickets = ticketsOf(thread)
+  // A watched PR whose title names another ticket of a listed team is worth a look.
+  const teams = new Set(tickets.map(t => t.key.split('-')[0]))
+  const other = (title: string): string | undefined => (title.toUpperCase().match(/\b[A-Z][A-Z0-9]*-\d+\b/g) ?? []).find(k => teams.has(k.split('-')[0]) && !tickets.some(t => t.key === k))
+  return {
+    startedAt,
+    ...(tickets.length && { tickets: tickets.slice(0, TICKETS) }),
+    ...(talks.length && { threads: talks }),
+    steps: stepsOf(thread, sessionsOf(thread), resolveEngine, progress?.inFlight ? { at: progress.at, doing: progress.inFlight } : undefined),
+    ...(progress?.next && { next: { text: progress.next, holder: progress.holder } }),
+    ...(memory !== undefined && { memory }),
+    links: links.flatMap(link => {
+      if (!('url' in link)) return []   // a Slack channel has no address
+      // A ticket is listed only from what Linear answered, and a talked-in thread once.
+      if (linearIssue(link.url) || talks.some(t => t.url === link.url)) return []
+      const repo = parsePrUrl(link.url)?.repo
+      const named = link.kind === 'watch' ? other(link.label) : undefined
+      const state = link.kind === 'watch' ? [CHECK_WORDS[link.check], named && `names ${named}`].filter(Boolean).join(' · ') : undefined
+      return [{ title: link.label, url: link.url, ...(repo && { repo }), ...(state && { state }) }]
+    }),
+  }
+}
+
+/** What a chat with no session still has: its ended sessions' links. */
+function keptFacts(thread: string): ReturnType<Running['facts']> | undefined {
+  const meta = threadRegistry.get(thread)
+  return meta?.links && { talks: [], watcher: '', startedAt: meta.sessionHistory[0]?.startedAt ?? meta.createdAt }
+}
+
+/** The terminal as it is now; `unread` when a session runs and its pane cannot be read; undefined when nothing runs. */
+export async function screenOf(thread: string): Promise<ScreenResponse | { unread: string } | undefined> {
+  const at = running(thread)
+  if (!at) return undefined
+  if (at.id === undefined) return { unread: NO_MAIN_TIME }
+  try {
+    // Not the engine's surface(): that one may start a terminal, and this is read once a second.
+    return { text: await at.host.screen(at.pane, { ansi: true }), session: at.id }
+  } catch (err) {
+    return { unread: `the terminal could not be read: ${err instanceof Error ? err.message : err}` }
+  }
+}

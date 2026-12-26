@@ -1,0 +1,65 @@
+// The page as one HTML file: script, styles and fonts inline, so serving it is one route and it loads nothing from anywhere else.
+
+import { join } from 'path'
+
+/** The look in use: a file in style/themes/. */
+const THEME = 'tuned'
+
+const FONTS = [
+  ['Figtree', 'figtree'], ['Geist Mono', 'geist-mono'], ['Atkinson Hyperlegible Next', 'atkinson-hyperlegible-next'],
+  ['Atkinson Hyperlegible Mono', 'atkinson-hyperlegible-mono'], ['Instrument Sans', 'instrument-sans'],
+] as const
+
+const file = (path: string) => Bun.file(join(import.meta.dir, path))
+
+/** The Home Screen: what a phone needs to open the page like an app. */
+export const ICON = join(import.meta.dir, 'icon.png')
+export const MANIFEST = JSON.stringify({ name: 'hydra', short_name: 'hydra', start_url: '/', display: 'standalone', icons: [{ src: '/icon.png', sizes: '512x512', type: 'image/png' }] })
+
+/** Keeps the page for when there is no signal. */
+export const WORKER = join(import.meta.dir, 'sw.js')
+
+/** The page of a hydra that also shows others: it is told who they are, and may reach them and no one else. */
+export function withHydras(html: string, hydras: Readonly<Record<string, string>>): string {
+  const origins = Object.values(hydras)
+  if (!origins.length) return html
+  const said = JSON.stringify(hydras)
+  // Its own mark, so an open page loads again when the list changes.
+  return html.replace(/(<meta name="hydra-page" content="\w+)">/, (_, mark) => `${mark}${new Bun.CryptoHasher('sha256').update(said).digest('hex').slice(0, 8)}">\n<meta name="hydra-others" content="${Bun.escapeHTML(said)}">`)
+    .replace("img-src 'self'", `img-src 'self' ${origins.join(' ')}`).replace("connect-src 'self'", `connect-src 'self' ${origins.join(' ')}`)
+}
+
+export async function buildPage(): Promise<string> {
+  const built = await Bun.build({ entrypoints: [join(import.meta.dir, 'main.tsx')], target: 'browser', minify: true, throw: false })
+  if (!built.success) throw new Error(`the page did not build: ${built.logs.join('; ')}`)
+  // A literal closing tag inside the script would end it early.
+  const script = (await built.outputs[0]!.text()).replaceAll('</script', '<\\/script')
+  const styles = await Promise.all(['style/contract.css', `style/themes/${THEME}.css`, 'style/components.css', 'style/page.css', 'style/decisions.css', 'style/files.css', 'style/switch.css', 'style/merge.css', 'style/settings.css', 'style/finder.css', 'style/chat.css', 'style/interrupt.css', 'style/small.css', 'style/layout.css'].map(p => file(p).text()))
+  const used = styles[1]!
+  // Only the fonts the theme names are sent.
+  const fonts = await Promise.all(FONTS.filter(([family]) => used.includes(family)).map(async ([family, name]) =>
+    `@font-face{font-family:'${family}';font-weight:100 900;font-display:swap;src:url(data:font/woff2;base64,${Buffer.from(await file(`fonts/${name}-latin-wght-normal.woff2`).arrayBuffer()).toString('base64')}) format('woff2')}`))
+  const hash = new Bun.CryptoHasher('sha256').update(script).digest('base64')
+  // The second guard behind markdown.tsx: only this script runs, and nothing is loaded from another origin.
+  const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'`
+  const mark = new Bun.CryptoHasher('sha256').update(script + styles.join()).digest('hex').slice(0, 16)
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="hydra-page" content="${mark}">
+<meta http-equiv="Content-Security-Policy" content="${policy}">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>hydra</title>
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>${fonts.join('')}${styles.join('\n')}</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="module">${script}</script>
+</body>
+</html>
+`
+}

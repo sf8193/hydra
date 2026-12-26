@@ -1,0 +1,116 @@
+// A web chat as the page reads it, put together when asked: each session the thread has had is read by its engine, and how each one
+// ended is added from the thread's history.
+
+import { mainTmux } from '../sessions/main.js'
+import type { runPosts } from './protocol/run-posts.js'
+import { wordsOf } from '../shared/relayed.js'
+import type { EngineAdapter, SaidProgress, SessionChat } from '../engines/engine-adapter.js'
+import type { ThreadSessionEntry } from '../sessions/registry.js'
+import type { ChatMessage } from '../shared/chat-entry.js'
+import type { ChatResponse, PanelResponse } from '../shared/web-api.js'
+
+export type ChatRecord = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'engine' | 'claudeSessionId' | 'codexThreadId' | 'codexHomeName' | 'startedAt' | 'endedAt' | 'endedAs'> & {
+  /** Not one of the chat's own sessions: what it said is shown under its name, and nothing is noted when it can't be read. */
+  visitor?: true
+  /** Main's: its log talks in several chats. */
+  main?: true
+  /** A conversation the session has left (/clear): if its log is gone, that is said, whether or not the session runs. */
+  past?: true
+}
+
+/** The agent's own conversation a session was in, whichever engine ran it: a resumed session keeps it, under a new session id. */
+export const conversationOf = (r: Pick<ChatRecord, 'claudeSessionId' | 'codexThreadId'>) => r.claudeSessionId ?? r.codexThreadId
+
+/** A resumed session is listed again under the same conversation, which is read once. */
+const oncePerConversation = (records: readonly ChatRecord[]): ChatRecord[] =>
+  records.filter((r, i) => !conversationOf(r) || records.findIndex(o => conversationOf(o) === conversationOf(r)) === i)
+
+/** The sessions' messages as one chat, oldest first. A resumed session repeats earlier deliveries, so a message counts once, by id. */
+function merge(chats: readonly SessionChat[]): ChatMessage[] {
+  const byId = new Map<string, ChatMessage>()
+  for (const chat of chats) for (const m of chat.messages) if (!byId.has(m.id)) byId.set(m.id, m)
+  // After every message is in: a later session may have edited or deleted an earlier one's. A session's words only: nobody rewrites a person's.
+  const own = (id: string) => byId.get(id)?.from.who === 'session'
+  for (const { id, text } of chats.flatMap(c => c.edits)) if (own(id)) byId.set(id, { ...byId.get(id)!, text, edited: true })
+  for (const id of chats.flatMap(c => c.deletes)) if (own(id)) byId.delete(id)
+  const all = [...byId.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  // A status is old news once any conversation of the chat has said something later.
+  const last = all.findLast(m => m.from.who === 'session')
+  return all.filter(m => !m.latest || m === last)
+}
+
+/** The chat with what hydra posted for a run among it, and without what a run's end struck (protocol/run-posts.ts). */
+export function withRunPosts(chat: ChatResponse, { posts, struck }: ReturnType<typeof runPosts>): ChatResponse {
+  const have = new Set([...chat.messages, ...chat.notices].map(e => e.id))
+  const added = posts.filter(p => !have.has(p.id))
+  const inOrder = <T extends { id: string; at: string }>(entries: T[]) => entries.filter(e => !struck.has(e.id)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  return {
+    ...chat,
+    ...(struck.size && { struck: [...struck] }),
+    messages: inOrder([...chat.messages, ...added.flatMap(p => (p.from ? [{ id: p.id, at: p.at, from: p.from, text: p.text, files: [] }] : []))]),
+    notices: inOrder([...chat.notices, ...added.filter(p => !p.from).map(({ id, at, text }) => ({ id, at, text }))]),
+  }
+}
+
+/** `records`: the thread's sessions, oldest first, and any visitor. A session whose history can't be shown says so, so it never looks like an empty chat. */
+export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat' | 'turnEndedAt' | 'stopError'>, task?: ChatMessage, pending = new Map<string, ChatMessage>()): ChatResponse {
+  const chats: SessionChat[] = []
+  let stopped: SessionChat['stopped']
+  const stops = new Map<string, NonNullable<SessionChat['stopped']>>()   // what each log says, by conversation
+  const visiting = new Map<string, string>()   // message id to the visitor who said it
+  const supplied = new Set<string>()   // ids an earlier record already holds: a fork repeats its parent's
+  const notices: ChatResponse['notices'] = []
+  const notice = (id: string, at: number, text: string) => notices.push({ id, at: new Date(at).toISOString(), text })
+  const activity = new Map<string, ChatResponse['activity'][number]>()
+  const here = (r: ChatRecord) => r.endedAt == null && !r.past
+  // Only a conversation a session is in now can be at work: a crashed or left one reads as mid-turn for good.
+  const live = new Set(records.filter(here).map(r => conversationOf(r) ?? r.sessionId))
+  const toRead = new Set(oncePerConversation(records))
+  for (const r of records) {
+    if (toRead.has(r)) {
+      const engine = engineOf(r.engine)
+      const chat = engine.chat?.(r, thread)
+      if (chat) chats.push(chat)
+      // A session still running with no log yet has said nothing.
+      else if (!r.visitor && (!engine.chat || r.endedAt != null || r.past)) notice(`unread-${r.sessionId}-${conversationOf(r)}`, r.startedAt, engine.chat ? `${r.past ? 'part of ' : ''}the history of ${r.tmuxName} is gone` : `the history of ${r.tmuxName} can't be shown: hydra can't read ${r.engine} chats`)
+      if (chat?.stopped) stops.set(conversationOf(r) ?? r.sessionId, chat.stopped)
+      // A visitor's work would read as the chat's own session's.
+      // A fork repeats its parent's lines and may add to a stretch, under the same id: the longer one is kept.
+      if (!r.visitor) for (const { running, ...a } of chat?.activity ?? []) if (a.to >= (activity.get(a.id)?.to ?? '')) activity.set(a.id, { ...a, ...(running && live.has(conversationOf(r) ?? r.sessionId) && { running }) })
+      for (const m of chat?.messages ?? []) {
+        if (r.visitor && m.from.who === 'session' && !supplied.has(m.id)) visiting.set(m.id, r.tmuxName)
+        supplied.add(m.id)
+      }
+    }
+    if (r.endedAt != null) notice(`end-${r.sessionId}`, r.endedAt, `${r.tmuxName} ${r.endedAs ?? 'ended'}`)
+  }
+  // Only the word of a session that is in the chat now: its engine's on when the turn ended, its engine's or its log's on why.
+  // Every such record, not one a conversation: a resumed one is read under the ended record before it.
+  for (const r of records.filter(r => !r.visitor && here(r))) {
+    const engine = engineOf(r.engine)
+    // Main's record is named `main`; its terminal is not.
+    const ms = engine.turnEndedAt?.(r.main ? { ...r, tmuxName: mainTmux() } : r)
+    const ended = ms === undefined ? '' : new Date(ms).toISOString()
+    const why = ended ? engine.stopError?.(r) : undefined
+    const own = why ? { at: ended, error: why } : stops.get(conversationOf(r) ?? r.sessionId)
+    const at = own && own.at > ended ? own.at : ended
+    if (at && at >= (stopped?.at ?? '')) stopped = { at, ...(own?.error && { error: own.error, errorAt: own.at }) }
+  }
+  // A sent message is kept only until a log holds it.
+  for (const id of supplied) pending.delete(id)
+  const messages = merge([...chats, { messages: [...task ? [task] : [], ...pending.values()], edits: [], deletes: [] }])
+  return { messages: messages.map(m => visiting.has(m.id) ? { ...m, from: { who: 'other', name: visiting.get(m.id)! } } : m.from.who === 'other' ? { ...m, text: wordsOf(m.text) } : m), notices, activity: [...activity.values()].sort((a, b) => Date.parse(a.from) - Date.parse(b.from)), ...(stopped && { stopped }) }
+}
+
+/**
+ * What the chat's own sessions said they were on, one after another. A fork or a resumed session repeats earlier lines, which come out once.
+ * `now`: what the running one is on, as hydra holds it. Not every way of saying it is in a log, and one just handed a chat has said nothing.
+ */
+export function stepsOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat'>, now?: SaidProgress): PanelResponse['steps'] {
+  const said = oncePerConversation(records.filter(r => !r.visitor)).flatMap(r => engineOf(r.engine).chat?.(r, thread)?.said ?? [])
+  const steps: PanelResponse['steps'] = []
+  for (const { doing, at } of (now ? [...said, now] : said).sort((a, b) => a.at - b.at)) if (doing !== steps.at(-1)?.text) steps.push({ text: doing, at })
+  const last = steps.at(-1)
+  if (now && last?.text === now.doing) last.now = true
+  return steps
+}

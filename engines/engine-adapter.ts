@@ -5,6 +5,8 @@
 // callers go through deliverToAdapter (sessions/bridge-transport.ts) — no dispatch logic needed.
 
 import type { SessionInfo, SpawnOpts } from '../sessions/registry.js'
+import type { ChatMessage } from '../shared/chat-entry.js'
+import type { Activity, ChatResponse, StopError } from '../shared/web-api.js'
 import type { LaunchPolicy, RestrictedPolicy } from '../shared/launch-policy.js'
 import type { HostName, SessionLiveness } from '../shared/host-protocol.js'
 import type { EngineName } from '../shared/engines/index.js'
@@ -266,6 +268,11 @@ export type ForkPlan = NonNullable<SpawnOpts['forkFrom']>
 // Engine adapter interface
 // ---------------------------------------------------------------------------
 
+/** What one session said and was told in its chat. `edits` and `deletes` may name an earlier session's messages. */
+export type SessionChat = { messages: ChatMessage[]; edits: { id: string; text: string }[]; deletes: string[]; activity?: Activity[]; said?: SaidProgress[]; /** The log's own word that a turn ended with no answer, and why. */ stopped?: ChatResponse['stopped'] }
+/** What a session said, at `at` (ms), it was on, in the progress a reply or set_progress carried and hydra took. */
+export type SaidProgress = { at: number; doing: string }
+
 export interface EngineAdapter {
   readonly provider: ProviderId
   // How the session's tools and traffic reach it: 'bridge' = the daemon bridge
@@ -306,6 +313,8 @@ export interface EngineAdapter {
   // Ensure the interactive surface exists (Codex may recreate its tmux container
   // and TUI), then return its tmux target, or null when it's unavailable.
   surface(info: SessionInfo): string | null
+  /** The tmux window the session's terminal is in; absent: the session's own. */
+  readonly window?: string
   sendKeys(info: SessionInfo, keys: string, opts?: { raw?: boolean; trailingKey?: string }): Promise<{ queued: boolean }>
   interrupt(info: SessionInfo): Promise<void>
 
@@ -322,9 +331,19 @@ export interface EngineAdapter {
   pendingWakeup?(info: SessionInfo): number | 'none' | 'unknown'
   /** Whether the session's last turn was started by its own timer (Claude: CronCreate, ScheduleWakeup, /loop, read from its transcript) with no later non-timer prompt, or 'unknown' when that cannot be read. Absent when the engine cannot say. */
   lastTurnWasTimer?(info: SessionInfo): boolean | 'unknown'
+  /** What a session said and was told in the chat `chatId`, from wherever this engine keeps it; null when it is gone. Absent when hydra cannot read this engine's chats. */
+  chat?(record: Pick<SessionInfo, 'sessionId' | 'claudeSessionId' | 'codexThreadId' | 'codexHomeName' | 'tmuxName'> & { main?: true }, chatId: string): SessionChat | null
+  /** The record's field that names a conversation, for an engine whose is not `claudeSessionId`. */
+  readonly conversationField?: 'codexThreadId'
+  /** The error its last turn ended on, by the engine's own word. Absent when only the chat's log can say, or nothing can. */
+  stopError?(info: Pick<SessionInfo, 'sessionId'>): StopError | undefined
+  /** The id of the conversation a running session is in now, which a /clear changes. */
+  conversationNow?(info: Pick<SessionInfo, 'tmuxName'>): string | undefined
+  /** When a running session's last turn ended, while it is not in another; a change means a turn ended. */
+  turnEndedAt?(info: Pick<SessionInfo, 'tmuxName' | 'sessionId'>): number | undefined
   /** The second sign-in this session's launches take when its login is gone (Claude: the fallback token); null when it has none. */
   loginFallback?(info: SessionInfo): LoginFallback | null
-  /** The engine's live conversation id (Claude: from its status file, which changes on `/clear`). Absent when the engine does not track one. */
+  /** The engine's live conversation id (Claude: from its status file, which changes on `/clear`). Absent when the engine does not track one. Delivery watches this to repeat holds; an engine with only `conversationNow` is not watched. */
   currentConversationId?(info: SessionInfo): string | undefined
 
   // Native continuation of a gone session. Pure: spawns nothing; respawn is the

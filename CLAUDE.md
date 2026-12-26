@@ -27,6 +27,8 @@ bun run test                                          # all tests as CI runs the
 claude plugin validate mod && claude plugin test mod   # the Claude Code mod (needs claude >= 2.1.287; bun test skips mod/)
 ```
 
+While iterating locally, `bun run test --changed` (or `--changed=origin/main`) runs only the test files Bun's import graph links to your git changes. It misses files read by path (fixtures, shell scripts, `test-setup.ts`), processes spawned by tests (`cli/hydra.ts`, `tmux`, `sandbox-exec`), and the `web/` page bundle served dynamically to Chrome — so always run the full `bun run test` before anything goes live.
+
 Compile-check all three entry points before committing — they are independent module graphs.
 
 ## Key Conventions

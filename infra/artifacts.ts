@@ -9,6 +9,7 @@
  * from inbound messages routed to it (see router.ts).
  */
 
+import type { CheckStatusType } from '../shared/board-links.js'
 import { parseArchiveUrl } from '../shared/slack-conversation.js'
 import type { BoardLink } from '../shared/home-board.js'
 import { cutAtWord } from '../shared/text.js'
@@ -88,7 +89,7 @@ function linkIdentity(url: string): string | null {
 const LINEAR_TITLE_MAX = 48
 
 /** A Linear issue link's workspace, key (`ENG-123`) and the words of its URL's slug, which Linear makes from the issue's title. */
-function linearIssue(url: string): { workspace: string; key: string; slugWords?: string } | null {
+export function linearIssue(url: string): { workspace: string; key: string; slugWords?: string } | null {
   const m = url.match(/^https?:\/\/linear\.app\/([^/\s]+)\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(?:\/([a-z0-9-]+))?/)
   if (!m) return null
   const words = m[3]?.split('-').filter(Boolean).join(' ')
@@ -152,7 +153,7 @@ export function contextLink(link: string): BoardLink {
   return { kind: 'context', url: link, label }
 }
 
-export type WatchLine = { prUrl: string; title?: string; prNumber: number; lastCheckStatus: string }
+export type WatchLine = { prUrl: string; title?: string; prNumber: number; lastCheckStatus: CheckStatusType }
 
 /**
  * A session's three link sources as one list, in priority order (watches → artifacts → context links), deduped

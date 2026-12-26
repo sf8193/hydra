@@ -3,8 +3,9 @@
 // live ancestor items following them (`for`), and writes via `infra/progress-log.ts`.
 // Bound at daemon boot in `app/bind.ts` (no work at import).
 
+import { drawsChats } from '../infra/config.js'
 import { on } from '../infra/event-bus.js'
-import { standingProgress } from '../infra/home-status.js'
+import { standingProgress, turnSeenOf } from '../infra/home-status.js'
 import { recordProgressChanges } from '../infra/progress-log.js'
 import { authorityId, registry, type SessionInfo } from '../sessions/registry.js'
 import { occupied } from '../sessions/occupancy.js'
@@ -30,14 +31,14 @@ function followersFor(builder: { sessionId: string; name: string }): FollowedRef
   )
 }
 
-function onProgressSet(info: SessionInfo, was: FeedState | undefined, items: FeedState['overview'], wasAnswered?: true): void {
+function onProgressSet(info: SessionInfo, was: FeedState | undefined, items: FeedState['overview'], wasAnswered?: true, heldSince?: number): void {
   const now = standingProgress(info)
   if (!now) return
   // When the operator already answered the previous "you" turn, its holder ended on that answered line: drop it here so
   // the next update compares against the answered state rather than repeating `{ from: "you" }` or hiding a fresh `"you"` turn.
   const priorTurn = wasAnswered && was ? (({ holder: _h, ...rest }) => rest)(was) : was
   const prior = items ? { next: '', ...priorTurn, overview: items } : priorTurn
-  const changes = progressChanges(info.tmuxName, prior, now)
+  const changes = progressChanges(info.tmuxName, prior, now).map(c => c.turn && c.holder?.from && heldSince !== undefined && drawsChats() ? { ...c, askedAt: heldSince } : c)
   if (!changes.length) return
   const forRefs = changes.some(c => c.turn) ? followersFor({ sessionId: info.sessionId, name: info.tmuxName }) : []
   const stamped = forRefs.length ? changes.map(c => c.turn ? { ...c, for: forRefs } : c) : changes
@@ -45,9 +46,12 @@ function onProgressSet(info: SessionInfo, was: FeedState | undefined, items: Fee
   recordProgressChanges(meta, stamped, now.at)
 }
 
-function onOperatorAnswered(ev: { sessionId: string; tmuxName: string; threadId: string; at: number }): void {
+function onOperatorAnswered(ev: { sessionId: string; tmuxName: string; threadId: string; at: number; asks: string[]; message?: string }): void {
   const forRefs = followersFor({ sessionId: ev.sessionId, name: ev.tmuxName })
-  const change = { ...answeredChange(ev.tmuxName), ...(forRefs.length ? { for: forRefs } : {}) }
+  const info = registry.get(ev.sessionId), p = info?.progress
+  // Not before the session existed: a resume carries its predecessor's progress.
+  const askedAt = p && Math.max(turnSeenOf(p), info.createdAt)
+  const change = { ...answeredChange(ev.tmuxName, drawsChats() ? { asks: ev.asks, message: ev.message, askedAt } : {}), ...(forRefs.length ? { for: forRefs } : {}) }
   recordProgressChanges({ session: ev.tmuxName, sessionId: ev.sessionId, threadId: ev.threadId }, [change], ev.at)
 }
 
@@ -80,7 +84,7 @@ function onThreadDestroyed(threadId: string, droppedHolds?: readonly Hold[], las
 
 export function bindProgressLog(): void {
   unsubs.push(
-    on('session:progress-set', ({ info, was, items, wasAnswered }) => onProgressSet(info, was, items, wasAnswered), 'progress-log: record progress changes'),
+    on('session:progress-set', ({ info, was, items, wasAnswered, heldSince }) => onProgressSet(info, was, items, wasAnswered, heldSince), 'progress-log: record progress changes'),
     on('session:operator-answered', ev => onOperatorAnswered(ev), 'progress-log: record answered operator turn'),
     on('session:holds-changed', ({ info, events, at }) => onHoldsChanged(info, events, at), 'progress-log: record hold sets and lifts'),
     on('thread:destroyed', ({ threadId, droppedHolds, lastSession }) => onThreadDestroyed(threadId, droppedHolds, lastSession), 'progress-log: record holds dropped on thread destroy'),

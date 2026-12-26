@@ -48,15 +48,12 @@ export const RULES: readonly Rule[] = [
   {
     id: 'platform-name-branch',
     principle: CAPABILITIES_NOT_NAMES,
-    pattern: nameBranch('platform', ['discord', 'slack']),
+    pattern: nameBranch('platform', ['discord', 'slack', 'web']),
     // gateways/ is where a platform's behaviour lives. A place's platform is data, and routing/ and connectors/ match on it to
     // decide where a message goes. config/ parses hydra.toml, whose keys are per platform. cli/ is the operator's own
     // process, which names the daemon it talks to.
     owners: ['gateways/', 'connectors/', 'routing/', 'config/', 'cli/'],
-    allowed: [
-      "config.ts: PLATFORM === 'slack'",
-      "config.ts: PLATFORM === 'slack'",
-    ],
+    allowed: [],
     fix: 'give the gateway a capability (a field or method on ChatGateway, gateways/gateway.ts, for what the running gateway does; a field on GatewayProfile, shared/gateways/profile.ts, for what a reader needs about a platform without its gateway object) and branch on that',
   },
   {
@@ -82,7 +79,7 @@ export const RULES: readonly Rule[] = [
   },
 ]
 
-const inScope = (path: string) => path.endsWith('.ts') && !path.endsWith('.d.ts') && !path.endsWith('.test.ts')
+const inScope = (path: string) => /\.tsx?$/.test(path) && !path.endsWith('.d.ts') && !path.endsWith('.test.ts')
   && !/(^|\/)(__tests__|node_modules|scripts|mods\.local|mod)\//.test(path) && path !== 'test-setup.ts'
 
 /** Comments blanked to spaces, so offsets (and line numbers) still match the source. */
@@ -131,7 +128,7 @@ export function violations(files: Array<{ path: string; text: string }>, rules: 
 
 if (import.meta.main) {
   const cwd = join(fileURLToPath(import.meta.url), '..', '..')
-  const paths = execFileSync('git', ['ls-files', '*.ts'], { cwd, encoding: 'utf8' }).split('\n').filter(Boolean)
+  const paths = execFileSync('git', ['ls-files', '*.ts', '*.tsx'], { cwd, encoding: 'utf8' }).split('\n').filter(Boolean)
   const files = paths.map(path => ({ path, text: readFileSync(join(cwd, path), 'utf8') }))
   if (process.argv.includes('--list')) {
     const found = hits(files)

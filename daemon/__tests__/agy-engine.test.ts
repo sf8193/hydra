@@ -310,10 +310,13 @@ test('the turn reports agy\'s own word: working or idle, the answer once it is o
   const since = Date.UTC(2026, 10, 21, 4, 55, 17)
   say('working')
   expect(engine.turn(t, since)).toMatchObject({ confirmedComplete: false, live: 'working' })
+  // Guards: a chat left saying "on it" after a turn that died with no answer. The stop is the word of the state file, not of the transcript.
+  expect(engine.turnEndedAt(t)).toBeUndefined()
   say('idle')
   const idle = engine.turn(t, since)
   expect(idle).toMatchObject({ confirmedComplete: true, live: 'idle' })
   expect(idle.answer()).toBe('done')
+  expect(engine.turnEndedAt(t)).toBeGreaterThan(since)
   say('idle', true)
   expect(engine.turn(t, since)).toMatchObject({ confirmedComplete: false, live: 'idle', backgroundWork: true })
   expect(engine.usage({ ...t, sessionMetadata: { model: 'gemini-4-neon-high' } })).toEqual({ usedTokens: 0, contextWindow: 1_048_576, percent: 0 })
@@ -341,4 +344,12 @@ test('recoveryPlan resumes the dead session by id, is generic (boot recovery and
 test('agy reads connected only while its host answers alive: a hung tmux is unreachable, not connected', () => {
   const engine = new AgyEngine({ liveness: () => 'unreachable' } as unknown as ClaudeEngine)
   expect(engine.isConnected({} as never)).toBe(false)
+})
+
+// Guards: a helium session silently running another model, which agy does with its login id once there is a key.
+test('helium is asked for by the name agy knows in each mode, on a spawn', async () => {
+  const helium = () => launchCommand('hi', { model: 'gemini-helium-high' })
+  expect(await helium()).toContain("--model 'gemini-helium-high'")
+  writeFileSync(AGY_API_KEY_FILE, 'AQ.secret-key', { mode: 0o600 })
+  try { expect(await helium()).toContain("--model 'gemini-api://gemini-helium' --effort high") } finally { rmSync(AGY_API_KEY_FILE, { force: true }) }
 })

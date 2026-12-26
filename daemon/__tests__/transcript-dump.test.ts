@@ -181,8 +181,14 @@ describe('dumpTranscript: tracked messages the pages leave out', () => {
     ;(gateway as any).isThreadId = () => false
     ;(gateway as any).threadExists = async () => false
     ;(gateway as any).fetchMessagePage = async () => { if (failures++ < 2) throw new Error('blip'); return thread.page() }
-    const dump = await dumpTranscript('c-plain', 'review', thread.all.map(m => m.id))
-    expect('saved' in dump).toBe(true)
-    expect(failures).toBe(3)
+    const saved = PAGE_RETRY.firstDelayMs
+    PAGE_RETRY.firstDelayMs = 1
+    try {
+      const dump = await dumpTranscript('c-plain', 'review', thread.all.map(m => m.id))
+      expect('saved' in dump).toBe(true)
+      expect(failures).toBe(3)
+    } finally {
+      PAGE_RETRY.firstDelayMs = saved
+    }
   })
 })

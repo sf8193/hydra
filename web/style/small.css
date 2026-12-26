@@ -1,0 +1,31 @@
+/* Home's filters, a watched PR's sessions, the memory warning and the copy buttons outside a chat. */
+.filters{display:flex;flex-wrap:wrap;gap:4px;padding:0 0 10px}
+.app .filters button{min-height:32px;padding:0 12px;border-radius:var(--radius);color:var(--text-muted)}
+.app .filters button[aria-pressed=true]{background:var(--surface-sunken);color:var(--text);font-weight:var(--weight-strong)}
+.by{display:flex;flex-wrap:wrap;gap:0 14px;padding-left:46px}.app .by button{min-height:32px;color:var(--link)}
+.watched .by{margin-top:-6px}
+.app .btn.hand{display:block;margin-top:6px}.level{display:flex;align-items:center;gap:6px}.hand>div{display:flex;gap:8px;margin-top:6px}div.hand{margin-top:6px}
+.step{display:flex;gap:4px;justify-content:flex-end;max-width:100%}
+.copied{display:flex;gap:8px;align-items:flex-start;width:100%}.copied pre{flex:1;min-width:0;overflow-x:auto}
+.app .copied .copy,.app .term .copy{position:static;flex:none;opacity:1;width:44px;height:44px;margin:0}
+.term{position:relative}.app .term .copy{position:absolute;top:2px;right:2px;left:auto}.term>[role=status]{padding-right:44px}
+@media(max-width:800px){.app .filters button,.app .by button{min-height:44px}}
+/* A sidebar row's star and fold, in columns at its end. */
+.srow{position:relative;display:flex;flex:none;align-items:center}.srow>.row{flex:1;min-width:0}.srow:has(>button+button)>.row{padding-right:66px}
+.srow .sid{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app .srow>.fold,.app .srow>.starbtn{position:absolute;right:2px;display:grid;place-items:center;width:28px;height:28px;color:var(--text-muted)}
+.app .srow>.starbtn{right:30px;opacity:0}
+.srow:hover>.starbtn,.srow:has(:focus-visible)>.starbtn,.app .srow>.starbtn[aria-pressed=true]{opacity:1}
+.slim .fold,.slim .starbtn{display:none}
+@media(max-width:800px){.app .srow>.fold,.app .srow>.starbtn{width:44px;height:44px}.app .srow>.starbtn{right:46px;opacity:.5}.app .srow>.starbtn[aria-pressed=true]{opacity:1}.srow:has(>button+button)>.row{padding-right:96px}}
+/* The message box's list. */
+.suggest{flex:none;max-height:min(264px,40vh);overflow-y:auto;margin:0 28px 6px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-raised)}
+.app .suggest button{display:block;width:100%;min-height:36px;padding:6px 12px}.app .suggest button[aria-selected=true],.app .suggest button:hover{background:var(--surface-sunken)}
+@media(max-width:800px){.suggest{margin-inline:16px}.app .suggest button{min-height:44px}}
+/* When a message was sent: under its end on a desk's hover, a line of it on a phone's tap. */
+.when{position:absolute;top:100%;right:0;z-index:1;white-space:nowrap;line-height:18px;opacity:0}.m:hover>.when{opacity:1}
+/* Another session's message has its copy button at the right: its time goes left. The gap under a message with either holds it. */
+@media(min-width:801px){.app .m.peer>.when{right:auto;left:0}.msgs>.m:has(>.when){margin-bottom:4px}}
+@media(max-width:800px){.when{opacity:1;position:static;line-height:1.4}.m:not(.timed,[open])>.when{position:absolute;clip-path:inset(50%)}}
+/* A long step wraps: `.now` alone, which the current one also is, cuts its words to one line. */
+.sum li.now{white-space:normal;overflow:visible}

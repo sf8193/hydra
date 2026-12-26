@@ -48,7 +48,7 @@ export function violations(files: Array<{ path: string; text: string }>, allowed
 
 if (import.meta.main) {
   const cwd = join(fileURLToPath(import.meta.url), '..', '..')
-  const paths = execFileSync('git', ['ls-files', '*.ts'], { cwd, encoding: 'utf8' }).split('\n').filter(Boolean)
+  const paths = execFileSync('git', ['ls-files', '*.ts', '*.tsx'], { cwd, encoding: 'utf8' }).split('\n').filter(Boolean)
   const files = paths.map(path => ({ path, text: readFileSync(join(cwd, path), 'utf8') }))
   if (process.argv.includes('--list')) {
     console.log(cycles(files).map(c => `  '${c}',`).join('\n'))

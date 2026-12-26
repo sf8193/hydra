@@ -1,0 +1,46 @@
+/* What the built page needs that the mock had no part for. Every colour, font and corner comes from contract.css. */
+.app textarea{flex:1;font:inherit;font-size:16px;color:inherit;border:1px solid var(--border-control);border-radius:var(--radius);padding:11px 14px;background:var(--surface-raised);resize:none;line-height:1.4}
+.app textarea::placeholder{color:var(--text-muted)}
+.m .tx{white-space:normal;max-width:100%}.m.peer,.m.mine{flex:none}.m{flex:none;overflow-wrap:anywhere}
+.failed{color:var(--text)}.sm.failed{background:var(--status-stuck-fill);color:var(--status-stuck-text);border-radius:var(--radius);padding:6px 8px}
+.lost:empty{display:none}.lost{background:var(--status-stuck-fill);color:var(--status-stuck-text);padding:6px 16px}
+.home [role=status]:empty{display:none}
+.shut{transform:rotate(-90deg)}.none{padding:18px 6px}
+/* The messages take focus when a chat opens: a line along the top, and only for a keyboard. */
+.app .msgs:focus-visible{outline:none}
+:root[data-keys] .app .msgs:focus-visible{box-shadow:inset 0 2px 0 var(--focus)}
+/* Words with no break in them stay inside their card, and a long answer leaves the question and Skip on screen. */
+.ask,.need,.peek p,.sent{overflow-wrap:anywhere}
+.sent{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.unsent{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;margin:0 0 8px}
+/* A session that has said no steps has only its facts there, and the menu a line to ask before stopping. */
+.sum dl:first-child{margin:0;border:0;padding:0}
+.more>div p{padding:6px 12px}
+.app .sum>button{color:var(--link);min-height:34px}
+.kin a{font-weight:calc((var(--weight-regular) + var(--weight-strong))/2);text-decoration:none}.kin a:hover{text-decoration:underline}
+/* The words for screen readers sit inside the messages, so they scroll with them and never lengthen the page. */
+.msgs{position:relative}
+/* A terminal's lines never wrap: the text shrinks until the widest one fits, to 10px, and then scrolls sideways. Its height is the
+   panel's, so it scrolls inside it. 48px is its padding and a scrollbar; 0.61 is the mono font's width per character, in ems. */
+.work,.term,.term pre{min-height:0}
+.term{container-type:inline-size;min-width:0}
+.term>div,.term pre{padding-inline:16px}
+.term pre{white-space:pre;font-size:clamp(10px,calc((100cqi - 48px) / (var(--_cols) * .61)),calc(var(--text-size)*.867))}
+/* A long name never pushes the buttons under it to where Stop was. */
+.more>div p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* The terminal that has the keys is plain to see: a line round the whole piece, just inside a flat one, and just outside glass on a band of plain page, so no glow dims it. The phone's keys sit under it, on the page's own colours. */
+.term pre:focus{outline:none}.term:has(>pre:focus){outline:2px solid var(--focus);outline-offset:min(2px,calc(var(--glass-blur) - 2px));box-shadow:0 0 0 min(6px,var(--glass-blur)) var(--surface-page)}
+.keys{background:var(--surface-page);display:flex;gap:8px;padding:8px 16px calc(8px + env(safe-area-inset-bottom,0px))}.keys>.btn{flex:1}
+/* The phone's offer of alerts, at the top of Home. */
+.alerts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}.alerts>span{flex:1 0 100%}
+.m.waits{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:8px;text-align:left}
+.m.waits .live{animation:spin .9s linear infinite}@keyframes spin{to{transform:rotate(1turn)}}
+/* Still for someone who asked for less motion would look stuck: it fades instead. */
+@media(prefers-reduced-motion:reduce){.m.waits .live{animation:fade 1.2s ease-in-out infinite alternate}}@keyframes fade{to{opacity:.25}}
+/* The phone's sessions panel: what is behind it is dimmed, and it slides unless motion is unwanted. */
+.app .scrim{background:color-mix(in oklab,var(--terminal) 55%,transparent)}
+.views{border-bottom:1px solid var(--border)}
+.top,.bar{background:var(--surface-page)}.top{border-bottom:1px solid var(--border)}.top>span{font-size:calc(var(--text-size)*1.07);font-weight:var(--weight-strong)}
+/* Visible at once on the way in, so it can take focus; hidden only when the way out is over. */
+@media(prefers-reduced-motion:no-preference){.side{transition:transform .2s ease-out,visibility 0s .2s}.sessions-open .side{transition:transform .2s ease-out}}
+.m.folded{display:block;cursor:default}.m.folded>summary{cursor:pointer;font-size:calc(var(--text-size)*.934);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.m.folded[open]>summary .gist{display:none}.m.folded[open]>summary{margin-bottom:8px}

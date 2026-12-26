@@ -3,28 +3,21 @@ import { homedir } from 'os'
 import { basename, join } from 'path'
 
 import type { ChatGateway } from '../gateways/gateway.js'
+import { GATEWAY_SETUP } from '../gateways/setup.js'
 import { sourceEnvFiles, sourceFallbackToken } from './env-files.js'
 import { captureSpawnVars, capturedSpawnVars } from '../shared/spawn-env.js'
 import { scrubTokenVarsInFile } from './token-vars-file.js'
-import { claudeConfigDir, DISCORD_GATEWAY_TOKEN_ENV, platformStateDir, SLACK_GATEWAY_TOKEN_ENVS } from '../shared/constants.js'
+import { claudeConfigDir, platformStateDir } from '../shared/constants.js'
+import { STATE_DIR } from './state-dir.js'
 import { isUnder } from './path-containment.js'
-import { GATEWAY_PLATFORMS, isChatPlatform } from '../shared/gateways/index.js'
+import { GATEWAY_PLATFORMS, gatewayProfile, isChatPlatform } from '../shared/gateways/index.js'
 import type { ChatPlatform } from '../config/types.js'
 
 // ---------------------------------------------------------------------------
 // Paths & env
 // ---------------------------------------------------------------------------
 
-// Under bun test the preload (test-setup.ts, found via bunfig.toml at the repo root)
-// points state at a temp dir. Run from a subdirectory, bun skips it and tests would read
-// and write the live daemon's state (it happened: Sep 28, 2026). Refuse instead.
-if (process.env.NODE_ENV === 'test' && process.env.HYDRA_TEST_PRELOADED !== '1') {
-  throw new Error('bun test without test-setup.ts preload: run it from the repo root so state is isolated')
-}
-
-export const STATE_DIR = process.env.HYDRA_STATE_DIR
-  ?? process.env.DISCORD_STATE_DIR
-  ?? platformStateDir(process.env.CHAT_PLATFORM ?? 'discord')
+export { STATE_DIR }
 /** Where each launch's stderr and spawn logs go. */
 export const SPAWN_LOGS_DIR = join(STATE_DIR, 'spawn-logs')
 /** A session this young may still be in its engine's startup (Claude Code's, or agy's boot, login and folder-trust screens). */
@@ -35,7 +28,7 @@ export const FRESH_START_MS = 120_000
  * reads. A one-off `bun -e "import './daemon/…'"` run from a hydra session inherits the live HYDRA_STATE_DIR, and
  * importing must never write live state: it once stamped every live session dead.
  */
-export const STATE_WRITABLE = ['daemon.ts', 'daemon.js'].includes(basename(Bun.main)) || !isUnder(STATE_DIR, join(homedir(), '.claude', 'channels'), { realpath: true })
+export const STATE_WRITABLE = ['daemon.ts', 'daemon.js'].includes(basename(Bun.main)) || ![join(homedir(), '.claude', 'channels'), ...GATEWAY_PLATFORMS.map(platformStateDir)].some(live => isUnder(STATE_DIR, live, { realpath: true }))
 
 export const ENV_FILE = join(STATE_DIR, '.env')
 export const SOCK_PATH = join(STATE_DIR, 'daemon.sock')
@@ -139,31 +132,18 @@ if (!isChatPlatform(requestedPlatform)) {
 }
 export const PLATFORM: ChatPlatform = requestedPlatform
 
-let TOKEN: string | undefined
-let SLACK_APP_TOKEN: string | undefined
-
-if (PLATFORM === 'slack') {
-  TOKEN = held[SLACK_GATEWAY_TOKEN_ENVS.bot]
-  SLACK_APP_TOKEN = held[SLACK_GATEWAY_TOKEN_ENVS.app]
-  if (!TOKEN || !SLACK_APP_TOKEN) {
-    process.stderr.write(
-      `daemon: SLACK_BOT_TOKEN and SLACK_APP_TOKEN required for slack platform\n` +
-      `  set in ${ENV_FILE}\n`,
-    )
-    process.exit(1)
-  }
-} else {
-  TOKEN = held[DISCORD_GATEWAY_TOKEN_ENV]
-  if (!TOKEN) {
-    process.stderr.write(
-      `daemon: DISCORD_BOT_TOKEN required for discord platform\n` +
-      `  set in ${ENV_FILE}\n`,
-    )
-    process.exit(1)
-  }
+const setup = GATEWAY_SETUP[PLATFORM]
+const tokens = setup.tokens.map(t => held[t.env] ?? '')
+if (tokens.includes('')) {
+  process.stderr.write(
+    `daemon: ${setup.tokens.map(t => t.env).join(' and ')} required for ${PLATFORM} platform\n` +
+    `  set in ${ENV_FILE}\n`,
+  )
+  process.exit(1)
 }
 
-export { TOKEN, SLACK_APP_TOKEN }
+/** What `gateway.start` is handed; empty on a platform that needs no token. */
+export const TOKEN = tokens[0] ?? ''
 
 // ---------------------------------------------------------------------------
 // Permission regex
@@ -188,14 +168,7 @@ process.on('uncaughtException', err => {
 
 export const heartbeatPath = join(STATE_DIR, 'daemon.alive')
 
-export let gateway: ChatGateway
+export const gateway: ChatGateway = await setup.create({ held, heartbeatPath, stateFile: name => STATE_WRITABLE ? join(STATE_DIR, name) : null })
 
-if (PLATFORM === 'slack') {
-  const { SlackGateway } = await import('../gateways/slack.js')
-  gateway = new SlackGateway(SLACK_APP_TOKEN!, { heartbeatPath })
-} else {
-  const { DiscordGateway } = await import('../gateways/discord.js')
-  // DiscordGateway owns its heartbeat via GatewayHealth — written only while the
-  // socket is actually connected, so a wedged transport goes stale for the watchdog.
-  gateway = new DiscordGateway({ heartbeatPath, ledgerPath: STATE_WRITABLE ? join(STATE_DIR, 'discord-seen.json') : null })
-}
+/** Whether what only a page of hydra's own reads is kept (GatewayProfile.drawsChats). */
+export const drawsChats = (): boolean => !!gatewayProfile(PLATFORM).drawsChats

@@ -1,4 +1,5 @@
 import { gateway, PERMISSION_REPLY_RE } from '../infra/config.js'
+import { keepCommand } from './protocol/run-posts.js'
 import { attachmentStore, tellsSaveFailure } from './attachment-target.js'
 import { reserveUserIngress } from './user-ingress.js'
 import { extractContextLinks, warmContextLink, MAX_CONTEXT_LINKS } from './context-links.js'
@@ -11,7 +12,7 @@ import { operatorIds, fromOperator, gate, channelAllowed, channelPolicy, admitTa
 import type { DownloadedFile } from '../gateways/gateway.js'
 import { deliverReaction } from './reaction-delivery.js'
 import type { InboundMessage, InboundOutcome } from '../gateways/gateway.js'
-import { COMMAND_RE, SPAWN_MOD_RE, TEMPLATES_RE, PROTOCOLS_RE, HISTORY_RE, RECOVER_RE, RESUME_RE, PEEK_RE, FORK_EPH_RE, DELEGATE_QUICK_RE, DELEGATE_RE, KILL_DELEGATE_RE, KILL_BUILD_RE, SPIKE_RE, KILL_SPIKE_RE, UNWATCH_RE, WATCHES_RE, PERM_REPLY_RE, withoutLeadingTag, SPAWN_MODEL_RE, SPAWN_CODEX_RE, ENGINE_ALIAS_FORMS, SPAWN_WT_MODEL_RE, FORK_MODEL_RE, BARE_ALIAS_RE, BARE_CODEX_RE, SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE, THREAD_KILL_RE, DESTROY_RE, KILL_REVIEW_RE, isProtocolProse, USAGE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint, LISTEN_RE, PAUSE_RE, KEYS_RE, TMUX_KEY_MAP, resolveTmuxKey, parseHandoffCommand, isHandoffNearMiss } from './command-patterns.js'
+import { COMMAND_RE, parseModelSpawn, bareSpawnAlias, SPAWN_MOD_RE, TEMPLATES_RE, PROTOCOLS_RE, HISTORY_RE, RECOVER_RE, RESUME_RE, PEEK_RE, FORK_EPH_RE, DELEGATE_QUICK_RE, DELEGATE_RE, KILL_DELEGATE_RE, KILL_BUILD_RE, SPIKE_RE, KILL_SPIKE_RE, UNWATCH_RE, WATCHES_RE, PERM_REPLY_RE, withoutLeadingTag, ENGINE_ALIAS_FORMS, SPAWN_WT_MODEL_RE, FORK_MODEL_RE, SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE, THREAD_KILL_RE, DESTROY_RE, KILL_REVIEW_RE, isProtocolProse, USAGE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint, LISTEN_RE, PAUSE_RE, KEYS_RE, parseHandoffCommand, isHandoffNearMiss } from './command-patterns.js'
 import { transcribeDownloads, mergeTranscripts } from '../infra/transcription.js'
 
 import { handleSpawnIntercept, handleTemplateSpawn, handleKillIntercept, handleRestartIntercept, handleReconnectIntercept, handleCommandsIntercept } from './commands/global.js'
@@ -19,6 +20,7 @@ import { handleRecoverIntercept } from './recovery.js'
 import { resolveModelAlias, resolveEngineAlias, resolveAnyEngineAlias, isDeleteReaction, thumbOf, unknownModelMessage, DEFAULT_REVIEW_ROUNDS } from '../shared/constants.js'
 import { hearerOf, hearerThread, heardMeta, isForMain, noteMainChannel } from '../sessions/main.js'
 import { handleMainHandoffIntercept } from './main-handoff.js'
+import { keysCommand } from './session-keys.js'
 import { handleThreadKillIntercept, handleHandoffIntercept, handleDestroyIntercept, handleForkIntercept, handleForksIntercept, handleResumeIntercept, handleRespawnIntercept, handlePeekIntercept } from './commands/thread.js'
 import { onThreadDeleted } from './destroy.js'
 import { handleReviewIntercept, handleCancelReviewIntercept } from './commands/review.js'
@@ -44,7 +46,7 @@ import { isPreludeWord, isTypedCommand, refuseLateCommand } from './typed-comman
 import { reportError, safeSend } from '../infra/util.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
-import type { ProviderId, TmuxKeyAction } from '../engines/engine-adapter.js'
+import type { ProviderId } from '../engines/engine-adapter.js'
 import { RESPAWN_RE } from '../infra/recovery-selection.js'
 import { listTemplates, getTemplate, parseTemplateCommand } from './templates.js'
 import { markUserMessaged } from '../infra/home-status.js'
@@ -167,7 +169,7 @@ async function deliverToSession(msg: InboundMessage, targetSessionId: string, be
 
   const sessionInfo = registry.get(targetSessionId)
   if (sessionInfo) {
-    markUserMessaged(sessionInfo, fromOperator(msg))
+    markUserMessaged(sessionInfo, fromOperator(msg), undefined, msg.id)
     registry.debouncedPersist()
 
     const links = extractContextLinks(msg.content)
@@ -301,7 +303,12 @@ export function bindRouter(): void {
     if (isAllowed) {
       if (msg.isThread) threadRegistry.markEndSeen(registry.resolveThreadId(msg))   // the operator wrote here: a crash that ended the thread's last session is seen, no longer trouble (endIsTrouble)
       // A run in its prelude (`review +owner-prompted`) takes the operator's prose; every command still goes to its handler.
-      const takenByRun = async () => !!(await takeOperatorAnswer(registry.resolveThreadId(msg), bare, emoji => { void gateway.react(msg.channelId, msg.id, emoji).catch(() => {}) }))
+      const takenByRun = async () => {
+        const thread = registry.resolveThreadId(msg), run = getRunByThread(thread)
+        // Kept before the run acts: an `approve` launches the critic, and a restart there must not lose the word.
+        if (run && (run.protocol.isPrelude(run.phase) || run._leavingPrelude || run.heldOperatorWords)) keepCommand(msg)
+        return !!(await takeOperatorAnswer(thread, bare, emoji => { void gateway.react(msg.channelId, msg.id, emoji).catch(() => {}) }))
+      }
       // Pane-probe intercept for non-thread messages (byte plan-mode posts to root channel)
       if (!msg.isThread) {
         const intercept = getThreadIntercept(msg.channelId)
@@ -311,34 +318,11 @@ export function bindRouter(): void {
         if (takeLoginWord(msg.channelId, msg.content, emoji => { void gateway.react(msg.channelId, msg.id, emoji).catch(() => {}) })) return
       }
 
-      // "spawn codex: topic" / "spawn codex gpt-5.5: topic" — codex engine with optional model
-      const spawnCodexMatch = msg.content.match(SPAWN_CODEX_RE)
-      if (spawnCodexMatch) {
-        const topic = spawnCodexMatch[2].trim()
-        if (topic) {
-          void handleSpawnIntercept(msg, topic, spawnCodexMatch[1] || undefined, 'codex')
-          return
-        }
-      }
-
-      // "spawn sol: topic", "spawn omp-sonnet: topic", "spawn neon: topic" — an alias selects both model and engine.
-      for (const { engine, spawn } of ENGINE_ALIAS_FORMS) {
-        const aliasMatch = msg.content.match(spawn)
-        const topic = aliasMatch?.[2].trim()
-        if (aliasMatch && topic) {
-          void handleSpawnIntercept(msg, topic, resolveEngineAlias(engine, aliasMatch[1]), engine)
-          return
-        }
-      }
-
-      // "spawn sonnet: topic" / "new session haiku: topic" — model alias before colon
-      const spawnModelMatch = msg.content.match(SPAWN_MODEL_RE)
-      if (spawnModelMatch) {
-        const topic = spawnModelMatch[2].trim()
-        if (topic) {
-          void handleSpawnIntercept(msg, topic, spawnModelMatch[1])
-          return
-        }
+      // "spawn codex gpt-5.5: topic", "spawn neon: topic", "new session haiku: topic" — the model, and its engine, before the colon
+      const named = parseModelSpawn(msg.content)
+      if (named) {
+        void handleSpawnIntercept(msg, named.topic, named.model, named.engine)
+        return
       }
 
       // "spawn +mod: topic" — spawn applying a template modifier.
@@ -367,9 +351,8 @@ export function bindRouter(): void {
       if (spawnMatch) {
         const topic = spawnMatch[1].trim()
         // Catch "spawn sonnet:" (alias without topic) — don't spawn with "sonnet:" as topic
-        const bareAlias = topic.match(BARE_ALIAS_RE) || ENGINE_ALIAS_FORMS.map(({ bare }) => topic.match(bare)).find(Boolean) || topic.match(BARE_CODEX_RE)
-        if (bareAlias) {
-          const alias = bareAlias[1] || 'codex'
+        const alias = bareSpawnAlias(topic)
+        if (alias) {
           void safeSend(msg.channelId, `_\`spawn ${alias}:\` needs a topic — e.g. \`spawn ${alias}: describe the task\`_`, { replyTo: msg.id })
           return
         }
@@ -620,12 +603,14 @@ export function bindRouter(): void {
           }
           const { modifiers, topic: rest } = topic ? extractModifiers(topic) : { modifiers: [] as string[], topic }
           topic = rest
+          keepCommand(msg)
           void handleReviewIntercept(msg, rounds, topic, selection?.model, modifiers.length > 0 ? modifiers : undefined, selection?.engine)
           return
         }
 
         const cancelReviewMatch = msg.content.match(KILL_REVIEW_RE)
         if (cancelReviewMatch) {
+          keepCommand(msg)
           void handleCancelReviewIntercept(msg)
           return
         }
@@ -646,6 +631,7 @@ export function bindRouter(): void {
               return
             }
           }
+          keepCommand(msg)
           void handleBuildIntercept(msg, rounds, task, selection?.model, selection?.engine)
           return
         }
@@ -659,6 +645,7 @@ export function bindRouter(): void {
           const dRounds = parseInt(delegateQuickMatch[2] ?? '1')
           const dTask = delegateQuickMatch[4]?.trim()
           const selection = preModel ?? postModel
+          keepCommand(msg)
           void handleDelegatedBuildIntercept(msg, dRounds, dTask, selection?.model, selection?.engine, { skipClarify: true })
           return
         }
@@ -672,12 +659,14 @@ export function bindRouter(): void {
           const dRounds = parseInt(delegateMatch[2] ?? '3')
           const dTask = delegateMatch[4]?.trim()
           const selection = preModel ?? postModel
+          keepCommand(msg)
           void handleDelegatedBuildIntercept(msg, dRounds, dTask, selection?.model, selection?.engine)
           return
         }
 
         const cancelDelegateMatch = msg.content.match(KILL_DELEGATE_RE)
         if (cancelDelegateMatch) {
+          keepCommand(msg)
           void gateway.react(msg.channelId, msg.id, '🛑').catch(() => {})
           const threadId = registry.resolveThreadId(msg)
           const run = getRunByThread(threadId)
@@ -688,6 +677,7 @@ export function bindRouter(): void {
 
         const cancelBuildMatch = msg.content.match(KILL_BUILD_RE)
         if (cancelBuildMatch) {
+          keepCommand(msg)
           void handleCancelBuildIntercept(msg)
           return
         }
@@ -697,6 +687,7 @@ export function bindRouter(): void {
           const spikeModel = resolveProtocolModel(spikeMatch[1]?.toLowerCase(), msg.channelId, msg.id)
           if (spikeModel === false) return
           const spikeTopic = spikeMatch[2]?.trim()
+          keepCommand(msg)
           void handleSpikeIntercept(msg, spikeTopic, spikeModel?.model, spikeModel?.engine)
           return
         }
@@ -706,6 +697,7 @@ export function bindRouter(): void {
           const threadId = registry.resolveThreadId(msg)
           const occupied = isThreadOccupied(threadId)
           if (occupied === 'spike') {
+            keepCommand(msg)
             void handleCancelSpikeIntercept(msg)
           } else if (!occupied) {
             void safeSend(msg.channelId, `No spike in progress in this thread.`, { replyTo: msg.id })
@@ -816,53 +808,10 @@ export function bindRouter(): void {
             }
 
             const keysMatch = msg.content.match(KEYS_RE)
-            if (keysMatch) {
-              if (info.paused) {
-                void gateway.react(msg.channelId, msg.id, '⏸').catch(() => {})
-                return
-              }
-              // Collapse multiline to single line — CC slash commands are single-line
-              const text = keysMatch[1].replace(/\n/g, ' ').trim()
-              if (text) {
-                try {
-                  const adapter = info.adapter
-                  const target = adapter.surface(info)
-                  if (target === null) throw new Error(`interactive surface is unavailable`)
-                  const tokens = text.split(/\s+/)
-                  const resolved = tokens.map(resolveTmuxKey)
-                  const allKeyNames = resolved.every((r): r is string => r !== null)
-                  let action: TmuxKeyAction = allKeyNames
-                    ? { target, mode: 'raw', keys: resolved }
-                    : { target, mode: 'literal', text }
-                  // Trailing key detection: if the last token is a recognized key
-                  // name (e.g. "enter", "escape"), split it off so it's sent as a
-                  // key press rather than typed literally.
-                  if (!allKeyNames && tokens.length > 1) {
-                    const lastToken = tokens[tokens.length - 1]
-                    const trailingKey = TMUX_KEY_MAP.get(lastToken.toLowerCase())
-                    if (trailingKey) {
-                      action = { target, mode: 'literal', text: tokens.slice(0, -1).join(' '), trailingKey }
-                    }
-                  }
-                  const keyOpts = allKeyNames
-                    ? { raw: true }
-                    : action.mode === 'literal' && 'trailingKey' in action ? { trailingKey: action.trailingKey } : undefined
-                  const keyText = allKeyNames ? resolved.join(' ') : (action.mode === 'literal' ? action.text ?? text : text)
-                  const result = await adapter.sendKeys(info, keyText, keyOpts); if (!allKeyNames && /^\/clear(?:\s|$)/.test(keyText.trim()) && threadRegistry.get(info.threadId)?.holds?.length) { info.holdsUntold = true; registry.debouncedPersist() }
-                  if (result.queued) {
-                    void gateway.react(msg.channelId, msg.id, '⏳').catch(() => {})
-                    process.stderr.write(`daemon: queued keys for ${info.tmuxName}: ${text.slice(0, 100)}\n`)
-                  } else {
-                    void gateway.react(msg.channelId, msg.id, '⌨️').catch(() => {})
-                    process.stderr.write(`daemon: sent keys to ${info.tmuxName}: ${text.slice(0, 100)}\n`)
-                    setTimeout(() => { void handlePeekIntercept(msg) }, 1000)
-                  }
-                } catch (err) {
-                  void gateway.react(msg.channelId, msg.id, '❌').catch(() => {})
-                  process.stderr.write(`daemon: sending keys failed for ${info.tmuxName}: ${err instanceof Error ? err.message : err}\n`)
-                }
-                return
-              }
+            const typed = keysMatch && keysCommand(msg, info, keysMatch[1])
+            if (typed) {
+              await typed
+              return
             }
 
             if (msg.content.startsWith('!') && msg.content.length > 1) {
@@ -1001,7 +950,7 @@ export function bindRouter(): void {
     const heldHearer = targetSessionId === 'main' ? relaunchHeld(inbound, true) : undefined   // a chat its relaunched hearer hears: waits, not main
     if (heldHearer) return heldHearer
     if (targetSessionId === 'main') targetSessionId = hearerOf(msg)?.sessionId ?? 'main'   // a session bound to this chat (bind_session) hears it before main
-    if (targetSessionId === 'main' && !msg.isThread) noteMainChannel(msg.channelId)
+    if (targetSessionId === 'main') msg.isThread ? gateway.noSessionFor?.(msg.channelId) : noteMainChannel(msg.channelId)
     await enqueueUserMessage(msg, targetSessionId, effectiveChatId)
   }
 }

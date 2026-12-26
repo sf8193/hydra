@@ -27,6 +27,7 @@ import type { ParsedToolCall, ToolArgsMap } from '../shared/tool-args.js'
 import { gatewayProfile, utcClock } from '../shared/gateways/index.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { deliberateEnd } from './lifecycle/kill.js'
+import { answeredLater } from '../infra/web-quiet.js'
 import { nowMs } from '../shared/clock.js'
 
 /** Every line the log takes goes through here. A card opening or closing changes what a board shows, and a board whose session already
@@ -137,7 +138,7 @@ async function tellRulesChanged(threadId: string, stateDir: string, { file, text
 /** The longest a decision may wait before it expires: a case that needs longer asks again. */
 export const MAX_DECISION_EXPIRY_MS = 7 * 86_400_000
 
-const optionOf = (a: Asked, choice: Letter) => a.options[LETTERS.indexOf(choice)]
+export const optionOf = (a: Asked, choice: Letter) => a.options[LETTERS.indexOf(choice)]
 
 /** A closed card: the card without its expiry, which no longer applies, and how it ended. Drawn from the record, which a tap's card
  *  matches (a tap on an edited card is refused). */
@@ -254,6 +255,8 @@ export async function askDecision(callerSessionId: string | undefined, args: { k
   try {
     const [sent] = await safeSend(caller.threadId, text, { buttons, oneMessage: true, card: true })
     if (!sent) throw new Error('decision: the message could not be posted as one message (too long once formatted, or the post failed); nothing is open')
+    // A new card can take an item's old words, so nothing put off in this chat may hide it.
+    answeredLater(caller.threadId)
     // A crash between the post and this line leaves buttons that refuse ("no record"): accepted.
     append(stateDir, { event: 'asked', kind, id, session: caller.tmuxName, thread: caller.threadId, messageId: sent, ...fields, pick: pick as Letter, ...(rule && { rule }), ...(ruleLine && { ruleLine }), ...(ruleFile && { ruleFile }), ...(args.token?.trim() && { token: args.token.trim() }) })
     withdrawIfDestroyed(caller.threadId, stateDir, now)
@@ -297,7 +300,7 @@ export async function answerDecision(callerSessionId: string | undefined, args: 
   const valid: readonly string[] = [...LETTERS.slice(0, asked.options.length), NONE]
   const choice = args.choice.trim().toLowerCase()
   if (!valid.includes(choice)) throw new Error(`answer_decision: choice is one of ${valid.join(', ')}`)
-  const m = await gateway.fetchMessageById(asked.thread, args.message_id)
+  const m = await (gateway.readTyped?.(asked.thread, args.message_id) ?? gateway.fetchMessageById(asked.thread, args.message_id))
   if (!m) throw new Error(`answer_decision: no message ${args.message_id} in your thread`)
   if (!operatorIds().includes(m.authorId)) throw new Error(`answer_decision: message ${args.message_id} is not the operator's`)
   if (m.createdAt.getTime() < Date.parse(asked.at)) throw new Error(`answer_decision: message ${args.message_id} was sent before decision ${asked.id} was asked`)

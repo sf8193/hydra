@@ -67,7 +67,7 @@ export function targetOf(sessionId: string, threadId: string): { to: string; rev
 type Watcher = Pick<SessionInfo, 'sessionId' | 'threadId'>
 
 /** A session's watches: those whose target is its thread (or its thread's specialist), or `main`'s. */
-function watchedBy(e: WatchEntry, who: Watcher | undefined): boolean {
+export function watchedBy(e: WatchEntry, who: Watcher | undefined): boolean {
   if (!who) return false
   if (who.sessionId === 'main') return e.to === 'main'
   return e.to === who.threadId || e.to === specialistForThread(who.threadId)

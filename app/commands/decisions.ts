@@ -83,6 +83,6 @@ export async function handleDecisionsIntercept(msg: InboundMessage, now = nowMs(
   const footer = footerText(log, now)
   if (!open.length) return void await safeSend(msg.channelId, `No decisions waiting on you.${footer}`, { replyTo: msg.id })
   const lines = await Promise.all(open.map(async a =>
-    `• ${gateway.threadMention?.(a.thread) ?? await gateway.getThreadUrl(a.thread)} \`${a.session}\`, ${formatDuration(now - Date.parse(a.at))} ago: ${caseLabel(a)}${a.question} (pick: ${a.pick})`))
+    `• ${gateway.threadMention?.(a.thread) ?? (await gateway.getThreadUrl(a.thread) || 'its thread')} \`${a.session}\`, ${formatDuration(now - Date.parse(a.at))} ago: ${caseLabel(a)}${a.question} (pick: ${a.pick})`))
   await safeSend(msg.channelId, `**Waiting on you (${open.length}):**\n${lines.join('\n')}${footer}`, { replyTo: msg.id })
 }

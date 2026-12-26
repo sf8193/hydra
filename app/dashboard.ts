@@ -2,7 +2,8 @@
  * Dashboard — the Home board: auto-updating in Slack's App Home tab, and on demand where a gateway offers it (Discord's `/action_items`).
  */
 
-import { STATE_DIR, gateway, PLATFORM } from '../infra/config.js'
+import { stillOut } from '../shared/stop-error.js'
+import { STATE_DIR, drawsChats, gateway, PLATFORM } from '../infra/config.js'
 import { boardOverview, type BuilderTurn, carriedText, itemMark, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, needMark, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, waitStatusText, type BoardDecision, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type OwnItem, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
 import { filterBoardWho, holdersOf } from '../shared/home-who.js'
 import { authorityId, ownerHoldsOf, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
@@ -91,6 +92,11 @@ type SessionRow = {
 /** A session's status, given whether something waits on the operator (needsOperator, read with its thread's decision cards). */
 type Probe = (s: SessionInfo, waitsOnOperator: boolean) => Promise<{ status: HomeStatus; actionable: boolean; oauthUrl: string | null }>
 
+function outOfUsage(s: SessionInfo): boolean {
+  const error = s.adapter?.stopError?.(s)
+  return !!error && 'usageOf' in error && stillOut(error, nowMs())
+}
+
 const sessionStatus: Probe = async (s, waitsOnOperator) => {
   const { live, working } = await sessionLiveAsync(s)
   const stuck = confirmedStuckState(s.tmuxName)
@@ -99,6 +105,7 @@ const sessionStatus: Probe = async (s, waitsOnOperator) => {
     live,
     working,
     stuck: stuck?.kind ?? null,
+    outOfUsage: drawsChats() && outOfUsage(s),
     waitsOnOperator,
   })
   return { status, ...buttonTarget(status, stuck, s.sessionType, daemonPastOrphanGrace()) }
@@ -106,7 +113,7 @@ const sessionStatus: Probe = async (s, waitsOnOperator) => {
 
 function buttonTarget(status: HomeStatus, stuck: BlockingState | null, sessionType: string, daemonWarm: boolean): { actionable: boolean; oauthUrl: string | null } {
   return {
-    actionable: status === 'disconnected' ? homeRecoverable(sessionType, stuck, daemonWarm) : !stuck || homeActionable(stuck),
+    actionable: status === 'out_of_usage' ? false : status === 'disconnected' ? homeRecoverable(sessionType, stuck, daemonWarm) : !stuck || homeActionable(stuck),
     oauthUrl: status === 'login_required' ? stuck?.oauthUrl ?? null : null,
   }
 }
@@ -248,8 +255,9 @@ function getRecentCompleted(limit: number = MAX_RECENT_BLOCKS, include: (session
 function unseenCrashes(include: (sessionId: string) => boolean = () => true, except?: string): OnYouEnded[] {
   const crashed = threadRegistry.unseenCrashes().filter(c => c.thread.threadId !== except && include(c.last.sessionId)).map(c => ({ last: c.last, url: c.thread.threadUrl ?? '' }))
   const row = (sessionId: string, name: string, url: string, move: string, since: number): OnYouEnded => ({ sessionId, name, url, openLines: false, statusNeed: { move, ...(url ? { moveUrl: url } : {}), since, label: '⚠ Crashed' } })
-  // A host that went down ends every session at once: the ones a boot close recorded are one item, not a flood of them.
-  const host = crashed.filter(c => c.last.hostDown)
+  // A host that went down ends every session at once: the ones a boot close recorded are one item, not a flood of them, unless the
+  // drawing asks for each (`eachCrash`).
+  const host = gateway.homeDrawing?.eachCrash ? [] : crashed.filter(c => c.last.hostDown)
   const alone = host.length > 1 ? crashed.filter(c => !c.last.hostDown) : crashed
   const oldest = host.reduce((a, c) => c.last.endedAt! < a.last.endedAt! ? c : a, host[0]!)
   return [
@@ -695,7 +703,11 @@ export function refreshDashboardNow(): void {
 
 /** Subscribe dashboard refreshes to session events (e.g. a waiting session woken by an inbound message). Called by bindDaemon(). */
 export function bindDashboard(): () => void {
-  return on('session:woken', () => refreshDashboard(), 'dashboard: refresh when a waiting session is woken')
+  const offs = [
+    on('session:woken', () => refreshDashboard(), 'dashboard: refresh when a waiting session is woken'),
+    ...(drawsChats() ? [on('session:need-answered', () => refreshDashboard(), 'dashboard: refresh when the operator answers a session')] : []),
+  ]
+  return () => { for (const off of offs) off() }
 }
 
 /** Periodic fallback refresh — keeps the dashboard fresh even when no session changes occur. daemon.ts starts it once at boot. */

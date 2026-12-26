@@ -130,7 +130,7 @@ const field = (v: unknown, k: string): unknown => (isObject(v) ? v[k] : undefine
 const okOrRefused = (shape: Shape): Check => v =>
   field(v, 'ok') === true ? fields({ ok: 'boolean', ...shape }, 'open')(v) : field(v, 'ok') === false ? fields({ ok: 'boolean', reason: 'string' }, 'open')(v) : 'ok is not a boolean'
 
-const TARGET = fields({ tmuxName: 'string', 'window?': 'string' })
+const TARGET = fields({ tmuxName: 'string', 'window?': 'string', 'exact?': 'boolean' })
 const ACTION = kinded({ keys: { keys: 'strings' }, literal: { text: 'string', 'trailingKey?': 'string' }, paste: { text: 'string' }, interrupt: {} })
 const SUBJECT = fields({
   tmuxName: 'string', sessionId: 'string', 'threadId?': 'string', 'engine?': 'string', 'claudeSessionId?': 'string', 'codexHomeName?': 'string',

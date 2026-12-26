@@ -455,9 +455,9 @@ addresses = ["github:alice"]
       'rules[1].place: "discord:#Feed" is not a place: use slack:#channel, slack:<channel id>, slack:person-dm:<person>, slack:app-dm:<app>, slack:group-dm:<G id>, discord:#channel, discord:<channel id>, discord:app-dm:*, github:owner/repo or cli (person-dm, app-dm and group-dm also take * for every one)',
     ])
     expect(errorsOf(`operator = "op"\n[people.op]\naddresses = ["U0OP", "discord:abc", "slack:u0op"]\n`)).toEqual([
-      'people.op.addresses[0]: "U0OP" is not an address: use discord:<user id>, slack:<user id> or github:<login>',
-      'people.op.addresses[1]: "discord:abc" is not an address: use discord:<user id>, slack:<user id> or github:<login>',
-      'people.op.addresses[2]: "slack:u0op" is not an address: use discord:<user id>, slack:<user id> or github:<login>',
+      'people.op.addresses[0]: "U0OP" is not an address: use discord:<user id>, slack:<user id>, web:<name> or github:<login>',
+      'people.op.addresses[1]: "discord:abc" is not an address: use discord:<user id>, slack:<user id>, web:<name> or github:<login>',
+      'people.op.addresses[2]: "slack:u0op" is not an address: use discord:<user id>, slack:<user id>, web:<name> or github:<login>',
     ])
     expect(errorsOf(`${BASE}\n[places."slack:#ops"]\nmessages = "everything"\n`)).toEqual(['places."slack:#ops".messages: must be one of "addressed", "all"'])
   })
@@ -627,8 +627,8 @@ target = "specialist:ops"
 
   test('an address naming an inherited property is refused, not a crash', () => {
     expect(errorsOf(`operator = "op"\n[people.op]\naddresses = ["constructor:x", "__proto__:y"]\n`)).toEqual([
-      'people.op.addresses[0]: "constructor:x" is not an address: use discord:<user id>, slack:<user id> or github:<login>',
-      'people.op.addresses[1]: "__proto__:y" is not an address: use discord:<user id>, slack:<user id> or github:<login>',
+      'people.op.addresses[0]: "constructor:x" is not an address: use discord:<user id>, slack:<user id>, web:<name> or github:<login>',
+      'people.op.addresses[1]: "__proto__:y" is not an address: use discord:<user id>, slack:<user id>, web:<name> or github:<login>',
     ])
   })
 
@@ -945,4 +945,14 @@ bot_token_env = "SUPPORT_BOT"
       expect(errorsOf(`${APPS}[places."slack:group-dm:*"]\ndefault_app = "app:sales"\n`)).toEqual(['places."slack:group-dm:*".default_app: slack:group-dm:* is not a Slack channel: `default_app` picks among the apps in a channel'])
     })
   })
+})
+
+// Guards: an address that is not on the operator's own network let in, or sent chats and alerts.
+test('[gateways.web] takes other hydras and their pages only by the https address of a Tailscale machine', () => {
+  const web = (text: string) => `[gateways.web]\n${text}\n`
+  const { config } = ok(BASE + web('hydras = { Work = "https://Laptop.tail1.ts.net/" }\npages = ["https://mac.tail1.ts.net:8443"]'))
+  expect([config.hydras, config.pages]).toEqual([{ Work: 'https://laptop.tail1.ts.net' }, ['https://mac.tail1.ts.net:8443']])
+  for (const bad of ['http://a.tail1.ts.net', 'https://a.ts.net.evil.example', 'https://ts.net', 'https://me@a.tail1.ts.net', 'https://a.tail1.ts.net/x', '*'])
+    expect([bad, errorsOf(BASE + web(`pages = ["${bad}"]`)).length, errorsOf(BASE + web(`hydras = { Work = "${bad}" }`)).length]).toEqual([bad, 1, 1])
+  for (const name of ['home', '<b>', 'x'.repeat(21)]) expect(errorsOf(BASE + web(`hydras = { "${name}" = "https://a.tail1.ts.net" }`)).length).toBe(1)
 })

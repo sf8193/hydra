@@ -14,6 +14,8 @@ export type HomeStatusInputs = {
   live: LiveState | null
   working: boolean
   stuck: BlockingKind | null
+  /** The engine ran out of usage with no dialog to dismiss: unlike `usage_limit`, nothing for the operator to press. */
+  outOfUsage?: boolean
   /** needsOperator: something the operator has not answered since it was asked. */
   waitsOnOperator: boolean
 }
@@ -27,6 +29,7 @@ const BUTTONS = {
   blocked: { glyph: '■', label: 'Blocked', tone: 'danger' },
   login_required: { glyph: '■', label: 'Login needed', tone: 'danger' },
   usage_limit: { glyph: '■', label: 'Usage limit', tone: 'danger' },
+  out_of_usage: { glyph: '■', label: 'Usage limit', tone: 'danger' },
   plan_mode: { glyph: '■', label: 'Plan approval', tone: 'danger' },
   resume_prompt: { glyph: '■', label: 'Resume prompt', tone: 'danger' },
   unknown_dialog: { glyph: '■', label: 'Dialog open', tone: 'danger' },
@@ -57,22 +60,30 @@ export function markReplied(info: ReplyFields, chatId: string, now = nowMs()): b
 }
 
 /** A message delivered to the session; `fromOperator` when the operator wrote it, which answers what waits on them (needsOperator). */
-export function markUserMessaged(info: ReplyFields, fromOperator: boolean, now = nowMs()): void {
+export function markUserMessaged(info: ReplyFields, fromOperator: boolean, now = nowMs(), message?: string): void {
   info.lastUserMessageAt = now
-  if (fromOperator) markOperatorWrote(info, now)
+  if (fromOperator) markOperatorWrote(info, now, message)
 }
 
 type OperatorMarkTarget = ReplyMarks & WaitFields & Partial<Pick<SessionInfo, 'sessionId' | 'tmuxName' | 'threadId'>>
 
+/** What a message from the operator closes: a turn of "you", open `needs_you` lines, or hydra's own call. An overview item held by "you" stays open. */
+const waitsForAnswer = (info: OperatorMarkTarget): boolean =>
+  standingProgress(info)?.holder === 'you' || openLines(info) || (info.attentionAt ?? 0) > answeredAt(info)
+
 /** The operator's message reached the session, by any path: it answers what waits on them (needsOperator) and ends a standing "you" turn once per turn. */
-export function markOperatorWrote(info: OperatorMarkTarget, now = nowMs()): void {
+export function markOperatorWrote(info: OperatorMarkTarget, now = nowMs(), message?: string): void {
   const p = info.progress
+  const waited = waitsForAnswer(info)
   const wasOnYou = !!p && p.holder === 'you' && p.at > answeredAt(info)
+  // What this message answers.
+  const asked = p?.needsYou?.length ? p.needsYou : p?.next ? [p.next] : []
   // Monotonic: a clock step-back must not move the answer mark earlier than an already-recorded answer and re-open a closed "you" turn.
   info.lastOperatorMessageAt = Math.max(info.lastOperatorMessageAt ?? 0, now)
   if (wasOnYou && p.at <= answeredAt(info) && info.sessionId && info.tmuxName && info.threadId) {
-    emit('session:operator-answered', { sessionId: info.sessionId, tmuxName: info.tmuxName, threadId: info.threadId, at: now })
+    emit('session:operator-answered', { sessionId: info.sessionId, tmuxName: info.tmuxName, threadId: info.threadId, at: now, asks: asked, ...(message && { message }) })
   }
+  if (waited && !waitsForAnswer(info) && info.sessionId) emit('session:need-answered', { sessionId: info.sessionId })
 }
 
 /**
@@ -118,7 +129,7 @@ export const homeTroubleLabel = (status: HomeStatus): string => `⚠ ${BUTTONS[s
 /** The move a held status puts on the operator: the words of its button, except a dialog hydra does not know, which the operator may need to answer, not cancel (its button only presses Esc). */
 export const homeStatusMove = (status: HomeStatus): string | undefined => status === 'unknown_dialog' ? 'Answer the dialog' : OPERATOR_STATUSES.includes(status) ? ACTIONS[status]?.title.replace(/\?$/, '') : undefined
 /** The move a session in trouble puts on whoever must act, so the trouble is an item and not only a status word: the operator's own button for a held status, else recover a disconnected session or unblock a blocked one; undefined for a status that is no trouble. */
-export const homeTroubleMove = (status: HomeStatus): string | undefined => homeStatusMove(status) ?? (status === 'disconnected' ? 'Recover the session' : status === 'blocked' ? 'Unblock the session' : undefined)
+export const homeTroubleMove = (status: HomeStatus): string | undefined => homeStatusMove(status) ?? (status === 'disconnected' ? 'Recover the session' : status === 'blocked' ? 'Unblock the session' : status === 'out_of_usage' ? 'Wait for the usage to reset' : undefined)
 
 /** What hydra holds that decides whose turn a session has. */
 export type TurnFacts = {
@@ -214,6 +225,7 @@ export function homeStatus(s: HomeStatusInputs): HomeStatus {
   if (!s.connected) return 'disconnected'
   if (s.stuck) return s.stuck
   if (s.working) return 'working'
+  if (s.outOfUsage) return 'out_of_usage'
   if (s.live === 'blocked') return 'blocked'
   if (s.waitsOnOperator) return 'needs_you'
   return 'idle'

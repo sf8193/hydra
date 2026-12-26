@@ -182,7 +182,7 @@ export async function partyLink(
 ): Promise<string | undefined> {
   if (s.threadUrl) return s.threadUrl
   let url = ''
-  let failure = 'the platform has no such thread'
+  let failure = 'the platform gave no link'
   try { url = await lookup(s.threadId) } catch (err) { failure = err instanceof Error ? err.message : String(err) }
   if (!url) log(`quiet-send: no link for ${s.tmuxName} (thread ${s.threadId}): ${failure}; its name is plain in the line`)
   return url || undefined

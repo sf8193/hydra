@@ -35,7 +35,6 @@ export type BehaviorContext = {
   resetTimeout: (run: RunState) => void
   afterTransition: (run: RunState, prevPhase: string, content: string) => Promise<void>
   fireTransition: (run: RunState, event: string, content: string, reason: string) => Promise<void>
-  safeSend: (threadId: string, text: string) => Promise<string[]>
   sendToActor: (run: RunState, content: string) => void
 }
 

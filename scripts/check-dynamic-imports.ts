@@ -20,21 +20,24 @@ export const ALLOWED: readonly string[] = [
   'boot-probe.ts -> ./sessions/registry.js',
   // cli/hydra.ts loads host-cli on `hydra host` only: it reaches infra/config.ts, which exits without the platform token, and every other hydra command runs without one.
   'cli/hydra.ts -> ./host-cli.js',
-  'infra/config.ts -> ../gateways/discord.js',
-  'infra/config.ts -> ../gateways/slack.js',
+  // Only the running platform's client library is loaded.
+  'gateways/setup.ts -> ./discord.js',
+  'gateways/setup.ts -> ./slack.js',
+  // The web gateway reads the daemon's state folder, which every hydra command would then load too (cli/lifecycle.ts reads this table).
+  'gateways/setup.ts -> ./web.js',
 ]
 
 // Bun's transpiler drops types and comments and keeps every runtime `import()`, so a type query is never mistaken for a load and a load is never missed by its spelling.
-const transpiler = new Bun.Transpiler({ loader: 'ts' })
+const read = { ts: new Bun.Transpiler({ loader: 'ts' }), tsx: new Bun.Transpiler({ loader: 'tsx' }) }
 
-const skip = (path: string) => !path.endsWith('.ts') || path.endsWith('.d.ts') || path.endsWith('.test.ts') || /(^|\/)(__tests__|node_modules|docs)\//.test(path) || path === 'test-setup.ts' || path.startsWith('scripts/')
+const skip = (path: string) => !/\.tsx?$/.test(path) || path.endsWith('.d.ts') || path.endsWith('.test.ts') || /(^|\/)(__tests__|node_modules|docs)\//.test(path) || path === 'test-setup.ts' || path.startsWith('scripts/')
 
 /** The dynamic imports that load something at run time, as `file -> specifier` (a computed specifier is `file -> <computed>`). */
 export function found(files: Array<{ path: string; text: string }>): string[] {
   const out: string[] = []
   for (const { path, text } of files) {
     if (skip(path)) continue
-    const code = transpiler.transformSync(text)
+    const code = read[path.endsWith('.tsx') ? 'tsx' : 'ts'].transformSync(text)
     for (const m of code.matchAll(/(?<![\w.$])import\(\s*([^)]*?)\s*\)/g)) {
       const lit = /^(['"`])([^'"`]*)\1$/.exec(m[1])
       out.push(`${path} -> ${lit ? lit[2] : '<computed>'}`)
@@ -56,7 +59,7 @@ export function violations(files: Array<{ path: string; text: string }>, allowed
 
 if (import.meta.main) {
   const cwd = join(fileURLToPath(import.meta.url), '..', '..')
-  const paths = execFileSync('git', ['ls-files', '*.ts'], { cwd, encoding: 'utf8' }).split('\n').filter(Boolean)
+  const paths = execFileSync('git', ['ls-files', '*.ts', '*.tsx'], { cwd, encoding: 'utf8' }).split('\n').filter(Boolean)
   const v = violations(paths.map(path => ({ path, text: readFileSync(join(cwd, path), 'utf8') })))
   if (v.length) {
     for (const line of v) console.error(line)

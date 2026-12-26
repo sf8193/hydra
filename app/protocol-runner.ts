@@ -1,4 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { runSend } from './protocol/run-posts.js'
+import type { ChatAuthor } from '../shared/chat-entry.js'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { registry } from '../sessions/registry.js'
@@ -89,8 +91,7 @@ export async function startProtocolRun(
   refreshSessionVisual(threadId)
 
   const owner = registry.get(ownerSessionId)
-  const annIds = await safeSend(threadId, runHeader(proto, params, rounds, owner))
-  run.messageIds.push(...annIds)
+  await runSend(run, runHeader(proto, params, rounds, owner), { tracked: true })
 
   // A prelude runs with the owner alone. Nobody else is spawned yet: the
   // owner's prelude post is what they start from (beginRun, once the run
@@ -229,20 +230,18 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
 
     // Post content to thread — after state advance so a safeSend failure
     // doesn't leave the agent thinking advance failed when state moved.
-    const sentIds = attachment === undefined
-      ? await safeSend(run.threadId, post)
-      : await sendWithFile(run.threadId, post, fileName!, attachment)
+    const from = sessionId === run.ownerSessionId ? { who: 'session' as const } : { who: 'other' as const, name: registry.get(sessionId)?.tmuxName ?? role }
     // Capture the closing summary whenever the owner advances INTO terminal
     // completion, not only from the cleanup phase — the subagent_review phase
     // also ends at `complete` and its summary must reach CompletionEvent.summary
     // (CompletionEvent.summary). A non-terminal advance is a
     // mid-run post and joins messageIds.
-    if (isTerminal(run) && result.to !== run.protocol.cancelPhase) {
-      run.summary = content
-    } else {
-      run.messageIds.push(...sentIds)
-      persistRun(run)
-    }
+    const summing = isTerminal(run) && result.to !== run.protocol.cancelPhase
+    const sentIds = attachment === undefined
+      ? await runSend(run, post, { from, tracked: !summing })
+      : await sendWithFile(run, post, fileName!, attachment, { from, tracked: !summing })
+    if (summing) run.summary = content
+    else persistRun(run)
 
     // A terminal review result needs no deferred critic fallback. Clear the
     // marker before completion, just as the non-terminal cleanup path does.
@@ -308,12 +307,12 @@ export function formatOperatorNotes(notes: string[], max = Infinity): string {
 }
 
 // Post text with one file attached, written to a private temp dir for the send.
-async function sendWithFile(threadId: string, text: string, name: string, body: string): Promise<string[]> {
+async function sendWithFile(run: ProtocolRun, text: string, name: string, body: string, opts: { from: ChatAuthor; tracked: boolean }): Promise<string[]> {
   const dir = mkdtempSync(join(tmpdir(), 'hydra-attach-'))
   try {
     const path = join(dir, name)
     writeFileSync(path, body)
-    return await safeSend(threadId, text, { files: [path] })
+    return await runSend(run, text, { files: [path], ...opts })
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -341,7 +340,7 @@ export function onRunExtend(sessionId: string, reason: string, minutes: number):
 
   const info = registry.get(sessionId)
   const name = info?.tmuxName ?? sessionId.slice(0, 8)
-  void safeSend(run.threadId, `_⏳ ${name} requested +${minutes}m: ${reason} (${run._extensions}/${MAX_EXTENSIONS_PER_PHASE})_`)
+  void runSend(run, `_⏳ ${name} requested +${minutes}m: ${reason} (${run._extensions}/${MAX_EXTENSIONS_PER_PHASE})_`)
   process.stderr.write(`daemon: ${run.protocol.name} run: ${name} extended phase "${run.phase}" +${minutes}m (${run._extensions}/${MAX_EXTENSIONS_PER_PHASE}): ${reason}\n`)
 
   return { ok: true }
@@ -486,7 +485,7 @@ export async function takeStarterAnswer(threadId: string, callerSessionId: strin
   // No await between the gates above and the act: the line is sent first and the answer commits in the same turn,
   // so nothing the operator says can land between them.
   if (owing) run._starterNotedAt = run.preludeBriefVersion ?? 0
-  const line = safeSend(run.threadId, `${mark} **${by}**, who started this review, answered in the operator's place:\n${quoted(said)}`)
+  const line = runSend(run, `${mark} **${by}**, who started this review, answered in the operator's place:\n${quoted(said)}`)
   const answer = await answerPrelude(run, said, { by })
   await line
   return answer ? { ok: true, answer } : { ok: false, reason: 'the review is no longer in its check' }

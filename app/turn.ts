@@ -48,7 +48,7 @@ export const lenderOf = (info: SessionInfo, t: EffectiveTurn): TurnLender => {
     sessionId: info.sessionId,
     name: info.tmuxName,
     ...(authorityId(info) ? { parentId: authorityId(info)! } : {}),
-    ...(t.holder ? { turn: { holder: t.holder, ...(t.next !== undefined ? { next: t.next } : {}), ...(t.nextUrl ? { nextUrl: t.nextUrl } : {}), ...(t.act ? { act: t.act } : {}), ...(t.phase ? { phase: t.phase } : {}), ...(t.waitUntil !== undefined ? { waitUntil: t.waitUntil } : {}), ...(t.meanwhile ? { meanwhile: t.meanwhile } : {}), ...(t.wokenAt !== undefined ? { wokenAt: t.wokenAt } : {}), ...(t.since !== undefined ? { since: t.since } : {}), ...(holds ? { holds } : {}) } } : {}),
+    ...(t.holder ? { turn: { holder: t.holder, ...(t.fact ? { fact: t.fact } : {}), ...(t.next !== undefined ? { next: t.next } : {}), ...(t.nextUrl ? { nextUrl: t.nextUrl } : {}), ...(t.act ? { act: t.act } : {}), ...(t.phase ? { phase: t.phase } : {}), ...(t.waitUntil !== undefined ? { waitUntil: t.waitUntil } : {}), ...(t.meanwhile ? { meanwhile: t.meanwhile } : {}), ...(t.wokenAt !== undefined ? { wokenAt: t.wokenAt } : {}), ...(t.since !== undefined ? { since: t.since } : {}), ...(holds ? { holds } : {}) } } : {}),
     ...(standingProgress(info)?.next ? { lastNext: standingProgress(info)!.next } : {}),
   }
 }

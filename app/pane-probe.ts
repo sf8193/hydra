@@ -292,12 +292,12 @@ export function homeActionable(state: BlockingState): boolean {
 }
 
 // A click on the Home tab is a person answering, so HYDRA_AUTO_LOGIN does not gate it.
-export async function resolveStuckFromHome(tmuxName: string, kind: BlockingKind): Promise<void> {
+export async function resolveStuckFromHome(tmuxName: string, kind: BlockingKind): Promise<string | undefined> {   // why nothing was pressed
   const entry = probeEntries.get(tmuxName)
   const shown = confirmedStuckState(tmuxName)
   if (!entry || shown?.kind !== kind || !homeActionable(shown) || entry.notifying) {
     process.stderr.write(`daemon: pane-probe: ${tmuxName} home action ${kind} skipped\n`)
-    return
+    return 'the screen has changed since the page showed it'
   }
   entry.notifying = true
   try {
@@ -313,6 +313,7 @@ export async function resolveStuckFromHome(tmuxName: string, kind: BlockingKind)
         : `> ❌ **${tmuxName}** — that screen is gone, so the Home tab click pressed nothing.`)
       : []
     if (ok && kind === 'unknown_dialog') tellSessionDialogDismissed(entry, ids[0] ?? '', tail ?? '', 'home')
+    return ok ? undefined : 'that screen is gone, so nothing was pressed'
   } finally {
     entry.notifying = false
   }

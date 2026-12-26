@@ -10,9 +10,12 @@ import type { HomeLayout, ItemField } from '../shared/home-layout.js'
 import type { FeedChange, Handoff, HandoffStyle } from '../shared/feed.js'
 import type { PermissionGap } from '../shared/permission-gaps.js'
 import type { ClassicBoard } from '../shared/home-board-classic.js'
+import type { ChatPlatform } from '../config/types.js'
+import type { ChatAuthor } from '../shared/chat-entry.js'
+import type { ChatResponse, PageEvent } from '../shared/web-api.js'
 
 /** How a platform draws the Home board (ChatGateway.homeDrawing). */
-export type HomeDrawing = { fits: OnYouFits; surface: string; /** The layout it draws when `[home.<surface>]` sets none; absent when the surface draws a board only when one is set (the Slack gateway's Home tab). */ layout?: HomeLayout; nests: boolean; /** The platform draws every item a group holds, however many (as many messages as it takes), not the first few and a count. */ uncut?: true; /** One line of a feed (`[feeds.<id>]`) as text `send` takes: the item's fields in the order `line` gives, what changed as old → new, the session's own words inert. */ change: (c: FeedChange, line: readonly ItemField[]) => string; /** One case of a hand-off feed (`style = "handoffs"`) as text `send` takes: the tree shared/feed.ts handoffTree lays out, at the feed's `size` (`small` in the platform's small text where it has one), in the gateway's own markup; the session's own words inert. */ handoff: (h: Handoff, emoji: string, style: HandoffStyle) => string }
+export type HomeDrawing = { fits: OnYouFits; surface: string; /** The layout it draws when `[home.<surface>]` sets none; absent when the surface draws a board only when one is set (the Slack gateway's Home tab). */ layout?: HomeLayout; nests: boolean; /** The platform draws every item a group holds, however many (as many messages as it takes), not the first few and a count. */ uncut?: true; /** Every crashed session is its own need, a host's crash too, since each is restarted from its line; else a host's are one. */ eachCrash?: true; /** One line of a feed (`[feeds.<id>]`) as text `send` takes: the item's fields in the order `line` gives, what changed as old → new, the session's own words inert. */ change: (c: FeedChange, line: readonly ItemField[]) => string; /** One case of a hand-off feed (`style = "handoffs"`) as text `send` takes: the tree shared/feed.ts handoffTree lays out, at the feed's `size` (`small` in the platform's small text where it has one), in the gateway's own markup; the session's own words inert. */ handoff: (h: Handoff, emoji: string, style: HandoffStyle) => string }
 
 export type AttachmentInfo = {
   id: string
@@ -53,6 +56,7 @@ export type LateReport = { replayed: number; notRun: number; lost: number; overC
 export type BootBackfill = { done: Promise<LateReport | null>; release(): void }
 
 export type SentMessage = {
+  /** Digits (a Slack ts has one dot), larger for a later message: shared/rolling-notes.ts orders and reloads by them. */
   id: string
   channelId: string
 }
@@ -219,6 +223,11 @@ export type SendOptions = {
   byline?: string
   /** The text is a decision card, hydra's own markdown: Slack draws its `**bold**` and clock time. Any other text, a tool's input among it, is shown exactly as written. */
   card?: boolean
+  /**
+   * Whose words the post holds, for a platform that shows them apart: a session's, saying which, or ones the session's log already
+   * holds (`in-log`), so a platform that reads chats from the logs need not show them. Absent: hydra's notice.
+   */
+  author?: ChatAuthor | 'in-log'
 }
 
 /** What an edit may ask beyond the new text: a byline, the card drawing, and what becomes of the message's buttons (`edit`). */
@@ -227,8 +236,26 @@ export type EditOptions = Pick<SendOptions, 'byline' | 'card' | 'subtext'> & { c
 /** A file made in memory to send, not one on disk. */
 export type OutboundFile = { name: string; data: Buffer }
 
+/** What a gateway with a page of its own offers the server behind it (app/web-server.ts). */
+export type PageLink = {
+  /** Hands every later event to `fn`; returns how to stop. */
+  listen(fn: (event: PageEvent) => void): () => void
+  /** The operator's user id. */
+  operator(): string
+  /** The operator writes `text` in `thread`: it goes the way any inbound message does. Returns its id. `key` goes out on the event; `files` are waiting ones, by id (infra/web-files.ts). */
+  post(thread: string, text: string, key: string, files?: readonly string[], command?: true): string
+  /** The server hands over how it puts a chat together, so the gateway's history reads answer with the chat the page shows. */
+  setChatReader(chat: (thread: string) => ChatResponse): void
+  /** The board changed in a way only the page reads: it asks for it again. */
+  redraw(): void
+}
+
 export interface ChatGateway {
-  readonly platform: 'discord' | 'slack'
+  /** Optional: told when a message in a thread went to main because no session is running there. */
+  noSessionFor?(threadId: string): void
+  /** Present where hydra serves the chat's page itself. */
+  readonly page?: PageLink
+  readonly platform: ChatPlatform
   readonly botId: string | null
   /** Optional: the name the bot is known by on this platform; the board's On me says whose move it is with it ("On me (hydra)"), so "me" is never read as the operator. */
   readonly botName?: string | null
@@ -237,7 +264,6 @@ export interface ChatGateway {
   readonly dmThreadsAreExclusive: boolean
   /** `react` posts the emoji on the message. False: the call succeeds as a no-op and nothing shows, so it acknowledges nothing. */
   readonly postsReactions: boolean
-  readonly healthCheckUrl: string
   readonly maxMessageLength: number
   /** Files one message may carry. */
   readonly maxAttachments: number
@@ -307,6 +333,8 @@ export interface ChatGateway {
   fetchMessagePage(channelId: string, cursor?: string, since?: Date): Promise<MessagePage>
   /** One message by id: null when the platform says it does not exist there; throws when it cannot tell. */
   fetchMessageById(channelId: string, messageId: string): Promise<FetchedMessage | null>
+  /** A message by id for reading a typed reply, where `fetchMessageById` cannot read (web). The caller checks whose it is. */
+  readTyped?(channelId: string, messageId: string): Promise<FetchedMessage | null>
   createThread(channelId: string, name: string, opts?: {
     messageId?: string
     archiveDuration?: number
@@ -380,8 +408,8 @@ export interface ChatGateway {
   // Home tab dashboard & operator DM (optional — Slack App Home)
   operators?: () => string[]
   homeTabHandler?: ((userId: string) => Promise<void>) | null
-  homeSpawnHandler?: ((topic: string, userId: string) => Promise<void>) | null
-  homeStatusHandler?: ((sessionId: string, shown: string) => Promise<void>) | null
+  homeSpawnHandler?: ((topic: string, userId: string) => Promise<unknown>) | null
+  homeStatusHandler?: ((sessionId: string, shown: string) => Promise<unknown>) | null
   /** The Home tab: the classic board, or the new one when its `[home.<surface>]` table is set. */
   publishHomeTab?(userId: string, board: ClassicBoard | HomeBoard): Promise<void>
   /**

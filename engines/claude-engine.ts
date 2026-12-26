@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import type { SessionInfo, SessionMetadata } from '../sessions/registry.js'
 import { CLAUDE_LOGIN, detectBlockingState as detectBlockingStateFn } from './claude-blocking.js'
-import type { BlockingState, LoginFallback } from './engine-adapter.js'
+import type { BlockingState, LoginFallback, SessionChat } from './engine-adapter.js'
 import { notKnownDead, type SessionLiveness } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
 import type {
@@ -25,6 +25,7 @@ import { claudeSignIn, describeSignIn, fallbackToken, noteLoginLapsed, signInSte
 import { projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
 import { answeredSince, claudeTurnOutcome, readLastTurnWasTimer, readLoginFailedTurn, readPendingWakeup, type LoginFailedTurn } from './claude-transcript.js'
 import { readClaudeStatus } from './claude-status.js'
+import { readChat } from './claude-chat.js'
 import { defaultTurnSources } from './codex-observation.js'
 import { CLAUDE_CONFIG, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
 import { capturedSpawnVars, stateEnvUnsets, withRaisedFdLimit } from '../shared/spawn-env.js'
@@ -546,7 +547,7 @@ export class ClaudeEngine implements EngineAdapter {
 
   /** Live Claude session id from the status file (changes immediately on `/clear`, before the stored record catches up). */
   currentConversationId(info: SessionInfo): string | undefined {
-    return readClaudeStatus(info.tmuxName)?.sessionId
+    return this.conversationNow(info)
   }
 
   async peek(info: ClaudeSubject, lines: number = 50): Promise<string> {
@@ -614,6 +615,20 @@ export class ClaudeEngine implements EngineAdapter {
   pendingWakeup(info: ClaudeSubject): number | 'none' | 'unknown' {
     const path = this.transcriptOf(info)
     return path ? readPendingWakeup(path, readTail) : 'unknown'
+  }
+
+  chat(record: Pick<SessionInfo, 'claudeSessionId'> & { main?: true }, chatId: string): SessionChat | null {
+    const path = transcriptPathFor(record.claudeSessionId)
+    return path ? readChat(path, chatId, !record.main) : null
+  }
+
+  turnEndedAt(info: Pick<SessionInfo, 'tmuxName'>): number | undefined {
+    const status = readClaudeStatus(info.tmuxName)
+    return status && status.status !== 'busy' ? status.statusUpdatedAt : undefined
+  }
+
+  conversationNow(info: Pick<SessionInfo, 'tmuxName'>): string | undefined {
+    return readClaudeStatus(info.tmuxName)?.sessionId
   }
 
   lastTurnWasTimer(info: ClaudeSubject): boolean | 'unknown' {

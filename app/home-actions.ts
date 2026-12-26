@@ -1,4 +1,5 @@
-import { registry } from '../sessions/registry.js'
+import { registry, threadRegistry } from '../sessions/registry.js'
+import type { Picked } from './spawn-models.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { safeSend } from '../infra/util.js'
 import { gateway } from '../infra/config.js'
@@ -11,6 +12,7 @@ import { debouncedRefreshListDisplay } from './commands/status.js'
 import { confirmedStuckState, isBlockingKind, resolveStuckFromHome } from './pane-probe.js'
 import { handleResumeIntercept } from './commands/thread.js'
 import { refreshDashboardNow } from './dashboard.js'
+import { reviveThreadForDelivery } from './recovery.js'
 import { daemonPastOrphanGrace } from '../sessions/occupancy.js'
 import { homeRecoverable } from '../infra/home-status.js'
 import { nowDate } from '../shared/clock.js'
@@ -26,36 +28,52 @@ const liveDeps = {
   refresh: refreshDashboardNow,
 }
 
-export async function runHomeStatusAction(sessionId: string, shown: string, deps: typeof liveDeps = liveDeps): Promise<void> {
+/** Does what the status button of a row showing `shown` does, or returns why it did nothing. */
+export async function runHomeStatusAction(sessionId: string, shown: string, deps: typeof liveDeps = liveDeps): Promise<string | undefined> {
   try {
     const info = deps.session(sessionId)
-    if (!info) return
+    if (!info) return 'that session is gone'
     if (shown === 'disconnected') {
-      if (deps.connected(sessionId) || !homeRecoverable(info.sessionType, deps.stuck(info.tmuxName), deps.daemonWarm())) return
+      if (deps.connected(sessionId)) return 'it is connected again'
+      if (!homeRecoverable(info.sessionType, deps.stuck(info.tmuxName), deps.daemonWarm())) return 'hydra cannot recover it yet: it is starting, waiting on a dialog, or a guest in its thread'
       const [anchorId] = await deps.send(info.threadId, `> ⏯️ Recover requested for **${info.tmuxName}** from the Home tab.`)
       if (!anchorId) {
         process.stderr.write(`daemon: home recover ${info.tmuxName}: thread post failed, recover not started\n`)
-        return
+        return 'the post to its thread failed, so recovery was not started'
       }
-      await deps.resume({ id: anchorId, channelId: info.threadId, isThread: true, effectiveThreadId: info.threadId })
+      return await deps.resume({ id: anchorId, channelId: info.threadId, isThread: true, effectiveThreadId: info.threadId })
     } else if (isBlockingKind(shown)) {
-      await deps.resolveStuck(info.tmuxName, shown)
-    }
+      return await deps.resolveStuck(info.tmuxName, shown)
+    } else return `there is nothing to restart while it shows ${shown}`
   } finally {
     deps.refresh()
   }
 }
 
+/**
+ * The web page's fix for a row, or why it did nothing. A crashed session is known by its thread's history, not by a record, so its
+ * thread is revived; any other is the Home tab's own action.
+ */
+export async function fixSession(sessionId: string, shown: string, user: string): Promise<string | undefined> {
+  const crash = threadRegistry.unseenCrashes().find(c => c.last.sessionId === sessionId)
+  if (!crash) return runHomeStatusAction(sessionId, shown)
+  if (shown !== 'crashed') return 'it has crashed since'
+  const revived = await reviveThreadForDelivery(crash.thread.threadId, user)
+  refreshDashboardNow()
+  return revived.ok ? undefined : revived.reason
+}
+
 /** The Home tab's "spawn" box: a topic, optionally `template [model]:` prefixed and `--codex` flagged, becomes a session. */
-export async function runHomeSpawnAction(topic: string, userId: string): Promise<void> {
+export async function runHomeSpawnAction(topic: string, userId: string, picked?: Picked): Promise<{ threadId: string } | { error: string }> {
   try {
-    let parsed = parseTemplateTopic(topic)
+    // A typed `spawn` form is what chat makes of it: its task is never read again for a template.
+    let parsed = picked?.typed ? null : parseTemplateTopic(topic)
     let modelOverride: string | undefined
     let engine: ProviderId | undefined
 
     // "review sonnet: topic" — parseTemplateTopic sees "review sonnet" as candidate, misses it.
     // Fall back: split prefix on space to find "template model: topic".
-    if (!parsed) {
+    if (!parsed && !picked?.typed) {
       const colonIdx = topic.indexOf(':')
       if (colonIdx > 0) {
         const prefix = topic.slice(0, colonIdx).trim().toLowerCase()
@@ -83,12 +101,15 @@ export async function runHomeSpawnAction(topic: string, userId: string): Promise
     if (!cleanTopic.trim()) {
       const hint = parsed?.templateName ?? 'review'
       void gateway.send(userId, `_Need a topic — e.g. \`${hint}: describe the task\`_`).catch(() => {})
-      return
+      return { error: 'a session needs a topic' }
     }
 
     const spawnOpts = {
       ...(parsed && buildTemplateSpawnOpts(parsed.templateName, parsed.template, modelOverride)),
       ...(engine && { engine }),
+      // A typed `spawn` form's, as chat passes them.
+      ...(picked?.model && { model: picked.model }),
+      ...(picked?.engine && { engine: picked.engine }),
       initiator: userId,
     }
 
@@ -124,9 +145,11 @@ export async function runHomeSpawnAction(topic: string, userId: string): Promise
     process.stderr.write(`daemon: home:spawn created session ${result.name}${parsed ? ` (template: ${parsed.templateName})` : ''}\n`)
     refreshDashboardNow()
     debouncedRefreshListDisplay()
+    return { threadId: result.threadId }
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err)
     process.stderr.write(`daemon: home:spawn failed: ${errMsg}\n`)
     void gateway.send(userId, `_Spawn failed: ${errMsg}_`).catch(() => {})
+    return { error: errMsg }
   }
 }

@@ -257,25 +257,27 @@ export type RecoveryAnchor = Pick<InboundMessage, 'id' | 'channelId' | 'isThread
 const byHand = (threadId: string) => ({ backoffKey: targetKeyForThread(threadId), ignoreBackoff: true })
 
 // A person typing resume or respawn twice gets told, not queued behind the first (which may take 30s).
-async function oneRecoveryPerThread(msg: RecoveryAnchor, run: () => Promise<void>): Promise<void> {
+async function oneRecoveryPerThread<T>(msg: RecoveryAnchor, run: () => Promise<T>): Promise<T | string> {
   const threadId = msg.effectiveThreadId ?? msg.channelId
   if (threadLockHeld(threadId)) {
     await safeSend(msg.channelId, `⏳ A recovery of this thread is already in progress.`, { replyTo: msg.id })
-    return
+    return 'a recovery of its thread is already in progress'
   }
-  await withThreadLock(threadId, run)
+  return withThreadLock(threadId, run)
 }
 
-// `resume <claudeSessionId>` reattaches an earlier conversation from this thread's
-// history instead of the latest one (e.g. after an unwanted handoff).
-export async function handleResumeIntercept(msg: RecoveryAnchor, claudeSessionIdArg?: string): Promise<void> {
-  await oneRecoveryPerThread(msg, () => resumeThread(msg, claudeSessionIdArg))
+/**
+ * `resume <claudeSessionId>` reattaches an earlier conversation from this thread's history instead of the latest one (e.g. after an
+ * unwanted handoff). Resolves to why nothing was resumed, or nothing, for a caller that is not reading the thread.
+ */
+export async function handleResumeIntercept(msg: RecoveryAnchor, claudeSessionIdArg?: string): Promise<string | undefined> {
+  return oneRecoveryPerThread(msg, () => resumeThread(msg, claudeSessionIdArg))
 }
 
-async function resumeThread(msg: RecoveryAnchor, claudeSessionIdArg?: string): Promise<void> {
+async function resumeThread(msg: RecoveryAnchor, claudeSessionIdArg?: string): Promise<string | undefined> {
   if (!msg.isThread) {
     await reportError(msg.channelId, msg.id, 'resume', 'must be used in a thread')
-    return
+    return 'it has no thread'
   }
 
   const threadId = msg.effectiveThreadId ?? msg.channelId
@@ -283,7 +285,7 @@ async function resumeThread(msg: RecoveryAnchor, claudeSessionIdArg?: string): P
 
   if (!thread) {
     await reportError(msg.channelId, msg.id, 'resume', 'no session found in this thread', 'Use `respawn` to start a fresh session that reads this thread.')
-    return
+    return 'no session found in its thread'
   }
 
   let orphan: { info: SessionInfo; reason: string } | undefined
@@ -306,7 +308,7 @@ async function resumeThread(msg: RecoveryAnchor, claudeSessionIdArg?: string): P
           ? `Session **${liveInfo.tmuxName}** is starting, but waiting on a dialog — answer it in its pane (\`tmux attach -t ${liveInfo.tmuxName}\`) and it connects on its own.`
           : `Session **${liveInfo.tmuxName}** is already running.${surfaceReady ? '' : ' Its interactive surface is unavailable; the server is alive and may still be reconnecting.'}`
         await safeSend(msg.channelId, note, { replyTo: msg.id })
-        return
+        return note
       }
       // Orphaned: the process is up but unreachable. The revive tears it down (worktree kept) after taking what it
       // carries, so the cascade can reattach to its conversation.
@@ -320,7 +322,7 @@ async function resumeThread(msg: RecoveryAnchor, claudeSessionIdArg?: string): P
   const entry = claudeSessionIdArg ? thread.sessionHistory.findLast(e => e.claudeSessionId === claudeSessionIdArg) : undefined
   if (claudeSessionIdArg && !entry) {
     await reportError(msg.channelId, msg.id, 'resume', `no session \`${claudeSessionIdArg}\` in this thread's history`)
-    return
+    return 'no such session in its history'
   }
 
   void gateway.react(msg.channelId, msg.id, '⏯️').catch(() => {})
@@ -339,8 +341,11 @@ async function resumeThread(msg: RecoveryAnchor, claudeSessionIdArg?: string): P
     await announceRecovery(msg, result, thread, method, emoji, outcome.lastTmuxName)
   } else if (outcome.busy) {
     await safeSend(msg.channelId, `⏳ A resume of this session is already in progress.`, { replyTo: msg.id })
+    return 'a resume of it is already in progress'
   } else {
-    await reportError(msg.channelId, msg.id, 'resume', outcome.worktree ? outcome.reason : 'all recovery methods failed')
+    const why = outcome.worktree ? outcome.reason : 'all recovery methods failed'
+    await reportError(msg.channelId, msg.id, 'resume', why)
+    return why
   }
 }
 

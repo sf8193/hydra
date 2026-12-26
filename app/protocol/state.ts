@@ -99,6 +99,8 @@ export type ProtocolRun = StatusLineState & {
   stayInThread?: string[]
   statusHistory: string[]
   summary?: string
+  /** What hydra posted for the run, on web (run-posts.ts). */
+  posts?: import('../../sessions/run-store.js').RunPost[]
 }
 
 export type ProtocolChildRecord = ProtocolChildSpawnMetadata & {

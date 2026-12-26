@@ -2,7 +2,7 @@ import { afterAll, beforeEach, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { agyContextTokens, agyState, agyStateDir, agyStateFile, agyTurn } from '../../engines/agy-session.js'
+import { agyContextTokens, agyError, agyState, agyStateDir, agyStateFile, agyTurn } from '../../engines/agy-session.js'
 
 // A transcript as agy writes it (the shape of a real one: a user input, a tool call, its result, the answer).
 const at = (s: number) => new Date(Date.UTC(2026, 10, 21, 4, 55, s)).toISOString().replace('.000Z', 'Z')
@@ -86,4 +86,12 @@ test('context is the last model call\'s input plus what came from cache', () => 
 
 test('no word from agy yet reads as no state', () => {
   expect(agyState('nobody')).toBeNull()
+})
+
+// Guards: a wrong date for the quota's return, or another error called a usage limit. The text is agy's, from its log.
+test('reads the quota error\'s time left from when it came, and quotes any other error', () => {
+  const at = Date.parse('2026-12-26T15:44:36Z')
+  expect(agyError('RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 158h3m14s.', at)).toEqual({ usageOf: 'Antigravity', resetsAt: '2027-01-02T05:47:50.000Z' })
+  expect(agyError('Individual quota reached.', at)).toEqual({ usageOf: 'Antigravity' })
+  expect(agyError('model not found\nstack', at)).toEqual({ words: 'model not found' })
 })

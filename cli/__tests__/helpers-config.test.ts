@@ -1,6 +1,6 @@
 import { test, expect, describe, beforeAll, beforeEach, afterEach } from 'bun:test'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, existsSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { tmpdir, homedir } from 'node:os'
 import { resolveConfig, defaultPlatform, pickSocket, sourceStateDirEnv, buildDaemonEnvs, printResponse, byteModel } from '../helpers.js'
 import type { CLIResponseView } from '../../shared/cli-protocol.js'
@@ -330,7 +330,7 @@ describe('defaultPlatform: which platform a command without one targets', () => 
   })
 
   test('a CHAT_PLATFORM that is not discord or slack is refused, not turned into a state dir', () => {
-    for (const v of ['github', 'foo', '../x']) expect(() => defaultPlatform(v, channels)).toThrow(`CHAT_PLATFORM must be discord or slack, not "${v}"`)
+    for (const v of ['github', 'foo', '../x']) expect(() => defaultPlatform(v, channels)).toThrow(`CHAT_PLATFORM must be one of discord, slack, web, not "${v}"`)
   })
 
   test('a directory that is not a platform is no state dir', () => {
@@ -370,10 +370,20 @@ describe('pickSocket: which daemon a command talks to', () => {
     for (const v of [undefined, ' ']) expect(() => pickSocket(both, undefined, v)).toThrow(/multiple daemons found: discord, slack\nset CHAT_PLATFORM, or use --daemon/)
   })
 
+  // Guards: a scheduled `hydra deliver` losing its message because a web hydra was started beside the one it always reached.
+  test('a web daemon beside another is meant only by its name', () => {
+    const beside = { discord: '/d.sock', web: '/w.sock' }
+    expect(pickSocket(beside, undefined, undefined)).toBe('/d.sock')
+    expect(pickSocket(beside, undefined, 'web')).toBe('/w.sock')
+    expect(pickSocket(beside, 'web', undefined)).toBe('/w.sock')
+    expect(pickSocket({ web: '/w.sock' }, undefined, undefined)).toBe('/w.sock')
+    expect(() => pickSocket({ ...both, web: '/w.sock' }, undefined, undefined)).toThrow('multiple daemons found')
+  })
+
   test('CHAT_PLATFORM naming no running daemon, or not a platform, is refused', () => {
     expect(() => pickSocket({ ...both, extra: '/e.sock' }, undefined, 'discord')).not.toThrow()
     expect(() => pickSocket({ slack: '/s.sock', other: '/o.sock' }, undefined, 'discord')).toThrow('daemon "discord" not found\ndiscovered: slack, other')
-    expect(() => pickSocket(both, undefined, 'github')).toThrow('CHAT_PLATFORM must be discord or slack, not "github"')
+    expect(() => pickSocket(both, undefined, 'github')).toThrow('CHAT_PLATFORM must be one of discord, slack, web, not "github"')
   })
 })
 
@@ -463,4 +473,9 @@ test('`hydra conversations` without --json prints the lines and health as before
   }
   expect(print(false)).toBe(JSON.stringify(view, null, 2))
   expect(JSON.parse(print(true)).data.entries).toEqual(entries)
+})
+
+// Guards: a hydra without the web platform, beside a web one, finds two daemons in channels and refuses every plain command.
+test('the web state dir is outside the folder other checkouts search for daemons', () => {
+  expect(platformStateDir('web').startsWith(dirname(platformStateDir('discord')))).toBe(false)
 })

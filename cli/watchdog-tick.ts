@@ -8,6 +8,7 @@ import { tmuxPanePid } from './helpers.js'
 import { BOOT_STEP_FILE, SPIN_CPU_PERCENT } from '../shared/constants.js'
 import { FROZEN_BACKOFF_AFTER, RESTART_BACKOFF_S, restartDue, type RestartKind } from './watchdog-restarts.js'
 import { captureFreeze, freezeAlertText, noteBeating, noteFreeze, readBootStep, recoveredText, type Probes } from './watchdog-freeze.js'
+import { gatewaySetupOf } from '../gateways/setup.js'
 
 export type DaemonProbe = {
   tmuxExists(): boolean
@@ -67,9 +68,11 @@ export function reachable(url: string, timeoutS = 5): boolean {
   return !NO_CONNECTION.has(r.status ?? 0)
 }
 
-/** The platform's API answers. While it doesn't, a stale heartbeat or a busy reconnecting daemon is the network's doing, and a restart may not help. */
-export const networkUp = (platform: string): boolean =>
-  reachable(platform === 'slack' ? 'https://slack.com/api/api.test' : 'https://discord.com/api/v10/gateway')
+/** The platform's API answers, where it has one. While it doesn't, a stale heartbeat or a busy reconnecting daemon is the network's doing, and a restart may not help. */
+export const networkUp = (platform: string): boolean => {
+  const url = gatewaySetupOf(platform).healthUrl
+  return url === undefined || reachable(url)
+}
 
 const HOLD_FILE = 'network-hold.json'
 /**

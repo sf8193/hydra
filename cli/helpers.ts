@@ -18,6 +18,7 @@ import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
 import { permissionGapLine, type PermissionGap } from '../shared/permission-gaps.js'
 import { macosGateIssue } from '../config/server-sandbox.js'
 import { nowDate, nowMs } from '../shared/clock.js'
+import { GATEWAY_PLATFORMS, gatewayProfile, isChatPlatform, type ChatPlatform } from '../shared/gateways/index.js'
 
 // ---------------------------------------------------------------------------
 // Config resolution (replaces env-setup.sh)
@@ -68,18 +69,17 @@ export function sourceStateDirEnv(stateDir: string, hydraDir: string): { configD
   }
 }
 
-/** CHAT_PLATFORM's value: undefined when unset or blank; throws on anything but discord or slack. */
-export function chatPlatformOf(value: string | undefined): 'discord' | 'slack' | undefined {
+/** CHAT_PLATFORM's value: undefined when unset or blank; throws on anything but a chat platform. */
+export function chatPlatformOf(value: string | undefined): ChatPlatform | undefined {
   const named = value?.trim()
   if (!named) return undefined
-  if (named !== 'discord' && named !== 'slack') throw new Error(`CHAT_PLATFORM must be discord or slack, not "${named}"`)
+  if (!isChatPlatform(named)) throw new Error(`CHAT_PLATFORM must be one of ${GATEWAY_PLATFORMS.join(', ')}, not "${named}"`)
   return named
 }
 
 /**
- * The platform for a command that was given none: CHAT_PLATFORM (discord or slack, as the daemon's gateway runs); else the one platform
- * state dir there is; else discord. Throws, with the words to print, on a CHAT_PLATFORM that is neither, and on several state dirs with
- * no CHAT_PLATFORM to choose. Not "explicit" to the caller: HYDRA_STATE_DIR keeps beating the platform's default dir.
+ * The platform for a command that was given none: CHAT_PLATFORM; else the one platform state dir there is; else discord.
+ * Throws, with the words to print, on a CHAT_PLATFORM that names none, and on several state dirs with no CHAT_PLATFORM to choose. Not "explicit" to the caller: HYDRA_STATE_DIR keeps beating the platform's default dir.
  */
 export function defaultPlatform(chatPlatform: string | undefined, channelsDir: string): string {
   const named = chatPlatformOf(chatPlatform)
@@ -87,12 +87,12 @@ export function defaultPlatform(chatPlatform: string | undefined, channelsDir: s
   let dirs: string[] = []
   try {
     dirs = readdirSync(channelsDir).filter(d => {
-      if (d !== 'discord' && d !== 'slack') return false
+      if (!isChatPlatform(d)) return false
       try { return statSync(join(channelsDir, d)).isDirectory() } catch { return false }
     })
   } catch {}
   if (dirs.length === 1) return dirs[0]
-  if (dirs.length > 1) throw new Error(`CHAT_PLATFORM not set and ${dirs.length} platform state dirs exist\nset CHAT_PLATFORM (discord or slack), or pass --state-dir <dir>`)
+  if (dirs.length > 1) throw new Error(`CHAT_PLATFORM not set and ${dirs.length} platform state dirs exist\nset CHAT_PLATFORM (${GATEWAY_PLATFORMS.join(', ')}), or pass --state-dir <dir>`)
   return 'discord'
 }
 
@@ -400,24 +400,21 @@ export function probeDaemonHealth(sockPath: string, timeoutMs = 5000): Promise<{
 
 export function discoverSockets(): Record<string, string> {
   const channelsDir = join(homedir(), '.claude', 'channels')
+  let names: string[] = []
+  try { names = readdirSync(channelsDir) } catch {}
+  const dirs = new Map([...names.map(n => [n, join(channelsDir, n)] as const), ...GATEWAY_PLATFORMS.map(p => [p, platformStateDir(p)] as const)])
   const found: Record<string, string> = {}
-  try {
-    for (const name of readdirSync(channelsDir)) {
-      const sockPath = join(channelsDir, name, 'daemon.sock')
-      try {
-        if (existsSync(sockPath) && statSync(sockPath).isSocket()) {
-          found[name] = sockPath
-        }
-      } catch {}
-    }
-  } catch {}
+  for (const [name, dir] of dirs) {
+    const sockPath = join(dir, 'daemon.sock')
+    try { if (statSync(sockPath).isSocket()) found[name] = sockPath } catch {}
+  }
   return found
 }
 
 /**
  * The daemon socket a command talks to: the one `--daemon` names; else the only one; else, with several, the one CHAT_PLATFORM names
- * (`defaultPlatform` reads the variable first; here a lone daemon is the only thing a command can reach, so it wins). Throws, with the words
- * to print, when none is chosen. A daemon is found by its state dir's name, so CHAT_PLATFORM names only a discord or slack one.
+ * (`defaultPlatform` reads the variable first; here a lone daemon is the only thing a command can reach, so it wins); else the only one not
+ * `besideAnother`. Throws, with the words to print, when none is chosen. A daemon is found by its state dir's name, so CHAT_PLATFORM names only one called after its platform.
  */
 export function pickSocket(discovered: Record<string, string>, daemonName: string | undefined, chatPlatform: string | undefined): string {
   const keys = Object.keys(discovered)
@@ -435,6 +432,8 @@ export function pickSocket(discovered: Record<string, string>, daemonName: strin
     if (discovered[platform]) return discovered[platform]
     throw missing(platform)
   }
+  const meant = keys.filter(k => !(isChatPlatform(k) && gatewayProfile(k).besideAnother))
+  if (meant.length === 1) return discovered[meant[0]]
   throw new Error(`multiple daemons found: ${keys.join(', ')}\nset CHAT_PLATFORM, or use --daemon <name> to select one`)
 }
 
@@ -697,12 +696,11 @@ export function buildDaemonEnvs(cfg: HydraConfig, bun: { path: string; fallback?
 // The pinned bun
 // ---------------------------------------------------------------------------
 
+/** PATH with `bun`'s directory first. Each directory once: a restart asked for in chat passes the daemon's own PATH on, and `bun run` adds to it at every start. */
 export function pathWithBun(bun: string): string {
   const path = process.env.PATH ?? ''
   if (!bun.includes('/')) return path
-  const dir = dirname(bun)
-  if (process.platform !== 'linux') return `${dir}:${path}`
-  return [dir, ...path.split(':').filter(d => d !== dir)].join(':')
+  return [...new Set([dirname(bun), ...path.split(':')])].join(':')
 }
 
 /** The bun version .tool-versions pins: the one file asdf, CI (setup-bun) and scripts/test.sh all read. */
@@ -790,7 +788,7 @@ export function slackHealthLines(s: SlackHealthView): string[] {
 }
 
 /** The chat platform a state dir belongs to: the one named, else the one the dir is called, else what the caller resolved (`cfg.platform`), else CHAT_PLATFORM. */
-export function statePlatform(stateDir: string, explicit?: string, resolved?: string): 'discord' | 'slack' {
-  const named = ['discord', 'slack'].includes(basename(stateDir)) ? basename(stateDir) : undefined
-  return (explicit ?? named ?? resolved ?? process.env.CHAT_PLATFORM) === 'slack' ? 'slack' : 'discord'
+export function statePlatform(stateDir: string, explicit?: string, resolved?: string): ChatPlatform {
+  const platform = explicit ?? (isChatPlatform(basename(stateDir)) ? basename(stateDir) : resolved ?? process.env.CHAT_PLATFORM ?? '')
+  return isChatPlatform(platform) ? platform : 'discord'
 }

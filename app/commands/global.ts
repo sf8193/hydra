@@ -1,7 +1,9 @@
+import { helpText } from '../../shared/chat-help.js'
 import { readFileSync, writeFileSync, unlinkSync, existsSync } from 'fs'
 import { join } from 'path'
 import { execFile, execSync } from 'child_process'
 import { homedir } from 'os'
+import { gatewayProfile } from '../../shared/gateways/index.js'
 import { gateway, STATE_DIR, PLATFORM } from '../../infra/config.js'
 import { registry } from '../../sessions/registry.js'
 import { emojiOfName } from '../../sessions/anchor-state.js'
@@ -175,18 +177,29 @@ export async function handleKillIntercept(msg: InboundMessage, name: string): Pr
   debouncedRefreshListDisplay()
 }
 
+const HYDRA_CLI = join(import.meta.dir, '..', '..', 'cli', 'hydra.ts')
+
+/** This daemon's environment, on the standard tool PATH, or its own where that may name another `hydra` (GatewayProfile.besideAnother). */
+const restartEnv = (): NodeJS.ProcessEnv => gatewayProfile(PLATFORM).besideAnother ? process.env
+  : { ...process.env, PATH: `${homedir()}/.asdf/shims:${homedir()}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin` }
+
+/**
+ * Why a restart would be refused, or undefined. The background `hydra restart` would say so only to /dev/null, so the build on disk
+ * is asked first (a daemon that was running before a pull has the old build's checks in memory), without blocking while `bun` starts.
+ */
+export const restartRefusal = (force = false): Promise<string | undefined> => new Promise(resolve => {
+  execFile('bun', [HYDRA_CLI, 'restart', PLATFORM, '--dry-run', ...(force ? ['--force'] : [])], { timeout: 30_000, env: restartEnv() },
+    (err, _out, stderr) => resolve(err ? (String(stderr).trim() || err.message).slice(0, 1500) : undefined))
+})
+
+/** Starts `hydra restart` on its own, so it outlives this daemon. Throws when it could not be started. */
+export function restartInBackground(flags = ''): void {
+  execSync(`nohup bun "${HYDRA_CLI}" restart ${PLATFORM}${flags} > /dev/null 2>&1 &`, { stdio: 'pipe', timeout: 10_000, killSignal: 'SIGKILL', shell: '/bin/bash', env: restartEnv() })
+}
+
 export async function handleRestartIntercept(msg: InboundMessage): Promise<void> {
-  // The background `hydra restart` below would refuse and say so only to /dev/null. Ask the build on disk first (a daemon that was
-  // running before a pull has the old build's checks in memory), without blocking the gateway while `bun` starts.
-  // `restart +force` goes on past runs in progress, which `hydra restart` otherwise names and refuses (cli/lifecycle.ts).
-  const hydraCli = join(import.meta.dir, '..', '..', 'cli', 'hydra.ts')
   const force = /\+force\b/.test(msg.content)
-  const dryRun = await new Promise<string | undefined>(resolve => {
-    execFile('bun', [hydraCli, 'restart', PLATFORM, '--dry-run', ...(force ? ['--force'] : [])], {
-      timeout: 30_000,
-      env: { ...process.env, PATH: `${homedir()}/.asdf/shims:${homedir()}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin` },
-    }, (err, _out, stderr) => resolve(err ? (String(stderr).trim() || err.message).slice(0, 1500) : undefined))
-  })
+  const dryRun = await restartRefusal(force)
   if (dryRun !== undefined) {
     await safeSend(msg.channelId, `❌ Not restarting: ${dryRun}\nThe running daemon is left as it is.`, { replyTo: msg.id })
     return
@@ -197,7 +210,6 @@ export async function handleRestartIntercept(msg: InboundMessage): Promise<void>
   const activeRuns = getActiveRuns().length
   const cancelNote = activeRuns > 0 ? ` (${activeRuns} run${activeRuns > 1 ? 's' : ''} in progress, taken up again after the restart)` : ''
 
-  const hydraTs = join(import.meta.dir, '..', '..', 'cli', 'hydra.ts')
   const fast = /\+fast\b/.test(msg.content)
   const fastFlag = `${fast ? ' --fast' : ''}${force ? ' --force' : ''}`
   const modeNote = fast ? '' : ' (validating)'
@@ -210,13 +222,7 @@ export async function handleRestartIntercept(msg: InboundMessage): Promise<void>
 
   let restartFailed = false
   try {
-    execSync(`nohup bun "${hydraTs}" restart ${PLATFORM}${fastFlag} > /dev/null 2>&1 &`, {
-      stdio: 'pipe',
-      timeout: 10_000,
-      killSignal: 'SIGKILL',
-      shell: '/bin/bash',
-      env: { ...process.env, PATH: `${homedir()}/.asdf/shims:${homedir()}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin` },
-    })
+    restartInBackground(fastFlag)
   } catch (err) {
     restartFailed = true
     const errMsg = err instanceof Error ? err.message : String(err)
@@ -251,54 +257,6 @@ export async function handleReconnectIntercept(msg: InboundMessage): Promise<voi
 
 export async function handleCommandsIntercept(msg: InboundMessage): Promise<void> {
   void gateway.react(msg.channelId, msg.id, '📋').catch(() => {})
-  const text = [
-    '**Help / Commands**',
-    '',
-    '**Channel** (work anywhere):',
-    '• 🚀 `spawn: <topic>` — new session in its own thread',
-    '• 🚀 `spawn <model>: <topic>` — spawn with model (sonnet, haiku, fable, fable-5-1, fable-5-2, etc)',
-    '• 🚀 `spawn-wt: <repo> <topic>` — spawn in a git worktree',
-    '• 🎯 `review:` / `fix:` — templated session (`<template> <model>: topic`) · 📋 `templates`',
-    '• 📊 `list sessions` — show all running sessions',
-    '• 📜 `history` — show completed session history',
-    '• ☠️ `kill session: <name>` — terminate a named session',
-    '',
-    '**Thread** (inside a session thread):',
-    '• ⌨️ `keys <text>` — type text + Enter into the session (CC slash commands, etc.)',
-    '• ⚡ `! <message>` — interrupt current work, then deliver',
-    '• 🤝 `handoff [model][: note]` — hand off to a fresh session with optional model/note (also works in main)',
-    '• 🍴 `fork` / `fork: <focus>` / `fork <model>: <focus>` — fork with optional model override',
-    '• 🍽️ `forks` — list forks from this thread · `fork-e` — a fork that ends when idle',
-    '• ☠️ `kill` — kill this session',
-    '• 🧨 `kill!` / `kill --cascade` — kill this session (same as `kill`)',
-    '• 💀 `destroy` — permanently delete this thread + anchor (Discord only)',
-    '• 💀 `kill +d` / `kill +destroy` — kill this session, then delete the thread',
-    '• 👂 `listen` / 🔇 `unlisten` — hear every message / only tags, replies and messages starting with its name',
-    '• ⏸️ `pause` / ▶️ `unpause` — mark as paused (messages still arrive; `keys` is blocked)',
-    '• ✅ `allow` / `deny` — answer this session\'s newest permission prompt (or press its buttons) · `approve` / `reject` a plan',
-    '• 📸 `peek` / `peek <name>` — screenshot the tmux pane',
-    '• 📈 `usage` — context %, messages, runtime',
-    '',
-    '**Multi-agent** (thread):',
-    '• 🔨 `build [N] [model:] [task]` — implement + review cycle',
-    '• ⚔️ `review [N] [model:] [+mods] [topic]` — verdict-driven review, up to N rounds (default/max 20)',
-    '   ↳ private lenses are automatic (including `/ponytail review`); force: `+readability`/`+r` · `+security`/`+s` · `+ponytail`; opt out: `+no-ponytail`/`+np` · `+no-lenses`/`+nl`; `+subagent` skips the critic · `+no-fallback` cancels on critic death · `+owner-prompted`/`+op` the owner first posts its reading, with the reviewer\'s prompt attached (reply to change it, `approve`, `cancel`, or it starts in 5 min) · `+owner-prompted!`/`+op!` the owner posts the same, but the review starts as soon as it is posted: no wait, nothing to answer',
-    '• 🔬 `spike [topic]` — single-agent deep investigation (checkpoints → decide done → report)',
-    '• 🧭 `delegate [N] [model:] [task]` — this session plans steps, a builder does each, it checks and commits (`delegate!`: one builder, no steps)',
-    '• 🚫 `kill build` / `kill review` / `kill spike` / `kill delegate`',
-    '',
-    '**Recovery** (thread, or channel for `recover`):',
-    '• ⏯️ `resume` — reconnect with full context (--resume)',
-    '• 🔁 `respawn` — fresh session, reads thread history',
-    '• 🔮 `recover [name]` — revive dead sessions from a crash (`recover idle`: those boot recovery left dead as idle)',
-    '',
-    '**PR watching** (thread):',
-    '• 👁️ `watch [pr-url]` — auto-detect or specify PR to watch (`+green` also posts when CI goes green)',
-    '• 🙈 `unwatch <pr-url>` · 📡 `watches` — list watched PRs' + (decisionsEnabled() ? ' · 🧭 `decisions` — list decisions waiting on you' : ''),
-    '',
-    '**Daemon:**',
-    '• 💚 `health` · 🧩 `protocols` · 🔌 `reconnect` · 🔄 `restart`',
-    '• 📋 `help` / `commands` — this list; by goal: docs/commands.md',
-  ].join('\n')
+  const text = helpText(decisionsEnabled())
   await safeSend(msg.channelId, text, { replyTo: msg.id })
 }

@@ -29,12 +29,14 @@
 // A session spawned or forked by another owes it a report (send_to_thread, type result or question): from its
 // spawn prompt, and again from each question or result the parent sends it. A turn that ends without one relays
 // the session's last message to the parent session and posts one line in the session's thread.
+import { relayed } from '../shared/relayed.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { type Occupancy } from '../sessions/occupancy.js'
 import { writeFileSync, unlinkSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { transport } from '../sessions/bridge-transport.js'
+import { resolveEngine } from '../sessions/engine-instances.js'
 import { registry } from '../sessions/registry.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import { gateway } from '../infra/config.js'
@@ -302,7 +304,7 @@ export function handleSilenceEvent(tmuxName: string, now: number = nowMs(), only
     process.stderr.write(`daemon: reply guard: ${name} silent on message ${p.messageId} in ${p.chatId}, escalating\n`)
     // Into the session's own thread, the escalation tells the operator: it waits on them until they write or the session replies.
     if (info && markAttention(info, p.chatId, now)) deps.persist?.()
-    void escalateWithCapture(name, p.chatId, p.user, p.messageId, mins, outcome)
+    void escalateWithCapture(name, p.chatId, p.user, p.messageId, mins, outcome, !!info && !!resolveEngine(info.engine).chat)
     pending.delete(key)
     silenceFirstSeenAt.delete(key)
     acted++
@@ -408,7 +410,7 @@ async function capturePaneScreenshot(tmuxName: string): Promise<string | null> {
 
 async function escalateWithCapture(
   tmuxName: string, chatId: string, user: string, messageId: string, mins: number,
-  outcome?: TurnOutcome,
+  outcome?: TurnOutcome, logged?: boolean,   // whether hydra reads this engine's chats from its logs
 ): Promise<void> {
   const why = deps.blockedReason?.(tmuxName)
   const header = why
@@ -428,7 +430,7 @@ async function escalateWithCapture(
   const lastText = outcome?.answer() ?? null
   if (lastText && lastText.trim()) {
     try {
-      await deps.safeSend(chatId, `⚠️ **${tmuxName}** has been silent for ~${mins}m on a message from ${user}. It answered in-transcript only — relaying its last response:\n\n${lastText}`)
+      await deps.safeSend(chatId, `⚠️ **${tmuxName}** has been silent for ~${mins}m on a message from ${user}. It answered in-transcript only — relaying its last response:\n\n${lastText}`, logged ? { author: 'in-log' } : undefined)
       return
     } catch (err) {
       process.stderr.write(`daemon: reply guard escalation transcript-text send failed: ${err}\n`)
@@ -691,7 +693,7 @@ export function parentNotice(worker: string, relay: Relay, heldMin?: number): st
     ? 'ended its turn without send_to_thread to you'
     : `ended its turn ~${heldMin} min ago without send_to_thread to you and is still waiting on its own background work`
   if (relay.kind === 'no text') return `[hydra] ${worker} ${ended}, and left no text. peek_session(name="${worker}") shows it.`
-  return `[last message from ${worker}, relayed by hydra: it ${ended}, so it may not be finished] ${boundReport(relay.text, 'relayed message')}\n\nTo answer it: send_to_thread(target="${worker}").`
+  return relayed(worker, ended, boundReport(relay.text, 'relayed message'))
 }
 
 // The parent's own reply guard does not arm on it: it is not routed through notePendingReply, and a queued copy re-armed at

@@ -1,0 +1,128 @@
+// Who has spoken in a web thread: the sessions its history names, each under every conversation it has had, and main. Also the task the
+// thread was started with, which no session's log holds as a message.
+
+import { getActiveProtocolBadge } from '../sessions/anchor-state.js'
+import { conversationsOf, visitorsOf } from '../infra/conversations.js'
+import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
+import { occupied } from '../sessions/occupancy.js'
+import { heldFor } from '../sessions/relaunch-hold.js'
+import { occupancy } from '../sessions/session-reachability.js'
+import { operatorIds } from '../sessions/access.js'
+import { resolveEngine } from '../sessions/engine-instances.js'
+import { mainTmux } from '../sessions/main.js'
+import { registry, threadRegistry } from '../sessions/registry.js'
+import { routeThreadId } from '../sessions/thread-route.js'
+import type { ChatMessage } from '../shared/chat-entry.js'
+import type { BoardSession, HomeBoard } from '../shared/home-board.js'
+import { backoffRefusal } from './recovery.js'
+import { whoseThread } from './specialist-thread.js'
+import type { ChatRecord } from './web-chat.js'
+
+/** Every conversation of a session that is running (`tmuxName`) or has ended (no `tmuxName`: its name may be another's by now). */
+function conversations(key: string, engine: ChatRecord['engine'], recorded: string | undefined, tmuxName?: string): string[] {
+  return conversationsOf(key, recorded, tmuxName === undefined ? undefined : resolveEngine(engine).conversationNow?.({ tmuxName }))
+}
+
+const mainConversations = (): string[] => conversations('main', 'claude', undefined, mainTmux())
+
+/**
+ * Whether writing in `thread` first has to bring its session back. `ended`: nobody is home, and writing starts the session again.
+ * `blocked`: a revive would be refused (running but not connected, or backing off), and writing says why. `live`: the message goes to
+ * the router as any other, which covers main's chat, a thread hydra never ran a session in, and the ones it holds messages for itself
+ * (a specialist's, or one being relaunched). The send route and the page's `ended` both ask here.
+ */
+export function chatState(thread: string): 'live' | 'ended' | 'blocked' {
+  if (thread === DEFAULT_SESSION_CHANNEL || !threadRegistry.get(thread)?.sessionHistory.length || heldFor({ threadId: thread }) || whoseThread(thread)) return 'live'
+  const state = occupancy(registry.get(registry.getByThread(thread) ?? ''))
+  if (state === 'orphaned') return 'blocked'
+  if (occupied(state)) return 'live'
+  return backoffRefusal(thread) ? 'blocked' : 'ended'
+}
+
+/** The sessions still waiting for their first connection, which the board calls disconnected. */
+export const startingSessions = (): string[] => [...registry.values()].filter(s => occupancy(s) === 'starting').map(s => s.sessionId)
+
+/** The chat of each session the board can name, by session id: the running ones, and the crashed ones it still asks about. */
+export const boardThreads = (): Record<string, string> => Object.fromEntries([
+  ...threadRegistry.unseenCrashes().map(c => [c.last.sessionId, c.thread.threadId]),
+  ...[...registry.values()].map(s => [s.sessionId, routeThreadId(s) ?? s.threadId]),
+])
+
+/** The board with what each session is on. Not on the shared one: Slack and Discord draw it again whenever it changes, and show no such line. */
+export function withInFlight(board: HomeBoard): HomeBoard {
+  const each = (s: BoardSession): BoardSession => {
+    const info = registry.get(s.sessionId)
+    const { inFlight, inFlightSeen } = info?.progress ?? {}
+    // A run's mark and round, which Discord wears on the thread's name.
+    const badge = info && getActiveProtocolBadge(info.threadId)
+    return { ...s, ...(badge && { description: `${badge} ${s.description}` }), ...(s.progress && inFlight && { progress: { ...s.progress, inFlight, ...(inFlightSeen !== undefined && { inFlightSeen }) } }), ...(s.children && { children: s.children.map(each) }) }
+  }
+  return { ...board, sessions: board.sessions.map(each) }
+}
+
+/** The sessions a message in their chat reaches: a guest, or a session with no thread of its own, writes into another's. */
+export const ownThreads = (): string[] => [
+  ...crashedSessions(),
+  ...[...registry.values()].filter(s => registry.getByThread(s.threadId) === s.sessionId && routeThreadId(s) === s.threadId).map(s => s.sessionId),
+]
+
+/** The crashed sessions Home still asks about, the only ones with no row that can be restarted. */
+export const crashedSessions = (): string[] => threadRegistry.unseenCrashes().map(c => c.last.sessionId)
+
+/** Notes what each running session's conversation is now. Run on a timer, so a /clear between two reads of a chat is not missed. */
+export function noteConversations(): void {
+  mainConversations()
+  for (const s of registry.values()) conversations(s.sessionId, s.engine, s.claudeSessionId, s.tmuxName)
+}
+
+/**
+ * The chats whose session has ended a turn since the last call with this `seen`. The first sight of a session only notes where it is, a first turn
+ * still under way too, so that turn's end is told. A turn's
+ * last words are in its log and in no send, so a page has to read again to have them.
+ */
+export function endedTurns(seen: Map<string, number>): string[] {
+  const running = [
+    { key: 'main', engine: 'claude' as const, tmuxName: mainTmux(), thread: DEFAULT_SESSION_CHANNEL },
+    ...[...registry.values()].map(s => ({ key: s.sessionId, engine: s.engine, tmuxName: s.tmuxName, thread: routeThreadId(s) ?? s.threadId })),
+  ]
+  return running.flatMap(({ key, engine, tmuxName, thread }) => {
+    const at = resolveEngine(engine).turnEndedAt?.({ tmuxName, sessionId: key })
+    const before = seen.get(key)
+    if (at === undefined) {
+      if (before === undefined) seen.set(key, 0)
+      return []
+    }
+    seen.set(key, at)
+    return before === undefined || before === at ? [] : [thread]
+  })
+}
+
+/** One record per conversation: only the last carries how the session ended. */
+function expand(record: ChatRecord, ids: string[]): ChatRecord[] {
+  const id = resolveEngine(record.engine).conversationField ?? 'claudeSessionId'
+  return ids.length ? ids.map((conversation, i) => ({ ...record, [id]: conversation, ...(i < ids.length - 1 && { endedAt: undefined, past: true as const }) })) : [record]
+}
+
+/**
+ * The sessions that may have spoken in a thread: its own, oldest first, then the visitors: main, which gets a message no session is
+ * there for and answers it there, and any session that replied in it. Main's own chat is main and its visitors.
+ */
+export function sessionsOf(thread: string): ChatRecord[] {
+  const main = expand({ sessionId: 'main', tmuxName: 'main', engine: 'claude', startedAt: 0, main: true }, mainConversations())
+  const others = visitorsOf(thread).flatMap(v => expand(
+    { sessionId: v.sessionId, tmuxName: v.tmuxName, engine: v.engine, startedAt: 0, visitor: true, codexHomeName: v.codexHomeName },
+    conversations(v.sessionId, v.engine, undefined, registry.get(v.sessionId)?.tmuxName)))
+  if (thread === DEFAULT_SESSION_CHANNEL) return [...main, ...others]
+  const own = (threadRegistry.get(thread)?.sessionHistory ?? []).flatMap(h =>
+    expand(h, conversations(h.sessionId, h.engine, h.claudeSessionId ?? h.codexThreadId, h.endedAt == null ? registry.get(h.sessionId)?.tmuxName : undefined)))
+  return [...own, ...main.map(r => ({ ...r, visitor: true as const })), ...others]
+}
+
+/** What the thread's first session was asked to do, as a message from whoever asked. A specialist's kickoff is nobody's words. */
+export function taskOf(thread: string): ChatMessage | undefined {
+  const meta = threadRegistry.get(thread)
+  const first = meta?.sessionHistory[0]
+  if (!first?.initiator || first.kickoffHash !== undefined || (first.originType !== 'spawn' && first.originType !== 'fork')) return undefined
+  const from: ChatMessage['from'] = operatorIds().includes(first.initiator) ? { who: 'operator' } : { who: 'other', name: first.initiator }
+  return { id: `task-${first.sessionId}`, at: new Date(first.startedAt).toISOString(), from, text: meta!.topic, files: [] }
+}

@@ -189,3 +189,20 @@ export function githubMcpPost(tool: string, args: Record<string, unknown>): Gith
     unlinked: /review/i.test(tool),
   }
 }
+
+/**
+ * The ticket a Linear MCP call on one issue came back with, for the web panel. Only what Linear answered, never the call's arguments.
+ * Assumed, as no real reply was seen: JSON text, the issue itself or under `issue`, with `url` (linear.app/…/issue/KEY-1/…), `title`,
+ * and its status as `status`, `state` or either one's `name`. Anything else is nothing.
+ */
+export function linearTicket(tool: string, output: string): { url: string; title: string; status?: string } | undefined {
+  // A gateway's names end in a hex suffix.
+  if (!/^mcp__.*linear.*_(?:get|create|update|save)_issue(?:__[0-9a-f]{4,})?$/i.test(tool)) return undefined
+  let said: unknown
+  try { said = JSON.parse(output) } catch { return undefined }
+  const issue = ((said as { issue?: unknown } | null)?.issue ?? said) as Record<string, unknown> | null
+  const { url, title, status, state } = issue ?? {}
+  if (typeof url !== 'string' || typeof title !== 'string' || !url.includes('/issue/')) return undefined
+  const name = [status, state].map(v => typeof v === 'string' ? v : (v as { name?: unknown } | null | undefined)?.name).find(v => typeof v === 'string')
+  return { url, title, ...(typeof name === 'string' && { status: name }) }
+}

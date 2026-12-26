@@ -9,13 +9,12 @@ import { randomUUID } from 'crypto'
 import { readFileSync } from 'fs'
 import { sendRequest } from './helpers.js'
 import { EX_TEMPFAIL } from '../shared/exit-codes.js'
+import { GATEWAY_PLATFORMS, isChatPlatform } from '../shared/gateways/index.js'
 
 /** Far above the largest progress hydra keeps (24 items, each field a few hundred characters): a bound on what a script can hand the daemon. */
 export const MAX_PROGRESS_BYTES = 256 * 1024
 
-const PLATFORMS = ['discord', 'slack']
-
-export const PROGRESS_USAGE = 'usage: hydra progress <discord|slack>   (one progress object as JSON on stdin: {"in_flight": "...", "next": "...", "needs_you": [], "holder": "me"}, as set_progress takes it)'
+export const PROGRESS_USAGE = `usage: hydra progress <${GATEWAY_PLATFORMS.join('|')}>   (one progress object as JSON on stdin: {"in_flight": "...", "next": "...", "needs_you": [], "holder": "me"}, as set_progress takes it)`
 
 /** What the confined launches' sandbox does to this command, said plainly: they cannot reach the daemon's socket, and nothing here widens that. */
 const CONFINED_WHY = 'this session is restricted or write-confined, so it cannot reach the daemon\'s socket; use the set_progress tool (or a reply\'s progress) instead'
@@ -40,7 +39,7 @@ export const progressIO: ProgressIO = { env: process.env, readStdin: () => readF
 /** `socket` throws when no daemon is there to talk to (it is down or restarting): that is the 75 below, not a refusal. */
 export async function progressCommand(args: string[], socket: () => string, io: ProgressIO = progressIO): Promise<number> {
   const [platform, ...extra] = args
-  if (!platform || extra.length || !PLATFORMS.includes(platform)) { console.error(PROGRESS_USAGE); return 1 }
+  if (!platform || extra.length || !isChatPlatform(platform)) { console.error(PROGRESS_USAGE); return 1 }
   const sessionId = io.env.HYDRA_SESSION_ID
   if (!sessionId || !io.env.HYDRA_SESSION_TOKEN) {
     console.error(`error: progress not changed: this is not a session's shell (HYDRA_SESSION_ID and HYDRA_SESSION_TOKEN are not both set). \`hydra progress\` sets the progress of the session that runs it`)

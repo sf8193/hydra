@@ -1,4 +1,4 @@
-import { DISCORD_GATEWAY_TOKEN_ENV, SLACK_GATEWAY_TOKEN_ENVS } from '../shared/constants.js'
+import { DISCORD_GATEWAY_TOKEN_ENV, HOME_NAME, isHydraName, SLACK_GATEWAY_TOKEN_ENVS } from '../shared/constants.js'
 import { ENV_NAME_RE, tokenVarRefusal } from '../shared/spawn-env.js'
 import { lineEmojiProblem } from '../shared/slack-lines.js'
 import { DEFAULT_SLACK_APP, SLACK_APP_DEFAULTS, SLACK_APP_ID_RE, parsePlace, type Connectors, type GateSettings, type Gateways, type HydraConfig, type LoadEnv, type SlackApp } from './types.js'
@@ -26,6 +26,18 @@ export function readSlack(doc: Table, r: Readers, env: LoadEnv) {
     return true
   }
   const gateways: Gateways = {}
+  let tailscaleLogin: string | undefined
+  let tailscaleDevices: string[] | undefined
+  let hydras: Record<string, string> | undefined
+  let pages: string[] | undefined
+  const WEB_KEYS = ['tailscale_login', 'tailscale_devices', 'hydras', 'pages'] as const
+  /** An address of another hydra, as a browser writes an origin; hydra lets it in or sends the page there, so only a machine of a Tailscale network. */
+  const tailnetOrigin = (v: string, path: string): string[] => {
+    const url = URL.parse(v)
+    if (url?.protocol === 'https:' && url.hostname.endsWith('.ts.net') && url.href === `${url.origin}/`) return [url.origin]
+    error(path, `"${v}" must be the https address of a machine on your Tailscale network, like https://mac.tail1234.ts.net`)
+    return []
+  }
   const GATE_KEYS = ['ack_reaction', 'off', 'listen', 'mention_patterns'] as const
   const gateSettings: NonNullable<HydraConfig['gateSettings']> = {}
   const gateSettingsOf = (t: Table, path: string): GateSettings | undefined => {
@@ -47,15 +59,35 @@ export function readSlack(doc: Table, r: Readers, env: LoadEnv) {
     if (claimEnv(v, join2(path, 'bot_token_env'))) gateways.discord = { botTokenEnv: v }
   }
   const gw = table(doc.gateways, 'gateways') ?? {}
-  unknownKeys(gw, ['discord', 'slack'], 'gateways')
+  unknownKeys(gw, ['discord', 'slack', 'web'], 'gateways')
   const gwDiscord = table(gw.discord, 'gateways.discord')
   if (gwDiscord) discordGateway(gwDiscord, 'gateways.discord')
-  const gwSlack = table(gw.slack, 'gateways.slack')
-  if (gwSlack) {
-    unknownKeys(gwSlack, GATE_KEYS, 'gateways.slack')
-    const settings = gateSettingsOf(gwSlack, 'gateways.slack')
-    if (settings) gateSettings.slack = settings
-    else error('gateways.slack', `sets nothing: it takes ${GATE_KEYS.join(', ')} (Slack's tokens stay in .env)`)
+  // Neither names a token here: Slack's stay in .env, and web has none.
+  for (const platform of ['slack', 'web'] as const) {
+    const path = `gateways.${platform}`
+    const t = table(gw[platform], path)
+    if (!t) continue
+    unknownKeys(t, platform === 'web' ? [...GATE_KEYS, ...WEB_KEYS] : GATE_KEYS, path)
+    const settings = gateSettingsOf(t, path)
+    if (platform === 'web') {
+      tailscaleLogin = str(t, 'tailscale_login', path)
+      tailscaleDevices = strList(t, 'tailscale_devices', path)
+      pages = strList(t, 'pages', path)?.flatMap((v, i) => tailnetOrigin(v, `${path}.pages[${i}]`))
+      const others = table(t.hydras, `${path}.hydras`)
+      if (others) {
+        hydras = {}
+        for (const name of Object.keys(others)) {
+          const at = `${path}.hydras.${name}`
+          // Drawn in the switch and in an alert's title, and part of an address.
+          if (!isHydraName(name)) { error(at, `a name is 1 to 20 letters, digits, spaces or dashes, and "${HOME_NAME}" is this hydra's own`); continue }
+          const [origin] = tailnetOrigin(str(others, name, `${path}.hydras`) ?? '', at)
+          if (origin && Object.values(hydras).includes(origin)) error(at, `${origin} is listed twice`)
+          else if (origin) hydras[name] = origin
+        }
+      }
+    }
+    if (settings) gateSettings[platform] = settings
+    else if (platform !== 'web' || !WEB_KEYS.some(k => t[k] !== undefined)) error(path, `sets nothing: it takes ${GATE_KEYS.join(', ')}${platform === 'slack' ? " (Slack's tokens stay in .env)" : ''}`)
   }
 
   const conns = table(doc.connectors, 'connectors') ?? {}
@@ -133,5 +165,5 @@ export function readSlack(doc: Table, r: Readers, env: LoadEnv) {
     if (first) error(`slack.apps.${app.id}.display_name`, `"${app.displayName}" is already the name of [slack.apps.${first}]: alerts and \`hydra health\` name an app by it, so each app needs its own`)
     else nameOwner.set(app.displayName.toLowerCase(), app.id)
   }
-  return { connectors, gateways, gateSettings, slackApps, slackLineEmoji, slackDeliverEdits, envOwner, routerAt }
+  return { tailscaleLogin, tailscaleDevices, hydras, pages, connectors, gateways, gateSettings, slackApps, slackLineEmoji, slackDeliverEdits, envOwner, routerAt }
 }

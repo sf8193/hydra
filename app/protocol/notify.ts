@@ -1,6 +1,6 @@
 import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
-import { safeSend } from '../../infra/util.js'
+import { runSend } from './run-posts.js'
 import { gateway } from '../../infra/config.js'
 import { emojiOfName, formatRoundBadge, formatStateLine, registerProtocolBadge } from '../../sessions/anchor-state.js'
 import { gatewayProfile, utcClock } from '../../shared/gateways/index.js'
@@ -71,15 +71,12 @@ export async function postStatusLine(run: ProtocolRun): Promise<void> {
   const text = line(gatewayProfile(gateway.platform).clockTime ?? utcClock)
   // The record keeps plain text: a platform's time markup means nothing in a transcript.
   run.statusHistory.push(line(utcClock))
-  const ids = await safeSend(run.threadId, text)
-  run.messageIds.push(...ids)
+  await runSend(run, text, { tracked: true })
 }
 
 /** A closing line: saved with the transcript; when it says what the run leaves open, it also stays in the thread. */
 async function postClosingLine(run: ProtocolRun, text: string, stays: boolean): Promise<void> {
-  const ids = await safeSend(run.threadId, formatStateLine(run.protocol.emoji, run.protocol.name, '⚒︎', text))
-  run.messageIds.push(...ids)
-  if (stays) (run.stayInThread ??= []).push(...ids)
+  await runSend(run, formatStateLine(run.protocol.emoji, run.protocol.name, '⚒︎', text), { tracked: true, stays })
 }
 
 /** The run's closing line, `concluded — N rounds`, with what the run leaves open (leftOpen) when it leaves anything. */

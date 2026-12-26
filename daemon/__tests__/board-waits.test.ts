@@ -4,12 +4,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setSystem
 import type { APIEmbed } from 'discord.js'
 import { parseProgress, recordProgress, storedParts } from '../../app/progress.js'
 import { handleCLIRequest } from '../../app/cli-handler.js'
+import { discord } from '../../shared/gateways/discord.js'
 import { bindDashboard, __test as dashboardTest } from '../../app/dashboard.js'
 import { effectiveTurnOf, itemsListed, lenderOf, lendersOf, liveNamesOf, overviewOf, turnOf } from '../../app/turn.js'
 import { notePendingReply, clearPendingReply } from '../../app/reply-guard.js'
 import { discordHomePages, onYouFits as discordFits } from '../../gateways/discord-home.js'
 import { slackHomeBlocks, onYouFits as slackFits } from '../../gateways/slack-home.js'
 import { on } from '../../infra/event-bus.js'
+import { markUserMessaged } from '../../infra/home-status.js'
 import { registry, type SessionInfo, type SessionProgress } from '../../sessions/registry.js'
 import { countDelivery } from '../../sessions/message-tally.js'
 import { deliverToAdapter, setDeliveryGate } from '../../sessions/bridge-transport.js'
@@ -246,6 +248,32 @@ describe('woken_at delivery chokepoint', () => {
       timerSpy.mockRestore()
       unsubDash()
       unsubEvent()
+    }
+  })
+
+  // Guards: a question of any kind staying on the board after its answer, until something else redraws it (up to 20 s).
+  test('the operator\'s answer redraws the board once, whatever waited on them, and a message that answers nothing does not', () => {
+    const progress = { inFlight: 'built', next: 'merge it?', needsYou: [] as string[], at: NOW - 1000 }
+    const cases: [string, Partial<SessionInfo>, number[]][] = [
+      ['turn', { progress: { ...progress, holder: 'you' } }, [2000]],
+      ['line', { progress: { ...progress, holder: 'me', needsYou: ['which one?'] } }, [2000]],
+      ['hydra-call', { attentionAt: NOW - 1000 }, [2000]],
+      ['nothing', { progress: { ...progress, holder: 'me' } }, []],
+    ]
+    let scheduled: number[] = []
+    discord.drawsChats = true
+    const unsubDash = bindDashboard()
+    const timerSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((_fn: unknown, ms?: number) => { scheduled.push(Number(ms)); return 0 }) as unknown as typeof setTimeout)
+    try {
+      for (const [name, waits, redraws] of cases) {
+        scheduled = []
+        markUserMessaged(mk(`bw-${name}`, `bw${name}`, { lastOperatorMessageAt: 0, ...waits }), true, NOW)
+        expect(scheduled, name).toEqual(redraws)
+      }
+    } finally {
+      timerSpy.mockRestore()
+      unsubDash()
+      delete discord.drawsChats
     }
   })
 })

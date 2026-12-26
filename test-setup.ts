@@ -23,8 +23,9 @@
 // debugging something, silently reproducing the exact bug this file exists to prevent. So this
 // is a hard guard, not just a convention: refuse to isolate to anything under ~/.claude/channels
 // (any platform, not just the current CHAT_PLATFORM), full stop, even if explicitly requested.
+import { plugin } from 'bun'
 import { execFileSync } from 'child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir, homedir } from 'os'
 import { join, resolve } from 'path'
 import { isUnder } from './infra/path-containment.js'
@@ -183,8 +184,18 @@ if (!explicit) {
 
 // Fixtures name threads 'thread-1' or '1'; the real shapes are tested where they are the point (isDiscordThreadId, isSlackThreadId).
 // What the guards exist to refuse is a session id or a name where a thread id belongs, so a uuid stays refused here too.
+// Patched lazily on load via Bun.plugin so files that never load either gateway don't pay ~115ms to import discord.js + @slack/bolt.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const fixtureThreadId = (id: string): boolean => typeof id === 'string' && id !== '' && !UUID.test(id)
-const [{ DiscordGateway }, { SlackGateway }] = await Promise.all([import('./gateways/discord.js'), import('./gateways/slack.js')])
-DiscordGateway.prototype.isThreadId = fixtureThreadId
-SlackGateway.prototype.isThreadId = fixtureThreadId
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const patchGateway = (cls: string, path: string) => ({
+  contents: readFileSync(path, 'utf8') + `\n;(${cls}.prototype as any).isThreadId = (id: string): boolean => typeof id === 'string' && id !== '' && !${UUID}.test(id);\n`,
+  loader: 'ts' as const,
+})
+const repoRoot = resolve(import.meta.dir)
+plugin({
+  name: 'hydra-fixture-thread-id',
+  setup(build) {
+    build.onLoad({ filter: new RegExp(`^${escapeRe(join(repoRoot, 'gateways', 'discord.ts'))}$`) }, ({ path }) => patchGateway('DiscordGateway', path))
+    build.onLoad({ filter: new RegExp(`^${escapeRe(join(repoRoot, 'gateways', 'slack.ts'))}$`) }, ({ path }) => patchGateway('SlackGateway', path))
+  },
+})

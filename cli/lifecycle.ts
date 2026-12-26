@@ -19,8 +19,10 @@ import { ensureBridgePlugin } from './init-claude.js'
 import { FALLBACK_TOKEN_VAR } from '../shared/claude-signin.js'
 import { modsExport, syncMods } from '../infra/mods.js'
 import { checkDaemonCpu } from './watchdog-cpu.js'
-import { controlTimer, installTimer, lingerWarning, timerActive, unitPaths, userUnits, WATCHDOG_INTERVAL_S } from './systemd-watchdog.js'
+import { plistLabel, unitPaths, userUnits } from '../infra/watchdog-loaded.js'
+import { controlTimer, installTimer, lingerWarning, WATCHDOG_INTERVAL_S } from './systemd-watchdog.js'
 import { noteRestart } from './watchdog-restarts.js'
+import { startOnce } from './start-once.js'
 import { bootRefusal } from '../infra/migrate.js'
 import { noteBootRefusal } from './boot-refusal.js'
 import { alertOperator, alertOperatorOnce } from './boot-refusal-alert.js'
@@ -30,6 +32,8 @@ import { byteRevivalAllowed, heartbeatAt, networkUp, paneDaemon, reasonLine, run
 import { clearMainRecord, writeMainRecord } from '../infra/main-record.js'
 import { bridgeInstallHint, bridgePluginCache, bridgePluginVersions, isLinkedTo, syncHydraBridge, type BridgeSyncResult } from '../infra/plugin-manifest.js'
 import { nowMs } from '../shared/clock.js'
+import { gatewaySetupOf } from '../gateways/setup.js'
+import { GATEWAY_PLATFORMS } from '../shared/gateways/index.js'
 
 // ---------------------------------------------------------------------------
 // Start byte (replaces start-byte.sh)
@@ -215,6 +219,10 @@ export async function lifecycleUp(platform: string): Promise<void> {
 // down (replaces stop-byte.sh + daemon kill)
 // ---------------------------------------------------------------------------
 
+/** The transcribe server is shared, so `down` leaves it while another platform's daemon runs. */
+export const anotherDaemonRuns = (platform: string, running: (session: string) => boolean): boolean =>
+  GATEWAY_PLATFORMS.some(p => p !== platform && running(`${p}-daemon`))
+
 export async function lifecycleDown(platform: string): Promise<void> {
   const cfg = resolveConfig(platform)
 
@@ -228,10 +236,7 @@ export async function lifecycleDown(platform: string): Promise<void> {
   killOrphanBytes(cfg.sockPath, cfg.byteLog, '-9')
 
   tmuxKill(cfg.daemonTmux)
-  const otherDaemonAlive = ['slack', 'discord']
-    .filter(p => p !== cfg.platform)
-    .some(p => tmuxExists(`${p}-daemon`))
-  if (!otherDaemonAlive) {
+  if (!anotherDaemonRuns(cfg.platform, tmuxExists)) {
     tmuxKill(cfg.transcribeTmux)
   }
 
@@ -409,8 +414,10 @@ export async function lifecycleWatchdog(platform: string): Promise<void> {
 
   // Not while the daemon is restarted or held back from a restart: its socket isn't there. The next tick (120 s) revives the byte.
   if (!restarted && byteRevivalAllowed(verdict) && !tmuxExists(cfg.byteTmux) && tmuxExists(cfg.daemonTmux)) {
-    appendLog(cfg.watchdogLog, `Bot session '${cfg.byteTmux}' missing (daemon alive), reviving`)
-    await startByte(cfg)
+    await startOnce(join(cfg.stateDir, 'main-start.lock'), () => tmuxExists(cfg.byteTmux), async () => {
+      appendLog(cfg.watchdogLog, `Bot session '${cfg.byteTmux}' missing (daemon alive), reviving`)
+      await startByte(cfg)
+    })
   }
 
   if (!tmuxExists(cfg.transcribeTmux)) {
@@ -528,13 +535,10 @@ async function preflight(cfg: HydraConfig, stateDirOpt?: string): Promise<void> 
   if (existsSync(envFile)) {
     ok('.env present')
     const envContent = readFileSync(envFile, 'utf-8')
-    if (platform === 'slack') {
-      if (/^SLACK_BOT_TOKEN=xoxb-/m.test(envContent)) ok('SLACK_BOT_TOKEN set (xoxb-)'); else bad('SLACK_BOT_TOKEN missing or not xoxb- in .env')
-      if (/^SLACK_APP_TOKEN=xapp-/m.test(envContent)) ok('SLACK_APP_TOKEN set (xapp-)'); else bad('SLACK_APP_TOKEN missing or not xapp- in .env')
-    } else {
-      if (/^DISCORD_BOT_TOKEN=.+/m.test(envContent)) ok('DISCORD_BOT_TOKEN set'); else bad('DISCORD_BOT_TOKEN missing in .env')
+    for (const { env, prefix } of gatewaySetupOf(platform).tokens) {
+      if (new RegExp(`^${env}=${prefix ?? '.+'}`, 'm').test(envContent)) ok(`${env} set${prefix ? ` (${prefix})` : ''}`); else bad(`${env} missing${prefix ? ` or not ${prefix}` : ''} in .env`)
     }
-  } else {
+  } else if (gatewaySetupOf(platform).tokens.length) {
     bad(`.env missing at ${envFile} (see .env.example)`)
   }
 
@@ -606,16 +610,13 @@ async function preflight(cfg: HydraConfig, stateDirOpt?: string): Promise<void> 
 // Per-platform watchdog
 // ---------------------------------------------------------------------------
 
+export function plistPath(platform: string): string {
+  return join(homedir(), 'Library', 'LaunchAgents', `${plistLabel(platform)}.plist`)
+}
+
 export function watchdogPaths(platform: string, os = process.platform): string[] {
   if (os === 'linux') return unitPaths(userUnits(platform))
   return os === 'darwin' ? [plistPath(platform)] : []
-}
-
-/** A loaded watchdog can start the daemon during a migration. */
-export function watchdogLoaded(platform: string): boolean {
-  if (process.platform === 'linux') return timerActive(userUnits(platform))
-  if (process.platform !== 'darwin') return false
-  try { execFileSync('launchctl', ['list', plistLabel(platform)], { stdio: 'pipe' }); return true } catch { return false }
 }
 
 function setWatchdog(platform: string, action: 'start' | 'stop'): void {
@@ -629,14 +630,6 @@ function setWatchdog(platform: string, action: 'start' | 'stop'): void {
   }
 }
 
-function plistLabel(platform: string): string {
-  return `com.hydra.watchdog.${platform}`
-}
-
-export function plistPath(platform: string): string {
-  return join(homedir(), 'Library', 'LaunchAgents', `${plistLabel(platform)}.plist`)
-}
-
 function escapeXmlText(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
@@ -644,9 +637,7 @@ function escapeXmlText(s: string): string {
 function buildPlist(platform: string, opts: { stateDir: string; spawnCwd: string; configDir: string }): string {
   const bunPath = execFileSync('which', ['bun'], { encoding: 'utf-8', env: process.env as Record<string, string> }).trim()
   const hydraTs = join(import.meta.dir, 'hydra.ts')
-  const logFile = platform === 'slack'
-    ? join(homedir(), 'hydra-watchdog-slack.log')
-    : join(homedir(), 'hydra-watchdog.log')
+  const logFile = join(homedir(), platform === 'discord' ? 'hydra-watchdog.log' : `hydra-watchdog-${platform}.log`)
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -706,6 +697,11 @@ export async function lifecycleInstall(platform: string, opts?: InstallOpts, io 
   requireSpawnCwd(cfg)
   if (!existsSync(cfg.stateDir)) mkdirSync(cfg.stateDir, { recursive: true })
   ensureBridgePlugin(cfg.configDir, line => console.log(line))
+  // Linked here, not left to the daemon's first start: preflight checks the link before any watchdog tick can create it.
+  const bridge = bridgePluginVersions(cfg.configDir).length
+    ? syncHydraBridge({ claudeConfig: cfg.configDir, hydraDir: cfg.hydraDir, platform, sockPath: cfg.sockPath, log: console.log })
+    : undefined
+  await bridge?.ready
 
   // On a fresh Mac preflight can exit before Claude is signed in. Keep the
   // LaunchAgent loaded so it can bring Hydra up once login is complete.
@@ -715,18 +711,12 @@ export async function lifecycleInstall(platform: string, opts?: InstallOpts, io 
     console.log()
     await lifecyclePreflight(platform)
     console.log()
-    console.log(`${platform} watchdog installed. It will run every ${WATCHDOG_INTERVAL_S}s.`)
-    console.log(`Start hydra with: hydra up ${platform}`)
+    console.log(`${platform} watchdog installed. It starts Hydra now and checks it every ${WATCHDOG_INTERVAL_S}s.`)
     return
   }
 
   installCLILink(cfg.hydraDir, io.os)
-  if (io.os === 'linux' && bridgePluginVersions(cfg.configDir).length) {
-    // Preflight checks the link before the first watchdog tick can create it.
-    const bridge = syncHydraBridge({ claudeConfig: cfg.configDir, hydraDir: cfg.hydraDir, platform, sockPath: cfg.sockPath, log: console.log })
-    await bridge.ready
-    if (bridge.failed.length) throw new Error('Could not prepare the bridge plugin. Fix the errors above and retry installation.')
-  }
+  if (io.os === 'linux' && bridge?.failed.length) throw new Error('Could not prepare the bridge plugin. Fix the errors above and retry installation.')
 
   console.log()
   await preflight(cfg)
@@ -775,10 +765,11 @@ function installLaunchAgent(cfg: HydraConfig, run: typeof launchctl): void {
   }
 
   const envFile = join(cfg.stateDir, '.env')
-  if (!existsSync(envFile)) {
+  const tokenVars = gatewaySetupOf(platform).tokens.map(t => t.env)
+  if (tokenVars.length && !existsSync(envFile)) {
     console.log()
     console.log(`  ⚠ No .env found at ${envFile}`)
-    console.log(platform === 'slack' ? '  Create it with SLACK_BOT_TOKEN and SLACK_APP_TOKEN' : '  Create it with DISCORD_BOT_TOKEN')
+    console.log(`  Create it with ${tokenVars.join(' and ')}`)
     console.log()
   }
 

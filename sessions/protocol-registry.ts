@@ -23,6 +23,10 @@ type ProtocolHooks = {
   onSessionContinued?: (oldId: string, newId: string, newName: string) => void
 }
 
+/** A line posted beside a run, such as a guest's spawn line, which web keeps with the run (app/protocol/run-posts.ts fills it in). */
+export let keepRunLine = (_thread: string, _id: string, _text: string): void => {}
+export const registerRunLineKeeper = (keeper: typeof keepRunLine): void => { keepRunLine = keeper }
+
 export type ProtocolChildSpawnMetadata = {
   readThread: boolean
   phaseBudgetMs?: number

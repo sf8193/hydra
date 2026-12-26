@@ -15,7 +15,7 @@ import { receivedLine } from './lines.js'
 import type { RouteTarget, FileRef, SlackActions, ConversationConfig, ConversationEntry, ConversationDeps, Removal } from './conversation-types.js'
 import { isDm, placeName, placesOf, placeOptions, addressOf } from './places.js'
 import { type Item, BATCH_MAX_BYTES, EXTERNAL_AUDIENCE_NOTE, formatDelivery, NEW_TO_MAIN_NOTE, boundSessionFacts, BOUND_NOTE_ROOM, boundSessionNote, packItems, itemKey, itemOrderTs } from './items.js'
-import { cmpTs, insertTs, insertEdit, hasOwed, clearWaitIfDone, keyOf, DELIVERED_KEEP, EDITS_KEEP } from './entries.js'
+import { cmpTs, insertTs, insertEdit, hasOwed, clearWaitIfDone, keyOf, noteTalk, DELIVERED_KEEP, EDITS_KEEP } from './entries.js'
 import type { Notices } from './notices.js'
 
 type PendingBatch = { items: Item[]; timer: ReturnType<typeof setTimeout> }
@@ -720,6 +720,8 @@ export class Delivery {
         this.ack(entry, batch, cfg)
         if (!result.duplicate) this.recordRoutes(entry, batch, target.to, cfg)   // a duplicate is a replay of a delivery whose event was written when it first landed
         if (!entry.ambient && !result.duplicate && batch.some(i => i.kind !== 'edit')) entry.unansweredAt = this.host.deps.now()
+        const said = batch.filter(i => i.kind !== 'reaction' && i.kind !== 'edit').at(-1)
+        if (said && !result.duplicate) noteTalk(entry, said.name ?? 'someone', said.text || (said.spoken ?? ''), this.host.deps.now(), batch.map(i => i.name))
       }
       this.settleItems(key, entry, batch)
     }

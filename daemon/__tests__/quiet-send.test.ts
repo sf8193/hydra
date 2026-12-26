@@ -168,7 +168,7 @@ test('a party that cannot be linked stays plain and the log says which and why: 
   expect(await partyLink({ tmuxName: 'lark', threadId: '472d35be-061a-43d8-bd50-eba33b094694' }, async () => '', m => logs.push(m))).toBeUndefined()
   expect(await partyLink({ tmuxName: 'moss', threadId: '2' }, async () => { throw new Error('Missing Access') }, m => logs.push(m))).toBeUndefined()
   expect(logs).toEqual([
-    'quiet-send: no link for lark (thread 472d35be-061a-43d8-bd50-eba33b094694): the platform has no such thread; its name is plain in the line',
+    'quiet-send: no link for lark (thread 472d35be-061a-43d8-bd50-eba33b094694): the platform gave no link; its name is plain in the line',
     'quiet-send: no link for moss (thread 2): Missing Access; its name is plain in the line',
   ])
 })

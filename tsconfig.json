@@ -9,8 +9,10 @@
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
     "esModuleInterop": true,
-    "resolveJsonModule": true
+    "resolveJsonModule": true,
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact"
   },
-  "include": ["*.ts", "__tests__/**/*.ts", "daemon/**/*.ts", "infra/**/*.ts", "engines/**/*.ts", "sessions/**/*.ts", "app/**/*.ts", "cli/**/*.ts", "shared/**/*.ts", "config/**/*.ts", "routing/**/*.ts", "connectors/**/*.ts", "protocols/**/*.ts", "gateways/**/*.ts", "omp/**/*.ts", "scripts/**/*.ts"],
+  "include": ["*.ts", "__tests__/**/*.ts", "daemon/**/*.ts", "infra/**/*.ts", "engines/**/*.ts", "sessions/**/*.ts", "app/**/*.ts", "cli/**/*.ts", "shared/**/*.ts", "config/**/*.ts", "routing/**/*.ts", "connectors/**/*.ts", "protocols/**/*.ts", "gateways/**/*.ts", "web/**/*.ts", "web/**/*.tsx", "omp/**/*.ts", "scripts/**/*.ts"],
   "exclude": ["node_modules", "mod", "mods.local"]
 }

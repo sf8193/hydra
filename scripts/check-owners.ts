@@ -341,7 +341,7 @@ export function violations(files: Array<{ path: string; text: string }>, rules: 
     const raw = text.split('\n')
     let codeLines: string[] | undefined
     for (const r of rules) {
-      if (r.allowed.includes(path) || (!r.tests && isTest(path)) || (r.ts && !path.endsWith('.ts'))) continue
+      if (r.allowed.includes(path) || (!r.tests && isTest(path)) || (r.ts && !/\.tsx?$/.test(path))) continue
       let hitLines: number[]
       if (r.codeOnly) {
         codeLines ??= stripCommentsAndStrings(text).split('\n')
@@ -374,7 +374,7 @@ if (import.meta.main) {
   const env = { ...process.env }
   for (const k of Object.keys(env)) if (k.startsWith('GIT_')) delete env[k]
   const cwd = fileURLToPath(new URL('../', import.meta.url))
-  const paths = execFileSync('git', ['ls-files', '*.ts', '*.sh', '*.yml', '*.json'], { cwd, env, encoding: 'utf8' }).split('\n').filter(Boolean)
+  const paths = execFileSync('git', ['ls-files', '*.ts', '*.tsx', '*.sh', '*.yml', '*.json'], { cwd, env, encoding: 'utf8' }).split('\n').filter(Boolean)
   const found = violations(paths.map(path => ({ path, text: readFileSync(join(cwd, path), 'utf8') })))
   if (found.length) {
     console.error(`check-owners: ${found.length} violation(s)\n${found.join('\n')}`)

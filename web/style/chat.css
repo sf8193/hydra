@@ -1,0 +1,80 @@
+/* How a message reads. Looks only, over page.css: every colour, font and corner is the theme's. */
+.m .tx{line-height:1.65}
+.tx p{white-space:pre-line}.tx ul,.tx ol{margin:0;padding-left:22px}
+.tx>*+*{margin-top:12px!important}
+.tx h3,.tx h4,.tx h5{margin:0;line-height:1.3;font-weight:var(--weight-strong);letter-spacing:-.011em}
+.tx h3{font-size:calc(var(--text-size)*1.34)}.tx h4{font-size:calc(var(--text-size)*1.14)}.tx h5{font-size:var(--text-size)}
+.tx>*+h3,.tx>*+h4{margin-top:24px!important}.tx>*+h5{margin-top:18px!important}
+.tx h3+*,.tx h4+*,.tx h5+*{margin-top:8px!important}
+.tx li+li{margin-top:5px}.tx li>ul,.tx li>ol{margin-top:5px!important}.tx li::marker{color:var(--text-muted)}
+.tx blockquote{margin:0;padding:2px 0 2px 14px;border-left:3px solid var(--border-control);color:var(--text-muted)}
+.tx hr{border:0;border-top:1px solid var(--border);margin:20px 0 0!important}
+.scrolls{overflow-x:auto;max-width:100%}.tx table{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:calc(var(--text-size)*.934)}
+.tx th,.tx td{border-bottom:1px solid var(--border);padding:7px 18px 7px 0;text-align:left;vertical-align:top;overflow-wrap:normal}
+.tx th{color:var(--text-muted);font-weight:var(--weight-strong);font-size:calc(var(--text-size)*.867);border-bottom-color:var(--border-control)}
+.tx th.num,.tx td.num{text-align:right}.tx th:last-child,.tx td:last-child{padding-right:0}.tx tr:last-child td{border-bottom:0}
+.tx code{font-family:var(--font-mono);background:color-mix(in oklab,var(--text) 6%,transparent);border-radius:calc(var(--radius)*.5);padding:1px 5px;font-size:.88em}
+.tx .card-code{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-raised);max-width:100%;align-self:stretch;min-width:min(100%,260px)}
+.tx .cardhead{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 4px 0 12px;min-height:30px;border-bottom:1px solid var(--border);color:var(--text-muted);font-family:var(--font-mono);font-size:calc(var(--text-size)*.8)}
+.app .tx .cardhead .copy{position:static;opacity:1;width:32px;height:28px;margin:0 0 0 auto;align-self:center;display:grid;place-items:center}
+.tx .card-code pre{margin:0;overflow-x:auto;max-width:100%;padding:12px 14px;line-height:1.55;font-size:calc(var(--text-size)*.9)}
+.tx .card-code pre code{background:none;padding:0;font-size:1em}
+.tx .chip{padding:1px 8px;box-decoration-break:clone;-webkit-box-decoration-break:clone;border:1px solid var(--border);border-radius:calc(var(--radius)*.85);text-decoration:none;font-weight:var(--weight-strong);font-size:.92em}
+.tx .chip:hover{border-color:var(--border-control)}
+.tx .chip .state{margin-left:7px;white-space:nowrap;color:var(--text-muted);font-weight:var(--weight-regular)}.tx .chip .state.bad{color:var(--status-stuck-text);background:var(--status-stuck-fill);border-radius:calc(var(--radius)*.5);padding:0 5px}
+.tx a.who-link{text-decoration:none}.tx a.who-link code{color:var(--link);font-weight:var(--weight-strong)}.tx a.who-link:hover code{text-decoration:underline}
+@media(max-width:800px){.app .tx .cardhead .copy{width:44px;height:44px}}
+
+/* Closer within a turn, wider where it passes from the operator to the sessions and back. */
+.msgs>.m.mine+:not(.mine),.msgs>:not(.mine)+.m.mine{margin-top:14px}
+/* The copy button sits in that gap, and takes no tap while unseen. */
+@media(min-width:801px){.app .copy{height:18px;pointer-events:none}.app .m:hover>.copy,.app .copy:focus-visible,.app .tx .cardhead .copy{pointer-events:auto}}
+.m.waits .step{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.m.waits{max-width:100%}
+
+/* What arrives fades up, and folds open and close; nothing moves for someone who asked for no motion. A browser without the fold
+   properties opens them at once, as before. */
+@media(prefers-reduced-motion:no-preference){
+.m.fresh{animation:rise .16s ease-out}
+@keyframes rise{from{opacity:0;transform:translateY(5px)}}
+.msgs{interpolate-size:allow-keywords}
+.msgs details::details-content{height:0;overflow:clip;transition:height .16s ease-out,content-visibility .16s allow-discrete}
+.msgs details[open]::details-content{height:auto}
+}
+/* The step under way and Interrupt read as one row. */
+.doing{display:flex;align-items:center;gap:12px;padding:0 28px 8px;min-width:0}
+.doing:has(>.vh:only-child){padding:0}
+/* Room above the words for Interrupt's 44px target, which stays inside the row: a tap on a message must not stop the work. */
+.doing:has(>.interrupt){padding-top:calc(36px - 1lh)}
+.doing>.waits{flex:0 1 auto;min-width:0}
+@media(max-width:800px){.doing{padding-inline:16px}}
+
+/* What floats over the foot of the chat, which scrolls under it: light glass, half the theme's see-through so words on it stay
+   readable over anything. --glass is 0 for someone who asks for less see-through, and then it is solid. */
+.chat{position:relative}
+/* Paging and focus stop above the box too: without the scroll padding, what it covers counts as seen. */
+.app .msgs{padding-bottom:calc(var(--_dock,0px) + 16px);scroll-padding-bottom:var(--_dock,0px)}
+/* The glass is behind, not on the box itself: a box with a blur of its own leaves the button above it nothing to blur. */
+.dock{position:absolute;left:0;right:0;bottom:0;z-index:2;max-height:100%;display:flex;flex-direction:column}
+.dock::before{content:'';position:absolute;inset:0;z-index:-1;background:color-mix(in oklab,var(--surface-page) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur))}
+/* On a short window the box's lists and question give way, and scroll. */
+.dock>.suggest,.dock>.held{flex:0 1 auto;min-height:0;overflow-y:auto}
+.dock>.pin{flex:0 1 auto;min-height:0;max-height:calc(var(--_view,100dvh)*.5)}
+.dock>.pin[data-s=you]{box-shadow:0 0 0 min(3px,var(--glass-blur)) color-mix(in oklab,var(--status-needs-you) var(--glass),transparent)}
+.dock>.pin[data-s=stuck]{box-shadow:0 0 0 min(3px,var(--glass-blur)) color-mix(in oklab,var(--status-stuck) var(--glass),transparent)}
+.app .dock>.newer{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);margin:0 0 8px;white-space:nowrap;background:color-mix(in oklab,var(--surface-raised) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur));box-shadow:var(--shadow-raised)}
+/* On a phone it sits at the right edge, where the end of a narrow table seldom reaches. */
+@media(max-width:800px){.app .dock>.newer{left:auto;right:8px;transform:none}}
+.app .send textarea{max-height:calc(6*1.4em + 24px)}
+@media(prefers-reduced-motion:no-preference){.app .send textarea{transition:height .12s ease-out}}
+/* The ring takes the colour of what the session is at. */
+.app .chat:has(.doing .waits) .send textarea:focus-visible{outline-color:var(--status-working);border-color:var(--status-working)}
+.app .chat:has(.pin[data-s=you]) .send textarea:focus-visible{outline-color:var(--status-needs-you-edge);border-color:var(--status-needs-you-edge)}
+.app .chat:has(.pin[data-s=stuck]) .send textarea:focus-visible{outline-color:var(--status-stuck);border-color:var(--status-stuck)}
+/* A wide chat keeps a column of readable width a little left of the middle, where the eye takes the middle to be. */
+@media(min-width:801px){
+.chat{--_left:max(0px,calc((100% - 756px)*.45));--_right:max(0px,calc((100% - 756px)*.55))}
+.app .dock{padding-left:var(--_left);padding-right:var(--_right)}
+.app .msgs{padding-left:calc(var(--_left) + 28px);padding-right:calc(var(--_right) + 28px)}
+}
+.finder{background:color-mix(in oklab,var(--surface-raised) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur))}

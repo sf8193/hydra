@@ -3,6 +3,13 @@
 /** The first `n` characters of `t`, counted by code point, so a cut never splits an emoji or other surrogate pair. */
 export const firstChars = (t: string, n: number): string => Array.from(t).slice(0, n).join('')
 
+const PROGRESS_FIELD_MAX = 200
+/**
+ * A field of a session's progress as hydra keeps it, so the same words read from its log compare equal; undefined when it is no text. One
+ * line, so the session's words cannot fake hydra's own lines (State:, PR watches:) beneath them.
+ */
+export const progressField = (v: unknown): string | undefined => typeof v === 'string' ? firstChars(v.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ').trim(), PROGRESS_FIELD_MAX).trimEnd() : undefined
+
 /**
  * `t` in at most `n` characters: whole when it fits, else cut at the last space in the cut's back half (or mid-word when there is
  * none, one long word), trailing punctuation dropped, and `…` added.

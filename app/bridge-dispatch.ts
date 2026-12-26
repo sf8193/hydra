@@ -9,7 +9,7 @@ import { maxChunkLimit } from '../sessions/access.js'
 import { linesNote, quietSend, threadHolds, type Note } from '../infra/quiet-send.js'
 import { postNote } from './rolling-notes.js'
 import { sessionNotesMode } from '../infra/hydra-config.js'
-import { bylineFor, bylineRoom, partyOf } from './party.js'
+import { bylineFor, bylineRoom, partyOf, replyAuthor } from './party.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { beginMainHandoff } from './main-handoff.js'
 import { getSpecialist } from '../sessions/specialists.js'
@@ -28,6 +28,7 @@ import { formatContextPercent, type DeliveryResult } from '../engines/engine-ada
 import { resolveEngine } from '../sessions/engine-instances.js'
 import { dispatchAdvance, finishPrivateProtocolChildLaunch, markPrivateProtocolChildLaunching, protocolChildRequiresPrivate, protocolSpawnRequiresPrivate, registerProtocolChild, registerProtocolChildResult } from '../sessions/protocol-registry.js'
 import { watchPr, unwatchPr, reportGithubPost, listWatches, getWatchesBySession, formatWatchEntry, fetchPrTitle } from '../connectors/github/pr-watch.js'
+import { reportLinearTicket } from './ticket-report.js'
 import { postLatestStatus } from './latest-status.js'
 import { parsePrUrl } from '../shared/pr-url.js'
 import { resolvePrUrl } from '../connectors/github/detect-pr.js'
@@ -55,7 +56,7 @@ import { ENGINE_PROFILES, type EngineName } from '../shared/engines/index.js'
 import { isRestrictedSession, isToolAllowed, isWriteConfinedSession, predecessorAsker, refusalText } from '../sessions/tool-surface.js'
 import { deliveryRefusal } from './restricted.js'
 import { operatorQuoteMeta } from './operator-quote.js'
-import { parseRateLimits, reportUsage } from './usage-alerts.js'
+import { reportRateLimits } from './usage-alerts.js'
 import { markReplied } from '../infra/home-status.js'
 import { noteHeard } from './recover-idle.js'
 import { assertPostable } from './postable.js'
@@ -320,7 +321,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         checkSendable(files, gateway.maxAttachments)
 
         // Outside its own thread the reply names its author, on its first message, so the name and the words land (or fail) together.
-        const byline = await bylineFor(callerSessionId ? registry.get(callerSessionId) : undefined, chat_id, id => gateway.getThreadUrl(id))
+        const byline = await bylineFor(callerSessionId ? registry.get(callerSessionId) : undefined, chat_id, id => gateway.getThreadUrl(id)), by = replyAuthor(callerSessionId, chat_id, byline)
 
         // The gateway shapes the text first (its pictures go beside the session's own files) and keeps any files it
         // made until this whole send, retries included, has settled.
@@ -336,7 +337,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
               const sent = await retrySend(() => gateway.send(chat_id, chunks[i], {
                 ...(i === 0 && all.length > 0 ? { files: all } : {}),
                 ...(shouldReplyTo ? { replyTo: reply_to } : {}),
-                ...(i === 0 && byline ? { byline } : {}),
+                ...(i === 0 && byline ? { byline } : {}), ...by,
               }))
               sentIds.push(sent.id)
             }
@@ -673,6 +674,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       }
 
       case 'report_github_post': return { content: [{ type: 'text', text: reportGithubPost(callerSessionId ?? 'main', call.args.since, call.args) }] }
+      case 'report_linear_ticket': return { content: [{ type: 'text', text: reportLinearTicket(callerSessionId, call.args) }] }
       case 'adopt_worktree': return { content: [{ type: 'text', text: await adoptWorktree(callerSessionId, call.args.path) }] }
       case 'unwatch_pr': return { content: [{ type: 'text', text: unwatchPr(call.args.pr_url, callerSessionId) }] }
 
@@ -791,7 +793,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
           try {
             for (let i = 0; i < chunks.length; i++) {
               const sent = await retrySend(() => gateway.send(postThread, chunks[i], {
-                ...(i === 0 && all.length > 0 ? { files: all } : {}),
+                ...(i === 0 && all.length > 0 ? { files: all } : {}), ...(gateway.page && { author: { who: 'other', name: senderName } }),
               }))
               sentIds.push(sent.id)
             }
@@ -880,12 +882,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
 
         return { content: [{ type: 'text', text: `phase extended by ${minutes}m: ${reason}` }] }
       }
-      case 'report_usage': {
-        // An observer's report: malformed or unknown entries are dropped, never an error to the caller.
-        const readings = parseRateLimits(call.args)
-        for (const r of readings) reportUsage(r)
-        return { content: [{ type: 'text', text: `recorded ${readings.length} window(s)` }] }
-      }
+      case 'report_usage': return { content: [{ type: 'text', text: reportRateLimits(call.args) }] }
       case 'report_unposted': return { content: [{ type: 'text', text: postLatestStatus(callerSessionId, call.args.text) }] }
       case 'report_legibility_gate': return { content: [{ type: 'text', text: recordLegibilityGate(callerSessionId, call.args) }] }
       default: {

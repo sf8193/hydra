@@ -1,0 +1,9 @@
+/* The settings screen, and the gear at the foot of the sessions that opens it. */
+.app .side .row.gear{margin-top:auto;flex:none;width:44px;justify-content:center}
+.settings{max-width:640px}.settings section{border-top:1px solid var(--border);padding:16px 0;display:flex;flex-direction:column;gap:10px}
+.settings section:first-child{border-top:0;padding-top:0}
+.settings h2{font-size:var(--text-size);font-weight:var(--weight-strong)}
+.settings .line2{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.settings .line2>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.settings input,.app .settings select{width:auto;flex:1 1 200px}
+.app .settings select{font:inherit;color:inherit;height:44px;border:1px solid var(--border-control);border-radius:var(--radius);background:var(--surface-raised);padding:0 10px}
+.settings pre{background:var(--surface-sunken);border-radius:var(--radius);padding:10px 12px;margin:0;overflow-x:auto;font-family:var(--font-mono)}

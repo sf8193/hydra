@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 
 import { spawnSync } from 'child_process'
+import { webKeyCommand } from './web-key.js'
+import { webAllowed, webPhone } from './web-phone.js'
 import { randomUUID } from 'crypto'
 import { join, resolve } from 'path'
 import { resolveConfig, resolveSocket, discoverSockets, pickSocket, sendRequest, printResponse, SPAWNING_REQUEST_TIMEOUT_MS } from './helpers.js'
@@ -33,6 +35,7 @@ import { bootRefusal } from '../infra/migrate.js'
 import { isPlatform, jobsAttempt, jobsLaunchdRun, jobsList, jobsMarkDone, jobsRun, jobsSync } from './jobs.js'
 import { parseAttemptArgs } from '../shared/jobs.js'
 import { ENGINE_ALIAS_ENTRIES } from '../shared/constants.js'
+import { GATEWAY_PLATFORMS } from '../shared/gateways/index.js'
 
 // ---------------------------------------------------------------------------
 // CLI entry point
@@ -53,6 +56,10 @@ Setup:
     --cwd <path>                       Working directory for spawned sessions
     --config-dir <path>                Claude config dir (default: ~/.claude)
   hydra uninstall <platform>           Remove the watchdog
+
+  hydra web phone                      What is still missing before the web app opens on a phone (changes nothing)
+  hydra web key | ssh <other> hydra web key --set
+                                       Give another web hydra this one's alert key, so one phone hears from both
 
 Schedules (hydra.toml's [schedules]; <state dir>/jobs.toml until \`hydra migrate\` moves it there):
   hydra schedules list <platform>      Each schedule's runner, next run and last result
@@ -326,7 +333,7 @@ async function main(): Promise<void> {
 
   // `progress <platform>` names its daemon itself; a daemon that is down is its exit 75, not a usage error, so it does not take resolveSocket's exit.
   if (command === 'progress') {
-    if (daemonName) { console.error('error: progress takes the platform (hydra progress <discord|slack>), not --daemon'); process.exit(1) }
+    if (daemonName) { console.error(`error: progress takes the platform (hydra progress <${GATEWAY_PLATFORMS.join('|')}>), not --daemon`); process.exit(1) }
     process.exit(await progressCommand(filtered.slice(1), () => stateDirOpt ? join(stateDirOpt, 'daemon.sock') : pickSocket(discoverSockets(), filtered[1], process.env.CHAT_PLATFORM)))
   }
 
@@ -725,6 +732,13 @@ async function main(): Promise<void> {
 
     case 'post': {
       process.exit(await postCommand(filtered.slice(1), socketPath(), json))
+    }
+
+    case 'web': {
+      const web = resolveConfig('web', stateDirOpt)
+      if (filtered[1] === 'phone') process.exit(await webPhone(webAllowed(web)) ? 0 : 1)
+      if (filtered[1] !== 'key') { console.error('usage: hydra web phone | hydra web key [--set]'); process.exit(64) }
+      process.exit(await webKeyCommand(web.stateDir, filtered.includes('--set')))
     }
 
     case 'route': {

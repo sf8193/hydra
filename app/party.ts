@@ -2,6 +2,10 @@ import type { SessionInfo } from '../sessions/registry.js'
 import { emojiOf } from '../sessions/anchor-state.js'
 import { bylineLine, partyLink, type Party } from '../infra/quiet-send.js'
 import { routeThreadId } from '../sessions/thread-route.js'
+import { DEFAULT_SESSION_CHANNEL, gateway } from '../infra/config.js'
+import { conversationsOf, noteVisitor } from '../infra/conversations.js'
+import type { ChatAuthor } from '../shared/chat-entry.js'
+import { registry } from '../sessions/registry.js'
 
 /** A session as a line names it. A link is a nicety: a failed lookup leaves the name plain and never blocks a send. */
 export async function partyOf(s: SessionInfo, threadUrl: (threadId: string) => Promise<string>): Promise<Party> {
@@ -24,4 +28,19 @@ export async function bylineFor(caller: SessionInfo | undefined, chatId: string,
 /** The room a byline takes in a message as the widest gateway renders it: Discord's `-# ` line and its line break. */
 export function bylineRoom(byline: string | undefined): number {
   return byline ? byline.length + 4 : 0
+}
+
+/**
+ * For a gateway with a page: who a reply is by. A reply with a byline (and main's, outside its own chat) is another's there, and that
+ * session is noted, so the chat's history reads its log too.
+ */
+export function replyAuthor(caller: string | undefined, chatId: string, byline: string | undefined): { author?: ChatAuthor } {
+  if (!gateway.page) return {}
+  if (caller === 'main' ? chatId === DEFAULT_SESSION_CHANNEL : byline === undefined) return { author: { who: 'session' } }
+  const info = registry.get(caller ?? '')
+  if (info) {
+    noteVisitor(chatId, { sessionId: info.sessionId, tmuxName: info.tmuxName, engine: info.engine, codexHomeName: info.codexHomeName })
+    conversationsOf(info.sessionId, info.claudeSessionId ?? info.codexThreadId)
+  }
+  return { author: { who: 'other', name: info?.tmuxName ?? caller ?? '' } }
 }

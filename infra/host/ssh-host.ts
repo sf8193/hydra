@@ -44,13 +44,13 @@ export const TRANSPORT_MARGIN_MS = 3_000
 const STDERR_KEPT = 500
 
 /** The longest the far side can spend on an interact: one tmux call per step (keys and interrupt 1, an unpinned literal 2, a paste 3). */
-const interactFarMs = (kind: InteractAction['kind']): number => INTERACT_TIMEOUT_MS * (kind === 'paste' ? 3 : kind === 'literal' ? 2 : 1)
+const interactFarMs = (kind: InteractAction['kind'], exact?: boolean): number => INTERACT_TIMEOUT_MS * ((kind === 'paste' ? 3 : kind === 'literal' ? 2 : 1) + (exact ? 1 : 0))
 
 /** Per op, how long a call may run before it counts as unreachable. Where the far side has a bound of its own (tmux calls, a fork's timeout) this is that bound plus the margin; snapshot, worktree, put and pull have none exported (git and disk), so these are the call's own limits. */
 const TIMEOUT_MS: { [K in WireOp]: (args: WireArgs[K]) => number } = {
   snapshot: () => 5_000,
   screen: () => SCREEN_TIMEOUT_MS + TRANSPORT_MARGIN_MS,
-  interact: args => interactFarMs(args.action.kind) + TRANSPORT_MARGIN_MS,
+  interact: args => interactFarMs(args.action.kind, args.target.exact) + TRANSPORT_MARGIN_MS,
   start: () => NEW_SESSION_TIMEOUT_MS + 3 * TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS,
   stop: () => KILL_TIMEOUT_MS + TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS,
   worktree: args => (args.kind === 'audit' ? 30_000 : 20_000),

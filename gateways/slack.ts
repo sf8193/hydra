@@ -11,7 +11,7 @@ import { platformTranscriptText } from '../infra/transcription.js'
 import { customEmojiId } from '../shared/slack-lines.js'
 import { SocketSupervisor, type SocketEmitter } from '../infra/socket-supervisor.js'
 import { ThrottledQueue } from '../throttled-queue.js'
-import { APP_BUTTON_ACTION, HOME_STATUS_ACTION_PREFIX, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
+import { APP_BUTTON_ACTION, HOME_STATUS_ACTION_PREFIX, MAX_ATTACHMENT_BYTES, SLACK_HEALTH_URL } from '../shared/constants.js'
 import { buildSocketApp, messageBody, parseAuth, unfurlFields, uploadFile } from '../shared/slack-client.js'
 import { slackButtonMessage, slackMessageEdited, slackUnescape } from './slack-buttons.js'
 import { addSlackByline, slackSubtextBlocks } from './slack-subtext.js'
@@ -128,7 +128,6 @@ export class SlackGateway implements ChatGateway {
   readonly canThreadInDM = true
   readonly dmThreadsAreExclusive = true
   readonly postsReactions = gatewayProfile('slack').postsReactions // a bot's reaction pushes a notification; reactions people post are heard regardless
-  readonly healthCheckUrl = 'https://slack.com/api/api.test'
   readonly maxMessageLength = 4000 // what hydra cuts a message at; a button message's blocks are split at 3000 (slack-buttons.ts)
   readonly maxAttachments = 10 // what the daemon has always capped a message at
   private app: App | null = null
@@ -160,8 +159,8 @@ export class SlackGateway implements ChatGateway {
   // Set by the daemon; no operators until then.
   operators: () => string[] = () => []
   homeTabHandler: ((userId: string) => Promise<void>) | null = null
-  homeSpawnHandler: ((topic: string, userId: string) => Promise<void>) | null = null
-  homeStatusHandler: ((sessionId: string, shown: string) => Promise<void>) | null = null
+  homeSpawnHandler: ((topic: string, userId: string) => Promise<unknown>) | null = null
+  homeStatusHandler: ((sessionId: string, shown: string) => Promise<unknown>) | null = null
 
   async forceReconnect(): Promise<{ ok: boolean; message: string }> {
     return this.sup.forceReconnect()
@@ -176,7 +175,7 @@ export class SlackGateway implements ChatGateway {
       name: 'slack gateway',
       start: () => this.start(this.token!),
       emitter: () => socketEmitterOf(this.app),
-      healthUrl: this.healthCheckUrl,
+      healthUrl: SLACK_HEALTH_URL,
       staleThresholdMs: opts?.staleThresholdMs,
       writeHeartbeat: () => this.writeHeartbeat(),
       onGap: gapMs => this.onReconnectAfterOutage?.(gapMs),

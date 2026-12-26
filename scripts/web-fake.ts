@@ -1,0 +1,366 @@
+// A stand-in for hydra's web server with invented data, for the browser test and to drive the page by hand: bun scripts/web-fake.ts
+// POST /_fake/<what> makes things happen: fail (refuse the next send), lose (take it, lose the answer), reply?thread=, reread?thread=,
+// drop (the event stream, for a while), evil?thread=.
+
+import type { ChatMessage } from '../shared/chat-entry.js'
+import type { BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
+import type { FixRequest, PageEvent, PostRequest, PushRequest, SpawnRequest, KeysRequest, Activity } from '../shared/web-api.js'
+import type { FleetResponse, Turn } from '../shared/web-fleet.js'
+import type { SettingsResponse } from '../shared/web-settings.js'
+import { buildPage, withHydras, WORKER } from '../web/build.js'
+
+/** What makes one of several: the others its page shows, the pages it answers, that it lets no device in, or the key it signs alerts with. */
+type Among = { hydras?: Record<string, string>; pages?: () => string[]; refuses?: boolean; alertKey?: string }
+
+/** A fresh fake hydra on `port` (0: any free one). */
+export async function startFake(port: number, { hydras = {}, pages = () => [], refuses, alertKey }: Among = {}) {
+  const session = (name: string, emoji: string, description: string, state: HomeStatus, extra: Partial<BoardSession> = {}): BoardSession => ({
+    sessionId: name, name, emoji, description, url: '', age: '4m ago', status: { state, actionable: false, url: '' }, links: [], holds: false, activeAt: 0, ...extra,
+  })
+  const need = (move: string) => ({ holds: true, progress: { prs: [], ci: [], inFlight: 'Its checks passed', self: { key: 'x', move, holder: 'you' as const, seen: 0 } } })
+  const relaunch = 'https://github.com/o/r/pull/212'
+  // Nested as the server sends it: a child is in its parent's `children`.
+  const sessions = [
+    session('lead', '🦁', 'Ship the relaunch fixes', 'working', { children: [
+      session('otter', '🦦', 'Fix the flaky relaunch test', 'needs_you', { ...need('Merge PR 212?'), links: [{ kind: 'watch', url: relaunch, label: 'Fix the relaunch test', check: 'success' }], children: [session('maple', '🍁', 'Write the upgrade notes', 'idle')] }),
+      session('sparrow', '🐦', 'Audit the login flow', 'login_required', { status: { state: 'login_required', actionable: true, url: '' } }),
+    ] }),
+    session('pixel', '🟪', 'Group the board by holder', 'working', { progress: { prs: [], ci: [], inFlight: 'Writing the tests for the grouped view', inFlightSeen: Date.now() - 12 * 60_000, self: { key: 'x', move: 'Ask for a review', holder: 'me', seen: 0 } } }),
+  ]
+  const flat = (list: BoardSession[]): BoardSession[] => list.flatMap(s => [s, ...flat(s.children ?? [])])
+  const board = (): HomeBoard => ({
+    title: 'Sessions', scoped: false, sessions, more: 3, longIdle: [{ name: 'fern', url: '' }], recent: [],
+    onYou: { needs: [...asked, { session: { sessionId: 'birch', name: 'birch', url: '' }, text: 'birch crashed while you were away', state: true, since: 0 }], more: 0, pastDay: 0 }, layout: [], line: {} as HomeBoard['line'],
+    onMe: null, onOthers: null, nested: false, at: 0,
+  })
+  const threads = new Map([...flat(sessions).map(s => [s.sessionId, `web-${s.name}`] as const), ['birch', 'web-birch']])
+  let n = 0
+  const message = (from: ChatMessage['from'], text: string): ChatMessage => ({ id: String(++n), at: new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString(), from, text, files: [] })
+  const chats = new Map<string, ChatMessage[]>([['web-otter', [
+    message({ who: 'other', name: 'lead' }, 'The relaunch test fails every few runs. Find out why.'),
+    message({ who: 'session' }, 'The test read the **real clock**. It now passes `50/50` runs.\n\n| Run | Result |\n|---|---|\n| before | 4 fail |\n| after | 0 fail |\n\n- review found nothing\n- [PR 212](https://example.com/pr/212)'),
+    message({ who: 'operator' }, 'Nice. Is it safe to merge?'),
+    ...Array.from({ length: 14 }, (_, i) => message({ who: 'session' }, `Progress note ${i + 1}: checked another path, nothing new.`)),
+  ]]])
+
+  const streams = new Set<ReadableStreamDefaultController<string>>()
+  const emit = (event: PageEvent) => { for (const s of streams) s.enqueue(`data: ${JSON.stringify(event)}\n\n`) }
+  const say = (thread: string, m: ChatMessage, key?: string) => { chats.set(thread, [...chats.get(thread) ?? [], m]); emit({ type: 'message', thread, message: m, ...(key && { key }) }) }
+  const sent = new Map<string, string>()
+  const uploads = new Map<string, { name: string; data: Blob }>()
+  const started = new Map<string, string>()
+  /** Every message that arrived, by chat. */
+  const posts: { thread: string; text: string }[] = []
+  /** Every subscription taken for alerts. */
+  const subscribed: PushRequest[] = []
+  let broken = false
+  /** While set, everything asked is left unanswered, as by a computer asleep; the streams already open stay so. */
+  let asleep: Promise<void> | undefined, wake = () => {}
+  /** What the page last said of where it is: on this hydra's screen, or behind another's. */
+  let front: boolean | undefined
+  let failNext = false, loseNext = false, tooLong = false, downUntil = 0, boardDelayMs = 0, panelDelayMs = 0
+  /** The key of every send that arrived, in order. */
+  const keys: string[] = []
+  /** Questions added by hand: POST /_fake/ask?id=&text=&since= */
+  const asked: { session: { sessionId: string; name: string; url: string }; text: string; since: number }[] = []
+  /** Every screen and summary asked for, by path. */
+  const reads: string[] = []
+  /** What the running session shows and uses, by thread; `hold` leaves the next screen ask unanswered until /_fake/let. */
+  const screens = new Map<string, { text: string; memory: number }>()
+  let held: (() => void) | undefined, holdNext = false, busy = false
+  const running = (thread: string) => screens.get(thread) ?? { text: `\x1b[1;32m$\x1b[0m bun run test\n\x1b[2m${thread}\x1b[0m <img src=x onerror=alert(1)>`, memory: 42 }
+  /** Every keys request taken, in order, and the most that were out at once. */
+  const typedKeys: ({ thread: string } & KeysRequest)[] = []
+  let typing = 0, mostTyping = 0, unsure = false
+  const sessionOf = new Map<string, string>()
+  const work = new Map<string, Activity[]>()
+  /** Every restart asked for. */
+  const fixed: string[] = []
+  /** What each message sent was written to: its session, and the questions over it. */
+  const writtenTo: Pick<PostRequest, 'session' | 'asks'>[] = []
+  const html = withHydras(await buildPage(), hydras)
+  /** POST /_fake/card?thread= opens a decision card; `acts` is every tap that arrived. */
+  const cards: Record<string, { id: string; question: string; options: { choice: string; label: string; pick?: true }[] }[]> = {}
+  const acts: string[] = []
+  /** What POST /api/quiet put off; mute is not faked. */
+  const later: Record<string, Record<string, number>> = {}
+  let mergeAsked = false
+  let asks = 0
+
+  const HOUR = 3_600_000
+  const fleet = (): FleetResponse => {
+    const to = Date.now(), from = to - 5 * HOUR
+    const lane = (name: string, ...parts: [Turn | null, number][]) => {
+      let at = from
+      const segments = parts.flatMap(([state, hours]) => { const s = at; at += hours * HOUR; return state ? [{ state, from: s, to: at }] : [] })
+      return { name, sessionId: name, emoji: '🦦', thread: `web-${name}`, segments, waitedMs: segments.reduce((n, s) => n + (s.state === 'you' ? s.to - s.from : 0), 0) }
+    }
+    return {
+      from, to,
+      lanes: [lane('otter', ['working', 2], ['you', 1.5], ['working', 0.5], ['you', 1]), lane('lead', ['working', 1], ['others', 3], ['working', 1]), lane('pixel', [null, 3], ['working', 0.01], [null, 0.5], ['you', 0.01], [null, 0.5], ['working', 0.98])],
+      prs: [{ number: 212, repo: 'r', title: 'Fix the relaunch test', url: relaunch, check: 'success', by: [{ name: 'otter', emoji: '🦦', thread: 'web-otter' }, { name: 'lead', emoji: '🦁', thread: 'web-lead' }] }, { number: 214, repo: 'r', url: 'https://github.com/o/r/pull/214', check: 'pending', by: [] }],
+      limits: [{ label: '5-hour limit', percent: 42, resets: new Date(to + 2 * HOUR).toISOString(), at: to }, { label: 'weekly limit', percent: 81, resets: 'Oct 2, 6am', at: to }],
+      coming: [{ name: 'morning', at: to + 14 * HOUR }, { name: 'ledger-review', at: to + 90 * HOUR }],
+    }
+  }
+  const stepsIn = (thread: string) => {
+    const said = (texts: string[]) => texts.map((text, i) => ({ text, at: Date.now() - (texts.length - i) * HOUR / 2, ...(i === texts.length - 1 && { now: true }) }))
+    if (thread === 'web-otter') return { steps: said([...Array.from({ length: 9 }, (_, i) => `Look at failed run ${i + 1}`), 'Find why the test fails', 'Give the test a fake clock', 'Run it 50 times', 'Its checks passed']), next: { text: 'Merge PR 212?', holder: 'you' } }
+    if (thread === 'web-pixel') return { steps: said(['Group the rows', 'Writing the tests for the grouped view']), next: { text: 'Read the tests', holder: { external: 'moss' } } }
+    return { steps: [] }
+  }
+
+  const answer = async (req: Request, server: Bun.Server<undefined>): Promise<Response> => {
+      server.timeout(req, 0)
+      const url = new URL(req.url), route = `${req.method} ${url.pathname}`, thread = url.searchParams.get('thread') ?? 'web-otter'
+      if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html' } })
+      // The operator's answer is in: the session asks nothing and works on.
+      if (route === 'POST /_fake/answered') {
+        const s = flat(sessions).find(s => s.sessionId === url.searchParams.get('id'))!
+        Object.assign(s, { holds: false, status: { ...s.status, state: 'working' }, progress: undefined })
+        for (let i = asked.length; i--;) if (asked[i]!.session.sessionId === s.sessionId) asked.splice(i, 1)
+        emit({ type: 'board' })
+        return Response.json({})
+      }
+      if (route === 'POST /_fake/maindown') {
+        threads.set('main', 'web-main')
+        asked.push({ session: { sessionId: 'main', name: 'main', url: '' }, text: "main isn't running. Messages wait until it's back.", since: 1 })
+        emit({ type: 'board' })
+        return Response.json({})
+      }
+      if (route === 'GET /api/here') return Response.json({})
+      if (route === 'GET /api/push' && alertKey) return Response.json({ key: alertKey })
+      if (route === 'POST /api/push' && alertKey) { subscribed.push(await req.json() as PushRequest); return Response.json({}) }
+      // A picture, a document, and a picture deleted since.
+      if (route === 'POST /_fake/files') { say(thread, { ...message({ who: 'session' }, 'The chart, and the numbers behind it.'), files: ['chart.png', 'numbers.csv', 'gone.png'] }); return Response.json({}) }
+      if (route === 'GET /icon.png') return new Response(Bun.file(new URL('../web/icon.png', import.meta.url)))
+      if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript' } })
+      if (route === 'POST /_fake/slowpanel') { panelDelayMs = Number(url.searchParams.get('ms')); return Response.json({}) }
+      if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }
+      if (route === 'POST /_fake/ask') {
+        const id = url.searchParams.get('id')!
+        asked.push({ session: { sessionId: id, name: id, url: '' }, text: url.searchParams.get('text')!, since: Number(url.searchParams.get('since') ?? 10) })
+        emit({ type: 'board' })
+        return Response.json({})
+      }
+      // A status left after a reply, and an answer that was never sent.
+      if (route === 'POST /_fake/words') {
+        // The status last: anything a session says after it replaces it.
+        say('web-otter', { ...message({ who: 'session' }, 'Never sent: the answer itself.'), unsent: true })
+        say('web-otter', { ...message({ who: 'session' }, 'Left a status after the reply.'), latest: true })
+        return Response.json({})
+      }
+      // A stretch under way in pixel's chat, where Interrupt shows.
+      if (route === 'POST /_fake/running') {
+        work.set('web-pixel', [{ id: 'r1', from: new Date(Date.now() - 180_000).toISOString(), to: new Date().toISOString(), ms: 180_000, did: ['Read 6 files'], more: 3, running: true, now: 'Ran the relaunch test 50 times' }])
+        chats.set('web-pixel', [message({ who: 'operator' }, 'Can you check the board tests too?')])
+        emit({ type: 'reread', thread: 'web-pixel' })
+        return Response.json({})
+      }
+      // A message with everything the chat draws.
+      if (route === 'POST /_fake/rich') {
+        say(thread, message({ who: 'session' }, [
+          '## The relaunch test is fixed', '', 'It read the real clock. `pixel` saw the same in the board tests, and #212 carries the fix.', '',
+          '### What changed', '', '- The test takes a fake clock', '  - no more `sleep(2)`', '  - the timeout is named', '- Nothing in the daemon moved', '',
+          '```ts', 'const clock = fakeClock(0)', 'await relaunch({ clock })', 'expect(clock.now()).toBe(5_000)', '```', '',
+          '| Run | Passed | Failed | Took |', '|---|---|---|---|', '| before | 46 | 4 | 212 s |', '| after | 50 | 0 | 61 s |', '',
+          '> A spec that passes by luck is worse than no spec.', '', 'Say the word and I merge https://github.com/o/r/pull/212.',
+        ].join('\n')))
+        return Response.json({})
+      }
+      // A guest in pixel's chat, listed before pixel; and a running session idle too long to have a row.
+      if (route === 'POST /_fake/guest') {
+        sessions.unshift(session('wasp', '🐝', 'Visit', 'working'))
+        threads.set('wasp', 'web-pixel')
+        threads.set('quiet', 'web-quiet')
+        // And a guest of the row-less one, with a question and no row of its own.
+        threads.set('moth', 'web-quiet')
+        asked.push({ session: { sessionId: 'moth', name: 'moth', url: '' }, text: 'May I?', since: 10 })
+        emit({ type: 'board' })
+        return Response.json({})
+      }
+      // A full 80-column screen, taller than the panel, with its prompt at the bottom.
+      if (route === 'POST /_fake/tall') { screens.set(thread, { text: [...Array.from({ length: 60 }, (_, i) => `line ${i}`), '─'.repeat(80), '> the prompt' + '\n'.repeat(5)].join('\n'), memory: 42 }); return Response.json({}) }
+      if (route === 'POST /_fake/plain') { screens.delete(thread); sessionOf.delete(thread); return Response.json({}) }
+      // A hand off: a new session in the same chat.
+      if (route === 'POST /_fake/handoff') { screens.set(thread, { text: 'a fresh session', memory: 3 }); sessionOf.set(thread, `fresh-${thread}`); emit({ type: 'board' }); return Response.json({}) }
+      // The terminal can't be read for now: slow, or its machine down.
+      if (route === 'POST /_fake/busy') { busy = !busy; return Response.json({}) }
+      if (route === 'POST /_fake/hold') { holdNext = true; return Response.json({}) }
+      if (route === 'POST /_fake/let') { held?.(); held = undefined; return Response.json({}) }
+      // A board of one session.
+      if (route === 'POST /_fake/one') { sessions.splice(0, sessions.length, session('otter', '🦦', 'Fix the flaky relaunch test', 'working')); emit({ type: 'board' }); return Response.json({}) }
+      if (route === 'POST /_fake/board') { emit({ type: 'board' }); return Response.json({}) }
+      if (route === 'POST /api/quiet') {
+        const { kind, thread: at, asks: put, until } = await req.json() as { kind: string; thread: string; asks: string[]; until: number }
+        if (kind === 'later') later[at] = until ? Object.fromEntries(put.map(a => [a, until])) : {}
+        emit({ type: 'board' })
+        return Response.json({})
+      }
+      if (route === 'POST /_fake/card') {
+        cards[thread] = [{ id: `c${++asks}`, question: 'Merge today or wait until Monday?', options: [{ choice: 'a', label: 'Merge today', pick: true }, { choice: 'b', label: 'Wait until Monday' }] }]
+        emit({ type: 'board' })
+        return Response.json({})
+      }
+      // `POST /_fake/merge` puts a PR to merge on otter.
+      if (route === 'POST /_fake/merge') { mergeAsked = true; emit({ type: 'board' }); return Response.json({}) }
+      if (/^\/api\/chats\/web-otter\/merge$/.test(url.pathname)) return Response.json({ merges: [{ need: 'otter', url: relaunch, repo: 'o/r', number: 212, title: 'Fix the relaunch test', sha: 'a'.repeat(40), base: 'sf/first-part', mainBranch: 'main', state: 'OPEN', draft: false, conflict: false, failed: false, open: 2, additions: 41, deletions: 12, files: 3, about: 'The test waited on a real clock. It now waits on the fake one.\nNo change to what the app does.', checks: [{ name: 'unit tests', state: 'passed' }, { name: 'typecheck', state: 'passed' }, { name: 'browser', state: 'running' }] }] })
+      const tapped = /^\/api\/chats\/([^/]+)\/act$/.exec(url.pathname)
+      if (tapped) {
+        const { key, act } = await req.json() as { key: string; act: { choice: string } }
+        acts.push(`${key} ${act.choice}`)
+        // Taken, and the answer lost on the way back.
+        if (loseNext) { loseNext = false; return new Response('gateway timeout', { status: 504 }) }
+        delete cards[tapped[1]!]
+        emit({ type: 'board' })
+        return Response.json({})
+      }
+      if (route === 'POST /_fake/fail') { failNext = true; return Response.json({}) }
+      if (route === 'POST /_fake/lose') { loseNext = true; return Response.json({}) }
+      if (route === 'POST /_fake/toolong') { tooLong = true; return Response.json({}) }
+      if (route === 'POST /_fake/reply') { say(thread, message({ who: 'session' }, url.searchParams.get('text') ?? 'A reply that arrives while you read.')); return Response.json({}) }
+      if (route === 'POST /_fake/evil') { say(thread, message({ who: 'session' }, '<img src=x onerror="document.title=\'pwned\'"> <script>document.title="pwned"</script> [click me](javascript:document.title="pwned") ![remote](https://example.com/x.png)')); return Response.json({}) }
+      if (route === 'POST /_fake/reread') { chats.get(thread)!.push(message({ who: 'session' }, 'Only the log had this.')); emit({ type: 'reread', thread }); return Response.json({}) }
+      if (route === 'POST /_fake/drop') {
+        downUntil = Date.now() + 1500
+        for (const s of streams) s.close()
+        streams.clear()
+        say(thread, message({ who: 'session' }, 'Sent while you were disconnected.'))
+        return Response.json({})
+      }
+      if (Date.now() < downUntil) return new Response('down', { status: 503 })
+      if (route === 'GET /api/board' && boardDelayMs) { const wait = boardDelayMs; boardDelayMs = 0; await Bun.sleep(wait) }
+      if (route === 'GET /api/board' && broken) return Response.json({ of: 'another version' })
+      if (route === 'GET /api/board') return Response.json({ ...(mergeAsked && { merges: [{ thread: 'web-otter', need: 'otter', url: relaunch }] }), board: board(), cards, quiet: { later, muted: {} }, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch', ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
+      const fix = /^\/api\/sessions\/([^/]+)\/fix$/.exec(url.pathname)
+      if (fix) {
+        const { shown } = await req.json() as FixRequest
+        fixed.push(`${fix[1]} ${shown}`)
+        // As hydra does, answers only once the session has started.
+        await Bun.sleep(600)
+        if (failNext) { failNext = false; return Response.json({ error: 'it moved on before the restart' }, { status: 409 }) }
+        const main = asked.findIndex(a => a.session.sessionId === 'main')
+        if (fix[1] === 'main' && main >= 0) { asked.splice(main, 1); emit({ type: 'board' }) }
+        return Response.json({})
+      }
+      if (route === 'GET /api/settings') return Response.json({ computers: [{ name: 'Mac mini', address: 'https://mini.tail1234.ts.net' }], restartNeeded: true, here: 'https://studio.tail1234.ts.net', devices: ['100.101.102.103'], login: 'sam@example.com', model: { now: 'sonnet', choices: [{ engine: 'Claude', models: ['opus', 'sonnet', 'haiku'] }, { engine: 'Codex', models: ['sol'] }, { engine: 'omp', models: ['omp-sonnet'] }, { engine: 'Antigravity', models: ['neon'] }] }, version: '1a2b3c4d', since: 1_767_225_600_000, watched: true } satisfies SettingsResponse)
+      if (route.startsWith('POST /api/settings/')) return route.endsWith('restart') ? Response.json({ error: 'a review is running' }, { status: 409 }) : Response.json({})
+      if (route === 'GET /api/fleet') return Response.json(fleet())
+      if (route === 'GET /api/since') return Response.json({ changes: [{ name: 'otter', thread: 'web-otter', text: 'Its checks passed', at: Date.now() }, { name: 'pixel', thread: 'web-pixel', text: 'Writing the tests for the grouped view', at: Date.now() }], more: 0 })
+      if (route === 'GET /api/decisions') return Response.json({
+        calls: [
+          { id: '1', thread: 'web-pixel', session: 'pixel', emoji: '🟪', question: 'Group the board by turn or by age?', answer: 'By turn', at: new Date(Date.now() - HOUR / 3).toISOString(), hit: true },
+          { id: '2', thread: 'web-otter', session: 'otter', emoji: '🦦', question: 'Slow the test down, or give it a fake clock?', answer: 'Fake clock. A slow test only hides it, and the next busy machine fails it again.', at: new Date(Date.now() - 2 * HOUR).toISOString() },
+          { id: '3', thread: 'web-cedar', session: 'cedar', emoji: '🌲', question: 'Merge the docs with a broken link?', answer: 'No, fix it first', at: new Date(Date.now() - 30 * HOUR).toISOString(), hit: false },
+        ],
+        rules: [{ text: 'Fix the cause of a flaky test. Never slow it down.', file: 'CLAUDE.md', uses: 3 }],
+      })
+      if (route === 'GET /api/ended') {
+        const sessions = [{ name: 'cedar', emoji: '🌲', description: 'Refresh the setup docs', thread: 'web-cedar', endedAt: '2026-01-01T00:00:00.000Z' }]
+        const q = url.searchParams.get('q')!.toLowerCase()
+        // A slow search, and a failed one.
+        if (q.startsWith('setup d') || q === 'slow') await Bun.sleep(700)
+        if (q === 'broken') return Response.json({ error: 'the history could not be read' }, { status: 500 })
+        return Response.json({ sessions: sessions.filter(s => `${s.name} ${s.description}`.toLowerCase().includes(q)) })
+      }
+      if (route === 'GET /api/events') {
+        let stream: ReadableStreamDefaultController<string>
+        return new Response(new ReadableStream<string>({ start(c) { stream = c; streams.add(c); c.enqueue(': connected\n\n') }, cancel() { streams.delete(stream) } }), { headers: { 'content-type': 'text/event-stream' } })
+      }
+      if (route === 'POST /api/sessions') {
+        const { topic, key } = await req.json() as SpawnRequest
+        keys.push(key)
+        const before = started.get(key)
+        if (before) return Response.json({ threadId: before })
+        if (topic.includes('fail')) return Response.json({ error: 'no session could be started (invented failure)' }, { status: 422 })
+        const s = session(`finch${sessions.length}`, '🐤', topic, 'working')
+        sessions.push(s)
+        threads.set(s.sessionId, `web-${s.name}`)
+        started.set(key, `web-${s.name}`)
+        emit({ type: 'board' })
+        if (loseNext) { loseNext = false; return new Response('gateway timeout', { status: 504 }) }
+        return Response.json({ threadId: `web-${s.name}` })
+      }
+      const keysAt = /^\/api\/chats\/([^/]+)\/keys$/.exec(url.pathname)
+      if (keysAt) {
+        const body = await req.json() as KeysRequest
+        mostTyping = Math.max(mostTyping, ++typing)
+        await Bun.sleep(150)
+        typing--
+        if (failNext) { failNext = false; return Response.json({ error: 'the session is paused, so nothing was typed' }, { status: 409 }) }
+        if (unsure) { unsure = false; return Response.json({ error: 'no answer from the terminal: the keys may or may not have gone in' }, { status: 409 }) }
+        typedKeys.push({ thread: keysAt[1]!, ...body })
+        return Response.json({})
+      }
+      if (route === 'POST /_fake/unsure') { unsure = true; return Response.json({}) }
+      if (/^\/api\/chats\/[^/]+\/interrupt$/.test(url.pathname)) return Response.json({})
+      const panel = /^\/api\/chats\/([^/]+)\/(panel|screen)$/.exec(url.pathname)
+      if (panel) {
+        const [, thread, what] = panel as unknown as [string, string, string]
+        reads.push(url.pathname)
+        if (what === 'screen' && holdNext) { holdNext = false; await new Promise<void>(done => { held = done }) }
+        if (thread === 'web-cedar') return Response.json({ error: 'no running session' }, { status: 404 })
+        if (busy) return Response.json({ error: 'the other machine is down' }, { status: 503 })
+        if (what === 'panel') await Bun.sleep(panelDelayMs)
+        if (what === 'screen') return Response.json({ text: running(thread).text, session: sessionOf.get(thread) ?? `s-${thread}` })
+        return Response.json({ startedAt: Date.now() - 3 * 3_600_000, memory: running(thread).memory, ...stepsIn(thread), links: thread === 'web-otter'
+          ? [{ title: 'Fix the relaunch test', url: relaunch, repo: 'r', state: 'checks passed' }, { title: 'Notes', url: 'javascript:alert(1)' }]
+          : [], ...(thread === 'web-pixel' && {
+          tickets: [{ key: 'ENG-7', title: 'Stop the relaunch test from flaking on slow machines', url: 'https://linear.app/acme/issue/ENG-7/x', status: 'In Progress', at: Date.now() - 20 * 60_000 }],
+          threads: [{ place: 'slack:#help', url: 'https://acme.slack.com/archives/C1/p1700000000000100', people: ['Ada', 'Grace'], who: 'Grace', text: 'Can it wait until the release is out? We would rather not change the clock this week.', at: Date.now() - 5 * 60_000 }],
+        }) })
+      }
+      // A stretch of work after the first message; each call adds a step, and `running` keeps it going.
+      if (route === 'POST /_fake/work') {
+        const was = work.get(thread)?.[0]?.did ?? []
+        const at = chats.get(thread)?.[0]?.at ?? new Date().toISOString()
+        const running = url.searchParams.has('running')
+        work.set(thread, [{ id: 'w1', from: at, to: running ? new Date().toISOString() : at, ms: 95 * 60_000, did: [...was, `Read ${was.length + 1} <b>files</b>`], more: 3, ...(running && { running }) }])
+        emit({ type: 'reread', thread })
+        return Response.json({})
+      }
+      const upload = /^\/api\/chats\/[^/]+\/files$/.test(url.pathname)
+      if (upload) { const id = `up${++n}`; await Bun.sleep(200); uploads.set(id, { name: url.searchParams.get('name')!, data: await req.blob() }); return Response.json({ id }) }
+      const file = /^\/api\/chats\/([^/]+)\/files\/([^/]+)\/(\d+)$/.exec(url.pathname)
+      if (file) {
+        const path = chats.get(file[1]!)?.find(m => m.id === file[2])?.files[Number(file[3])] ?? ''
+        const data = path === 'gone.png' ? undefined : [...uploads.values()].find(u => u.name === path)?.data ?? Bun.file(new URL('../web/icon.png', import.meta.url))
+        return data ? new Response(data) : new Response('no such file', { status: 404 })
+      }
+      const chat = /^\/api\/chats\/([^/]+)(\/messages)?$/.exec(url.pathname)
+      if (chat && !chat[2]) reads.push(url.pathname)
+      if (chat && !chat[2]) return Response.json({ activity: work.get(chat[1]!) ?? [], ...(chat[1] === 'web-pixel' && { working: 'pixel' }), messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] })
+      if (chat) {
+        const { key, text, files = [], session, asks } = await req.json() as PostRequest
+        writtenTo.push({ session, asks })
+        keys.push(key)
+        posts.push({ thread: chat[1]!, text })
+        await Bun.sleep(300)
+        if (tooLong) { tooLong = false; return new Response(null, { status: 413 }) }
+        if (failNext) { failNext = false; return Response.json({ error: 'the session could not be reached' }, { status: 409 }) }
+        let id = sent.get(key)
+        if (!id) { const m = { ...message({ who: 'operator' }, text), files: files.map(f => uploads.get(f)!.name) }; id = m.id; sent.set(key, id); say(chat[1]!, m, key) }
+        // Taken, and the answer lost on the way back.
+        if (loseNext) { loseNext = false; return new Response('gateway timeout', { status: 504 }) }
+        return Response.json({ id })
+      }
+      return new Response('no such path', { status: 404 })
+  }
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port,
+    // As the real door does (app/web-door.ts), but by origin alone.
+    async fetch(req, server) {
+      const page = pages().find(p => p === req.headers.get('origin'))
+      if (asleep) await asleep
+      if (/\/api\/(here|events)/.test(req.url)) front = !req.url.endsWith('?behind')
+      const res = refuses && !req.url.includes('/_fake/') ? Response.json({ error: 'this device is not on the list', off: true }, { status: 403 })
+        : page && req.method === 'OPTIONS' ? new Response(null, { status: 204, headers: { 'access-control-allow-headers': 'content-type' } }) : await answer(req, server)
+      if (page) res.headers.set('access-control-allow-origin', page)
+      return res
+    },
+  })
+  return { acts, posts, writtenTo, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
+}
+
+if (import.meta.main) console.log(`fake hydra on ${(await startFake(Number(process.env.FAKE_PORT ?? 7641))).url}`)

@@ -1,0 +1,7 @@
+/* Ends the turn: more words of the row that says what the session is doing, right after them. */
+.interrupt{display:flex;align-items:center;gap:12px;flex:none;max-width:80%}
+.app .interrupt button{position:relative;flex:none;color:var(--text-muted)}
+.app .interrupt button:hover,.app .interrupt button:focus-visible{color:var(--text)}
+.app .interrupt button:disabled{opacity:.5;cursor:default}
+/* A finger gets 44px: down to the box under it, the rest up into the room the row keeps for it. */
+.interrupt button::after{content:'';position:absolute;left:-8px;right:-8px;top:calc(100% - 36px);bottom:-8px}
