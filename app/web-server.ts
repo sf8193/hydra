@@ -234,7 +234,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       return why === undefined ? Response.json({}) : refuse(400, why)
     }
     if (route === 'GET /api/ended') return Response.json(deps.ended(new URL(req.url).searchParams.get('q') ?? ''))
-    if (route === 'GET /api/decisions') return Response.json(deps.decisions())
+    if (route === 'GET /api/decisions') return Response.json(await deps.decisions())
     const fix = /^POST \/api\/sessions\/([^/]+)\/fix$/.exec(route)
     if (fix) {
       const body = await fields(req, 'shown')

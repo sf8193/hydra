@@ -19,6 +19,9 @@ export type ProgressChange = {
   key: string
   turn?: true
   answered?: true
+  /** On an answered line: what was asked, and when it was last said (ms). */
+  asks?: string[]
+  since?: number
   for?: FollowedRef[]
   name?: string
   builder?: string
@@ -113,11 +116,12 @@ export function progressChanges(sessionName: string, was: FeedState | undefined,
 }
 
 /** The turn-ending change recorded when the operator answers a session whose standing holder was "you". */
-export const answeredChange = (sessionName: string): ProgressChange => ({
+export const answeredChange = (sessionName: string, asks?: string[], since?: number): ProgressChange => ({
   key: sessionName,
   turn: true,
   answered: true,
   holder: { from: 'you' },
+  ...(asks?.length && { asks, since }),
 })
 
 /** Serializes one change as a single valid JSON line (also escaping U+2028/U+2029 so every tool reads one line). */

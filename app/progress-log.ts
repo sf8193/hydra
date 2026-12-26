@@ -42,9 +42,9 @@ function onProgressSet(info: SessionInfo, was: FeedState | undefined, items: Fee
   recordProgressChanges(meta, stamped, now.at)
 }
 
-function onOperatorAnswered(ev: { sessionId: string; tmuxName: string; threadId: string; at: number }): void {
+function onOperatorAnswered(ev: { sessionId: string; tmuxName: string; threadId: string; at: number; asks: string[]; since: number }): void {
   const forRefs = followersFor({ sessionId: ev.sessionId, name: ev.tmuxName })
-  const change = { ...answeredChange(ev.tmuxName), ...(forRefs.length ? { for: forRefs } : {}) }
+  const change = { ...answeredChange(ev.tmuxName, ev.asks, ev.since), ...(forRefs.length ? { for: forRefs } : {}) }
   recordProgressChanges({ session: ev.tmuxName, sessionId: ev.sessionId, threadId: ev.threadId }, [change], ev.at)
 }
 
