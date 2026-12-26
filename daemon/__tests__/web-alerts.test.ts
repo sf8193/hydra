@@ -54,9 +54,9 @@ async function rig(answers: number[], ...waitingAlready: string[]) {
   const ecdh = createECDH('prime256v1')
   ecdh.generateKeys()
   const posts: string[] = [], sent: { redirect?: string; topic: string }[] = []
-  let clock = 0, devices = ['100.0.0.1'], asks = waitingAlready
+  let clock = 0, devices = ['100.0.0.1'], asks = waitingAlready, watching = ''
   const board = async () => ({ starting: [], crashed: [], board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: { needs: asks.map(text => ({ text, since: 0 })) } } }) as unknown as BoardResponse
-  const start = () => startAlerts({ file: join(dir, 'push.json'), board, devices: () => devices, machine: async () => 'box.ts.net', now: () => clock,
+  const start = () => startAlerts({ file: join(dir, 'push.json'), board, devices: () => devices, machine: async () => 'box.ts.net', now: () => clock, onScreen: device => device === watching,
     fetch: (async (url: string, init: RequestInit) => { posts.push(url); sent.push({ redirect: init.redirect, topic: (init.headers as Record<string, string>).Topic! }); return new Response('', { status: answers.shift() ?? 201 }) }) as unknown as typeof fetch })
   let alerts = start()
   const subscribe = (name: string, device: string) => alerts.subscribe({ endpoint: `https://web.push.apple.com/${name}`, keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: Buffer.alloc(16).toString('base64url') } }, device)
@@ -72,6 +72,7 @@ async function rig(answers: number[], ...waitingAlready: string[]) {
     ask: async (...texts: string[]) => { asks = texts; await alerts.look() },
     later: async (ms: number) => { clock += ms; await alerts.look() },
     unlist: () => { devices = [] },
+    watch: (device: string) => { watching = device },
     done: () => { alerts.stop(); rmSync(dir, { recursive: true }) },
   }
 }
@@ -87,6 +88,21 @@ test('a device off the list gets nothing', async () => {
   unlist()
   await later(10_000)
   expect(posts).toEqual([])
+  done()
+})
+
+test('a phone with the app on screen is not alerted, then or once it is put away; another phone is', async () => {
+  const { posts, ask, later, watch, done } = await rig([])
+  watch('100.0.0.1')
+  await ask('q')
+  await later(10_000)
+  watch('')
+  await later(60_000)
+  expect(posts).toEqual([])
+  watch('100.0.0.2')
+  await ask('q', 'another')
+  await later(10_000)
+  expect(posts).toHaveLength(1)
   done()
 })
 

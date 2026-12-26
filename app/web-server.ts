@@ -158,11 +158,13 @@ async function fields<K extends string>(req: Request, ...names: K[]): Promise<Re
 /** `html` is the page (web/build.ts), built before the server starts so that a page that does not build stops the boot. */
 export function startWebServer(page: PageLink, port: number, html: string, deps: typeof liveDeps = liveDeps, remote?: RemoteDoor): { port: number; remotePort?: number; stop(): void } {
   const streams = new Set<ReadableStreamDefaultController<string>>()
+  /** The device each stream goes to. A page holds one only while it is on screen (web/main.tsx). */
+  const deviceOf = new WeakMap<ReadableStreamDefaultController<string>, string>()
   /** For a stream from another device: whether it may still be told anything. */
   const stillAllowed = new WeakMap<ReadableStreamDefaultController<string>, () => boolean>()
   // Only where a phone can come in. A file that cannot be read costs the alerts, not the page.
   let alerts: ReturnType<typeof startAlerts> | undefined
-  try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine }) } catch (err) {
+  try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine, onScreen: device => [...streams].some(s => deviceOf.get(s) === device) }) } catch (err) {
     process.stderr.write(`daemon: web: no alerts: ${err instanceof Error ? err.message : err}\n`)
   }
   const tell = (event: PageEvent): void => {
@@ -205,10 +207,10 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const spawns = new Map<string, ReturnType<typeof deps.spawn>>()
   const unheard = 'hydra is not taking messages: no web operator, or [gateways.web] is off'
 
-  const events = (allowed?: () => boolean): Response => {
+  const events = (allowed?: () => boolean, device?: string | null): Response => {
     let stream: ReadableStreamDefaultController<string>
     return new Response(new ReadableStream<string>({
-      start(c) { stream = c; streams.add(c); if (allowed) stillAllowed.set(c, allowed); c.enqueue(': connected\n\n') },
+      start(c) { stream = c; streams.add(c); if (allowed) stillAllowed.set(c, allowed); if (device) deviceOf.set(c, device); c.enqueue(': connected\n\n') },
       cancel() { streams.delete(stream) },
     }, new CountQueuingStrategy({ highWaterMark: MAX_UNREAD_EVENTS })), { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } })
   }
@@ -227,7 +229,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /icon.png') return new Response(Bun.file(ICON))
     if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' } })
     if (route === 'GET /api/board') return Response.json(await deps.board())
-    if (route === 'GET /api/events') return events(door && (() => mayEnter(req, door) === undefined))
+    if (route === 'GET /api/events') return events(door && (() => mayEnter(req, door) === undefined), door && req.headers.get('x-forwarded-for'))
     if (route === 'GET /api/push') return alerts ? Response.json({ key: alerts.publicKey }) : refuse(404, 'no alerts here')
     if (route === 'POST /api/push') {
       // The device's own address comes with the request, so only one from another device can ask.
