@@ -10,6 +10,7 @@ import { notePendingReply, clearPendingReply } from '../../app/reply-guard.js'
 import { discordHomePages, onYouFits as discordFits } from '../../gateways/discord-home.js'
 import { slackHomeBlocks, onYouFits as slackFits } from '../../gateways/slack-home.js'
 import { on } from '../../infra/event-bus.js'
+import { markUserMessaged } from '../../infra/home-status.js'
 import { registry, type SessionInfo, type SessionProgress } from '../../sessions/registry.js'
 import { countDelivery } from '../../sessions/message-tally.js'
 import { deliverToAdapter, setDeliveryGate } from '../../sessions/bridge-transport.js'
@@ -246,6 +247,21 @@ describe('woken_at delivery chokepoint', () => {
       timerSpy.mockRestore()
       unsubDash()
       unsubEvent()
+    }
+  })
+
+  // Guards: a question staying on the board after its answer, until something else redraws it (up to 20 s).
+  test('the operator\'s answer redraws the board', () => {
+    const asking = mk('bw-answered', 'bwanswered', { lastOperatorMessageAt: 0, progress: { inFlight: 'built', next: 'merge it?', needsYou: [], at: NOW - 1000, holder: 'you' } })
+    const scheduled: number[] = []
+    const unsubDash = bindDashboard()
+    const timerSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((_fn: unknown, ms?: number) => { scheduled.push(Number(ms)); return 0 }) as unknown as typeof setTimeout)
+    try {
+      markUserMessaged(asking, true, NOW)
+      expect(scheduled).toEqual([2000])
+    } finally {
+      timerSpy.mockRestore()
+      unsubDash()
     }
   })
 })

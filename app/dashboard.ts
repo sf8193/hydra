@@ -673,7 +673,11 @@ export function refreshDashboardNow(): void {
 
 /** Subscribe dashboard refreshes to session events (e.g. a waiting session woken by an inbound message). Called by bindDaemon(). */
 export function bindDashboard(): () => void {
-  return on('session:woken', () => refreshDashboard(), 'dashboard: refresh when a waiting session is woken')
+  const offs = [
+    on('session:woken', () => refreshDashboard(), 'dashboard: refresh when a waiting session is woken'),
+    on('session:operator-answered', () => refreshDashboard(), 'dashboard: refresh when the operator answers a session'),
+  ]
+  return () => { for (const off of offs) off() }
 }
 
 /** Periodic fallback refresh — keeps the dashboard fresh even when no session changes occur. daemon.ts starts it once at boot. */
