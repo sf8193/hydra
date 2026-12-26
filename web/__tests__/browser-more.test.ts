@@ -229,6 +229,12 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await chat('pixel')
     expect(await js(`document.querySelector('.send textarea').value`)).toBe('half')
     await js(`(t => { t.select(); document.execCommand('delete') })(document.querySelector('.send textarea'))`)
+    // A key pressed while a word is composed is the input method's; one on a Russian layout is read by where it sits.
+    const sends = (key: string, more: object) => js(`dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, code: 'KeyB', ${process.platform === 'darwin' ? 'metaKey' : 'ctrlKey'}: true, ...${JSON.stringify(more)} })); location.hash`)
+    expect(await sends('b', { isComposing: true })).not.toBe('#/turn')
+    await sends('и', {})
+    await until(`location.hash === '#/turn'`)
+    await chat('pixel')
     // ⌘J leaves the chat for what needs the operator, and nothing in the draft.
     await command('j')
     await until(`location.hash === '#/turn' && !!document.querySelector('.qa')`)

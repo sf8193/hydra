@@ -144,7 +144,12 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   const press = useRef((_: KeyboardEvent) => {})
   press.current = e => {
     // Heard while typing too: the draft stays with its chat.
-    if (asksQuestions(commandOf(e)) && !document.querySelector('dialog[open]')) { e.preventDefault(); return q ? skip() : again() }
+    if (asksQuestions(commandOf(e)) && !document.querySelector('dialog[open]')) {
+      e.preventDefault()
+      // A key held down skips one question, not every one.
+      if (!e.repeat) void (q ? skip() : again())
+      return
+    }
     // Still typing what was meant for the one before.
     if (early) setMoved(n => n + 1)
     const typing = elsewhere(e.target) || !!box.current!.closest('[inert]')
