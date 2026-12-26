@@ -51,9 +51,9 @@ export type Activity = {
   /** The turn is still going. */
   running?: true
 }
-/** POST /api/chats/:thread/files?name=..., the file itself as application/octet-stream, at most 25 MB: saved until a message names it by this id. */
+/** POST /api/chats/:thread/files?name=..., the file itself as application/octet-stream, at most 25 MB: saved until a message names it by this id.
+ *  GET /api/chats/:thread/files/:message/:index answers one of a message's `files`: a picture to show, anything else to download. */
 export type UploadResponse = { id: string }
-/** GET /api/chats/:thread/files/:message/:index: one of a message's `files`. A picture shows, anything else downloads. */
 /** POST /api/chats/:thread/messages. `files`: uploads by id, and `text` may then be empty. `key` is the page's own: the same key again to that chat sends nothing and returns the first id. */
 export type PostRequest = { key: string; text: string; files?: string[] }
 export type PostResponse = { id: string }

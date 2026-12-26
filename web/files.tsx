@@ -4,21 +4,21 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { UploadResponse } from '../shared/web-api.js'
 import { MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
-import { fileName, imageType, MAX_FILES } from '../shared/web-files.js'
+import { imageType, MAX_FILES } from '../shared/web-files.js'
 import { call } from './call.js'
 
 /** A picture opens large; any other file downloads. */
 export function Files({ thread, message }: { thread: string; message: ChatMessage }) {
   const [large, setLarge] = useState<number>()
-  /** The ones that did not load: moved or deleted since. */
+  /** The ones that did not load: from before hydra kept files, or past its history. */
   const [gone, setGone] = useState<ReadonlySet<number>>(new Set())
   const url = (i: number) => `/api/chats/${encodeURIComponent(thread)}/files/${encodeURIComponent(message.id)}/${i}`
   if (!message.files.length) return null
   return <div class="files">
-    {message.files.map((f, i) => gone.has(i) ? <div key={i} class="file mute">{fileName(f)} is gone</div>
-      : imageType(f) ? <button key={i} class="pic" aria-label={`Open ${fileName(f)}`} onClick={() => setLarge(i)}><img src={url(i)} alt={fileName(f)} onError={() => setGone(was => new Set(was).add(i))} /></button>
-      : <a key={i} class="file" href={url(i)} download={fileName(f)}><b>{fileName(f)}</b>{/\.hei[cf]$/i.test(f) && <span class="mute">HEIC photo, can't be shown here</span>}</a>)}
-    {large !== undefined && <Large src={url(large)} name={fileName(message.files[large]!)} close={() => setLarge(undefined)} />}
+    {message.files.map((f, i) => gone.has(i) ? <div key={i} class="file mute">{f} is no longer here</div>
+      : imageType(f) ? <button key={i} class="pic" aria-label={`Open ${f}`} onClick={() => setLarge(i)}><img src={url(i)} alt={f} onError={() => setGone(was => new Set(was).add(i))} /></button>
+      : <a key={i} class="file" href={url(i)} download={f}><b>{f}</b>{/\.hei[cf]$/i.test(f) && <span class="mute">HEIC photo, can't be shown here</span>}</a>)}
+    {large !== undefined && <Large src={url(large)} name={message.files[large]!} close={() => setLarge(undefined)} />}
   </div>
 }
 

@@ -6,7 +6,7 @@ export type ChatMessage = {
   at: string            // ISO 8601, when it was sent
   from: ChatAuthor
   text: string
-  files: string[]       // absolute paths
+  files: string[]       // their names; a path as an engine's log has it, until the web server names them (infra/web-files.ts)
   edited?: true
   /** The session ended its turn with this and sent no reply: it never posted it itself. */
   unsent?: true

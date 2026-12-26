@@ -94,7 +94,7 @@ export async function startFake(port: number) {
         return Response.json({})
       }
       // A picture, a document, and a picture deleted since.
-      if (route === 'POST /_fake/files') { say(thread, { ...message({ who: 'session' }, 'The chart, and the numbers behind it.'), files: ['/tmp/chart.png', '/tmp/numbers.csv', '/gone.png'] }); return Response.json({}) }
+      if (route === 'POST /_fake/files') { say(thread, { ...message({ who: 'session' }, 'The chart, and the numbers behind it.'), files: ['chart.png', 'numbers.csv', 'gone.png'] }); return Response.json({}) }
       if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }
       if (route === 'POST /_fake/ask') {
         const id = url.searchParams.get('id')!
@@ -214,7 +214,7 @@ export async function startFake(port: number) {
       const file = /^\/api\/chats\/([^/]+)\/files\/([^/]+)\/(\d+)$/.exec(url.pathname)
       if (file) {
         const path = chats.get(file[1]!)?.find(m => m.id === file[2])?.files[Number(file[3])] ?? ''
-        const data = path === '/gone.png' ? undefined : [...uploads.values()].find(u => `/${u.name}` === path)?.data ?? Bun.file(new URL('../web/icon.png', import.meta.url))
+        const data = path === 'gone.png' ? undefined : [...uploads.values()].find(u => u.name === path)?.data ?? Bun.file(new URL('../web/icon.png', import.meta.url))
         return data ? new Response(data) : new Response('no such file', { status: 404 })
       }
       const chat = /^\/api\/chats\/([^/]+)(\/messages)?$/.exec(url.pathname)
@@ -227,7 +227,7 @@ export async function startFake(port: number) {
         if (tooLong) { tooLong = false; return new Response(null, { status: 413 }) }
         if (failNext) { failNext = false; return Response.json({ error: 'the session could not be reached' }, { status: 409 }) }
         let id = sent.get(key)
-        if (!id) { const m = { ...message({ who: 'operator' }, text), files: files.map(f => `/${uploads.get(f)!.name}`) }; id = m.id; sent.set(key, id); say(chat[1]!, m, key) }
+        if (!id) { const m = { ...message({ who: 'operator' }, text), files: files.map(f => uploads.get(f)!.name) }; id = m.id; sent.set(key, id); say(chat[1]!, m, key) }
         // Taken, and the answer lost on the way back.
         if (loseNext) { loseNext = false; return new Response('gateway timeout', { status: 504 }) }
         return Response.json({ id })

@@ -7,7 +7,4 @@ export const imageType = (path: string): string | undefined => {
   return ext && Object.hasOwn(IMAGES, ext) ? IMAGES[ext] : undefined
 }
 
-/** A file's name as its sender knew it: the inbox puts a stamp and a random part before it (infra/confined-inbox.ts). */
-export const fileName = (path: string): string => path.slice(path.lastIndexOf('/') + 1).replace(/^\d{13}-[0-9a-f]{8}-/, '')
-
 export const MAX_FILES = 10

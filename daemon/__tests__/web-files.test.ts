@@ -1,12 +1,12 @@
 // Files on the web page. All of it is outside input: what is sent up, and which file is asked for.
 import { afterAll, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { liveDeps, startWebServer } from '../../app/web-server.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 import { WebGateway } from '../../gateways/web.js'
-import { STATE_DIR } from '../../infra/config.js'
+import { areWaiting, filesOf, pruneWebFiles } from '../../infra/web-files.js'
 import type { ChatMessage } from '../../shared/chat-entry.js'
 import { MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
 
@@ -25,51 +25,74 @@ afterAll(() => { server.stop(); rmSync(dir, { recursive: true }) })
 const at = (path: string, thread = chat) => `http://127.0.0.1:${server.port}/api/chats/${thread}/${path}`
 const up = (name: string, body: BodyInit, type = 'application/octet-stream') => fetch(at(`files?name=${encodeURIComponent(name)}`), { method: 'POST', headers: { 'content-type': type }, body })
 const post = (body: object) => fetch(at('messages'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-let n = 0
-const say = (...files: string[]) => { const id = `m${++n}`; logged.push({ id, at: '2026-01-01T00:00:00.000Z', from: { who: 'session' }, text: '', files }); return id }
 
-// Guards: a file lost between the page and the session, or its picture gone from the chat once the session has it.
-test('an attached file reaches the session, and the chat shows it before and after', async () => {
+// Guards: a file lost between the page and the session, or to a restart of hydra while either waits for the other.
+test('an attached file reaches the session and the chat, over a restart too', async () => {
   const { id } = await (await up('../../my chart.png', 'pixels')).json() as { id: string }
   const sent = await (await post({ key: 'k1', text: '', files: [id] })).json() as { id: string }
-  const shown = async () => { const r = await fetch(at(`files/${sent.id}/0`)); return [r.status, r.headers.get('content-type'), await r.text()] }
-  expect(await shown()).toEqual([200, 'image/png', 'pixels'])
-  expect(heard[0]!.attachments.map(a => [a.name, a.size])).toEqual([['../../my chart.png', 6]])
-  const given = join(dir, 'given.png')
-  const got = await web.downloadAttachments(chat, sent.id, async files => { writeFileSync(given, files[0]!.data); return [given] })
-  expect([got[0]!.path, readFileSync(given, 'utf8')]).toEqual([given, 'pixels'])
-  expect(await shown()).toEqual([200, 'image/png', 'pixels'])
-  expect((await post({ key: 'k2', text: 'x', files: ['not-one'] })).status).toBe(409)
+  expect(heard[0]!.attachments.map(a => [a.name, a.size])).toEqual([['.._.._my chart.png', 6]])
+  const restarted = new WebGateway('/unused')
+  const got = await restarted.downloadAttachments(chat, sent.id, async files => { writeFileSync(join(dir, 'given.png'), files[0]!.data); return [join(dir, 'given.png')] })
+  expect(readFileSync(got[0]!.path, 'utf8')).toBe('pixels')
+  const r = await fetch(at(`files/${sent.id}/0`))
+  expect([r.status, r.headers.get('content-type'), await r.text()]).toEqual([200, 'image/png', 'pixels'])
+  expect(await restarted.downloadAttachments(other, sent.id, async () => ['x'])).toEqual([])
+  expect((await post({ key: 'k2', text: 'x', files: [id] })).status).toBe(409)   // it is that message's now
+  expect((await post({ key: 'k3', text: 'x', files: ['..'] })).status).toBe(409)
 })
 
-// Guards: the name a browser sends choosing where a file lands.
-test('an upload lands in the inbox under a name of hydra\'s', async () => {
-  const { id } = await (await up('../../../escape.txt', 'x')).json() as { id: string }
-  await post({ key: 'k3', text: '', files: [id] })
+// Guards: a session held to its folder turning its copy into a link, and hydra reading through it for the next download.
+test('a second download gives what was sent, whatever became of the first copy', async () => {
+  const { id } = await (await up('a.txt', 'sent')).json() as { id: string }
+  const sent = await (await post({ key: 'k4', text: '', files: [id] })).json() as { id: string }
+  const given = join(dir, 'a.txt'), store = async (files: readonly { data: Uint8Array }[]) => { seen = Buffer.from(files[0]!.data).toString(); return [given] }
+  let seen = ''
+  await web.downloadAttachments(chat, sent.id, store)
+  symlinkSync(put('id_rsa', 'secret'), given)
+  await web.downloadAttachments(chat, sent.id, store)
+  expect(seen).toBe('sent')
+})
+
+// Guards: a file swapped for a link after it was sent read through the page, a rewritten one changing an old message, and a chat losing the files its log does not name.
+test('the chat shows a session\'s file as it was sent', async () => {
+  const chart = put('chart.png', 'as sent')
+  const { id } = await web.send(chat, 'look', { files: [chart], author: { who: 'session' } })
+  rmSync(chart)
+  symlinkSync(put('key', 'secret'), chart)
+  expect(await (await fetch(at(`files/${id}/0`))).text()).toBe('as sent')
+  logged.push({ id, at: '2026-01-01T00:00:00.000Z', from: { who: 'other', name: 'lead' }, text: 'look', files: [] })
   const { messages } = await (await fetch(at('').slice(0, -1))).json() as { messages: ChatMessage[] }
-  expect(messages.at(-1)!.files[0]!.slice(join(STATE_DIR, 'inbox').length)).toMatch(/^\/\d{13}-[0-9a-f]{8}-[^/]*escape\.txt$/)
+  expect(messages.find(m => m.id === id)!.files).toEqual(['chart.png'])
 })
 
 // Guards: a file a session sent running as a page of hydra's own address, where it could write to every chat.
 test('only a known picture is shown; anything else downloads, and nothing runs', async () => {
-  const id = say(put('page.html', '<script>1</script>'), put('draw.svg', '<svg onload="1"/>'), put('odd.constructor', 'x'), put('shot.PNG', 'x'))
+  const { id } = await web.send(chat, '', { files: [put('page.html', '<script>1</script>'), put('draw.svg', '<svg onload="1"/>'), put('odd.constructor', 'x'), put('shot.PNG', 'x')], author: { who: 'session' } })
   const heads = await Promise.all([0, 1, 2, 3].map(async i => { const { headers: h } = await fetch(at(`files/${id}/${i}`)); return [h.get('content-type'), h.get('content-disposition')!.split(';')[0], h.get('x-content-type-options'), h.get('content-security-policy')] }))
   const safe = ['nosniff', "default-src 'none'; sandbox"]
   expect(heads).toEqual([['application/octet-stream', 'attachment', ...safe], ['application/octet-stream', 'attachment', ...safe], ['application/octet-stream', 'attachment', ...safe], ['image/png', 'inline', ...safe]])
 })
 
-// Guards: any file on this machine readable through the page: by a path, through another chat, or hydra's own state by a link.
-test('gives only the files of that chat\'s messages, never hydra\'s own state', async () => {
-  const secret = join(STATE_DIR, 'secret-for-test')
-  mkdirSync(STATE_DIR, { recursive: true })
-  writeFileSync(secret, 'x')
-  symlinkSync(secret, join(dir, 'link.png'))
-  try {
-    const id = say(put('mine.txt', 'x'), secret, join(dir, 'link.png'), join(dir, 'missing'), dir, 'relative.txt')
-    const status = async (path: string, thread = chat) => (await fetch(at(path, thread))).status
-    expect(await Promise.all([0, 1, 2, 3, 4, 5, 6].map(i => status(`files/${id}/${i}`)))).toEqual([200, 404, 404, 404, 404, 404, 404])
-    expect(await Promise.all([status(`files/${id}/0`, other), status(`files/${encodeURIComponent(join(dir, 'mine.txt'))}/0`), status('files/nobody/0'), status(`files/${id}/0`, 'elsewhere')])).toEqual([404, 404, 404, 404])
-  } finally { rmSync(secret) }
+// Guards: any file on this machine readable through the page: by a path a log names, by one the browser names, or through another chat.
+test('gives only what was sent in that chat', async () => {
+  const mine = put('mine.txt', 'x'), { id } = await web.send(chat, '', { files: [mine], author: { who: 'session' } })
+  logged.push({ id: 'old', at: '2026-01-01T00:00:00.000Z', from: { who: 'session' }, text: '', files: [mine] })
+  const status = async (path: string, thread = chat) => (await fetch(at(path, thread))).status
+  expect(await status(`files/${id}/0`)).toBe(200)
+  // A session names the message it downloads from.
+  expect(await web.downloadAttachments(other, `../${chat}/${id}`, async () => ['x'])).toEqual([])
+  expect(await Promise.all([status(`files/${id}/1`), status('files/old/0'), status(`files/${id}/0`, other), status(`files/${id}/0`, 'elsewhere'), status(`files/${encodeURIComponent(mine)}/0`),
+    status(`files/${encodeURIComponent(`../${chat}/${id}`)}/0`, other), status('files/%2e%2e/0')])).toEqual([404, 404, 404, 404, 404, 404, 404])
+})
+
+// Guards: files kept for ever, or thrown out while their chat still shows them.
+test('forgets what no message named after a day, and a message\'s files after a month', async () => {
+  const day = 86_400_000, { id } = await (await up('idle.txt', 'x')).json() as { id: string }
+  const sent = await web.send(chat, '', { files: [put('kept.txt', 'x')], author: { who: 'session' } })
+  pruneWebFiles(Date.now() + 2 * day)
+  expect([areWaiting([id]), filesOf(chat, sent.id).length]).toEqual([false, 1])
+  pruneWebFiles(Date.now() + 31 * day)
+  expect(filesOf(chat, sent.id)).toEqual([])
 })
 
 // Guards: a body of any size read into memory, and another website sending one (a form can send text, not these types).

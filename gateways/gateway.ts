@@ -25,9 +25,6 @@ export type AttachmentInfo = {
   url: string
 }
 
-/** A file the operator attached on the web page. `path`: where it is now; `staged` until the session it was sent to has been given it. */
-export type Upload = { name: string; contentType: string; size: number; path: string; staged: boolean }
-
 export type InboundMessage = {
   id: string
   channelId: string
@@ -245,8 +242,8 @@ export type PageLink = {
   listen(fn: (event: PageEvent) => void): () => void
   /** The operator's user id. */
   operator(): string
-  /** The operator writes `text` in `thread`: it goes the way any inbound message does. Returns its id. `key` goes out on the event. */
-  post(thread: string, text: string, key: string, files?: readonly Upload[]): string
+  /** The operator writes `text` in `thread`: it goes the way any inbound message does. Returns its id. `key` goes out on the event; `files` are waiting ones, by id (infra/web-files.ts). */
+  post(thread: string, text: string, key: string, files?: readonly string[]): string
   /** The server hands over how it puts a chat together, so the gateway's history reads answer with the chat the page shows. */
   setChatReader(chat: (thread: string) => ChatResponse): void
 }

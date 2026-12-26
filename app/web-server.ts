@@ -9,7 +9,8 @@ import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardResponse, ChatResponse, EndedResponse, PageEvent } from '../shared/web-api.js'
 import { MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
-import { chatFiles, postRequest } from './web-files.js'
+import { areWaiting, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
+import { fileResponse, postRequest } from './web-files.js'
 import { homeBoardFor } from './dashboard.js'
 import { homeStatusAction } from '../infra/home-status.js'
 import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
@@ -177,7 +178,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       if (s.desiredSize! <= 0) { streams.delete(s); s.close() }
     }
   }
-  const unlisten = page.listen(event => { files.heard(event); tell(event) })
+  const unlisten = page.listen(tell)
+  pruneWebFiles()
   const noting = setInterval(noteConversations, NOTE_CONVERSATIONS_MS)
   const turns = new Map<string, number>()
   let starting = '', mainDown = false
@@ -204,8 +206,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const pendingIn = (thread: string) => posted.get(thread) ?? posted.set(thread, new Map()).get(thread)!
   /** The page's key for each message it sent, by the message's id. */
   const keys = new Map<string, string>()
-  const files = chatFiles(thread => deps.chat(thread, pendingIn(thread)).messages)
-  page.setChatReader(thread => deps.chat(thread, pendingIn(thread)))
+  const chatIn = (thread: string): ChatResponse => { const read = deps.chat(thread, pendingIn(thread)); return { ...read, messages: named(thread, read.messages) } }
+  page.setChatReader(chatIn)
   const spawns = new Map<string, ReturnType<typeof deps.spawn>>()
   const unheard = 'hydra is not taking messages: no web operator, or [gateways.web] is off'
 
@@ -276,19 +278,20 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       return why === undefined ? Response.json({}) : refuse(409, why)
     }
     const file = /^GET \/api\/chats\/([^/]+)\/files\/([^/]+)\/(\d+)$/.exec(route)
-    if (file) return deps.isThreadId(file[1]!) && files.get(file[1]!, file[2]!, Number(file[3])) || refuse(404, 'no such file')
+    if (file) return deps.isThreadId(file[1]!) && fileResponse(file[1]!, file[2]!, Number(file[3])) || refuse(404, 'no such file')
     if (req.method === 'POST' && isUpload(req)) {
       const thread = UPLOAD.exec(new URL(req.url).pathname)![1]!
       if (!deps.isThreadId(thread)) return refuse(404, `${thread} is not a chat`)
       if (!deps.takes(thread, page.operator())) return refuse(409, unheard)
-      return Response.json({ id: await files.take(new URL(req.url).searchParams.get('name') ?? '', new Uint8Array(await req.arrayBuffer())) })
+      pruneWebFiles()
+      return Response.json({ id: saveWaiting(new URL(req.url).searchParams.get('name') ?? '', new Uint8Array(await req.arrayBuffer())) })
     }
     const chat = /^(GET|POST) \/api\/chats\/([^/]+)(\/messages)?$/.exec(route)
     if (!chat || (chat[1] === 'POST') !== !!chat[3]) return refuse(404, 'no such path')
     const thread = chat[2]!
     if (!deps.isThreadId(thread)) return refuse(404, `${thread} is not a chat`)
     if (chat[1] === 'GET') {
-      const read = deps.chat(thread, pendingIn(thread))
+      const read = chatIn(thread)
       return Response.json({ ...read, messages: read.messages.map(m => keys.has(m.id) ? { ...m, key: keys.get(m.id) } : m) })
     }
     const body = await postRequest(req)
@@ -310,14 +313,12 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   async function deliver(thread: string, key: string, text: string, ids: readonly string[]): Promise<{ id: string } | { refused: string }> {
     try {
       if (!deps.takes(thread, page.operator())) return { refused: unheard }
-      const attached = files.named(ids)
-      if (!attached) return { refused: 'hydra restarted since a file was attached; attach it again' }
+      if (!areWaiting(ids)) return { refused: 'a file is no longer here: it was sent already, or attached over a day ago' }
       const refused = await deps.revive(thread, page.operator(), text)
       if (refused !== undefined) return { refused }
-      const id = page.post(thread, text, key, attached)
-      files.posted(thread, id, attached)
+      const id = page.post(thread, text, key, ids)
       keys.set(id, key)
-      pendingIn(thread).set(id, { id, at: nowDate().toISOString(), from: { who: 'operator' }, text, files: attached.map(f => f.path) })
+      pendingIn(thread).set(id, { id, at: nowDate().toISOString(), from: { who: 'operator' }, text, files: [] })
       return { id }
     } catch (err) {
       process.stderr.write(`web server: a message to ${thread} was not sent: ${err instanceof Error ? err.stack : err}\n`)
