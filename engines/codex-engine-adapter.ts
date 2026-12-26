@@ -25,7 +25,7 @@ import { codexHomeDir as codexHomeDirFn, startCodexAppServer, stopCodexAppServer
 import { codexRoot } from '../shared/constants.js'
 import { parseContextPercent, safeSend } from '../infra/util.js'
 import { tmuxCreateSession, tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
-import { SOCK_PATH, SPAWN_LOGS_DIR, drawsChats } from '../infra/config.js'
+import { SOCK_PATH, SPAWN_LOGS_DIR, drawsPlan } from '../infra/config.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
 import { codexTurnOutcome, defaultTurnSources, isCodexWorking } from './codex-observation.js'
 import type { CodexPiggyback } from '../sessions/codex-piggyback.js'
@@ -34,7 +34,6 @@ import { readCodexChat } from './codex-chat.js'
 import { escape, markForCodex } from './codex-mark.js'
 import { codexLastTurn, findRollout } from './codex-rollout.js'
 import { replyContextLine } from '../shared/reply-context.js'
-import { hasOwnPlan } from '../shared/plan.js'
 import { shq } from '../infra/launch-files.js'
 import { nowMs } from '../shared/clock.js'
 
@@ -150,7 +149,7 @@ export class CodexEngineAdapter implements EngineAdapter {
   // Registers the MCP sidecar and starts the durable app-server; returns the spawn log path.
   private startAppServer(input: LaunchInput, codexHomeName: string): string {
     const { sessionId, tmuxName, cwd: effectiveCwd, model } = input
-    this.proc.registerMcp(codexHomeDirFn(codexHomeName), sessionId, tmuxName, drawsChats() && hasOwnPlan(input))
+    this.proc.registerMcp(codexHomeDirFn(codexHomeName), sessionId, tmuxName, drawsPlan(input))
 
     mkdirSync(SPAWN_LOGS_DIR, { recursive: true, mode: 0o700 })
     const spawnLogPath = join(SPAWN_LOGS_DIR, `${tmuxName}-${sessionId}.log`)

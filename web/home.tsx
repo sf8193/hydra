@@ -21,7 +21,7 @@ const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }
 
 /** Past this a count says how old it is: the session may have gone on without sending its list. */
 const PLAN_OLD_MS = 30 * 60_000
-const planned = ({ count, at }: { count: string; at: number }) => nowMs() - at > PLAN_OLD_MS ? `${count} (${since(at)})` : count
+const planLabel = ({ count, at }: { count: string; at: number }) => nowMs() - at > PLAN_OLD_MS ? `${count} (${since(at)})` : count
 
 export function Home({ away, alerts, unsent, rows, every, rowless, waiting, unread, open, fold, folded, start, openThread, controls, search, openEnded }: {
   away: ReturnType<typeof useAway>
@@ -114,7 +114,7 @@ export function Home({ away, alerts, unsent, rows, every, rowless, waiting, unre
                 <span class="em" aria-hidden="true">{s.emoji}</span><b>{s.name}</b>{r.muted !== undefined && <Muted />}
                 <i class={r.mark === 'you' ? 'live none' : 'live'} data-s={r.mark} role="img" aria-label={r.status} />
               </span>
-              <span class="job"><span>{s.description}</span><span class="mute sm">{[s.plan && planned(s.plan), doing(s) !== r.need && doing(s)].filter(Boolean).join(' · ')}</span></span>
+              <span class="job"><span>{s.description}</span><span class="mute sm">{[s.plan && planLabel(s.plan), doing(s) !== r.need && doing(s)].filter(Boolean).join(' · ')}</span></span>
               <span class="need" data-s={tone}>
                 {tone ? <><i class="dot" data-s={tone} /><span><span class="vh">Needs you: </span>{need}</span></> : need && <span class="mute">{need}</span>}
               </span>

@@ -22,7 +22,7 @@ import type { SessionType } from '../../shared/constants.js'
 import { ownsLineage, spawnIntoRefusal } from '../../sessions/lineage.js'
 import { notePendingReply, noteReportOwed } from '../reply-guard.js'
 import { transport } from '../../sessions/bridge-transport.js'
-import { canAskPredecessor, pushToolSurface } from '../../sessions/tool-surface.js'
+import { canAskPredecessor, pushChangedToolSurfaces, pushToolSurface } from '../../sessions/tool-surface.js'
 import { startPhaseBudget } from '../../sessions/phase-budget.js'
 import { resumeIdleLimit } from '../../sessions/idle-limit.js'
 import type { SessionLabel } from '../../shared/constants.js'
@@ -689,8 +689,9 @@ export function recordAndAnnounceSpawn(params: {
 
   if (phaseBudgetMs) startPhaseBudget(sessionId)
   if (opts?.ephemeral) resumeIdleLimit(sessionId)
-  // A bridge that registered before the record existed was given the tools of a session without a predecessor.
+  // A bridge that registered before the record existed was given the tools of an unknown session: no predecessor, no checklist.
   if (carry.predecessor && adapter.channel === 'bridge') pushToolSurface(sessionId)
+  else if (adapter.channel === 'bridge') pushChangedToolSurfaces()
   // Thread ownership: setThread claims the thread for message routing. Only the
   // thread OWNER calls setThread — join members (protocol critics, guest agents)
   // use addMember and must never touch the mapping, or they'd hijack routing.

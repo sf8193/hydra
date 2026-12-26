@@ -1,3 +1,4 @@
+import { hasOwnPlan } from '../shared/plan.js'
 import { chmodSync } from 'fs'
 import { homedir } from 'os'
 import { basename, join } from 'path'
@@ -172,3 +173,5 @@ export const gateway: ChatGateway = await setup.create({ held, heartbeatPath, st
 
 /** Whether what only a page of hydra's own reads is kept (GatewayProfile.drawsChats). */
 export const drawsChats = (): boolean => !!gatewayProfile(PLATFORM).drawsChats
+/** Whether a session's own checklist is drawn: a chat view, and a session whose thread is its own. */
+export const drawsPlan = (info: { sessionType?: string }): boolean => drawsChats() && hasOwnPlan(info)

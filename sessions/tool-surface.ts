@@ -1,6 +1,5 @@
-import { hasOwnPlan } from '../shared/plan.js'
 import { registry, threadRegistry } from './registry.js'
-import { drawsChats, gateway } from '../infra/config.js'
+import { drawsChats, gateway, drawsPlan } from '../infra/config.js'
 import { operatorAloneIn } from './access.js'
 import { transport } from './bridge-transport.js'
 import { withPlan, computeToolsForSession, type SessionTool } from '../engines/bridge-tools.js'
@@ -100,7 +99,7 @@ const reportsTickets = (sessionId: string): boolean => {
 /** A thread's own session, where hydra draws its checklist beside the chat. Elsewhere the tools stay as they were, byte for byte. */
 const keepsPlan = (sessionId: string): boolean => {
   const info = registry.get(sessionId)
-  return drawsChats() && !!info && hasOwnPlan(info)
+  return !!info && drawsPlan(info)
 }
 
 /** The tool list a session is offered: what its kind and capabilities give, less the decision tools while `[decisions] enabled` is off, plus the legibility-gate reporter while `[experiments] legibility_gate` is on for mod-enabled engines, plus the latest-status and ticket reporters where `reportsUnposted` and `reportsTickets` allow. */
