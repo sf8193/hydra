@@ -37,13 +37,14 @@ function parse(out: string, at: number): Limit[] | undefined {
     if (usage.status !== 'SUCCESS' || !groups) return undefined
     return groups.flatMap(group => (group.buckets ?? []).flatMap(({ window, remaining_fraction: left, reset_time: resets }) => {
       if (typeof window !== 'string' || typeof left !== 'number') return []
-      const label = `Antigravity, ${window}${groups.length > 1 ? ` (${group.name})` : ''}`
+      const label = `Antigravity subscription, ${window}${groups.length > 1 ? ` (${group.name})` : ''}`
       return [{ label, left: Math.round(left * 1000) / 10, ...(typeof resets === 'string' && { resets }), at }]
     }))
   } catch { return undefined }
 }
 
-export function agyUsage(run: () => Promise<string | undefined> = ask) {
+/** `keyed`: agy sessions here run on an API key, so the figure is not theirs. */
+export function agyUsage(keyed: () => boolean, run: () => Promise<string | undefined> = ask) {
   let good: { limits: Limit[]; at: number } | undefined
   let askedAt = -Infinity
   /** The last reading, at once: an ask it starts is for a later call. */
@@ -56,6 +57,8 @@ export function agyUsage(run: () => Promise<string | undefined> = ask) {
         if (limits) good = { limits, at }
       })
     }
-    return good && now - good.at < KEEP_MS ? good.limits.filter(l => !(Date.parse(l.resets ?? '') <= now)) : []
+    if (!good || now - good.at >= KEEP_MS) return []
+    const unused = keyed() ? { unused: 'sessions here use the API key' } : {}
+    return good.limits.filter(l => !(Date.parse(l.resets ?? '') <= now)).map(l => ({ ...l, ...unused }))
   }
 }

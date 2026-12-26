@@ -13,7 +13,7 @@ afterEach(() => { setSystemTime() })
 // Guards: a process started for every request, or a page waiting on agy.
 test('one ask at a time, answered from the last reading', async () => {
   let asks = 0, answerIt = (_: string) => {}
-  const read = agyUsage(() => { asks++; return new Promise<string>(done => { answerIt = done }) })
+  const read = agyUsage(() => false, () => { asks++; return new Promise<string>(done => { answerIt = done }) })
   at(0)
   expect(read()).toEqual([])
   expect(read()).toEqual([])
@@ -21,7 +21,7 @@ test('one ask at a time, answered from the last reading', async () => {
   answerIt(answer(['Gemini Models', [weekly(0)]]))
   await settle()
   at(4 * MIN)
-  expect(read()).toEqual([{ label: 'Antigravity, weekly', left: 0, resets: '2027-01-02T05:47:50Z', at: T0 }])
+  expect(read()).toEqual([{ label: 'Antigravity subscription, weekly', left: 0, resets: '2027-01-02T05:47:50Z', at: T0 }])
   expect(asks).toBe(1)
   at(5 * MIN)
   read()
@@ -30,13 +30,18 @@ test('one ask at a time, answered from the last reading', async () => {
 
 // Guards: the line flickering on one failed ask, an old figure shown for good, or a window shown after it reset.
 test('a failed ask keeps the line until the reading is old; a reset window goes', async () => {
+  let keyed = false
   let out: string | undefined = answer(['Gemini Models', [weekly(0.625), weekly(0.5, new Date(T0 + 2 * MIN).toISOString())]], ['Other', [weekly(1)]])
-  const read = agyUsage(async () => out)
+  const read = agyUsage(() => keyed, async () => out)
   at(0)
   read()
   await settle()
   at(MIN)
-  expect(read().map(l => [l.label, l.left])).toEqual([['Antigravity, weekly (Gemini Models)', 62.5], ['Antigravity, weekly (Gemini Models)', 50], ['Antigravity, weekly (Other)', 100]])
+  expect(read().map(l => [l.label, l.left])).toEqual([['Antigravity subscription, weekly (Gemini Models)', 62.5], ['Antigravity subscription, weekly (Gemini Models)', 50], ['Antigravity subscription, weekly (Other)', 100]])
+  keyed = true
+  expect(read().map(l => l.unused)).toEqual(Array(3).fill('sessions here use the API key'))
+  keyed = false
+  expect(read().some(l => 'unused' in l)).toBe(false)
   for (const [ms, failed] of [[6 * MIN, undefined], [12 * MIN, 'error: usage is not available'], [18 * MIN, JSON.stringify({ ...JSON.parse(answer(['Gemini Models', []])), status: 'ERROR' })]] as const) {
     out = failed
     at(ms)

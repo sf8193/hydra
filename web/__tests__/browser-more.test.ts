@@ -360,6 +360,15 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await make('turnover')
   }, 30_000)
 
+  // Guards: a spent limit that does not stand out, or one no session here draws on drawn as if it stopped them.
+  test('draws a spent limit red only where sessions draw on it', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await js(`location.hash = '#/fleet'`)
+    await until(`document.querySelectorAll('.lim').length === 4`)
+    expect(await js(`[...document.querySelectorAll('.lim')].map(l => [!!l.querySelector('.failed'), l.querySelector('[data-s]').dataset.s])`)).toEqual([[false, 'working'], [false, 'working'], [true, 'stuck'], [false, 'working']])
+  }, 20_000)
+
   // Guards: the newest message hidden under the box that now floats over the chat, and a message's copy button drawn over that box.
   test('keeps the newest message above the floating box', async () => {
     await cdp('Page.navigate', { url: 'about:blank' })

@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { changesSince } from '../../app/web-fleet.js'
+import { changesSince, fleetNow } from '../../app/web-fleet.js'
+import { resolveEngine } from '../../sessions/engine-instances.js'
 import { STATE_DIR } from '../../infra/config.js'
 import { progressDayFile, type ProgressEntry } from '../../shared/progress-log.js'
 import { arrived, lanesOf, LEFT_MS } from '../../shared/web-fleet.js'
@@ -65,4 +66,11 @@ test('since lists each changed session once, with words or not at all', () => {
 test('since takes any number', () => {
   for (const from of [NaN, -Infinity, 9e15]) expect(changesSince(from).changes).toEqual([])
   expect(() => changesSince(0)).not.toThrow()
+})
+
+// Guards: an engine's quota read and never put on the page.
+test('the limits drawn include what an engine reads of its own', () => {
+  const agy = resolveEngine('agy'), line = { label: 'Antigravity subscription, weekly', left: 0, at: 0 }, real = agy.limits
+  Object.assign(agy, { limits: () => [line] })
+  try { expect(fleetNow().limits).toEqual([line]) } finally { Object.assign(agy, { limits: real }) }
 })

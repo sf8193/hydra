@@ -12,7 +12,7 @@ export type Lane = { name: string; sessionId: string; thread: string; segments: 
 export const MAIN_EMOJI = '🐉'
 
 /** `left`: percent of it not yet used. `resets`: an ISO time, or the terminal footer's own words. Absent when hydra was not told. */
-export type Limit = { label: string; left: number; resets?: string; at: number }
+export type Limit = { label: string; left: number; resets?: string; at: number; /** Why no session here draws on it; absent when they do. */ unused?: string }
 
 export type Watching = { name: string; emoji: string; thread: string }
 

@@ -55,12 +55,13 @@ export function Fleet() {
         </div>)}
       </section>}
       {limits.length > 0 && <section><h2>Usage limits</h2>
-        {limits.map(l => <div class="lim" key={l.label}>
-          <div><span>{l.label}</span><b class={l.left > 0 ? undefined : 'failed'}>{l.left}% left</b></div>
+        {limits.map(l => { const spent = l.left === 0 && !l.unused; return <div class="lim" key={l.label}>
+          <div><span>{l.label}</span><b class={spent ? 'failed' : undefined}>{l.left}% left</b></div>
           {/* The bar fills with what is used, so a spent limit is a full one. */}
-          <div class="track" role="img" aria-label={`${l.label}: ${l.left}% left`}><span data-s={l.left > 0 ? 'working' : 'stuck'} style={`width:${100 - l.left}%;height:100%`} /></div>
+          <div class="track" role="img" aria-label={`${l.label}: ${l.left}% left`}><span data-s={spent ? 'stuck' : 'working'} style={`width:${100 - l.left}%;height:100%`} /></div>
           <span class="mute sm">{l.resets && `resets ${Number.isNaN(Date.parse(l.resets)) ? l.resets : when(Date.parse(l.resets))} · `}as of {when(l.at)}</span>
-        </div>)}
+          {l.unused && <span class="mute sm">{l.unused}</span>}
+        </div> })}
       </section>}
       {coming.length > 0 && <section><h2>Coming up</h2>
         {coming.map(j => <div class="job2" key={j.name}><span>{j.name}</span><span class="mute sm">{when(j.at)}</span></div>)}

@@ -61,7 +61,7 @@ export class AgyEngine implements EngineAdapter {
 
   async start(): Promise<void> {}
 
-  readonly limits = agyUsage()
+  readonly limits = agyUsage(() => existsSync(AGY_API_KEY_FILE))
 
   chat(record: Parameters<NonNullable<EngineAdapter['chat']>>[0], chatId: string) {
     const state = agyState(record.sessionId)
