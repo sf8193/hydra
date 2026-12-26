@@ -12,6 +12,7 @@ import { Later } from './quiet.js'
 import { Merges } from './merge.js'
 import { Held } from './held.js'
 import { Decisions } from './decisions.js'
+import { useDrafts } from './drafts.js'
 import { useDrawer } from './drawer.js'
 import type { Ended } from './search.js'
 import { Finder } from './finder.js'
@@ -21,13 +22,12 @@ import { useLive } from './live.js'
 import { Home } from './home.js'
 import { watchKeyboard } from './keyboard.js'
 import { forget, keepThePage } from './offline.js'
-import { sameAsks, useOutbox, useStart } from './outbox.js'
+import { useOutbox, useStart } from './outbox.js'
 import { Session, usePanel, usePanelChoice } from './session.js'
 import { Fleet } from './fleet.js'
 import { useRestarts } from './restarts.js'
 import { routeOf, useHash, type Route } from './route.js'
 import { Settings } from './settings.js'
-import { useStored } from './stored.js'
 import { Switch, type Facts } from './switch.js'
 import { Turn } from './turn.js'
 import type { Row, Waiting } from './tree.js'
@@ -83,13 +83,13 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const { call, go } = hydra
   const place = hydra.home ? '' : `${hydra.name} · `
   const thread = 'thread' in route ? route.thread : undefined
-  const { all: outbox, tap, retry, dismiss, heard, ...out } = useOutbox(hydra, id => live.reread(id))
-  const live = useLive(hydra, shown, thread, heard)
+  const outbox = useOutbox(hydra, id => live.reread(id))
+  const live = useLive(hydra, shown, thread, outbox.heard)
   const { data, board, fresh, lost, asOf, loadBoard } = live
-  const send = (to: string, text: string, about: Omit<Parameters<typeof out.send>[2], 'session'>) => out.send(to, text, { ...about, session: board?.writtenTo(to) })
+  const send = (to: string, text: string, about: Omit<Parameters<typeof outbox.send>[2], 'session'>) => outbox.send(to, text, { ...about, session: board?.writtenTo(to) })
   const restart = useRestarts(hydra, board)
-  const [drafts, setDrafts] = useStored<Record<string, string>>(hydra.key('drafts'), {})
-  const draftOf = (id: string) => ({ draft: drafts[id] ?? '', setDraft: (text: string) => setDrafts(all => ({ ...all, [id]: text })) })
+  const [drafts, setDraft] = useDrafts(hydra.key('drafts'))
+  const draftOf = (id: string) => ({ draft: drafts[id] ?? '', setDraft: (text: string) => setDraft(id, text) })
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
   /** The ended sessions opened from a search, by thread: no board row says who they were. */
   const found = useRef<Record<string, { name: string; description: string }>>({})
@@ -132,8 +132,8 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const hush = (change: QuietRequest) => void hydra.call('/api/quiet', change).then(loadBoard, (err: Error) => alert(`Not saved: ${err.message}`))
   const cardsOf = (to: string, asks: string[], letters: boolean) => data && <>
     {/* The question screen leaves out what was put off, its card too: a letter must answer what is shown. */}
-    {data.cards?.[to] && <Cards asks={asks} cards={'turn' in route ? data.cards[to].filter(c => !board?.putOff(to, c.question)) : data.cards[to]} outbox={outbox} lettersFor={letters ? to : undefined} tap={(label, act) => tap(to, label, act)} />}
-    <Merges thread={to} board={data} outbox={outbox} tap={(label, act) => tap(to, label, act)} />
+    {data.cards?.[to] && <Cards asks={asks} cards={'turn' in route ? data.cards[to].filter(c => !board?.putOff(to, c.question)) : data.cards[to]} outbox={outbox.all} lettersFor={letters ? to : undefined} tap={(label, act) => outbox.tap(to, label, act)} />}
+    <Merges thread={to} board={data} outbox={outbox.all} tap={(label, act) => outbox.tap(to, label, act)} />
     {board && <Later board={board} thread={to} set={hush} />}
   </>
   const controls = (w: Waiting) => {
@@ -142,16 +142,16 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       {fix && <Restart fix={fix} />}
       {to && board!.owns(w.id) && <>
         {cardsOf(to, w.asks, 'turn' in route)}
-        <Held thread={to} outbox={outbox} undo={dismiss} />
+        <Held thread={to} outbox={outbox.all} undo={outbox.dismiss} />
         <Reply key={to} name={w.name} {...draftOf(to)}
-          send={text => send(to, text, { asks: w.answers })} last={outbox.findLast(o => o.thread === to && sameAsks(o, w.answers))} />
+          send={text => send(to, text, { asks: w.answers })} last={outbox.lastFor(to, w.answers)} />
       </>}
     </>
   }
 
   const tab = 'tab' in route ? route.tab : undefined
   const nameOf = (id: string) => board?.nameOf(id) ?? found.current[id]?.name ?? 'a session'
-  const unsent = <Unsent outbox={outbox} retry={retry} dismiss={dismiss} nameOf={nameOf} />
+  const unsent = <Unsent outbox={outbox.all} retry={outbox.retry} dismiss={outbox.dismiss} nameOf={nameOf} />
 
   if (!shown) return null
   return <div class={[thread || 'turn' in route ? 'app insession' : 'app', drawer.open ? 'sessions-open' : ''].join(' ').trim()} onTouchStart={drawer.onTouchStart}>
@@ -166,7 +166,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       <p class="lost" role="status">{asOf ? `${lost ? 'Offline, as' : 'As'} of ${new Date(asOf).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : lost ? 'Connection lost. Reconnecting…' : ''}</p>
       {live.failed && !lost && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={loadBoard}>Try again</button></p>}
       {'turn' in route ? <Turn place={place} queue={data && owed} stale={live.failed} unsent={unsent} home={() => go('/home')} open={chatFor} controls={controls} />
-      : thread ? <Session place={place} thread={thread} live={live} outbox={outbox} send={(text, about) => send(thread, text, about)} retry={retry} dismiss={dismiss} panel={panel} sessions={drawer} known={found.current[thread]}
+      : thread ? <Session place={place} thread={thread} live={live} outbox={outbox} send={(text, about) => send(thread, text, about)} panel={panel} sessions={drawer} known={found.current[thread]}
         restart={restart} hush={hush} cards={asks => cardsOf(thread, asks, true)} {...draftOf(thread)} open={openRow} questions={toTurn} />
       : tab === 'settings' ? <Settings alerts={alerts.phone} on={!!alerts.subscribed} working={all.filter(r => r.mark === 'working').length} />
       : tab === 'fleet' ? <Fleet />

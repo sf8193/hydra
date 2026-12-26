@@ -477,9 +477,11 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await js(`${term}.textContent.includes('web-otter') && !${panel}.textContent.includes('No running session')`)).toBe(true)
     await click('.ptabs button', 'Summary')
     await until(`${panel}.textContent.includes('Not updating: the other machine is down')`)
-    // Nothing on the board changes: the summary has to ask again by itself.
+    // Nothing on the board changes: the summary has to ask again by itself, and wait out an answer slower than its tries are apart.
+    await make('slowpanel?ms=3200')
     await make('busy')
     await until(`${panel}.textContent.includes('42% used') && !${panel}.textContent.includes('Not updating')`)
+    await make('slowpanel?ms=0')
     await click('.ptabs button', 'Terminal')
   }, 20_000)
 
@@ -949,11 +951,11 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await Bun.sleep(1700)
     expect(read('pixel')).toBe(n)
     await hide(false)
-    await chat('otter')   // waiting on the operator, not working
+    await chat('birch')   // crashed
     await Bun.sleep(300)
-    n = read('otter')
+    n = read('birch')
     await Bun.sleep(1700)
-    expect(read('otter')).toBe(n)
+    expect(read('birch')).toBe(n)
   }, 20_000)
 
   // Guards: a phone with no way to send, or one whose Return sends half a message.

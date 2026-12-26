@@ -11,8 +11,8 @@ import { merged, mustWait } from './offline.js'
 import { kept, settle, waits, type Outgoing } from './store.js'
 import { useStored } from './stored.js'
 
-/** How often a held message is tried, and how long one try is waited on: bringing a session back takes tens of seconds. */
-const HELD_MS = 5000, SEND_MS = 60_000
+/** How often a waiting message is tried, and how long one try is waited on: bringing a session back takes tens of seconds. */
+const WAITING_MS = 5000, SEND_MS = 60_000
 /** How long a tap can be taken back. */
 export const UNDO_MS = 3000
 
@@ -20,7 +20,7 @@ export const UNDO_MS = 3000
 const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
 
 /** Written under exactly these questions. */
-export const sameAsks = (o: Outgoing, asks: string[]) => o.asks?.join('\n') === asks.join('\n')
+const sameAsks = (o: Outgoing, asks: string[]) => o.asks?.join('\n') === asks.join('\n')
 
 /** What hydra said that settles something here: it answers again, an event, a chat's messages as read, or the board as read. */
 export type Heard = { up: true } | { event: PageEvent } | { messages: ChatResponse['messages'] } | { board: Board }
@@ -31,7 +31,7 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
   const now = useRef(all)
   now.current = all
 
-  /** False: hydra could not be reached, and it is held. */
+  /** False: hydra could not be reached, and it waits. */
   const post = (out: Outgoing): Promise<boolean> => {
     const set = (next: Partial<Outgoing>) => setAll(all => all.map(o => o.key === out.key ? { ...o, ...next } : o))
     set({ state: 'sending', error: undefined })
@@ -55,35 +55,35 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
       ({ id }) => { set({ state: 'sent', id }); setTimeout(pump); return true },
       (err: Error) => {
         // One from the menu never goes by itself later: by then the chat may hold another session.
-        const held = err instanceof Unreachable && !out.command
+        const later = err instanceof Unreachable && !out.command
         // A 502 or 503 says it did not go; a lost or timed-out answer says nothing.
         const refused = err instanceof Refused || (out.command && err instanceof Unreachable && (err.status === 502 || err.status === 503))
         // Not over an echo that already said it arrived.
-        setAll(all => all.map(o => o.key === key && o.state !== 'sent' ? { ...o, state: refused ? 'failed' : held ? 'waiting' : 'unsure', error: err.message } : o))
-        return !held
+        setAll(all => all.map(o => o.key === key && o.state !== 'sent' ? { ...o, state: refused ? 'failed' : later ? 'waiting' : 'unsure', error: err.message } : o))
+        return !later
       })
   }
 
-  /** Sends what is held, one loop a chat, in the order written: one still out, or that cannot go, holds back only its own chat. */
+  /** Sends what waits, one loop a chat, in the order written: one still out, or that cannot go, holds back only its own chat. */
   const pumping = useRef(new Set<string>())
   const pump = () => {
-    const held = () => now.current.filter(o => o.state === 'waiting')
-    for (const thread of new Set(held().map(o => o.thread))) {
+    const waiting = () => now.current.filter(o => o.state === 'waiting')
+    for (const thread of new Set(waiting().map(o => o.thread))) {
       if (pumping.current.has(thread) || now.current.some(o => o.thread === thread && o.state === 'sending')) continue
       pumping.current.add(thread)
       void (async () => {
         // One cancelled meanwhile is not sent.
-        for (const out of held().filter(o => o.thread === thread)) if (held().some(o => o.key === out.key) && !await post(out)) break
+        for (const out of waiting().filter(o => o.thread === thread)) if (waiting().some(o => o.key === out.key) && !await post(out)) break
         pumping.current.delete(thread)
       })()
     }
   }
-  const held = all.some(o => o.state === 'waiting')
+  const waiting = all.some(o => o.state === 'waiting')
   useEffect(() => {
-    if (!held) return
-    const again = setInterval(pump, HELD_MS)
+    if (!waiting) return
+    const again = setInterval(pump, WAITING_MS)
     return () => clearInterval(again)
-  }, [held])
+  }, [waiting])
 
   /** Sends the taps still in their Undo that `due` picks. */
   const release = (due: (o: Outgoing) => boolean) => now.current.filter(o => o.state === 'held' && due(o)).forEach(o => void post(o))
@@ -120,6 +120,8 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
     tap: (thread: string, label: string, act: Act) => setAll(all => [
       // An earlier row of the same PR would stay saying "not merged" beside what this one does.
       ...all.filter(o => !(act.kind === 'merge' && o.act?.kind === 'merge' && o.act.url === act.url)), { key: newKey(), thread, text: label, act, state: 'held', goAt: nowMs() + UNDO_MS }]),
+    /** The newest send under exactly these questions, one that failed too. */
+    lastFor: (thread: string, asks: string[]) => all.findLast(o => o.thread === thread && sameAsks(o, asks)),
     retry: (o: Outgoing) => void post(o),
     /** Takes it off the list: an Undo, a Cancel or a Dismiss. */
     dismiss(o: Outgoing) {

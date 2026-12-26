@@ -58,7 +58,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   let asleep: Promise<void> | undefined, wake = () => {}
   /** What the page last said of where it is: on this hydra's screen, or behind another's. */
   let front: boolean | undefined
-  let failNext = false, loseNext = false, tooLong = false, downUntil = 0, boardDelayMs = 0
+  let failNext = false, loseNext = false, tooLong = false, downUntil = 0, boardDelayMs = 0, panelDelayMs = 0
   /** The key of every send that arrived, in order. */
   const keys: string[] = []
   /** Questions added by hand: POST /_fake/ask?id=&text=&since= */
@@ -134,11 +134,23 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       // A picture, a document, and a picture deleted since.
       if (route === 'POST /_fake/files') { say(thread, { ...message({ who: 'session' }, 'The chart, and the numbers behind it.'), files: ['chart.png', 'numbers.csv', 'gone.png'] }); return Response.json({}) }
       if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript' } })
+      if (route === 'POST /_fake/slowpanel') { panelDelayMs = Number(url.searchParams.get('ms')); return Response.json({}) }
       if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }
       if (route === 'POST /_fake/ask') {
         const id = url.searchParams.get('id')!
         asked.push({ session: { sessionId: id, name: id, url: '' }, text: url.searchParams.get('text')!, since: Number(url.searchParams.get('since') ?? 10) })
         emit({ type: 'board' })
+        return Response.json({})
+      }
+      // A message with everything the chat draws.
+      if (route === 'POST /_fake/rich') {
+        say(thread, message({ who: 'session' }, [
+          '## The relaunch test is fixed', '', 'It read the real clock. `pixel` saw the same in the board tests, and #212 carries the fix.', '',
+          '### What changed', '', '- The test takes a fake clock', '  - no more `sleep(2)`', '  - the timeout is named', '- Nothing in the daemon moved', '',
+          '```ts', 'const clock = fakeClock(0)', 'await relaunch({ clock })', 'expect(clock.now()).toBe(5_000)', '```', '',
+          '| Run | Passed | Failed | Took |', '|---|---|---|---|', '| before | 46 | 4 | 212 s |', '| after | 50 | 0 | 61 s |', '',
+          '> A spec that passes by luck is worse than no spec.', '', 'Say the word and I merge https://github.com/o/r/pull/212.',
+        ].join('\n')))
         return Response.json({})
       }
       // A guest in pixel's chat, listed before pixel; and a running session idle too long to have a row.
@@ -266,6 +278,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         return Response.json({})
       }
       if (route === 'POST /_fake/unsure') { unsure = true; return Response.json({}) }
+      if (/^\/api\/chats\/[^/]+\/interrupt$/.test(url.pathname)) return Response.json({})
       const panel = /^\/api\/chats\/([^/]+)\/(panel|screen)$/.exec(url.pathname)
       if (panel) {
         const [, thread, what] = panel as unknown as [string, string, string]
@@ -273,6 +286,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         if (what === 'screen' && holdNext) { holdNext = false; await new Promise<void>(done => { held = done }) }
         if (thread === 'web-cedar') return Response.json({ error: 'no running session' }, { status: 404 })
         if (busy) return Response.json({ error: 'the other machine is down' }, { status: 503 })
+        if (what === 'panel') await Bun.sleep(panelDelayMs)
         if (what === 'screen') return Response.json({ text: running(thread).text, session: sessionOf.get(thread) ?? `s-${thread}` })
         return Response.json({ startedAt: Date.now() - 3 * 3_600_000, memory: running(thread).memory, ...stepsIn(thread), links: thread === 'web-otter'
           ? [{ title: 'Fix the relaunch test', url: relaunch, repo: 'r', state: 'checks passed' }, { title: 'Notes', url: 'javascript:alert(1)' }]
@@ -300,7 +314,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       }
       const chat = /^\/api\/chats\/([^/]+)(\/messages)?$/.exec(url.pathname)
       if (chat && !chat[2]) reads.push(url.pathname)
-      if (chat && !chat[2]) return Response.json({ activity: work.get(chat[1]!) ?? [], messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] })
+      if (chat && !chat[2]) return Response.json({ activity: work.get(chat[1]!) ?? [], ...(chat[1] === 'web-pixel' && { working: 'pixel' }), messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] })
       if (chat) {
         const { key, text, files = [], session, asks } = await req.json() as PostRequest
         writtenTo.push({ session, asks })

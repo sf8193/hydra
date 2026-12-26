@@ -1,8 +1,18 @@
 // What the board says once its lists are put together: whose a chat is, what it needs, who runs in it. The page and the server both ask
 // here, so neither joins the lists itself. Pure.
 
-import type { BoardResponse } from '../shared/web-api.js'
-import { everyRow, rows, runningIn, waiting, writtenTo, type Row } from './tree.js'
+import type { BoardResponse, WrittenTo } from '../shared/web-api.js'
+import { everyRow, rows, waiting, type Row } from './tree.js'
+
+/** The sessions running in a chat: a crashed one is not. */
+const runningIn = (board: BoardResponse, thread: string): string[] =>
+  board.own.filter(id => board.threads[id] === thread && !board.crashed.includes(id))
+
+/** Which session a message typed in a chat now is for. Main has none to name: what waits for it goes to whichever main is back. */
+export function writtenTo(board: BoardResponse, thread: string): WrittenTo | undefined {
+  const crashed = thread === board.mainThread ? undefined : board.own.findLast(id => board.threads[id] === thread && board.crashed.includes(id))
+  return runningIn(board, thread).at(-1) ?? (crashed === undefined ? undefined : { crashed })
+}
 
 export type Board = ReturnType<typeof boardOf>
 export function boardOf(res: BoardResponse) {
