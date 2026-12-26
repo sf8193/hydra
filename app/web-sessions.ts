@@ -101,7 +101,7 @@ function codexThread(sessionId: string): Pick<ChatRecord, 'codexThreadId' | 'cod
 
 /** One record per conversation: only the last carries how the session ended. */
 function expand(record: ChatRecord, ids: string[]): ChatRecord[] {
-  const id = record.engine === 'codex' ? 'codexThreadId' : 'claudeSessionId'
+  const id = resolveEngine(record.engine).conversationField ?? 'claudeSessionId'
   return ids.length ? ids.map((conversation, i) => ({ ...record, [id]: conversation, ...(i < ids.length - 1 && { endedAt: undefined, past: true as const }) })) : [record]
 }
 

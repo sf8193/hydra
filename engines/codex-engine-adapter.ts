@@ -74,6 +74,7 @@ export class CodexEngineAdapter implements EngineAdapter {
   readonly provider = 'codex' as const
   readonly channel = 'engine' as const
   readonly window = 'hydra-chat'
+  readonly conversationField = 'codexThreadId'
   constructor(
     private readonly engine: CodexEngine,
     private readonly proc: typeof codexLaunchProcess,
