@@ -11,13 +11,14 @@ import type { RunPost } from '../../sessions/run-store.js'
 import type { ChatAuthor } from '../../shared/chat-entry.js'
 import { registerRunLineKeeper } from '../../sessions/protocol-registry.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
+import { CHAT_KEPT_DAYS } from '../../shared/constants.js'
 import { persistRun } from './persist.js'
 import { getRunByThread, isTerminal, runs, type ProtocolRun } from './state.js'
 
 type Saved = { posts: RunPost[]; struck: { id: string; at: string }[] }
 
-/** As long as chat history is kept (decisions.md): an older post goes at the thread's next write. */
-const KEPT_MS = 30 * 24 * 60 * 60_000
+/** An older post goes at the thread's next write. */
+const KEPT_MS = CHAT_KEPT_DAYS * 24 * 60 * 60_000
 const fileOf = (thread: string) => join(STATE_DIR, 'web-run-posts', `${thread}.json`)
 
 function load(thread: string): Saved {

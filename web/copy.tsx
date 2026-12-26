@@ -2,16 +2,22 @@
 
 import { useEffect, useState } from 'preact/hooks'
 
-/** How long the tick shows. */
+/** How long what a button says of itself shows. */
 const DONE_MS = 1000
 
-export function Copy({ text }: { text: string }) {
-  const [done, setDone] = useState(false)
+/** Something said for a moment. */
+export function useFlash<T>() {
+  const [said, say] = useState<T>()
   useEffect(() => {
-    if (!done) return
-    const back = setTimeout(() => setDone(false), DONE_MS)
+    if (said === undefined) return
+    const back = setTimeout(() => say(undefined), DONE_MS)
     return () => clearTimeout(back)
-  }, [done])
+  }, [said])
+  return [said, say] as const
+}
+
+export function Copy({ text }: { text: string }) {
+  const [done, setDone] = useFlash<true>()
   // A refused clipboard leaves the icon as it was: no tick for a copy that did not happen.
   return <>
     <button class="copy" aria-label="Copy message" title="Copy message" onClick={() => void navigator.clipboard.writeText(text).then(() => setDone(true), () => {})}>

@@ -1,0 +1,165 @@
+// The connection to one hydra: its board and its chats as last read, read again whenever hydra says so, and what is known of the
+// connection itself. It keeps both for a page opened with no signal, and tells hydra that the app is on screen.
+
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { nowMs } from '../shared/clock.js'
+import { HERE_MS } from '../shared/constants.js'
+import type { BoardResponse, ChatResponse, PageEvent } from '../shared/web-api.js'
+import { boardOf } from './board.js'
+import { Refused, Unreachable } from './call.js'
+import { chatPath, HYDRAS, type Hydra } from './hydra.js'
+import { loadNewer } from './newer.js'
+import { forget, saveBoard, saveChats, savedBoard, savedChats } from './offline.js'
+import type { Heard } from './outbox.js'
+import { apply, finishLoad, startLoad, type Chats } from './store.js'
+
+/** How long before asking again after the event stream is refused (the browser retries a dropped one itself). */
+const RECONNECT_MS = 2000
+/** How long hydra is waited on, when told the page is there, before it is taken to be gone. */
+const HERE_LATE_MS = 10_000
+/** How long a kept board shows unmarked: a mark that comes and goes on every open moves the chat under the reader. */
+const MARK_MS = 1000
+/** How often the chat of a working session is read again: a running stretch of work comes with no event. */
+const REREAD_MS = 15_000
+
+/** `shown`: this hydra is the one on screen. `thread`: the chat on screen. `heard`: told all that hydra says. */
+export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined, heard: (what: Heard) => void) {
+  const { call } = hydra
+  /** The board kept from last time, until hydra answers. `at`: when what is shown was read. */
+  const [saved] = useState(() => savedBoard(hydra))
+  const [data, setData] = useState<BoardResponse | undefined>(saved?.data)
+  const board = useMemo(() => data && boardOf(data), [data])
+  const [readAt, setReadAt] = useState(saved?.at)
+  const [fresh, setFresh] = useState(false)
+  const [late, setLate] = useState(false)
+  useEffect(() => { const mark = setTimeout(() => setLate(true), MARK_MS); return () => clearTimeout(mark) }, [])
+  const [chats, setChats] = useState<Chats>(() => savedChats(hydra))
+  useEffect(() => saveChats(hydra, chats), [chats])
+  const [unread, setUnread] = useState<string>()
+  const [lost, setLost] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [refused, setRefused] = useState(false)
+  const open = useRef(thread)
+  open.current = thread
+  const front = useRef(shown)
+  front.current = shown
+
+  /** Hydra will not have this device: another one leaves the page, and the page's own answers a reload with one that clears what was kept. */
+  const noteOff = (err: unknown) => {
+    if (!(err instanceof Refused && err.off)) return
+    if (hydra.home) location.reload()
+    else { forget(hydra); setRefused(true) }
+  }
+  const said = (path: string) => front.current && !document.hidden ? path : `${path}?behind`
+
+  // Only the newest read counts, of the board and of each chat: an older one can answer last.
+  const boardReads = useRef(0), chatReads = useRef<Record<string, number>>({})
+  const loadBoard = () => {
+    const read = ++boardReads.current
+    return call<BoardResponse>(said('/api/board')).then(
+      res => {
+        if (boardReads.current !== read) return
+        if (hydra.home) void loadNewer(res.page)
+        setData(res)
+        setFresh(true)
+        const at = nowMs()
+        setReadAt(at)
+        saveBoard(hydra, res, at)
+        setFailed(false)
+        heard({ board: boardOf(res) })
+      },
+      err => {
+        if (boardReads.current !== read) return
+        noteOff(err)
+        setFailed(true)
+      })
+  }
+  const loadChat = (id: string) => {
+    setUnread(undefined)
+    setChats(all => ({ ...all, [id]: startLoad(all[id]) }))
+    const read = chatReads.current[id] = (chatReads.current[id] ?? 0) + 1
+    call<ChatResponse>(chatPath(id)).then(
+      res => {
+        if (chatReads.current[id] !== read) return
+        setChats(all => ({ ...all, [id]: finishLoad(all[id]!, res) }))
+        heard({ messages: res.messages })
+      },
+      () => { if (chatReads.current[id] === read) setUnread(id) })
+  }
+
+  useEffect(() => { if (thread) loadChat(thread) }, [thread])
+  // Main has no row to say whether it is working, so its chat is read either way.
+  const working = !!thread && (thread === data?.mainThread || board?.rowOf(thread)?.mark === 'working')
+  useEffect(() => {
+    if (!working) return
+    const again = setInterval(() => { if (!document.hidden) loadChat(thread) }, REREAD_MS)
+    return () => clearInterval(again)
+  }, [thread, working])
+
+  /** Says the app is on screen, and whether with this hydra: one that shows another still wants alerts from this. */
+  const sayHere = useRef(() => {})
+  useEffect(() => {
+    let source: EventSource | undefined, retry: ReturnType<typeof setTimeout> | undefined
+    // A phone that drops off the network leaves its stream looking open, and would be taken to be showing the app.
+    sayHere.current = () => {
+      if (document.hidden) return
+      const asked = source
+      void call(said('/api/here'), undefined, AbortSignal.timeout(HERE_LATE_MS)).catch(err => {
+        noteOff(err)
+        // So does the stream of a computer that went to sleep, from here: it stays open and says nothing.
+        if (err instanceof Unreachable && source === asked && !document.hidden) { setLost(true); disconnect(); connect() }
+      })
+    }
+    // A hidden tab has no stream, and its title is all that is read of it.
+    const ping = setInterval(() => { if (document.hidden) void loadBoard(); else sayHere.current() }, HERE_MS)
+    const connect = () => {
+      const stream = source = new EventSource(hydra.url(said('/api/events')))
+      // Nothing is kept for a page that was away: on every (re)connect it reads again.
+      source.onopen = () => { setLost(false); heard({ up: true }); void loadBoard(); if (open.current) loadChat(open.current) }
+      source.onerror = () => {
+        setLost(true)
+        if (stream.readyState === EventSource.CLOSED) retry = setTimeout(connect, RECONNECT_MS)
+      }
+      source.onmessage = ({ data }) => {
+        const event = JSON.parse(data) as PageEvent
+        if (event.type === 'board') return void loadBoard()
+        // A chat not on screen is read again when it is opened.
+        if (event.type === 'reread') return void (event.thread === open.current && loadChat(event.thread))
+        heard({ event })
+        // A chat never opened is read whole when it is.
+        setChats(all => all[event.thread] ? { ...all, [event.thread]: apply(all[event.thread]!, event) } : all)
+      }
+    }
+    const disconnect = () => { clearTimeout(retry); source?.close() }
+    // A browser holds only a few connections to one address, so a hidden tab gives its stream up; showing it again reads anew.
+    const turned = () => { disconnect(); if (!document.hidden) connect() }
+    document.addEventListener('visibilitychange', turned)
+    addEventListener('online', turned)
+    void loadBoard()
+    if (!document.hidden) connect()
+    return () => { document.removeEventListener('visibilitychange', turned); removeEventListener('online', turned); clearInterval(ping); disconnect() }
+  }, [])
+  useEffect(() => { if (HYDRAS.length > 1) sayHere.current() }, [shown])
+
+  return {
+    /** The board as hydra answered, and put together (board.ts). Undefined until one was read, now or before. */
+    data, board,
+    chats,
+    /** The chat whose last read failed. */
+    unread,
+    /** The board on screen was read since the page loaded. */
+    fresh,
+    /** The connection is gone, and is being made again. */
+    lost,
+    /** The last read of the board failed. */
+    failed,
+    /** It will not have this device. */
+    refused,
+    /** When the board on screen was read, ms, once that is worth saying: it may be behind. */
+    asOf: lost || (!fresh && late) ? readAt : undefined,
+    loadBoard: () => void loadBoard(),
+    loadChat,
+    /** Reads the board again, and this chat if it is on screen. */
+    reread: (id?: string) => { void loadBoard(); if (id !== undefined && open.current === id) loadChat(id) },
+  }
+}
