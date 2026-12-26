@@ -4,6 +4,7 @@ import { useEffect, useState } from 'preact/hooks'
 import { nowMs } from '../shared/clock.js'
 import type { ComputersRequest, SettingsResponse } from '../shared/web-settings.js'
 import { HOME, useHydra, type Hydra } from './hydra.js'
+import { ModelSelect } from './model.js'
 import type { useAlerts } from './alerts.js'
 
 /** How often, and for how long, a restarting hydra is asked whether it is back. */
@@ -98,10 +99,7 @@ export function Settings({ alerts, on, working }: { alerts: ReturnType<typeof us
     {shown.error && <p class="failed sm" role="alert">{!hydra.home && `${hydra.name}: `}{shown.error}</p>}
     {!data ? <p class="mute" role="status">{shown.error ? '' : 'Reading…'}</p> : <>
       <section><h2>New sessions start with{!hydra.home && `, on ${hydra.name}`}</h2>
-        <div class="line2"><select aria-label="Model" value={data.model.now} onChange={e => void shown.post('/api/settings/model', { model: e.currentTarget.value })}>
-          {!data.model.choices.includes(data.model.now) && <option value={data.model.now}>{data.model.now}</option>}
-          {data.model.choices.map(m => <option key={m} value={m}>{m}</option>)}
-        </select></div>
+        <div class="line2"><ModelSelect value={data.model.now} choices={data.model.choices} pick={model => void shown.post('/api/settings/model', { model })} /></div>
       </section>
       <section><h2>{hydra.home ? 'Hydra' : `Hydra on ${hydra.name}`}</h2>
         <p>{data.version ? `Version ${data.version}, running` : 'Running'} since {new Date(data.since).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.

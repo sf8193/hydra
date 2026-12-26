@@ -1,5 +1,5 @@
-import { resolveAnyEngineAlias, engineAliasPattern, MODEL_ALIAS_PATTERN, ENGINE_ALIAS_KEYS, ALL_ENGINE_ALIAS_PATTERN } from '../shared/constants.js'
-import { ENGINES } from '../shared/engines/index.js'
+import { resolveAnyEngineAlias, engineAliasPattern, resolveEngineAlias, MODEL_ALIAS_PATTERN, ENGINE_ALIAS_KEYS, ALL_ENGINE_ALIAS_PATTERN } from '../shared/constants.js'
+import { ENGINES, type EngineName } from '../shared/engines/index.js'
 
 // Global command prefixes — gated on the operator (operatorIds). Thread-scoped
 // commands (fork, watch, build, respawn, resume) are excluded: those are
@@ -42,6 +42,24 @@ export const SPAWN_WT_MODEL_RE = new RegExp(`^(?:spawn-wt|/spawn-wt)\\s+(${MODEL
 export const FORK_MODEL_RE = new RegExp(`^(?:fork|/fork)\\s+(${ALL_ENGINE_ALIAS_PATTERN}):\\s*([\\s\\S]+)`, 'i')
 export const BARE_ALIAS_RE = new RegExp(`^(${MODEL_ALIAS_PATTERN}):?$`, 'i')
 export const BARE_CODEX_RE = /^codex:?\s*$/i
+
+/** `spawn <model>: task` in its three forms: Codex's own, another engine's alias, a Claude alias. One reading for chat and the web app's box. */
+export function parseModelSpawn(content: string): { topic: string; model?: string; engine?: EngineName } | undefined {
+  const codex = SPAWN_CODEX_RE.exec(content), codexTopic = codex?.[2]!.trim()
+  if (codex && codexTopic) return { topic: codexTopic, model: codex[1] || undefined, engine: 'codex' }
+  for (const { engine, spawn } of ENGINE_ALIAS_FORMS) {
+    const match = spawn.exec(content), topic = match?.[2]!.trim()
+    if (match && topic) return { topic, model: resolveEngineAlias(engine, match[1]!), engine }
+  }
+  const claude = SPAWN_MODEL_RE.exec(content), topic = claude?.[2]!.trim()
+  return claude && topic ? { topic, model: claude[1] } : undefined
+}
+
+/** The alias a task is when it is only one (`sonnet:`, `codex`): a spawn of nothing. */
+export function bareSpawnAlias(topic: string): string | undefined {
+  const match = topic.match(BARE_ALIAS_RE) || ENGINE_ALIAS_FORMS.map(({ bare }) => topic.match(bare)).find(Boolean) || topic.match(BARE_CODEX_RE)
+  return match ? match[1] || 'codex' : undefined
+}
 
 // Chat command patterns, matched in routeMessage. Exported for tests.
 export const SPAWN_RE = /^(?:new session:|spawn:|\/spawn)\s*([\s\S]+)/i

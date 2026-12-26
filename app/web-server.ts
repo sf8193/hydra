@@ -35,6 +35,7 @@ import { actOn, actRequest, cardLines, openCardsByThread } from './web-act.js'
 import { mergeAsks, mergeCards, prState } from './web-merge.js'
 import { changesSince, fleetNow } from './web-fleet.js'
 import { webSettings } from './web-settings.js'
+import { startRequest } from './spawn-models.js'
 import { decisionsOf } from './web-decisions.js'
 import { alertsFile, HEARD_MS, startAlerts } from './web-alerts.js'
 import { overtaken, sentOnce } from './web-sends.js'
@@ -328,11 +329,13 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       return why === undefined ? Response.json({}) : refuse(409, why)
     }
     if (route === 'POST /api/sessions') {
-      const body = await fields(req, 'key', 'topic')
+      const body: { key: string; topic: string; model?: unknown } | undefined = await fields(req, 'key', 'topic')
       if (!body) return refuse(400, 'send {"key": "...", "topic": "..."}')
+      const asked = startRequest(body.topic, body.model)
+      if (typeof asked === 'string') return refuse(422, asked)
       if (!spawns.has(body.key)) {
         if (!deps.takes(DEFAULT_SESSION_CHANNEL, page.operator())) return refuse(409, unheard)
-        spawns.set(body.key, deps.spawn(body.topic, page.operator()))
+        spawns.set(body.key, deps.spawn(asked.topic, page.operator(), asked.picked))
       }
       const started = await spawns.get(body.key)!
       if (!('error' in started)) return Response.json(started)

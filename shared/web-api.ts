@@ -28,7 +28,8 @@ export type BoardResponse = {
 }
 /** POST /api/sessions */
 /** `key` is the page's own: the same key again starts nothing and answers as the first did. */
-export type SpawnRequest = { topic: string; key: string }
+/** `model`: one of Settings' choices, for this start only. */
+export type SpawnRequest = { topic: string; key: string; model?: string }
 export type SpawnResponse = { threadId: string }
 /**
  * GET /api/chats/:thread, oldest first. Live only, or different in history: a reply cut off by a crash; a reply past the gateway's message

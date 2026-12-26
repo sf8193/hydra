@@ -1,4 +1,5 @@
 import { registry, threadRegistry } from '../sessions/registry.js'
+import type { Picked } from './spawn-models.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { safeSend } from '../infra/util.js'
 import { gateway } from '../infra/config.js'
@@ -63,7 +64,7 @@ export async function fixSession(sessionId: string, shown: string, user: string)
 }
 
 /** The Home tab's "spawn" box: a topic, optionally `template [model]:` prefixed and `--codex` flagged, becomes a session. */
-export async function runHomeSpawnAction(topic: string, userId: string): Promise<{ threadId: string } | { error: string }> {
+export async function runHomeSpawnAction(topic: string, userId: string, picked?: Picked): Promise<{ threadId: string } | { error: string }> {
   try {
     let parsed = parseTemplateTopic(topic)
     let modelOverride: string | undefined
@@ -105,6 +106,9 @@ export async function runHomeSpawnAction(topic: string, userId: string): Promise
     const spawnOpts = {
       ...(parsed && buildTemplateSpawnOpts(parsed.templateName, parsed.template, modelOverride)),
       ...(engine && { engine }),
+      // Asked for by name, so over a template's own.
+      ...(picked?.model && { model: picked.model }),
+      ...(picked?.engine && { engine: picked.engine }),
       initiator: userId,
     }
 

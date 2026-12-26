@@ -5,9 +5,10 @@ import { ENV_FILE, PLATFORM, STATE_DIR } from '../infra/config.js'
 import { currentHydraConfig, hydraLoadEnv, reloadHydraConfig } from '../infra/hydra-config.js'
 import { watchdogLoaded } from '../infra/watchdog-loaded.js'
 import { changeComputers, writeSpawnModel } from '../infra/web-settings.js'
-import { ENGINE_ALIAS_KEYS, spawnModel } from '../shared/constants.js'
+import { spawnModel } from '../shared/constants.js'
 import type { ComputersRequest, SettingsResponse } from '../shared/web-settings.js'
 import { restartInBackground, restartRefusal } from './commands/global.js'
+import { isModel, modelChoices } from './spawn-models.js'
 
 const refuse = (status: number, error: string): Response => Response.json({ error }, { status })
 const text = (v: unknown): v is string => typeof v === 'string' && !!v.trim()
@@ -38,7 +39,7 @@ export function webSettings(built: Readonly<Record<string, string>> | undefined,
       computers: Object.entries(config.hydras ?? {}).map(([name, address]) => ({ name, address })),
       restartNeeded: !!built && !Bun.deepEquals({ ...config.hydras }, { ...built }),
       ...(name && { here: `https://${name}` }), devices: config.tailscaleDevices ?? [], ...(config.tailscaleLogin && { login: config.tailscaleLogin }),
-      model: { now: spawnModel(), choices: [...ENGINE_ALIAS_KEYS] },
+      model: { now: spawnModel(), choices: modelChoices() },
       ...(version && { version }), since, watched: watchdogLoaded(PLATFORM),
     }
   }
@@ -57,7 +58,7 @@ export function webSettings(built: Readonly<Record<string, string>> | undefined,
     }
     if (route === 'POST /api/settings/model') {
       const model = (body as { model?: unknown } | undefined)?.model
-      if (typeof model !== 'string' || !ENGINE_ALIAS_KEYS.includes(model)) return refuse(400, 'send one of the models listed')
+      if (!isModel(model)) return refuse(400, 'send one of the models listed')
       deps.setModel(model)
       return Response.json({})
     }

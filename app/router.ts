@@ -12,7 +12,7 @@ import { operatorIds, fromOperator, gate, channelAllowed, channelPolicy, admitTa
 import type { DownloadedFile } from '../gateways/gateway.js'
 import { deliverReaction } from './reaction-delivery.js'
 import type { InboundMessage, InboundOutcome } from '../gateways/gateway.js'
-import { COMMAND_RE, SPAWN_MOD_RE, TEMPLATES_RE, PROTOCOLS_RE, HISTORY_RE, RECOVER_RE, RESUME_RE, PEEK_RE, FORK_EPH_RE, DELEGATE_QUICK_RE, DELEGATE_RE, KILL_DELEGATE_RE, KILL_BUILD_RE, SPIKE_RE, KILL_SPIKE_RE, UNWATCH_RE, WATCHES_RE, PERM_REPLY_RE, withoutLeadingTag, SPAWN_MODEL_RE, SPAWN_CODEX_RE, ENGINE_ALIAS_FORMS, SPAWN_WT_MODEL_RE, FORK_MODEL_RE, BARE_ALIAS_RE, BARE_CODEX_RE, SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE, THREAD_KILL_RE, DESTROY_RE, KILL_REVIEW_RE, isProtocolProse, USAGE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint, LISTEN_RE, PAUSE_RE, KEYS_RE, parseHandoffCommand, isHandoffNearMiss } from './command-patterns.js'
+import { COMMAND_RE, parseModelSpawn, bareSpawnAlias, SPAWN_MOD_RE, TEMPLATES_RE, PROTOCOLS_RE, HISTORY_RE, RECOVER_RE, RESUME_RE, PEEK_RE, FORK_EPH_RE, DELEGATE_QUICK_RE, DELEGATE_RE, KILL_DELEGATE_RE, KILL_BUILD_RE, SPIKE_RE, KILL_SPIKE_RE, UNWATCH_RE, WATCHES_RE, PERM_REPLY_RE, withoutLeadingTag, ENGINE_ALIAS_FORMS, SPAWN_WT_MODEL_RE, FORK_MODEL_RE, SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE, THREAD_KILL_RE, DESTROY_RE, KILL_REVIEW_RE, isProtocolProse, USAGE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint, LISTEN_RE, PAUSE_RE, KEYS_RE, parseHandoffCommand, isHandoffNearMiss } from './command-patterns.js'
 import { transcribeDownloads, mergeTranscripts } from '../infra/transcription.js'
 
 import { handleSpawnIntercept, handleTemplateSpawn, handleKillIntercept, handleRestartIntercept, handleReconnectIntercept, handleCommandsIntercept } from './commands/global.js'
@@ -318,34 +318,11 @@ export function bindRouter(): void {
         if (takeLoginWord(msg.channelId, msg.content, emoji => { void gateway.react(msg.channelId, msg.id, emoji).catch(() => {}) })) return
       }
 
-      // "spawn codex: topic" / "spawn codex gpt-5.5: topic" — codex engine with optional model
-      const spawnCodexMatch = msg.content.match(SPAWN_CODEX_RE)
-      if (spawnCodexMatch) {
-        const topic = spawnCodexMatch[2].trim()
-        if (topic) {
-          void handleSpawnIntercept(msg, topic, spawnCodexMatch[1] || undefined, 'codex')
-          return
-        }
-      }
-
-      // "spawn sol: topic", "spawn omp-sonnet: topic", "spawn neon: topic" — an alias selects both model and engine.
-      for (const { engine, spawn } of ENGINE_ALIAS_FORMS) {
-        const aliasMatch = msg.content.match(spawn)
-        const topic = aliasMatch?.[2].trim()
-        if (aliasMatch && topic) {
-          void handleSpawnIntercept(msg, topic, resolveEngineAlias(engine, aliasMatch[1]), engine)
-          return
-        }
-      }
-
-      // "spawn sonnet: topic" / "new session haiku: topic" — model alias before colon
-      const spawnModelMatch = msg.content.match(SPAWN_MODEL_RE)
-      if (spawnModelMatch) {
-        const topic = spawnModelMatch[2].trim()
-        if (topic) {
-          void handleSpawnIntercept(msg, topic, spawnModelMatch[1])
-          return
-        }
+      // "spawn codex gpt-5.5: topic", "spawn neon: topic", "new session haiku: topic" — the model, and its engine, before the colon
+      const named = parseModelSpawn(msg.content)
+      if (named) {
+        void handleSpawnIntercept(msg, named.topic, named.model, named.engine)
+        return
       }
 
       // "spawn +mod: topic" — spawn applying a template modifier.
@@ -374,9 +351,8 @@ export function bindRouter(): void {
       if (spawnMatch) {
         const topic = spawnMatch[1].trim()
         // Catch "spawn sonnet:" (alias without topic) — don't spawn with "sonnet:" as topic
-        const bareAlias = topic.match(BARE_ALIAS_RE) || ENGINE_ALIAS_FORMS.map(({ bare }) => topic.match(bare)).find(Boolean) || topic.match(BARE_CODEX_RE)
-        if (bareAlias) {
-          const alias = bareAlias[1] || 'codex'
+        const alias = bareSpawnAlias(topic)
+        if (alias) {
           void safeSend(msg.channelId, `_\`spawn ${alias}:\` needs a topic — e.g. \`spawn ${alias}: describe the task\`_`, { replyTo: msg.id })
           return
         }

@@ -1,5 +1,7 @@
 // What the page's settings screen is told, and the two things it can change. Who may come in is told, and has no request.
 
+/** The models that can be started here, by engine. */
+export type ModelChoices = { engine: string; models: string[] }[]
 /** GET /api/settings */
 export type SettingsResponse = {
   /** The other hydras the page shows (`[gateways.web] hydras`). */
@@ -9,7 +11,7 @@ export type SettingsResponse = {
   /** This machine's own address, and who may come in: shown, never changed from the page. */
   here?: string; devices: readonly string[]; login?: string
   /** What a spawn that names no model starts on. */
-  model: { now: string; choices: string[] }
+  model: { now: string; choices: ModelChoices }
   /** The commit this run started from, when it started (ms), and whether the background check is loaded. */
   version?: string; since: number; watched: boolean
 }
