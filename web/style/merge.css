@@ -1,2 +1,4 @@
 /* A PR to merge, inside its question. */
-.merge p{margin:4px 0;overflow-wrap:anywhere}.merge .about{white-space:pre-line}
+.merge p,.merge .about{margin:4px 0;overflow-wrap:anywhere}
+/* The words on Merge say what it does ("into another branch", "anyway"), so it is never cut to share its line. */
+.pin .merge .acts{flex-wrap:wrap}.pin .merge .acts .btn{flex:1 0 auto;max-width:100%}

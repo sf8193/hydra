@@ -1,7 +1,11 @@
 // Guards: merging what the operator did not see or was not asked to, merging twice, or calling a merged PR unmerged.
 import { expect, test } from 'bun:test'
+import { mkdtempSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { askedHeads } from '../app/web-merge-heads.js'
 import { mergeAct, mergeAsks, type MergeDeps } from '../app/web-merge.js'
-import { MERGE, READ } from '../connectors/github/pr-merge.js'
+import { MERGE, READ, readPr } from '../connectors/github/pr-merge.js'
 import { kept } from '../web/store.js'
 import type { HomeBoard } from '../shared/home-board.js'
 import type { BoardResponse } from '../shared/web-api.js'
@@ -17,7 +21,7 @@ const boardOf = (p: object) => ({ merges: asks(p) }) as unknown as BoardResponse
 const mark = asks(progress)[0]!.need
 
 /** A GitHub stand-in. `lose`: it merges and the answer never arrives. */
-function github(o: { sha?: string; state?: string; lose?: boolean; refuse?: string; base?: string; timeout?: boolean } = {}) {
+function github(o: { sha?: string; state?: string; lose?: boolean; refuse?: string; base?: string; timeout?: boolean; body?: string } = {}) {
   const seen = { merges: 0, said: [] as string[] }
   let state = o.state ?? 'OPEN'
   const deps: MergeDeps = {
@@ -32,7 +36,7 @@ function github(o: { sha?: string; state?: string; lose?: boolean; refuse?: stri
         if (o.lose) throw new Error('socket closed')
         return { data: {} }
       }
-      return { data: { repository: { viewerDefaultMergeMethod: 'SQUASH', pullRequest: { id: 'P', title: 'Fix', body: '', state, isDraft: false, mergeable: 'MERGEABLE', headRefOid: o.sha ?? 'aaa', baseRefName: o.base ?? 'main', additions: 1, deletions: 1, changedFiles: 1, reviewThreads: { nodes: [] }, commits: { nodes: [] } } } } }
+      return { data: { repository: { viewerDefaultMergeMethod: 'SQUASH', pullRequest: { id: 'P', title: 'Fix', body: o.body ?? '', state, isDraft: false, mergeable: 'MERGEABLE', headRefOid: o.sha ?? 'aaa', baseRefName: o.base ?? 'main', additions: 1, deletions: 1, changedFiles: 1, reviewThreads: { nodes: [] }, commits: { nodes: [] } } } } }
     },
   }
   return { deps, seen }
@@ -80,4 +84,58 @@ test('no answer is never called not merged: from GitHub, or for a tap still on i
   expect(await tap({ ...slow.deps, gql: (q, v) => q.startsWith('mutation') ? Promise.resolve({ errors: [{ message: 'Something went wrong' }] }) : gql(q, v) })).toBe("Couldn't confirm the merge: Something went wrong")
   const sending = { key: 'k', thread: 't', text: 'Merge', state: 'sending' as const, act: { kind: 'merge' as const, need: mark, sha: 'aaa', base: 'main', url, failed: false, open: 0 } }
   for (const state of ['sending', 'held'] as const) expect(kept([{ ...sending, state }])[0]!.state).toBe('unsure')
+})
+
+// Guards: a description cut inside an address, which would still be a link, to somewhere else; and an age counted from the wrong time.
+test('a card keeps the description\'s markdown, cuts it between words, and says when GitHub was asked', async () => {
+  const read = async (body: string) => (await readPr(url, github({ body }).deps.gql!)).facts
+  const before = Date.now()
+  expect((await read('## Why\n\n\n- one\n  - nested\n- two\nfive')).about).toBe('## Why\n\n\n- one\n  - nested\n- two')
+  const long = await read(`${'word '.repeat(75)}https://example.com/a/very/long/address/that/goes/on`)
+  expect(long.about).toBe(`${'word '.repeat(75).trim()} …`)
+  expect(long.at!).toBeGreaterThanOrEqual(before)
+})
+
+// Guards: a push after the question going unmarked (a reply takes the ask off the board for a while), a reworded ask warned about old
+// commits, a head read too late passed off as the one asked about, and rows kept for ever.
+test('the head is noted when a merge is asked, survives a restart and a while off the board, and goes with its session', async () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'heads-')), 'heads.json')
+  const ask = { thread: 't', need: `s1\n${url}`, url, words: 'Merge #7?' }
+  let merges = [ask], threads: Record<string, string> = { s1: 't' }
+  const at = (sha: string) => askedHeads(file, async () => ({ merges, threads }), github({ sha }).deps.gql!)
+  // Standing before hydra looked: unknown.
+  const late = at('zzz')
+  await late.note()
+  expect(late.of(ask)).toBeUndefined()
+  merges = [{ ...ask, words: 'Merge #7, fixed?' }]
+  const first = at('aaa')
+  await first.note()
+  expect(first.of(merges[0]!)).toBeUndefined()
+  merges = [ask]
+  await first.note()
+  expect(first.of(ask)).toBe('aaa')
+  expect(first.of({ ...ask, words: 'other' })).toBeUndefined()
+  const restarted = at('bbb')
+  merges = []
+  await restarted.note()
+  merges = [ask]
+  await restarted.note()
+  expect(restarted.of(ask)).toBe('aaa')
+  // Resumed: the old session is gone for a while, then the same ask stands under a new id.
+  merges = [], threads = {}
+  await restarted.note()
+  const resumed = { ...ask, need: `s2\n${url}` }
+  merges = [resumed], threads = { s2: 't' }
+  await restarted.note()
+  expect(restarted.of(resumed)).toBe('aaa')
+  // Another chat asking the same, after that session went, is a question of its own.
+  merges = [], threads = {}
+  await restarted.note()
+  const other = { ...ask, thread: 'u', need: `s3\n${url}` }
+  merges = [other], threads = { s3: 'u' }
+  await restarted.note()
+  expect(restarted.of(other)).toBe('bbb')
+  merges = [], threads = {}
+  await restarted.note()
+  expect(await Bun.file(file).json()).toEqual({})
 })

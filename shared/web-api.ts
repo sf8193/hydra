@@ -92,15 +92,17 @@ export type PostResponse = { id: string }
 export type FixRequest = { shown: string }
 /** GET /api/ended?q=...: ended sessions of the last 30 days whose name or description holds `q`, newest first, at most 50. */
 export type EndedResponse = { sessions: { name: string; emoji: string; description: string; thread: string; endedAt: string }[] }
-/** A PR as GitHub had it just now. `sha`: its head commit. `open`: review threads not resolved. `about`: the first lines of its description. */
+/** A PR as GitHub had it when hydra asked (`at`). `sha`: its head commit. `open`: review threads not resolved. `about`: the first lines of its description. */
 export type PrFacts = {
+  /** When hydra asked GitHub, ms. Another computer in the switch, on an older build, sends none. */
+  at?: number
   url: string; repo: string; number: number; title: string; sha: string; /** The branch it merges into, and the repo's default one. */ base: string; mainBranch: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; draft: boolean; /** Absent while GitHub is still working it out. */ conflict?: boolean
   checks: { name: string; state: 'passed' | 'running' | 'failed' }[]; failed: boolean; open: number; additions: number; deletions: number; files: number; about: string; /** Past what was read: more than 100 threads or checks, or checks GitHub would not give. */ moreThreads?: true; checksUnread?: true
 }
-/** A merge a chat's session asks for. `need` names it and its PR; `url` is the PR. */
-export type MergeAsk = { thread: string; need: string; url: string }
+/** A merge a chat's session asks for. `need` names it and its PR; `url` is the PR; `words`: what the ask says. */
+export type MergeAsk = { thread: string; need: string; url: string; words: string }
 /** One merge asked of the operator. `need`: what names the question, sent back to merge. */
-export type MergeCard = { need: string } & (PrFacts | { url: string; error: string })
+export type MergeCard = { need: string; /** The head when the session asked, where hydra saw it then. */ asked?: string } & (PrFacts | { url: string; error: string })
 /** GET /api/chats/:thread/merge: asked only while the question is on screen. */
 export type MergeResponse = { merges: MergeCard[] }
 /** `at`: when Linear last said so (ms); `status` is no fresher than that. */

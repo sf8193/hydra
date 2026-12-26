@@ -25,16 +25,17 @@ const standing = (sessionId: string): SessionProgress | undefined => { const s =
  */
 export function mergeAsks(board: HomeBoard, threads: Record<string, string>, progressOf = standing): MergeAsk[] {
   const all = (needs: BoardNeed[]): BoardNeed[] => needs.flatMap(n => [n, ...all(n.folded ?? [])])
-  const drawn = all(board.onYou?.needs ?? []).map(n => ({ sessionId: n.session?.sessionId, act: n.act, urls: [n.direct?.url, n.moveUrl] }))
+  const drawn = all(board.onYou?.needs ?? []).map(n => ({ sessionId: n.session?.sessionId, act: n.act, urls: [n.direct?.url, n.moveUrl], words: n.text }))
   const hidden = Object.keys(threads).flatMap(sessionId => {
     const p = progressOf(sessionId)
-    return p?.holder === 'you' && p.needsYou.length && linesAreNeeds(p) ? [{ sessionId, act: p.act, urls: [p.nextUrl] }] : []
+    return p?.holder === 'you' && p.needsYou.length && linesAreNeeds(p) ? [{ sessionId, act: p.act, urls: [p.nextUrl], words: [...p.needsYou, p.next].join('\n') }] : []
   })
-  const asks = [...drawn, ...hidden].flatMap(({ sessionId, act, urls }) => {
+  // The board's own need wins where the board and the progress name the same merge: its words stay when the progress is answered.
+  const asks = [...hidden, ...drawn].flatMap(({ sessionId, act, urls, words }) => {
     const thread = sessionId === undefined ? undefined : threads[sessionId]
     const url = urls.find(u => u && PR.test(u))
     // With the PR, so a tap for one never stands for another.
-    return act?.verb === 'merge' && act.via === 'pr' && thread && url ? [{ thread, need: `${sessionId}\n${url}`, url }] : []
+    return act?.verb === 'merge' && act.via === 'pr' && thread && url ? [{ thread, need: `${sessionId}\n${url}`, url, words }] : []
   })
   return [...new Map(asks.map(a => [a.need, a])).values()]
 }
@@ -50,8 +51,8 @@ const card = (need: string, url: string, gql: Gql): Promise<MergeCard> => readPr
   ({ facts }) => ({ need, ...facts }),
   (err: unknown) => ({ need, url, error: why(err) }))
 
-export async function mergeCards(thread: string, deps: Pick<MergeDeps, 'board' | 'gql'>): Promise<MergeCard[]> {
-  return Promise.all(asksIn(await deps.board(), thread).map(({ need, url }) => card(need, url, deps.gql ?? githubGql)))
+export async function mergeCards(thread: string, deps: Pick<MergeDeps, 'board' | 'gql'> & { askedAt?: (ask: MergeAsk) => string | undefined }): Promise<MergeCard[]> {
+  return Promise.all(asksIn(await deps.board(), thread).map(async ask => ({ ...await card(ask.need, ask.url, deps.gql ?? githubGql), asked: deps.askedAt?.(ask) })))
 }
 
 /** One PR, asked of or not, to say what became of a merge whose answer was lost. Reading only; it waits for a merge under way. */

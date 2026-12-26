@@ -484,4 +484,34 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await click('.go .btn', 'Start')
     await until(`location.hash.startsWith('#/s/web-finch') && [...document.querySelectorAll('.m.mine a.file')].some(f => f.textContent === 'button.txt')`)
   }, 20_000)
+
+  // Guards: a PR's text loading a picture, a Re-check asking twice, or one GitHub did not answer wiping the last result.
+  test('a merge card draws the PR\'s text, and keeps its last check when GitHub does not answer', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await make('merge')
+    const card = `document.querySelector('.merge')`, button = `[...${card}.querySelectorAll('button')].find(b => /Re-check|Checking/.test(b.textContent))`
+    await until(`!!${card}`)
+    expect(await js(`[!!${card}.querySelector('.about h4'), !!${card}.querySelector('.about li a[rel="noreferrer noopener"]'), ${card}.querySelectorAll('img').length, ${card}.textContent.includes('Checked 4 min ago.')]`)).toEqual([true, true, 0, true])
+    // On a phone the whole description folds to two lines, and there is a button to read it.
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+    await until(`(() => { const about = ${card}.querySelector('.about'), line = parseFloat(getComputedStyle(about).lineHeight); return about.clientHeight <= 2 * line + 1 && about.scrollHeight > about.clientHeight && !!document.querySelector('.pin.long .unfold') })()`)
+    // With the keyboard up the one row still says the question, beside a Later button too.
+    expect(await js(`(() => { document.documentElement.dataset.keyboard = ''; const wide = document.querySelector('.pin h2').clientWidth; delete document.documentElement.dataset.keyboard; return wide > 100 })()`)).toBe(true)
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    await make('github-down')
+    await js(`(() => { const real = fetch; window.asked = 0; window.fetch = async (url, o) => { if (String(url).endsWith('/merge')) { window.asked++; await new Promise(r => setTimeout(r, 400)) } return real(url, o) } })()`)
+    await js(`${button}.click()`)
+    await until(`${button}.disabled && ${button}.textContent === 'Checking…'`)
+    await js(`${button}.click()`)
+    await until(`${card}.textContent.includes("Couldn't check with GitHub") && ${button}.textContent === 'Re-check'`)
+    expect(await js(`[window.asked, ${card}.textContent.includes('Checked 4 min ago.'), !!${card}.querySelector('.about h4')]`)).toEqual([1, true, true])
+    await make('github-down')
+    // Commits pushed since the session asked are said above the button, which then says "anyway".
+    await make('push')
+    await js(`${button}.click()`)
+    await until(`${card}.textContent.includes('New commits since otter asked.') && !!${card}.querySelector('a[href$="/compare/${'b'.repeat(40)}...${'a'.repeat(40)}"]') && ${card}.querySelector('.btn.pri').textContent.endsWith(' anyway')`)
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+  }, 20_000)
 })

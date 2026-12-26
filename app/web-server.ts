@@ -19,7 +19,7 @@ import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
 import type { BoardSession, HomeBoard } from '../shared/home-board.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
 import { endedSessions } from '../sessions/ended-sessions.js'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { DESTROY_RE, HEALTH_RE, LIST_RE, PEEK_RE, USAGE_RE, COMMANDS_RE, KILL_RE, RESTART_RE, RESUME_RE, THREAD_KILL_RE } from './command-patterns.js'
 import { RESPAWN_RE } from '../infra/recovery-selection.js'
 import { untilKilled } from './lifecycle/kill.js'
@@ -33,6 +33,7 @@ import { readQuiet } from '../infra/web-quiet.js'
 import { quietRoute } from './web-quiet.js'
 import { actOn, actRequest, cardLines, openCardsByThread } from './web-act.js'
 import { mergeAsks, mergeCards, prState } from './web-merge.js'
+import { askedHeads } from './web-merge-heads.js'
 import { changesSince, fleetNow } from './web-fleet.js'
 import { webSettings } from './web-settings.js'
 import { webBrief } from './web-brief.js'
@@ -142,9 +143,11 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine, pages: remote.pages, onScreen: pages.onScreen, lastHeard: pages.lastHeard }) } catch (err) {
     process.stderr.write(`daemon: web: no alerts: ${err instanceof Error ? err.message : err}\n`)
   }
+  const heads = askedHeads(join(dirname(deps.sentFile), 'web-merge-heads.json'), deps.board)
+  void heads.note()
   const tell = (event: PageEvent): void => {
     // A session getting stuck changes the board with no page open (the dashboard's status check).
-    if (event.type === 'board') void alerts?.look()
+    if (event.type === 'board') { void alerts?.look(); void heads.note() }
     pages.tell(event)
   }
   const unlisten = page.listen(tell)
@@ -275,7 +278,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       return Response.json({ id: saveWaiting(new URL(req.url).searchParams.get('name') ?? '', new Uint8Array(await req.arrayBuffer())) })
     }
     const merges = /^GET \/api\/chats\/([^/]+)\/merge$/.exec(route)
-    if (merges) { const pr = new URL(req.url).searchParams.get('pr'); return Response.json({ merges: pr === null ? await mergeCards(merges[1]!, { board: deps.board }) : await prState(pr) }) }
+    if (merges) { const pr = new URL(req.url).searchParams.get('pr'); return Response.json({ merges: pr === null ? await mergeCards(merges[1]!, { board: deps.board, askedAt: heads.of }) : await prState(pr) }) }
     const act = /^POST \/api\/chats\/([^/]+)\/act$/.exec(route)
     if (act) {
       const body = actRequest(await req.json().catch(() => undefined))

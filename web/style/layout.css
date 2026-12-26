@@ -191,6 +191,10 @@ html,body{overscroll-behavior-x:none}
 .pin .acts{flex-wrap:nowrap}
 .pin .acts .btn{flex:1 1 0;padding-inline:10px;overflow:hidden;text-overflow:ellipsis}
 .pin:not(.full) h2,.pin:not(.full) p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+/* A PR's description holds lists and headings, so it folds as one block. */
+.pin:not(.full) .merge .about{max-height:2lh;overflow:hidden}
+/* Its margins would take room from the two lines. */
+.pin:not(.full) .about>:first-child{margin-top:0}.pin:not(.full) .about>:last-child{margin-bottom:0}
 .pin .card .acts .btn{flex:1 1 100%;padding-block:9px}
 .pin.long .unfold{display:block}
 .pin.long:not(.full) .btn:not(.unfold){display:none}
@@ -200,7 +204,9 @@ html,body{overscroll-behavior-x:none}
 /* With the keyboard up there is no home bar, and the question shrinks to one row. */
 [data-keyboard] .app .send{padding-bottom:8px}
 [data-keyboard] .pin:not(.full) h2{-webkit-line-clamp:1}
-[data-keyboard] .pin:not(.full) p{display:none}
+/* One row holds the question and its button: Later or a card beside them would take the whole width. */
+[data-keyboard] .pin:not(.full)>:not(:first-child,:last-child){display:none}
+[data-keyboard] .pin:not(.full) p,[data-keyboard] .pin:not(.full) .about{display:none}
 [data-keyboard] .pin:not(.full){flex-flow:row;align-items:center;padding-block:6px}
 [data-keyboard] .pin:not(.full)>div:first-child{flex:1}
 [data-keyboard] .pin:not(.full) .btn{display:none}

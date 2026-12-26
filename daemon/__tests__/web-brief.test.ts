@@ -94,7 +94,7 @@ test('a question too long to read in full is not answered by voice', () => {
 
 // Guards: a merge answered by voice.
 test('a chat with a merge to do is read as on screen, with no question to answer', () => {
-  const res = { ...board('Merge it?'), merges: [{ thread, need: 'n', url: 'u' }] }
+  const res = { ...board('Merge it?'), merges: [{ thread, need: 'n', url: 'u', words: 'Merge it?' }] }
   expect(briefOf(res)).toEqual({ say: 'One needs you. Answer on screen: otter, a merge.' })
 })
 

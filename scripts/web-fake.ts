@@ -87,7 +87,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const acts: string[] = []
   /** What POST /api/quiet put off; mute is not faked. */
   const later: Record<string, Record<string, number>> = {}
-  let mergeAsked = false
+  let mergeAsked = false, githubDown = false, pushed = false
   let asks = 0
 
   const HOUR = 3_600_000
@@ -205,9 +205,13 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         emit({ type: 'board' })
         return Response.json({})
       }
+      // `POST /_fake/github-down` turns GitHub's answering off, or back on.
+      if (route === 'POST /_fake/github-down') { githubDown = !githubDown; return Response.json({}) }
+      // `POST /_fake/push` puts commits on that PR after it was asked about.
+      if (route === 'POST /_fake/push') { pushed = true; return Response.json({}) }
       // `POST /_fake/merge` puts a PR to merge on otter.
       if (route === 'POST /_fake/merge') { mergeAsked = true; emit({ type: 'board' }); return Response.json({}) }
-      if (/^\/api\/chats\/web-otter\/merge$/.test(url.pathname)) return Response.json({ merges: [{ need: 'otter', url: relaunch, repo: 'o/r', number: 212, title: 'Fix the relaunch test', sha: 'a'.repeat(40), base: 'sf/first-part', mainBranch: 'main', state: 'OPEN', draft: false, conflict: false, failed: false, open: 2, additions: 41, deletions: 12, files: 3, about: 'The test waited on a real clock. It now waits on the fake one.\nNo change to what the app does.', checks: [{ name: 'unit tests', state: 'passed' }, { name: 'typecheck', state: 'passed' }, { name: 'browser', state: 'running' }] }] })
+      if (/^\/api\/chats\/web-otter\/merge$/.test(url.pathname)) return Response.json({ merges: [githubDown ? { need: 'otter', url: relaunch, error: 'GitHub answered 502' } : { ...(pushed && { asked: 'b'.repeat(40) }), at: Date.now() - 4 * 60_000, need: 'otter', url: relaunch, repo: 'o/r', number: 212, title: 'Fix the relaunch test', sha: 'a'.repeat(40), base: 'sf/first-part', mainBranch: 'main', state: 'OPEN', draft: false, conflict: false, failed: false, open: 2, additions: 41, deletions: 12, files: 3, about: '## Why\nThe test waited on a **real** clock. It now waits on `fakeClock`.\n\n- No change to what the app does\n- [The CI run](https://example.com/run) that failed\n\n![shot](https://example.com/x.png) <img src=x>', checks: [{ name: 'unit tests', state: 'passed' }, { name: 'typecheck', state: 'passed' }, { name: 'browser', state: 'running' }] }] })
       const tapped = /^\/api\/chats\/([^/]+)\/act$/.exec(url.pathname)
       if (tapped) {
         const { key, act } = await req.json() as { key: string; act: { choice: string } }
