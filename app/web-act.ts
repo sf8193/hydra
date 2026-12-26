@@ -6,6 +6,7 @@ import { closedLine, decisionOf, LETTERS, NONE, openCards, readLog, type Asked, 
 import { decisionsEnabled } from '../infra/hydra-config.js'
 import type { Act, Card } from '../shared/web-api.js'
 import { decisionClick } from './decisions.js'
+import { mergeAct, type MergeDeps } from './web-merge.js'
 
 /** Each chat's open cards, oldest first. */
 export function cardsByThread(stateDir = STATE_DIR): Record<string, Card[]> {
@@ -56,15 +57,18 @@ function answer(thread: string, { id, choice }: Extract<Act, { kind: 'answer' }>
 }
 
 /** Does what was tapped: undefined when done, else why not. */
-export function actOn(thread: string, act: Act, operator: string, stateDir = STATE_DIR): Promise<string | undefined> {
+export function actOn(thread: string, act: Act, operator: string, merging: MergeDeps, stateDir = STATE_DIR): Promise<string | undefined> {
   switch (act.kind) {
     case 'answer': return answer(thread, act, operator, stateDir)
+    case 'merge': return mergeAct(thread, act, merging)
   }
 }
 
 /** A request body as an act and its key, or undefined. */
 export function actRequest(body: unknown): { key: string; act: Act } | undefined {
   const { key, act } = (body ?? {}) as { key?: unknown; act?: Partial<Record<string, unknown>> }
-  if (typeof key !== 'string' || !key || act?.kind !== 'answer' || typeof act.id !== 'string' || typeof act.choice !== 'string') return undefined
+  if (typeof key !== 'string' || !key) return undefined
+  if (act?.kind === 'merge') return typeof act.need === 'string' && typeof act.sha === 'string' && /^[0-9a-f]{40,64}$/.test(act.sha) ? { key, act: { kind: 'merge', need: act.need, sha: act.sha } } : undefined
+  if (act?.kind !== 'answer' || typeof act.id !== 'string' || typeof act.choice !== 'string') return undefined
   return /^[a-d]$/.test(act.choice) && /^[\w-]+$/.test(act.id) ? { key, act: { kind: 'answer', id: act.id, choice: act.choice } } : undefined
 }

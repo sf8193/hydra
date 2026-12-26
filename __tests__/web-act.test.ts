@@ -13,7 +13,7 @@ const logWith = (...entries: Entry[]) => {
   writeFileSync(join(dir, DECISIONS_LOG), entries.map(e => '\n' + JSON.stringify(e)).join(''))
   return dir
 }
-const tap = (dir: string, choice = 'b', thread = 't1') => actOn(thread, { kind: 'answer', id: open.id, choice }, '100', dir)
+const tap = (dir: string, choice = 'b', thread = 't1') => actOn(thread, { kind: 'answer', id: open.id, choice }, '100', { board: () => Promise.reject(new Error('no merge here')), say: async () => {} }, dir)
 afterEach(() => _setHydraConfigForTesting(undefined))
 
 describe('a tapped answer', () => {

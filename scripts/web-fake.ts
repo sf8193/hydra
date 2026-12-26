@@ -29,7 +29,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const flat = (list: BoardSession[]): BoardSession[] => list.flatMap(s => [s, ...flat(s.children ?? [])])
   const board = (): HomeBoard => ({
     title: 'Sessions', scoped: false, sessions, more: 3, longIdle: [{ name: 'fern', url: '' }], recent: [],
-    onYou: { needs: [...asked, { session: { sessionId: 'birch', name: 'birch', url: '' }, text: 'birch crashed while you were away', since: 0 }], more: 0, pastDay: 0 }, layout: [], line: {} as HomeBoard['line'],
+    onYou: { needs: [...asked, ...(mergeAsked ? [{ session: { sessionId: 'otter', name: 'otter', url: '' }, key: 'PR 212', text: 'Merge PR 212', act: { verb: 'merge' as const, via: 'pr' as const }, moveUrl: relaunch, since: 1 }] : []), { session: { sessionId: 'birch', name: 'birch', url: '' }, text: 'birch crashed while you were away', since: 0 }], more: 0, pastDay: 0 }, layout: [], line: {} as HomeBoard['line'],
     onMe: null, onOthers: null, nested: false, at: 0,
   })
   const threads = new Map([...flat(sessions).map(s => [s.sessionId, `web-${s.name}`] as const), ['birch', 'web-birch']])
@@ -75,6 +75,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   /** POST /_fake/card?thread= opens a decision card; `acts` is every tap that arrived. */
   const cards: Record<string, { id: string; question: string; options: { choice: string; label: string; pick?: true }[] }[]> = {}
   const acts: string[] = []
+  let mergeAsked = false
   let asks = 0
 
   const HOUR = 3_600_000
@@ -159,6 +160,9 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         emit({ type: 'board' })
         return Response.json({})
       }
+      // `POST /_fake/merge` puts a PR to merge on otter.
+      if (route === 'POST /_fake/merge') { mergeAsked = true; emit({ type: 'board' }); return Response.json({}) }
+      if (/^\/api\/chats\/web-otter\/merge$/.test(url.pathname)) return Response.json({ merges: [{ need: 'otter\nPR 212', url: relaunch, repo: 'o/r', number: 212, title: 'Fix the relaunch test', sha: 'a'.repeat(40), state: 'OPEN', draft: false, conflict: false, failed: false, open: 2, additions: 41, deletions: 12, files: 3, about: 'The test waited on a real clock. It now waits on the fake one.\nNo change to what the app does.', checks: [{ name: 'unit tests', state: 'passed' }, { name: 'typecheck', state: 'passed' }, { name: 'browser', state: 'running' }] }] })
       const tapped = /^\/api\/chats\/([^/]+)\/act$/.exec(url.pathname)
       if (tapped) {
         const { key, act } = await req.json() as { key: string; act: { choice: string } }

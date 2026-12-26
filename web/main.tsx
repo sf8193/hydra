@@ -10,6 +10,7 @@ import { useAlerts, useAlertsFrom } from './alerts.js'
 import { useAway } from './away.js'
 import { Refused, Unreachable } from './call.js'
 import { Cards } from './cards.js'
+import { Merges } from './merge.js'
 import { ChatView } from './chat.js'
 import { Held, UNDO_MS } from './held.js'
 import { Decisions } from './decisions.js'
@@ -406,6 +407,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
       {fix && <Restart fix={fix} />}
       {to && data!.own.includes(w.id) && <>
         {data!.cards?.[to] && <Cards asks={w.asks} cards={data!.cards[to]} outbox={outbox} tap={(label, act) => tap(to, label, act)} />}
+        <Merges thread={to} board={data!} outbox={outbox} tap={(label, act) => tap(to, label, act)} />
         <Held thread={to} outbox={outbox} undo={dismiss} />
       </>}
       {to && data!.own.includes(w.id) && <Reply key={to} name={w.name} draft={drafts[to] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [to]: text }))}
@@ -459,6 +461,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
               <div class="held"><Held thread={thread} outbox={outbox} undo={dismiss} failures /></div>
               {(questions.length > 0 || data?.cards?.[thread]) && <Question key={questions.join('\n')} asks={questions} stuck={here.some(w => w.mark === 'stuck')} fix={here.filter(w => w.id === 'main').map(restart)[0]}>
                 {data?.cards?.[thread] && <Cards asks={questions} cards={data.cards[thread]} outbox={outbox} tap={(label, act) => tap(thread, label, act)} />}
+                {data && <Merges thread={thread} board={data} outbox={outbox} tap={(label, act) => tap(thread, label, act)} />}
               </Question>}
             </>}
             draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={(text, files) => send(thread, text, { asks: questions.length ? here.flatMap(asked) : undefined, files })} retry={post} dismiss={dismiss} />

@@ -1,7 +1,7 @@
 // Merging a PR from a session's question in the web app: only what the board asks of the operator, and only the commit they saw.
 
 import { githubGql, mergePr, readPr, type Gql } from '../connectors/github/pr-merge.js'
-import { needMark, type BoardNeed } from '../shared/home-board.js'
+import { mergesOn } from '../shared/merge-needs.js'
 import type { BoardResponse, MergeCard } from '../shared/web-api.js'
 import { oneLine } from '../shared/untrusted-text.js'
 
@@ -10,18 +10,6 @@ export type MergeDeps = {
   /** Says `text` in the chat as the operator; the same `key` says it once. */
   say: (thread: string, key: string, text: string) => Promise<void>
   gql?: Gql
-}
-
-const PR = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+(?:[/?#]|$)/
-
-/** The "Merge PR" needs on the operator that this chat's sessions hold, each with its PR: the progress act and its link, never a link in prose. */
-export function mergesOn({ board, threads }: BoardResponse, thread: string): { need: string; url: string }[] {
-  const all = (needs: BoardNeed[]): BoardNeed[] => needs.flatMap(n => [n, ...all(n.folded ?? [])])
-  return all(board.onYou?.needs ?? []).flatMap(n => {
-    if (n.act?.verb !== 'merge' || n.act.via !== 'pr' || !n.session || threads[n.session.sessionId] !== thread) return []
-    const url = [n.direct?.url, n.moveUrl].find(u => u && PR.test(u))
-    return url ? [{ need: needMark(n.session.sessionId, n), url }] : []
-  })
 }
 
 const why = (err: unknown): string => err instanceof Error ? err.message : String(err)
@@ -51,7 +39,9 @@ export async function mergeAct(thread: string, act: { need: string; sha: string 
       }
     }
     // The title is its author's words sent in the operator's name: one short quoted line.
+    // A failed say is only logged: it is merged whether or not the session hears, and the question stays to tell it again.
     await deps.say(thread, `merge ${asked.url} ${act.sha}`, `Merged: "${oneLine(pr.facts.title, 120)}" (${pr.facts.repo}#${pr.facts.number})`)
+      .catch(err => process.stderr.write(`daemon: web: merged ${asked.url}, but the session was not told: ${why(err)}\n`))
     return undefined
   } catch (err) {
     return `Couldn't confirm the merge: ${why(err)}`

@@ -1,6 +1,7 @@
 // Guards: merging what the operator did not see or was not asked to, merging twice, or calling a merged PR unmerged.
 import { expect, test } from 'bun:test'
-import { mergeAct, mergesOn, type MergeDeps } from '../app/web-merge.js'
+import { mergeAct, type MergeDeps } from '../app/web-merge.js'
+import { mergesOn } from '../shared/merge-needs.js'
 import type { BoardResponse } from '../shared/web-api.js'
 
 const url = 'https://github.com/o/r/pull/7'
