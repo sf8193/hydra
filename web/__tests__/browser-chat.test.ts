@@ -48,6 +48,24 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     }
   }, 20_000)
 
+  // Guards: a read while the session works, now as often as every few seconds, shutting an opened list, dropping selected text or moving the reader.
+  test('keeps an opened list, the selection and the reader\'s place through a re-read', async () => {
+    await make('work?thread=web-otter&running')
+    await until(`!!document.querySelector('.msgs details > summary')`)
+    await js(`(() => { document.querySelector('.msgs details').open = true; ${log}.scrollTop = 0; const tx = document.querySelector('.msgs .m.session .tx'); getSelection().selectAllChildren(tx) })()`)
+    const state = () => js(`[document.querySelector('.msgs details').open, getSelection().toString(), ${log}.scrollTop]`)
+    await Bun.sleep(300)
+    const before = await state()
+    const reads = () => h.asked('/api/chats/web-otter')
+    const was = reads()
+    await make('work?thread=web-otter&running')
+    await waitFor(() => reads() > was, 'the chat read again')
+    await Bun.sleep(300)
+    expect(before[1].length).toBeGreaterThan(0)
+    expect(await state()).toEqual(before)
+    await js(`document.querySelector('.msgs details').open = false; getSelection().removeAllRanges(); ${log}.scrollTop = ${log}.scrollHeight`)
+  }, 20_000)
+
   // Guards: a new message yanking someone who is reading further up.
   test('does not move a reader who scrolled up, and offers the new messages', async () => {
     await js(`${log}.scrollTop = 0`)
@@ -217,7 +235,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await click('.peek .btn', 'Restart')
     await until(`document.querySelector('.peek').textContent.includes('Restarting')`)
     // A board read while it starts must not take the word away: the answer does.
-    await make('reread?thread=web-otter')
+    await make('work?thread=web-otter&running')
     await fetch(`${h.fake.url}/_fake/board`, { method: 'POST' })
     await Bun.sleep(150)
     expect(await js(`document.querySelector('.peek').textContent.includes('Restarting')`)).toBe(true)
