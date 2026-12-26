@@ -7,6 +7,7 @@ import { Reply, Restart, Unsent, type Fix } from './act.js'
 import { useAlerts } from './alerts.js'
 import { call, Refused } from './call.js'
 import { ChatView } from './chat.js'
+import { Decisions } from './decisions.js'
 import { Sidebar, SessionHeader, Tabs, TABS } from './frame.js'
 import { Home } from './home.js'
 import { watchKeyboard } from './keyboard.js'
@@ -282,6 +283,7 @@ function App() {
         </div>
       </div>
       : tab === 'fleet' ? <Fleet />
+      : tab === 'decisions' ? <Decisions changed={asks} open={c => { found.current[c.thread] = { name: c.session, description: c.question }; openThread(c.thread) }} />
       : tab !== 'home' ? <div class="page"><p class="mute">{TABS.find(t => t[0] === tab)![1]} comes in a later step.</p></div>
       : <Home alerts={alerts} unsent={unsent} rows={tree} every={all} rowless={owed.filter(w => !w.row)} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start}
         openThread={chatFor} controls={controls} search={q => call<EndedResponse>(`/api/ended?q=${encodeURIComponent(q)}`)}
