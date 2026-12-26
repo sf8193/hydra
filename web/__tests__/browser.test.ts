@@ -1154,7 +1154,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await click('.held button[aria-label="Remove huge.bin"]')
     await until(`document.querySelector('.send .btn')?.disabled === false`)
     await click('.send .btn', 'Send')
-    await until(`[...document.querySelectorAll('.m.mine .file')].some(f => f.textContent === 'again.txt')`)
+    await until(`[...document.querySelectorAll('.m.mine a.file')].some(f => f.textContent === 'again.txt')`)
     expect(await js(`uploads`)).toBe(2)
   }, 20_000)
 
@@ -1184,6 +1184,27 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await click('.pic')
     await click('.large .btn', 'Download')
     await until(`document.querySelector('.large')?.textContent.includes("Didn't work")`)
+  }, 20_000)
+
+  // Guards: arrow keys that stop after one picture, the button they were on having been rebuilt under them.
+  test('steps through the pictures of a message by the arrow keys', async () => {
+    await fresh('#/s/web-otter')
+    await until(`!!document.querySelector('.clip input')`)
+    await js(`(async () => { const d = new DataTransfer(), c = document.createElement('canvas')
+      for (const name of ['a.png', 'b.png']) d.items.add(new File([await new Promise(r => c.toBlob(r))], name))
+      const i = document.querySelector('.clip input'); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    await until(`document.querySelector('.send .btn')?.disabled === false`)
+    await click('.send .btn', 'Send')
+    await until(`!!document.querySelector('.m.mine [aria-label="Open a.png"]')`)
+    await js(`document.querySelector('.m.mine [aria-label="Open a.png"]').click()`)
+    await until(`document.querySelector('.large')?.open`)
+    await js(`document.querySelector('.large [aria-label="Download"]').focus()`)
+    const shown = () => js(`document.querySelector('.large img').alt`)
+    await press('ArrowRight', 39)
+    await until(`document.querySelector('.large img').alt === 'b.png'`)
+    await press('ArrowRight', 39)
+    await Bun.sleep(100)
+    expect(await shown()).toBe('a.png')
   }, 20_000)
 
   // Guards: every button on a phone's chat dead until the app is restarted. iOS leaves the page scrolled once its keyboard is gone, and

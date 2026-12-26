@@ -32,20 +32,28 @@ function Large({ src, name, step, close }: { src: string; name: string; step?: (
   const box = useRef<HTMLDialogElement>(null)
   useEffect(() => box.current!.showModal(), [])
   /** Where one finger went down. */
-  const from = useRef<number | undefined>(undefined)
+  const from = useRef<Touch | undefined>(undefined)
   const shut = () => box.current!.close()
   return <dialog ref={box} class="large" aria-label={name} onClose={close}
     onClick={e => { if (!(e.target as Element).closest('button')) shut() }}
     onKeyDown={e => { const by = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0; if (by) step?.(by) }}
-    onTouchStart={e => { e.stopPropagation() /* or the side panel behind takes the swipe */; from.current = e.touches.length === 1 ? e.touches[0]!.clientX : undefined }}
-    onTouchEnd={e => { const by = e.changedTouches[0]!.clientX - (from.current ?? NaN); if (Math.abs(by) > 50) step?.(by < 0 ? 1 : -1) }}>
+    onTouchStart={e => { e.stopPropagation() /* or the side panel behind takes the swipe */; from.current = e.touches.length === 1 ? e.touches[0] : undefined }}
+    onTouchEnd={e => {
+      const down = from.current, up = e.changedTouches[0]!
+      // A finger on a zoomed picture is moving around it.
+      if (!down || (visualViewport?.scale ?? 1) > 1) return
+      const by = up.clientX - down.clientX
+      if (Math.abs(by) > 50 && Math.abs(by) > Math.abs(up.clientY - down.clientY)) step?.(by < 0 ? 1 : -1)
+    }}
+    // No file lands on a picture: it would be attached out of sight.
+    onDragOver={e => { e.preventDefault(); e.stopPropagation(); e.dataTransfer!.dropEffect = 'none' }}>
     <img draggable={false} src={src} crossOrigin="anonymous" alt={name} />
     <div class="acts">
       {/* Fetched, since a browser ignores `download` on another hydra's address and would only open it. */}
-      <Act key={`save ${src}`} label="Download" run={() => picture(src).then(blob => save(blob, name))} />
+      <Act label="Download" run={() => picture(src).then(blob => save(blob, name))} />
       {/* Safari allows a write only straight from the tap, so it gets the promise of the picture. */}
-      {copies && <Act key={`copy ${src}`} label="Copy image" done="Copied" run={() => navigator.clipboard.write([new ClipboardItem({ 'image/png': png(src) })])} />}
-      <button class="btn" onClick={shut}>Close</button>
+      {copies && <Act label="Copy image" done="Copied" run={() => navigator.clipboard.write([new ClipboardItem({ 'image/png': png(src) })])} />}
+      <button class="btn" autofocus onClick={shut}>Close</button>
     </div>
     {step && <><button class="btn prev" aria-label="Previous picture" onClick={() => step(-1)}>‹</button><button class="btn next" aria-label="Next picture" onClick={() => step(1)}>›</button></>}
   </dialog>
