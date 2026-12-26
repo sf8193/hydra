@@ -7,19 +7,16 @@ import { STATE_DIR } from '../infra/config.js'
 import { answerOf, guessHeld, LETTERS, NONE, readLog, type Entry } from '../infra/decision-log.js'
 import { readsAsChoice } from './progress.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
-import { nowMs } from '../shared/clock.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { parseProgressEntry, progressLogDir, type ProgressEntry } from '../shared/progress-log.js'
 import type { DecisionsResponse } from '../shared/web-api.js'
 
 /** The most answers read from chats: each one's chat is read whole. */
 const SHOWN = 40
-/** How long a log may lag behind the answer it will hold. */
-const LOG_LAG_MS = 60_000
 
 type Call = DecisionsResponse['calls'][number]
-/** An answer's words as the chat holds them; null when it has none. */
-type Said = { id: string; text: string } | null
+/** An answer's words as the chat holds them. */
+type Said = { id: string; text: string }
 
 /** Each answered line whose ask was a question or a choice, newest first. "Awaiting instructions" asks nothing. */
 const answered = (entries: readonly ProgressEntry[]) => entries.flatMap(e => {
@@ -60,8 +57,8 @@ export async function decisionsFrom(entries: readonly ProgressEntry[], cards: En
       }
       // The message that ended the turn: the last one sent before hydra marked it, never a later one.
       const last = chats.get(a.thread)!.findLast(m => m.from.who === 'operator' && Date.parse(m.at) >= a.from && Date.parse(m.at) <= a.to)
-      said = last?.text ? { id: last.id, text: last.text } : null
-      if (said || nowMs() - a.to > LOG_LAG_MS) found.set(id, said)
+      // Only words found are kept: a log can take minutes to write a message sent mid-turn.
+      if (last?.text) found.set(id, said = { id: last.id, text: last.text })
     }
     // With no words to show (the log is gone, or the answer was only files), it is left out rather than guessed.
     if (!said || carded.has(said.id)) continue
