@@ -29,6 +29,8 @@ import { Divider } from './divider.js'
 import { Fleet } from './fleet.js'
 import { Settings } from './settings.js'
 import { apply, finishLoad, kept, waits, settle, startLoad, type Chats, type Outgoing } from './store.js'
+import { useDrafts } from './drafts.js'
+import { Interrupt } from './stop.js'
 import { deviceKey, useStored } from './stored.js'
 import { Switch, type Facts } from './switch.js'
 import { Turn } from './turn.js'
@@ -147,7 +149,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   useEffect(() => saveChats(hydra, chats), [chats])
   const [unread, setUnread] = useState<string>()
   const [outbox, setOutbox] = useStored<Outgoing[]>(hydra.key('outbox'), [], kept, () => localStorage)
-  const [drafts, setDrafts] = useStored<Record<string, string>>(hydra.key('drafts'), {})
+  const [drafts, setDraft] = useDrafts(hydra.key('drafts'))
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
   /** Where it starts shut, the chat it was opened on: it closes on leaving. */
   const [over, setOver] = useState<string>()
@@ -454,7 +456,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
       {to && data!.own.includes(w.id) && <>
         {cardsOf(to, w.asks)}
         <Held thread={to} outbox={outbox} undo={dismiss} />
-        <Reply key={to} name={w.name} draft={drafts[to] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [to]: text }))}
+        <Reply key={to} name={w.name} draft={drafts[to] ?? ''} setDraft={text => setDraft(to, text)}
           send={text => send(to, text, { asks: asked(w) })} last={outbox.findLast(o => o.thread === to && sameAsks(o, asked(w)))} />
       </>}
     </>
@@ -507,12 +509,13 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
         <div class={width ? 'cols sized' : 'cols'} style={{ '--_work': `${width}px` }}>
           <ChatView key={thread} solo={!panelOpen} covered={drawer.open || (panelOpen && covers)} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread && !lost} reload={() => loadChat(thread)}
             question={<>
+              {owner && !lost && (cur?.s.status.state === 'working' || chats[thread]?.activity.at(-1)?.running) && <Interrupt key={owner} thread={thread} session={owner} name={name} />}
               <div class="tapped"><Held thread={thread} outbox={outbox} undo={dismiss} chat /></div>
               {(questions.length > 0 || data?.cards?.[thread]) && <Question key={questions.join('\n')} asks={questions} stuck={here.some(w => w.mark === 'stuck')} fix={here.filter(w => w.id === 'main').map(restart)[0]}>
                 {cardsOf(thread, questions)}
               </Question>}
             </>}
-            draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={(text, files) => send(thread, text, { asks: questions.length ? here.flatMap(asked) : undefined, files })} retry={post} dismiss={dismiss} />
+            draft={drafts[thread] ?? ''} setDraft={text => setDraft(thread, text)} send={(text, files) => send(thread, text, { asks: questions.length ? here.flatMap(asked) : undefined, files })} retry={post} dismiss={dismiss} />
           {panelOpen && !covers && <Divider width={width} setWidth={setWidth} close={togglePanel} />}
           {panelOpen && <Panel key={`${thread} ${owner}`} phone={covers} thread={thread} name={name} mark={cur?.mark} view={panel.view} setView={view => setPanel(p => ({ ...p, view }))}
             board={data} kids={all.filter(r => cur && r.parent === cur.s)} open={openRow} />}
