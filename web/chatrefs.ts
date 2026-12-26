@@ -3,7 +3,6 @@
 import type { BoardSession } from '../shared/home-board.js'
 import { prsOf, type Pr } from './links.js'
 
-export type { Pr }
 /** `key` changes when anything here does, so a message is drawn again only then. `numbers`: a bare "#212" means one of these. */
 export type ChatRefs = { key: string; prs: Pr[]; numbers: boolean; chats: ReadonlyMap<string, string> }
 
@@ -17,4 +16,4 @@ export function chatRefs(s: BoardSession | undefined, chats: ReadonlyMap<string,
 }
 
 /** For words from another session: its "#212" is about its own repo, not this session's. */
-export const elsewhere = (refs: ChatRefs): ChatRefs => ({ ...refs, key: `other ${refs.key}`, numbers: false })
+export const elsewhere = (refs: ChatRefs): ChatRefs => ({ ...refs, numbers: false })

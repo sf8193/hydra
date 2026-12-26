@@ -17,7 +17,7 @@ const touch = () => matchMedia('(pointer: coarse)').matches
 /** How far from the end still counts as reading the end. */
 export const AT_END_PX = 40
 
-/** Parsed once per text, not on every keystroke in the box below. */
+/** Parsed once per text and what it can link to, not on every keystroke in the box below. */
 function Text({ text, refs = NO_REFS }: { text: string; refs?: ChatRefs }) {
   return <div class="tx">{useMemo(() => markdown(text, refs), [text, refs.key])}</div>
 }

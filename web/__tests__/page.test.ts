@@ -261,6 +261,9 @@ test('reads fences as they are written, and keys a message by what it links to, 
   expect(copied('```ls -la``` lists them\nnext')).toEqual([])
   expect(copied('```\n```js\nx\n```')).toEqual(['```js\nx'])
   expect(copied('- run:\n  ```\n  git log #7\n    deeper\n  ```')).toEqual(['git log #7\n  deeper'])
+  expect(copied('- ```sh\n  ls\n  ```\nafter it')).toEqual(['ls'])
+  expect(copied('- a\n1. ```\n   x\n   ```\n- b')).toEqual(['x'])
+  expect(copied('```py\ns = """\n    ```\n"""\n```')).toEqual(['s = """\n    ```\n"""'])
   // Two items at one indent are side by side, whatever came before.
   expect(JSON.stringify(markdown('- a\n    - b\n  - c\n  - d'), ['type', 'props', 'children'])).not.toContain('"c",{"type":"ul"')
   const chats = [['a', '#/s/a'], ['b', '#/s/b']] as [string, string][]

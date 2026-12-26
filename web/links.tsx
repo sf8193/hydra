@@ -1,17 +1,17 @@
 // A session's pull requests, as links.
 
-import { CHECK_WORDS } from '../shared/board-links.js'
+import { CHECK_WORDS, type CheckStatusType } from '../shared/board-links.js'
 import type { BoardSession } from '../shared/home-board.js'
 
 /** `check`: its checks, when hydra watches them. */
-export type Pr = { url: string; number: string; check?: keyof typeof CHECK_WORDS }
+export type Pr = { url: string; number: string; check?: CheckStatusType }
 
 /** Not a link someone only sent it: that PR is not its own. */
 export const prsOf = (s: BoardSession): Pr[] => [...new Set([...s.links.flatMap(l => l.kind !== 'context' && 'url' in l && l.url ? [l.url] : []), ...s.progress?.prs ?? []])]
   .filter(u => /^https?:/i.test(u) && u.includes('/pull/'))
   .map(url => {
     const watch = s.links.find(l => l.kind === 'watch' && l.url === url)
-    const check = watch?.kind === 'watch' ? watch.check as Pr['check'] : undefined
+    const check = watch?.kind === 'watch' ? watch.check : undefined
     return { url, number: url.slice(url.lastIndexOf('/') + 1), ...(check && { check }) }
   })
 
