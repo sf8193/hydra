@@ -1,7 +1,7 @@
 // What the page's Fleet tab and "Since you left" read: the progress log, the sessions, the watched PRs, usage and the clock's jobs.
 // Main keeps no progress, so it is in neither.
 
-import { cameBack } from './web-chat.js'
+import { endWords } from './web-chat.js'
 import { readFileSync } from 'fs'
 import { listWatches, watchedBy, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
@@ -114,7 +114,7 @@ export function changesSince(from: number): SinceResponse {
     for (const e of progressSince(start, now)) note(e.session, threadOf(e.session_id, e.thread_id), Date.parse(e.ts), e.move?.to, e.answered ? 'answered' : '')
     // A start, an end and a new "in flight" line alone write nothing to the log.
     for (const s of registry.values()) note(s.tmuxName, threadOf(s.sessionId, s.threadId), Math.max(s.createdAt, s.progress?.at ?? 0), s.progress?.inFlight || s.progress?.next, s.createdAt > start ? 'started' : '')
-    for (const t of threadRegistry.values()) for (const h of t.sessionHistory) if (h.endedAt) note(h.tmuxName, threadOf(h.sessionId, t.threadId), h.endedAt, '', h.endedAs === 'died from crash' ? 'crashed' : h.endedAs !== 'killed by hydra' ? h.endedAs ?? 'ended' : cameBack(t.sessionHistory, h) ? 'restarted' : 'ended by hydra')
+    for (const t of threadRegistry.values()) for (const h of t.sessionHistory) if (h.endedAt) note(h.tmuxName, threadOf(h.sessionId, t.threadId), h.endedAt, '', h.endedAs === 'died from crash' ? 'crashed' : endWords(t.sessionHistory, { ...h, endedAt: h.endedAt }))
   }
   // A name with nothing to say of it says nothing changed, so it is left out.
   const all = [...changed.values()].sort((a, b) => b.at - a.at).flatMap(({ said, fact, ...c }) => said || fact ? [{ ...c, text: oneLine(said || fact, 160) }] : [])
