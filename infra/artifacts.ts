@@ -9,6 +9,7 @@
  * from inbound messages routed to it (see router.ts).
  */
 
+import type { CheckStatusType } from '../shared/board-links.js'
 import { parseArchiveUrl } from '../shared/slack-conversation.js'
 import type { BoardLink } from '../shared/home-board.js'
 import { cutAtWord } from '../shared/text.js'
@@ -152,7 +153,7 @@ export function contextLink(link: string): BoardLink {
   return { kind: 'context', url: link, label }
 }
 
-export type WatchLine = { prUrl: string; title?: string; prNumber: number; lastCheckStatus: string }
+export type WatchLine = { prUrl: string; title?: string; prNumber: number; lastCheckStatus: CheckStatusType }
 
 /**
  * A session's three link sources as one list, in priority order (watches → artifacts → context links), deduped

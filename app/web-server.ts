@@ -27,7 +27,7 @@ import { chatOf } from './web-chat.js'
 import { ICON, MANIFEST } from '../web/build.js'
 import { panelOf, screenOf } from './web-panel.js'
 import { keysRequest, typeKeys } from './session-keys.js'
-import { boardThreads, chatState, crashedSessions, endedTurns, noteConversations, ownThreads, sessionsOf, startingSessions, taskOf } from './web-sessions.js'
+import { boardThreads, chatState, crashedSessions, endedTurns, noteConversations, ownThreads, sessionsOf, startingSessions, taskOf, withInFlight } from './web-sessions.js'
 
 /** How far back the search for ended sessions goes: as long as chat history is kept. */
 const ENDED_DAYS = 30
@@ -57,7 +57,7 @@ export const withRealButtons = (board: HomeBoard): HomeBoard => {
 export const liveDeps = {
   endedTurns,
   board: async (): Promise<BoardResponse> => ({
-    board: withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS, DEFAULT_LAYOUT)),
+    board: withInFlight(withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS, DEFAULT_LAYOUT))),
     own: ownThreads(),
     crashed: crashedSessions(),
     threads: boardThreads(),

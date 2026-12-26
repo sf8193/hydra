@@ -9,7 +9,7 @@ import type { BoardWho } from './home-who.js'
 import { cutAtWord } from './text.js'
 import type { HolderGroup, HomeModule, ItemField, LineModule } from './home-layout.js'
 import { ticketUrl, type TicketLinks } from './tickets.js'
-import { ciMark, dropRepeats, linkKey, linkLabel, sameLink } from './board-links.js'
+import { type CheckStatusType, ciMark, dropRepeats, linkKey, linkLabel, sameLink } from './board-links.js'
 export { ciMark, dropRepeats, LINK_KINDS, LINK_WORD, linkKey, linkKind, linkLabel, prMentions, sameLink, type LinkKind } from './board-links.js'
 
 /**
@@ -779,6 +779,8 @@ const directLink = (url: string): BoardItemLink => ({ url, label: linkLabel(url)
 export type BoardProgress = {
   /** What the session itself is on (itemsOf's `self`): one line under its overview, with the PRs it names linked. */
   self?: OwnItem
+  /** What the session said it is on now; `self` names its next step instead once it has said whose turn that is. Only the web page's board has it (app/web-sessions.ts). */
+  inFlight?: string
   /** The PRs the fields may name, the session's own (its watches and deliverables): what `prMentions` links. */
   prs: string[]
   /** Each watched PR's CI. */
@@ -790,7 +792,7 @@ export type BoardProgress = {
 
 /** A watched PR (with its CI), a deliverable the session made, a link it was sent, or a Slack channel it was sent. */
 export type BoardLink =
-  | { kind: 'watch'; url: string; label: string; check: string }
+  | { kind: 'watch'; url: string; label: string; check: CheckStatusType }
   | { kind: 'artifact' | 'context'; url: string; label: string }
   | { kind: 'channel'; channelId: string; name: string }
 

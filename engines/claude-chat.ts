@@ -4,16 +4,17 @@
 
 import { readFileSync } from 'fs'
 import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
+import { PROGRESS_IGNORED } from '../shared/tool-args.js'
 import type { ChatAuthor, ChatMessage } from '../shared/chat-entry.js'
 import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
 import { endsTurn } from './conversation-forensics.js'
-import type { SessionChat } from './engine-adapter.js'
+import type { SaidProgress, SessionChat } from './engine-adapter.js'
 
-type ToolInput = Record<string, unknown> & { chat_id?: string; text?: string; files?: string[]; message_id?: string }
-type Call = { tool: 'reply' | 'edit_message' | 'delete_message'; input: ToolInput }
+type ToolInput = Record<string, unknown> & { chat_id?: string; text?: string; files?: string[]; message_id?: string; progress?: { in_flight?: unknown } | null }
+type Call = { tool: 'reply' | 'edit_message' | 'delete_message' | 'set_progress'; input: ToolInput }
 /** The channel hydra delivers on. Only its own mark on a delivery makes a message the operator's. */
 const CHANNEL = BRIDGE_MCP_SERVER_KEY
-const TOOL = new RegExp(`^mcp__${BRIDGE_MCP_SERVER_KEY.replaceAll(':', '_')}__(reply|edit_message|delete_message)$`)
+const TOOL = new RegExp(`^mcp__${BRIDGE_MCP_SERVER_KEY.replaceAll(':', '_')}__(reply|edit_message|delete_message|set_progress)$`)
 const HEADER = /^<channel ((?:[\w-]+="[^"]*"\s*)*)>\n/
 
 type Block = { type?: string; id?: string; name?: string; input?: ToolInput; tool_use_id?: string; is_error?: boolean; content?: unknown; text?: string }
@@ -78,6 +79,7 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
   const work = activityOf(chat, own)
   const steps = new Map<string, Step>()
   const pending: Record<string, Call> = {}
+  const said: SaidProgress[] = []
   // The turn so far, as this chat sees it.
   let person = false, unanswered = false, replied = false, ended = false
   let latest: ChatMessage | undefined
@@ -141,6 +143,10 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
         delete pending[block.tool_use_id]
         if (block.is_error) continue
         const { tool, input } = call
+        const doing = input.progress?.in_flight
+        if (typeof doing === 'string' && doing.trim() && (tool === 'set_progress' ? work.here() : tool === 'reply' && input.chat_id === chat) && !textOf(block.content).includes(PROGRESS_IGNORED)) {
+          said.push({ at: Date.parse(at), doing: doing.trim() })
+        }
         if (tool === 'reply') {
           if (input.chat_id) work.replied(input.chat_id)
           // "sent (id: 1)" or "sent 2 parts (ids: 1, 2)": one message, under its first part's id.
@@ -161,6 +167,7 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
   if (latest) out.messages.push(latest)
   const activity = work.result(latest?.at)
   if (activity.length) out.activity = activity
+  if (said.length) out.said = said
   return out
 }
 

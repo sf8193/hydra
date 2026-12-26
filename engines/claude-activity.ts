@@ -97,6 +97,8 @@ export function activityOf(chat: string, own: boolean) {
   return {
     resume,
     running: (): boolean => turn !== undefined,
+    /** Whether what is said now, to no chat by name, is said in `chat`. */
+    here: (): boolean => { const now = turn ?? last; return now ? mine(now) : own },
     start(at: string, named: string | undefined): void { begin(at, { named, replied: new Set() }) },
     /** A message from another chat reached the turn: what it does next is that chat's, or whichever it replies to. */
     moved(at: string, to: string): void {

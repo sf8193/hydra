@@ -17,9 +17,11 @@
 .ask,.need,.peek p,.sent{overflow-wrap:anywhere}
 .sent{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .unsent{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;margin:0 0 8px}
-/* The panel's summary has no steps above its facts, and the menu a line to ask before stopping. */
+/* A session that has said no steps has only its facts there, and the menu a line to ask before stopping. */
 .sum dl:first-child{margin:0;border:0;padding:0}
 .more>div p{padding:6px 12px}
+.app .sum>button{color:var(--link);min-height:34px}
+.kin a{font-weight:calc((var(--weight-regular) + var(--weight-strong))/2);text-decoration:none}.kin a:hover{text-decoration:underline}
 /* The words for screen readers sit inside the messages, so they scroll with them and never lengthen the page. */
 .msgs{position:relative}
 /* A terminal's lines never wrap: the text shrinks until the widest one fits, to 10px, and then scrolls sideways. Its height is the

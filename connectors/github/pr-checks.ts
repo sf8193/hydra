@@ -5,7 +5,8 @@ import { DEFAULT_WAKE_ON, WAKE_ON_VALUES, type WakeEvent } from '../../shared/co
 
 export { DEFAULT_WAKE_ON, WAKE_ON_VALUES, type WakeEvent }
 
-export type CheckStatusType = 'pending' | 'success' | 'failure' | 'unknown'
+import type { CheckStatusType } from '../../shared/board-links.js'
+export type { CheckStatusType }
 
 const WAKE_LABELS: Record<WakeEvent, string> = {
   feedback: 'review feedback',

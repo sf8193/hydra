@@ -12,14 +12,15 @@ export async function startFake(port: number) {
   const session = (name: string, emoji: string, description: string, state: HomeStatus, extra: Partial<BoardSession> = {}): BoardSession => ({
     sessionId: name, name, emoji, description, url: '', age: '4m ago', status: { state, actionable: false, url: '' }, links: [], holds: false, activeAt: 0, ...extra,
   })
-  const need = (move: string) => ({ holds: true, progress: { prs: [], ci: [], self: { key: 'x', move, holder: 'you' as const, seen: 0 } } })
+  const need = (move: string) => ({ holds: true, progress: { prs: [], ci: [], inFlight: 'Its checks passed', self: { key: 'x', move, holder: 'you' as const, seen: 0 } } })
+  const relaunch = 'https://github.com/o/r/pull/212'
   // Nested as the server sends it: a child is in its parent's `children`.
   const sessions = [
     session('lead', '🦁', 'Ship the relaunch fixes', 'working', { children: [
-      session('otter', '🦦', 'Fix the flaky relaunch test', 'needs_you', { ...need('Merge PR 212?'), children: [session('maple', '🍁', 'Write the upgrade notes', 'idle')] }),
+      session('otter', '🦦', 'Fix the flaky relaunch test', 'needs_you', { ...need('Merge PR 212?'), links: [{ kind: 'watch', url: relaunch, label: 'Fix the relaunch test', check: 'success' }], children: [session('maple', '🍁', 'Write the upgrade notes', 'idle')] }),
       session('sparrow', '🐦', 'Audit the login flow', 'login_required', { status: { state: 'login_required', actionable: true, url: '' } }),
     ] }),
-    session('pixel', '🟪', 'Group the board by holder', 'working'),
+    session('pixel', '🟪', 'Group the board by holder', 'working', { progress: { prs: [], ci: [], inFlight: 'Writing the tests for the grouped view', self: { key: 'x', move: 'Ask for a review', holder: 'me', seen: 0 } } }),
   ]
   const flat = (list: BoardSession[]): BoardSession[] => list.flatMap(s => [s, ...flat(s.children ?? [])])
   const board = (): HomeBoard => ({
@@ -61,6 +62,14 @@ export async function startFake(port: number) {
   const fixed: string[] = []
   const html = await buildPage()
 
+  const HOUR = 3_600_000
+  const stepsIn = (thread: string) => {
+    const said = (texts: string[]) => texts.map((text, i) => ({ text, at: Date.now() - (texts.length - i) * HOUR / 2, ...(i === texts.length - 1 && { now: true }) }))
+    if (thread === 'web-otter') return { steps: said([...Array.from({ length: 9 }, (_, i) => `Look at failed run ${i + 1}`), 'Find why the test fails', 'Give the test a fake clock', 'Run it 50 times', 'Its checks passed']), next: { text: 'Merge PR 212?', holder: 'you' } }
+    if (thread === 'web-pixel') return { steps: said(['Group the rows', 'Writing the tests for the grouped view']), next: { text: 'Read the tests', holder: { external: 'moss' } } }
+    return { steps: [] }
+  }
+
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port,
@@ -68,6 +77,14 @@ export async function startFake(port: number) {
       server.timeout(req, 0)
       const url = new URL(req.url), route = `${req.method} ${url.pathname}`, thread = url.searchParams.get('thread') ?? 'web-otter'
       if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html' } })
+      // The operator's answer is in: the session asks nothing and works on.
+      if (route === 'POST /_fake/answered') {
+        const s = flat(sessions).find(s => s.sessionId === url.searchParams.get('id'))!
+        Object.assign(s, { holds: false, status: { ...s.status, state: 'working' }, progress: undefined })
+        for (let i = asked.length; i--;) if (asked[i]!.session.sessionId === s.sessionId) asked.splice(i, 1)
+        emit({ type: 'board' })
+        return Response.json({})
+      }
       if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }
       if (route === 'POST /_fake/ask') {
         const id = url.searchParams.get('id')!
@@ -99,7 +116,7 @@ export async function startFake(port: number) {
       if (route === 'POST /_fake/fail') { failNext = true; return Response.json({}) }
       if (route === 'POST /_fake/lose') { loseNext = true; return Response.json({}) }
       if (route === 'POST /_fake/toolong') { tooLong = true; return Response.json({}) }
-      if (route === 'POST /_fake/reply') { say(thread, message({ who: 'session' }, 'A reply that arrives while you read.')); return Response.json({}) }
+      if (route === 'POST /_fake/reply') { say(thread, message({ who: 'session' }, url.searchParams.get('text') ?? 'A reply that arrives while you read.')); return Response.json({}) }
       if (route === 'POST /_fake/evil') { say(thread, message({ who: 'session' }, '<img src=x onerror="document.title=\'pwned\'"> <script>document.title="pwned"</script> [click me](javascript:document.title="pwned") ![remote](https://example.com/x.png)')); return Response.json({}) }
       if (route === 'POST /_fake/reread') { chats.get(thread)!.push(message({ who: 'session' }, 'Only the log had this.')); emit({ type: 'reread', thread }); return Response.json({}) }
       if (route === 'POST /_fake/drop') {
@@ -167,8 +184,8 @@ export async function startFake(port: number) {
         if (thread === 'web-cedar') return Response.json({ error: 'no running session' }, { status: 404 })
         if (busy) return Response.json({ error: 'the other machine is down' }, { status: 503 })
         if (what === 'screen') return Response.json({ text: running(thread).text, session: sessionOf.get(thread) ?? `s-${thread}` })
-        return Response.json({ startedAt: Date.now() - 3 * 3_600_000, memory: running(thread).memory, links: thread === 'web-otter'
-          ? [{ title: 'Fix the relaunch test', url: 'https://github.com/o/r/pull/212', repo: 'r', state: 'checks passed' }, { title: 'Notes', url: 'javascript:alert(1)' }]
+        return Response.json({ startedAt: Date.now() - 3 * 3_600_000, memory: running(thread).memory, ...stepsIn(thread), links: thread === 'web-otter'
+          ? [{ title: 'Fix the relaunch test', url: relaunch, repo: 'r', state: 'checks passed' }, { title: 'Notes', url: 'javascript:alert(1)' }]
           : [] })
       }
       const chat = /^\/api\/chats\/([^/]+)(\/messages)?$/.exec(url.pathname)

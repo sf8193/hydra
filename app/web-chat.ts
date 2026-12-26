@@ -1,10 +1,10 @@
 // A web chat as the page reads it, put together when asked: each session the thread has had is read by its engine, and how each one
 // ended is added from the thread's history.
 
-import type { EngineAdapter, SessionChat } from '../engines/engine-adapter.js'
+import type { EngineAdapter, SaidProgress, SessionChat } from '../engines/engine-adapter.js'
 import type { ThreadSessionEntry } from '../sessions/registry.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
-import type { ChatResponse } from '../shared/web-api.js'
+import type { ChatResponse, PanelResponse } from '../shared/web-api.js'
 
 export type ChatRecord = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'engine' | 'claudeSessionId' | 'startedAt' | 'endedAt' | 'endedAs'> & {
   /** Not one of the chat's own sessions: what it said is shown under its name, and nothing is noted when it can't be read. */
@@ -14,6 +14,10 @@ export type ChatRecord = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'en
   /** A conversation the session has left (/clear): if its log is gone, that is said, whether or not the session runs. */
   past?: true
 }
+
+/** A resumed session is listed again under the same conversation, which is read once. */
+const oncePerConversation = (records: readonly ChatRecord[]): ChatRecord[] =>
+  records.filter((r, i) => !r.claudeSessionId || records.findIndex(o => o.claudeSessionId === r.claudeSessionId) === i)
 
 /** The sessions' messages as one chat, oldest first. A resumed session repeats earlier deliveries, so a message counts once, by id. */
 function merge(chats: readonly SessionChat[]): ChatMessage[] {
@@ -39,10 +43,9 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
   const activity = new Map<string, ChatResponse['activity'][number]>()
   // Only a conversation a session is in now can be at work: a crashed or left one reads as mid-turn for good.
   const live = new Set(records.filter(r => r.endedAt == null && !r.past).map(r => r.claudeSessionId))
-  // A resumed session is listed again under the same conversation, which is read once.
-  const read = new Set<string>()
+  const read = new Set(oncePerConversation(records))
   for (const r of records) {
-    if (!r.claudeSessionId || !read.has(r.claudeSessionId)) {
+    if (read.has(r)) {
       const engine = engineOf(r.engine)
       const chat = engine.chat?.(r, thread)
       if (chat) chats.push(chat)
@@ -56,11 +59,23 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
         supplied.add(m.id)
       }
     }
-    if (r.claudeSessionId) read.add(r.claudeSessionId)
     if (r.endedAt != null) notice(`end-${r.sessionId}`, r.endedAt, `${r.tmuxName} ${r.endedAs ?? 'ended'}`)
   }
   // A sent message is kept only until a log holds it.
   for (const id of supplied) pending.delete(id)
   const messages = merge([...chats, { messages: [...task ? [task] : [], ...pending.values()], edits: [], deletes: [] }])
   return { messages: messages.map(m => visiting.has(m.id) ? { ...m, from: { who: 'other', name: visiting.get(m.id)! } } : m), notices, activity: [...activity.values()].sort((a, b) => Date.parse(a.from) - Date.parse(b.from)) }
+}
+
+/**
+ * What the chat's own sessions said they were on, one after another. A fork or a resumed session repeats earlier lines, which come out once.
+ * `now`: what the running one is on, as hydra holds it. Not every way of saying it is in a log, and one just handed a chat has said nothing.
+ */
+export function stepsOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat'>, now?: SaidProgress): PanelResponse['steps'] {
+  const said = oncePerConversation(records.filter(r => !r.visitor)).flatMap(r => engineOf(r.engine).chat?.(r, thread)?.said ?? [])
+  const steps: PanelResponse['steps'] = []
+  for (const { doing, at } of (now ? [...said, now] : said).sort((a, b) => a.at - b.at)) if (doing !== steps.at(-1)?.text) steps.push({ text: doing, at })
+  const last = steps.at(-1)
+  if (now && last?.text === now.doing) last.now = true
+  return steps
 }

@@ -5,6 +5,8 @@ import type { ToolName } from './tool-definitions.js'
 import type { OverviewHolder, ProgressOverview } from './home-board.js'
 
 /** A reply's progress, as the schema asks for it; app/progress.ts's parseProgress checks what the model really sent. */
+/** What a posted reply's result says when its progress was refused: the session keeps the one it had. */
+export const PROGRESS_IGNORED = 'progress ignored:'
 export type ReplyProgress = { in_flight: string; next: string; needs_you: string[]; holder: OverviewHolder; next_url?: string; /** One of ACTS' pairs, read by readAct: anything else refuses the progress. */ act?: unknown; /** Where the case stands (shared/phases.ts): one phase or a list of two (one per track); anything else refuses the progress. */ phase?: unknown; /** ISO 8601 timestamp for when the session checks again. */ wait_until?: unknown; /** What the session is doing meanwhile (≤200 chars). */ meanwhile?: unknown; overview?: Omit<ProgressOverview, 'at'> | null }
 
 // ---------------------------------------------------------------------------

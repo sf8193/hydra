@@ -19,6 +19,8 @@ const RETRY_MS = 3000
 const SCREEN_TIMEOUT_MS = 15_000
 /** A phone types nothing, and answers a menu with these. */
 const BUTTONS: [KeyName, string][] = [['Up', '↑'], ['Down', '↓'], ['Enter', 'Enter'], ['Escape', 'Esc']]
+/** How many steps show before the rest is asked for. */
+const STEPS = 12
 const GONE = 'No running session.'
 const VIEWS = [['sum', 'Summary'], ['term', 'Terminal']] as const
 export type View = typeof VIEWS[number][0]
@@ -49,21 +51,22 @@ function Summary({ path, board, kids, open }: { path: string; board: unknown; ki
   useEffect(() => {
     // Only the newest read counts: an older one can answer last.
     let old = false, timer: ReturnType<typeof setTimeout> | undefined
-    const ask = () => void call<PanelResponse>(path).then(
+    // Not for a hidden page: showing it reads the board again, and this with it.
+    const ask = () => void (document.hidden || call<PanelResponse>(path).then(
       res => { if (!old) { setPanel(res); setProblem(undefined) } },
       (err: Error) => {
         if (old) return
         if (noSession(err)) setPanel(undefined)
         else timer = setTimeout(ask, RETRY_MS)
         setProblem(noSession(err) ? GONE : `Not updating: ${err.message}`)
-      })
+      }))
     ask()
     return () => { old = true; clearTimeout(timer) }
   }, [path, board])
   return <div class="wgrid">
     {problem && <p class="sum mute" role="status">{problem}</p>}
     {panel && <>
-      <section class="sum"><dl>
+      <section class="sum"><Steps panel={panel} /><dl>
         <div><dt>Started</dt><dd>{ago(new Date(panel.startedAt).toISOString())} ago</dd></div>
         {panel.memory !== undefined && <div><dt>Memory</dt><dd>{panel.memory}% used</dd></div>}
       </dl></section>
@@ -84,6 +87,25 @@ function Summary({ path, board, kids, open }: { path: string; board: unknown; ki
       </button>)}</div>
     </section>}
   </div>
+}
+
+/** What it has worked on, and what it said comes next. */
+function Steps({ panel: { steps, next } }: { panel: PanelResponse }) {
+  const [all, setAll] = useState(false)
+  const earlier = steps.length - STEPS
+  const waits = next?.holder === 'you'
+  if (!steps.length && !next) return null
+  return <>
+    {earlier > 0 && <button class="sm" aria-expanded={all} onClick={() => setAll(!all)}>{all ? `Show the last ${STEPS}` : `${earlier} earlier`}</button>}
+    <ol aria-label="What it has worked on">
+      {steps.slice(all ? 0 : -STEPS).map(s => {
+        // Waiting on the operator, it is not at work on the last one.
+        const now = s.now && !waits
+        return <li key={`${s.at} ${s.text}`} class={now ? 'now' : 'done'} aria-current={now ? 'step' : undefined}><span>{s.text}</span><span class="mute sm">{ago(new Date(s.at).toISOString())} ago</span></li>
+      })}
+      {next && <li class={waits ? 'wait' : 'later'}><span>{next.text}</span><span class="mute sm">{waits ? 'waiting for you' : typeof next.holder === 'object' ? `waiting for ${next.holder.external}` : 'next'}</span></li>}
+    </ol>
+  </>
 }
 
 /**

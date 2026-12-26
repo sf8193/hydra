@@ -112,4 +112,5 @@ export function waiting(board: HomeBoard, starting = NONE, crashed = NONE): Wait
 export const statusOf = (board: HomeBoard, crashed: readonly string[], id: string): string | undefined =>
   everyRow(board).find(r => r.s.sessionId === id)?.s.status.state ?? (crashed.includes(id) ? 'crashed' : undefined)
 
-export const doing = (s: BoardSession): string => s.progress?.self?.move ?? s.progress?.overview?.lead ?? ''
+/** What it said it is on, as near as the board has it. */
+export const doing = (s: BoardSession): string => s.progress?.inFlight ?? s.progress?.self?.move ?? s.progress?.overview?.lead ?? ''
