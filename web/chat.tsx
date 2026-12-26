@@ -53,9 +53,9 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
   const waits = !chat?.ended && !sending.some(o => o.state === 'failed' || o.state === 'unsure') && (sending.length > 0 || (!!newest && 'from' in newest && newest.from.who === 'operator'))
   const log = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
-  /** The log's size as last seen: a scroll that comes with a new one is the text reflowing or the question under it growing, not the reader. */
+  /** The log's size as last seen, and its messages': a scroll that comes with a new one is the text reflowing, a picture taking its place or the question under it growing, not the reader. */
   const size = useRef('')
-  const sizeOf = (el: HTMLElement) => `${el.clientWidth} ${el.clientHeight}`
+  const sizeOf = (el: HTMLElement) => `${el.clientWidth} ${el.clientHeight} ${el.scrollHeight}`
   const [behind, setBehind] = useState(false)
   const toEnd = () => {
     atEnd.current = true
@@ -65,6 +65,7 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
   }
   /** Whether the reader is at the end, as the log stands. */
   const here = (el: HTMLElement) => {
+    size.current = sizeOf(el)
     atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX
     if (atEnd.current) setBehind(false)
   }
@@ -102,6 +103,8 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
     onDragOver={e => setDropping(dragsFiles(e))} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false) }}
     onDrop={e => { setDropping(false); if (dragsFiles(e)) add(e.dataTransfer!.files) }}>
     <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0}
+      // A picture's width is known only once it loads, and what stood beside it can then move below.
+      onLoadCapture={() => { if (log.current && atEnd.current) toEnd() }}
       onScroll={e => {
         const el = e.currentTarget
         const reflowed = sizeOf(el) !== size.current
