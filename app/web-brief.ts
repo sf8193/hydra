@@ -5,6 +5,7 @@
 import { createHash, randomUUID } from 'crypto'
 import type { BoardResponse, PostRequest, WrittenTo } from '../shared/web-api.js'
 import { boardOf, type Board } from '../web/board.js'
+import { nowDate } from '../shared/clock.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { Waiting } from '../web/tree.js'
 import { isTypedCommand } from './typed-commands.js'
@@ -146,8 +147,9 @@ function named(spoken: unknown, deps: BriefDeps): Chat | string {
 function held(res: BoardResponse, board: Board, { name, thread }: Chat): string | undefined {
   const needs = board.needsIn(thread)
   if (needs.some(w => w.mark === 'stuck') || res.merges?.some(m => m.thread === thread)) return 'Not sent: answer that one on screen.'
-  // A followed session's own question is listed under its parent's item.
-  const asks = needs.some(w => w.asks.length) || res.board.onYou?.needs.some(n => n.chip?.name.toLowerCase() === name.toLowerCase())
+  // A followed session's question is listed under its parent's item, at any depth, and a card may be folded into another's line.
+  const under = res.board.onYou?.needs.some(n => [n.chip?.name, ...(n.folded ?? []).map(f => f.session?.name)].some(of => of?.toLowerCase() === name.toLowerCase()))
+  const asks = under || needs.some(w => w.asks.length) || res.cards?.[thread]?.length
   return asks ? `Not sent: ${name} is waiting for an answer. Use What needs me.` : undefined
 }
 
@@ -161,7 +163,7 @@ export async function tellBrief(body: unknown, deps: BriefDeps): Promise<{ say: 
   if (typeof to === 'string') return { say: `Not sent. ${to}` }
   if (typeof text !== 'string' || !text.trim()) return { say: 'Not sent: I heard no words.' }
   if (typeof key !== 'string' || !key) return { say: 'Not sent: the shortcut gave no key.' }
-  const once = `voice ${key}`, at = toldAt.get(`${to.thread} ${once}`) ?? new Date().toISOString()
+  const once = `voice ${key}`, at = toldAt.get(`${to.thread} ${once}`) ?? nowDate().toISOString()
   if (deps.went(to.thread, once)) return { say: `Sent to ${to.name}.`, after: at }
   const res = await deps.board(), board = boardOf(res), why = held(res, board, to)
   if (why) return { say: why }
@@ -189,7 +191,8 @@ export async function replyBrief(name: unknown, after: string | null, deps: Brie
   const last = deps.chat(from.thread).findLast(m => m.from.who === 'session' && !m.latest && !(Date.parse(m.at) <= since))
   if (!last) return `${working}${after ? 'No reply yet.' : `${from.name} has said nothing.`}`
   const words = aloud(last.text) || 'a file, on screen'
-  return `${working}${from.name} said: ${upTo(sentence(words), SAY_MAX - working.length - from.name.length - 40)}`
+  // While it works, the message may be about older work, so it is not put as an answer.
+  return `${working}${working ? 'Its last message' : `${from.name} said`}: ${upTo(sentence(words), SAY_MAX - working.length - from.name.length - 40)}`
 }
 
 /** The answer to a request under /api/brief; undefined for any other. */

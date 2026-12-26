@@ -126,8 +126,11 @@ test('nothing is told over an open question, a put off one, or a merge', async (
   const off: BoardResponse = { ...board('Ship it?'), quiet: { later: { [thread]: { 'Ship it?': 9e15 } }, muted: {} } }
   const followed = board()
   followed.board.onYou!.needs.push({ text: 'Ship it?', since: 1, session: { sessionId: 'p1', name: 'wolf', url: '' }, chip: { name: 'otter' } })
+  const deep = board()
+  deep.board.onYou!.needs.push({ text: 'Mine', since: 1, session: { sessionId: 'p1', name: 'wolf', url: '' }, chip: { name: 'sage' }, folded: [{ text: 'Ship it?', since: 1, session: { sessionId: 's1', name: 'otter', url: '' } }] })
+  const card = { ...board(), cards: { [thread]: [{ id: 'c', question: 'Ship it?', options: [] }] } }
   const merge = { ...board(), merges: [{ thread, need: 'n', url: 'u', words: 'Merge it?' }] }
-  for (const [res, why] of [[board('Ship it?'), 'What needs me'], [off, 'What needs me'], [followed, 'What needs me'], [merge, 'on screen']] as const) {
+  for (const [res, why] of [[board('Ship it?'), 'What needs me'], [off, 'What needs me'], [followed, 'What needs me'], [deep, 'What needs me'], [card, 'What needs me'], [merge, 'on screen']] as const) {
     const { sent, deps } = setup(res)
     expect((await tellBrief({ name: 'otter', text: 'yes', key: 'a' }, deps)).say).toContain(why)
     expect(sent).toHaveLength(0)
@@ -145,7 +148,7 @@ test('the reply read is the newest finished one, and says when the session is st
   state.working = 's1'
   state.chat.push(said('2026-01-01T00:00:04.000Z', `Done. ${'More words here. '.repeat(60)}`))
   const read = await replyBrief('otter', after, deps)
-  expect(read).toStartWith('otter is still working. otter said: Done.')
+  expect(read).toStartWith('otter is still working. Its last message: Done.')
   expect(read).toEndWith("here. There's more on screen.")
   expect(read.length).toBeLessThanOrEqual(600)
 })
