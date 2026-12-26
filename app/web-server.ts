@@ -329,9 +329,9 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       return why === undefined ? Response.json({}) : refuse(409, why)
     }
     if (route === 'POST /api/sessions') {
-      const body: { key: string; topic: string; model?: unknown } | undefined = await fields(req, 'key', 'topic')
+      const body = await fields(req, 'key', 'topic')
       if (!body) return refuse(400, 'send {"key": "...", "topic": "..."}')
-      const asked = startRequest(body.topic, body.model)
+      const asked = startRequest(body.topic)
       if (typeof asked === 'string') return refuse(422, asked)
       if (!spawns.has(body.key)) {
         if (!deps.takes(DEFAULT_SESSION_CHANNEL, page.operator())) return refuse(409, unheard)

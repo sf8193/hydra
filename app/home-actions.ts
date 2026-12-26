@@ -104,13 +104,12 @@ export async function runHomeSpawnAction(topic: string, userId: string, picked?:
       return { error: 'a session needs a topic' }
     }
 
-    // The picker's gives way to a model or engine the text chose; a typed model wins.
-    const chosen = picked && (picked.named || (!modelOverride && !engine)) ? picked : undefined
     const spawnOpts = {
       ...(parsed && buildTemplateSpawnOpts(parsed.templateName, parsed.template, modelOverride)),
       ...(engine && { engine }),
-      ...(chosen?.model && { model: chosen.model }),
-      ...(chosen?.engine && { engine: chosen.engine }),
+      // A typed `spawn` form's, as chat passes them.
+      ...(picked?.model && { model: picked.model }),
+      ...(picked?.engine && { engine: picked.engine }),
       initiator: userId,
     }
 

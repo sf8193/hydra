@@ -361,11 +361,11 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   }
   /** The key of each topic whose start got no answer: trying it again must not start a second session. */
   const spawning = useRef(new Map<string, string>())
-  const start = async (topic: string, model?: string) => {
+  const start = async (topic: string) => {
     const key = spawning.current.get(topic) ?? newKey()
     spawning.current.set(topic, key)
     try {
-      const { threadId } = await call<SpawnResponse>('/api/sessions', { topic, key, model })
+      const { threadId } = await call<SpawnResponse>('/api/sessions', { topic, key })
       spawning.current.delete(topic)
       void loadBoard()
       go(`/s/${encodeURIComponent(threadId)}`)

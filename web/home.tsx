@@ -7,7 +7,6 @@ import type { EndedResponse } from '../shared/web-api.js'
 import { Go } from './act.js'
 import { SinceYouLeft, type useAway } from './away.js'
 import { PrLinks } from './links.js'
-import { StartModel } from './model.js'
 import { doing, type Row, type Waiting } from './tree.js'
 import { ago } from './age.js'
 
@@ -36,10 +35,9 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
   unread: Pick<HomeBoard, 'longIdle' | 'more'> | undefined
   open: (row: Row) => void; fold: (row: Row) => void
   /** Resolves to why the session did not start, or nothing. */
-  start: (topic: string, model?: string) => Promise<string | undefined>
+  start: (topic: string) => Promise<string | undefined>
 }) {
   const [task, setTask] = useState('')
-  const [model, setModel] = useState<string>()
   const [peek, setPeek] = useState<string>()
   /** Undefined while the search is still out. */
   const [ended, setEnded] = useState<Ended[] | { error: string }>()
@@ -66,7 +64,7 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
   const submit = async () => {
     if (!query || starting) return
     setStarting(true)
-    const why = await start(task.trim(), model)
+    const why = await start(task.trim())
     setStarting(false)
     setError(why)
     if (!why) setTask('')
@@ -77,7 +75,7 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
     {alerts.line}
     <div class="go"><input class="box" enterkeyhint="go" aria-label="Find a session, or type a task and press Enter to start a new one" placeholder="Find any session, or start a task"
       value={task} readOnly={starting} onInput={e => { setTask(e.currentTarget.value); setError(undefined) }}
-      onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) void submit() }} />{!!task.trim() && <StartModel model={model} pick={setModel} />}<Go label="Start" ready={!!task.trim()} run={() => void submit()} busy={starting} /></div>
+      onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) void submit() }} /><Go label="Start" ready={!!task.trim()} run={() => void submit()} busy={starting} /></div>
     {unsent}
     <p role="status" class="sm mute">{starting ? 'Starting…' : ''}</p>
     {error && <p role="alert" class="failed">{error}</p>}

@@ -1,4 +1,4 @@
-// The models a person can start on, for the web app's Settings and Home, and what Home's box asks for.
+// The models a person can start on, for the web app's Settings, and what Home's box asks for.
 
 import { engineProgramRefusal } from '../engines/engine-program.js'
 import { resolveAnyEngineAlias, spawnDefault, spawnModel } from '../shared/constants.js'
@@ -22,20 +22,15 @@ export function defaultModelName(): string {
   return Object.keys(ENGINE_PROFILES[engine].aliases).find(alias => resolveAnyEngineAlias(alias)!.model === model) ?? spawnModel()
 }
 
-/** How a start from Home departs from the text alone. `typed`: a `spawn` form, so no template. `named`: the text named the model. */
-export type Picked = { model?: string; engine?: EngineName; typed?: true; named?: true }
+/** What a typed `spawn` form asks for beyond its task. `typed`: chat reads no template in it. */
+export type Picked = { model?: string; engine?: EngineName; typed: true }
 
-/**
- * What a start from Home's box asks for. A typed `spawn <model>: task` is read as chat reads it, and wins over `model`, the
- * picker's. A string says why nothing starts.
- */
-export function startRequest(text: string, model: unknown): { topic: string; picked?: Picked } | string {
-  if (model !== undefined && !isModel(model)) return 'send one of the models listed'
+/** What a start from Home's box asks for, with a typed `spawn` form read as chat reads it. A string says why nothing starts. */
+export function startRequest(text: string): { topic: string; picked?: Picked } | string {
   const named = parseModelSpawn(text)
-  if (named) return { topic: named.topic, picked: { model: named.model, engine: named.engine, typed: true, named: true } }
+  if (named) return { topic: named.topic, picked: { model: named.model, engine: named.engine, typed: true } }
   const alias = spawnWithoutTask(text)
   if (alias) return `spawn ${alias}: needs a task after it`
   const plain = SPAWN_RE.exec(text)?.[1]?.trim()
-  const picked: Picked = { ...(model !== undefined && resolveAnyEngineAlias(model)), ...(plain && { typed: true }) }
-  return { topic: plain || text, ...((model !== undefined || plain) && { picked }) }
+  return plain ? { topic: plain, picked: { typed: true } } : { topic: text }
 }
