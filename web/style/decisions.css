@@ -1,0 +1,5 @@
+/* The Decisions tab: what the shared .split, .call and .rule rules leave out. */
+.call .said{display:flex;flex-direction:column;overflow-wrap:anywhere}
+.call .q,.call b{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.rule{overflow-wrap:anywhere}
+@media(max-width:800px){.call .guess{grid-column:2;grid-row:2}}

@@ -11,7 +11,7 @@ import { isLive, isSessionThread } from '../../routing/route.js'
 import { spelledBare } from '../../shared/target-kind.js'
 import { BOUND_BY, type BoundBy, type SlackActions, SLACK_LIMITS, type ConversationEntry, type ConversationDeps, type BindingEvent, type Removal, type SlackMessageEvent, type SlackReactionEvent, type HandleOutcome, type ReactionOutcome, type LateOwed, type ConversationStats } from './conversation-types.js'
 import { isDm, placeName, routedChannels, hearsDms, cantRead, channelInSlack, listenerOf, operatorReaders } from './places.js'
-import { cmpTs, keyOf, markSeen, watchKey, oneOff } from './entries.js'
+import { cmpTs, keyOf, markSeen, watchKey, oneOff, noteTalk } from './entries.js'
 import { Notices } from './notices.js'
 import { Delivery } from './delivery.js'
 import { Intake } from './intake.js'
@@ -336,9 +336,10 @@ export class ConversationTable {
   }
 
   /** The specialist answered in it: its quiet clock restarts, so a conversation it is still speaking in is not the one let go first. */
-  touch(channel: string, threadTs: string, app?: string): void {
+  touch(channel: string, threadTs: string, app?: string, said?: { who: string; text: string }): void {
     const e = this.get(channel, threadTs, app)
     if (!e) return
+    if (said) noteTalk(e, said.who, said.text, this.deps.now())
     e.lastEventAt = this.deps.now()
     delete e.unansweredAt
     this.persist()

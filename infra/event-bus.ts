@@ -24,7 +24,7 @@ export interface EventMap {
   // `wasAnswered`: set when `was` was the session's own "you" turn and the operator had already answered it (`standingProgress`).
   'session:progress-set': { info: SessionInfo; was?: FeedState; items?: FeedState['overview']; wasAnswered?: true }
   // The operator's message reached a session whose standing turn was "you", ending that turn (infra/home-status.ts markOperatorWrote, its one writer).
-  'session:operator-answered': { sessionId: string; tmuxName: string; threadId: string; at: number }
+  'session:operator-answered': { sessionId: string; tmuxName: string; threadId: string; at: number; /** What was asked, and when the session last said it. */ asks: string[]; since: number }
   // The operator's message closed something that waited on them: that turn, a `needs_you` line or hydra's own call (markOperatorWrote, its one writer).
   'session:need-answered': { sessionId: string }
   // Hydra delivered an inbound message to a waiting session and stamped `progress.wokenAt` (sessions/message-tally.ts).
