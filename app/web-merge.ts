@@ -1,7 +1,7 @@
 // Merging a PR from a session's question in the web app: only what the board asks of the operator, and only the commit they saw.
 
 import { githubGql, mergePr, readPr, type Gql } from '../connectors/github/pr-merge.js'
-import { mergesOn, PR } from '../shared/merge-needs.js'
+import { anyFailed, mergesOn, PR } from '../shared/merge-needs.js'
 import type { BoardResponse, MergeCard } from '../shared/web-api.js'
 import { attr } from '../shared/untrusted-text.js'
 
@@ -14,16 +14,30 @@ export type MergeDeps = {
 
 const why = (err: unknown): string => err instanceof Error ? err.message : String(err)
 
+/** The merges under way, by PR: a read or a second tap waits, so neither calls a merge still running "not merged". */
+const running = new Map<string, Promise<unknown>>()
+
 /** `pr`: that one alone, asked of or not, to say what became of a merge whose answer was lost. Reading only. */
 export async function mergeCards(thread: string, deps: Pick<MergeDeps, 'board' | 'gql'>, pr?: string): Promise<MergeCard[]> {
   const asked = pr === undefined ? mergesOn(await deps.board(), thread) : PR.test(pr) ? [{ need: '', url: pr }] : []
+  if (pr !== undefined) await running.get(pr)
   return Promise.all(asked.map(({ need, url }) => readPr(url, deps.gql ?? githubGql).then(
     ({ facts }) => ({ need, ...facts }),
     (err: unknown) => ({ need, url, error: why(err) }))))
 }
 
+type Tapped = { need: string; sha: string; base: string; url: string; failed: boolean; open: number }
+
 /** undefined: it is merged and the session told. A string says why not. Safe to repeat: the PR is read first. */
-export async function mergeAct(thread: string, act: { need: string; sha: string; base: string; anyway: boolean }, deps: MergeDeps): Promise<string | undefined> {
+export function mergeAct(thread: string, act: Tapped, deps: MergeDeps): Promise<string | undefined> {
+  // Noted before anything is awaited. `merge` never throws, so the next in line always runs.
+  const turn = (running.get(act.url) ?? Promise.resolve()).then(() => merge(thread, act, deps))
+  running.set(act.url, turn)
+  void turn.then(() => { if (running.get(act.url) === turn) running.delete(act.url) })
+  return turn
+}
+
+async function merge(thread: string, act: Tapped, deps: MergeDeps): Promise<string | undefined> {
   const gql = deps.gql ?? githubGql
   // Nothing here throws: a thrown act would answer every retry of its key with the same failure.
   try {
@@ -34,7 +48,7 @@ export async function mergeAct(thread: string, act: { need: string; sha: string;
     if (pr.facts.state === 'CLOSED') return 'It was closed without merging'
     if (pr.facts.state === 'OPEN') {
       if (pr.facts.sha !== act.sha || pr.facts.base !== act.base) return 'It changed since you looked'
-      if (!act.anyway && (pr.facts.failed || pr.facts.open > 0)) return 'It changed since you looked'
+      if ((!act.failed && anyFailed(pr.facts)) || pr.facts.open > act.open) return 'It changed since you looked'
       // No answer says nothing either way, so the PR is read again before anything is said.
       let lost = false
       const refused = await mergePr(pr.id, act.sha, pr.method, gql).catch(err => { lost = true; return why(err) })

@@ -1,7 +1,7 @@
 // Which of the board's needs are PRs to merge: the server merges only these, and the page asks only when there are any.
 
 import { needMark, type BoardNeed } from './home-board.js'
-import type { BoardResponse } from './web-api.js'
+import type { BoardResponse, PrFacts } from './web-api.js'
 
 export const PR = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+(?:[/?#]|$)/
 
@@ -15,3 +15,5 @@ export function mergesOn({ board, threads }: BoardResponse, thread: string): { n
     return url ? [{ need: `${needMark(n.session.sessionId, n)}\n${url}`, url }] : []
   })
 }
+
+export const anyFailed = (pr: PrFacts): boolean => pr.failed || pr.checks.some(c => c.state === 'failed')

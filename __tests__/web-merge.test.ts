@@ -32,7 +32,7 @@ function github(o: { sha?: string; state?: string; lose?: boolean; refuse?: stri
   }
   return { deps, seen }
 }
-const tap = (deps: MergeDeps) => mergeAct('web-otter', { need: mark, sha: 'aaa', base: 'main', anyway: false }, deps)
+const tap = (deps: MergeDeps) => mergeAct('web-otter', { need: mark, sha: 'aaa', base: 'main', url, failed: false, open: 0 }, deps)
 
 test('only a merge need of this chat with a PR link counts', () => {
   for (const other of [{ ...need, act: { verb: 'review', via: 'pr' } }, { ...need, moveUrl: 'https://evil.test/o/r/pull/7' }, { ...need, act: undefined }])
@@ -66,6 +66,6 @@ test('the braces of both queries balance', () => {
 
 test('no answer is never called not merged: from GitHub, or for a tap still on its way when the app closed', async () => {
   expect(await tap(github({ timeout: true }).deps)).toBe("Couldn't confirm the merge: timed out")
-  const sending = { key: 'k', thread: 't', text: 'Merge', state: 'sending' as const, act: { kind: 'merge' as const, need: mark, sha: 'aaa', base: 'main', url, anyway: false } }
-  expect(kept([sending])[0]!.state).toBe('unsure')
+  const sending = { key: 'k', thread: 't', text: 'Merge', state: 'sending' as const, act: { kind: 'merge' as const, need: mark, sha: 'aaa', base: 'main', url, failed: false, open: 0 } }
+  for (const state of ['sending', 'held'] as const) expect(kept([{ ...sending, state }])[0]!.state).toBe('unsure')
 })

@@ -1,5 +1,6 @@
 // What the operator can do about a session from outside its chat: answer by typing, and restart it. And what of that did not arrive.
 
+import { Outcome } from './merge.js'
 import type { Outgoing } from './store.js'
 
 /** A session's restart: whether one can be asked for, and how the last one went. */
@@ -43,7 +44,8 @@ export function Unsent({ outbox, nameOf, retry, dismiss }: {
     <span class="sent">To {nameOf(o.thread)}: {said(o)}</span><span>Waiting for signal</span><button class="btn" onClick={() => dismiss(o)}>Cancel</button>
   </div>)}{outbox.filter(o => o.state === 'failed' || o.state === 'unsure').map(o => <div key={o.key} class="unsent sm failed" role="alert">
     <span class="sent">To {nameOf(o.thread)}: {said(o)}</span>
-    <span>{o.state === 'failed' ? `Not sent: ${o.error}` : "Couldn't confirm it was sent."}</span>
-    {!o.command && <button class="btn" onClick={() => retry(o)}>Try again</button>}<button class="btn" onClick={() => dismiss(o)}>Dismiss</button>
+    <span>{o.act?.kind === 'merge' ? o.state === 'failed' ? o.error : <Outcome thread={o.thread} url={o.act.url} /> : o.state === 'failed' ? `Not sent: ${o.error}` : "Couldn't confirm it was sent."}</span>
+    {/* A merge is tapped again only on its card, where the PR is shown. */}
+    {!o.command && o.act?.kind !== 'merge' && <button class="btn" onClick={() => retry(o)}>Try again</button>}<button class="btn" onClick={() => dismiss(o)}>Dismiss</button>
   </div>)}</>
 }
