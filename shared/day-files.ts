@@ -1,5 +1,5 @@
 // Shared UTC day-file naming and retention constants for append-only JSONL logs (`events/`, `progress/`).
-// Pure (Tier 0): file I/O lives in infra/day-log.ts (writer/pruner) and cli/day-files.ts (reader).
+// Pure (Tier 0): file I/O lives in infra/day-log.ts (writer/pruner) and infra/day-reads.ts (reader).
 
 import { join } from 'path'
 

@@ -22,6 +22,10 @@ describe('decisions', () => {
   test('a question whose answer cannot be read is left out', () => {
     expect(decisionsFrom([asks(1, 'Merge?'), answers(5)], [], () => [said(0, 'operator', 'start')]).calls).toEqual([])
   })
+  // Guards against whatever was typed next showing as a decision.
+  test('a turn that asked nothing decides nothing', () => {
+    expect(decisionsFrom([asks(1, 'Awaiting further instructions'), answers(5)], [], () => [said(5, 'operator', 'What is 2+2?')]).calls).toEqual([])
+  })
   // Guards against a card's answer showing twice, or without its guess and rule.
   test('a card says its own answer, guess and rule once', () => {
     const cards: Entry[] = [
