@@ -10,6 +10,7 @@ import { firstChars, progressField } from '../shared/text.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
 import { nowMs } from '../shared/clock.js'
 import { drawsChats } from '../infra/config.js'
+import { keepPlan } from './plan.js'
 import { emit } from '../infra/event-bus.js'
 import { gateway } from '../infra/config.js'
 import { progressBefore } from '../sessions/ended-progress.js'
@@ -273,6 +274,8 @@ export function applyProgress(info: SessionInfo, progress: ReplyProgress | null 
     const wasAnswered = Boolean(prev?.holder === 'you' && prev.at <= answeredAt(info))
     info.progress = r.progress
     registry.debouncedPersist()
+    const planNote = keepPlan(info, progress!.plan, r.progress.at)
+    if (planNote) r.note = [r.note, planNote].filter(Boolean).join('; ')
     emit('session:progress-set', { info, ...before, ...(prev && { heldSince: Math.max(turnSeenOf(prev), info.createdAt) }), ...(wasAnswered ? { wasAnswered: true as const } : {}) })
     if (progress?.add_holds !== undefined || progress?.lift_holds !== undefined) {
       const hm = applyHoldMutations(info, progress.add_holds, progress.lift_holds, r.progress.at)

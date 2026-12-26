@@ -16,6 +16,7 @@ import { CHECK_WORDS } from '../shared/board-links.js'
 import { parsePrUrl } from '../shared/pr-url.js'
 import type { PanelResponse, ScreenResponse } from '../shared/web-api.js'
 import { stepsOf } from './web-chat.js'
+import { planCount } from '../shared/plan.js'
 import { sessionsOf } from './web-sessions.js'
 
 /** The newest few: a session can read many tickets on the way to the one it works on. */
@@ -71,7 +72,7 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
   if (!facts) return undefined
   const { talks, watcher, startedAt, memory, progress } = facts
   // With the ended sessions' of the thread, so a resumed chat does not lose them.
-  const kept = threadRegistry.get(thread)?.links
+  const { links: kept, plan } = threadRegistry.get(thread) ?? {}
   const artifacts = [...kept?.artifacts ?? [], ...facts.artifacts ?? []], contextLinks = [...kept?.contextLinks ?? [], ...facts.contextLinks ?? []]
   // Every link: one left out without a word looks like it does not exist.
   if (startedAt === undefined) return { unread: NO_MAIN_TIME }
@@ -82,6 +83,11 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
   const other = (title: string): string | undefined => (title.toUpperCase().match(/\b[A-Z][A-Z0-9]*-\d+\b/g) ?? []).find(k => teams.has(k.split('-')[0]) && !tickets.some(t => t.key === k))
   return {
     startedAt,
+    ...(plan && { plan: {
+      // With nothing running here, no step is under way.
+      steps: running(thread) ? plan.steps : plan.steps.map(s => s.state === 'now' ? { ...s, state: 'left' as const } : s),
+      count: planCount(plan.steps), ...(plan.stale && { asOf: plan.at }),
+    } }),
     ...(tickets.length && { tickets: tickets.slice(0, TICKETS) }),
     ...(talks.length && { threads: talks }),
     steps: stepsOf(thread, sessionsOf(thread), resolveEngine, progress?.inFlight ? { at: progress.at, doing: progress.inFlight } : undefined),
@@ -102,7 +108,7 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
 /** What a chat with no session still has: its ended sessions' links. */
 function keptFacts(thread: string): ReturnType<Running['facts']> | undefined {
   const meta = threadRegistry.get(thread)
-  return meta?.links && { talks: [], watcher: '', startedAt: meta.sessionHistory[0]?.startedAt ?? meta.createdAt }
+  return meta && (meta.links || meta.plan) ? { talks: [], watcher: '', startedAt: meta.sessionHistory[0]?.startedAt ?? meta.createdAt } : undefined
 }
 
 /** The terminal as it is now; `unread` when a session runs and its pane cannot be read; undefined when nothing runs. */

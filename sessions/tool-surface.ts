@@ -1,3 +1,4 @@
+import { PLAN_MAX } from '../shared/plan.js'
 import { registry, threadRegistry } from './registry.js'
 import { drawsChats, gateway } from '../infra/config.js'
 import { operatorAloneIn } from './access.js'
@@ -96,13 +97,31 @@ const reportsTickets = (sessionId: string): boolean => {
   return drawsChats() && (sessionId === 'main' || (!!info && info.sessionType !== 'thread_guest' && !confinedToWorkdir(info) && engineProfile(info.engine).runsHydraMod))
 }
 
+/** A thread's own session, where hydra draws its checklist beside the chat. Elsewhere the tools stay as they were, byte for byte. */
+const keepsPlan = (sessionId: string): boolean => {
+  const info = registry.get(sessionId)
+  return drawsChats() && !!info && info.sessionType !== 'thread_guest'
+}
+
+// The reply sentence is for an engine that shows a model a field's type and no description of it (Codex).
+const PLAN_SENTENCE = 'In work of 3 steps or more, progress.plan lists every step, each done, now or left.'
+const PLAN_FIELD = { type: 'array', maxItems: PLAN_MAX, description: 'Every step in order, a few words each. Send it when you start and when a state changes; omit it to keep the last.', items: { type: 'object', properties: { step: { type: 'string' }, state: { type: 'string', enum: ['done', 'now', 'left'] } }, required: ['step', 'state'] } }
+
+/** `reply` and `set_progress` with the checklist in their progress. */
+function withPlan(t: SessionTool): SessionTool {
+  if (t.name !== 'reply' && t.name !== 'set_progress') return t
+  const schema = t.inputSchema as { properties: { progress: { properties: object } } }
+  const progress = { ...schema.properties.progress, properties: { ...schema.properties.progress.properties, plan: PLAN_FIELD } }
+  return { ...t, ...(t.name === 'reply' && { description: `${t.description} ${PLAN_SENTENCE}` }), inputSchema: { ...schema, properties: { ...schema.properties, progress } } }
+}
+
 /** The tool list a session is offered: what its kind and capabilities give, less the decision tools while `[decisions] enabled` is off, plus the legibility-gate reporter while `[experiments] legibility_gate` is on for mod-enabled engines, plus the latest-status and ticket reporters where `reportsUnposted` and `reportsTickets` allow. */
 export function getToolsForSession(sessionId: string): SessionTool[] {
   const tools = toolsOf(sessionId)
   const base = decisionsEnabled() ? tools : tools.filter(t => !DECISION_TOOL_NAMES.has(t.name)).map(withoutDecisions)
   const status = reportsUnposted(sessionId) ? UNIVERSAL_TOOLS.filter(t => t.name === LATEST_STATUS_TOOL) : []
   const tickets = reportsTickets(sessionId) ? UNIVERSAL_TOOLS.filter(t => t.name === LINEAR_TICKET_TOOL) : []
-  return [...base, ...(usesModLegibilityReporter(sessionId) ? LEGIBILITY_TOOLS : []), ...status, ...tickets]
+  return [...(keepsPlan(sessionId) ? base.map(withPlan) : base), ...(usesModLegibilityReporter(sessionId) ? LEGIBILITY_TOOLS : []), ...status, ...tickets]
 }
 
 /** A tool as it was before decisions, for the one that says something of them: `kill_session`, less its note and its `drop_decisions`. */

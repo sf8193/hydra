@@ -1,5 +1,6 @@
 // What the web page and hydra say to each other, under /api. Writes are JSON; a refused request answers `{ error }` with a 4xx status.
 
+import type { PlanStep } from './plan.js'
 import type { ChatMessage } from './chat-entry.js'
 import type { HomeBoard, OverviewHolder } from './home-board.js'
 
@@ -111,6 +112,8 @@ export type Ticket = { key: string; title: string; url: string; status?: string;
 export type Talk = { who: string; text: string; at: number; people: string[] }
 /** GET /api/chats/:thread/panel: read when the panel opens and when the board changes. 404 { error } with no running session. */
 export type PanelResponse = {
+  /** The thread's checklist. `asOf`: when it was last sent (ms), when the session has gone on without sending it. */
+  plan?: { steps: PlanStep[]; count: string; asOf?: number }
   /** When this chat's first session started; ms. */
   startedAt: number
   /** Percent of its memory used; absent when hydra can't tell. */
