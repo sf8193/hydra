@@ -48,7 +48,7 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
   const cdp = (method: string, params: object = {}) => new Promise<any>(done => { waiting.set(++calls, done); socket.send(JSON.stringify({ id: calls, method, params })) })
   const js = async (expression: string) => (await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value
   const until = async (expression: string) => {
-    for (let waited = 0; waited < 10_000; waited += 50) { if (await js(expression)) return; await Bun.sleep(50) }
+    for (let waited = 0; waited < 10_000; waited += 20) { if (await js(expression)) return; await Bun.sleep(20) }
     throw new Error(`never true: ${expression}\n${await js('document.body.innerText')}`)
   }
   /** Works on requests to one hydra only, as when that computer sleeps. */
@@ -108,9 +108,10 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
     ` })
     try {
       await open('#/home')
-      await until(`${choice}.includes('Work')`)
       await js(`window.sameLoad = true`)
-      await Bun.sleep(500)
+      // Wait for Work to appear and Shut's 403 to remove it from the switch (web/live.ts noteOff runs before any reload).
+      await until(`${choice}.includes('Work') && !${choice}.includes('Shut')`)
+      await Bun.sleep(50)
       expect([await js(`window.sameLoad`), await js(choice).then((c: string) => c.includes('Shut'))]).toEqual([true, false])
       await sleep(true)
       await open('#/at/Work/s/web-main')
@@ -128,8 +129,9 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
       await until(`window.__retryCount() > 0`)
       expect(await js(`window.__retryMs`)).toBe(WAITING_MS)
       await js(`window.__fireRetry()`)
-      for (let i = 0; i < 200 && !work.posts.length; i++) await Bun.sleep(50)
-      await Bun.sleep(500)
+      // Waiting for the retry interval to clear proves Work's response settled and useOutbox ran setTimeout(pump).
+      await until(`window.__retryCount() === 0`)
+      await Bun.sleep(50)
       expect([home.posts, work.posts]).toEqual([[{ thread: 'web-main', text: 'for home' }], [{ thread: 'web-main', text: 'for work' }]])
     } finally {
       await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
