@@ -225,7 +225,7 @@ export async function deliverForSlack(target: RouteTarget, message: string, idem
 export function showLine(threadId: string, make: (emoji: string) => string): void {
   if (!gateway.isThreadId(threadId)) return
   const line = make(resolveLineEmoji(hydraConfig().slackLineEmoji, gateway))
-  void safeSend(threadId, line, { subtext: true, unfurl: false })
+  void safeSend(threadId, line, { subtext: true, unfurl: false, keep: true })
 }
 
 /** A per-conversation specialist gives the conversation its own session (targets.ts counts `max_sessions`); any other is one target. */

@@ -54,9 +54,9 @@ export const noteDeps = {
   // The nonce is made once and sent with every try, so a try whose answer was lost does not leave a second copy (Discord; the Slack gateway has no such key).
   send: async (threadId: string, text: string, silent: boolean): Promise<string> => {
     const nonce = randomUUID().slice(0, 25)
-    return (await retrySend(() => gateway.send(threadId, text, { subtext: true, nonce, ...(silent && { silent }) }))).id
+    return (await retrySend(() => gateway.send(threadId, text, { subtext: true, nonce, ...(silent && { silent }), ...(gateway.page && { keep: true }) }))).id
   },
-  edit: async (threadId: string, messageId: string, text: string): Promise<unknown> => retrySend(() => gateway.edit(threadId, messageId, text, { subtext: true })),
+  edit: async (threadId: string, messageId: string, text: string): Promise<unknown> => retrySend(() => gateway.edit(threadId, messageId, text, { subtext: true, ...(gateway.page && { keep: true }) })),
   /** Whether a person who wrote in a thread is the operator. */
   isOperator: (authorId: string): boolean => fromOperator({ authorId }),
   /** Deletes a message the note moves away from. */
