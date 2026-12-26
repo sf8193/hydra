@@ -219,7 +219,8 @@ function App() {
   // A folded parent hides rows from the lists, not from the counts or an open chat.
   const all = data ? everyRow(data.board, starting) : []
   const threadOf = (id: string) => data!.threads[id]
-  const openThread = (id: string) => go(`/s/${encodeURIComponent(id)}`)
+  /** A pick can lead to the chat already open (a guest's row): the screen does not change, so the phone's panel is shut here. */
+  const openThread = (id: string) => { if (id === thread) drawer.hide(); go(`/s/${encodeURIComponent(id)}`) }
   const openRow = (r: Row) => { const id = threadOf(r.s.sessionId); if (id) openThread(id) }
   const fold = (r: Row) => setFolded(was => { const next = new Set(was); if (!next.delete(r.s.sessionId)) next.add(r.s.sessionId); return next })
   // Whose chat this is, as hydra says: a guest's row shares the chat, and a long-idle owner has none. Last: crashed ones come first.
@@ -231,10 +232,9 @@ function App() {
   const toTurn = () => go('/turn')
   // Drawn and focused within the tap: an iPhone opens its keyboard only then.
   const newTask = () => {
-    const home = '#/home'
-    flushSync(() => { drawer.hide(); show(home) })
+    flushSync(() => { drawer.hide(); show('#/home') })
     document.querySelector<HTMLInputElement>('.box')?.focus()
-    location.hash = home
+    go('/home')
   }
   // Main has no row to say whether it is working, so its chat is read either way.
   const working = !!thread && (thread === main || cur?.mark === 'working')
@@ -301,9 +301,9 @@ function App() {
   }
   const unsent = <Unsent outbox={outbox} retry={post} dismiss={dismiss} nameOf={nameOf} />
 
-  return <div class={[thread || 'turn' in route ? 'app insession' : 'app', drawer.open ? 'drawn' : ''].join(' ').trim()} {...drawer.touch}>
+  return <div class={[thread || 'turn' in route ? 'app insession' : 'app', drawer.open ? 'sessions-open' : ''].join(' ').trim()} onTouchStart={drawer.onTouchStart}>
     <Sidebar rows={tree} slim={slim && !covers} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : cur?.s.sessionId}
-      main={!!main} openMain={() => go(`/s/${encodeURIComponent(main!)}`)} open={openRow} 
+      main={!!main} openMain={() => openThread(main!)} open={openRow} 
       views={{ current: tab, asks, open: id => go(`/${id}`) }} newTask={newTask} nav={drawer.nav} close={drawer.hide} />
     {drawer.open && <button class="scrim" aria-label="Close sessions" onClick={drawer.hide} />}
     <main class="main" inert={drawer.open}>

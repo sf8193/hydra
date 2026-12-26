@@ -1069,6 +1069,12 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await Bun.sleep(400)
     expect(await js(`[${shown}, document.querySelector('.side').style.transform]`)).toEqual([true, ''])
     await swipe([250, 300], [20, 310])
+    // A guest's row leads to the chat already open: nothing changes but the panel, which shuts.
+    await make('guest')
+    await click('.menubtn')
+    await until(`[...document.querySelectorAll('.side > .row')].some(e => e.textContent.includes('wasp'))`)
+    await click('.side > .row', 'wasp')
+    await until(`!(${shown})`)
     // Something scrolled sideways keeps a finger from the edge.
     await js(`const tx = document.querySelector('.msgs'); const wide = document.createElement('div'); wide.id = 'wide'; wide.style.cssText = 'position:fixed;left:0;top:200px;width:200px;height:200px;overflow:auto;z-index:2'; wide.innerHTML = '<div style="width:900px;height:200px"></div>'; tx.append(wide); wide.scrollLeft = 300`)
     await swipe([20, 300], [250, 300])

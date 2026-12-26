@@ -17,20 +17,17 @@ export function useDrawer(phone: boolean, where: string) {
   const nav = useRef<HTMLElement>(null)
   // Shut by a new screen, and by leaving a phone's width: it does not come back by itself.
   useLayoutEffect(() => setOn(undefined), [where, phone])
-  const was = useRef(false)
   useEffect(() => {
-    if (open) {
-      // Also closes a phone's keyboard.
-      nav.current!.querySelector('button')!.focus()
-    } else if (was.current && (document.activeElement === document.body || nav.current!.contains(document.activeElement))) {
-      // The page may be scrolled past the button, and stays where it was.
-      document.querySelector<HTMLElement>('.menubtn')?.focus({ preventScroll: true })
-    }
-    was.current = open
     if (!open) return
+    // Also closes a phone's keyboard.
+    nav.current!.querySelector('button')!.focus()
     const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOn(undefined) } }
     document.addEventListener('keydown', escape, true)
-    return () => document.removeEventListener('keydown', escape, true)
+    return () => {
+      document.removeEventListener('keydown', escape, true)
+      // The page may be scrolled past the button, and stays where it was.
+      if (document.activeElement === document.body || nav.current!.contains(document.activeElement)) document.querySelector<HTMLElement>('.menubtn')?.focus({ preventScroll: true })
+    }
   }, [open])
 
   const swipe = useRef<{ x: number; y: number; dx: number; taken: boolean } | undefined>(undefined)
@@ -67,16 +64,11 @@ export function useDrawer(phone: boolean, where: string) {
     swipe.current = phone && e.touches.length === 1 && (open || (t.clientX <= EDGE_PX && !scrolled)) ? { x: t.clientX, y: t.clientY, dx: 0, taken: false } : undefined
     if (!swipe.current) return
     // Heard on what was touched: taken out of the page mid-swipe, it still gets the rest, and the screen around it would not.
-    const at = e.target!
-    const over = (last: Event) => {
-      at.removeEventListener('touchmove', move)
-      at.removeEventListener('touchend', over)
-      at.removeEventListener('touchcancel', over)
-      end(last)
-    }
-    at.addEventListener('touchmove', move, { passive: true })
-    at.addEventListener('touchend', over)
-    at.addEventListener('touchcancel', over)
+    const at = e.target!, heard = new AbortController()
+    const over = (last: Event) => { heard.abort(); end(last) }
+    at.addEventListener('touchmove', move, { passive: true, signal: heard.signal })
+    at.addEventListener('touchend', over, { signal: heard.signal })
+    at.addEventListener('touchcancel', over, { signal: heard.signal })
   }
-  return { open, show: () => setOn(where), hide: () => setOn(undefined), nav, touch: { onTouchStart } }
+  return { open, show: () => setOn(where), hide: () => setOn(undefined), nav, onTouchStart }
 }
