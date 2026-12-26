@@ -61,10 +61,8 @@ export function boardOf(res: BoardResponse) {
     waiting: owed, rowless: all.filter(w => !w.row),
     rows: (folded: ReadonlySet<string>) => rows(res.board, folded, starting).map(quieted),
     /** The sidebar's: the sessions of the starred chats first, so a handoff keeps its star. */
-    starredFirst: (chats: readonly string[], folded: ReadonlySet<string>): { rows: Row[]; starred: ReadonlySet<string> } => {
-      const starred = new Set(chats.flatMap(t => ownerOf(t) ?? []))
-      return { starred, rows: hoist(res.board.sessions, starred).flatMap(sessions => rows({ ...res.board, sessions }, folded, starting).map(quieted)) }
-    },
+    starredFirst: (chats: readonly string[], folded: ReadonlySet<string>): Row[] =>
+      hoist(res.board.sessions, new Set(chats.flatMap(t => ownerOf(t) ?? []))).flatMap(sessions => rows({ ...res.board, sessions }, folded, starting).map(quieted)),
     laterIn,
     /** Everything waiting in the chat is put off, so its block may read as quiet. */
     quietIn: (thread: string): boolean => {

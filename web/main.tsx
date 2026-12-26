@@ -118,6 +118,8 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const openRow = (r: Row) => { const id = threadOf(r.s.sessionId); if (id) openThread(id) }
   const fold = (r: Row) => setFolded(was => { const next = new Set(was); if (!next.delete(r.s.sessionId)) next.add(r.s.sessionId); return next })
   const main = data?.mainThread
+  /** A guest's row shares its chat with the owner, whose row carries the star. */
+  const rowStar = (r: Row) => { const id = board?.threadOf(r.s.sessionId); return id && board!.ownerOf(id) === r.s.sessionId ? star(id) : undefined }
   const drawer = useDrawer(shown && panel.covers && !('turn' in route), ('tab' in route ? route.tab : thread) ?? '')
   const toTurn = () => go('/turn')
   // Drawn and focused within the tap: an iPhone opens its keyboard only then.
@@ -163,7 +165,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   if (!shown) return null
   return <div class={[thread || 'turn' in route ? 'app insession' : 'app', drawer.open ? 'sessions-open' : ''].join(' ').trim()} onTouchStart={drawer.onTouchStart}>
     {/* Picking the hydra already shown changes no screen, which is what shuts the panel. Opening the list of them picks none. */}
-    <Sidebar hydras={<div onClick={e => { if ((e.target as Element).closest('[aria-pressed]')) drawer.hide() }}>{choice}</div>} {...board?.starredFirst(stars, folded) ?? { rows: [], starred: new Set<string>() }} folded={folded} fold={fold} slim={slim && !panel.covers} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : board?.rowOf(thread)?.s.sessionId}
+    <Sidebar hydras={<div onClick={e => { if ((e.target as Element).closest('[aria-pressed]')) drawer.hide() }}>{choice}</div>} rows={board?.starredFirst(stars, folded) ?? []} star={rowStar} folded={folded} fold={fold} slim={slim && !panel.covers} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : board?.rowOf(thread)?.s.sessionId}
       main={!!main} openMain={() => openThread(main!)} open={openRow}
       views={{ current: tab, asks, open: id => { if (id === tab) drawer.hide(); go(`/${id}`) } }} newTask={newTask} nav={drawer.nav} />
     {drawer.open && <button class="scrim" aria-label="Close sessions" onClick={drawer.hide} />}
