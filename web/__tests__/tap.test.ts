@@ -18,7 +18,7 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
   const cdp = (method: string, params: object = {}) => new Promise<any>(done => { waiting.set(++calls, done); socket.send(JSON.stringify({ id: calls, method, params })) })
   const js = async (expression: string) => (await cdp('Runtime.evaluate', { expression, returnByValue: true })).result?.value
   const until = async (expression: string) => {
-    for (let waited = 0; waited < 12_000; waited += 50) { if (await js(expression)) return; await Bun.sleep(50) }
+    for (let waited = 0; waited < 12_000; waited += 15) { if (await js(expression)) return; await Bun.sleep(15) }
     throw new Error(`never true: ${expression}`)
   }
   const button = (text: string) => `[...document.querySelectorAll('button')].find(b => b.textContent.includes('${text}'))`
@@ -38,6 +38,12 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     socket = new WebSocket(pages.find(p => p.type === 'page')!.webSocketDebuggerUrl)
     await new Promise(done => { socket.onopen = done })
     socket.onmessage = ({ data }) => { const m = JSON.parse(data as string); waiting.get(m.id)?.(m.result) }
+    // Shorten the page's 3 s Undo wait (to 400 ms) and 5 s retry interval (to 150 ms) while keeping the same ordering and negative checks.
+    await cdp('Page.enable')
+    await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
+      const _st = window.setTimeout; window.setTimeout = (fn, ms, ...a) => _st(fn, ms >= 2500 && ms <= 3000 ? 400 : ms, ...a);
+      const _si = window.setInterval; window.setInterval = (fn, ms, ...a) => _si(fn, ms === 5000 ? 150 : ms, ...a);
+    ` })
   }, 30_000)
   afterAll(async () => { browser?.kill(); await browser?.exited; fake?.stop(); rmSync(profile, { recursive: true, force: true }) })
 
@@ -47,7 +53,8 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     await js(`${button('Wait until Monday')}.click()`)
     await until(button('Undo'))
     await js(`${button('Undo')}.click()`)
-    await Bun.sleep(3500)
+    // Past the shortened 400 ms Undo window.
+    await Bun.sleep(550)
     expect(fake.acts).toEqual([])
   }, 20_000)
   // Guards against a tap waiting in a pocketed phone until the app is next opened.
@@ -56,7 +63,8 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     await js(`${button('Wait until Monday')}.click()`)
     await until(button('Undo'))
     await js(`Object.defineProperty(document, 'hidden', { get: () => true, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`)
-    await Bun.sleep(500)
+    // Before the shortened 400 ms Undo timer would fire on its own.
+    await Bun.sleep(150)
     expect(fake.acts.map(a => a.split(' ')[1])).toEqual(['b'])
   }, 20_000)
   // Guards against a lost answer leaving the tap unsent, or sending it under a new key.
@@ -65,7 +73,7 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     await ask()
     await fetch(`${fake.url}/_fake/lose`, { method: 'POST' })
     await js(`${button('Merge today')}.click()`)
-    for (let i = 0; i < 300 && fake.acts.length < 2; i++) await Bun.sleep(50)
+    for (let i = 0; i < 600 && fake.acts.length < 2; i++) await Bun.sleep(15)
     expect(fake.acts).toEqual([fake.acts[0]!, fake.acts[0]!])
   }, 30_000)
   // Guards against a letter typed in the message box, or a second press, answering a question.
@@ -80,7 +88,8 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     await press('b')
     await until(button('Undo'))
     await press('a')
-    await Bun.sleep(3500)
+    // Past the shortened 400 ms Undo window.
+    await Bun.sleep(550)
     expect(fake.acts.map(a => a.split(' ')[1])).toEqual(['b'])
   }, 20_000)
   // Guards against Later leaving the count as it was, or hiding the question from its chat.
