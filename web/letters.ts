@@ -13,7 +13,7 @@ export function letterOf(e: Pressed, typing: boolean): string | undefined {
 }
 
 /** Where a letter is for something else: a field, the terminal, an open session menu (Safari leaves focus behind) or dialog (⌘K is one). */
-const elsewhere = (target: EventTarget | null): boolean =>
+export const elsewhere = (target: EventTarget | null): boolean =>
   !!(target as Element | null)?.closest?.('input, textarea, select, [contenteditable], .term') || !!document.querySelector('dialog[open], .more > div')
 
 /** Calls `pick` with the letter pressed while `box` is on screen; `on` false takes no key. */

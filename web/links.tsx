@@ -30,8 +30,8 @@ export function PrStates({ s }: { s: BoardSession }) {
   </>
 }
 
-export function PrLinks({ s }: { s: BoardSession }) {
-  const prs = prsOf(s)
+export function PrLinks({ s, but = [] }: { s: BoardSession; /** Shown elsewhere on the screen. */ but?: readonly string[] }) {
+  const prs = prsOf(s).filter(p => !but.includes(p.url))
   if (!prs.length) return null
   return <div><dt>PR</dt><dd>{prs.map(p => <><a href={p.url} target="_blank" rel="noreferrer noopener">#{p.number}</a> </>)}</dd></div>
 }

@@ -3,9 +3,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 
 /** A swipe that opens it starts this close to the left edge. */
-const EDGE_PX = 30
+export const EDGE_PX = 30
 /** How far a finger goes before it counts as a swipe or a scroll. */
-const SLOP_PX = 8
+export const SLOP_PX = 8
 /** How much of the panel's width a swipe crosses to open or shut it. */
 const ACROSS = 1 / 3
 

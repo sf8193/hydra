@@ -100,9 +100,11 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
     await make(`ask?id=otter&text=${'x'.repeat(300)}&since=-20`)
     await fresh('#/turn')
     await until(`document.querySelector('.qa .who span:nth-child(2)')?.textContent === 'otter'`)
+    expect(await js(`document.documentElement.scrollWidth <= 390 && document.querySelector('.qa').scrollWidth <= 390 && document.querySelector('.rest').getBoundingClientRect().bottom <= 700`)).toBe(true)
     await type('.turn input', 'word '.repeat(400))
     await press('Enter', 13)
-    await until(`!!document.querySelector('.turn .sent')`)
+    // Answered, so it goes, and the next is as narrow.
+    await until(`!!document.querySelector('.qa') && document.querySelector('.qa .who span:nth-child(2)').textContent !== 'otter'`)
     expect(await js(`document.documentElement.scrollWidth <= 390 && document.querySelector('.qa').scrollWidth <= 390 && document.querySelector('.rest').getBoundingClientRect().bottom <= 700`)).toBe(true)
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
   }, 20_000)

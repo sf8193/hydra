@@ -219,8 +219,9 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
   // Guards: a question missing from a phone's question screen, or the screen not reachable from the number.
   test('asks a phone one question at a time', async () => {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
-    await js(`location.hash = '#/home'`)
-    await until(`getComputedStyle(document.querySelector('.toturn')).display !== 'none'`)
+    // With nothing sent from here: an answered question is not asked again.
+    await h.fresh('#/home')
+    await until(`!!document.querySelector('.toturn') && getComputedStyle(document.querySelector('.toturn')).display !== 'none'`)
     const badge = await js(`document.querySelector('.toturn').textContent`)
     await js(`document.querySelector('.toturn').click()`)
     await until(`document.querySelector('.turn h1')?.textContent === '${badge} need you'`)

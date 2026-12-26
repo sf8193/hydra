@@ -1,20 +1,24 @@
-// Switching sessions from the keyboard: ⌘K (Ctrl+K elsewhere) finds one, ⌘J goes to the next that needs the operator.
+// Switching sessions from the keyboard: ⌘K (Ctrl+K elsewhere) finds one, ⌘J goes through what needs the operator (turn.tsx).
 
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { useSearch, type Ended, type SearchEnded } from './search.js'
 import type { Row, Waiting } from './tree.js'
 
-export const KEYS_HINT = '⌘K finds a session, ⌘J goes to the next that needs you (Ctrl elsewhere)'
+export const KEYS_HINT = '⌘K finds a session, ⌘J goes through what needs you (Ctrl elsewhere)'
 
 const APPLE = /Mac|iPhone|iPad/
+
+/** The letter pressed with ⌘ (Ctrl elsewhere), and nothing else held. */
+export const commandOf = (e: KeyboardEvent): string | undefined =>
+  (APPLE.test(navigator.platform) ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey ? e.key.toLowerCase() : undefined
 
 /** `thread`: the chat it leads to; an ended one has its own way there. */
 type Item = { key: string; thread?: string; action?: true; emoji: string; name: string; what: string; need: boolean; go: () => void }
 
-export function Finder({ every, rowless, search, current, threadOf, openThread, openEnded, actions }: {
+export function Finder({ every, rowless, search, questions, threadOf, openThread, openEnded, actions }: {
   every: Row[]; rowless: Waiting[]; search: SearchEnded
-  /** The chat on screen. */
-  current: string | undefined
+  /** ⌘J: opens the question screen. Absent on that screen, where the key is its own. */
+  questions: (() => void) | undefined
   threadOf: (sessionId: string) => string | undefined
   openThread: (thread: string) => void; openEnded: (ended: Ended) => void
   /** What else can be chosen, by name, once something is typed. */
@@ -43,27 +47,17 @@ export function Finder({ every, rowless, search, current, threadOf, openThread, 
   const items = open ? [...live, ...ended, ...acts] : []
   const picked = Math.max(0, items.findIndex(i => i.key === chosen))
 
-  /** The next in Home's order after the chat on screen, round and round. */
-  const next = () => {
-    const owed = [...rows(every.filter(r => r.need && !r.later)), ...rowless.flatMap(w => item(w.id, '', w.name, w.work, true))]
-    // By chat, once each: guests share their host's.
-    const chats = [...new Set(owed.map(i => i.thread))]
-    const to = chats[(chats.indexOf(current!) + 1) % chats.length]
-    if (to) openThread(to)
-  }
-
   const shut = () => box.current!.close()
   const pick = (i: Item) => { shut(); i.go() }
 
   // Heard before the page: these keys never reach a terminal or a draft.
   const keys = useRef((_: KeyboardEvent) => {})
   keys.current = e => {
-    const apple = APPLE.test(navigator.platform)
-    const key = e.key.toLowerCase()
-    if ((key !== 'k' && key !== 'j') || !(apple ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.altKey || e.shiftKey) return
+    const key = commandOf(e)
+    if (key !== 'k' && !(key === 'j' && questions)) return
     e.preventDefault()
     e.stopPropagation()
-    if (key === 'j') { if (open) shut(); next() }
+    if (key === 'j') { if (open) shut(); questions!() }
     else if (open) shut()
     else { setTyped(''); setChosen(undefined); setOpen(true); box.current!.showModal() }
   }
@@ -79,7 +73,7 @@ export function Finder({ every, rowless, search, current, threadOf, openThread, 
   return <dialog class="finder" ref={box} aria-label="Find a session" onClose={() => setOpen(false)} onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation() }} onClick={e => { if (e.target === box.current) shut() }}>
     {/* The dialog itself has no padding, so a click on it is a click outside. */}
     <div>
-      <input class="box" aria-label="Find a session" placeholder="Find a session · ⌘J: next that needs you" value={typed} autofocus
+      <input class="box" aria-label="Find a session" placeholder="Find a session · ⌘J: what needs you" value={typed} autofocus
         role="combobox" aria-expanded={open} aria-controls="found" aria-activedescendant={items[picked] && `found-${picked}`}
         onInput={e => { setTyped(e.currentTarget.value); setChosen(undefined) }}
         onKeyDown={e => {

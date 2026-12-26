@@ -26,7 +26,7 @@ export const AT_END_PX = 40
 const FRESH_MS = 10_000
 
 /** Parsed once per text and what it can link to, not on every keystroke in the box below. */
-function Text({ text, refs = NO_REFS }: { text: string; refs?: ChatRefs }) {
+export function Text({ text, refs = NO_REFS }: { text: string; refs?: ChatRefs }) {
   return <div class="tx">{useMemo(() => markdown(text, refs), [text, refs.key])}</div>
 }
 

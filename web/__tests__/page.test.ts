@@ -12,7 +12,9 @@ import { PrLinks } from '../links.js'
 import { chatRefs } from '../chatrefs.js'
 import { markdown } from '../markdown.js'
 import { firstNew } from '../seen.js'
-import { apply, atWork, whyStopped, finishLoad, kept, settle, startLoad, timeline, unshown } from '../store.js'
+import { apply, askedBy, atWork, whyStopped, finishLoad, kept, settle, startLoad, timeline, unanswered, unshown } from '../store.js'
+import { boardOf } from '../board.js'
+import type { Act, BoardResponse } from '../../shared/web-api.js'
 import { rows, waiting } from '../tree.js'
 // @ts-expect-error the two checks are plain scripts that also run under node
 import { check } from '../style/check-theme.mjs'
@@ -130,6 +132,23 @@ describe('page', () => {
     expect(got.map(w => [w.id, w.asks])).toEqual([['ended', ['old']], ['kid', ['new', 'older']], ['lead', ['mid']], ['stuck', ['Blocked']], ['said', ['Needs you']]])
   })
 
+  // Guards: a line hydra has no reply for shown with whatever was said near it, a card filed under an item left standing once it is tapped, and
+  // a merge's tap answering the session's other questions.
+  it('knows which reply asked a question, and which questions a tap answers', () => {
+    const need = (text: string, more: object = {}) => ({ session: { name: 'kid', url: '', sessionId: 'kid' }, text, since: 5, ...more })
+    const b = (askedIn: object, ...needs: ReturnType<typeof need>[]) => boardOf({ board: board([s('kid', 'working')], { needs, more: 0, pastDay: 0 }), threads: { kid: 't' }, own: ['kid'], starting: [], crashed: [], mainThread: 'm', askedIn, merges: [{ thread: 't', need: 'n', url: 'u', words: 'Merge?\nAnd?', ask: 'Merge?' }] } as unknown as BoardResponse)
+    const withOf = (x: ReturnType<typeof b>) => x.askedWith(x.waiting[0]!)
+    expect(withOf(b({ kid: { 'which?': 'm1' } }, need('Which?')))).toEqual([{ id: 'm1' }])
+    expect(withOf(b({ kid: { 'item\nK\nwhich?': 'm2' } }, need('Which?', { key: 'K' })))).toEqual([{ id: 'm2' }])
+    expect(withOf(b({ kid: { 'another?': 'm1' } }, need('Which?')))).toEqual([undefined])
+    expect(withOf(b({}, need('Which?', { decision: 'c1' })))).toEqual([{ near: 5 }])
+    const tap = (id: string) => ({ kind: 'answer' as const, id, choice: 'a' })
+    const both = b({}, need('One', { key: 'K', cards: ['c1'] }), need('Two', { key: 'L', cards: ['c2', 'c3'] }))
+    expect([both.answeredBy('t', tap('c1')), both.answeredBy('t', tap('c2'))]).toEqual([['One'], []])
+    expect(both.askedByCard('t', 'c3')).toEqual(['Two'])
+    expect(both.answeredBy('t', { kind: 'merge', need: 'n' } as Act)).toEqual(['Merge?'])
+  })
+
   // Guards: a new session reading as broken, or starting hiding something that does need the operator.
   it('calls a starting session starting, and hides nothing but the disconnection', () => {
     const b = board([s('new', 'disconnected'), { ...s('asking', 'disconnected'), holds: true }, s('signin', 'login_required'), s('lost', 'disconnected')])
@@ -232,6 +251,25 @@ test('leaves Cmd, Ctrl and Shift+Tab to the browser', () => {
   expect([press('c', { ctrlKey: true }), press('d', { ctrlKey: true }), press('v', { metaKey: true }), press('Tab', { shiftKey: true }), press('Shift'), press('F5')]).toEqual(Array(6).fill(undefined))
   expect([press('Enter', { shiftKey: true }), press('Enter', { altKey: true }), press('ArrowLeft', { altKey: true })]).toEqual(Array(3).fill(undefined))
   expect([press('a'), press(' '), press('@', { ctrlKey: true, altKey: true }), press('Tab'), press('ArrowDown')]).toEqual([{ text: 'a' }, { text: ' ' }, { text: '@' }, { key: 'Tab' }, { key: 'Down' }])
+})
+
+// Guards: a status line, or a message about something else, passed off as what a session said when it asked.
+test('finds the message a question came with, or none', () => {
+  const at = Date.parse('2026-01-01T12:00:00Z')
+  const said = (id: string, seconds: number, more = {}) => ({ id, at: new Date(at + seconds * 1000).toISOString(), from: { who: 'session' as const }, text: id, files: [], ...more })
+  const chat = { entries: [said('old', -600), said('before', -90), said('card', -2), said('status', 1, { latest: true }), said('later', 40)], activity: [], pending: null, loaded: true }
+  expect(askedBy([{ id: 'before' }], chat)?.id).toBe('before')
+  expect(askedBy([{ near: at }, { id: 'card' }], chat)?.id).toBe('card')
+  // The last: two questions, each with a message of its own.
+  expect([[], [undefined], [{ id: 'gone' }], [{ near: at + 600_000 }], [{ id: 'before' }, { near: at }], [{ id: 'before' }, undefined]].map(asked => askedBy(asked, chat))).toEqual(Array(6).fill(undefined))
+})
+
+// Guards: a question answered in words that never comes back though its session still asks it, and one shown again while its answer is on its way.
+test('leaves out an answered question for a while only', () => {
+  const sent = (state: 'held' | 'sent' | 'waiting' | 'failed', ago: number) => [{ key: 'k', thread: 't', text: 'yes', asks: ['Which?'], state, at: Date.now() - ago }]
+  const left = (...[state, ago]: Parameters<typeof sent>) => unanswered(sent(state, ago), 't', ['Which?', 'And?'])
+  expect([left('held', 0), left('sent', 1000), left('waiting', 3_600_000)]).toEqual([['And?'], ['And?'], ['And?']])
+  expect([left('failed', 0), left('sent', 180_000)]).toEqual([['Which?', 'And?'], ['Which?', 'And?']])
 })
 
 // Guards: a spinner that never ends on a turn that died, and one that blinks off as a turn starts.
