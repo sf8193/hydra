@@ -19,7 +19,7 @@ export function MenuButton({ show, asks, questions }: { show: () => void; asks: 
 }
 
 /** The sessions: a desk's sidebar, and on a phone the panel that slides over the screen, with the views at its top. */
-export function Sidebar({ hydras, rows, slim, toggle, current, main, openMain, open, views, newTask, nav, close }: {
+export function Sidebar({ hydras, rows, slim, toggle, current, main, openMain, open, views, newTask, nav }: {
   /** The switch between hydras. */
   hydras: ComponentChildren
   rows: Row[]; slim: boolean; toggle: () => void
@@ -28,10 +28,9 @@ export function Sidebar({ hydras, rows, slim, toggle, current, main, openMain, o
   main: boolean; openMain: () => void; open: (row: Row) => void
   views: { current: string | undefined; asks: number; open: (tab: string) => void }
   newTask: () => void
-  nav: Ref<HTMLElement>; close: () => void
+  nav: Ref<HTMLElement>
 }) {
-  // Whatever is picked, the panel has done its work.
-  return <nav class={slim ? 'side slim' : 'side'} ref={nav} aria-label="Sessions" onClick={e => { if ((e.target as Element).closest('button')) close() }}>
+  return <nav class={slim ? 'side slim' : 'side'} ref={nav} aria-label="Sessions">
     {hydras}
     <div class="views">{TABS.map(([id, label]) => <button key={id} class={views.current === id ? 'row on' : 'row'} aria-current={views.current === id ? 'page' : undefined} onClick={() => views.open(id)}>
       <span class="sid">{label}</span>{id === 'home' && views.asks > 0 && <span class="count end">{views.asks}</span>}
