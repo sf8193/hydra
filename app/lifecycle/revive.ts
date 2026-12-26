@@ -113,9 +113,8 @@ export async function tryResume(dead: {
         if (!info.exitFilePath) process.stderr.write(`daemon: resume ${info.tmuxName}: exit file path not configured (pipe-pane failed at spawn) — cannot distinguish orphan from dead, defaulting to kill\n`)
         // Preserve the reused worktree on failure so the caller's fork/respawn
         // fallback tiers can still adopt it (they pass the same descriptor
-        // explicitly, since this kill deletes the record). Watches unwatch normally —
-        // keeping them here would only orphan them on the now-deleted record.
-        await killSession(info, 'resume health check failed', { ended: 'killed by hydra', skipWorktreeDestroy: true, keepWatches: true }).catch(() => {})
+        // explicitly, since this kill deletes the record).
+        await killSession(info, 'resume health check failed', { ended: 'died from crash', skipWorktreeDestroy: true, keepWatches: true, ...(dead.quiet && { silent: true }) }).catch(() => {})
         return null
       }
 
