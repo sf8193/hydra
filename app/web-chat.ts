@@ -35,25 +35,6 @@ function merge(chats: readonly SessionChat[]): ChatMessage[] {
   return all.filter(m => !m.latest || m === last)
 }
 
-/**
- * A Codex log holds a sent message's words under an id of its own: the first of the operator's with those words, logged no earlier than
- * the send, takes the sent one's id, which the page knows it by. Returns the sent messages no log holds yet.
- */
-function named(chats: readonly SessionChat[], pending: ReadonlyMap<string, ChatMessage>): ChatMessage[] {
-  const taken = new Set<ChatMessage>()
-  return [...pending.values()].filter(sent => {
-    for (const chat of chats) {
-      const i = chat.messages.findIndex(m => !taken.has(m) && m.from.who === 'operator' && m.text === sent.text && Date.parse(m.at) >= Date.parse(sent.at))
-      if (i < 0) continue
-      const held = { ...chat.messages[i]!, id: sent.id }
-      chat.messages[i] = held
-      taken.add(held)
-      return false
-    }
-    return true
-  })
-}
-
 /** `records`: the thread's sessions, oldest first, and any visitor. A session whose history can't be shown says so, so it never looks like an empty chat. */
 export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat'>, task?: ChatMessage, pending = new Map<string, ChatMessage>()): ChatResponse {
   const chats: SessionChat[] = []
@@ -84,8 +65,7 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
   }
   // A sent message is kept only until a log holds it.
   for (const id of supplied) pending.delete(id)
-  const unlogged = named(chats, pending)
-  const messages = merge([...chats, { messages: [...task ? [task] : [], ...unlogged], edits: [], deletes: [] }])
+  const messages = merge([...chats, { messages: [...task ? [task] : [], ...pending.values()], edits: [], deletes: [] }])
   return { messages: messages.map(m => visiting.has(m.id) ? { ...m, from: { who: 'other', name: visiting.get(m.id)! } } : m), notices, activity: [...activity.values()].sort((a, b) => Date.parse(a.from) - Date.parse(b.from)) }
 }
 
