@@ -452,9 +452,7 @@ export async function reviveSpecialist(name: string, specialist: Specialist, onP
   return outcome
 }
 
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
-}
+const errorText = (err: unknown): string => err instanceof Error ? err.message : String(err)
 
 // ---------------------------------------------------------------------------
 // Recover — crash recovery via resume or resurrect
