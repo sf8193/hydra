@@ -20,7 +20,7 @@ async function ask(): Promise<string | undefined> {
     const cwd = join(STATE_DIR, 'agy-usage')
     mkdirSync(cwd, { recursive: true, mode: 0o700 })
     const { GEMINI_API_KEY: _, ...env } = process.env
-    const run = Bun.spawn([engineCommand('agy')!, 'usage', '--json'], { cwd, env: { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: '1' }, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore', timeout: TIMEOUT_MS })
+    const run = Bun.spawn([engineCommand('agy')!, 'usage', '--json'], { cwd, env: { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: '1' }, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore', timeout: TIMEOUT_MS, killSignal: 'SIGKILL' })
     const out = await new Response(run.stdout).text()
     return await run.exited === 0 ? out : undefined
   } catch { return undefined }
@@ -46,7 +46,7 @@ function parse(out: string, at: number): Limit[] | undefined {
 /** `keyed`: agy sessions here run on an API key, so the figure is not theirs. */
 export function agyUsage(keyed: () => boolean, run: () => Promise<string | undefined> = ask) {
   let good: { limits: Limit[]; at: number } | undefined
-  let askedAt = -Infinity
+  let askedAt = -Infinity, failing = false
   /** The last reading, at once: an ask it starts is for a later call. */
   return (): Limit[] => {
     const now = nowMs()
@@ -55,6 +55,9 @@ export function agyUsage(keyed: () => boolean, run: () => Promise<string | undef
       void run().then(out => {
         const at = nowMs(), limits = out === undefined ? undefined : parse(out, at)
         if (limits) good = { limits, at }
+        // Said once when the asks start failing, not at every one.
+        else if (!failing) process.stderr.write('daemon: agy: `agy usage --json` failed, so Fleet drops its quota once the last reading is old\n')
+        failing = !limits
       })
     }
     if (!good || now - good.at >= KEEP_MS) return []

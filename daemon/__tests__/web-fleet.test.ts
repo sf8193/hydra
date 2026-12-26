@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { changesSince, fleetNow } from '../../app/web-fleet.js'
+import { reportUsage, _setUsageAlertsIO, _resetUsageAlertsIO } from '../../app/usage-alerts.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
 import { STATE_DIR } from '../../infra/config.js'
 import { progressDayFile, type ProgressEntry } from '../../shared/progress-log.js'
@@ -68,9 +69,11 @@ test('since takes any number', () => {
   expect(() => changesSince(0)).not.toThrow()
 })
 
-// Guards: an engine's quota read and never put on the page.
+// Guards: Claude's or an engine's quota read and never put on the page.
 test('the limits drawn include what an engine reads of its own', () => {
   const agy = resolveEngine('agy'), line = { label: 'Antigravity subscription, weekly', left: 0, at: 0 }, real = agy.limits
   Object.assign(agy, { limits: () => [line] })
-  try { expect(fleetNow().limits).toEqual([line]) } finally { Object.assign(agy, { limits: real }) }
+  _setUsageAlertsIO({ send: () => {}, log: () => {}, now: () => 1, relativeTime: () => undefined, load: () => ({}), save: () => {} })
+  reportUsage({ kind: 'five_hour', percentUsed: 40, source: 'claude' })
+  try { expect(fleetNow().limits).toEqual([{ label: 'Claude, 5-hour', left: 60, at: 1 }, line]) } finally { Object.assign(agy, { limits: real }); _resetUsageAlertsIO() }
 })
