@@ -110,16 +110,45 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until(`!document.querySelector('.newer') && ${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight < 40`)
   }, 20_000)
 
+  /** Two frames on: a scroll is told to the page with the next one. */
+  const drawn = () => js(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`)
+
   // Guards: a scroll up in the instant the chat grows being taken for the growth's own, which moves the reader back to the end. The page hears of
   // the scroll a frame late, so the growth can be seen first (a picture's load) or with it.
-  test.each([['with the scroll', ''], ['before the scroll', `grown.dispatchEvent(new Event('load'));`]])('does not move a reader who scrolls up as the chat grows, seen %s', async (_, seen) => {
+  test.each([['with the scroll', ''], ['before the scroll', `grown.dispatchEvent(new Event('load'));`], ['with the box under it growing', `document.querySelector('.send').style.paddingTop = '80px';`]])('does not move a reader who scrolls up as the chat grows, seen %s', async (_, seen) => {
     await js(`${log}.scrollTop = ${log}.scrollHeight`)
-    await Bun.sleep(100)
+    await drawn()
     await js(`(() => { const grown = document.createElement('div'); grown.id = 'grown'; grown.style.height = '60px'; ${log}.append(grown); ${log}.scrollTop = 0; ${seen} })()`)
-    await Bun.sleep(100)
+    await drawn()
     const top = await js(`${log}.scrollTop`)
-    await js(`document.querySelector('#grown').remove(); ${log}.scrollTop = ${log}.scrollHeight`)
+    await js(`document.querySelector('#grown').remove(); document.querySelector('.send').style.paddingTop = ''; ${log}.scrollTop = ${log}.scrollHeight`)
     expect(top).toBe(0)
+  }, 20_000)
+
+  // Guards: the log's own shift taken for a scroll up, which leaves a reader who was at the end above it: text reflowing at a new width, or
+  // something above the screen going as a message comes (an old status, a deleted message).
+  const fromEnd = `${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight`
+  test('keeps a reader at the end when a phone is turned', async () => {
+    const size = async (width: number, height: number) => { await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await until(`innerWidth === ${width}`); await drawn() }
+    await size(390, 780)
+    await js(`${log}.scrollTop = ${log}.scrollHeight`)
+    await drawn()
+    await size(780, 390)
+    const left = await js(fromEnd)
+    await size(1100, 700)
+    await js(`${log}.scrollTop = ${log}.scrollHeight`)
+    await drawn()
+    expect(left).toBeLessThan(2)
+  }, 20_000)
+  test('keeps a reader at the end when something above goes as a message comes', async () => {
+    const block = (id: string, height: number) => `const ${id} = document.createElement('div'); ${id}.id = '${id}'; ${id}.style.cssText = 'flex:none;height:${height}px';`
+    await js(`(() => { ${block('above', 100)} ${block('long', 2000)} ${log}.prepend(above, long); ${log}.scrollTop = ${log}.scrollHeight })()`)
+    await drawn()
+    await js(`(() => { ${block('below', 122)} document.querySelector('#above').remove(); ${log}.append(below); below.dispatchEvent(new Event('load')) })()`)
+    await drawn()
+    const left = await js(fromEnd)
+    await js(`document.querySelector('#below').remove(); document.querySelector('#long').remove(); ${log}.scrollTop = ${log}.scrollHeight`)
+    expect(left).toBeLessThan(2)
   }, 20_000)
 
   // Guards: what arrived while the stream was down never showing.
