@@ -18,6 +18,8 @@ import type { PanelResponse, ScreenResponse } from '../shared/web-api.js'
 import { stepsOf } from './web-chat.js'
 import { sessionsOf } from './web-sessions.js'
 
+/** The newest few: a session can read many tickets on the way to the one it works on. */
+const TICKETS = 5
 /** Why nothing is shown or typed while `id` or main's start time is missing. */
 export const NO_MAIN_TIME = 'tmux did not say when main started'
 
@@ -77,7 +79,7 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
   const other = (title: string): string | undefined => (title.toUpperCase().match(/\b[A-Z][A-Z0-9]*-\d+\b/g) ?? []).find(k => teams.has(k.split('-')[0]) && !tickets.some(t => t.key === k))
   return {
     startedAt,
-    ...(tickets.length && { tickets }),
+    ...(tickets.length && { tickets: tickets.slice(0, TICKETS) }),
     ...(talks.length && { threads: talks }),
     steps: stepsOf(thread, sessionsOf(thread), resolveEngine, progress?.inFlight ? { at: progress.at, doing: progress.inFlight } : undefined),
     ...(progress?.next && { next: { text: progress.next, holder: progress.holder } }),

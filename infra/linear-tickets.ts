@@ -10,8 +10,8 @@ import { nowMs } from '../shared/clock.js'
 /** `at`: when Linear last said so; `status` is no fresher than that. */
 export type Ticket = { key: string; title: string; url: string; status?: string; at: number }
 
-/** The newest few: a session can read many tickets on the way to the one it works on. */
-const KEEP = 5
+/** More than the panel lists, so a PR naming one looked up earlier is not called another ticket. */
+const KEEP = 20
 /** As long as chat history is kept. */
 const DROP_MS = 30 * 86_400_000
 
