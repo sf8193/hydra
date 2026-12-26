@@ -8,6 +8,7 @@ import { recordProgressChanges } from '../infra/progress-log.js'
 import { authorityId, registry, type SessionInfo } from '../sessions/registry.js'
 import { occupied } from '../sessions/occupancy.js'
 import { occupancy } from '../sessions/session-reachability.js'
+import { resolveEngine } from '../sessions/engine-instances.js'
 import type { FeedState } from '../shared/feed.js'
 import { answeredChange, followedItemsFor, progressChanges, type FollowedRef, type ProgressSessionMeta } from '../shared/progress-log.js'
 
@@ -42,9 +43,14 @@ function onProgressSet(info: SessionInfo, was: FeedState | undefined, items: Fee
   recordProgressChanges(meta, stamped, now.at)
 }
 
-function onOperatorAnswered(ev: { sessionId: string; tmuxName: string; threadId: string; at: number; asks: string[]; since: number }): void {
+const byTime = (sessionId: string): true | undefined => {
+  const info = registry.get(sessionId)
+  return info && resolveEngine(info.engine).chatByTime
+}
+
+function onOperatorAnswered(ev: { sessionId: string; tmuxName: string; threadId: string; at: number; asks: string[]; since: number; message?: string }): void {
   const forRefs = followersFor({ sessionId: ev.sessionId, name: ev.tmuxName })
-  const change = { ...answeredChange(ev.tmuxName, ev.asks, ev.since), ...(forRefs.length ? { for: forRefs } : {}) }
+  const change = { ...answeredChange(ev.tmuxName, ev.asks, ev.since, ev.message, byTime(ev.sessionId)), ...(forRefs.length ? { for: forRefs } : {}) }
   recordProgressChanges({ session: ev.tmuxName, sessionId: ev.sessionId, threadId: ev.threadId }, [change], ev.at)
 }
 

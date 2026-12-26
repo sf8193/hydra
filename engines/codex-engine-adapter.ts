@@ -109,6 +109,7 @@ export class CodexEngineAdapter implements EngineAdapter {
 
   // ⚠ F4s (pinned, fixed in S10): tmux window_activity of the session's current
   // window, which after surface repair is the static anchor, not the TUI pane.
+  readonly chatByTime = true
   chat(record: Parameters<NonNullable<EngineAdapter['chat']>>[0], chatId: string) {
     const path = record.codexThreadId && findRollout(codexHomeDirFn(record.codexHomeName ?? record.tmuxName), record.codexThreadId)
     return path ? readCodexChat(path, chatId) : null

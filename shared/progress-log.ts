@@ -22,6 +22,9 @@ export type ProgressChange = {
   /** On an answered line: what was asked, and when it was last said (ms). */
   asks?: string[]
   since?: number
+  /** The answering message's id, never its words: the chat's log holds those. */
+  message?: string
+  byTime?: true
   for?: FollowedRef[]
   name?: string
   builder?: string
@@ -116,12 +119,12 @@ export function progressChanges(sessionName: string, was: FeedState | undefined,
 }
 
 /** The turn-ending change recorded when the operator answers a session whose standing holder was "you". */
-export const answeredChange = (sessionName: string, asks?: string[], since?: number): ProgressChange => ({
+export const answeredChange = (sessionName: string, asks?: string[], since?: number, message?: string, byTime?: true): ProgressChange => ({
   key: sessionName,
   turn: true,
   answered: true,
   holder: { from: 'you' },
-  ...(asks?.length && { asks, since }),
+  ...(asks?.length && { asks, since, ...(message && { message }), ...(byTime && { byTime }) }),
 })
 
 /** Serializes one change as a single valid JSON line (also escaping U+2028/U+2029 so every tool reads one line). */

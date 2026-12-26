@@ -168,7 +168,7 @@ async function deliverToSession(msg: InboundMessage, targetSessionId: string, be
 
   const sessionInfo = registry.get(targetSessionId)
   if (sessionInfo) {
-    markUserMessaged(sessionInfo, fromOperator(msg))
+    markUserMessaged(sessionInfo, fromOperator(msg), undefined, msg.id)
     registry.debouncedPersist()
 
     const links = extractContextLinks(msg.content)

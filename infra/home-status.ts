@@ -57,9 +57,9 @@ export function markReplied(info: ReplyFields, chatId: string, now = nowMs()): b
 }
 
 /** A message delivered to the session; `fromOperator` when the operator wrote it, which answers what waits on them (needsOperator). */
-export function markUserMessaged(info: ReplyFields, fromOperator: boolean, now = nowMs()): void {
+export function markUserMessaged(info: ReplyFields, fromOperator: boolean, now = nowMs(), message?: string): void {
   info.lastUserMessageAt = now
-  if (fromOperator) markOperatorWrote(info, now)
+  if (fromOperator) markOperatorWrote(info, now, message)
 }
 
 type OperatorMarkTarget = ReplyMarks & WaitFields & Partial<Pick<SessionInfo, 'sessionId' | 'tmuxName' | 'threadId'>>
@@ -69,16 +69,16 @@ const waitsForAnswer = (info: OperatorMarkTarget): boolean =>
   standingProgress(info)?.holder === 'you' || openLines(info) || (info.attentionAt ?? 0) > answeredAt(info)
 
 /** The operator's message reached the session, by any path: it answers what waits on them (needsOperator) and ends a standing "you" turn once per turn. */
-export function markOperatorWrote(info: OperatorMarkTarget, now = nowMs()): void {
+export function markOperatorWrote(info: OperatorMarkTarget, now = nowMs(), message?: string): void {
   const p = info.progress
   const waited = waitsForAnswer(info)
   const wasOnYou = !!p && p.holder === 'you' && p.at > answeredAt(info)
-  // Read before the mark moves: these are what this message answers.
+  // What this message answers.
   const asked = p?.needsYou?.length ? p.needsYou : p?.next ? [p.next] : []
   // Monotonic: a clock step-back must not move the answer mark earlier than an already-recorded answer and re-open a closed "you" turn.
   info.lastOperatorMessageAt = Math.max(info.lastOperatorMessageAt ?? 0, now)
   if (wasOnYou && p.at <= answeredAt(info) && info.sessionId && info.tmuxName && info.threadId) {
-    emit('session:operator-answered', { sessionId: info.sessionId, tmuxName: info.tmuxName, threadId: info.threadId, at: now, asks: asked, since: p.at })
+    emit('session:operator-answered', { sessionId: info.sessionId, tmuxName: info.tmuxName, threadId: info.threadId, at: now, asks: asked, since: p.at, ...(message && { message }) })
   }
   if (waited && !waitsForAnswer(info) && info.sessionId) emit('session:need-answered', { sessionId: info.sessionId })
 }
