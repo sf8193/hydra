@@ -613,6 +613,9 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await size(960)
     await until(`document.querySelector('.chat').getBoundingClientRect().width >= 319.5`)
     expect(await wide('.work')).toBeGreaterThanOrEqual(300)
+    // Asking for wider where there is no room changes nothing, the saved width included.
+    await js(`document.querySelector('.divide').focus()`)
+    await press('ArrowLeft', 37)
     await size(1500)
     await until(`Math.round(${panel}.getBoundingClientRect().width) === ${saved}`)
     // Past the panel's smallest but short of closing, it stops there.

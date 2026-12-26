@@ -36,11 +36,14 @@ export function ChatView({ solo, name, thread, chat, outbox, failed, reload, dra
   const sending = unshown(outbox, thread, entries)
   const log = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
+  /** The log's width as last seen: a scroll that comes with a new one is the text reflowing, not the reader. */
+  const width = useRef(0)
   const [behind, setBehind] = useState(false)
   const toEnd = () => {
     atEnd.current = true
     setBehind(false)
     log.current!.scrollTop = log.current!.scrollHeight
+    width.current = log.current!.clientWidth
   }
   const seen = useRef(new Set<string>())
   // Any change can move the end (an edit can grow the last message); only a new entry is news to someone reading further up.
@@ -73,6 +76,10 @@ export function ChatView({ solo, name, thread, chat, outbox, failed, reload, dra
     <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0}
       onScroll={e => {
         const el = e.currentTarget
+        const reflowed = el.clientWidth !== width.current
+        width.current = el.clientWidth
+        // By `el`: a last scroll can come after the log is gone.
+        if (reflowed && atEnd.current) { el.scrollTop = el.scrollHeight; return }
         atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX
         if (atEnd.current) setBehind(false)
       }}>
