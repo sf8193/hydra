@@ -42,21 +42,19 @@ function interruptedAt(path: string, saidAt: number): number | undefined {
 /**
  * Is a background command or subagent still unannounced? Only a stop says so, and Escape brings none. A SYSTEM_MESSAGE ends one: the command's
  * "finished" or "was canceled" (its "still running" reminders are not one), the subagent's own message, or agy's word that a restart stopped them
- * all. One started further back than the tail is not seen.
+ * all. One started further back than the tail is not seen, nor is new work sent to a subagent that has reported.
  */
 function taskRunning(steps: Step[]): boolean {
-  return steps.some((s, i) => {
-    const end = endOf(s)
-    return !!end && !steps.slice(i + 1).some(later => later.type === 'SYSTEM_MESSAGE' && new RegExp(`${end}|background tasks have been stopped due to server restart`).test(later.content ?? ''))
-  })
+  return steps.some((s, i) => endsOf(s).some(end =>
+    !steps.slice(i + 1).some(later => later.type === 'SYSTEM_MESSAGE' && new RegExp(`${end}|background tasks have been stopped due to server restart`).test(later.content ?? ''))))
 }
 
-/** For a step that started background work, what the message ending it says. */
-function endOf({ status, content = '' }: Step): string | undefined {
+/** For a step that started background work, what the message ending each piece of it says. */
+function endsOf({ status, content = '' }: Step): string[] {
   const task = status === 'RUNNING' && /background task with task id: \S*?(task-\d+)/.exec(content)?.[1]
-  if (task) return `/${task}" (finished|was canceled)`
-  const subagent = /^Created At: [^\n]*\nCompleted At: [^\n]*\nCreated the following subagent:\s*\{\s*"conversationId":\s*"([\w-]+)"/.exec(content)?.[1]
-  return subagent && `sender=${subagent}(?![\\w/-])`
+  if (task) return [`/${task}" (finished|was canceled)`]
+  if (!/^(?:Created At: [^\n]*\nCompleted At: [^\n]*\n)+Created the following subagents?:/.test(content)) return []
+  return [...content.matchAll(/"conversationId":\s*"([\w-]+)"/g)].map(([, id]) => `sender=${id}(?![\\w/-])`)
 }
 
 // Only the tail is read (a cut first line, or one agy is still writing, is skipped). The hook names agy's full transcript, where a tool's whole output is a line:

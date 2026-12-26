@@ -352,6 +352,15 @@ test('a turn Escape ended reads as idle from agy\'s transcript, and is no answer
   expect(engine.turn(t, 0).backgroundWork).toBe(true)
   steps(launched, said('sender=sub-1 priority=high content=done'), canceled)
   expect(engine.turn(t, 0).backgroundWork).toBeUndefined()
+  // agy writes the time header twice on some launches, and can start several subagents in one.
+  const two = { ...launched, content: 'Created At: a\nCompleted At: b\nCreated At: a\nCompleted At: b\nCreated the following subagents:\n{"conversationId": "sub-1"}\n{"conversationId": "sub-2"}' }
+  steps(two, said('sender=sub-1 content=done'), said('sender=sub-20 content=done'), canceled)
+  expect(engine.turn(t, 0).backgroundWork).toBe(true)
+  steps({ ...launched, content: `the log says:\n${launched.content}` }, canceled)   // only quoted
+  expect(engine.turn(t, 0).backgroundWork).toBeUndefined()
+  // A start further back than the first read of the transcript.
+  steps(started, { type: 'GENERIC', content: 'x'.repeat(300 * 1024) }, canceled)
+  expect(engine.turn(t, 0).backgroundWork).toBe(true)
   // An older restart line, a start step itself and a tool's output end nothing.
   steps(said('background tasks have been stopped due to server restart'), started, { type: 'GENERIC', content: 'Task id "c/task-4" finished' }, canceled)
   expect(engine.turn(t, 0).backgroundWork).toBe(true)
