@@ -145,10 +145,10 @@ export function reportUsage(r: UsageReading): void {
   if (JSON.stringify(w) !== before) io.save(state!)
 }
 
-/** The kept figure; undefined for a file from before it was kept, or a broken one. */
+/** The kept figure; undefined for a file from before it was kept, a broken one, or one with no reset time, which would never expire. */
 function keptReading(kind: UsageKind): Read | undefined {
   const read = windowState(kind).read
-  return typeof read?.percentUsed === 'number' && typeof read.at === 'number' && (read.resetsAt === undefined || typeof read.resetsAt === 'string') ? read : undefined
+  return typeof read?.percentUsed === 'number' && typeof read.at === 'number' && typeof read.resetsAt === 'string' ? read : undefined
 }
 
 /** Each window's latest reading, Claude's own figure before the pane's. None for a window that has reset since it was read. */

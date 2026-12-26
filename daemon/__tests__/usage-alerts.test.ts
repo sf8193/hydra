@@ -115,7 +115,7 @@ describe('re-arming', () => {
     expect(pcts()).toEqual(['81 5-hour', '81 weekly'])
   })
 
-  test('the same report again writes nothing', () => {
+  test('nothing changed: nothing is written', () => {
     reportUsage(claude('five_hour', 10, RESET_A))
     saved = undefined
     reportUsage(claude('five_hour', 10, RESET_A))
@@ -215,16 +215,26 @@ test('the last of Claude\'s readings survives a restart, and does not show once 
   reportUsage(claude('five_hour', 42, RESET_A))
   reportUsage(claude('seven_day', 84, RESET_B))
   reportUsage(claude('seven_day', 85, RESET_B))
-  now += 3 * H
+  now += H
+  reportUsage(claude('seven_day', 85, RESET_B))
+  now += 2 * H
   reportUsage(pane(86))   // never kept: its reset time is words
   install()   // a restart: only the file is left
-  expect(currentUsage()).toEqual([{ label: 'weekly limit', percent: 85, resets: RESET_B, at: T0 }])
+  expect(currentUsage()).toEqual([{ label: 'weekly limit', percent: 85, resets: RESET_B, at: T0 + H }])
 })
 
 test('a broken kept reading is no reading', () => {
-  for (const read of [{ percentUsed: '85', at: T0 }, { percentUsed: 85 }, { percentUsed: 85, at: T0, resetsAt: {} }]) {
+  for (const read of [{ percentUsed: '85', at: T0, resetsAt: RESET_A }, { percentUsed: 85, resetsAt: RESET_A }, { percentUsed: 85, at: T0, resetsAt: {} }, { percentUsed: 85, at: T0 }]) {
     stored = { seven_day: { alerted: 80, windows: {}, read } }
     install()
     expect(currentUsage()).toEqual([])
   }
+})
+
+// Guards: a kept reading taken for a fresh one, which would silence the pane's alert after a restart.
+test('a kept reading does not hold back the pane', () => {
+  stored = { seven_day: { alerted: 80, windows: {}, read: { percentUsed: 85, at: T0, resetsAt: RESET_A } } }
+  install()
+  reportUsage(pane(91))
+  expect(pcts()).toEqual(['91 weekly'])
 })
