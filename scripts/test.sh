@@ -37,9 +37,38 @@ export DISCORD_BOT_TOKEN=test-token DEFAULT_SESSION_CHANNEL=000000000000000000
 # whole, and a fallback token set would have each Claude launch read the real login's status.
 unset CLAUDE_CODE_OAUTH_TOKEN HYDRA_FALLBACK_OAUTH_TOKEN
 
-# A private socket alone isn't enough: a personal tmux.conf can load plugins
-# and use an inherited TMUX_SOCKET to change the user's running server.
-dir=$(mktemp -d "${TMPDIR:-/tmp}/hydra-tmux-XXXXXX") || exit 1
+# Give the run its own short temp dir so isolated workers never scan a shared $TMPDIR full of leftovers,
+# and so every leftover folder is removed when the run ends (also on failure or Ctrl-C). Keeping it under
+# /tmp keeps Unix socket paths well below macOS's ~104-char limit. If HYDRA_TEST_STATE_DIR is set, keep
+# the caller's TMPDIR so testStateDirRefusal still recognizes that override.
+uid=$(id -u)
+run_tmp=""
+if [ -z "${HYDRA_TEST_STATE_DIR:-}" ]; then
+  run_tmp=$(mktemp -d /tmp/ht-XXXXXX) || exit 1
+  dir="$run_tmp/t"
+  mkdir -p "$dir" || { rm -rf "$run_tmp"; exit 1; }
+  export TMPDIR="$run_tmp"
+else
+  # A private socket alone isn't enough: a personal tmux.conf can load plugins
+  # and use an inherited TMUX_SOCKET to change the user's running server.
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/hydra-tmux-XXXXXX") || exit 1
+fi
+cleanup() {
+  if [ -S "$dir/tmux-$uid/default" ]; then
+    tmux -S "$dir/tmux-$uid/default" kill-server 2>/dev/null || true
+  fi
+  if [ -n "$run_tmp" ]; then
+    for sock in "$run_tmp"/hydra-test-*/tmux/tmux-"$uid"/default; do
+      [ -S "$sock" ] && tmux -S "$sock" kill-server 2>/dev/null || true
+    done
+    rm -rf "$run_tmp"
+  else
+    rm -rf "$dir"
+  fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 unset TMUX TMUX_PANE TMUX_SOCKET TMUX_PROGRAM TMUX_CONF TMUX_CONF_LOCAL TMUX_PLUGIN_MANAGER_PATH
 if tmux_bin=$(command -v tmux); then
   ln -s "$tmux_bin" "$dir/tmux.real" || exit 1
@@ -73,6 +102,4 @@ else
   TMUX_TMPDIR=$dir HYDRA_NO_LAUNCHD=1 bun test ${extra:+"$extra"} "$@"
 fi
 status=$?
-tmux -S "$dir/tmux-$(id -u)/default" kill-server 2>/dev/null
-rm -rf "$dir"
 exit $status
