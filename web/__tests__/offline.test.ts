@@ -4,6 +4,8 @@ import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { overtaken, sentOnce } from '../../app/web-sends.js'
+import { withMain } from '../../app/main-down.js'
+import { onYouOf } from '../../shared/home-board.js'
 import type { BoardResponse } from '../../shared/web-api.js'
 import { merged, mustWait } from '../offline.js'
 import { waiting } from '../tree.js'
@@ -33,11 +35,17 @@ test('a message goes only while its question is open and its session runs', () =
 // Guards: what hydra says of a session's state sent back as the question a message answers, so it is refused once that clears.
 test('a message to a crashed or stuck session still goes once it is restarted, and one that answers a question waits on that', () => {
   const answers = (res: BoardResponse) => waiting(res.board, new Set(res.starting), new Set(res.crashed))[0]!.answers
-  const crash = answers(board(['resume it (it crashed)'], ['s1']))
+  /** The board as hydra makes it of one session, with a row in `state` or none. */
+  const made = (of: object, state?: string, crashed: string[] = []) => ({ ...board([], crashed), board: { ...board([]).board,
+    ...onYouOf([{ sessionId: 's1', name: 'acorn', url: '', openLines: false, ...of }], () => true, 1), sessions: state ? [{ sessionId: 's1', name: 'acorn', status: { state } }] : [] } }) as unknown as BoardResponse
+  const statusNeed = (move: string) => ({ statusNeed: { move, since: 0 } }), asking = { openLines: true, progress: { needsYou: ['ship it?'], at: 0 } }
+  const crash = answers(made(statusNeed('resume it (it crashed)'), undefined, ['s1']))
   expect(crash).toEqual([])
   expect(why(board([]), 'web-1', { asks: crash }, lineage())).toBeUndefined()
-  const stuck = { ...board([]), board: { ...board(['ship it?']).board, sessions: [{ sessionId: 's1', name: 'acorn', status: { state: 'plan_mode' } }] } } as unknown as BoardResponse
-  expect(answers(stuck)).toEqual(['ship it?'])
+  expect(answers(made(statusNeed('log in'), 'login_required'))).toEqual([])
+  expect(answers(made({ ...statusNeed('log in'), ...asking }, 'login_required'))).toEqual(['ship it?'])
+  expect(answers(made({ silentSince: 0 }, 'needs_you'))).toEqual([])
+  expect(answers(withMain(board([]), 1))).toEqual([])
   expect(answers(board(['ship it?']))).toEqual(['ship it?'])
 })
 

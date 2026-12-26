@@ -31,14 +31,18 @@ const WORDS: Record<State, string> = {
 /** By id: names are reused, and on the web every address is empty. */
 const isOf = (need: BoardNeed, s: BoardSession) => need.session?.sessionId === s.sessionId
 
-function asksOf(board: HomeBoard, s: BoardSession): string[] {
-  const listed = board.onYou?.needs.filter(n => isOf(n, s)).map(n => n.text) ?? []
+type Line = Pick<BoardNeed, 'text' | 'state'>
+const textsOf = (lines: readonly Line[]) => lines.map(l => l.text)
+const answersOf = (lines: readonly Line[]) => textsOf(lines.filter(l => !l.state))
+
+function linesOf(board: HomeBoard, s: BoardSession): Line[] {
+  const listed = board.onYou?.needs.filter(n => isOf(n, s)) ?? []
   if (listed.length) return listed
   // Listed under another session's line (it is that one's builder): that line asks it, once.
   if (board.onYou?.needs.some(n => n.folded?.some(f => isOf(f, s)))) return []
   const own = s.progress?.self
   const said = s.progress?.overview?.groups.find(g => g.kind === 'you')?.items[0]?.move ?? (own?.holder === 'you' ? own.move : undefined)
-  return said ? [said] : s.holds || s.status.state === 'needs_you' ? ['Needs you'] : []
+  return said ? [{ text: said }] : s.holds || s.status.state === 'needs_you' ? [{ text: 'Needs you', state: true }] : []
 }
 const summary = (asks: string[]): string | undefined => asks.length > 1 ? `${asks[0]} (+${asks.length - 1} more)` : asks[0]
 
@@ -51,14 +55,14 @@ function markOf(state: State, need: string | undefined): Mark {
 export function rows(board: HomeBoard, folded: ReadonlySet<string>, starting = NONE): Row[] {
   // Only the disconnection is explained by starting: a login, a dialog or a question shows as ever.
   const stateOf = (s: BoardSession): State => s.status.state === 'disconnected' && starting.has(s.sessionId) ? 'starting' : s.status.state
-  const waits = (s: BoardSession): boolean => ['you', 'stuck'].includes(markOf(stateOf(s), summary(asksOf(board, s))))
+  const waits = (s: BoardSession): boolean => ['you', 'stuck'].includes(markOf(stateOf(s), summary(textsOf(linesOf(board, s)))))
   const needs = (s: BoardSession): number => (waits(s) ? 1 : 0) + (s.children ?? []).reduce((n, k) => n + needs(k), 0)
 
   const walk = (sessions: readonly BoardSession[], trail: boolean[], parent?: BoardSession): Row[] => [...sessions]
     .sort((a, b) => Number(needs(b) > 0) - Number(needs(a) > 0))
     .flatMap((s, i, siblings) => {
       const depth = trail.length, last = i === siblings.length - 1, shut = folded.has(s.sessionId)
-      const asks = asksOf(board, s), need = summary(asks)
+      const lines = linesOf(board, s), asks = textsOf(lines), need = summary(asks)
       const hiddenNeeds = shut ? needs(s) - (waits(s) ? 1 : 0) : 0
       const state = stateOf(s), own = markOf(state, need)
       const guides: Row['guides'] = depth ? [
@@ -70,7 +74,7 @@ export function rows(board: HomeBoard, folded: ReadonlySet<string>, starting = N
         mark: hiddenNeeds && own !== 'stuck' ? 'you' : own,
         // A stuck session that also asks says both: the question can't be answered until it is unstuck.
         need: own === 'stuck' ? [WORDS[state], need].filter(Boolean).join(' · ') : need,
-        asks: own === 'stuck' ? [WORDS[state], ...asks] : asks, answers: asks,
+        asks: own === 'stuck' ? [WORDS[state], ...asks] : asks, answers: answersOf(lines),
         kids: s.children?.length ?? 0, hiddenNeeds,
       }
       return [row, ...(shut ? [] : walk(s.children ?? [], [...trail, !last], s))]
@@ -86,7 +90,7 @@ export const everyRow = (board: HomeBoard, starting = NONE): Row[] => rows(board
 export type Waiting = {
   /** The session's id; for a need that names none, its text. */
   id: string
-  name: string; mark: 'you' | 'stuck'; asks: string[]; /** As a row's. A crash, or main being down, is a state. */ answers: string[]
+  name: string; mark: 'you' | 'stuck'; asks: string[]; /** As a row's. */ answers: string[]
   /** Since when it has waited, ms, where the board says. */
   since?: number
   row?: Row
@@ -106,7 +110,7 @@ export function waiting(board: HomeBoard, starting = NONE, crashed = NONE): Wait
 
   return [
     ...all.filter(r => r.need).map((r): Waiting => ({ id: r.s.sessionId, name: r.s.name, mark: r.mark === 'stuck' ? 'stuck' : 'you', asks: r.asks, answers: r.answers, since: oldest(needs.filter(n => isOf(n, r.s))), row: r, work: r.s.description })),
-    ...[...rowless].map(([id, mine]): Waiting => ({ id, name: mine[0]!.session?.name ?? 'hydra', mark: crashed.has(id) ? 'stuck' : 'you', asks: mine.map(n => n.text), answers: crashed.has(id) ? [] : mine.map(n => n.text), since: oldest(mine), work: work(id, mine[0]!) })),
+    ...[...rowless].map(([id, mine]): Waiting => ({ id, name: mine[0]!.session?.name ?? 'hydra', mark: crashed.has(id) ? 'stuck' : 'you', asks: textsOf(mine), answers: answersOf(mine), since: oldest(mine), work: work(id, mine[0]!) })),
   ].sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity))
 }
 

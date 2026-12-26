@@ -26,7 +26,7 @@ export function mainDownSince(now = nowMs()): number | undefined {
 export function withMain(res: BoardResponse, since = mainDownSince()): BoardResponse {
   if (since === undefined) return res
   const onYou = res.board.onYou ?? { needs: [], more: 0, pastDay: 0 }
-  const need = { session: { sessionId: 'main', name: 'main', url: '' }, text: "main isn't running. Messages wait until it's back.", since }
+  const need = { session: { sessionId: 'main', name: 'main', url: '' }, text: "main isn't running. Messages wait until it's back.", state: true as const, since }
   return {
     ...res, board: { ...res.board, onYou: { ...onYou, needs: [...onYou.needs, need] } },
     threads: { ...res.threads, main: DEFAULT_SESSION_CHANNEL }, own: [...res.own, 'main'], crashed: [...res.crashed, 'main'],
