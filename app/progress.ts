@@ -225,8 +225,9 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
     note = [note, 'your turn changed but your overview did not: re-send the overview so the board\'s steps match'].filter(Boolean).join('; ')
   // The same holder with the same next step (wording and case apart: for someone else's turn the holder alone), sent again, is the same turn: it keeps the time hydra first saw it (an item that follows this session counts its wait from it).
   const turnSeen = prior && sameTurn(prior, { holder, next }) ? turnSeenOf(prior) : at
+  const inFlightSeen = !inFlight ? undefined : prior?.inFlight === inFlight ? prior.inFlightSeen : at
   note = [note, ...turnNotes({ holder, next, act, waitUntil, meanwhile })].filter(Boolean).join('; ')
-  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, turnSeen, ...(Object.keys(askUrls).length ? { askUrls } : {}), ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(act ? { act } : {}), ...(phase ? { phase } : {}), ...(waitUntil !== undefined ? { waitUntil } : {}), ...(meanwhile ? { meanwhile } : {}), ...(wokenAt !== undefined ? { wokenAt } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}), ...(refused ? { refused } : {}) }
+  return { kind: 'set', progress: { inFlight, next, needsYou, at, needsSeen, turnSeen, ...(inFlightSeen !== undefined ? { inFlightSeen } : {}), ...(Object.keys(askUrls).length ? { askUrls } : {}), ...(holder ? { holder } : {}), ...(nextUrl ? { nextUrl } : {}), ...(act ? { act } : {}), ...(phase ? { phase } : {}), ...(waitUntil !== undefined ? { waitUntil } : {}), ...(meanwhile ? { meanwhile } : {}), ...(wokenAt !== undefined ? { wokenAt } : {}), ...(overview ? { overview } : {}) }, ...(note ? { note } : {}), ...(refused ? { refused } : {}) }
 }
 
 /** What of a progress was stored, by the names the session sent it under (a refused overview is not among them): the second half of a refusal's answer. */

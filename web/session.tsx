@@ -60,7 +60,7 @@ export function usePanel(thread: string | undefined, { choice, setChoice, width,
   }
 }
 
-export function Session({ place, thread, live, outbox, send, panel, sessions, known, restart, hush, cards, draft, setDraft, open, questions }: {
+export function Session({ place, thread, live, outbox, send, panel, sessions, known, restart, star, hush, cards, draft, setDraft, open, questions }: {
   /** Whose session, where the page shows another hydra. */
   place: string
   thread: string
@@ -73,6 +73,7 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
   /** Who an ended session was, when it was opened from a search: no board row says so. */
   known: { name: string; description: string } | undefined
   restart: (w: Waiting) => Fix | undefined
+  star: { on: boolean; toggle: () => void }
   hush: (change: QuietRequest) => void
   /** The buttons under these questions. */
   cards: (asks: string[]) => ComponentChildren
@@ -93,17 +94,18 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
   const name = board?.nameOf(thread) ?? gone?.name ?? 'session'
   // A guest's under its name: an answer typed here goes to the session.
   const asks = needs.flatMap(w => w.asks.map(a => w.id === owner ? a : `${w.name}: ${a}`))
+  // Where the panel lies over the chat, it closes to show what became of the command.
+  // Not while the page may be behind: a command to an ended session would bring it back.
+  const command = owner && !lost && live.fresh && !board?.crashed(owner) && !main && chat?.loaded && !chat.ended ? (text: string) => { panel.uncover(); send(text, { command: true }) } : undefined
   /** Every session's name and the address of its chat, for the names a message puts in code. */
   const chats = new Map(board?.every.flatMap(r => { const to = board.threadOf(r.s.sessionId); return to ? [[r.s.name, hydra.hash(chatScreen(to))]] : [] }))
   return <div class={panel.open ? 'sess paneled' : 'sess'}>
     <SessionHeader key={`${thread} ${owner}`} place={place} name={name} emoji={main ? MAIN_EMOJI : row?.s.emoji} title={row?.s.description ?? gone?.description ?? name} cur={row} kin={row ? kinOf(board!, row) : []}
-      others={board?.waiting.filter(w => board.threadOf(w.id) !== thread).length ?? 0} open={open} show={sessions.show} questions={questions} panel={panel}
+      star={row && star} others={board?.waiting.filter(w => board.threadOf(w.id) !== thread).length ?? 0} open={open} show={sessions.show} questions={questions} panel={panel}
       mute={{ until: board?.mutedIn(thread), set: until => hush(until === undefined ? { kind: 'unmute', thread } : { kind: 'mute', thread, until }) }}
-      // Where the panel lies over the chat, it closes to show what became of the command.
-      // Not while the page may be behind: a command to an ended session would bring it back.
-      command={owner && !lost && live.fresh && !board?.crashed(owner) && !main && chat?.loaded && !chat.ended ? text => { panel.uncover(); send(text, { command: true }) } : undefined} />
+      command={command} />
     <div class={panel.width ? 'cols sized' : 'cols'} style={{ '--_work': `${panel.width}px` }}>
-      <ChatView key={thread} refs={chatRefs(row?.s, chats)} solo={!panel.open} covered={sessions.open || (panel.open && panel.covers)} name={name} thread={thread} chat={chat} outbox={outbox.all} failed={live.failedChat === thread && !lost} reload={() => live.loadChat(thread)}
+      <ChatView key={thread} refs={chatRefs(row?.s, chats)} solo={!panel.open} covered={sessions.open || (panel.open && panel.covers)} name={name} names={board?.every.map(r => r.s.name) ?? []} thread={thread} chat={chat} outbox={outbox.all} failed={live.failedChat === thread && !lost} reload={() => live.loadChat(thread)}
         live={!lost && live.fresh} interrupt={!lost && live.fresh && chat?.working && <Interrupt key={chat.working} thread={thread} session={chat.working} name={name} />}
         question={<>
           <div class="tapped"><Held thread={thread} outbox={outbox.all} undo={outbox.dismiss} chat /></div>
@@ -114,7 +116,7 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
         draft={draft} setDraft={setDraft} send={(text, files) => send(text, { asks: asks.length ? needs.flatMap(w => w.answers) : undefined, files })} retry={outbox.retry} dismiss={outbox.dismiss} />
       {panel.open && !panel.covers && <Divider width={panel.width} setWidth={panel.setWidth} close={panel.toggle} />}
       {panel.open && <Panel key={`${thread} ${owner}`} phone={panel.covers} thread={thread} name={name} mark={row?.mark} view={panel.view} setView={panel.setView}
-        board={data} kids={row ? board!.kidsOf(row) : []} open={open} />}
+        board={data} kids={row ? board!.kidsOf(row) : []} open={open} handOff={command && (() => command('handoff'))} />}
     </div>
   </div>
 }

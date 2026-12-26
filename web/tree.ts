@@ -87,6 +87,33 @@ export function rows(board: HomeBoard, folded: ReadonlySet<string>, starting = N
   return walk(board.sessions, [])
 }
 
+export const FILTERS = [['all', 'All'], ['you', 'Needs you'], ['working', 'Working'], ['stuck', 'Stuck']] as const
+export type Filter = typeof FILTERS[number][0]
+
+/** Whether a row or a need belongs under a filter. A stuck one needs the operator too. */
+export const passes = (filter: Filter, mark: Row['mark'], asks: boolean): boolean => filter === 'all' || (filter === 'you' ? asks : mark === filter)
+
+/** Of `rows`, those `keep` takes and every session above one, in the tree's order. */
+export function withParents(rows: readonly Row[], keep: (r: Row) => boolean): Row[] {
+  const byId = new Map(rows.map(r => [r.s.sessionId, r]))
+  const kept = new Set<Row>()
+  for (const r of rows) if (keep(r)) for (let at: Row | undefined = r; at && !kept.has(at); at = at.parent && byId.get(at.parent.sessionId)) kept.add(at)
+  return rows.filter(r => kept.has(r))
+}
+
+/** The starred sessions taken out of the tree, each with what is under it, and the tree without them. A starred child of one comes out too. */
+export function hoist(sessions: readonly BoardSession[], ids: ReadonlySet<string>): [starred: BoardSession[], rest: BoardSession[]] {
+  const starred: BoardSession[] = []
+  const strip = (list: readonly BoardSession[]): BoardSession[] => list.flatMap(s => {
+    const kept = s.children ? { ...s, children: strip(s.children) } : s
+    if (!ids.has(s.sessionId)) return [kept]
+    starred.push(kept)
+    return []
+  })
+  const rest = strip(sessions)
+  return [starred, rest]
+}
+
 /** Every session, whatever is folded. */
 export const everyRow = (board: HomeBoard, starting = NONE): Row[] => rows(board, NONE, starting)
 

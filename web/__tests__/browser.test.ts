@@ -110,6 +110,18 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until(`!document.querySelector('.newer') && ${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight < 40`)
   }, 20_000)
 
+  // Guards: a scroll up in the instant the chat grows being taken for the growth's own, which moves the reader back to the end. The page hears of
+  // the scroll a frame late, so the growth can be seen first (a picture's load) or with it.
+  test.each([['with the scroll', ''], ['before the scroll', `grown.dispatchEvent(new Event('load'));`]])('does not move a reader who scrolls up as the chat grows, seen %s', async (_, seen) => {
+    await js(`${log}.scrollTop = ${log}.scrollHeight`)
+    await Bun.sleep(100)
+    await js(`(() => { const grown = document.createElement('div'); grown.id = 'grown'; grown.style.height = '60px'; ${log}.append(grown); ${log}.scrollTop = 0; ${seen} })()`)
+    await Bun.sleep(100)
+    const top = await js(`${log}.scrollTop`)
+    await js(`document.querySelector('#grown').remove(); ${log}.scrollTop = ${log}.scrollHeight`)
+    expect(top).toBe(0)
+  }, 20_000)
+
   // Guards: what arrived while the stream was down never showing.
   test('says when the connection is lost, and catches up when it is back', async () => {
     await make('drop')
@@ -1008,7 +1020,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
   // draft and place; focus lost on Escape; New task not opening the keyboard; and a swipe that blocks a scroll, takes a sideways one, leaves
   // the panel half open, or moves the page behind.
   test('slides the sessions over a phone\'s screen, and leaves the chat as it was', async () => {
-    const names = `[...document.querySelectorAll('.side > .row:not(.newtask) .sid')].map(e => e.textContent).join()`
+    const names = `[...document.querySelectorAll('.side .row:not(.newtask) .sid')].map(e => e.textContent).join()`
     const shown = `getComputedStyle(document.querySelector('.side')).visibility === 'visible'`
     const at = (width: number) => cdp('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false })
     await at(1100)
@@ -1046,7 +1058,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await js(`document.querySelector('.newtask').click(); document.activeElement.className`)).toBe('box')
     await click('.menubtn')
     await until(shown)
-    await click('.side > .row', 'pixel')
+    await click('.side .row', 'pixel')
     await until(`!(${shown}) && ${log}.getAttribute('aria-label') === 'Messages with pixel'`)
     // A finger from the left edge opens it, one going back shuts it, and one going up or down only scrolls.
     const swipe = async (from: [number, number], to: [number, number]) => {
@@ -1083,8 +1095,8 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     // A guest's row leads to the chat already open: nothing changes but the panel, which shuts.
     await make('guest')
     await click('.menubtn')
-    await until(`[...document.querySelectorAll('.side > .row')].some(e => e.textContent.includes('wasp'))`)
-    await click('.side > .row', 'wasp')
+    await until(`[...document.querySelectorAll('.side .row')].some(e => e.textContent.includes('wasp'))`)
+    await click('.side .row', 'wasp')
     await until(`!(${shown})`)
     // Something scrolled sideways keeps a finger from the edge.
     await js(`const tx = document.querySelector('.msgs'); const wide = document.createElement('div'); wide.id = 'wide'; wide.style.cssText = 'position:fixed;left:0;top:200px;width:200px;height:200px;overflow:auto;z-index:2'; wide.innerHTML = '<div style="width:900px;height:200px"></div>'; tx.append(wide); wide.scrollLeft = 300`)
@@ -1207,6 +1219,47 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await press('ArrowRight', 39)
     await Bun.sleep(100)
     expect(await shown()).toBe('a.png')
+  }, 20_000)
+
+  // Guards: a session that needs the operator missing from Needs you, its parent folded or no row holding it.
+  test('filters Home to what needs the operator, folded or not', async () => {
+    await fresh('#/home')
+    await until(`!!document.querySelector('.filters')`)
+    await click('[aria-label="Hide sessions under lead"]')
+    const names = `[...document.querySelectorAll('.item .nm b')].map(b => b.textContent)`
+    await click('.filters button', 'Needs you')
+    await until(`!${names}.includes('pixel')`)
+    expect(await js(names)).toEqual(expect.arrayContaining(['lead', 'otter', 'sparrow', 'birch']))
+    await click('.filters button', 'All')
+    await click('[aria-label="Show sessions under lead"]')
+  }, 20_000)
+
+  // Guards: Enter in the message box running a command nobody chose, or not sending what only looks like one.
+  test('offers commands after a slash, and takes one only once it is chosen', async () => {
+    await fresh('#/s/web-otter')
+    await until(`!!document.querySelector('.send textarea')`)
+    const type = async (words: string) => {
+      await js(`(() => { const t = document.querySelector('.send textarea'); t.focus(); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+      await cdp('Input.insertText', { text: words })
+      await Bun.sleep(100)
+    }
+    const offered = () => js(`document.querySelectorAll('.suggest button').length`)
+    const value = () => js(`document.querySelector('.send textarea').value`)
+    // The real review, not the template line that would start one with a colon for its topic.
+    await type('/rev')
+    expect(await js(`[...document.querySelectorAll('.suggest b')].map(b => b.textContent)`)).toEqual(['review [N] [model:] [+mods] [topic]'])
+    await type('/Users/sam')
+    expect(await offered()).toBe(0)
+    await type('/hand')
+    expect(await offered()).toBe(1)
+    await press('ArrowDown', 40)
+    await press('Enter', 13)
+    await until(`document.querySelector('.send textarea').value === 'handoff '`)
+    await type('/hand')
+    await press('Enter', 13)
+    await until(`document.querySelector('.send textarea').value === ''`)
+    await until(`[...document.querySelectorAll('.m.mine')].some(m => m.textContent.includes('/hand'))`)
+    expect(await value()).toBe('')
   }, 20_000)
 
   // Guards: every button on a phone's chat dead until the app is restarted. iOS leaves the page scrolled once its keyboard is gone, and

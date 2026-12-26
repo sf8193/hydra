@@ -25,7 +25,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       session('otter', '🦦', 'Fix the flaky relaunch test', 'needs_you', { ...need('Merge PR 212?'), links: [{ kind: 'watch', url: relaunch, label: 'Fix the relaunch test', check: 'success' }], children: [session('maple', '🍁', 'Write the upgrade notes', 'idle')] }),
       session('sparrow', '🐦', 'Audit the login flow', 'login_required', { status: { state: 'login_required', actionable: true, url: '' } }),
     ] }),
-    session('pixel', '🟪', 'Group the board by holder', 'working', { progress: { prs: [], ci: [], inFlight: 'Writing the tests for the grouped view', self: { key: 'x', move: 'Ask for a review', holder: 'me', seen: 0 } } }),
+    session('pixel', '🟪', 'Group the board by holder', 'working', { progress: { prs: [], ci: [], inFlight: 'Writing the tests for the grouped view', inFlightSeen: Date.now() - 12 * 60_000, self: { key: 'x', move: 'Ask for a review', holder: 'me', seen: 0 } } }),
   ]
   const flat = (list: BoardSession[]): BoardSession[] => list.flatMap(s => [s, ...flat(s.children ?? [])])
   const board = (): HomeBoard => ({
@@ -98,7 +98,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
     return {
       from, to,
       lanes: [lane('otter', ['working', 2], ['you', 1.5], ['working', 0.5], ['you', 1]), lane('lead', ['working', 1], ['others', 3], ['working', 1]), lane('pixel', [null, 3], ['working', 0.01], [null, 0.5], ['you', 0.01], [null, 0.5], ['working', 0.98])],
-      prs: [{ number: 212, repo: 'r', title: 'Fix the relaunch test', url: relaunch, check: 'success' }, { number: 214, repo: 'r', url: 'https://github.com/o/r/pull/214', check: 'pending' }],
+      prs: [{ number: 212, repo: 'r', title: 'Fix the relaunch test', url: relaunch, check: 'success', by: [{ name: 'otter', emoji: '🦦', thread: 'web-otter' }, { name: 'lead', emoji: '🦁', thread: 'web-lead' }] }, { number: 214, repo: 'r', url: 'https://github.com/o/r/pull/214', check: 'pending', by: [] }],
       limits: [{ label: '5-hour limit', percent: 42, resets: new Date(to + 2 * HOUR).toISOString(), at: to }, { label: 'weekly limit', percent: 81, resets: 'Oct 2, 6am', at: to }],
       coming: [{ name: 'morning', at: to + 14 * HOUR }, { name: 'ledger-review', at: to + 90 * HOUR }],
     }
@@ -133,6 +133,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /api/push' && alertKey) { subscribed.push(await req.json() as PushRequest); return Response.json({}) }
       // A picture, a document, and a picture deleted since.
       if (route === 'POST /_fake/files') { say(thread, { ...message({ who: 'session' }, 'The chart, and the numbers behind it.'), files: ['chart.png', 'numbers.csv', 'gone.png'] }); return Response.json({}) }
+      if (route === 'GET /icon.png') return new Response(Bun.file(new URL('../web/icon.png', import.meta.url)))
       if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript' } })
       if (route === 'POST /_fake/slowpanel') { panelDelayMs = Number(url.searchParams.get('ms')); return Response.json({}) }
       if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }

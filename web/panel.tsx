@@ -7,6 +7,7 @@ import { since } from './age.js'
 import { ansiRuns } from './ansi.js'
 import { noSession, request, type Url } from './call.js'
 import { AT_END_PX } from './chat.js'
+import { Copy } from './copy.js'
 import { chatPath, useHydra } from './hydra.js'
 import { terminalKeys, typed } from './keys.js'
 import { usePaper } from './paper.js'
@@ -29,7 +30,9 @@ const VIEWS = [['sum', 'Summary'], ['term', 'Terminal']] as const
 export type View = typeof VIEWS[number][0]
 
 /** Its caller keys it by thread, so nothing read for one chat is ever drawn in another. */
-export function Panel({ thread, name, mark, view, setView, board, kids, open, phone }: {
+export function Panel({ thread, name, mark, view, setView, board, kids, open, phone, handOff }: {
+  /** Absent where a command would reach no session. */
+  handOff: (() => void) | undefined
   /** The session's state, whose colour shows through a glass terminal. */
   mark: Row['mark'] | undefined
   /** It lies over the chat: keys are buttons there. */
@@ -44,18 +47,18 @@ export function Panel({ thread, name, mark, view, setView, board, kids, open, ph
     <div class="ptabs">{VIEWS.map(([id, label]) => <button key={id} class={view === id ? 'on' : ''} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}</div>
     {view === 'term'
       ? <Terminal screenAt={hydra.url(chatPath(thread, '/screen'))} keysAt={hydra.url(chatPath(thread, '/keys'))} name={name} phone={phone} />
-      : <Summary path={chatPath(thread, '/panel')} board={board} kids={kids} open={open} />}
+      : <Summary path={chatPath(thread, '/panel')} name={name} handOff={handOff} board={board} kids={kids} open={open} />}
   </aside>
 }
 
-function Summary({ path, board, kids, open }: { path: string; board: unknown; kids: Row[]; open: (row: Row) => void }) {
+function Summary({ path, name, handOff, board, kids, open }: { path: string; name: string; handOff: (() => void) | undefined; board: unknown; kids: Row[]; open: (row: Row) => void }) {
   const { data: panel, error } = useRead<PanelResponse>(path, { again: board, every: ({ error }) => error && !noSession(error) ? RETRY_MS : undefined })
   return <div class="wgrid">
     {error && <p class="sum mute" role="status">{noSession(error) ? GONE : `Not updating: ${error.message}`}</p>}
     {panel && <>
       <section class="sum"><Steps panel={panel} /><dl>
         <div><dt>Started</dt><dd>{since(panel.startedAt)}</dd></div>
-        {panel.memory !== undefined && <div><dt>Memory</dt><dd>{panel.memory}% used</dd></div>}
+        {panel.memory !== undefined && <Memory percent={panel.memory} name={name} handOff={handOff} />}
       </dl></section>
       <section class="links"><h2>Links</h2>
         {panel.links.length ? <ul>{panel.links.map(l => <li key={l.url}>
@@ -75,6 +78,20 @@ function Summary({ path, board, kids, open }: { path: string; board: unknown; ki
       </button>)}</div>
     </section>}
   </div>
+}
+
+/** From here a session's memory is worth handing off, and from the second it is nearly out. */
+const FILLING = 75, FULL = 90
+
+function Memory({ percent, name, handOff }: { percent: number; name: string; handOff: (() => void) | undefined }) {
+  const [asked, setAsked] = useState(false)
+  const level = percent >= FULL ? 'stuck' : percent >= FILLING ? 'you' : undefined
+  return <div><dt>Memory</dt><dd>
+    <span class="level">{level && <i class="dot" data-s={level} />}{percent}% used{level && (level === 'stuck' ? ', almost full' : ', getting full')}</span>
+    {level && handOff && (asked
+      ? <div class="hand" role="group" aria-label={`Hand off ${name}?`}>Hand off {name}?<div><button class="btn" onClick={() => { setAsked(false); handOff() }}>Yes, hand off</button><button class="btn" onClick={() => setAsked(false)}>Cancel</button></div></div>
+      : <button class="btn hand" onClick={() => setAsked(true)}>Hand off</button>)}
+  </dd></div>
 }
 
 /** What it has worked on, and what it said comes next. */
@@ -165,6 +182,7 @@ function Terminal({ screenAt, keysAt, name, phone }: { screenAt: Url; keysAt: Ur
   const typing = focused && !phone
   return <>
     <div class="term" ref={box}>
+      {screen && <Copy what="the screen's text" text={() => runs.map(r => r.text).join('').split('\n').map(l => l.trimEnd()).join('\n')} />}
       {(shown || !problem) && <div class="sm" role="status">{typing ? `Typing into ${name}'s terminal. Shift+Tab leaves.` : `Live view of ${name}'s screen.${phone ? '' : ' Click it to type.'}`}</div>}
       {problem && <div class="sm" role="status">{problem}</div>}
       {lost && <div class="sm failed" role="alert">{lost}</div>}

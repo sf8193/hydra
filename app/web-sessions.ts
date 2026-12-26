@@ -52,10 +52,10 @@ export const boardThreads = (): Record<string, string> => Object.fromEntries([
 export function withInFlight(board: HomeBoard): HomeBoard {
   const each = (s: BoardSession): BoardSession => {
     const info = registry.get(s.sessionId)
-    const inFlight = info?.progress?.inFlight
+    const { inFlight, inFlightSeen } = info?.progress ?? {}
     // A run's mark and round, which Discord wears on the thread's name.
     const badge = info && getActiveProtocolBadge(info.threadId)
-    return { ...s, ...(badge && { description: `${badge} ${s.description}` }), ...(s.progress && inFlight && { progress: { ...s.progress, inFlight } }), ...(s.children && { children: s.children.map(each) }) }
+    return { ...s, ...(badge && { description: `${badge} ${s.description}` }), ...(s.progress && inFlight && { progress: { ...s.progress, inFlight, ...(inFlightSeen !== undefined && { inFlightSeen }) } }), ...(s.children && { children: s.children.map(each) }) }
   }
   return { ...board, sessions: board.sessions.map(each) }
 }

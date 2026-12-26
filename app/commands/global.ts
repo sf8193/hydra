@@ -1,3 +1,4 @@
+import { helpText } from '../../shared/chat-help.js'
 import { readFileSync, writeFileSync, unlinkSync, existsSync } from 'fs'
 import { join } from 'path'
 import { execFile, execSync } from 'child_process'
@@ -252,54 +253,6 @@ export async function handleReconnectIntercept(msg: InboundMessage): Promise<voi
 
 export async function handleCommandsIntercept(msg: InboundMessage): Promise<void> {
   void gateway.react(msg.channelId, msg.id, '📋').catch(() => {})
-  const text = [
-    '**Help / Commands**',
-    '',
-    '**Channel** (work anywhere):',
-    '• 🚀 `spawn: <topic>` — new session in its own thread',
-    '• 🚀 `spawn <model>: <topic>` — spawn with model (sonnet, haiku, fable, fable-5-1, fable-5-2, etc)',
-    '• 🚀 `spawn-wt: <repo> <topic>` — spawn in a git worktree',
-    '• 🎯 `review:` / `fix:` — templated session (`<template> <model>: topic`) · 📋 `templates`',
-    '• 📊 `list sessions` — show all running sessions',
-    '• 📜 `history` — show completed session history',
-    '• ☠️ `kill session: <name>` — terminate a named session',
-    '',
-    '**Thread** (inside a session thread):',
-    '• ⌨️ `keys <text>` — type text + Enter into the session (CC slash commands, etc.)',
-    '• ⚡ `! <message>` — interrupt current work, then deliver',
-    '• 🤝 `handoff [model][: note]` — hand off to a fresh session with optional model/note (also works in main)',
-    '• 🍴 `fork` / `fork: <focus>` / `fork <model>: <focus>` — fork with optional model override',
-    '• 🍽️ `forks` — list forks from this thread · `fork-e` — a fork that ends when idle',
-    '• ☠️ `kill` — kill this session',
-    '• 🧨 `kill!` / `kill --cascade` — kill this session (same as `kill`)',
-    '• 💀 `destroy` — permanently delete this thread + anchor (Discord only)',
-    '• 💀 `kill +d` / `kill +destroy` — kill this session, then delete the thread',
-    '• 👂 `listen` / 🔇 `unlisten` — hear every message / only tags, replies and messages starting with its name',
-    '• ⏸️ `pause` / ▶️ `unpause` — mark as paused (messages still arrive; `keys` is blocked)',
-    '• ✅ `allow` / `deny` — answer this session\'s newest permission prompt (or press its buttons) · `approve` / `reject` a plan',
-    '• 📸 `peek` / `peek <name>` — screenshot the tmux pane',
-    '• 📈 `usage` — context %, messages, runtime',
-    '',
-    '**Multi-agent** (thread):',
-    '• 🔨 `build [N] [model:] [task]` — implement + review cycle',
-    '• ⚔️ `review [N] [model:] [+mods] [topic]` — verdict-driven review, up to N rounds (default/max 20)',
-    '   ↳ private lenses are automatic (including `/ponytail review`); force: `+readability`/`+r` · `+security`/`+s` · `+ponytail`; opt out: `+no-ponytail`/`+np` · `+no-lenses`/`+nl`; `+subagent` skips the critic · `+no-fallback` cancels on critic death · `+owner-prompted`/`+op` the owner first posts its reading, with the reviewer\'s prompt attached (reply to change it, `approve`, `cancel`, or it starts in 5 min) · `+owner-prompted!`/`+op!` the owner posts the same, but the review starts as soon as it is posted: no wait, nothing to answer',
-    '• 🔬 `spike [topic]` — single-agent deep investigation (checkpoints → decide done → report)',
-    '• 🧭 `delegate [N] [model:] [task]` — this session plans steps, a builder does each, it checks and commits (`delegate!`: one builder, no steps)',
-    '• 🚫 `kill build` / `kill review` / `kill spike` / `kill delegate`',
-    '',
-    '**Recovery** (thread, or channel for `recover`):',
-    '• ⏯️ `resume` — reconnect with full context (--resume)',
-    '• 🔁 `respawn` — fresh session, reads thread history',
-    '• 🔮 `recover [name]` — revive dead sessions from a crash (`recover idle`: those boot recovery left dead as idle)',
-    '',
-    '**PR watching** (thread):',
-    '• 👁️ `watch [pr-url]` — auto-detect or specify PR to watch (`+green` also posts when CI goes green)',
-    '• 🙈 `unwatch <pr-url>` · 📡 `watches` — list watched PRs' + (decisionsEnabled() ? ' · 🧭 `decisions` — list decisions waiting on you' : ''),
-    '',
-    '**Daemon:**',
-    '• 💚 `health` · 🧩 `protocols` · 🔌 `reconnect` · 🔄 `restart`',
-    '• 📋 `help` / `commands` — this list; by goal: docs/commands.md',
-  ].join('\n')
+  const text = helpText(decisionsEnabled())
   await safeSend(msg.channelId, text, { replyTo: msg.id })
 }

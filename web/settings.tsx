@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'preact/hooks'
 import { nowMs } from '../shared/clock.js'
 import type { ComputersRequest, SettingsResponse } from '../shared/web-settings.js'
+import { Copy } from './copy.js'
 import { HOME, useHydra, type Hydra } from './hydra.js'
 import type { useAlerts } from './alerts.js'
 
@@ -43,6 +44,8 @@ function useSettings(hydra: Hydra) {
   return { data, error, post, restart, restarting: restarting !== undefined }
 }
 
+const keyCommand = (computer: string) => `hydra web key | ssh <${computer}> hydra web key --set`
+
 /** `here`: the screen is the page's own hydra, so its Restart is below. */
 function Computers({ own, here }: { own: ReturnType<typeof useSettings>; here: boolean }) {
   const [name, setName] = useState(''), [address, setAddress] = useState('')
@@ -63,8 +66,8 @@ function Computers({ own, here }: { own: ReturnType<typeof useSettings>; here: b
       <input aria-label="Address" placeholder="https://mac.tail1234.ts.net" value={address} onInput={e => setAddress(e.currentTarget.value)} />
       <button class="btn" disabled={!name.trim() || !address.trim()}>Add</button>
     </form>
-    {added && <><p>Now, on {added}: put these in its hydra.toml and restart it.</p><pre class="sm">{lines}</pre>
-      <p>Then send it this computer's alert key, with its web hydra stopped:</p><pre class="sm">hydra web key | ssh {'<'}{added}{'>'} hydra web key --set</pre></>}
+    {added && <><p>Now, on {added}: put these in its hydra.toml and restart it.</p><div class="copied"><pre class="sm">{lines}</pre><Copy text={lines} what="the settings lines" /></div>
+      <p>Then send it this computer's alert key, with its web hydra stopped:</p><div class="copied"><pre class="sm">{keyCommand(added)}</pre><Copy text={keyCommand(added)} what="the command" /></div></>}
     {!data.login && data.computers.length > 0 && <p role="status">The switch needs tailscale_login in hydra.toml.</p>}
     {data.restartNeeded && <p role="status">The switch changes after a restart{here ? ', below' : ` of ${HOME.name}, from its settings`}.</p>}
     <p class="mute sm">Who may come in is set in hydra.toml, not here. Login: {data.login ?? 'none'}. Devices: {data.devices.join(', ') || 'none'}.</p>

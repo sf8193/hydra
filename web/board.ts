@@ -2,7 +2,7 @@
 // here, so neither joins the lists itself. Pure.
 
 import type { BoardResponse, WrittenTo } from '../shared/web-api.js'
-import { everyRow, rows, waiting, type Row } from './tree.js'
+import { everyRow, hoist, rows, waiting, type Row } from './tree.js'
 
 /** The sessions running in a chat: a crashed one is not. */
 const runningIn = (board: BoardResponse, thread: string): string[] =>
@@ -33,15 +33,21 @@ export function boardOf(res: BoardResponse) {
     const mine = needsIn(thread), off = mine.flatMap(held)
     return off.length && off.length === mine.flatMap(puttable).length ? Math.min(...off.map(a => later[thread]![a]!)) : undefined
   }
-  /** A row all of whose lines are put-off questions reads as its session does, not as waiting on the operator. */
+  const waits = new Set(owed.map(w => w.id))
+  const under = (s: Row['s']): string[] => (s.children ?? []).flatMap(k => [k.sessionId, ...under(k)])
+  /** A row all of whose lines, and all that is folded under it, are put-off questions reads as its session does, not as waiting on the operator. */
   const quieted = (r: Row): Row => {
     const thread = res.threads[r.s.sessionId]
     if (!thread) return r
-    // A folded parent is 'you' for what is under it, with no lines of its own.
-    const off = r.mark === 'you' && !r.hiddenNeeds && r.asks.length > 0 && r.asks.every(a => later[thread]?.[a])
+    // What is folded away counts only while it waits on the operator now.
+    const hiddenNeeds = r.hiddenNeeds && under(r.s).filter(id => waits.has(id)).length
+    const off = r.mark === 'you' && !hiddenNeeds && r.asks.length > 0 && r.asks.every(a => later[thread]?.[a])
+    // A folded parent with no lines of its own is 'you' only for what is under it.
+    const quiet = off || (r.mark === 'you' && !hiddenNeeds && !r.asks.length)
     const working = r.s.status.state === 'working'
-    return { ...r, ...(muted[thread] !== undefined && { muted: muted[thread] }),
-      ...(off && { later: Math.min(...r.asks.map(a => later[thread]![a]!)), mark: working ? 'working' as const : 'others' as const, status: working ? 'Working' : 'Idle' }) }
+    return { ...r, hiddenNeeds, ...(muted[thread] !== undefined && { muted: muted[thread] }),
+      ...(off && { later: Math.min(...r.asks.map(a => later[thread]![a]!)) }),
+      ...(quiet && { mark: working ? 'working' as const : 'others' as const, status: working ? 'Working' : 'Idle' }) }
   }
   const every = everyRow(res.board, starting).map(quieted)
   const times = [...Object.values(later).flatMap(asks => Object.values(asks)), ...Object.values(muted).filter(until => until !== null)]
@@ -54,6 +60,11 @@ export function boardOf(res: BoardResponse) {
     /** Everything that needs the operator, and of it what no row holds. */
     waiting: owed, rowless: all.filter(w => !w.row),
     rows: (folded: ReadonlySet<string>) => rows(res.board, folded, starting).map(quieted),
+    /** The sidebar's: the sessions of the starred chats first, so a handoff keeps its star. */
+    starredFirst: (chats: readonly string[], folded: ReadonlySet<string>): { rows: Row[]; starred: ReadonlySet<string> } => {
+      const starred = new Set(chats.flatMap(t => ownerOf(t) ?? []))
+      return { starred, rows: hoist(res.board.sessions, starred).flatMap(sessions => rows({ ...res.board, sessions }, folded, starting).map(quieted)) }
+    },
     laterIn,
     /** Everything waiting in the chat is put off, so its block may read as quiet. */
     quietIn: (thread: string): boolean => {
