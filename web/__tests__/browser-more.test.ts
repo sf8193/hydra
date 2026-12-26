@@ -352,6 +352,25 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await open()
   }, 20_000)
 
+  // Guards: a press that looks like nothing happened, and a button left on a turn that ended with no word to the page.
+  test('says Stopping until the chat shows no turn, and offers Interrupt again if it still does', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await js(`location.hash = '#/s/web-pixel'`)
+    const button = `document.querySelector('.interrupt button')`
+    await until(`!!${button}`)
+    await click('.interrupt button')
+    await until(`${button}.textContent.includes('Stopping') && ${button}.disabled`)
+    await until(`${button}.textContent.includes('Interrupt') && !${button}.disabled`)
+    await click('.interrupt button')
+    await until(`${button}.disabled`)
+    await Bun.sleep(1_500)   // the turn outlasts the first reads
+    expect(await js(`[${button}.textContent.includes('Stopping'), ${button}.getAttribute('aria-label').startsWith('Stopping')]`)).toEqual([true, true])
+    await make('turnover')
+    await until(`!${button}`)
+    await make('turnover')
+  }, 30_000)
+
   // Guards: the newest message hidden under the box that now floats over the chat, and a message's copy button drawn over that box.
   test('keeps the newest message above the floating box', async () => {
     await cdp('Page.navigate', { url: 'about:blank' })

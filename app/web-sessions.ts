@@ -63,8 +63,13 @@ export function withInFlight(board: HomeBoard): HomeBoard {
 /** The sessions a message in their chat reaches: a guest, or a session with no thread of its own, writes into another's. */
 export const ownThreads = (): string[] => [
   ...crashedSessions(),
-  ...[...registry.values()].filter(s => registry.getByThread(s.threadId) === s.sessionId && routeThreadId(s) === s.threadId).map(s => s.sessionId),
+  ...ownRunning().map(s => s.sessionId),
 ]
+
+const ownRunning = () => [...registry.values()].filter(s => registry.getByThread(s.threadId) === s.sessionId && routeThreadId(s) === s.threadId)
+
+/** Who can be told something or asked by name: main, and the running sessions whose chat is their own. */
+export const runningChats = () => [{ name: 'main', thread: DEFAULT_SESSION_CHANNEL }, ...ownRunning().map(s => ({ name: s.tmuxName, thread: s.threadId }))]
 
 /** The crashed sessions Home still asks about, the only ones with no row that can be restarted. */
 export const crashedSessions = (): string[] => threadRegistry.unseenCrashes().map(c => c.last.sessionId)
