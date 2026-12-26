@@ -10,6 +10,7 @@ import { Sidebar, SessionHeader, Tabs, TABS } from './frame.js'
 import { Home } from './home.js'
 import { watchKeyboard } from './keyboard.js'
 import { Panel, type View } from './panel.js'
+import { Divider } from './divider.js'
 import { apply, finishLoad, kept, settle, startLoad, type Chats, type Outgoing } from './store.js'
 import { useStored } from './stored.js'
 import { Turn } from './turn.js'
@@ -95,6 +96,8 @@ function App() {
 
   useEffect(() => { if (thread) loadChat(thread) }, [thread])
 
+  /** The panel's width where it was dragged to; the same for every chat and tab. */
+  const [width, setWidth] = useStored<number | null>('hydra.panel.width', null, undefined, () => localStorage)
   const [covers, setCovers] = useState(panelStartsShut)
   useEffect(() => {
     const on = () => setCovers(panelStartsShut())
@@ -250,9 +253,10 @@ function App() {
           // Where the panel lies over the chat, it closes to show what became of the command.
           // Not while the page may be behind: a command to an ended session would bring it back.
           command={owner && !lost && !crashed.has(owner) && thread !== main && chats[thread]?.loaded && !chats[thread].ended ? text => { setOver(undefined); send(thread, text, undefined, true) } : undefined} />
-        <div class="cols">
+        <div class={width ? 'cols sized' : 'cols'} style={{ '--_work': `${width}px` }}>
           <ChatView key={thread} solo={!panelOpen} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread} reload={() => loadChat(thread)}
             draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={text => send(thread, text)} retry={post} dismiss={dismiss} />
+          {panelOpen && !covers && <Divider width={width} setWidth={setWidth} close={togglePanel} />}
           {panelOpen && <Panel key={`${thread} ${owner}`} phone={covers} thread={thread} name={name} view={panel.view} setView={view => setPanel(p => ({ ...p, view }))}
             board={data} kids={all.filter(r => cur && r.parent === cur.s)} open={openRow} />}
         </div>

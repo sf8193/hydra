@@ -561,6 +561,88 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(thrown).toEqual([])
   }, 20_000)
 
+  const size = (width: number, mobile = false) => cdp('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile })
+  const wide = (selector: string) => js(`Math.round(document.querySelector('${selector}').getBoundingClientRect().width)`) as Promise<number>
+  /** Presses on the line and lets go at `x`, which may be off the window. */
+  const dragTo = async (x: number) => {
+    const at = await js(`(r => ({ x: r.x, y: r.y + r.height / 2 }))(document.querySelector('.divide').getBoundingClientRect())`)
+    const mouse = (type: string, to: number) => cdp('Input.dispatchMouseEvent', { type, x: to, y: at.y, button: 'left', buttons: 1, clickCount: 1 })
+    await mouse('mousePressed', at.x)
+    // In steps, as a hand moves: one jump selects nothing even where a drag would.
+    for (let i = 1; i <= 8; i++) await mouse('mouseMoved', at.x + (x - at.x) * i / 8)
+    await mouse('mouseReleased', x)
+  }
+  const reopen = async (width: number) => {
+    await size(width)
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await until(`!!${panel}`)
+  }
+
+  // Guards: a drag that moves one side only, selects the chat's words, or is forgotten on reload. The reflow check needs the chat's
+  // long history, which the specs above send.
+  test('dragging the line sizes both sides and is remembered; a double click and the keys work too', async () => {
+    await reopen(1400)
+    const design = await wide('.work'), chat0 = await wide('.chat')
+    await dragTo(700)
+    expect(await wide('.work')).toBe(700)
+    expect(await wide('.chat')).toBeLessThan(chat0)
+    expect(await js(`String(getSelection())`)).toBe('')
+    // A chat at its newest message stays there as it narrows.
+    await until(`${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight < 40`)
+    await js(`location.reload()`)
+    await until(`!!document.querySelector('.work') && !!document.querySelector('.divide')`)
+    expect(await wide('.work')).toBe(700)
+    await js(`document.querySelector('.divide').focus()`)
+    await press('ArrowLeft', 37)
+    await until(`document.querySelector('.divide').getAttribute('aria-valuenow') === '724'`)
+    await press('ArrowRight', 39)
+    await press('ArrowRight', 39)
+    await until(`document.querySelector('.divide').getAttribute('aria-valuenow') === '676'`)
+    await press('Enter', 13)
+    await until(`Math.round(${panel}.getBoundingClientRect().width) === ${design}`)
+    await dragTo(800)
+    for (const type of ['mousePressed', 'mouseReleased', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: 800, y: 300, button: 'left', clickCount: 2 })
+    await until(`Math.round(${panel}.getBoundingClientRect().width) === ${design}`)
+  }, 30_000)
+
+  // Guards: a width saved on a big window squeezing either side on a small one, or the small one overwriting it.
+  test('holds both sides to their smallest when the window shrinks, keeping what was saved', async () => {
+    await reopen(1500)
+    await dragTo(400)
+    const saved = await wide('.work')
+    await size(960)
+    await until(`document.querySelector('.chat').getBoundingClientRect().width >= 319.5`)
+    expect(await wide('.work')).toBeGreaterThanOrEqual(300)
+    // Asking for wider where there is no room changes nothing, the saved width included.
+    await js(`document.querySelector('.divide').focus()`)
+    await press('ArrowLeft', 37)
+    await size(1500)
+    await until(`Math.round(${panel}.getBoundingClientRect().width) === ${saved}`)
+    // Past the panel's smallest but short of closing, it stops there.
+    await dragTo(1500 - 250)
+    expect(await wide('.work')).toBe(300)
+  }, 30_000)
+
+  // Guards: a panel closed by dragging reopening at its smallest, and a line left on a phone.
+  test('closes when dragged past the edge, reopens at the last width, and has no line on a phone', async () => {
+    await reopen(1400)
+    await dragTo(900)
+    await dragTo(1600)
+    await until(`!${panel}`)
+    await click('.ico.flip')
+    await until(`!!${panel}`)
+    expect(await wide('.work')).toBe(500)
+    await size(390, true)
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await click('.ico.flip')
+    await until(`!!${panel}`)
+    expect([await js(`!!document.querySelector('.divide')`), await wide('.work')]).toEqual([false, 390])
+    await js(`localStorage.clear()`)
+    await size(1100)
+  }, 30_000)
+
   const hit = async (key: string, modifiers = 0) => {
     const k = { key, modifiers, windowsVirtualKeyCode: ({ Enter: 13, Tab: 9, ArrowDown: 40, Escape: 27 } as Record<string, number>)[key] ?? key.toUpperCase().charCodeAt(0) }
     await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...(key.length === 1 && !modifiers && { text: key }), ...k })
