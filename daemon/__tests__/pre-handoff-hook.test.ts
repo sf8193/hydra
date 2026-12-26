@@ -98,19 +98,34 @@ test('a hook that cannot start logs one fail-open line with no exit code', async
 })
 
 test('the daemon keeps running while a hook runs', async () => {
-  writeHook('sleep 0.35\nexit 0')
-  const start = Date.now()
-  let tickedAfter = Infinity
-  setTimeout(() => { tickedAfter = Date.now() - start }, 50)
-  expect(await runPreHandoffHook(info, letter)).toEqual({ ok: true })
-  expect(tickedAfter).toBeLessThan(250)  // a blocking run would hold the timer until the hook's 350ms sleep ends
+  // The hook cannot exit until the daemon's own timer fires and writes `go`, proving async execution by order instead of milliseconds.
+  // Checking -d "${dir}" ensures a still-running hook stops if afterEach deletes the directory.
+  const release = join(dir, 'go')
+  writeHook(`while [ -d "${dir}" ] && [ ! -f "${release}" ]; do sleep 0.02; done\nexit 0`)
+  let ticked = false
+  const timer = setTimeout(() => { ticked = true; writeFileSync(release, '1') }, 50)
+  try {
+    expect(await runPreHandoffHook(info, letter, PRE_HANDOFF_HOOK_PATH, 2000)).toEqual({ ok: true })
+    expect(ticked).toBe(true)
+    expect(stderr.some(l => l.includes('pass, exit 0'))).toBe(true)
+  } finally {
+    clearTimeout(timer)
+    writeFileSync(release, '1')
+  }
 })
 
 test('a background child holding stdout open does not delay the verdict', async () => {
-  writeHook('sleep 2 &\necho not ready\nexit 1')
-  const t = Date.now()
-  expect(await runPreHandoffHook(info, letter)).toEqual({ ok: false, output: 'not ready' })
-  expect(Date.now() - t).toBeLessThan(1200)
+  // The background child holds stdout open for 30 s, so waiting for EOF hits the 3 s timeout and fails open instead of returning the refusal.
+  const pidFile = join(dir, 'child-pid')
+  writeHook(`sleep 30 &\necho $! > "${pidFile}"\necho not ready\nexit 1`)
+  try {
+    expect(await runPreHandoffHook(info, letter, PRE_HANDOFF_HOOK_PATH, 3000)).toEqual({ ok: false, output: 'not ready' })
+  } finally {
+    try {
+      const pid = Number(readFileSync(pidFile, 'utf8').trim())
+      if (pid > 0) process.kill(pid, 'SIGKILL')
+    } catch {}
+  }
 })
 
 test('non-executable hook: treated as no hook, with a warning', async () => {
