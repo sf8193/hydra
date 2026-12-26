@@ -17,28 +17,28 @@ export type RemoteDoor = { port: number; login: () => string | undefined; device
  * Why the door a request came in by does not take it, or undefined. The door decides what a request is, never what it says of itself:
  * another device can send any Host.
  */
-async function notHere(req: Request, remote: RemoteDoor | undefined): Promise<string | undefined> {
+async function notHere(req: Request, door: RemoteDoor | undefined): Promise<string | undefined> {
   const host = (req.headers.get('host') ?? '').toLowerCase()
   const name = host.replace(/:\d+$/, ''), wrong = `host "${host}" is not this machine`
-  if (!remote) {
+  if (!door) {
     // Serve adds these to all it forwards, so one pointed here by mistake gets nothing in, whatever Host it carries.
     if ([...req.headers.keys()].some(k => k === 'x-forwarded-for' || k.startsWith('tailscale-'))) return 'this was forwarded from another device'
     // A hostile page can point its own name at 127.0.0.1; the Host it then sends is still its own.
     return name === 'localhost' || name === '127.0.0.1' ? undefined : wrong
   }
-  const machine = await remote.machine()
+  const machine = await door.machine()
   if (!machine) return 'tailscale has not said what this machine is called'
   if (name !== machine) return wrong
-  return mayEnter(req, remote)
+  return mayEnter(req, door)
 }
 
-/** Whether the operator's login and a listed device sent it; asked again for a stream that is still open. */
-function mayEnter(req: Request, remote: RemoteDoor): string | undefined {
+/** Why it is not from the operator's login on a listed device, or undefined; asked again for a stream that is still open. */
+function mayEnter(req: Request, door: RemoteDoor): string | undefined {
   // Serve sets both itself, replacing what a client sent; a tagged device gets no login.
-  const login = remote.login()?.toLowerCase()
+  const login = door.login()?.toLowerCase()
   if (!login || req.headers.get('tailscale-user-login')?.toLowerCase() !== login) return 'this hydra is not yours'
   // A second address in the header matches no listed one.
-  return remote.devices().includes(req.headers.get('x-forwarded-for') ?? '') ? undefined : 'this device is not on the list'
+  return door.devices().includes(req.headers.get('x-forwarded-for') ?? '') ? undefined : 'this device is not on the list'
 }
 
 /** Drops the page and what it read, of the other hydras it shows too, which a device off the list must not open again. What it never sent stays: those are the operator's words. */
@@ -72,23 +72,23 @@ function crossSite(req: Request, page?: string): string | undefined {
   return undefined
 }
 
-/** Who was let in. */
-export type Visitor = {
-  /** The device a request from the network came from; undefined on the operator's own machine. */
-  device?: string
+/** Who was let in: the operator's own machine, of which there is nothing to say, or a device on the network. */
+export type Visitor = { device?: undefined; from?: undefined; mayStay?: undefined } | {
+  device: string
   /** The listed page of another hydra it came from. */
   from?: string
-  /** Whether it would still be let in: asked again for a stream that stays open. Absent on the operator's own machine. */
-  mayStay?: () => boolean
+  /** Whether it would still be let in: asked again for a stream that stays open. */
+  mayStay: () => boolean
 }
 
 /** Answers the request with `inside` when it may come in, else says why not. `door`: undefined for the operator's own machine. */
 export async function throughDoor(req: Request, door: RemoteDoor | undefined, inside: (who: Visitor) => Promise<Response>): Promise<Response> {
   const from = otherPage(req, door)
-  const res = await refusal(req, door, from) ?? await inside({ from, ...(door && {
+  const res = await refusal(req, door, from) ?? await inside(door ? {
     device: req.headers.get('x-forwarded-for')!,
+    from,
     mayStay: () => mayEnter(req, door) === undefined && (!from || otherPage(req, door) !== undefined),
-  }) })
+  } : {})
   // Another hydra's page may read what it is told, a refusal too: it tells one that will not have this device from one that is asleep.
   if (from) { res.headers.set('access-control-allow-origin', from); res.headers.append('vary', 'origin') }
   return res
@@ -96,7 +96,7 @@ export async function throughDoor(req: Request, door: RemoteDoor | undefined, in
 
 /** What one who may not come in is told, or what the door answers by itself; undefined lets the request in. */
 async function refusal(req: Request, door: RemoteDoor | undefined, from: string | undefined): Promise<Response | undefined> {
-  // No refusal of the device, so it says nothing: the page holds what it has and tries again.
+  // Not a refusal of the device, so no `off`: the page keeps what it has and tries again.
   if (door && !await door.machine()) return new Response('tailscale has not said what this machine is called', { status: 503 })
   const stranger = await notHere(req, door)
   if (stranger && door) {

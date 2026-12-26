@@ -314,7 +314,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port,
-    // As the real door does (app/web-server.ts), but by origin alone.
+    // As the real door does (app/web-door.ts), but by origin alone.
     async fetch(req, server) {
       const page = pages().find(p => p === req.headers.get('origin'))
       if (asleep) await asleep

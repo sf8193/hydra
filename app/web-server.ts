@@ -163,10 +163,12 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   page.setChatReader(chatIn)
   const starts = oncePerKey<Awaited<ReturnType<typeof deps.spawn>>>(started => 'error' in started)
 
-  async function answer(req: Request, { device, from, mayStay }: Visitor): Promise<Response> {
+  async function answer(req: Request, who: Visitor): Promise<Response> {
+    const { device, from } = who
     const html = device === undefined ? served.local : served.remote
-    const route = `${req.method} ${URL.parse(req.url)?.pathname ?? ''}`   // a bad port in the Host leaves no URL
-    if (device !== undefined) pages.noteAsked(device, req)
+    const url = URL.parse(req.url)   // a bad port in the Host leaves none
+    const route = `${req.method} ${url?.pathname ?? ''}`
+    if (device !== undefined && url) pages.noteAsked(device, req.method, url)
     if (route === 'GET /api/here') return Response.json({})
     // Only a file may be larger; a body that does not say its size is not read.
     if (req.method !== 'GET' && !uploadTo(req) && !(Number(req.headers.get('content-length') ?? NaN) <= MAX_BODY_BYTES)) return refuse(413, 'it is too long')
@@ -177,7 +179,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /icon.png') return new Response(Bun.file(ICON))
     if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' } })
     if (route === 'GET /api/board') return Response.json({ ...await deps.board(), page: markOf(html) })
-    if (route === 'GET /api/events') return pages.open({ device, mayStay })
+    if (route === 'GET /api/events') return pages.open(who)
     if (route === 'GET /api/push') return alerts ? Response.json({ key: alerts.publicKey }) : refuse(404, 'no alerts here')
     if (route === 'POST /api/push') {
       // The device's own address comes with the request, so only one from another device can ask.
