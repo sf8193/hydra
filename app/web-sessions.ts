@@ -72,7 +72,8 @@ export function noteConversations(): void {
 }
 
 /**
- * The chats whose session has ended a turn since the last call with this `seen`. The first sight of a session only notes it. A turn's
+ * The chats whose session has ended a turn since the last call with this `seen`. The first sight of a session only notes where it is, a first turn
+ * still under way too, so that turn's end is told. A turn's
  * last words are in its log and in no send, so a page has to read again to have them.
  */
 export function endedTurns(seen: Map<string, number>): string[] {
@@ -82,8 +83,11 @@ export function endedTurns(seen: Map<string, number>): string[] {
   ]
   return running.flatMap(({ key, engine, tmuxName, thread }) => {
     const at = resolveEngine(engine).turnEndedAt?.({ tmuxName })
-    if (at === undefined) return []
     const before = seen.get(key)
+    if (at === undefined) {
+      if (before === undefined) seen.set(key, 0)
+      return []
+    }
     seen.set(key, at)
     return before === undefined || before === at ? [] : [thread]
   })

@@ -266,6 +266,12 @@ test('a chat is told to read again when its session ends a turn', () => {
     now('idle', 3)
     expect(endedTurns(seen)).toEqual([DEFAULT_SESSION_CHANNEL])
     expect(endedTurns(seen)).toEqual([])
+    // First seen in its first turn, whose work would otherwise read as running until the next one ends.
+    const fresh = new Map<string, number>()
+    now('busy', 4)
+    expect(endedTurns(fresh)).toEqual([])
+    now('idle', 5)
+    expect(endedTurns(fresh)).toEqual([DEFAULT_SESSION_CHANNEL])
   } finally { rmSync(file, { force: true }) }
 })
 

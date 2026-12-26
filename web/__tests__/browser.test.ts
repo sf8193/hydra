@@ -919,20 +919,27 @@ describe.skipIf(!chrome)('the page in a browser', () => {
   // Guards: a working session's line appearing only when its turn ends, and a hidden or idle page reading for ever.
   test('reads a working chat again while it is seen, and no other', async () => {
     const read = (name: string) => fake.reads.filter(p => p === `/api/chats/web-${name}`).length
+    // The page's 15 s between reads, as 1.5 s.
+    await cdp('Page.enable')
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = setInterval; window.setInterval = (fn, ms) => real(fn, ms === 15000 ? 1500 : ms) }` })
+    await make('ask?id=otter&text=Which+one&since=5')
+    await fresh('#/home')
+    await until(`!!document.querySelector('.item')`)
+    await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
     await chat('pixel')
-    await Bun.sleep(500)
+    await Bun.sleep(300)
     let n = read('pixel')
-    await Bun.sleep(15_500)
+    await Bun.sleep(1700)
     expect(read('pixel')).toBe(n + 1)
     await hide(true)
     n = read('pixel')
-    await Bun.sleep(15_500)
+    await Bun.sleep(1700)
     expect(read('pixel')).toBe(n)
     await hide(false)
     await chat('otter')   // waiting on the operator, not working
-    await Bun.sleep(500)
+    await Bun.sleep(300)
     n = read('otter')
-    await Bun.sleep(15_500)
+    await Bun.sleep(1700)
     expect(read('otter')).toBe(n)
-  }, 70_000)
+  }, 20_000)
 })
