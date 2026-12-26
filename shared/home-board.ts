@@ -499,7 +499,7 @@ export type BoardSession = {
   age: string
   /** The status the button shows, whether pressing it acts, and where it links when it does not. */
   status: { state: HomeStatus; actionable: boolean; url: string }
-  progress?: BoardProgress
+  progress?: BoardProgress; /** Its checklist, "3 of 6", and when it was sent (ms): the web page's board alone. */ plan?: { count: string; at: number }
   /** Shown when there is no progress. */
   links: BoardLink[]
   /** Whether it holds a need on the operator (needsOf): decided once on the row, read by what may fold and what sits outside a tree_root. */

@@ -110,3 +110,21 @@ test('pushChangedToolSurfaces pushes tools_update to main when legibility_gate t
     spy.mockRestore()
   }
 })
+
+// Guards: every session on Discord or Slack paying for a checklist nothing draws there.
+test('only where hydra draws the chats does a thread\'s own session get a checklist in its progress', () => {
+  mk('g-owner', 'thread_owner'); mk('g-guest', 'thread_guest')
+  const list = (id: string) => JSON.stringify(getToolsForSession(id))
+  try {
+    const [owner, guest] = [list('g-owner'), list('g-guest')]
+    expect(owner).not.toContain('plan":{"type":"array"')
+    discord.drawsChats = true
+    expect(list('g-owner')).toContain('plan":{"type":"array"')
+    expect(list('g-guest')).not.toContain('plan":{"type":"array"')
+    delete discord.drawsChats
+    expect([list('g-owner'), list('g-guest')]).toEqual([owner, guest])
+  } finally {
+    delete discord.drawsChats
+    for (const id of ['g-owner', 'g-guest']) registry.delete(id)
+  }
+})

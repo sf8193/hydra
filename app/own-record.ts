@@ -26,6 +26,6 @@ export function setProgress(callerSessionId: string | undefined, { progress }: T
   if (r.kind === 'keep') throw new Error('progress not changed: null keeps what you last said; send { in_flight, next, needs_you, holder } to change it')
   refreshDashboard()
   // A refused overview is an error, not a note: the call did not do what was asked, and an error is what a caller (the model, or `hydra progress`'s exit code) reads as one.
-  if (r.refused) throw new Error(refusalLead(r))
+  if (r.refused) throw new Error(`${refusalLead(r)}${r.note ? `\n${r.note}` : ''}`)
   return `progress set, nothing posted${r.note ? `\n${r.note}` : ''}`
 }

@@ -22,7 +22,7 @@ import type { SessionType } from '../../shared/constants.js'
 import { ownsLineage, spawnIntoRefusal } from '../../sessions/lineage.js'
 import { notePendingReply, noteReportOwed } from '../reply-guard.js'
 import { transport } from '../../sessions/bridge-transport.js'
-import { canAskPredecessor, pushToolSurface } from '../../sessions/tool-surface.js'
+import { canAskPredecessor, pushChangedToolSurfaces, pushToolSurface } from '../../sessions/tool-surface.js'
 import { startPhaseBudget } from '../../sessions/phase-budget.js'
 import { resumeIdleLimit } from '../../sessions/idle-limit.js'
 import type { SessionLabel } from '../../shared/constants.js'
@@ -32,6 +32,7 @@ import type { EngineAdapter, LaunchResult, ProviderId, ResumeContinuation } from
 import { resumeHomeOwner } from '../../engines/codex-engine-adapter.js'
 import { buildForkPrompt, buildHandoffPrompt, buildResurrectPrompt, buildSpawnPrompt, buildResumedNotice, withDoneNotice } from '../../shared/prompts/session.js'
 import { withHoldsNotice } from '../../shared/holds.js'
+import { withPlanNotice } from '../../shared/plan.js'
 import { hydraPrompt } from '../../shared/prompts/request.js'
 import { emojiOf, emojiOfName, refreshSessionVisual } from '../../sessions/anchor-state.js'
 import { createWorktree, real } from '../../infra/worktree-manager.js'
@@ -371,6 +372,11 @@ export async function resolveOrCreateThread(
   }
 }
 
+/** Sitting in the thread again (resume, respawn, revive, handoff) continues its session, as does a spawn into it by the owner of
+ *  its lineage (who could destroy it anyway); a spawn into it by anyone else (main, the operator) does not. */
+export const continuesThread = (opts: SpawnOpts | undefined, thread: Pick<ResolvedThread, 'ownerSpawnsInto' | 'rehomedFrom'>): boolean =>
+  (!!opts?.existingThreadId && !thread.rehomedFrom) || thread.ownerSpawnsInto
+
 export type RestrictedPolicy = Extract<LaunchPolicy, { restricted: true }>
 export type WriteConfinedPolicy = LaunchPolicy & { canOnlyWriteTo: NonNullable<LaunchPolicy['canOnlyWriteTo']> }
 
@@ -558,6 +564,7 @@ export function buildInitialPrompt(params: {
   isFork: boolean
   isResurrect: boolean
   isResume: boolean
+  continuesThread?: boolean
   sessionType?: SessionType
   opts: SpawnOpts | undefined
 }): { prompt: string; armFirstReply: boolean } {
@@ -588,6 +595,8 @@ export function buildInitialPrompt(params: {
   if (opts?.promptPrefix) {
     prompt = `${opts.promptPrefix}\n\n${prompt}`
   }
+  // A start that goes on with the thread's work and carries no conversation: a handoff, a respawn. A guest's is not the thread's.
+  if (params.continuesThread && !isResume && !isFork && drawsChats()) prompt = withPlanNotice(prompt, threadRegistry.get(threadId)?.plan)
   return { prompt: hydraPrompt(withHoldsNotice(withDoneNotice(prompt, opts?.ephemeral), ownerHoldsOf({ sessionType: sessionType ?? 'thread_owner', threadId }))), armFirstReply }
 }
 
@@ -676,12 +685,13 @@ export function recordAndAnnounceSpawn(params: {
   opts: SpawnOpts | undefined
 }): void {
   const { sessionId, tmuxName, topic, engine, adapter, launched, url, sessionLabel, phaseBudgetMs, originType, originFrom, isJoin, armFirstReply, thread, carry, policy, kickoffHash, opts } = params
-  const { threadId, anchorMessageId, anchorChannelId, parentChannelId, hydraMadeThread, ownerSpawnsInto, rehomedFrom, respawnCount, chatId } = thread
+  const { threadId, anchorMessageId, anchorChannelId, parentChannelId, hydraMadeThread, rehomedFrom, respawnCount, chatId } = thread
 
   if (phaseBudgetMs) startPhaseBudget(sessionId)
   if (opts?.ephemeral) resumeIdleLimit(sessionId)
-  // A bridge that registered before the record existed was given the tools of a session without a predecessor.
+  // A bridge that registered before the record existed was given the tools of an unknown session: no predecessor, no checklist.
   if (carry.predecessor && adapter.channel === 'bridge') pushToolSurface(sessionId)
+  else if (adapter.channel === 'bridge') pushChangedToolSurfaces()
   // Thread ownership: setThread claims the thread for message routing. Only the
   // thread OWNER calls setThread — join members (protocol critics, guest agents)
   // use addMember and must never touch the mapping, or they'd hijack routing.
@@ -741,9 +751,7 @@ export function recordAndAnnounceSpawn(params: {
       ...(carry.conversation && { conversation: carry.conversation }),
       ...(hydraMadeThread && { hydraMade: true }),
       ...(spawnerThread && { spawnerThreadId: spawnerThread }),
-      // Sitting in the thread again (resume, respawn, revive, handoff) continues its session, as does a spawn into it by the owner of
-      // its lineage (who could destroy it anyway); a spawn into it by anyone else (main, the operator) does not.
-      continuesThread: (!!opts?.existingThreadId && !rehomedFrom) || ownerSpawnsInto,
+      continuesThread: continuesThread(opts, thread),
     })
     if (rehomedFrom) threadRegistry.markEndSeen(rehomedFrom)   // its successor sits in another thread, so no newer entry there takes its crash off the board
   }

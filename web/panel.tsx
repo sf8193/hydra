@@ -56,7 +56,7 @@ function Summary({ path, name, handOff, board, kids, open }: { path: string; nam
   return <div class="wgrid">
     {error && <p class="sum mute" role="status">{noSession(error) ? GONE : `Not updating: ${error.message}`}</p>}
     {panel && <>
-      <section class="sum"><Steps panel={panel} /><dl>
+      <section class="sum">{panel.plan ? <Checklist plan={panel.plan} past={panel.steps} next={panel.next} /> : <Steps panel={panel} />}<dl>
         <div><dt>Started</dt><dd>{since(panel.startedAt)}</dd></div>
         {panel.memory !== undefined && <Memory percent={panel.memory} name={name} handOff={handOff} />}
       </dl></section>
@@ -94,8 +94,22 @@ function Memory({ percent, name, handOff }: { percent: number; name: string; han
   </dd></div>
 }
 
+/** The session's checklist, over what it has worked on. */
+function Checklist({ plan: { steps, count, at }, past, next }: { plan: NonNullable<PanelResponse['plan']>; past: PanelResponse['steps']; next: PanelResponse['next'] }) {
+  return <>
+    <h2>{count} <span class="mute sm">{since(at)}</span></h2>
+    <ol aria-label="Checklist">
+      {steps.map(s => <li class={s.state === 'left' ? 'later' : s.state} aria-current={s.state === 'now' ? 'step' : undefined}><span>{s.step}</span><span class="vh">{s.state}</span></li>)}
+    </ol>
+    {/* Apart from the list, or it reads as one more step; under a finished list only a wait on the operator says anything. */}
+    {next && (next.holder === 'you' || steps.some(s => s.state !== 'done')) && <p class="sm">{next.holder === 'you' ? 'Waiting for you' : typeof next.holder === 'object' ? `Waiting for ${next.holder.external}` : 'Next'}: {next.text}</p>}
+    {/* Under a finished list what it is on now is new work, so it is not folded away. */}
+    {past.length > 0 && <details open={steps.every(s => s.state === 'done')}><summary class="sm mute">Earlier</summary><Steps panel={{ steps: past }} /></details>}
+  </>
+}
+
 /** What it has worked on, and what it said comes next. */
-function Steps({ panel: { steps, next } }: { panel: PanelResponse }) {
+function Steps({ panel: { steps, next } }: { panel: Pick<PanelResponse, 'steps' | 'next'> }) {
   const [all, setAll] = useState(false)
   const earlier = steps.length - STEPS
   const waits = next?.holder === 'you'
