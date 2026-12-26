@@ -10,7 +10,7 @@ The states a decision moves through: [decision-states.mmd](../diagrams/decision-
 
 A session calls the `decision` tool with a question, 2 to 4 options and its **pick**: its guess at what the operator would choose.
 
-The web app draws an open card from `decisions.jsonl` as buttons under what the session needs; a tap can be undone for 5 seconds. It shows no why row.
+The web app draws an open card from `decisions.jsonl` as buttons under what the session needs; a tap can be undone for 3 seconds, and on a desk the letters a to d tap the oldest open card. It shows no why row.
 
 - **The card.** The question in bold, its context as one bullet per line, and, as the green button, the session's pick. Each option is its button's whole label: one longer than the gateway's limit is refused, never cut. A card is one message; one too long to leave room for how it ends is refused. An expiry shows in the reader's own time, with how long until it where the gateway draws that live.
 - **The answer.** The operator's tap on an option answers it. A typed reply is recorded by the thread's session with `answer_decision`, by the message's id: hydra reads that message itself and checks the operator wrote it, after the card was posted and before its expiry. `none` records a reply that rejects every option. Hydra says what it recorded back in the thread ("Recorded: B · option"), so the operator can correct a misreading; the counts trust the session's reading until they do. When the operator answers again, the answer they gave last counts.

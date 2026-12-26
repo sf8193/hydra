@@ -1,5 +1,11 @@
 /* A card's context keeps its lines. */
 .card p{white-space:pre-line}
+/* The wait before a tap goes, and the letter that taps. */
+.left{flex:0 0 100%;height:2px;background:var(--text-muted);transform-origin:left;animation:left linear forwards}
+@keyframes left{to{transform:scaleX(0)}}
+@media(prefers-reduced-motion:reduce){.left{display:none}}
+.card kbd{display:none;font:inherit;opacity:.65;margin-right:8px}
+@media(hover:hover){.card kbd{display:inline}}
 /* The Decisions tab: what the shared .split, .call and .rule rules leave out. */
 .call .said{display:flex;flex-direction:column;overflow-wrap:anywhere}
 .call .q,.call b{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}

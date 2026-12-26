@@ -47,7 +47,7 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     await js(`${button('Wait until Monday')}.click()`)
     await until(button('Undo'))
     await js(`${button('Undo')}.click()`)
-    await Bun.sleep(5500)
+    await Bun.sleep(3500)
     expect(fake.acts).toEqual([])
   }, 20_000)
   // Guards against a tap waiting in a pocketed phone until the app is next opened.
@@ -68,4 +68,19 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     for (let i = 0; i < 300 && fake.acts.length < 2; i++) await Bun.sleep(50)
     expect(fake.acts).toEqual([fake.acts[0]!, fake.acts[0]!])
   }, 30_000)
+  // Guards against a letter typed in the message box, or a second press, answering a question.
+  test('a letter answers the card on screen, never while typing', async () => {
+    fake.acts.length = 0
+    await ask()
+    const press = async (key: string) => { for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key, code: `Key${key.toUpperCase()}`, ...(type === 'keyDown' && { text: key }) }) }
+    await js(`document.querySelector('textarea').focus()`)
+    await press('b')
+    expect(await js(`!!${button('Undo')}`)).toBe(false)
+    await js(`document.querySelector('textarea').blur()`)
+    await press('b')
+    await until(button('Undo'))
+    await press('a')
+    await Bun.sleep(3500)
+    expect(fake.acts.map(a => a.split(' ')[1])).toEqual(['b'])
+  }, 20_000)
 })

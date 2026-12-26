@@ -443,8 +443,8 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   }
   const asked = (w: Waiting) => w.answers
   /** The buttons under a chat's question: its decision cards, and the PRs it asks to merge. */
-  const cardsOf = (to: string, asks: string[]) => data && <>
-    {data.cards?.[to] && <Cards asks={asks} cards={data.cards[to]} outbox={outbox} tap={(label, act) => tap(to, label, act)} />}
+  const cardsOf = (to: string, asks: string[], letters: boolean) => data && <>
+    {data.cards?.[to] && <Cards asks={asks} cards={data.cards[to]} outbox={outbox} keys={letters ? to : undefined} tap={(label, act) => tap(to, label, act)} />}
     <Merges thread={to} board={data} outbox={outbox} tap={(label, act) => tap(to, label, act)} />
   </>
   const controls = (w: Waiting) => {
@@ -452,7 +452,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     return <>
       {fix && <Restart fix={fix} />}
       {to && data!.own.includes(w.id) && <>
-        {cardsOf(to, w.asks)}
+        {cardsOf(to, w.asks, 'turn' in route)}
         <Held thread={to} outbox={outbox} undo={dismiss} />
         <Reply key={to} name={w.name} draft={drafts[to] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [to]: text }))}
           send={text => send(to, text, { asks: asked(w) })} last={outbox.findLast(o => o.thread === to && sameAsks(o, asked(w)))} />
@@ -509,7 +509,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
             question={<>
               <div class="tapped"><Held thread={thread} outbox={outbox} undo={dismiss} chat /></div>
               {(questions.length > 0 || data?.cards?.[thread]) && <Question key={questions.join('\n')} asks={questions} stuck={here.some(w => w.mark === 'stuck')} fix={here.filter(w => w.id === 'main').map(restart)[0]}>
-                {cardsOf(thread, questions)}
+                {cardsOf(thread, questions, true)}
               </Question>}
             </>}
             draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={(text, files) => send(thread, text, { asks: questions.length ? here.flatMap(asked) : undefined, files })} retry={post} dismiss={dismiss} />
