@@ -12,4 +12,6 @@ export type ChatMessage = {
   unsent?: true
   /** Said after the session's reply, as the turn ended: status, not an answer. Only the newest in a chat is kept. */
   latest?: true
+  /** A command typed to hydra, which answers it itself: no session is waited for. */
+  command?: true
 }

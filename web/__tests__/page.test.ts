@@ -12,7 +12,7 @@ import { PrLinks } from '../links.js'
 import { chatRefs } from '../chatrefs.js'
 import { markdown } from '../markdown.js'
 import { firstNew } from '../seen.js'
-import { apply, finishLoad, kept, settle, startLoad, timeline, unshown } from '../store.js'
+import { apply, finishLoad, kept, settle, startLoad, timeline, unshown, lastSaid } from '../store.js'
 import { rows, waiting } from '../tree.js'
 // @ts-expect-error the two checks are plain scripts that also run under node
 import { check } from '../style/check-theme.mjs'
@@ -68,6 +68,25 @@ describe('page', () => {
   it('stops showing a send once the chat holds its id', () => {
     const out = [{ key: 'k', thread: 't', text: 'x', state: 'sent' as const, id: '7' }]
     expect([unshown(out, 't', []).length, unshown(out, 't', [msg('7', '1')]).length, unshown(out, 'u', []).length]).toEqual([1, 0, 0])
+  })
+
+  // Guards: "Kill", "Sent" for good under a chat once a restart has made hydra forget it.
+  it('drops a sent message that a read begun after it does not have', () => {
+    const sent = { key: 'k', thread: 't', text: 'kill', state: 'sent' as const, id: '7' }
+    expect(settle([sent], [], new Set(['k']))).toEqual([])
+  })
+
+  // Guards: a real message vanishing: one not yet marked sent when the read began, one not sent, and one only a log still holds.
+  it('keeps what a read cannot speak for', () => {
+    const out = (['held', 'sending', 'waiting', 'failed', 'unsure', 'sent'] as const).map(state => ({ key: state, thread: 't', text: 'x', state, id: state === 'sent' ? '7' : undefined }))
+    expect(settle(out.slice(0, 5), [], new Set())).toEqual(out.slice(0, 5))
+    expect(settle([out[5]!], [], new Set())).toEqual([out[5]!])
+    expect(settle([out[5]!], [msg('7', '1')], new Set(['sent']))).toEqual([out[5]!])
+  })
+
+  // Guards: "is on it" spinning under a command hydra has already answered.
+  it('waits for no session on a command', () => {
+    expect(lastSaid([msg('1', '1'), { ...msg('2', '2'), command: true }])?.id).toBe('1')
   })
 
   // Guards: an old status line staying under the session's newer words.

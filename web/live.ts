@@ -25,8 +25,8 @@ const REREAD_MS = 15_000
 /** How often a time that has come is looked for. */
 const RECHECK_MS = 15_000
 
-/** `shown`: this hydra is the one on screen. `thread`: the chat on screen. `heard`: told all that hydra says. */
-export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined, heard: (what: Heard) => void) {
+/** `shown`: this hydra is the one on screen. `thread`: the chat on screen. `heard`: told all that hydra says. `sentIn`: see useOutbox. */
+export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined, heard: (what: Heard) => void, sentIn: (thread: string) => ReadonlySet<string>) {
   const { call } = hydra
   /** The board kept from last time, until hydra answers. `at`: when what is shown was read. */
   const [saved] = useState(() => savedBoard(hydra))
@@ -89,11 +89,12 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     setFailedChat(undefined)
     setChats(all => ({ ...all, [id]: startLoad(all[id]) }))
     const read = chatReads.current[id] = (chatReads.current[id] ?? 0) + 1
+    const sent = sentIn(id)
     call<ChatResponse>(chatPath(id)).then(
       res => {
         if (chatReads.current[id] !== read) return
         setChats(all => ({ ...all, [id]: finishLoad(all[id]!, res) }))
-        heard({ messages: res.messages })
+        heard({ messages: res.messages, sent })
       },
       () => { if (chatReads.current[id] === read) setFailedChat(id) })
   }

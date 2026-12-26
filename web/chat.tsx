@@ -10,7 +10,7 @@ import { elsewhere, NO_REFS, type ChatRefs } from './chatrefs.js'
 import { Copy } from './copy.js'
 import { markdown } from './markdown.js'
 import { useNewLine } from './seen.js'
-import { timeline, unshown, type Chat, type Entry, type Outgoing } from './store.js'
+import { lastSaid, timeline, unshown, type Chat, type Entry, type Outgoing } from './store.js'
 import { Work } from './work.js'
 
 /** On a phone Return is a new line and the button sends: iOS holds Shift by itself where a sentence starts, so Return would do either. */
@@ -94,7 +94,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   const line = useNewLine(thread, chat, covered)
   const sending = unshown(outbox, thread, entries)
   /** The operator spoke last and nothing has answered: the seconds before a session's first words, which would otherwise look like nothing happening. */
-  const newest = entries.at(-1)
+  const newest = lastSaid(entries)
   const waits = !chat?.ended && !sending.some(o => o.state === 'failed' || o.state === 'unsure') && (sending.some(o => o.state !== 'waiting') || (!!newest && 'from' in newest && newest.from.who === 'operator'))
   /** The stretch under way, when the log says there is one. */
   const running = chat?.activity.findLast(a => a.running)
