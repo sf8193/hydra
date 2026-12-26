@@ -212,7 +212,9 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
       if (!log.current || !dock.current) return
       log.current.style.setProperty('--_dock', `${dock.current.offsetHeight}px`)
       // Short of the log's scrollbar, so its thumb can be dragged to the end.
-      dock.current.style.right = `${log.current.offsetWidth - log.current.clientWidth}px`
+      const bar = log.current.offsetWidth - log.current.clientWidth
+      dock.current.style.right = `${bar}px`
+      log.current.parentElement!.style.setProperty('--_sb', `${bar}px`)
       if (atEnd.current) follow()
       // A shorter log or floating box can leave a reader near enough the end, and no scroll says so.
       else here(log.current)

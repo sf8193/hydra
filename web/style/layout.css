@@ -52,7 +52,6 @@
 .ttl{flex:1 1 240px;display:flex;flex-wrap:wrap;gap:2px 12px;align-items:center}.ttl h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cols{flex:1;display:flex;min-height:0}
 .chat{flex:1 1 400px;display:flex;flex-direction:column}
-.chat.solo{flex:0 1 800px;margin:0 auto}
 .app .send{flex:none;display:flex;align-items:flex-end;gap:6px;margin:4px 28px 18px;padding:6px 8px}
 .send .clip{margin-bottom:2px}
 /* From the second line on the words take the whole width, over + and Send. */
@@ -194,7 +193,7 @@ html,body{overscroll-behavior-x:none}
 .hr{display:contents}.ttl{grid-area:title;gap:2px 8px;flex-wrap:nowrap}
 .back,.bar .lead{grid-area:back}
 .bar h1{--_title:1.1}
-.now-at{flex:none}.sess:not(.paneled) .now-at>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.now-at{flex:none}.app .now-at[data-idle]{display:none}.sess:not(.paneled) .now-at>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .hr>.next,.kin{display:none}
 .star{grid-area:star}.flip{grid-area:panel}.more{grid-area:more}
 
