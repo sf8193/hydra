@@ -694,12 +694,11 @@ export function buildDaemonEnvs(cfg: HydraConfig, bun: { path: string; fallback?
 // The pinned bun
 // ---------------------------------------------------------------------------
 
+/** PATH with `bun`'s directory first. Each directory once: a restart asked for in chat passes the daemon's own PATH on, and `bun run` adds to it at every start. */
 export function pathWithBun(bun: string): string {
   const path = process.env.PATH ?? ''
   if (!bun.includes('/')) return path
-  const dir = dirname(bun)
-  if (process.platform !== 'linux') return `${dir}:${path}`
-  return [dir, ...path.split(':').filter(d => d !== dir)].join(':')
+  return [...new Set([dirname(bun), ...path.split(':')])].join(':')
 }
 
 /** The bun version .tool-versions pins: the one file asdf, CI (setup-bun) and scripts/test.sh all read. */
