@@ -714,13 +714,23 @@ describe('Codex ! bounded wait for a pending start', () => {
     let reply!: (v: any) => void
     const { engine, interrupts } = setup(m => m === 'turn/start' ? new Promise(r => { reply = r }) : {})
     engine.queueTurn('s', 'A')
-    const started = Date.now()
-    const p = engine.interruptActiveTurn('s')
-    await tick(5)
-    reply({ turn: { id: 'A-turn' } })
-    expect(await p).toBe(true)
-    expect(Date.now() - started).toBeLessThan(150)
-    expect(interrupts).toEqual(['A-turn'])
+    const real = globalThis.setTimeout
+    const pollDelays: number[] = []
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if (typeof ms === 'number' && ms >= 10) pollDelays.push(ms)
+      return real(fn, ms, ...rest)
+    }) as typeof setTimeout
+    try {
+      const p = engine.interruptActiveTurn('s')
+      await tick(5)
+      reply({ turn: { id: 'A-turn' } })
+      expect(await p).toBe(true)
+      expect(pollDelays.length).toBeGreaterThan(0)
+      expect(Math.max(...pollDelays)).toBeLessThan(150)
+      expect(interrupts).toEqual(['A-turn'])
+    } finally {
+      globalThis.setTimeout = real
+    }
   })
 
   test('a start that never acks within the wait: false, no RPC, and the later turn is untouched', async () => {
