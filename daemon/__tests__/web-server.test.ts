@@ -1,12 +1,14 @@
 // The server behind the web page, over real HTTP on a free port.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { mkdirSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { executeTool } from '../../app/bridge-dispatch.js'
 import { replyAuthor } from '../../app/party.js'
 import { chatOf } from '../../app/web-chat.js'
 import type { SessionChat } from '../../engines/engine-adapter.js'
 import { runHomeStatusAction } from '../../app/home-actions.js'
+import { webSends } from '../../app/web-sends.js'
 import { liveDeps, startWebServer, withRealButtons } from '../../app/web-server.js'
 import { liveSettings } from '../../app/web-settings.js'
 import { boardThreads, endedTurns, sessionsOf, ownThreads, startingSessions, taskOf } from '../../app/web-sessions.js'
@@ -203,6 +205,34 @@ test('a key belongs to its chat, and a session starts once for one key, never wh
   const counted = serve({ threadId: thread }, false, () => { started++ })
   await Promise.all([counted.post('/api/sessions', { key: 's', topic: 'x' }), counted.post('/api/sessions', { key: 's', topic: 'x' })])
   expect(started).toBe(1)
+})
+
+test('a session that could not start may be tried again with the same key', async () => {
+  let started = 0
+  const { post } = serve({ error: 'no room' }, false, () => { started++ })
+  await post('/api/sessions', { key: 's', topic: 'x' })
+  await post('/api/sessions', { key: 's', topic: 'x' })
+  expect(started).toBe(2)
+})
+
+// Guards: a merge tapped on two devices told to the session twice, one the session never heard of shown as done, and a failed tap that no retry mends.
+test('what a tap tells the session goes once for two devices, and a tap it could not tell may be tried again', async () => {
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+  const heard: string[] = []
+  web.onMessage(async msg => { heard.push(msg.content) })
+  let down: string | undefined = 'the session is still ending'
+  const sends = webSends(web.page, {
+    sentFile: join(mkdtempSync(join(tmpdir(), 'web-sends-')), 'sent.json'),
+    board: async () => { throw new Error('not asked') },
+    takes: () => true, settled: () => true, conversationOf: () => undefined, lastIn: () => undefined,
+    revive: async () => down,
+    act: async (to, _act, _user, { say }) => { try { await say(to, 'merge 1', 'Merged') } catch (err) { return (err as Error).message } return undefined },
+  })
+  const tap = (key: string) => sends.act(thread, key, { kind: 'answer', id: 'q', choice: 'a' })
+  expect(await tap('phone')).toBe('the session is still ending')
+  down = undefined
+  expect(await Promise.all([tap('phone'), tap('laptop')])).toEqual([undefined, undefined])
+  expect(heard).toEqual(['Merged'])
 })
 
 test('the page hears its key back, deletes, and that main got a message', async () => {
