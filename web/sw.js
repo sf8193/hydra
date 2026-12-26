@@ -21,7 +21,7 @@ self.addEventListener('fetch', e => {
     e.waitUntil((res.status === 403 ? caches.delete(CACHE) : copy ? caches.open(CACHE).then(c => c.put(pathname, copy)) : Promise.resolve()).catch(() => {}))
     return res
   })
-  const kept = () => caches.match(pathname)
+  const kept = () => caches.match(pathname).catch(() => undefined)
   const slow = new Promise(done => setTimeout(done, SLOW_MS)).then(kept)
   // Tailscale answers for a hydra that is down with a 5xx.
   const net = came.then(async res => res.status >= 500 ? await kept() ?? res : res, async () => await kept() ?? Response.error())

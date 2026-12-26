@@ -1005,10 +1005,14 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until(`${names}.includes('otter')`)
     const desk = await js(names)
     await at(390)
+    // Without the kept chat, so the page `open` waits for is the one hydra answered, settled.
+    await js(`localStorage.removeItem('hydra.off.chats'); localStorage.removeItem('hydra.off.board')`)
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
     expect(await js(shown)).toBe(false)
     await type('.send textarea', 'half a thought')
+    // A resize in the same frame as a scroll reads as a reflow (chat.tsx), so what is still arriving lands first.
+    await Bun.sleep(300)
     await js(`${log}.scrollTop = 0`)
     await Bun.sleep(200)
     // The keyboard is up: the screen is short until the panel takes the focus.

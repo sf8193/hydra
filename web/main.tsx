@@ -113,7 +113,8 @@ function App() {
   /** A sent message whose questions the board no longer lists stops standing for them: the same words asked again are a new question. */
   const closeAnswered = (res: BoardResponse) => {
     const open = waiting(res.board, new Set(res.starting), new Set(res.crashed))
-    setOutbox(all => all.map(o => o.state === 'sent' && o.asks && !open.some(w => res.threads[w.id] === o.thread && w.asks.some(a => o.asks!.includes(a))) ? { ...o, asks: undefined } : o))
+    const closed = (o: Outgoing) => o.state === 'sent' && !!o.asks?.length && !open.some(w => res.threads[w.id] === o.thread && w.asks.some(a => o.asks!.includes(a)))
+    setOutbox(all => all.some(closed) ? all.map(o => closed(o) ? { ...o, asks: undefined } : o) : all)
   }
   const loadChat = (id: string) => {
     setUnread(undefined)
@@ -190,7 +191,8 @@ function App() {
     set({ state: 'sending' })
     const { key, text, session, asks, after } = out
     return call<PostResponse>(`/api/chats/${encodeURIComponent(out.thread)}/messages`, { key, text, session, asks, after }, AbortSignal.timeout(SEND_MS)).then(
-      ({ id }) => { set({ state: 'sent', id }); return true },
+      // What waited behind it goes now.
+      ({ id }) => { set({ state: 'sent', id }); setTimeout(() => void pump()); return true },
       (err: Error) => {
         // One from the menu never goes by itself later: by then the chat may hold another session.
         const held = err instanceof Unreachable && !out.command
@@ -199,12 +201,13 @@ function App() {
         return !held
       })
   }
-  /** Sends what is held, in the order written, and stops at the first that cannot go. */
+  /** Sends what is held, each chat's in the order written: one still out, or that cannot go, holds back only its own chat. */
   const pumping = useRef(false)
   const pump = async () => {
     if (pumping.current) return
     pumping.current = true
-    for (const out of unsentNow.current.filter(o => o.state === 'waiting')) if (!await post(out)) break
+    const stopped = new Set(unsentNow.current.filter(o => o.state === 'sending').map(o => o.thread))
+    for (const out of unsentNow.current.filter(o => o.state === 'waiting')) if (!stopped.has(out.thread) && !await post(out)) stopped.add(out.thread)
     pumping.current = false
   }
   const held = outbox.some(o => o.state === 'waiting')
@@ -219,8 +222,8 @@ function App() {
     return () => removeEventListener('storage', other)
   }, [])
   const send = (to: string, text: string, asks?: string[], command?: true) => {
-    // Behind what is already held for this chat, so they arrive in the order written.
-    const behind = !command && outbox.some(o => o.thread === to && o.state === 'waiting')
+    // Behind what of this chat has not arrived yet, so they arrive in the order written.
+    const behind = !command && outbox.some(o => o.thread === to && !o.command && (o.state === 'waiting' || o.state === 'sending'))
     const before = asks && outbox.findLast(o => o.thread === to && o.state !== 'failed' && o.asks?.join('\n') === asks.join('\n'))
     const out: Outgoing = { key: newKey(), thread: to, text, state: behind ? 'waiting' : 'sending', asks, command, after: before?.key, session: data && runningIn(data, to) }
     setOutbox(all => [...all, out])

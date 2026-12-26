@@ -109,7 +109,7 @@ export function Home({ alerts, unsent, rows, every, rowless, unread, open, fold,
           {peek === s.sessionId && <div class="peek"><div class="pk">
             {r.asks.map(a => <p>{a}</p>)}
             <dl><PrLinks s={s} /></dl>
-            {controls({ id: s.sessionId, name: s.name, mark: 'you', asks: r.asks, row: r, work: s.description })}
+            {controls({ id: s.sessionId, name: s.name, mark: r.mark === 'stuck' ? 'stuck' : 'you', asks: r.asks, row: r, work: s.description })}
           </div></div>}
         </div>
       })}
