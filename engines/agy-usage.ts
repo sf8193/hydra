@@ -1,5 +1,5 @@
 // The Antigravity subscription's quota, from `agy usage`, which makes no model call. Read for the web Fleet page alone. A session on an API
-// key does not draw on it, and with a key agy refuses to say.
+// key does not draw on it, and with a key agy refuses to say. Each ask starts the MCP servers in agy's config, as any run of agy does.
 
 import { mkdirSync } from 'fs'
 import { join } from 'path'
@@ -20,7 +20,7 @@ async function ask(): Promise<string | undefined> {
     const cwd = join(STATE_DIR, 'agy-usage')
     mkdirSync(cwd, { recursive: true, mode: 0o700 })
     const { GEMINI_API_KEY: _, ...env } = process.env
-    const run = Bun.spawn([engineCommand('agy')!, 'usage', '--json'], { cwd, env, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore', timeout: TIMEOUT_MS })
+    const run = Bun.spawn([engineCommand('agy')!, 'usage', '--json'], { cwd, env: { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: '1' }, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore', timeout: TIMEOUT_MS })
     const out = await new Response(run.stdout).text()
     return await run.exited === 0 ? out : undefined
   } catch { return undefined }

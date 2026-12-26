@@ -1,5 +1,11 @@
 import { test, expect, afterEach, setSystemTime } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { BridgeTransport } from '../../sessions/bridge-transport.js'
+import { AgyEngine, AGY_API_KEY_FILE } from '../../engines/agy-engine.js'
 import { agyUsage } from '../../engines/agy-usage.js'
+import { ClaudeEngine } from '../../engines/claude-engine.js'
 
 const T0 = Date.UTC(2026, 11, 26, 22)
 const MIN = 60_000
@@ -51,4 +57,23 @@ test('a failed ask keeps the line until the reading is old; a reset window goes'
   }
   at(30 * MIN)
   expect(read()).toEqual([])
+})
+
+// Guards: the engine no longer reading agy, asking with the hydra's API key, or not marking a figure its key sessions don't draw on.
+test('the engine reads agy\'s own answer, without the API key, and says its key sessions do not use it', async () => {
+  const bin = join(mkdtempSync(join(tmpdir(), 'agy-usage-')), 'agy')
+  writeFileSync(bin, `#!/bin/sh\n[ -z "$GEMINI_API_KEY" ] && echo '${answer(['Gemini Models', [weekly(0.25)]])}'\n`, { mode: 0o755 })
+  const was = { bin: process.env.HYDRA_AGY_BIN, key: process.env.GEMINI_API_KEY }
+  process.env.HYDRA_AGY_BIN = bin
+  process.env.GEMINI_API_KEY = 'not-a-key'
+  writeFileSync(AGY_API_KEY_FILE, 'not-a-key', { mode: 0o600 })
+  try {
+    const engine = new AgyEngine(new ClaudeEngine(new BridgeTransport()))
+    engine.limits()
+    for (let i = 0; i < 200 && !engine.limits().length; i++) await Bun.sleep(25)
+    expect(engine.limits()).toMatchObject([{ left: 25, unused: 'sessions here use the API key' }])
+  } finally {
+    rmSync(AGY_API_KEY_FILE, { force: true })
+    for (const [name, value] of [['HYDRA_AGY_BIN', was.bin], ['GEMINI_API_KEY', was.key]] as const) value === undefined ? delete process.env[name] : process.env[name] = value
+  }
 })
