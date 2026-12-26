@@ -1191,6 +1191,17 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     }
     const round = seen.slice(0, seen.indexOf('otter', 1))
     expect([seen[0], new Set(round).size === round.length, round.length > 2, seen[round.length]]).toEqual(['otter', true, true, 'otter'])
+    // The one arrowed to stays picked when a question re-sorts the list under it.
+    await command('k')
+    await until(`${finder}.open`)
+    const picked = `${finder}.querySelector('[aria-selected=true] b').textContent`
+    for (let i = 0; i < 3; i++) await press('ArrowDown', 40)
+    await Bun.sleep(200)
+    const mine = await js(picked)
+    await make('ask?id=lead&text=And+me&since=1')
+    await until(`[...${finder}.querySelectorAll('li')].find(e => e.querySelector('b').textContent === 'lead').querySelector('.dot')`)
+    expect(await js(picked)).toBe(mine)
+    await press('Escape', 27)
     // Over a panel that lies on the chat, the box's Escape is not the panel's.
     await cdp('Emulation.setDeviceMetricsOverride', { width: 780, height: 700, deviceScaleFactor: 1, mobile: false })
     await cdp('Page.navigate', { url: 'about:blank' })
@@ -1204,7 +1215,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
-    expect(await js(`document.title`)).toMatch(/^\(\d+\) hydra$/)
+    await until(`/^\\(\\d+\\) hydra$/.test(document.title)`)
   }, 30_000)
 
   // Guards: a copy that is not the message as it was written.

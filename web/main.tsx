@@ -15,6 +15,7 @@ import { ChatView } from './chat.js'
 import { Held, UNDO_MS } from './held.js'
 import { Decisions } from './decisions.js'
 import { useDrawer } from './drawer.js'
+import type { Ended } from './search.js'
 import { Finder } from './finder.js'
 import { MAIN_EMOJI, MenuButton, Sidebar, SessionHeader, Tabs, TABS } from './frame.js'
 import { HOME, HYDRAS, HydraProvider, placeOf, type Hydra } from './hydra.js'
@@ -248,9 +249,8 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
         if (err instanceof Unreachable && source === asked && !document.hidden) { setLost(true); disconnect(); connect() }
       })
     }
-    const ping = setInterval(() => sayHere.current(), HERE_MS)
     // A hidden tab has no stream, and its title is all that is read of it.
-    const unseen = setInterval(() => { if (document.hidden) void loadBoard() }, HERE_MS)
+    const ping = setInterval(() => { if (document.hidden) void loadBoard(); else sayHere.current() }, HERE_MS)
     const connect = () => {
       const stream = source = new EventSource(hydra.url(said('/api/events')))
       // Nothing is kept for a page that was away: on every (re)connect it reads again.
@@ -277,7 +277,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     addEventListener('online', shown)
     void loadBoard()
     if (!document.hidden) connect()
-    return () => { document.removeEventListener('visibilitychange', shown); removeEventListener('online', shown); clearInterval(ping); clearInterval(unseen); disconnect() }
+    return () => { document.removeEventListener('visibilitychange', shown); removeEventListener('online', shown); clearInterval(ping); disconnect() }
   }, [])
 
   useEffect(() => { if (HYDRAS.length > 1) sayHere.current() }, [shown])
@@ -417,7 +417,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   const away = useAway(hydra, shown)
   useEffect(() => report({ asks, lost, known: !!data || boardFailed || lost, fresh, ...(refused && { refused }) }), [data, lost, boardFailed, refused])
   const searchEnded = (q: string) => call<EndedResponse>(`/api/ended?q=${encodeURIComponent(q)}`)
-  const openEnded = (e: EndedResponse['sessions'][number]) => { found.current[e.thread] = e; openThread(e.thread) }
+  const openEnded = (e: Ended) => { found.current[e.thread] = e; openThread(e.thread) }
   const chatFor = (w: Waiting) => { const id = threadOf(w.id); return id ? () => openThread(id) : undefined }
 
   const restart = (w: Waiting): Fix | undefined => {

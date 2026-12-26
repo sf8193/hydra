@@ -137,6 +137,7 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
             {o.state === 'failed' ? `Not sent: ${o.error}` : "Couldn't confirm it was sent."} <button class="btn" onClick={() => { (o.command ? dismiss : retry)(o); focus() }}>{o.command ? 'Dismiss' : 'Try again'}</button>
           </div>
           : <div class="mute sm">{o.state === 'waiting' && o.error ? <>Waiting for signal <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></> : o.state === 'sent' ? 'Sent' : 'Sending…'}</div>}
+        {o.text && <Copy text={o.text} />}
       </div>)}
       {waits && <div class="m mute waits" role="status"><i class="live" data-s="working" />{name} is on it</div>}
     </div>

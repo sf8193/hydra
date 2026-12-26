@@ -205,7 +205,4 @@
 [data-keyboard] .pin:not(.full)>div:first-child{flex:1}
 [data-keyboard] .pin:not(.full) .btn{display:none}
 [data-keyboard] .pin:not(.full) .unfold{display:block}
-
-/* A phone has no pointer to hover with: the button is always there, faint, under its message, and large enough to tap. */
-.app .copy,.app .m.mine>.copy,.app .m.peer>.copy{position:static;width:44px;height:44px;margin:-10px -12px -14px;align-self:flex-start}
 }

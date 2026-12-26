@@ -8,7 +8,8 @@ export const KEYS_HINT = '⌘K finds a session, ⌘J goes to the next that needs
 
 const APPLE = /Mac|iPhone|iPad/
 
-type Item = { key: string; emoji: string; name: string; what: string; need: boolean; go: () => void }
+/** `thread`: the chat it leads to; an ended one has its own way there. */
+type Item = { key: string; thread?: string; emoji: string; name: string; what: string; need: boolean; go: () => void }
 
 export function Finder({ every, rowless, search, current, threadOf, openThread, openEnded }: {
   every: Row[]; rowless: Waiting[]; search: SearchEnded
@@ -19,14 +20,15 @@ export function Finder({ every, rowless, search, current, threadOf, openThread, 
 }) {
   const [typed, setTyped] = useState('')
   const [open, setOpen] = useState(false)
-  const [at, setAt] = useState(0)
+  /** The one arrowed to, by key: a board read re-sorts the list under it. */
+  const [chosen, setChosen] = useState<string>()
   const box = useRef<HTMLDialogElement>(null)
   const found = useSearch(open ? typed : '', every, rowless, search)
 
   // A row or a waiting one with no chat of its own has nowhere to go.
   const item = (id: string, emoji: string, name: string, what: string, need: boolean): Item[] => {
     const thread = threadOf(id)
-    return thread ? [{ key: id, emoji, name, what, need, go: () => openThread(thread) }] : []
+    return thread ? [{ key: id, thread, emoji, name, what, need, go: () => openThread(thread) }] : []
   }
   const rows = (list: Row[]) => list.flatMap(r => item(r.s.sessionId, r.s.emoji, r.s.name, r.s.description, !!r.need))
   const lost = found.rowless.flatMap(w => item(w.id, '', w.name, w.work, true))
@@ -34,13 +36,13 @@ export function Finder({ every, rowless, search, current, threadOf, openThread, 
   const live = [...rows(found.rows), ...lost].sort((a, b) => Number(b.need) - Number(a.need))
   const ended: Item[] = Array.isArray(found.ended) ? found.ended.map(e => ({ key: e.thread, emoji: e.emoji, name: e.name, what: e.description, need: false, go: () => openEnded(e) })) : []
   const items = open ? [...live, ...ended] : []
-  const picked = Math.min(at, items.length - 1)
+  const picked = Math.max(0, items.findIndex(i => i.key === chosen))
 
   /** The next in Home's order after the chat on screen, round and round. */
   const next = () => {
     const owed = [...rows(every.filter(r => r.need)), ...rowless.flatMap(w => item(w.id, '', w.name, w.work, true))]
     // By chat, once each: guests share their host's.
-    const chats = [...new Set(owed.map(i => threadOf(i.key)!))]
+    const chats = [...new Set(owed.map(i => i.thread!))]
     const to = chats[(chats.indexOf(current!) + 1) % chats.length]
     if (to) openThread(to)
   }
@@ -58,7 +60,7 @@ export function Finder({ every, rowless, search, current, threadOf, openThread, 
     e.stopPropagation()
     if (key === 'j') { if (open) shut(); next() }
     else if (open) shut()
-    else { setTyped(''); setAt(0); setOpen(true); box.current!.showModal() }
+    else { setTyped(''); setChosen(undefined); setOpen(true); box.current!.showModal() }
   }
   useEffect(() => {
     const on = (e: KeyboardEvent) => keys.current(e)
@@ -70,22 +72,25 @@ export function Finder({ every, rowless, search, current, threadOf, openThread, 
   // The browser's own dialog: Escape shuts it, and the focus goes back where it was.
   // Its Escape is its own: the panel behind hears none of it.
   return <dialog class="finder" ref={box} aria-label="Find a session" onClose={() => setOpen(false)} onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation() }} onClick={e => { if (e.target === box.current) shut() }}>
-    <input class="box" aria-label="Find a session" placeholder="Find a session · ⌘J: next that needs you" value={typed} autofocus
-      role="combobox" aria-expanded={open} aria-controls="found" aria-activedescendant={items[picked] && `found-${picked}`}
-      onInput={e => { setTyped(e.currentTarget.value); setAt(0) }}
-      onKeyDown={e => {
-        if (e.isComposing) return
-        const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
-        if (step && items.length) { e.preventDefault(); setAt((picked + step + items.length) % items.length) }
-        if (e.key === 'Enter' && items[picked]) { e.preventDefault(); pick(items[picked]) }
-      }} />
-    <ul id="found" role="listbox" aria-label="Sessions">
-      {items.map((i, n) => <li key={i.key} id={`found-${n}`} role="option" aria-selected={n === picked} onClick={() => pick(i)}>
-        <span class="em" aria-hidden="true">{i.emoji}</span><b>{i.name}</b><span class="mute what">{i.what}</span>
-        {i.need && <span class="dot" data-s="you" role="img" aria-label="Needs you" />}
-      </li>)}
-    </ul>
-    {!!found.query && !items.length && found.ended !== undefined && <p class="mute sm">No session matches.</p>}
-    {found.ended && 'error' in found.ended && <p class="failed sm" role="alert">Couldn't search ended sessions: {found.ended.error}</p>}
+    {/* The dialog itself has no padding, so a click on it is a click outside. */}
+    <div>
+      <input class="box" aria-label="Find a session" placeholder="Find a session · ⌘J: next that needs you" value={typed} autofocus
+        role="combobox" aria-expanded={open} aria-controls="found" aria-activedescendant={items[picked] && `found-${picked}`}
+        onInput={e => { setTyped(e.currentTarget.value); setChosen(undefined) }}
+        onKeyDown={e => {
+          if (e.isComposing) return
+          const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+          if (step && items.length) { e.preventDefault(); setChosen(items[(picked + step + items.length) % items.length]!.key) }
+          if (e.key === 'Enter' && items[picked]) { e.preventDefault(); pick(items[picked]) }
+        }} />
+      <ul id="found" role="listbox" aria-label="Sessions">
+        {items.map((i, n) => <li key={i.key} id={`found-${n}`} role="option" aria-selected={n === picked} onClick={() => pick(i)}>
+          <span class="em" aria-hidden="true">{i.emoji}</span><b>{i.name}</b><span class="mute what">{i.what}</span>
+          {i.need && <span class="dot" data-s="you" role="img" aria-label="Needs you" />}
+        </li>)}
+      </ul>
+      {!!found.query && !items.length && found.ended !== undefined && <p class="mute sm">No session matches.</p>}
+      {found.ended && 'error' in found.ended && <p class="failed sm" role="alert">Couldn't search ended sessions: {found.ended.error}</p>}
+    </div>
   </dialog>
 }

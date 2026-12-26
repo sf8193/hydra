@@ -12,7 +12,6 @@ import { useSearch, type Ended } from './search.js'
 import { doing, type Row, type Waiting } from './tree.js'
 import { ago } from './age.js'
 
-
 const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }
 
