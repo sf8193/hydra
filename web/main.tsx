@@ -303,8 +303,8 @@ function App() {
 
   return <div class={[thread || 'turn' in route ? 'app insession' : 'app', drawer.open ? 'sessions-open' : ''].join(' ').trim()} onTouchStart={drawer.onTouchStart}>
     <Sidebar rows={tree} slim={slim && !covers} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : cur?.s.sessionId}
-      main={!!main} openMain={() => openThread(main!)} open={openRow} 
-      views={{ current: tab, asks, open: id => go(`/${id}`) }} newTask={newTask} nav={drawer.nav} close={drawer.hide} />
+      main={!!main} openMain={() => openThread(main!)} open={openRow}
+      views={{ current: tab, asks, open: id => { if (id === tab) drawer.hide(); go(`/${id}`) } }} newTask={newTask} nav={drawer.nav} />
     {drawer.open && <button class="scrim" aria-label="Close sessions" onClick={drawer.hide} />}
     <main class="main" inert={drawer.open}>
       <Tabs current={tab} asks={asks} open={id => go(`/${id}`)} />
