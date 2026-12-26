@@ -1,18 +1,16 @@
 // Home: the box that finds or starts a session, the tree of sessions with each one's fold-out, and the ended ones a search finds.
 
-import { useEffect, useState } from 'preact/hooks'
+import { useState } from 'preact/hooks'
 import type { ComponentChildren } from 'preact'
 import type { HomeBoard } from '../shared/home-board.js'
 import type { EndedResponse } from '../shared/web-api.js'
 import { Go } from './act.js'
 import { SinceYouLeft, type useAway } from './away.js'
+import { KEYS_HINT } from './finder.js'
 import { PrLinks } from './links.js'
+import { useSearch, type Ended } from './search.js'
 import { doing, type Row, type Waiting } from './tree.js'
 import { ago } from './age.js'
-
-/** Typing pauses this long before the ended sessions are asked for. */
-const SEARCH_MS = 200
-export type Ended = EndedResponse['sessions'][number]
 
 const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }
@@ -39,22 +37,10 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
 }) {
   const [task, setTask] = useState('')
   const [peek, setPeek] = useState<string>()
-  /** Undefined while the search is still out. */
-  const [ended, setEnded] = useState<Ended[] | { error: string }>()
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState<string>()
-  const query = task.trim().toLowerCase()
-  const shown = query ? every.filter(r => `${r.s.name} ${r.s.description} ${doing(r.s)} ${r.status}`.toLowerCase().includes(query)) : rows
-
-  useEffect(() => {
-    setEnded(undefined)
-    if (!query) return
-    // A slow answer to an older search is dropped with its timer.
-    let live = true
-    const wait = setTimeout(() => search(query).then(
-      r => { if (live) setEnded(r.sessions) }, (err: Error) => { if (live) setEnded({ error: err.message }) }), SEARCH_MS)
-    return () => { live = false; clearTimeout(wait) }
-  }, [query])
+  const { query, rows: matches, rowless: owedRows, ended } = useSearch(task, every, rowless, search)
+  const shown = query ? matches : rows
 
   /** A row's fold-out button. */
   const chevron = (id: string, name: string) => <button class="chev" aria-expanded={peek === id} aria-label={`${peek === id ? 'Hide' : 'Show'} details for ${name}`} onClick={() => setPeek(peek === id ? undefined : id)}>
@@ -73,7 +59,7 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
   return <div class="page home">
     <h1 class="vh">Home</h1>
     {alerts.line}
-    <div class="go"><input class="box" enterkeyhint="go" aria-label="Find a session, or type a task and press Enter to start a new one" placeholder="Find any session, or start a task"
+    <div class="go"><input class="box" enterkeyhint="go" title={KEYS_HINT} aria-label="Find a session, or type a task and press Enter to start a new one" placeholder="Find any session, or start a task"
       value={task} readOnly={starting} onInput={e => { setTask(e.currentTarget.value); setError(undefined) }}
       onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) void submit() }} /><Go label="Start" ready={!!task.trim()} run={() => void submit()} busy={starting} /></div>
     {unsent}
@@ -115,7 +101,7 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
         </div>
       })}
     </div>
-    {rowless.filter(w => !query || `${w.name} ${w.work} ${w.asks.join(' ')}`.toLowerCase().includes(query)).map(w => {
+    {owedRows.map(w => {
       const chat = openThread(w)
       const Line = chat ? 'button' : 'div'
       return <div class="item" key={w.id}>

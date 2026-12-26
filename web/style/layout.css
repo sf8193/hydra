@@ -50,7 +50,9 @@
 .app .send{display:flex;align-items:flex-end;gap:8px;padding:4px 28px 18px}
 .go{display:flex;gap:8px}.go>input{flex:1;min-width:0}.app .go>.btn{height:auto}.home>.go>.btn{margin-bottom:14px}
 .app .send>input{flex:1}
-.work{flex:1.35 1 460px;display:flex;flex-direction:column}
+/* The chat gets the room: the panel starts narrow. A terminal needs more, or its 80 columns shrink past reading. */
+.work{flex:0 1 340px;display:flex;flex-direction:column}
+.work:has(.term){flex-basis:560px}
 .ptabs{display:flex;gap:4px;padding:10px 28px 0;flex:none}
 /* A dragged panel keeps its width, held so the chat has 320px and the panel 300px (divider.tsx); the line lies over their border. */
 .sized>.work{flex:0 0 clamp(300px,var(--_work),calc(100% - 320px))}
@@ -96,13 +98,6 @@
 .ans .btn{flex:1 1 auto;min-width:40%;height:auto;min-height:48px;padding:11px 14px;white-space:normal}
 .rest{display:flex;justify-content:space-between}
 .clear{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px 24px 15vh;text-align:center}
-
-/* Office */
-.office{display:flex;flex-direction:column;gap:14px;padding-top:22px}
-.room{overflow-x:auto}
-.stage{position:relative;aspect-ratio:240/126;min-width:760px;max-height:calc(100vh - 190px);margin:0 auto}
-.talk{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center;justify-content:space-between;min-height:62px}
-.talk .acts{margin:0;padding:0}
 
 /* Fleet */
 .trio{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:28px 44px;margin-top:38px}

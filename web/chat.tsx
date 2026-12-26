@@ -4,6 +4,7 @@ import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { Go } from './act.js'
 import { Attach, dragsFiles, Files, HeldFiles, pasted, useHeld } from './files.js'
+import { Copy } from './copy.js'
 import { markdown } from './markdown.js'
 import { useNewLine } from './seen.js'
 import { timeline, unshown, type Chat, type Entry, type Outgoing } from './store.js'
@@ -32,6 +33,7 @@ function Message({ thread, e, toggled }: { thread: string; e: Entry; toggled: ()
     <summary><span class="mute">from {e.from.name}</span> <span class="gist">{gist(e.text)}</span></summary>
     {e.text && <Text text={e.text} />}
     <Files thread={thread} message={e} />
+    {e.text && <Copy text={e.text} />}
   </details>
   return <div class={who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm'}>
     <span class="vh">{who === 'operator' ? 'You: ' : who === 'session' ? 'Session: ' : ''}</span>
@@ -39,6 +41,7 @@ function Message({ thread, e, toggled }: { thread: string; e: Entry; toggled: ()
     {e.text && <Text text={e.text} />}
     <Files thread={thread} message={e} />
     {e.edited && <div class="mute sm">edited</div>}
+    {e.text && <Copy text={e.text} />}
   </div>
 }
 
@@ -134,6 +137,7 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
             {o.state === 'failed' ? `Not sent: ${o.error}` : "Couldn't confirm it was sent."} <button class="btn" onClick={() => { (o.command ? dismiss : retry)(o); focus() }}>{o.command ? 'Dismiss' : 'Try again'}</button>
           </div>
           : <div class="mute sm">{o.state === 'waiting' && o.error ? <>Waiting for signal <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></> : o.state === 'sent' ? 'Sent' : 'Sending…'}</div>}
+        {o.text && <Copy text={o.text} />}
       </div>)}
       {waits && <div class="m mute waits" role="status"><i class="live" data-s="working" />{name} is on it</div>}
     </div>

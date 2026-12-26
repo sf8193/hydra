@@ -15,6 +15,8 @@ import { ChatView } from './chat.js'
 import { Held, UNDO_MS } from './held.js'
 import { Decisions } from './decisions.js'
 import { useDrawer } from './drawer.js'
+import type { Ended } from './search.js'
+import { Finder } from './finder.js'
 import { MAIN_EMOJI, MenuButton, Sidebar, SessionHeader, Tabs, TABS } from './frame.js'
 import { HOME, HYDRAS, HydraProvider, placeOf, type Hydra } from './hydra.js'
 import { loadNewer } from './newer.js'
@@ -95,9 +97,13 @@ function Page() {
   const total = hydras.reduce((n, h) => n + (facts[h.name]?.asks ?? 0), 0)
   const elsewhere = (h: Hydra) => total - (facts[h.name]?.asks ?? 0)
   const alerts = useAlerts(elsewhere(HOME))
-  // The icon's count, as each alert set it, made true again whenever a board is read here.
+  // The icon's count, as each alert set it, made true again whenever a board is read here, and the browser's tab with it.
   // Not from kept boards alone: their counts are older than the one the last alert set.
-  useEffect(() => { if (Object.values(facts).some(f => f.fresh)) void (navigator as { setAppBadge?: (n: number) => Promise<void> }).setAppBadge?.(total)?.catch(() => {}) }, [facts])
+  useEffect(() => {
+    if (!Object.values(facts).some(f => f.fresh)) return
+    document.title = total ? `(${total}) hydra` : 'hydra'
+    void (navigator as { setAppBadge?: (n: number) => Promise<void> }).setAppBadge?.(total)?.catch(() => {})
+  }, [facts])
   const choice = <Switch hydras={hydras.filter(h => h.home || h === current || facts[h.name]?.known)} facts={facts} current={current} />
   return <>{hydras.map(h => <HydraProvider key={h.name} value={h}><Alone name={h.name} shown={h === current} choice={choice}
     // What it could not draw was kept first, and would break it again once hydra is fixed.
@@ -167,7 +173,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   }
   const front = useRef(shown)
   front.current = shown
-  const said = (path: string) => front.current ? path : `${path}?behind`
+  const said = (path: string) => front.current && !document.hidden ? path : `${path}?behind`
   const boardReads = useRef(0)
   const loadBoard = () => {
     const read = ++boardReads.current
@@ -244,7 +250,8 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
         if (err instanceof Unreachable && source === asked && !document.hidden) { setLost(true); disconnect(); connect() }
       })
     }
-    const ping = setInterval(() => sayHere.current(), HERE_MS)
+    // A hidden tab has no stream, and its title is all that is read of it.
+    const ping = setInterval(() => { if (document.hidden) void loadBoard(); else sayHere.current() }, HERE_MS)
     const connect = () => {
       const stream = source = new EventSource(hydra.url(said('/api/events')))
       // Nothing is kept for a page that was away: on every (re)connect it reads again.
@@ -410,6 +417,8 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   const otherKey = useAlertsFrom(hydra, alerts.subscribed, alerts.key, elsewhere, fresh && !lost)
   const away = useAway(hydra, shown)
   useEffect(() => report({ asks, lost, known: !!data || boardFailed || lost, fresh, ...(refused && { refused }) }), [data, lost, boardFailed, refused])
+  const searchEnded = (q: string) => call<EndedResponse>(`/api/ended?q=${encodeURIComponent(q)}`)
+  const openEnded = (e: Ended) => { found.current[e.thread] = e; openThread(e.thread) }
   const chatFor = (w: Waiting) => { const id = threadOf(w.id); return id ? () => openThread(id) : undefined }
 
   const restart = (w: Waiting): Fix | undefined => {
@@ -512,11 +521,10 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
       : tab === 'settings' ? <Settings alerts={alerts.phone} on={!!alerts.subscribed} working={all.filter(r => r.mark === 'working').length} />
       : tab === 'fleet' ? <Fleet />
       : tab === 'decisions' ? <Decisions changed={owed.flatMap(w => w.asks).join('\n')} open={c => { found.current[c.thread] ??= { name: c.session, description: c.session }; openThread(c.thread) }} />
-      : tab !== 'home' ? <div class="page"><p class="mute">{TABS.find(t => t[0] === tab)![1]} comes in a later step.</p></div>
       : <Home away={away} alerts={{ ...alerts, line: <>{alerts.line}{otherKey}</> }} unsent={unsent} rows={tree} every={all} rowless={owed.filter(w => !w.row)} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start}
-        openThread={chatFor} controls={controls} search={q => call<EndedResponse>(`/api/ended?q=${encodeURIComponent(q)}`)}
-        openEnded={e => { found.current[e.thread] = e; openThread(e.thread) }} />}
+        openThread={chatFor} controls={controls} search={searchEnded} openEnded={openEnded} />}
     </main>
+    <Finder every={all} rowless={owed.filter(w => !w.row)} search={searchEnded} current={thread} threadOf={threadOf} openThread={openThread} openEnded={openEnded} />
   </div>
 }
 

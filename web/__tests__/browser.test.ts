@@ -1154,4 +1154,98 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until('scrollY === 0')
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
   }, 20_000)
+
+  // Guards: ⌘K or ⌘J typed into a session's terminal or left in a draft, and the next that needs the operator being skipped.
+  test('switches sessions by ⌘K and ⌘J, with nothing reaching a terminal or a draft', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await terminal('otter')
+    await clickIn('.term pre')
+    const command = async (key: string) => {
+      const k = { key, code: `Key${key.toUpperCase()}`, modifiers: process.platform === 'darwin' ? 4 : 2, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) }
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...k })
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
+    }
+    const finder = `document.querySelector('.finder')`
+    await command('k')
+    await until(`${finder}.open`)
+    await cdp('Input.insertText', { text: 'group the board' })
+    await until(`${finder}.querySelectorAll('li').length === 1`)
+    await press('Enter', 13)
+    await until(`${log}.getAttribute('aria-label') === 'Messages with pixel' && !${finder}.open`)
+    expect(await arrived()).toBe('')
+    await js(`document.querySelector('.send textarea').focus()`)
+    await command('k')
+    await press('Escape', 27)
+    await until(`!${finder}.open`)
+    expect(await js(`[document.activeElement.tagName, document.querySelector('.send textarea').value]`)).toEqual(['TEXTAREA', ''])
+    // From a chat that needs nothing, the first in Home's order that does; then each in turn and round, a guest's chat once.
+    await make('guest')
+    await make('ask?id=wasp&text=A+visit&since=3')
+    await make('ask?id=pixel&text=Which+one&since=4')
+    await until(`[...document.querySelectorAll('.side .row')].some(e => e.textContent.includes('wasp'))`)
+    await Bun.sleep(500)
+    const seen: string[] = []
+    for (let i = 0; i < 6; i++) {
+      const was = await js(`location.hash`)
+      await command('j')
+      await until(`location.hash !== ${JSON.stringify(was)}`)
+      // The address changes before the chat is drawn, and the next press goes from what is drawn.
+      await Bun.sleep(200)
+      seen.push(await js(`location.hash.slice(8)`))
+    }
+    const round = seen.slice(0, seen.indexOf('otter', 1))
+    expect([seen[0], new Set(round).size === round.length, round.length > 2, seen[round.length]]).toEqual(['otter', true, true, 'otter'])
+    // The one arrowed to stays picked when a question re-sorts the list under it.
+    await command('k')
+    await until(`${finder}.open`)
+    const picked = `${finder}.querySelector('[aria-selected=true] b').textContent`
+    for (let i = 0; i < 3; i++) await press('ArrowDown', 40)
+    await Bun.sleep(200)
+    const mine = await js(picked)
+    await make('ask?id=lead&text=And+me&since=1')
+    await until(`[...${finder}.querySelectorAll('li')].find(e => e.querySelector('b').textContent === 'lead').querySelector('.dot')`)
+    expect(await js(picked)).toBe(mine)
+    await press('Escape', 27)
+    // Over a panel that lies on the chat, the box's Escape is not the panel's.
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 780, height: 700, deviceScaleFactor: 1, mobile: false })
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await click('.ico.flip')
+    await until(`!!${panel}`)
+    await command('k')
+    await press('Escape', 27)
+    await until(`!${finder}.open`)
+    expect(await js(`!!${panel}`)).toBe(true)
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await until(`/^\\(\\d+\\) hydra$/.test(document.title)`)
+  }, 30_000)
+
+  // Guards: a copy that is not the message as it was written.
+  test('copies a message as it was written', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await js(`window.copied = []; navigator.clipboard.writeText = t => { window.copied.push(t); return Promise.resolve() }`)
+    await js(`[...document.querySelectorAll('.msgs .m')].find(e => e.textContent.includes('real clock')).querySelector('.copy').click()`)
+    await until(`document.querySelector('.msgs [role=status]')?.parentElement.textContent.includes('Copied') || [...document.querySelectorAll('.msgs .m .vh')].some(e => e.textContent === 'Copied')`)
+    expect(await js(`window.copied[0]`)).toStartWith('The test read the **real clock**.')
+  }, 20_000)
+
+  // Guards: the tab's number standing still while the tab is in the background, which is when it is read.
+  test('keeps the tab\'s number true while it is hidden', async () => {
+    await cdp('Page.enable')
+    // The page's 20 s between reads, as 0.3 s.
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = setInterval; window.setInterval = (fn, ms) => real(fn, ms === 20000 ? 300 : ms) }` })
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+    await until(`/^\\(\\d+\\) hydra$/.test(document.title)`)
+    const was = await js(`document.title`)
+    await hide(true)
+    await make('ask?id=unseen&text=Still+there&since=2')
+    await until(`document.title !== ${JSON.stringify(was)}`)
+    await hide(false)
+  }, 20_000)
 })
