@@ -2,7 +2,7 @@
 
 import { render, type ComponentChildren } from 'preact'
 import { flushSync } from 'preact/compat'
-import { useEffect, useErrorBoundary, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useErrorBoundary, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { nowMs } from '../shared/clock.js'
 import { HERE_MS } from '../shared/constants.js'
 import type { Act, BoardResponse, ChatResponse, EndedResponse, PageEvent, PostResponse, SpawnResponse } from '../shared/web-api.js'
@@ -10,6 +10,7 @@ import { Reply, Restart, Unsent, type Fix } from './act.js'
 import { useAlerts, useAlertsFrom } from './alerts.js'
 import { useAway } from './away.js'
 import { Refused, Unreachable } from './call.js'
+import { boardOf, type Board } from './board.js'
 import { Cards } from './cards.js'
 import { Merges } from './merge.js'
 import { ChatView } from './chat.js'
@@ -33,7 +34,7 @@ import { apply, finishLoad, kept, waits, settle, startLoad, type Chats, type Out
 import { deviceKey, useStored } from './stored.js'
 import { Switch, type Facts } from './switch.js'
 import { Turn } from './turn.js'
-import { everyRow, rows, statusOf, waiting, writtenTo, type Row, type Waiting } from './tree.js'
+import type { Row, Waiting } from './tree.js'
 
 /** How long a restart is waited for before it is called unconfirmed. */
 const RESTART_MS = 120_000
@@ -138,6 +139,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   /** The board kept from last time, until hydra answers. `at`: when what is shown was read. */
   const [saved] = useState(() => savedBoard(hydra))
   const [data, setData] = useState<BoardResponse | undefined>(saved?.data)
+  const board = useMemo(() => data && boardOf(data), [data])
   const [readAt, setReadAt] = useState(saved?.at)
   const [fresh, setFresh] = useState(false)
   const [late, setLate] = useState(false)
@@ -186,8 +188,9 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
         setReadAt(at)
         saveBoard(hydra, res, at)
         setBoardFailed(false)
-        closeAnswered(res)
-        setFixes(was => Object.fromEntries(Object.entries(was).filter(([id, f]) => statusOf(res.board, res.crashed, id) === f.from)))
+        const now = boardOf(res)
+        closeAnswered(now)
+        setFixes(was => Object.fromEntries(Object.entries(was).filter(([id, f]) => now.statusOf(id) === f.from)))
       },
       err => {
         if (boardReads.current !== read) return
@@ -196,9 +199,8 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
       })
   }
   /** A sent message whose questions the board no longer lists stops standing for them: the same words asked again are a new question. */
-  const closeAnswered = (res: BoardResponse) => {
-    const open = waiting(res.board, new Set(res.starting), new Set(res.crashed))
-    const closed = (o: Outgoing) => o.state === 'sent' && !!o.asks?.length && !open.some(w => res.threads[w.id] === o.thread && w.asks.some(a => o.asks!.includes(a)))
+  const closeAnswered = (now: Board) => {
+    const closed = (o: Outgoing) => o.state === 'sent' && !!o.asks?.length && !now.stillOpen(o.thread, o.asks)
     setOutbox(all => all.some(closed) ? all.map(o => closed(o) ? { ...o, asks: undefined } : o) : all)
   }
   const loadChat = (id: string) => {
@@ -361,7 +363,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     // Behind what of this chat has not arrived yet, so they arrive in the order written.
     const behind = !command && mustWait(outbox, to)
     const before = asks && outbox.findLast(o => o.thread === to && o.state !== 'failed' && sameAsks(o, asks))
-    const out: Outgoing = { key: newKey(), thread: to, text, state: behind ? 'waiting' : 'sending', asks, command, files, after: before?.key, session: data && writtenTo(data, to) }
+    const out: Outgoing = { key: newKey(), thread: to, text, state: behind ? 'waiting' : 'sending', asks, command, files, after: before?.key, session: board?.writtenTo(to) }
     setOutbox(all => [...all, out])
     if (!behind) void post(out)
   }
@@ -382,20 +384,15 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     }
   }
 
-  const starting = new Set(data?.starting)
-  const tree = data ? rows(data.board, folded, starting) : []
   // A folded parent hides rows from the lists, not from the counts or an open chat.
-  const all = data ? everyRow(data.board, starting) : []
-  const threadOf = (id: string) => data!.threads[id]
+  const tree = board?.rows(folded) ?? [], all = board?.every ?? []
+  const threadOf = (id: string) => board?.threadOf(id)
   /** A pick can lead to the chat already open (a guest's row): the screen does not change, so the phone's panel is shut here. */
   const openThread = (id: string) => { if (id === thread) drawer.hide(); go(`/s/${encodeURIComponent(id)}`) }
   const openRow = (r: Row) => { const id = threadOf(r.s.sessionId); if (id) openThread(id) }
   const fold = (r: Row) => setFolded(was => { const next = new Set(was); if (!next.delete(r.s.sessionId)) next.add(r.s.sessionId); return next })
-  // Whose chat this is, as hydra says: a guest's row shares the chat, and a long-idle owner has none. Last: crashed ones come first.
-  const owner = data?.own.findLast(id => data.threads[id] === thread)
-  const cur = all.find(r => r.s.sessionId === owner)
+  const owner = thread && board?.ownerOf(thread), cur = thread ? board?.rowOf(thread) : undefined
   const main = data?.mainThread
-  const crashed = new Set(data?.crashed)
   const drawer = useDrawer(shown && covers && !('turn' in route), ('tab' in route ? route.tab : thread) ?? '')
   const toTurn = () => go('/turn')
   // Drawn and focused within the tap: an iPhone opens its keyboard only then.
@@ -411,7 +408,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     const again = setInterval(() => { if (!document.hidden) loadChat(thread) }, REREAD_MS)
     return () => clearInterval(again)
   }, [thread, working])
-  const owed = data ? waiting(data.board, starting, crashed) : []
+  const owed = board?.waiting ?? []
   const asks = owed.length
   const otherKey = useAlertsFrom(hydra, alerts.subscribed, alerts.key, elsewhere, fresh && !lost)
   const away = useAway(hydra, shown)
@@ -424,7 +421,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     const status = w.row?.s.status
     // With no row, a session hydra still has a chat for is one that crashed.
     const shown = status ? (w.row!.mark === 'stuck' && status.actionable ? status.state : undefined)
-      : crashed.has(w.id) ? 'crashed' : undefined
+      : board?.crashed(w.id) ? 'crashed' : undefined
     if (!shown) return undefined
     const set = (state: 'restarting' | { error: string } | undefined) => setFixes(({ [w.id]: _, ...rest }) => state ? { ...rest, [w.id]: { from: shown, state } } : rest)
     return {
@@ -450,7 +447,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     const to = threadOf(w.id), fix = restart(w)
     return <>
       {fix && <Restart fix={fix} />}
-      {to && data!.own.includes(w.id) && <>
+      {to && board!.owns(w.id) && <>
         {cardsOf(to, w.asks)}
         <Held thread={to} outbox={outbox} undo={dismiss} />
         <Reply key={to} name={w.name} draft={drafts[to] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [to]: text }))}
@@ -462,14 +459,15 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   // A session with no row (crashed, ended, or off the board) is still called by its name.
   const offBoard = owed.find(w => !w.row && w.id === owner)
   const gone = offBoard ? { name: offBoard.name, description: offBoard.work } : thread ? found.current[thread] : undefined
-  const name = cur?.s.name ?? (thread === main ? 'main' : gone?.name ?? 'session')
+  const name = (thread && board?.nameOf(thread)) ?? gone?.name ?? 'session'
   // Every need Home opens this chat for: the session's own, and any guest's.
-  const here = thread ? owed.filter(w => threadOf(w.id) === thread) : []
+  const here = thread && board?.needsIn(thread) || []
   // A guest's under its name: an answer typed here goes to the session.
   const questions = here.flatMap(w => w.asks.map(a => w.id === owner ? a : `${w.name}: ${a}`))
+  const kids = cur ? board!.kidsOf(cur) : []
   const kin = cur ? [
     ...all.filter(r => r.s === cur.parent).map(r => ['Parent', r] as const),
-    ...all.filter(r => r.parent === cur.s).map((r, i) => [i ? '' : cur.kids > 1 ? 'Children' : 'Child', r] as const),
+    ...kids.map((r, i) => [i ? '' : cur.kids > 1 ? 'Children' : 'Child', r] as const),
   ] : []
 
   const tab = 'tab' in route ? route.tab : undefined
@@ -478,10 +476,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     // Hydra may hold a tap whose answer was lost, so the page reads what stands.
     if (o.act && o.state !== 'held') void loadBoard()
   }
-  const nameOf = (id: string) => {
-    const own = data?.own.findLast(s => data.threads[s] === id)
-    return all.find(r => r.s.sessionId === own)?.s.name ?? (id === main ? 'main' : found.current[id]?.name ?? 'a session')
-  }
+  const nameOf = (id: string) => board?.nameOf(id) ?? found.current[id]?.name ?? 'a session'
   const unsent = <Unsent outbox={outbox} retry={post} dismiss={dismiss} nameOf={nameOf} />
 
   if (!shown) return null
@@ -498,11 +493,11 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
       {boardFailed && !lost && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={() => void loadBoard()}>Try again</button></p>}
       {'turn' in route ? <Turn place={place} queue={data && owed} stale={boardFailed} unsent={unsent} home={() => go('/home')} open={chatFor} controls={controls} />
       : thread ? <div class={panelOpen ? 'sess paneled' : 'sess'}>
-        <SessionHeader key={`${thread} ${owner}`} place={place} name={name} emoji={thread === main ? MAIN_EMOJI : cur?.s.emoji} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.filter(w => threadOf(w.id) !== thread).length} open={openRow} show={drawer.show} questions={toTurn}
+        <SessionHeader key={`${thread} ${owner}`} place={place} name={name} emoji={thread === main ? MAIN_EMOJI : cur?.s.emoji} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.length - here.length} open={openRow} show={drawer.show} questions={toTurn}
           panel={{ open: panelOpen, covers, toggle: togglePanel }}
           // Where the panel lies over the chat, it closes to show what became of the command.
           // Not while the page may be behind: a command to an ended session would bring it back.
-          command={owner && !lost && fresh && !crashed.has(owner) && thread !== main && chats[thread]?.loaded && !chats[thread].ended ? text => { setOver(undefined); send(thread, text, { command: true }) } : undefined} />
+          command={owner && !lost && fresh && !board?.crashed(owner) && thread !== main && chats[thread]?.loaded && !chats[thread].ended ? text => { setOver(undefined); send(thread, text, { command: true }) } : undefined} />
         <div class={width ? 'cols sized' : 'cols'} style={{ '--_work': `${width}px` }}>
           <ChatView key={thread} solo={!panelOpen} covered={drawer.open || (panelOpen && covers)} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread && !lost} reload={() => loadChat(thread)}
             question={<>
@@ -514,16 +509,16 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
             draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={(text, files) => send(thread, text, { asks: questions.length ? here.flatMap(asked) : undefined, files })} retry={post} dismiss={dismiss} />
           {panelOpen && !covers && <Divider width={width} setWidth={setWidth} close={togglePanel} />}
           {panelOpen && <Panel key={`${thread} ${owner}`} phone={covers} thread={thread} name={name} mark={cur?.mark} view={panel.view} setView={view => setPanel(p => ({ ...p, view }))}
-            board={data} kids={all.filter(r => cur && r.parent === cur.s)} open={openRow} />}
+            board={data} kids={kids} open={openRow} />}
         </div>
       </div>
       : tab === 'settings' ? <Settings alerts={alerts.phone} on={!!alerts.subscribed} working={all.filter(r => r.mark === 'working').length} />
       : tab === 'fleet' ? <Fleet />
       : tab === 'decisions' ? <Decisions changed={owed.flatMap(w => w.asks).join('\n')} open={c => { found.current[c.thread] ??= { name: c.session, description: c.session }; openThread(c.thread) }} />
-      : <Home away={away} alerts={{ ...alerts, line: <>{alerts.line}{otherKey}</> }} unsent={unsent} rows={tree} every={all} rowless={owed.filter(w => !w.row)} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start}
+      : <Home away={away} alerts={{ ...alerts, line: <>{alerts.line}{otherKey}</> }} unsent={unsent} rows={tree} every={all} rowless={board?.rowless ?? []} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start}
         openThread={chatFor} controls={controls} search={searchEnded} openEnded={openEnded} />}
     </main>
-    <Finder every={all} rowless={owed.filter(w => !w.row)} search={searchEnded} current={thread} threadOf={threadOf} openThread={openThread} openEnded={openEnded} />
+    <Finder every={all} rowless={board?.rowless ?? []} search={searchEnded} current={thread} threadOf={threadOf} openThread={openThread} openEnded={openEnded} />
   </div>
 }
 

@@ -10,7 +10,8 @@ import { HEARD_MS, HYDRA_NAME_RE } from '../shared/constants.js'
 import type { BoardResponse } from '../shared/web-api.js'
 import { hashOf } from '../shared/web-hydras.js'
 import { authorization, encrypt, newVapidKeys, type Phone, type VapidKeys } from '../shared/web-push.js'
-import { waiting, type Waiting } from '../web/tree.js'
+import { boardOf } from '../web/board.js'
+import type { Waiting } from '../web/tree.js'
 
 /** A question that settles by itself within this stays quiet. */
 const STANDS_MS = 10_000
@@ -162,8 +163,7 @@ export function startAlerts({ file, board, devices, machine, pages, onScreen, la
 
   /** `quiet`: only note what waits now, for a phone that just joined hears of what comes after. */
   async function read(quiet: boolean): Promise<number | undefined> {
-    const { board: b, starting, crashed } = await board()
-    const list = waiting(b, new Set(starting), new Set(crashed))
+    const list = boardOf(await board()).waiting
     const { send, told, wakeAt } = decide(list, state.told, now())
     state.told = told
     if (quiet) for (const s of Object.values(told)) s.told = true
