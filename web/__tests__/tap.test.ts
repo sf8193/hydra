@@ -23,6 +23,7 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
   }
   const button = (text: string) => `[...document.querySelectorAll('button')].find(b => b.textContent.includes('${text}'))`
   const ask = async () => {
+    await js(`try { localStorage.removeItem('hydra.outbox') } catch {}`)
     await fetch(`${fake.url}/_fake/card?thread=web-otter`, { method: 'POST' })
     await cdp('Page.navigate', { url: 'about:blank' })
     await cdp('Page.navigate', { url: `${fake.url}/#/s/web-otter` })
@@ -38,10 +39,20 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     socket = new WebSocket(pages.find(p => p.type === 'page')!.webSocketDebuggerUrl)
     await new Promise(done => { socket.onopen = done })
     socket.onmessage = ({ data }) => { const m = JSON.parse(data as string); waiting.get(m.id)?.(m.result) }
-    // Shorten the page's 3 s Undo wait (to 400 ms) and 5 s retry interval (to 150 ms) while keeping the same ordering and negative checks.
+    // Hold the page's 3 s Undo timers instead of racing real time; clearTimeout cancels them and __flushHeld fires any left.
+    // Shorten the 5 s retry interval to 150 ms (that test only waits for the retry).
     await cdp('Page.enable')
     await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
-      const _st = window.setTimeout; window.setTimeout = (fn, ms, ...a) => _st(fn, ms >= 2500 && ms <= 3000 ? 400 : ms, ...a);
+      const _st = window.setTimeout, _ct = window.clearTimeout;
+      const _held = new Map();
+      let _nextId = 1_000_000;
+      window.setTimeout = (fn, ms, ...a) => {
+        if (ms >= 2500 && ms <= 3000) { const id = _nextId++; _held.set(id, () => fn(...a)); return id }
+        return _st(fn, ms, ...a);
+      };
+      window.clearTimeout = (id) => { if (_held.delete(id)) return; return _ct(id) };
+      window.__heldCount = () => _held.size;
+      window.__flushHeld = () => { const fns = [..._held.values()]; _held.clear(); for (const fn of fns) fn() };
       const _si = window.setInterval; window.setInterval = (fn, ms, ...a) => _si(fn, ms === 5000 ? 150 : ms, ...a);
     ` })
   }, 30_000)
@@ -53,8 +64,7 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     await js(`${button('Wait until Monday')}.click()`)
     await until(button('Undo'))
     await js(`${button('Undo')}.click()`)
-    // Past the shortened 400 ms Undo window.
-    await Bun.sleep(550)
+    await js(`window.__flushHeld()`)
     expect(fake.acts).toEqual([])
   }, 20_000)
   // Guards against a tap waiting in a pocketed phone until the app is next opened.
@@ -63,8 +73,8 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     await js(`${button('Wait until Monday')}.click()`)
     await until(button('Undo'))
     await js(`Object.defineProperty(document, 'hidden', { get: () => true, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`)
-    // Before the shortened 400 ms Undo timer would fire on its own.
-    await Bun.sleep(150)
+    // Held Undo timers are never flushed: the answer must go out by itself.
+    for (let i = 0; i < 400 && fake.acts.length < 1; i++) await Bun.sleep(15)
     expect(fake.acts.map(a => a.split(' ')[1])).toEqual(['b'])
   }, 20_000)
   // Guards against a lost answer leaving the tap unsent, or sending it under a new key.
@@ -73,6 +83,8 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     await ask()
     await fetch(`${fake.url}/_fake/lose`, { method: 'POST' })
     await js(`${button('Merge today')}.click()`)
+    await until(`window.__heldCount() > 0`)
+    await js(`window.__flushHeld()`)
     for (let i = 0; i < 600 && fake.acts.length < 2; i++) await Bun.sleep(15)
     expect(fake.acts).toEqual([fake.acts[0]!, fake.acts[0]!])
   }, 30_000)
@@ -88,8 +100,9 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     await press('b')
     await until(button('Undo'))
     await press('a')
-    // Past the shortened 400 ms Undo window.
-    await Bun.sleep(550)
+    await until(`window.__heldCount() > 0`)
+    await js(`window.__flushHeld()`)
+    for (let i = 0; i < 200 && fake.acts.length < 1; i++) await Bun.sleep(15)
     expect(fake.acts.map(a => a.split(' ')[1])).toEqual(['b'])
   }, 20_000)
   // Guards against Later leaving the count as it was, or hiding the question from its chat.
