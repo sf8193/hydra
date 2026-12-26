@@ -2,9 +2,10 @@
 // which and when, the chat holds the words. A decision card, where one was posted, also holds the session's guess and its rule.
 
 import { basename } from 'path'
-import { readDayFiles } from '../cli/day-files.js'
+import { readDayFiles } from '../infra/day-reads.js'
 import { STATE_DIR } from '../infra/config.js'
 import { answerOf, guessHeld, LETTERS, NONE, readLog, type Entry } from '../infra/decision-log.js'
+import { readsAsChoice } from './progress.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
 import { nowMs } from '../shared/clock.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
@@ -19,7 +20,7 @@ const SAME_MOMENT_MS = 10_000
 type Call = DecisionsResponse['calls'][number]
 type Asked = { session: string; thread: string; question: string; from: number; to: number }
 
-/** Each "needs you" turn the operator ended by writing, newest first. */
+/** Each "needs you" turn that asked a question or a choice and the operator ended by writing, newest first. */
 function answered(entries: readonly ProgressEntry[]): Asked[] {
   const standing = new Map<string, { next?: string; since: number }>()
   const out: Asked[] = []
@@ -27,7 +28,8 @@ function answered(entries: readonly ProgressEntry[]): Asked[] {
     if (!e.turn) continue
     const was = standing.get(e.session_id), at = Date.parse(e.ts)
     if (e.answered) {
-      if (was?.next) out.push({ session: e.session, thread: e.thread_id, question: was.next, from: was.since, to: at })
+      // "Awaiting instructions" asks nothing, so what was typed next decided nothing.
+      if (was?.next && readsAsChoice(was.next)) out.push({ session: e.session, thread: e.thread_id, question: was.next, from: was.since, to: at })
       // The same words asked again are not logged as a new move, so they stand.
       standing.set(e.session_id, { next: was?.next, since: at })
     } else standing.set(e.session_id, { next: typeof e.move?.to === 'string' ? e.move.to : was?.next, since: at })

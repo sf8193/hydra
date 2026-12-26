@@ -3,7 +3,7 @@
 // Refuses restricted and write-confined sessions (fails closed in addition to sandbox `denyRead` on the state dir).
 
 import { resolveConfig } from './helpers.js'
-import { readDayFiles } from './day-files.js'
+import { readDayFiles } from '../infra/day-reads.js'
 import { formatProgressTable, matchesProgress, parseProgressEntry, parseSince, progressLogDir, type ProgressEntry, type ProgressLogQuery } from '../shared/progress-log.js'
 import { nowMs } from '../shared/clock.js'
 

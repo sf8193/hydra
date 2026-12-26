@@ -2,7 +2,7 @@
 // stream it writes (infra/events.ts). Reads the day files directly, so it works with the daemon down. One line each, oldest first.
 
 import { resolveConfig } from './helpers.js'
-import { readDayFiles } from './day-files.js'
+import { readDayFiles } from '../infra/day-reads.js'
 import { eventsDir, EVENT_KINDS, matches, parseEvent, type EventKind, type EventQuery, type RecordedEvent } from '../shared/events.js'
 import { parseDuration } from '../shared/constants.js'
 import { nowMs } from '../shared/clock.js'
