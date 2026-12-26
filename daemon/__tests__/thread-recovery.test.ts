@@ -739,6 +739,13 @@ describe('resume through the one cascade', () => {
     }
   })
 
+  // Guards: a read-only session coming back able to edit, once a kill has deleted the record that said it could not.
+  test('a read-only session whose record is gone resumes read-only', async () => {
+    seedHistory({ claudeSessionId: 'C-ro', disallowedTools: ['Edit'] })
+    await handleResumeIntercept(msg())
+    expect(JSON.stringify(calls[0].args[0])).toContain('"Edit"')
+  })
+
   test('a resume keeps the dead session\'s worktree when it is still on disk', async () => {
     const wt = mkdtempSync(join(tmpdir(), 'resume-wt-'))
     try {
