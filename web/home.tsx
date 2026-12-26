@@ -18,7 +18,7 @@ const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-wid
 const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }
 
 export function Home({ alerts, unsent, rows, every, rowless, unread, open, fold, folded, start, openThread, controls, search, openEnded }: {
-  alerts: ComponentChildren
+  alerts: { line?: ComponentChildren; link?: ComponentChildren }
   unsent: ComponentChildren
   rows: Row[]; folded: ReadonlySet<string>
   /** Folded or not: what the box searches. */
@@ -71,7 +71,7 @@ export function Home({ alerts, unsent, rows, every, rowless, unread, open, fold,
 
   return <div class="page home">
     <h1 class="vh">Home</h1>
-    {alerts}
+    {alerts.line}
     <div class="go"><input class="box" enterkeyhint="go" aria-label="Find a session, or type a task and press Enter to start a new one" placeholder="Find any session, or start a task"
       value={task} readOnly={starting} onInput={e => { setTask(e.currentTarget.value); setError(undefined) }}
       onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) void submit() }} /><Go label="Start" text={task} run={() => void submit()} busy={starting} /></div>
@@ -141,5 +141,6 @@ export function Home({ alerts, unsent, rows, every, rowless, unread, open, fold,
         </button><span class="chev" aria-hidden="true" /></div></div>)}
       </section>}
     {query && !shown.length && Array.isArray(ended) && !ended.length && <p class="mute none">No session matches. Press Enter to start this as a new one.</p>}
+    {!query && alerts.link}
   </div>
 }

@@ -89,7 +89,7 @@ function linkIdentity(url: string): string | null {
 const LINEAR_TITLE_MAX = 48
 
 /** A Linear issue link's workspace, key (`ENG-123`) and the words of its URL's slug, which Linear makes from the issue's title. */
-function linearIssue(url: string): { workspace: string; key: string; slugWords?: string } | null {
+export function linearIssue(url: string): { workspace: string; key: string; slugWords?: string } | null {
   const m = url.match(/^https?:\/\/linear\.app\/([^/\s]+)\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(?:\/([a-z0-9-]+))?/)
   if (!m) return null
   const words = m[3]?.split('-').filter(Boolean).join(' ')

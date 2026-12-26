@@ -1,10 +1,10 @@
 // The panel beside a web chat: what hydra knows of the chat's running session, and its terminal. Read-only.
 
 import { getWatchesBySession } from '../connectors/github/pr-watch.js'
-import { talksOf } from '../connectors/slack/runtime.js'
+import { talksOf } from '../connectors/slack/talk.js'
 import { ticketsOf } from '../infra/linear-tickets.js'
 import { standingProgress } from '../infra/home-status.js'
-import { boardLinks } from '../infra/artifacts.js'
+import { boardLinks, linearIssue } from '../infra/artifacts.js'
 import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
 import { claudeEngine, resolveEngine } from '../sessions/engine-instances.js'
@@ -85,7 +85,7 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
     links: links.flatMap(link => {
       if (!('url' in link)) return []   // a Slack channel has no address
       // A ticket is listed only from what Linear answered, and a talked-in thread once.
-      if (/^https?:\/\/linear\.app\//.test(link.url) || talks.some(t => t.url === link.url)) return []
+      if (linearIssue(link.url) || talks.some(t => t.url === link.url)) return []
       const repo = parsePrUrl(link.url)?.repo
       const named = link.kind === 'watch' ? other(link.label) : undefined
       const state = link.kind === 'watch' ? [CHECK_WORDS[link.check], named && `names ${named}`].filter(Boolean).join(' · ') : undefined

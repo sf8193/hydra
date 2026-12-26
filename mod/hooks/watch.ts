@@ -196,7 +196,8 @@ export function githubMcpPost(tool: string, args: Record<string, unknown>): Gith
  * and its status as `status`, `state` or either one's `name`. Anything else is nothing.
  */
 export function linearTicket(tool: string, output: string): { url: string; title: string; status?: string } | undefined {
-  if (!/^mcp__.*linear.*__(?:get|create|update|save)_issue$/i.test(tool)) return undefined
+  // A gateway's names end in a hex suffix.
+  if (!/^mcp__.*linear.*_(?:get|create|update|save)_issue(?:__[0-9a-f]{4,})?$/i.test(tool)) return undefined
   let said: unknown
   try { said = JSON.parse(output) } catch { return undefined }
   const issue = ((said as { issue?: unknown } | null)?.issue ?? said) as Record<string, unknown> | null

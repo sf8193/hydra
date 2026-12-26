@@ -333,8 +333,6 @@ export interface EngineAdapter {
   lastTurnWasTimer?(info: SessionInfo): boolean | 'unknown'
   /** What a session said and was told in the chat `chatId`, from wherever this engine keeps it; null when it is gone. Absent when hydra cannot read this engine's chats. */
   chat?(record: Pick<SessionInfo, 'sessionId' | 'claudeSessionId' | 'codexThreadId' | 'codexHomeName' | 'tmuxName'> & { main?: true }, chatId: string): SessionChat | null
-  /** Its chat names a delivered message by an id of its own, so hydra's finds nothing there: it is found by its time. */
-  chatByTime?: true
   /** The id of the conversation a running session is in now, which a /clear changes. */
   conversationNow?(info: Pick<SessionInfo, 'tmuxName'>): string | undefined
   /** When a running session's last turn ended, while it is not in another; a change means a turn ended. */

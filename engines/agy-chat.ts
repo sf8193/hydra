@@ -4,16 +4,14 @@
 
 import { readFileSync } from 'fs'
 import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
-import { progressField } from '../shared/text.js'
-import { PROGRESS_IGNORED } from '../shared/tool-args.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
-import { pasted } from './claude-chat.js'
+import { hydraCall, pasted, type ToolInput } from './claude-chat.js'
 import type { SaidProgress, SessionChat } from './engine-adapter.js'
 
 type Args = Record<string, unknown> & { ServerName?: string; ToolName?: string; Arguments?: Record<string, unknown> }
 type Line = { step_index?: number; type?: string; status?: string; created_at?: string; content?: string; tool_calls?: { name?: string; args?: Args }[] }
-type Call = { id: string; step: Step | null; tool?: string; input: { chat_id?: string; text?: string; files?: unknown; message_id?: string; progress?: { in_flight?: unknown } | null } }
+type Call = { id: string; step: Step | null; tool?: string; input: ToolInput }
 
 const REQUEST = /<USER_REQUEST>\n([\s\S]*?)\n<\/USER_REQUEST>/
 
@@ -77,18 +75,11 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
       if (c.step) finished(c.step, failed, result)
       if (!c.tool || failed) continue
       const { input, tool } = c
-      const doing = progressField(input.progress?.in_flight)
-      if (doing && (tool === 'set_progress' ? work.here() : tool === 'reply' && input.chat_id === chat) && !result.includes(PROGRESS_IGNORED)) said.push({ at: Date.parse(at), doing })
-      if (tool === 'reply') {
-        if (input.chat_id) work.replied(input.chat_id)
-        if (input.chat_id !== chat) continue
+      if (hydraCall({ out, said, chat, work }, tool, input, result, at, c.id)) {
         unanswered = false
         replied = true
         latest = undefined
-        work.cut(at)
-        out.messages.push({ id: /\(ids?: ([^,)\s]+)/.exec(result)?.[1] ?? c.id, at, from: { who: 'session' }, text: input.text ?? '', files: Array.isArray(input.files) ? input.files as string[] : [] })
-      } else if (input.message_id && tool === 'delete_message') out.deletes.push(input.message_id)
-      else if (input.message_id && tool === 'edit_message') out.edits.push({ id: input.message_id, text: input.text ?? '' })
+      }
     }
   }
   if (latest) out.messages.push(latest)

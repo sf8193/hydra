@@ -14,9 +14,6 @@ import type { DecisionsResponse } from '../shared/web-api.js'
 /** The most answers read from chats: each one's chat is read whole. */
 const SHOWN = 40
 
-/** How soon after the mark such a log writes the message. */
-const LOGGED_AFTER_MS = 10_000
-
 type Call = DecisionsResponse['calls'][number]
 /** An answer's words as the chat holds them. */
 type Said = { id: string; text: string }
@@ -24,7 +21,7 @@ type Said = { id: string; text: string }
 /** Each answered line whose ask was a question or a choice, newest first. "Awaiting instructions" asks nothing. */
 const answered = (entries: readonly ProgressEntry[]) => entries.flatMap(e => {
   const question = e.asks?.filter(readsAsChoice).join('\n')
-  return question ? [{ session: e.session, thread: e.thread_id, question, message: e.message, byTime: e.byTime, from: e.since ?? 0, to: Date.parse(e.ts) }] : []
+  return question ? [{ session: e.session, thread: e.thread_id, question, message: e.message, to: Date.parse(e.ts) }] : []
 }).reverse().slice(0, SHOWN)
 
 /** `found`: each answer's words once read, since reading a chat reads its logs whole. */
@@ -61,11 +58,7 @@ export async function decisionsFrom(entries: readonly ProgressEntry[], cards: En
         // A read is synchronous and can be large: let the daemon answer others between two.
         await new Promise(resolve => setImmediate(resolve))
       }
-      const mine = chats.get(a.thread)!.filter(m => m.from.who === 'operator')
-      // By its id. Where a log has ids of its own (Codex), it is the message logged around the mark.
-      const near = (m: ChatMessage, after: number) => Date.parse(m.at) >= a.from && Date.parse(m.at) <= a.to + after
-      const last = mine.find(m => m.id === a.message)
-        ?? (a.byTime ? mine.findLast(m => near(m, 0)) ?? mine.find(m => near(m, LOGGED_AFTER_MS)) : undefined)
+      const last = chats.get(a.thread)!.find(m => m.from.who === 'operator' && m.id === a.message)
       // Only words found are kept: a log can take minutes to write a message sent mid-turn.
       if (last?.text) found.set(id, said = { id: last.id, text: last.text })
     }

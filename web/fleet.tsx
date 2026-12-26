@@ -6,7 +6,7 @@ import type { FleetResponse, Lane, Turn } from '../shared/web-fleet.js'
 import { call } from './call.js'
 
 const EVERY_MS = 30_000
-const WORDS: Record<Turn, string> = { working: 'Working', you: 'Waiting on you', others: 'Waiting on others' }
+const WORDS: Record<Turn, string> = { working: 'Its turn', you: 'Waiting on you', others: 'Waiting on others' }
 
 const span = (ms: number) => { const m = Math.round(ms / 60_000); return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m` }
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })

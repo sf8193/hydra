@@ -18,7 +18,7 @@ const WORDS = {
   failed: "Couldn't turn alerts on. Try again.",
 }
 
-/** The line, or nothing. */
+/** The `line` at the top of Home, or once that was turned down a `link` at its foot; neither when there is nothing to say. */
 export function useAlerts() {
   /** Undefined until known, and when there is nothing to say. */
   const [state, setState] = useState<keyof typeof WORDS>()
@@ -57,10 +57,11 @@ export function useAlerts() {
   const turnOn = () => pushOf()!.subscribe({ userVisibleOnly: true, applicationServerKey: key! }).then(keep,
     () => setState(globalThis.Notification?.permission === 'denied' ? 'denied' : 'failed'))
 
-  if (!state || dismissed) return undefined
-  return <div class="alerts" role="status">
+  if (!state) return {}
+  if (dismissed) return { link: state === 'ask' && key ? <p class="none"><button class="sm mute" onClick={() => { setDismissed(false); void turnOn() }}>Turn on alerts</button></p> : undefined }
+  return { line: <div class="alerts" role="status">
     <span>{WORDS[state]}</span>
     {(state === 'ask' || state === 'failed') && key && <button class="btn pri" onClick={() => void turnOn()}>Turn on</button>}
     <button class="btn" onClick={() => setDismissed(true)}>Not now</button>
-  </div>
+  </div> }
 }

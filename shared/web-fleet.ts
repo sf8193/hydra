@@ -51,6 +51,12 @@ export function lanesOf(entries: readonly ProgressEntry[], start: number, now: n
       if (state && to > from) segments.push({ state, from, to })
     }
     for (const { e, at } of lines) {
+      if (e.answered && e.askedAt !== undefined && state !== 'you') {
+        const asked = Math.max(e.askedAt, since)
+        close(asked)
+        state = 'you'
+        since = asked
+      }
       // An answered question hands the turn back; a line with no holder changes only other things.
       const next: Turn | undefined = e.answered ? 'working' : !e.holder ? state
         : e.holder.to === 'me' ? 'working' : e.holder.to === 'you' ? 'you' : typeof e.holder.to === 'object' ? 'others' : undefined
