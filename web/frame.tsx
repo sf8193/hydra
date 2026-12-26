@@ -28,8 +28,8 @@ export function Sidebar({ rows, slim, toggle, current, main, openMain, open, vie
   newTask: () => void
   nav: Ref<HTMLElement>; close: () => void
 }) {
-  // Whatever is picked, the panel has done its work.
-  return <nav class={slim ? 'side slim' : 'side'} ref={nav} aria-label="Sessions" onClick={e => { if ((e.target as Element).closest('button')) close() }}>
+  // Picking the screen already shown shuts the panel; any other pick changes the screen, which shuts it with the old chat still covered.
+  return <nav class={slim ? 'side slim' : 'side'} ref={nav} aria-label="Sessions" onClick={e => { if (['page', 'true'].includes((e.target as Element).closest('button')?.ariaCurrent ?? '')) close() }}>
     <div class="views">{TABS.map(([id, label]) => <button key={id} class={views.current === id ? 'row on' : 'row'} aria-current={views.current === id ? 'page' : undefined} onClick={() => views.open(id)}>
       <span class="sid">{label}</span>{id === 'home' && views.asks > 0 && <span class="count end">{views.asks}</span>}
     </button>)}</div>
