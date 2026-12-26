@@ -55,9 +55,9 @@ export function lanesOf(entries: readonly ProgressEntry[], start: number, now: n
     }
     for (const { e, at } of lines) {
       // The turn this line ends, where no line began it.
-      const left = e.heldSince === undefined ? undefined : turnOf(e.holder?.from)
+      const left = e.askedAt === undefined ? undefined : turnOf(e.holder?.from)
       if (left && left !== state) {
-        const began = Math.max(e.heldSince!, since)
+        const began = Math.max(e.askedAt!, since)
         close(began)
         state = left
         since = began

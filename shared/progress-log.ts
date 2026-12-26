@@ -20,10 +20,11 @@ export type ProgressChange = {
   turn?: true
   answered?: true
   /** On a turn line that leaves a holder: when that turn began, ms. A successor that only repeated it logged no line of its own. */
-  heldSince?: number
-  /** On an answered line: what was asked, and when it was last said (ms). */
+  askedAt?: number
+  /** On an answered line: what was asked. */
   asks?: string[]
-  since?: number
+  /** The answering message's id, never its words: the chat's log holds those. */
+  message?: string
   for?: FollowedRef[]
   name?: string
   builder?: string
@@ -118,13 +119,13 @@ export function progressChanges(sessionName: string, was: FeedState | undefined,
 }
 
 /** The turn-ending change recorded when the operator answers a session whose standing holder was "you". */
-export const answeredChange = (sessionName: string, asks?: string[], since?: number, heldSince?: number): ProgressChange => ({
-  ...(heldSince !== undefined && { heldSince }),
+export const answeredChange = (sessionName: string, { asks, message, askedAt }: { asks?: string[]; message?: string; askedAt?: number } = {}): ProgressChange => ({
+  ...(askedAt !== undefined && { askedAt }),
   key: sessionName,
   turn: true,
   answered: true,
   holder: { from: 'you' },
-  ...(asks?.length && { asks, since }),
+  ...(asks?.length && { asks, ...(message && { message }) }),
 })
 
 /** Serializes one change as a single valid JSON line (also escaping U+2028/U+2029 so every tool reads one line). */

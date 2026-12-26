@@ -96,12 +96,13 @@ export function endedTurns(seen: Map<string, number>): string[] {
 /** A running Codex session's thread, which its history entry learns only when it ends. */
 function codexThread(sessionId: string): Pick<ChatRecord, 'codexThreadId' | 'codexHomeName'> {
   const s = registry.get(sessionId)
-  return s?.codexThreadId ? { codexThreadId: s.codexThreadId, codexHomeName: s.codexHomeName ?? s.tmuxName } : {}
+  return s?.codexThreadId ? { codexThreadId: s.codexThreadId, codexHomeName: s.codexHomeName } : {}
 }
 
 /** One record per conversation: only the last carries how the session ended. */
 function expand(record: ChatRecord, ids: string[]): ChatRecord[] {
-  return ids.length ? ids.map((claudeSessionId, i) => ({ ...record, claudeSessionId, ...(i < ids.length - 1 && { endedAt: undefined, past: true as const }) })) : [record]
+  const id = record.engine === 'codex' ? 'codexThreadId' : 'claudeSessionId'
+  return ids.length ? ids.map((conversation, i) => ({ ...record, [id]: conversation, ...(i < ids.length - 1 && { endedAt: undefined, past: true as const }) })) : [record]
 }
 
 /**

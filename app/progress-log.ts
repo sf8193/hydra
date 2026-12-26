@@ -34,7 +34,7 @@ function onProgressSet(info: SessionInfo, was: FeedState | undefined, items: Fee
   // the next update compares against the answered state rather than repeating `{ from: "you" }` or hiding a fresh `"you"` turn.
   const priorTurn = wasAnswered && was ? (({ holder: _h, ...rest }) => rest)(was) : was
   const prior = items ? { next: '', ...priorTurn, overview: items } : priorTurn
-  const changes = progressChanges(info.tmuxName, prior, now).map(c => c.turn && c.holder?.from && heldSince !== undefined ? { ...c, heldSince } : c)
+  const changes = progressChanges(info.tmuxName, prior, now).map(c => c.turn && c.holder?.from && heldSince !== undefined ? { ...c, askedAt: heldSince } : c)
   if (!changes.length) return
   const forRefs = changes.some(c => c.turn) ? followersFor({ sessionId: info.sessionId, name: info.tmuxName }) : []
   const stamped = forRefs.length ? changes.map(c => c.turn ? { ...c, for: forRefs } : c) : changes
@@ -42,12 +42,12 @@ function onProgressSet(info: SessionInfo, was: FeedState | undefined, items: Fee
   recordProgressChanges(meta, stamped, now.at)
 }
 
-function onOperatorAnswered(ev: { sessionId: string; tmuxName: string; threadId: string; at: number; asks: string[]; since: number }): void {
+function onOperatorAnswered(ev: { sessionId: string; tmuxName: string; threadId: string; at: number; asks: string[]; message?: string }): void {
   const forRefs = followersFor({ sessionId: ev.sessionId, name: ev.tmuxName })
   const info = registry.get(ev.sessionId), p = info?.progress
   // Not before the session existed: a resume carries its predecessor's progress.
-  const heldSince = p && Math.max(turnSeenOf(p), info.createdAt)
-  const change = { ...answeredChange(ev.tmuxName, ev.asks, ev.since, heldSince), ...(forRefs.length ? { for: forRefs } : {}) }
+  const askedAt = p && Math.max(turnSeenOf(p), info.createdAt)
+  const change = { ...answeredChange(ev.tmuxName, { asks: ev.asks, message: ev.message, askedAt }), ...(forRefs.length ? { for: forRefs } : {}) }
   recordProgressChanges({ session: ev.tmuxName, sessionId: ev.sessionId, threadId: ev.threadId }, [change], ev.at)
 }
 
