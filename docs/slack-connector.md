@@ -26,6 +26,10 @@ The Slack connector (`connectors/slack/`) routes what Slack apps hear to special
 
 ## Apps in hydra.toml
 
+**Quick setup:** run `hydra slack connect` (on the web app: `hydra --daemon web slack connect`). It opens Slack's app configuration token page, creates and installs the `default` app with `router = "main"` from your pasted token, backs up and writes `.env` (`CONNECTOR_SLACK_BOT_TOKEN`, `CONNECTOR_SLACK_APP_TOKEN`, mode `0600`) and `hydra.toml`, restarts hydra safely, and waits until a channel tag is heard and answered. Running it again checks both keys; pressing Enter at the configuration token prompt uses the manual flow below.
+
+For manual setup or additional apps:
+
 ```toml
 [slack.apps.default]
 bot_token_env = "CONNECTOR_SLACK_BOT_TOKEN"     # required: the bot token (xoxb-…)

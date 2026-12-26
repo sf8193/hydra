@@ -173,8 +173,8 @@ export type InitIO = {
 /** Codex reads ~/.codex on its own, and errors if CODEX_HOME names a folder that is not there yet; only a moved root needs naming. */
 const codexHome = (): NodeJS.ProcessEnv => process.env.HYDRA_CODEX_ROOT ? { CODEX_HOME: codexRoot() } : {}
 
-function defaultIO(platform: InitPlatform): InitIO {
-  const cfg = launchConfig(platform)
+export function defaultIO(platform: string, stateDirOpt?: string): InitIO {
+  const cfg = launchConfig(platform, stateDirOpt)
   const isTTY = Boolean(process.stdin.isTTY)
   let muted = false
   const out = new Writable({

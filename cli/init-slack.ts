@@ -58,11 +58,23 @@ export function slackManifestUrl(manifestYaml: string): string {
   return `https://api.slack.com/apps?new_app=1&manifest_yaml=${encodeURIComponent(manifestYaml)}`
 }
 
-/** The same manifest as `slackGatewayManifest`, as the JSON `apps.manifest.create` takes. */
-export function slackGatewayManifestJson(botName: string, redirectUrl?: string): string {
-  const manifest = Bun.YAML.parse(slackGatewayManifest(botName)) as { oauth_config: Record<string, unknown> }
+/** Any Slack app manifest YAML as the JSON `apps.manifest.create` takes, optionally adding an OAuth redirect URL. */
+export function slackManifestJson(manifestYaml: string, redirectUrl?: string): string {
+  const manifest = Bun.YAML.parse(manifestYaml) as { oauth_config: Record<string, unknown> }
   if (redirectUrl) manifest.oauth_config.redirect_urls = [redirectUrl]
   return JSON.stringify(manifest)
+}
+
+/** The same manifest as `slackGatewayManifest`, as the JSON `apps.manifest.create` takes. */
+export function slackGatewayManifestJson(botName: string, redirectUrl?: string): string {
+  return slackManifestJson(slackGatewayManifest(botName), redirectUrl)
+}
+
+/** Replace any known secret (or Slack token prefix) in text printed to the user or logged. */
+export function redactSlackSecrets(text: string, secrets: readonly string[] = []): string {
+  let out = text
+  for (const s of secrets) if (s) out = out.replaceAll(s, '[redacted]')
+  return out.replace(/\b(?:xox[a-z](?:\.[a-z0-9]+)?|xapp)-[A-Za-z0-9._-]+/g, '[redacted]')
 }
 
 export type CreateSlackAppResult =
@@ -73,25 +85,25 @@ export type CreateSlackAppResult =
 export const slackAppUrl = (appId: string): string => `https://api.slack.com/apps/${appId}`
 
 /**
- * Create the gateway app from an app configuration token (api.slack.com/apps → "Your App Configuration Tokens"; it lives 12 hours).
- * Slack returns the xapp- token with the app. The bot token needs a browser install, so the caller sends the user to `appUrl`.
+ * Create a Slack app from a manifest YAML and an app configuration token (api.slack.com/apps → "Your App Configuration Tokens"; it lives 12 hours).
+ * Slack returns the xapp- token with the app. The bot token needs a browser install, so the caller sends the user to `installUrl`.
  */
-export async function createSlackGatewayApp(configToken: string, botName: string, redirectUrl: string, fetchFn: FetchLike = fetch, signal?: AbortSignal): Promise<CreateSlackAppResult> {
+export async function createSlackAppFromManifest(configToken: string, manifestYaml: string, redirectUrl: string, fetchFn: FetchLike = fetch, signal?: AbortSignal): Promise<CreateSlackAppResult> {
   let resp: Response
   try {
     resp = await fetchFn('https://slack.com/api/apps.manifest.create', {
       method: 'POST',
       headers: { Authorization: `Bearer ${configToken}`, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ manifest: slackGatewayManifestJson(botName, redirectUrl), generate_app_token: 'true' }),
+      body: new URLSearchParams({ manifest: slackManifestJson(manifestYaml, redirectUrl), generate_app_token: 'true' }),
       signal: fetchSignal(signal),
     })
   } catch (err) {
-    return { ok: false, error: `could not reach Slack API (apps.manifest.create): ${err instanceof Error ? err.message : String(err)}` }
+    return { ok: false, error: `could not reach Slack API (apps.manifest.create): ${redactSlackSecrets(err instanceof Error ? err.message : String(err), [configToken])}` }
   }
   if (!resp.ok) return { ok: false, error: `Slack apps.manifest.create returned HTTP ${resp.status}` }
   let data: { ok?: boolean; error?: string; app_id?: string; app_token?: string; oauth_authorize_url?: string; credentials?: { client_id?: string; client_secret?: string } }
   try { data = await resp.json() as typeof data } catch { return { ok: false, error: 'Slack apps.manifest.create returned invalid JSON' } }
-  if (!data.ok) return { ok: false, error: `Slack refused to create the app (${data.error || 'unknown error'})` }
+  if (!data.ok) return { ok: false, error: `Slack refused to create the app (${redactSlackSecrets(data.error || 'unknown error', [configToken])})` }
   const { client_id: clientId, client_secret: clientSecret } = data.credentials ?? {}
   if (!data.app_id || !data.app_token?.startsWith('xapp-') || !clientId || !clientSecret || !data.oauth_authorize_url) {
     return { ok: false, error: 'Slack created the app but did not return its tokens and OAuth credentials', appId: data.app_id }
@@ -99,6 +111,14 @@ export async function createSlackGatewayApp(configToken: string, botName: string
   const installUrl = new URL(data.oauth_authorize_url)
   installUrl.searchParams.set('redirect_uri', redirectUrl)
   return { ok: true, appId: data.app_id, appToken: data.app_token, appUrl: slackAppUrl(data.app_id), clientId, clientSecret, installUrl: installUrl.toString() }
+}
+
+/**
+ * Create the gateway app from an app configuration token (api.slack.com/apps → "Your App Configuration Tokens"; it lives 12 hours).
+ * Slack returns the xapp- token with the app. The bot token needs a browser install, so the caller sends the user to `appUrl`.
+ */
+export function createSlackGatewayApp(configToken: string, botName: string, redirectUrl: string, fetchFn: FetchLike = fetch, signal?: AbortSignal): Promise<CreateSlackAppResult> {
+  return createSlackAppFromManifest(configToken, slackGatewayManifest(botName), redirectUrl, fetchFn, signal)
 }
 
 /** Swap the code Slack sent to the redirect for the app's bot token (xoxb-). */

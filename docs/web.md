@@ -99,6 +99,12 @@ The computer and the phone both need [Tailscale](https://tailscale.com), signed 
 
 More: [several computers in one app](../README.md#several-hydras-in-one-app), [hands-free with Siri](../README.md#hands-free).
 
+## Tag hydra from Slack
+
+Run `hydra --daemon web slack connect`. It opens Slack's app configuration token page, creates and installs a Slack app with `router = "main"`, backs up and writes `~/.hydra-web/.env` (mode `0600`) and `~/.hydra-web/hydra.toml`, restarts the web daemon, and waits for your first channel tag and reply.
+
+For manual setup, see [Slack connector](slack-connector.md#apps-in-hydra-toml).
+
 ## Checklist
 
 A session working through three or more steps sends them, and the app shows "3 of 6": the list in the panel's Summary, the count on Home. It moves when the session sends it, so in a long stretch of work it can lag; Summary says how long ago it was sent, and Home does after 30 minutes. A session already running on Codex or Antigravity gets it after a relaunch.

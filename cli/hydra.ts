@@ -365,8 +365,8 @@ async function main(): Promise<void> {
   }
 
   if (command === 'slack') {
-    if (daemonName) { console.error('error: slack takes --state-dir <dir>, not --daemon'); process.exit(1) }
-    process.exit(slackCommand(filtered.slice(1), stateDirOpt))
+    if (daemonName && filtered[1] !== 'connect') { console.error('error: slack takes --state-dir <dir>, not --daemon'); process.exit(1) }
+    process.exit(await slackCommand(filtered.slice(1), stateDirOpt, daemonName))
   }
 
   if (command === 'init') {
