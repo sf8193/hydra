@@ -1,0 +1,8 @@
+/* The switch between hydras, at the top of the sessions. */
+.hydras{display:flex;flex-wrap:wrap;gap:4px;flex:none;margin-bottom:10px}
+.app .hydras button{flex:1 1 auto;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:2px 8px;min-height:40px;padding:4px 10px;border-radius:calc(var(--radius)*.85);color:var(--frame-text)}
+.app .hydras button:hover,.app .hydras .on{background:var(--frame-selected)}
+.hydras .on{font-weight:var(--weight-strong)}
+.hydras .off{font-weight:var(--weight-regular)}
+.slim .hydras{flex-direction:column}
+.app .slim .hydras button{padding:4px 0;font-size:calc(var(--text-size)*.8);overflow:hidden}

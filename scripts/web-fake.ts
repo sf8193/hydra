@@ -6,10 +6,13 @@ import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
 import type { FixRequest, PageEvent, PostRequest, SpawnRequest, KeysRequest, Activity } from '../shared/web-api.js'
 import type { FleetResponse, Turn } from '../shared/web-fleet.js'
-import { buildPage, WORKER } from '../web/build.js'
+import { buildPage, withHydras, WORKER } from '../web/build.js'
+
+/** What makes one of several: the others its page shows, the pages it answers, or that it lets this device in from none. */
+type Among = { hydras?: Record<string, string>; pages?: () => string[]; refuses?: boolean }
 
 /** A fresh fake hydra on `port` (0: any free one). */
-export async function startFake(port: number) {
+export async function startFake(port: number, { hydras = {}, pages = () => [], refuses }: Among = {}) {
   const session = (name: string, emoji: string, description: string, state: HomeStatus, extra: Partial<BoardSession> = {}): BoardSession => ({
     sessionId: name, name, emoji, description, url: '', age: '4m ago', status: { state, actionable: false, url: '' }, links: [], holds: false, activeAt: 0, ...extra,
   })
@@ -45,6 +48,9 @@ export async function startFake(port: number) {
   const sent = new Map<string, string>()
   const uploads = new Map<string, { name: string; data: Blob }>()
   const started = new Map<string, string>()
+  /** Every message that arrived, by chat. */
+  const posts: { thread: string; text: string }[] = []
+  let broken = false
   let failNext = false, loseNext = false, tooLong = false, downUntil = 0, boardDelayMs = 0
   /** The key of every send that arrived, in order. */
   const keys: string[] = []
@@ -63,7 +69,7 @@ export async function startFake(port: number) {
   const work = new Map<string, Activity[]>()
   /** Every restart asked for. */
   const fixed: string[] = []
-  const html = await buildPage()
+  const html = withHydras(await buildPage(), hydras)
 
   const HOUR = 3_600_000
   const fleet = (): FleetResponse => {
@@ -88,10 +94,7 @@ export async function startFake(port: number) {
     return { steps: [] }
   }
 
-  const server = Bun.serve({
-    hostname: '127.0.0.1',
-    port,
-    async fetch(req, server) {
+  const answer = async (req: Request, server: Bun.Server<undefined>): Promise<Response> => {
       server.timeout(req, 0)
       const url = new URL(req.url), route = `${req.method} ${url.pathname}`, thread = url.searchParams.get('thread') ?? 'web-otter'
       if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html' } })
@@ -157,6 +160,7 @@ export async function startFake(port: number) {
       }
       if (Date.now() < downUntil) return new Response('down', { status: 503 })
       if (route === 'GET /api/board' && boardDelayMs) { const wait = boardDelayMs; boardDelayMs = 0; await Bun.sleep(wait) }
+      if (route === 'GET /api/board' && broken) return Response.json({ of: 'another version' })
       if (route === 'GET /api/board') return Response.json({ board: board(), threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch', ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
       const fix = /^\/api\/sessions\/([^/]+)\/fix$/.exec(url.pathname)
       if (fix) {
@@ -255,6 +259,7 @@ export async function startFake(port: number) {
       if (chat) {
         const { key, text, files = [] } = await req.json() as PostRequest
         keys.push(key)
+        posts.push({ thread: chat[1]!, text })
         await Bun.sleep(300)
         if (tooLong) { tooLong = false; return new Response(null, { status: 413 }) }
         if (failNext) { failNext = false; return Response.json({ error: 'the session could not be reached' }, { status: 409 }) }
@@ -265,9 +270,20 @@ export async function startFake(port: number) {
         return Response.json({ id })
       }
       return new Response('no such path', { status: 404 })
+  }
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port,
+    // As the real door does (app/web-server.ts), but by origin alone.
+    async fetch(req, server) {
+      const page = pages().find(p => p === req.headers.get('origin'))
+      const res = refuses && !req.url.includes('/_fake/') ? Response.json({ error: 'this device is not on the list' }, { status: 403 })
+        : page && req.method === 'OPTIONS' ? new Response(null, { status: 204, headers: { 'access-control-allow-headers': 'content-type' } }) : await answer(req, server)
+      if (page) res.headers.set('access-control-allow-origin', page)
+      return res
     },
   })
-  return { url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
+  return { posts, broken: () => { broken = true }, url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
 }
 
 if (import.meta.main) console.log(`fake hydra on ${(await startFake(Number(process.env.FAKE_PORT ?? 7641))).url}`)

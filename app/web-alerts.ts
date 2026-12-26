@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'fs'
 import { atomicWriteFileSync } from '../infra/atomic-write.js'
 import { nowMs } from '../shared/clock.js'
 import { firstChars } from '../shared/text.js'
-import type { BoardResponse } from '../shared/web-api.js'
+import { HYDRA_NAME_RE, type BoardResponse } from '../shared/web-api.js'
 import { authorization, encrypt, newVapidKeys, type Phone, type VapidKeys } from '../shared/web-push.js'
 import { waiting, type Waiting } from '../web/tree.js'
 
@@ -20,8 +20,8 @@ const TOKEN_REUSE_MS = 3600_000
 const TTL_S = 24 * 3600
 /** Proposed for declarative messages, not settled: only a real iPhone says. */
 const CONTENT_TYPE = 'application/notification+json'
-/** Where a tap on the alert goes: the question screen. */
-const navigateTo = (machine: string) => `https://${machine}/#/turn`
+/** Where a tap on the alert goes: the question screen, on the page the phone turned alerts on from. */
+const navigateTo = (machine: string, { page, as }: Listed) => page && as ? `${page}/#/at/${encodeURIComponent(as)}/turn` : `https://${machine}/#/turn`
 /** What marks a message iOS shows by itself (declarative Web Push). */
 const DECLARATIVE = 8030
 /** The most characters Apple takes in a Topic. */
@@ -61,7 +61,9 @@ export function decide(list: readonly Waiting[], was: Told, now: number): { send
 }
 
 /** `device`: the Tailscale address it subscribed from. */
-type Listed = Phone & { device: string }
+type Listed = Phone & { device: string } & About & { /** Another hydra's page it subscribed from. */ page?: string }
+/** What a page that shows several hydras says: what it calls this one, and how many sessions needed the operator on the others when it last looked. */
+type About = { as?: string; elsewhere?: number }
 type State = { vapid: VapidKeys; phones: Listed[]; told: Told }
 
 /** The subscription a page posted, or why it is refused. Outside input: hydra posts to this address, so only Apple's push service passes. */
@@ -80,24 +82,41 @@ export function phoneFrom(body: unknown): Phone | string {
   return { endpoint: url.href, p256dh, auth }
 }
 
+/** Outside input too: the name goes in an alert's title and address, the number on the app's icon. */
+function aboutFrom(body: unknown): About {
+  const { as, elsewhere } = body as { as?: unknown; elsewhere?: unknown }
+  return { ...(typeof as === 'string' && HYDRA_NAME_RE.test(as) && { as }), ...(Number.isInteger(elsewhere) && (elsewhere as number) >= 0 && (elsewhere as number) < 1000 && { elsewhere: elsewhere as number }) }
+}
+
+/** The key pair alerts are signed with; undefined before the web app first ran. */
+export const readKeys = (file: string): VapidKeys | undefined => existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as State).vapid : undefined
+/** Signs with `vapid` from the next start on. Returns how many phones that forgets: what they agreed to was the old key. */
+export function takeKeys(file: string, vapid: VapidKeys): number {
+  const was = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as State).phones.length : 0
+  atomicWriteFileSync(file, JSON.stringify({ vapid, phones: [], told: {} } satisfies State), 0o600)
+  return was
+}
+
 export type AlertDeps = {
   /** Keys, phones and what was told, readable by the operator only. */
   file: string
   board: () => Promise<BoardResponse>
   devices: () => readonly string[]
   machine: () => Promise<string | undefined>
+  /** The other hydras' pages it answers. */
+  pages: () => readonly string[]
   /** The app is on screen there: its own page shows the question, so an alert would only say it twice. */
   onScreen: (device: string) => boolean
   fetch?: typeof fetch
   now?: () => number
 }
 
-export function startAlerts({ file, board, devices, machine, onScreen, fetch: post = fetch, now = nowMs }: AlertDeps) {
+export function startAlerts({ file, board, devices, machine, pages, onScreen, fetch: post = fetch, now = nowMs }: AlertDeps) {
   const state: State = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { vapid: newVapidKeys(), phones: [], told: {} }
   const save = () => atomicWriteFileSync(file, JSON.stringify(state), 0o600)
   save()
-  /** A phone taken off the list gets nothing from then on. */
-  const listed = () => state.phones.filter(p => devices().includes(p.device))
+  /** A phone taken off the list gets nothing from then on, nor one whose tap would open a page taken off it. */
+  const listed = () => state.phones.filter(p => devices().includes(p.device) && (!p.page || pages().includes(p.page)))
   const tokens = new Map<string, { at: number; header: string }>()
   const token = (audience: string) => {
     let t = tokens.get(audience)
@@ -142,10 +161,11 @@ export function startAlerts({ file, board, devices, machine, onScreen, fetch: po
     const name = await machine()
     const wakes = [wakeAt]
     await Promise.all(send.map(async alert => {
-      const message = name && JSON.stringify({ web_push: DECLARATIVE, notification: { title: firstChars(alert.title, TITLE_MAX), body: firstChars(alert.body, BODY_MAX), navigate: navigateTo(name), app_badge: String(list.length) } })
-      // Apple replaces an undelivered message of the same topic, so only the same questions share one.
-      const topic = createHash('sha256').update(alert.keys.join('\n')).digest('base64url').slice(0, TOPIC_MAX)
-      const results = message ? await Promise.all(listed().filter(p => !onScreen(p.device)).map(p => push(p, message, topic))) : ['again' as const]
+      const results = name ? await Promise.all(listed().filter(p => !onScreen(p.device)).map(p => {
+        const message = JSON.stringify({ web_push: DECLARATIVE, notification: { title: firstChars(p.as ? `${p.as}: ${alert.title}` : alert.title, TITLE_MAX), body: firstChars(alert.body, BODY_MAX), navigate: navigateTo(name, p), app_badge: String(list.length + (p.elsewhere ?? 0)) } })
+        // Apple replaces an undelivered message of the same topic, so only the same questions of the same hydra share one: each has a main.
+        return push(p, message, createHash('sha256').update([...p.as ? [p.as] : [], ...alert.keys].join('\n')).digest('base64url').slice(0, TOPIC_MAX))
+      })) : ['again' as const]
       // Once any phone has it, a second try would alert that one twice.
       const retry = !results.includes('sent') && results.includes('again')
       for (const key of alert.keys) {
@@ -191,12 +211,12 @@ export function startAlerts({ file, board, devices, machine, onScreen, fetch: po
   return {
     publicKey: state.vapid.publicKey,
     look,
-    /** Keeps the phone, or says why not. */
-    subscribe(body: unknown, device: string): string | undefined {
+    /** Keeps the phone, or says why not. `page`: the listed page of another hydra that asked, as the door read it; never the body's word. */
+    subscribe(body: unknown, device: string, page?: string): string | undefined {
       const phone = phoneFrom(body)
       if (typeof phone === 'string') return phone
       if (!listed().length) quietNext = true
-      state.phones = [...state.phones.filter(p => p.endpoint !== phone.endpoint && p.device !== device), { ...phone, device }]
+      state.phones = [...state.phones.filter(p => p.endpoint !== phone.endpoint && p.device !== device), { ...phone, ...aboutFrom(body), device, ...(page && { page }) }]
       save()
       void look()
       return undefined

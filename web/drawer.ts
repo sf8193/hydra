@@ -21,7 +21,7 @@ export function useDrawer(phone: boolean, where: string) {
     if (open) {
       // Also closes a phone's keyboard.
       nav.current!.querySelector('button')!.focus()
-    } else if (was.current && (document.activeElement === document.body || nav.current!.contains(document.activeElement))) {
+    } else if (was.current && (document.activeElement === document.body || nav.current?.contains(document.activeElement))) {
       // The page may be scrolled past the button, and stays where it was.
       document.querySelector<HTMLElement>('.menubtn')?.focus({ preventScroll: true })
     }

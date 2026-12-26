@@ -946,3 +946,13 @@ bot_token_env = "SUPPORT_BOT"
     })
   })
 })
+
+// Guards: an address that is not on the operator's own network let in, or sent chats and alerts.
+test('[gateways.web] takes other hydras and their pages only by the https address of a Tailscale machine', () => {
+  const web = (text: string) => `[gateways.web]\n${text}\n`
+  const { config } = ok(BASE + web('hydras = { Work = "https://Laptop.tail1.ts.net/" }\npages = ["https://mac.tail1.ts.net:8443"]'))
+  expect([config.hydras, config.pages]).toEqual([{ Work: 'https://laptop.tail1.ts.net' }, ['https://mac.tail1.ts.net:8443']])
+  for (const bad of ['http://a.tail1.ts.net', 'https://a.ts.net.evil.example', 'https://ts.net', 'https://me@a.tail1.ts.net', 'https://a.tail1.ts.net/x', '*'])
+    expect([bad, errorsOf(BASE + web(`pages = ["${bad}"]`)).length, errorsOf(BASE + web(`hydras = { Work = "${bad}" }`)).length]).toEqual([bad, 1, 1])
+  for (const name of ['home', '<b>', 'x'.repeat(21)]) expect(errorsOf(BASE + web(`hydras = { "${name}" = "https://a.tail1.ts.net" }`)).length).toBe(1)
+})

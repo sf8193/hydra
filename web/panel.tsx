@@ -5,8 +5,9 @@ import { parsePrUrl } from '../shared/pr-url.js'
 import type { KeyName, KeysRequest, PanelResponse, ScreenResponse } from '../shared/web-api.js'
 import { since } from './age.js'
 import { ansiRuns } from './ansi.js'
-import { call, noSession } from './call.js'
+import { noSession, request, type Url } from './call.js'
 import { AT_END_PX } from './chat.js'
+import { useHydra } from './hydra.js'
 import { terminalKeys, typed } from './keys.js'
 import { usePaper } from './paper.js'
 import { Refs } from './refs.js'
@@ -37,23 +38,23 @@ export function Panel({ thread, name, mark, view, setView, board, kids, open, ph
   board: unknown
   kids: Row[]; open: (row: Row) => void
 }) {
-  const path = `/api/chats/${encodeURIComponent(thread)}`
+  const hydra = useHydra(), chat = `/api/chats/${encodeURIComponent(thread)}`
   return <aside class="work" data-s={mark} aria-label="Panel">
     <div class="ptabs">{VIEWS.map(([id, label]) => <button key={id} class={view === id ? 'on' : ''} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}</div>
     {view === 'term'
-      ? <Terminal path={path} name={name} phone={phone} />
-      : <Summary path={`${path}/panel`} board={board} kids={kids} open={open} />}
+      ? <Terminal screenAt={hydra.url(`${chat}/screen`)} keysAt={hydra.url(`${chat}/keys`)} name={name} phone={phone} />
+      : <Summary url={hydra.url(`${chat}/panel`)} board={board} kids={kids} open={open} />}
   </aside>
 }
 
-function Summary({ path, board, kids, open }: { path: string; board: unknown; kids: Row[]; open: (row: Row) => void }) {
+function Summary({ url, board, kids, open }: { url: Url; board: unknown; kids: Row[]; open: (row: Row) => void }) {
   const [panel, setPanel] = useState<PanelResponse>()
   const [problem, setProblem] = useState<string>()
   useEffect(() => {
     // Only the newest read counts: an older one can answer last.
     let old = false, timer: ReturnType<typeof setTimeout> | undefined
     // Not for a hidden page: showing it reads the board again, and this with it.
-    const ask = () => void (document.hidden || call<PanelResponse>(path).then(
+    const ask = () => void (document.hidden || request<PanelResponse>(url).then(
       res => { if (!old) { setPanel(res); setProblem(undefined) } },
       (err: Error) => {
         if (old) return
@@ -63,7 +64,7 @@ function Summary({ path, board, kids, open }: { path: string; board: unknown; ki
       }))
     ask()
     return () => { old = true; clearTimeout(timer) }
-  }, [path, board])
+  }, [url, board])
   return <div class="wgrid">
     {problem && <p class="sum mute" role="status">{problem}</p>}
     {panel && <>
@@ -114,11 +115,11 @@ function Steps({ panel: { steps, next } }: { panel: PanelResponse }) {
  * The screen, asked for only while it is on screen and the page is visible, and never again before the last answer. What is typed while it
  * has focus, or tapped under it on a phone, goes to the session it shows.
  */
-function Terminal({ path, name, phone }: { path: string; name: string; phone: boolean }) {
+function Terminal({ screenAt, keysAt, name, phone }: { screenAt: Url; keysAt: Url; name: string; phone: boolean }) {
   const [screen, setScreen] = useState<ScreenResponse>()
   const [problem, setProblem] = useState<string>()
   const [focused, setFocused] = useState(false)
-  const keys = terminalKeys(`${path}/keys`)
+  const keys = terminalKeys(keysAt)
   const [lost, setLost] = useState(keys.lost)
   const pre = useRef<HTMLPreElement>(null)
   const atEnd = useRef(true)
@@ -134,7 +135,7 @@ function Terminal({ path, name, phone }: { path: string; name: string; phone: bo
       // Not AbortSignal.any: an iPhone before iOS 17.4 has none.
       const ctl = asked = new AbortController()
       const late = setTimeout(() => ctl.abort(), SCREEN_TIMEOUT_MS)
-      call<ScreenResponse>(`${path}/screen`, undefined, ctl.signal)
+      request<ScreenResponse>(screenAt, undefined, ctl.signal)
         .then(
           res => { if (!closed) { setScreen(res); setProblem(undefined) } },
           // A session handed off has none for a moment, so it is asked for still. Any other failure keeps the last screen.
@@ -151,7 +152,7 @@ function Terminal({ path, name, phone }: { path: string; name: string; phone: bo
     document.addEventListener('visibilitychange', ask)
     ask()
     return () => { closed = true; asked?.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', ask) }
-  }, [path])
+  }, [screenAt])
 
   useEffect(() => {
     const told = () => { setLost(keys.lost); soon.current() }

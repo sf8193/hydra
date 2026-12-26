@@ -1,12 +1,13 @@
 // Alerts to the operator's phone: what is said and when, who is sent to, and the bytes Apple gets.
 import { expect, jest, test } from 'bun:test'
-import { createECDH } from 'crypto'
-import { mkdtempSync, rmSync, statSync } from 'fs'
+import { createDecipheriv, createECDH, hkdfSync, type ECDH } from 'crypto'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { decide, phoneFrom, startAlerts, type Told } from '../../app/web-alerts.js'
+import { decide, phoneFrom, startAlerts, takeKeys, type Told } from '../../app/web-alerts.js'
+import { setWebKey, webKey } from '../../cli/web-key.js'
 import type { BoardResponse } from '../../shared/web-api.js'
-import { encrypt } from '../../shared/web-push.js'
+import { encrypt, newVapidKeys } from '../../shared/web-push.js'
 import type { Waiting } from '../../web/tree.js'
 
 const waits = (...asks: string[]): Waiting => ({ id: 's1', name: 'acorn', mark: 'you', asks, work: '' })
@@ -48,18 +49,28 @@ test('only Apple\'s push service is taken as an address', () => {
   for (const bad of ['http://web.push.apple.com/a', 'https://push.apple.com.evil.example/a', 'https://evilpush.apple.com/a', 'https://127.0.0.1/a', 'https://web.push.apple.com:8443/a', 'https://me@web.push.apple.com/a']) expect([bad, taken(bad)]).toEqual([bad, false])
 })
 
+/** What the phone reads of a push: `encrypt` undone. */
+function read(body: Uint8Array, phone: ECDH): string {
+  const b = Buffer.from(body), salt = b.subarray(0, 16), sender = b.subarray(21, 21 + b[20]!), sealed = b.subarray(21 + b[20]!)
+  const derive = (ikm: Buffer, salt: Buffer, info: Buffer | string, n: number) => Buffer.from(hkdfSync('sha256', ikm, salt, info, n))
+  const ikm = derive(phone.computeSecret(sender), Buffer.alloc(16), Buffer.concat([Buffer.from('WebPush: info\0'), phone.getPublicKey(), sender]), 32)
+  const open = createDecipheriv('aes-128-gcm', derive(ikm, salt, 'Content-Encoding: aes128gcm\0', 16), derive(ikm, salt, 'Content-Encoding: nonce\0', 12))
+  open.setAuthTag(sealed.subarray(-16))
+  return Buffer.concat([open.update(sealed.subarray(0, -16)), open.final()]).subarray(0, -1).toString()
+}
+
 /** A phone subscribed to alerts, then a question that has stood long enough, sent into `answers`. */
 async function rig(answers: number[], ...waitingAlready: string[]) {
   const dir = mkdtempSync(join(tmpdir(), 'alerts-'))
   const ecdh = createECDH('prime256v1')
   ecdh.generateKeys()
-  const posts: string[] = [], sent: { redirect?: string; topic: string }[] = []
-  let clock = 0, devices = ['100.0.0.1'], asks = waitingAlready, watching = ''
+  const posts: string[] = [], sent: { redirect?: string; topic: string; said: string }[] = []
+  let clock = 0, pages = ['https://home.ts.net'], devices = ['100.0.0.1'], asks = waitingAlready, watching = ''
   const board = async () => ({ starting: [], crashed: [], board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: { needs: asks.map(text => ({ text, since: 0 })) } } }) as unknown as BoardResponse
-  const start = () => startAlerts({ file: join(dir, 'push.json'), board, devices: () => devices, machine: async () => 'box.ts.net', now: () => clock, onScreen: device => device === watching,
-    fetch: (async (url: string, init: RequestInit) => { posts.push(url); sent.push({ redirect: init.redirect, topic: (init.headers as Record<string, string>).Topic! }); return new Response('', { status: answers.shift() ?? 201 }) }) as unknown as typeof fetch })
+  const start = () => startAlerts({ file: join(dir, 'push.json'), board, devices: () => devices, machine: async () => 'box.ts.net', pages: () => pages, now: () => clock, onScreen: device => device === watching,
+    fetch: (async (url: string, init: RequestInit) => { posts.push(url); sent.push({ redirect: init.redirect, topic: (init.headers as Record<string, string>).Topic!, said: read(init.body as Uint8Array, ecdh) }); return new Response('', { status: answers.shift() ?? 201 }) }) as unknown as typeof fetch })
   let alerts = start()
-  const subscribe = (name: string, device: string) => alerts.subscribe({ endpoint: `https://web.push.apple.com/${name}`, keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: Buffer.alloc(16).toString('base64url') } }, device)
+  const subscribe = (name: string, device: string, page?: string, about = {}) => alerts.subscribe({ ...about, endpoint: `https://web.push.apple.com/${name}`, keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: Buffer.alloc(16).toString('base64url') } }, device, page)
   subscribe('a', '100.0.0.1')
   await alerts.look()
   return {
@@ -72,6 +83,7 @@ async function rig(answers: number[], ...waitingAlready: string[]) {
     ask: async (...texts: string[]) => { asks = texts; await alerts.look() },
     later: async (ms: number) => { clock += ms; await alerts.look() },
     unlist: () => { devices = [] },
+    unlistPage: () => { pages = [] },
     watch: (device: string) => { watching = device },
     done: () => { alerts.stop(); rmSync(dir, { recursive: true }) },
   }
@@ -168,4 +180,41 @@ test('a later question never replaces an undelivered one, two worded alike are b
   expect(sent.map(s => s.redirect)).toEqual(['manual', 'manual'])
   expect(sent[0]!.topic).not.toBe(sent[1]!.topic)
   done()
+})
+
+// Guards: a tap opening an address the subscription made up, or a page since taken off the list; and an alert that does not say which hydra it is from.
+test('an alert for another hydra\'s page says whose it is and opens there, by the page the door read and never the body\'s', async () => {
+  const r = await rig([])
+  try {
+    r.join('a', '100.0.0.1', 'https://home.ts.net', { as: 'Work', elsewhere: 2, page: 'https://evil.example' })
+    await r.ask('Ship it?')
+    await r.later(10_000)
+    expect(JSON.parse(r.sent.at(-1)!.said).notification).toMatchObject({ navigate: 'https://home.ts.net/#/at/Work/turn', app_badge: '3' })
+    expect(JSON.parse(r.sent.at(-1)!.said).notification.title).toStartWith('Work: ')
+    r.join('a', '100.0.0.1', undefined, { as: '<b>', page: 'https://evil.example' })
+    await r.ask('And now?')
+    await r.later(10_000)
+    expect(JSON.parse(r.sent.at(-1)!.said).notification.navigate).toBe('https://box.ts.net/#/turn')
+    const before = r.sent.length
+    r.join('a', '100.0.0.1', 'https://home.ts.net', { as: 'Work' })
+    r.unlistPage()
+    await r.ask('Once more?')
+    await r.later(10_000)
+    expect(r.sent.length).toBe(before)
+  } finally { r.done() }
+})
+
+// Guards: a hydra left signing with a key the phone never agreed to, or a half-copied key taken.
+test('a key piped from another hydra is taken whole or not at all, and drops the phones of the old one', async () => {
+  const from = mkdtempSync(join(tmpdir(), 'key-')), to = mkdtempSync(join(tmpdir(), 'key-'))
+  const file = (dir: string) => join(dir, 'web-push.json')
+  takeKeys(file(from), newVapidKeys())
+  takeKeys(file(to), newVapidKeys())
+  writeFileSync(file(to), JSON.stringify({ ...JSON.parse(readFileSync(file(to), 'utf8')), phones: [{ device: 'x' }] }))
+  const said: string[] = [], set = (text: string) => setWebKey(to, text, line => said.push(line))
+  const key = webKey(from)!
+  expect(await set(JSON.stringify({ ...JSON.parse(key), publicKey: JSON.parse(webKey(to)!).publicKey }))).toBe(false)
+  expect(await set(key)).toBe(true)
+  expect(said.at(-1)).toContain('1 phone')
+  expect([webKey(to), JSON.parse(readFileSync(file(to), 'utf8')).phones, statSync(file(to)).mode & 0o777]).toEqual([key, [], 0o600])
 })

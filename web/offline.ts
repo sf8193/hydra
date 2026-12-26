@@ -1,6 +1,7 @@
 // What the phone keeps for when there is no signal: the last board and chats it read, and whether a message written then may still be sent.
 
 import type { BoardResponse } from '../shared/web-api.js'
+import type { Hydra } from './hydra.js'
 import type { Chats, Outgoing } from './store.js'
 import { keep, recall } from './stored.js'
 import { waiting } from './tree.js'
@@ -10,12 +11,15 @@ const CHATS = 8, ENTRIES = 60
 const store = () => localStorage
 
 export type SavedBoard = { at: number; data: BoardResponse }
-export const savedBoard = () => recall<SavedBoard>('hydra.off.board', store)
-export const saveBoard = (data: BoardResponse, at: number) => keep('hydra.off.board', { at, data } satisfies SavedBoard, store)
+export const savedBoard = (hydra: Hydra) => recall<SavedBoard>(hydra.key('off.board'), store)
+export const saveBoard = (hydra: Hydra, data: BoardResponse, at: number) => keep(hydra.key('off.board'), { at, data } satisfies SavedBoard, store)
 
-export const savedChats = (): Chats => recall<Chats>('hydra.off.chats', store) ?? {}
-export const saveChats = (chats: Chats) => keep('hydra.off.chats', Object.fromEntries(Object.entries(chats).filter(([, c]) => c.loaded).slice(-CHATS)
+export const savedChats = (hydra: Hydra): Chats => recall<Chats>(hydra.key('off.chats'), store) ?? {}
+export const saveChats = (hydra: Hydra, chats: Chats) => keep(hydra.key('off.chats'), Object.fromEntries(Object.entries(chats).filter(([, c]) => c.loaded).slice(-CHATS)
   .map(([thread, c]) => [thread, { ...c, entries: c.entries.slice(-ENTRIES), pending: null }])), store)
+
+/** A hydra that will not have this device leaves nothing of itself here but what was written to it. */
+export const forget = (hydra: Hydra) => { keep(hydra.key('off.board'), null, store); keep(hydra.key('off.chats'), null, store) }
 
 /** A session is running in the chat. */
 export const runsIn = (board: BoardResponse, thread: string): boolean =>

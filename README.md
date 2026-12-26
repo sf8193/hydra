@@ -150,6 +150,26 @@ tailscale_devices = ["100.64.0.7", "fd7a:115c:a1e0::7"]   # a device has two add
 
 Restart hydra, then run `tailscale serve --bg 7434`. `hydra web phone` says what is still missing and lists your devices. Never point Serve at 7433, use `--tcp`, or turn on Funnel.
 
+### Several hydras in one app
+
+The page of one hydra can show others too, with a switch at the top of the sessions. The phone talks to each one directly. On the hydra whose page you open:
+
+```toml
+[gateways.web]
+hydras = { Work = "https://laptop.tail1234.ts.net" }
+```
+
+On each other one, beside its own `tailscale_login` and `tailscale_devices`:
+
+```toml
+[gateways.web]
+pages = ["https://mac.tail1234.ts.net"]
+```
+
+Restart both. A device that isn't in the other's `tailscale_devices` never sees it in the switch. Listing a computer there lets every program on it in, its agents included. The switch shows only at the Tailscale address, not on localhost.
+
+For alerts from all of them, each must sign with the same key. Stop the other web hydra, run `hydra web key | ssh laptop hydra web key --set` on the first, then start it again.
+
 ### Alerts on the phone
 
 On an iPhone (iOS 18.4 or later), add the web app to the Home Screen and tap **Turn on** at the top of Home. When a session starts needing you, the phone shows its name and question; a tap opens the question screen. Apple carries the message and cannot read it. Only a device still in `tailscale_devices` is sent to.

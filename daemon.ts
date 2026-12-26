@@ -357,7 +357,7 @@ export async function boot(): Promise<void> {
     try {
       const ports = webPorts()
       const login = () => currentHydraConfig().tailscaleLogin
-      webServer = startWebServer(gateway.page, ports.local, page!, liveDeps, login() ? { port: ports.remote, login, devices: () => currentHydraConfig().tailscaleDevices ?? [], machine: machineName } : undefined)
+      webServer = startWebServer(gateway.page, ports.local, page!, liveDeps, login() ? { port: ports.remote, login, devices: () => currentHydraConfig().tailscaleDevices ?? [], machine: machineName, pages: () => currentHydraConfig().pages ?? [], hydras: currentHydraConfig().hydras ?? {} } : undefined)
       // Said, not waited on: Tailscale can be slow at boot.
       void serveConfig().then(serve => { for (const line of serve ? exposed(serve, ports.local, ports.remote) : ['could not check how Tailscale Serve is set']) process.stderr.write(`daemon: WARNING: ${line}\n`) })
     } catch (err) {

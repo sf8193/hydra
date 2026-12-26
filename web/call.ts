@@ -1,4 +1,4 @@
-// Every request the page makes of hydra.
+// How the page asks a hydra; which one is hydra.ts's to say.
 
 /** Hydra answered that it will not. Any other failure says nothing about whether it did. */
 export class Refused extends Error {
@@ -10,8 +10,11 @@ export class Unreachable extends Error {
   constructor() { super('hydra is not reachable') }
 }
 
-export async function call<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(path, body ? { method: 'POST', signal, ...(body instanceof Blob ? { headers: { 'content-type': 'application/octet-stream' }, body } : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) } : { signal })
+/** Made by a hydra (hydra.ts), so a bare path asks no one. */
+export type Url = string & { readonly url: unique symbol }
+
+export async function request<T>(url: Url, body?: object, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, body ? { method: 'POST', signal, ...(body instanceof Blob ? { headers: { 'content-type': 'application/octet-stream' }, body } : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) } : { signal })
     .catch(() => { throw new Unreachable() })
   const out = await res.json().catch(() => undefined)
   // A body past the limit is turned away before anything reads it, so it has no words of its own.

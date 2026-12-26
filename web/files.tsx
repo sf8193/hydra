@@ -5,7 +5,8 @@ import type { ChatMessage } from '../shared/chat-entry.js'
 import type { UploadResponse } from '../shared/web-api.js'
 import { MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import { imageType, MAX_FILES } from '../shared/web-files.js'
-import { call } from './call.js'
+import { useHydra } from './hydra.js'
+import type { Key } from './stored.js'
 
 /** A picture opens large; any other file downloads. */
 export function Files({ thread, message }: { thread: string; message: ChatMessage }) {
@@ -13,12 +14,13 @@ export function Files({ thread, message }: { thread: string; message: ChatMessag
   /** The ones that did not load: no signal, from before hydra kept files, or past its history. */
   const [gone, setGone] = useState<ReadonlySet<number>>(new Set())
   useEffect(() => { const again = () => setGone(new Set()); addEventListener('online', again); return () => removeEventListener('online', again) }, [])
-  const url = (i: number) => `/api/chats/${encodeURIComponent(thread)}/files/${encodeURIComponent(message.id)}/${i}`
+  const hydra = useHydra()
+  const url = (i: number) => hydra.url(`/api/chats/${encodeURIComponent(thread)}/files/${encodeURIComponent(message.id)}/${i}`)
   if (!message.files.length) return null
   return <div class="files">
     {message.files.map((f, i) => gone.has(i) ? <div key={i} class="file mute">{f} couldn't be loaded</div>
-      : imageType(f) ? <button key={i} class="pic" aria-label={`Open ${f}`} onClick={() => setLarge(i)}><img src={url(i)} alt={f} onError={() => setGone(was => new Set(was).add(i))} /></button>
-      : <a key={i} class="file" href={url(i)} download={f}><b>{f}</b>{/\.hei[cf]$/i.test(f) && <span class="mute">HEIC photo, can't be shown here</span>}</a>)}
+      : imageType(f) ? <button key={i} class="pic" aria-label={`Open ${f}`} onClick={() => setLarge(i)}><img src={url(i)} crossOrigin="anonymous" alt={f} onError={() => setGone(was => new Set(was).add(i))} /></button>
+      : <a key={i} class="file" href={url(i)} download={f} target={hydra.home ? undefined : '_blank'}><b>{f}</b>{/\.hei[cf]$/i.test(f) && <span class="mute">HEIC photo, can't be shown here</span>}</a>)}
     {large !== undefined && <Large src={url(large)} name={message.files[large]!} close={() => setLarge(undefined)} />}
   </div>
 }
@@ -27,31 +29,32 @@ function Large({ src, name, close }: { src: string; name: string; close: () => v
   const box = useRef<HTMLDialogElement>(null)
   useEffect(() => box.current!.showModal(), [])
   return <dialog ref={box} class="large" aria-label={name} onClose={close} onClick={() => box.current!.close()}>
-    <img src={src} alt={name} /><button class="btn">Close</button>
+    <img src={src} crossOrigin="anonymous" alt={name} /><button class="btn">Close</button>
   </dialog>
 }
 
 export type Held = { key: number; name: string; preview?: string; /** Once hydra has it. */ id?: string; error?: string }
-/** By chat, so going to another and back keeps them. */
-const waiting = new Map<string, Held[]>()
+/** By hydra and chat, so going to another and back keeps them. */
+const waiting = new Map<Key, Held[]>()
 /** The chat on screen's, to draw it again: an upload can end after leaving a chat and coming back. */
-const redraws = new Map<string, () => void>()
+const redraws = new Map<Key, () => void>()
 let made = 0
 
 /** The files to go with a chat's next message: each is sent to hydra as soon as it is picked. */
 export function useHeld(thread: string) {
   const [, drawn] = useState(0)
-  const held = waiting.get(thread) ?? []
-  useEffect(() => { redraws.set(thread, () => drawn(n => n + 1)); return () => { redraws.delete(thread) } }, [])
-  const set = (next: (was: Held[]) => Held[]) => { waiting.set(thread, next(waiting.get(thread) ?? [])); redraws.get(thread)?.() }
+  const hydra = useHydra(), chat = hydra.key(`files.${thread}`)
+  const held = waiting.get(chat) ?? []
+  useEffect(() => { redraws.set(chat, () => drawn(n => n + 1)); return () => { redraws.delete(chat) } }, [])
+  const set = (next: (was: Held[]) => Held[]) => { waiting.set(chat, next(waiting.get(chat) ?? [])); redraws.get(chat)?.() }
   const forget = (gone: Held[]) => { for (const h of gone) if (h.preview) URL.revokeObjectURL(h.preview) }
   const upload = (file: File) => {
     const key = ++made
-    const error = (waiting.get(thread) ?? []).filter(h => !h.error).length >= MAX_FILES ? `only ${MAX_FILES} files fit in one message` : file.size > MAX_ATTACHMENT_BYTES ? 'larger than 25 MB' : undefined
+    const error = (waiting.get(chat) ?? []).filter(h => !h.error).length >= MAX_FILES ? `only ${MAX_FILES} files fit in one message` : file.size > MAX_ATTACHMENT_BYTES ? 'larger than 25 MB' : undefined
     set(was => [...was, { key, name: file.name, error, ...(imageType(file.name) && { preview: URL.createObjectURL(file) }) }])
     if (error) return
     const done = (what: Partial<Held>) => set(was => was.map(h => h.key === key ? { ...h, ...what } : h))
-    call<UploadResponse>(`/api/chats/${encodeURIComponent(thread)}/files?name=${encodeURIComponent(file.name)}`, file)
+    hydra.call<UploadResponse>(`/api/chats/${encodeURIComponent(thread)}/files?name=${encodeURIComponent(file.name)}`, file)
       .then(({ id }) => done({ id }), (err: Error) => done({ error: err.message }))
   }
   return {

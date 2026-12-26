@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'preact/hooks'
 import type { DecisionsResponse } from '../shared/web-api.js'
 import { ago } from './age.js'
-import { call } from './call.js'
+import { useHydra } from './hydra.js'
 
 type Call = DecisionsResponse['calls'][number]
 
@@ -12,11 +12,12 @@ export function Decisions({ changed, open }: {
   changed: string
   open: (c: Call) => void
 }) {
+  const hydra = useHydra()
   const [data, setData] = useState<DecisionsResponse>()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     let old = false
-    call<DecisionsResponse>('/api/decisions').then(
+    hydra.call<DecisionsResponse>('/api/decisions').then(
       res => { if (!old) { setData(res); setFailed(false) } },
       () => { if (!old) setFailed(true) })
     return () => { old = true }

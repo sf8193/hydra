@@ -2,7 +2,7 @@
 
 import { nowMs } from '../shared/clock.js'
 import type { KeyName, KeysRequest } from '../shared/web-api.js'
-import { call, Refused } from './call.js'
+import { Refused, request, type Url } from './call.js'
 
 /** Keys unanswered for this long are called unsure. */
 const KEYS_TIMEOUT_MS = 15_000
@@ -33,7 +33,7 @@ export function typed(e: Pressed): { text: string } | { key: KeyName } | undefin
  * into the next. A failure drops
  * everything waiting and nothing is sent again by itself: a late key on a changed screen can do harm.
  */
-function queue(path: string) {
+function queue(url: Url) {
   /** `quietFrom`: when a failure, or a typed key dropped since, began the hold; 0 with none. */
   let waiting: { req: KeysRequest; joins: boolean }[] = [], out = false, quietFrom = 0
   const watchers = new Set<() => void>()
@@ -43,7 +43,7 @@ function queue(path: string) {
     out = true
     const ctl = new AbortController()
     const late = setTimeout(() => ctl.abort(), KEYS_TIMEOUT_MS)
-    void call(path, first.req, ctl.signal)
+    void request(url, first.req, ctl.signal)
       .then(() => { keys.lost = undefined }, (err: Error) => {
         waiting = []
         quietFrom = nowMs()
@@ -73,5 +73,5 @@ function queue(path: string) {
   return keys
 }
 
-const queues = new Map<string, ReturnType<typeof queue>>()
-export const terminalKeys = (path: string) => queues.get(path) ?? queues.set(path, queue(path)).get(path)!
+const queues = new Map<Url, ReturnType<typeof queue>>()
+export const terminalKeys = (url: Url) => queues.get(url) ?? queues.set(url, queue(url)).get(url)!
