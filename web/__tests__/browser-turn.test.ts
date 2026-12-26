@@ -157,6 +157,12 @@ describeBrowser('the question screen in a browser', (h) => {
     await click('.reason .pic')
     await until(open)
     await holds()
+    // Closed by a tap: the next tap of a double one must not answer.
+    await until(ready)
+    await click('.reason .pic')
+    await until(open)
+    await click('dialog.large img')
+    await until(`!document.querySelector('dialog.large') && document.querySelector('.picks').inert`)
     await click('.reason button.file', 'page.html')
     await until(`!!document.querySelector('dialog.pv iframe') && !!document.querySelector('.pvn button')`)
     expect(await js(`[document.querySelector('dialog.pv iframe').getAttribute('sandbox'), new URL(document.querySelector('dialog.pv iframe').src).pathname.startsWith('/preview/web-lead/'), document.querySelector('dialog.pv a').getAttribute('download')]`)).toEqual(['', true, 'page.html'])
@@ -195,7 +201,8 @@ describeBrowser('the question screen in a browser', (h) => {
     await until(`document.querySelector('dialog.pv iframe').getAttribute('sandbox') === 'allow-scripts'`)
     await send('two.html')
     await until(`document.querySelector('.reason button.file b')?.textContent === 'two.html'`)
-    expect(await js(`document.querySelectorAll('dialog.large, iframe').length`)).toBe(0)
+    // Nor a tap aimed at the viewer that went with it.
+    expect(await js(`[document.querySelectorAll('dialog.large, iframe').length, document.querySelector('.picks').inert]`)).toEqual([0, true])
     await press('Escape', 27)
     await until(`location.hash !== '#/turn'`)
     // The next test counts on its own questions coming first.

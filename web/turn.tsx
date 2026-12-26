@@ -96,6 +96,8 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   if (waiting) had.current = new Map(waiting.map(w => [w.id, [...new Set([...had.current.get(w.id) ?? [], ...w.asks.filter(a => w.answers.includes(a))])]]))
   const all = (q && had.current.get(q.id)) ?? []
 
+  const said = q && askedBy(live.board!.askedWith(q), live.chats[chatOf!])
+
   // A second press of a letter or a tap must not answer the question that has just come.
   const cards = q && live.data?.cards?.[chatOf!]?.filter(c => !outbox.all.some(o => o.act?.kind === 'answer' && o.act.id === c.id && o.state !== 'failed')).map(c => c.id).join()
   const [early, setEarly] = useState(false), [moved, setMoved] = useState(0), opened = useRef(false)
@@ -104,7 +106,7 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
     setEarly(true)
     const wait = setTimeout(() => setEarly(false), SETTLE_MS)
     return () => clearTimeout(wait)
-  }, [key, cards, moved])
+  }, [key, cards, said?.id, moved])
   // Nor one that lands where a button was: a merge's facts and the reason come later than their question, and move the buttons.
   useEffect(() => {
     if (!deck.current) return
@@ -123,7 +125,6 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   }, [lapse])
 
   // The chat on screen and the next one's are read, once a question, and no other.
-  const said = q && askedBy(live.board!.askedWith(q), live.chats[chatOf!])
   const read = useRef(new Set<string>())
   useEffect(() => {
     for (const w of [q, after]) {
@@ -196,7 +197,8 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
     {unsent}
     {!waiting || (stale && !q) ? <div class="clear"><p class="mute" role="status">{stale ? "Couldn't read the sessions." : 'Reading the sessions…'}</p></div> : q ? <>
       <div class="deck" ref={deck} key={q.id}>
-        <div class="qa" key={key}>
+        {/* Nor the second tap of one that closed a viewer. */}
+        <div class="qa" key={key} onCloseCapture={() => setMoved(n => n + 1)}>
           <div class="who"><span class="em" aria-hidden="true">{q.row?.s.emoji}</span><span>{q.name}</span><span class="on sm mute">{q.work}</span><span class="mute sm">{q.row?.s.age}</span></div>
           <section class="ask" data-s={q.mark}><Eyebrow mark={q.mark} />{q.asks.map(a => <>{all.length > 1 && all.includes(a) && <span class="nth sm mute">{all.indexOf(a) + 1} of {all.length}</span>}<h2>{a}</h2></>)}</section>
           {/* By the message: a viewer left open, or scripts let run, must not pass to another's file. */}
