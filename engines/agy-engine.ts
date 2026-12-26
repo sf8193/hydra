@@ -37,6 +37,10 @@ const LANDED_WAIT_MS = 8_000
 const READY_WAIT_MS = 60_000
 
 /** The `--settings` JSON for one launch (never saved by agy): the folder is trusted, so agy does not stop to ask, and a key file means API-key mode. */
+/** agy's model flags for hydra's id. With an API key agy does not know `gemini-helium-high`, and starts another model without a word. */
+const modelFlags = (model: string, apiKeyMode: boolean): string[] =>
+  apiKeyMode && model === 'gemini-helium-high' ? [`--model ${shq('gemini-api://gemini-helium')}`, '--effort high'] : [`--model ${shq(model)}`]
+
 export function agySettings(cwd: string, apiKeyMode: boolean): string {
   return JSON.stringify({ trustedWorkspaces: [cwd], ...(apiKeyMode ? { modelProvider: 'gemini' } : {}) })
 }
@@ -112,7 +116,7 @@ export class AgyEngine implements EngineAdapter {
       promptFile = writeSpawnPrompt(tmuxName, sessionId, `${instructions}\n\n${input.prompt}`)
       if (input.sessionToken) tokenFile = writeSessionToken(tmuxName, sessionId, input.sessionToken)
     } catch (err) { removeSpawnPrompt({ tmuxName, sessionId }); removeTokenFiles({ tmuxName, sessionId }); throw err }
-    const args = [agy, `--model ${shq(model)}`, `--settings ${shq(agySettings(input.cwd, apiKeyMode))}`, '--dangerously-skip-permissions', ...(conversation ? [`--conversation ${shq(conversation)}`] : []), `-i ${promptFile.ref}`]
+    const args = [agy, ...modelFlags(model, apiKeyMode), `--settings ${shq(agySettings(input.cwd, apiKeyMode))}`, '--dangerously-skip-permissions', ...(conversation ? [`--conversation ${shq(conversation)}`] : []), `-i ${promptFile.ref}`]
     const inner = [
       `cd ${shq(input.cwd)}`,
       `export HYDRA_SESSION_ID=${shq(sessionId)}`, `export HYDRA_SESSION_NAME=${shq(tmuxName)}`, ...(decisionsEnabled() ? ['export HYDRA_DECISIONS=1'] : []),
