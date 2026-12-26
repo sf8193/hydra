@@ -62,7 +62,7 @@
 .pin .acts{margin:0;padding:0}
 .pin{flex:none;max-height:60%;overflow-y:auto}
 .pin h2+h2{margin-top:8px}
-.pin:not(.long) .acts{display:none}
+.pin:not(.long) .acts:has(>.unfold){display:none}
 .hr{display:flex;gap:6px;align-items:center}
 .more>div{position:absolute;right:0;top:48px;z-index:5;padding:6px;width:250px}
 .held{padding:0 28px}

@@ -86,6 +86,12 @@ export async function startFake(port: number) {
         emit({ type: 'board' })
         return Response.json({})
       }
+      if (route === 'POST /_fake/maindown') {
+        threads.set('main', 'web-main')
+        asked.push({ session: { sessionId: 'main', name: 'main', url: '' }, text: "main isn't running. Messages wait until it's back.", since: 1 })
+        emit({ type: 'board' })
+        return Response.json({})
+      }
       if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }
       if (route === 'POST /_fake/ask') {
         const id = url.searchParams.get('id')!
@@ -129,7 +135,7 @@ export async function startFake(port: number) {
       }
       if (Date.now() < downUntil) return new Response('down', { status: 503 })
       if (route === 'GET /api/board' && boardDelayMs) { const wait = boardDelayMs; boardDelayMs = 0; await Bun.sleep(wait) }
-      if (route === 'GET /api/board') return Response.json({ board: board(), threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch'], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
+      if (route === 'GET /api/board') return Response.json({ board: board(), threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch', ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
       const fix = /^\/api\/sessions\/([^/]+)\/fix$/.exec(url.pathname)
       if (fix) {
         const { shown } = await req.json() as FixRequest
@@ -137,6 +143,8 @@ export async function startFake(port: number) {
         // As hydra does, answers only once the session has started.
         await Bun.sleep(600)
         if (failNext) { failNext = false; return Response.json({ error: 'it moved on before the restart' }, { status: 409 }) }
+        const main = asked.findIndex(a => a.session.sessionId === 'main')
+        if (fix[1] === 'main' && main >= 0) { asked.splice(main, 1); emit({ type: 'board' }) }
         return Response.json({})
       }
       if (route === 'GET /api/ended') {

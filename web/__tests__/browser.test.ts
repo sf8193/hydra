@@ -541,6 +541,9 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
     expect(await js(`!!${panel}`)).toBe(false)
+    // Scrolled in the frame the question is first drawn, the log takes it for its own resizing.
+    await until(`!!document.querySelector('.pin')`)
+    await Bun.sleep(200)
     await js(`${log}.scrollTop = 0`)
     // The page hears of a scroll a frame later.
     await Bun.sleep(200)
@@ -838,6 +841,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await chat('otter')
     await until(`!document.querySelector('.pin')`)
     expect(await home('otter')).toBe('')
+    await make('ask?id=otter&text=Merge+PR+212?&since=5')   // as the other tests know it
   }, 20_000)
 
   // Guards: the line missing or misplaced after a reload, shown when nothing is new, or put above a message that came while the chat was on screen.
@@ -971,5 +975,22 @@ describe.skipIf(!chrome)('the page in a browser', () => {
       await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
     }
+  }, 20_000)
+
+  // Guards: main's chat looking fine while it is down, with no way there to bring it back.
+  test('says in main\'s chat and on Home that main is down, and restarts it from there', async () => {
+    await fresh('#/s/web-main')
+    await until(`!!document.querySelector('.msgs')`)
+    await make('maindown')
+    await until(`document.querySelector('.pin[data-s=stuck] h2')?.textContent.startsWith("main isn't running")`)
+    await js(`location.hash = '#/home'`)
+    await until(`[...document.querySelectorAll('.item .need[data-s=stuck]')].some(e => e.textContent.includes("main isn't running"))`)
+    await js(`location.hash = '#/s/web-main'`)
+    await until(`!!document.querySelector('.pin')`)
+    expect(await js(`document.querySelector('.pin .btn').offsetWidth > 0`)).toBe(true)
+    await click('.pin .btn', 'Restart')
+    await until(`document.querySelector('.pin')?.textContent.includes('Restarting…')`)
+    await until(`!document.querySelector('.pin')`)
+    expect(fake.fixed).toContain('main crashed')
   }, 20_000)
 })

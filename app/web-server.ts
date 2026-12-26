@@ -23,6 +23,7 @@ import { registry } from '../sessions/registry.js'
 import { withTargetLock } from '../sessions/specialists.js'
 import { on } from '../infra/event-bus.js'
 import { fixSession, runHomeSpawnAction } from './home-actions.js'
+import { mainDownSince, restartMain, withMain } from './main-down.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
 import { startAlerts } from './web-alerts.js'
@@ -59,7 +60,8 @@ export const withRealButtons = (board: HomeBoard): HomeBoard => {
 export const liveDeps = {
   endedTurns,
   alertsFile: join(STATE_DIR, 'web-push.json'),
-  board: async (): Promise<BoardResponse> => ({
+  mainDownSince,
+  board: async (): Promise<BoardResponse> => withMain({
     board: withInFlight(withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS, DEFAULT_LAYOUT))),
     own: ownThreads(),
     crashed: crashedSessions(),
@@ -69,7 +71,7 @@ export const liveDeps = {
   }),
   starting: startingSessions,
   spawn: runHomeSpawnAction,
-  fix: fixSession,
+  fix: (id: string, shown: string, user: string) => id === 'main' ? restartMain() : fixSession(id, shown, user),
   ended: (q: string): EndedResponse => ({
     sessions: endedSessions(ENDED_DAYS, undefined, undefined, s => `${s.name} ${s.description}`.toLowerCase().includes(q.toLowerCase()))
       .map(s => ({ name: s.name, emoji: emojiOfName(s.name), description: s.description, thread: s.thread_id, endedAt: s.ended_at })),
@@ -172,8 +174,11 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const unlisten = page.listen(tell)
   const noting = setInterval(noteConversations, NOTE_CONVERSATIONS_MS)
   const turns = new Map<string, number>()
-  let starting = ''
+  let starting = '', mainDown = false
   const watching = setInterval(() => {
+    // Main going changes no board. Before the check for an open page: the phone's alert needs none.
+    const down = deps.mainDownSince() !== undefined
+    if (down !== mainDown) { mainDown = down; tell({ type: 'board' }) }
     if (!streams.size) return turns.clear()
     // A session that never connects stops being "starting" by the clock alone, which changes no board and so tells nobody.
     const now = deps.starting().join()
@@ -182,7 +187,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   }, TURN_END_MS)
   // A session that came or went changes what its chat says of itself.
   const reread = ({ threadId }: { threadId: string }) => tell({ type: 'reread', thread: threadId })
-  const subscribed = [on('session:bridge-registered', reread, 'web: a chat has its session'), on('session:death', reread, 'web: a chat lost its session'),
+  const subscribed = [on('main:bridge-registered', () => tell({ type: 'board' }), 'web: main is back'), on('session:bridge-registered', reread, 'web: a chat has its session'), on('session:death', reread, 'web: a chat lost its session'),
     on('session:marked-dead', ({ sessionId }) => { const threadId = boardThreads()[sessionId]; if (threadId) reread({ threadId }) }, 'web: a chat\'s session crashed')]
   // Each send's answer by chat and key, a retry's too while the first is still on its way.
   // ponytail: in memory and never pruned; a restart forgets, so a send retried across one is sent twice.
