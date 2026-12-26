@@ -1149,4 +1149,46 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until('scrollY === 0')
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
   }, 20_000)
+
+  // Guards: ⌘K or ⌘J typed into a session's terminal or left in a draft, and the next that needs the operator being skipped.
+  test('switches sessions by ⌘K and ⌘J, with nothing reaching a terminal or a draft', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await terminal('otter')
+    await clickIn('.term pre')
+    const command = async (key: string) => {
+      const k = { key, code: `Key${key.toUpperCase()}`, modifiers: 4, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) }
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...k })
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
+    }
+    const finder = `document.querySelector('.finder')`
+    await command('k')
+    await until(`${finder}.open`)
+    await cdp('Input.insertText', { text: 'group the board' })
+    await until(`${finder}.querySelectorAll('li').length === 1`)
+    await press('Enter', 13)
+    await until(`${log}.getAttribute('aria-label') === 'Messages with pixel' && !${finder}.open`)
+    expect(await arrived()).toBe('')
+    await js(`document.querySelector('.send textarea').focus()`)
+    await command('k')
+    await press('Escape', 27)
+    await until(`!${finder}.open`)
+    expect(await js(`[document.activeElement.tagName, document.querySelector('.send textarea').value]`)).toEqual(['TEXTAREA', ''])
+    // From a chat that needs nothing, the first in Home's order that does; then the one after it.
+    await command('j')
+    await until(`${log}.getAttribute('aria-label') === 'Messages with otter'`)
+    await command('j')
+    await until(`location.hash !== '#/s/web-otter'`)
+    expect(await js(`document.title`)).toMatch(/^\(\d+\) hydra$/)
+  }, 30_000)
+
+  // Guards: a copy that is not the message as it was written.
+  test('copies a message as it was written', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await js(`window.copied = []; navigator.clipboard.writeText = t => { window.copied.push(t); return Promise.resolve() }`)
+    await js(`[...document.querySelectorAll('.msgs .m')].find(e => e.textContent.includes('real clock')).querySelector('.copy').click()`)
+    await until(`document.querySelector('.msgs [role=status]')?.parentElement.textContent.includes('Copied') || [...document.querySelectorAll('.msgs .m .vh')].some(e => e.textContent === 'Copied')`)
+    expect(await js(`window.copied[0]`)).toStartWith('The test read the **real clock**.')
+  }, 20_000)
 })

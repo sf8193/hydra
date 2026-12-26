@@ -50,7 +50,9 @@
 .app .send{display:flex;align-items:flex-end;gap:8px;padding:4px 28px 18px}
 .go{display:flex;gap:8px}.go>input{flex:1;min-width:0}.app .go>.btn{height:auto}.home>.go>.btn{margin-bottom:14px}
 .app .send>input{flex:1}
-.work{flex:1.35 1 460px;display:flex;flex-direction:column}
+/* The chat gets the room: the panel starts narrow. A terminal needs more, or its 80 columns shrink past reading. */
+.work{flex:0 1 340px;display:flex;flex-direction:column}
+.work:has(.term){flex-basis:560px}
 .ptabs{display:flex;gap:4px;padding:10px 28px 0;flex:none}
 /* A dragged panel keeps its width, held so the chat has 320px and the panel 300px (divider.tsx); the line lies over their border. */
 .sized>.work{flex:0 0 clamp(300px,var(--_work),calc(100% - 320px))}
@@ -210,4 +212,7 @@
 [data-keyboard] .pin:not(.full)>div:first-child{flex:1}
 [data-keyboard] .pin:not(.full) .btn{display:none}
 [data-keyboard] .pin:not(.full) .unfold{display:block}
+
+/* A phone has no pointer to hover with: the button is always there, faint, under its message, and large enough to tap. */
+.app .copy,.app .m.mine>.copy,.app .m.peer>.copy{position:static;width:44px;height:44px;margin:-10px -12px -14px;align-self:flex-start}
 }

@@ -6,7 +6,7 @@ import { PrStates } from './links.js'
 import type { Row } from './tree.js'
 
 export const MAIN_EMOJI = '🐉'
-export const TABS = [['home', 'Home'], ['fleet', 'Fleet'], ['decisions', 'Decisions'], ['office', 'Office']] as const
+export const TABS = [['home', 'Home'], ['fleet', 'Fleet'], ['decisions', 'Decisions']] as const
 
 /** A phone's way into the sessions, with the number that opens the question screen. A desk shows neither (layout.css). */
 export function MenuButton({ show, asks, questions }: { show: () => void; asks: number; questions: () => void }) {

@@ -1,0 +1,87 @@
+// Switching sessions from the keyboard: ⌘K (Ctrl+K elsewhere) finds one, ⌘J goes to the next that needs the operator.
+
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { useSearch, type Ended, type SearchEnded } from './search.js'
+import type { Row, Waiting } from './tree.js'
+
+export const KEYS_HINT = '⌘K finds a session, ⌘J goes to the next that needs you (Ctrl elsewhere)'
+
+const APPLE = /Mac|iPhone|iPad/
+
+type Item = { key: string; emoji: string; name: string; what: string; need: boolean; go: () => void }
+
+export function Finder({ every, rowless, search, current, threadOf, openThread, openEnded }: {
+  every: Row[]; rowless: Waiting[]; search: SearchEnded
+  /** The chat on screen. */
+  current: string | undefined
+  threadOf: (sessionId: string) => string | undefined
+  openThread: (thread: string) => void; openEnded: (ended: Ended) => void
+}) {
+  const [typed, setTyped] = useState('')
+  const [open, setOpen] = useState(false)
+  const [at, setAt] = useState(0)
+  const box = useRef<HTMLDialogElement>(null)
+  const found = useSearch(open ? typed : '', every, rowless, search)
+
+  // A row or a waiting one with no chat of its own has nowhere to go.
+  const item = (id: string, emoji: string, name: string, what: string, need: boolean): Item[] => {
+    const thread = threadOf(id)
+    return thread ? [{ key: id, emoji, name, what, need, go: () => openThread(thread) }] : []
+  }
+  const rows = (list: Row[]) => list.flatMap(r => item(r.s.sessionId, r.s.emoji, r.s.name, r.s.description, !!r.need))
+  const lost = found.rowless.flatMap(w => item(w.id, '', w.name, w.work, true))
+  // Those that need the operator first, each group in Home's order.
+  const live = [...rows(found.rows), ...lost].sort((a, b) => Number(b.need) - Number(a.need))
+  const ended: Item[] = Array.isArray(found.ended) ? found.ended.map(e => ({ key: e.thread, emoji: e.emoji, name: e.name, what: e.description, need: false, go: () => openEnded(e) })) : []
+  const items = open ? [...live, ...ended] : []
+  const picked = Math.min(at, items.length - 1)
+
+  /** The next in Home's order after the chat on screen, round and round. */
+  const next = () => {
+    const owed = [...rows(every.filter(r => r.need)), ...rowless.flatMap(w => item(w.id, '', w.name, w.work, true))]
+    const threads = owed.map(i => threadOf(i.key))
+    owed[(threads.lastIndexOf(current) + 1) % owed.length]?.go()
+  }
+
+  const shut = () => box.current!.close()
+  const pick = (i: Item) => { shut(); i.go() }
+
+  // Heard before the page: these keys never reach a terminal or a draft.
+  const keys = useRef((_: KeyboardEvent) => {})
+  keys.current = e => {
+    const apple = APPLE.test(navigator.platform)
+    const key = e.key.toLowerCase()
+    if ((key !== 'k' && key !== 'j') || !(apple ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.altKey || e.shiftKey) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (key === 'j') { if (open) shut(); next() }
+    else if (open) shut()
+    else { setTyped(''); setAt(0); setOpen(true); box.current!.showModal() }
+  }
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => keys.current(e)
+    addEventListener('keydown', on, true)
+    return () => removeEventListener('keydown', on, true)
+  }, [])
+  useEffect(() => { box.current!.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' }) }, [picked])
+
+  // The browser's own dialog: Escape shuts it, and the focus goes back where it was.
+  return <dialog class="finder" ref={box} aria-label="Find a session" onClose={() => setOpen(false)} onClick={e => { if (e.target === box.current) shut() }}>
+    <input class="box" aria-label="Find a session" placeholder="Find a session · ⌘J: next that needs you" value={typed} autofocus
+      role="combobox" aria-expanded={open} aria-controls="found" aria-activedescendant={items[picked] && `found-${picked}`}
+      onInput={e => { setTyped(e.currentTarget.value); setAt(0) }}
+      onKeyDown={e => {
+        const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+        if (step && items.length) { e.preventDefault(); setAt((picked + step + items.length) % items.length) }
+        if (e.key === 'Enter' && !e.isComposing && items[picked]) { e.preventDefault(); pick(items[picked]) }
+      }} />
+    <ul id="found" role="listbox" aria-label="Sessions">
+      {items.map((i, n) => <li key={i.key} id={`found-${n}`} role="option" aria-selected={n === picked} onClick={() => pick(i)}>
+        <span class="em" aria-hidden="true">{i.emoji}</span><b>{i.name}</b><span class="mute what">{i.what}</span>
+        {i.need && <span class="dot" data-s="you" role="img" aria-label="Needs you" />}
+      </li>)}
+    </ul>
+    {!!found.query && !items.length && found.ended !== undefined && <p class="mute sm">No session matches.</p>}
+    {found.ended && 'error' in found.ended && <p class="failed sm" role="alert">Couldn't search ended sessions: {found.ended.error}</p>}
+  </dialog>
+}

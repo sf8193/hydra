@@ -1,0 +1,17 @@
+/* The box ⌘K opens over the page, and a message's copy button. */
+.finder{width:min(560px,calc(100vw - 24px));max-height:min(70vh,520px);margin:10vh auto auto;padding:12px;background:var(--surface-raised);color:var(--text);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-raised)}
+.finder[open]{display:flex;flex-direction:column;gap:8px}
+.finder::backdrop{background:color-mix(in oklab,var(--terminal) 45%,transparent)}
+.app .finder .box{flex:none;width:100%}
+.finder ul{list-style:none;margin:0;padding:0;overflow-y:auto;min-height:0}
+.finder li{display:flex;gap:10px;align-items:center;min-height:40px;padding:0 10px;border-radius:calc(var(--radius)*.85);cursor:pointer}
+.finder li[aria-selected=true]{background:var(--surface-sunken)}
+.finder .what{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.finder b{white-space:nowrap}
+
+/* On a desk the button shows with the pointer or the keyboard, in the gap under its message, so no text moves. */
+.m{position:relative}
+.app .copy{position:absolute;top:100%;left:0;z-index:1;display:grid;place-items:center;width:28px;height:22px;border-radius:calc(var(--radius)*.5);color:var(--text-muted);opacity:0}
+.app .m.mine>.copy,.app .m.peer>.copy{left:auto;right:0}
+.m:hover>.copy,.app .copy:focus-visible{opacity:1}
+@media(max-width:800px){.app .copy{opacity:.6}}
