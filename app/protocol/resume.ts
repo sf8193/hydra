@@ -6,14 +6,12 @@
  *
  * Deciding is `planResume`, a value; the rest of the file carries it out (decide, then act).
  */
-import { gateway } from '../../infra/config.js'
-import { keepPosts, runSend } from './run-posts.js'
+import { keepPosts, lineSend, runSend } from './run-posts.js'
 import { registry } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { occupancy } from '../../sessions/session-reachability.js'
 import { occupied } from '../../sessions/occupancy.js'
 import { hasUnreadableRunFiles, heldAtBoot, readRunRecords, removeRunRecord, savedClaudeId, setAsideUnreadableRunFiles, type RunRecord } from '../../sessions/run-store.js'
-import { safeSend } from '../../infra/util.js'
 import type { Protocol } from '../../protocols/dsl.js'
 import buildProto from '../../protocols/build.js'
 import delegatedBuildProto from '../../protocols/delegated-build.js'
@@ -90,7 +88,7 @@ async function endGuestsOfUnreadableRuns(): Promise<void> {
     if (info.sessionType !== 'thread_guest' || sessionToRun.has(info.sessionId)) continue
     const text = '⚠️ **A run was lost:** its saved state could not be read after hydra restarted. Start it again the way you started it.'
     await runnerLifecycle.killSession(info, 'the run it belonged to could not be read after hydra restarted', { ended: 'killed by hydra' }).catch(err => process.stderr.write(`daemon: ending ${info.sessionId} failed: ${err}\n`))
-    if (info.threadId) await safeSend(info.threadId, text).catch(() => {})
+    if (info.threadId) await lineSend(info.threadId, text)
     const ownerId = info.threadId ? registry.getByThread(info.threadId) : undefined
     const owner = ownerId ? registry.get(ownerId) : undefined
     if (owner && occupied(occupancy(owner))) transport.sendOrQueue(owner.sessionId, { type: 'notification', content: `[system] ${text}`, meta: { chat_id: info.threadId!, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() } })
@@ -207,8 +205,8 @@ async function endRun(rec: RunRecord, why: string): Promise<void> {
   const text = proto
     ? lostRunText(proto, why, whereRunStood({ protocol: proto, phase: rec.phase, currentRound: rec.currentRound, rounds: rec.rounds }))
     : `⚠️ **A ${rec.protocol} run was lost:** ${why}. Start it again the way you started it.`
-  const ids = await safeSend(rec.threadId, text).catch(() => [])
-  keepPosts(rec.threadId, [...rec.posts ?? [], ...(gateway.page && ids[0] ? [{ id: ids[0], at: nowDate().toISOString(), text }] : [])])
+  keepPosts(rec.threadId, rec.posts)
+  await lineSend(rec.threadId, text)
   const owner = registry.get(rec.ownerSessionId)
   if (owner && occupied(occupancy(owner))) transport.sendOrQueue(owner.sessionId, { type: 'notification', content: `[system] ${text}`, meta: { chat_id: rec.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() } })
   removeRunRecord(rec.id)

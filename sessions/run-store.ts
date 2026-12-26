@@ -49,7 +49,7 @@ export type RunRecord = {
   stayInThread?: string[]
   messageIds: string[]
   statusHistory: string[]
-  posts?: Array<{ id: string; at: string; from?: import('../shared/chat-entry.js').ChatAuthor; text: string }>
+  posts?: RunPost[]
   preludeBrief?: string
   preludeBriefVersion?: number
   repliesBeforeBrief?: number
@@ -58,6 +58,9 @@ export type RunRecord = {
   summary?: string
   savedAt: number
 }
+
+/** A post hydra made for a run, kept on web (app/protocol/run-posts.ts). `from` absent: hydra's own line. */
+export type RunPost = { id: string; at: string; from?: import('../shared/chat-entry.js').ChatAuthor; text: string }
 
 const runsDir = () => join(STATE_DIR, 'runs')
 const fileOf = (id: string) => join(runsDir(), `${id}.json`)

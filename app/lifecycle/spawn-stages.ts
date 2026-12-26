@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
+import { keepRunLine } from '../../sessions/protocol-registry.js'
 import { basename, dirname, join } from 'path'
 import { oneLine } from '../../shared/untrusted-text.js'
 import { DEFAULT_SESSION_CHANNEL, ENV_FILE, gateway, PLATFORM } from '../../infra/config.js'
@@ -759,6 +760,7 @@ export function recordAndAnnounceSpawn(params: {
     if (ids.length > 0) {
       const info = registry.get(sessionId)
       if (info) info.spawnAnnounceId = ids[0]
+      keepRunLine(threadId, ids[0]!, spawnLine + guestNote)
     }
   })
   // Echo to the causing thread — but only when it IS a thread we track

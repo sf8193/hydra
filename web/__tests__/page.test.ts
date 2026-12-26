@@ -57,6 +57,12 @@ describe('page', () => {
     expect(chat.entries.map(e => [e.id, e.text])).toEqual([['ended', 'handed off before'], ['a', 'fixed'], ['n', 'handed off'], ['c', 'c'], ['d', 'd']])
   })
 
+  // Guards: a line a run's end struck staying on a page that was away for it.
+  it('drops what a read says was struck', () => {
+    const held = apply(startLoad(undefined), { type: 'notice', thread: 't', id: 'n', at: '2', text: 'is working' })
+    expect(finishLoad(held, { messages: [], notices: [], activity: [], struck: ['n'] }).entries).toEqual([])
+  })
+
   // Guards: a sent message showing twice, once as sent by the page and once as hydra echoes it.
   it('stops showing a send once the chat holds its id', () => {
     const out = [{ key: 'k', thread: 't', text: 'x', state: 'sent' as const, id: '7' }]

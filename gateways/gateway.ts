@@ -246,6 +246,8 @@ export type PageLink = {
   post(thread: string, text: string, key: string, files?: readonly string[]): string
   /** The server hands over how it puts a chat together, so the gateway's history reads answer with the chat the page shows. */
   setChatReader(chat: (thread: string) => ChatResponse): void
+  /** The board changed in a way only the page reads: it asks for it again. */
+  redraw(): void
 }
 
 export interface ChatGateway {

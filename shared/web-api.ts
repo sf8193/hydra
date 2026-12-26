@@ -34,6 +34,8 @@ export type ChatResponse = {
   messages: (ChatMessage & { key?: string })[]
   /** How the thread's sessions ended, to be shown among the messages by `at`. */
   notices: { id: string; at: string; text: string }[]
+  /** Messages and notices a run's end removed: a page that was away drops what it still holds of them. */
+  struck?: string[]
   /**
    * No session is running here, and writing tries to bring it back, which can take tens of seconds; when it can't, the send is refused with
    * the reason. A `reread` says when a session comes or goes, not when a wait after failed starts begins or ends.

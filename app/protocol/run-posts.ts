@@ -6,16 +6,17 @@ import { join } from 'path'
 import { atomicWriteFileSync } from '../../infra/atomic-write.js'
 import { gateway, STATE_DIR, STATE_WRITABLE } from '../../infra/config.js'
 import { safeSend } from '../../infra/util.js'
+import type { InboundMessage } from '../../gateways/gateway.js'
+import type { RunPost } from '../../sessions/run-store.js'
 import type { ChatAuthor } from '../../shared/chat-entry.js'
+import { registerRunLineKeeper } from '../../sessions/protocol-registry.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
 import { persistRun } from './persist.js'
 import { getRunByThread, isTerminal, runs, type ProtocolRun } from './state.js'
 
-/** `from` absent: hydra's own line. */
-export type RunPost = { id: string; at: string; from?: ChatAuthor; text: string }
 type Saved = { posts: RunPost[]; struck: { id: string; at: string }[] }
 
-/** As long as a chat is kept. */
+/** As long as chat history is kept (decisions.md): an older post goes at the thread's next write. */
 const KEPT_MS = 30 * 24 * 60 * 60_000
 const fileOf = (thread: string) => join(STATE_DIR, 'web-run-posts', `${thread}.json`)
 
@@ -57,16 +58,44 @@ export function runPosts(thread: string): { posts: RunPost[]; struck: Set<string
   return { posts: [...saved.posts, ...live.filter(p => !had.has(p.id))], struck: new Set(saved.struck.map(s => s.id)) }
 }
 
-/** A post into a run's thread, which the run also keeps where the platform does not. */
-export async function runSend(run: ProtocolRun, text: string, opts: { from?: ChatAuthor; files?: string[] } = {}): Promise<string[]> {
+const posted = (id: string, text: string, from?: ChatAuthor): RunPost => ({ id, at: nowDate().toISOString(), ...(from && { from }), text })
+
+/** Holds a post with the thread's live run, else in the thread's file. */
+function keep(run: ProtocolRun | undefined, thread: string, post: RunPost): void {
+  if (!run || isTerminal(run) || runs.get(run.id) !== run) return keepPosts(thread, [post])
+  ;(run.posts ??= []).push(post)
+  persistRun(run)
+}
+
+/**
+ * A post into a run's thread. `tracked`: the run's own, which its end saves and strikes; `stays`: saved, not struck. The ids are on the
+ * run before it is saved, so a restart right after still knows the post as the run's.
+ */
+export async function runSend(run: ProtocolRun, text: string, opts: { from?: ChatAuthor; files?: string[]; tracked?: boolean; stays?: boolean } = {}): Promise<string[]> {
   const ids = await safeSend(run.threadId, text, { ...(opts.files && { files: opts.files }), ...(gateway.page && opts.from && { author: opts.from }) })
-  if (!gateway.page || !ids[0]) return ids
-  const post: RunPost = { id: ids[0], at: nowDate().toISOString(), ...(opts.from && { from: opts.from }), text }
-  // A run that is over has no file of its own left to hold it.
-  if (isTerminal(run) || runs.get(run.id) !== run) keepPosts(run.threadId, [post])
-  else {
-    (run.posts ??= []).push(post)
-    persistRun(run)
+  if (opts.tracked) run.messageIds.push(...ids)
+  if (opts.stays) (run.stayInThread ??= []).push(...ids)
+  if (gateway.page && ids[0]) {
+    keep(run, run.threadId, posted(ids[0], text, opts.from))
+    // The row wears the run's round, which only a read of the board shows.
+    gateway.page.redraw()
   }
   return ids
+}
+
+/** A line about a run into a thread that has none running. */
+export async function lineSend(thread: string, text: string): Promise<void> {
+  const ids = await safeSend(thread, text).catch(() => [])
+  if (gateway.page && ids[0]) keepPosts(thread, [posted(ids[0], text)])
+}
+
+/** A line posted beside a live run that is not its own, such as a guest's spawn line: kept, never struck. */
+registerRunLineKeeper((thread, id, text) => {
+  const run = gateway.page && getRunByThread(thread)
+  if (run) keep(run, thread, posted(id, text))
+})
+
+/** The command that started a run is in no agent's log. */
+export function keepCommand(msg: InboundMessage): void {
+  if (gateway.page) keepPosts(msg.channelId, [{ id: msg.id, at: msg.createdAt.toISOString(), from: { who: 'operator' }, text: msg.content }])
 }

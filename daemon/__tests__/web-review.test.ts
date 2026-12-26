@@ -1,43 +1,66 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { readFileSync } from 'fs'
+import { join } from 'path'
 import { engines } from '../../sessions/engine-instances.js'
-import { gateway } from '../../infra/config.js'
-import { snapshotRun } from '../../app/protocol/persist.js'
-import { runPosts } from '../../app/protocol/run-posts.js'
-import { withRunPosts } from '../../app/web-chat.js'
+import { gateway, STATE_DIR } from '../../infra/config.js'
+import { WebGateway } from '../../gateways/web.js'
+import { keepCommand } from '../../app/protocol/run-posts.js'
+import { liveDeps } from '../../app/web-server.js'
+import { runs, sessionToRun, threadToRun } from '../../app/protocol/state.js'
 import review from '../../protocols/review.js'
 import { createHarness, type TestHarness } from './test-harness.js'
 import './arm-gate.js'
 
 let h: TestHarness
 let alive: ReturnType<typeof spyOn>
-const page = (gateway as { page?: unknown }).page
+const web = new WebGateway('/unused')
+const real = { page: (gateway as { page?: unknown }).page, isThreadId: gateway.isThreadId }
 beforeEach(() => {
   alive = spyOn(engines.claude, 'liveness').mockReturnValue('alive')
-  Object.assign(gateway, { page: {} })
 })
 afterEach(() => {
   alive.mockRestore()
   h?.dispose()
-  Object.assign(gateway, { page })
+  Object.assign(gateway, real)
 })
 
-const chat = () => withRunPosts({ messages: [], notices: [], activity: [] }, runPosts(h.run.threadId))
-const said = () => chat().messages.map(m => [m.from.who === 'other' ? m.from.name : m.from.who, m.text.split('\n')[0]])
+/** The harness's run in a web chat, read by the web server's chat and the web gateway's own history reads. */
+function onWeb(): string {
+  h = createHarness(review, { rounds: 1, strike: true })
+  const thread = `web-${crypto.randomUUID()}`, id = crypto.randomUUID()
+  // A run file is written for a real id only.
+  threadToRun.delete(h.run.threadId)
+  runs.delete(h.run.id)
+  Object.assign(h.run, { id, threadId: thread })
+  runs.set(id, h.run)
+  threadToRun.set(thread, id)
+  for (const session of h.run.sessionToRole.keys()) sessionToRun.set(session, id)
+  web.page.setChatReader(t => liveDeps.chat(t, new Map()))
+  Object.assign(gateway, { page: web.page, isThreadId: (t: string) => web.isThreadId(t), fetchMessages: web.fetchMessages.bind(web), fetchMessagePage: web.fetchMessagePage.bind(web), fetchMessageById: web.fetchMessageById.bind(web) })
+  return thread
+}
+const read = async (thread: string) => (await gateway.fetchMessages(thread, 100)).map(m => m.content.split('\n')[0]!)
 
 describe('a review on web', () => {
-  // Guards: the critic's post missing for the builder, or for a daemon that restarts mid-run; and an end that loses the summary or keeps the rounds.
-  test('the run holds its posts, and its end leaves the summary and strikes the rounds', async () => {
-    h = createHarness(review, { rounds: 1, strike: true })
+  // Guards: a post missing for the builder; a restart right after a post leaving it unknown to the run, so it is never struck; and an end
+  // that loses the summary or the command that started it.
+  test('the run file holds each post as the run\'s own, and ended from it leaves the command and the summary', async () => {
+    const thread = onWeb()
+    keepCommand({ id: '1', channelId: thread, content: 'review 1 the retry', createdAt: new Date(h.run.startedAt - 1) } as never)
     await h.advance('critic', 'Fix the retry.\nStructural: 0 · Bounded: 1', 'approve')
-    expect(said()).toEqual([['critic', 'Fix the retry.']])
-    expect(snapshotRun(h.run).posts!.map(p => p.text.split('\n')[0])).toContain('Fix the retry.')
-    const critic = chat().messages[0]!.id
+    expect(await read(thread)).toContain('Fix the retry.')
+
+    const file = JSON.parse(readFileSync(join(STATE_DIR, 'runs', `${h.run.id}.json`), 'utf8')) as { messageIds: string[]; posts: { id: string }[]; stayInThread?: string[] }
+    expect(file.posts.filter(p => !file.messageIds.includes(p.id))).toEqual([])
+    Object.assign(h.run, { messageIds: file.messageIds, posts: file.posts, stayInThread: file.stayInThread })
 
     const closing = h.advance('owner', 'Review Summary: approved.')
-    for (let i = 0; i < 600 && !chat().notices.some(n => n.text.includes('transcript saved')); i++) await h.tick(1_000)
+    for (let i = 0; i < 600 && !(await read(thread)).some(l => l.includes('transcript saved')); i++) await h.tick(1_000)
     await closing
 
-    expect(said()).toEqual([['session', 'Review Summary: approved.']])
-    expect(runPosts(h.run.threadId).struck.has(critic)).toBe(true)
+    const left = await read(thread)
+    expect(left.slice(0, 2)).toEqual(['review 1 the retry', 'Review Summary: approved.'])
+    expect(left.slice(2).filter(l => !l.includes('transcript saved'))).toEqual([])
+    expect(liveDeps.chat(thread, new Map()).struck!.length).toBeGreaterThan(0)
   })
 })

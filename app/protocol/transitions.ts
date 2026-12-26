@@ -190,8 +190,7 @@ export async function announceFallbackPhase(run: ProtocolRun, instructions: stri
   // Thread post is the human-visible record; the direct notification is what
   // actually wakes the idle owner session to start working (a safeSend to the
   // thread does not — every actor hand-off in this runner pushes via transport).
-  const ids = await runSend(run, instructions)
-  run.messageIds.push(...ids)
+  await runSend(run, instructions, { tracked: true })
   notifyParticipant(run, run.ownerSessionId, instructions)
   await postStatusLine(run)
   // Deferred path only: this runs inside the owner's own advance() rather than
@@ -321,8 +320,7 @@ export async function cancelRun(run: ProtocolRun, reason: string, opts: { lost?:
       }
     }
 
-    const cancelIds = await runSend(run, lostText ?? `${run.protocol.display} cancelled: ${reason}`)
-    if (!wasClosing) run.messageIds.push(...cancelIds)
+    await runSend(run, lostText ?? `${run.protocol.display} cancelled: ${reason}`, { tracked: !wasClosing })
   } finally {
     const completionEvent: CompletionEvent = {
       protocol: run.protocol.name,
@@ -477,7 +475,6 @@ function makeBehaviorCtx(run: ProtocolRun): BehaviorContext {
     postStatusLine: (r) => postStatusLine(r as ProtocolRun),
     resetTimeout: (r) => resetTimeout(r as ProtocolRun),
     afterTransition: (r, prev, c) => afterTransition(r as ProtocolRun, prev, c),
-    safeSend: (_thread, text) => runSend(run, text),
     sendToActor: (r, content) => {
       const actor = (r as ProtocolRun).protocol.phases[r.phase]?.actor
       if (!actor) return

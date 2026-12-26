@@ -928,6 +928,10 @@
     ],
     [
       "app_lifecycle_spawn-stages",
+      "sessions_protocol-registry"
+    ],
+    [
+      "app_lifecycle_spawn-stages",
       "infra_config"
     ],
     [

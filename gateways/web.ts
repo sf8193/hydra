@@ -160,6 +160,7 @@ export class WebGateway implements ChatGateway {
       return () => { this.hear = () => {} }
     },
     setChatReader: chat => { this.chat = chat },
+    redraw: () => this.hear({ type: 'board' }),
     operator: () => this.operators()[0] ?? '',
     post: (thread, text, key, files = []) => {
       const operator = this.page.operator()

@@ -44,6 +44,7 @@ export function withRunPosts(chat: ChatResponse, { posts, struck }: ReturnType<t
   const inOrder = <T extends { id: string; at: string }>(entries: T[]) => entries.filter(e => !struck.has(e.id)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
   return {
     ...chat,
+    ...(struck.size && { struck: [...struck] }),
     messages: inOrder([...chat.messages, ...added.flatMap(p => (p.from ? [{ id: p.id, at: p.at, from: p.from, text: p.text, files: [] }] : []))]),
     notices: inOrder([...chat.notices, ...added.filter(p => !p.from).map(({ id, at, text }) => ({ id, at, text }))]),
   }

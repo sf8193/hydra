@@ -38,9 +38,10 @@ export const startLoad = (chat: Chat | undefined): Chat => ({ entries: chat?.ent
 export const apply = (chat: Chat, event: PageEvent): Chat => ({ ...chat, entries: change(chat.entries, event), pending: chat.pending && [...chat.pending, event] })
 
 /** The read replaces what was held, except live notices: hydra keeps none of those, so the page's copy is the only one. */
-export function finishLoad(chat: Chat, { messages, notices, activity, ended }: ChatResponse): Chat {
+export function finishLoad(chat: Chat, { messages, notices, activity, ended, struck }: ChatResponse): Chat {
   const kept = [...chat.entries.filter(e => 'notice' in e), ...notices.map(n => ({ ...n, notice: true as const }))].reduce(place, messages as Entry[])
-  return { entries: (chat.pending ?? []).reduce(change, kept), activity, pending: null, loaded: true, ended }
+  const gone = new Set(struck)
+  return { entries: (chat.pending ?? []).reduce(change, kept).filter(e => !gone.has(e.id)), activity, pending: null, loaded: true, ended }
 }
 
 /** The chat as drawn: each stretch of work after the message that began it. */

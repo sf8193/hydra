@@ -1,4 +1,5 @@
 import { gateway, PERMISSION_REPLY_RE } from '../infra/config.js'
+import { keepCommand } from './protocol/run-posts.js'
 import { attachmentStore, tellsSaveFailure } from './attachment-target.js'
 import { reserveUserIngress } from './user-ingress.js'
 import { extractContextLinks, warmContextLink, MAX_CONTEXT_LINKS } from './context-links.js'
@@ -621,6 +622,7 @@ export function bindRouter(): void {
           }
           const { modifiers, topic: rest } = topic ? extractModifiers(topic) : { modifiers: [] as string[], topic }
           topic = rest
+          keepCommand(msg)
           void handleReviewIntercept(msg, rounds, topic, selection?.model, modifiers.length > 0 ? modifiers : undefined, selection?.engine)
           return
         }
@@ -647,6 +649,7 @@ export function bindRouter(): void {
               return
             }
           }
+          keepCommand(msg)
           void handleBuildIntercept(msg, rounds, task, selection?.model, selection?.engine)
           return
         }
@@ -660,6 +663,7 @@ export function bindRouter(): void {
           const dRounds = parseInt(delegateQuickMatch[2] ?? '1')
           const dTask = delegateQuickMatch[4]?.trim()
           const selection = preModel ?? postModel
+          keepCommand(msg)
           void handleDelegatedBuildIntercept(msg, dRounds, dTask, selection?.model, selection?.engine, { skipClarify: true })
           return
         }
@@ -673,6 +677,7 @@ export function bindRouter(): void {
           const dRounds = parseInt(delegateMatch[2] ?? '3')
           const dTask = delegateMatch[4]?.trim()
           const selection = preModel ?? postModel
+          keepCommand(msg)
           void handleDelegatedBuildIntercept(msg, dRounds, dTask, selection?.model, selection?.engine)
           return
         }
@@ -698,6 +703,7 @@ export function bindRouter(): void {
           const spikeModel = resolveProtocolModel(spikeMatch[1]?.toLowerCase(), msg.channelId, msg.id)
           if (spikeModel === false) return
           const spikeTopic = spikeMatch[2]?.trim()
+          keepCommand(msg)
           void handleSpikeIntercept(msg, spikeTopic, spikeModel?.model, spikeModel?.engine)
           return
         }
