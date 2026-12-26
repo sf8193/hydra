@@ -16,17 +16,13 @@ a{color:var(--link)}a:hover{color:var(--text)}
 .side{background:var(--surface-frame);color:var(--frame-text)}
 .brand{font-weight:var(--weight-strong);font-size:20px;letter-spacing:-.02em}
 .app .brand button{width:40px;height:40px;display:grid;place-items:center;color:color-mix(in oklab,var(--frame-text) 74%,var(--surface-frame));border-radius:calc(var(--radius)*.85)}.app .brand button:hover{background:color-mix(in oklab,var(--frame-text) 5%,var(--surface-frame))}
-.slim .brand span{display:none}.app .slim .row{position:relative;padding:0!important;justify-content:center}.slim .sid{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.slim .dot.end{position:absolute;right:4px;bottom:6px;box-shadow:0 0 0 2px var(--surface-frame);background:var(--surface-frame)}
+.slim .brand span{display:none}.slim .views .toturn .count{min-width:16px;padding:0 4px;font-size:11px;line-height:15px;box-shadow:0 0 0 2px var(--surface-frame)}.app .slim .row{position:relative;padding:0!important;justify-content:center}.slim .sid{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.slim .dot.end{position:absolute;right:4px;bottom:6px;box-shadow:0 0 0 2px var(--surface-frame);background:var(--surface-frame)}
 .app .row{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:0 10px;border-radius:calc(var(--radius)*.85);font-weight:calc((var(--weight-regular) + var(--weight-strong))/2)}
 .app .row:hover{background:color-mix(in oklab,var(--frame-text) 5%,var(--surface-frame))}.app .row.on{background:var(--frame-selected)}
 .row .end{margin-left:auto}
 .em{font-size:18px;line-height:1;width:22px;text-align:center;flex:none}
 .count{background:var(--status-needs-you);color:var(--status-needs-you-text);border-radius:calc(var(--radius)*.75);font-size:calc(var(--text-size)*.867);font-weight:var(--weight-strong);min-width:22px;padding:1px 7px;text-align:center}
 .dot{width:11px;height:11px;border-radius:50%;flex:none}
-.tabs{background:var(--surface-frame);color:var(--frame-text)}
-.tab{display:flex;align-items:center;border-radius:var(--radius) var(--radius) 0 0;flex:none}
-.tab.on{background:var(--surface-page);color:var(--text)}.tab:not(.on):hover{background:color-mix(in oklab,var(--frame-text) 5%,var(--surface-frame))}
-.app .tab .t{height:44px;padding:0 14px;font-weight:calc((var(--weight-regular) + var(--weight-strong))/2);font-size:calc(var(--text-size)*.934);display:flex;align-items:center;gap:8px;white-space:nowrap}
 .head h1{font-size:calc(var(--text-size)*1.87);line-height:1.1;font-weight:var(--weight-strong);letter-spacing:-.02em}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .app .box{border:1px solid var(--border-control);border-radius:var(--radius);background:var(--surface-raised);height:52px;padding:0 18px;margin-bottom:14px}
@@ -137,10 +133,10 @@ a{color:var(--link)}a:hover{color:var(--text)}
 /* A short stretch still shows: the gaps beside it give up the room. */
 .track>[data-s]:not([data-s=idle]){min-width:4px}.who .sid{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .track>[data-s=others]{background:repeating-linear-gradient(135deg,var(--_mark) 0 2px,transparent 2px 6px)}
-.side :focus-visible,.tabs :focus-visible{outline-color:var(--frame-text)}
+.side :focus-visible{outline-color:var(--frame-text)}
 /* The office is a picture with its own colours; it only dims at night. */
 :root[data-theme=dark] .stage .layer{filter:brightness(.78)}@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .stage .layer{filter:brightness(.78)}}
-@media(prefers-reduced-motion:no-preference){.app .btn,.app .row,.line,.tab,.app .ico{transition:background-color .15s ease-out,border-color .15s ease-out}}
+@media(prefers-reduced-motion:no-preference){.app .btn,.app .row,.line,.app .ico{transition:background-color .15s ease-out,border-color .15s ease-out}}
 /* Black glass. Every size here comes from --glass-blur and every strength from --glass, so a theme without them is solid and flat.
    The middle is dense and the rim is clear, as in thick glass, so it stays black on a white page.
    What shows through is the session's own state: its colour, as a soft light that drifts as the chat scrolls. */

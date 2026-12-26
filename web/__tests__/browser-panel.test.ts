@@ -267,4 +267,22 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     await Bun.sleep(1700)
     expect(read('birch')).toBe(n)
   }, 20_000)
+
+  // Guards: the views lost or unnamed with the sidebar folded, fold arrows drawn over the sessions there, or the number no longer
+  // stepping through what needs the operator.
+  test('keeps the views in the sidebar, folded and unfolded', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    const views = `[...document.querySelectorAll('.side .views .row')]`
+    await until(`!!document.querySelector('.views .toturn')`)
+    await js(`document.querySelector('[aria-label="Collapse sidebar"]').click()`)
+    await until(`!!document.querySelector('.side.slim')`)
+    expect(await js(`[${views}.map(b => [b.title, b.querySelector('.sid').textContent, b.querySelector('svg').getBoundingClientRect().width > 0]), [...document.querySelectorAll('.side .fold')].some(f => f.offsetParent)]`))
+      .toEqual([[['Home', 'Home', true], ['Fleet', 'Fleet', true], ['Decisions', 'Decisions', true]], false])
+    await js(`document.querySelector('.views .toturn').click()`)
+    await until(`location.hash === '#/turn'`)
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await js(`document.querySelector('[aria-label="Expand sidebar"]').click()`)
+  }, 20_000)
 })
