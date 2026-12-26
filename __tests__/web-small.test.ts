@@ -2,20 +2,33 @@
 import { expect, test } from 'bun:test'
 import { stopTurn } from '../app/web-stop.js'
 import { keepEndedProgress } from '../sessions/ended-progress.js'
-import type { ThreadMetadata } from '../sessions/registry.js'
-import { current } from '../web/drafts.js'
+import { registry, type SessionInfo, type ThreadMetadata } from '../sessions/registry.js'
+import { current, written } from '../web/drafts.js'
 
-test('a press with nothing to stop does nothing, and is no error', async () => {
-  expect(await stopTurn('web-none', 'gone')).toBeUndefined()
-  let stopped = 0
-  expect(await stopTurn('t', 's', async () => async () => { stopped++ })).toBeUndefined()
-  expect(await stopTurn('t', 's', async () => undefined)).toBeUndefined()
+test('a press stops only the session shown, while it works', async () => {
+  let live: 'working' | 'idle' = 'working', stopped = 0
+  const info = { sessionId: 's1', threadId: 'web-a', tmuxName: 't1', createdAt: Date.now(), adapter: { isConnected: () => true, turn: () => ({ live }), interrupt: async () => { stopped++ } } } as unknown as SessionInfo
+  registry.set('s1', info)
+  registry.setThread('web-a', 's1')
+  await stopTurn('web-a', 'replaced')
+  live = 'idle'
+  await stopTurn('web-a', 's1')
+  live = 'working'
+  info.paused = true
+  await stopTurn('web-a', 's1')
+  expect(stopped).toBe(0)
+  info.paused = false
+  expect(await stopTurn('web-a', 's1')).toBeUndefined()
   expect(stopped).toBe(1)
+  registry.delete('s1')
 })
 
-test('a sent draft and one older than the history are dropped', () => {
+test('a draft stays in its own chat, and a sent or month-old one is dropped', () => {
   const day = 86_400_000
-  expect(Object.keys(current({ sent: { text: '', at: 40 * day }, old: { text: 'x', at: 0 }, kept: { text: 'y', at: 20 * day } }, 40 * day))).toEqual(['kept'])
+  const two = written(written({}, 'a', 'for a', 40 * day), 'b', 'for b', 40 * day)
+  expect([two.a?.text, two.b?.text]).toEqual(['for a', 'for b'])
+  expect(Object.keys(written(two, 'a', '', 40 * day))).toEqual(['b'])
+  expect(Object.keys(current({ old: { text: 'x', at: 0 } }, 40 * day))).toEqual([])
 })
 
 test('a thread keeps the links of every session that ended in it', () => {

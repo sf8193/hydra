@@ -8,7 +8,7 @@ import { mainSubject, mainTmux } from '../sessions/main.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
 import { liveOccupant } from '../sessions/session-reachability.js'
-import { takePendingReplies } from './reply-guard.js'
+import { clearPendingReply } from './reply-guard.js'
 
 /** The turn's end of what runs in `thread`; undefined when `session` is no longer it, or it is between turns. */
 async function atWork(thread: string, session: string): Promise<(() => Promise<void>) | undefined> {
@@ -24,13 +24,13 @@ async function atWork(thread: string, session: string): Promise<(() => Promise<v
 }
 
 /** A string says why it may not have stopped. A press that comes too late does nothing. */
-export async function stopTurn(thread: string, session: string, find = atWork): Promise<string | undefined> {
+export async function stopTurn(thread: string, session: string): Promise<string | undefined> {
   try {
-    const stop = await find(thread, session)
+    const stop = await atWork(thread, session)
     if (!stop) return undefined
     await stop()
-    // The operator ended this turn, so no answer to their message is owed for it.
-    takePendingReplies(session)
+    // The operator ended this turn, so no answer is owed for their message in this chat. Other chats' still are.
+    clearPendingReply(session, thread)
   } catch (err) {
     process.stderr.write(`daemon: web: could not interrupt ${session}: ${err instanceof Error ? err.message : err}\n`)
     return 'it could not be interrupted'

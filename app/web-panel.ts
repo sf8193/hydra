@@ -69,7 +69,10 @@ export function running(thread: string): Running | undefined {
 export function panelOf(thread: string): PanelResponse | { unread: string } | undefined {
   const facts = running(thread)?.facts() ?? ended(thread)
   if (!facts) return undefined
-  const { talks, watcher, startedAt, memory, artifacts = [], contextLinks = [], progress } = facts
+  const { talks, watcher, startedAt, memory, progress } = facts
+  // With the ended sessions' of the thread, so a resumed chat does not lose them.
+  const kept = threadRegistry.get(thread)?.links
+  const artifacts = [...kept?.artifacts ?? [], ...facts.artifacts ?? []], contextLinks = [...kept?.contextLinks ?? [], ...facts.contextLinks ?? []]
   // Every link: one left out without a word looks like it does not exist.
   if (startedAt === undefined) return { unread: NO_MAIN_TIME }
   const links = boardLinks({ watches: getWatchesBySession(watcher), artifacts, contextLinks, max: Infinity })
@@ -99,7 +102,7 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
 /** What a chat with no session still has: its ended sessions' links. */
 function ended(thread: string): ReturnType<Running['facts']> | undefined {
   const meta = threadRegistry.get(thread)
-  return meta?.links && { talks: [], watcher: '', startedAt: meta.sessionHistory[0]?.startedAt ?? meta.createdAt, ...meta.links }
+  return meta?.links && { talks: [], watcher: '', startedAt: meta.sessionHistory[0]?.startedAt ?? meta.createdAt }
 }
 
 /** The terminal as it is now; `unread` when a session runs and its pane cannot be read; undefined when nothing runs. */

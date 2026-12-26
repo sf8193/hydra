@@ -14,7 +14,7 @@ export type EndedProgress = Pick<SessionProgress, 'holder' | 'next' | 'phase'> &
 /** How long it stands: after a week, a session in the thread is a new piece of work. */
 export const ENDED_PROGRESS_MS = 7 * 24 * 60 * 60_000
 
-/** The links of a thread's ended sessions, for its chat: a running one holds its own. */
+/** The links of a thread's ended sessions, for its web chat. A merged PR stays: it is still the chat's link. */
 export type KeptLinks = { artifacts?: string[]; contextLinks?: string[] }
 
 const expired = (e: EndedProgress): boolean => nowMs() - e.endedAt >= ENDED_PROGRESS_MS
