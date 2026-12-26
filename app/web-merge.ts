@@ -25,17 +25,17 @@ const standing = (sessionId: string): SessionProgress | undefined => { const s =
  */
 export function mergeAsks(board: HomeBoard, threads: Record<string, string>, progressOf = standing): MergeAsk[] {
   const all = (needs: BoardNeed[]): BoardNeed[] => needs.flatMap(n => [n, ...all(n.folded ?? [])])
-  const drawn = all(board.onYou?.needs ?? []).map(n => ({ sessionId: n.session?.sessionId, act: n.act, urls: [n.direct?.url, n.moveUrl], words: n.text }))
+  const drawn = all(board.onYou?.needs ?? []).map(n => ({ sessionId: n.session?.sessionId, act: n.act, urls: [n.direct?.url, n.moveUrl], words: n.text, ask: n.text }))
   const hidden = Object.keys(threads).flatMap(sessionId => {
     const p = progressOf(sessionId)
-    return p?.holder === 'you' && p.needsYou.length && linesAreNeeds(p) ? [{ sessionId, act: p.act, urls: [p.nextUrl], words: [...p.needsYou, p.next].join('\n') }] : []
+    return p?.holder === 'you' && p.needsYou.length && linesAreNeeds(p) ? [{ sessionId, act: p.act, urls: [p.nextUrl], words: [...p.needsYou, p.next].join('\n'), ...(p.needsYou.length === 1 && { ask: p.needsYou[0] }) }] : []
   })
   // The board's own need wins where the board and the progress name the same merge: its words stay when the progress is answered.
-  const asks = [...hidden, ...drawn].flatMap(({ sessionId, act, urls, words }) => {
+  const asks = [...hidden, ...drawn].flatMap(({ sessionId, act, urls, words, ask }: { sessionId?: string; act?: BoardNeed['act']; urls: (string | undefined)[]; words: string; ask?: string }) => {
     const thread = sessionId === undefined ? undefined : threads[sessionId]
     const url = urls.find(u => u && PR.test(u))
     // With the PR, so a tap for one never stands for another.
-    return act?.verb === 'merge' && act.via === 'pr' && thread && url ? [{ thread, need: `${sessionId}\n${url}`, url, words }] : []
+    return act?.verb === 'merge' && act.via === 'pr' && thread && url ? [{ thread, need: `${sessionId}\n${url}`, url, words, ...(ask && { ask }) }] : []
   })
   return [...new Map(asks.map(a => [a.need, a])).values()]
 }

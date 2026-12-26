@@ -88,7 +88,7 @@ export const liveDeps = {
     threads,
     mainThread: DEFAULT_SESSION_CHANNEL,
     starting: startingSessions(),
-  }); return { ...res, merges: mergeAsks(res.board, res.threads) } },
+  }); return { ...res, merges: mergeAsks(res.board, res.threads), askedIn: Object.fromEntries([...registry.values()].flatMap(s => s.progress?.askIds ? [[s.sessionId, s.progress.askIds]] : [])) } },
   starting: startingSessions,
   running: runningChats,
   spawn: runHomeSpawnAction,

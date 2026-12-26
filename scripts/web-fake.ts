@@ -64,7 +64,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   let failNext = false, loseNext = false, tooLong = false, downUntil = 0, boardDelayMs = 0, panelDelayMs = 0
   /** The key of every send that arrived, in order. */
   const keys: string[] = []
-  /** Questions added by hand: POST /_fake/ask?id=&text=&since=. `said`: what its session says as it asks, which sets `since`. `card`: with a card to answer it. */
+  /** Questions added by hand: POST /_fake/ask?id=&text=&since=. `said`: what its session says as it asks. `card`: with a card to answer it. */
   const asked: { session: { sessionId: string; name: string; url: string }; text: string; since: number; decision?: string }[] = []
   /** Every screen and summary asked for, by path. */
   const reads: string[] = []
@@ -88,6 +88,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const acts: string[] = []
   /** What POST /api/quiet put off; mute is not faked. */
   const later: Record<string, Record<string, number>> = {}
+  /** The reply that asked each question, as the board names it. */
+  const askedIn: Record<string, Record<string, string>> = {}
   let mergeAsked = false, githubDown = false, pushed = false
   let asks = 0
 
@@ -144,7 +146,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /_fake/ask') {
         const id = url.searchParams.get('id')!, text = url.searchParams.get('text')!, words = url.searchParams.get('said'), decision = url.searchParams.has('card') ? `c${++asks}` : undefined
         const m = words ? message({ who: 'session' }, words) : undefined
-        if (m) say(`web-${id}`, m)
+        if (m) { say(`web-${id}`, m); (askedIn[id] ??= {})[text.toLowerCase()] = m.id }
         if (decision) (cards[`web-${id}`] ??= []).push({ id: decision, question: text, options: [{ choice: 'a', label: 'Today', pick: true }, { choice: 'b', label: 'Monday' }] })
         asked.push({ session: { sessionId: id, name: id, url: '' }, text, since: Number(url.searchParams.get('since') ?? (m ? Date.parse(m.at) : 10)), ...(decision && { decision }) })
         emit({ type: 'board' })
@@ -244,7 +246,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (Date.now() < downUntil) return new Response('down', { status: 503 })
       if (route === 'GET /api/board' && boardDelayMs) { const wait = boardDelayMs; boardDelayMs = 0; await Bun.sleep(wait) }
       if (route === 'GET /api/board' && broken) return Response.json({ of: 'another version' })
-      if (route === 'GET /api/board') return Response.json({ ...(mergeAsked && { merges: [{ thread: 'web-otter', need: 'otter', url: relaunch, words: 'Merge PR 212?' }] }), board: board(), cards, quiet: { later, muted: {} }, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch', ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
+      if (route === 'GET /api/board') return Response.json({ ...(mergeAsked && { merges: [{ thread: 'web-otter', need: 'otter', url: relaunch, words: 'Merge PR 212?', ask: 'Merge PR 212?' }] }), askedIn, board: board(), cards, quiet: { later, muted: {} }, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch', ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
       const fix = /^\/api\/sessions\/([^/]+)\/fix$/.exec(url.pathname)
       if (fix) {
         const { shown } = await req.json() as FixRequest

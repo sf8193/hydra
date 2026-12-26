@@ -3,7 +3,7 @@
 import { render, type ComponentChildren } from 'preact'
 import { flushSync } from 'preact/compat'
 import { useEffect, useErrorBoundary, useRef, useState } from 'preact/hooks'
-import type { Act, QuietRequest, EndedResponse } from '../shared/web-api.js'
+import type { Act, Card, QuietRequest, EndedResponse } from '../shared/web-api.js'
 import { Reply, Restart, Unsent } from './act.js'
 import { useAlerts, useAlertsFrom } from './alerts.js'
 import { useAway } from './away.js'
@@ -30,6 +30,7 @@ import { tabIcon } from './tab-icon.js'
 import { useRestarts } from './restarts.js'
 import { routeOf, useHash, type Route } from './route.js'
 import { Settings } from './settings.js'
+import { unanswered } from './store.js'
 import { Switch, type Facts } from './switch.js'
 import { Turn } from './turn.js'
 import type { Row, Waiting } from './tree.js'
@@ -125,8 +126,6 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const drawer = useDrawer(shown && panel.covers, ('tab' in route ? route.tab : thread) ?? '')
   const inTurn = 'turn' in route
   const toTurn = () => go('/turn')
-  /** The question screen's own way on, while it is open. */
-  const nextQuestion = useRef(() => {})
   /** Where the question screen was opened from. */
   const before = useRef('/home')
   if (!inTurn) before.current = thread ? chatScreen(thread) : `/${'tab' in route ? route.tab : 'home'}`
@@ -149,18 +148,23 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const hush = (change: QuietRequest) => void hydra.call('/api/quiet', change).then(loadBoard, (err: Error) => alert(`Not saved: ${err.message}`))
   const later = (to: string) => board && <Later board={board} thread={to} set={hush} letter={inTurn ? 'l' : undefined} />
   const tapIn = (to: string) => (label: string, act: Act) => outbox.tap(to, label, act, board?.answeredBy(to, act) ?? [])
+  /** Its question was answered in words, which closes no card. */
+  const answering = (to: string, c: Card) => { const asks = board?.answeredBy(to, { kind: 'answer', id: c.id, choice: '' }) ?? []; return asks.length > 0 && !unanswered(outbox.all, to, asks).length }
   const cardsOf = (to: string, asks: string[], letters: boolean) => data && <>
     {/* The question screen leaves out what was put off, its card too: a letter must answer what is shown. */}
-    {data.cards?.[to] && <Cards asks={asks} cards={inTurn ? data.cards[to].filter(c => !board?.putOff(to, c.question)) : data.cards[to]} outbox={outbox.all} lettersFor={letters ? to : undefined} tap={tapIn(to)} />}
+    {data.cards?.[to] && <Cards asks={asks} cards={inTurn ? data.cards[to].filter(c => !board?.putOff(to, c.question) && !answering(to, c)) : data.cards[to]} outbox={outbox.all} lettersFor={letters ? to : undefined} tap={tapIn(to)} />}
     <Merges thread={to} board={data} outbox={outbox.all} tap={tapIn(to)} />
     {!inTurn && later(to)}
   </>
-  const controls = (w: Waiting) => {
+  /** `early`: too soon after they came for a press to be meant for them. The box takes words at any time. */
+  const controls = (w: Waiting, early = false) => {
     const to = threadOf(w.id), fix = restart(w)
     return <>
-      {fix && <Restart fix={fix} />}
+      <div class="picks" inert={early}>
+        {fix && <Restart fix={fix} />}
+        {to && board!.owns(w.id) && cardsOf(to, w.asks, inTurn)}
+      </div>
       {to && board!.owns(w.id) && <>
-        {cardsOf(to, w.asks, inTurn)}
         {!inTurn && <Held thread={to} outbox={outbox.all} undo={outbox.dismiss} />}
         <Reply key={to} name={w.name} {...draftOf(to)}
           send={text => send(to, text, { asks: w.answers })} last={outbox.lastFor(to, w.answers)} />
@@ -200,7 +204,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       {tab && <header class="top"><MenuButton show={drawer.show} asks={asks} questions={toTurn} /><span>{place}{TABS.find(t => t[0] === tab)?.[1] ?? 'Settings'}</span></header>}
       <p class="lost" role="status">{asOf ? `${lost ? 'Offline, as' : 'As'} of ${new Date(asOf).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : lost ? 'Connection lost. Reconnecting…' : ''}</p>
       {live.failed && !lost && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={loadBoard}>Try again</button></p>}
-      {inTurn ? <Turn place={place} queue={data && owed} stale={live.failed} unsent={unsent} home={() => go('/home')} leave={() => go(before.current)} next={nextQuestion} open={chatFor}
+      {inTurn ? <Turn place={place} queue={data && owed} stale={live.failed} unsent={unsent} home={() => go('/home')} leave={() => go(before.current)} open={chatFor}
         live={live} outbox={outbox} nameOf={nameOf} controls={controls} later={w => { const to = threadOf(w.id); return to && board!.owns(w.id) ? later(to) : null }} />
       : thread ? <Session place={place} thread={thread} live={live} outbox={outbox} send={(text, about) => send(thread, text, about)} panel={panel} sessions={drawer} known={found.current[thread]}
         restart={restart} hush={hush} star={star(thread)} cards={asks => cardsOf(thread, asks, true)} {...draftOf(thread)} open={openRow} questions={toTurn} />
@@ -210,7 +214,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       : <Home away={away} alerts={{ ...alerts, line: <>{alerts.line}{otherKey}</> }} unsent={unsent} rows={tree} every={all} rowless={board?.rowless ?? []} waiting={owed} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start}
         openThread={chatFor} controls={controls} search={searchEnded} openEnded={openEnded} />}
     </main>
-    <Finder every={all} rowless={board?.rowless ?? []} search={searchEnded} questions={() => inTurn ? nextQuestion.current() : toTurn()} threadOf={threadOf} openThread={openThread} openEnded={openEnded} actions={actions} />
+    <Finder every={all} rowless={board?.rowless ?? []} search={searchEnded} questions={inTurn ? undefined : toTurn} threadOf={threadOf} openThread={openThread} openEnded={openEnded} actions={actions} />
   </div>
 }
 

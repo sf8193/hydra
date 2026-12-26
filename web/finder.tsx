@@ -8,13 +8,17 @@ export const KEYS_HINT = '⌘K finds a session, ⌘J goes through what needs you
 
 const APPLE = /Mac|iPhone|iPad/
 
+/** The letter pressed with ⌘ (Ctrl elsewhere), and nothing else held. */
+export const commandOf = (e: KeyboardEvent): string | undefined =>
+  (APPLE.test(navigator.platform) ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey ? e.key.toLowerCase() : undefined
+
 /** `thread`: the chat it leads to; an ended one has its own way there. */
 type Item = { key: string; thread?: string; action?: true; emoji: string; name: string; what: string; need: boolean; go: () => void }
 
 export function Finder({ every, rowless, search, questions, threadOf, openThread, openEnded, actions }: {
   every: Row[]; rowless: Waiting[]; search: SearchEnded
-  /** ⌘J: opens the question screen, or goes on to its next question. */
-  questions: () => void
+  /** ⌘J: opens the question screen. Absent on that screen, where the key is its own. */
+  questions: (() => void) | undefined
   threadOf: (sessionId: string) => string | undefined
   openThread: (thread: string) => void; openEnded: (ended: Ended) => void
   /** What else can be chosen, by name, once something is typed. */
@@ -49,12 +53,11 @@ export function Finder({ every, rowless, search, questions, threadOf, openThread
   // Heard before the page: these keys never reach a terminal or a draft.
   const keys = useRef((_: KeyboardEvent) => {})
   keys.current = e => {
-    const apple = APPLE.test(navigator.platform)
-    const key = e.key.toLowerCase()
-    if ((key !== 'k' && key !== 'j') || !(apple ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.altKey || e.shiftKey) return
+    const key = commandOf(e)
+    if (key !== 'k' && !(key === 'j' && questions)) return
     e.preventDefault()
     e.stopPropagation()
-    if (key === 'j') { if (open) shut(); questions() }
+    if (key === 'j') { if (open) shut(); questions!() }
     else if (open) shut()
     else { setTyped(''); setChosen(undefined); setOpen(true); box.current!.showModal() }
   }

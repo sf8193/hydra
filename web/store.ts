@@ -4,7 +4,6 @@ import { nowMs } from '../shared/clock.js'
 import { stillOut } from '../shared/stop-error.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { Act, Activity, ChatResponse, PageEvent, WrittenTo } from '../shared/web-api.js'
-import type { Waiting } from './tree.js'
 
 export type Notice = { notice: true } & ChatResponse['notices'][number]
 export type Entry = ChatMessage | Notice
@@ -111,24 +110,32 @@ const isCommand = (e: Entry): boolean => 'command' in e && !!e.command
 export const unshown = (outbox: Outgoing[], thread: string, entries: Entry[]): Outgoing[] =>
   outbox.filter(o => !o.act && o.thread === thread && !entries.some(e => e.id === o.id))
 
-/** How far from the moment a question was asked its message may be: hydra notes the question as the message goes out, or as its card is posted right after. */
-const ASKED_WITHIN_MS = 2 * 60_000
+/** How far from its card's posting what a session said about it may be. */
+const CARD_WITHIN_MS = 2 * 60_000
 
-/** What the session said when it asked the first of these questions. Undefined where that can't be told: an older message would pass for the reason. */
-export function askedBy(w: Pick<Waiting, 'asks' | 'lines'>, chat: Chat | undefined): ChatMessage | undefined {
-  const asked = w.asks.flatMap(a => w.lines.find(n => n.text === a && !n.state) ?? [])[0]?.since
-  if (asked === undefined) return undefined
-  const far = (m: ChatMessage) => Math.abs(Date.parse(m.at) - asked)
-  const said = chat?.entries.filter((e): e is ChatMessage => 'from' in e && e.from.who === 'session' && !!e.text && !(e.latest && !e.unsent) && far(e) <= ASKED_WITHIN_MS) ?? []
-  return said.sort((a, b) => far(a) - far(b))[0]
+/** What the session said when it asked (board.ts, askedWith). Undefined where that can't be told: an older message would pass for the reason. */
+export function askedBy(asked: { id: string } | { near: number } | undefined, chat: Chat | undefined): ChatMessage | undefined {
+  if (!asked) return undefined
+  const said = chat?.entries.filter((e): e is ChatMessage => 'from' in e && e.from.who === 'session' && !!e.text && !(e.latest && !e.unsent)) ?? []
+  if ('id' in asked) return said.find(m => m.id === asked.id)
+  const far = (m: ChatMessage) => Math.abs(Date.parse(m.at) - asked.near)
+  return said.filter(m => far(m) <= CARD_WITHIN_MS).sort((a, b) => far(a) - far(b))[0]
 }
 
 /** How long an answer that arrived stands while the board still lists its question. A typed one closes no card: its session does, or asks on. */
 const STANDS_MS = 2 * 60_000
 
+const standsUntil = (o: Outgoing) => (o.at ?? 0) + STANDS_MS
+
+/** When the next answer that arrived stops standing, ms: its question then waits again, which changes nothing else. */
+export const nextLapse = (outbox: Outgoing[]): number | undefined => {
+  const ends = outbox.filter(o => o.state === 'sent' && o.asks?.length).map(standsUntil).filter(t => t > nowMs())
+  return ends.length ? Math.min(...ends) : undefined
+}
+
 /** Of a chat's questions, those with no answer on its way. */
 export function unanswered(outbox: Outgoing[], thread: string | undefined, asks: string[]): string[] {
-  const stands = (o: Outgoing) => o.state === 'sent' ? nowMs() - (o.at ?? 0) < STANDS_MS : o.state !== 'failed' && o.state !== 'unsure'
+  const stands = (o: Outgoing) => o.state === 'sent' ? standsUntil(o) > nowMs() : o.state !== 'failed' && o.state !== 'unsure'
   const answered = new Set(outbox.flatMap(o => o.thread === thread && stands(o) ? o.asks ?? [] : []))
   return asks.filter(a => !answered.has(a))
 }

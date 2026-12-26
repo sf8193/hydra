@@ -102,7 +102,7 @@
 .qa .ask{flex:none;padding:16px 18px;gap:8px}
 .ctx{margin:0;display:grid;gap:12px}
 .ans{flex:none;padding:4px 16px 12px;display:flex;flex-direction:column;gap:8px}
-.ans .acts{margin:0;padding:0}
+.picks{display:contents}.ans .acts{margin:0;padding:0}
 .ans .btn{flex:1 1 auto;height:auto;min-height:48px;padding:11px 14px;white-space:normal}.ans .card .acts .btn{min-height:48px}
 .rest{flex:none;display:flex;flex-wrap:wrap;gap:0 14px;align-items:center;padding:4px 6px}.rest .acts{margin:0;padding:0}
 .turn kbd{margin-right:8px}

@@ -5,7 +5,7 @@ describeBrowser('the question screen in a browser', (h) => {
   const { cdp, js, until, make, click, press, hit, fresh, type } = h
   const who = `document.querySelector('.qa .who span:nth-child(2)')?.textContent`
   const asks = `[...document.querySelectorAll('.qa .ask h2')].map(e => e.textContent).join('|')`
-  const ready = `!!document.querySelector('.ans') && !document.querySelector('.ans').inert`
+  const ready = `!!document.querySelector('.picks') && !document.querySelector('.picks').inert`
   const ask = (id: string, text: string, more = '') => make(`ask?id=${id}&text=${encodeURIComponent(text)}${more}`)
   /** Skips by the key until this session is up. */
   const skipTo = async (name: string) => {
@@ -69,19 +69,50 @@ describeBrowser('the question screen in a browser', (h) => {
     await until(`location.hash === '#/s/web-otter'`)
   }, 20_000)
 
+  // Guards: words typed on through a new question taken for keys, a letter answering a card already answered in words, and a double press
+  // after "Go through them" answering the first question.
+  test('takes no key or press for a question it was not meant for', async () => {
+    await make('answered?id=lead')
+    await ask('lead', 'Which hall?', '&since=-90&card')
+    await fresh('#/turn')
+    await until(`${who} === 'lead' && !!document.querySelector('input.reply')`)
+    await type('.turn input.reply', 'we ')
+    const before = h.fake.acts.length
+    await ask('lead', 'And which day?', '&since=-89')
+    await until(`${asks} === 'Which hall?|And which day?'`)
+    for (const k of 'have') await hit(k)
+    expect(await js(`[document.activeElement.value, ${who}, !!document.querySelector('.undo .unsent')]`)).toEqual(['we have', 'lead', false])
+    await press('Enter', 13)
+    await until(`${who} !== 'lead'`)
+    await ask('lead', 'Who opens?', '&since=-88')
+    await skipTo('lead')
+    await until(ready)
+    expect(await js(`[${asks}, document.querySelectorAll('.ans .card').length]`)).toEqual(['Who opens?', 0])
+    await hit('a')
+    // All skipped, then two quick presses: the second is not the first question's.
+    while (await js(`!!document.querySelector('.qa')`)) { const was = await js(who); await hit('s'); await until(`${who} !== ${JSON.stringify(was)}`) }
+    await ask('lead', 'Late one?', '&since=-99&card')
+    await until(`!!document.querySelector('.qa') || document.querySelector('.clear .btn')`)
+    expect(await js(`(() => { document.querySelector('.clear .btn')?.click(); return new Promise(r => requestAnimationFrame(() => r(document.querySelector('.picks')?.inert))) })()`)).toBe(true)
+    await hit('a')
+    expect(h.fake.acts.length).toBe(before)
+  }, 20_000)
+
   // Guards: an older message passed off as the reason, every chat read at once, and a long reason that can't be opened.
   test('shows what the session said when it asked, and reads only this chat and the next', async () => {
-    await ask('pixel', 'Long one?', `&since=-30`)
     await make('answered?id=lead')
-    await ask('lead', 'Which door?', `&said=${encodeURIComponent('The left one is **open**.\n\n'.repeat(6))}`)
+    await make('answered?id=pixel')
+    await ask('pixel', 'Long one?', '&since=-200')
+    await ask('lead', 'Which door?', `&since=-199&said=${encodeURIComponent('The left one is **open**.\n\n'.repeat(6))}`)
+    await ask('sparrow', 'Which gate?', '&since=-198&said=The+green+one')
     const chats = () => [...new Set(h.fake.reads.filter(p => /^\/api\/chats\/[^/]+$/.test(p)))]
     await fresh('#/home')
     await until(`document.querySelector('.tab .count')?.textContent === '5'`)
     h.fake.reads.length = 0
     await js(`location.hash = '#/turn'`)
     await until(`${who} === 'pixel'`)
-    while (chats().length < 2) await Bun.sleep(20)
-    expect(chats().length).toBe(2)
+    while (!chats().length) await Bun.sleep(20)
+    expect(chats()).toEqual(['/api/chats/web-lead'])
     expect(await js(`!!document.querySelector('.reason')`)).toBe(false)
     await skipTo('lead')
     await until(`document.querySelector('.reason .words b, .reason .words strong')?.textContent === 'open' && !!document.querySelector('.reason > button')`)

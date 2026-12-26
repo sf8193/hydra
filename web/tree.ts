@@ -133,7 +133,7 @@ export type Waiting = {
 
 export const waitingOf = (r: Row): Waiting => ({ id: r.s.sessionId, name: r.s.name, mark: r.mark === 'stuck' ? 'stuck' : 'you', asks: r.asks, answers: r.answers, lines: [], row: r, work: r.s.description })
 
-/** Everything that needs the operator, the longest wait first. Home's count, its rows without a session and the question screen are all this list. */
+/** Everything that needs the operator, the longest wait first. Home's count, its rows without a session and the question screen are all this list; that screen leaves out what is being answered. */
 export function waiting(board: HomeBoard, starting = NONE, crashed = NONE): Waiting[] {
   const all = everyRow(board, starting), needs = board.onYou?.needs ?? []
   const oldest = (mine: BoardNeed[]) => mine.length ? Math.min(...mine.map(n => n.since)) : undefined
