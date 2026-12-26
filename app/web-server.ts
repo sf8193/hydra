@@ -233,7 +233,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       return why === undefined ? Response.json({}) : refuse(400, why)
     }
     if (route === 'GET /api/fleet') return Response.json(fleetNow())
-    if (route === 'GET /api/since') { const q = new URL(req.url).searchParams; return Response.json(changesSince(Number(q.get('from') || NaN), Number(q.get('to') || NaN))) }
+    if (route === 'GET /api/since') { const q = new URL(req.url).searchParams; return Response.json(changesSince(Number(q.get('from') || NaN))) }
     if (route === 'GET /api/ended') return Response.json(deps.ended(new URL(req.url).searchParams.get('q') ?? ''))
     const fix = /^POST \/api\/sessions\/([^/]+)\/fix$/.exec(route)
     if (fix) {

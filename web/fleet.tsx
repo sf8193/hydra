@@ -43,7 +43,7 @@ export function Fleet() {
   return <div class="page">
     {failed && <p class="failed sm" role="alert">Couldn't refresh, so this may be out of date.</p>}
     <div class="head">
-      <h1>{!lanes.length ? 'No turns declared today' : waited < 60_000 ? 'Nothing has waited on you today' : `Sessions waited ${span(waited)} on you today`}</h1>
+      <h1>{!lanes.length ? 'No turns declared today' : waited < 60_000 ? 'No session declared a wait on you today' : `Sessions declared ${span(waited)} waiting on you today`}</h1>
       <div class="key">{(Object.keys(WORDS) as Turn[]).map(t => <span><i class="dot" data-s={t} />{WORDS[t]}</span>)}</div>
     </div>
     {lanes.length > 0 && <div class="lane sm mute" aria-hidden="true"><span /><div class="axis">{ticks.map(t => <span style="white-space:nowrap">{t}</span>)}</div><span class="tot">Waited on you</span></div>}
@@ -55,14 +55,14 @@ export function Fleet() {
     <div class="trio">
       {prs.length > 0 && <section><h2>Pull requests</h2>
         {prs.map(p => <a class="pr" key={p.url} href={p.url} target="_blank" rel="noreferrer noopener">
-          <b>{p.number}</b><span>{p.title ?? p.repo}</span><span class="mute sm">{[p.repo, CHECK_WORDS[p.check as keyof typeof CHECK_WORDS]].filter(Boolean).join(' · ')}</span>
+          <b>{p.number}</b><span>{p.title ?? p.repo}</span><span class="mute sm">{[p.repo, CHECK_WORDS[p.check]].filter(Boolean).join(' · ')}</span>
         </a>)}
       </section>}
       {limits.length > 0 && <section><h2>Usage limits</h2>
         {limits.map(l => <div class="lim" key={l.label}>
           <div><span>{l.label}</span><b>{l.percent}%</b></div>
           <div class="track" role="img" aria-label={`${l.percent}% of the ${l.label} used`}><span data-s="working" style={`width:${Math.min(100, l.percent)}%;height:100%`} /></div>
-          <span class="mute sm">{l.resets && `resets ${Number.isNaN(Date.parse(l.resets)) ? l.resets : when(Date.parse(l.resets))} · `}as of {clock(l.at)}</span>
+          <span class="mute sm">{l.resets && `resets ${Number.isNaN(Date.parse(l.resets)) ? l.resets : when(Date.parse(l.resets))} · `}as of {when(l.at)}</span>
         </div>)}
       </section>}
       {coming.length > 0 && <section><h2>Coming up</h2>

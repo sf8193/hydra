@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test'
+import { mkdirSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
 import { changesSince } from '../../app/web-fleet.js'
-import type { ProgressEntry } from '../../shared/progress-log.js'
+import { STATE_DIR } from '../../infra/config.js'
+import { progressDayFile, type ProgressEntry } from '../../shared/progress-log.js'
 import { arrived, lanesOf, LEFT_MS } from '../../shared/web-fleet.js'
 
 const at = (h: number) => Date.UTC(2026, 0, 1, h)
@@ -36,7 +39,20 @@ describe('arrived', () => {
   })
 })
 
-// Guards: a browser's garbled times throwing, or reading days without end.
-test('since takes any numbers', () => {
-  for (const [from, to] of [[NaN, NaN], [-Infinity, Infinity], [0, 1e300], [9e15, 0]]) expect(changesSince(from!, to!).changes).toEqual([])
+// Guards: a session that only moved an item, or gave no words, being left out; and one session listed once per line.
+test('since lists each changed session once', () => {
+  const dir = join(STATE_DIR, 'progress')
+  mkdirSync(dir, { recursive: true })
+  const now = Date.now()
+  const entry = (extra: Partial<ProgressEntry>) => JSON.stringify({ ts: new Date(now).toISOString(), session: 'ash', session_id: 'x', thread_id: '1', key: 'PR 1', ...extra })
+  writeFileSync(progressDayFile(STATE_DIR, now), `${entry({})}\n${entry({})}\n`)
+  try {
+    expect(changesSince(now - 1000).changes).toEqual([{ name: 'ash', thread: '1', at: now, text: '' }])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+// Guards: a browser's garbled time throwing, or reading days without end.
+test('since takes any number', () => {
+  for (const from of [NaN, -Infinity, 9e15]) expect(changesSince(from).changes).toEqual([])
+  expect(() => changesSince(0)).not.toThrow()
 })

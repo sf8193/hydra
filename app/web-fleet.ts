@@ -1,14 +1,20 @@
-// What the page's Fleet tab and "Since you left" read: the progress log, the watched PRs, usage and the schedules.
+// What the page's Fleet tab and "Since you left" read: the progress log, the sessions, the watched PRs, usage and the clock's jobs.
+// Main keeps no progress, so it is in neither.
 
 import { readFileSync } from 'fs'
 import { listWatches } from '../connectors/github/pr-watch.js'
-import { DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
+import { STATE_DIR } from '../infra/config.js'
+import { standingProgress } from '../infra/home-status.js'
+import { readDaemonState } from '../infra/job-files.js'
+import { schedulesAreSource } from '../infra/schedule-source.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
+import { endedSessions } from '../sessions/ended-sessions.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { nextSlot } from '../shared/cron-local.js'
+import { jobsToml, parseJobs, type Job } from '../shared/jobs.js'
 import { DAY_MS, dayOf } from '../shared/day-files.js'
 import { parseProgressEntry, progressDayFile, type ProgressEntry } from '../shared/progress-log.js'
 import { jobsFromSchedules } from '../shared/schedules.js'
@@ -37,46 +43,70 @@ function progressSince(since: number, now: number): ProgressEntry[] {
   return out
 }
 
-const threadOf = (e: ProgressEntry): string => {
-  const live = registry.get(e.session_id)
-  return e.session === 'main' ? DEFAULT_SESSION_CHANNEL : (live && routeThreadId(live)) ?? e.thread_id
+const threadOf = (sessionId: string, logged: string): string => {
+  const live = registry.get(sessionId)
+  return (live && routeThreadId(live)) ?? logged
 }
 
 /** When the session stopped, as hydra's history has it; undefined while it runs. */
 function until(e: ProgressEntry): number | 'unknown' | undefined {
   const live = registry.get(e.session_id)
-  if (e.session === 'main' || (live && !live.deadAt)) return undefined
+  if (live && !live.deadAt) return undefined
   return threadRegistry.get(e.thread_id)?.sessionHistory.find(h => h.sessionId === e.session_id)?.endedAt ?? 'unknown'
+}
+
+/** The turn each running session holds now, from when hydra first saw it: one held longer than the log is read still shows. */
+function heldTurns(): ProgressEntry[] {
+  return [...registry.values()].flatMap(s => {
+    const p = s.deadAt ? undefined : standingProgress(s)
+    return p?.holder ? [{ ts: new Date(p.turnSeen ?? p.at).toISOString(), session: s.tmuxName, session_id: s.sessionId, thread_id: s.threadId, key: s.tmuxName, turn: true as const, holder: { to: p.holder } }] : []
+  })
+}
+
+/** The jobs the clock is running: jobs.toml while it is the source (infra/schedule-source.ts), else hydra.toml's schedules. */
+function clockJobs(): Job[] {
+  try {
+    return schedulesAreSource(STATE_DIR, readDaemonState(STATE_DIR).state) ? jobsFromSchedules(currentHydraConfig()) : parseJobs(readFileSync(jobsToml(STATE_DIR), 'utf8'))
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') process.stderr.write(`daemon: web: jobs unread: ${err}\n`)
+    return []
+  }
 }
 
 export function fleetNow(): FleetResponse {
   const now = nowMs()
   const midnight = nowDate()
   midnight.setHours(0, 0, 0, 0)
-  const { from, lanes } = lanesOf(progressSince(now - CARRY_DAYS * DAY_MS, now), midnight.getTime(), now, until)
-  const prs = new Map(listWatches().map(w => [w.prUrl, { number: w.prNumber, repo: w.repo, ...(w.title && { title: w.title }), url: w.prUrl, check: w.lastCheckStatus }]))
-  const coming = jobsFromSchedules(currentHydraConfig())
+  const { from, lanes } = lanesOf([...progressSince(now - CARRY_DAYS * DAY_MS, now), ...heldTurns()], midnight.getTime(), now, until)
+  const prs = new Map<string, FleetResponse['prs'][number]>()
+  for (const w of listWatches()) {
+    // A watch that only waits for the close never learns the checks.
+    const known = prs.get(w.prUrl)?.check
+    prs.set(w.prUrl, { number: w.prNumber, repo: w.repo, ...(w.title && { title: w.title }), url: w.prUrl, check: w.lastCheckStatus === 'unknown' ? known ?? 'unknown' : w.lastCheckStatus })
+  }
+  const coming = clockJobs()
     .flatMap(j => { const next = j.paused ? undefined : nextSlot(j.schedule, nowDate(), j.timezone); return next ? [{ name: j.name, at: next.at.getTime() }] : [] })
     .sort((a, b) => a.at - b.at).slice(0, COMING)
-  return { from, to: now, lanes: lanes.map(l => l.name === 'main' ? { ...l, emoji: '🐉', thread: DEFAULT_SESSION_CHANNEL } : { ...l, emoji: emojiOfName(l.name) }), prs: [...prs.values()], limits: currentUsage(), coming }
+  return { from, to: now, lanes: lanes.map(l => ({ ...l, emoji: emojiOfName(l.name), thread: threadOf(l.sessionId, l.thread) })), prs: [...prs.values()], limits: currentUsage(), coming }
 }
 
-/** `from` and `to` are the browser's, so they are held to the days kept. */
-export function changesSince(from: number, to: number): SinceResponse {
+/** `from` is the browser's, so it is held to the days kept. */
+export function changesSince(from: number): SinceResponse {
   const now = nowMs()
   const start = Math.max(Number.isFinite(from) ? from : now, now - SINCE_DAYS * DAY_MS)
-  const end = Math.min(Number.isFinite(to) ? to : now, now)
-  // By session: its newest line's time, and the newest next step it wrote in the stretch.
-  const changed = new Map<string, { e: ProgressEntry; at: number; next?: string }>()
-  for (const e of start < end ? progressSince(start, end) : []) {
-    const at = Date.parse(e.ts)
-    if (!e.turn || e.answered || !(at > start && at <= end)) continue
-    const next = e.move?.to ?? changed.get(e.session_id)?.next
-    changed.set(e.session_id, { e, at, ...(next && { next }) })
+  // One per session in a chat: its newest time, and the newest words it has.
+  const changed = new Map<string, { name: string; thread: string; at: number; said: string }>()
+  const note = (name: string, thread: string, at: number, said = ''): void => {
+    if (!(at > start)) return
+    const key = `${thread} ${name}`, was = changed.get(key)
+    changed.set(key, { name, thread, at: Math.max(at, was?.at ?? 0), said: said || was?.said || '' })
   }
-  const all = [...changed.values()].flatMap(({ e, at, next }) => {
-    const said = registry.get(e.session_id)?.progress?.inFlight || next
-    return said ? [{ name: e.session, thread: threadOf(e), text: oneLine(said, 160), at }] : []
-  }).sort((a, b) => b.at - a.at)
+  if (start < now) {
+    for (const e of progressSince(start, now)) if (!e.answered) note(e.session, threadOf(e.session_id, e.thread_id), Date.parse(e.ts), e.turn ? e.move?.to : undefined)
+    // A new "in flight" line alone writes nothing to the log, and neither does an end.
+    for (const s of registry.values()) if (s.progress) note(s.tmuxName, threadOf(s.sessionId, s.threadId), s.progress.at, s.progress.inFlight)
+    for (const s of endedSessions(SINCE_DAYS)) note(s.name, s.thread_id, Date.parse(s.ended_at))
+  }
+  const all = [...changed.values()].sort((a, b) => b.at - a.at).map(({ said, ...c }) => ({ ...c, text: oneLine(said, 160) }))
   return { changes: all.slice(0, BULLETS), more: Math.max(0, all.length - BULLETS) }
 }
