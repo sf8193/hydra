@@ -16,6 +16,7 @@ import type { InboundMessage } from '../../gateways/gateway.js'
 import { WebGateway } from '../../gateways/web.js'
 import { DEFAULT_SESSION_CHANNEL, gateway } from '../../infra/config.js'
 import { projectsRoot } from '../../infra/usage.js'
+import { emit } from '../../infra/event-bus.js'
 import * as access from '../../sessions/access.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
@@ -28,6 +29,7 @@ afterEach(() => { for (const stop of stops.splice(0)) stop() })
 
 /** What the served page is told is still starting. */
 const stillStarting = new Set<string>()
+let mainDown: number | undefined
 function serve(spawned: { threadId: string } | { error: string } = { threadId: thread }, off = false, onSpawn = () => {}) {
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
   const heard: InboundMessage[] = []
@@ -41,6 +43,7 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     endedTurns: () => [],
     alertsFile: '/unused',
     starting: () => [...stillStarting],
+    mainDownSince: () => mainDown,
     fix: async (id, shown) => id === 'stuck-1' && shown === 'plan_mode' ? undefined : 'that screen is gone',
     ended: q => ({ sessions: q === 'notes' ? [{ name: 'acorn', emoji: '🌰', description: 'notes', thread, endedAt: '2026-01-01T00:00:00.000Z' }] : [] }),
     revive: async () => undefined,
@@ -393,6 +396,23 @@ test('tells an open page when a session stops starting', async () => {
   stillStarting.clear()
   await boards(2)
   await reader.cancel()
+}, 10_000)
+
+// Guards: main going or coming back with nobody told, since neither changes the board: no notice, and no alert on the phone.
+test('tells of a board when main goes, once, and when it is back', async () => {
+  const { base } = serve()
+  const reader = (await fetch(`${base}/api/events`)).body!.pipeThrough(new TextDecoderStream()).getReader()
+  let text = ''
+  void (async () => { for (;;) { const { value, done } = await reader.read(); if (done) return; text += value } })().catch(() => {})
+  const boards = () => text.match(/"type":"board"/g)?.length ?? 0
+  try {
+    mainDown = 1
+    await Bun.sleep(4_500)
+    expect(boards()).toBe(1)
+    emit('main:bridge-registered', {})
+    await Bun.sleep(50)
+    expect(boards()).toBe(2)
+  } finally { mainDown = undefined; await reader.cancel() }
 }, 10_000)
 
 // Guards: the page told a session is starting after hydra has given up on it, or never told while it waits.

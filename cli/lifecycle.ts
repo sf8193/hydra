@@ -20,6 +20,7 @@ import { modsExport, syncMods } from '../infra/mods.js'
 import { checkDaemonCpu } from './watchdog-cpu.js'
 import { controlTimer, installTimer, lingerWarning, timerActive, unitPaths, userUnits, WATCHDOG_INTERVAL_S } from './systemd-watchdog.js'
 import { noteRestart } from './watchdog-restarts.js'
+import { startOnce } from './start-once.js'
 import { bootRefusal } from '../infra/migrate.js'
 import { noteBootRefusal } from './boot-refusal.js'
 import { alertOperator, alertOperatorOnce } from './boot-refusal-alert.js'
@@ -411,8 +412,10 @@ export async function lifecycleWatchdog(platform: string): Promise<void> {
 
   // Not while the daemon is restarted or held back from a restart: its socket isn't there. The next tick (120 s) revives the byte.
   if (!restarted && byteRevivalAllowed(verdict) && !tmuxExists(cfg.byteTmux) && tmuxExists(cfg.daemonTmux)) {
-    appendLog(cfg.watchdogLog, `Bot session '${cfg.byteTmux}' missing (daemon alive), reviving`)
-    await startByte(cfg)
+    await startOnce(join(cfg.stateDir, 'main-start.lock'), () => tmuxExists(cfg.byteTmux), async () => {
+      appendLog(cfg.watchdogLog, `Bot session '${cfg.byteTmux}' missing (daemon alive), reviving`)
+      await startByte(cfg)
+    })
   }
 
   if (!tmuxExists(cfg.transcribeTmux)) {

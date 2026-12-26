@@ -97,7 +97,7 @@ export function waiting(board: HomeBoard, starting = NONE, crashed = NONE): Wait
   const all = everyRow(board, starting), needs = board.onYou?.needs ?? []
   const oldest = (mine: BoardNeed[]) => mine.length ? Math.min(...mine.map(n => n.since)) : undefined
   // With no row a session has crashed, or is only off the board (idle over a day, past its limit) and as alive as ever.
-  const work = (id: string, n: BoardNeed) => !crashed.has(id) ? 'not on the board' : board.recent.find(r => r.name === n.session?.name && r.url === n.session.url)?.description ?? 'session ended'
+  const work = (id: string, n: BoardNeed) => id === 'main' ? 'hydra\'s main session' : !crashed.has(id) ? 'not on the board' : board.recent.find(r => r.name === n.session?.name && r.url === n.session.url)?.description ?? 'session ended'
 
   const rowless = new Map<string, BoardNeed[]>()
   for (const n of needs) if (!all.some(r => isOf(n, r.s))) rowless.set(n.session?.sessionId ?? n.text, [...rowless.get(n.session?.sessionId ?? n.text) ?? [], n])
