@@ -420,7 +420,7 @@ describe('fuzz: one parent with a wide family of sessions in trouble', () => {
       kids += count; blocksMax = Math.max(blocksMax, blocks.length)
     }
     console.log(`wide fuzz: 100 families, ${kids} children in trouble, at most ${blocksMax} blocks`)
-  }, 60_000)
+  }, 15_000)
 })
 
 describe('fuzz: every layout the loader accepts loses no session, no held item and no wait past a day', () => {
@@ -517,7 +517,7 @@ describe('fuzz: every layout the loader accepts loses no session, no held item a
       }
     }
     console.log(`layout fuzz: ${total.boards} boards, ${total.sessions} sessions, ${total.items} held items (${total.old} waits past a day drawn, ${total.counted} counted past a group's room, ${total.pastDayCounted} of those past a day)`)
-  }, 120_000)
+  }, 30_000)
 })
 
 describe('fuzz: tree_root at every depth, with and without overviews, trouble outside the root', () => {

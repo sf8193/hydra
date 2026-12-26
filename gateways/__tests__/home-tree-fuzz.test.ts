@@ -39,5 +39,5 @@ describe('fuzz: random forests on the Slack tab', () => {
       t.boards++; t.sessions += n; t.trouble += troubled.length; t.folded += folded; t.needs += you.needs.length + you.more; t.over += left ? 1 : 0
     }
     console.log(`slack tab fuzz: ${t.boards} boards, ${t.sessions} sessions, ${t.trouble} in trouble, ${t.folded} folded into counts, ${t.over} boards past the last-resort cut, ${t.needs} needs listed or counted`)
-  }, 60_000)
+  }, 20_000)
 })

@@ -231,10 +231,10 @@ function rowBlocks(s: BoardSession, depth: number, line: Readonly<Record<LineMod
 /** The sessions a collapsed row stands for, by that row's id: its whole subtree, named on one line. */
 type Collapsed = ReadonlyMap<string, readonly BoardSession[]>
 
-const treeBlocks = (rows: readonly BoardSession[], depth: number, collapsed: Collapsed, line: Readonly<Record<LineModule, readonly ItemField[]>>): HomeTabBlock[] => rows.flatMap(s => [...rowBlocks(s, depth, line), ...(collapsed.has(s.sessionId) ? namesBlock(`${'\u2003'.repeat(depth + 1)}↳ ${collapsed.get(s.sessionId)!.length} under ${esc(firstChars(s.name, NAME_MAX))}, folded to fit Slack's block limit:`, collapsed.get(s.sessionId)!) : treeBlocks(s.children ?? [], depth + 1, collapsed, line))])
-
 /** Every row of the trees, parents before the sessions under them. */
 const flatRows = (rows: readonly BoardSession[]): BoardSession[] => rows.flatMap(s => [s, ...flatRows(s.children ?? [])])
+
+const treeBlocks = (rows: readonly BoardSession[], depth: number, collapsed: Collapsed, drawRow: (s: BoardSession, depth: number) => HomeTabBlock[]): HomeTabBlock[] => rows.flatMap(s => [...drawRow(s, depth), ...(collapsed.has(s.sessionId) ? namesBlock(`${'\u2003'.repeat(depth + 1)}↳ ${collapsed.get(s.sessionId)!.length} under ${esc(firstChars(s.name, NAME_MAX))}, folded to fit Slack's block limit:`, collapsed.get(s.sessionId)!) : treeBlocks(s.children ?? [], depth + 1, collapsed, drawRow))])
 
 /** One block that names `sessions`, links only: those in trouble first, so a cut ever reaches only quiet ones. The names fill up to ten elements; the rest are counted. */
 function namesBlock(lead: string, sessions: readonly BoardSession[]): HomeTabBlock[] {
@@ -261,8 +261,8 @@ function namesBlock(lead: string, sessions: readonly BoardSession[]): HomeTabBlo
 }
 
 /** The tree as blocks: roots divided, each with its children under it. `folded` Working or Idle rows past the room are one line of count; `left` roots (with all under them) are named on one line. */
-function sessionBlocks(roots: readonly BoardSession[], folded: number, more: number, left: readonly BoardSession[], collapsed: Collapsed, line: Readonly<Record<LineModule, readonly ItemField[]>>): HomeTabBlock[] {
-  const out = roots.flatMap((s, i): HomeTabBlock[] => [...treeBlocks([s], 0, collapsed, line), ...(i < roots.length - 1 ? [{ type: 'divider' as const }] : [])])
+function sessionBlocks(roots: readonly BoardSession[], folded: number, more: number, left: readonly BoardSession[], collapsed: Collapsed, drawRow: (s: BoardSession, depth: number) => HomeTabBlock[]): HomeTabBlock[] {
+  const out = roots.flatMap((s, i): HomeTabBlock[] => [...treeBlocks([s], 0, collapsed, drawRow), ...(i < roots.length - 1 ? [{ type: 'divider' as const }] : [])])
   if (folded) out.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `_+${folded} working or idle session${folded === 1 ? '' : 's'} folded to fit Slack's block limit_` }] })
   if (left.length) out.push(...namesBlock(`${left.length} more session${left.length === 1 ? '' : 's'} past Slack's block limit:`, left))
   if (more) out.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `_+${more} more not shown_` }] })
@@ -293,6 +293,13 @@ export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
   ]
   const idle: HomeTabBlock[] = board.longIdle.length ? [...(board.sessions.length ? [{ type: 'divider' as const }] : []), { type: 'context', elements: [{ type: 'mrkdwn', text: longIdleLine(board.longIdle) }] }] : []
   const recent: HomeTabBlock[] = board.recent.length ? [{ type: 'divider' }, { type: 'header', text: { type: 'plain_text', text: `Recent (${board.recent.length})` } }, ...board.recent.map((r): HomeTabBlock => ({ type: 'section', text: { type: 'mrkdwn', text: `${link(r.url, r.name)} — ${esc(r.description)}${r.duration ? ` · _${r.duration}_` : ''}` } }))] : []
+  // Cache each row's drawn blocks by row object and depth so fold steps only redraw rows that changed.
+  const drawn = new Map<BoardSession, HomeTabBlock[][]>()
+  const drawRow = (s: BoardSession, depth: number): HomeTabBlock[] => {
+    let byDepth = drawn.get(s)
+    if (!byDepth) drawn.set(s, byDepth = [])
+    return byDepth[depth] ??= rowBlocks(s, depth, board.line)
+  }
   const modules = board.layout
   type Shape = { roots: readonly BoardSession[]; folded: number; withRecent: boolean; divided: boolean; left: readonly BoardSession[]; collapsed: Collapsed }
   const build = ({ roots, folded, withRecent, divided, left, collapsed }: Shape): HomeTabBlock[] => {
@@ -300,7 +307,7 @@ export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
       on_you: () => board.onYou ? [{ type: 'section', text: { type: 'mrkdwn', text: onYouText(board.onYou, board.line.on_you) } }, { type: 'divider' }] : [],
       on_me: () => heldBlocks('🤖', 'on me', board.onMe, board.line.on_me),
       on_others: () => [...heldBlocks('🤼', 'on others', board.onOthers, board.line.on_others), ...notStartedBlocks(board.notStarted, board.line.on_others)],
-      tree: () => [...heading(roots, folded + rowCount(left)), ...(count === 0 ? [{ type: 'section' as const, text: { type: 'mrkdwn' as const, text: board.outside ? '_Nothing in this tree is running._' : '_No sessions running._' } }] : sessionBlocks(roots, folded, board.more, left, collapsed, board.line)), ...outside],
+      tree: () => [...heading(roots, folded + rowCount(left)), ...(count === 0 ? [{ type: 'section' as const, text: { type: 'mrkdwn' as const, text: board.outside ? '_Nothing in this tree is running._' : '_No sessions running._' } }] : sessionBlocks(roots, folded, board.more, left, collapsed, drawRow)), ...outside],
       idle: () => idle,
       recent: () => withRecent ? recent : board.recent.length ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: `_+${board.recent.length} recent not shown to fit Slack's block limit_` }] }] : [],
     }
