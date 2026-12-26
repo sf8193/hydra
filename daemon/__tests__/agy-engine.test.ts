@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdirSync, readdirSync, readlinkSync } from 'fs'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { AGY_API_KEY_FILE, AgyEngine, agySettings } from '../../engines/agy-engine.js'
@@ -320,6 +320,25 @@ test('the turn reports agy\'s own word: working or idle, the answer once it is o
   say('idle', true)
   expect(engine.turn(t, since)).toMatchObject({ confirmedComplete: false, live: 'idle', backgroundWork: true })
   expect(engine.usage({ ...t, sessionMetadata: { model: 'gemini-4-neon-high' } })).toEqual({ usedTokens: 0, contextWindow: 1_048_576, percent: 0 })
+})
+
+// Guards: a chat left "on it" after Interrupt, since agy runs no hook on Escape; and a turn that goes on, or a new one, read as over.
+test('a turn Escape ended reads as idle from agy\'s transcript, and is no answer', () => {
+  const t = { sessionId: 'turn-2', tmuxName: 'agy-turn-2' } as any
+  mkdirSync(agyStateDir(), { recursive: true })
+  const transcriptPath = join(configDir, 'canceled.jsonl')
+  const steps = (...more: object[]) => writeFileSync(transcriptPath, [{ type: 'USER_INPUT', created_at: '2026-11-21T04:55:17Z' }, ...more].map(s => JSON.stringify(s)).join('\n'))
+  const canceled = { type: 'PLANNER_RESPONSE', status: 'CANCELED', content: 'half an ans' }
+  const hookSaid = (agoMs: number) => { writeFileSync(agyStateFile('turn-2'), JSON.stringify({ conversationId: 'c', transcriptPath, live: 'working', backgroundWork: false })); const at = new Date(Date.now() - agoMs); utimesSync(agyStateFile('turn-2'), at, at) }
+  steps(canceled)
+  hookSaid(60_000)
+  expect(engine.turn(t, 0)).toMatchObject({ confirmedComplete: false, live: 'idle' })
+  expect(engine.turnEndedAt(t)).toBe(statSync(transcriptPath).mtimeMs)
+  hookSaid(-60_000)   // the model was called again after the canceled step
+  expect(engine.turn(t, 0).live).toBe('working')
+  hookSaid(60_000)
+  steps(canceled, { type: 'USER_INPUT', created_at: '2026-11-21T04:56:00Z' })
+  expect(engine.turn(t, 0).live).toBe('working')
 })
 
 test('a resume continues the dead session\'s conversation, found in the dead session\'s record', async () => {

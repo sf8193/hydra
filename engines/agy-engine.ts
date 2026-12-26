@@ -73,8 +73,7 @@ export class AgyEngine implements EngineAdapter {
   }
 
   turnEndedAt(info: Pick<SessionInfo, 'sessionId'>): number | undefined {
-    if (agyState(info.sessionId)?.live !== 'idle') return undefined
-    try { return statSync(agyStateFile(info.sessionId)).mtimeMs } catch { return undefined }
+    return agyState(info.sessionId)?.endedAt
   }
 
   async launch(input: LaunchInput): Promise<LaunchResult> {

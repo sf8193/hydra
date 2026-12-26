@@ -17,12 +17,25 @@ import { errorWords } from '../shared/stop-error.js'
 export const agyStateDir = () => join(STATE_DIR, 'agy-sessions')
 export const agyStateFile = (sessionId: string): string => join(agyStateDir(), `${sessionId}.json`)
 
-export type AgyState = { conversationId: string; transcriptPath: string; live: 'working' | 'idle'; backgroundWork: boolean; /** The Stop hook's `error`, when the turn ended on one. */ error?: string }
-type Step = { type?: string; created_at?: string; content?: string; tool_calls?: unknown[]; input_tokens?: number; cache_read_tokens?: number; output_tokens?: number }
+export type AgyState = { conversationId: string; transcriptPath: string; live: 'working' | 'idle'; backgroundWork: boolean; /** The Stop hook's `error`, when the turn ended on one. */ error?: string; /** When the turn ended, ms: only on 'idle'. */ endedAt?: number }
+type Step = { type?: string; status?: string; created_at?: string; content?: string; tool_calls?: unknown[]; input_tokens?: number; cache_read_tokens?: number; output_tokens?: number }
 
 /** The hook's record for a session; null before agy has sent its first event. */
 export function agyState(sessionId: string): AgyState | null {
-  try { return JSON.parse(readFileSync(agyStateFile(sessionId), 'utf8')) } catch { return null }
+  try {
+    const file = agyStateFile(sessionId)
+    const said = JSON.parse(readFileSync(file, 'utf8')) as AgyState, saidAt = statSync(file).mtimeMs
+    if (said.live === 'idle') return { ...said, endedAt: saidAt }
+    const at = interruptedAt(said.transcriptPath, saidAt)
+    return at === undefined ? said : { ...said, live: 'idle', endedAt: at }
+  } catch { return null }
+}
+
+/** Escape ends a turn and agy runs no hook for it: only its transcript says so, ending in a CANCELED step written after the last hook. */
+function interruptedAt(path: string, saidAt: number): number | undefined {
+  if (tailSteps(path).at(-1)?.status !== 'CANCELED') return undefined
+  const at = statSync(path).mtimeMs
+  return at > saidAt ? at : undefined   // an older one: the model has been called again since, so the turn goes on
 }
 
 // Only the tail is read (a cut first line, or one agy is still writing, is skipped). The hook names agy's full transcript, where a tool's whole output is a line:
@@ -63,7 +76,7 @@ export function agyError(text: string, atMs: number): StopError {
   return { usageOf: 'Antigravity', ...(left > 0 && { resetsAt: new Date(atMs + left).toISOString() }) }
 }
 
-const isAnswer = (s: Step | undefined): s is Step => s?.type === 'PLANNER_RESPONSE' && !s.tool_calls?.length && !!s.content?.trim()
+const isAnswer = (s: Step | undefined): s is Step => s?.type === 'PLANNER_RESPONSE' && s.status !== 'CANCELED' && !s.tool_calls?.length && !!s.content?.trim()
 
 /**
  * Is the turn that answers a message delivered at `sinceMs` over, and what did it say? Over: agy has stopped with nothing running, and the
