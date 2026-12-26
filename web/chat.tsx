@@ -168,6 +168,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
     else toEnd()
   }
   const seen = useRef(new Set<string>())
+  const opened = useRef(new Set<string>())
   // Any change can move the end (an edit can grow the last message); only a new entry is news to someone reading further up.
   useLayoutEffect(() => {
     const ids = [...entries.map(e => e.id), ...sending.map(o => o.key)]
@@ -270,7 +271,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
         else here(el)
       }}>
       {failed && <p role="alert" class="failed">Couldn't load this chat. <button class="btn" onClick={reload}>Try again</button></p>}
-      {timeline(entries, (chat?.activity ?? []).map(a => a.running && a !== running ? { ...a, running: undefined } : a)).map(e => 'did' in e ? <Work key={e.id} a={e} toggled={() => log.current && here(log.current)} />
+      {timeline(entries, (chat?.activity ?? []).map(a => a.running && a !== running ? { ...a, running: undefined } : a)).map(e => 'did' in e ? <Work key={e.id} a={e} opened={opened.current} toggled={() => log.current && here(log.current)} />
         : <Fragment key={e.id}>{e.id === line && <div class="m new">New since you left</div>}<Message thread={thread} refs={refs} fresh={fresh.current.has(e.id)} e={e} toggled={() => log.current && here(log.current)} /></Fragment>)}
       {sending.map(o => <div key={o.key} class={fresh.current.has(o.key) ? 'm mine fresh' : 'm mine'}>
         {o.text && <Text text={o.text} />}
