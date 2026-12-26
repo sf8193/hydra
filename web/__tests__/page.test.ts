@@ -237,6 +237,9 @@ test('says why a turn stopped, and that a message went unanswered only when it d
   expect(whyStopped(chat(), [], 'reef')).toBe('reef stopped on an error: API Error: it broke. Your message was not answered.')
   expect(whyStopped(chat(msg('a', '2026-01-01T00:00:15Z')), [], 'reef')).toBe('reef stopped on an error: API Error: it broke')
   expect(whyStopped(chat({ ...asked, id: 'again', at: '2026-01-01T00:00:30Z' }), [], 'reef')).toBeUndefined()
+  // A later turn, another chat's, answered here and ended: the error is under that answer, not after it.
+  const later = chat(msg('done', '2026-01-01T00:00:25Z'))
+  expect(whyStopped({ ...later, stopped: { ...later.stopped, at: '2026-01-01T00:00:40Z', errorAt: later.stopped.at } }, [], 'reef')).toBeUndefined()
 })
 
 // Guards: a stretch of work drawn under the reply it led to, or a wrong time on it.

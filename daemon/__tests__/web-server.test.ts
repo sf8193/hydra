@@ -193,6 +193,9 @@ test('a chat says which history it cannot show, and how its sessions ended', () 
   let asked = ''
   chatOf(thread, [{ ...record('main'), main: true }], () => ({ chat: () => null, turnEndedAt: s => { asked = s.tmuxName; return undefined } }))
   expect(asked).toBe(mainTmux())
+  // Guards: a resumed session never asked, its conversation already read under the record that ended.
+  const resumed = chatOf(thread, [{ ...record('a'), claudeSessionId: 'c', endedAt: at(1), endedAs: 'handed off' }, { ...record('b'), claudeSessionId: 'c' }], () => ({ chat: () => ({ messages: [], edits: [], deletes: [], stopped: { at: new Date(at(3)).toISOString(), error: { words: 'x' } } }), turnEndedAt: () => at(5) }))
+  expect(resumed.stopped).toEqual({ at: new Date(at(5)).toISOString(), error: { words: 'x' }, errorAt: new Date(at(3)).toISOString() })
 })
 
 test('the operator\'s DM alert and a relayed answer show up live', async () => {
