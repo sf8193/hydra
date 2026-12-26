@@ -9,6 +9,7 @@ import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
 import { WEB_DM_DIGIT } from '../shared/gateways/web.js'
 import { MAX_FILES } from '../shared/web-files.js'
 import { attach, drop, filesOf, keep } from '../infra/web-files.js'
+import { changeLine, keepPosts } from '../infra/web-kept.js'
 import { isWebThread } from '../shared/specialist-name.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
 import type { ButtonClick, ChannelInfo, ChatGateway, DownloadedFile, FetchedMessage, HomeDrawing, InboundMessage, InboundOutcome, InboxStore, PageLink, SendOptions, SentMessage, ThreadInfo, EditOptions } from './gateway.js'
@@ -84,6 +85,7 @@ export class WebGateway implements ChatGateway {
     const at = nowDate().toISOString()
     // Hydra's own notice shows none.
     if (opts?.author) keep(channelId, sent.id, opts.files ?? [])
+    if (opts?.keep) keepPosts(channelId, [{ id: sent.id, at, text, line: true }])
     // A question's card (two buttons or more; an act report has one): the page draws it from the decision log, never from this post.
     this.hear(opts?.author === 'in-log' || (opts?.card && (opts.buttons?.length ?? 0) > 1)
       ? { type: 'reread', thread: channelId }
@@ -97,6 +99,7 @@ export class WebGateway implements ChatGateway {
   }
   async edit(channelId: string, messageId: string, text: string, opts?: EditOptions): Promise<string> {
     this.ours(messageId)
+    changeLine(channelId, messageId, text)
     this.hear({ type: 'edit', thread: channelId, id: messageId, text })
     // A card the page never drew: its closing line is in the log, so the page reads again.
     if (opts?.card) this.hear({ type: 'reread', thread: channelId })
@@ -105,6 +108,7 @@ export class WebGateway implements ChatGateway {
   async delete(channelId: string, messageId: string): Promise<void> {
     this.ours(messageId)
     drop(channelId, messageId)
+    changeLine(channelId, messageId)
     this.hear({ type: 'delete', thread: channelId, id: messageId })
   }
   async react(): Promise<void> {}

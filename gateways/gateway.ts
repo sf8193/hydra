@@ -215,6 +215,8 @@ export type SendOptions = {
   unfurl?: boolean
   /** Small grey secondary text: Discord's `-#`, a Slack context block. */
   subtext?: boolean
+  /** A line about the session's traffic that must still be there after a reload: passed to web only, which stores no message itself. */
+  keep?: boolean
   /** Post without a notification (Discord's SUPPRESS_NOTIFICATIONS). A Slack thread reply is already no broadcast and pings no one extra, so it adds nothing there. */
   silent?: boolean
   /** Makes the post safe to try again: the same key sent twice yields one message (Discord's nonce; the Slack gateway has no such key, so a retried post there can duplicate). */
