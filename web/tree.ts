@@ -97,6 +97,19 @@ export function withParents(rows: readonly Row[], keep: (r: Row) => boolean): Ro
   return rows.filter(r => kept.has(r))
 }
 
+/** The starred sessions taken out of the tree, each with what is under it, and the tree without them. A starred child of one comes out too. */
+export function hoist(sessions: readonly BoardSession[], ids: ReadonlySet<string>): [starred: BoardSession[], rest: BoardSession[]] {
+  const starred: BoardSession[] = []
+  const strip = (list: readonly BoardSession[]): BoardSession[] => list.flatMap(s => {
+    const kept = s.children ? { ...s, children: strip(s.children) } : s
+    if (!ids.has(s.sessionId)) return [kept]
+    starred.push(kept)
+    return []
+  })
+  const rest = strip(sessions)
+  return [starred, rest]
+}
+
 /** Every session, whatever is folded. */
 export const everyRow = (board: HomeBoard, starting = NONE): Row[] => rows(board, NONE, starting)
 

@@ -56,7 +56,7 @@ export function usePanel(thread: string | undefined, { choice, setChoice, width,
   }
 }
 
-export function Session({ place, thread, live, outbox, send, panel, sessions, known, restart, cards, draft, setDraft, open, questions }: {
+export function Session({ place, thread, live, outbox, send, panel, sessions, known, restart, star, cards, draft, setDraft, open, questions }: {
   /** Whose session, where the page shows another hydra. */
   place: string
   thread: string
@@ -69,6 +69,7 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
   /** Who an ended session was, when it was opened from a search: no board row says so. */
   known: { name: string; description: string } | undefined
   restart: (w: Waiting) => Fix | undefined
+  star: { on: boolean; toggle: () => void }
   /** The buttons under these questions. */
   cards: (asks: string[]) => ComponentChildren
   draft: string; setDraft: (text: string) => void
@@ -92,7 +93,7 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
   const command = owner && !lost && live.fresh && !board?.crashed(owner) && !main && chat?.loaded && !chat.ended ? (text: string) => { panel.uncover(); send(text, { command: true }) } : undefined
   return <div class={panel.open ? 'sess paneled' : 'sess'}>
     <SessionHeader key={`${thread} ${owner}`} place={place} name={name} emoji={main ? MAIN_EMOJI : row?.s.emoji} title={row?.s.description ?? gone?.description ?? name} cur={row} kin={row ? kinOf(board!, row) : []}
-      others={(board?.waiting.length ?? 0) - needs.length} open={open} show={sessions.show} questions={questions} panel={panel}
+      star={row && star} others={(board?.waiting.length ?? 0) - needs.length} open={open} show={sessions.show} questions={questions} panel={panel}
       command={command} />
     <div class={panel.width ? 'cols sized' : 'cols'} style={{ '--_work': `${panel.width}px` }}>
       <ChatView key={thread} solo={!panel.open} covered={sessions.open || (panel.open && panel.covers)} name={name} thread={thread} chat={chat} outbox={outbox.all} failed={live.failedChat === thread && !lost} reload={() => live.loadChat(thread)}

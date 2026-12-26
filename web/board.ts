@@ -2,7 +2,7 @@
 // here, so neither joins the lists itself. Pure.
 
 import type { BoardResponse, WrittenTo } from '../shared/web-api.js'
-import { everyRow, rows, waiting, type Row } from './tree.js'
+import { everyRow, hoist, rows, waiting, type Row } from './tree.js'
 
 /** The sessions running in a chat: a crashed one is not. */
 const runningIn = (board: BoardResponse, thread: string): string[] =>
@@ -29,6 +29,9 @@ export function boardOf(res: BoardResponse) {
     /** Everything that needs the operator, and of it what no row holds. */
     waiting: owed, rowless: owed.filter(w => !w.row),
     rows: (folded: ReadonlySet<string>) => rows(res.board, folded, starting),
+    /** The sidebar's: the sessions of the starred chats first, so a handoff keeps its star. */
+    starredFirst: (chats: readonly string[], folded: ReadonlySet<string>): Row[] =>
+      hoist(res.board.sessions, new Set(chats.flatMap(t => ownerOf(t) ?? []))).flatMap(sessions => rows({ ...res.board, sessions }, folded, starting)),
     crashed: (id: string) => crashed.has(id),
     /** The chat of a session, when the board can name it. */
     threadOf: (id: string): string | undefined => res.threads[id],
