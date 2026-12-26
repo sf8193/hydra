@@ -431,8 +431,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
       },
     }
   }
-  // What a message answers. A stuck session's first line, or main's being down, is its state: it goes once that clears.
-  const asked = (w: Waiting) => w.id === 'main' ? [] : w.mark === 'stuck' && w.row ? w.asks.slice(1) : w.asks
+  const asked = (w: Waiting) => w.answers
   /** The buttons under a chat's question: its decision cards, and the PRs it asks to merge. */
   const cardsOf = (to: string, asks: string[]) => data && <>
     {data.cards?.[to] && <Cards asks={asks} cards={data.cards[to]} outbox={outbox} tap={(label, act) => tap(to, label, act)} />}

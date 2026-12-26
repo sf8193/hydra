@@ -6,6 +6,7 @@ import { join } from 'path'
 import { overtaken, sentOnce } from '../../app/web-sends.js'
 import type { BoardResponse } from '../../shared/web-api.js'
 import { merged, mustWait } from '../offline.js'
+import { waiting } from '../tree.js'
 import type { Outgoing } from '../store.js'
 
 const board = (asks: string[], crashed: string[] = []) => ({
@@ -27,6 +28,17 @@ test('a message goes only while its question is open and its session runs', () =
   expect(why(board([]), 'web-1', { session: 'before-the-handoff' }, lineage())).toContain('ended')
   // Written to a session that had already ended: writing is meant to bring it back.
   expect(why(board([], ['s1']), 'web-1', {}, lineage())).toBeUndefined()
+})
+
+// Guards: what hydra says of a session's state sent back as the question a message answers, so it is refused once that clears.
+test('a message to a crashed or stuck session still goes once it is restarted, and one that answers a question waits on that', () => {
+  const answers = (res: BoardResponse) => waiting(res.board, new Set(res.starting), new Set(res.crashed))[0]!.answers
+  const crash = answers(board(['resume it (it crashed)'], ['s1']))
+  expect(crash).toEqual([])
+  expect(why(board([]), 'web-1', { asks: crash }, lineage())).toBeUndefined()
+  const stuck = { ...board([]), board: { ...board(['ship it?']).board, sessions: [{ sessionId: 's1', name: 'acorn', status: { state: 'plan_mode' } }] } } as unknown as BoardResponse
+  expect(answers(stuck)).toEqual(['ship it?'])
+  expect(answers(board(['ship it?']))).toEqual(['ship it?'])
 })
 
 // Guards: a reboot turning every held message into "session ended".

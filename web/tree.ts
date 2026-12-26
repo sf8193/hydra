@@ -10,6 +10,8 @@ export type Row = {
   mark: Mark; status: string
   /** What it needs of the operator: every question in full, and the one line a row has room for. */
   asks: string[]
+  /** The ones a message can answer: not its state, which goes when that clears. */
+  answers: string[]
   need?: string
   kids: number
   /** Sessions under a folded row that need the operator. */
@@ -68,7 +70,7 @@ export function rows(board: HomeBoard, folded: ReadonlySet<string>, starting = N
         mark: hiddenNeeds && own !== 'stuck' ? 'you' : own,
         // A stuck session that also asks says both: the question can't be answered until it is unstuck.
         need: own === 'stuck' ? [WORDS[state], need].filter(Boolean).join(' · ') : need,
-        asks: own === 'stuck' ? [WORDS[state], ...asks] : asks,
+        asks: own === 'stuck' ? [WORDS[state], ...asks] : asks, answers: asks,
         kids: s.children?.length ?? 0, hiddenNeeds,
       }
       return [row, ...(shut ? [] : walk(s.children ?? [], [...trail, !last], s))]
@@ -84,7 +86,7 @@ export const everyRow = (board: HomeBoard, starting = NONE): Row[] => rows(board
 export type Waiting = {
   /** The session's id; for a need that names none, its text. */
   id: string
-  name: string; mark: 'you' | 'stuck'; asks: string[]
+  name: string; mark: 'you' | 'stuck'; asks: string[]; /** As a row's. A crash, or main being down, is a state. */ answers: string[]
   /** Since when it has waited, ms, where the board says. */
   since?: number
   row?: Row
@@ -103,8 +105,8 @@ export function waiting(board: HomeBoard, starting = NONE, crashed = NONE): Wait
   for (const n of needs) if (!all.some(r => isOf(n, r.s))) rowless.set(n.session?.sessionId ?? n.text, [...rowless.get(n.session?.sessionId ?? n.text) ?? [], n])
 
   return [
-    ...all.filter(r => r.need).map((r): Waiting => ({ id: r.s.sessionId, name: r.s.name, mark: r.mark === 'stuck' ? 'stuck' : 'you', asks: r.asks, since: oldest(needs.filter(n => isOf(n, r.s))), row: r, work: r.s.description })),
-    ...[...rowless].map(([id, mine]): Waiting => ({ id, name: mine[0]!.session?.name ?? 'hydra', mark: crashed.has(id) ? 'stuck' : 'you', asks: mine.map(n => n.text), since: oldest(mine), work: work(id, mine[0]!) })),
+    ...all.filter(r => r.need).map((r): Waiting => ({ id: r.s.sessionId, name: r.s.name, mark: r.mark === 'stuck' ? 'stuck' : 'you', asks: r.asks, answers: r.answers, since: oldest(needs.filter(n => isOf(n, r.s))), row: r, work: r.s.description })),
+    ...[...rowless].map(([id, mine]): Waiting => ({ id, name: mine[0]!.session?.name ?? 'hydra', mark: crashed.has(id) ? 'stuck' : 'you', asks: mine.map(n => n.text), answers: crashed.has(id) ? [] : mine.map(n => n.text), since: oldest(mine), work: work(id, mine[0]!) })),
   ].sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity))
 }
 
