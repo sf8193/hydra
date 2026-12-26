@@ -87,9 +87,9 @@ function Memory({ percent, name, handOff }: { percent: number; name: string; han
   const [asked, setAsked] = useState(false)
   const level = percent >= FULL ? 'stuck' : percent >= FILLING ? 'you' : undefined
   return <div><dt>Memory</dt><dd>
-    {level && <i class="dot" data-s={level} />} {percent}% used{level && (level === 'stuck' ? ', almost full' : ', getting full')}
+    <span class="level">{level && <i class="dot" data-s={level} />}{percent}% used{level && (level === 'stuck' ? ', almost full' : ', getting full')}</span>
     {level && handOff && (asked
-      ? <span class="hand" role="group" aria-label={`Hand off ${name}?`}>Hand off {name}? <button class="btn" onClick={() => { setAsked(false); handOff() }}>Yes, hand off</button><button class="btn" onClick={() => setAsked(false)}>Cancel</button></span>
+      ? <div class="hand" role="group" aria-label={`Hand off ${name}?`}>Hand off {name}?<div><button class="btn" onClick={() => { setAsked(false); handOff() }}>Yes, hand off</button><button class="btn" onClick={() => setAsked(false)}>Cancel</button></div></div>
       : <button class="btn hand" onClick={() => setAsked(true)}>Hand off</button>)}
   </dd></div>
 }

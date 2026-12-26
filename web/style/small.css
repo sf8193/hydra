@@ -4,7 +4,7 @@
 .app .filters button[aria-pressed=true]{background:var(--surface-sunken);color:var(--text);font-weight:var(--weight-strong)}
 .by{display:flex;flex-wrap:wrap;gap:0 14px;padding-left:46px}.app .by button{min-height:32px;color:var(--link)}
 .watched .by{margin-top:-6px}
-.app .btn.hand{display:block;margin-top:6px}span.hand{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px}
+.app .btn.hand{display:block;margin-top:6px}.level{display:flex;align-items:center;gap:6px}.hand>div{display:flex;gap:8px;margin-top:6px}div.hand{margin-top:6px}
 .step{display:flex;gap:4px;justify-content:flex-end;max-width:100%}
 .copied{display:flex;gap:8px;align-items:flex-start;width:100%}.copied pre{flex:1;min-width:0;overflow-x:auto}
 .app .copied .copy,.app .term .copy{position:static;flex:none;opacity:1;width:44px;height:44px;margin:0}
