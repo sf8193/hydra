@@ -51,10 +51,12 @@
    readable over anything. --glass is 0 for someone who asks for less see-through, and then it is solid. */
 .chat{position:relative}
 .app .msgs{padding-bottom:calc(var(--_dock,0px) + 12px)}
-.dock{position:absolute;left:0;right:0;bottom:0;display:flex;flex-direction:column;background:color-mix(in oklab,var(--surface-page) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur))}
+.dock{position:absolute;left:0;right:0;bottom:0;z-index:2;display:flex;flex-direction:column;background:color-mix(in oklab,var(--surface-page) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur))}
 .dock>.pin{max-height:calc(var(--_view,100dvh)*.5);box-shadow:0 0 0 min(3px,var(--glass-blur)) color-mix(in oklab,var(--status-needs-you) var(--glass),transparent)}
 .dock>.pin[data-s=stuck]{box-shadow:0 0 0 min(3px,var(--glass-blur)) color-mix(in oklab,var(--status-stuck) var(--glass),transparent)}
 .app .dock>.newer{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);margin:0 0 8px;white-space:nowrap;background:color-mix(in oklab,var(--surface-raised) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur));box-shadow:var(--shadow-raised)}
+/* On a phone it sits at the right edge, where the end of a narrow table seldom reaches. */
+@media(max-width:800px){.app .dock>.newer{left:auto;right:8px;transform:none}}
 .app .send textarea{max-height:calc(6*1.4em + 24px)}
 @media(prefers-reduced-motion:no-preference){.app .send textarea{transition:height .12s ease-out}}
 /* The ring takes the colour of what the session is at. */

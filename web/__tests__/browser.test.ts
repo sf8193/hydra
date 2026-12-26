@@ -1332,7 +1332,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await open()
   }, 20_000)
 
-  // Guards: the newest message hidden under the box that now floats over the chat, as it opens or as the box grows.
+  // Guards: the newest message hidden under the box that now floats over the chat, and a message's copy button drawn over that box.
   test('keeps the newest message above the floating box', async () => {
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
@@ -1342,5 +1342,13 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await Bun.sleep(400)
     expect(await js(`[document.querySelector('.send textarea').offsetHeight > 80, ${clear}]`)).toEqual([true, true])
     await type('.send textarea', '')
+    // A button scrolled under the box is behind it: it would otherwise take the tap meant for the box.
+    expect(await js(`(() => {
+      const button = [...document.querySelectorAll('.msgs > .m .copy')].at(-1), dock = document.querySelector('.dock')
+      button.style.pointerEvents = 'auto'
+      document.querySelector('.msgs').scrollTop += button.getBoundingClientRect().top - document.querySelector('.send textarea').getBoundingClientRect().top
+      const r = button.getBoundingClientRect()
+      return [r.top > dock.getBoundingClientRect().top, dock.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))]
+    })()`)).toEqual([true, true])
   }, 20_000)
 })
