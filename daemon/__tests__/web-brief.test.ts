@@ -36,7 +36,7 @@ test('the same one sent twice goes once, and says it went both times', async () 
   expect(await answerBrief({ question, text: 'yes' }, deps)).toBe('Sent to the session.')
   state.res = board()
   expect(await answerBrief({ question, text: 'yes' }, deps)).toBe('Sent to the session.')
-  expect(sent).toEqual([{ key: 'k1', text: 'yes', asks: ['Ship the red cover?'], session: 's1' }])
+  expect(sent).toEqual([{ key: 'k1', text: 'Answering "Ship the red cover?": yes', asks: ['Ship the red cover?'], session: 's1' }])
 })
 
 // Guards: outside input reaching a session.
@@ -50,14 +50,19 @@ test('a made-up question, or no words, reaches no session', async () => {
 })
 
 // Guards: a "yes" to a guest going to its host, and dictated words run as a command.
-test('a guest is answered on screen, and a command word is not sent', async () => {
+test('a guest is answered on screen, and a command word arrives quoted', async () => {
   const guest = { ...board('Ship it?'), own: [] }
   expect(briefOf(guest)).toEqual({ say: 'One needs you. Answer on screen: otter, on screen only.' })
   const { sent, state, deps, question } = setup(board('Ship it?'))
-  expect(await answerBrief({ question, text: 'restart' }, deps)).toBe('Not sent: hydra would run those words as a command. Say it another way.')
+  await answerBrief({ question, text: 'restart' }, deps)
+  expect(sent.map(m => m.text)).toEqual(['Answering "Ship it?": restart'])
   state.res = guest
-  expect(await answerBrief({ question, text: 'yes' }, deps)).toBe('Not sent: answer that one on screen.')
-  expect(sent).toHaveLength(0)
+  expect(await answerBrief({ question: briefOf(board('Ship it?'), 'k2').question, text: 'yes' }, deps)).toBe('Not sent: answer that one on screen.')
+})
+
+// Guards: a yes to a question only half heard.
+test('a question too long to read in full is not answered by voice', () => {
+  expect(briefOf(board(`Ship it, ${'and '.repeat(120)}not keep it?`))).toEqual({ say: 'One needs you. Answer on screen: otter, too long to read.' })
 })
 
 // Guards: a merge answered by voice.
