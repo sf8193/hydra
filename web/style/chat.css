@@ -44,6 +44,8 @@
 /* The step under way and Interrupt read as one row. */
 .doing{display:flex;align-items:center;gap:12px;padding:0 28px 8px;min-width:0}
 .doing:has(>.vh:only-child){padding:0}
+/* Room above the words for Interrupt's 44px target, which stays inside the row: a tap on a message must not stop the work. */
+.doing:has(>.interrupt){padding-top:calc(36px - 1lh)}
 .doing>.waits{flex:0 1 auto;min-width:0}
 @media(max-width:800px){.doing{padding-inline:16px}}
 
@@ -60,7 +62,7 @@
 .dock>.pin{flex:0 1 auto;min-height:0;max-height:calc(var(--_view,100dvh)*.5)}
 .dock>.pin[data-s=you]{box-shadow:0 0 0 min(3px,var(--glass-blur)) color-mix(in oklab,var(--status-needs-you) var(--glass),transparent)}
 .dock>.pin[data-s=stuck]{box-shadow:0 0 0 min(3px,var(--glass-blur)) color-mix(in oklab,var(--status-stuck) var(--glass),transparent)}
-.app .dock>.newer{position:absolute;z-index:1;bottom:100%;left:50%;transform:translateX(-50%);margin:0 0 8px;white-space:nowrap;background:color-mix(in oklab,var(--surface-raised) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur));box-shadow:var(--shadow-raised)}
+.app .dock>.newer{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);margin:0 0 8px;white-space:nowrap;background:color-mix(in oklab,var(--surface-raised) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur));box-shadow:var(--shadow-raised)}
 /* On a phone it sits at the right edge, where the end of a narrow table seldom reaches. */
 @media(max-width:800px){.app .dock>.newer{left:auto;right:8px;transform:none}}
 .app .send textarea{max-height:calc(6*1.4em + 24px)}

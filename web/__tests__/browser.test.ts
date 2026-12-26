@@ -1481,9 +1481,9 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(hit).toBe(true)
   }, 20_000)
 
-  // Guards: Interrupt, drawn as small as the words beside it, losing its finger-sized target, taking taps meant for the message box,
+  // Guards: Interrupt, drawn as small as the words beside it, losing its finger-sized target, taking taps meant for the box or a message,
   // or being pushed off the screen by a long step.
-  test('keeps Interrupt on screen, with a 44px target that stops at the message box', async () => {
+  test('keeps Interrupt on screen, with a 44px target inside its row', async () => {
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
     await make('running')
@@ -1493,9 +1493,9 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await js(`(() => {
       const button = document.querySelector('.interrupt button'), box = document.querySelector('.send textarea')
       document.querySelector('.doing .step').textContent = 'a long step '.repeat(40)
-      const r = button.getBoundingClientRect(), x = r.x + r.width / 2, under = box.getBoundingClientRect().top
-      return [document.elementFromPoint(x, r.bottom + 7) === button, document.elementFromPoint(x, r.bottom - 35) === button, document.elementFromPoint(x, under + 1) === button, r.right <= box.closest('.chat').getBoundingClientRect().right]
-    })()`)).toEqual([true, true, false, true])
+      const r = button.getBoundingClientRect(), x = r.x + r.width / 2, under = box.getBoundingClientRect().top, over = document.querySelector('.doing').getBoundingClientRect().top
+      return [document.elementFromPoint(x, r.bottom + 7) === button, document.elementFromPoint(x, r.bottom - 35) === button, document.elementFromPoint(x, under + 1) === button, r.right <= box.closest('.chat').getBoundingClientRect().right, document.elementFromPoint(x, over - 1) === button]
+    })()`)).toEqual([true, true, false, true, false])
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
   }, 20_000)
