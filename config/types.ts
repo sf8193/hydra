@@ -560,6 +560,8 @@ export type HydraConfig = {
   gateways: Gateways
   /** `[gateways.<platform>]` gate settings, by platform. Absent when none sets any. */
   gateSettings?: Partial<Record<ChatPlatform, GateSettings>>
+  /** `[gateways.web] tailscale_login`: the one Tailscale login that may open the web app from another device. */
+  tailscaleLogin?: string
   /** Every Slack app, by id (no prototype: look one up with Object.hasOwn). */
   slackApps: Record<string, SlackApp>
   /** `[slack] line_emoji`: what stands for Slack in the lines a session's thread shows about its Slack traffic. Absent: `DEFAULT_LINE_EMOJI`. A custom emoji exists in one Discord server only: the line falls back when the gateway cannot render it. */

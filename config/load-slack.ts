@@ -26,6 +26,7 @@ export function readSlack(doc: Table, r: Readers, env: LoadEnv) {
     return true
   }
   const gateways: Gateways = {}
+  let tailscaleLogin: string | undefined
   const GATE_KEYS = ['ack_reaction', 'off', 'listen', 'mention_patterns'] as const
   const gateSettings: NonNullable<HydraConfig['gateSettings']> = {}
   const gateSettingsOf = (t: Table, path: string): GateSettings | undefined => {
@@ -55,10 +56,11 @@ export function readSlack(doc: Table, r: Readers, env: LoadEnv) {
     const path = `gateways.${platform}`
     const t = table(gw[platform], path)
     if (!t) continue
-    unknownKeys(t, GATE_KEYS, path)
+    unknownKeys(t, platform === 'web' ? [...GATE_KEYS, 'tailscale_login'] : GATE_KEYS, path)
     const settings = gateSettingsOf(t, path)
+    if (platform === 'web') tailscaleLogin = str(t, 'tailscale_login', path)
     if (settings) gateSettings[platform] = settings
-    else error(path, `sets nothing: it takes ${GATE_KEYS.join(', ')}${platform === 'slack' ? " (Slack's tokens stay in .env)" : ''}`)
+    else if (platform !== 'web' || t.tailscale_login === undefined) error(path, `sets nothing: it takes ${GATE_KEYS.join(', ')}${platform === 'slack' ? " (Slack's tokens stay in .env)" : ''}`)
   }
 
   const conns = table(doc.connectors, 'connectors') ?? {}
@@ -135,5 +137,5 @@ export function readSlack(doc: Table, r: Readers, env: LoadEnv) {
     if (first) error(`slack.apps.${app.id}.display_name`, `"${app.displayName}" is already the name of [slack.apps.${first}]: alerts and \`hydra health\` name an app by it, so each app needs its own`)
     else nameOwner.set(app.displayName.toLowerCase(), app.id)
   }
-  return { connectors, gateways, gateSettings, slackApps, slackLineEmoji, envOwner, routerAt }
+  return { tailscaleLogin, connectors, gateways, gateSettings, slackApps, slackLineEmoji, envOwner, routerAt }
 }

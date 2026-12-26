@@ -1,5 +1,6 @@
-// The server behind the web page: the board, starting a session, writing to one, and live events. It listens on 127.0.0.1 only, and any
-// request from the operator's own machine is theirs (no login). What it must refuse is another website open in their browser.
+// The server behind the web page: the board, starting a session, writing to one, and live events. It listens on 127.0.0.1 only, on two
+// doors: any request from the operator's own machine is theirs (no login), and one forwarded from another device must carry their
+// Tailscale login. What the first must refuse is another website open in their browser.
 
 import type { PageLink } from '../gateways/gateway.js'
 import { gateway, DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
@@ -23,6 +24,7 @@ import { on } from '../infra/event-bus.js'
 import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { nowDate } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
+import { ICON, MANIFEST } from '../web/build.js'
 import { panelOf, screenOf } from './web-panel.js'
 import { keysRequest, typeKeys } from './session-keys.js'
 import { boardThreads, chatState, crashedSessions, endedTurns, noteConversations, ownThreads, sessionsOf, startingSessions, taskOf } from './web-sessions.js'
@@ -86,12 +88,29 @@ export const liveDeps = {
 
 const refuse = (status: number, error: string): Response => Response.json({ error }, { status })
 
+/** The second door, where every request is from another device: who may pass, and what this machine is called. */
+export type RemoteDoor = { port: number; login: () => string | undefined; machine: () => Promise<string | undefined> }
+
+/**
+ * Why the door a request came in by does not take it, or undefined. The door decides what a request is, never what it says of itself:
+ * another device can send any Host.
+ */
+async function notHere(req: Request, remote: RemoteDoor | undefined): Promise<string | undefined> {
+  const host = (req.headers.get('host') ?? '').toLowerCase()
+  const name = host.replace(/:\d+$/, ''), wrong = `host "${host}" is not this machine`
+  // A hostile page can point its own name at 127.0.0.1; the Host it then sends is still its own.
+  if (!remote) return name === 'localhost' || name === '127.0.0.1' ? undefined : wrong
+  const machine = await remote.machine()
+  if (!machine) return 'tailscale has not said what this machine is called'
+  if (name !== machine) return wrong
+  // Serve sets this itself, dropping one a client sent; a tagged device gets none.
+  const login = remote.login()?.toLowerCase()
+  return login && req.headers.get('tailscale-user-login')?.toLowerCase() === login ? undefined : 'this hydra is not yours'
+}
+
 /** Why a request is another website's doing, or undefined. No Origin (curl, an agent) is not a browser's cross-site write. */
 export function crossSite(req: Request): string | undefined {
   const host = req.headers.get('host') ?? ''
-  const name = host.replace(/:\d+$/, '')
-  // A hostile page can point its own name at 127.0.0.1; the Host it then sends is still its own.
-  if (name !== 'localhost' && name !== '127.0.0.1' && !name.endsWith('.ts.net')) return `host "${host}" is not this machine`
   if (req.method === 'GET') return undefined
   const origin = req.headers.get('origin')
   if (origin !== null && origin.replace(/^https?:\/\//, '') !== host) return `origin "${origin}" is not this page`
@@ -108,7 +127,7 @@ async function fields<K extends string>(req: Request, ...names: K[]): Promise<Re
 }
 
 /** `html` is the page (web/build.ts), built before the server starts so that a page that does not build stops the boot. */
-export function startWebServer(page: PageLink, port: number, html: string, deps: typeof liveDeps = liveDeps): { port: number; stop(): void } {
+export function startWebServer(page: PageLink, port: number, html: string, deps: typeof liveDeps = liveDeps, remote?: RemoteDoor): { port: number; remotePort?: number; stop(): void } {
   const streams = new Set<ReadableStreamDefaultController<string>>()
   const tell = (event: PageEvent): void => {
     for (const s of streams) {
@@ -152,12 +171,17 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     }, new CountQueuingStrategy({ highWaterMark: MAX_UNREAD_EVENTS })), { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } })
   }
 
-  async function answer(req: Request): Promise<Response> {
-    const why = crossSite(req)
-    if (why) return refuse(403, why)
+  async function answer(req: Request, door: RemoteDoor | undefined): Promise<Response> {
     const route = `${req.method} ${new URL(req.url).pathname}`
+    // First, so the page, a read, a write and the event stream all pass it.
+    const stranger = await notHere(req, door)
+    if (stranger && door && route === 'GET /') return new Response('<!doctype html><meta name="viewport" content="width=device-width"><p>This hydra isn\'t yours.</p>', { status: 403, headers: { 'content-type': 'text/html; charset=utf-8' } })
+    const why = stranger ?? crossSite(req)
+    if (why) return refuse(403, why)
     // No other site may frame the page and steal clicks.
     if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "frame-ancestors 'none'" } })
+    if (route === 'GET /manifest.webmanifest') return new Response(MANIFEST, { headers: { 'content-type': 'application/manifest+json' } })
+    if (route === 'GET /icon.png') return new Response(Bun.file(ICON))
     if (route === 'GET /api/board') return Response.json(await deps.board())
     if (route === 'GET /api/events') return events()
     if (route === 'GET /api/ended') return Response.json(deps.ended(new URL(req.url).searchParams.get('q') ?? ''))
@@ -234,7 +258,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     }
   }
 
-  const server = Bun.serve({
+  const listen = (port: number, door: RemoteDoor | undefined) => Bun.serve({
     hostname: '127.0.0.1',
     port,
     // Off, so an error never answers with a page that shows source code.
@@ -243,8 +267,10 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     fetch(req, server) {
       // An event stream is quiet for as long as nothing happens.
       server.timeout(req, 0)
-      return answer(req)
+      return answer(req, door)
     },
   })
-  return { port: server.port!, stop: () => { clearInterval(noting); clearInterval(watching); unlisten(); for (const off of subscribed) off(); void server.stop(true) } }
+  const server = listen(port, undefined)
+  const away = remote && listen(remote.port, remote)
+  return { port: server.port!, ...(away && { remotePort: away.port! }), stop: () => { clearInterval(noting); clearInterval(watching); unlisten(); for (const off of subscribed) off(); void server.stop(true); void away?.stop(true) } }
 }

@@ -71,7 +71,8 @@ test('another website cannot write or read', async () => {
   expect(heard).toHaveLength(0)
   expect((await fetch(base)).headers.get('content-security-policy')).toBe("frame-ancestors 'none'")
   expect((await post(path, say, { origin: base })).status).toBe(200)
-  expect((await post(path, { key: 'k2', text: 'hi' }, { host: 'box.tail1.ts.net', origin: 'https://box.tail1.ts.net' })).status).toBe(200)
+  // A network name comes in by the second door only (web-doors.test.ts).
+  expect((await post(path, { key: 'k2', text: 'hi' }, { host: 'box.tail1.ts.net', origin: 'https://box.tail1.ts.net' })).status).toBe(403)
 })
 
 test('a send hydra would drop is refused, not answered as sent', async () => {

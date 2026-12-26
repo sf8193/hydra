@@ -481,6 +481,8 @@ export const SLACK_HEALTH_URL = 'https://slack.com/api/api.test'
 
 /** Where the web page is served, on 127.0.0.1, unless HYDRA_WEB_PORT says otherwise. */
 export const DEFAULT_WEB_PORT = 7433
+/** The web server's second port, open only when `tailscale_login` is set: Tailscale Serve forwards to it, and all on it is remote. */
+export const DEFAULT_WEB_REMOTE_PORT = 7434
 
 /** The largest file hydra takes in or sends on a session's behalf: attachments in, and a confined session's inbox. */
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
