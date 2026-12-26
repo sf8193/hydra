@@ -408,7 +408,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     go('/home')
   }
   // Main has no row to say whether it is working, so its chat is read either way.
-  const working = !!thread && (thread === main || cur?.mark === 'working')
+  const working = !!thread && (thread === main || cur?.mark === 'working' || !!chats[thread]?.working)
   useEffect(() => {
     if (!working) return
     const again = setInterval(() => { if (!document.hidden) loadChat(thread) }, REREAD_MS)
@@ -509,7 +509,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
         <div class={width ? 'cols sized' : 'cols'} style={{ '--_work': `${width}px` }}>
           <ChatView key={thread} solo={!panelOpen} covered={drawer.open || (panelOpen && covers)} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread && !lost} reload={() => loadChat(thread)}
             question={<>
-              {(thread === main || owner) && !lost && (cur?.s.status.state === 'working' || chats[thread]?.activity.at(-1)?.running) && <Interrupt key={owner} thread={thread} session={thread === main ? 'main' : owner!} name={name} />}
+              {!lost && fresh && chats[thread]?.working && <Interrupt key={chats[thread].working} thread={thread} session={chats[thread].working} name={name} />}
               <div class="tapped"><Held thread={thread} outbox={outbox} undo={dismiss} chat /></div>
               {(questions.length > 0 || data?.cards?.[thread]) && <Question key={questions.join('\n')} asks={questions} stuck={here.some(w => w.mark === 'stuck')} fix={here.filter(w => w.id === 'main').map(restart)[0]}>
                 {cardsOf(thread, questions)}
