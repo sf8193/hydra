@@ -190,8 +190,8 @@ function App() {
     }
     flushing.current = false
   }
-  const send = (to: string, text: string, on?: string, command?: true, files?: Outgoing['files']) => {
-    const out: Outgoing = { key: newKey(), thread: to, text, state: 'sending', on, command, files, ...(data && runsIn(data, to) && { had: true }) }
+  const send = (to: string, text: string, more: Pick<Outgoing, 'on' | 'command' | 'files'> = {}) => {
+    const out: Outgoing = { key: newKey(), thread: to, text, state: 'sending', ...more, ...(data && runsIn(data, to) && { had: true }) }
     setOutbox(all => [...all, out])
     post(out)
   }
@@ -273,7 +273,7 @@ function App() {
     return <>
       {fix && <Restart fix={fix} />}
       {to && data!.own.includes(w.id) && <Reply key={to} name={w.name} draft={drafts[to] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [to]: text }))}
-        send={text => send(to, text, on)} last={outbox.findLast(o => o.thread === to && o.on === on)} />}
+        send={text => send(to, text, { on })} last={outbox.findLast(o => o.thread === to && o.on === on)} />}
     </>
   }
 
@@ -314,11 +314,11 @@ function App() {
           panel={{ open: panelOpen, covers, toggle: togglePanel }}
           // Where the panel lies over the chat, it closes to show what became of the command.
           // Not while the page may be behind: a command to an ended session would bring it back.
-          command={owner && !lost && fresh && !crashed.has(owner) && thread !== main && chats[thread]?.loaded && !chats[thread].ended ? text => { setOver(undefined); send(thread, text, undefined, true) } : undefined} />
+          command={owner && !lost && fresh && !crashed.has(owner) && thread !== main && chats[thread]?.loaded && !chats[thread].ended ? text => { setOver(undefined); send(thread, text, { command: true }) } : undefined} />
         <div class={width ? 'cols sized' : 'cols'} style={{ '--_work': `${width}px` }}>
           <ChatView key={thread} solo={!panelOpen} covered={panelOpen && covers} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread && !lost} reload={() => loadChat(thread)}
             question={questions.length > 0 && <Question key={questions.join('\n')} asks={questions} stuck={here.some(w => w.mark === 'stuck')} fix={here.filter(w => w.id === 'main').map(restart)[0]} />}
-            draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={(text, files) => send(thread, text, questions.length ? here.flatMap(w => w.asks).join('\n') : undefined, undefined, files)} retry={post} dismiss={dismiss} />
+            draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={(text, files) => send(thread, text, { on: questions.length ? here.flatMap(w => w.asks).join('\n') : undefined, files })} retry={post} dismiss={dismiss} />
           {panelOpen && !covers && <Divider width={width} setWidth={setWidth} close={togglePanel} />}
           {panelOpen && <Panel key={`${thread} ${owner}`} phone={covers} thread={thread} name={name} mark={cur?.mark} view={panel.view} setView={view => setPanel(p => ({ ...p, view }))}
             board={data} kids={all.filter(r => cur && r.parent === cur.s)} open={openRow} />}

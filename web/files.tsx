@@ -34,19 +34,20 @@ function Large({ src, name, close }: { src: string; name: string; close: () => v
 export type Held = { key: number; name: string; preview?: string; /** Once hydra has it. */ id?: string; error?: string }
 /** By chat, so going to another and back keeps them. */
 const waiting = new Map<string, Held[]>()
+/** The chat on screen's, to draw it again: an upload can end after leaving a chat and coming back. */
+const redraws = new Map<string, () => void>()
 let made = 0
 
 /** The files to go with a chat's next message: each is sent to hydra as soon as it is picked. */
 export function useHeld(thread: string) {
-  const [, redraw] = useState(0)
+  const [, drawn] = useState(0)
   const held = waiting.get(thread) ?? []
-  const shown = useRef(true)
-  useEffect(() => () => { shown.current = false }, [])
-  const set = (next: (was: Held[]) => Held[]) => { waiting.set(thread, next(waiting.get(thread) ?? [])); if (shown.current) redraw(n => n + 1) }
+  useEffect(() => { redraws.set(thread, () => drawn(n => n + 1)); return () => { redraws.delete(thread) } }, [])
+  const set = (next: (was: Held[]) => Held[]) => { waiting.set(thread, next(waiting.get(thread) ?? [])); redraws.get(thread)?.() }
   const forget = (gone: Held[]) => { for (const h of gone) if (h.preview) URL.revokeObjectURL(h.preview) }
   const upload = (file: File) => {
     const key = ++made
-    const error = (waiting.get(thread) ?? []).length >= MAX_FILES ? `only ${MAX_FILES} files fit in one message` : file.size > MAX_ATTACHMENT_BYTES ? 'larger than 25 MB' : undefined
+    const error = (waiting.get(thread) ?? []).filter(h => !h.error).length >= MAX_FILES ? `only ${MAX_FILES} files fit in one message` : file.size > MAX_ATTACHMENT_BYTES ? 'larger than 25 MB' : undefined
     set(was => [...was, { key, name: file.name, error, ...(imageType(file.name) && { preview: URL.createObjectURL(file) }) }])
     if (error) return
     const done = (what: Partial<Held>) => set(was => was.map(h => h.key === key ? { ...h, ...what } : h))
@@ -83,8 +84,8 @@ export function Attach({ add }: { add: (files: Iterable<File>) => void }) {
     <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3.5v11M3.5 9h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg></label>
 }
 
-/** Copied cells and text come with a picture of themselves: then the words are what was meant. */
-export const pasted = (data: DataTransfer | null): File[] => data?.getData('text/plain') ? [] : [...data?.files ?? []]
+/** Copied cells and text come styled, and with a picture of themselves: then the words are what was meant. A copied file comes with its name as plain text. */
+export const pasted = (data: DataTransfer | null): File[] => data?.getData('text/plain') && data.getData('text/html') ? [] : [...data?.files ?? []]
 export const dragsFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
 // A file dropped beside a chat would replace the page with itself.
 for (const type of ['dragover', 'drop'] as const) globalThis.document?.addEventListener(type, e => { if (dragsFiles(e)) e.preventDefault() })

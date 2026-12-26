@@ -9,7 +9,7 @@ import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardResponse, ChatResponse, EndedResponse, PageEvent } from '../shared/web-api.js'
 import { MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
-import { areWaiting, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
+import { areWaiting, KEEP_DAYS, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
 import { fileResponse, postRequest } from './web-files.js'
 import { homeBoardFor } from './dashboard.js'
 import { homeStatusAction } from '../infra/home-status.js'
@@ -140,8 +140,8 @@ function noteRefusal(from: string, why: string): void {
   process.stderr.write(`daemon: web: refused ${from.slice(0, 80)}: ${why.slice(0, 200)}\n`)
 }
 
-const UPLOAD = /^\/api\/chats\/([^/]+)\/files$/
-const isUpload = (req: Request) => UPLOAD.test(URL.parse(req.url)?.pathname ?? '')
+/** The chat a file is being sent to; undefined for any other request. */
+const uploadTo = (req: Request): string | undefined => req.method === 'POST' ? /^\/api\/chats\/([^/]+)\/files$/.exec(URL.parse(req.url)?.pathname ?? '')?.[1] : undefined
 
 /** Why a request is another website's doing, or undefined. No Origin (curl, an agent) is not a browser's cross-site write. */
 export function crossSite(req: Request): string | undefined {
@@ -150,7 +150,7 @@ export function crossSite(req: Request): string | undefined {
   const origin = req.headers.get('origin')
   if (origin !== null && origin.replace(/^https?:\/\//, '') !== host) return `origin "${origin}" is not this page`
   // A form on another site can post text without asking first; it can post neither of these.
-  const takes = isUpload(req) ? 'application/octet-stream' : 'application/json'
+  const takes = uploadTo(req) ? 'application/octet-stream' : 'application/json'
   if (!req.headers.get('content-type')?.startsWith(takes)) return `a write takes ${takes}`
   return undefined
 }
@@ -233,7 +233,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     const why = stranger ?? crossSite(req)
     if (why) return refuse(403, why)
     // Only a file may be larger; a body that does not say its size is not read.
-    if (req.method !== 'GET' && !isUpload(req) && !(Number(req.headers.get('content-length') ?? NaN) <= MAX_BODY_BYTES)) return refuse(413, 'it is too long')
+    if (req.method !== 'GET' && !uploadTo(req) && !(Number(req.headers.get('content-length') ?? NaN) <= MAX_BODY_BYTES)) return refuse(413, 'it is too long')
     // No other site may frame the page and steal clicks.
     if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "frame-ancestors 'none'" } })
     if (route === 'GET /manifest.webmanifest') return new Response(MANIFEST, { headers: { 'content-type': 'application/manifest+json' } })
@@ -288,10 +288,10 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     }
     const file = /^GET \/api\/chats\/([^/]+)\/files\/([^/]+)\/(\d+)$/.exec(route)
     if (file) return deps.isThreadId(file[1]!) && fileResponse(file[1]!, file[2]!, Number(file[3])) || refuse(404, 'no such file')
-    if (req.method === 'POST' && isUpload(req)) {
-      const thread = UPLOAD.exec(new URL(req.url).pathname)![1]!
-      if (!deps.isThreadId(thread)) return refuse(404, `${thread} is not a chat`)
-      if (!deps.takes(thread, page.operator())) return refuse(409, unheard)
+    const to = uploadTo(req)
+    if (to) {
+      if (!deps.isThreadId(to)) return refuse(404, `${to} is not a chat`)
+      if (!deps.takes(to, page.operator())) return refuse(409, unheard)
       pruneWebFiles()
       return Response.json({ id: saveWaiting(new URL(req.url).searchParams.get('name') ?? '', new Uint8Array(await req.arrayBuffer())) })
     }
@@ -322,7 +322,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   async function deliver(thread: string, key: string, text: string, ids: readonly string[]): Promise<{ id: string } | { refused: string }> {
     try {
       if (!deps.takes(thread, page.operator())) return { refused: unheard }
-      if (!areWaiting(ids)) return { refused: 'a file is no longer here: it was sent already, or attached over 30 days ago' }
+      if (!areWaiting(ids)) return { refused: `a file is no longer here: it was sent already, or attached over ${KEEP_DAYS} days ago` }
       const refused = await deps.revive(thread, page.operator(), text)
       if (refused !== undefined) return { refused }
       const id = page.post(thread, text, key, ids)
