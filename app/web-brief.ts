@@ -39,15 +39,17 @@ function owedBy(res: BoardResponse) {
   const board = boardOf(res)
   return board.waiting.map((w): Owed => {
     const thread = board.threadOf(w.id), ask = w.answers[0]
+    const onScreen = (screen: string): Owed => ({ ...w, thread, screen })
+    if (w.mark === 'stuck') return onScreen('stuck')
+    if (thread !== undefined && res.merges?.some(m => m.thread === thread)) return onScreen('a merge')
     // A guest shares another session's chat, so words written there would reach that one.
-    const screen = w.mark === 'stuck' ? 'stuck' : thread !== undefined && res.merges?.some(m => m.thread === thread) ? 'a merge' : !thread || !board.owns(w.id) || !ask ? 'on screen only' : undefined
-    if (screen !== undefined) return { ...w, thread, screen }
-    const card = res.cards?.[thread!]?.find(c => c.question === ask)
+    if (thread === undefined || !board.owns(w.id) || ask === undefined) return onScreen('on screen only')
+    const card = res.cards?.[thread]?.find(c => c.question === ask)
     const choices = card ? ` Choices: ${card.options.map(o => `${o.choice}, ${aloud(o.label)}`).join('; ')}.` : ''
     const more = w.answers.length > 1 ? ` They have ${w.answers.length - 1} more.` : ''
-    const spoken = `${w.name} asks: ${sentence(aloud(ask!))}${choices}${more}`
-    if (spoken.length > QUESTION_MAX) return { ...w, thread, screen: 'too long to read' }
-    return { ...w, thread, voice: { thread: thread!, ask: ask!, session: board.writtenTo(thread!), spoken } }
+    const spoken = `${w.name} asks: ${sentence(aloud(ask))}${choices}${more}`
+    if (spoken.length > QUESTION_MAX) return onScreen('too long to read')
+    return { ...w, thread, voice: { thread, ask, session: board.writtenTo(thread), spoken } }
   })
 }
 
@@ -69,14 +71,12 @@ export function briefOf(res: BoardResponse, key: string = randomUUID()): { say: 
   if (!owed.length) return { say: 'Nothing needs you.' }
   const first = owed.find(w => w.voice), to = first?.voice
   const parts = [owed.length === 1 ? 'One needs you.' : `${owed.length} need you.`, ...(to ? [to.spoken] : [])]
+  // 30: the "Also" or "Answer on screen" that leads the list, and its ", and more".
   const room = SAY_MAX - parts.join(' ').length - 30
-  let rest = ''
-  for (const w of owed.filter(w => w !== first)) {
-    const next = `${rest && `${rest}; `}${w.screen ? `${w.name}, ${w.screen}` : w.name}`
-    if (next.length > room) { rest += ', and more'; break }
-    rest = next
-  }
-  if (rest) parts.push(`${first ? 'Also' : 'Answer on screen'}: ${rest}.`)
+  const others = owed.filter(w => w !== first).map(w => w.screen ? `${w.name}, ${w.screen}` : w.name)
+  const fit = others.filter((_, i) => others.slice(0, i + 1).join('; ').length <= room)
+  const rest = `${fit.join('; ')}${fit.length < others.length ? ', and more' : ''}`
+  if (others.length) parts.push(`${first ? 'Also' : 'Answer on screen'}: ${rest}.`)
   return { say: parts.join(' '), ...(to && { question: pack([to.thread, key, to.session ?? null, to.ask]) }) }
 }
 
