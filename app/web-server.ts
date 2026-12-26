@@ -7,9 +7,9 @@ import { gateway, DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
 import { heardIn } from '../sessions/access.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
-import type { BoardResponse, ChatResponse, EndedResponse, PageEvent, PostRequest } from '../shared/web-api.js'
-import { CHAT_KEPT_DAYS, HEARD_MS, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
-import { areWaiting, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
+import type { BoardResponse, ChatResponse, EndedResponse, PageEvent } from '../shared/web-api.js'
+import { CHAT_KEPT_DAYS, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
+import { named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
 import { throughDoor, type RemoteDoor, type Visitor } from './web-door.js'
 import { fileResponse, postRequest, uploadTo } from './web-files.js'
 import { homeBoardFor } from './dashboard.js'
@@ -24,11 +24,9 @@ import { RESPAWN_RE } from '../infra/recovery-selection.js'
 import { untilKilled } from './lifecycle/kill.js'
 import { recovering, reviveThreadForDelivery } from './recovery.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
-import { withTargetLock } from '../sessions/specialists.js'
 import { on } from '../infra/event-bus.js'
 import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { mainDownSince, restartMain, withMain } from './main-down.js'
-import { nowDate, nowMs } from '../shared/clock.js'
 import { chatOf, conversationOf, withRunPosts } from './web-chat.js'
 import { actOn, actRequest, cardLines, openCardsByThread } from './web-act.js'
 import { mergeAsks, mergeCards, prState } from './web-merge.js'
@@ -37,7 +35,8 @@ import { webSettings } from './web-settings.js'
 import { startRequest } from './spawn-models.js'
 import { decisionsOf } from './web-decisions.js'
 import { alertsFile, startAlerts } from './web-alerts.js'
-import { overtaken, sentOnce } from './web-sends.js'
+import { oncePerKey, UNHEARD, webSends } from './web-sends.js'
+import { openPages } from './web-streams.js'
 import { daemonPastOrphanGrace } from '../sessions/occupancy.js'
 import { ICON, MANIFEST, WORKER, withHydras } from '../web/build.js'
 import { panelOf, screenOf } from './web-panel.js'
@@ -52,9 +51,6 @@ const NOTE_CONVERSATIONS_MS = 10_000
 const TURN_END_MS = 2_000
 /** Far above any message a person types. */
 const MAX_BODY_BYTES = 1024 * 1024
-/** A page this many events behind is dropped: it reconnects and reads again. */
-const MAX_UNREAD_EVENTS = 500
-
 /**
  * Commands that need no session brought back: they act on the ended one, which they would then find running, or ask hydra itself. No
  * pattern that ordinary words match ("review my changes", "recover the file") is here: those are for the session.
@@ -113,7 +109,6 @@ export const liveDeps = {
   takes: (user: string): boolean => heardIn({ isDM: true, channelId: DEFAULT_SESSION_CHANNEL, parentChannelId: null }, user),
 }
 
-const UNHEARD = 'hydra is not taking messages: no web operator, or [gateways.web] is off'
 /** The writes taken while `[gateways.web]` is off: a restart, which may be what mends it, and the phone's alert address, which every open of the app sends. */
 const OPEN_WHILE_OFF: ReadonlySet<string> = new Set(['POST /api/settings/restart', 'POST /api/push'])
 
@@ -131,28 +126,16 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   // Only a device on the network can reach the others, so this Mac's own address shows this hydra alone.
   const served = { local: html, remote: withHydras(html, remote?.hydras ?? {}) }
   const markOf = (html: string) => /<meta name="hydra-page" content="(\w+)">/.exec(html)?.[1]
-  const streams = new Set<ReadableStreamDefaultController<string>>()
-  /** The device each stream goes to. A page holds one only while it is on screen (web/live.ts). */
-  const deviceOf = new WeakMap<ReadableStreamDefaultController<string>, string>()
-  /** When each device last made an `/api/` request with this hydra on its screen, ms; and those that show another hydra. */
-  const heard = new Map<string, number>(), behind = new Set<string>()
-  /** For a stream from another device: whether it may still be told anything. */
-  const stillAllowed = new WeakMap<ReadableStreamDefaultController<string>, () => boolean>()
+  const pages = openPages()
   // Only where a phone can come in. A file that cannot be read costs the alerts, not the page.
   let alerts: ReturnType<typeof startAlerts> | undefined
-  const lastHeard = (device: string) => heard.get(device) ?? 0
-  const onScreen = (device: string) => !behind.has(device) && nowMs() - lastHeard(device) < HEARD_MS && [...streams].some(s => deviceOf.get(s) === device)
-  try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine, pages: remote.pages, onScreen, lastHeard }) } catch (err) {
+  try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine, pages: remote.pages, onScreen: pages.onScreen, lastHeard: pages.lastHeard }) } catch (err) {
     process.stderr.write(`daemon: web: no alerts: ${err instanceof Error ? err.message : err}\n`)
   }
   const tell = (event: PageEvent): void => {
     // A session getting stuck changes the board with no page open (the dashboard's status check).
     if (event.type === 'board') void alerts?.look()
-    for (const s of streams) {
-      if (stillAllowed.get(s)?.() === false) { streams.delete(s); s.close(); continue }
-      s.enqueue(`data: ${JSON.stringify(event)}\n\n`)
-      if (s.desiredSize! <= 0) { streams.delete(s); s.close() }
-    }
+    pages.tell(event)
   }
   const unlisten = page.listen(tell)
   const settings = webSettings(remote?.hydras, remote?.machine ?? (async () => undefined))
@@ -164,7 +147,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     // Main going changes no board. Before the check for an open page: the phone's alert needs none.
     const down = deps.mainDownSince() !== undefined
     if (down !== mainDown) { mainDown = down; tell({ type: 'board' }) }
-    if (!streams.size) return turns.clear()
+    if (!pages.any()) return turns.clear()
     // A session that never connects stops being "starting" by the clock alone, which changes no board and so tells nobody.
     const now = deps.starting().join()
     if (now !== starting) { starting = now; tell({ type: 'board' }) }
@@ -174,40 +157,16 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const reread = ({ threadId }: { threadId: string }) => tell({ type: 'reread', thread: threadId })
   const subscribed = [on('main:bridge-registered', () => tell({ type: 'board' }), 'web: main is back'), on('session:bridge-registered', reread, 'web: a chat has its session'), on('session:death', reread, 'web: a chat lost its session'),
     on('session:marked-dead', ({ sessionId }) => { const threadId = boardThreads()[sessionId]; if (threadId) reread({ threadId }) }, 'web: a chat\'s session crashed')]
-  // The sends on their way, by chat and key, so a retry gets the same answer; `done` remembers those that went.
-  const done = sentOnce(deps.sentFile)
-  const sent = new Map<string, ReturnType<typeof deliver>>()
-  const acted = new Map<string, Promise<string | undefined>>()
-  // What the page sent, until a log holds it: a message waiting for a session, or taken by hydra as a command, is in none.
-  // ponytail: in memory, so a restart shows a queued one only once it is delivered.
-  const posted = new Map<string, Map<string, ChatMessage>>()
-  const pendingIn = (thread: string) => posted.get(thread) ?? posted.set(thread, new Map()).get(thread)!
-  /** Crashed session id → the session its first message brought back. Later messages for the crashed one go only there. */
-  const broughtBack = new Map<string, string>()
-  /** The page's key for each message it sent, by the message's id. */
-  const keys = new Map<string, string>()
+  const sends = webSends(page, deps)
   /** The one way a chat is put together: for the page, a session's `fetch_messages` and Decisions. */
-  const chatIn = (thread: string): ChatResponse => { const read = deps.chat(thread, pendingIn(thread)); return { ...read, messages: named(thread, read.messages) } }
+  const chatIn = (thread: string): ChatResponse => { const read = deps.chat(thread, sends.pending(thread)); return { ...read, messages: named(thread, read.messages) } }
   page.setChatReader(chatIn)
-  const spawns = new Map<string, ReturnType<typeof deps.spawn>>()
-
-  const events = (allowed?: () => boolean, device?: string): Response => {
-    let stream: ReadableStreamDefaultController<string>
-    return new Response(new ReadableStream<string>({
-      start(c) { stream = c; streams.add(c); if (allowed) stillAllowed.set(c, allowed); if (device) deviceOf.set(c, device); c.enqueue(': connected\n\n') },
-      cancel() { streams.delete(stream) },
-    }, new CountQueuingStrategy({ highWaterMark: MAX_UNREAD_EVENTS })), { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } })
-  }
+  const starts = oncePerKey<Awaited<ReturnType<typeof deps.spawn>>>(started => 'error' in started)
 
   async function answer(req: Request, { device, from, mayStay }: Visitor): Promise<Response> {
     const html = device === undefined ? served.local : served.remote
     const route = `${req.method} ${URL.parse(req.url)?.pathname ?? ''}`   // a bad port in the Host leaves no URL
-    if (device !== undefined) {
-      if (new URL(req.url).searchParams.has('behind')) behind.add(device)
-      else if (route === 'GET /api/here' || route === 'GET /api/events') behind.delete(device)
-      // The page itself is asked for before it can say which hydra it shows.
-      if (!behind.has(device) && route.includes(' /api/')) heard.set(device, nowMs())
-    }
+    if (device !== undefined) pages.noteAsked(device, req)
     if (route === 'GET /api/here') return Response.json({})
     // Only a file may be larger; a body that does not say its size is not read.
     if (req.method !== 'GET' && !uploadTo(req) && !(Number(req.headers.get('content-length') ?? NaN) <= MAX_BODY_BYTES)) return refuse(413, 'it is too long')
@@ -218,7 +177,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /icon.png') return new Response(Bun.file(ICON))
     if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' } })
     if (route === 'GET /api/board') return Response.json({ ...await deps.board(), page: markOf(html) })
-    if (route === 'GET /api/events') return events(mayStay, device)
+    if (route === 'GET /api/events') return pages.open({ device, mayStay })
     if (route === 'GET /api/push') return alerts ? Response.json({ key: alerts.publicKey }) : refuse(404, 'no alerts here')
     if (route === 'POST /api/push') {
       // The device's own address comes with the request, so only one from another device can ask.
@@ -249,11 +208,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       if (!body) return refuse(400, 'send {"key": "...", "topic": "..."}')
       const asked = startRequest(body.topic)
       if (typeof asked === 'string') return refuse(422, asked)
-      if (!spawns.has(body.key)) spawns.set(body.key, deps.spawn(asked.topic, page.operator(), asked.picked))
-      const started = await spawns.get(body.key)!
-      if (!('error' in started)) return Response.json(started)
-      spawns.delete(body.key)   // nothing started, so the same key may try again
-      return refuse(422, started.error)
+      const started = await starts(body.key, () => deps.spawn(asked.topic, page.operator(), asked.picked))
+      return 'error' in started ? refuse(422, started.error) : Response.json(started)
     }
     const beside = /^GET \/api\/chats\/([^/]+)\/(panel|screen)$/.exec(route)
     if (beside) {
@@ -280,15 +236,10 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (merges) { const pr = new URL(req.url).searchParams.get('pr'); return Response.json({ merges: pr === null ? await mergeCards(merges[1]!, { board: deps.board }) : await prState(pr) }) }
     const act = /^POST \/api\/chats\/([^/]+)\/act$/.exec(route)
     if (act) {
-      const thread = act[1]!, body = actRequest(await req.json().catch(() => undefined))
+      const body = actRequest(await req.json().catch(() => undefined))
       if (!body) return refuse(400, 'send {"key": "...", "act": {...}}')
-      const key = `act ${thread} ${body.key}`
-      let done = acted.get(key)
-      if (!done) acted.set(key, done = deps.act(thread, body.act, page.operator(), { board: deps.board, say }))
-      const why = await done
-      if (why === undefined) return Response.json({})
-      acted.delete(key)
-      return refuse(409, why)
+      const why = await sends.act(act[1]!, body.key, body.act)
+      return why === undefined ? Response.json({}) : refuse(409, why)
     }
     const chat = /^(GET|POST) \/api\/chats\/([^/]+)(\/messages)?$/.exec(route)
     if (!chat || (chat[1] === 'POST') !== !!chat[3]) return refuse(404, 'no such path')
@@ -296,59 +247,13 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (!deps.isThreadId(thread)) return refuse(404, `${thread} is not a chat`)
     if (chat[1] === 'GET') {
       const read = chatIn(thread)
-      return Response.json({ ...read, messages: read.messages.map(m => keys.has(m.id) ? { ...m, key: keys.get(m.id) } : m) })
+      return Response.json({ ...read, messages: read.messages.map(m => { const key = sends.keyOf(m.id); return key === undefined ? m : { ...m, key } }) })
     }
     const body = await postRequest(req)
     if (!body) return refuse(400, 'send {"key": "...", "text": "..."}, and "files" for any')
-    const key = `${thread} ${body.key}`
-    const before = done.get(key)
-    if (before) return Response.json({ id: before })
-    // Nothing is awaited between the read and the write, so two sends of one key cannot both pass.
-    let answer = sent.get(key)
-    if (!answer) {
-      // One at a time, so they go in order. Its own key: the revive takes the thread's lock.
-      answer = withTargetLock(`web-send ${thread}`, () => deliver(thread, body.key, body.text, body.files, body))
-      sent.set(key, answer)
-    }
-    const outcome = await answer
-    sent.delete(key)   // one that went is in `done`; any other may be tried again
-    if (outcome !== 'later' && 'id' in outcome) return Response.json(outcome)
+    const outcome = await sends.send(thread, body)
     if (outcome === 'later') return new Response('sessions are still coming back', { status: 503 })
-    return refuse(409, outcome.refused)
-  }
-
-  async function deliver(thread: string, key: string, text: string, ids: readonly string[], written: Pick<PostRequest, 'session' | 'asks' | 'after'>): Promise<{ id: string } | { refused: string } | 'later'> {
-    try {
-      const crashed = typeof written.session === 'object' ? written.session.crashed : undefined
-      const session = crashed === undefined ? written.session : broughtBack.get(crashed) ?? written.session
-      const stale = session || written.asks?.length
-        ? overtaken(await deps.board(), thread, { ...written, session }, deps, done.get(`${thread} ${written.after}`) !== undefined) : undefined
-      if (stale) return stale === 'later' ? stale : { refused: stale.why }
-      if (!areWaiting(ids)) return { refused: `a file is no longer here: it was sent already, or attached over ${CHAT_KEPT_DAYS} days ago` }
-      // Asked again here and before the post: the gateway may go off while this waits.
-      if (!deps.takes(page.operator())) return { refused: UNHEARD }
-      const refused = await deps.revive(thread, page.operator(), text)
-      if (refused !== undefined) return { refused }
-      const revived = registry.getByThread(thread)
-      if (crashed !== undefined && revived && revived !== crashed && !broughtBack.has(crashed)) broughtBack.set(crashed, revived)
-      if (!deps.takes(page.operator())) return { refused: UNHEARD }
-      const id = page.post(thread, text, key, ids)
-      // Before the next of this chat is checked, which may name it.
-      done.put(`${thread} ${key}`, id)
-      keys.set(id, key)
-      pendingIn(thread).set(id, { id, at: nowDate().toISOString(), from: { who: 'operator' }, text, files: [] })
-      return { id }
-    } catch (err) {
-      process.stderr.write(`web server: a message to ${thread} was not sent: ${err instanceof Error ? err.stack : err}\n`)
-      return { refused: err instanceof Error ? err.message : String(err) }
-    }
-  }
-
-  /** Says something in a chat as the operator, once a key: what a tapped act tells the session. */
-  async function say(thread: string, key: string, text: string): Promise<void> {
-    // Looked for inside the lock: two devices tapping at once tell it once.
-    const said = await withTargetLock(`web-send ${thread}`, async () => done.get(`${thread} ${key}`) ? { id: '' } : deliver(thread, key, text, [], {}))
-    if (said === 'later' || 'refused' in said) throw new Error(said === 'later' ? 'sessions are still coming back' : said.refused)
+    return 'id' in outcome ? Response.json(outcome) : refuse(409, outcome.refused)
   }
 
   const listen = (port: number, door: RemoteDoor | undefined) => Bun.serve({
