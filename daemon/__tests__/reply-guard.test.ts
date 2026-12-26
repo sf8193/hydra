@@ -609,7 +609,7 @@ describe('escalateWithCapture', () => {
   })
 
   // Guards: an answer a web page can't read from any log being sent to it as "read again", so it is never shown.
-  test.each([['claude', { author: 'in-log' }], ['codex', undefined]] as const)('a relayed %s answer is marked in-log only where hydra reads that engine\'s chats', async (engine, marked) => {
+  test.each([['claude', { author: 'in-log' }], ['codex', { author: 'in-log' }], ['omp', undefined]] as const)('a relayed %s answer is marked in-log only where hydra reads that engine\'s chats', async (engine, marked) => {
     codexSession('sess-1', 'cedar', 'claude-abc')
     testSessions.get('sess-1')!.engine = engine
     fakeBridge('sess-1')
