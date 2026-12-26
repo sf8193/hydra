@@ -6,9 +6,10 @@ import { aside, checked, command, embedsChecked, nameAt, rowsOf, slackText, tab,
 describe('fuzz: random forests on the Slack tab', () => {
   const STATUSES = ['working', 'idle', 'needs_you', 'login_required', 'working', 'idle'] as const
   const seeded = (seed: number) => () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296
-  test('600 forests of up to 160 sessions: under the cap, every session once (row, idle line or count), every one in trouble named, every need listed or counted', () => {
+  test('416 forests of up to 160 sessions: under the cap, every session once (row, idle line or count), every one in trouble named, every need listed or counted', () => {
     const t = { boards: 0, sessions: 0, trouble: 0, folded: 0, needs: 0, over: 0 }
-    for (let seed = 1; seed <= 600; seed++) {
+    // Fixed seeds 1..416 (6 breaks tested; worst caught at seed 104, 4× = 416).
+    for (let seed = 1; seed <= 416; seed++) {
       const rnd = seeded(seed)
       const n = 1 + Math.floor(rnd() * 160)
       const rows: Row[] = []

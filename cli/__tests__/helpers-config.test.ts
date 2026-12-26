@@ -380,6 +380,30 @@ describe('pickSocket: which daemon a command talks to', () => {
     expect(() => pickSocket({ ...both, web: '/w.sock' }, undefined, undefined)).toThrow('multiple daemons found')
   })
 
+  // Guards: a scheduled `hydra deliver` or a `hydra kill` reaching the web hydra while the one it is meant for restarts.
+  test('a web daemon does not stand in for another that is down', () => {
+    const web = { web: '/w.sock' }
+    for (const v of [undefined, 'discord']) expect(() => pickSocket(web, undefined, v, ['discord', 'web'])).toThrow('no discord daemon is running, only web')
+    expect(pickSocket(web, 'web', undefined, ['discord', 'web'])).toBe('/w.sock')
+    expect(pickSocket(web, undefined, 'web', ['discord', 'web'])).toBe('/w.sock')
+    expect(pickSocket(web, undefined, undefined, ['web'])).toBe('/w.sock')
+    expect(pickSocket({ slack: '/s.sock' }, undefined, undefined, ['discord', 'slack'])).toBe('/s.sock')
+  })
+
+  // Guards: the command's side only, looking for the other daemon's trace under another name or in another folder.
+  test('`hydra list` finds the trace a daemon leaves', () => {
+    const home = mkdtempSync('/tmp/hydra-h-')   // short: a socket's path has a limit
+    const at = (platform: string) => platformStateDir(platform).replace(homedir(), home)
+    try {
+      for (const p of ['discord', 'web']) mkdirSync(at(p), { recursive: true })
+      Bun.spawnSync(['python3', '-c', 'import socket; socket.socket(socket.AF_UNIX).bind("daemon.sock")'], { cwd: at('web') })
+      const list = () => Bun.spawnSync([process.execPath, join(import.meta.dir, '..', 'hydra.ts'), 'list'], { cwd: home, env: { HOME: home, PATH: process.env.PATH! } }).stderr.toString()
+      expect(list()).toContain('ECONNREFUSED')   // only the folder: it tries web's
+      writeFileSync(join(at('discord'), 'daemon.alive'), '1')
+      expect(list()).toContain('no discord daemon is running, only web')
+    } finally { rmSync(home, { recursive: true, force: true }) }
+  })
+
   test('CHAT_PLATFORM naming no running daemon, or not a platform, is refused', () => {
     expect(() => pickSocket({ ...both, extra: '/e.sock' }, undefined, 'discord')).not.toThrow()
     expect(() => pickSocket({ slack: '/s.sock', other: '/o.sock' }, undefined, 'discord')).toThrow('daemon "discord" not found\ndiscovered: slack, other')

@@ -97,8 +97,8 @@ async function outlivesBlock(clientPingTimeoutMS: number, blockMs: number): Prom
   }
 }
 
-describe('Socket Mode keepalive: what a held loop does to the socket (1/20th of real time)', () => {
-  const scaled = (ms: number) => ms / 20
+describe('Socket Mode keepalive: what a held loop does to the socket (1/40th of real time)', () => {
+  const scaled = (ms: number) => ms / 40
 
   test('a 7 s block drops the socket at the SDK default of 5 s, and not at the headroom', async () => {
     expect(7_000).toBeLessThan(SLACK_SOCKET_SAFE_BLOCK_MS) // inside it, with room for timer jitter
