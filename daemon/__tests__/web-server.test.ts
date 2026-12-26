@@ -1,6 +1,6 @@
 // The server behind the web page, over real HTTP on a free port.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { executeTool } from '../../app/bridge-dispatch.js'
@@ -12,9 +12,9 @@ import * as lifecycle from '../../app/session-lifecycle.js'
 import { filesOf } from '../../infra/web-files.js'
 import { webSends } from '../../app/web-sends.js'
 import { buildPage } from '../../web/build.js'
-import { liveDeps, startWebServer, TURN_END_MS, withRealButtons } from '../../app/web-server.js'
+import { compressed, liveDeps, startWebServer, TURN_END_MS, withRealButtons } from '../../app/web-server.js'
 import { liveSettings } from '../../app/web-settings.js'
-import { boardThreads, endedTurns, sessionsOf, ownThreads, startingSessions, taskOf } from '../../app/web-sessions.js'
+import { boardThreads, endedTurns, grownLogs, GROWN_EVERY_MS, sessionsOf, ownThreads, startingSessions, taskOf } from '../../app/web-sessions.js'
 import { claudeConfigDir } from '../../shared/constants.js'
 import { onYouOf } from '../../shared/home-board.js'
 import { mainTmux } from '../../sessions/main.js'
@@ -51,6 +51,7 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     forkFrom: async () => ({ error: 'not asked' }),
     act: async () => undefined,
     endedTurns: () => [],
+    grownLogs: () => [],
     alertsFile: '/unused',
     sentFile: '/unused',
     settled: () => true,
@@ -634,4 +635,41 @@ test('names a tab icon in its HTML and serves it', async () => {
   const { base } = serve()
   const icon = await fetch(`${base}/favicon.png`)
   expect([(await buildPage()).includes('<link rel="icon" href="/favicon.png">'), icon.headers.get('content-type')]).toEqual([true, 'image/png'])
+})
+
+// Guards: a step that shows only at the next 15 s read, or a busy log making the page read without pause.
+test('a chat is told to read again when its log grows, but not over and over', () => {
+  const dir = join(claudeConfigDir(), 'sessions'), file = join(dir, 'web-grow.json')
+  const logs = join(claudeConfigDir(), 'projects', 'web-grow'), log = join(logs, 'grow.jsonl')
+  mkdirSync(dir, { recursive: true })
+  mkdirSync(logs, { recursive: true })
+  writeFileSync(file, JSON.stringify({ sessionId: 'grow', status: 'busy', statusUpdatedAt: 1, pid: process.pid, tmux: `${mainTmux()}:@1.%1` }))
+  const seen = new Map<string, { bytes: number; told: number }>()
+  try {
+    writeFileSync(log, 'a\n')
+    expect(grownLogs(seen)).toEqual([])
+    expect(grownLogs(seen)).toEqual([])
+    appendFileSync(log, 'b\n')
+    expect(grownLogs(seen)).toEqual([DEFAULT_SESSION_CHANNEL])
+    appendFileSync(log, 'c\n')
+    expect(grownLogs(seen)).toEqual([])
+    // Once the time is past, what grew meanwhile is told.
+    seen.get('main')!.told -= GROWN_EVERY_MS
+    expect(grownLogs(seen)).toEqual([DEFAULT_SESSION_CHANNEL])
+  } finally { rmSync(file, { force: true }); rmSync(logs, { recursive: true, force: true }) }
+})
+
+// Guards: an event stream held back by compression, a file changed on its way down, or a browser that can't unzip being sent gzip.
+test('only the page and JSON answers are compressed, for a browser that takes it', async () => {
+  const big = 'x'.repeat(5000), takes = new Request('http://h/', { headers: { 'accept-encoding': 'gzip, br' } })
+  const json = await compressed(takes, Response.json({ big }, { status: 409 }))
+  expect([json.status, json.headers.get('content-encoding')]).toEqual([409, 'gzip'])
+  const bytes = new Uint8Array(await json.arrayBuffer())
+  expect(bytes.length).toBeLessThan(200)
+  expect(JSON.parse(new TextDecoder().decode(Bun.gunzipSync(bytes)))).toEqual({ big })
+  for (const [req, res] of [
+    [new Request('http://h/'), Response.json({ big })],
+    [takes, new Response(big, { headers: { 'content-type': 'text/event-stream' } })],
+    [takes, new Response(big, { headers: { 'content-type': 'application/json', 'content-disposition': 'attachment' } })],
+  ] as const) expect((await compressed(req, res)).headers.get('content-encoding')).toBeNull()
 })

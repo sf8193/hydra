@@ -9,6 +9,7 @@ import { occupied } from '../sessions/occupancy.js'
 import { heldFor } from '../sessions/relaunch-hold.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { operatorIds } from '../sessions/access.js'
+import { nowMs } from '../shared/clock.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import { mainTmux } from '../sessions/main.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
@@ -82,17 +83,37 @@ export function noteConversations(): void {
   for (const s of registry.values()) conversations(s.sessionId, s.engine, s.claudeSessionId, s.tmuxName)
 }
 
+/** Main and every session hydra runs, each with the chat it talks in. */
+const running = () => [
+  { key: 'main', engine: 'claude' as const, tmuxName: mainTmux(), thread: DEFAULT_SESSION_CHANNEL, claudeSessionId: undefined, codexThreadId: undefined, codexHomeName: undefined },
+  ...[...registry.values()].map(s => ({ key: s.sessionId, engine: s.engine, tmuxName: s.tmuxName, thread: routeThreadId(s) ?? s.threadId, claudeSessionId: s.claudeSessionId, codexThreadId: s.codexThreadId, codexHomeName: s.codexHomeName })),
+]
+
+/** A chat is told of its log's growth at most this often. */
+export const GROWN_EVERY_MS = 5_000
+
+/**
+ * The chats whose session's log has grown since they were last told, so a page reads again and shows the step it is on. The first sight of a
+ * session only notes the size.
+ */
+export function grownLogs(seen: Map<string, { bytes: number; told: number }>): string[] {
+  const now = nowMs()
+  return running().flatMap(({ key, engine, thread, ...record }) => {
+    const bytes = resolveEngine(engine).logBytes?.({ sessionId: key, ...record })
+    const was = seen.get(key)
+    if (bytes === undefined || bytes === was?.bytes || (was && now - was.told < GROWN_EVERY_MS)) return []
+    seen.set(key, { bytes, told: was ? now : 0 })
+    return was ? [thread] : []
+  })
+}
+
 /**
  * The chats whose session has ended a turn since the last call with this `seen`. The first sight of a session only notes where it is, a first turn
  * still under way too, so that turn's end is told. A turn's
  * last words are in its log and in no send, so a page has to read again to have them.
  */
 export function endedTurns(seen: Map<string, number>): string[] {
-  const running = [
-    { key: 'main', engine: 'claude' as const, tmuxName: mainTmux(), thread: DEFAULT_SESSION_CHANNEL },
-    ...[...registry.values()].map(s => ({ key: s.sessionId, engine: s.engine, tmuxName: s.tmuxName, thread: routeThreadId(s) ?? s.threadId })),
-  ]
-  return running.flatMap(({ key, engine, tmuxName, thread }) => {
+  return running().flatMap(({ key, engine, tmuxName, thread }) => {
     const at = resolveEngine(engine).turnEndedAt?.({ tmuxName, sessionId: key })
     const before = seen.get(key)
     if (at === undefined) {

@@ -48,7 +48,7 @@ import { panelOf, screenOf } from './web-panel.js'
 import { interruptTurn, workingIn } from './web-interrupt.js'
 import { keysRequest, typeKeys } from './session-keys.js'
 import { forkFrom } from './web-fork.js'
-import { boardThreads, chatState, crashedSessions, endedTurns, noteConversations, ownThreads, runningChats, sessionsOf, startingSessions, taskOf, withInFlight } from './web-sessions.js'
+import { boardThreads, chatState, crashedSessions, endedTurns, grownLogs, noteConversations, ownThreads, runningChats, sessionsOf, startingSessions, taskOf, withInFlight } from './web-sessions.js'
 
 /** The most sessions the board reads; the rest are counted. */
 const BOARD_SESSIONS = 60
@@ -72,6 +72,7 @@ export const withRealButtons = (board: HomeBoard): HomeBoard => {
 
 export const liveDeps = {
   endedTurns,
+  grownLogs,
   alertsFile: alertsFile(STATE_DIR),
   sentFile: join(STATE_DIR, 'web-sent.json'),
   settled: () => daemonPastOrphanGrace() && !recovering(),
@@ -124,6 +125,21 @@ export const liveDeps = {
 /** The writes taken while `[gateways.web]` is off: a restart, which may be what mends it, the phone's alert address, which every open of the app sends, and a spoken answer, which says so aloud. */
 const OPEN_WHILE_OFF: ReadonlySet<string> = new Set(['POST /api/settings/restart', 'POST /api/push', 'POST /api/brief/answer', 'POST /api/brief/tell'])
 
+/** Smaller than this is not worth it. */
+const COMPRESS_FROM_BYTES = 1024
+
+/** The page and the JSON answers, gzipped for a browser that takes it: a phone reads a busy chat many times a minute. Never the event
+ * stream, which would be held back, nor a file. */
+export async function compressed(req: Request, res: Response): Promise<Response> {
+  if (!/^(application\/json|text\/html)/.test(res.headers.get('content-type') ?? '') || res.headers.has('content-disposition') || !/\bgzip\b/.test(req.headers.get('accept-encoding') ?? '')) return res
+  const body = new Uint8Array(await res.arrayBuffer())
+  const headers = new Headers(res.headers)
+  headers.append('vary', 'accept-encoding')
+  if (body.length < COMPRESS_FROM_BYTES) return new Response(body, { status: res.status, headers })
+  headers.set('content-encoding', 'gzip')
+  return new Response(Bun.gzipSync(body), { status: res.status, headers })
+}
+
 const refuse = (status: number, error: string): Response => Response.json({ error }, { status })
 
 /** The strings at `names` in a JSON body, each non-blank; undefined when the body is anything else. */
@@ -155,17 +171,17 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const settings = webSettings(remote?.hydras, remote?.machine ?? (async () => undefined))
   pruneWebFiles()
   const noting = setInterval(noteConversations, NOTE_CONVERSATIONS_MS)
-  const turns = new Map<string, number>()
+  const turns = new Map<string, number>(), logs = new Map<string, { bytes: number; told: number }>()
   let starting = '', mainDown = false
   const watching = setInterval(() => {
     // Main going changes no board. Before the check for an open page: the phone's alert needs none.
     const down = deps.mainDownSince() !== undefined
     if (down !== mainDown) { mainDown = down; tell({ type: 'board' }) }
-    if (!pages.any()) return turns.clear()
+    if (!pages.any()) { turns.clear(); logs.clear(); return }
     // A session that never connects stops being "starting" by the clock alone, which changes no board and so tells nobody.
     const now = deps.starting().join()
     if (now !== starting) { starting = now; tell({ type: 'board' }) }
-    for (const thread of deps.endedTurns(turns)) tell({ type: 'reread', thread })
+    for (const thread of new Set([...deps.endedTurns(turns), ...deps.grownLogs(logs)])) tell({ type: 'reread', thread })
   }, TURN_END_MS)
   // A session that came or went changes what its chat says of itself.
   const reread = ({ threadId }: { threadId: string }) => tell({ type: 'reread', thread: threadId })
@@ -314,7 +330,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     fetch(req, server) {
       // An event stream is quiet for as long as nothing happens.
       server.timeout(req, 0)
-      return throughDoor(req, door, who => answer(req, who))
+      return throughDoor(req, door, who => answer(req, who)).then(res => compressed(req, res))
     },
   })
   const server = listen(port, undefined)

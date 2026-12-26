@@ -48,6 +48,49 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     }
   }, 20_000)
 
+  // Guards: a read while the session works, now as often as every few seconds, shutting an opened list, dropping selected text or moving the
+  // reader; and a list shut because the new read splits the work differently, under another id.
+  test('keeps an opened list, the selection and the reader\'s place through a re-read', async () => {
+    const steps = `document.querySelectorAll('.msgs details li').length`
+    /** Reads again with one more step, and waits until it is drawn. */
+    const step = async (as = '') => {
+      const was = await js(steps)
+      await make(`work?thread=web-otter&running${as}`)
+      await until(`${steps} > ${was}`)
+      await drawn()
+    }
+    await step()
+    await js(`(() => { document.querySelector('.msgs details').open = true; ${log}.scrollTop = 0; getSelection().selectAllChildren(document.querySelector('.msgs .m.session .tx')) })()`)
+    await drawn()
+    const state = () => js(`[document.querySelector('.msgs details').open, getSelection().toString(), ${log}.scrollTop]`)
+    const before = await state()
+    expect(before[1].length).toBeGreaterThan(0)
+    await step()
+    expect(await state()).toEqual(before)
+    await step('&as=w0')
+    expect(await js(`document.querySelector('.msgs details').open`)).toBe(true)
+    await js(`document.querySelector('.msgs details').open = false; getSelection().removeAllRanges(); ${log}.scrollTop = ${log}.scrollHeight`)
+  }, 20_000)
+
+  // Guards: a chat that reads more slowly than hydra says it grew never showing anything new, each answer thrown away for the next.
+  test('waits for a slow read, then reads once more', async () => {
+    await js(`(() => { const real = window.fetch; window.reads = { out: 0, back: 0 }; window.fetch = (url, how) => {
+      if (!String(url).endsWith('/api/chats/web-otter')) return real(url, how)
+      reads.out++
+      return real(url, how).finally(() => reads.back++)
+    } })()`)
+    await make('hold')
+    try {
+      for (let i = 0; i < 4; i++) await make('work?thread=web-otter')
+      // Events come in order, so with this one drawn the page has heard all four.
+      await make('reply?text=heard+them')
+      await until(`${log}.textContent.includes('heard them')`)
+    } finally { await make('release') }
+    await until(`reads.back === 2`)
+    await drawn()
+    expect(await js(`reads.out`)).toBe(2)
+  }, 20_000)
+
   // Guards: a new message yanking someone who is reading further up.
   test('does not move a reader who scrolled up, and offers the new messages', async () => {
     await js(`${log}.scrollTop = 0`)
@@ -217,7 +260,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await click('.peek .btn', 'Restart')
     await until(`document.querySelector('.peek').textContent.includes('Restarting')`)
     // A board read while it starts must not take the word away: the answer does.
-    await make('reread?thread=web-otter')
+    await make('work?thread=web-otter&running')
     await fetch(`${h.fake.url}/_fake/board`, { method: 'POST' })
     await Bun.sleep(150)
     expect(await js(`document.querySelector('.peek').textContent.includes('Restarting')`)).toBe(true)

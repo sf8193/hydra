@@ -19,6 +19,11 @@ export function projectDirNames(): string[] {
 // an unvalidated cast — so `..` would otherwise resolve out of the root.
 const SESSION_ID_SHAPE = /^[A-Za-z0-9_-]{1,128}$/
 
+/** A file's size; undefined when there is no file to look at. */
+export function bytesOf(path: string | undefined): number | undefined {
+  try { return path === undefined ? undefined : statSync(path).size } catch { return undefined }
+}
+
 export function transcriptPathFor(claudeSessionId: string | undefined): string | undefined {
   if (!claudeSessionId || !SESSION_ID_SHAPE.test(claudeSessionId)) return undefined
   const root = projectsRoot()
