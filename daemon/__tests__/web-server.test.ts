@@ -478,24 +478,27 @@ test('Decisions shows an answer the page sent before any log holds it', async ()
 
 // Guards: a write that forgets to ask, so hydra acts for the page while the web gateway is off.
 test('with the web gateway off every write is refused but a restart and the phone\'s alert address', async () => {
-  const { post } = serve(undefined, true)
+  const { base, post } = serve(undefined, true)
   const said = async (path: string) => ((await (await post(path, {})).json()) as { error: string }).error
   const chat = `/api/chats/${thread}`
   for (const path of ['/api/sessions', '/api/sessions/s1/fix', `${chat}/messages`, `${chat}/act`, `${chat}/keys`, '/api/push/test', '/api/settings/model', '/api/settings/computers', '/api/anything-new'])
     expect([path, await said(path)]).toEqual([path, 'hydra is not taking messages: no web operator, or [gateways.web] is off'])
+  const upload = await fetch(`${base}${chat}/files?name=a.txt`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: 'x' })
+  // Reading goes on.
+  expect([upload.status, (await fetch(`${base}${chat}`)).status]).toEqual([409, 200])
   // This door's own answer, not the gateway's.
   expect(await said('/api/push')).toBe('alerts are turned on from the phone')
   const refusal = spyOn(liveSettings, 'refusal').mockReturnValue('hydra.toml does not load' as never), restart = spyOn(liveSettings, 'restart').mockImplementation(() => {})
   try { expect(await said('/api/settings/restart')).toBe('hydra.toml does not load') } finally { refusal.mockRestore(); restart.mockRestore() }
 })
 
-// Guards: a message that was let in and then waited (for its session, or behind another) going out after the gateway was turned off.
-test('a message still waiting when the web gateway is turned off does not go', async () => {
+// Guards: a message that was let in and then waited going out after the gateway was turned off, or bringing its session back for nothing.
+test.each([['behind another', 1, 0], ['for its session', 2, 1]])('a message still waiting %s when the web gateway is turned off does not go', async (_, asked, revived) => {
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] }), heard: string[] = []
   web.onMessage(async msg => { heard.push(msg.content) })
-  let on = true
-  const server = startWebServer(web.page, 0, '', { ...liveDeps, takes: () => on, isThreadId: () => true, revive: async () => { on = false; return undefined } })
+  let left = asked, revives = 0
+  const server = startWebServer(web.page, 0, '', { ...liveDeps, takes: () => left-- > 0, isThreadId: () => true, revive: async () => { revives++; return undefined } })
   stops.push(server.stop)
   const res = await fetch(`http://127.0.0.1:${server.port}/api/chats/${thread}/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: 'k', text: 'too late' }) })
-  expect([res.status, heard]).toEqual([409, []])
+  expect([res.status, heard, revives]).toEqual([409, [], revived])
 })

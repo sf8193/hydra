@@ -411,6 +411,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
 
   async function deliver(thread: string, key: string, text: string, ids: readonly string[], written: Pick<PostRequest, 'session' | 'asks' | 'after'>): Promise<{ id: string } | { refused: string } | 'later'> {
     try {
+      // Asked again since it was let in, here and before the post: it may have waited behind another, or for its session.
+      if (!deps.takes(thread, page.operator())) return { refused: UNHEARD }
       const crashed = typeof written.session === 'object' ? written.session.crashed : undefined
       const session = crashed === undefined ? written.session : broughtBack.get(crashed) ?? written.session
       const stale = session || written.asks?.length
@@ -419,10 +421,9 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       if (!areWaiting(ids)) return { refused: `a file is no longer here: it was sent already, or attached over ${KEEP_DAYS} days ago` }
       const refused = await deps.revive(thread, page.operator(), text)
       if (refused !== undefined) return { refused }
-      // Again: it may have waited, for the session or behind another, since it was let in.
-      if (!deps.takes(thread, page.operator())) return { refused: UNHEARD }
       const revived = registry.getByThread(thread)
       if (crashed !== undefined && revived && revived !== crashed && !broughtBack.has(crashed)) broughtBack.set(crashed, revived)
+      if (!deps.takes(thread, page.operator())) return { refused: UNHEARD }
       const id = page.post(thread, text, key, ids)
       // Before the next of this chat is checked, which may name it.
       done.put(`${thread} ${key}`, id)
