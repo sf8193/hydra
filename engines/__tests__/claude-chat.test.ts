@@ -131,3 +131,12 @@ it('an API error belongs to the chat whose turn it ended', () => {
   expect(read(asked('other'), failed).stopped).toBeUndefined()
   expect(read(asked('9'), failed).stopped).toBeDefined()
 })
+
+// Guards: an old error dated onto a later turn that left no line of its own.
+it('a new message or an interrupt drops the error before it', () => {
+  const failed = JSON.stringify({ type: 'assistant', uuid: 'e', timestamp: AT, isApiErrorMessage: true, message: { content: [{ type: 'text', text: 'API Error' }] } })
+  const interrupted = JSON.stringify({ type: 'user', uuid: 'i', timestamp: AT, message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } })
+  expect(read(idle(operator, 'go'), failed).stopped).toBeDefined()
+  expect(read(idle(operator, 'go'), failed, idle(operator, 'try again')).stopped).toBeUndefined()
+  expect(read(idle(operator, 'go'), failed, interrupted).stopped).toBeUndefined()
+})

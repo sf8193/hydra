@@ -189,6 +189,10 @@ test('a chat says which history it cannot show, and how its sessions ended', () 
   // Guards: an interrupted or unanswered turn left saying it works, because only its engine knows it ended.
   const ended = chatOf(thread, [record('a', 'codex')], () => ({ chat: () => null, turnEndedAt: () => at(5) }))
   expect(ended.stopped).toEqual({ at: new Date(at(5)).toISOString() })
+  // Guards: main's chat asked about a terminal session named `main`, which does not exist.
+  let asked = ''
+  chatOf(thread, [{ ...record('main'), main: true }], () => ({ chat: () => null, turnEndedAt: s => { asked = s.tmuxName; return undefined } }))
+  expect(asked).toBe(mainTmux())
 })
 
 test('the operator\'s DM alert and a relayed answer show up live', async () => {

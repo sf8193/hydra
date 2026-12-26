@@ -6,7 +6,7 @@
 
 import type { SessionInfo, SpawnOpts } from '../sessions/registry.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
-import type { Activity, ChatResponse } from '../shared/web-api.js'
+import type { Activity, ChatResponse, StopError } from '../shared/web-api.js'
 import type { LaunchPolicy, RestrictedPolicy } from '../shared/launch-policy.js'
 import type { HostName, SessionLiveness } from '../shared/host-protocol.js'
 import type { EngineName } from '../shared/engines/index.js'
@@ -269,10 +269,9 @@ export type ForkPlan = NonNullable<SpawnOpts['forkFrom']>
 // ---------------------------------------------------------------------------
 
 /** What one session said and was told in its chat. `edits` and `deletes` may name an earlier session's messages. */
-export type SessionChat = { messages: ChatMessage[]; edits: { id: string; text: string }[]; deletes: string[]; activity?: Activity[]; said?: SaidProgress[]; /** The engine's own word that its last turn is over, however it ended. */ stopped?: Stopped }
+export type SessionChat = { messages: ChatMessage[]; edits: { id: string; text: string }[]; deletes: string[]; activity?: Activity[]; said?: SaidProgress[]; /** The engine's own word that its last turn is over, however it ended. */ stopped?: ChatResponse['stopped'] }
 /** What a session said, at `at` (ms), it was on, in the progress a reply or set_progress carried and hydra took. */
 export type SaidProgress = { at: number; doing: string }
-export type Stopped = NonNullable<ChatResponse['stopped']>
 
 export interface EngineAdapter {
   readonly provider: ProviderId
@@ -336,8 +335,8 @@ export interface EngineAdapter {
   chat?(record: Pick<SessionInfo, 'sessionId' | 'claudeSessionId' | 'codexThreadId' | 'codexHomeName' | 'tmuxName'> & { main?: true }, chatId: string): SessionChat | null
   /** The record's field that names a conversation, for an engine whose is not `claudeSessionId`. */
   readonly conversationField?: 'codexThreadId'
-  /** Its last turn is over, by the engine's own word. Absent when only the chat's log can say, or nothing can. */
-  stopped?(info: Pick<SessionInfo, 'sessionId'>): Stopped | undefined
+  /** The error its last turn ended on, by the engine's own word. Absent when only the chat's log can say, or nothing can. */
+  stopError?(info: Pick<SessionInfo, 'sessionId'>): StopError | undefined
   /** The id of the conversation a running session is in now, which a /clear changes. */
   conversationNow?(info: Pick<SessionInfo, 'tmuxName'>): string | undefined
   /** When a running session's last turn ended, while it is not in another; a change means a turn ended. */

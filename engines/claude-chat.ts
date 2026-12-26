@@ -123,8 +123,11 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
     const sent = delivery(line)
     const got = received(line, sent)
     const at = line.timestamp ?? ''
-    if (got?.chat === chat) work.cut(at)
-    if (line.type === 'user' && textOf(line.message?.content).startsWith('[Request interrupted')) { work.end(); newTurn(); continue }
+    if (got?.chat === chat) { work.cut(at); delete out.stopped }
+    if (line.type === 'user' && textOf(line.message?.content).startsWith('[Request interrupted')) {
+      if (work.here()) delete out.stopped
+      work.end(); newTurn(); continue
+    }
     // A delivery or a typed prompt starts a turn. Every other prompt line (a wake-up, a nudge, a task's notice, a compaction) goes on
     // with the turn before it, in its chat. Either way the wait before the line is not work, though the log never ended a turn.
     const chatId = sent?.meta.chat_id

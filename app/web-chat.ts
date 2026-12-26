@@ -1,6 +1,7 @@
 // A web chat as the page reads it, put together when asked: each session the thread has had is read by its engine, and how each one
 // ended is added from the thread's history.
 
+import { mainTmux } from '../sessions/main.js'
 import type { runPosts } from './protocol/run-posts.js'
 import { wordsOf } from '../shared/relayed.js'
 import type { EngineAdapter, SaidProgress, SessionChat } from '../engines/engine-adapter.js'
@@ -73,7 +74,8 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
       else if (!r.visitor && (!engine.chat || r.endedAt != null || r.past)) notice(`unread-${r.sessionId}-${conversationOf(r)}`, r.startedAt, engine.chat ? `${r.past ? 'part of ' : ''}the history of ${r.tmuxName} is gone` : `the history of ${r.tmuxName} can't be shown: hydra can't read ${r.engine} chats`)
       // Only the word of a session that is in the chat now: its engine's on when the turn ended, and its chat's on why.
       if (!r.visitor && here(r)) {
-        const ended = engine.turnEndedAt?.(r)
+        // Main's record is named `main`; its terminal is not.
+        const ended = engine.turnEndedAt?.(r.main ? { ...r, tmuxName: mainTmux() } : r)
         const at = [ended === undefined ? '' : new Date(ended).toISOString(), chat?.stopped?.at ?? ''].sort()[1]!
         if (at && at >= (stopped?.at ?? '')) stopped = { ...chat?.stopped, at }
       }

@@ -1,5 +1,7 @@
 // What the page knows of a chat, and how an event or a fresh read changes it. Pure.
 
+import { nowMs } from '../shared/clock.js'
+import { stillOut } from '../shared/stop-error.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { Act, Activity, ChatResponse, PageEvent, WrittenTo } from '../shared/web-api.js'
 
@@ -72,6 +74,7 @@ export function whyStopped(chat: Chat | undefined, sending: Outgoing[], name: st
   const asked = said.findLastIndex(e => e.from.who === 'operator')
   if (said.some(e => (e.from.who === 'operator' || e.from.who === 'session') && newer(e))) return undefined
   const why = 'words' in error ? `${name} stopped on an error: ${error.words}`
+    : !stillOut(error, nowMs()) ? `${name} ran out of ${error.usageOf} usage.`
     : `${name} is out of ${error.usageOf} usage${error.resetsAt ? ` until ${new Date(error.resetsAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}.`
   const unanswered = asked >= 0 && !said.slice(asked + 1).some(e => e.from.who === 'session')
   return unanswered ? `${why.replace(/([^.!?…])$/, '$1.')} Your message was not answered.` : why

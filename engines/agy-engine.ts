@@ -13,7 +13,8 @@ import type {
   EngineAdapter, LaunchInput, LaunchResult, DeliveryResult, Notification, StopResult,
   ContextUsage, RecoveryPlan, RecoverySource, Turn,
 } from './engine-adapter.js'
-import { withoutIntents, type Stopped } from './engine-adapter.js'
+import { withoutIntents } from './engine-adapter.js'
+import type { StopError } from '../shared/web-api.js'
 import type { BlockingState } from './engine-adapter.js'
 import type { SessionLiveness } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
@@ -64,15 +65,17 @@ export class AgyEngine implements EngineAdapter {
     const chat = state ? readAgyChat(state.transcriptPath, state.conversationId, chatId) : null
     // Not the transcript's word: a turn that dies on an error leaves nothing there.
     if (!chat) return chat
-    const stopped = this.stopped(record)
-    return stopped ? { ...chat, stopped } : chat
+    const at = this.turnEndedAt(record)
+    if (!at) return chat
+    const error = this.stopError(record)
+    return { ...chat, stopped: { at: new Date(at).toISOString(), ...(error && { error }) } }
   }
 
-  stopped(info: Pick<SessionInfo, 'sessionId'>): Stopped | undefined {
+  stopError(info: Pick<SessionInfo, 'sessionId'>): StopError | undefined {
     const at = this.turnEndedAt(info)
     if (!at) return undefined
     const error = agyState(info.sessionId)?.error
-    return { at: new Date(at).toISOString(), ...(error && { error: agyError(error, at) }) }
+    return error ? agyError(error, at) : undefined
   }
 
   turnEndedAt(info: Pick<SessionInfo, 'sessionId'>): number | undefined {

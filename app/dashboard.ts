@@ -2,6 +2,7 @@
  * Dashboard — the Home board: auto-updating in Slack's App Home tab, and on demand where a gateway offers it (Discord's `/action_items`).
  */
 
+import { stillOut } from '../shared/stop-error.js'
 import { STATE_DIR, gateway, PLATFORM } from '../infra/config.js'
 import { boardOverview, type BuilderTurn, carriedText, itemMark, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, needMark, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, waitStatusText, type BoardDecision, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type OwnItem, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
 import { filterBoardWho, holdersOf } from '../shared/home-who.js'
@@ -88,8 +89,8 @@ type SessionRow = {
 type Probe = (s: SessionInfo, waitsOnOperator: boolean) => Promise<{ status: HomeStatus; actionable: boolean; oauthUrl: string | null }>
 
 function outOfUsage(s: SessionInfo): boolean {
-  const error = s.adapter?.stopped?.(s)?.error
-  return !!error && 'usageOf' in error && !(error.resetsAt && Date.parse(error.resetsAt) <= nowMs())
+  const error = s.adapter?.stopError?.(s)
+  return !!error && 'usageOf' in error && stillOut(error, nowMs())
 }
 
 const sessionStatus: Probe = async (s, waitsOnOperator) => {
