@@ -26,6 +26,7 @@ import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { mainDownSince, restartMain, withMain } from './main-down.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
+import { decisionsOf } from './web-decisions.js'
 import { startAlerts } from './web-alerts.js'
 import { ICON, MANIFEST } from '../web/build.js'
 import { panelOf, screenOf } from './web-panel.js'
@@ -76,6 +77,7 @@ export const liveDeps = {
     sessions: endedSessions(ENDED_DAYS, undefined, undefined, s => `${s.name} ${s.description}`.toLowerCase().includes(q.toLowerCase()))
       .map(s => ({ name: s.name, emoji: emojiOfName(s.name), description: s.description, thread: s.thread_id, endedAt: s.ended_at })),
   }),
+  decisions: () => decisionsOf(thread => chatOf(thread, sessionsOf(thread), resolveEngine).messages),
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
   chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => ({ ...chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending), ...(chatState(thread) === 'ended' && { ended: true as const }) }),
   /** Brings the chat's session back where it has to be before `text` can reach it; a string says why it can't be. */
@@ -232,6 +234,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       return why === undefined ? Response.json({}) : refuse(400, why)
     }
     if (route === 'GET /api/ended') return Response.json(deps.ended(new URL(req.url).searchParams.get('q') ?? ''))
+    if (route === 'GET /api/decisions') return Response.json(deps.decisions())
     const fix = /^POST \/api\/sessions\/([^/]+)\/fix$/.exec(route)
     if (fix) {
       const body = await fields(req, 'shown')

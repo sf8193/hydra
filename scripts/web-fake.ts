@@ -147,6 +147,14 @@ export async function startFake(port: number) {
         if (fix[1] === 'main' && main >= 0) { asked.splice(main, 1); emit({ type: 'board' }) }
         return Response.json({})
       }
+      if (route === 'GET /api/decisions') return Response.json({
+        calls: [
+          { id: '1', thread: 'web-pixel', session: 'pixel', emoji: '🟪', question: 'Group the board by turn or by age?', answer: 'By turn', at: new Date(Date.now() - HOUR / 3).toISOString(), hit: true },
+          { id: '2', thread: 'web-otter', session: 'otter', emoji: '🦦', question: 'Slow the test down, or give it a fake clock?', answer: 'Fake clock. A slow test only hides it, and the next busy machine fails it again.', at: new Date(Date.now() - 2 * HOUR).toISOString() },
+          { id: '3', thread: 'web-cedar', session: 'cedar', emoji: '🌲', question: 'Merge the docs with a broken link?', answer: 'No, fix it first', at: new Date(Date.now() - 30 * HOUR).toISOString(), hit: false },
+        ],
+        rules: [{ text: 'Fix the cause of a flaky test. Never slow it down.', file: 'CLAUDE.md', uses: 3 }],
+      })
       if (route === 'GET /api/ended') {
         const sessions = [{ name: 'cedar', emoji: '🌲', description: 'Refresh the setup docs', thread: 'web-cedar', endedAt: '2026-01-01T00:00:00.000Z' }]
         const q = url.searchParams.get('q')!.toLowerCase()
