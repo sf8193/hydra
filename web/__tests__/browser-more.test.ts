@@ -309,13 +309,16 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
 
   // Guards: a chat that opens short and then fills keeping its new scrollbar under the box, which did not change size.
   test('leaves the scrollbar clear when a short chat fills', async () => {
+    const bar = 15
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
+    // Force a classic scrollbar so the test does not depend on macOS AppleShowScrollBars (overlay scrollbars report width 0).
+    await js(`document.head.append(Object.assign(document.createElement('style'), { textContent: '.msgs::-webkit-scrollbar{width:${bar}px}' }))`)
     await js(`location.hash = '#/s/web-quiet'`)
-    await until(`parseFloat(${log}?.style.getPropertyValue('--_dock')) > 0 && ${log}.getAttribute('aria-label').includes('session')`)
+    await until(`parseFloat(${log}?.style.getPropertyValue('--_dock')) > 0 && ${log}.getAttribute('aria-label').includes('session') && ${log}.scrollHeight <= ${log}.clientHeight && document.querySelector('.dock').style.right === '0px'`)
     await Bun.sleep(200)
     await js(`(() => { const tall = document.createElement('div'); tall.id = 'tall'; tall.style.cssText = 'height:2000px;flex:none'; ${log}.append(tall) })()`)
-    await Bun.sleep(200)
+    await until(`${log}.offsetWidth - ${log}.clientWidth === ${bar} && parseFloat(document.querySelector('.dock').style.right) === ${bar}`)
     const hit = await js(`(() => { const r = ${log}.getBoundingClientRect(); return ${log}.contains(document.elementFromPoint(r.right - 4, r.bottom - 10)) })()`)
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
