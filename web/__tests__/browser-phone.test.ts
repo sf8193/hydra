@@ -66,6 +66,21 @@ describeBrowser('the page in a browser: phone', (h) => {
     }
   }, 20_000)
 
+  // Guards: a phone's header saying "Idle", which says nothing there.
+  test('shows no state in a phone\'s header for an idle session', async () => {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
+    try {
+      await make('idle')
+      await fresh('#/s/web-quince')
+      await until(`document.querySelector('.bar .now-at')?.title === 'Idle'`)
+      expect(await js(`document.querySelector('.bar .now-at').checkVisibility()`)).toBe(false)
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+      expect(await js(`document.querySelector('.bar .now-at').checkVisibility()`)).toBe(true)
+    } finally {
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    }
+  }, 20_000)
+
   // Guards: a phone's panel listing something other than the desk's sidebar, staying over the chat picked from it, or costing the chat its
   // draft and place; focus lost on Escape; New task not opening the keyboard; and a swipe that blocks a scroll, takes a sideways one, leaves
   // the panel half open, or moves the page behind.
