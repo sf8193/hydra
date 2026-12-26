@@ -7,9 +7,9 @@ describeBrowser('the question screen in a browser', (h) => {
   const asks = `[...document.querySelectorAll('.qa .ask h2')].map(e => e.textContent).join('|')`
   const ready = `!!document.querySelector('.picks') && !document.querySelector('.picks').inert`
   const ask = (id: string, text: string, more = '') => make(`ask?id=${id}&text=${encodeURIComponent(text)}${more}`)
-  /** Skips by the key until this session is up. */
+  /** Skips by the key until this session is up, round again where the page heard of it late. */
   const skipTo = async (name: string) => {
-    for (let was; (was = await js(who)) !== name;) { await hit('s'); await until(`${who} !== ${JSON.stringify(was)}`) }
+    for (let was; (was = await js(who)) !== name;) { if (was) await hit('s'); else await click('.clear .btn'); await until(`${who} !== ${JSON.stringify(was)}`) }
   }
   const jump = async () => {
     const k = { key: 'j', code: 'KeyJ', modifiers: process.platform === 'darwin' ? 4 : 2, windowsVirtualKeyCode: 74 }
@@ -89,6 +89,11 @@ describeBrowser('the question screen in a browser', (h) => {
     expect(await js(`[document.activeElement.value, ${who}]`)).toEqual(['we haveals', 'lead'])
     await ask('lead', 'Which room?', '&since=-90&card')
     await until(`!document.querySelector('.ans').textContent.includes('no longer waits')`)
+    // Answered from another tab, whose sends this one is told of: the same.
+    await js(`(() => { const o = [{ key: 'far', thread: 'web-lead', text: 'yes', asks: ['Which room?'], state: 'sending', at: Date.now() }]; dispatchEvent(new StorageEvent('storage', { key: 'hydra.outbox', oldValue: '[]', newValue: JSON.stringify(o) })) })()`)
+    await until(`document.querySelector('.ans').textContent.includes('no longer waits')`)
+    await hit('a')
+    expect(await js(`[document.activeElement.value, ${who}]`)).toEqual(['we havealsa', 'lead'])
     await press('Enter', 13)
     await until(`${who} !== 'lead'`)
     await ask('lead', 'Who opens?', '&since=-88')
