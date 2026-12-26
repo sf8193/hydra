@@ -1,23 +1,29 @@
-// Switching sessions from the keyboard: ⌘K (Ctrl+K elsewhere) finds one, ⌘J goes through what needs the operator (turn.tsx).
+// Switching sessions from the keyboard: ⌘K (Ctrl+K elsewhere) finds one, ⌘B goes through what needs the operator (turn.tsx).
 
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { useSearch, type Ended, type SearchEnded } from './search.js'
 import type { Row, Waiting } from './tree.js'
 
-export const KEYS_HINT = '⌘K finds a session, ⌘J goes through what needs you (Ctrl elsewhere)'
+export const KEYS_HINT = '⌘K finds a session, ⌘B goes through what needs you (Ctrl elsewhere)'
 
 const APPLE = /Mac|iPhone|iPad/
 
 /** The letter pressed with ⌘ (Ctrl elsewhere), and nothing else held. */
-export const commandOf = (e: KeyboardEvent): string | undefined =>
-  (APPLE.test(navigator.platform) ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey ? e.key.toLowerCase() : undefined
+export const commandOf = (e: KeyboardEvent): string | undefined => {
+  // While a word is being composed, the key is the input method's.
+  if (e.isComposing || e.altKey || e.shiftKey || !(APPLE.test(navigator.platform) ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return undefined
+  // A Russian or Greek layout can leave its own letter in `key`; `code` is where the Latin one sits.
+  return /^[a-z]$/i.test(e.key) || !e.code.startsWith('Key') ? e.key.toLowerCase() : e.code.slice(3).toLowerCase()
+}
+/** The key that goes to what needs the operator. ⌘B is the one named; ⌘J did it first and still does where a browser hands it over (Safari keeps it). */
+export const asksQuestions = (key: string | undefined): boolean => key === 'b' || key === 'j'
 
 /** `thread`: the chat it leads to; an ended one has its own way there. */
 type Item = { key: string; thread?: string; action?: true; emoji: string; name: string; what: string; need: boolean; go: () => void }
 
 export function Finder({ every, rowless, search, questions, threadOf, openThread, openEnded, actions }: {
   every: Row[]; rowless: Waiting[]; search: SearchEnded
-  /** ⌘J: opens the question screen. Absent on that screen, where the key is its own. */
+  /** ⌘B: opens the question screen. Absent on that screen, where the key is its own. */
   questions: (() => void) | undefined
   threadOf: (sessionId: string) => string | undefined
   openThread: (thread: string) => void; openEnded: (ended: Ended) => void
@@ -54,10 +60,11 @@ export function Finder({ every, rowless, search, questions, threadOf, openThread
   const keys = useRef((_: KeyboardEvent) => {})
   keys.current = e => {
     const key = commandOf(e)
-    if (key !== 'k' && !(key === 'j' && questions)) return
+    const ask = asksQuestions(key)
+    if (key !== 'k' && !(ask && questions)) return
     e.preventDefault()
     e.stopPropagation()
-    if (key === 'j') { if (open) shut(); questions!() }
+    if (ask) { if (open) shut(); questions!() }
     else if (open) shut()
     else { setTyped(''); setChosen(undefined); setOpen(true); box.current!.showModal() }
   }
@@ -73,7 +80,7 @@ export function Finder({ every, rowless, search, questions, threadOf, openThread
   return <dialog class="finder" ref={box} aria-label="Find a session" onClose={() => setOpen(false)} onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation() }} onClick={e => { if (e.target === box.current) shut() }}>
     {/* The dialog itself has no padding, so a click on it is a click outside. */}
     <div>
-      <input class="box" aria-label="Find a session" placeholder="Find a session · ⌘J: what needs you" value={typed} autofocus
+      <input class="box" aria-label="Find a session" placeholder="Find a session · ⌘B: what needs you" value={typed} autofocus
         role="combobox" aria-expanded={open} aria-controls="found" aria-activedescendant={items[picked] && `found-${picked}`}
         onInput={e => { setTyped(e.currentTarget.value); setChosen(undefined) }}
         onKeyDown={e => {
