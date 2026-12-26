@@ -342,3 +342,11 @@ test('agy reads connected only while its host answers alive: a hung tmux is unre
   const engine = new AgyEngine({ liveness: () => 'unreachable' } as unknown as ClaudeEngine)
   expect(engine.isConnected({} as never)).toBe(false)
 })
+
+// Guards: a helium session silently running another model, which agy does with its login id once there is a key.
+test('helium is asked for by the name agy knows in each mode, on a spawn', async () => {
+  const helium = () => launchCommand('hi', { model: 'gemini-helium-high' })
+  expect(await helium()).toContain("--model 'gemini-helium-high'")
+  writeFileSync(AGY_API_KEY_FILE, 'AQ.secret-key', { mode: 0o600 })
+  try { expect(await helium()).toContain("--model 'gemini-api://gemini-helium' --effort high") } finally { rmSync(AGY_API_KEY_FILE, { force: true }) }
+})
