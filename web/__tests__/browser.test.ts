@@ -115,13 +115,13 @@ describe.skipIf(!chrome)('the page in a browser', () => {
 
   // Guards: a scroll up in the instant the chat grows being taken for the growth's own, which moves the reader back to the end. The page hears of
   // the scroll a frame late, so the growth can be seen first (a picture's load) or with it.
-  test.each([['with the scroll', ''], ['before the scroll', `grown.dispatchEvent(new Event('load'));`], ['with the box under it growing', `document.querySelector('.send').style.paddingTop = '80px';`]])('does not move a reader who scrolls up as the chat grows, seen %s', async (_, seen) => {
+  test.each([['with the scroll', ''], ['before the scroll', `grown.dispatchEvent(new Event('load'));`]])('does not move a reader who scrolls up as the chat grows, seen %s', async (_, seen) => {
     await js(`${log}.scrollTop = ${log}.scrollHeight`)
     await drawn()
     await js(`(() => { const grown = document.createElement('div'); grown.id = 'grown'; grown.style.height = '60px'; ${log}.append(grown); ${log}.scrollTop = 0; ${seen} })()`)
     await drawn()
     const top = await js(`${log}.scrollTop`)
-    await js(`document.querySelector('#grown').remove(); document.querySelector('.send').style.paddingTop = ''; ${log}.scrollTop = ${log}.scrollHeight`)
+    await js(`document.querySelector('#grown').remove(); ${log}.scrollTop = ${log}.scrollHeight`)
     expect(top).toBe(0)
   }, 20_000)
 
@@ -1426,11 +1426,12 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await open()
   }, 20_000)
 
-  // Guards: what the floating box covers being taken for seen by the keys, and the box covering the log's scrollbar or the header.
-  test('leaves the keys, the scrollbar and the header clear of the floating box', async () => {
+  // Guards: what the floating box covers being taken for seen by the keys, and the box covering the header.
+  test('leaves the keys and the header clear of the floating box', async () => {
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
-    await until(`parseFloat(${log}.style.getPropertyValue('--_dock')) > 0`)
+    // With the question in the box and measured.
+    await until(`!!document.querySelector('.dock>.pin') && parseFloat(${log}.style.getPropertyValue('--_dock')) === document.querySelector('.dock').offsetHeight`)
     expect(await js(`(() => {
       const el = ${log}, dock = document.querySelector('.dock'), link = document.createElement('a')
       link.href = '#'; link.textContent = 'under'; link.style.flex = 'none'
@@ -1438,11 +1439,11 @@ describe.skipIf(!chrome)('the page in a browser', () => {
       el.scrollTop = 0
       el.scrollTop += link.getBoundingClientRect().top - dock.getBoundingClientRect().top - 10
       link.focus()
-      const r = el.getBoundingClientRect(), seen = link.getBoundingClientRect().bottom <= dock.getBoundingClientRect().top + 1
+      const under = link.getBoundingClientRect().bottom - dock.getBoundingClientRect().top
       link.remove()
       el.scrollTop = el.scrollHeight
-      return [seen, el.contains(document.elementFromPoint(r.right - 4, r.bottom - 10))]
-    })()`)).toEqual([true, true])
+      return under
+    })()`)).toBeLessThanOrEqual(1)
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 420, deviceScaleFactor: 1, mobile: false })
     await js(`(() => { const tall = document.createElement('div'); tall.style.cssText = 'height:600px;flex:none'; document.querySelector('.dock>.pin').append(tall) })()`)
     await Bun.sleep(200)

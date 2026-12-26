@@ -64,7 +64,7 @@
 .pin{margin:0 28px 10px;padding:14px 18px;flex-direction:row;flex-wrap:wrap;gap:10px 24px;align-items:center;justify-content:space-between}
 .pin>div:first-child{flex:1 1 260px}
 .pin .acts{margin:0;padding:0}
-.pin{flex:none;max-height:60%;overflow-y:auto}
+.pin{overflow-y:auto}
 .pin h2+h2{margin-top:8px}
 .pin:not(.long) .acts:has(>.unfold){display:none}
 .hr{display:flex;gap:6px;align-items:center}
@@ -183,9 +183,9 @@
 .paneled .kin{display:flex;grid-area:kin}
 .wgrid{padding-bottom:calc(28px + env(safe-area-inset-bottom,0px))}
 
-/* An open question folds to two lines each, and never takes more than 60% of the chat.
+/* An open question folds to two lines each, and never takes more than half the view.
    When folding hides words, its answers hide too, so nobody taps an answer they could not read. */
-.pin{margin:0 12px 6px;padding:12px 14px;flex:none;flex-flow:column;align-items:stretch;gap:8px;max-height:60%}
+.pin{margin:0 12px 6px;padding:12px 14px;flex-flow:column;align-items:stretch;gap:8px}
 .pin>div:first-child{flex:none}
 .pin .acts{flex-wrap:nowrap}
 .pin .acts .btn{flex:1 1 0;padding-inline:10px;overflow:hidden;text-overflow:ellipsis}

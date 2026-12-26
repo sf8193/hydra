@@ -196,7 +196,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
       // Short of the log's scrollbar, so its thumb can be dragged to the end.
       dock.current.style.right = `${log.current.offsetWidth - log.current.clientWidth}px`
       if (atEnd.current) follow()
-      // A smaller box can leave a reader near enough the end, and no scroll says so.
+      // A shorter log or floating box can leave a reader near enough the end, and no scroll says so.
       else here(log.current)
     })
     grown.observe(dock.current!)
