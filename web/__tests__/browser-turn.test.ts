@@ -11,8 +11,8 @@ describeBrowser('the question screen in a browser', (h) => {
   const skipTo = async (name: string) => {
     for (let was; (was = await js(who)) !== name;) { if (was) await hit('s'); else await click('.clear .btn'); await until(`${who} !== ${JSON.stringify(was)}`) }
   }
-  const jump = async () => {
-    const k = { key: 'j', code: 'KeyJ', modifiers: process.platform === 'darwin' ? 4 : 2, windowsVirtualKeyCode: 74 }
+  const jump = async (key: 'b' | 'j' = 'j') => {
+    const k = { key, code: `Key${key.toUpperCase()}`, modifiers: process.platform === 'darwin' ? 4 : 2, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) }
     await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...k })
     await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
   }
@@ -50,7 +50,7 @@ describeBrowser('the question screen in a browser', (h) => {
     expect(await js(`[${who}, document.activeElement.value]`)).toEqual(['pixel', 's'])
     await press('Escape', 27)
     expect(await js(`[location.hash, document.activeElement.tagName]`)).toEqual(['#/turn', 'BODY'])
-    await jump()
+    await jump('b')
     await until(`${who} === 'lead' && ${ready}`)
     // A typed answer brings the next as a tap does.
     await type('.turn input.reply', 'heron')

@@ -38,14 +38,16 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
   test('a tap or a drag down on the messages puts the keyboard away, and nothing else there does', async () => {
     try {
       await writing('otter', 'half a thought')
+      // Taller than the other specs' screen, still with the keyboard up: a shorter one can show no message clear of the question and the box.
+      await screen(600)
+      await frames()
       // Words of a message in the upper part of the chat, and nothing there to press. Asked just before each use: the drags here scroll the
       // chat, by more on one machine than another, and a button or a fold can then be where the words were.
       const find = async (): Promise<[number, number]> => {
         // Until the chat has stopped moving: a drag's scroll can land late, and the words are then not where they were measured.
         await js(`new Promise(done => { const quiet = () => { clearTimeout(timer); timer = setTimeout(() => { ${log}.removeEventListener('scroll', quiet); done(1) }, 300) }; let timer; ${log}.addEventListener('scroll', quiet); quiet() })`)
-        // A place on the messages with nothing to press: a message's words where some are in view, any bare spot where what floats over
-        // the chat's foot leaves none. If there is neither, say what is there.
-        const at = await js(`(() => { const view = ${log}.getBoundingClientRect(), x = 30, seen = []; for (let y = view.top + 8; y < view.bottom; y += 8) { const e = document.elementFromPoint(x, y); if (e && ${log}.contains(e) && !e.closest('a, button, summary, img, video, input, label')) seen.push([x, y, e.tagName]) } const hit = seen.find(s => s[2] === 'P') ?? seen[0]; return hit ? [hit[0], hit[1]] : document.elementFromPoint(x, view.top + 8)?.className ?? 'nothing' })()`)
+        // A session's message with nothing to press on it: only there would a tap that leaks through open its time. If none is in view, say so.
+        const at = await js(`(() => { const view = ${log}.getBoundingClientRect(), x = 30; for (let y = view.top + 8; y < view.bottom; y += 8) { const e = document.elementFromPoint(x, y); if (e?.closest('.m.session') && !e.closest('a, button, summary, img, video, input, label')) return [x, y] } return 'no session message under ' + document.elementFromPoint(x, view.top + 8)?.className })()`)
         expect(at).toBeArray()
         return at
       }

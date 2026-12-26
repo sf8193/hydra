@@ -15,7 +15,7 @@ export const commandOf = (e: KeyboardEvent): string | undefined => {
   // A Russian or Greek layout can leave its own letter in `key`; `code` is where the Latin one sits.
   return /^[a-z]$/i.test(e.key) || !e.code.startsWith('Key') ? e.key.toLowerCase() : e.code.slice(3).toLowerCase()
 }
-/** The key that goes to what needs the operator. ⌘B is the one named; ⌘J did it first and still does where a browser hands it over (Safari keeps it). */
+/** The key that goes to what needs the operator. ⌘B is the one named; ⌘J also works where a browser hands it over (Safari keeps it). */
 export const asksQuestions = (key: string | undefined): boolean => key === 'b' || key === 'j'
 
 /** `thread`: the chat it leads to; an ended one has its own way there. */
