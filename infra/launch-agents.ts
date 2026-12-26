@@ -32,7 +32,3 @@ export function legacyTitles(agentsDir: string, platform: string): string[] {
   try { files = readdirSync(agentsDir) } catch {}
   return files.map(f => /^bun\.cron\.(.+)\.plist$/.exec(f)?.[1] ?? '').filter(t => parseLegacyTitle(t)?.platform === platform)
 }
-
-/** The label and file of a platform's background check (`hydra watchdog`), on macOS. */
-export const plistLabel = (platform: string): string => `com.hydra.watchdog.${platform}`
-export const plistPath = (platform: string): string => join(homedir(), 'Library', 'LaunchAgents', `${plistLabel(platform)}.plist`)

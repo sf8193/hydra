@@ -43,6 +43,7 @@ describe('changing the computers', () => {
   test.each([
     ['a pasted slash', '\n[gateways.web.hydras]\nmini = "https://mini.tail1.ts.net/"\n', '\n[gateways.web.hydras]\n'],
     ['a commented twin', '\n[gateways.web.hydras]\n# mini = "https://old.tail1.ts.net"\nmini = "https://mini.tail1.ts.net" # keep\n', '\n[gateways.web.hydras]\n# mini = "https://old.tail1.ts.net"\n# keep\n'],
+    ['a comma in a comment', '\n[gateways.web.hydras]\n# was, mini = "https://old.tail1.ts.net"\nmini = "https://mini.tail1.ts.net"\n', '\n[gateways.web.hydras]\n# was, mini = "https://old.tail1.ts.net"\n'],
     ['last of an inline table', 'hydras = { a = "https://a.tail1.ts.net", mini = "https://mini.tail1.ts.net" }\n', 'hydras = { a = "https://a.tail1.ts.net" }\n'],
   ])('removes with %s', (_, before, after) => {
     writeFileSync(toml, HEAD + before)

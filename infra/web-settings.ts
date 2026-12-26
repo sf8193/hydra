@@ -15,16 +15,14 @@ const HEADER = /^[ \t]*\[gateways\.web\.hydras\][^\n]*\n?/m
 /** The opening of an inline table, and the brace that shuts an empty one. */
 const INLINE = /^([ \t]*hydras[ \t]*=[ \t]*\{)([ \t]*\}?)/m
 
-/** The file as a value, with the computers left out: two files that agree here differ in nothing but them. */
-const rest = (doc: Doc): Doc => {
+const computersIn = (doc: Doc): Doc => { const h = ((doc.gateways as Doc | undefined)?.web as Doc | undefined)?.hydras; return isTable(h) ? h : {} }
+/** The file as a value with `computers` for its own: two that agree differ in nothing else. An empty list makes no table. */
+const withComputers = (doc: Doc, computers: Doc): Doc => {
   const out = structuredClone(doc)
-  const gateways = out.gateways as Doc | undefined, web = gateways?.web as Doc | undefined
-  if (web) delete web.hydras
-  if (web && !Object.keys(web).length) delete gateways!.web
-  if (gateways && !Object.keys(gateways).length) delete out.gateways
+  const gateways = (out.gateways ??= {}) as Doc, web = (gateways.web ??= {}) as Doc
+  web.hydras = { ...computers }
   return out
 }
-const computersIn = (doc: Doc): Doc => { const h = ((doc.gateways as Doc | undefined)?.web as Doc | undefined)?.hydras; return isTable(h) ? h : {} }
 
 /** The texts that might be the file with that change. Each is checked before it is believed. */
 function candidates(text: string, change: ComputersRequest, name: string): string[] {
@@ -63,7 +61,8 @@ export function changeComputers(stateDir: string, env: LoadEnv, change: Computer
     const next = candidates(text, change, name).find(t => {
       try {
         const parsed = Bun.TOML.parse(t) as Doc
-        return Bun.deepEquals(rest(parsed), rest(doc)) && Bun.deepEquals({ ...computersIn(parsed) }, want)
+        // The parse sees no comments, so they are compared as text: a good edit leaves each as it was.
+        return Bun.deepEquals(withComputers(parsed, computersIn(parsed)), withComputers(doc, want)) && Bun.deepEquals(t.match(/#.*/g), text.match(/#.*/g))
       } catch { return false }
     })
     // An address the loader refuses is said in its words; a file written in a way this can't edit is left to a hand.

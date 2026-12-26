@@ -4,7 +4,6 @@ import { execFileSync } from 'child_process'
 import { existsSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
-import { plistLabel } from './launch-agents.js'
 
 export function userUnits(platform: string) {
   const dir = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'systemd', 'user')
@@ -30,6 +29,8 @@ export function timerActive(units: Units, run: Control = systemctl): boolean {
     return states.trim().split(/\s+/).some(s => s !== 'inactive' && s !== 'failed')
   } catch { return unitPaths(units).some(existsSync) }
 }
+
+export const plistLabel = (platform: string): string => `com.hydra.watchdog.${platform}`
 
 /** A loaded watchdog can start the daemon during a migration. */
 export function watchdogLoaded(platform: string): boolean {

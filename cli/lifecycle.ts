@@ -18,8 +18,8 @@ import { ensureBridgePlugin } from './init-claude.js'
 import { FALLBACK_TOKEN_VAR } from '../shared/claude-signin.js'
 import { modsExport, syncMods } from '../infra/mods.js'
 import { checkDaemonCpu } from './watchdog-cpu.js'
-import { plistLabel, plistPath } from '../infra/launch-agents.js'
-import { controlTimer, installTimer, lingerWarning, unitPaths, userUnits, WATCHDOG_INTERVAL_S } from './systemd-watchdog.js'
+import { plistLabel, unitPaths, userUnits } from '../infra/watchdog-loaded.js'
+import { controlTimer, installTimer, lingerWarning, WATCHDOG_INTERVAL_S } from './systemd-watchdog.js'
 import { noteRestart } from './watchdog-restarts.js'
 import { startOnce } from './start-once.js'
 import { bootRefusal } from '../infra/migrate.js'
@@ -608,6 +608,10 @@ async function preflight(cfg: HydraConfig, stateDirOpt?: string): Promise<void> 
 // ---------------------------------------------------------------------------
 // Per-platform watchdog
 // ---------------------------------------------------------------------------
+
+export function plistPath(platform: string): string {
+  return join(homedir(), 'Library', 'LaunchAgents', `${plistLabel(platform)}.plist`)
+}
 
 export function watchdogPaths(platform: string, os = process.platform): string[] {
   if (os === 'linux') return unitPaths(userUnits(platform))

@@ -6,8 +6,6 @@ import { atomicWriteFileSync } from '../infra/atomic-write.js'
 import { systemctl, timerActive, unitPaths, userUnits, type Control, type Units } from '../infra/watchdog-loaded.js'
 import type { HydraConfig } from './helpers.js'
 
-export { timerActive, unitPaths, userUnits }
-
 export const WATCHDOG_INTERVAL_S = 120
 
 // systemd expands % specifiers even inside quotes. ExecStart's ":" disables $ expansion.

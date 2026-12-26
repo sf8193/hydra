@@ -5,7 +5,6 @@ import { ENV_FILE, PLATFORM, STATE_DIR } from '../infra/config.js'
 import { currentHydraConfig, hydraLoadEnv, reloadHydraConfig } from '../infra/hydra-config.js'
 import { watchdogLoaded } from '../infra/watchdog-loaded.js'
 import { changeComputers, writeSpawnModel } from '../infra/web-settings.js'
-import { nowMs } from '../shared/clock.js'
 import { ENGINE_ALIAS_KEYS, spawnModel } from '../shared/constants.js'
 import type { ComputersRequest, SettingsResponse } from '../shared/web-settings.js'
 import { restartInBackground, restartRefusal } from './commands/global.js'
@@ -29,7 +28,7 @@ export const liveSettings = {
 
 /** Made at boot, so the version is the one running. `built`: the computers the page was built with; undefined where it shows none. */
 export function webSettings(built: Readonly<Record<string, string>> | undefined, machine: () => Promise<string | undefined>, deps: typeof liveSettings = liveSettings) {
-  const since = nowMs() - Math.round(process.uptime() * 1000)
+  const since = Math.round(performance.timeOrigin)
   const git = Bun.spawnSync(['git', '-C', join(import.meta.dir, '..'), 'rev-parse', '--short', 'HEAD'])
   const version = git.success ? git.stdout.toString().trim() : undefined
 

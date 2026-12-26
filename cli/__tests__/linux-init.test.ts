@@ -5,7 +5,8 @@ import { dirname, join } from 'path'
 import type { HydraConfig } from '../helpers.js'
 import { linuxToolIssue } from '../launch-tools.js'
 import { watchdogPaths } from '../lifecycle.js'
-import { controlTimer, installTimer, lingerWarning, timerActive, unitPaths, userUnits } from '../systemd-watchdog.js'
+import { timerActive, unitPaths, userUnits } from '../../infra/watchdog-loaded.js'
+import { controlTimer, installTimer, lingerWarning } from '../systemd-watchdog.js'
 import { bridgePluginCache } from '../../infra/plugin-manifest.js'
 
 let home: string
