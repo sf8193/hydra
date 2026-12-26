@@ -129,6 +129,8 @@ a{color:var(--link)}a:hover{color:var(--text)}
 .app ::selection{background:color-mix(in oklab,var(--link) 25%,var(--surface-page))}
 /* Fleet bars: full height is "waiting on you", half height is working, hatched is waiting on others. */
 .track>[data-s]{height:45%;align-self:center;background:var(--_mark)}.track>[data-s=you]{height:100%;background:var(--status-needs-you);box-shadow:var(--_ring)}.track>[data-s=idle]{background:none}
+/* A short stretch still shows: the gaps beside it give up the room. */
+.track>[data-s]:not([data-s=idle]){min-width:4px}.who .sid{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .track>[data-s=others]{background:repeating-linear-gradient(135deg,var(--_mark) 0 2px,transparent 2px 6px)}
 .side :focus-visible,.tabs :focus-visible{outline-color:var(--frame-text)}
 /* The office is a picture with its own colours; it only dims at night. */

@@ -48,7 +48,7 @@ export function Fleet() {
     </div>
     {lanes.length > 0 && <div class="lane sm mute" aria-hidden="true"><span /><div class="axis">{ticks.map(t => <span style="white-space:nowrap">{t}</span>)}</div><span class="tot">Waited on you</span></div>}
     {lanes.map(l => <div class="lane" key={`${l.name} ${l.segments[0]!.from}`}>
-      <button class="who" onClick={() => { location.hash = `/s/${encodeURIComponent(l.thread)}` }}>{l.name}</button>
+      <button class="who" onClick={() => { location.hash = `/s/${encodeURIComponent(l.thread)}` }}><span class="em" aria-hidden="true">{l.emoji}</span><span class="sid">{l.name}</span></button>
       <Track lane={l} from={from} to={to} />
       <span class="tot">{l.waitedMs >= 60_000 ? span(l.waitedMs) : ''}</span>
     </div>)}
