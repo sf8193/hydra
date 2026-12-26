@@ -4,6 +4,7 @@ import { nowMs } from '../shared/clock.js'
 import { stillOut } from '../shared/stop-error.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { Act, Activity, ChatResponse, PageEvent, WrittenTo } from '../shared/web-api.js'
+import type { Waiting } from './tree.js'
 
 export type Notice = { notice: true } & ChatResponse['notices'][number]
 export type Entry = ChatMessage | Notice
@@ -11,7 +12,7 @@ export type Entry = ChatMessage | Notice
 export type Chat = { entries: Entry[]; /** As of the last read: no event carries it. */ activity: Activity[]; pending: PageEvent[] | null; loaded: boolean; /** No session runs here: writing brings it back. */ ended?: true; /** As of the last read (ChatResponse.working). */ working?: string; stopped?: ChatResponse['stopped']; otherModel?: ChatResponse['otherModel'] }
 export type Chats = Record<string, Chat>
 /** A message this page sent. `key` goes with every try, so the server sends it once; `id` is known once it has. `failed`: hydra refused it. `unsure`: no answer came, so it may have arrived. `waiting`: hydra could not be reached, so it goes when it can be. */
-export type Outgoing = { key: string; thread: string; text: string; /** Uploads, by id. */ files?: { id: string; name: string }[]; state: 'held' | 'sending' | 'sent' | 'failed' | 'unsure' | 'waiting'; /** Something tapped, not typed: it goes to /act and is never drawn as a message. */ act?: Act; /** While held: when it goes, ms. */ goAt?: number; id?: string; error?: string; /** The session in the chat, and the questions open under it, when it was written. */ session?: WrittenTo; asks?: string[]; /** The key of the message before it under the same questions. */ after?: string; /** From the menu: never sent again by itself, since by then the chat may hold another session. */ command?: true }
+export type Outgoing = { key: string; thread: string; text: string; /** When it was written, ms. */ at?: number; /** Uploads, by id. */ files?: { id: string; name: string }[]; state: 'held' | 'sending' | 'sent' | 'failed' | 'unsure' | 'waiting'; /** Something tapped, not typed: it goes to /act and is never drawn as a message. */ act?: Act; /** While held: when it goes, ms. */ goAt?: number; id?: string; error?: string; /** The session in the chat, and the questions open under it, when it was written. */ session?: WrittenTo; asks?: string[]; /** The key of the message before it under the same questions. */ after?: string; /** From the menu: never sent again by itself, since by then the chat may hold another session. */ command?: true }
 
 /** Whether a tapped act that could not be sent waits and goes later. Only an answer: anything else would act on what the operator saw long ago. */
 export const waits = (act: Act): boolean => act.kind === 'answer'
@@ -109,3 +110,25 @@ const isCommand = (e: Entry): boolean => 'command' in e && !!e.command
 /** The sends the chat does not show yet. */
 export const unshown = (outbox: Outgoing[], thread: string, entries: Entry[]): Outgoing[] =>
   outbox.filter(o => !o.act && o.thread === thread && !entries.some(e => e.id === o.id))
+
+/** How far from the moment a question was asked its message may be: hydra notes the question as the message goes out, or as its card is posted right after. */
+const ASKED_WITHIN_MS = 2 * 60_000
+
+/** What the session said when it asked the first of these questions. Undefined where that can't be told: an older message would pass for the reason. */
+export function askedBy(w: Pick<Waiting, 'asks' | 'lines'>, chat: Chat | undefined): ChatMessage | undefined {
+  const asked = w.asks.flatMap(a => w.lines.find(n => n.text === a && !n.state) ?? [])[0]?.since
+  if (asked === undefined) return undefined
+  const far = (m: ChatMessage) => Math.abs(Date.parse(m.at) - asked)
+  const said = chat?.entries.filter((e): e is ChatMessage => 'from' in e && e.from.who === 'session' && !!e.text && !(e.latest && !e.unsent) && far(e) <= ASKED_WITHIN_MS) ?? []
+  return said.sort((a, b) => far(a) - far(b))[0]
+}
+
+/** How long an answer that arrived stands while the board still lists its question. A typed one closes no card: its session does, or asks on. */
+const STANDS_MS = 2 * 60_000
+
+/** Of a chat's questions, those with no answer on its way. */
+export function unanswered(outbox: Outgoing[], thread: string | undefined, asks: string[]): string[] {
+  const stands = (o: Outgoing) => o.state === 'sent' ? nowMs() - (o.at ?? 0) < STANDS_MS : o.state !== 'failed' && o.state !== 'unsure'
+  const answered = new Set(outbox.flatMap(o => o.thread === thread && stands(o) ? o.asks ?? [] : []))
+  return asks.filter(a => !answered.has(a))
+}

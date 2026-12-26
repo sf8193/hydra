@@ -122,6 +122,8 @@ export type Waiting = {
   /** The session's id; for a need that names none, its text. */
   id: string
   name: string; mark: 'you' | 'stuck'; asks: string[]; /** As a row's. */ answers: string[]
+  /** The board's own lines for `asks`, where it lists them: when each was asked, and its card. */
+  lines: BoardNeed[]
   /** Since when it has waited, ms, where the board says. */
   since?: number
   row?: Row
@@ -129,7 +131,7 @@ export type Waiting = {
   work: string
 }
 
-export const waitingOf = (r: Row): Waiting => ({ id: r.s.sessionId, name: r.s.name, mark: r.mark === 'stuck' ? 'stuck' : 'you', asks: r.asks, answers: r.answers, row: r, work: r.s.description })
+export const waitingOf = (r: Row): Waiting => ({ id: r.s.sessionId, name: r.s.name, mark: r.mark === 'stuck' ? 'stuck' : 'you', asks: r.asks, answers: r.answers, lines: [], row: r, work: r.s.description })
 
 /** Everything that needs the operator, the longest wait first. Home's count, its rows without a session and the question screen are all this list. */
 export function waiting(board: HomeBoard, starting = NONE, crashed = NONE): Waiting[] {
@@ -142,8 +144,8 @@ export function waiting(board: HomeBoard, starting = NONE, crashed = NONE): Wait
   for (const n of needs) if (!all.some(r => isOf(n, r.s))) rowless.set(n.session?.sessionId ?? n.text, [...rowless.get(n.session?.sessionId ?? n.text) ?? [], n])
 
   return [
-    ...all.filter(r => r.need).map((r): Waiting => ({ ...waitingOf(r), since: oldest(needs.filter(n => isOf(n, r.s))) })),
-    ...[...rowless].map(([id, mine]): Waiting => ({ id, name: mine[0]!.session?.name ?? 'hydra', mark: crashed.has(id) ? 'stuck' : 'you', asks: textsOf(mine), answers: answersOf(mine), since: oldest(mine), work: work(id, mine[0]!) })),
+    ...all.filter(r => r.need).map((r): Waiting => { const lines = needs.filter(n => isOf(n, r.s)); return { ...waitingOf(r), lines, since: oldest(lines) } }),
+    ...[...rowless].map(([id, mine]): Waiting => ({ id, name: mine[0]!.session?.name ?? 'hydra', mark: crashed.has(id) ? 'stuck' : 'you', asks: textsOf(mine), answers: answersOf(mine), lines: mine, since: oldest(mine), work: work(id, mine[0]!) })),
   ].sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity))
 }
 

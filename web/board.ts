@@ -1,7 +1,7 @@
 // What the board says once its lists are put together: whose a chat is, what it needs, who runs in it. The page and the server both ask
 // here, so neither joins the lists itself. Pure.
 
-import type { BoardResponse, WrittenTo } from '../shared/web-api.js'
+import type { Act, BoardResponse, WrittenTo } from '../shared/web-api.js'
 import { everyRow, hoist, rows, waiting, type Row } from './tree.js'
 
 /** The sessions running in a chat: a crashed one is not. */
@@ -88,6 +88,10 @@ export function boardOf(res: BoardResponse) {
     writtenTo: (thread: string) => writtenTo(res, thread),
     /** Whether any of these questions still waits in the chat. */
     stillOpen: (thread: string, asks: readonly string[]) => needsIn(thread).some(w => w.asks.some(a => asks.includes(a))),
+    /** The questions a tap in this chat answers. */
+    answeredBy: (thread: string, act: Act): string[] => act.kind === 'answer'
+      ? needsIn(thread).flatMap(w => w.lines.filter(n => n.decision === act.id).map(n => n.text))
+      : res.merges?.filter(m => m.thread === thread && m.need === act.need).flatMap(m => m.words.split('\n')) ?? [],
     /** The status a restart would be asked from, if the session still has one. */
     statusOf: (id: string): string | undefined => every.find(r => r.s.sessionId === id)?.s.status.state ?? (crashed.has(id) ? 'crashed' : undefined),
   }

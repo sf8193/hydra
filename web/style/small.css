@@ -39,3 +39,5 @@
 .when:focus-within,.when:has(.forkhere:disabled,.failed){opacity:1}
 .when .failed{margin-left:8px}
 @media(max-width:800px){.app .forkhere{min-height:44px;padding:0 6px}}
+/* On a phone lines part the question screen's header and its last buttons from what scrolls between them. */
+@media(max-width:800px){.turn .bar{border-bottom:1px solid var(--border)}.rest{border-top:1px solid var(--border)}}

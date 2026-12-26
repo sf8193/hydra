@@ -21,7 +21,7 @@ export const UNDO_MS = 3000
 export const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
 
 /** Written under exactly these questions. */
-const sameAsks = (o: Outgoing, asks: string[]) => o.asks?.join('\n') === asks.join('\n')
+const sameAsks = (o: Outgoing, asks: string[]) => !o.act && o.asks?.join('\n') === asks.join('\n')
 
 /** What hydra said that settles something here: it answers again, an event, a chat's messages as read, or the board as read. */
 export type Heard = { up: true } | { event: PageEvent } | { messages: ChatResponse['messages']; /** See sentIn. */ sent: ReadonlySet<string> } | { board: Board }
@@ -114,14 +114,14 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
     send(thread: string, text: string, { session, asks, command, files }: Pick<Outgoing, 'session' | 'asks' | 'command' | 'files'>) {
       const behind = !command && mustWait(all, thread)
       const before = asks && all.findLast(o => o.thread === thread && o.state !== 'failed' && sameAsks(o, asks))
-      const out: Outgoing = { key: newKey(), thread, text, state: behind ? 'waiting' : 'sending', asks, command, files, after: before?.key, session }
+      const out: Outgoing = { key: newKey(), at: nowMs(), thread, text, state: behind ? 'waiting' : 'sending', asks, command, files, after: before?.key, session }
       setAll(all => [...all, out])
       if (!behind) void post(out)
     },
-    /** Holds a tapped act for its Undo, then sends it. */
-    tap: (thread: string, label: string, act: Act) => setAll(all => [
+    /** Holds a tapped act for its Undo, then sends it. `asks`: the questions it answers. */
+    tap: (thread: string, label: string, act: Act, asks: string[]) => setAll(all => [
       // An earlier row of the same PR would stay saying "not merged" beside what this one does.
-      ...all.filter(o => !(act.kind === 'merge' && o.act?.kind === 'merge' && o.act.url === act.url)), { key: newKey(), thread, text: label, act, state: 'held', goAt: nowMs() + UNDO_MS }]),
+      ...all.filter(o => !(act.kind === 'merge' && o.act?.kind === 'merge' && o.act.url === act.url)), { key: newKey(), at: nowMs(), thread, text: label, act, asks, state: 'held', goAt: nowMs() + UNDO_MS }]),
     /** The newest send under exactly these questions, one that failed too. */
     lastFor: (thread: string, asks: string[]) => all.findLast(o => o.thread === thread && sameAsks(o, asks)),
     retry: (o: Outgoing) => void post(o),
