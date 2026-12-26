@@ -102,6 +102,8 @@
 .qa{flex:none;padding:10px 16px;display:flex;flex-direction:column;gap:14px}
 .who .on{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .reason{display:flex;flex-direction:column;gap:4px}.reason .few{max-height:4lh;overflow:hidden}.app .reason>button{align-self:flex-start;min-height:44px}
+/* Smaller than in a chat, so the answers stay near. */
+.reason .pic img{height:96px}
 /* Over the page, so it moves nothing. */
 .undo{position:absolute;inset:auto 16px 22px;z-index:2}.undo .unsent{margin:8px 0 0;padding:8px 8px 0 14px}.undo .sent{flex:1;min-width:0}.undo .left{margin-inline:-14px -8px}
 .qa .ask{padding:16px 18px;gap:8px}

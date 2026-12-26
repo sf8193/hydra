@@ -6,15 +6,18 @@ import { Fragment, type ComponentChildren } from 'preact'
 import { nowMs } from '../shared/clock.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { Text } from './chat.js'
+import { Files } from './files.js'
 import { asksQuestions, commandOf } from './finder.js'
 import { Held } from './held.js'
 import { elsewhere } from './letters.js'
 import { PrLinks } from './links.js'
 import type { useLive } from './live.js'
 import type { useOutbox } from './outbox.js'
+import { Over } from './preview.js'
 import { Eyebrow } from './question.js'
 import { askedBy, nextLapse, unanswered } from './store.js'
 import { useSwipe } from './swipe.js'
+import { OpenPreview } from './to-preview.js'
 import type { Waiting } from './tree.js'
 
 /** A press this soon after a question came was meant for the one before it. */
@@ -23,10 +26,12 @@ const SETTLE_MS = 500
 /** A session with the questions it has now: a new one makes it another, so a skipped session comes back with it. */
 const questionsKey = (w: Waiting) => `${w.id} ${w.asks.join(' ')}`
 
-/** The words a question came with, cut to a few lines until asked for. */
-function Said({ message }: { message: ChatMessage }) {
+/** The words a question came with, cut to a few lines until asked for, and its files. */
+function Said({ thread, message }: { thread: string; message: ChatMessage }) {
   const [full, setFull] = useState(false), [long, setLong] = useState(false)
   const words = useRef<HTMLDivElement>(null)
+  /** The file open in Preview, by its place in the message. */
+  const [over, setOver] = useState<number>()
   useLayoutEffect(() => {
     if (full) return
     const seen = new ResizeObserver(() => setLong(words.current!.scrollHeight > words.current!.clientHeight + 1))
@@ -37,6 +42,8 @@ function Said({ message }: { message: ChatMessage }) {
     <span class="sm mute">What it said when it asked</span>
     <div ref={words} class={full ? 'words' : long ? 'words few cut' : 'words few'}><Text text={message.text} /></div>
     {(long || full) && <button aria-expanded={full} onClick={() => setFull(!full)}>{full ? 'Show less' : 'Show all of it'}</button>}
+    <OpenPreview.Provider value={(_, i) => setOver(i)}><Files thread={thread} message={message} /></OpenPreview.Provider>
+    {over !== undefined && <Over thread={thread} message={message} index={over} close={() => setOver(undefined)} />}
   </section>
 }
 
@@ -192,7 +199,7 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
         <div class="qa" key={key}>
           <div class="who"><span class="em" aria-hidden="true">{q.row?.s.emoji}</span><span>{q.name}</span><span class="on sm mute">{q.work}</span><span class="mute sm">{q.row?.s.age}</span></div>
           <section class="ask" data-s={q.mark}><Eyebrow mark={q.mark} />{q.asks.map(a => <>{all.length > 1 && all.includes(a) && <span class="nth sm mute">{all.indexOf(a) + 1} of {all.length}</span>}<h2>{a}</h2></>)}</section>
-          {said && <Said message={said} />}
+          {said && <Said thread={chatOf!} message={said} />}
           {q.row && <dl class="ctx"><PrLinks s={q.row.s} but={merges} /></dl>}
         </div>
         {/* Not by its questions: a new one must not take the box from under the typing. */}
