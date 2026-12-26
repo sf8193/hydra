@@ -198,8 +198,8 @@ describe('page', () => {
     const script = html.slice(html.indexOf('<script type="module">') + 22, html.lastIndexOf('</script>'))
     expect(html).toContain(`script-src 'sha256-${new Bun.CryptoHasher('sha256').update(script).digest('base64')}'`)
     expect(script).not.toContain('</script')
-    // The Home Screen's two links are this server's own.
-    expect(html).not.toMatch(/<link (?!rel="(manifest|apple-touch-icon)" href="\/[a-z])|<script src=|url\(["']?https?:/)
+    // The Home Screen's two links and the tab icon's are this server's own.
+    expect(html).not.toMatch(/<link (?!rel="(manifest|apple-touch-icon|icon)" href="\/[a-z])|<script src=|url\(["']?https?:/)
     expect(html).toContain("font-family:'Geist Mono';")
   })
 

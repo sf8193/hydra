@@ -1,11 +1,11 @@
-// The browser tab's icon: hydra's own, with a dot while a session needs the operator. The installed app's icon is not this one.
+// The browser tab's icon: hydra's mark (favicon.png), with a dot while a session needs the operator. The installed app's icon is not this one.
 
 const SIZE = 64
 
 export function tabIcon(dot: boolean): void {
   const link = document.querySelector<HTMLLinkElement>('link[rel=icon]') ?? document.head.appendChild(Object.assign(document.createElement('link'), { rel: 'icon' }))
   link.dataset.dot = String(dot)
-  if (!dot) { link.href = '/icon.png'; return }
+  if (!dot) { link.href = '/favicon.png'; return }
   const icon = new Image()
   icon.onload = () => {
     // A later call has the say.
@@ -18,9 +18,9 @@ export function tabIcon(dot: boolean): void {
     paint.style.color = 'var(--status-needs-you)'
     pen.fillStyle = getComputedStyle(paint).color
     paint.remove()
-    pen.arc(SIZE * 0.72, SIZE * 0.28, SIZE * 0.26, 0, 2 * Math.PI)
+    pen.arc(SIZE * 0.75, SIZE * 0.25, SIZE * 0.25, 0, 2 * Math.PI)
     pen.fill()
     link.href = canvas.toDataURL()
   }
-  icon.src = '/icon.png'
+  icon.src = '/favicon.png'
 }

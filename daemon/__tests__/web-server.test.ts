@@ -11,6 +11,7 @@ import { runHomeSpawnAction, runHomeStatusAction } from '../../app/home-actions.
 import * as lifecycle from '../../app/session-lifecycle.js'
 import { filesOf } from '../../infra/web-files.js'
 import { webSends } from '../../app/web-sends.js'
+import { buildPage } from '../../web/build.js'
 import { liveDeps, startWebServer, TURN_END_MS, withRealButtons } from '../../app/web-server.js'
 import { liveSettings } from '../../app/web-settings.js'
 import { boardThreads, endedTurns, sessionsOf, ownThreads, startingSessions, taskOf } from '../../app/web-sessions.js'
@@ -618,4 +619,11 @@ test('a resumed session is asked which model it runs, with the one it was launch
   const asked: (string | undefined)[] = []
   const chat = chatOf(thread, [{ ...record('a'), claudeSessionId: 'c', endedAt: at(1) }, { ...record('b'), claudeSessionId: 'c', model: 'm' }], () => ({ chat: () => null, otherModel: r => { asked.push(r.model); return { asked: 'm', running: 'n' } } }))
   expect([asked, chat.otherModel]).toEqual([['m'], { asked: 'm', running: 'n' }])
+})
+
+// Guards: a browser left to make up the tab's icon, since the page names none in its own HTML.
+test('names a tab icon in its HTML and serves it', async () => {
+  const { base } = serve()
+  const icon = await fetch(`${base}/favicon.png`)
+  expect([(await buildPage()).includes('<link rel="icon" href="/favicon.png">'), icon.headers.get('content-type')]).toEqual([true, 'image/png'])
 })
