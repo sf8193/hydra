@@ -183,5 +183,6 @@ test('reads the colour codes and drops every other escape', () => {
 test('leaves Cmd, Ctrl and Shift+Tab to the browser', () => {
   const press = (key: string, over: object = {}) => typed({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, isComposing: false, ...over })
   expect([press('c', { ctrlKey: true }), press('d', { ctrlKey: true }), press('v', { metaKey: true }), press('Tab', { shiftKey: true }), press('Shift'), press('F5')]).toEqual(Array(6).fill(undefined))
+  expect([press('Enter', { shiftKey: true }), press('Enter', { altKey: true }), press('ArrowLeft', { altKey: true })]).toEqual(Array(3).fill(undefined))
   expect([press('a'), press(' '), press('@', { ctrlKey: true, altKey: true }), press('Tab'), press('ArrowDown')]).toEqual([{ text: 'a' }, { text: ' ' }, { text: '@' }, { key: 'Tab' }, { key: 'Down' }])
 })

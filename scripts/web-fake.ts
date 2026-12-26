@@ -55,7 +55,7 @@ export async function startFake(port: number) {
   const running = (thread: string) => screens.get(thread) ?? { text: `\x1b[1;32m$\x1b[0m bun run test\n\x1b[2m${thread}\x1b[0m <img src=x onerror=alert(1)>`, memory: 42 }
   /** Every keys request taken, in order, and the most that were out at once. */
   const typedKeys: ({ thread: string } & KeysRequest)[] = []
-  let typing = 0, mostTyping = 0
+  let typing = 0, mostTyping = 0, unsure = false
   const sessionOf = new Map<string, string>()
   /** Every restart asked for. */
   const fixed: string[] = []
@@ -154,9 +154,11 @@ export async function startFake(port: number) {
         await Bun.sleep(150)
         typing--
         if (failNext) { failNext = false; return Response.json({ error: 'the session is paused, so nothing was typed' }, { status: 409 }) }
+        if (unsure) { unsure = false; return Response.json({ error: 'no answer from the terminal: the keys may or may not have gone in' }, { status: 409 }) }
         typedKeys.push({ thread: keysAt[1]!, ...body })
         return Response.json({})
       }
+      if (route === 'POST /_fake/unsure') { unsure = true; return Response.json({}) }
       const panel = /^\/api\/chats\/([^/]+)\/(panel|screen)$/.exec(url.pathname)
       if (panel) {
         const [, thread, what] = panel as unknown as [string, string, string]

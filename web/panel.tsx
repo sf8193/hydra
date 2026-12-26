@@ -2,13 +2,12 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { parsePrUrl } from '../shared/pr-url.js'
-import { nowMs } from '../shared/clock.js'
 import type { KeyName, KeysRequest, PanelResponse, ScreenResponse } from '../shared/web-api.js'
 import { ago } from './age.js'
 import { ansiRuns } from './ansi.js'
-import { call, noSession, Refused } from './call.js'
+import { call, noSession } from './call.js'
 import { AT_END_PX } from './chat.js'
-import { keyQueue, typed } from './keys.js'
+import { terminalKeys, typed } from './keys.js'
 import type { Row } from './tree.js'
 
 /** Between one answer and the next ask for the screen. */
@@ -17,10 +16,6 @@ const SCREEN_MS = 1000
 const RETRY_MS = 3000
 /** A screen ask unanswered for this long is given up and made again. */
 const SCREEN_TIMEOUT_MS = 15_000
-/** Keys unanswered for this long are called unsure. */
-const KEYS_TIMEOUT_MS = 15_000
-/** After a failure, keys still coming are dropped until this long passes without one: a fast typist has not seen it yet. */
-const PAUSE_MS = 1000
 /** A phone types nothing, and answers a menu with these. */
 const BUTTONS: [KeyName, string][] = [['Up', '↑'], ['Down', '↓'], ['Enter', 'Enter'], ['Escape', 'Esc']]
 const GONE = 'No running session.'
@@ -89,15 +84,15 @@ function Summary({ path, board, kids, open }: { path: string; board: unknown; ki
 }
 
 /**
- * The screen, asked for only while it is on screen and the page is visible, and never again before the last answer. While it has focus, what
- * is typed goes to the session it shows.
+ * The screen, asked for only while it is on screen and the page is visible, and never again before the last answer. What is typed while it
+ * has focus, or tapped under it on a phone, goes to the session it shows.
  */
 function Terminal({ path, name, phone }: { path: string; name: string; phone: boolean }) {
   const [screen, setScreen] = useState<ScreenResponse>()
   const [problem, setProblem] = useState<string>()
   const [focused, setFocused] = useState(false)
-  /** Why the last keys did not go in; it stays until some do. */
-  const [lost, setLost] = useState<string>()
+  const keys = terminalKeys(`${path}/keys`)
+  const [lost, setLost] = useState(keys.lost)
   const pre = useRef<HTMLPreElement>(null)
   const atEnd = useRef(true)
   /** Asks for the screen now, or as soon as the ask that is out answers. */
@@ -131,23 +126,11 @@ function Terminal({ path, name, phone }: { path: string; name: string; phone: bo
     return () => { closed = true; asked?.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', ask) }
   }, [path])
 
-  const halted = useRef(false)
-  const pressedAt = useRef(0)
-  // It goes on sending what was typed after the panel closes; hydra refuses what is for a session no longer there.
-  const [push] = useState(() => keyQueue(
-    req => {
-      const ctl = new AbortController()
-      const late = setTimeout(() => ctl.abort(), KEYS_TIMEOUT_MS)
-      return call(`${path}/keys`, req, ctl.signal).finally(() => clearTimeout(late))
-    },
-    () => { setLost(undefined); soon.current() },
-    err => {
-      halted.current = true
-      setLost(err instanceof Refused ? `Not typed: ${err.message}` : 'The keys may not have gone in; look at the screen.')
-      soon.current()
-    }))
-  const press = (what: { text: string } | { key: KeyName }, joins = false) => push({ session: screen!.session, ...what } as KeysRequest, joins)
-  // Another session's screen is never typed into by the focus the last one had.
+  useEffect(() => {
+    const told = () => { setLost(keys.lost); soon.current() }
+    setLost(keys.lost)
+    return keys.watch(told)
+  }, [keys])
   // At once, not after the paint: a click made in between would lose the focus it just took.
   useLayoutEffect(() => { pre.current?.blur() }, [screen?.session])
 
@@ -168,41 +151,46 @@ function Terminal({ path, name, phone }: { path: string; name: string; phone: bo
   const typing = focused && !phone
   return <>
     <div class="term">
-      <div class="sm" role="status">{problem ?? (typing ? `Typing into ${name}'s terminal. Shift+Tab leaves.` : `Live view of ${name}'s screen.${phone ? '' : ' Click it to type.'}`)}</div>
+      {(shown || !problem) && <div class="sm" role="status">{typing ? `Typing into ${name}'s terminal. Shift+Tab leaves.` : `Live view of ${name}'s screen.${phone ? '' : ' Click it to type.'}`}</div>}
+      {problem && <div class="sm" role="status">{problem}</div>}
       {lost && <div class="sm failed" role="alert">{lost}</div>}
-      {shown && <pre class="mono" ref={pre} style={{ '--_cols': cols }} tabIndex={0} aria-label={`${name}'s screen`}
+      {screen && <pre class="mono" ref={pre} style={{ '--_cols': cols }} tabIndex={0} aria-label={`${name}'s screen`}
         onScroll={e => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX }}
-        onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+        onFocus={e => {
+          setFocused(true)
+          // Text selected elsewhere would take the paste.
+          const selected = getSelection()
+          if (selected && !e.currentTarget.contains(selected.anchorNode)) selected.removeAllRanges()
+        }}
+        onBlur={() => setFocused(false)}
         // The click that takes focus does only that: no selection, no scroll. After it, dragging selects as anywhere.
         onMouseDown={e => {
-          halted.current = false
+          keys.resume()
           if (phone || document.activeElement === e.currentTarget) return
           e.preventDefault()
           e.currentTarget.focus({ preventScroll: true })
         }}
         onKeyDown={e => {
+          // Select all means the terminal here: the whole page selected would take the next paste.
+          if ((e.metaKey || e.ctrlKey) && e.key === 'a') { e.preventDefault(); getSelection()?.selectAllChildren(e.currentTarget); return }
           const what = phone ? undefined : typed(e)
           if (!what) return
           e.preventDefault()
           e.stopPropagation()
-          const paused = nowMs() - pressedAt.current > PAUSE_MS
-          pressedAt.current = nowMs()
-          if (halted.current && !paused) return
-          halted.current = false
-          press(what, 'text' in what)
+          keys.press({ session: screen.session, ...what }, 'text' in what)
         }}
         onPaste={e => {
           const text = phone ? '' : e.clipboardData?.getData('text')
           if (!text) return
           e.preventDefault()
-          halted.current = false
-          press({ text })
+          keys.resume()
+          keys.press({ session: screen.session, text })
         }}>
         {runs.map(r => <span style={r.look}>{r.text}</span>)}
       </pre>}
     </div>
-    {phone && shown && <div class="keys" role="group" aria-label={`Keys for ${name}'s terminal`}>
-      {BUTTONS.map(([key, label]) => <button key={key} class="btn" aria-label={key} onClick={() => press({ key })}>{label}</button>)}
+    {phone && screen && <div class="keys" role="group" aria-label={`Keys for ${name}'s terminal`}>
+      {BUTTONS.map(([key, label]) => <button key={key} class="btn" aria-label={key} onClick={() => keys.press({ session: screen.session, key }, false, true)}>{label}</button>)}
     </div>}
   </>
 }
