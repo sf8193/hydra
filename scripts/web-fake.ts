@@ -9,6 +9,8 @@ import type { FleetResponse, Turn } from '../shared/web-fleet.js'
 import type { SettingsResponse } from '../shared/web-settings.js'
 import { buildPage, FAVICON, framePolicy, withHydras, WORKER } from '../web/build.js'
 import { previewAt, previewHeaders } from '../shared/web-files.js'
+import { readerWrite } from '../app/web-reader.js'
+import { apply, differs, type Reader } from '../shared/web-reader.js'
 
 /** What makes one of several: the others its page shows, the pages it answers, that it lets no device in, or the key it signs alerts with. */
 type Among = { hydras?: Record<string, string>; pages?: () => string[]; refuses?: boolean; alertKey?: string }
@@ -81,6 +83,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const typedKeys: ({ thread: string } & KeysRequest)[] = []
   let typing = 0, mostTyping = 0, unsure = false
   let turnOver = false
+  let reader: Reader = { seen: {}, drafts: {} }, deaf = false
   const sessionOf = new Map<string, string>()
   /** While set, a chat's read waits for it. */
   let gate: PromiseWithResolvers<void> | undefined
@@ -148,6 +151,18 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         return Response.json({})
       }
       if (route === 'GET /api/here') return Response.json({})
+      if (route === 'POST /_fake/forget') { reader = { seen: {}, drafts: {} }; return Response.json({}) }
+      // Hydra out of reach of what the device at `localhost` has to say, as with no signal.
+      if (route === 'POST /_fake/deaf') { deaf = !deaf; return Response.json({}) }
+      if (deaf && url.hostname === 'localhost' && url.pathname === '/api/reader') return new Response('', { status: 503 })
+      if (route === 'GET /api/reader') return Response.json({ ...reader, now: Date.now() })
+      if (route === 'POST /api/reader') {
+        const write = readerWrite(await req.json(), id => id.startsWith('web-')), was = reader
+        if (!write) return Response.json({ error: 'not a write of the reader' }, { status: 400 })
+        reader = apply(was, write, Date.now())
+        if (differs(was, reader)) emit({ type: 'reader' })
+        return Response.json({ ...reader, now: Date.now() })
+      }
       if (route === 'GET /api/push' && alertKey) return Response.json({ key: alertKey })
       if (route === 'POST /api/push' && alertKey) { subscribed.push(await req.json() as PushRequest); return Response.json({}) }
       // A picture, a document, and a picture deleted since.

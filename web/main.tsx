@@ -12,7 +12,7 @@ import { Later, morning } from './quiet.js'
 import { Merges } from './merge.js'
 import { Held } from './held.js'
 import { Decisions } from './decisions.js'
-import { useDrafts } from './drafts.js'
+import { OtherDraft, useReader } from './reader.js'
 import { recall, useStored } from './stored.js'
 import { useDrawer } from './drawer.js'
 import type { Ended } from './search.js'
@@ -88,12 +88,12 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const place = hydra.home ? '' : `${hydra.name} · `
   const thread = 'thread' in route ? route.thread : undefined
   const outbox = useOutbox(hydra, id => live.reread(id))
-  const live = useLive(hydra, shown, thread, outbox.heard, outbox.sentIn)
+  const reader = useReader(hydra)
+  const live = useLive(hydra, shown, thread, outbox.heard, outbox.sentIn, reader.sync)
   const { data, board, fresh, lost, asOf, loadBoard } = live
   const send = (to: string, text: string, about: Omit<Parameters<typeof outbox.send>[2], 'session'>) => outbox.send(to, text, { ...about, session: board?.writtenTo(to) })
   const restart = useRestarts(hydra, board)
-  const [drafts, setDraft] = useDrafts(hydra.key('drafts'))
-  const draftOf = (id: string) => ({ draft: drafts[id] ?? '', setDraft: (text: string) => setDraft(id, text) })
+  const draftOf = (id: string) => ({ draft: reader.draft(id), setDraft: (text: string) => reader.setDraft(id, text), other: <OtherDraft reader={reader} thread={id} /> })
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
   /** The starred chats, by thread, kept on this device. */
   const [stars, setStars] = useStored<string[]>(hydra.key('stars'), [], undefined, () => localStorage)
@@ -138,7 +138,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const owed = board?.waiting ?? []
   const asks = owed.length
   const otherKey = useAlertsFrom(hydra, alerts.subscribed, alerts.key, elsewhere, fresh && !lost)
-  const away = useAway(hydra, shown)
+  const away = useAway(reader, shown)
   useEffect(() => report({ asks, lost, known: !!data || live.failed || lost, fresh, ...(live.refused && { refused: true }) }), [data, lost, live.failed, live.refused])
   const searchEnded = (q: string) => call<EndedResponse>(`/api/ended?q=${encodeURIComponent(q)}`)
   const openEnded = (e: Ended) => { found.current[e.thread] = e; openThread(e.thread) }
@@ -166,7 +166,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       </div>
       {to && ours && <>
         {!inTurn && <Held thread={to} outbox={outbox.all} undo={outbox.dismiss} />}
-        <Reply key={to} name={w.name} {...draftOf(to)}
+        <Reply key={to} thread={to} name={w.name} {...draftOf(to)}
           send={text => send(to, text, { asks: w.answers })} last={outbox.lastFor(to, w.answers)} />
       </>}
     </>
@@ -205,7 +205,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       {live.failed && !lost && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={loadBoard}>Try again</button></p>}
       {inTurn ? <Turn place={place} queue={data && owed} stale={live.failed} unsent={unsent} home={() => go('/home')} leave={() => go(before.current)} open={chatFor}
         live={live} outbox={outbox} nameOf={nameOf} draftOf={id => draftOf(id).draft} controls={controls} later={w => { const to = threadOf(w.id); return to && board!.owns(w.id) ? later(to) : null }} />
-      : thread ? <Session place={place} thread={thread} live={live} outbox={outbox} send={(text, about) => send(thread, text, about)} panel={panel} sessions={drawer} known={found.current[thread]}
+      : thread ? <Session place={place} thread={thread} reader={reader} live={live} outbox={outbox} send={(text, about) => send(thread, text, about)} panel={panel} sessions={drawer} known={found.current[thread]}
         restart={restart} hush={hush} star={star(thread)} cards={asks => cardsOf(thread, asks, true)} {...draftOf(thread)} open={openRow} questions={toTurn} />
       : tab === 'settings' ? <Settings alerts={alerts.phone} on={!!alerts.subscribed} working={all.filter(r => r.mark === 'working').length} asked={restartAsked} setAsked={setRestartAsked} />
       : tab === 'fleet' ? <Fleet />

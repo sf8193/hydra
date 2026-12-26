@@ -26,7 +26,7 @@ const REREAD_MS = 15_000
 const RECHECK_MS = 15_000
 
 /** `shown`: this hydra is the one on screen. `thread`: the chat on screen. `heard`: told all that hydra says. `sentIn`: see useOutbox. */
-export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined, heard: (what: Heard) => void, sentIn: (thread: string) => ReadonlySet<string>) {
+export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined, heard: (what: Heard) => void, sentIn: (thread: string) => ReadonlySet<string>, readerChanged: () => void) {
   const { call } = hydra
   /** The board kept from last time, until hydra answers. `at`: when what is shown was read. */
   const [saved] = useState(() => savedBoard(hydra))
@@ -137,7 +137,7 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     const connect = () => {
       const stream = source = new EventSource(hydra.url(markBehind('/api/events')))
       // Nothing is kept for a page that was away: on every (re)connect it reads again.
-      source.onopen = () => { setLost(false); heard({ up: true }); void loadBoard(); if (open.current) loadChat(open.current) }
+      source.onopen = () => { setLost(false); heard({ up: true }); readerChanged(); void loadBoard(); if (open.current) loadChat(open.current) }
       source.onerror = () => {
         setLost(true)
         if (stream.readyState === EventSource.CLOSED) retry = setTimeout(connect, RECONNECT_MS)
@@ -145,6 +145,7 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
       source.onmessage = ({ data }) => {
         const event = JSON.parse(data) as PageEvent
         if (event.type === 'board') return void loadBoard()
+        if (event.type === 'reader') return readerChanged()
         // A chat not on screen is read again when it is opened.
         if (event.type === 'reread') return void (event.thread === open.current && rereadChat(event.thread))
         heard({ event })

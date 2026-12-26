@@ -1,0 +1,180 @@
+// What is read and typed and not sent, the same on all of the operator's devices: hydra holds it (shared/web-reader.ts). The browser's copy
+// is for the first paint and no signal, and holds what hydra has not yet taken. A box being written in is never changed from here.
+
+import { useEffect, useState } from 'preact/hooks'
+import { DAY_MS, KEEP_DAYS_DEFAULT } from '../shared/day-files.js'
+import { nowMs } from '../shared/clock.js'
+import type { Away } from '../shared/web-fleet.js'
+import type { Reader, ReaderResponse, ReaderWrite, Seen } from '../shared/web-reader.js'
+import type { Hydra } from './hydra.js'
+import { keep, recall } from './stored.js'
+
+/** A pause this long after a key, or a new read mark, and hydra is told. */
+const PAUSE_MS = 1500
+const store = () => localStorage
+const random = () => Math.random().toString(36).slice(2)
+
+/** A box's words where they are not hydra's: typed and not yet taken (`dirty`), or what a box being written in started from. */
+type Edit = { text: string; base: number; dirty: boolean; id?: string; was?: string }
+type Held = Reader & { now: number }
+
+/** What this browser kept before hydra did, taken over once. */
+function before(hydra: Hydra) {
+  const edits: Record<string, Edit> = {}, seen: Record<string, Seen> = {}
+  for (const [thread, d] of Object.entries(recall<Record<string, { text: string; at: number }>>(hydra.key('drafts'), store) ?? {}))
+    if (d.text && nowMs() - d.at < KEEP_DAYS_DEFAULT * DAY_MS) edits[thread] = { text: d.text, base: 0, dirty: true, id: random() }
+  const marks = hydra.key('seen.')
+  for (const k of Object.keys(store())) if (k.startsWith(marks)) {
+    const mark = recall<Seen>(k as typeof marks, store)
+    if (mark) seen[k.slice(marks.length)] = mark
+  }
+  return { edits, seen, away: recall<Away>(hydra.key('away'), store) ?? undefined }
+}
+
+export function useReader(hydra: Hydra) {
+  const [s] = useState(() => {
+    const held = recall<Held>(hydra.key('reader'), store)
+    const was = held ? undefined : before(hydra)
+    if (was) {
+      keep(hydra.key('reader.edits'), was.edits, store)
+      keep(hydra.key('reader.seen'), was.seen, store)
+      keep(hydra.key('reader'), { seen: {}, drafts: {}, now: 0 } satisfies Held, store)
+    }
+    return {
+      held: held ?? { seen: {}, drafts: {}, now: 0 },
+      edits: recall<Record<string, Edit>>(hydra.key('reader.edits'), store) ?? {},
+      /** Read marks hydra has not taken. */
+      seen: recall<Record<string, Seen>>(hydra.key('reader.seen'), store) ?? {},
+      had: was?.away,
+      // Each tab writes under its own name, which a reload keeps.
+      by: recall<string>(hydra.key('reader.by'), () => sessionStorage) ?? random(),
+      sending: new Set<string>(),
+      timers: {} as Record<string, ReturnType<typeof setTimeout>>,
+    }
+  })
+  useState(() => keep(hydra.key('reader.by'), s.by, () => sessionStorage))
+  const [, set] = useState(0)
+  const draw = () => set(n => n + 1)
+  /** Read since the page was last shown, or tried to: until then a read mark here may be behind. */
+  const [ready, setReady] = useState(false)
+
+  // Over what is stored now, so another tab's chats stay.
+  const keepOf = <T,>(name: 'reader.edits' | 'reader.seen', thread: string, value: T | undefined) => {
+    const all = recall<Record<string, T>>(hydra.key(name), store) ?? {}
+    if (value === undefined) delete all[thread]
+    else all[thread] = value
+    keep(hydra.key(name), all, store)
+  }
+  const edit = (thread: string, next: Edit | undefined) => {
+    if (next) s.edits[thread] = next
+    else delete s.edits[thread]
+    keepOf('reader.edits', thread, next?.dirty ? next : undefined)
+    draw()
+  }
+  const take = (res: ReaderResponse) => {
+    if (res.now < s.held.now) return
+    s.held = res
+    keep(hydra.key('reader'), res, store)
+    draw()
+  }
+  const write = (w: ReaderWrite) => hydra.call<ReaderResponse>('/api/reader', w).then(res => { take(res); return res })
+  const writing = () => (document.activeElement as HTMLElement | null)?.dataset.draft
+  const revOf = (thread: string) => s.held.drafts[thread]?.rev ?? 0
+  const textOf = (thread: string) => s.edits[thread]?.text ?? s.held.drafts[thread]?.text ?? ''
+
+  /** One at a time for a chat; what is typed meanwhile goes after it. Nothing is lost to a failure: it stays and goes later. */
+  const send = (thread: string) => {
+    clearTimeout(s.timers[thread])
+    const sent = s.edits[thread]
+    if (!sent?.dirty || s.sending.has(thread)) return
+    s.sending.add(thread)
+    write({ kind: 'draft', thread, text: sent.text, base: sent.base, by: s.by, id: sent.id!, was: sent.was }).then(() => {
+      s.sending.delete(thread)
+      const now = s.edits[thread]
+      if (now === sent) edit(thread, writing() === thread ? { text: sent.text, base: revOf(thread), dirty: false } : undefined)
+      else if (now) { edit(thread, { ...now, base: revOf(thread) }); send(thread) }
+    }, () => { s.sending.delete(thread) })
+  }
+  const sendSeen = (thread: string) => {
+    const seen = s.seen[thread]
+    if (seen) void write({ kind: 'seen', thread, seen }).then(() => { if (s.seen[thread] === seen) { delete s.seen[thread]; keepOf('reader.seen', thread, undefined) } }, () => {})
+  }
+  const flush = () => { Object.keys(s.edits).forEach(send); Object.keys(s.seen).forEach(sendSeen) }
+  /** Gives hydra what it has not taken, and reads what it holds. */
+  const sync = () => {
+    flush()
+    void hydra.call<ReaderResponse>('/api/reader').then(take, () => {}).then(() => setReady(true))
+  }
+  // Set once: everything these read is in `s`.
+  useEffect(() => {
+    sync()
+    const turned = () => { if (document.hidden) { setReady(false); flush() } else sync() }
+    const focus = (e: FocusEvent) => {
+      const thread = (e.target as HTMLElement).dataset?.draft
+      for (const [other, was] of Object.entries(s.edits)) if (!was.dirty && other !== thread) edit(other, undefined)
+      if (thread && !s.edits[thread]) edit(thread, { text: textOf(thread), base: revOf(thread), dirty: false })
+    }
+    const blur = (e: FocusEvent) => {
+      const thread = (e.target as HTMLElement).dataset?.draft
+      if (!thread) return
+      if (s.edits[thread]?.dirty) send(thread)
+      else edit(thread, undefined)
+    }
+    document.addEventListener('visibilitychange', turned)
+    addEventListener('online', sync)
+    document.addEventListener('focusin', focus)
+    document.addEventListener('focusout', blur)
+    return () => { document.removeEventListener('visibilitychange', turned); removeEventListener('online', sync); document.removeEventListener('focusin', focus); document.removeEventListener('focusout', blur) }
+  }, [])
+
+  return {
+    ready, sync, away: s.held.away,
+    /** What the page says of itself for "Since you left". */
+    said: (kind: 'here' | 'left' | 'got') => void write(kind === 'here' ? { kind, had: s.had } : { kind }).catch(() => {}),
+    draft: textOf,
+    setDraft: (thread: string, text: string) => {
+      const was = textOf(thread)
+      edit(thread, { text, base: s.edits[thread]?.base ?? revOf(thread), dirty: true, id: random(), ...(!text && { was }) })
+      clearTimeout(s.timers[thread])
+      // Emptied is sent, or meant to be gone: it goes at once.
+      if (!text) send(thread)
+      else s.timers[thread] = setTimeout(() => send(thread), PAUSE_MS)
+    },
+    /** The newest text another device's write replaced. */
+    other: (thread: string) => s.held.drafts[thread]?.others.at(-1),
+    use: (thread: string, other: string) => {
+      const was = s.edits[thread]
+      void write({ kind: 'swap', thread, other, text: textOf(thread), by: s.by }).then(() => {
+        if (s.edits[thread] === was) edit(thread, writing() === thread ? { text: other, base: revOf(thread), dirty: false } : undefined)
+      }, () => {})
+    },
+    discard: (thread: string, other: string) => void write({ kind: 'discard', thread, other }).catch(() => {}),
+    seen: (thread: string): Seen | null => {
+      const mine = s.seen[thread], held = s.held.seen[thread]
+      return mine && !(held && held.at >= mine.at) ? mine : held ?? null
+    },
+    see: (thread: string, seen: Seen) => {
+      const was = s.seen[thread] ?? s.held.seen[thread]
+      if (was && (was.at > seen.at || (was.at === seen.at && was.id === seen.id))) return
+      s.seen[thread] = seen
+      keepOf('reader.seen', thread, seen)
+      clearTimeout(s.timers[`seen ${thread}`])
+      s.timers[`seen ${thread}`] = setTimeout(() => sendSeen(thread), PAUSE_MS)
+    },
+  }
+}
+
+export type ReaderHandle = ReturnType<typeof useReader>
+
+/** Under a box: what another device had typed there, which this one's words or a send replaced. */
+export function OtherDraft({ reader, thread }: { reader: ReaderHandle; thread: string }) {
+  const other = reader.other(thread)
+  if (other === undefined) return null
+  // Not to take the focus, or a phone's keyboard would close.
+  const keepFocus = (e: MouseEvent) => e.preventDefault()
+  return <p class="other sm mute">
+    <span>Another draft: {other}</span>
+    <button class="btn" onMouseDown={keepFocus} onClick={() => reader.use(thread, other)}>Use it</button>
+    <button class="btn" onMouseDown={keepFocus} onClick={() => reader.discard(thread, other)}>Discard</button>
+  </p>
+}

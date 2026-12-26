@@ -12,6 +12,7 @@ import { ForkHere } from './fork.js'
 import { chatScreen, useHydra } from './hydra.js'
 import { touch } from './keyboard.js'
 import { markdown } from './markdown.js'
+import type { ReaderHandle } from './reader.js'
 import { useNewLine } from './seen.js'
 import { atWork, isAtWork, timeline, unshown, whyStopped, type Chat, type Entry, type Outgoing } from './store.js'
 import { Work } from './work.js'
@@ -76,11 +77,14 @@ function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry
   </div>
 }
 
-export function ChatView({ live, interrupt, refs = NO_REFS, covered, name, names, thread, chat, outbox, failed, reload, question, draft, setDraft, send, retry, dismiss }: {
+export function ChatView({ reader, other, live, interrupt, refs = NO_REFS, covered, name, names, thread, chat, outbox, failed, reload, question, draft, setDraft, send, retry, dismiss }: {
   /** What the page shows is current: hydra is reached, and the board has been read since it was. */
   live: boolean
   /** Ends what the session is doing, while it is doing something. */
   interrupt?: ComponentChildren
+  reader: ReaderHandle
+  /** Another device's draft, under the box. */
+  other: ComponentChildren
   /** What messages can link to. */
   refs?: ChatRefs
   /** The panel lies over it. */
@@ -95,7 +99,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, covered, name, names
 }) {
   const entries = chat?.entries ?? []
   const suggest = useSuggest(draft, setDraft, names)
-  const line = useNewLine(thread, chat, covered)
+  const line = useNewLine(reader, thread, chat, covered)
   const sending = unshown(outbox, thread, entries)
   const { running, waits } = atWork(chat, sending)
   const why = live ? whyStopped(chat, sending, name) : undefined
@@ -299,13 +303,14 @@ export function ChatView({ live, interrupt, refs = NO_REFS, covered, name, names
     <div class="send">
       <Attach add={add} />
       <Quick draft={draft} setDraft={setDraft} box={box} />
-      <textarea ref={box} rows={1} enterkeyhint="enter" autocapitalize="sentences" onFocus={fit} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
+      <textarea ref={box} data-draft={thread} rows={1} enterkeyhint="enter" autocapitalize="sentences" onFocus={fit} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
         onInput={e => setDraft(e.currentTarget.value)}
         onPaste={e => takePasted(e, add)}
         // On a phone Return is a new line and the button sends: iOS holds Shift by itself where a sentence starts, so Return would do either.
         onKeyDown={e => { if (!suggest.key(e) && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch()) { e.preventDefault(); submit() } }} />
       <Go arrow label="Send" ready={!!draft.trim() || held.length > 0} busy={unready} run={submit} />
     </div>
+    {other}
     </div>
   </div>
 }

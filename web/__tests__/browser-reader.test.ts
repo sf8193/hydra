@@ -1,0 +1,100 @@
+// Two devices on one hydra. The same page at 127.0.0.1 and at localhost keeps two separate stores, so one tab is the desk or the phone by turns.
+import { expect, test } from 'bun:test'
+import { describeBrowser } from './browser-harness.js'
+
+describeBrowser('the page in a browser: two devices', (h) => {
+  const { cdp, js, until, make } = h
+  const box = `document.querySelector('.send textarea')`
+  const other = `(document.querySelector('.other span')?.textContent ?? '')`
+  const line = `document.querySelector('.m.new')`
+  const on = async (host: '127.0.0.1' | 'localhost') => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await cdp('Emulation.setFocusEmulationEnabled', { enabled: true })
+    await cdp('Page.navigate', { url: `${h.fake.url.replace('127.0.0.1', host)}/#/s/web-otter` })
+    await until(`!!${box} && document.querySelector('.msgs').getAttribute('aria-busy') === 'false'`)
+  }
+  const desk = () => on('127.0.0.1'), phone = () => on('localhost')
+  const write = async (text: string) => {
+    await js(`${box}.focus(), ${box}.select()`)
+    await cdp('Input.insertText', { text })
+  }
+  const leave = () => js(`${box}.blur()`)
+  /** What another device sends, without a page of its own. */
+  const elsewhere = (body: object) => fetch(`${h.fake.url}/api/reader`, { method: 'POST', body: JSON.stringify(body) }).then(r => r.json() as Promise<{ drafts: Record<string, { rev: number }> }>)
+
+  const hydraHas = async (text: string) => {
+    for (let i = 0; i < 200; i++) { if (JSON.stringify(await (await fetch(`${h.fake.url}/api/reader`)).json()).includes(JSON.stringify(text))) return; await Bun.sleep(25) }
+    throw new Error(`hydra never held ${text}`)
+  }
+
+  /** The entry hydra holds as last read, once it is not `before`. */
+  const marked = async (before = '') => {
+    for (let i = 0; i < 300; i++) {
+      const id = ((await (await fetch(`${h.fake.url}/api/reader`)).json()) as { seen: Record<string, { id: string }> }).seen['web-otter']?.id
+      if (id && `"id":"${id}"` !== before) return `"id":"${id}"`
+      await Bun.sleep(25)
+    }
+    throw new Error('hydra was told of nothing newly read')
+  }
+
+  // Guards: a draft that stays on its own device, one changed under the cursor, and words lost when two devices wrote.
+  test('a draft follows to the other device, never changes a box in use, and keeps what it replaces', async () => {
+    await make('forget')
+    await desk()
+    await write('from the desk')
+    await leave()
+    await phone()
+    await until(`${box}.value === 'from the desk'`)
+    await write('from the phone')
+    await hydraHas('from the phone')
+    const { drafts } = await elsewhere({ kind: 'seen', thread: 'web-otter', seen: { id: 'x', at: '2000-01-01T00:00:00Z' } })
+    await elsewhere({ kind: 'draft', thread: 'web-otter', text: 'typed elsewhere', base: drafts['web-otter']!.rev, by: 'elsewhere', id: 'elsewhere' })
+    await until(`localStorage.getItem('hydra.reader').includes('typed elsewhere')`)
+    // Sent and unchanged since, so only the cursor in it keeps the box from following.
+    expect(await js(`${box}.value`)).toBe('from the phone')
+    await write('from the phone, and more')
+    await leave()
+    await until(`${other} === 'Another draft: typed elsewhere'`)
+    expect(await js(`${box}.value`)).toBe('from the phone, and more')
+    await js(`[...document.querySelectorAll('.other button')].find(b => b.textContent === 'Use it').click()`)
+    await until(`${box}.value === 'typed elsewhere' && ${other} === 'Another draft: from the phone, and more'`)
+    await js(`[...document.querySelectorAll('.other button')].find(b => b.textContent === 'Discard').click()`)
+    await until(`!document.querySelector('.other')`)
+  }, 40_000)
+
+  // Guards: a sent draft brought back by a device that was offline, or what it added meanwhile thrown away.
+  test('a sent draft stays gone, and what was added to it with no signal is offered', async () => {
+    await make('forget')
+    await phone()
+    await write('ship it')
+    await leave()
+    await hydraHas('ship it')
+    await make('deaf')
+    await write('ship it today')
+    await leave()
+    await desk()
+    await until(`${box}.value === 'ship it'`)
+    await js(`${box}.focus()`)
+    await h.press('Enter', 13)
+    await leave()
+    await make('deaf')
+    await phone()
+    await until(`${other} === 'Another draft: ship it today'`)
+    expect(await js(`${box}.value`)).toBe('')
+  }, 40_000)
+
+  // Guards: what was read on one device shown as new on the other.
+  test('what one device has read is not new on the other', async () => {
+    await make('forget')
+    await phone()
+    const first = await marked()
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await make('reply?text=news%20from%20the%20session')
+    await desk()
+    await until(`document.body.textContent.includes('news from the session')`)
+    await marked(first)
+    await phone()
+    await until(`localStorage.getItem('hydra.reader').includes(${JSON.stringify(await marked())}) && document.body.textContent.includes('news from the session')`)
+    expect(await js(`!!${line}`)).toBe(false)
+  }, 40_000)
+})

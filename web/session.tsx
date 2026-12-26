@@ -12,6 +12,7 @@ import { MAIN_EMOJI, SessionHeader } from './frame.js'
 import { useGlide } from './glide.js'
 import { Held } from './held.js'
 import { Interrupt } from './interrupt.js'
+import type { ReaderHandle } from './reader.js'
 import { chatScreen, useHydra } from './hydra.js'
 import type { useLive } from './live.js'
 import type { useOutbox } from './outbox.js'
@@ -90,7 +91,7 @@ function useSessionKey(thread: string, board: Board | undefined): string {
   return drawn && (!drawn.owner || drawn.owner.id === owner) ? thread : `${thread} ${owner}`
 }
 
-export function Session({ place, thread, live, outbox, send, panel, sessions, known, restart, star, hush, cards, draft, setDraft, open, questions }: {
+export function Session({ place, thread, reader, other, live, outbox, send, panel, sessions, known, restart, star, hush, cards, draft, setDraft, open, questions }: {
   /** Whose session, where the page shows another hydra. */
   place: string
   thread: string
@@ -108,6 +109,8 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
   /** The buttons under these questions. */
   cards: (asks: string[]) => ComponentChildren
   draft: string; setDraft: (text: string) => void
+  reader: ReaderHandle
+  other: ComponentChildren
   open: (row: Row) => void
   /** Goes to the question screen. */
   questions: () => void
@@ -139,7 +142,7 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
       preview={preview.files.length ? { open: preview.open, fresh: preview.fresh, toggle: preview.open ? preview.leave : preview.show } : undefined}
       mute={mute} command={command} />
     <div ref={cols} class={sizes.width ? 'cols sized' : 'cols'} style={{ '--_work': `${sizes.width}px` }}>
-      <ChatView key={thread} refs={chatRefs(row?.s, chats)} covered={sessions.open || (panel.open && panel.covers)} name={name} names={board?.every.map(r => r.s.name) ?? []} thread={thread} chat={chat} outbox={outbox.all} failed={live.failedChat === thread && !lost} reload={() => live.loadChat(thread)}
+      <ChatView key={thread} reader={reader} other={other} refs={chatRefs(row?.s, chats)} covered={sessions.open || (panel.open && panel.covers)} name={name} names={board?.every.map(r => r.s.name) ?? []} thread={thread} chat={chat} outbox={outbox.all} failed={live.failedChat === thread && !lost} reload={() => live.loadChat(thread)}
         live={!lost && live.fresh} interrupt={!lost && live.fresh && chat?.working && <Interrupt key={chat.working} thread={thread} session={chat.working} name={name} reread={() => live.reread(thread)} />}
         question={<>
           <div class="tapped"><Held thread={thread} outbox={outbox.all} undo={outbox.dismiss} chat /></div>
