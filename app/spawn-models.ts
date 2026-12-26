@@ -6,10 +6,8 @@ import { ENGINE_PROFILES, type EngineName } from '../shared/engines/index.js'
 import type { ModelChoices } from '../shared/web-settings.js'
 import { parseModelSpawn, SPAWN_RE, spawnWithoutTask } from './command-patterns.js'
 
-const engines = Object.keys(ENGINE_PROFILES) as EngineName[]
-
 /** By engine; one whose program isn't installed here is left out. */
-export const modelChoices = (): ModelChoices => engines
+export const modelChoices = (): ModelChoices => (Object.keys(ENGINE_PROFILES) as EngineName[])
   .filter(e => !engineProgramRefusal(e))
   // agy's own label is its command; a person knows it as Antigravity.
   .map(e => ({ engine: e === 'agy' ? 'Antigravity' : ENGINE_PROFILES[e].label, models: Object.keys(ENGINE_PROFILES[e].aliases) }))
