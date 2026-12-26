@@ -253,7 +253,7 @@ function App() {
         <div class="cols">
           <ChatView key={thread} solo={!panelOpen} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread} reload={() => loadChat(thread)}
             draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={text => send(thread, text)} retry={post} dismiss={dismiss} />
-          {panelOpen && <Panel key={`${thread} ${owner}`} thread={thread} name={name} view={panel.view} setView={view => setPanel(p => ({ ...p, view }))}
+          {panelOpen && <Panel key={`${thread} ${owner}`} phone={covers} thread={thread} name={name} view={panel.view} setView={view => setPanel(p => ({ ...p, view }))}
             board={data} kids={all.filter(r => cur && r.parent === cur.s)} open={openRow} />}
         </div>
       </div>

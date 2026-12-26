@@ -1,3 +1,4 @@
+import { typed } from '../keys.js'
 import { ansiRuns } from '../ansi.js'
 import { describe, expect, it, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'fs'
@@ -176,4 +177,11 @@ test('reads the colour codes and drops every other escape', () => {
   ])
   // Colon parts stay with their code: an underline style is not dim or a reset.
   expect(ansiRuns('\x1b[1;4:2ma\x1b[4:0;38:2::1:2:3mb').map(r => r.look)).toEqual([{ fontWeight: 'bold' }, { fontWeight: 'bold', color: 'rgb(1,2,3)' }])
+})
+
+// Guards: Ctrl+C or Ctrl+D quitting a session, the browser's shortcuts being swallowed, and no way out of the terminal by keyboard.
+test('leaves Cmd, Ctrl and Shift+Tab to the browser', () => {
+  const press = (key: string, over: object = {}) => typed({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, isComposing: false, ...over })
+  expect([press('c', { ctrlKey: true }), press('d', { ctrlKey: true }), press('v', { metaKey: true }), press('Tab', { shiftKey: true }), press('Shift'), press('F5')]).toEqual(Array(6).fill(undefined))
+  expect([press('a'), press(' '), press('@', { ctrlKey: true, altKey: true }), press('Tab'), press('ArrowDown')]).toEqual([{ text: 'a' }, { text: ' ' }, { text: '@' }, { key: 'Tab' }, { key: 'Down' }])
 })
