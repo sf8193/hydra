@@ -17,6 +17,12 @@ describe('decisions', () => {
     const { calls } = await decisionsFrom([answered(1, 5, 'Merge?'), answered(7, 8, 'Which clock?')], [], () => chat)
     expect(calls.map(c => [c.question, c.answer])).toEqual([['Merge?', 'Merge it']])
   })
+  // Guards against an answer not yet in the log being remembered as none.
+  test('words the log writes late still show', async () => {
+    const found = new Map(), lines = [answered(1, 5, 'Merge?')]
+    expect((await decisionsFrom(lines, [], () => [], found)).calls).toEqual([])
+    expect((await decisionsFrom(lines, [], () => [said(4, 'operator', 'Merge it')], found)).calls.map(c => c.answer)).toEqual(['Merge it'])
+  })
   // Guards against whatever was typed next showing as a decision.
   test('a turn that asked nothing decides nothing', async () => {
     expect((await decisionsFrom([answered(1, 5, 'Awaiting further instructions')], [], () => [said(5, 'operator', 'What is 2+2?')])).calls).toEqual([])
