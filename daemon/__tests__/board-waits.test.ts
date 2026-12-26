@@ -250,15 +250,24 @@ describe('woken_at delivery chokepoint', () => {
     }
   })
 
-  // Guards: a question staying on the board after its answer, until something else redraws it (up to 20 s).
-  test('the operator\'s answer redraws the board', () => {
-    const asking = mk('bw-answered', 'bwanswered', { lastOperatorMessageAt: 0, progress: { inFlight: 'built', next: 'merge it?', needsYou: [], at: NOW - 1000, holder: 'you' } })
-    const scheduled: number[] = []
+  // Guards: a question of any kind staying on the board after its answer, until something else redraws it (up to 20 s).
+  test('the operator\'s answer redraws the board once, whatever waited on them, and a message that answers nothing does not', () => {
+    const progress = { inFlight: 'built', next: 'merge it?', needsYou: [] as string[], at: NOW - 1000 }
+    const cases: [string, Partial<SessionInfo>, number[]][] = [
+      ['turn', { progress: { ...progress, holder: 'you' } }, [2000]],
+      ['line', { progress: { ...progress, holder: 'me', needsYou: ['which one?'] } }, [2000]],
+      ['hydra-call', { attentionAt: NOW - 1000 }, [2000]],
+      ['nothing', { progress: { ...progress, holder: 'me' } }, []],
+    ]
+    let scheduled: number[] = []
     const unsubDash = bindDashboard()
     const timerSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((_fn: unknown, ms?: number) => { scheduled.push(Number(ms)); return 0 }) as unknown as typeof setTimeout)
     try {
-      markUserMessaged(asking, true, NOW)
-      expect(scheduled).toEqual([2000])
+      for (const [name, waits, redraws] of cases) {
+        scheduled = []
+        markUserMessaged(mk(`bw-${name}`, `bw${name}`, { lastOperatorMessageAt: 0, ...waits }), true, NOW)
+        expect(scheduled, name).toEqual(redraws)
+      }
     } finally {
       timerSpy.mockRestore()
       unsubDash()

@@ -675,7 +675,7 @@ export function refreshDashboardNow(): void {
 export function bindDashboard(): () => void {
   const offs = [
     on('session:woken', () => refreshDashboard(), 'dashboard: refresh when a waiting session is woken'),
-    on('session:operator-answered', () => refreshDashboard(), 'dashboard: refresh when the operator answers a session'),
+    on('session:need-answered', () => refreshDashboard(), 'dashboard: refresh when the operator answers a session'),
   ]
   return () => { for (const off of offs) off() }
 }
