@@ -1,4 +1,4 @@
-// Shared day-file JSONL reader for CLI commands (`hydra events`, `hydra progress-log`).
+// Shared day-file JSONL reader: `hydra events`, `hydra progress-log` and the web Decisions tab.
 // Reads `<dir>/YYYY-MM-DD.jsonl` directly with no daemon imports so CLI commands work with the daemon down.
 
 import { existsSync, readFileSync, readdirSync } from 'fs'

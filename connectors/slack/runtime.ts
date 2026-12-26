@@ -734,7 +734,7 @@ export async function replyInConversation(callerSessionId: string | undefined, c
   // so the person's answer in it comes back to the session that asked, not to whoever the rules name for that place.
   const opening = (): string | undefined => opened ? bindOpenedThread(h, me!, c.channel, opened, app, `reply in the thread of message ${opened}`, 'tool') : undefined
   const afterPost = () => {
-    getConversationTable().touch(c.channel, c.threadTs, app); onPosted?.()
+    getConversationTable().touch(c.channel, c.threadTs, app, { who: caller?.tmuxName ?? 'main', text }); onPosted?.()
     // 📤 in the replier's own thread, where 📨 is shown: a conversation bound to a plain session's own thread (a specialist's conversation gets neither).
     const own = plain && bound && isSessionThread(bound) && caller ? routeThreadId(caller) : undefined
     const link = slackConversationLink(id)
@@ -949,6 +949,15 @@ export function formatConversations(now = nowMs(), only?: (e: ConversationEntry)
 /** The operator's view as fields, in formatConversations' order. */
 export function conversationRows(now = nowMs()): ConversationRow[] {
   return getConversationTable().list().map(e => row(e, now))
+}
+
+/** The Slack threads this session (none: main) is bound to and something was said in, newest first, at most 10. */
+export function talksOf(session: Parameters<typeof boundAs>[0]) {
+  const h = hydraConfig()
+  const me = session ? boundAs(session) : MAIN
+  return getConversationTable().list()
+    .flatMap(e => e.talk && e.specialist && currentId(h, e.specialist) === me ? [{ ...e.talk, place: placeName(offlineView(appOfEntry(e)), e.channel), url: slackConversationLink(conversationId(e)) }] : [])
+    .sort((a, b) => b.at - a.at).slice(0, 10)
 }
 
 /** The conversations a session may see: those bound to it (boundAs). One session never reads another's. */

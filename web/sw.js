@@ -1,0 +1,31 @@
+// What lets the Home Screen app open with no signal: the page itself, kept from the last time it came. Everything it reads under /api
+// goes to hydra as before. The network is asked first, so a new version takes over on the next open.
+
+const CACHE = 'hydra-page'
+/** How long a weak signal is waited on before the kept page is shown instead. */
+const SLOW_MS = 4000
+
+self.addEventListener('install', e => {
+  self.skipWaiting()
+  e.waitUntil(caches.open(CACHE).then(c => c.add('/')))
+})
+self.addEventListener('activate', e => e.waitUntil(self.clients.claim()))
+
+// No push listener: hydra's alerts are declarative, which iOS shows by itself.
+self.addEventListener('fetch', e => {
+  const { pathname } = new URL(e.request.url)
+  if (e.request.method !== 'GET' || pathname !== '/') return
+  const came = fetch(e.request).then(async res => {
+    const cache = await caches.open(CACHE)
+    // A device taken off the list keeps no page.
+    if (res.status === 403) await caches.delete(CACHE)
+    else if (res.ok) e.waitUntil(cache.put(pathname, res.clone()))
+    return res
+  })
+  const kept = () => caches.match(pathname)
+  const slow = new Promise(done => setTimeout(done, SLOW_MS)).then(kept)
+  // Tailscale answers for a hydra that is down with a 5xx.
+  const net = came.then(async res => res.status >= 500 ? await kept() ?? res : res, async () => await kept() ?? Response.error())
+  e.respondWith(Promise.race([net, slow.then(hit => hit ?? net)]))
+  e.waitUntil(came.catch(() => {}))
+})

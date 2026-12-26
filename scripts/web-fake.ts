@@ -6,7 +6,7 @@ import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
 import type { FixRequest, PageEvent, PostRequest, SpawnRequest, KeysRequest, Activity } from '../shared/web-api.js'
 import type { FleetResponse, Turn } from '../shared/web-fleet.js'
-import { buildPage } from '../web/build.js'
+import { buildPage, WORKER } from '../web/build.js'
 
 /** A fresh fake hydra on `port` (0: any free one). */
 export async function startFake(port: number) {
@@ -108,6 +108,7 @@ export async function startFake(port: number) {
         emit({ type: 'board' })
         return Response.json({})
       }
+      if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript' } })
       if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }
       if (route === 'POST /_fake/ask') {
         const id = url.searchParams.get('id')!
@@ -135,6 +136,8 @@ export async function startFake(port: number) {
       if (route === 'POST /_fake/busy') { busy = !busy; return Response.json({}) }
       if (route === 'POST /_fake/hold') { holdNext = true; return Response.json({}) }
       if (route === 'POST /_fake/let') { held?.(); held = undefined; return Response.json({}) }
+      // A board of one session.
+      if (route === 'POST /_fake/one') { sessions.splice(0, sessions.length, session('otter', '🦦', 'Fix the flaky relaunch test', 'working')); emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/board') { emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/fail') { failNext = true; return Response.json({}) }
       if (route === 'POST /_fake/lose') { loseNext = true; return Response.json({}) }
@@ -165,6 +168,14 @@ export async function startFake(port: number) {
       }
       if (route === 'GET /api/fleet') return Response.json(fleet())
       if (route === 'GET /api/since') return Response.json({ changes: [{ name: 'otter', thread: 'web-otter', text: 'Its checks passed', at: Date.now() }, { name: 'pixel', thread: 'web-pixel', text: 'Writing the tests for the grouped view', at: Date.now() }], more: 0 })
+      if (route === 'GET /api/decisions') return Response.json({
+        calls: [
+          { id: '1', thread: 'web-pixel', session: 'pixel', emoji: '🟪', question: 'Group the board by turn or by age?', answer: 'By turn', at: new Date(Date.now() - HOUR / 3).toISOString(), hit: true },
+          { id: '2', thread: 'web-otter', session: 'otter', emoji: '🦦', question: 'Slow the test down, or give it a fake clock?', answer: 'Fake clock. A slow test only hides it, and the next busy machine fails it again.', at: new Date(Date.now() - 2 * HOUR).toISOString() },
+          { id: '3', thread: 'web-cedar', session: 'cedar', emoji: '🌲', question: 'Merge the docs with a broken link?', answer: 'No, fix it first', at: new Date(Date.now() - 30 * HOUR).toISOString(), hit: false },
+        ],
+        rules: [{ text: 'Fix the cause of a flaky test. Never slow it down.', file: 'CLAUDE.md', uses: 3 }],
+      })
       if (route === 'GET /api/ended') {
         const sessions = [{ name: 'cedar', emoji: '🌲', description: 'Refresh the setup docs', thread: 'web-cedar', endedAt: '2026-01-01T00:00:00.000Z' }]
         const q = url.searchParams.get('q')!.toLowerCase()
@@ -213,7 +224,10 @@ export async function startFake(port: number) {
         if (what === 'screen') return Response.json({ text: running(thread).text, session: sessionOf.get(thread) ?? `s-${thread}` })
         return Response.json({ startedAt: Date.now() - 3 * 3_600_000, memory: running(thread).memory, ...stepsIn(thread), links: thread === 'web-otter'
           ? [{ title: 'Fix the relaunch test', url: relaunch, repo: 'r', state: 'checks passed' }, { title: 'Notes', url: 'javascript:alert(1)' }]
-          : [] })
+          : [], ...(thread === 'web-pixel' && {
+          tickets: [{ key: 'ENG-7', title: 'Stop the relaunch test from flaking on slow machines', url: 'https://linear.app/acme/issue/ENG-7/x', status: 'In Progress', at: Date.now() - 20 * 60_000 }],
+          threads: [{ place: 'slack:#help', url: 'https://acme.slack.com/archives/C1/p1700000000000100', people: ['Ada', 'Grace'], who: 'Grace', text: 'Can it wait until the release is out? We would rather not change the clock this week.', at: Date.now() - 5 * 60_000 }],
+        }) })
       }
       // A stretch of work after the first message; each call adds a step, and `running` keeps it going.
       if (route === 'POST /_fake/work') {

@@ -73,10 +73,12 @@ export function markOperatorWrote(info: OperatorMarkTarget, now = nowMs()): void
   const p = info.progress
   const waited = waitsForAnswer(info)
   const wasOnYou = !!p && p.holder === 'you' && p.at > answeredAt(info)
+  // Read before the mark moves: these are what this message answers.
+  const asked = p?.needsYou?.length ? p.needsYou : p?.next ? [p.next] : []
   // Monotonic: a clock step-back must not move the answer mark earlier than an already-recorded answer and re-open a closed "you" turn.
   info.lastOperatorMessageAt = Math.max(info.lastOperatorMessageAt ?? 0, now)
   if (wasOnYou && p.at <= answeredAt(info) && info.sessionId && info.tmuxName && info.threadId) {
-    emit('session:operator-answered', { sessionId: info.sessionId, tmuxName: info.tmuxName, threadId: info.threadId, at: now })
+    emit('session:operator-answered', { sessionId: info.sessionId, tmuxName: info.tmuxName, threadId: info.threadId, at: now, asks: asked, since: p.at })
   }
   if (waited && !waitsForAnswer(info) && info.sessionId) emit('session:need-answered', { sessionId: info.sessionId })
 }

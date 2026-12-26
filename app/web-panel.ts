@@ -1,6 +1,8 @@
 // The panel beside a web chat: what hydra knows of the chat's running session, and its terminal. Read-only.
 
 import { getWatchesBySession } from '../connectors/github/pr-watch.js'
+import { talksOf } from '../connectors/slack/runtime.js'
+import { ticketsOf } from '../infra/linear-tickets.js'
 import { standingProgress } from '../infra/home-status.js'
 import { boardLinks } from '../infra/artifacts.js'
 import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
@@ -26,7 +28,7 @@ type Running = {
   paused?: boolean
   host: Host
   pane: PaneTarget
-  facts(): { watcher: string; startedAt?: number; memory?: number; artifacts?: string[]; contextLinks?: string[]; progress?: SessionProgress }
+  facts(): { talks: ReturnType<typeof talksOf>; watcher: string; startedAt?: number; memory?: number; artifacts?: string[]; contextLinks?: string[]; progress?: SessionProgress }
 }
 
 /** Main, which has no record, or the session the thread is bound to while anything of it runs: one starting or not connected included, when its terminal says why. */
@@ -38,7 +40,7 @@ export function running(thread: string): Running | undefined {
       id: created === undefined ? undefined : `main-${created}`,
       host: hosts.local,
       pane: { tmuxName: mainTmux(), exact: true },
-      facts: () => ({ watcher: 'main', startedAt: created, memory: claudeEngine.usage(mainSubject())?.percent }),
+      facts: () => ({ talks: talksOf(undefined), watcher: 'main', startedAt: created, memory: claudeEngine.usage(mainSubject())?.percent }),
     }
   }
   const s = liveOccupant(thread)
@@ -51,6 +53,7 @@ export function running(thread: string): Running | undefined {
     pane: { tmuxName: s.tmuxName, window: engine.window, exact: true },
     facts: () => ({
       watcher: s.sessionId,
+      talks: talksOf(s),
       startedAt: threadRegistry.get(thread)?.sessionHistory[0]?.startedAt ?? s.createdAt,
       // usage() reads this machine's tmux, synchronously: not asked of a session on another one.
       memory: hosts.of(s) === hosts.local ? engine.usage(s)?.percent : undefined,
@@ -64,19 +67,28 @@ export function running(thread: string): Running | undefined {
 export function panelOf(thread: string): PanelResponse | { unread: string } | undefined {
   const at = running(thread)
   if (!at) return undefined
-  const { watcher, startedAt, memory, artifacts = [], contextLinks = [], progress } = at.facts()
+  const { talks, watcher, startedAt, memory, artifacts = [], contextLinks = [], progress } = at.facts()
   // Every link: one left out without a word looks like it does not exist.
   if (startedAt === undefined) return { unread: NO_MAIN_TIME }
   const links = boardLinks({ watches: getWatchesBySession(watcher), artifacts, contextLinks, max: Infinity })
+  const tickets = ticketsOf(thread)
+  // A watched PR whose title names another ticket of a listed team is worth a look.
+  const teams = new Set(tickets.map(t => t.key.split('-')[0]))
+  const other = (title: string): string | undefined => (title.toUpperCase().match(/\b[A-Z][A-Z0-9]*-\d+\b/g) ?? []).find(k => teams.has(k.split('-')[0]) && !tickets.some(t => t.key === k))
   return {
     startedAt,
+    ...(tickets.length && { tickets }),
+    ...(talks.length && { threads: talks }),
     steps: stepsOf(thread, sessionsOf(thread), resolveEngine, progress?.inFlight ? { at: progress.at, doing: progress.inFlight } : undefined),
     ...(progress?.next && { next: { text: progress.next, holder: progress.holder } }),
     ...(memory !== undefined && { memory }),
     links: links.flatMap(link => {
       if (!('url' in link)) return []   // a Slack channel has no address
+      // A ticket is listed only from what Linear answered, and a talked-in thread once.
+      if (/^https?:\/\/linear\.app\//.test(link.url) || talks.some(t => t.url === link.url)) return []
       const repo = parsePrUrl(link.url)?.repo
-      const state = link.kind === 'watch' ? CHECK_WORDS[link.check] : undefined
+      const named = link.kind === 'watch' ? other(link.label) : undefined
+      const state = link.kind === 'watch' ? [CHECK_WORDS[link.check], named && `names ${named}`].filter(Boolean).join(' · ') : undefined
       return [{ title: link.label, url: link.url, ...(repo && { repo }), ...(state && { state }) }]
     }),
   }

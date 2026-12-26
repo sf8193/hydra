@@ -8,8 +8,8 @@ export type Entry = ChatMessage | Notice
 /** `pending` holds the events that arrived while a read was out, so the read cannot undo them; null when none is out. */
 export type Chat = { entries: Entry[]; /** As of the last read: no event carries it. */ activity: Activity[]; pending: PageEvent[] | null; loaded: boolean; /** No session runs here: writing brings it back. */ ended?: true }
 export type Chats = Record<string, Chat>
-/** A message this page sent. `key` goes with every try, so the server sends it once; `id` is known once it has. `failed`: hydra refused it. `unsure`: no answer came, so it may have arrived. */
-export type Outgoing = { key: string; thread: string; text: string; state: 'sending' | 'sent' | 'failed' | 'unsure'; id?: string; error?: string; /** The questions it answered, when it was sent beside them. */ on?: string; /** From the menu: never sent again by itself, since by then the chat may hold another session. */ command?: true }
+/** A message this page sent. `key` goes with every try, so the server sends it once; `id` is known once it has. `failed`: hydra refused it. `unsure`: no answer came, so it may have arrived. `waiting`: hydra could not be reached, so it goes when it can be. */
+export type Outgoing = { key: string; thread: string; text: string; state: 'sending' | 'sent' | 'failed' | 'unsure' | 'waiting'; id?: string; error?: string; /** The questions it answered, when it was sent beside them. */ on?: string; /** A session was running in the chat when it was written. */ had?: true; /** From the menu: never sent again by itself, since by then the chat may hold another session. */ command?: true }
 
 /** What a reload keeps: what hydra does not yet have for certain. A send still out when the page went is one with no answer. */
 export const kept = (outbox: Outgoing[]): Outgoing[] => outbox.filter(o => o.state !== 'sent').map(o => o.state === 'sending' ? { ...o, state: 'unsure' } : o)
