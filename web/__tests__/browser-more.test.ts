@@ -405,6 +405,42 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await until(`location.hash.startsWith('#/s/web-finch') && [...document.querySelectorAll('.m.mine a.file')].some(f => f.textContent === 'button.txt')`)
   }, 20_000)
 
+  // Guards: a Mac with no way to the questions from the keyboard (it keeps ⌘J), Control+J leaving a new line in a draft or
+  // reaching a terminal, and another Control key taken from the Mac.
+  test('takes Control+J for ⌘J on a Mac, and names it', async () => {
+    const control = async (key: string) => {
+      const k = { key, code: `Key${key.toUpperCase()}`, modifiers: 2, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) }
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...k })
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
+    }
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `for (const [name, value] of [['platform', 'MacIntel']]) Object.defineProperty(navigator, name, { get: () => value })` })
+    try {
+      await cdp('Page.navigate', { url: 'about:blank' })
+      await open()
+      expect(await js(`document.querySelector('.finder input').placeholder`)).toContain('⌃J')
+      await terminal('otter')
+      await clickIn('.term pre')
+      await control('k')
+      expect(await js(`document.querySelector('.finder').open`)).toBe(false)
+      await arrived()
+      const before = await arrived()
+      await control('j')
+      await until(`location.hash === '#/turn'`)
+      expect(await arrived()).toBe(before)
+      await chat('otter')
+      await type('.send textarea', 'half')
+      await control('j')
+      await until(`location.hash === '#/turn'`)
+      await chat('otter')
+      expect(await js(`document.querySelector('.send textarea').value`)).toBe('half')
+    } finally {
+      await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+      await type('.send textarea', ' ')
+      await cdp('Page.navigate', { url: 'about:blank' })
+      await open()
+    }
+  }, 30_000)
+
   // Guards: an action in ⌘K shown with nothing typed or for a chat that has none, taking the keyboard nowhere, or restarting unasked.
   test('does from ⌘K what its buttons do, and asks before a restart', async () => {
     const command = async () => {
