@@ -106,6 +106,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 |---|---|---|
 | Gateway, operator and places (what `hydra init` writes) | always | — |
 | [Web app on a phone](#web-app-on-a-phone) (`hydra web phone`) | you want the web app away from this Mac | open it on this Mac |
+| [Several hydras in one app](#several-hydras-in-one-app) (`[gateways.web] hydras` and `pages`, `hydra web key`) | you run web hydras on more than one computer and want one app for all | open each at its own address |
 | [Alerts on the phone](#alerts-on-the-phone) | you want to hear that a session needs you without opening the app | open the app and look |
 | [Linux watchdog](#linux-startup) (automatic with user systemd) | you want Hydra to recover after a crash | start it with `hydra up <platform>` |
 | A teammate in a place's `allow` ([ACCESS.md](ACCESS.md)) | they should drive sessions in that channel | 👍 the bot's "Stranger danger" prompt: that one person, in that one thread (they may still need to tag the bot) |

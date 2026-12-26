@@ -120,7 +120,7 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
     const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
       const real = matchMedia; window.matchMedia = q => q.includes('standalone') ? { matches: true } : real(q)
       Object.defineProperty(screen, 'width', { value: 390 })
-      window.pushManager = { getSubscription: async () => ({ options: { applicationServerKey: new Uint8Array([4, 1, 2]).buffer }, toJSON: () => ({ endpoint: 'https://web.push.apple.com/a' }) }) }` })
+      window.pushManager = { getSubscription: async () => ({ options: { /* as a browser that does not say its key */ }, toJSON: () => ({ endpoint: 'https://web.push.apple.com/a' }) }) }` })
     const line = `document.querySelector('.alerts')?.textContent ?? ''`
     await open('#/at/Odd/home')
     await until(`(${line}).includes("Odd's alerts won't arrive")`)
@@ -137,12 +137,38 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
     await until(`document.querySelector('.pic img')?.naturalWidth > 0`)
   }, 20_000)
 
+  // Guards: the hydra behind the one on screen keeping its alerts from the phone, where nobody sees its question.
+  test('each hydra knows whether it is the one on screen', async () => {
+    const fronts = async (...want: boolean[]) => { for (let i = 0; i < 60 && String([home.front(), work.front()]) !== String(want); i++) await Bun.sleep(50); expect([home.front(), work.front()]).toEqual(want) }
+    await open('#/home')
+    await fronts(true, false)
+    await js(`location.hash = '#/at/Work/home'`)
+    await fronts(false, true)
+  }, 20_000)
+
+  // Guards: a computer that went to sleep looking connected for good, since its stream stays open and says nothing.
+  test('a hydra that stops answering is marked offline while its stream stays open, and comes back', async () => {
+    // The page's 20 s and 10 s, in a twentieth of the time.
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `const every = setInterval; window.setInterval = (f, ms) => every(f, ms === 20000 ? 1000 : ms); const limit = AbortSignal.timeout; AbortSignal.timeout = ms => limit.call(AbortSignal, ms === 10000 ? 500 : ms)` })
+    await open('#/home')
+    await until(`${choice}.includes('Work') && !${choice}.includes('Offline')`)
+    work.sleep()
+    await until(`/Work.*Offline/.test(${choice}) && !/Home.*Offline.*Work/.test(${choice})`)
+    work.wake()
+    await until(`!${choice}.includes('Offline')`)
+    await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+  }, 20_000)
+
   // Guards: another version's answer, which this page cannot draw, taking Home down with it.
   test('a hydra whose answers can\'t be drawn takes only itself down', async () => {
     work.broken()
     await open('#/home')
     await until(`document.querySelectorAll('.side .row').length > 3`)
     await Bun.sleep(500)
-    expect(await js(`document.querySelectorAll('.side .row').length > 3`)).toBe(true)
+    expect(await js(`[document.querySelectorAll('.side .row').length > 3, ${choice}.includes('Work')]`)).toEqual([true, true])
+    // And it is whole again once that one is.
+    work.broken(false)
+    await open('#/at/Work/home')
+    await until(`document.querySelectorAll('.item').length > 3`)
   }, 20_000)
 })

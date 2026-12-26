@@ -21,10 +21,7 @@ export async function request<T>(url: Url, body?: object, signal?: AbortSignal):
   const out = await res.json().catch(() => undefined)
   // A body past the limit is turned away before anything reads it, so it has no words of its own.
   if (res.status === 413) throw new Refused('it is too long', res.status)
-  const off = res.status === 403 && !!out?.off
-  // Taken off the list of the hydra this page came from: its own page for that clears what this device kept.
-  if (off && url.startsWith('/')) location.reload()
-  if (!res.ok && out?.error) throw new Refused(out.error, res.status, off)
+  if (!res.ok && out?.error) throw new Refused(out.error, res.status, !!out.off)
   // What stands in front of a hydra that is down answers for it, in no words of hydra's.
   if (res.status >= 502 && res.status <= 504) throw new Unreachable(res.status)
   if (!res.ok || out === undefined) throw new Error(`hydra answered ${res.status}`)

@@ -3,9 +3,6 @@
 import type { ChatMessage } from './chat-entry.js'
 import type { HomeBoard, OverviewHolder } from './home-board.js'
 
-/** What a page calls the hydra it came from, where it shows others too. */
-export const HOME_NAME = 'Home'
-export const HYDRA_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 -]{0,19}$/
 /** POST /api/push: the browser's subscription, with what the page calls this hydra and how many sessions need the operator on its others. */
 export type PushRequest = PushSubscriptionJSON & { as?: string; elsewhere?: number }
 
@@ -109,6 +106,7 @@ export type DecisionsResponse = {
 }
 export type ErrorResponse = { error: string }
 
+/** GET /api/here, and the stream: the app is on screen. `?behind`: it is, showing another hydra, so alerts from this one are still wanted. */
 /** GET /api/events, one per `data:` line. A message's id is the same here and in the chat, so the page keeps one of each. Nothing is kept: after a lost connection, read the board and the open chat again. */
 export type PageEvent =
   | { type: 'board' }

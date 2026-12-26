@@ -1,5 +1,4 @@
-import { DISCORD_GATEWAY_TOKEN_ENV, SLACK_GATEWAY_TOKEN_ENVS } from '../shared/constants.js'
-import { HOME_NAME, HYDRA_NAME_RE } from '../shared/web-api.js'
+import { DISCORD_GATEWAY_TOKEN_ENV, HOME_NAME, HYDRA_NAME_RE, SLACK_GATEWAY_TOKEN_ENVS } from '../shared/constants.js'
 import { ENV_NAME_RE, tokenVarRefusal } from '../shared/spawn-env.js'
 import { lineEmojiProblem } from '../shared/slack-lines.js'
 import { DEFAULT_SLACK_APP, SLACK_APP_DEFAULTS, SLACK_APP_ID_RE, parsePlace, type Connectors, type GateSettings, type Gateways, type HydraConfig, type LoadEnv, type SlackApp } from './types.js'

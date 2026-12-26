@@ -91,7 +91,9 @@ function Menu({ name, command }: { name: string; command: (text: string) => void
   </div>
 }
 
-export function SessionHeader({ name, emoji, title, cur, kin, others, open, show, questions, panel, command }: {
+export function SessionHeader({ place, name, emoji, title, cur, kin, others, open, show, questions, panel, command }: {
+  /** Whose session, where the page shows another hydra: two can both have a main. */
+  place: string
   name: string; emoji: string | undefined; title: string; cur: Row | undefined
   kin: (readonly [string, Row])[]
   /** How many other sessions need the operator: the one thing a phone's session screen still says about them. */
@@ -106,7 +108,7 @@ export function SessionHeader({ name, emoji, title, cur, kin, others, open, show
     <MenuButton show={show} asks={others} questions={questions} />
     <div class="ttl">
       {/* A phone hides the line under the title that says who this is, so its emoji leads the title there. */}
-      <h1>{emoji && <span class="htag" aria-hidden="true">{emoji} </span>}{title}</h1>
+      <h1>{emoji && <span class="htag" aria-hidden="true">{emoji} </span>}{place}{title}</h1>
       <div class="kin sm">
         <span class="mute">{cur ? `${cur.s.emoji} ${name}` : name}</span>
         {cur && <PrStates s={cur.s} />}

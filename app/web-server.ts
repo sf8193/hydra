@@ -13,6 +13,7 @@ import { areWaiting, KEEP_DAYS, named, pruneWebFiles, saveWaiting } from '../inf
 import { fileResponse, postRequest } from './web-files.js'
 import { homeBoardFor } from './dashboard.js'
 import { homeStatusAction } from '../infra/home-status.js'
+import { COPIES } from '../shared/web-hydras.js'
 import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
 import type { BoardSession, HomeBoard } from '../shared/home-board.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
@@ -31,7 +32,7 @@ import { nowDate, nowMs } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
 import { changesSince, fleetNow } from './web-fleet.js'
 import { decisionsOf } from './web-decisions.js'
-import { HEARD_MS, startAlerts } from './web-alerts.js'
+import { alertsFile, HEARD_MS, startAlerts } from './web-alerts.js'
 import { overtaken, sentOnce } from './web-sends.js'
 import { daemonPastOrphanGrace } from '../sessions/occupancy.js'
 import { ICON, MANIFEST, WORKER, withHydras } from '../web/build.js'
@@ -66,7 +67,7 @@ export const withRealButtons = (board: HomeBoard): HomeBoard => {
 
 export const liveDeps = {
   endedTurns,
-  alertsFile: join(STATE_DIR, 'web-push.json'),
+  alertsFile: alertsFile(STATE_DIR),
   sentFile: join(STATE_DIR, 'web-sent.json'),
   settled: () => daemonPastOrphanGrace() && !recovering(),
   conversationOf: (thread: string, session: string): string | undefined =>
@@ -142,7 +143,7 @@ function mayEnter(req: Request, remote: RemoteDoor): string | undefined {
 
 /** Drops the page and what it read, of the other hydras it shows too, which a device off the list must not open again. What it never sent stays: those are the operator's words. */
 const NOT_YOURS = `<!doctype html><meta name="viewport" content="width=device-width"><p>This hydra isn't yours.</p><script>
-for (const k of Object.keys(localStorage)) if (/^hydra(@.*)?\\.off\\./.test(k)) localStorage.removeItem(k)
+for (const k of Object.keys(localStorage)) if (${COPIES}.test(k)) localStorage.removeItem(k)
 self.caches?.keys().then(all => all.forEach(k => caches.delete(k)))
 </script>`
 
@@ -189,14 +190,14 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const streams = new Set<ReadableStreamDefaultController<string>>()
   /** The device each stream goes to. A page holds one only while it is on screen (web/main.tsx). */
   const deviceOf = new WeakMap<ReadableStreamDefaultController<string>, string>()
-  /** When each device last asked for anything, ms. */
-  const heard = new Map<string, number>()
+  /** When each device last said the app is on screen, ms; and those that said since that another hydra is the one shown there. */
+  const heard = new Map<string, number>(), behind = new Set<string>()
   /** For a stream from another device: whether it may still be told anything. */
   const stillAllowed = new WeakMap<ReadableStreamDefaultController<string>, () => boolean>()
   // Only where a phone can come in. A file that cannot be read costs the alerts, not the page.
   let alerts: ReturnType<typeof startAlerts> | undefined
   const lastHeard = (device: string) => heard.get(device) ?? 0
-  const onScreen = (device: string) => nowMs() - lastHeard(device) < HEARD_MS && [...streams].some(s => deviceOf.get(s) === device)
+  const onScreen = (device: string) => !behind.has(device) && nowMs() - lastHeard(device) < HEARD_MS && [...streams].some(s => deviceOf.get(s) === device)
   try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine, pages: remote.pages, onScreen, lastHeard }) } catch (err) {
     process.stderr.write(`daemon: web: no alerts: ${err instanceof Error ? err.message : err}\n`)
   }
@@ -272,7 +273,12 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     const why = stranger ?? crossSite(req, from)
     // `off`: this device may no longer come in, and the page clears what it kept.
     if (why) return Response.json({ error: why, ...(stranger && door && { off: true }) }, { status: 403 })
-    if (door) heard.set(req.headers.get('x-forwarded-for')!, nowMs())
+    // Only these two are the page saying it is there: it reads the board and chats behind another hydra's screen too.
+    if (door && (route === 'GET /api/here' || route === 'GET /api/events')) {
+      const device = req.headers.get('x-forwarded-for')!
+      if (new URL(req.url).searchParams.has('behind')) behind.add(device)
+      else { behind.delete(device); heard.set(device, nowMs()) }
+    }
     if (route === 'GET /api/here') return Response.json({})
     // Only a file may be larger; a body that does not say its size is not read.
     if (req.method !== 'GET' && !uploadTo(req) && !(Number(req.headers.get('content-length') ?? NaN) <= MAX_BODY_BYTES)) return refuse(413, 'it is too long')
@@ -282,7 +288,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /icon.png') return new Response(Bun.file(ICON))
     if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' } })
     if (route === 'GET /api/board') return Response.json({ ...await deps.board(), page: markOf(html) })
-    if (route === 'GET /api/events') return events(door && (() => mayEnter(req, door) === undefined), door && req.headers.get('x-forwarded-for'))
+    if (route === 'GET /api/events') return events(door && (() => mayEnter(req, door) === undefined && (!from || otherPage(req, door) !== undefined)), door && req.headers.get('x-forwarded-for'))
     if (route === 'GET /api/push') return alerts ? Response.json({ key: alerts.publicKey }) : refuse(404, 'no alerts here')
     if (route === 'POST /api/push') {
       // The device's own address comes with the request, so only one from another device can ask.

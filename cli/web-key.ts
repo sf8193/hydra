@@ -3,13 +3,11 @@
 
 import { createECDH } from 'crypto'
 import { join } from 'path'
-import { readKeys, takeKeys } from '../app/web-alerts.js'
+import { alertsFile, readKeys, takeKeys } from '../app/web-alerts.js'
 import type { VapidKeys } from '../shared/web-push.js'
 
-const fileIn = (stateDir: string) => join(stateDir, 'web-push.json')
-
 /** The key pair on one line, or undefined where none was made yet. */
-export const webKey = (stateDir: string): string | undefined => { const keys = readKeys(fileIn(stateDir)); return keys && JSON.stringify(keys) }
+export const webKey = (stateDir: string): string | undefined => { const keys = readKeys(alertsFile(stateDir)); return keys && JSON.stringify(keys) }
 
 /** A pair that belongs together: half of one, or two halves of different ones, would sign alerts Apple refuses. */
 function pairFrom(text: string): VapidKeys | undefined {
@@ -26,7 +24,7 @@ const running = (stateDir: string) => Bun.connect({ unix: join(stateDir, 'daemon
 
 /** Takes the key pair in `text`; true once it is the one in use from the next start. */
 export async function setWebKey(stateDir: string, text: string, say: (line: string) => void = console.log): Promise<boolean> {
-  const pair = pairFrom(text), file = fileIn(stateDir)
+  const pair = pairFrom(text), file = alertsFile(stateDir)
   if (!pair) { say('That is not a key: pipe in what `hydra web key` prints on the other computer.'); return false }
   if (readKeys(file)?.publicKey === pair.publicKey) { say('It already has this key.'); return true }
   if (await running(stateDir)) { say('This web hydra is running, and would undo it: stop it, run this again, then start it.'); return false }

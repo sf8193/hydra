@@ -1,5 +1,5 @@
 // The web server's two doors: this Mac's, and the one Tailscale Serve forwards to, where every request is from another device.
-import { afterEach, expect, spyOn, test } from 'bun:test'
+import { afterEach, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { createECDH } from 'crypto'
 import { mkdtempSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -185,4 +185,43 @@ test('a refused device gets the page that clears what it keeps; an unread machin
   }
   expect(await page([], async () => NAME)).toEqual([403, true])
   expect(await page([PHONE], async () => undefined)).toEqual([503, false])
+})
+
+// Guards: a question of the hydra behind the one on screen being called told though nobody saw it, and a page no longer listed still reading.
+test('an open app that shows another hydra is still alerted by this one, and its stream ends once its page is off the list', async () => {
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+  const file = join(mkdtempSync(join(tmpdir(), 'alerts-')), 'push.json'), real = globalThis.fetch
+  const pages = [OTHER], ecdh = createECDH('prime256v1')
+  ecdh.generateKeys()
+  let needs: object[] = [], pushes = 0
+  const posted = spyOn(globalThis, 'fetch').mockImplementation(((url: string, init: RequestInit) => String(url).includes('push.apple.com') ? (pushes++, Promise.resolve(new Response('', { status: 201 }))) : real(url, init)) as unknown as typeof fetch)
+  try {
+    const board = async () => ({ starting: [], crashed: [], board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: { needs } } }) as unknown as BoardResponse
+    const server = startWebServer(web.page, 0, '', { ...liveDeps, board, alertsFile: file }, { port: 0, login: () => LOGIN, devices: () => [PHONE], machine: async () => NAME, pages: () => pages, hydras: {} })
+    stops.push(server.stop)
+    const ask = (path: string, init: RequestInit = {}) => real(`http://127.0.0.1:${server.remotePort}${path}`, { ...init, headers: { ...theirs, origin: OTHER, 'content-type': 'application/json' } })
+    await ask('/api/push', { method: 'POST', body: JSON.stringify({ endpoint: 'https://web.push.apple.com/a', keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: Buffer.alloc(16).toString('base64url') } }) })
+    await Bun.sleep(20)
+    const reader = (await ask('/api/events')).body!.getReader()
+    await reader.read()
+    /** A question stands long enough. */
+    const asked = async (text: string) => {
+      needs = [{ text, since: 0 }]
+      await web.publishHomeTab()
+      await Bun.sleep(20)
+      setSystemTime(new Date(Date.now() + 11_000))
+      await web.publishHomeTab()
+      await Bun.sleep(20)
+      return pushes
+    }
+    expect(await asked('Ship it?')).toBe(0)
+    // The switch is used: the app stays on screen, with this hydra behind.
+    await ask('/api/here?behind')
+    expect(await asked('And this?')).toBe(1)
+    pages.length = 0
+    await web.publishHomeTab()
+    let last = await reader.read()
+    for (let i = 0; i < 9 && !last.done; i++) last = await reader.read()
+    expect(last.done).toBe(true)
+  } finally { setSystemTime(); posted.mockRestore() }
 })

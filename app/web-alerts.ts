@@ -2,10 +2,13 @@
 
 import { createECDH, createHash, randomBytes } from 'crypto'
 import { existsSync, readFileSync } from 'fs'
+import { join } from 'path'
 import { atomicWriteFileSync } from '../infra/atomic-write.js'
 import { nowMs } from '../shared/clock.js'
 import { firstChars } from '../shared/text.js'
-import { HYDRA_NAME_RE, type BoardResponse } from '../shared/web-api.js'
+import { HYDRA_NAME_RE } from '../shared/constants.js'
+import type { BoardResponse } from '../shared/web-api.js'
+import { screenOf } from '../shared/web-hydras.js'
 import { authorization, encrypt, newVapidKeys, type Phone, type VapidKeys } from '../shared/web-push.js'
 import { waiting, type Waiting } from '../web/tree.js'
 
@@ -23,13 +26,15 @@ const TTL_S = 24 * 3600
 /** Proposed for declarative messages, not settled: only a real iPhone says. */
 const CONTENT_TYPE = 'application/notification+json'
 /** Where a tap on the alert goes: the question screen, on the page the phone turned alerts on from. */
-const navigateTo = (machine: string, { page, as }: Listed) => page && as ? `${page}/#/at/${encodeURIComponent(as)}/turn` : `https://${machine}/#/turn`
+const navigateTo = (machine: string, { page, as }: Listed) => page && as ? `${page}/${screenOf(as, '/turn')}` : `https://${machine}/${screenOf(undefined, '/turn')}`
 /** What marks a message iOS shows by itself (declarative Web Push). */
 const DECLARATIVE = 8030
 /** The most characters Apple takes in a Topic. */
 const TOPIC_MAX = 32
 /** In characters; with these the message stays well under Apple's 4 KB. */
 const TITLE_MAX = 80, BODY_MAX = 300
+/** More sessions waiting than this is no count. */
+const ELSEWHERE_MAX = 999
 
 /** One question seen waiting. `gone`: since when it has not been. */
 /** `skipped`: when it was kept from a phone that showed the app. `failed`: a send of it did not arrive. */
@@ -88,9 +93,11 @@ export function phoneFrom(body: unknown): Phone | string {
 /** Outside input too: the name goes in an alert's title and address, the number on the app's icon. */
 function aboutFrom(body: unknown): About {
   const { as, elsewhere } = body as { as?: unknown; elsewhere?: unknown }
-  return { ...(typeof as === 'string' && HYDRA_NAME_RE.test(as) && { as }), ...(Number.isInteger(elsewhere) && (elsewhere as number) >= 0 && (elsewhere as number) < 1000 && { elsewhere: elsewhere as number }) }
+  return { ...(typeof as === 'string' && HYDRA_NAME_RE.test(as) && { as }), ...(Number.isInteger(elsewhere) && (elsewhere as number) >= 0 && (elsewhere as number) <= ELSEWHERE_MAX && { elsewhere: elsewhere as number }) }
 }
 
+/** Where a web hydra keeps its key, phones and what was told. */
+export const alertsFile = (stateDir: string) => join(stateDir, 'web-push.json')
 /** The key pair alerts are signed with; undefined before the web app first ran. */
 export const readKeys = (file: string): VapidKeys | undefined => existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as State).vapid : undefined
 /** Signs with `vapid` from the next start on. Returns how many phones that forgets: what they agreed to was the old key. */
@@ -110,7 +117,7 @@ export type AlertDeps = {
   pages: () => readonly string[]
   /** The app is on screen there: its own page shows the question, so an alert would only say it twice. */
   onScreen: (device: string) => boolean
-  /** When the device last asked hydra for anything, ms. */
+  /** When the device last said the app is on screen, ms. */
   lastHeard: (device: string) => number
   fetch?: typeof fetch
   now?: () => number

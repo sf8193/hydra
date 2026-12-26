@@ -36,6 +36,8 @@ const RECONNECT_MS = 2000
 const HELD_MS = 5000, SEND_MS = 60_000
 /** How often an open page says it is still there; hydra stops believing it after about two misses (app/web-server.ts). */
 const HERE_MS = 20_000
+/** How long that is waited on before hydra is taken to be gone. */
+const HERE_LATE_MS = 10_000
 /** How long a kept board shows unmarked: a mark that comes and goes on every open moves the chat under the reader. */
 const MARK_MS = 1000
 /** How often the chat of a working session is read again: a running stretch of work comes with no event. */
@@ -93,15 +95,17 @@ function Page() {
   // Not from kept boards alone: their counts are older than the one the last alert set.
   useEffect(() => { if (Object.values(facts).some(f => f.readAt)) void (navigator as { setAppBadge?: (n: number) => Promise<void> }).setAppBadge?.(total)?.catch(() => {}) }, [facts])
   const choice = <Switch hydras={hydras.filter(h => h.home || facts[h.name]?.known)} facts={facts} current={current} />
-  return <>{hydras.map(h => <HydraProvider key={h.name} value={h}><Alone name={h.name} shown={h === current} choice={choice}>
+  return <>{hydras.map(h => <HydraProvider key={h.name} value={h}><Alone name={h.name} shown={h === current} choice={choice}
+    // What it could not draw was kept first, and would break it again once hydra is fixed.
+    broke={() => { forget(h); setFacts(all => ({ ...all, [h.name]: { asks: 0, lost: false, known: true } })) }}>
     <App hydra={h} shown={h === current} route={routeOf(h === current ? path : '')} show={show} device={device} choice={choice} alerts={alerts} elsewhere={elsewhere(h)}
       report={f => setFacts(all => ({ ...all, [h.name]: f }))} />
   </Alone></HydraProvider>)}</>
 }
 
 /** One hydra's answers that this page cannot draw (another version's) take only its own screens down. */
-function Alone({ name, shown, choice, children }: { name: string; shown: boolean; choice: ComponentChildren; children: ComponentChildren }) {
-  const [err] = useErrorBoundary(err => console.error(name, err))
+function Alone({ name, shown, broke, choice, children }: { name: string; shown: boolean; broke: () => void; choice: ComponentChildren; children: ComponentChildren }) {
+  const [err] = useErrorBoundary(err => { console.error(name, err); broke() })
   if (!err) return <>{children}</>
   return shown ? <div><p class="lost" role="alert">{name} can't be shown here. <button class="btn" onClick={() => location.reload()}>Try again</button></p>{choice}</div> : null
 }
@@ -120,6 +124,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   report: (facts: Facts) => void
 }) {
   const { call, go } = hydra
+  const place = hydra.home ? '' : `${hydra.name} · `
   const thread = 'thread' in route ? route.thread : undefined
   /** The board kept from last time, until hydra answers. `at`: when what is shown was read. */
   const [saved] = useState(() => savedBoard(hydra))
@@ -150,8 +155,12 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   const unsentNow = useRef(outbox)
   unsentNow.current = outbox
 
-  /** Another hydra that will not have this device leaves the page; the page's own loads its refusal instead (call.ts). */
-  const noteOff = (err: unknown) => { if (!hydra.home && err instanceof Refused && err.off) { forget(hydra); setRefused(true) } }
+  /** Hydra will not have this device: another one leaves the page, and the page's own answers a reload with one that clears what was kept. */
+  const noteOff = (err: unknown) => {
+    if (!(err instanceof Refused && err.off)) return
+    if (hydra.home) location.reload()
+    else { forget(hydra); setRefused(true) }
+  }
   const boardReads = useRef(0)
   const loadBoard = () => {
     const read = ++boardReads.current
@@ -214,12 +223,26 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     return () => document.removeEventListener('keydown', escape)
   }, [covers, over])
 
+  const front = useRef(shown)
+  front.current = shown
+  /** Says the app is on screen, and whether with this hydra: one that shows another still wants alerts from this. */
+  const sayHere = useRef(() => {})
   useEffect(() => {
     let source: EventSource | undefined, retry: ReturnType<typeof setTimeout> | undefined
+    const said = (path: string) => front.current ? path : `${path}?behind`
     // A phone that drops off the network leaves its stream looking open, and would be taken to be showing the app.
-    const ping = setInterval(() => { if (!document.hidden) void call('/api/here').catch(noteOff) }, HERE_MS)
+    sayHere.current = () => {
+      if (document.hidden) return
+      const asked = source
+      void call(said('/api/here'), undefined, AbortSignal.timeout(HERE_LATE_MS)).catch(err => {
+        noteOff(err)
+        // So does the stream of a computer that went to sleep, from here: it stays open and says nothing.
+        if (err instanceof Unreachable && source === asked && !document.hidden) { setLost(true); disconnect(); connect() }
+      })
+    }
+    const ping = setInterval(() => sayHere.current(), HERE_MS)
     const connect = () => {
-      const stream = source = new EventSource(hydra.url('/api/events'))
+      const stream = source = new EventSource(hydra.url(said('/api/events')))
       // Nothing is kept for a page that was away: on every (re)connect it reads again.
       source.onopen = () => { setLost(false); pump(); void loadBoard(); if (open.current) loadChat(open.current) }
       source.onerror = () => {
@@ -246,6 +269,8 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     if (!document.hidden) connect()
     return () => { document.removeEventListener('visibilitychange', shown); removeEventListener('online', shown); clearInterval(ping); disconnect() }
   }, [])
+
+  useEffect(() => { if (HYDRAS.length > 1) sayHere.current() }, [shown])
 
   /** False: hydra could not be reached, and it is held. */
   const post = (out: Outgoing): Promise<boolean> => {
@@ -347,7 +372,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   }, [thread, working])
   const owed = data ? waiting(data.board, starting, crashed) : []
   const asks = owed.length
-  const otherKey = useAlertsFrom(hydra, alerts.subscribed, elsewhere, fresh && !lost)
+  const otherKey = useAlertsFrom(hydra, alerts.subscribed, alerts.key, elsewhere, fresh && !lost)
   const away = useAway(hydra, shown)
   useEffect(() => report({ asks, lost, known: !!data || boardFailed, readAt: fresh ? readAt : undefined, ...(refused && { refused }) }), [data, lost, boardFailed, refused])
   const chatFor = (w: Waiting) => { const id = threadOf(w.id); return id ? () => openThread(id) : undefined }
@@ -406,19 +431,19 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
 
   if (!shown) return null
   return <div class={[thread || 'turn' in route ? 'app insession' : 'app', drawer.open ? 'sessions-open' : ''].join(' ').trim()} onTouchStart={drawer.onTouchStart}>
-    {/* Picking the hydra already shown changes no screen, which is what shuts the panel. */}
-    <Sidebar hydras={<div onClick={drawer.hide}>{choice}</div>} rows={tree} slim={slim && !covers} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : cur?.s.sessionId}
+    {/* Picking the hydra already shown changes no screen, which is what shuts the panel. Opening the list of them picks none. */}
+    <Sidebar hydras={<div onClick={e => { if ((e.target as Element).closest('[aria-pressed]')) drawer.hide() }}>{choice}</div>} rows={tree} slim={slim && !covers} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : cur?.s.sessionId}
       main={!!main} openMain={() => openThread(main!)} open={openRow}
       views={{ current: tab, asks, open: id => { if (id === tab) drawer.hide(); go(`/${id}`) } }} newTask={newTask} nav={drawer.nav} />
     {drawer.open && <button class="scrim" aria-label="Close sessions" onClick={drawer.hide} />}
     <main class="main" inert={drawer.open}>
       <Tabs current={tab} asks={asks} open={id => go(`/${id}`)} />
-      {tab && <header class="top"><MenuButton show={drawer.show} asks={asks} questions={toTurn} /><span>{hydra.home ? '' : `${hydra.name} · `}{TABS.find(t => t[0] === tab)![1]}</span></header>}
+      {tab && <header class="top"><MenuButton show={drawer.show} asks={asks} questions={toTurn} /><span>{place}{TABS.find(t => t[0] === tab)![1]}</span></header>}
       <p class="lost" role="status">{readAt && (lost || (!fresh && late)) ? `${lost ? 'Offline, as' : 'As'} of ${new Date(readAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : lost ? 'Connection lost. Reconnecting…' : ''}</p>
       {boardFailed && !lost && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={() => void loadBoard()}>Try again</button></p>}
-      {'turn' in route ? <Turn queue={data && owed} stale={boardFailed} unsent={unsent} home={() => go('/home')} open={chatFor} controls={controls} />
+      {'turn' in route ? <Turn place={place} queue={data && owed} stale={boardFailed} unsent={unsent} home={() => go('/home')} open={chatFor} controls={controls} />
       : thread ? <div class={panelOpen ? 'sess paneled' : 'sess'}>
-        <SessionHeader key={`${thread} ${owner}`} name={name} emoji={thread === main ? MAIN_EMOJI : cur?.s.emoji} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.filter(w => threadOf(w.id) !== thread).length} open={openRow} show={drawer.show} questions={toTurn}
+        <SessionHeader key={`${thread} ${owner}`} place={place} name={name} emoji={thread === main ? MAIN_EMOJI : cur?.s.emoji} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.filter(w => threadOf(w.id) !== thread).length} open={openRow} show={drawer.show} questions={toTurn}
           panel={{ open: panelOpen, covers, toggle: togglePanel }}
           // Where the panel lies over the chat, it closes to show what became of the command.
           // Not while the page may be behind: a command to an ended session would bring it back.

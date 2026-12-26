@@ -6,3 +6,12 @@
 .hydras .off{font-weight:var(--weight-regular)}
 .slim .hydras{flex-direction:column}
 .app .slim .hydras button{padding:4px 0;font-size:calc(var(--text-size)*.8);overflow:hidden}
+/* From three on: one line, and the list under it. The list lies over everything, so it is placed from the screen's corner, where the switch is. */
+.app .hydras .pick{justify-content:flex-start;flex-wrap:nowrap}
+.hydras .pick>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:var(--weight-strong)}
+.hydras .pick .count{margin-left:auto;white-space:nowrap}
+#hydras{position:fixed;inset:calc(62px + env(safe-area-inset-top,0px)) auto auto 10px;margin:0;width:228px;max-height:70vh;overflow-y:auto;padding:6px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-raised);color:var(--text);box-shadow:var(--shadow-raised)}
+.app #hydras button{width:100%;color:inherit;justify-content:flex-start;padding:4px 10px;font-size:var(--text-size)}
+#hydras .count{margin-left:auto}#hydras .off{margin-left:auto}#hydras .count+.off{margin-left:0}
+.app .slim .hydras .pick{flex-wrap:wrap;justify-content:center}.slim .far{display:none}.slim .hydras .pick .count{margin:0}
+.app #hydras button:hover,.app #hydras .on{background:var(--surface-sunken)}

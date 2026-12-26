@@ -53,6 +53,10 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   /** Every subscription taken for alerts. */
   const subscribed: PushRequest[] = []
   let broken = false
+  /** While set, everything asked is left unanswered, as by a computer asleep; the streams already open stay so. */
+  let asleep: Promise<void> | undefined, wake = () => {}
+  /** What the page last said of where it is: on this hydra's screen, or behind another's. */
+  let front: boolean | undefined
   let failNext = false, loseNext = false, tooLong = false, downUntil = 0, boardDelayMs = 0
   /** The key of every send that arrived, in order. */
   const keys: string[] = []
@@ -282,13 +286,15 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
     // As the real door does (app/web-server.ts), but by origin alone.
     async fetch(req, server) {
       const page = pages().find(p => p === req.headers.get('origin'))
+      if (asleep) await asleep
+      if (/\/api\/(here|events)/.test(req.url)) front = !req.url.endsWith('?behind')
       const res = refuses && !req.url.includes('/_fake/') ? Response.json({ error: 'this device is not on the list', off: true }, { status: 403 })
         : page && req.method === 'OPTIONS' ? new Response(null, { status: 204, headers: { 'access-control-allow-headers': 'content-type' } }) : await answer(req, server)
       if (page) res.headers.set('access-control-allow-origin', page)
       return res
     },
   })
-  return { posts, subscribed, broken: () => { broken = true }, url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
+  return { posts, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
 }
 
 if (import.meta.main) console.log(`fake hydra on ${(await startFake(Number(process.env.FAKE_PORT ?? 7641))).url}`)

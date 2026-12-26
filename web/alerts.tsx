@@ -29,17 +29,18 @@ const tell = (hydra: Hydra, sub: PushSubscription, elsewhere: number) =>
   hydra.call('/api/push', { ...sub.toJSON(), ...(HYDRAS.length > 1 && { as: hydra.name, elsewhere }) } satisfies PushRequest)
 
 /** Keeps a hydra other than the page's own told where to send its alerts, and gives a line where they can't arrive. `up`: it answers now. */
-export function useAlertsFrom(hydra: Hydra, sub: Subscribed | undefined, elsewhere: number, up: boolean) {
+export function useAlertsFrom(hydra: Hydra, sub: Subscribed | undefined, homeKey: Uint8Array | undefined, elsewhere: number, up: boolean) {
   const [differs, setDiffers] = useState(false)
   useEffect(() => {
-    if (hydra.home || !sub || !up) return
+    if (hydra.home || !sub || !homeKey || !up) return
     // One that gives no key sends none.
     void hydra.call<{ key?: string }>('/api/push').then(({ key }) => {
-      const other = !!key && !madeUnder(sub.sub, bytesOf(key))
+      // The subscription is made under the first hydra's.
+      const other = !!key && bytesOf(key).join() !== homeKey.join()
       setDiffers(other)
       return key && !other ? tell(hydra, sub.sub, elsewhere) : undefined
     }).catch(() => {})
-  }, [sub, elsewhere, up])
+  }, [sub, homeKey, elsewhere, up])
   return differs && sub && up ? <div class="alerts" role="status">
     <span>{hydra.name}'s alerts won't arrive on this phone: it signs them with another key. Stop its web hydra, run this on {HOME.name}'s computer, then start it again:</span>
     <code class="mono sm">hydra web key | ssh {'<'}{hydra.name}'s computer{'>'} hydra web key --set</code>
@@ -92,9 +93,9 @@ export function useAlerts(elsewhere: number) {
   const turnOn = () => pushOf()!.subscribe({ userVisibleOnly: true, applicationServerKey: key! }).then(sub => setSubscribed({ sub }),
     () => setState(globalThis.Notification?.permission === 'denied' ? 'denied' : 'failed'))
 
-  if (!state) return { subscribed }
-  if (dismissed) return { subscribed, link: state === 'ask' && key ? <p class="none"><button class="sm mute" onClick={() => { setDismissed(false); void turnOn() }}>Turn on alerts</button></p> : undefined }
-  return { subscribed, line: <div class="alerts" role="status">
+  if (!state) return { subscribed, key }
+  if (dismissed) return { subscribed, key, link: state === 'ask' && key ? <p class="none"><button class="sm mute" onClick={() => { setDismissed(false); void turnOn() }}>Turn on alerts</button></p> : undefined }
+  return { subscribed, key, line: <div class="alerts" role="status">
     <span>{WORDS[state]}</span>
     {(state === 'ask' || state === 'failed') && key && <button class="btn pri" onClick={() => void turnOn()}>Turn on</button>}
     <button class="btn" onClick={() => setDismissed(true)}>Not now</button>
