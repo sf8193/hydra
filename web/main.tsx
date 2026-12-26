@@ -1,6 +1,7 @@
 // Where the page is, and everything it asks of hydra.
 
 import { render } from 'preact'
+import { flushSync } from 'preact/compat'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { BoardResponse, ChatResponse, EndedResponse, PageEvent, PostResponse, SpawnResponse } from '../shared/web-api.js'
 import { Reply, Restart, Unsent, type Fix } from './act.js'
@@ -41,15 +42,16 @@ const useRoute = () => {
   let thread = second
   // A mangled address is shown as it is rather than not at all.
   try { thread = second && decodeURIComponent(second) } catch {}
-  if (first === 'turn') return { turn: true as const }
-  return first === 's' && thread ? { thread } : { tab: TABS.find(t => t[0] === first)?.[0] ?? 'home' }
+  const route = first === 'turn' ? { turn: true as const } : first === 's' && thread ? { thread } : { tab: TABS.find(t => t[0] === first)?.[0] ?? 'home' }
+  /** `show` draws an address at once, ahead of the browser's own event. */
+  return [route, setHash] as const
 }
 const go = (to: string) => { location.hash = to }
 /** layout.css says whether a session opens with its panel. Where it does not, the panel lies over the chat. */
 const panelStartsShut = () => getComputedStyle(document.documentElement).getPropertyValue('--_panel').trim() === 'shut'
 
 function App() {
-  const route = useRoute()
+  const [route, show] = useRoute()
   const thread = 'thread' in route ? route.thread : undefined
   const [data, setData] = useState<BoardResponse>()
   const [chats, setChats] = useState<Chats>({})
@@ -196,10 +198,11 @@ function App() {
   const crashed = new Set(data?.crashed)
   const drawer = useDrawer(covers, 'tab' in route ? route.tab! : thread ?? 'turn')
   const toTurn = () => go('/turn')
+  // Drawn and focused within the tap: an iPhone opens its keyboard only then.
   const newTask = () => {
+    flushSync(() => { drawer.hide(); show('#/home') })
+    document.querySelector<HTMLInputElement>('.box')?.focus()
     go('/home')
-    // Once Home is drawn, when it was not.
-    setTimeout(() => document.querySelector<HTMLInputElement>('.box')?.focus(), 50)
   }
   // Main has no row to say whether it is working, so its chat is read either way.
   const working = !!thread && (thread === main || cur?.mark === 'working')
@@ -277,7 +280,7 @@ function App() {
       {boardFailed && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={() => void loadBoard()}>Try again</button></p>}
       {'turn' in route ? <Turn queue={data && owed} stale={boardFailed} unsent={unsent} home={() => go('/home')} open={chatFor} controls={controls} />
       : thread ? <div class={panelOpen ? 'sess paneled' : 'sess'}>
-        <SessionHeader key={`${thread} ${owner}`} name={name} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.filter(w => threadOf(w.id) !== thread).length} open={openRow} show={drawer.show} questions={toTurn}
+        <SessionHeader key={`${thread} ${owner}`} name={name} emoji={thread === main ? '🐉' : cur?.s.emoji} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.filter(w => threadOf(w.id) !== thread).length} open={openRow} show={drawer.show} questions={toTurn}
           panel={{ open: panelOpen, covers, toggle: togglePanel }}
           // Where the panel lies over the chat, it closes to show what became of the command.
           // Not while the page may be behind: a command to an ended session would bring it back.
