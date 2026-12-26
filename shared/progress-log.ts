@@ -19,7 +19,7 @@ export type ProgressChange = {
   key: string
   turn?: true
   answered?: true
-  /** On an `answered` line: when the turn it ends began, ms. A successor that only repeated that turn logged no line of its own. */
+  /** On a turn line that leaves a holder: when that turn began, ms. A successor that only repeated it logged no line of its own. */
   askedAt?: number
   /** On an answered line: what was asked, and when it was last said (ms). */
   asks?: string[]
