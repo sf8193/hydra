@@ -378,7 +378,7 @@ export function violations(
   }
   return [
     ...checkRatchet('sleep', sleeps, allowedSleeps, seen, 'ALLOWED_SLEEPS', `avoid real sleeps > ${maxSleepMs}ms or variable timers in tests; use fake clocks, setTimeout(...).unref(), or condition polling`),
-    ...checkRatchet('spawn', spawns, allowedSpawns, seen, 'ALLOWED_SPAWNS', 'avoid spawning subprocesses in unit tests; test in-process'),
+    ...checkRatchet('spawn', spawns, allowedSpawns, seen, 'ALLOWED_SPAWNS', 'avoid spawning subprocesses in unit tests; test in-process, or if the test really needs to start a program, add or raise its cap in ALLOWED_SPAWNS in scripts/check-test-speed.ts'),
   ]
 }
 
