@@ -520,6 +520,7 @@ describe('PR 2 differential fuzz: parent child-thread release/move vs hand-writt
     let openGate!: () => void
     let failFirst = false
     const events: string[] = []
+    const deliveredIds: { to: string; ids: string[] }[] = []
     const ownerOnlyToml = TOML.replace('reachable_by = ["role:anyone"]', 'reachable_by = ["role:owner"]')
     const ownerOnlyView = view(ownerOnlyToml, { maxConversations: 50, coalesceMs: 1 })
     const defaultView = view(TOML, { maxConversations: 50, coalesceMs: 1 })
@@ -532,6 +533,8 @@ describe('PR 2 differential fuzz: parent child-thread release/move vs hand-writt
         if (shouldFail) failFirst = false
         if (gate) await gate
         events.push(`${to}:${shouldFail ? 'fail' : 'ok'}`)
+        const ids = [...new Set([...msg.matchAll(/#(\d+)#/g)].map(m => m[1]!))]
+        if (!shouldFail && ids.length) deliveredIds.push({ to, ids })
         return shouldFail ? ({ ok: false, exit: 3, reason: 'gone' } as DeliverOutcome) : LANDED
       },
       conversationSessionRunning: () => false,
@@ -553,6 +556,7 @@ describe('PR 2 differential fuzz: parent child-thread release/move vs hand-writt
       const w = getConversationTable()
       for (const e of w.list()) w.unwatch(e.channel, e.threadTs, e.app)
       events.length = 0
+      deliveredIds.length = 0
       failFirst = false
       gate = undefined
 
@@ -562,6 +566,7 @@ describe('PR 2 differential fuzz: parent child-thread release/move vs hand-writt
         slackRuntimeDeps.view = () => ownerOnlyView
         slackRuntimeDeps.wake = () => {}
         const slowTs = `179374${String(++seq).padStart(4, '0')}.000001`
+        const c1Conv = `slack:C1:${ts}`
         w.bind('C9', slowTs, UNRELATED_THREAD, 'tool')
         w.bind('C1', ts, holderThread, 'tool')
         gate = new Promise(r => { openGate = r })
@@ -569,13 +574,23 @@ describe('PR 2 differential fuzz: parent child-thread release/move vs hand-writt
         const f0 = w.flush(); await tick()
         w.handle({ channel: 'C1', ts: `${ts.slice(0, -1)}2`, threadTs: ts, user: 'USTRANGER', text: 'stranger note' })
         const f1 = w.flush(); await tick()
-        // Owner tags bot in C1 -> specialist FOOD takes over from holderThread while stranger's message is queued
+        // Owner tags bot in C1 -> specialist FOOD takes over from holderThread while stranger's message is queued.
         w.handle({ channel: 'C1', ts: `${ts.slice(0, -1)}3`, threadTs: ts, user: 'UOWNER', text: '<@UBOT> look' })
+        // Now parent attempts `op` while queued: specialist binding must refuse every op, leaving takeover intact.
+        const parent = registry.get('parent')
+        let refused = false
+        try {
+          if (op === 'release') await unbindConversation(parent, c1Conv, 'fuzz release')
+          else if (op === 'move-self') await bindConversation(parent, c1Conv, { why: 'fuzz take' })
+          else await bindConversation(parent, c1Conv, { target: 'child-b', why: 'fuzz move' })
+        } catch {
+          refused = true
+        }
         openGate(); gate = undefined
         await Promise.all([f0, f1]); await w.flush()
-        // Stranger's queued message MUST still go to holderThread (never dropped by the specialist takeover), and tag goes to FOOD.
-        if (JSON.stringify(events) !== JSON.stringify([`${UNRELATED_THREAD}:ok`, `${holderThread}:ok`, `${FOOD}:ok`])) {
-          unexpected.push(`tag-takeover ${holder}/${op}: events=${JSON.stringify(events)}`)
+        // Parent op must be refused, and stranger's queued message MUST still go to holderThread, tag to FOOD.
+        if (!refused || w.get('C1', ts)?.specialist !== FOOD || JSON.stringify(events) !== JSON.stringify([`${UNRELATED_THREAD}:ok`, `${holderThread}:ok`, `${FOOD}:ok`])) {
+          unexpected.push(`tag-takeover ${holder}/${op}: refused=${refused} owner=${w.get('C1', ts)?.specialist} events=${JSON.stringify(events)}`)
         }
         continue
       }
@@ -583,15 +598,20 @@ describe('PR 2 differential fuzz: parent child-thread release/move vs hand-writt
       _setHydraConfigForTesting(hydra(TOML))
       slackRuntimeDeps.view = () => defaultView
       w.bind('C9', ts, holderThread, 'tool')
-      const body = scenario === 'multi-batch' ? 'z'.repeat(5000) : 'msg'
       const msgCount = scenario === 'multi-batch' ? 6 : 1
-      slackRuntimeDeps.wake = () => {
-        for (const e of w.list()) for (const t of e.owed ?? []) w.handle({ channel: 'C9', ts: t, threadTs: ts, user: 'UOP', text: body })
+      const bodyByTs = new Map<string, string>()
+      for (let i = 0; i < msgCount; i++) {
+        const mts = `${ts.slice(0, -2)}${String(10 + i)}`
+        bodyByTs.set(mts, `#${i}#${scenario === 'multi-batch' ? 'z'.repeat(5000) : 'msg'}`)
       }
+      slackRuntimeDeps.wake = () => {
+        for (const e of w.list()) for (const t of [...(e.owed ?? [])]) w.handle({ channel: 'C9', ts: t, threadTs: ts, user: 'UOP', text: bodyByTs.get(t) ?? 'msg' })
+      }
+      const dropsBefore = w.stats().dropped.unbound ?? 0
       if (scenario === 'in-progress-fail') failFirst = true
       gate = new Promise(r => { openGate = r })
-      for (let i = 0; i < msgCount; i++) {
-        w.handle({ channel: 'C9', ts: `${ts.slice(0, -2)}${String(10 + i)}`, threadTs: ts, user: 'UOP', text: body })
+      for (const [mts, text] of bodyByTs) {
+        w.handle({ channel: 'C9', ts: mts, threadTs: ts, user: 'UOP', text })
       }
       const f = w.flush(); await tick()
 
@@ -608,16 +628,18 @@ describe('PR 2 differential fuzz: parent child-thread release/move vs hand-writt
       if (scenario === 'in-progress-ok') {
         counts.inProgressOk++
         const okText = op === 'release'
-          ? text.includes('1 message already being sent (not dropped)')
+          ? text.includes('1 message already being sent (lost if that send fails)')
           : text.includes('1 message already being sent')
-        if (!okText || JSON.stringify(events) !== JSON.stringify([`${holderThread}:ok`]) || w.get('C9', ts)?.owed?.length) {
+        if (!okText || JSON.stringify(events) !== JSON.stringify([`${holderThread}:ok`]) || w.get('C9', ts)?.owed?.length || (w.stats().dropped.unbound ?? 0) !== dropsBefore) {
           unexpected.push(`in-progress-ok ${holder}/${op}: text=${text} events=${JSON.stringify(events)} owed=${JSON.stringify(w.get('C9', ts)?.owed)}`)
         }
       } else if (scenario === 'in-progress-fail') {
         counts.inProgressFail++
         if (op === 'release') {
-          if (!text.includes('1 message already being sent (not dropped)') || JSON.stringify(events) !== JSON.stringify([`${holderThread}:fail`])) {
-            unexpected.push(`in-progress-fail release ${holder}: text=${text} events=${JSON.stringify(events)}`)
+          // Failed send after release MUST record the drop in stats().dropped.unbound (never silent loss).
+          const dropsAfter = w.stats().dropped.unbound ?? 0
+          if (!text.includes('1 message already being sent (lost if that send fails)') || JSON.stringify(events) !== JSON.stringify([`${holderThread}:fail`]) || dropsAfter !== dropsBefore + 1) {
+            unexpected.push(`in-progress-fail release ${holder}: text=${text} events=${JSON.stringify(events)} drops=${dropsBefore}->${dropsAfter}`)
           }
         } else {
           // Failed in-progress send wakes after settling and lands at the new holder, with nothing left owed.
@@ -627,15 +649,22 @@ describe('PR 2 differential fuzz: parent child-thread release/move vs hand-writt
         }
       } else {
         counts.multiBatch++
-        const oldSends = events.filter(e => e === `${holderThread}:ok`).length
-        const newSends = events.filter(e => e === `${dest}:ok`).length
+        const oldBatches = deliveredIds.filter(d => d.to === holderThread)
+        const newBatches = deliveredIds.filter(d => d.to === dest)
+        const oldIds = oldBatches.flatMap(d => d.ids)
+        const newIds = newBatches.flatMap(d => d.ids)
+        const allIds = [...oldIds, ...newIds]
         if (op === 'release') {
-          if (oldSends !== 1 || !text.includes('already being sent (not dropped)') || !text.includes('still owed were dropped')) {
-            unexpected.push(`multi-batch release ${holder}: text=${text} events=${JSON.stringify(events)}`)
+          const dropsAfter = w.stats().dropped.unbound ?? 0
+          const expectedDropped = 6 - oldIds.length
+          if (oldBatches.length !== 1 || newBatches.length !== 0 || oldIds.length === 0 || oldIds.length >= 6 || dropsAfter !== dropsBefore + expectedDropped || !text.includes('already being sent (lost if that send fails)') || !text.includes('still owed were dropped')) {
+            unexpected.push(`multi-batch release ${holder}: oldIds=${JSON.stringify(oldIds)} drops=${dropsBefore}->${dropsAfter} text=${text}`)
           }
         } else {
-          if (oldSends !== 1 || newSends < 1 || w.get('C9', ts)?.owed?.length || !text.includes('already being sent') || !text.includes('owed messages carried')) {
-            unexpected.push(`multi-batch ${holder}/${op}: text=${text} events=${JSON.stringify(events)} owed=${JSON.stringify(w.get('C9', ts)?.owed)}`)
+          // Every message #0..#5 delivered exactly once in order: batch 1 prefix to old holder, remaining suffix to dest.
+          const wantAll = ['0', '1', '2', '3', '4', '5']
+          if (oldBatches.length !== 1 || newBatches.length < 1 || JSON.stringify(allIds) !== JSON.stringify(wantAll) || w.get('C9', ts)?.owed?.length || !text.includes('already being sent') || !text.includes('owed messages carried')) {
+            unexpected.push(`multi-batch ${holder}/${op}: oldIds=${JSON.stringify(oldIds)} newIds=${JSON.stringify(newIds)} owed=${JSON.stringify(w.get('C9', ts)?.owed)} text=${text}`)
           }
         }
       }

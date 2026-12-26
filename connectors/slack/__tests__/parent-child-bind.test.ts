@@ -17,11 +17,15 @@ import { disownSession } from '../../../app/disown.js'
 import {
   bindConversation,
   unbindConversation,
+  operatorUnbind,
+  startConversationTable,
+  stopConversationTable,
   getConversationTable,
   slackRuntimeDeps,
   TOOL_BIND_MAX,
   bindSlackDelivery,
 } from '../runtime.js'
+import { emit } from '../../../infra/event-bus.js'
 import * as slackTargets from '../../../app/targets.js'
 import { BASE, hydra, view } from './slack-config.js'
 
@@ -549,7 +553,7 @@ describe('PR 2: a session above another can release or move its Slack thread', (
       w.handle({ channel: 'C9', ts: M1, threadTs: TS, user: 'UOWNER', text: 'hi' } as any)
       const f1b = w.flush(); await tick()
       const r1b = await unbindConversation(registry.get('parent'), CONV, 'done')
-      expect(r1b).toContain('1 message already being sent (not dropped)')
+      expect(r1b).toContain('1 message already being sent (lost if that send fails)')
       expect(r1b).not.toContain('still owed were dropped')
       await release(); await f1b
       expect(got).toEqual([`start:${CHILD_A_THREAD}`, `end:${CHILD_A_THREAD}:ok`])
@@ -820,5 +824,108 @@ describe('PR 2: a session above another can release or move its Slack thread', (
     expect(relNotice?.text).toContain('all done. This session')
     expect(relNotice?.text).not.toContain('..')
     expect(relNotice?.text).toContain('https://x.slack.com/archives/C9/p1793732224093001')
+  })
+
+  test('round 3 #1: failed in-progress send after unbind records unbound drop and alerts for self-unbind (session & specialist), CLI unbind, parent release, and unbind on kill', async () => {
+    const tick = (ms = 15) => new Promise(r => setTimeout(r, ms))
+    const OK: any = { ok: true, status: 'delivered', sessionId: 'x', sessionName: 'x', threadId: 'x', revived: false }
+    const FAIL: any = { ok: false, exit: 3, reason: 'gone' }
+    let gate: Promise<void> | undefined
+    let open!: () => void
+    let nextResult: any = OK
+    const shut = () => { gate = new Promise(r => { open = r }) }
+    const release = async () => { open?.(); gate = undefined; await getConversationTable().flush() }
+
+    bindSlackDelivery({
+      deliverToTarget: async (_t: any, m: string) => {
+        if (m.startsWith('[system]')) return OK
+        const r = nextResult
+        if (gate) await gate
+        return r
+      },
+      conversationSessionRunning: () => false,
+      placesFree: () => 5,
+    })
+    startConversationTable()
+    try {
+      const w = getConversationTable()
+      const runCase = async (
+        threadTs: string,
+        msgTs: string,
+        holder: string,
+        expectedAlertTarget: string | undefined,
+        act: (conv: string) => Promise<string | void>,
+      ) => {
+        const conv = `slack:C9:${threadTs}`
+        const dropsBefore = w.stats().dropped.unbound ?? 0
+        sentThreads.length = 0
+        w.bind('C9', threadTs, holder, 'tool')
+        nextResult = FAIL
+        shut()
+        w.handle({ channel: 'C9', ts: msgTs, threadTs, user: 'UOWNER', text: 'in flight' } as any)
+        const f = w.flush(); await tick()
+        const out = await act(conv)
+        nextResult = OK
+        await release(); await f
+        expect(w.stats().dropped.unbound ?? 0).toBe(dropsBefore + 1)
+        const dropAlert = sentThreads.find(m => m.text.includes('unbound') && m.text.includes(msgTs))
+        expect(dropAlert).toBeDefined()
+        if (expectedAlertTarget) expect(dropAlert?.to).toBe(expectedAlertTarget)
+        return out
+      }
+
+      // 1a. Plain session self-unbind
+      const selfOut = await runCase('1793733001.000001', '1793733001.000010', CHILD_A_THREAD, CHILD_A_THREAD,
+        conv => unbindConversation(registry.get('child-a'), conv))
+      expect(selfOut).toContain('1 message already being sent (lost if that send fails)')
+
+      // 1b. Specialist self-unbind
+      const specOut = await runCase('1793733002.000001', '1793733002.000010', FOOD, FOOD_THREAD,
+        conv => unbindConversation(registry.get('food-sess'), conv))
+      expect(specOut).toContain('1 message already being sent (lost if that send fails)')
+
+      // 2. CLI unbind (`operatorUnbind`)
+      const cliOut = await runCase('1793733003.000001', '1793733003.000010', CHILD_B_THREAD, CHILD_B_THREAD,
+        async conv => operatorUnbind(conv))
+      expect(cliOut).toContain('1 message already being sent (lost if that send fails)')
+
+      // 3. Parent's release
+      const parentOut = await runCase('1793733004.000001', '1793733004.000010', GRANDCHILD_THREAD, GRANDCHILD_THREAD,
+        conv => unbindConversation(registry.get('parent'), conv, 'done'))
+      expect(parentOut).toContain('1 message already being sent (lost if that send fails)')
+
+      // 4. Unbind on kill (`session:death` with `deliberate: true`)
+      live('kill-child', '1552619225032425199', { parentId: 'parent', spawnerThreadId: PARENT_THREAD })
+      await runCase('1793733005.000001', '1793733005.000010', '1552619225032425199', '1552619225032425199', async () => {
+        emit('session:death', { sessionId: 'kill-child', threadId: '1552619225032425199', wasOwner: true, tmuxName: 'kill-child', deliberate: true })
+        await tick()
+      })
+    } finally {
+      stopConversationTable()
+      bindSlackDelivery(slackTargets)
+    }
+  })
+
+  test('round 3 #2 (probe E): when Slack cannot be read, reply-ts release and move include uncheckedWhy without leaking to unrelated callers', async () => {
+    const TS = '1793732224.093001', REPLY_CONV = 'slack:C9:1793732224.093010'
+    getConversationTable().bind('C9', TS, CHILD_A_THREAD, 'tool')
+
+    for (const [fn, expected] of [
+      [async () => null, "not checked: Slack isn't connected"],
+      [async () => { throw new Error('ratelimited') }, 'not checked: ratelimited'],
+    ] as const) {
+      slackRuntimeDeps.readThread = fn
+      expect(await unbindConversation(registry.get('parent'), REPLY_CONV)).toContain(expected)
+      await expect(bindConversation(registry.get('parent'), REPLY_CONV, { why: 'x' })).rejects.toThrow(expected)
+      await expect(bindConversation(registry.get('parent'), REPLY_CONV, { target: 'child-b', why: 'x' })).rejects.toThrow(expected)
+    }
+
+    // Unrelated caller triggers zero Slack reads and gets no uncheckedWhy hint
+    let calls = 0
+    slackRuntimeDeps.readThread = async () => { calls++; return null }
+    expect(await unbindConversation(registry.get('unrelated'), REPLY_CONV)).toBe(`${REPLY_CONV} was not bound`)
+    await expect(bindConversation(registry.get('unrelated'), REPLY_CONV, { why: 'x' })).rejects.not.toThrow('not checked')
+    expect(calls).toBe(0)
+    expect(getConversationTable().get('C9', TS)?.specialist).toBe(CHILD_A_THREAD)
   })
 })

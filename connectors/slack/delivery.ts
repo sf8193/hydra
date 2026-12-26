@@ -561,6 +561,10 @@ export class Delivery {
         for (const i of batch) active.delete(i.ts)
         if (active.size === 0) this.sending.delete(key)
       }
+      if (!result.ok && this.host.entries.get(key) !== entry) {
+        this.host.notices.drop('unbound', entry, batch.map(i => i.ts), `its conversation was unbound while it was being sent, and that send failed: ${result.reason}`)
+        return
+      }
       if (!result.ok && result.wait) {
         // Not a failure: a turn. Said once an hour while it lasts, so a specialist stuck at max (no idle) is noticed.
         if (entry.waitingSince === undefined) { entry.waitingSince = this.host.deps.now(); this.host.persist() }

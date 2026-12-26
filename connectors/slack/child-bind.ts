@@ -1,4 +1,4 @@
-// Authority and target checks for managing a child session's Slack thread binding (`isAboveThread`).
+// Authority and target checks for managing a child session's Slack thread binding (`isAboveThreadByParent`).
 // Split from runtime.ts so deciding (who may release/move, which destination is valid, what notices say)
 // stays separate from acting (mutating ConversationTable and sending alerts).
 import { DEFAULT_SLACK_APP, isRouter, routerOf, type HydraConfig } from '../../config/types.js'
@@ -67,7 +67,7 @@ export function otherAppChildIds(caller: BindCaller, c: ConversationRef, table: 
  * must be live and occupied, never a guest, restricted, write-confined (by record, bridge, or specialist config),
  * or router session. When `allowSelf` is false (router/main hand-off), refuses `caller.threadId`.
  * When `requireAbove` is true (parent moving a child's binding), requires `session.threadId === caller.threadId`
- * or `isAboveThread(caller, session.threadId, { strictHandoff: true })`.
+ * or `isAboveThreadByParent(caller, session.threadId)`.
  */
 export function resolveTargetSession(
   h: HydraConfig,
@@ -179,6 +179,13 @@ export async function moveChildBinding(
   return `${out}${carriedPart}${sendingPart}`
 }
 
+/** Shared suffix for unbind results: dropped queued/owed count and in-progress sending count. */
+export function unbindOwedNote(dropped: number, sending: number, alerted = false): string {
+  const droppedPart = dropped ? `; ${dropped} message${dropped === 1 ? '' : 's'} it still owed were dropped${alerted ? ' (and alerted)' : ''}` : ''
+  const sendingPart = sending ? `; ${sending} message${sending === 1 ? '' : 's'} already being sent (lost if that send fails)` : ''
+  return `${droppedPart}${sendingPart}`
+}
+
 /** Releases a Slack thread held by a child session, dropping any owed messages (counting messages already being sent separately) and telling the child in its own thread. */
 export function releaseChildBinding(
   ops: Pick<ChildBindOps, 'table' | 'alert' | 'conversationLink'>,
@@ -197,9 +204,7 @@ export function releaseChildBinding(
   ops.table().unwatch(c.channel, c.threadTs, app, true, { by: me })
   ops.alert(childReleaseNotice(caller.tmuxName || me, id, dropped, reason, sending, ops.conversationLink(id)), holder, app)
   const prefix = fromReply ? `${fromReply} is a reply; ` : ''
-  const droppedPart = dropped ? `; ${dropped} message${dropped === 1 ? '' : 's'} it still owed were dropped` : ''
-  const sendingPart = sending ? `; ${sending} message${sending === 1 ? '' : 's'} already being sent (not dropped)` : ''
-  return `${prefix}${id} is unbound (released from ${holderLabel(holder)})${droppedPart}${sendingPart}`
+  return `${prefix}${id} is unbound (released from ${holderLabel(holder)})${unbindOwedNote(dropped, sending)}`
 }
 
 /**
@@ -230,10 +235,12 @@ export async function bindToTargetSession(
   const isMainOrRouter = !!me0 && (me0 === MAIN || isRouter(h0, me0))
   // A non-router session (or router calling without `target`) may have passed a reply's ts of a child's thread:
   // resolve the reply to its parent before matching the holder when this caller has any child holding a thread in that channel.
+  let uncheckedWhy: string | undefined
   if (!isMain && (!isMainOrRouter || target === undefined) && parsedHint && !isDm(parsedHint.channel) && parsedHint.threadTs !== TOP_LEVEL && callerInfo && canCrossThread(callerInfo)) {
     const app0 = appOfEntry(parsedHint)
     if (w0.list().some(e => e.channel === parsedHint!.channel && isAboveHolder(caller, e.specialist))) {
       const resolved = await resolveThreadSoft(parsedHint, app0, !!w0.get(parsedHint.channel, parsedHint.threadTs, app0), ops.readThread)
+      uncheckedWhy = resolved.uncheckedWhy
       const w1 = ops.table()
       const holder = w1.get(resolved.c.channel, resolved.c.threadTs, app0)?.specialist
       if (isAboveHolder(caller, holder)) {
@@ -243,7 +250,10 @@ export async function bindToTargetSession(
       if (others.length) throw new Error(`${conversationId(resolved.c)} is not bound through default, but a child session holds ${others.join(', ')}: pass the full id to move it`)
     }
   }
-  if (!isMainOrRouter) throw new Error("only main and the router (the specialist an app's `router` in hydra.toml names) may bind a conversation to another session; a session above the holder's thread may move a child session's thread; bind_conversation without a target binds it to you")
+  if (!isMainOrRouter) {
+    const unchecked = uncheckedWhy ? ` (not checked: ${uncheckedWhy}; a reply's ts could not be resolved to its parent thread)` : ''
+    throw new Error(`only main and the router (the specialist an app's \`router\` in hydra.toml names) may bind a conversation to another session; a session above the holder's thread may move a child session's thread; bind_conversation without a target binds it to you${unchecked}`)
+  }
   if (typeof target !== 'string' || !target.trim()) throw new Error('target must name a session: its name (list_sessions) or thread:<thread id>')
   if (typeof why !== 'string' || !why.trim()) throw new Error("why is required: one line saying why this session, sent to the bound session's own thread (never posted in Slack)")
   const targetCaller = callerInfo ?? (caller as SessionInfo | undefined)

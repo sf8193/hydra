@@ -44,7 +44,7 @@ import { checkHeld, heldSlack, heldStore, type HeldCalls } from './held.js'
 import { toldScopesIn } from './told-scopes.js'
 import { checkBind, declaredApp, type BindPlan } from './bind-check.js'
 import { formatBindResult, readThreadFromApi, replyBoundNote, resolveThreadRead, resolveThreadSoft, UNCHECKED_REPLY_NOTE, type SoftResolve, type ThreadRead } from './thread-root.js'
-import { bindToTargetSession, fullSession, holderLabel, isAboveHolder, otherAppChildIds, releaseChildBinding, type BindCaller } from './child-bind.js'
+import { bindToTargetSession, fullSession, holderLabel, isAboveHolder, otherAppChildIds, releaseChildBinding, unbindOwedNote, type BindCaller } from './child-bind.js'
 import type { SlackApi } from './catchup.js'
 import { outcomeUnknown, deadline, POST_BACKSTOP_MS } from './outcome.js'
 import { nowMs } from '../../shared/clock.js'
@@ -456,39 +456,29 @@ export async function unbindConversation(caller: BindCaller, conversation: unkno
   if (!me) throw new Error('this session has no thread, so it holds no conversations')
   let c = parseConversation(conversation)
   const app = appOfEntry(c)
-  let w = getConversationTable()
-  let e = w.get(c.channel, c.threadTs, app)
-  let fromReply: string | undefined
+  let w = getConversationTable(), e = w.get(c.channel, c.threadTs, app), fromReply: string | undefined, uncheckedWhy: string | undefined
   if (!e && !isDm(c.channel) && c.threadTs !== TOP_LEVEL) {
     const h = hydraConfig()
     if (w.list().some(x => x.channel === c.channel && ((x.specialist && currentId(h, x.specialist) === me) || isAboveHolder(caller, x.specialist)))) {
       const resolved = await resolveThreadSoft(c, app, false, slackRuntimeDeps.readThread)
-      if (resolved.fromReply) {
-        c = resolved.c
-        fromReply = resolved.fromReply
-        w = getConversationTable()
-        e = w.get(c.channel, c.threadTs, app)
-      }
+      uncheckedWhy = resolved.uncheckedWhy
+      if (resolved.fromReply) { c = resolved.c; fromReply = resolved.fromReply; w = getConversationTable(); e = w.get(c.channel, c.threadTs, app) }
     }
   }
   if (!e) {
     const others = otherAppChildIds(caller, c, w)
     if (others.length) return `${conversationId(c)} was not bound through default, but a child session holds ${others.join(', ')}: pass the full id to release it`
-    return `${conversationId(c)} was not bound`
+    const unchecked = uncheckedWhy ? ` (not checked: ${uncheckedWhy}; a reply's ts could not be resolved to its parent thread)` : ''
+    return `${conversationId(c)} was not bound${unchecked}`
   }
   const owed = e.owed?.length ?? 0
   if (!e.specialist || currentId(hydraConfig(), e.specialist) !== me) {
     if (!isAboveHolder(caller, e.specialist)) throw new Error(`${conversationId(c)} is bound to ${e.specialist ?? 'no one yet'}, not ${me}`)
     return releaseChildBinding(childBindOps(), fullSession(caller)!, me, c, e.specialist!, owed, why, fromReply)
   }
-  const own = isSessionThread(me)
-  const sending = w.sendingCount(c.channel, c.threadTs, app)
-  const dropped = Math.max(0, owed - sending)
+  const own = isSessionThread(me), sending = w.sendingCount(c.channel, c.threadTs, app), dropped = Math.max(0, owed - sending)
   w.unwatch(c.channel, c.threadTs, app, own, { by: me })
-  const prefix = fromReply ? `${fromReply} is a reply; ` : ''
-  const droppedPart = dropped ? `; ${dropped} message${dropped === 1 ? '' : 's'} it still owed were dropped${own ? '' : ' (and alerted)'}` : ''
-  const sendingPart = sending ? `; ${sending} message${sending === 1 ? '' : 's'} already being sent (not dropped)` : ''
-  return `${prefix}${conversationId(c)} is unbound${droppedPart}${sendingPart}`
+  return `${fromReply ? `${fromReply} is a reply; ` : ''}${conversationId(c)} is unbound${unbindOwedNote(dropped, sending, !own)}`
 }
 
 /** Slack's own advice is to keep a message under 4,000 characters; longer ones are split. */
@@ -912,10 +902,10 @@ async function bindNotice(c: ReturnType<typeof parseConversation>, threadId: str
 }
 
 export function operatorUnbind(conversation: string): string {
-  const c = parseConversation(conversation)
-  const owed = getConversationTable().get(c.channel, c.threadTs, appOfEntry(c))?.owed?.length ?? 0
-  if (!getConversationTable().unwatch(c.channel, c.threadTs, appOfEntry(c), false, { by: 'operator' })) return `${conversationId(c)} was not bound`
-  return `${conversationId(c)} is unbound${owed ? `; ${owed} message${owed === 1 ? '' : 's'} it still owed were dropped (and alerted)` : ''}`
+  const c = parseConversation(conversation), w = getConversationTable(), app = appOfEntry(c)
+  const owed = w.get(c.channel, c.threadTs, app)?.owed?.length ?? 0, sending = w.sendingCount(c.channel, c.threadTs, app)
+  if (!w.unwatch(c.channel, c.threadTs, app, false, { by: 'operator' })) return `${conversationId(c)} was not bound`
+  return `${conversationId(c)} is unbound${unbindOwedNote(Math.max(0, owed - sending), sending, true)}`
 }
 
 /** The live session in a thread, by name. */
