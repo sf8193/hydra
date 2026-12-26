@@ -1008,7 +1008,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
   // draft and place; focus lost on Escape; New task not opening the keyboard; and a swipe that blocks a scroll, takes a sideways one, leaves
   // the panel half open, or moves the page behind.
   test('slides the sessions over a phone\'s screen, and leaves the chat as it was', async () => {
-    const names = `[...document.querySelectorAll('.side > .row:not(.newtask) .sid')].map(e => e.textContent).join()`
+    const names = `[...document.querySelectorAll('.side .row:not(.newtask) .sid')].map(e => e.textContent).join()`
     const shown = `getComputedStyle(document.querySelector('.side')).visibility === 'visible'`
     const at = (width: number) => cdp('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false })
     await at(1100)
@@ -1046,7 +1046,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await js(`document.querySelector('.newtask').click(); document.activeElement.className`)).toBe('box')
     await click('.menubtn')
     await until(shown)
-    await click('.side > .row', 'pixel')
+    await click('.side .row', 'pixel')
     await until(`!(${shown}) && ${log}.getAttribute('aria-label') === 'Messages with pixel'`)
     // A finger from the left edge opens it, one going back shuts it, and one going up or down only scrolls.
     const swipe = async (from: [number, number], to: [number, number]) => {
@@ -1083,8 +1083,8 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     // A guest's row leads to the chat already open: nothing changes but the panel, which shuts.
     await make('guest')
     await click('.menubtn')
-    await until(`[...document.querySelectorAll('.side > .row')].some(e => e.textContent.includes('wasp'))`)
-    await click('.side > .row', 'wasp')
+    await until(`[...document.querySelectorAll('.side .row')].some(e => e.textContent.includes('wasp'))`)
+    await click('.side .row', 'wasp')
     await until(`!(${shown})`)
     // Something scrolled sideways keeps a finger from the edge.
     await js(`const tx = document.querySelector('.msgs'); const wide = document.createElement('div'); wide.id = 'wide'; wide.style.cssText = 'position:fixed;left:0;top:200px;width:200px;height:200px;overflow:auto;z-index:2'; wide.innerHTML = '<div style="width:900px;height:200px"></div>'; tx.append(wide); wide.scrollLeft = 300`)

@@ -11,7 +11,7 @@
 .term{position:relative}.app .term .copy{position:absolute;top:2px;right:2px;left:auto}.term>[role=status]{padding-right:44px}
 @media(max-width:800px){.app .filters button,.app .by button{min-height:44px}}
 /* A sidebar row's star and fold. */
-.srow{position:relative;display:flex;align-items:center}.srow>.row{flex:1;min-width:0}.srow:has(>.fold)>.row{padding-right:34px}
+.srow{position:relative;display:flex;flex:none;align-items:center}.srow>.row{flex:1;min-width:0}.srow:has(>.fold)>.row{padding-right:34px}
 .app .srow>.fold{position:absolute;right:30px;display:grid;place-items:center;width:28px;height:28px;color:var(--text-muted)}
 .starred{color:var(--text-muted);font-size:calc(var(--text-size)*.8)}
 .slim .fold,.slim .starred{display:none}
