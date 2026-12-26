@@ -93,7 +93,7 @@ function Page() {
   const alerts = useAlerts(elsewhere(HOME))
   // The icon's count, as each alert set it, made true again whenever a board is read here.
   // Not from kept boards alone: their counts are older than the one the last alert set.
-  useEffect(() => { if (Object.values(facts).some(f => f.readAt)) void (navigator as { setAppBadge?: (n: number) => Promise<void> }).setAppBadge?.(total)?.catch(() => {}) }, [facts])
+  useEffect(() => { if (Object.values(facts).some(f => f.fresh)) void (navigator as { setAppBadge?: (n: number) => Promise<void> }).setAppBadge?.(total)?.catch(() => {}) }, [facts])
   const choice = <Switch hydras={hydras.filter(h => h.home || h === current || facts[h.name]?.known)} facts={facts} current={current} />
   return <>{hydras.map(h => <HydraProvider key={h.name} value={h}><Alone name={h.name} shown={h === current} choice={choice}
     // What it could not draw was kept first, and would break it again once hydra is fixed.
@@ -374,7 +374,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   const asks = owed.length
   const otherKey = useAlertsFrom(hydra, alerts.subscribed, alerts.key, elsewhere, fresh && !lost)
   const away = useAway(hydra, shown)
-  useEffect(() => report({ asks, lost, known: !!data || boardFailed || lost, readAt: fresh ? readAt : undefined, ...(refused && { refused }) }), [data, lost, boardFailed, refused])
+  useEffect(() => report({ asks, lost, known: !!data || boardFailed || lost, fresh, ...(refused && { refused }) }), [data, lost, boardFailed, refused])
   const chatFor = (w: Waiting) => { const id = threadOf(w.id); return id ? () => openThread(id) : undefined }
 
   const restart = (w: Waiting): Fix | undefined => {

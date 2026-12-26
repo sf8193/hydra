@@ -214,6 +214,16 @@ test('an open app that shows another hydra is still alerted by this one, and its
       await Bun.sleep(20)
       return pushes
     }
+    // Held back, and then the app opens again on another hydra: this one is asked for the page first, and nobody saw the question here.
+    expect(await asked('Seen by nobody?')).toBe(0)
+    setSystemTime(new Date(Date.now() + 1000))
+    await ask('/')
+    setSystemTime(new Date(Date.now() + 46_000))
+    await web.publishHomeTab()
+    await Bun.sleep(20)
+    expect(pushes).toBe(1)
+    pushes = 0
+    await ask('/api/here')
     expect(await asked('Ship it?')).toBe(0)
     // Read there, and the app put away before it says again that it is on screen.
     setSystemTime(new Date(Date.now() + 1000))

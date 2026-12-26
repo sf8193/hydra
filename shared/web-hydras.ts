@@ -6,4 +6,4 @@ export const keptAs = (origin: string | undefined, name: string): string => `hyd
 export const COPIES = /^hydra(@.*)?\.off\./
 
 /** A screen of another hydra, by the name the page calls it. */
-export const screenOf = (name: string | undefined, path: string): string => `#${name ? `/at/${encodeURIComponent(name)}` : ''}${path}`
+export const hashOf = (name: string | undefined, path: string): string => `#${name ? `/at/${encodeURIComponent(name)}` : ''}${path}`

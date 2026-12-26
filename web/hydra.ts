@@ -4,7 +4,7 @@
 import { createContext } from 'preact'
 import { useContext } from 'preact/hooks'
 import { HOME_NAME } from '../shared/constants.js'
-import { keptAs, screenOf } from '../shared/web-hydras.js'
+import { keptAs, hashOf } from '../shared/web-hydras.js'
 import { request, type Url } from './call.js'
 import type { Key } from './stored.js'
 
@@ -24,7 +24,7 @@ export type Hydra = {
 /** `origin`: undefined for the page's own. */
 export function hydraAt(name: string, origin?: string): Hydra {
   const url = (path: string) => `${origin ?? ''}${path}` as Url
-  const hash = (path: string) => screenOf(origin && name, path)
+  const hash = (path: string) => hashOf(origin && name, path)
   return {
     name, home: !origin, url, hash,
     call: (path, body, signal) => request(url(path), body, signal),

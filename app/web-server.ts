@@ -185,7 +185,7 @@ async function fields<K extends string>(req: Request, ...names: K[]): Promise<Re
 /** `html` is the page (web/build.ts), built before the server starts so that a page that does not build stops the boot. */
 export function startWebServer(page: PageLink, port: number, html: string, deps: typeof liveDeps = liveDeps, remote?: RemoteDoor): { port: number; remotePort?: number; stop(): void } {
   // Only a device on the network can reach the others, so this Mac's own address shows this hydra alone.
-  const pages = { local: html, remote: withHydras(html, remote?.hydras ?? {}) }
+  const served = { local: html, remote: withHydras(html, remote?.hydras ?? {}) }
   const markOf = (html: string) => /<meta name="hydra-page" content="(\w+)">/.exec(html)?.[1]
   const streams = new Set<ReadableStreamDefaultController<string>>()
   /** The device each stream goes to. A page holds one only while it is on screen (web/main.tsx). */
@@ -260,7 +260,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   }
 
   async function answerTo(req: Request, door: RemoteDoor | undefined, from: string | undefined): Promise<Response> {
-    const html = door ? pages.remote : pages.local
+    const html = door ? served.remote : served.local
     const route = `${req.method} ${URL.parse(req.url)?.pathname ?? ''}`   // no Host, or a bad one, leaves no URL: checked all the same
     // No refusal of the device, so it says nothing: the page holds what it has and tries again.
     if (door && !await door.machine()) return new Response('tailscale has not said what this machine is called', { status: 503 })
@@ -277,7 +277,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       const device = req.headers.get('x-forwarded-for')!
       if (new URL(req.url).searchParams.has('behind')) behind.add(device)
       else if (route === 'GET /api/here' || route === 'GET /api/events') behind.delete(device)
-      if (!behind.has(device)) heard.set(device, nowMs())
+      // The page itself is asked for before it can say which hydra it shows.
+      if (!behind.has(device) && route.includes(' /api/')) heard.set(device, nowMs())
     }
     if (route === 'GET /api/here') return Response.json({})
     // Only a file may be larger; a body that does not say its size is not read.

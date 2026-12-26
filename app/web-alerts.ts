@@ -8,7 +8,7 @@ import { nowMs } from '../shared/clock.js'
 import { firstChars } from '../shared/text.js'
 import { HYDRA_NAME_RE } from '../shared/constants.js'
 import type { BoardResponse } from '../shared/web-api.js'
-import { screenOf } from '../shared/web-hydras.js'
+import { hashOf } from '../shared/web-hydras.js'
 import { authorization, encrypt, newVapidKeys, type Phone, type VapidKeys } from '../shared/web-push.js'
 import { waiting, type Waiting } from '../web/tree.js'
 
@@ -26,7 +26,7 @@ const TTL_S = 24 * 3600
 /** Proposed for declarative messages, not settled: only a real iPhone says. */
 const CONTENT_TYPE = 'application/notification+json'
 /** Where a tap on the alert goes: the question screen, on the page the phone turned alerts on from. */
-const navigateTo = (machine: string, { page, as }: Listed) => page && as ? `${page}/${screenOf(as, '/turn')}` : `https://${machine}/${screenOf(undefined, '/turn')}`
+const navigateTo = (machine: string, { page, as }: Listed) => page && as ? `${page}/${hashOf(as, '/turn')}` : `https://${machine}/${hashOf(undefined, '/turn')}`
 /** What marks a message iOS shows by itself (declarative Web Push). */
 const DECLARATIVE = 8030
 /** The most characters Apple takes in a Topic. */
@@ -96,13 +96,14 @@ function aboutFrom(body: unknown): About {
   return { ...(typeof as === 'string' && HYDRA_NAME_RE.test(as) && { as }), ...(Number.isInteger(elsewhere) && (elsewhere as number) >= 0 && (elsewhere as number) <= ELSEWHERE_MAX && { elsewhere: elsewhere as number }) }
 }
 
+const readState = (file: string): State | undefined => existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined
 /** Where a web hydra keeps its key, phones and what was told. */
 export const alertsFile = (stateDir: string) => join(stateDir, 'web-push.json')
 /** The key pair alerts are signed with; undefined before the web app first ran. */
-export const readKeys = (file: string): VapidKeys | undefined => existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as State).vapid : undefined
+export const readKeys = (file: string): VapidKeys | undefined => readState(file)?.vapid
 /** Signs with `vapid` from the next start on. Returns how many phones that forgets: what they agreed to was the old key. */
 export function takeKeys(file: string, vapid: VapidKeys): number {
-  const was = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as State).phones.length : 0
+  const was = readState(file)?.phones.length ?? 0
   atomicWriteFileSync(file, JSON.stringify({ vapid, phones: [], told: {} } satisfies State), 0o600)
   return was
 }
@@ -124,7 +125,7 @@ export type AlertDeps = {
 }
 
 export function startAlerts({ file, board, devices, machine, pages, onScreen, lastHeard, fetch: post = fetch, now = nowMs }: AlertDeps) {
-  const state: State = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { vapid: newVapidKeys(), phones: [], told: {} }
+  const state: State = readState(file) ?? { vapid: newVapidKeys(), phones: [], told: {} }
   const save = () => atomicWriteFileSync(file, JSON.stringify(state), 0o600)
   save()
   /** A phone taken off the list gets nothing from then on, nor one whose tap would open a page taken off it. */

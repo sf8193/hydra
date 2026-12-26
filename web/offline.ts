@@ -26,7 +26,7 @@ export const savedChats = (hydra: Hydra): Chats => load<Chats>(hydra.key('off.ch
 export const saveChats = (hydra: Hydra, chats: Chats) => save(hydra.key('off.chats'), Object.fromEntries(Object.entries(chats).filter(([, c]) => c.loaded).slice(-CHATS)
   .map(([thread, c]) => [thread, { ...c, entries: c.entries.slice(-ENTRIES), pending: null }])))
 
-/** A hydra that will not have this device leaves nothing of itself here but what was written to it. */
+/** Drops the copies of a hydra that will not have this device, or whose board can't be drawn. What was written to it stays. */
 export const forget = (hydra: Hydra) => { keep(hydra.key('off.board'), null, store); keep(hydra.key('off.chats'), null, store) }
 
 /** Something of this chat has not arrived yet, so a new message queues behind it. A menu command waits for nothing. */

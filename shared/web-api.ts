@@ -106,8 +106,10 @@ export type DecisionsResponse = {
 }
 export type ErrorResponse = { error: string }
 
-/** GET /api/here, and the stream: the app is on screen. `?behind`, on these and the board: it shows another hydra, so alerts from this one are still wanted. */
-/** GET /api/events, one per `data:` line. A message's id is the same here and in the chat, so the page keeps one of each. Nothing is kept: after a lost connection, read the board and the open chat again. */
+/**
+ * GET /api/events, one per `data:` line. A message's id is the same here and in the chat, so the page keeps one of each. Nothing is kept: after a lost connection, read the board and the open chat again.
+ * GET /api/here, and the stream: the app is on screen. `?behind`, on these and the board: it shows another hydra, so alerts from this one are still wanted.
+ */
 export type PageEvent =
   | { type: 'board' }
   /** Read this chat again: it has text that only its log holds. */
