@@ -11,7 +11,8 @@ import { call, Refused, Unreachable } from './call.js'
 import { ChatView } from './chat.js'
 import { Decisions } from './decisions.js'
 import { useDrawer } from './drawer.js'
-import { MenuButton, Sidebar, SessionHeader, Tabs, TABS } from './frame.js'
+import { MAIN_EMOJI, MenuButton, Sidebar, SessionHeader, Tabs, TABS } from './frame.js'
+import { loadNewer } from './newer.js'
 import { Home } from './home.js'
 import { watchKeyboard } from './keyboard.js'
 import { keepThePage, merged, mustWait, saveBoard, saveChats, savedBoard, savedChats } from './offline.js'
@@ -103,6 +104,7 @@ function App() {
     return call<BoardResponse>('/api/board').then(
       res => {
         if (boardReads.current !== read) return
+        void loadNewer(res.page)
         setData(res)
         setFresh(true)
         const at = nowMs()
@@ -194,7 +196,8 @@ function App() {
     const set = (next: Partial<Outgoing>) => setOutbox(all => all.map(o => o.key === out.key ? { ...o, ...next } : o))
     set({ state: 'sending' })
     const { key, text, session, asks, after } = out
-    return call<PostResponse>(`/api/chats/${encodeURIComponent(out.thread)}/messages`, { key, text, session, asks, after }, AbortSignal.timeout(SEND_MS)).then(
+    const files = out.files?.map(f => f.id)
+    return call<PostResponse>(`/api/chats/${encodeURIComponent(out.thread)}/messages`, { key, text, files, session, asks, after }, AbortSignal.timeout(SEND_MS)).then(
       // What waited behind it goes now.
       ({ id }) => { set({ state: 'sent', id }); setTimeout(pump); return true },
       (err: Error) => {
@@ -232,11 +235,11 @@ function App() {
     addEventListener('storage', other)
     return () => removeEventListener('storage', other)
   }, [])
-  const send = (to: string, text: string, asks?: string[], command?: true) => {
+  const send = (to: string, text: string, { asks, command, files }: Pick<Outgoing, 'asks' | 'command' | 'files'> = {}) => {
     // Behind what of this chat has not arrived yet, so they arrive in the order written.
     const behind = !command && mustWait(outbox, to)
     const before = asks && outbox.findLast(o => o.thread === to && o.state !== 'failed' && sameAsks(o, asks))
-    const out: Outgoing = { key: newKey(), thread: to, text, state: behind ? 'waiting' : 'sending', asks, command, after: before?.key, session: data && runningIn(data, to).at(-1) }
+    const out: Outgoing = { key: newKey(), thread: to, text, state: behind ? 'waiting' : 'sending', asks, command, files, after: before?.key, session: data && runningIn(data, to).at(-1) }
     setOutbox(all => [...all, out])
     if (!behind) void post(out)
   }
@@ -262,7 +265,8 @@ function App() {
   // A folded parent hides rows from the lists, not from the counts or an open chat.
   const all = data ? everyRow(data.board, starting) : []
   const threadOf = (id: string) => data!.threads[id]
-  const openThread = (id: string) => go(`/s/${encodeURIComponent(id)}`)
+  /** A pick can lead to the chat already open (a guest's row): the screen does not change, so the phone's panel is shut here. */
+  const openThread = (id: string) => { if (id === thread) drawer.hide(); go(`/s/${encodeURIComponent(id)}`) }
   const openRow = (r: Row) => { const id = threadOf(r.s.sessionId); if (id) openThread(id) }
   const fold = (r: Row) => setFolded(was => { const next = new Set(was); if (!next.delete(r.s.sessionId)) next.add(r.s.sessionId); return next })
   // Whose chat this is, as hydra says: a guest's row shares the chat, and a long-idle owner has none. Last: crashed ones come first.
@@ -270,7 +274,7 @@ function App() {
   const cur = all.find(r => r.s.sessionId === owner)
   const main = data?.mainThread
   const crashed = new Set(data?.crashed)
-  const drawer = useDrawer(covers, 'tab' in route ? route.tab! : thread ?? 'turn')
+  const drawer = useDrawer(covers && !('turn' in route), ('tab' in route ? route.tab : thread) ?? '')
   const toTurn = () => go('/turn')
   // Drawn and focused within the tap: an iPhone opens its keyboard only then.
   const newTask = () => {
@@ -320,7 +324,7 @@ function App() {
     return <>
       {fix && <Restart fix={fix} />}
       {to && data!.own.includes(w.id) && <Reply key={to} name={w.name} draft={drafts[to] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [to]: text }))}
-        send={text => send(to, text, asked(w))} last={outbox.findLast(o => o.thread === to && sameAsks(o, asked(w)))} />}
+        send={text => send(to, text, { asks: asked(w) })} last={outbox.findLast(o => o.thread === to && sameAsks(o, asked(w)))} />}
     </>
   }
 
@@ -345,27 +349,27 @@ function App() {
   }
   const unsent = <Unsent outbox={outbox} retry={post} dismiss={dismiss} nameOf={nameOf} />
 
-  return <div class={[thread || 'turn' in route ? 'app insession' : 'app', drawer.open ? 'drawn' : ''].join(' ').trim()} {...drawer.touch}>
+  return <div class={[thread || 'turn' in route ? 'app insession' : 'app', drawer.open ? 'sessions-open' : ''].join(' ').trim()} onTouchStart={drawer.onTouchStart}>
     <Sidebar rows={tree} slim={slim && !covers} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : cur?.s.sessionId}
-      main={!!main} openMain={() => go(`/s/${encodeURIComponent(main!)}`)} open={openRow} 
-      views={{ current: tab, asks, open: id => go(`/${id}`) }} newTask={newTask} nav={drawer.nav} close={drawer.hide} />
-    {drawer.open && <div class="scrim" onClick={drawer.hide} />}
+      main={!!main} openMain={() => openThread(main!)} open={openRow}
+      views={{ current: tab, asks, open: id => { if (id === tab) drawer.hide(); go(`/${id}`) } }} newTask={newTask} nav={drawer.nav} />
+    {drawer.open && <button class="scrim" aria-label="Close sessions" onClick={drawer.hide} />}
     <main class="main" inert={drawer.open}>
       <Tabs current={tab} asks={asks} open={id => go(`/${id}`)} />
-      {tab && <header class="top"><MenuButton show={drawer.show} asks={asks} questions={toTurn} /><h1>{TABS.find(t => t[0] === tab)![1]}</h1></header>}
+      {tab && <header class="top"><MenuButton show={drawer.show} asks={asks} questions={toTurn} /><span>{TABS.find(t => t[0] === tab)![1]}</span></header>}
       <p class="lost" role="status">{readAt && (lost || (!fresh && late)) ? `${lost ? 'Offline, as' : 'As'} of ${new Date(readAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : lost ? 'Connection lost. Reconnecting…' : ''}</p>
       {boardFailed && !lost && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={() => void loadBoard()}>Try again</button></p>}
       {'turn' in route ? <Turn queue={data && owed} stale={boardFailed} unsent={unsent} home={() => go('/home')} open={chatFor} controls={controls} />
       : thread ? <div class={panelOpen ? 'sess paneled' : 'sess'}>
-        <SessionHeader key={`${thread} ${owner}`} name={name} emoji={thread === main ? '🐉' : cur?.s.emoji} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.filter(w => threadOf(w.id) !== thread).length} open={openRow} show={drawer.show} questions={toTurn}
+        <SessionHeader key={`${thread} ${owner}`} name={name} emoji={thread === main ? MAIN_EMOJI : cur?.s.emoji} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.filter(w => threadOf(w.id) !== thread).length} open={openRow} show={drawer.show} questions={toTurn}
           panel={{ open: panelOpen, covers, toggle: togglePanel }}
           // Where the panel lies over the chat, it closes to show what became of the command.
           // Not while the page may be behind: a command to an ended session would bring it back.
-          command={owner && !lost && fresh && !crashed.has(owner) && thread !== main && chats[thread]?.loaded && !chats[thread].ended ? text => { setOver(undefined); send(thread, text, undefined, true) } : undefined} />
+          command={owner && !lost && fresh && !crashed.has(owner) && thread !== main && chats[thread]?.loaded && !chats[thread].ended ? text => { setOver(undefined); send(thread, text, { command: true }) } : undefined} />
         <div class={width ? 'cols sized' : 'cols'} style={{ '--_work': `${width}px` }}>
-          <ChatView key={thread} solo={!panelOpen} covered={panelOpen && covers} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread && !lost} reload={() => loadChat(thread)}
+          <ChatView key={thread} solo={!panelOpen} covered={drawer.open || (panelOpen && covers)} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread && !lost} reload={() => loadChat(thread)}
             question={questions.length > 0 && <Question key={questions.join('\n')} asks={questions} stuck={here.some(w => w.mark === 'stuck')} fix={here.filter(w => w.id === 'main').map(restart)[0]} />}
-            draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={text => send(thread, text, questions.length ? here.flatMap(asked) : undefined)} retry={post} dismiss={dismiss} />
+            draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={(text, files) => send(thread, text, { asks: questions.length ? here.flatMap(asked) : undefined, files })} retry={post} dismiss={dismiss} />
           {panelOpen && !covers && <Divider width={width} setWidth={setWidth} close={togglePanel} />}
           {panelOpen && <Panel key={`${thread} ${owner}`} phone={covers} thread={thread} name={name} mark={cur?.mark} view={panel.view} setView={view => setPanel(p => ({ ...p, view }))}
             board={data} kids={all.filter(r => cur && r.parent === cur.s)} open={openRow} />}

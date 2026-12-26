@@ -31,15 +31,15 @@ const ENTITIES: Record<string, string> = { quot: '"', apos: "'", lt: '<', gt: '>
 const unescape = (s: string): string => s.replace(/&(quot|apos|lt|gt|amp);/g, (_, e: string) => ENTITIES[e]!)
 
 /** Who wrote a delivery, or null for what is not a chat message: a reaction, or hydra's own notice. */
-export function authorOf(meta: Record<string, string>): ChatAuthor | null {
+function authorOf(meta: Record<string, string>): ChatAuthor | null {
   if (meta.reaction) return null
   if (meta.operator === 'true') return { who: 'operator' }
-  if (meta.initiator?.startsWith('sends_to:')) return { who: 'other', name: meta.initiator.slice('sends_to:'.length) }
+  if (meta.initiator?.startsWith('sends_to:')) return { who: 'other', name: meta.initiator.slice('sends_to:'.length), toSession: true }
   if (!meta.user_id || meta.user_id === 'system' || !meta.user) return null
-  return { who: 'other', name: meta.user }
+  return { who: 'other', name: meta.user, ...(meta.user_id === 'session' && { toSession: true as const }) }
 }
 
-const attributes = (head: string): Record<string, string> => Object.fromEntries([...head.matchAll(/([\w-]+)="([^"]*)"/g)].map(m => [m[1]!, unescape(m[2]!)]))
+export const attributes = (head: string): Record<string, string> => Object.fromEntries([...head.matchAll(/([\w-]+)="([^"]*)"/g)].map(m => [m[1]!, unescape(m[2]!)]))
 
 /** hydra's delivery on this line, parsed; null for any other line. */
 function delivery(line: Line): { meta: Record<string, string>; raw: string; head: string } | null {
@@ -51,15 +51,16 @@ function delivery(line: Line): { meta: Record<string, string>; raw: string; head
   return head && { meta: attributes(head[1]!), raw, head: head[0] }
 }
 
-/** A message delivered to the session: a user line between turns, a queued_command attachment mid-turn. `person`: no session wrote it. */
-function received(line: Line, got: ReturnType<typeof delivery>): { message: ChatMessage; chat: string | undefined; person: boolean } | null {
-  if (!got) return null
-  const { meta, raw } = got
+/** A message delivered to the session: a user line between turns, a queued_command attachment mid-turn. */
+const received = (line: Line, got: ReturnType<typeof delivery>) =>
+  got && messageOf(got.meta, got.raw.slice(got.head.length).replace(/\n<\/channel>\s*$/, ''), line.uuid, line.timestamp)
+
+/** A delivery's words as a chat message; null for one nobody wrote. `person`: no session wrote it. */
+export function messageOf(meta: Record<string, string>, body: string, fallbackId: string | undefined, fallbackAt: string | undefined): { message: ChatMessage; chat: string | undefined; person: boolean } | null {
   const from = authorOf(meta)
-  const id = meta.message_id || line.uuid
-  const at = meta.ts || line.timestamp
+  const id = meta.message_id || fallbackId
+  const at = meta.ts || fallbackAt
   if (!from || !id || !at) return null
-  const body = raw.slice(got.head.length).replace(/\n<\/channel>\s*$/, '')
   const files = meta.downloaded_files?.split('; ') ?? []
   // As the mod's channelChats has it: only a person is owed an answer.
   const person = from.who === 'operator' || (!!meta.user_id && meta.user_id !== 'session')
@@ -74,7 +75,7 @@ export function pasted(raw: string, id: string, at: string): ReturnType<typeof r
   return head && received({ uuid: id, timestamp: at }, { meta: attributes(head[1]!), raw, head: head[0] })
 }
 
-const textOf = (content: unknown): string =>
+export const textOf = (content: unknown): string =>
   typeof content === 'string' ? content : Array.isArray(content) ? content.map((b: Block) => b?.text ?? '').join('') : ''
 
 type Sorting = { out: SessionChat; said: SaidProgress[]; chat: string; work: ReturnType<typeof activityOf> }
@@ -178,6 +179,11 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
       }
     }
   }
+  return closed({ out, said, work }, latest)
+}
+
+/** The chat once the whole log is read: the status said after the last reply, the work and the progress. */
+export function closed({ out, said, work }: Omit<Sorting, 'chat'>, latest: ChatMessage | undefined): SessionChat {
   if (latest) out.messages.push(latest)
   const activity = work.result(latest?.at)
   if (activity.length) out.activity = activity
@@ -185,9 +191,15 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
   return out
 }
 
-/** Whole lines only: a half-written last line waits for the next read. Null when the file cannot be opened: Claude deletes old logs. */
-export function readChat(path: string, chat: string, own = true): SessionChat | null {
+/** Whole lines only: a half-written last line waits for the next read. Null when the file cannot be opened. */
+export function wholeLines(path: string): string[] | null {
   let text: string
   try { text = readFileSync(path, 'utf8') } catch { return null }
-  return chatFrom(text.slice(0, text.lastIndexOf('\n') + 1).split('\n'), chat, own)
+  return text.slice(0, text.lastIndexOf('\n') + 1).split('\n')
+}
+
+/** Null when the log is gone: Claude deletes old ones. */
+export function readChat(path: string, chat: string, own = true): SessionChat | null {
+  const lines = wholeLines(path)
+  return lines && chatFrom(lines, chat, own)
 }

@@ -242,8 +242,8 @@ export type PageLink = {
   listen(fn: (event: PageEvent) => void): () => void
   /** The operator's user id. */
   operator(): string
-  /** The operator writes `text` in `thread`: it goes the way any inbound message does. Returns its id. `key` goes out on the event. */
-  post(thread: string, text: string, key: string): string
+  /** The operator writes `text` in `thread`: it goes the way any inbound message does. Returns its id. `key` goes out on the event; `files` are waiting ones, by id (infra/web-files.ts). */
+  post(thread: string, text: string, key: string, files?: readonly string[]): string
   /** The server hands over how it puts a chat together, so the gateway's history reads answer with the chat the page shows. */
   setChatReader(chat: (thread: string) => ChatResponse): void
 }

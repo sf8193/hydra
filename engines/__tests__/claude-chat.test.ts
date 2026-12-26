@@ -40,7 +40,7 @@ describe('claude chat', () => {
   it('keeps another session\'s message and skips hydra\'s notices, reactions and bad lines', () => {
     const got = read('{half', 'null', idle('message_id="" user="otter" user_id="session"', 'hi'),
       idle('message_id="3" user="system" user_id="system"', 'notice'), idle(`${operator} reaction="x"`, 'reacted'))
-    expect(got.messages).toEqual([{ id: 'u1', at: AT, from: { who: 'other', name: 'otter' }, text: 'hi', files: [] }])
+    expect(got.messages).toEqual([{ id: 'u1', at: AT, from: { who: 'other', name: 'otter', toSession: true }, text: 'hi', files: [] }])
   })
 
   // Guards: a failed or unfinished reply shown as sent.

@@ -1,6 +1,7 @@
 // A web chat as the page reads it, put together when asked: each session the thread has had is read by its engine, and how each one
 // ended is added from the thread's history.
 
+import { wordsOf } from '../shared/relayed.js'
 import type { EngineAdapter, SaidProgress, SessionChat } from '../engines/engine-adapter.js'
 import type { ThreadSessionEntry } from '../sessions/registry.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
@@ -52,7 +53,7 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
       const chat = engine.chat?.(r, thread)
       if (chat) chats.push(chat)
       // A session still running with no log yet has said nothing.
-      else if (!r.visitor && (!engine.chat || r.endedAt != null || r.past)) notice(`unread-${r.sessionId}-${r.claudeSessionId}`, r.startedAt, engine.chat ? `${r.past ? 'part of ' : ''}the history of ${r.tmuxName} is gone` : `the history of ${r.tmuxName} can't be shown: hydra can't read ${r.engine} chats`)
+      else if (!r.visitor && (!engine.chat || r.endedAt != null || r.past)) notice(`unread-${r.sessionId}-${conversationOf(r)}`, r.startedAt, engine.chat ? `${r.past ? 'part of ' : ''}the history of ${r.tmuxName} is gone` : `the history of ${r.tmuxName} can't be shown: hydra can't read ${r.engine} chats`)
       // A visitor's work would read as the chat's own session's.
       // A fork repeats its parent's lines and may add to a stretch, under the same id: the longer one is kept.
       if (!r.visitor) for (const { running, ...a } of chat?.activity ?? []) if (a.to >= (activity.get(a.id)?.to ?? '')) activity.set(a.id, { ...a, ...(running && live.has(conversationOf(r) ?? r.sessionId) && { running }) })
@@ -66,7 +67,7 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
   // A sent message is kept only until a log holds it.
   for (const id of supplied) pending.delete(id)
   const messages = merge([...chats, { messages: [...task ? [task] : [], ...pending.values()], edits: [], deletes: [] }])
-  return { messages: messages.map(m => visiting.has(m.id) ? { ...m, from: { who: 'other', name: visiting.get(m.id)! } } : m), notices, activity: [...activity.values()].sort((a, b) => Date.parse(a.from) - Date.parse(b.from)) }
+  return { messages: messages.map(m => visiting.has(m.id) ? { ...m, from: { who: 'other', name: visiting.get(m.id)! } } : m.from.who === 'other' ? { ...m, text: wordsOf(m.text) } : m), notices, activity: [...activity.values()].sort((a, b) => Date.parse(a.from) - Date.parse(b.from)) }
 }
 
 /**

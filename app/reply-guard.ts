@@ -29,6 +29,7 @@
 // A session spawned or forked by another owes it a report (send_to_thread, type result or question): from its
 // spawn prompt, and again from each question or result the parent sends it. A turn that ends without one relays
 // the session's last message to the parent session and posts one line in the session's thread.
+import { relayed } from '../shared/relayed.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { type Occupancy } from '../sessions/occupancy.js'
 import { writeFileSync, unlinkSync } from 'fs'
@@ -692,7 +693,7 @@ export function parentNotice(worker: string, relay: Relay, heldMin?: number): st
     ? 'ended its turn without send_to_thread to you'
     : `ended its turn ~${heldMin} min ago without send_to_thread to you and is still waiting on its own background work`
   if (relay.kind === 'no text') return `[hydra] ${worker} ${ended}, and left no text. peek_session(name="${worker}") shows it.`
-  return `[last message from ${worker}, relayed by hydra: it ${ended}, so it may not be finished] ${boundReport(relay.text, 'relayed message')}\n\nTo answer it: send_to_thread(target="${worker}").`
+  return relayed(worker, ended, boundReport(relay.text, 'relayed message'))
 }
 
 // The parent's own reply guard does not arm on it: it is not routed through notePendingReply, and a queued copy re-armed at

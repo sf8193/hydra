@@ -2,11 +2,10 @@
 // envelope (formatNotification), so who wrote it and in which chat are read exactly. A step names no tool call: each result follows its
 // call's step, one to a call, in order.
 
-import { readFileSync } from 'fs'
 import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
-import { hydraCall, pasted, type ToolInput } from './claude-chat.js'
+import { closed, hydraCall, pasted, wholeLines, type ToolInput } from './claude-chat.js'
 import type { SaidProgress, SessionChat } from './engine-adapter.js'
 
 type Args = Record<string, unknown> & { ServerName?: string; ToolName?: string; Arguments?: Record<string, unknown> }
@@ -47,7 +46,8 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
     try { line = JSON.parse(raw) as Line } catch { continue }
     const at = line?.created_at
     if (!at) continue
-    const id = `agy-${conversation}-${line.step_index}`
+    // A restarted agy numbers steps over again.
+    const id = `agy-${conversation}-${line.step_index}-${at}`
     if (line.type === 'USER_INPUT') {
       // A pasted input starts with an envelope; one that only quotes one (a kickoff's task) is not a message.
       const all = (line.content?.startsWith('<USER_REQUEST>\n<channel source="hydra"') ? line.content.match(ENVELOPES) ?? [] : []).flatMap((raw, i) => pasted(raw, `${id}-${i}`, at) ?? [])
@@ -70,10 +70,11 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
       const answer: ChatMessage = { id, at, from: { who: 'session' }, text, files: [] }
       latest = person && replied ? { ...answer, latest: true } : undefined
       if (unanswered) { work.cut(at); out.messages.push({ ...answer, unsent: true }); unanswered = false }
-    } else if (line.type === 'GENERIC' && line.status !== 'RUNNING') {
+    } else if (line.type === 'GENERIC') {
       work.line(at)
       const c = calls.shift()
-      if (!c) continue
+      // A command left running has only this result: it is the call's, with nothing known yet.
+      if (!c || line.status === 'RUNNING') continue
       const result = line.content ?? ''
       const failed = line.status === 'ERROR'
       if (c.step) finished(c.step, failed, result)
@@ -86,16 +87,10 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
       }
     }
   }
-  if (latest) out.messages.push(latest)
-  const activity = work.result(latest?.at)
-  if (activity.length) out.activity = activity
-  if (said.length) out.said = said
-  return out
+  return closed({ out, said, work }, latest)
 }
 
-/** Whole lines only: a half-written last line waits for the next read. Null when the file cannot be opened. */
 export function readAgyChat(path: string, conversation: string, chat: string): SessionChat | null {
-  let text: string
-  try { text = readFileSync(path, 'utf8') } catch { return null }
-  return agyChatFrom(text.slice(0, text.lastIndexOf('\n') + 1).split('\n'), conversation, chat)
+  const lines = wholeLines(path)
+  return lines && agyChatFrom(lines, conversation, chat)
 }

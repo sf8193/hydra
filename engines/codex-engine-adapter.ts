@@ -31,7 +31,7 @@ import { codexTurnOutcome, defaultTurnSources, isCodexWorking } from './codex-ob
 import type { CodexPiggyback } from '../sessions/codex-piggyback.js'
 import { codexReconnecting } from './codex-reconnecting.js'
 import { readCodexChat } from './codex-chat.js'
-import { markForCodex } from './codex-mark.js'
+import { escape, markForCodex } from './codex-mark.js'
 import { codexLastTurn, findRollout } from './codex-rollout.js'
 import { replyContextLine } from '../shared/reply-context.js'
 import { shq } from '../infra/launch-files.js'
@@ -268,9 +268,9 @@ export class CodexEngineAdapter implements EngineAdapter {
     // app-server connection is absent.
     let deliveryText = text
     const reply = meta ? replyContextLine(meta) : ''
-    if (reply) deliveryText += `\n\n[${reply}]`
+    if (reply) deliveryText += `\n\n[${escape(reply)}]`
     const downloadedFiles = meta?.downloaded_files
-    if (downloadedFiles) deliveryText += `\n\n[attachments: ${downloadedFiles}]`
+    if (downloadedFiles) deliveryText += `\n\n[attachments: ${escape(downloadedFiles)}]`
 
     if (mode === 'next-turn') {
       const accepted = this.engine.queueTurn(info.sessionId, deliveryText)

@@ -2,11 +2,10 @@
 // from the mark the adapter put on it (codex-mark.ts). Only the finished items are read (`item_completed`): the model-facing lines
 // also hold what Codex itself injects.
 
-import { readFileSync } from 'fs'
 import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
-import { authorOf, hydraCall, type ToolInput } from './claude-chat.js'
+import { closed, hydraCall, messageOf, textOf, wholeLines, type ToolInput } from './claude-chat.js'
 import { readMark } from './codex-mark.js'
 import type { SaidProgress, SessionChat } from './engine-adapter.js'
 
@@ -18,22 +17,8 @@ type Item = {
 }
 type Line = { timestamp?: string; type?: string; payload?: { type?: string; item?: Item } }
 
-const textOf = (content: unknown): string =>
-  Array.isArray(content) ? content.map((b: { text?: unknown }) => (typeof b?.text === 'string' ? b.text : '')).join('') : ''
-
 /** A kickoff, as hydra wraps it (shared/prompts/request.ts). What it was asked is the thread's task, which the chat already shows. */
 const KICKOFF = '<hydra-prompt>'
-
-/** A marked message of a person or a session. Bare text is hydra's own, or older than the mark: whose words it is can't be told. */
-function received(id: string, at: string, sent: string): { message: ChatMessage; chat: string | undefined; person: boolean } | null {
-  const mark = readMark(sent)
-  const from = mark && authorOf(mark.meta)
-  if (!mark || !from) return null
-  const { meta, text } = mark
-  const files = meta.downloaded_files?.split('; ') ?? []
-  const person = from.who === 'operator' || (!!meta.user_id && meta.user_id !== 'session')
-  return { message: { id: meta.message_id || id, at: meta.ts || at, from, text: files.length && text === '(attachment)' ? '' : text, files }, chat: meta.chat_id, person }
-}
 
 /** The tool calls one finished item stands for, as claude-activity names them. */
 function calls(item: Item): { id: string; step: Step; failed: boolean; result: string }[] {
@@ -91,7 +76,9 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
       const text = textOf(item.content)
       // A kickoff with a task in it was asked by someone: an answer that was never sent is shown, in the chat the kickoff names.
       if (text.startsWith(KICKOFF)) { unanswered = text.includes('<request>') && text.includes(`chat_id="${chat}"`); continue }
-      const got = received(item.id, at, text)
+      // Bare text is hydra's own, or older than the mark: whose words it is can't be told.
+      const mark = readMark(text)
+      const got = mark && messageOf(mark.meta, mark.text, item.id, at)
       if (got?.chat !== chat) continue
       work.cut(at)
       latest = undefined
@@ -112,16 +99,10 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
       }
     }
   }
-  if (latest) out.messages.push(latest)
-  const activity = work.result(latest?.at)
-  if (activity.length) out.activity = activity
-  if (said.length) out.said = said
-  return out
+  return closed({ out, said, work }, latest)
 }
 
-/** Whole lines only: a half-written last line waits for the next read. Null when the file cannot be opened. */
 export function readCodexChat(path: string, chat: string): SessionChat | null {
-  let text: string
-  try { text = readFileSync(path, 'utf8') } catch { return null }
-  return codexChatFrom(text.slice(0, text.lastIndexOf('\n') + 1).split('\n'), chat)
+  const lines = wholeLines(path)
+  return lines && codexChatFrom(lines, chat)
 }

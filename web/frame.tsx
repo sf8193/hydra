@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { PrStates } from './links.js'
 import type { Row } from './tree.js'
 
+export const MAIN_EMOJI = '🐉'
 export const TABS = [['home', 'Home'], ['fleet', 'Fleet'], ['decisions', 'Decisions'], ['office', 'Office']] as const
 
 /** A phone's way into the sessions, with the number that opens the question screen. A desk shows neither (layout.css). */
@@ -18,17 +19,16 @@ export function MenuButton({ show, asks, questions }: { show: () => void; asks: 
 }
 
 /** The sessions: a desk's sidebar, and on a phone the panel that slides over the screen, with the views at its top. */
-export function Sidebar({ rows, slim, toggle, current, main, openMain, open, views, newTask, nav, close }: {
+export function Sidebar({ rows, slim, toggle, current, main, openMain, open, views, newTask, nav }: {
   rows: Row[]; slim: boolean; toggle: () => void
   /** The sessionId of the open session, or 'main'. */
   current: string | undefined
   main: boolean; openMain: () => void; open: (row: Row) => void
   views: { current: string | undefined; asks: number; open: (tab: string) => void }
   newTask: () => void
-  nav: Ref<HTMLElement>; close: () => void
+  nav: Ref<HTMLElement>
 }) {
-  // Whatever is picked, the panel has done its work.
-  return <nav class={slim ? 'side slim' : 'side'} ref={nav} aria-label="Sessions" onClick={e => { if ((e.target as Element).closest('button')) close() }}>
+  return <nav class={slim ? 'side slim' : 'side'} ref={nav} aria-label="Sessions">
     <div class="views">{TABS.map(([id, label]) => <button key={id} class={views.current === id ? 'row on' : 'row'} aria-current={views.current === id ? 'page' : undefined} onClick={() => views.open(id)}>
       <span class="sid">{label}</span>{id === 'home' && views.asks > 0 && <span class="count end">{views.asks}</span>}
     </button>)}</div>
@@ -36,7 +36,7 @@ export function Sidebar({ rows, slim, toggle, current, main, openMain, open, vie
       <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 3.5h13v11h-13zM7 3.5v11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
     </button></div>
     {main && <button class={current === 'main' ? 'row on' : 'row'} aria-current={current === 'main'} title="main" onClick={openMain}>
-      <span class="em" aria-hidden="true">🐉</span><span class="sid">main</span>
+      <span class="em" aria-hidden="true">{MAIN_EMOJI}</span><span class="sid">main</span>
     </button>}
     {rows.map(r => <button key={r.s.sessionId} class={current === r.s.sessionId ? 'row on' : 'row'} aria-current={current === r.s.sessionId}
       style={`--_depth:${r.depth}`} title={r.s.name} onClick={() => open(r)}>

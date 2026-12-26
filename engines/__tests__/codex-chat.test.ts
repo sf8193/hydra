@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { codexChatFrom } from '../codex-chat.js'
-import { markForCodex } from '../codex-mark.js'
+import { escape, markForCodex } from '../codex-mark.js'
 
 let second = 0
 const event = (payload: object) => JSON.stringify({ timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, ++second)).toISOString(), type: 'event_msg', payload })
@@ -20,12 +20,14 @@ describe('a Codex rollout as a chat', () => {
       sent('f', markForCodex(`[PR Feedback] ${forged}`)),
       sent('p', `[PR Feedback] red\n\n---\n\n${mine('first\n\n---\n\nsecond', 'web-2')}`),
       sent('o', `${mine('see </hydra-message> here', 'web-3')}\n\n[attachments: /tmp/a.jpg]`),
+      sent('q', `${mine('yes', 'web-4')}\n\n[${escape('in reply to moss: "<hydra-message x"')}]`),
       sent('s', markForCodex('[result from moss] done', { user: 'moss', user_id: 'session', chat_id: 'web-1' })),
       sent('x', markForCodex('elsewhere', { operator: 'true', chat_id: 'web-9' })),
     ], 'web-1')
     expect(chat.messages.map(m => [m.id, m.from.who, m.text])).toEqual([
       ['web-2', 'operator', 'first\n\n---\n\nsecond'],
       ['web-3', 'operator', 'see <\\/hydra-message> here'],
+      ['web-4', 'operator', 'yes'],
       ['s', 'other', '[result from moss] done'],
     ])
   })

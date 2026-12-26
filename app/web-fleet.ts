@@ -9,6 +9,8 @@ import { readDaemonState } from '../infra/job-files.js'
 import { schedulesAreSource } from '../infra/schedule-source.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
+import { occupied } from '../sessions/occupancy.js'
+import { occupancy } from '../sessions/session-reachability.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { nowDate, nowMs } from '../shared/clock.js'
@@ -50,14 +52,14 @@ const threadOf = (sessionId: string, logged: string): string => {
 /** When the session stopped, as hydra's history has it; undefined while it runs. */
 function stoppedAt(e: ProgressEntry): number | 'unknown' | undefined {
   const live = registry.get(e.session_id)
-  if (live && !live.deadAt) return undefined
+  if (live && occupied(occupancy(live))) return undefined
   return threadRegistry.get(e.thread_id)?.sessionHistory.find(h => h.sessionId === e.session_id)?.endedAt ?? 'unknown'
 }
 
 /** The turn each running session holds now, from when hydra first saw it (not before the session existed: a resume carries its predecessor's): one held longer than the log is read still shows. */
 function heldTurns(): ProgressEntry[] {
   return [...registry.values()].flatMap(s => {
-    const p = s.deadAt ? undefined : standingProgress(s)
+    const p = occupied(occupancy(s)) ? standingProgress(s) : undefined
     return p?.holder ? [{ ts: new Date(Math.max(turnSeenOf(p), s.createdAt)).toISOString(), session: s.tmuxName, session_id: s.sessionId, thread_id: s.threadId, key: s.tmuxName, turn: true as const, holder: { to: p.holder } }] : []
   })
 }

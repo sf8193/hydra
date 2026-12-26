@@ -998,7 +998,8 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(fake.fixed).toContain('main crashed')
   }, 20_000)
   // Guards: a phone's panel listing something other than the desk's sidebar, staying over the chat picked from it, or costing the chat its
-  // draft and place.
+  // draft and place; focus lost on Escape; New task not opening the keyboard; and a swipe that blocks a scroll, takes a sideways one, leaves
+  // the panel half open, or moves the page behind.
   test('slides the sessions over a phone\'s screen, and leaves the chat as it was', async () => {
     const names = `[...document.querySelectorAll('.side > .row:not(.newtask) .sid')].map(e => e.textContent).join()`
     const shown = `getComputedStyle(document.querySelector('.side')).visibility === 'visible'`
@@ -1010,7 +1011,13 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     const desk = await js(names)
     await at(390)
     await cdp('Page.navigate', { url: 'about:blank' })
+    // A chat opened is read twice, once more as the event stream comes up; a scroll made before that lands is taken back to the end.
+    const reads = () => fake.reads.filter(p => p === '/api/chats/web-otter').length
+    const before = reads()
     await open()
+    while (reads() < before + 2) await Bun.sleep(50)
+    await until(`${log}.getAttribute('aria-busy') === 'false'`)
+    await Bun.sleep(100)
     expect(await js(shown)).toBe(false)
     await type('.send textarea', 'half a thought')
     await js(`${log}.scrollTop = 0`)
@@ -1021,15 +1028,14 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await click('.menubtn')
     await until(shown)
     await at(390)
+    await until(`document.querySelector('.side').contains(document.activeElement)`)
     expect(await js(`[${names}, document.querySelector('main').inert, document.querySelector('.side').contains(document.activeElement)]`)).toEqual([desk, true, true])
     await press('Escape', 27)
-    await until(`!(${shown})`)
+    await until(`!(${shown}) && document.activeElement.classList.contains('menubtn')`)
     expect(await js(`[document.querySelector('.send textarea').value, ${log}.scrollTop, document.activeElement.className]`)).toEqual(['half a thought', 0, 'ico menubtn'])
     await click('.menubtn')
     await until(shown)
-    // Within the tap itself, so no await between it and the look.
-    await click('.menubtn')
-    await until(shown)
+    // The box has the focus within the tap itself: nothing is awaited between it and the look.
     expect(await js(`document.querySelector('.newtask').click(); document.activeElement.className`)).toBe('box')
     await click('.menubtn')
     await until(shown)
@@ -1050,10 +1056,82 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await js(shown)).toBe(true)
     await swipe([250, 300], [20, 310])
     expect(await js(shown)).toBe(false)
+    // A second finger mid-swipe puts it back.
+    const touches = (type: string, ...points: [number, number][]) => cdp('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
+    await touches('touchStart', [10, 300])
+    await touches('touchMove', [120, 300])
+    await touches('touchStart', [120, 300], [200, 400])
+    await touches('touchEnd')
+    await Bun.sleep(400)
+    expect(await js(`[${shown}, document.querySelector('.side').style.transform]`)).toEqual([false, ''])
+    // What is touched may leave the page before the finger does.
+    await js(`const gone = document.createElement('div'); gone.id = 'gone'; gone.style.cssText = 'position:fixed;left:0;top:250px;width:100px;height:100px;z-index:2'; document.querySelector('.msgs').append(gone)`)
+    await touches('touchStart', [10, 300])
+    await touches('touchMove', [160, 300])
+    await js(`document.querySelector('#gone').remove()`)
+    await touches('touchEnd')
+    await Bun.sleep(400)
+    expect(await js(`[${shown}, document.querySelector('.side').style.transform]`)).toEqual([true, ''])
+    await swipe([250, 300], [20, 310])
+    // A guest's row leads to the chat already open: nothing changes but the panel, which shuts.
+    await make('guest')
+    await click('.menubtn')
+    await until(`[...document.querySelectorAll('.side > .row')].some(e => e.textContent.includes('wasp'))`)
+    await click('.side > .row', 'wasp')
+    await until(`!(${shown})`)
+    // Something scrolled sideways keeps a finger from the edge.
+    await js(`const tx = document.querySelector('.msgs'); const wide = document.createElement('div'); wide.id = 'wide'; wide.style.cssText = 'position:fixed;left:0;top:200px;width:200px;height:200px;overflow:auto;z-index:2'; wide.innerHTML = '<div style="width:900px;height:200px"></div>'; tx.append(wide); wide.scrollLeft = 300`)
+    await swipe([20, 300], [250, 300])
+    expect(await js(shown)).toBe(false)
+    // A Home scrolled down stays there through a swipe open and shut.
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 300, deviceScaleFactor: 1, mobile: false })
+    await js(`location.hash = '#/home'`)
+    await until(`!!document.querySelector('.home')`)
+    await js(`scrollTo(0, 150)`)
+    const down = await js(`scrollY`)
+    expect(down).toBeGreaterThan(0)
+    await swipe([10, 150], [250, 150])
+    expect(await js(shown)).toBe(true)
+    await swipe([250, 150], [20, 150])
+    expect(await js(`[${shown}, scrollY]`)).toEqual([false, down])
     await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
     await js(`sessionStorage.clear()`)
     await at(1100)
     await cdp('Page.navigate', { url: 'about:blank' })
     expect(thrown).toEqual([])
   }, 40_000)
+
+  // Guards: a picture taking its place after it was sent counted as the reader scrolling up, so the answer arrives out of sight.
+  test('stays at the end after a picture is sent', async () => {
+    const end = `${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight < 2 && !document.querySelector('.newer')`
+    await fresh('#/s/web-otter')
+    await until(`${log}?.querySelectorAll('.m').length > 10`)
+    await js(`(async () => { const c = document.createElement('canvas'); c.width = 900; c.height = 300; const d = new DataTransfer()
+      d.items.add(new File([await new Promise(r => c.toBlob(r))], 'wide.png')); d.items.add(new File(['a,b'], 'costs.csv'))
+      const i = document.querySelector('.clip input'); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    await until(`document.querySelector('.send .btn')?.disabled === false`)
+    await click('.send .btn', 'Send')
+    await until(`[...document.querySelectorAll('.m.mine .pic img')].at(-1)?.naturalWidth === 900`)
+    await until(end)
+    // The scroll that following it made can land once the message has grown.
+    await js(`[...document.querySelectorAll('.m')].at(-1).style.paddingBottom = '80px'; ${log}.dispatchEvent(new Event('scroll'))`)
+    await make('reply')
+    await Bun.sleep(300)
+    expect(await js(end)).toBe(true)
+  }, 20_000)
+
+  // Guards: a file that finished going up after a look at another chat staying "Attaching…", with Send off; and a file copied in Finder pasting only its name.
+  test('sends a file whose upload ended while another chat was open, and one pasted', async () => {
+    await fresh('#/s/web-otter')
+    await until(`!!document.querySelector('.clip input')`)
+    await js(`(() => { const d = new DataTransfer(); d.items.add(new File(['x'], 'slow.txt')); const i = document.querySelector('.clip input'); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    await chat('pixel')
+    await chat('otter')
+    await until(`document.querySelector('.held')?.textContent.includes('slow.txt') && document.querySelector('.send .btn')?.disabled === false`)
+    const paste = (html: string) => js(`(() => { const d = new DataTransfer(); d.setData('text/plain', 'copied.txt'); ${html} d.items.add(new File(['x'], 'copied.txt')); document.querySelector('textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })) })()`)
+    await paste(`d.setData('text/html', '<b>cells</b>');`)
+    expect(await js(`document.querySelectorAll('.held .file').length`)).toBe(1)
+    await paste('')
+    await until(`document.querySelectorAll('.held .file').length === 2`)
+  }, 20_000)
 })
