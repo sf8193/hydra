@@ -99,6 +99,10 @@ The computer and the phone both need [Tailscale](https://tailscale.com), signed 
 
 More: [several computers in one app](../README.md#several-hydras-in-one-app), [hands-free with Siri](../README.md#hands-free).
 
+## Checklist
+
+A session working through three or more steps sends them, and the app shows "3 of 6": the list in the panel's Summary, the count on Home. It moves when the session sends it, so in a long stretch of work it can lag; Summary says how long ago it was sent, and Home does after 30 minutes. A session already running on Codex or Antigravity gets it after a relaunch.
+
 ## Preview
 
 A `.html`, `.md`, `.svg` or `.mmd` file a session sends shows in the panel beside the chat. On a wide window it opens by itself, until you shut it in that chat; elsewhere the eye in the header, or a tap on the file, opens it.

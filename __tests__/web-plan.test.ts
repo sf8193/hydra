@@ -50,3 +50,11 @@ test('the sidecar\'s tools carry the checklist only when the launch says so', ()
   const field = 'plan":{"type":"array"'
   expect([JSON.stringify(codexStaticTools(false, true)).split(field).length - 1, JSON.stringify(codexStaticTools(false, false)).includes(field)]).toEqual([2, false])
 })
+
+// Guards: a specialist restarted fresh told to keep the old conversation's list.
+test('a fresh restart drops the list', () => {
+  threadRegistry.recordSpawn(own.threadId, { topic: 't', respawnCount: 0, sessionId: 'old', tmuxName: 'n', originType: 'spawn', continuesThread: true } as any)
+  threadRegistry.get(own.threadId)!.plan = { steps: [{ step: 'a', state: 'now' }], at: 1 }
+  expect(threadRegistry.markRestartedFresh(own.threadId, 'old')).toBe(true)
+  expect(plan()).toBeUndefined()
+})

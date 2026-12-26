@@ -23,18 +23,19 @@ export const conversationOf = (r: Pick<ChatRecord, 'claudeSessionId' | 'codexThr
 
 /** Longer than a restart takes: a session brought back later was ended, and then brought back. */
 const RESTART_MS = 5 * 60_000
+const ENDED_BY_HYDRA = 'ended by hydra'
 
 type Ended = Pick<ChatRecord, 'sessionId' | 'tmuxName' | 'startedAt' | 'endedAt' | 'endedAs'>
 
 /**
- * How an ended record's session ended, in words that follow its name. "killed by hydra" is never said to a person: hydra started it
- * again in the same chat, or it did not. A new launch that crashed at once is no restart.
+ * How an ended record's session ended, in words that follow its name (`ENDED_BY_HYDRA`: in the chat, hydra is named first). "killed by
+ * hydra" is never said to a person: hydra started it again in the same chat, or it did not. A new launch that crashed at once is no restart.
  */
 export function endWords(records: readonly Ended[], ended: Ended & { endedAt: number }): string {
   if (ended.endedAs !== 'killed by hydra') return ended.endedAs ?? 'ended'
   const cameBack = records.some(r => r.sessionId !== ended.sessionId && r.tmuxName === ended.tmuxName && r.startedAt >= ended.endedAt && r.startedAt - ended.endedAt < RESTART_MS
     && !(r.endedAs === 'died from crash' && r.endedAt! - r.startedAt < RESTART_MS))
-  return cameBack ? 'restarted' : 'ended by hydra'
+  return cameBack ? 'restarted' : ENDED_BY_HYDRA
 }
 
 /** A resumed session is listed again under the same conversation, which is read once. */
@@ -101,7 +102,7 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
     }
     if (r.endedAt != null) {
       const words = endWords(records, { ...r, endedAt: r.endedAt })
-      notice(`end-${r.sessionId}`, r.endedAt, words === 'ended by hydra' ? `hydra ended ${r.tmuxName}` : `${r.tmuxName} ${words}`)
+      notice(`end-${r.sessionId}`, r.endedAt, words === ENDED_BY_HYDRA ? `hydra ended ${r.tmuxName}` : `${r.tmuxName} ${words}`)
     }
   }
   // Only the word of a session that is in the chat now: its engine's on when the turn ended, its engine's or its log's on why.
