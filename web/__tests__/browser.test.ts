@@ -1424,6 +1424,21 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(fits).toEqual([true, true])
   }, 20_000)
 
+  // Guards: a chat that opens short and then fills keeping its new scrollbar under the box, which did not change size.
+  test('leaves the scrollbar clear when a short chat fills', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await js(`location.hash = '#/s/web-quiet'`)
+    await until(`parseFloat(${log}?.style.getPropertyValue('--_dock')) > 0 && ${log}.getAttribute('aria-label').includes('session')`)
+    await Bun.sleep(200)
+    await js(`(() => { const tall = document.createElement('div'); tall.id = 'tall'; tall.style.cssText = 'height:2000px;flex:none'; ${log}.append(tall) })()`)
+    await Bun.sleep(200)
+    const hit = await js(`(() => { const r = ${log}.getBoundingClientRect(); return ${log}.contains(document.elementFromPoint(r.right - 4, r.bottom - 10)) })()`)
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    expect(hit).toBe(true)
+  }, 20_000)
+
   // Guards: the newest message hidden under the box that now floats over the chat, and a message's copy button drawn over that box.
   test('keeps the newest message above the floating box', async () => {
     await cdp('Page.navigate', { url: 'about:blank' })

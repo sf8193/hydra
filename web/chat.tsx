@@ -168,13 +168,6 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   // Whatever opened the chat (a row, a new session) is gone or behind it: the keyboard starts at the messages.
   useEffect(focus, [])
 
-  useEffect(() => {
-    // A phone's keyboard shrinks the log: a reader at the end stays there.
-    const resized = new ResizeObserver(follow)
-    resized.observe(log.current!)
-    return () => resized.disconnect()
-  }, [])
-
   // The box grows with what is typed, smoothly where motion is wanted: from the height it had to the height its words need.
   const box = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
@@ -186,7 +179,8 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
     el.style.height = to
   }, [draft, solo])
 
-  // What floats over the foot of the chat: the log ends above it, and a reader at the end stays there as it grows.
+  // What floats over the foot of the chat: the log ends above it. A reader at the end stays there as either changes size: the box growing,
+  // a phone's keyboard shrinking the log, a scrollbar appearing.
   const dock = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const grown = new ResizeObserver(() => {
@@ -194,9 +188,12 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
       log.current.style.setProperty('--_dock', `${dock.current.offsetHeight}px`)
       // Short of the log's scrollbar, so its thumb can be dragged to the end.
       dock.current.style.right = `${log.current.offsetWidth - log.current.clientWidth}px`
-      follow()
+      if (atEnd.current) follow()
+      // A smaller box can leave a reader near enough the end, and no scroll says so.
+      else here(log.current)
     })
     grown.observe(dock.current!)
+    grown.observe(log.current!)
     return () => grown.disconnect()
   }, [])
 
