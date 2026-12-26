@@ -69,7 +69,7 @@ If your `~/.zshrc` or `~/.bashrc` exports either of those, remove the export: it
 
 ### If a Discord or Slack hydra already runs here
 
-The two run side by side. The web one keeps its state in `~/.hydra-web`, its tmux sessions are `web-daemon` and `web-byte`, and it listens on port 7433, and on 7434 once a phone is set up. A `hydra` command that names no platform means the other one: name this one, as in `hydra --daemon web list`. Two things to keep:
+The two run side by side. The web one keeps its state in `~/.hydra-web`, its tmux sessions are `web-daemon` and `web-byte`, and it listens on port 7433, and on 7434 once a phone is set up. A `hydra` command that names no platform means the other one, also while that is down: name this one, as in `hydra --daemon web list`. (Hydra doesn't see one whose state folder you moved with `HYDRA_STATE_DIR`: while that is down, a plain command still reaches this one.) Two things to keep:
 
 - Keep the separate `CLAUDE_CONFIG_DIR` above. Hydra links its chat plugin to the checkout that runs it, so two checkouts sharing one folder would take it from each other.
 - `install web` points the `hydra` command at this checkout. To point it back, run `bun cli/hydra.ts install discord` (or `slack`) in the other one.
