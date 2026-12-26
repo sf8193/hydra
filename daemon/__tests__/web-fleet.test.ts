@@ -49,15 +49,15 @@ describe('arrived', () => {
   })
 })
 
-// Guards: a session that only moved an item, or gave no words, being left out; and one session listed once per line.
-test('since lists each changed session once', () => {
+// Guards: one session listed once per line, and a bare name with nothing said of it.
+test('since lists each changed session once, with words or not at all', () => {
   const dir = join(STATE_DIR, 'progress')
   mkdirSync(dir, { recursive: true })
   const now = Date.now()
-  const entry = (extra: Partial<ProgressEntry>) => JSON.stringify({ ts: new Date(now).toISOString(), session: 'ash', session_id: 'x', thread_id: '1', key: 'PR 1', ...extra })
-  writeFileSync(progressDayFile(STATE_DIR, now), `${entry({})}\n${entry({})}\n`)
+  const entry = (session: string, extra: Partial<ProgressEntry>) => JSON.stringify({ ts: new Date(now).toISOString(), session, session_id: session, thread_id: '1', key: 'PR 1', ...extra })
+  writeFileSync(progressDayFile(STATE_DIR, now), `${entry('ash', { move: { to: 'Merge it' } })}\n${entry('ash', {})}\n${entry('elm', {})}\n${entry('oak', { answered: true })}\n`)
   try {
-    expect(changesSince(now - 1000).changes).toEqual([{ name: 'ash', thread: '1', at: now, text: '' }])
+    expect(changesSince(now - 1000).changes.map(c => [c.name, c.text])).toEqual([['ash', 'Merge it'], ['oak', 'answered']])
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

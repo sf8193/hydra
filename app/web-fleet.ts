@@ -94,19 +94,20 @@ export function fleetNow(): FleetResponse {
 export function changesSince(from: number): SinceResponse {
   const now = nowMs()
   const start = Math.max(Number.isFinite(from) ? from : now, now - SINCE_DAYS * DAY_MS)
-  // One per session in a chat: its newest time, and the newest words it has.
-  const changed = new Map<string, { name: string; thread: string; at: number; said: string }>()
-  const note = (name: string, thread: string, at: number, said = ''): void => {
+  // One per session in a chat: its newest time, its newest own words, and what hydra knows happened to it.
+  const changed = new Map<string, { name: string; thread: string; at: number; said: string; fact: string }>()
+  const note = (name: string, thread: string, at: number, said = '', fact = ''): void => {
     if (!(at > start)) return
     const key = `${thread} ${name}`, was = changed.get(key)
-    changed.set(key, { name, thread, at: Math.max(at, was?.at ?? 0), said: said || was?.said || '' })
+    changed.set(key, { name, thread, at: Math.max(at, was?.at ?? 0), said: said || was?.said || '', fact: fact || was?.fact || '' })
   }
   if (start < now) {
-    for (const e of progressSince(start, now)) if (!e.answered) note(e.session, threadOf(e.session_id, e.thread_id), Date.parse(e.ts), e.turn ? e.move?.to : undefined)
+    for (const e of progressSince(start, now)) note(e.session, threadOf(e.session_id, e.thread_id), Date.parse(e.ts), e.move?.to, e.answered ? 'answered' : '')
     // A start, an end and a new "in flight" line alone write nothing to the log.
-    for (const s of registry.values()) note(s.tmuxName, threadOf(s.sessionId, s.threadId), Math.max(s.createdAt, s.progress?.at ?? 0), s.progress?.inFlight)
-    for (const t of threadRegistry.values()) for (const h of t.sessionHistory) if (h.endedAt) note(h.tmuxName, threadOf(h.sessionId, t.threadId), h.endedAt)
+    for (const s of registry.values()) note(s.tmuxName, threadOf(s.sessionId, s.threadId), Math.max(s.createdAt, s.progress?.at ?? 0), s.progress?.inFlight, s.createdAt > start ? 'started' : '')
+    for (const t of threadRegistry.values()) for (const h of t.sessionHistory) if (h.endedAt) note(h.tmuxName, threadOf(h.sessionId, t.threadId), h.endedAt, '', h.endedAs === 'died from crash' ? 'crashed' : h.endedAs ?? 'ended')
   }
-  const all = [...changed.values()].sort((a, b) => b.at - a.at).map(({ said, ...c }) => ({ ...c, text: oneLine(said, 160) }))
+  // A name with nothing to say of it says nothing changed, so it is left out.
+  const all = [...changed.values()].sort((a, b) => b.at - a.at).flatMap(({ said, fact, ...c }) => said || fact ? [{ ...c, text: oneLine(said || fact, 160) }] : [])
   return { changes: all.slice(0, BULLETS), more: Math.max(0, all.length - BULLETS) }
 }
