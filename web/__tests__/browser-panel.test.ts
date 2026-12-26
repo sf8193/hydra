@@ -83,8 +83,8 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     expect(await js(`String(getSelection())`)).toBe('')
     // A chat at its newest message stays there as it narrows.
     await until(`${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight < 40`)
-    await js(`location.reload()`)
-    await until(`!!document.querySelector('.work') && !!document.querySelector('.divide')`)
+    await js(`window.__beforeReload = 1; location.reload()`)
+    await until(`!window.__beforeReload && !!document.querySelector('.work') && !!document.querySelector('.divide')`)
     expect(await wide('.work')).toBe(700)
     await js(`document.querySelector('.divide').focus()`)
     await press('ArrowLeft', 37)

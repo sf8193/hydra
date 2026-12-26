@@ -19,8 +19,8 @@ export function useDrawer(phone: boolean, where: string) {
   useLayoutEffect(() => setOn(undefined), [where, phone])
   useEffect(() => {
     if (!open) return
-    // Also closes a phone's keyboard.
-    nav.current!.querySelector('button')!.focus()
+    // Also closes a phone's keyboard without scrolling the page behind the drawer.
+    nav.current!.querySelector('button')!.focus({ preventScroll: true })
     const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOn(undefined) } }
     document.addEventListener('keydown', escape, true)
     return () => {
