@@ -2,20 +2,18 @@
 // envelope (formatNotification), so who wrote it and in which chat are read exactly. A step names no tool call: each result follows its
 // call's step, one to a call, in order.
 
-import { readFileSync } from 'fs'
 import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
-import { progressField } from '../shared/text.js'
-import { PROGRESS_IGNORED } from '../shared/tool-args.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
-import { pasted } from './claude-chat.js'
+import { closed, hydraCall, pasted, wholeLines, type ToolInput } from './claude-chat.js'
 import type { SaidProgress, SessionChat } from './engine-adapter.js'
 
 type Args = Record<string, unknown> & { ServerName?: string; ToolName?: string; Arguments?: Record<string, unknown> }
 type Line = { step_index?: number; type?: string; status?: string; created_at?: string; content?: string; tool_calls?: { name?: string; args?: Args }[] }
-type Call = { id: string; step: Step | null; tool?: string; input: { chat_id?: string; text?: string; files?: unknown; message_id?: string; progress?: { in_flight?: unknown } | null } }
+type Call = { id: string; step: Step | null; tool?: string; input: ToolInput }
 
-const REQUEST = /<USER_REQUEST>\n([\s\S]*?)\n<\/USER_REQUEST>/
+/** hydra's envelopes in one input: a busy agy queues what is pasted and records several in one request. */
+const ENVELOPES = /<channel source="hydra"(?: [\w-]+="[^"]*")*>\n[\s\S]*?\n<\/channel>/g
 
 /** A tool call as claude-activity names it; `tool` is set for hydra's own. */
 function call(id: string, name: string, args: Args): Call {
@@ -48,16 +46,20 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
     try { line = JSON.parse(raw) as Line } catch { continue }
     const at = line?.created_at
     if (!at) continue
-    const id = `agy-${conversation}-${line.step_index}`
+    // A restarted agy numbers steps over again.
+    const id = `agy-${conversation}-${line.step_index}-${at}`
     if (line.type === 'USER_INPUT') {
-      const got = pasted(REQUEST.exec(line.content ?? '')?.[1] ?? '', id, at)
+      // A pasted input starts with an envelope; one that only quotes one (a kickoff's task) is not a message.
+      const all = (line.content?.startsWith('<USER_REQUEST>\n<channel source="hydra"') ? line.content.match(ENVELOPES) ?? [] : []).flatMap((raw, i) => pasted(raw, `${id}-${i}`, at) ?? [])
       // Queued onto a turn under way, only a message of this chat moves the work.
-      if (!work.running()) { work.start(at, got?.chat); person = unanswered = replied = false }
-      if (got?.chat !== chat) continue
-      work.cut(at)
-      latest = undefined
-      out.messages.push(got.message)
-      if (got.person) person = unanswered = true
+      if (!work.running()) { work.start(at, (all.find(g => g.chat === chat) ?? all[0])?.chat); person = unanswered = replied = false }
+      for (const got of all) {
+        if (got.chat !== chat) continue
+        work.cut(at)
+        latest = undefined
+        out.messages.push(got.message)
+        if (got.person) person = unanswered = true
+      }
     } else if (line.type === 'PLANNER_RESPONSE') {
       work.line(at)
       calls = (line.tool_calls ?? []).map((c, i) => call(`${id}-${i}`, c.name ?? '', c.args ?? {}))
@@ -68,39 +70,27 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
       const answer: ChatMessage = { id, at, from: { who: 'session' }, text, files: [] }
       latest = person && replied ? { ...answer, latest: true } : undefined
       if (unanswered) { work.cut(at); out.messages.push({ ...answer, unsent: true }); unanswered = false }
-    } else if (line.type === 'GENERIC' && line.status !== 'RUNNING') {
+    } else if (line.type === 'GENERIC') {
       work.line(at)
       const c = calls.shift()
-      if (!c) continue
+      // A command left running has only this result: it is the call's, with nothing known yet.
+      if (!c || line.status === 'RUNNING') continue
       const result = line.content ?? ''
       const failed = line.status === 'ERROR'
       if (c.step) finished(c.step, failed, result)
       if (!c.tool || failed) continue
       const { input, tool } = c
-      const doing = progressField(input.progress?.in_flight)
-      if (doing && (tool === 'set_progress' ? work.here() : tool === 'reply' && input.chat_id === chat) && !result.includes(PROGRESS_IGNORED)) said.push({ at: Date.parse(at), doing })
-      if (tool === 'reply') {
-        if (input.chat_id) work.replied(input.chat_id)
-        if (input.chat_id !== chat) continue
+      if (hydraCall({ out, said, chat, work }, tool, input, result, at, c.id)) {
         unanswered = false
         replied = true
         latest = undefined
-        work.cut(at)
-        out.messages.push({ id: /\(ids?: ([^,)\s]+)/.exec(result)?.[1] ?? c.id, at, from: { who: 'session' }, text: input.text ?? '', files: Array.isArray(input.files) ? input.files as string[] : [] })
-      } else if (input.message_id && tool === 'delete_message') out.deletes.push(input.message_id)
-      else if (input.message_id && tool === 'edit_message') out.edits.push({ id: input.message_id, text: input.text ?? '' })
+      }
     }
   }
-  if (latest) out.messages.push(latest)
-  const activity = work.result(latest?.at)
-  if (activity.length) out.activity = activity
-  if (said.length) out.said = said
-  return out
+  return closed({ out, said, work }, latest)
 }
 
-/** Whole lines only: a half-written last line waits for the next read. Null when the file cannot be opened. */
 export function readAgyChat(path: string, conversation: string, chat: string): SessionChat | null {
-  let text: string
-  try { text = readFileSync(path, 'utf8') } catch { return null }
-  return agyChatFrom(text.slice(0, text.lastIndexOf('\n') + 1).split('\n'), conversation, chat)
+  const lines = wholeLines(path)
+  return lines && agyChatFrom(lines, conversation, chat)
 }

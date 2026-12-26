@@ -1,10 +1,10 @@
 // The panel beside a web chat: what hydra knows of the chat's running session, and its terminal. Read-only.
 
 import { getWatchesBySession } from '../connectors/github/pr-watch.js'
-import { talksOf } from '../connectors/slack/runtime.js'
+import { talksOf } from '../connectors/slack/talk.js'
 import { ticketsOf } from '../infra/linear-tickets.js'
 import { standingProgress } from '../infra/home-status.js'
-import { boardLinks } from '../infra/artifacts.js'
+import { boardLinks, linearIssue } from '../infra/artifacts.js'
 import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
 import { claudeEngine, resolveEngine } from '../sessions/engine-instances.js'
@@ -18,6 +18,8 @@ import type { PanelResponse, ScreenResponse } from '../shared/web-api.js'
 import { stepsOf } from './web-chat.js'
 import { sessionsOf } from './web-sessions.js'
 
+/** The newest few: a session can read many tickets on the way to the one it works on. */
+const TICKETS = 5
 /** Why nothing is shown or typed while `id` or main's start time is missing. */
 export const NO_MAIN_TIME = 'tmux did not say when main started'
 
@@ -77,7 +79,7 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
   const other = (title: string): string | undefined => (title.toUpperCase().match(/\b[A-Z][A-Z0-9]*-\d+\b/g) ?? []).find(k => teams.has(k.split('-')[0]) && !tickets.some(t => t.key === k))
   return {
     startedAt,
-    ...(tickets.length && { tickets }),
+    ...(tickets.length && { tickets: tickets.slice(0, TICKETS) }),
     ...(talks.length && { threads: talks }),
     steps: stepsOf(thread, sessionsOf(thread), resolveEngine, progress?.inFlight ? { at: progress.at, doing: progress.inFlight } : undefined),
     ...(progress?.next && { next: { text: progress.next, holder: progress.holder } }),
@@ -85,7 +87,7 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
     links: links.flatMap(link => {
       if (!('url' in link)) return []   // a Slack channel has no address
       // A ticket is listed only from what Linear answered, and a talked-in thread once.
-      if (/^https?:\/\/linear\.app\//.test(link.url) || talks.some(t => t.url === link.url)) return []
+      if (linearIssue(link.url) || talks.some(t => t.url === link.url)) return []
       const repo = parsePrUrl(link.url)?.repo
       const named = link.kind === 'watch' ? other(link.label) : undefined
       const state = link.kind === 'watch' ? [CHECK_WORDS[link.check], named && `names ${named}`].filter(Boolean).join(' · ') : undefined

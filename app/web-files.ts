@@ -1,0 +1,26 @@
+// A chat's files over HTTP. The browser never names a path: it names a message of the chat and which of its files.
+
+import { filesOf } from '../infra/web-files.js'
+import type { PostRequest } from '../shared/web-api.js'
+import { imageType, MAX_FILES } from '../shared/web-files.js'
+
+/** A page's message, or undefined for anything else: words, files, or both. */
+export async function postRequest(req: Request): Promise<Required<PostRequest> | undefined> {
+  const body = await req.json().catch(() => undefined) as Partial<Record<keyof PostRequest, unknown>> | null | undefined
+  const { key, text, files = [] } = body ?? {}
+  if (typeof key !== 'string' || !key.trim() || typeof text !== 'string') return undefined
+  if (!Array.isArray(files) || files.length > MAX_FILES || !files.every(f => typeof f === 'string')) return undefined
+  return text.trim() || files.length ? { key, text, files } : undefined
+}
+
+/** One file of a chat. Nothing here runs or is drawn as a page, even opened by its own address. */
+export function fileResponse(thread: string, message: string, index: number): Response | undefined {
+  const file = filesOf(thread, message)[index]
+  if (!file) return undefined
+  const type = imageType(file.name)
+  return new Response(Bun.file(file.path), { headers: {
+    'content-type': type ?? 'application/octet-stream', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox",
+    'cross-origin-resource-policy': 'same-origin', 'cache-control': 'private, max-age=3600',
+    'content-disposition': `${type ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+  } })
+}

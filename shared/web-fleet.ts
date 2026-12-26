@@ -1,6 +1,7 @@
 // What Fleet and "Since you left" say, and how the progress log becomes it. Pure.
 
 import type { CheckStatusType } from './board-links.js'
+import type { HolderSide } from './feed.js'
 import type { ProgressEntry } from './progress-log.js'
 
 /** A session's turn, as it declared it: its own, the operator's, or someone else's. */
@@ -19,8 +20,10 @@ export type FleetResponse = {
   coming: { name: string; at: number }[]
 }
 
-/** GET /api/since?from= (ms): the sessions that changed or ended since, newest first, in their own words; `text` is empty where one has none. */
+/** GET /api/since?from= (ms): the sessions that changed or ended since, newest first, in their own words, else what hydra knows happened ("ended", "started"). */
 export type SinceResponse = { changes: { name: string; thread: string; text: string; at: number }[]; more: number }
+
+const turnOf = (h: HolderSide | undefined): Turn | undefined => h === 'me' ? 'working' : h === 'you' ? 'you' : typeof h === 'object' ? 'others' : undefined
 
 const HOUR = 3_600_000
 /** A session with less than this declared in the day has nothing to draw. */
@@ -28,9 +31,9 @@ const LEAST_MS = 60_000
 
 /**
  * Each session's turns between `start` and `now`, the most waited-on first. `entries` may reach back before `start`, to say
- * whose turn it already was. `until` says when a session stopped: undefined while it runs; `'unknown'` ends it at its last line.
+ * whose turn it already was. `stoppedAt` says when a session stopped: undefined while it runs; `'unknown'` ends it at its last line.
  */
-export function lanesOf(entries: readonly ProgressEntry[], start: number, now: number, until: (e: ProgressEntry) => number | 'unknown' | undefined): { from: number; lanes: Lane[] } {
+export function lanesOf(entries: readonly ProgressEntry[], start: number, now: number, stoppedAt: (e: ProgressEntry) => number | 'unknown' | undefined): { from: number; lanes: Lane[] } {
   const bySession = new Map<string, ProgressEntry[]>()
   for (const e of entries) {
     if (!e.turn) continue
@@ -42,7 +45,7 @@ export function lanesOf(entries: readonly ProgressEntry[], start: number, now: n
     const lines = list.map(e => ({ e, at: Date.parse(e.ts) })).filter(l => l.at <= now).sort((a, b) => a.at - b.at)
     const last = lines.at(-1)
     if (!last) return []
-    const stopped = until(last.e)
+    const stopped = stoppedAt(last.e)
     const end = Math.min(now, stopped === 'unknown' ? last.at : stopped ?? now)
     const segments: Segment[] = []
     let state: Turn | undefined, since = 0
@@ -51,9 +54,16 @@ export function lanesOf(entries: readonly ProgressEntry[], start: number, now: n
       if (state && to > from) segments.push({ state, from, to })
     }
     for (const { e, at } of lines) {
+      // The turn this line ends, where no line began it.
+      const left = e.askedAt === undefined ? undefined : turnOf(e.holder?.from)
+      if (left && left !== state) {
+        const began = Math.max(e.askedAt!, since)
+        close(began)
+        state = left
+        since = began
+      }
       // An answered question hands the turn back; a line with no holder changes only other things.
-      const next: Turn | undefined = e.answered ? 'working' : !e.holder ? state
-        : e.holder.to === 'me' ? 'working' : e.holder.to === 'you' ? 'you' : typeof e.holder.to === 'object' ? 'others' : undefined
+      const next = e.answered ? 'working' : !e.holder ? state : turnOf(e.holder.to)
       if (next === state) continue
       close(at)
       state = next

@@ -86,11 +86,13 @@ export type AlertDeps = {
   board: () => Promise<BoardResponse>
   devices: () => readonly string[]
   machine: () => Promise<string | undefined>
+  /** The app is on screen there: its own page shows the question, so an alert would only say it twice. */
+  onScreen: (device: string) => boolean
   fetch?: typeof fetch
   now?: () => number
 }
 
-export function startAlerts({ file, board, devices, machine, fetch: post = fetch, now = nowMs }: AlertDeps) {
+export function startAlerts({ file, board, devices, machine, onScreen, fetch: post = fetch, now = nowMs }: AlertDeps) {
   const state: State = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { vapid: newVapidKeys(), phones: [], told: {} }
   const save = () => atomicWriteFileSync(file, JSON.stringify(state), 0o600)
   save()
@@ -143,7 +145,7 @@ export function startAlerts({ file, board, devices, machine, fetch: post = fetch
       const message = name && JSON.stringify({ web_push: DECLARATIVE, notification: { title: firstChars(alert.title, TITLE_MAX), body: firstChars(alert.body, BODY_MAX), navigate: navigateTo(name), app_badge: String(list.length) } })
       // Apple replaces an undelivered message of the same topic, so only the same questions share one.
       const topic = createHash('sha256').update(alert.keys.join('\n')).digest('base64url').slice(0, TOPIC_MAX)
-      const results = message ? await Promise.all(listed().map(p => push(p, message, topic))) : ['again' as const]
+      const results = message ? await Promise.all(listed().filter(p => !onScreen(p.device)).map(p => push(p, message, topic))) : ['again' as const]
       // Once any phone has it, a second try would alert that one twice.
       const retry = !results.includes('sent') && results.includes('again')
       for (const key of alert.keys) {

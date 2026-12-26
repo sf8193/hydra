@@ -120,6 +120,8 @@ export function register(on: On) {
         $.ui.log(`legibility-gate error (allowed): ${err instanceof Error ? err.message : String(err)}`)
       }
     }
+    // Only the mod reports a ticket ($.mcp.call, which no tool.call hook sees): the model's own words are not Linear's.
+    if (e.tool.endsWith('__report_linear_ticket')) return { deny: 'hydra reports tickets itself, from what your Linear tool returns.' }
     const post = e.tool === 'Bash' ? githubPost(e.command) : githubMcpPost(e.tool, e)
     const since = new Date().toISOString()
     if (post) await $.mcp.call(BRIDGE, 'report_github_post', { since, urls: post.prs, pr_numbers: post.numbers, unlinked: post.unlinked }).catch(() => undefined)

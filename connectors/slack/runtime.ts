@@ -129,7 +129,7 @@ function config(app?: string): ConversationConfig | null {
 }
 
 /** Without a connection, the tools still name channels by id; `#name` places resolve once the app is up. */
-function offlineView(app?: string): Pick<ConversationConfig, 'hydra' | 'directory' | 'app'> {
+export function offlineView(app?: string): Pick<ConversationConfig, 'hydra' | 'directory' | 'app'> {
   return config(app) ?? { hydra: hydraConfig(), directory: NO_DIRECTORY, ...(app && { app }) }
 }
 
@@ -514,7 +514,7 @@ const SLACK_CHUNK = 3900
  * Whether the caller answers this conversation: a per-conversation session answers its own conversation and no other; a
  * shared session, any conversation bound to its specialist. `bound` is who the conversation is bound to (current id), `me` who the caller acts for.
  */
-function mayAnswerConversation(h: HydraConfig, caller: SessionInfo | undefined, me: string | undefined, bound: string | undefined, id: string): boolean {
+export function mayAnswerConversation(h: HydraConfig, caller: SessionInfo | undefined, me: string | undefined, bound: string | undefined, id: string): boolean {
   const ownSession = !!bound && isOwnSessionOf(caller, bound, id, h)
   return isConversationSession(caller) ? ownSession : (!!me && bound === me)
 }
@@ -732,9 +732,10 @@ export async function replyInConversation(callerSessionId: string | undefined, c
   const stillMine = () => stillBound(c.channel, c.threadTs, bound) && (!nested || stillBound(nested.channel, nested.threadTs, nestedBound))
   // Through the app that heard the conversation, and no other. A thread opened under a message is bound to the replier as its first part lands,
   // so the person's answer in it comes back to the session that asked, not to whoever the rules name for that place.
-  const opening = (): string | undefined => opened ? bindOpenedThread(h, me!, c.channel, opened, app, `reply in the thread of message ${opened}`, 'tool') : undefined
+  const said = { who: caller?.tmuxName ?? 'main', text }
+  const opening = (): string | undefined => opened ? bindOpenedThread(h, me!, c.channel, opened, app, `reply in the thread of message ${opened}`, 'tool', said) : undefined
   const afterPost = () => {
-    getConversationTable().touch(c.channel, c.threadTs, app, { who: caller?.tmuxName ?? 'main', text }); onPosted?.()
+    getConversationTable().touch(c.channel, c.threadTs, app); onPosted?.(); if (!opened) getConversationTable().touch(c.channel, thread ?? TOP_LEVEL, app, said)
     // 📤 in the replier's own thread, where 📨 is shown: a conversation bound to a plain session's own thread (a specialist's conversation gets neither).
     const own = plain && bound && isSessionThread(bound) && caller ? routeThreadId(caller) : undefined
     const link = slackConversationLink(id)
@@ -772,7 +773,7 @@ export const replyFiles = (uploads: readonly Upload[], app: string, allowed: () 
  * A thread this session opened by answering under a message is a conversation bound to it, counted with the ones it binds by hand so a loop
  * can't fill the table. Returns why it is not bound (alerting unless the thread is a hydra session's own), or nothing.
  */
-function bindOpenedThread(h: HydraConfig, me: string, channel: string, ts: string, app: string, what: string, by: 'home' | 'tool'): string | undefined {
+function bindOpenedThread(h: HydraConfig, me: string, channel: string, ts: string, app: string, what: string, by: 'home' | 'tool', said?: { who: string; text: string }): string | undefined {
   const w = getConversationTable()
   if (w.isHosted(channel, ts)) return `it is a hydra session's own thread`
   // A thread the person answered into while the first part was posting may already be bound by the rules: never taken from whoever holds it.
@@ -780,7 +781,7 @@ function bindOpenedThread(h: HydraConfig, me: string, channel: string, ts: strin
   if (open?.specialist && currentId(h, open.specialist) !== me) return `it is already bound to ${open.specialist}`
   // The bot's own post may have opened it first (routing's, evictable): binding it makes it this session's by hand, counted like any other.
   const held = w.list().filter(e => heldBySession(e) && e.specialist && currentId(h, e.specialist) === me).length
-  if ((held < TOOL_BIND_MAX || (!!open && heldBySession(open))) && w.bind(channel, ts, me, by, app)) return undefined
+  if ((held < TOOL_BIND_MAX || (!!open && heldBySession(open))) && w.bind(channel, ts, me, by, app)) return void (said && w.touch(channel, ts, app, said))
   const why = held >= TOOL_BIND_MAX ? `${me} already holds ${TOOL_BIND_MAX} conversations it opened itself` : 'the conversation table is full'
   alert(`⚠️ ${me}'s ${what} opened no conversation (${why}): replies under it go to whoever hears there, not back to ${me}.`, me)
   return why
@@ -949,15 +950,6 @@ export function formatConversations(now = nowMs(), only?: (e: ConversationEntry)
 /** The operator's view as fields, in formatConversations' order. */
 export function conversationRows(now = nowMs()): ConversationRow[] {
   return getConversationTable().list().map(e => row(e, now))
-}
-
-/** The Slack threads this session (none: main) is bound to and something was said in, newest first, at most 10. */
-export function talksOf(session: Parameters<typeof boundAs>[0]) {
-  const h = hydraConfig()
-  const me = session ? boundAs(session) : MAIN
-  return getConversationTable().list()
-    .flatMap(e => e.talk && e.specialist && currentId(h, e.specialist) === me ? [{ ...e.talk, place: placeName(offlineView(appOfEntry(e)), e.channel), url: slackConversationLink(conversationId(e)) }] : [])
-    .sort((a, b) => b.at - a.at).slice(0, 10)
 }
 
 /** The conversations a session may see: those bound to it (boundAs). One session never reads another's. */

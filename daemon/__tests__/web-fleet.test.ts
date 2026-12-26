@@ -21,6 +21,16 @@ describe('lanesOf', () => {
     expect(lanes[0]!.segments).toEqual([{ state: 'you', from: at(3), to: at(5) }, { state: 'working', from: at(5), to: at(8) }])
     expect(lanes[0]!.waitedMs).toBe(2 * 3_600_000)
   })
+  // Guards: the wait vanishing for a successor that only repeated "on you", which logs no line until it is answered.
+  test('draws the wait an answer ends where no line began it', () => {
+    const { lanes } = lanesOf([line(5, { answered: true, askedAt: at(4), holder: { from: 'you' } })], at(3), at(8), () => undefined)
+    expect(lanes[0]!.waitedMs).toBe(3_600_000)
+  })
+  // Guards: the same wait vanishing when the session moves on by itself.
+  test('draws the wait a session leaves unanswered where no line began it', () => {
+    const { lanes } = lanesOf([line(6, { askedAt: at(4), holder: { from: 'you', to: 'me' } })], at(3), at(8), () => undefined)
+    expect(lanes[0]!.segments).toEqual([{ state: 'you', from: at(4), to: at(6) }, { state: 'working', from: at(6), to: at(8) }])
+  })
   // Guards: a session that died holding "you" counting as waiting until now.
   test('stops where the session stopped, or at its last line when hydra does not know', () => {
     const lines = [line(4, { holder: { to: 'you' } }), line(4, { holder: { to: 'you' } }, 'b')]
@@ -39,15 +49,15 @@ describe('arrived', () => {
   })
 })
 
-// Guards: a session that only moved an item, or gave no words, being left out; and one session listed once per line.
-test('since lists each changed session once', () => {
+// Guards: one session listed once per line, and a bare name with nothing said of it.
+test('since lists each changed session once, with words or not at all', () => {
   const dir = join(STATE_DIR, 'progress')
   mkdirSync(dir, { recursive: true })
   const now = Date.now()
-  const entry = (extra: Partial<ProgressEntry>) => JSON.stringify({ ts: new Date(now).toISOString(), session: 'ash', session_id: 'x', thread_id: '1', key: 'PR 1', ...extra })
-  writeFileSync(progressDayFile(STATE_DIR, now), `${entry({})}\n${entry({})}\n`)
+  const entry = (session: string, extra: Partial<ProgressEntry>) => JSON.stringify({ ts: new Date(now).toISOString(), session, session_id: session, thread_id: '1', key: 'PR 1', ...extra })
+  writeFileSync(progressDayFile(STATE_DIR, now), `${entry('ash', { move: { to: 'Merge it' } })}\n${entry('ash', {})}\n${entry('elm', {})}\n${entry('oak', { answered: true })}\n`)
   try {
-    expect(changesSince(now - 1000).changes).toEqual([{ name: 'ash', thread: '1', at: now, text: '' }])
+    expect(changesSince(now - 1000).changes.map(c => [c.name, c.text])).toEqual([['ash', 'Merge it'], ['oak', 'answered']])
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

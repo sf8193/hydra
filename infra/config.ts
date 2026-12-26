@@ -8,6 +8,7 @@ import { sourceEnvFiles, sourceFallbackToken } from './env-files.js'
 import { captureSpawnVars, capturedSpawnVars } from '../shared/spawn-env.js'
 import { scrubTokenVarsInFile } from './token-vars-file.js'
 import { claudeConfigDir, platformStateDir } from '../shared/constants.js'
+import { STATE_DIR } from './state-dir.js'
 import { isUnder } from './path-containment.js'
 import { GATEWAY_PLATFORMS, isChatPlatform } from '../shared/gateways/index.js'
 import type { ChatPlatform } from '../config/types.js'
@@ -16,16 +17,7 @@ import type { ChatPlatform } from '../config/types.js'
 // Paths & env
 // ---------------------------------------------------------------------------
 
-// Under bun test the preload (test-setup.ts, found via bunfig.toml at the repo root)
-// points state at a temp dir. Run from a subdirectory, bun skips it and tests would read
-// and write the live daemon's state (it happened: Sep 28, 2026). Refuse instead.
-if (process.env.NODE_ENV === 'test' && process.env.HYDRA_TEST_PRELOADED !== '1') {
-  throw new Error('bun test without test-setup.ts preload: run it from the repo root so state is isolated')
-}
-
-export const STATE_DIR = process.env.HYDRA_STATE_DIR
-  ?? process.env.DISCORD_STATE_DIR
-  ?? platformStateDir(process.env.CHAT_PLATFORM ?? 'discord')
+export { STATE_DIR }
 /** Where each launch's stderr and spawn logs go. */
 export const SPAWN_LOGS_DIR = join(STATE_DIR, 'spawn-logs')
 /** A session this young may still be in its engine's startup (Claude Code's, or agy's boot, login and folder-trust screens). */

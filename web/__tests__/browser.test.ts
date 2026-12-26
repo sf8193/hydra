@@ -1074,4 +1074,38 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await cdp('Page.navigate', { url: 'about:blank' })
     expect(thrown).toEqual([])
   }, 40_000)
+
+  // Guards: a picture taking its place after it was sent counted as the reader scrolling up, so the answer arrives out of sight.
+  test('stays at the end after a picture is sent', async () => {
+    const end = `${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight < 2 && !document.querySelector('.newer')`
+    await fresh('#/s/web-otter')
+    await until(`${log}?.querySelectorAll('.m').length > 10`)
+    await js(`(async () => { const c = document.createElement('canvas'); c.width = 900; c.height = 300; const d = new DataTransfer()
+      d.items.add(new File([await new Promise(r => c.toBlob(r))], 'wide.png')); d.items.add(new File(['a,b'], 'costs.csv'))
+      const i = document.querySelector('.clip input'); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    await until(`document.querySelector('.send .btn')?.disabled === false`)
+    await click('.send .btn', 'Send')
+    await until(`[...document.querySelectorAll('.m.mine .pic img')].at(-1)?.naturalWidth === 900`)
+    await until(end)
+    // The scroll that following it made can land once the message has grown.
+    await js(`[...document.querySelectorAll('.m')].at(-1).style.paddingBottom = '80px'; ${log}.dispatchEvent(new Event('scroll'))`)
+    await make('reply')
+    await Bun.sleep(300)
+    expect(await js(end)).toBe(true)
+  }, 20_000)
+
+  // Guards: a file that finished going up after a look at another chat staying "Attaching…", with Send off; and a file copied in Finder pasting only its name.
+  test('sends a file whose upload ended while another chat was open, and one pasted', async () => {
+    await fresh('#/s/web-otter')
+    await until(`!!document.querySelector('.clip input')`)
+    await js(`(() => { const d = new DataTransfer(); d.items.add(new File(['x'], 'slow.txt')); const i = document.querySelector('.clip input'); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    await chat('pixel')
+    await chat('otter')
+    await until(`document.querySelector('.held')?.textContent.includes('slow.txt') && document.querySelector('.send .btn')?.disabled === false`)
+    const paste = (html: string) => js(`(() => { const d = new DataTransfer(); d.setData('text/plain', 'copied.txt'); ${html} d.items.add(new File(['x'], 'copied.txt')); document.querySelector('textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })) })()`)
+    await paste(`d.setData('text/html', '<b>cells</b>');`)
+    expect(await js(`document.querySelectorAll('.held .file').length`)).toBe(1)
+    await paste('')
+    await until(`document.querySelectorAll('.held .file').length === 2`)
+  }, 20_000)
 })

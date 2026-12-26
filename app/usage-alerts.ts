@@ -3,7 +3,7 @@
 // Two sources feed one dedupe per window:
 //   'claude' — Claude Code's own figures, sent by the hydra mod in byte (report_usage tool).
 //   'pane'   — byte's footer text ("You've used N% of your weekly limit"), read by pane-probe.
-// The claude source is the truth; the pane is a fallback for when the mod is not reporting
+// The claude source is the truth while fresh; the pane is a fallback for when the mod is not reporting
 // (an older Claude Code, a broken early-access API). While the claude source has reported a
 // window recently, the pane only cross-checks it.
 //
@@ -75,7 +75,7 @@ const defaultIO: UsageAlertsIO = {
 
 let io = defaultIO
 let state: State | undefined
-// Last reading per source and window, for the cross-check. Memory only: the mod re-reports after a restart.
+// Last reading per source and window, for the cross-check and currentUsage. Memory only: the mod re-reports after a restart.
 const last = new Map<string, { percentUsed: number; at: number; resetsAt?: string }>()
 
 export function _setUsageAlertsIO(custom: UsageAlertsIO): void { io = custom; state = undefined; last.clear() }
@@ -168,4 +168,11 @@ export function parseRateLimits(args: Record<string, unknown>): UsageReading[] {
     readings.push({ kind, percentUsed: percent_used, source: 'claude', ...(typeof resets_at === 'string' && resets_at ? { resetsAt: resets_at } : {}) })
   }
   return readings
+}
+
+/** report_usage: an observer's report, so malformed or unknown entries are dropped, never an error to the caller. */
+export function reportRateLimits(args: Parameters<typeof parseRateLimits>[0]): string {
+  const readings = parseRateLimits(args)
+  for (const r of readings) reportUsage(r)
+  return `recorded ${readings.length} window(s)`
 }

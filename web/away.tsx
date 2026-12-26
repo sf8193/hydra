@@ -18,11 +18,10 @@ const listeners = new Set<() => void>()
 // Watched from the page's load, whatever screen is open: time spent in a chat is not time away.
 if (typeof document !== 'undefined') {
   const come = () => { write(arrived(read(), nowMs())); for (const l of listeners) l() }
-  const beat = () => { const was = read(); if (was && !document.hidden) write({ ...was, seen: nowMs() }) }
   if (!document.hidden) come()
   document.addEventListener('visibilitychange', () => { if (!document.hidden) come(); else { const was = read(); if (was) write({ ...was, seen: nowMs() }) } })
-  // A Mac that slept with the page showing has been away too: a late beat is an arrival.
-  setInterval(() => { const was = read(); if (was && !document.hidden && nowMs() - was.seen > 3 * BEAT_MS) come(); else beat() }, BEAT_MS)
+  // Each beat is an arrival: too soon after the last to open a stretch, unless the Mac slept with the page showing.
+  setInterval(() => { if (!document.hidden) come() }, BEAT_MS)
 }
 
 export function SinceYouLeft() {
@@ -33,17 +32,23 @@ export function SinceYouLeft() {
     listeners.add(on)
     return () => void listeners.delete(on)
   }, [])
+  const done = () => { const next = { seen: nowMs() }; write(next); setAway(next) }
   const { from, to } = away ?? {}
   useEffect(() => {
     setGot(undefined)
     if (from === undefined) return
     let live = true
-    // A read that fails shows nothing and is asked again at the next visit: the stretch is kept until "Got it".
-    call<SinceResponse>(`/api/since?from=${from}`).then(r => { if (live) setGot(r) }, () => {})
+    // A read that fails shows nothing and keeps the stretch, to be asked again when Home is next opened.
+    call<SinceResponse>(`/api/since?from=${from}`).then(r => {
+      if (!live) return
+      setGot(r)
+      // With nothing to show there is no "Got it", so the stretch ends here.
+      // `seen` stays as it is: the tab may have been hidden while this was read.
+      if (!r.changes.length) { const next = { seen: read()?.seen ?? nowMs() }; write(next); setAway(next) }
+    }, () => {})
     return () => { live = false }
   }, [from, to])
   if (from === undefined || !got?.changes.length) return null
-  const done = () => { const next = { seen: nowMs() }; write(next); setAway(next) }
   return <section class="away" aria-label="Since you left">
     <div>
       <h2>Since you left, {ago(new Date(from).toISOString())} ago</h2>

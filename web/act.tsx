@@ -12,9 +12,9 @@ export function Restart({ fix }: { fix: Fix }) {
   </div>
 }
 
-/** Beside a box once it holds text. Pressing it leaves the box its focus, so a phone's keyboard stays up. */
-export function Go({ label, text, run, busy = false }: { label: string; text: string; run: () => void; busy?: boolean }) {
-  return text.trim() ? <button class="btn pri" disabled={busy} onMouseDown={e => e.preventDefault()} onClick={run}>{label}</button> : null
+/** Beside a box once there is something to send. Pressing it leaves the box its focus, so a phone's keyboard stays up. */
+export function Go({ label, ready, run, busy = false }: { label: string; ready: boolean; run: () => void; busy?: boolean }) {
+  return ready ? <button class="btn pri" disabled={busy} onMouseDown={e => e.preventDefault()} onClick={run}>{label}</button> : null
 }
 
 /** A box that writes to the session's chat. The draft is the chat's own, so it is the same there. */
@@ -26,7 +26,7 @@ export function Reply({ name, draft, setDraft, send, last }: {
   const submit = () => { if (draft.trim()) { send(draft.trim()); setDraft('') } }
   return <>
     <div class="go"><input class="reply" enterkeyhint="send" aria-label={`Reply to ${name}`} placeholder={`Reply to ${name}`} value={draft} onInput={e => setDraft(e.currentTarget.value)}
-      onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) submit() }} /><Go label="Send" text={draft} run={submit} /></div>
+      onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) submit() }} /><Go label="Send" ready={!!draft.trim()} run={submit} /></div>
     {(last?.state === 'sending' || last?.state === 'sent' || last?.state === 'waiting') && <p class="sm mute sent" role="status">{last.state === 'sending' ? 'Sending…' : `${last.state === 'sent' ? 'Sent' : 'Waiting for signal'}: ${last.text}`}</p>}
   </>
 }
@@ -37,7 +37,7 @@ export function Unsent({ outbox, nameOf, retry, dismiss }: {
   retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void
 }) {
   return <>{outbox.filter(o => o.state === 'failed' || o.state === 'unsure').map(o => <div key={o.key} class="unsent sm failed" role="alert">
-    <span class="sent">To {nameOf(o.thread)}: {o.text}</span>
+    <span class="sent">To {nameOf(o.thread)}: {[o.text, ...o.files?.map(f => f.name) ?? []].filter(Boolean).join(', ')}</span>
     <span>{o.state === 'failed' ? `Not sent: ${o.error}` : "Couldn't confirm it was sent."}</span>
     {!o.command && <button class="btn" onClick={() => retry(o)}>Try again</button>}<button class="btn" onClick={() => dismiss(o)}>Dismiss</button>
   </div>)}</>

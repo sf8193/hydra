@@ -39,8 +39,8 @@ export function replyAuthor(caller: string | undefined, chatId: string, byline: 
   if (caller === 'main' ? chatId === DEFAULT_SESSION_CHANNEL : byline === undefined) return { author: { who: 'session' } }
   const info = registry.get(caller ?? '')
   if (info) {
-    noteVisitor(chatId, { sessionId: info.sessionId, tmuxName: info.tmuxName, engine: info.engine })
-    conversationsOf(info.sessionId, info.claudeSessionId)
+    noteVisitor(chatId, { sessionId: info.sessionId, tmuxName: info.tmuxName, engine: info.engine, codexHomeName: info.codexHomeName })
+    conversationsOf(info.sessionId, info.claudeSessionId ?? info.codexThreadId)
   }
   return { author: { who: 'other', name: info?.tmuxName ?? caller ?? '' } }
 }

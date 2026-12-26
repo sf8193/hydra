@@ -1,3 +1,4 @@
+import { slackUnescape } from '../../gateways/slack-buttons.js'
 import { scopeKey } from '../../shared/slack-conversation.js'
 import type { ConversationEntry } from './conversation-types.js'
 
@@ -36,7 +37,9 @@ export const insertTs = (list: string[] | undefined, ts: string, keep: number): 
 /** Notes what was just said in a conversation. `heard`: the people whose messages these were; none for the session's own. */
 export const noteTalk = (entry: ConversationEntry, who: string, text: string, at: number, heard: (string | undefined)[] = []): void => {
   const people = [...new Set([...entry.talk?.people ?? [], ...heard.filter((n): n is string => !!n)])].slice(-8)
-  entry.talk = { who, text: text.replace(/\s+/g, ' ').trim().slice(0, 200) || '(a file)', at, people }
+  // Slack's markup as words: a link's or channel's label kept, a tag dropped, its entities decoded.
+  const plain = slackUnescape(text.replace(/<((?:[@#!]|https?:|mailto:)[^|>]*)(?:\|([^>]*))?>/g, (_, ref: string, label?: string) => label ?? (/^[@!]/.test(ref) ? '' : ref)))
+  entry.talk = { who, text: plain.replace(/\s+/g, ' ').trim().slice(0, 200) || (text.trim() ? '(a tag)' : '(a file)'), at, people }
 }
 
 /** A message the specialist must not be owed: recorded as seen without being delivered. */

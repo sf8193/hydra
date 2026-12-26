@@ -4,12 +4,11 @@
 import { readFileSync } from 'fs'
 import { listWatches } from '../connectors/github/pr-watch.js'
 import { STATE_DIR } from '../infra/config.js'
-import { standingProgress } from '../infra/home-status.js'
+import { standingProgress, turnSeenOf } from '../infra/home-status.js'
 import { readDaemonState } from '../infra/job-files.js'
 import { schedulesAreSource } from '../infra/schedule-source.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
-import { endedSessions } from '../sessions/ended-sessions.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { nowDate, nowMs } from '../shared/clock.js'
@@ -49,35 +48,36 @@ const threadOf = (sessionId: string, logged: string): string => {
 }
 
 /** When the session stopped, as hydra's history has it; undefined while it runs. */
-function until(e: ProgressEntry): number | 'unknown' | undefined {
+function stoppedAt(e: ProgressEntry): number | 'unknown' | undefined {
   const live = registry.get(e.session_id)
   if (live && !live.deadAt) return undefined
   return threadRegistry.get(e.thread_id)?.sessionHistory.find(h => h.sessionId === e.session_id)?.endedAt ?? 'unknown'
 }
 
-/** The turn each running session holds now, from when hydra first saw it: one held longer than the log is read still shows. */
+/** The turn each running session holds now, from when hydra first saw it (not before the session existed: a resume carries its predecessor's): one held longer than the log is read still shows. */
 function heldTurns(): ProgressEntry[] {
   return [...registry.values()].flatMap(s => {
     const p = s.deadAt ? undefined : standingProgress(s)
-    return p?.holder ? [{ ts: new Date(p.turnSeen ?? p.at).toISOString(), session: s.tmuxName, session_id: s.sessionId, thread_id: s.threadId, key: s.tmuxName, turn: true as const, holder: { to: p.holder } }] : []
+    return p?.holder ? [{ ts: new Date(Math.max(turnSeenOf(p), s.createdAt)).toISOString(), session: s.tmuxName, session_id: s.sessionId, thread_id: s.threadId, key: s.tmuxName, turn: true as const, holder: { to: p.holder } }] : []
   })
 }
 
 /** The jobs the clock is running: jobs.toml while it is the source (infra/schedule-source.ts), else hydra.toml's schedules. */
 function clockJobs(): Job[] {
-  try {
-    return schedulesAreSource(STATE_DIR, readDaemonState(STATE_DIR).state) ? jobsFromSchedules(currentHydraConfig()) : parseJobs(readFileSync(jobsToml(STATE_DIR), 'utf8'))
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') process.stderr.write(`daemon: web: jobs unread: ${err}\n`)
-    return []
+  const { state } = readDaemonState(STATE_DIR)
+  if (schedulesAreSource(STATE_DIR, state)) return jobsFromSchedules(currentHydraConfig())
+  // A missing or broken jobs.toml leaves the clock on its last good copy (connectors/clock/jobs-clock.ts), which says so itself.
+  for (const read of [() => readFileSync(jobsToml(STATE_DIR), 'utf8'), () => state.lastGoodConfig ?? '']) {
+    try { return parseJobs(read()) } catch {}
   }
+  return []
 }
 
 export function fleetNow(): FleetResponse {
   const now = nowMs()
   const midnight = nowDate()
   midnight.setHours(0, 0, 0, 0)
-  const { from, lanes } = lanesOf([...progressSince(now - CARRY_DAYS * DAY_MS, now), ...heldTurns()], midnight.getTime(), now, until)
+  const { from, lanes } = lanesOf([...progressSince(now - CARRY_DAYS * DAY_MS, now), ...heldTurns()], midnight.getTime(), now, stoppedAt)
   const prs = new Map<string, FleetResponse['prs'][number]>()
   for (const w of listWatches()) {
     // A watch that only waits for the close never learns the checks.
@@ -94,19 +94,20 @@ export function fleetNow(): FleetResponse {
 export function changesSince(from: number): SinceResponse {
   const now = nowMs()
   const start = Math.max(Number.isFinite(from) ? from : now, now - SINCE_DAYS * DAY_MS)
-  // One per session in a chat: its newest time, and the newest words it has.
-  const changed = new Map<string, { name: string; thread: string; at: number; said: string }>()
-  const note = (name: string, thread: string, at: number, said = ''): void => {
+  // One per session in a chat: its newest time, its newest own words, and what hydra knows happened to it.
+  const changed = new Map<string, { name: string; thread: string; at: number; said: string; fact: string }>()
+  const note = (name: string, thread: string, at: number, said = '', fact = ''): void => {
     if (!(at > start)) return
     const key = `${thread} ${name}`, was = changed.get(key)
-    changed.set(key, { name, thread, at: Math.max(at, was?.at ?? 0), said: said || was?.said || '' })
+    changed.set(key, { name, thread, at: Math.max(at, was?.at ?? 0), said: said || was?.said || '', fact: fact || was?.fact || '' })
   }
   if (start < now) {
-    for (const e of progressSince(start, now)) if (!e.answered) note(e.session, threadOf(e.session_id, e.thread_id), Date.parse(e.ts), e.turn ? e.move?.to : undefined)
-    // A new "in flight" line alone writes nothing to the log, and neither does an end.
-    for (const s of registry.values()) if (s.progress) note(s.tmuxName, threadOf(s.sessionId, s.threadId), s.progress.at, s.progress.inFlight)
-    for (const s of endedSessions(SINCE_DAYS)) note(s.name, s.thread_id, Date.parse(s.ended_at))
+    for (const e of progressSince(start, now)) note(e.session, threadOf(e.session_id, e.thread_id), Date.parse(e.ts), e.move?.to, e.answered ? 'answered' : '')
+    // A start, an end and a new "in flight" line alone write nothing to the log.
+    for (const s of registry.values()) note(s.tmuxName, threadOf(s.sessionId, s.threadId), Math.max(s.createdAt, s.progress?.at ?? 0), s.progress?.inFlight || s.progress?.next, s.createdAt > start ? 'started' : '')
+    for (const t of threadRegistry.values()) for (const h of t.sessionHistory) if (h.endedAt) note(h.tmuxName, threadOf(h.sessionId, t.threadId), h.endedAt, '', h.endedAs === 'died from crash' ? 'crashed' : h.endedAs ?? 'ended')
   }
-  const all = [...changed.values()].sort((a, b) => b.at - a.at).map(({ said, ...c }) => ({ ...c, text: oneLine(said, 160) }))
+  // A name with nothing to say of it says nothing changed, so it is left out.
+  const all = [...changed.values()].sort((a, b) => b.at - a.at).flatMap(({ said, fact, ...c }) => said || fact ? [{ ...c, text: oneLine(said || fact, 160) }] : [])
   return { changes: all.slice(0, BULLETS), more: Math.max(0, all.length - BULLETS) }
 }
