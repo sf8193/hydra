@@ -231,10 +231,10 @@ function rowBlocks(s: BoardSession, depth: number, line: Readonly<Record<LineMod
 /** The sessions a collapsed row stands for, by that row's id: its whole subtree, named on one line. */
 type Collapsed = ReadonlyMap<string, readonly BoardSession[]>
 
+const treeBlocks = (rows: readonly BoardSession[], depth: number, collapsed: Collapsed, drawRow: (s: BoardSession, depth: number) => HomeTabBlock[]): HomeTabBlock[] => rows.flatMap(s => [...drawRow(s, depth), ...(collapsed.has(s.sessionId) ? namesBlock(`${'\u2003'.repeat(depth + 1)}↳ ${collapsed.get(s.sessionId)!.length} under ${esc(firstChars(s.name, NAME_MAX))}, folded to fit Slack's block limit:`, collapsed.get(s.sessionId)!) : treeBlocks(s.children ?? [], depth + 1, collapsed, drawRow))])
+
 /** Every row of the trees, parents before the sessions under them. */
 const flatRows = (rows: readonly BoardSession[]): BoardSession[] => rows.flatMap(s => [s, ...flatRows(s.children ?? [])])
-
-const treeBlocks = (rows: readonly BoardSession[], depth: number, collapsed: Collapsed, drawRow: (s: BoardSession, depth: number) => HomeTabBlock[]): HomeTabBlock[] => rows.flatMap(s => [...drawRow(s, depth), ...(collapsed.has(s.sessionId) ? namesBlock(`${'\u2003'.repeat(depth + 1)}↳ ${collapsed.get(s.sessionId)!.length} under ${esc(firstChars(s.name, NAME_MAX))}, folded to fit Slack's block limit:`, collapsed.get(s.sessionId)!) : treeBlocks(s.children ?? [], depth + 1, collapsed, drawRow))])
 
 /** One block that names `sessions`, links only: those in trouble first, so a cut ever reaches only quiet ones. The names fill up to ten elements; the rest are counted. */
 function namesBlock(lead: string, sessions: readonly BoardSession[]): HomeTabBlock[] {
@@ -293,12 +293,12 @@ export function slackHomeBlocks(board: HomeBoard): HomeTabBlock[] {
   ]
   const idle: HomeTabBlock[] = board.longIdle.length ? [...(board.sessions.length ? [{ type: 'divider' as const }] : []), { type: 'context', elements: [{ type: 'mrkdwn', text: longIdleLine(board.longIdle) }] }] : []
   const recent: HomeTabBlock[] = board.recent.length ? [{ type: 'divider' }, { type: 'header', text: { type: 'plain_text', text: `Recent (${board.recent.length})` } }, ...board.recent.map((r): HomeTabBlock => ({ type: 'section', text: { type: 'mrkdwn', text: `${link(r.url, r.name)} — ${esc(r.description)}${r.duration ? ` · _${r.duration}_` : ''}` } }))] : []
-  // Cache each row's drawn blocks by row object and depth so fold steps only redraw rows that changed.
-  const drawn = new Map<BoardSession, HomeTabBlock[][]>()
+  // Cache each row's drawn blocks by row object (each row sits at one depth). foldDeepest copies rows with children, so only childless rows are reused.
+  const drawn = new Map<BoardSession, HomeTabBlock[]>()
   const drawRow = (s: BoardSession, depth: number): HomeTabBlock[] => {
-    let byDepth = drawn.get(s)
-    if (!byDepth) drawn.set(s, byDepth = [])
-    return byDepth[depth] ??= rowBlocks(s, depth, board.line)
+    let blocks = drawn.get(s)
+    if (!blocks) drawn.set(s, blocks = rowBlocks(s, depth, board.line))
+    return blocks
   }
   const modules = board.layout
   type Shape = { roots: readonly BoardSession[]; folded: number; withRecent: boolean; divided: boolean; left: readonly BoardSession[]; collapsed: Collapsed }
