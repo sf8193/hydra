@@ -9,14 +9,16 @@ export const KEYS_HINT = '⌘K finds a session, ⌘J goes to the next that needs
 const APPLE = /Mac|iPhone|iPad/
 
 /** `thread`: the chat it leads to; an ended one has its own way there. */
-type Item = { key: string; thread?: string; emoji: string; name: string; what: string; need: boolean; go: () => void }
+type Item = { key: string; thread?: string; action?: true; emoji: string; name: string; what: string; need: boolean; go: () => void }
 
-export function Finder({ every, rowless, search, current, threadOf, openThread, openEnded }: {
+export function Finder({ every, rowless, search, current, threadOf, openThread, openEnded, actions }: {
   every: Row[]; rowless: Waiting[]; search: SearchEnded
   /** The chat on screen. */
   current: string | undefined
   threadOf: (sessionId: string) => string | undefined
   openThread: (thread: string) => void; openEnded: (ended: Ended) => void
+  /** What else can be chosen, by name, once something is typed. */
+  actions: { name: string; go: () => void }[]
 }) {
   const [typed, setTyped] = useState('')
   const [open, setOpen] = useState(false)
@@ -35,7 +37,10 @@ export function Finder({ every, rowless, search, current, threadOf, openThread, 
   // Those that need the operator first, each group in Home's order.
   const live = [...rows(found.rows), ...lost].sort((a, b) => Number(b.need) - Number(a.need))
   const ended: Item[] = Array.isArray(found.ended) ? found.ended.map(e => ({ key: e.thread, emoji: e.emoji, name: e.name, what: e.description, need: false, go: () => openEnded(e) })) : []
-  const items = open ? [...live, ...ended] : []
+  const wanted = typed.trim().toLowerCase()
+  // Below the sessions, so what is typed still finds a session first.
+  const acts: Item[] = wanted ? actions.filter(a => a.name.toLowerCase().includes(wanted)).map(a => ({ ...a, key: `do:${a.name}`, action: true, emoji: '›', what: 'Action', need: false })) : []
+  const items = open ? [...live, ...ended, ...acts] : []
   const picked = Math.max(0, items.findIndex(i => i.key === chosen))
 
   /** The next in Home's order after the chat on screen, round and round. */
@@ -81,10 +86,14 @@ export function Finder({ every, rowless, search, current, threadOf, openThread, 
           if (e.isComposing) return
           const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
           if (step && items.length) { e.preventDefault(); setChosen(items[(picked + step + items.length) % items.length]!.key) }
-          if (e.key === 'Enter' && items[picked]) { e.preventDefault(); pick(items[picked]) }
+          const to = items[picked]
+          if (e.key !== 'Enter' || !to) return
+          e.preventDefault()
+          // While ended sessions are still being looked for, one may yet come above an action: only an arrow chooses it.
+          if (!to.action || chosen === to.key || found.ended !== undefined) pick(to)
         }} />
       <ul id="found" role="listbox" aria-label="Sessions">
-        {items.map((i, n) => <li key={i.key} id={`found-${n}`} role="option" aria-selected={n === picked} onClick={() => pick(i)}>
+        {items.map((i, n) => <li key={i.key} id={`found-${n}`} class={i.action && 'do'} role="option" aria-selected={n === picked} onClick={() => pick(i)}>
           <span class="em" aria-hidden="true">{i.emoji}</span><b>{i.name}</b><span class="mute what">{i.what}</span>
           {i.need && <span class="dot" data-s="you" role="img" aria-label="Needs you" />}
         </li>)}

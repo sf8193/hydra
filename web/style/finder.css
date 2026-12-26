@@ -9,6 +9,8 @@
 .finder li[aria-selected=true]{background:var(--surface-sunken)}
 .finder .what{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .finder b{white-space:nowrap}
+/* An action is not a session: a line sets the first apart, and its name is lighter. */
+.finder li:not(.do)+li.do{border-top:1px solid var(--border);border-top-left-radius:0;border-top-right-radius:0}.finder li.do b{font-weight:var(--weight-regular)}
 
 /* On a desk the button shows with the pointer or the keyboard, in the gap under its message, so no text moves. */
 .m{position:relative}

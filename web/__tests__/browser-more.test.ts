@@ -367,4 +367,65 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
       return [r.top > dock.getBoundingClientRect().top, dock.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))]
     })()`)).toEqual([true, true])
   }, 20_000)
+
+  // Guards: an action in ⌘K shown with nothing typed or for a chat that has none, taking the keyboard nowhere, or restarting unasked.
+  test('does from ⌘K what its buttons do, and asks before a restart', async () => {
+    const command = async () => {
+      const k = { key: 'k', code: 'KeyK', modifiers: process.platform === 'darwin' ? 4 : 2, windowsVirtualKeyCode: 75 }
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...k })
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
+    }
+    const acts = `[...document.querySelectorAll('.finder li.do b')].map(e => e.textContent)`
+    const find = async (words: string) => {
+      // The page hears a close a moment late, and a press before that only closes again.
+      await Bun.sleep(200)
+      await command()
+      await until(`document.querySelector('.finder').open`)
+      await cdp('Input.insertText', { text: words })
+    }
+    const choose = async (name: string) => {
+      await until(`${acts}.includes(${JSON.stringify(name)})`)
+      await js(`[...document.querySelectorAll('.finder li.do')].find(e => e.querySelector('b').textContent === ${JSON.stringify(name)}).click()`)
+    }
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await command()
+    await until(`document.querySelectorAll('.finder li').length > 0`)
+    expect(await js(acts)).toEqual([])
+    await command()
+    // Ended sessions still being looked for: Enter runs no action that may be about to move down.
+    const sent = `document.querySelectorAll('.msgs .m.mine').length`
+    await js(`window.real = window.fetch; window.fetch = (u, o) => String(u).includes('/api/ended') ? new Promise(() => {}) : window.real(u, o)`)
+    const was = await js(sent)
+    await find('hand off')
+    await until(`${acts}.length > 0`)
+    await press('Enter', 13)
+    await Bun.sleep(300)
+    expect(await js(`[document.querySelector('.finder').open, ${sent}]`)).toEqual([true, was])
+    await command()
+    await js(`window.fetch = window.real`)
+    await find('hand off')
+    await choose('Hand off otter')
+    await until(`[...document.querySelectorAll('.msgs .m.mine')].at(-1)?.textContent.includes('handoff')`)
+    // Once the search is back, Enter runs an action as it would a session.
+    await find('new session')
+    await until(`${acts}.includes('New session')`)
+    await Bun.sleep(600)
+    await press('Enter', 13)
+    await until(`location.hash === '#/home' && document.activeElement === document.querySelector('main .box')`)
+    // No chat open, none of a chat's actions.
+    await find('hand off')
+    await Bun.sleep(200)
+    expect(await js(acts)).toEqual([])
+    await command()
+    await find('restart')
+    await choose('Restart hydra')
+    await until(`document.activeElement?.textContent === 'Cancel'`)
+    await js(`window.posted = []; const real = window.fetch; window.fetch = (u, o) => (window.posted.push(String(u)), real(u, o))`)
+    await press('Enter', 13)
+    await press('Enter', 13)
+    await Bun.sleep(300)
+    expect(await js(`window.posted.filter(u => u.includes('restart'))`)).toEqual([])
+    await open()
+  }, 30_000)
 })

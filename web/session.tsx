@@ -60,6 +60,15 @@ export function usePanel(thread: string | undefined, { choice, setChoice, width,
   }
 }
 
+/** What can be asked of a chat's session: its menu and ⌘K both take it from here. */
+export function sessionActions(thread: string, live: ReturnType<typeof useLive>, panel: ReturnType<typeof usePanel>, send: (text: string, about: Pick<Outgoing, 'command'>) => void, hush: (change: QuietRequest) => void) {
+  const { data, board, lost } = live, chat = live.chats[thread], owner = board?.ownerOf(thread)
+  // Where the panel lies over the chat, it closes to show what became of the command.
+  // Not while the page may be behind: a command to an ended session would bring it back.
+  const command = owner && !lost && live.fresh && !board?.crashed(owner) && thread !== data?.mainThread && chat?.loaded && !chat.ended ? (text: string) => { panel.uncover(); send(text, { command: true }) } : undefined
+  return { command, mute: { until: board?.mutedIn(thread), set: (until: number | null | undefined) => hush(until === undefined ? { kind: 'unmute', thread } : { kind: 'mute', thread, until }) } }
+}
+
 export function Session({ place, thread, live, outbox, send, panel, sessions, known, restart, star, hush, cards, draft, setDraft, open, questions }: {
   /** Whose session, where the page shows another hydra. */
   place: string
@@ -94,16 +103,13 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
   const name = board?.nameOf(thread) ?? gone?.name ?? 'session'
   // A guest's under its name: an answer typed here goes to the session.
   const asks = needs.flatMap(w => w.asks.map(a => w.id === owner ? a : `${w.name}: ${a}`))
-  // Where the panel lies over the chat, it closes to show what became of the command.
-  // Not while the page may be behind: a command to an ended session would bring it back.
-  const command = owner && !lost && live.fresh && !board?.crashed(owner) && !main && chat?.loaded && !chat.ended ? (text: string) => { panel.uncover(); send(text, { command: true }) } : undefined
+  const { command, mute } = sessionActions(thread, live, panel, send, hush)
   /** Every session's name and the address of its chat, for the names a message puts in code. */
   const chats = new Map(board?.every.flatMap(r => { const to = board.threadOf(r.s.sessionId); return to ? [[r.s.name, hydra.hash(chatScreen(to))]] : [] }))
   return <div class={panel.open ? 'sess paneled' : 'sess'}>
     <SessionHeader key={`${thread} ${owner}`} place={place} name={name} emoji={main ? MAIN_EMOJI : row?.s.emoji} title={row?.s.description ?? gone?.description ?? name} cur={row} kin={row ? kinOf(board!, row) : []}
       star={row && star} others={board?.waiting.filter(w => board.threadOf(w.id) !== thread).length ?? 0} open={open} show={sessions.show} questions={questions} panel={panel}
-      mute={{ until: board?.mutedIn(thread), set: until => hush(until === undefined ? { kind: 'unmute', thread } : { kind: 'mute', thread, until }) }}
-      command={command} />
+      mute={mute} command={command} />
     <div class={panel.width ? 'cols sized' : 'cols'} style={{ '--_work': `${panel.width}px` }}>
       <ChatView key={thread} refs={chatRefs(row?.s, chats)} solo={!panel.open} covered={sessions.open || (panel.open && panel.covers)} name={name} names={board?.every.map(r => r.s.name) ?? []} thread={thread} chat={chat} outbox={outbox.all} failed={live.failedChat === thread && !lost} reload={() => live.loadChat(thread)}
         live={!lost && live.fresh} interrupt={!lost && live.fresh && chat?.working && <Interrupt key={chat.working} thread={thread} session={chat.working} name={name} />}
