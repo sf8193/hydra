@@ -6,7 +6,7 @@ import { join } from 'path'
 import { atomicWriteFileSync } from '../infra/atomic-write.js'
 import { nowMs } from '../shared/clock.js'
 import { firstChars } from '../shared/text.js'
-import { HYDRA_NAME_RE } from '../shared/constants.js'
+import { HEARD_MS, HYDRA_NAME_RE } from '../shared/constants.js'
 import type { BoardResponse } from '../shared/web-api.js'
 import { hashOf } from '../shared/web-hydras.js'
 import { authorization, encrypt, newVapidKeys, type Phone, type VapidKeys } from '../shared/web-push.js'
@@ -17,8 +17,6 @@ const STANDS_MS = 10_000
 /** Gone this long, the same words are a new question. Longer than a restart takes to see a stuck dialog again (two probes, a minute apart). */
 const FORGET_MS = 10 * 60_000
 const RETRY_MS = 60_000
-/** A device quiet for longer is not taken to have the app on screen, whatever its stream says. */
-export const HEARD_MS = 45_000
 const SEND_TIMEOUT_MS = 10_000
 const TOKEN_REUSE_MS = 3600_000
 /** How long Apple holds an alert for a phone it cannot reach. */

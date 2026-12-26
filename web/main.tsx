@@ -4,6 +4,7 @@ import { render, type ComponentChildren } from 'preact'
 import { flushSync } from 'preact/compat'
 import { useEffect, useErrorBoundary, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { nowMs } from '../shared/clock.js'
+import { HERE_MS } from '../shared/constants.js'
 import type { Act, BoardResponse, ChatResponse, EndedResponse, PageEvent, PostResponse, SpawnResponse } from '../shared/web-api.js'
 import { Reply, Restart, Unsent, type Fix } from './act.js'
 import { useAlerts, useAlertsFrom } from './alerts.js'
@@ -40,8 +41,6 @@ const RESTART_MS = 120_000
 const RECONNECT_MS = 2000
 /** How often a held message is tried, and how long one try is waited on: bringing a session back takes tens of seconds. */
 const HELD_MS = 5000, SEND_MS = 60_000
-/** How often an open page says it is still there; hydra stops believing it after about two misses (app/web-server.ts). */
-const HERE_MS = 20_000
 /** How long that is waited on before hydra is taken to be gone. */
 const HERE_LATE_MS = 10_000
 /** How long a kept board shows unmarked: a mark that comes and goes on every open moves the chat under the reader. */

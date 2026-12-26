@@ -115,7 +115,7 @@ export type PanelResponse = {
 export type ScreenResponse = { text: string; session: string }
 /** POST /api/chats/:thread/keys: text typed as is, or one named key, into the session whose screen the page showed. 200 {} or 409 { error }. */
 export type KeyName = 'Up' | 'Down' | 'Left' | 'Right' | 'Enter' | 'Escape' | 'Tab' | 'Backspace'
-/** `times`: the named key pressed that many times at once, 1 to 100 (a held key). */
+/** `times`: the named key pressed that many times at once, 1 to MAX_PRESSES (a held key). */
 export type KeysRequest = { session: string } & ({ text: string } | { key: KeyName; times?: number })
 /** GET /api/decisions: newest first. `hit`: whether the session's guess held; only where a decision card recorded one, as the rules are. */
 export type DecisionsResponse = {
