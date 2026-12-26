@@ -1,7 +1,7 @@
 import type { ActionRowBuilder, ButtonBuilder } from 'discord.js'
 import type { ButtonDef, OutboundFile } from './gateway.js'
 
-type Discord = typeof import('discord.js')
+export type Discord = typeof import('discord.js')
 
 /** One row of Discord buttons: every message, DM and click answer that carries buttons builds them here. */
 export function buttonRow(buttons: ButtonDef[], discord: Discord): ActionRowBuilder<ButtonBuilder> {

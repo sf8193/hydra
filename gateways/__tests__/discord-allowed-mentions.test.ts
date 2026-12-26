@@ -20,7 +20,7 @@ test('loading infra/config leaves discord.js unloaded', () => {
     await import('./infra/config.js');
     const hit = Object.keys(require.cache).filter(k => k.includes('node_modules/discord.js'));
     if (hit.length) { console.error(hit.join('\\n')); process.exit(1); }
-  `], { cwd, env: { ...process.env, HYDRA_PLATFORM: 'discord', DISCORD_BOT_TOKEN: 'fake' }, stdout: 'pipe', stderr: 'pipe' })
+  `], { cwd, env: { ...process.env, CHAT_PLATFORM: 'discord', DISCORD_BOT_TOKEN: 'fake' }, stdout: 'pipe', stderr: 'pipe' })
   expect(r.stderr.toString()).toBe('')
   expect(r.exitCode).toBe(0)
 })

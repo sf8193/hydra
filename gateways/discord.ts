@@ -6,7 +6,6 @@
 
 import { MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import type { AnyThreadChannel, Client, Message, MessageMentionOptions } from 'discord.js'
-type Discord = typeof import('discord.js')
 import { statSync } from 'fs'
 import { COUNT_EMOJI } from './gateway.js'
 import { GatewayHealth } from '../infra/gateway-health.js'
@@ -42,7 +41,7 @@ import type {
   InboundOutcome,
 } from './gateway.js'
 import { shapeDiscordOutbound } from './discord-format.js'
-import { buttonRow, dmPayload } from './discord-buttons.js'
+import { buttonRow, dmPayload, type Discord } from './discord-buttons.js'
 import { discordSubtext } from './discord-subtext.js'
 import { dispatchHomeInteraction, HOME_DRAWING, postHomePages, registerHomeCommand, registerHomeIn } from './discord-home.js'
 import { readDiscordLink, resolveDiscordLink } from './discord-link.js'
@@ -94,11 +93,11 @@ export class DiscordGateway implements ChatGateway {
     return shapeDiscordOutbound(text, maxFiles, post)
   }
   private conn: { discord: Discord; client: Client } | null = null
-  private get ready(): { discord: Discord; client: Client } {
+  private get opened(): { discord: Discord; client: Client } {
     if (!this.conn) throw new Error('discord gateway not started')
     return this.conn
   }
-  private get client(): Client { return this.ready.client }
+  private get client(): Client { return this.opened.client }
 
   private async open(): Promise<{ discord: Discord; client: Client }> {
     if (this.conn) return this.conn
@@ -187,7 +186,7 @@ export class DiscordGateway implements ChatGateway {
     this.client.on('interactionCreate', interaction => this.handleInteraction(interaction))
     // A guild the bot joins after boot gets /action_items then. (An operator joining later is not heard: that event needs the privileged members intent.)
     this.client.on(Events.GuildCreate, guild => {
-      if (this.home) registerHomeIn(guild, this.home.operators(), this.ready.discord).catch(e => process.stderr.write(`discord gateway: /action_items registration failed in guild ${guild.id}: ${e}\n`))
+      if (this.home) registerHomeIn(guild, this.home.operators(), this.opened.discord).catch(e => process.stderr.write(`discord gateway: /action_items registration failed in guild ${guild.id}: ${e}\n`))
     })
 
     this.client.on('messageReactionAdd', async (reaction, user) => {
@@ -260,7 +259,7 @@ export class DiscordGateway implements ChatGateway {
     this.alive()
     this.startHeartbeatTicker()
     void logPermissionGaps(this.client.guilds.cache.values(), line => process.stderr.write(`discord gateway: ${line}\n`))
-    if (this.home) void registerHomeCommand(this.client, this.home.operators(), this.ready.discord).then(g => process.stderr.write(`discord gateway: /action_items offered in ${g.join(', ') || 'no guild'}\n`))
+    if (this.home) void registerHomeCommand(this.client, this.home.operators(), this.opened.discord).then(g => process.stderr.write(`discord gateway: /action_items offered in ${g.join(', ') || 'no guild'}\n`))
   }
 
   permissionGaps(): PermissionGap[] {
@@ -280,7 +279,7 @@ export class DiscordGateway implements ChatGateway {
   private startHeartbeatTicker(): void {
     if (this.heartbeatTimer) return
     this.heartbeatTimer = setInterval(() => {
-      if (this.ready.client.ws.status === this.ready.discord.Status.Ready) this.alive()
+      if (this.opened.client.ws.status === this.opened.discord.Status.Ready) this.alive()
     }, HEARTBEAT_TICK_MS)
   }
 
@@ -292,7 +291,7 @@ export class DiscordGateway implements ChatGateway {
     if (!this.token) return { ok: false, message: 'gateway not started' }
     try {
       this.health.markDisconnected(this.gap.ledger.gapFrom())
-      if (this.conn) await Promise.resolve(this.conn.client.destroy())
+      await Promise.resolve(this.client.destroy())
       await this.client.login(this.token)
       return { ok: true, message: 'discord gateway reconnecting' }
     } catch (err) {
@@ -363,9 +362,9 @@ export class DiscordGateway implements ChatGateway {
     if (opts?.replyTo) {
       payload.reply = { messageReference: opts.replyTo, failIfNotExists: false }
     }
-    if (opts?.buttons?.length) payload.components = [buttonRow(opts.buttons, this.ready.discord)]
+    if (opts?.buttons?.length) payload.components = [buttonRow(opts.buttons, this.opened.discord)]
     const body = this.previewPolicy(payload, this.previewIds(ch), content, opts?.unfurl === false)
-    const sent = await ch.send({ ...body, ...(opts?.silent && { flags: Number(body.flags ?? 0) | this.ready.discord.MessageFlags.SuppressNotifications }), ...(opts?.nonce && { nonce: opts.nonce, enforceNonce: true }) })
+    const sent = await ch.send({ ...body, ...(opts?.silent && { flags: Number(body.flags ?? 0) | this.opened.discord.MessageFlags.SuppressNotifications }), ...(opts?.nonce && { nonce: opts.nonce, enforceNonce: true }) })
     this.noteSent(sent.id); this.saw(channelId, sent.id)
     return { id: sent.id, channelId: sent.channelId }
   }
@@ -381,8 +380,8 @@ export class DiscordGateway implements ChatGateway {
     const msg = await ch.messages.fetch(messageId)
     // An edit replaces the whole content, so a byline is written again; and it re-embeds links unless it says again that the place wants none.
     const content = withByline(opts?.subtext ? discordSubtext(text) : text, opts?.byline)
-    const components = opts?.clearButtons ? [] : opts?.buttons?.length ? [buttonRow(opts.buttons, this.ready.discord)] : undefined, noEmbeds = linkPreviewsOff('discord', this.previewIds(ch), {}, content)
-    return (await (noEmbeds || components ? msg.edit({ content, ...(noEmbeds && { flags: this.ready.discord.MessageFlags.SuppressEmbeds }), ...(components && { components }) }) : msg.edit(content))).id
+    const components = opts?.clearButtons ? [] : opts?.buttons?.length ? [buttonRow(opts.buttons, this.opened.discord)] : undefined, noEmbeds = linkPreviewsOff('discord', this.previewIds(ch), {}, content)
+    return (await (noEmbeds || components ? msg.edit({ content, ...(noEmbeds && { flags: this.opened.discord.MessageFlags.SuppressEmbeds }), ...(components && { components }) }) : msg.edit(content))).id
   }
 
   async deleteThread(threadId: string): Promise<void> {
@@ -435,7 +434,7 @@ export class DiscordGateway implements ChatGateway {
   }
 
   async fetchChannel(id: string): Promise<ChannelInfo> {
-    const { ChannelType } = this.ready.discord
+    const { ChannelType } = this.opened.discord
     let ch = await this.client.channels.fetch(id)
     // A cached DM can lack its recipient; the reply allowlist keys on it, so refetch rather than reject.
     if (ch?.type === ChannelType.DM && !ch.recipientId) ch = await this.client.channels.fetch(id, { force: true })
@@ -542,7 +541,7 @@ export class DiscordGateway implements ChatGateway {
 
   async sendDM(userId: string, text: string, buttons?: ButtonDef[], file?: OutboundFile): Promise<SentMessage> {
     const user = await this.client.users.fetch(userId)
-    const sent = await user.send(this.previewPolicy(dmPayload(text, buttons, file, this.ready.discord), [DISCORD_DM_ID], text))
+    const sent = await user.send(this.previewPolicy(dmPayload(text, buttons, file, this.opened.discord), [DISCORD_DM_ID], text))
     return { id: sent.id, channelId: sent.channelId }
   }
 
@@ -755,7 +754,7 @@ export class DiscordGateway implements ChatGateway {
   async getReplyContext(msg: InboundMessage): Promise<ReplyContext | null> {
     if (!msg.referenceMessageId) return null
     const discordMsg = await this.fetchMessage(msg.channelId, msg.id)
-    if (discordMsg.reference?.type === this.ready.discord.MessageReferenceType.Forward) return null
+    if (discordMsg.reference?.type === this.opened.discord.MessageReferenceType.Forward) return null
     try {
       const ref = await discordMsg.fetchReference()
       return { id: ref.id, author: ref.author.username, content: ref.content || null, byUs: ref.author.id === this.client.user?.id }
@@ -767,7 +766,7 @@ export class DiscordGateway implements ChatGateway {
   /** A button click: hands it to the registered handler, whose respond and clearButtons edit or answer the message it was on. `/action_items` goes to discord-home.ts. */
   private handleInteraction(interaction: import('discord.js').Interaction): void {
     if (!interaction.isButton()) {
-      if (this.home) dispatchHomeInteraction(interaction, this.home, this.ready.discord)
+      if (this.home) dispatchHomeInteraction(interaction, this.home, this.opened.discord)
       return
     }
     if (!this.buttonClickHandler) return
@@ -780,7 +779,7 @@ export class DiscordGateway implements ChatGateway {
       edited: async () => interaction.message.editedTimestamp !== null,
       respond: async (text, buttons) => {
         if (buttons) {
-          const row = buttonRow(buttons, this.ready.discord)
+          const row = buttonRow(buttons, this.opened.discord)
           await interaction.update(this.previewPolicy({ content: text, components: [row] }, ids, text)).catch(() => {})
         } else {
           await interaction.reply(this.previewPolicy({ content: text, ephemeral: true }, ids, text)).catch(() => {})
@@ -803,7 +802,7 @@ export class DiscordGateway implements ChatGateway {
    * suppresses (`send` only: the other sends do not take it).
    */
   private previewPolicy<T extends Record<string, unknown>>(payload: T, ids: string[], text: string, callerOff = false): T {
-    return callerOff || linkPreviewsOff('discord', ids, {}, text) ? { ...payload, flags: this.ready.discord.MessageFlags.SuppressEmbeds } : payload
+    return callerOff || linkPreviewsOff('discord', ids, {}, text) ? { ...payload, flags: this.opened.discord.MessageFlags.SuppressEmbeds } : payload
   }
 
   private async fetchTextChannel(id: string) {

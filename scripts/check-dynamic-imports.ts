@@ -18,6 +18,8 @@ export const ALLOWED: readonly string[] = [
   'boot-probe.ts -> ./infra/config.js',
   'boot-probe.ts -> ./sessions/bridge-transport.js',
   'boot-probe.ts -> ./sessions/registry.js',
+  // gateways/discord.ts defers discord.js until start(), so the restart pre-check loads it explicitly to catch broken upgrades before killing the daemon.
+  'boot-probe.ts -> discord.js',
   // cli/hydra.ts loads host-cli on `hydra host` only: it reaches infra/config.ts, which exits without the platform token, and every other hydra command runs without one.
   'cli/hydra.ts -> ./host-cli.js',
   // Only the running platform's client library is loaded, and discord.js only when the gateway opens its connection.

@@ -17,7 +17,7 @@ import type {
   MessageMentionOptions,
   TextBasedChannel,
 } from 'discord.js'
-type Discord = typeof import('discord.js')
+import type { Discord } from './discord-buttons.js'
 import type { HomeAutocompleteRequest, HomeDrawing, HomeRequest } from './gateway.js'
 import { NEEDS_LAYOUT, SESSIONS_LAYOUT, type HomeLayout } from '../shared/home-layout.js'
 import { HOLDER_MARKS, linkLabel, moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, holderTitle, chipOfNeed, oldestFirst, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
