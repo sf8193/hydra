@@ -4,7 +4,7 @@
 
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
-import type { FixRequest, PageEvent, PostRequest, SpawnRequest, KeysRequest } from '../shared/web-api.js'
+import type { FixRequest, PageEvent, PostRequest, SpawnRequest, KeysRequest, Activity } from '../shared/web-api.js'
 import { buildPage } from '../web/build.js'
 
 /** A fresh fake hydra on `port` (0: any free one). */
@@ -57,6 +57,7 @@ export async function startFake(port: number) {
   const typedKeys: ({ thread: string } & KeysRequest)[] = []
   let typing = 0, mostTyping = 0, unsure = false
   const sessionOf = new Map<string, string>()
+  const work = new Map<string, Activity[]>()
   /** Every restart asked for. */
   const fixed: string[] = []
   const html = await buildPage()
@@ -171,8 +172,18 @@ export async function startFake(port: number) {
           ? [{ title: 'Fix the relaunch test', url: 'https://github.com/o/r/pull/212', repo: 'r', state: 'checks passed' }, { title: 'Notes', url: 'javascript:alert(1)' }]
           : [] })
       }
+      // A stretch of work after the first message; each call adds a step, and `running` keeps it going.
+      if (route === 'POST /_fake/work') {
+        const was = work.get(thread)?.[0]?.did ?? []
+        const at = chats.get(thread)?.[0]?.at ?? new Date().toISOString()
+        const running = url.searchParams.has('running')
+        work.set(thread, [{ id: 'w1', from: at, to: running ? new Date().toISOString() : at, ms: 95 * 60_000, did: [...was, `Read ${was.length + 1} <b>files</b>`], more: 3, ...(running && { running }) }])
+        emit({ type: 'reread', thread })
+        return Response.json({})
+      }
       const chat = /^\/api\/chats\/([^/]+)(\/messages)?$/.exec(url.pathname)
-      if (chat && !chat[2]) return Response.json({ messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] })
+      if (chat && !chat[2]) reads.push(url.pathname)
+      if (chat && !chat[2]) return Response.json({ activity: work.get(chat[1]!) ?? [], messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] })
       if (chat) {
         const { key, text } = await req.json() as PostRequest
         keys.push(key)

@@ -2,7 +2,8 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { markdown } from './markdown.js'
-import { unshown, type Chat, type Entry, type Outgoing } from './store.js'
+import { Work } from './work.js'
+import { timeline, unshown, type Chat, type Entry, type Outgoing } from './store.js'
 
 /** How far from the end still counts as reading the end. */
 export const AT_END_PX = 40
@@ -45,6 +46,11 @@ export function ChatView({ solo, name, thread, chat, outbox, failed, reload, dra
     log.current!.scrollTop = log.current!.scrollHeight
     width.current = log.current!.clientWidth
   }
+  /** Whether the reader is at the end, as the log stands. */
+  const here = (el: HTMLElement) => {
+    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX
+    if (atEnd.current) setBehind(false)
+  }
   const seen = useRef(new Set<string>())
   // Any change can move the end (an edit can grow the last message); only a new entry is news to someone reading further up.
   useLayoutEffect(() => {
@@ -80,11 +86,10 @@ export function ChatView({ solo, name, thread, chat, outbox, failed, reload, dra
         width.current = el.clientWidth
         // By `el`: a last scroll can come after the log is gone.
         if (reflowed && atEnd.current) { el.scrollTop = el.scrollHeight; return }
-        atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX
-        if (atEnd.current) setBehind(false)
+        here(el)
       }}>
       {failed && <p role="alert" class="failed">Couldn't load this chat. <button class="btn" onClick={reload}>Try again</button></p>}
-      {entries.map(e => <Message key={e.id} e={e} />)}
+      {timeline(entries, chat?.activity ?? []).map(e => 'did' in e ? <Work key={e.id} a={e} toggled={() => log.current && here(log.current)} /> : <Message key={e.id} e={e} />)}
       {sending.map(o => <div key={o.key} class="m mine">
         <Text text={o.text} />
         {o.state === 'failed' || o.state === 'unsure'

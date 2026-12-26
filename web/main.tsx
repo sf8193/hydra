@@ -20,6 +20,8 @@ import { everyRow, rows, statusOf, waiting, type Row, type Waiting } from './tre
 const RESTART_MS = 120_000
 /** How long before asking again after the event stream is refused (the browser retries a dropped one itself). */
 const RECONNECT_MS = 2000
+/** How often the chat of a working session is read again: a running stretch of work comes with no event. */
+const REREAD_MS = 15_000
 
 /** Not randomUUID: that exists only on https or localhost, and a phone reaches this page by name. */
 const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
@@ -189,6 +191,13 @@ function App() {
   const cur = all.find(r => r.s.sessionId === owner)
   const main = data?.mainThread
   const crashed = new Set(data?.crashed)
+  // Main has no row to say whether it is working, so its chat is read either way.
+  const working = !!thread && (thread === main || cur?.mark === 'working')
+  useEffect(() => {
+    if (!working) return
+    const again = setInterval(() => { if (!document.hidden) loadChat(thread) }, REREAD_MS)
+    return () => clearInterval(again)
+  }, [thread, working])
   const owed = data ? waiting(data.board, starting, crashed) : []
   const asks = owed.length
   const chatFor = (w: Waiting) => { const id = threadOf(w.id); return id ? () => openThread(id) : undefined }
