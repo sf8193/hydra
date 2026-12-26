@@ -5,7 +5,7 @@
 import { STATE_DIR, gateway, PLATFORM } from '../infra/config.js'
 import { boardOverview, type BuilderTurn, carriedText, itemMark, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, needMark, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, waitStatusText, type BoardDecision, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type OwnItem, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
 import { filterBoardWho, holdersOf } from '../shared/home-who.js'
-import { authorityId, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
+import { authorityId, ownerHoldsOf, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { actsFor } from '../sessions/specialists.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { transport } from '../sessions/bridge-transport.js'
@@ -26,6 +26,8 @@ import { timed } from '../shared/loop-watch.js'
 import { ago } from './progress.js'
 import { cutAtWord } from '../shared/text.js'
 import { homeScope } from './home-scope.js'
+import { endedThreadHolds } from './holds.js'
+import { dedupeHolds, toBoardHolds, type BoardHold } from '../shared/holds.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { DEFAULT_LAYOUT, LINE_MODULES, NEEDS_LAYOUT, lineOf, type HolderGroup, type HomeLayout, type HomeModule, type HomeSetting } from '../shared/home-layout.js'
 import { nest, rowCount } from '../shared/home-tree.js'
@@ -81,6 +83,8 @@ type SessionRow = {
   openLines: boolean
   /** The decision cards in its thread waiting on the operator, oldest first: each a need of the session (itemsOf). */
   decisions?: BoardDecision[]
+  /** Active holds on this session's thread (shared/holds.ts). */
+  ownHolds?: BoardHold[]
   now: number
 }
 
@@ -165,8 +169,8 @@ function readCards(now: number): CardsByThread {
 
 /** Rows for the first `limit` of `live`, each with its status read by `probe` and its thread's decision cards (`cards`, read by the caller that ordered `live` by them); and every session past `limit` whose turn is the operator's (holdsOperatorTurn, its decision cards read); the rest are counted, not read. `now` is the clock every row's ages are drawn against (a test fixes it). */
 async function rowsOf(live: SessionInfo[], limit: number, cards: CardsByThread, probe: Probe = sessionStatus, now: number = nowMs()): Promise<{ rows: SessionRow[]; more: number }> {
-  // The cap limits the rows read and drawn, never which needs exist: a session whose turn is the operator's past it is read all the same, so its items and its count reach On you.
-  const shown = [...live.slice(0, limit), ...live.slice(limit).filter(s => holdsOperatorTurn(cards, s))]
+  // The cap limits the rows read and drawn, never which needs or active holds exist: a session whose turn is the operator's or that owns active holds past it is read all the same.
+  const shown = [...live.slice(0, limit), ...live.slice(limit).filter(s => holdsOperatorTurn(cards, s) || !!ownerHoldsOf(s)?.length)]
   const read = shown.map(s => cardsAndWaits(cards, s))
   const statuses = await Promise.all(shown.map((s, i) => probe(s, read[i]!.waits)))
   const turns = shown.map((s, i) => effectiveTurnOf(s, statuses[i]!.status, now))
@@ -193,6 +197,7 @@ async function rowsOf(live: SessionInfo[], limit: number, cards: CardsByThread, 
       ...(s.reportOwedSince !== undefined ? { owesReport: true as const } : {}),
       openLines: openLines(s),
       decisions: read[i]!.own.map(a => ({ id: a.id, question: a.question, since: Date.parse(a.at), ...(a.case ? { case: a.case } : {}), ...(gateway.getMessageUrl(a.thread, a.messageId) ? { url: gateway.getMessageUrl(a.thread, a.messageId) } : {}) })),
+      ...(toBoardHolds(ownerHoldsOf(s), s.tmuxName, sessionUrl(s)) ? { ownHolds: toBoardHolds(ownerHoldsOf(s), s.tmuxName, sessionUrl(s))! } : {}),
       now,
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
       ...(authorityId(s) ? { parentId: authorityId(s)! } : {}),
@@ -390,7 +395,7 @@ function foldRows(rows: SessionRow[], own?: string, tree?: { root: string; insid
  */
 type DrawOpts = { fits: OnYouFits; layout?: HomeLayout; /** The gateway nests a session's children under it (a tree module) instead of rolling them into its row. */ nests?: boolean; /** The agent the board belongs to, named in its On me group. */ agent?: string; /** Every item of On you, On me and On others is listed, none counted in `more` (HomeDrawing.uncut). */ uncut?: true; /** Where a ticket key opens (`[tickets] url`); absent: none is linked. */ tickets?: TicketLinks }
 type OnYouEnded = Parameters<typeof onYouOf>[0][number]
-type BoardOpts = DrawOpts & { title?: string; at?: number; scope?: { own?: string; rootName?: string }; /** Optional holder filter (`/action_items who`). */ who?: string; /** Keep parent and builder items separately when they name different external holders (used by `who` and autocomplete). */ distinctHolders?: true; /** Ended sessions whose crash is unseen (unseenCrashes): needs on the operator with no row. */ ended?: OnYouEnded[] }
+type BoardOpts = DrawOpts & { title?: string; at?: number; scope?: { own?: string; rootName?: string }; /** Optional holder filter (`/action_items who`). */ who?: string; /** Keep parent and builder items separately when they name different external holders (used by `who` and autocomplete). */ distinctHolders?: true; /** Ended sessions whose crash is unseen (unseenCrashes): needs on the operator with no row. */ ended?: OnYouEnded[]; /** Active holds on ended threads (endedThreadHolds): drawn in the board's Holds block. */ endedHolds?: BoardHold[] }
 
 /** The session a row hangs under: the one that spawned it, else the host whose thread it is a guest in. */
 const upOf = (r: SessionRow): string | undefined => r.parentId ?? r.hostId
@@ -471,6 +476,23 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
   // Every session is a row, rolled into one, on the idle line, outside the tree_root (counted), or counted here.
   // The two sets are disjoint: only rows that stay on the board are folded.
   const undrawn = rows.length - gone.size - foldedIds.size - rowCount(sessions) - longIdle.length - (tree ? 0 : rows.filter(r => inTrouble(r.status)).length)
+  // Collect every hold already drawn inline on an item, need, or session row; any remaining live holds (outlived case or unshown layout) + ended-thread holds go into the board's Holds block.
+  const collectIds = (ss: readonly BoardSession[]): string[] => ss.flatMap(s => [
+    ...(s.progress?.self?.holds?.map(h => h.id) ?? []),
+    ...(s.progress?.overview?.groups.flatMap(g => g.items.flatMap(i => i.holds?.map(h => h.id) ?? [])) ?? []),
+    ...collectIds(s.children ?? []),
+  ])
+  const attachedIds = new Set([
+    ...(onYou?.needs.flatMap(n => n.holds?.map(h => h.id) ?? []) ?? []),
+    ...(me.held?.items.flatMap(n => n.holds?.map(h => h.id) ?? []) ?? []),
+    ...(others.held?.items.flatMap(n => n.holds?.map(h => h.id) ?? []) ?? []),
+    ...(notStarted.held?.items.flatMap(n => n.holds?.map(h => h.id) ?? []) ?? []),
+    ...collectIds(sessions),
+  ])
+  const standaloneHolds = dedupeHolds([
+    ...rows.flatMap(r => (r.ownHolds ?? []).filter(h => !attachedIds.has(h.id)).map(h => ({ ...h, session: { name: r.name, url: r.url } }))),
+    ...(opts.endedHolds ?? []),
+  ])
   const board: HomeBoard = {
     title: opts.title ?? 'Active Sessions',
     scoped: !!opts.scope,
@@ -491,6 +513,7 @@ function buildBoard(listed0: SessionRow[], more: number, recent: RecentRow[], op
     onMe: me.held,
     onOthers: others.held,
     ...(notStarted.held && (notStarted.held.items.length || notStarted.held.more) ? { notStarted: notStarted.held } : {}),
+    ...(standaloneHolds.length ? { holds: standaloneHolds } : {}),
     recent: has('recent') ? recent.map(r => ({ name: r.name, description: cutAtWord(r.desc, RECENT_DESCRIPTION_MAX), ...(r.duration ? { duration: r.duration } : {}), url: r.url })) : [],
     at,
   }
@@ -523,11 +546,11 @@ function homeBoards(probe: Probe = sessionStatus): (channelId: string, all: bool
     const limit = who ? Infinity : rows
     if (!scope) {
       const { rows: shown, more } = await rowsOf(liveSessions(cards), limit, cards, probe)
-      return buildBoard(shown, more, getRecentCompleted(), { ended: unseenCrashes(), ...homeDrawn(layout), ...(who ? { who } : {}) })
+      return buildBoard(shown, more, getRecentCompleted(), { ended: unseenCrashes(), endedHolds: endedThreadHolds(), ...homeDrawn(layout), ...(who ? { who } : {}) })
     }
     const own = registry.getByThread(channelId)
     const { rows: shown, more } = await rowsOf(liveSessions(cards, s => scope.has(s.sessionId), own), limit, cards, probe)
-    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has, channelId), { title: `${scope.rootName}'s board`, scope: { own, rootName: scope.rootName }, ended: unseenCrashes(scope.has, channelId), ...homeDrawn(layout), ...(who ? { who } : {}) })
+    return buildBoard(shown, more, getRecentCompleted(MAX_RECENT_BLOCKS, scope.has, channelId), { title: `${scope.rootName}'s board`, scope: { own, rootName: scope.rootName }, ended: unseenCrashes(scope.has, channelId), endedHolds: endedThreadHolds(scope), ...homeDrawn(layout), ...(who ? { who } : {}) })
   }
   return (channelId, all, rows, layout, who) => {
     const scope = all ? null : homeScope(channelId)

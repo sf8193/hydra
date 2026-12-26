@@ -5,6 +5,8 @@
  */
 import { tagOf, type Phase } from './phases.js'
 import { actFace, type Act } from './acts.js'
+import { caseOf } from './text.js'
+export { caseOf } from './text.js'
 import { HOLDER_MARKS, itemAskKey, linkLabel, sameLink, type BoardChip, type OverviewHolder, type ProgressOverview, type SentItem } from './home-board.js'
 
 /** Where a feed's lines go: one channel or thread (`platform` when the place named one), or each covered session's own thread (`place = "own"`). */
@@ -185,8 +187,6 @@ export function handoffTree(h: Handoff, emoji: string, style: HandoffStyle, ink:
   })]
 }
 
-/** The case a key is a step of: the key before any `·<n>` a session adds to give each step of one case its own key (INC-6001·2 is a step of INC-6001). */
-export const caseOf = (key: string): string => key.split('·')[0]!.trim()
 const kindRank = (h: StepHolder): number => h === 'you' ? 0 : 'session' in h ? 1 : 2
 
 /** An item as a step: linked to the reply that asked it (`asked`) with its move_url as the direct link, else to its move_url. */

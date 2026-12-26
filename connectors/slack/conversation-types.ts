@@ -133,6 +133,10 @@ export type ConversationEntry = {
   reacted?: string[]
   /** ts of the bot's own messages in this conversation (recent ones, oldest dropped), kept only where the place hears reactions: Slack's reaction event names the message, not its thread, so this is how a reaction on the bot's reply is found. */
   ours?: string[]
+  /** `<message ts>` to the latest delivered `<edited.ts>` for operator edits (recent ones, oldest dropped): exact dedupe shared by the live path and catch-up. Never in `delivered`, which holds message ts only. */
+  edits?: Record<string, string>
+  /** `<message ts>` to the latest owed `<edited.ts>` for accepted operator edits not yet delivered: persisted before sending so catch-up refetches them. Never in `owed`, which holds message ts only. */
+  owedEdits?: Record<string, string>
 }
 
 /** The fields of a Slack `reaction_added` event this module reads. */
@@ -155,6 +159,9 @@ export type SlackReactionEvent = {
 /** `accepted`: it will be delivered to the conversation's session. `ignored`: it is nobody's, silently. */
 export type ReactionOutcome = 'accepted' | 'ignored'
 
+/** Slack's `edited` metadata on an edited message (live `message_changed` inner message, or `conversations.replies` / `conversations.history`). */
+export type SlackMessageEdit = { user: string; ts: string }
+
 /** The fields of a Slack `message` event this module reads. */
 export type SlackMessageEvent = {
   /** The app whose connection delivered it. Absent: `default`. */
@@ -165,8 +172,14 @@ export type SlackMessageEvent = {
   user?: string
   botId?: string
   subtype?: string
+  /** On a live `message_changed` event, the inner `message.subtype`. */
+  innerSubtype?: string
   text?: string
   files?: SlackFile[]
+  /** Present on a live `message_changed` event (`message.edited`). */
+  edited?: SlackMessageEdit
+  /** On a live `message_changed` event, `previous_message.text` (empty string when `previous_message` had no text). Absent when `previous_message` was not supplied. */
+  previousText?: string
 }
 
 export type ConversationDeps = {
@@ -203,10 +216,12 @@ export type ConversationDeps = {
   speaksIn?: (threadId: string) => boolean
   /** Shows a line in a session's own thread (connectors/slack/lines.ts). Absent: no lines. Given the thread of a session that hosts the conversation. */
   line?: LinePoster
+  /** Called when a delivery settles with messages still owed under a changed binding so catch-up replays them right away. */
+  onOwedMoved?: (entry: ConversationEntry) => void
 }
 
 /** `refused`: `reachable_by` does not admit the sender. `unrouted`: a mention or DM no specialist hears. */
-export type HandleOutcome = 'mention' | 'follow-up' | 'dm' | 'subscribed' | 'refused' | 'unrouted' | 'ignored'
+export type HandleOutcome = 'mention' | 'follow-up' | 'dm' | 'edit' | 'subscribed' | 'refused' | 'unrouted' | 'ignored'
 
 /** Why an accepted (or would-be accepted) message will never be delivered. */
 /** `refused` / `unrouted`: accepted and owed, then `reachable_by` or the config changed so it can no longer go anywhere. `unbound`: owed when its conversation was let go. */

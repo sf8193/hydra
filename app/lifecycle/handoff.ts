@@ -10,14 +10,36 @@ import type { SessionInfo, SpawnOpts, SpawnResult } from '../../sessions/registr
 import type { SessionEnd } from '../parent-notice.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { engineProfile } from '../../shared/engines/index.js'
-import type { ProviderId } from '../../engines/engine-adapter.js'
+import { formatContextPercent, type ProviderId } from '../../engines/engine-adapter.js'
 import { engineProgramRefusal } from '../../engines/engine-program.js'
 import { readHandoffTemplate } from '../handoff-templates.js'
 import { carryOver, predecessorOf, READ_ONLY_DISALLOWED_TOOLS } from './channel.js'
-import { sessionDir } from '../../infra/hooks.js'
+import { preHandoffRefusal, sessionDir, type PreHandoffAnswer } from '../../infra/hooks.js'
+import { parseContextPct, recordHandoffAsked, recordHandoffFailed, recordHandoffFinished, recordHandoffRefusal, recordHandoffStarted, type HandoffSubject, type HandoffTrigger } from '../../infra/handoff-log.js'
 import { killSession, restoreIfNotStarted } from './kill.js'
 import { doSpawnSession } from './spawn.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
+
+/** Identity and current context % for a worker's handoff-log entry (no message or letter text). */
+export function handoffSubjectOf(info: SessionInfo, contextPct?: number | null): HandoffSubject {
+  let pct: number | null = contextPct !== undefined ? contextPct : null
+  if (contextPct === undefined && typeof info.adapter?.usage === 'function') {
+    try { pct = parseContextPct(formatContextPercent(info.adapter, info)) } catch { pct = null }
+  }
+  return { session: info.tmuxName, sessionId: info.sessionId, threadId: info.threadId, engine: info.engine, contextPct: pct }
+}
+
+/** Record a pre-handoff check refusal in handoffs.jsonl and return the error message for the session. */
+export function onHandoffRefused(info: SessionInfo, answer: Exclude<PreHandoffAnswer, { ok: true }>): string {
+  recordHandoffRefusal(handoffSubjectOf(info), answer)
+  return preHandoffRefusal(answer)
+}
+
+/** Record that a worker passed the pre-handoff check and is now handing off; returns its note fate and handoff record id. */
+export function beginWorkerHandoff(info: SessionInfo, artifact: string): { fate: HandoffNoteFate; recordId: string } {
+  const recordId = recordHandoffStarted(handoffSubjectOf(info))
+  return { fate: handoffNoteFate(info, artifact), recordId }
+}
 
 /** Same file, however each side spelled it (/var vs /private/var). */
 function sameLetter(a: string, b: string): boolean {
@@ -100,18 +122,24 @@ export const handoffIO = { killSession: (i: SessionInfo, r: string, o: { skipWor
  * human Kill, so the on-kill retro skips it. PR watches move to the successor.
  * Holds the thread's target lock from kill to spawn, so no revive slips into the gap.
  */
-export async function handOff(info: SessionInfo, artifact: string): Promise<SpawnResult> {
+export async function handOff(info: SessionInfo, artifact: string, recordId?: string): Promise<SpawnResult> {
   return withThreadLock(info.threadId, async () => {
-    // A second handoff of the same session waited behind the first, which has since replaced it.
-    if (registry.get(info.sessionId) !== info) throw new Error(`${info.tmuxName} is already handing off (or gone)`)
-    const opts = handoffSpawnOpts(info, artifact)
-    // Before the old session ends: a successor that cannot start would leave the thread with nothing.
-    const missingProgram = engineProgramRefusal(opts.engine, opts.model)
-    if (missingProgram) throw new HandoffNotStarted(missingProgram, successorSelection(info).configuredBy)
-    await handoffIO.killSession(info, 'handed off', { skipWorktreeDestroy: true, keepWatches: true, ended: 'handed off' })
-    const r = await restoreIfNotStarted(info, () => handoffIO.doSpawnSession(info.topic, undefined, undefined, opts), 'handoff')
-    repointChildren(info, r.sessionId)  // its children now answer to the successor
-    return r
+    try {
+      // A second handoff of the same session waited behind the first, which has since replaced it.
+      if (registry.get(info.sessionId) !== info) throw new Error(`${info.tmuxName} is already handing off (or gone)`)
+      const opts = handoffSpawnOpts(info, artifact)
+      // Before the old session ends: a successor that cannot start would leave the thread with nothing.
+      const missingProgram = engineProgramRefusal(opts.engine, opts.model)
+      if (missingProgram) throw new HandoffNotStarted(missingProgram, successorSelection(info).configuredBy)
+      await handoffIO.killSession(info, 'handed off', { skipWorktreeDestroy: true, keepWatches: true, ended: 'handed off' })
+      const r = await restoreIfNotStarted(info, () => handoffIO.doSpawnSession(info.topic, undefined, undefined, opts), 'handoff')
+      repointChildren(info, r.sessionId)  // its children now answer to the successor
+      if (recordId) recordHandoffFinished(recordId)
+      return r
+    } catch (err) {
+      if (recordId) recordHandoffFailed(recordId, err)
+      throw err
+    }
   })
 }
 
@@ -161,6 +189,13 @@ export async function endForFreshStart(info: SessionInfo): Promise<boolean> {
   return true
 }
 
+/**
+ * Appended to automatic handoff asks and converge nudges: a finished session that never set a phase can mark itself
+ * complete instead of writing a letter and spawning an idle successor. Never sent on an operator-typed `handoff`.
+ */
+export const FINISHED_SESSION_ESCAPE =
+  'If your work is finished and nothing is pending (no open asks, no report owed), call set_progress with phase "complete" and stop — do not write a letter or hand off.'
+
 export function handoffRequest(artifact: string, requester: string | undefined, note?: string): string {
   return [
     requester ? `[system] ${requester} asked you to hand off this thread to a fresh session.` : `[system] hydra is handing this thread off to a fresh session automatically.`,
@@ -176,7 +211,7 @@ export function handoffRequest(artifact: string, requester: string | undefined, 
  * command message to react and reply to; absent for a daemon-started handoff, which also has no `requester` and no
  * `options`: only the `handoff` command writes the model choice and note, so an automatic ask keeps a pending one. If the automatic letter is the one that lands, `handoffNoteFate` reports the note as not carried.
  */
-export function requestHandoff(info: SessionInfo, { channelId, msgId, threadId, requester, options }: { channelId: string; msgId?: string; threadId: string; requester?: string; options?: { selection?: { model: string; engine: ProviderId }; note?: string } }): string {
+export function requestHandoff(info: SessionInfo, { channelId, msgId, threadId, requester, options, trigger, contextPct, retry }: { channelId: string; msgId?: string; threadId: string; requester?: string; options?: { selection?: { model: string; engine: ProviderId }; note?: string }; trigger?: HandoffTrigger; contextPct?: number | null; retry?: boolean }): string {
   const { selection, note } = options ?? {}
   const artifact = join(STATE_DIR, 'handoffs', `${info.tmuxName}-${nowMs()}.md`)
   mkdirSync(join(STATE_DIR, 'handoffs'), { recursive: true })
@@ -185,13 +220,17 @@ export function requestHandoff(info: SessionInfo, { channelId, msgId, threadId, 
     info.handoffSelection = selection
     info.handoffNote = note ? { text: note, artifact } : undefined
   }
+  if (!retry) {
+    recordHandoffAsked({ ...handoffSubjectOf(info, contextPct), protocol: 'letter', trigger: trigger ?? (requester ? 'manual' : 'auto-full') })
+  }
   const vars = {
     artifact, session: info.tmuxName, requester: requester ?? 'hydra', model: selection?.model ?? '', note: note ?? '',
     cwd: sessionDir(info) ?? '', worktree: info.worktree?.path ?? '', branch: info.worktree?.branch ?? '', label: info.label ?? '',
   }
+  const body = readHandoffTemplate('departing', vars) ?? handoffRequest(artifact, requester, note)
   transport.sendOrQueue(info.sessionId, {
     type: 'notification',
-    content: readHandoffTemplate('departing', vars) ?? handoffRequest(artifact, requester, note),
+    content: requester ? body : `${body}\n${FINISHED_SESSION_ESCAPE}`,
     meta: { chat_id: threadId, message_id: msgId ?? '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
   })
   if (msgId) void gateway.react(channelId, msgId, '🤝').catch(() => {})

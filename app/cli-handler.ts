@@ -50,6 +50,7 @@ import { formatWorktrees, worktreeRows } from './session-worktrees.js'
 import { proposeConfigChange, voidProposal } from './config-proposals.js'
 import { runsInProgress } from './protocol/state.js'
 import { setProgress } from './own-record.js'
+import { activeHoldsKillNote } from './holds.js'
 import { nowMs } from '../shared/clock.js'
 
 // ---------------------------------------------------------------------------
@@ -287,8 +288,9 @@ async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
   }
 
   // The kill happened and withdrew the thread's decisions even where the destroy was declined: the reply says so.
-  if (res && !res.out.ok) return respond(req, false, kill.reply(destroyDeclinedText(info.tmuxName, res)))
-  return respond(req, true, { killed: info.tmuxName, ...(res && { destroyed: info.threadId }), ...(kill.withdrew && { withdrew: kill.withdrew }) })
+  const holdsNote = !res || (res && !res.out.ok && res.killed) ? activeHoldsKillNote(info.threadId) : undefined
+  if (res && !res.out.ok) return respond(req, false, `${kill.reply(destroyDeclinedText(info.tmuxName, res))}${holdsNote ? ` (${holdsNote})` : ''}`)
+  return respond(req, true, { killed: info.tmuxName, ...(res && { destroyed: info.threadId }), ...(kill.withdrew && { withdrew: kill.withdrew }), ...(holdsNote && { active_holds: holdsNote }) })
 }
 
 /**
@@ -544,7 +546,8 @@ async function deliverToConversation(req: CLIRequestFor<'deliver'>, to: string):
   let posted: CLIConversationPost
   try { posted = await operatorPost(to, key, message!, files, broadcast === true) } catch (err) { return respond(req, false, errText(err), undefined, err instanceof NotConfirmed ? EX_TEMPFAIL : undefined) }
   if (bind !== undefined) {
-    try { posted = { ...posted, bound: await operatorBind(to, bind) } } catch (err) {
+    // operatorPost already verified via conversations.replies that `to` is the thread's root.
+    try { posted = { ...posted, bound: await operatorBind(to, bind, undefined, 'operator', 'cli', true) } } catch (err) {
       return respond(req, false, `${posted.reused ? 'already delivered' : 'posted'}: ${posted.permalink}, but not bound to ${bind}: ${errText(err)}; a retry with the same key finds the post and binds it`, posted)
     }
   }

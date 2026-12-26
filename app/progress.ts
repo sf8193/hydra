@@ -12,12 +12,14 @@ import { nowMs } from '../shared/clock.js'
 import { emit } from '../infra/event-bus.js'
 import { gateway } from '../infra/config.js'
 import { progressBefore } from '../sessions/ended-progress.js'
+import { hasHoldIntent } from '../shared/holds.js'
+import { applyHoldMutations } from './holds.js'
 
 /**
  * What a reply's `progress` does to the session's: replaces it (`note`: what of its overview was dropped or cut, which the overview survives; `refused`: the
  * overview was not stored at all, so the rest was set and the last overview stays), keeps it (`null`), or is ignored and the session told why.
  */
-export type ProgressResult = { kind: 'set'; progress: SessionProgress; note?: string; refused?: string } | { kind: 'keep' } | { kind: 'invalid'; why: string }
+export type ProgressResult = { kind: 'set'; progress: SessionProgress; note?: string; refused?: string; holdsNote?: string } | { kind: 'keep' } | { kind: 'invalid'; why: string }
 
 const MAX_NEEDS = 5
 const OVERVIEW_ITEMS = 24
@@ -161,31 +163,37 @@ export type ProgressFrom = { askUrl?: string; decisions?: boolean; resolveLink?:
 /** Whether a line to the operator reads as a choice put to them (its links apart: a "?" in a query string is no question): a question, a "whether", a "default:" or an "or". A choice belongs on a decision card, where the operator taps the answer. */
 export const readsAsChoice = (text: string): boolean => /\?|\bwhether\b|\bdefault:|\bor\b/i.test(text.replace(/https?:\/\/\S+/gi, ''))
 
+function invalidProgress(raw: unknown, why: string): ProgressResult {
+  const h = hasHoldIntent(raw)
+  const suffix = h.add && h.lift ? '; holds were NOT set or lifted' : h.add ? '; holds were NOT set' : h.lift ? '; holds were NOT lifted' : ''
+  return { kind: 'invalid', why: `${why}${suffix}` }
+}
+
 export function parseProgress(progress: ReplyProgress | null | undefined, at: number, prior?: SessionProgress, from: ProgressFrom = {}): ProgressResult {
   if (progress === null) return { kind: 'keep' }
   if (typeof progress !== 'object') return { kind: 'invalid', why: 'progress is required: { in_flight, next, needs_you, holder }' }
   const [inFlight, next] = [progressField(progress.in_flight), progressField(progress.next)]
-  if (inFlight === undefined || next === undefined) return { kind: 'invalid', why: 'in_flight and next must be strings' }
-  if (!inFlight && !next) return { kind: 'invalid', why: 'in_flight and next are both empty' }
+  if (inFlight === undefined || next === undefined) return invalidProgress(progress, 'in_flight and next must be strings')
+  if (!inFlight && !next) return invalidProgress(progress, 'in_flight and next are both empty')
   const needs: unknown = progress.needs_you
   const needsYou = (Array.isArray(needs) ? needs : [needs]).map(progressField).filter((x): x is string => !!x).slice(0, MAX_NEEDS)
   // The session's own turn: required, and must be one of the three forms.
   const holder = holderOf(progress.holder)
   if (!holder) {
-    return {
-      kind: 'invalid',
-      why: progress.holder === undefined || progress.holder === null
+    return invalidProgress(
+      progress,
+      progress.holder === undefined || progress.holder === null
         ? 'holder is required: "you", "me" or { external: name } (whose turn your next step is)'
         : 'holder must be "you", "me" or { external: name }: whose turn your next step is',
-    }
+    )
   }
   // What kind of act next is: one of the pairs, like an item's, and anything else refuses, as an item's refuses its overview.
   const turnAct = readAct(progress.act)
-  if ('why' in turnAct) return { kind: 'invalid', why: turnAct.why }
+  if ('why' in turnAct) return invalidProgress(progress, turnAct.why)
   const act = next ? turnAct.act : undefined
   // Where the case stands: one phase or two (one per track), checked by readPhase like an item's; anything else refuses.
   const stage = readPhase(progress.phase)
-  if ('why' in stage) return { kind: 'invalid', why: stage.why }
+  if ('why' in stage) return invalidProgress(progress, stage.why)
   const phase = stage.phase
   const nextDropped: LinkDrops = { bad: 0, why: [] }
   const nextUrl = link(progress.next_url, nextDropped, from.resolveLink)
@@ -233,8 +241,8 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
 /** What of a progress was stored, by the names the session sent it under (a refused overview is not among them): the second half of a refusal's answer. */
 export const storedParts = (p: SessionProgress): string => ['in_flight', 'next', 'needs_you', ...(p.holder ? ['holder'] : []), ...(p.nextUrl ? ['next_url'] : []), ...(p.act ? ['act'] : []), ...(p.phase ? ['phase'] : []), ...(p.waitUntil !== undefined ? ['wait_until'] : []), ...(p.meanwhile ? ['meanwhile'] : [])].join(', ')
 
-/** The refusal, leading, then what was stored anyway: one wording for a script's stderr, set_progress's error and a reply's first line. */
-export const refusalLead = (r: Extract<ProgressResult, { kind: 'set' }>): string => `${r.refused}\nstored anyway: ${storedParts(r.progress)}`
+/** The refusal, leading, then what was stored anyway (including applied hold changes, if any): one wording for a script's stderr, set_progress's error and a reply's first line. */
+export const refusalLead = (r: Extract<ProgressResult, { kind: 'set' }>): string => `${r.refused}\nstored anyway: ${storedParts(r.progress)}${r.holdsNote ? ` (${r.holdsNote})` : ''}`
 
 /** A move as compared: case and spacing apart. */
 const plain = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ').trim()
@@ -265,6 +273,14 @@ export function applyProgress(info: SessionInfo, progress: ReplyProgress | null 
     info.progress = r.progress
     registry.debouncedPersist()
     emit('session:progress-set', { info, ...before, ...(prev && { heldSince: Math.max(turnSeenOf(prev), info.createdAt) }), ...(wasAnswered ? { wasAnswered: true as const } : {}) })
+    if (progress?.add_holds !== undefined || progress?.lift_holds !== undefined) {
+      const hm = applyHoldMutations(info, progress.add_holds, progress.lift_holds, r.progress.at)
+      if (hm.events.length) emit('session:holds-changed', { info, events: hm.events, at: r.progress.at })
+      const note = [r.note, ...hm.notes].filter(Boolean).join('; ')
+      const refused = [hm.refused, r.refused].filter(Boolean).join('; ')
+      const holdsNote = hm.events.length && hm.notes.length ? hm.notes.join('; ') : undefined
+      return { ...r, ...(note ? { note } : {}), ...(refused ? { refused } : {}), ...(holdsNote ? { holdsNote } : {}) }
+    }
   }
   return r
 }

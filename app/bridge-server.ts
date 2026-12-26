@@ -206,6 +206,9 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
       if (info && engineProfile(info.engine).recordsClaudeSessionId) {
         const resolved = claudeSessionId || discoverClaudeSessionId(info.tmuxName)
         if (resolved) {
+          // Record the initial told conversation baseline before claudeSessionId is overwritten (e.g. if the bridge sent no id
+          // after /clear and discovery returned the new id), and never reset holdsToldConvId on later reconnects.
+          if (!info.holdsToldConvId) info.holdsToldConvId = info.claudeSessionId || resolved
           info.claudeSessionId = resolved
           registry.persist()
 

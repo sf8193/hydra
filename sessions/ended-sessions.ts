@@ -7,6 +7,7 @@ import { occupied } from './occupancy.js'
 import { formatMessageCounts } from './message-tally.js'
 import { fallbackDescription, formatDuration } from '../infra/util.js'
 import { nowMs } from '../shared/clock.js'
+import { listedHolds, type ListedHold } from '../shared/holds.js'
 
 export const ENDED_WITHIN_DAYS_DEFAULT = 14
 export const ENDED_WITHIN_DAYS_MAX = 90
@@ -25,6 +26,8 @@ export type EndedSession = {
   messages: number
   /** The last session's counts, the line every surface prints. */
   message_counts: string
+  /** Active holds still on this ended thread (absent when none). */
+  holds?: ListedHold[]
 }
 
 /** `days` read as a window: a whole number from 1 to ENDED_WITHIN_DAYS_MAX, else ENDED_WITHIN_DAYS_DEFAULT (an absent one) or an error (a bad one). */
@@ -59,6 +62,7 @@ export function endedSessions(withinDays: number = ENDED_WITHIN_DAYS_DEFAULT, no
         ended_ago: formatDuration(now - last.endedAt),
         messages: t.totalMessages,
         message_counts: formatMessageCounts(last),
+        ...listedHolds(t.holds),
       },
     })
   }

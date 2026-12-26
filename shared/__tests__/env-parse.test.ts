@@ -145,4 +145,28 @@ describe('sourceEnvFiles', () => {
     sourceEnvFiles([join(dir, 'one.env'), join(dir, 'two.env')])
     expect(process.env.PROBE_A).toBe('first')
   })
+
+  test('override: true lets .env overwrite stale ambient daemon knobs while keeping caller-wins vars', () => {
+    process.env.AUTO_CONVERGE_PCT = '50'
+    process.env.AUTO_HANDOFF_FULL_PCT = '70'
+    process.env.HYDRA_STATE_DIR = '/caller/state'
+    process.env.CHAT_PLATFORM = 'slack'
+    process.env.CLAUDE_CONFIG_DIR = '/caller/claude'
+    writeFileSync(
+      join(dir, '.env'),
+      [
+        'AUTO_CONVERGE_PCT=30',
+        'AUTO_HANDOFF_FULL_PCT=',
+        'HYDRA_STATE_DIR=/from/file',
+        'CHAT_PLATFORM=discord',
+        'CLAUDE_CONFIG_DIR=/from/file',
+      ].join('\n') + '\n',
+    )
+    sourceEnvFiles([join(dir, '.env')], { override: true })
+    expect(process.env.AUTO_CONVERGE_PCT).toBe('30')
+    expect(process.env.AUTO_HANDOFF_FULL_PCT).toBe('')
+    expect(process.env.HYDRA_STATE_DIR).toBe('/caller/state')
+    expect(process.env.CHAT_PLATFORM).toBe('slack')
+    expect(process.env.CLAUDE_CONFIG_DIR).toBe('/caller/claude')
+  })
 })

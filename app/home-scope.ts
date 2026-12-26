@@ -4,7 +4,10 @@
  * dead session still roots the live sessions under it.
  */
 
-import { authorityId, registry, threadRegistry } from '../sessions/registry.js'
+import { registry, threadRegistry } from '../sessions/registry.js'
+import { parentsOf } from '../sessions/lineage.js'
+
+export { parentsOf }
 
 export type HomeScope = {
   /** The name of the thread's session (its latest, if it has ended): the board is headed with it. */
@@ -24,14 +27,6 @@ export function descendants(roots: ReadonlySet<string>, parentOf: ReadonlyMap<st
     }
   }
   return inside
-}
-
-/** Every session's parent by authority, ended ones (as their history entry closed) and live ones. */
-export function parentsOf(): Map<string, string | null> {
-  const parentOf = new Map<string, string | null>()
-  for (const t of threadRegistry.values()) for (const h of t.sessionHistory) if (h.endedAt !== undefined) parentOf.set(h.sessionId, h.parentId ?? null)
-  for (const s of registry.values()) parentOf.set(s.sessionId, authorityId(s))
-  return parentOf
 }
 
 /** The scope of a board asked for in `threadId`, or null when no session was ever in that thread (the board then shows every session). */

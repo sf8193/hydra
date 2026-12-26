@@ -25,6 +25,7 @@ import { bindDecisions } from './decisions.js'
 import { bindRollingNotes } from './rolling-notes.js'
 import { bindFeeds } from './feeds.js'
 import { bindProgressLog } from './progress-log.js'
+import { bindHandoffLog } from '../infra/handoff-log.js'
 import { bindDashboard } from './dashboard.js'
 
 export function bindDaemon(): void {
@@ -52,5 +53,6 @@ export function bindDaemon(): void {
   bindRollingNotes()
   bindFeeds()
   bindProgressLog()
+  bindHandoffLog()
   bindDashboard()
 }

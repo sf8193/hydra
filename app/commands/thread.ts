@@ -5,7 +5,8 @@ import { gateway } from '../../infra/config.js'
 import { markDead, registry, threadRegistry } from '../../sessions/registry.js'
 import { countsOf } from '../../sessions/message-tally.js'
 import { transport } from '../../sessions/bridge-transport.js'
-import { killSession, requestHandoff } from '../session-lifecycle.js'
+import { handoffSubjectOf, killSession, requestHandoff } from '../session-lifecycle.js'
+import { recordHandoffAsked, recordHandoffFailed, recordHandoffFinished } from '../../infra/handoff-log.js'
 import { notifyParentOfEnd } from '../parent-notice.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { COUNT_EMOJI, emojiOf, emojiOfName } from '../../sessions/anchor-state.js'
@@ -545,11 +546,18 @@ export async function handleHandoffIntercept(msg: InboundMessage, selection?: { 
     }
     void gateway.react(msg.channelId, msg.id, '🔄').catch(() => {})
     const ended = info.tmuxName
+    const handoffId = recordHandoffAsked({ ...handoffSubjectOf(info), protocol: 'kill_and_respawn', trigger: 'manual', startedNow: true })
     await autoHandoffIO.killAndRespawn(info).then(
-      () => safeSend(threadId, `🔄 \`${ended}\` restarted fresh from its kickoff (handoff_protocol = "kill_and_respawn"): no letter, and its old conversation is not continued.`, { replyTo: msg.id }),
-      (err: unknown) => err instanceof NotReplaced
-        ? reportError(msg.channelId, msg.id, 'handoff', `\`${ended}\` was not restarted: ${err.message}`)
-        : reportError(msg.channelId, msg.id, 'handoff', `restarting \`${ended}\` fresh failed: ${err instanceof Error ? err.message : err}`, 'The next message to it starts it again, fresh.'),
+      () => {
+        recordHandoffFinished(handoffId)
+        return safeSend(threadId, `🔄 \`${ended}\` restarted fresh from its kickoff (handoff_protocol = "kill_and_respawn"): no letter, and its old conversation is not continued.`, { replyTo: msg.id })
+      },
+      (err: unknown) => {
+        recordHandoffFailed(handoffId, err)
+        return err instanceof NotReplaced
+          ? reportError(msg.channelId, msg.id, 'handoff', `\`${ended}\` was not restarted: ${err.message}`)
+          : reportError(msg.channelId, msg.id, 'handoff', `restarting \`${ended}\` fresh failed: ${err instanceof Error ? err.message : err}`, 'The next message to it starts it again, fresh.')
+      },
     ).catch(() => {})
     return
   }

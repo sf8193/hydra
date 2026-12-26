@@ -93,7 +93,7 @@ type KeysOf<T> = T extends unknown ? keyof T : never
 export const TOP: Record<keyof HydraConfig, Class> = {
   operator: 'own', people: 'own', specialists: 'own', channels: 'own', places: 'own', rules: 'own', slackApps: 'own', schedules: 'own',
   // Who hydra hears and as whom: a repo is a source, a token variable is an identity, the guard and the gate decide delivery.
-  connectors: 'loud', gateways: 'loud', gateSettings: 'loud', tailscaleLogin: 'loud', tailscaleDevices: 'loud', hydras: 'loud', pages: 'loud', guard: 'loud',
+  connectors: 'loud', gateways: 'loud', gateSettings: 'loud', tailscaleLogin: 'loud', tailscaleDevices: 'loud', hydras: 'loud', pages: 'loud', guard: 'loud', slackDeliverEdits: 'loud',
   // What confined specialists may use, and what the operator's CLI may destroy.
   mcpServers: 'loud', offLimits: 'loud', operatorRules: 'loud', operatorRuleCeilings: 'loud', allowUnprovenMacos: 'loud', allowThreadDestroy: 'loud', agyLinkClaude: 'loud',
   main: 'plain', sessionNotes: 'plain', slackLineEmoji: 'plain', vitals: 'plain', events: 'plain', home: 'plain', linkIcons: 'plain', tickets: 'plain',

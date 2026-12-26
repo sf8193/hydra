@@ -1098,7 +1098,8 @@ describe('auto handoff', () => {
       pollAt(LATER + MIN)
       expect(asked).toEqual([info.sessionId])
       expect(nudges()[0]).toContain('55% context')
-      expect(nudges()[0]).toEndWith('Hand off at the next natural break.')
+      expect(nudges()[0]).toContain('Hand off at the next natural break.')
+      expect(nudges()[0]).toContain('phase "complete"')
       expect(sent[0]).toMatchObject({ type: 'notification', meta: { chat_id: info.threadId, user: 'system' } })
       pct = 40; pollAt(LATER)
       pct = 52; pollAt(LATER)
@@ -1173,7 +1174,8 @@ describe('auto handoff', () => {
       expect(asked).toEqual([info.sessionId])
       pct = 91; pollAt(LATER + MIN)
       expect(nudges()).toHaveLength(1)
-      expect(nudges()[0]).toEndWith('Hydra has already asked you to hand off: do it at the next natural break.')
+      expect(nudges()[0]).toContain('Hydra has already asked you to hand off: do it at the next natural break.')
+      expect(nudges()[0]).toContain('phase "complete"')
     })
 
     test('an automatic ask made below the converge line does not mute the nudge when the session climbs to it', () => {
@@ -1196,13 +1198,157 @@ describe('auto handoff', () => {
       try {
         const info = session({ pct: () => 61, lastActive: LATER - MIN })
         pollAt(LATER)
-        expect(nudges()).toEqual([`Local: ${info.tmuxName} converge now at 61% (full line: ""). Hand off at the next natural break.`])
+        expect(nudges()).toEqual([expect.stringContaining(`Local: ${info.tmuxName} converge now at 61% (full line: ""). Hand off at the next natural break.`)])
+        expect(nudges()[0]).toContain('phase "complete"')
         process.env.AUTO_HANDOFF_FULL = '1'
         process.env.AUTO_HANDOFF_FULL_PCT = '70'
         const past = session({ pct: () => 75, live: 'working', lastActive: LATER - MIN })
         pollAt(LATER)
-        expect(nudges()[1]).toBe(`Local: ${past.tmuxName} converge now at 75% (full line: "70"). Hydra asks you to hand off the next time you are idle.`)
+        expect(nudges()[1]).toContain(`Local: ${past.tmuxName} converge now at 75% (full line: "70"). Hydra asks you to hand off the next time you are idle.`)
+        expect(nudges()[1]).toContain('phase "complete"')
       } finally { rmSync(file) }
+    })
+  })
+
+  describe('finished sessions (progress complete)', () => {
+    const completeProgress = (over: Partial<NonNullable<SessionInfo['progress']>> = {}): NonNullable<SessionInfo['progress']> => ({
+      inFlight: 'done', next: 'none', needsYou: [], at: NOW, phase: ['complete'], ...over,
+    })
+
+    test('complete progress skips converge nudge, full handoff, and cache handoff (one or two complete tracks)', () => {
+      process.env.AUTO_CONVERGE_PCT = '50'
+      const one = session({ pct: () => 90 })
+      one.progress = completeProgress()
+      const two = session({ pct: () => 90 })
+      two.progress = completeProgress({ phase: ['complete', 'complete'] })
+      pollAt(LATER)
+      expect(asked).toEqual([])
+      expect(requests).toEqual([])
+    })
+
+    test('incomplete phase, non-empty needs_you, or an owed report is NOT complete and still gets asked', () => {
+      delete process.env.AUTO_HANDOFF_CACHE
+      const fixed = session({ pct: () => 90, lastActive: LATER - MIN })
+      fixed.progress = completeProgress({ phase: ['fixed'] })
+      const mixed = session({ pct: () => 90, lastActive: LATER - MIN })
+      mixed.progress = completeProgress({ phase: ['complete', 'deciding'] })
+      const needs = session({ pct: () => 90, lastActive: LATER - MIN })
+      needs.progress = completeProgress({ needsYou: ['approve PR'] })
+      const owes = session({ pct: () => 90, lastActive: LATER - MIN })
+      owes.progress = completeProgress()
+      owes.reportOwedSince = NOW
+      pollAt(LATER)
+      expect(asked.sort()).toEqual([fixed.sessionId, mixed.sessionId, needs.sessionId, owes.sessionId].sort())
+    })
+
+    test('moving phase off complete re-arms converge nudge on the next poll', () => {
+      process.env.AUTO_CONVERGE_PCT = '50'
+      delete process.env.AUTO_HANDOFF_FULL
+      delete process.env.AUTO_HANDOFF_CACHE
+      const nudged = session({ pct: () => 55, lastActive: LATER - MIN })
+      nudged.progress = completeProgress()
+      pollAt(LATER)
+      expect(asked).toEqual([])
+      nudged.progress = completeProgress({ phase: ['investigating'] })
+      pollSessionsOnce(LATER + MIN)
+      expect(asked).toEqual([nudged.sessionId])
+    })
+
+    test('moving phase off complete re-arms full handoff on the next poll (even after an earlier ask)', () => {
+      delete process.env.AUTO_CONVERGE_PCT
+      delete process.env.AUTO_HANDOFF_CACHE
+      process.env.AUTO_HANDOFF_FULL = '1'
+      const full = session({ pct: () => 90, lastActive: LATER - MIN })
+      pollAt(LATER)
+      expect(asked).toEqual([full.sessionId])
+      full.progress = completeProgress()
+      pollSessionsOnce(LATER + MIN)
+      full.progress = completeProgress({ phase: ['fixing'] })
+      pollSessionsOnce(LATER + 2 * MIN)
+      expect(asked).toEqual([full.sessionId, full.sessionId])
+    })
+
+    test('moving phase off complete re-arms cache handoff (idle clock starts fresh off complete)', () => {
+      delete process.env.AUTO_CONVERGE_PCT
+      delete process.env.AUTO_HANDOFF_FULL
+      process.env.AUTO_HANDOFF_CACHE = '1'
+      const cached = session({ pct: () => 60, lastActive: NOW - 120 * MIN })
+      cached.progress = completeProgress()
+      pollSessionsOnce(NOW + MIN)
+      pollSessionsOnce(NOW + 60 * MIN)
+      expect(asked).toEqual([])
+      cached.progress = completeProgress({ phase: ['fixing'] })
+      pollSessionsOnce(NOW + 61 * MIN)
+      expect(asked).toEqual([])
+      pollSessionsOnce(NOW + 112 * MIN)
+      expect(asked).toEqual([cached.sessionId])
+    })
+
+    test('context alert does not promise an automatic letter handoff for a complete session, and still reports kill_and_respawn', async () => {
+      const { automaticHandoffSentence } = await import('../../app/auto-handoff.js')
+      process.env.AUTO_HANDOFF_FULL = '1'
+      const letter = session({ pct: () => 90, lastActive: LATER - MIN })
+      expect(automaticHandoffSentence(letter)).toContain('asks it to hand off')
+      letter.progress = completeProgress()
+      expect(automaticHandoffSentence(letter)).toBe('')
+
+      _setHydraConfigForTesting({
+        specialists: {
+          router: { workdir: '/w', reachableBy: [], sessions: 'shared', maxSessions: 20, restricted: false, renamedFrom: [], handoffAtPct: 30, handoffProtocol: 'kill_and_respawn' },
+        },
+      } as unknown as HydraConfig)
+      const kr = session({ pct: () => 35, policy: { specialist: 'router', restricted: false, id: 'operator' }, lastActive: LATER - MIN })
+      kr.progress = completeProgress()
+      expect(automaticHandoffSentence(kr)).toContain('restarts it fresh')
+    })
+
+    test('automatic ask tells finished sessions to set phase "complete" instead of writing a letter (built-in and local departing.md), and the 3-minute retry skips one that does', () => {
+      delete process.env.AUTO_HANDOFF_CACHE
+      const info = session({ pct: () => 90, lastActive: LATER - MIN })
+      pollAt(LATER)
+      expect(requests[0]).toContain('phase "complete"')
+      expect(requests[0]).toContain('do not write a letter')
+      // Session sets complete without bumping lastActive (e.g. via CLI or same-ms clock): the 3-minute retry must skip it.
+      info.progress = completeProgress()
+      timers[0].fn()
+      expect(asked).toEqual([info.sessionId])
+
+      // Local departing.md still carries the escape sentence on automatic asks, and NOT on operator-typed handoffs.
+      mkdirSync(HANDOFF_TEMPLATE_DIR, { recursive: true })
+      const file = join(HANDOFF_TEMPLATE_DIR, 'departing.md')
+      writeFileSync(file, 'Local departing for {{session}} -> {{artifact}}')
+      try {
+        const autoInfo = session({ pct: () => 90, lastActive: LATER - MIN })
+        pollAt(LATER + MIN)
+        const autoReq = requests.find(r => r.includes(`Local departing for ${autoInfo.tmuxName}`))!
+        expect(autoReq).toContain('phase "complete"')
+
+        requestHandoff(info, { channelId: info.threadId, threadId: info.threadId, requester: 'the-operator' })
+        const manualReq = requests.at(-1)!
+        expect(manualReq).toBe(`Local departing for ${info.tmuxName} -> ${info.handoffArtifact}`)
+        expect(manualReq).not.toContain('phase "complete"')
+      } finally { rmSync(file) }
+    })
+
+    test('kill_and_respawn specialists still restart fresh even when their progress is complete', () => {
+      delete process.env.AUTO_HANDOFF_CACHE
+      delete process.env.AUTO_HANDOFF_FULL
+      _setHydraConfigForTesting({
+        specialists: {
+          router: { workdir: '/w', reachableBy: [], sessions: 'shared', maxSessions: 20, restricted: false, renamedFrom: [], handoffAtPct: 30, handoffProtocol: 'kill_and_respawn' },
+        },
+      } as unknown as HydraConfig)
+      const restarted: string[] = []
+      const realIO = { ...autoHandoffIO }
+      autoHandoffIO.killAndRespawn = async (i: SessionInfo) => { restarted.push(i.sessionId) }
+      try {
+        const info = session({ pct: () => 35, policy: { specialist: 'router', restricted: false, id: 'operator' }, lastActive: LATER - MIN })
+        info.progress = completeProgress()
+        pollAt(LATER)
+        expect(restarted).toEqual([info.sessionId])
+      } finally {
+        Object.assign(autoHandoffIO, realIO)
+      }
     })
   })
 })

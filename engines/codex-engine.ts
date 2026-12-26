@@ -459,8 +459,8 @@ export class CodexEngine extends EventEmitter {
     scheduling.uncertainStartAfterTurnId = conn.lastKnownTurnId ?? null
     void this.startTurn(conn.sessionId, text).then(() => {
       if (this.connections.get(conn.sessionId) !== conn || scheduling.fenced) return
-      scheduling.retryingDeferred = null
-      scheduling.startState = 'idle'
+      scheduling.retryingDeferred = null; scheduling.startState = 'idle'
+      this.emit('deferredTurnStarted', conn.sessionId, text)
       this.drainDeferredTurns(conn)
     }).catch(err => {
       if (scheduling.fenced) return // retired or dead: nothing may reclaim this input

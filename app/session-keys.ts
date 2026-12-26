@@ -4,7 +4,7 @@ import type { TmuxKeyAction } from '../engines/engine-adapter.js'
 import type { InboundMessage } from '../gateways/gateway.js'
 import { gateway } from '../infra/config.js'
 import { tmuxExitedWithStatus } from '../infra/tmux.js'
-import type { SessionInfo } from '../sessions/registry.js'
+import { ownerHoldsOf, registry, type SessionInfo } from '../sessions/registry.js'
 import type { InteractAction } from '../shared/host-protocol.js'
 import { MAX_PRESSES } from '../shared/constants.js'
 import type { KeyName, KeysRequest } from '../shared/web-api.js'
@@ -21,6 +21,13 @@ export function keysCommand(msg: InboundMessage, info: SessionInfo, raw: string)
   // Collapse multiline to single line — CC slash commands are single-line
   const text = raw.replace(/\n/g, ' ').trim()
   return text ? typeLine(msg, info, text) : undefined
+}
+
+/** A session whose `/clear` was typed has forgotten its thread's holds: its next message brings them again (bridge-transport deliverToAdapter). */
+function noteClear(info: SessionInfo | undefined, typed: string): void {
+  if (!info || !/^\/clear(?:\s|$)/.test(typed.trim()) || !ownerHoldsOf(info)?.length) return
+  info.holdsUntold = true
+  registry.debouncedPersist()
 }
 
 /** A line as `keys` reads it: all key names are pressed; other text is typed and entered, a last word naming a key pressed instead. */
@@ -50,6 +57,7 @@ async function typeLine(msg: InboundMessage, info: SessionInfo, text: string): P
       : action.mode === 'literal' && 'trailingKey' in action ? { trailingKey: action.trailingKey } : undefined
     const keyText = allKeyNames ? resolved.join(' ') : (action.mode === 'literal' ? action.text ?? text : text)
     const result = await adapter.sendKeys(info, keyText, keyOpts)
+    if (!allKeyNames) noteClear(info, keyText)
     if (result.queued) {
       void gateway.react(msg.channelId, msg.id, '⏳').catch(() => {})
       process.stderr.write(`daemon: queued keys for ${info.tmuxName}: ${text.slice(0, 100)}\n`)
