@@ -1,5 +1,6 @@
 // Files in a chat: the ones a message carries, and the ones waiting to go with the next.
 
+import { touch } from './keyboard.js'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { UploadResponse } from '../shared/web-api.js'
@@ -159,7 +160,11 @@ const IPHONE = 'image/jpeg,image/png,image/gif,image/webp,video/mp4,video/quickt
 const accept = globalThis.CSS?.supports('-webkit-touch-callout', 'none') ? IPHONE : undefined
 
 export function Attach({ add }: { add: (files: Iterable<File>) => void }) {
-  return <label class="clip"><input type="file" multiple accept={accept} aria-label="Attach files" onChange={e => { add([...e.currentTarget.files ?? []]); e.currentTarget.value = '' }} />
+  // A phone's keyboard steps between fields with its arrows: the hidden file field is left out of them, and the paperclip itself takes the
+  // Tab key in its place.
+  const finger = touch()
+  return <label class="clip" tabIndex={finger ? 0 : undefined} onKeyDown={e => { if (finger && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.currentTarget.querySelector('input')!.click() } }}><input type="file" multiple accept={accept} aria-label="Attach files" tabIndex={finger ? -1 : undefined} onChange={e => { add([...e.currentTarget.files ?? []]); e.currentTarget.value = '' }} />
+    {finger && <span class="vh">Attach files</span>}
     <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3.5v11M3.5 9h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg></label>
 }
 

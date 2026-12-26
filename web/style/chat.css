@@ -97,3 +97,8 @@
 .app .msgs{padding-left:calc(var(--_left) + 28px);padding-right:calc(var(--_right) + 28px)}
 }
 .finder{background:color-mix(in oklab,var(--surface-raised) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur))}
+/* `/` and `@`, while writing with a finger. Quiet, and as easy to hit as the buttons beside them. */
+.quick{display:none}
+@media(pointer:coarse){.send:has(textarea:focus) .quick{display:flex;margin-bottom:2px}}
+.app .send .qk{position:relative;width:28px;height:32px;padding:0;border:0;background:none;color:var(--text-muted);font:inherit;font-size:18px}
+.app .send .qk::after{content:'';position:absolute;inset:-6px 0}

@@ -23,7 +23,14 @@ export function Question({ asks, stuck, later, fix, children }: { /** Every ques
     return () => resized.disconnect()
   }, [full])
   const mark = stuck ? 'stuck' : later ? 'later' : 'you'
-  return <section ref={box} class={`ask pin${long ? ' long' : ''}${full ? ' full' : ''}`} data-s={mark} aria-label={CALLED[mark]}>
+  // With a phone's keyboard up this is one line: a tap on it puts the keyboard away and opens the whole. Its answers are hidden until then,
+  // so the same tap cannot choose one.
+  const openUp = () => {
+    if (full || !document.documentElement.hasAttribute('data-keyboard')) return
+    ;(document.activeElement as HTMLElement).blur()
+    setFull(true)
+  }
+  return <section ref={box} class={`ask pin${long ? ' long' : ''}${full ? ' full' : ''}`} data-s={mark} aria-label={CALLED[mark]} onClick={openUp}>
     <div><Eyebrow mark={mark} />{asks.map(a => <h2>{a}</h2>)}</div>
     {fix && <Restart fix={fix} />}
     {children}

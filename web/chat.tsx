@@ -4,20 +4,22 @@ import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { Go, wordsFor } from './act.js'
-import { useSuggest } from './suggest.js'
+import { Quick, useSuggest } from './suggest.js'
 import { Attach, Files, HeldFiles, takePasted, useDrop, useHeld } from './files.js'
 import { elsewhere, NO_REFS, type ChatRefs } from './chatrefs.js'
 import { Copy } from './copy.js'
 import { ForkHere } from './fork.js'
 import { chatScreen, useHydra } from './hydra.js'
+import { touch } from './keyboard.js'
 import { markdown } from './markdown.js'
 import { useNewLine } from './seen.js'
 import { atWork, isAtWork, timeline, unshown, whyStopped, type Chat, type Entry, type Outgoing } from './store.js'
 import { Work } from './work.js'
 
-/** On a phone Return is a new line and the button sends: iOS holds Shift by itself where a sentence starts, so Return would do either. */
-const touch = () => matchMedia('(pointer: coarse)').matches
-
+/** How far a finger goes down the messages before the keyboard closes. Past AT_END_PX, so a reader on the way up is not sent back to the end. */
+const DRAG_PX = 56
+/** What a tap on has its own use for, so the keyboard stays. */
+const TAPPABLE = 'a, button, summary, img, video, input, label'
 /** How far from the end still counts as reading the end. */
 export const AT_END_PX = 40
 /** How lately a message must have been sent to fade in: one read after a time away, or after the connection dropped, is older. */
@@ -220,6 +222,29 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
     return () => grown.disconnect()
   }, [])
 
+  // A tap on the messages, or a finger drawn down them, puts a phone's keyboard away. Where the finger landed while the box was being
+  // written in; null otherwise, so nothing here happens on a desk.
+  const finger = useRef<{ x: number; y: number } | null>(null)
+  const selected = () => !getSelection()?.isCollapsed
+  const putAway = {
+    // A mouse beside a touch screen is not held to where a finger once landed.
+    onPointerDown: (e: PointerEvent) => { if (e.pointerType === 'mouse') finger.current = null },
+    onTouchStart: (e: TouchEvent) => { finger.current = document.activeElement === box.current ? { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY } : null },
+    onTouchMove: (e: TouchEvent) => {
+      const from = finger.current, to = e.touches[0]!
+      if (from && to.clientY - from.y > DRAG_PX && to.clientY - from.y > Math.abs(to.clientX - from.x) && !selected()) box.current!.blur()
+    },
+    // Ahead of the browser's own move of the focus, which would close the keyboard on a link too.
+    onMouseDown: (e: MouseEvent) => { if (finger.current && (e.target as Element).closest(TAPPABLE)) e.preventDefault() },
+    onClickCapture: (e: MouseEvent) => {
+      if (!finger.current || (e.target as Element).closest(TAPPABLE) || selected()) return
+      finger.current = null
+      box.current!.blur()
+      // The tap has done its one thing: it does not also open the message's time.
+      e.stopPropagation()
+    },
+  }
+
   const { held, unready, add, drop, clear } = useHeld(thread)
   const dropped = useDrop(add)
   const submit = () => {
@@ -231,7 +256,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   }
 
   return <div class={`chat${solo ? ' solo' : ''}${dropped.over ? ' dropping' : ''}`} {...dropped.on}>
-    <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0}
+    <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0} {...putAway}
       // A picture's width is known only once it loads, and what stood beside it can then move below.
       onLoadCapture={follow}
       // A fold that opens smoothly has its height only now.
@@ -272,9 +297,11 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
     {suggest.list}
     <div class="send">
       <Attach add={add} />
-      <textarea ref={box} rows={1} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
+      <Quick draft={draft} setDraft={setDraft} box={box} />
+      <textarea ref={box} rows={1} enterkeyhint="enter" autocapitalize="sentences" onFocus={fit} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
         onInput={e => setDraft(e.currentTarget.value)}
         onPaste={e => takePasted(e, add)}
+        // On a phone Return is a new line and the button sends: iOS holds Shift by itself where a sentence starts, so Return would do either.
         onKeyDown={e => { if (!suggest.key(e) && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch()) { e.preventDefault(); submit() } }} />
       <Go arrow label="Send" ready={!!draft.trim() || held.length > 0} busy={unready} run={submit} />
     </div>
