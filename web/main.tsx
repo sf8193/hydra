@@ -94,7 +94,7 @@ function Page() {
   // The icon's count, as each alert set it, made true again whenever a board is read here.
   // Not from kept boards alone: their counts are older than the one the last alert set.
   useEffect(() => { if (Object.values(facts).some(f => f.readAt)) void (navigator as { setAppBadge?: (n: number) => Promise<void> }).setAppBadge?.(total)?.catch(() => {}) }, [facts])
-  const choice = <Switch hydras={hydras.filter(h => h.home || facts[h.name]?.known)} facts={facts} current={current} />
+  const choice = <Switch hydras={hydras.filter(h => h.home || h === current || facts[h.name]?.known)} facts={facts} current={current} />
   return <>{hydras.map(h => <HydraProvider key={h.name} value={h}><Alone name={h.name} shown={h === current} choice={choice}
     // What it could not draw was kept first, and would break it again once hydra is fixed.
     broke={() => { forget(h); setFacts(all => ({ ...all, [h.name]: { asks: 0, lost: false, known: true } })) }}>
@@ -161,10 +161,13 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     if (hydra.home) location.reload()
     else { forget(hydra); setRefused(true) }
   }
+  const front = useRef(shown)
+  front.current = shown
+  const said = (path: string) => front.current ? path : `${path}?behind`
   const boardReads = useRef(0)
   const loadBoard = () => {
     const read = ++boardReads.current
-    return call<BoardResponse>('/api/board').then(
+    return call<BoardResponse>(said('/api/board')).then(
       res => {
         if (boardReads.current !== read) return
         if (hydra.home) void loadNewer(res.page)
@@ -223,13 +226,10 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     return () => document.removeEventListener('keydown', escape)
   }, [covers, over])
 
-  const front = useRef(shown)
-  front.current = shown
   /** Says the app is on screen, and whether with this hydra: one that shows another still wants alerts from this. */
   const sayHere = useRef(() => {})
   useEffect(() => {
     let source: EventSource | undefined, retry: ReturnType<typeof setTimeout> | undefined
-    const said = (path: string) => front.current ? path : `${path}?behind`
     // A phone that drops off the network leaves its stream looking open, and would be taken to be showing the app.
     sayHere.current = () => {
       if (document.hidden) return
@@ -374,7 +374,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   const asks = owed.length
   const otherKey = useAlertsFrom(hydra, alerts.subscribed, alerts.key, elsewhere, fresh && !lost)
   const away = useAway(hydra, shown)
-  useEffect(() => report({ asks, lost, known: !!data || boardFailed, readAt: fresh ? readAt : undefined, ...(refused && { refused }) }), [data, lost, boardFailed, refused])
+  useEffect(() => report({ asks, lost, known: !!data || boardFailed || lost, readAt: fresh ? readAt : undefined, ...(refused && { refused }) }), [data, lost, boardFailed, refused])
   const chatFor = (w: Waiting) => { const id = threadOf(w.id); return id ? () => openThread(id) : undefined }
 
   const restart = (w: Waiting): Fix | undefined => {

@@ -187,7 +187,7 @@ test('a refused device gets the page that clears what it keeps; an unread machin
   expect(await page([PHONE], async () => undefined)).toEqual([503, false])
 })
 
-// Guards: a question of the hydra behind the one on screen being called told though nobody saw it, and a page no longer listed still reading.
+// Guards: a question seen on screen alerting after all, one of the hydra behind the one on screen being called told though nobody saw it, and a page no longer listed still reading.
 test('an open app that shows another hydra is still alerted by this one, and its stream ends once its page is off the list', async () => {
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
   const file = join(mkdtempSync(join(tmpdir(), 'alerts-')), 'push.json'), real = globalThis.fetch
@@ -215,6 +215,13 @@ test('an open app that shows another hydra is still alerted by this one, and its
       return pushes
     }
     expect(await asked('Ship it?')).toBe(0)
+    // Read there, and the app put away before it says again that it is on screen.
+    setSystemTime(new Date(Date.now() + 1000))
+    await ask('/api/board')
+    setSystemTime(new Date(Date.now() + 46_000))
+    await web.publishHomeTab()
+    await Bun.sleep(20)
+    expect(pushes).toBe(0)
     // The switch is used: the app stays on screen, with this hydra behind.
     await ask('/api/here?behind')
     expect(await asked('And this?')).toBe(1)

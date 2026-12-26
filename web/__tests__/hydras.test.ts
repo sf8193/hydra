@@ -21,6 +21,7 @@ test('a full storage gives up kept chats for a message, and never one hydra\'s f
   expect([...one.has.keys()]).toEqual([home.key('outbox'), work.key('outbox')])
   const two = full(home.key('off.chats'), home.key('outbox'))
   keep(work.key('off.chats'), 1, two.store)
+  keep(work.key('off.board'), 1, two.store)
   expect([...two.has.keys()]).toEqual([home.key('off.chats'), home.key('outbox')])
 })
 
@@ -150,8 +151,15 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
   test('a hydra that stops answering is marked offline while its stream stays open, and comes back', async () => {
     // The page's 20 s and 10 s, in a twentieth of the time.
     const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `const every = setInterval; window.setInterval = (f, ms) => every(f, ms === 20000 ? 1000 : ms); const limit = AbortSignal.timeout; AbortSignal.timeout = ms => limit.call(AbortSignal, ms === 10000 ? 500 : ms)` })
-    await open('#/home')
-    await until(`${choice}.includes('Work') && !${choice}.includes('Offline')`)
+    // Asleep since before this page first asked, with nothing kept of it: listed all the same, and its screen has a way out.
+    work.sleep()
+    await js(`localStorage.clear()`)
+    await open('#/at/Work/home')
+    expect(await js(choice)).toContain('Home')
+    await js(`location.hash = '#/home'`)
+    await until(`/Work.*Offline/.test(${choice})`)
+    work.wake()
+    await until(`!${choice}.includes('Offline')`)
     work.sleep()
     await until(`/Work.*Offline/.test(${choice}) && !/Home.*Offline.*Work/.test(${choice})`)
     work.wake()

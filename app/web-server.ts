@@ -190,7 +190,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const streams = new Set<ReadableStreamDefaultController<string>>()
   /** The device each stream goes to. A page holds one only while it is on screen (web/main.tsx). */
   const deviceOf = new WeakMap<ReadableStreamDefaultController<string>, string>()
-  /** When each device last said the app is on screen, ms; and those that said since that another hydra is the one shown there. */
+  /** When each device last asked for anything with this hydra on its screen, ms; and those that show another hydra. */
   const heard = new Map<string, number>(), behind = new Set<string>()
   /** For a stream from another device: whether it may still be told anything. */
   const stillAllowed = new WeakMap<ReadableStreamDefaultController<string>, () => boolean>()
@@ -273,11 +273,11 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     const why = stranger ?? crossSite(req, from)
     // `off`: this device may no longer come in, and the page clears what it kept.
     if (why) return Response.json({ error: why, ...(stranger && door && { off: true }) }, { status: 403 })
-    // Only these two are the page saying it is there: it reads the board and chats behind another hydra's screen too.
-    if (door && (route === 'GET /api/here' || route === 'GET /api/events')) {
+    if (door) {
       const device = req.headers.get('x-forwarded-for')!
       if (new URL(req.url).searchParams.has('behind')) behind.add(device)
-      else { behind.delete(device); heard.set(device, nowMs()) }
+      else if (route === 'GET /api/here' || route === 'GET /api/events') behind.delete(device)
+      if (!behind.has(device)) heard.set(device, nowMs())
     }
     if (route === 'GET /api/here') return Response.json({})
     // Only a file may be larger; a body that does not say its size is not read.

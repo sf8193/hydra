@@ -117,7 +117,7 @@ export type AlertDeps = {
   pages: () => readonly string[]
   /** The app is on screen there: its own page shows the question, so an alert would only say it twice. */
   onScreen: (device: string) => boolean
-  /** When the device last said the app is on screen, ms. */
+  /** When the device last asked for anything with this hydra on its screen, ms. */
   lastHeard: (device: string) => number
   fetch?: typeof fetch
   now?: () => number

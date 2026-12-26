@@ -17,7 +17,8 @@ const isChats = (key: string) => COPIES.test(key) && key.endsWith('.chats')
 export function keep(key: Key, value: unknown, store: () => Storage): void {
   const write = () => store().setItem(key, JSON.stringify(value))
   // Full: the kept chats are only a copy, and what is written now may be a message nothing else has. One hydra's copy never costs another's.
-  const makeRoom = () => { for (const k of Object.keys(store())) if (isChats(k) && (k === key || !isChats(key))) store().removeItem(k) }
+  const own = COPIES.exec(key)?.[0] ?? ''
+  const makeRoom = () => { for (const k of Object.keys(store())) if (isChats(k) && k.startsWith(own)) store().removeItem(k) }
   try { write() } catch { try { makeRoom(); write() } catch {} }
 }
 
