@@ -141,8 +141,9 @@ describe('a decision card on the Slack tab', () => {
   const wire = (id: string) => transport.set(id, { sessionId: id, buf: '', socket: { write: () => true, end() {}, destroyed: false } } as never)
   // Guards: the docs saying the Slack tab shows no cards: with [home.slack] set it is built from the board, so a card shows, past the tab's 60-row cap too.
   test('with [home.slack] set, a card on a session past the tab\'s row cap (60 sessions with no bridge rank first) is in On you; off, it is nowhere', async () => {
+    const base = Date.now()
     for (const [i, id] of ids.entries()) {
-      registry.set(id, { sessionId: id, tmuxName: `htc${i}`, threadId: `${id}-thread`, topic: 't', createdAt: Date.now(), lastActive: Date.now() - i, listening: false, engine: 'claude', sessionType: 'thread_owner',
+      registry.set(id, { sessionId: id, tmuxName: `htc${i}`, threadId: `${id}-thread`, topic: 't', createdAt: base, lastActive: base - i, listening: false, engine: 'claude', sessionType: 'thread_owner',
         adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }) } as never)
       if (id === 'htc-69') wire(id)
     }
