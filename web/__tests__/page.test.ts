@@ -233,7 +233,7 @@ test('puts work after the message that began it, and says how long', () => {
 // copy is not exactly its code.
 test('links only what is surely meant, and keeps a code block exact', () => {
   const pr = (repo: string) => ({ url: `https://github.com/o/${repo}/pull/7`, number: '7', check: 'success' as const })
-  const refs = (prs: ReturnType<typeof pr>[]) => ({ key: 'k', prs, chats: new Map([['reef', '#/s/web-reef']]) })
+  const refs = (prs: ReturnType<typeof pr>[]) => ({ key: 'k', prs, numbers: true, chats: new Map([['reef', '#/s/web-reef']]) })
   const drawn = (text: string, prs = [pr('a')]) => elements(markdown(text, refs(prs)))
   expect(drawn('see #7')).toEqual(['p', 'a https://github.com/o/a/pull/7', 'span'])
   expect(drawn('see #7', [pr('a'), pr('b')])).toEqual(['p'])
@@ -259,6 +259,10 @@ test('reads fences as they are written, and keys a message by what it links to, 
   const copied = (source: string) => (markdown(source) as VNode<any>[]).filter(n => n.props.class === 'card-code').map(n => n.props.children[0].props.children[1].props.text)
   expect(copied('````\n```js\nx\n```\n````')).toEqual(['```js\nx\n```'])
   expect(copied('```ls -la``` lists them\nnext')).toEqual([])
+  expect(copied('```\n```js\nx\n```')).toEqual(['```js\nx'])
+  expect(copied('- run:\n  ```\n  git log #7\n    deeper\n  ```')).toEqual(['git log #7\n  deeper'])
+  // Two items at one indent are side by side, whatever came before.
+  expect(JSON.stringify(markdown('- a\n    - b\n  - c\n  - d'), ['type', 'props', 'children'])).not.toContain('"c",{"type":"ul"')
   const chats = [['a', '#/s/a'], ['b', '#/s/b']] as [string, string][]
   expect(chatRefs(undefined, new Map(chats)).key).toBe(chatRefs(undefined, new Map(chats.toReversed())).key)
 })

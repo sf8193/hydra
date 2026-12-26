@@ -1,5 +1,5 @@
 /* How a message reads. Looks only, over page.css: every colour, font and corner is the theme's. */
-.tx{line-height:1.65}
+.m .tx{line-height:1.65}
 .tx p{white-space:pre-line}.tx ul,.tx ol{margin:0;padding-left:22px}
 .tx>*+*{margin-top:12px!important}
 .tx h3,.tx h4,.tx h5{margin:0;line-height:1.3;font-weight:var(--weight-strong);letter-spacing:-.011em}
@@ -23,3 +23,4 @@
 .tx .chip:hover{border-color:var(--border-control)}
 .tx .chip .state{margin-left:7px;white-space:nowrap;color:var(--text-muted);font-weight:var(--weight-regular)}.tx .chip .state.bad{color:var(--status-stuck-text);background:var(--status-stuck-fill);border-radius:calc(var(--radius)*.5);padding:0 5px}
 .tx a.who-link{text-decoration:none}.tx a.who-link code{color:var(--link);font-weight:var(--weight-strong)}.tx a.who-link:hover code{text-decoration:underline}
+@media(max-width:800px){.app .tx .cardhead .copy{width:44px;height:44px}}
