@@ -20,34 +20,43 @@ export const agyStateFile = (sessionId: string): string => join(agyStateDir(), `
 export type AgyState = { conversationId: string; transcriptPath: string; live: 'working' | 'idle'; backgroundWork: boolean; /** The Stop hook's `error`, when the turn ended on one. */ error?: string; /** When the turn ended, ms: only on 'idle'. */ endedAt?: number }
 type Step = { type?: string; status?: string; created_at?: string; content?: string; tool_calls?: unknown[]; input_tokens?: number; cache_read_tokens?: number; output_tokens?: number }
 
-/** The hook's record for a session; null before agy has sent its first event. */
+/** The hook's record for a session, read as idle once Escape has ended the turn; null before agy has sent its first event. */
 export function agyState(sessionId: string): AgyState | null {
   try {
     const file = agyStateFile(sessionId)
     const said = JSON.parse(readFileSync(file, 'utf8')) as AgyState, saidAt = statSync(file).mtimeMs
     if (said.live === 'idle') return { ...said, endedAt: saidAt }
     const at = interruptedAt(said.transcriptPath, saidAt)
-    return at === undefined ? said : { ...said, live: 'idle', endedAt: at, backgroundWork: taskRunning(tailSteps(said.transcriptPath)) }
+    return at === undefined ? said : { ...said, live: 'idle', endedAt: at, backgroundWork: taskRunning(tailSteps(said.transcriptPath, 4 * TAIL_BYTES)) }
   } catch { return null }
 }
 
 /** Escape ends a turn and agy runs no hook for it: only its transcript says so, ending in a CANCELED step written after the last hook. */
 function interruptedAt(path: string, saidAt: number): number | undefined {
-  if (tailSteps(path).at(-1)?.status !== 'CANCELED') return undefined
+  // A background task can report after the Escape, so its messages are looked past.
+  if (tailSteps(path).findLast(s => s.type !== 'SYSTEM_MESSAGE')?.status !== 'CANCELED') return undefined
   const at = statSync(path).mtimeMs
   return at > saidAt ? at : undefined   // an older one: the model has been called again since, so the turn goes on
 }
 
 /**
- * Is a command agy moved to the background still unannounced? Only a stop says so, and Escape brings none. The step that started it stays RUNNING
- * for good. A SYSTEM_MESSAGE ends it: the task's "finished" or "was canceled" (its "still running" reminders are not one), or agy's word that a
- * restart stopped them all. A task started further back than the tail is not seen.
+ * Is a background command or subagent still unannounced? Only a stop says so, and Escape brings none. A SYSTEM_MESSAGE ends one: the command's
+ * "finished" or "was canceled" (its "still running" reminders are not one), the subagent's own message, or agy's word that a restart stopped them
+ * all. One started further back than the tail is not seen.
  */
 function taskRunning(steps: Step[]): boolean {
   return steps.some((s, i) => {
-    const task = s.status === 'RUNNING' && /background task with task id: \S*?(task-\d+)/.exec(s.content ?? '')?.[1]
-    return !!task && !steps.slice(i + 1).some(later => later.type === 'SYSTEM_MESSAGE' && new RegExp(`/${task}" (finished|was canceled)|background tasks have been stopped due to server restart`).test(later.content ?? ''))
+    const end = endOf(s)
+    return !!end && !steps.slice(i + 1).some(later => later.type === 'SYSTEM_MESSAGE' && new RegExp(`${end}|background tasks have been stopped due to server restart`).test(later.content ?? ''))
   })
+}
+
+/** For a step that started background work, what the message ending it says. */
+function endOf({ status, content = '' }: Step): string | undefined {
+  const task = status === 'RUNNING' && /background task with task id: \S*?(task-\d+)/.exec(content)?.[1]
+  if (task) return `/${task}" (finished|was canceled)`
+  const subagent = /^Created At: [^\n]*\nCompleted At: [^\n]*\nCreated the following subagent:\s*\{\s*"conversationId":\s*"([\w-]+)"/.exec(content)?.[1]
+  return subagent && `sender=${subagent}(?![\\w/-])`
 }
 
 // Only the tail is read (a cut first line, or one agy is still writing, is skipped). The hook names agy's full transcript, where a tool's whole output is a line:

@@ -18,7 +18,6 @@ export function Interrupt({ thread, session, name, reread }: { thread: string; s
   // An engine can take a moment to say its turn ended, and tells nobody when it does.
   useEffect(() => {
     if (state !== 'stopping') return
-    reread()
     const again = setInterval(reread, 1000), back = setTimeout(() => setState('ready'), STOPPING_MS)
     return () => { clearInterval(again); clearTimeout(back) }
   }, [state])

@@ -360,6 +360,8 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await until(`${button}.textContent.includes('Interrupt') && !${button}.disabled`)
     await click('.interrupt button')
     await until(`${button}.disabled`)
+    await Bun.sleep(1_500)   // the turn outlasts the first reads
+    expect(await js(`[${button}.textContent.includes('Stopping'), ${button}.getAttribute('aria-label').startsWith('Stopping')]`)).toEqual([true, true])
     await make('turnover')
     await until(`!${button}`)
     await make('turnover')

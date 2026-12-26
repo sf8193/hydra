@@ -344,6 +344,17 @@ test('a turn Escape ended reads as idle from agy\'s transcript, and is no answer
   steps(started, canceled)
   expect(engine.turn(t, 0)).toMatchObject({ live: 'idle', backgroundWork: true })
   const said = (content: string) => ({ type: 'SYSTEM_MESSAGE', content })
+  // Guards: a task reporting after the Escape read as the turn going on.
+  steps(started, canceled, said('Task id "c/task-4" finished with result:'))
+  expect(engine.turn(t, 0).live).toBe('idle')
+  const launched = { type: 'GENERIC', status: 'DONE', content: 'Created At: a\nCompleted At: b\nCreated the following subagent:\n{\n  "conversationId":  "sub-1"\n}' }
+  steps(launched, canceled)
+  expect(engine.turn(t, 0).backgroundWork).toBe(true)
+  steps(launched, said('sender=sub-1 priority=high content=done'), canceled)
+  expect(engine.turn(t, 0).backgroundWork).toBeUndefined()
+  // An older restart line, a start step itself and a tool's output end nothing.
+  steps(said('background tasks have been stopped due to server restart'), started, { type: 'GENERIC', content: 'Task id "c/task-4" finished' }, canceled)
+  expect(engine.turn(t, 0).backgroundWork).toBe(true)
   steps(started, said('sender=c/task-4 content=Background command is still running after 90s'), said('Task id "c/task-40" finished with result:'), canceled)
   expect(engine.turn(t, 0).backgroundWork).toBe(true)
   for (const end of ['Task id "c/task-4" finished with result:', 'Task id "c/task-4" was canceled with result:', 'sender=system [Notice] All your background tasks have been stopped due to server restart.']) {

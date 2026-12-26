@@ -189,7 +189,8 @@ export class AgyEngine implements EngineAdapter {
   interrupt(info: SessionInfo): Promise<void> { return this.claude.interrupt(info) }
 
   // agy's own record (agy-session.ts): the turn is over when agy has stopped with nothing running and its transcript ends in an answer to a message from at or
-  // after sinceMs; that answer's text is what the reply guard relays. `live` is agy's hook's word: working from a model call until a stop.
+  // after sinceMs; that answer's text is what the reply guard relays. `live` is agy's hook's word, working from a model call until a stop, or idle once
+  // Escape has ended the turn (agy-session.ts).
   turn(info: SessionInfo, sinceMs: number): Turn {
     const { complete, text } = agyTurn(info.sessionId, sinceMs)
     const state = agyState(info.sessionId)
