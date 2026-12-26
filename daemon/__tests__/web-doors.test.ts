@@ -129,7 +129,7 @@ test('an open event stream is closed at the next event once its device leaves th
   expect((await reader.read()).done).toBe(true)
 })
 
-// Guards: this Mac (any agent on it) choosing where the operator's alerts go. The phone's own address comes only through the remote door.
+// Guards: this Mac's page registering for alerts by accident: the phone's address is the request's. A process here can still forge one, as above.
 test('alerts are turned on through the remote door only', async () => {
   const { ask } = serve()
   expect(await ask('local', '/api/push', {}, true)).toBe(403)

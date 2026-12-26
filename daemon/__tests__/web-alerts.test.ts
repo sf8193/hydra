@@ -1,7 +1,7 @@
 // Alerts to the operator's phone: what is said and when, who is sent to, and the bytes Apple gets.
 import { expect, jest, test } from 'bun:test'
 import { createECDH } from 'crypto'
-import { mkdtempSync, rmSync } from 'fs'
+import { mkdtempSync, rmSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { decide, phoneFrom, startAlerts, type Told } from '../../app/web-alerts.js'
@@ -34,8 +34,8 @@ test('a question alerts once it has stood ten seconds: not again, not after a re
 
 // The two minutes: after a restart a stuck dialog is off the board until it has been probed twice.
 test('the same words are new after ten minutes away, not sooner', () => {
-  const back = (away: number) => said([waits('Plan mode')], decide([], { 's1\nPlan mode': { since: 0, told: true } }, 0).told, away + 10_000)
-  const again = (away: number) => said([waits('Plan mode')], decide([waits('Plan mode')], decide([], { 's1\nPlan mode': { since: 0, told: true } }, 0).told, away).told, away + 10_000)
+  const back = (away: number) => said([waits('Plan mode')], decide([], { 's1\nPlan mode\n0': { since: 0, told: true } }, 0).told, away + 10_000)
+  const again = (away: number) => said([waits('Plan mode')], decide([waits('Plan mode')], decide([], { 's1\nPlan mode\n0': { since: 0, told: true } }, 0).told, away).told, away + 10_000)
   expect([back(120_000), again(120_000), again(599_000), again(600_000)]).toEqual([[], [], [], ['Plan mode']])
 })
 
@@ -45,30 +45,31 @@ test('only Apple\'s push service is taken as an address', () => {
   const keys = { p256dh: ecdh.getPublicKey().toString('base64url'), auth: Buffer.alloc(16).toString('base64url') }
   const taken = (endpoint: string) => typeof phoneFrom({ endpoint, keys }) !== 'string'
   expect(taken('https://web.push.apple.com/abc')).toBe(true)
-  for (const bad of ['http://web.push.apple.com/a', 'https://push.apple.com.evil.example/a', 'https://evilpush.apple.com/a', 'https://127.0.0.1/a', 'https://web.push.apple.com:8443/a']) expect([bad, taken(bad)]).toEqual([bad, false])
+  for (const bad of ['http://web.push.apple.com/a', 'https://push.apple.com.evil.example/a', 'https://evilpush.apple.com/a', 'https://127.0.0.1/a', 'https://web.push.apple.com:8443/a', 'https://me@web.push.apple.com/a']) expect([bad, taken(bad)]).toEqual([bad, false])
 })
 
 /** A phone subscribed to alerts, then a question that has stood long enough, sent into `answers`. */
-async function rig(answers: number[]) {
+async function rig(answers: number[], ...waitingAlready: string[]) {
   const dir = mkdtempSync(join(tmpdir(), 'alerts-'))
   const ecdh = createECDH('prime256v1')
   ecdh.generateKeys()
-  const posts: string[] = []
-  let clock = 0, devices = ['100.0.0.1'], asks: string[] = []
+  const posts: string[] = [], sent: { redirect?: string; topic: string }[] = []
+  let clock = 0, devices = ['100.0.0.1'], asks = waitingAlready
   const board = async () => ({ starting: [], crashed: [], board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: { needs: asks.map(text => ({ text, since: 0 })) } } }) as unknown as BoardResponse
   const start = () => startAlerts({ file: join(dir, 'push.json'), board, devices: () => devices, machine: async () => 'box.ts.net', now: () => clock,
-    fetch: (async (url: string) => { posts.push(url); return new Response('', { status: answers.shift() ?? 201 }) }) as unknown as typeof fetch })
+    fetch: (async (url: string, init: RequestInit) => { posts.push(url); sent.push({ redirect: init.redirect, topic: (init.headers as Record<string, string>).Topic! }); return new Response('', { status: answers.shift() ?? 201 }) }) as unknown as typeof fetch })
   let alerts = start()
   const subscribe = (name: string, device: string) => alerts.subscribe({ endpoint: `https://web.push.apple.com/${name}`, keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: Buffer.alloc(16).toString('base64url') } }, device)
   subscribe('a', '100.0.0.1')
   await alerts.look()
   return {
     join: subscribe,
-    posts,
+    posts, sent,
+    file: join(dir, 'push.json'),
     restart: async () => { alerts.stop(); alerts = start(); await alerts.look() },
     /** Time passes, and nobody asks it to look. */
     wait: async (ms: number) => { clock += ms; jest.advanceTimersByTime(ms); await new Promise(done => setImmediate(done)) },
-    ask: async (text: string) => { asks = [text]; await alerts.look() },
+    ask: async (...texts: string[]) => { asks = texts; await alerts.look() },
     later: async (ms: number) => { clock += ms; await alerts.look() },
     unlist: () => { devices = [] },
     done: () => { alerts.stop(); rmSync(dir, { recursive: true }) },
@@ -132,4 +133,23 @@ test('it looks again by itself when a question has stood long enough', async () 
     expect(posts).toHaveLength(1)
     done()
   } finally { jest.useRealTimers() }
+})
+
+test('what already waits when the first phone joins stays quiet, and the file is the operator\'s only', async () => {
+  const { posts, later, file, done } = await rig([], 'already waiting')
+  await later(10_000)
+  expect(posts).toEqual([])
+  expect(statSync(file).mode & 0o777).toBe(0o600)
+  done()
+})
+
+test('a later question never replaces an undelivered one, two worded alike are both said, and no redirect is followed', async () => {
+  const { sent, ask, later, done } = await rig([])
+  await ask('review')
+  await later(10_000)
+  await ask('review', 'review')
+  await later(10_000)
+  expect(sent.map(s => s.redirect)).toEqual(['manual', 'manual'])
+  expect(sent[0]!.topic).not.toBe(sent[1]!.topic)
+  done()
 })

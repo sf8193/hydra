@@ -5,7 +5,7 @@ import { call } from './call.js'
 import { useStored } from './stored.js'
 
 /** Only the Home Screen app on a phone: a browser tab there cannot be alerted, and the desk is not offered it. */
-const onPhone = () => matchMedia('(display-mode: standalone)').matches && matchMedia('(max-width:800px)').matches
+const onPhone = () => matchMedia('(display-mode: standalone)').matches && Math.min(screen.width, screen.height) <= 500
 
 type Push = { getSubscription(): Promise<PushSubscription | null>; subscribe(options: { userVisibleOnly: true; applicationServerKey: Uint8Array }): Promise<PushSubscription> }
 /** Without a service worker: iOS 18.4 and later only. */
@@ -35,8 +35,15 @@ export function useAlerts() {
       const push = pushOf()
       if (!push) return setState('old')
       const { key } = await call<{ key: string }>('/api/push')
-      setKey(Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)))
-      const sub = await push.getSubscription()
+      const ours = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
+      setKey(ours)
+      let sub = await push.getSubscription()
+      // One made under another key (hydra's state was lost or changed) can never be sent to.
+      const theirs = sub?.options?.applicationServerKey
+      if (theirs && new Uint8Array(theirs).join() !== ours.join()) {
+        await sub!.unsubscribe()
+        sub = null
+      }
       if (sub) await keep(sub)
       else setState(globalThis.Notification?.permission === 'denied' ? 'denied' : 'ask')
     }

@@ -22,6 +22,10 @@ const TTL_S = 24 * 3600
 const CONTENT_TYPE = 'application/notification+json'
 /** Where a tap on the alert goes: the question screen. */
 const navigateTo = (machine: string) => `https://${machine}/#/turn`
+/** What marks a message iOS shows by itself (declarative Web Push). */
+const DECLARATIVE = 8030
+/** The most characters Apple takes in a Topic. */
+const TOPIC_MAX = 32
 /** In characters; with these the message stays well under Apple's 4 KB. */
 const TITLE_MAX = 80, BODY_MAX = 300
 
@@ -35,8 +39,9 @@ export function decide(list: readonly Waiting[], was: Told, now: number): { send
   const told: Told = {}, send: Alert[] = [], wake: number[] = []
   for (const w of list) {
     const due: { key: string; ask: string }[] = []
-    for (const ask of w.asks) {
-      const key = `${w.id}\n${ask}`, old = was[key]
+    for (const [i, ask] of w.asks.entries()) {
+      // Two items worded alike are two questions, told apart by which of them this is.
+      const key = `${w.id}\n${ask}\n${w.asks.slice(0, i).filter(a => a === ask).length}`, old = was[key]
       const { gone, ...seen }: Seen = old && !(old.gone !== undefined && now - old.gone >= FORGET_MS) ? old : { since: now }
       told[key] = seen
       if (seen.told) continue
@@ -44,7 +49,7 @@ export function decide(list: readonly Waiting[], was: Told, now: number): { send
       if (now >= at) due.push({ key, ask })
       else wake.push(at)
     }
-    if (due.length) send.push({ id: w.id, title: w.name, body: due.length > 1 ? `${due[0]!.ask} (+${due.length - 1} more)` : due[0]!.ask, keys: due.map(d => d.key) })
+    if (due.length) send.push({ id: w.id, title: w.name, body: due.map(d => d.ask).join(' · '), keys: due.map(d => d.key) })
   }
   // One that was never told and has gone is nothing to remember.
   for (const [key, s] of Object.entries(was)) {
@@ -111,6 +116,7 @@ export function startAlerts({ file, board, devices, machine, fetch: post = fetch
       })
       if (res.ok) return 'sent'
       if (res.status === 404 || res.status === 410) {
+        log(`forgot the phone at ${phone.device}: the push service answered ${res.status}`)
         state.phones = state.phones.filter(p => p.endpoint !== phone.endpoint)
         return 'dropped'
       }
@@ -134,8 +140,9 @@ export function startAlerts({ file, board, devices, machine, fetch: post = fetch
     const name = await machine()
     const wakes = [wakeAt]
     await Promise.all(send.map(async alert => {
-      const message = name && JSON.stringify({ web_push: 8030, notification: { title: firstChars(alert.title, TITLE_MAX), body: firstChars(alert.body, BODY_MAX), navigate: navigateTo(name), app_badge: String(list.length) } })
-      const topic = createHash('sha256').update(alert.id).digest('base64url').slice(0, 32)
+      const message = name && JSON.stringify({ web_push: DECLARATIVE, notification: { title: firstChars(alert.title, TITLE_MAX), body: firstChars(alert.body, BODY_MAX), navigate: navigateTo(name), app_badge: String(list.length) } })
+      // Apple replaces an undelivered message of the same topic, so only the same questions share one.
+      const topic = createHash('sha256').update(alert.keys.join('\n')).digest('base64url').slice(0, TOPIC_MAX)
       const results = message ? await Promise.all(listed().map(p => push(p, message, topic))) : ['again' as const]
       // Once any phone has it, a second try would alert that one twice.
       const retry = !results.includes('sent') && results.includes('again')
@@ -164,8 +171,13 @@ export function startAlerts({ file, board, devices, machine, fetch: post = fetch
       do {
         again = false
         const quiet = quietNext
-        quietNext = false
-        try { wakeAt = await read(quiet) } catch (err) { log(`could not look: ${err instanceof Error ? err.stack : err}`) }
+        try {
+          wakeAt = await read(quiet)
+          if (quiet) quietNext = false
+        } catch (err) {
+          log(`could not look: ${err instanceof Error ? err.stack : err}`)
+          wakeAt = now() + RETRY_MS
+        }
       } while (again && !stopped)
       clearTimeout(timer)
       if (wakeAt !== undefined && !stopped) timer = setTimeout(() => void look(), Math.max(0, wakeAt - now()))
@@ -182,7 +194,7 @@ export function startAlerts({ file, board, devices, machine, fetch: post = fetch
       const phone = phoneFrom(body)
       if (typeof phone === 'string') return phone
       if (!listed().length) quietNext = true
-      state.phones = [...state.phones.filter(p => p.endpoint !== phone.endpoint), { ...phone, device }]
+      state.phones = [...state.phones.filter(p => p.endpoint !== phone.endpoint && p.device !== device), { ...phone, device }]
       save()
       void look()
       return undefined
