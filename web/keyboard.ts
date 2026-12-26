@@ -4,6 +4,9 @@
 /** A finger is what types: on a phone or a tablet. */
 export const touch = () => matchMedia('(pointer: coarse)').matches
 
+/** An iPhone or iPad, whatever the browser. */
+export const ios = () => !!globalThis.CSS?.supports('-webkit-touch-callout', 'none')
+
 /** How much height must go for it to be a keyboard and not the browser's own bars. */
 const KEYBOARD_PX = 120
 

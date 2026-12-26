@@ -154,6 +154,95 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
     await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
   }, 20_000)
 
+  // Guards: Android, where push is the service worker's and not the window's, being told its alerts need an iPhone.
+  test('a phone whose push is the service worker\'s turns alerts on', async () => {
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
+      const real = matchMedia; window.matchMedia = q => q.includes('standalone') ? { matches: true } : real(q)
+      Object.defineProperty(screen, 'width', { value: 390 })
+      PushManager.prototype.getSubscription = async () => null
+      PushManager.prototype.subscribe = async ({ applicationServerKey }) => ({ unsubscribe: async () => { window.unsubscribed = true }, toJSON: () => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/' + applicationServerKey.join('-') }) })` })
+    await open('#/home')
+    await until(`!!document.querySelector('.alerts .pri')`)
+    await js(`document.querySelector('.alerts .pri').click()`)
+    await until(`!document.querySelector('.alerts')`)
+    expect(home.subscribed.at(-1)?.endpoint).toBe(`https://fcm.googleapis.com/fcm/send/${[...Buffer.from('BAEC', 'base64url')].join('-')}`)
+    // Blocked in the phone's settings while the app stays open: it is not said to be on any more.
+    const onOff = `[...document.querySelectorAll('section')].find(s => s.innerText.includes('Alerts on this phone'))?.querySelector('.line2 span')?.textContent`
+    await js(`location.hash = '#/settings'`)
+    await until(`${onOff} === 'On'`)
+    await js(`document.dispatchEvent(new Event('visibilitychange'))`)
+    await until(`${onOff} === 'Off'`)
+    // One whose push service hydra does not send to is told so, and not that it is on.
+    await open('#/home')
+    await until(`!!document.querySelector('.alerts .pri')`)
+    await js(`(real => { window.fetch = (url, init) => init?.method === 'POST' && url.endsWith('/api/push') ? Promise.resolve(Response.json({ error: 'not taken' }, { status: window.answer })) : real(url, init) })(fetch); window.answer = 403`)
+    const line = `document.querySelector('.alerts')?.textContent ?? ''`
+    await js(`document.querySelector('.alerts .pri').click()`)
+    await until(`(${line}).includes('Try again')`)
+    expect(await js(`window.unsubscribed`)).toBeUndefined()
+    await js(`window.answer = 400; document.querySelector('.alerts .pri').click()`)
+    await until(`window.unsubscribed && (${line}).includes('Alerts need Chrome on Android')`)
+    await js(`location.hash = '#/settings'`)
+    await until(`${onOff} === 'Off'`)
+    await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+  }, 20_000)
+
+  // Guards: an iPhone from before 18.4, which has the service worker's push too, being offered what was never tried there.
+  test('an older iPhone is told what alerts need', async () => {
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
+      const real = matchMedia; window.matchMedia = q => q.includes('standalone') ? { matches: true } : real(q)
+      Object.defineProperty(screen, 'width', { value: 390 })
+      CSS.supports = name => name === '-webkit-touch-callout'` })
+    await open('#/home')
+    await until(`document.querySelector('.alerts')?.textContent.includes('iOS 18.4 or later')`)
+    await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+  }, 20_000)
+
+  // Guards: an alert Android is sent and nothing shows, or one whose tap leaves the app where it was.
+  test('the service worker shows an alert, and a tap opens its screen', async () => {
+    await open('#/home')
+    await js(`navigator.serviceWorker.ready.then(() => 0)`)
+    await cdp('Browser.grantPermissions', { origin: home.url, permissions: ['notifications'] })
+    const registered = new Promise<string>(done => socket.addEventListener('message', ({ data }) => {
+      const { method, params } = JSON.parse(data as string)
+      const own = method === 'ServiceWorker.workerRegistrationUpdated' && params.registrations.find((r: { scopeURL: string }) => r.scopeURL === `${home.url}/`)
+      if (own) done(own.registrationId)
+    }))
+    await cdp('ServiceWorker.enable')
+    const registrationId = await registered
+    const targets = await (await fetch(`http://${new URL(socket.url).host}/json/list`)).json() as { url: string; webSocketDebuggerUrl: string }[]
+    const worker = new WebSocket(targets.find(t => t.url === `${home.url}/sw.js`)!.webSocketDebuggerUrl)
+    await new Promise(done => { worker.onopen = done })
+    const inWorker = (expression: string) => new Promise<any>(done => {
+      worker.onmessage = ({ data }) => { const m = JSON.parse(data as string); if (m.id) done(m.result.result.value) }
+      worker.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }))
+    })
+    // Waited for in the worker: Chrome forgets an alert it is still drawing when it is asked for the list meanwhile.
+    await inWorker(`self.shown = new Promise(done => { const show = registration.showNotification; registration.showNotification = (...all) => show.apply(registration, all).then(done) }); 0`)
+    const navigate = `${home.url}/#/turn`
+    await cdp('ServiceWorker.deliverPushMessage', { origin: home.url, registrationId, data: JSON.stringify({ web_push: 8030, notification: { title: 'acorn', body: 'ship it?', navigate } }) })
+    // The tap comes from inside too. Only a real one may focus a window, so that call is stood in for.
+    expect(await inWorker(`(async () => {
+      await self.shown
+      const [notification] = await registration.getNotifications()
+      WindowClient.prototype.focus = async function () { self.focused = true; return this }
+      self.dispatchEvent(new NotificationEvent('notificationclick', { notification }))
+      return [notification.title, notification.body, notification.data]
+    })()`)).toEqual(['acorn', 'ship it?', navigate])
+    await until(`location.hash === '#/turn'`)
+    expect(await inWorker(`registration.getNotifications().then(left => [self.focused, left.length])`)).toEqual([true, 0])
+    // With the app closed there is no window to take: it opens one.
+    expect(await inWorker(`(async () => {
+      Clients.prototype.matchAll = async () => []
+      const opened = new Promise(done => { Clients.prototype.openWindow = async url => done(url) })
+      await registration.showNotification('acorn', { data: '${navigate}' })
+      const [notification] = await registration.getNotifications()
+      self.dispatchEvent(new NotificationEvent('notificationclick', { notification }))
+      return opened
+    })()`)).toBe(navigate)
+    worker.close()
+  }, 20_000)
+
   // Guards: the files' same-origin rule, or the page's policy, keeping another hydra's pictures out.
   test('a picture sent on the other hydra is drawn', async () => {
     await open('#/at/Work/s/web-otter')

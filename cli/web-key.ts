@@ -9,7 +9,7 @@ import type { VapidKeys } from '../shared/web-push.js'
 /** The key pair on one line, or undefined where none was made yet. */
 export const webKey = (stateDir: string): string | undefined => { const keys = readKeys(alertsFile(stateDir)); return keys && JSON.stringify(keys) }
 
-/** A pair that belongs together: half of one, or two halves of different ones, would sign alerts Apple refuses. */
+/** A pair that belongs together: half of one, or two halves of different ones, would sign alerts a push service refuses. */
 function pairFrom(text: string): VapidKeys | undefined {
   try {
     const { publicKey, privateKey } = JSON.parse(text) as VapidKeys

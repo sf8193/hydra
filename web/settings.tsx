@@ -84,7 +84,7 @@ function Alerts({ phone, on }: { phone: ReturnType<typeof useAlerts>['phone']; o
     {!phone.here ? <p class="mute">Alerts are turned on from the phone, in the app on its Home Screen.</p>
       : !phone.turnOn ? !phone.why && <p class="mute">This hydra sends no alerts.</p>
       : <div class="line2"><span>{on ? 'On' : 'Off'}</span>
-        {on ? <><button class="btn" onClick={() => void HOME.call('/api/push/test', {}).then(() => setSaid('Sent. If nothing arrives, look in Settings, Notifications, hydra, and check Focus.'), (e: Error) => setSaid(e.message))}>Send a test alert</button><button class="btn" onClick={phone.turnOff}>Turn off</button></>
+        {on ? <><button class="btn" onClick={() => void HOME.call('/api/push/test', {}).then(() => setSaid('Sent. If nothing arrives, look for hydra in the phone\'s notification settings, and check Focus or Do Not Disturb.'), (e: Error) => setSaid(e.message))}>Send a test alert</button><button class="btn" onClick={phone.turnOff}>Turn off</button></>
           : <button class="btn pri" onClick={phone.turnOn}>Turn on</button>}
       </div>}
     {phone.why && <p role="status">{phone.why}</p>}

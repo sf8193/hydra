@@ -94,8 +94,8 @@ The computer and the phone both need [Tailscale](https://tailscale.com), signed 
    ```
 
 3. `hydra restart web`, then `tailscale serve --bg 7434` (your remote port, if you changed it). Never serve 7433, the local port. Do not use `--tcp` or Funnel.
-4. Run `hydra web phone` again. When it says Ready, open the address it prints on the phone, then Share, **Add to Home Screen**.
-5. For alerts on an iPhone (iOS 18.4 or later), open the app from the Home Screen and tap **Turn on** at the top of Home.
+4. Run `hydra web phone` again. When it says Ready, open the address it prints on the phone and add it to the Home Screen: Share, **Add to Home Screen** on an iPhone; in Chrome on Android the ⋮ menu, **Add to Home screen**, then **Install** (a shortcut gets no alerts).
+5. For alerts on an iPhone (iOS 18.4 or later) or in Chrome on Android, open the app from the Home Screen and tap **Turn on** at the top of Home.
 
 More: [several computers in one app](../README.md#several-hydras-in-one-app), [hands-free with Siri](../README.md#hands-free).
 
@@ -140,7 +140,7 @@ rm "$HOME/.local/bin/hydra"       # unless another hydra uses it
 
 - Signing in to Claude (step 2), signing out, and `tailscale serve` were not run while writing this page.
 - A first install was not tried with the real macOS background starter (launchd).
-- The page was tried in Chrome. It is **not proven in Safari**, on a real iPhone, or with Siri.
+- The page was tried in Chrome. It is **not proven in Safari**, on a real iPhone or Android phone, or with Siri.
 - The computer asleep or off means no sessions and no alerts.
 - Only Claude sessions are covered here. Codex and agy need their own sign-in: see the [README](../README.md).
 - The watchdog on Linux needs systemd for your user: see [Linux startup](../README.md#linux-startup).

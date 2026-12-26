@@ -2,21 +2,23 @@
 
 import { useEffect, useState } from 'preact/hooks'
 import type { PushRequest } from '../shared/web-api.js'
-import { Unreachable } from './call.js'
+import { Refused, Unreachable } from './call.js'
 import { HOME, HYDRAS, type Hydra } from './hydra.js'
+import { ios } from './keyboard.js'
 import { deviceKey, useStored } from './stored.js'
 
 /** Only the Home Screen app on a phone: a browser tab there cannot be alerted, and the desk is not offered it. */
 const onPhone = () => matchMedia('(display-mode: standalone)').matches && Math.min(screen.width, screen.height) <= 500
 
 type Push = { getSubscription(): Promise<PushSubscription | null>; subscribe(options: { userVisibleOnly: true; applicationServerKey: Uint8Array }): Promise<PushSubscription> }
-/** Without a service worker: iOS 18.4 and later only. */
-const pushOf = () => (window as { pushManager?: Push }).pushManager
+/** The window's own is iOS 18.4 and later; off iOS it is the service worker's. An older iOS has that too, untried. */
+const pushOf = async (): Promise<Push | undefined> => (window as { pushManager?: Push }).pushManager
+  ?? ('PushManager' in window && !ios() ? (await navigator.serviceWorker.ready).pushManager as Push : undefined)
 
 const WORDS = {
   ask: 'Get an alert when a session needs you',
-  old: 'Alerts need iOS 18.4 or later.',
-  denied: 'Alerts are off. Turn them on in Settings, Notifications, hydra.',
+  old: 'Alerts need Chrome on Android, or iOS 18.4 or later.',
+  denied: 'Alerts are off. Turn them on for hydra in the phone\'s notification settings.',
   failed: "Couldn't turn alerts on. Try again.",
 }
 
@@ -56,12 +58,20 @@ export function useAlerts(elsewhere: number) {
   const [state, setState] = useState<keyof typeof WORDS>()
   const [dismissed, setDismissed] = useStored(deviceKey('alerts.no'), false, undefined, () => localStorage)
   /** Read ahead: iOS asks permission only straight from a tap, with no request in between. */
-  const [key, setKey] = useState<Uint8Array>()
+  const [ready, setReady] = useState<{ push: Push; key: Uint8Array }>()
+  const key = ready?.key
   const [subscribed, setSubscribed] = useState<Subscribed>()
   useEffect(() => {
-    if (subscribed) void tell(HOME, subscribed.sub, elsewhere).then(() => setState(undefined),
+    if (subscribed) void tell(HOME, subscribed.sub, elsewhere).then(() => setState(undefined), err => {
+      // This browser's push service is one hydra does not send to.
+      if (err instanceof Refused && err.status === 400) {
+        void subscribed.sub.unsubscribe()
+        setSubscribed(undefined)
+        return setState('old')
+      }
       // Already on, and only the signal is gone: the next open says it again.
-      err => setState(was => was === undefined && err instanceof Unreachable ? was : 'failed'))
+      setState(was => was === undefined && err instanceof Unreachable ? was : 'failed')
+    })
   }, [subscribed, elsewhere])
 
   useEffect(() => {
@@ -69,19 +79,19 @@ export function useAlerts(elsewhere: number) {
     // Every open: the address and the device's own can both change.
     const check = async () => {
       if (document.hidden) return
-      const push = pushOf()
+      const push = await pushOf()
       if (!push) return setState('old')
       const { key } = await HOME.call<{ key: string }>('/api/push')
       const ours = bytesOf(key)
-      setKey(ours)
+      setReady({ push, key: ours })
       let sub = await push.getSubscription()
       // One made under another key (hydra's state was lost or changed) can never be sent to.
       if (sub && !madeUnder(sub, ours)) {
         await sub.unsubscribe()
         sub = null
       }
-      if (sub) setSubscribed({ sub })
-      else setState(globalThis.Notification?.permission === 'denied' ? 'denied' : 'ask')
+      setSubscribed(sub ? { sub } : undefined)
+      if (!sub) setState(globalThis.Notification?.permission === 'denied' ? 'denied' : 'ask')
     }
     // No key means this hydra sends none, so nothing is offered.
     const run = () => void check().catch(() => {})
@@ -90,7 +100,7 @@ export function useAlerts(elsewhere: number) {
     return () => document.removeEventListener('visibilitychange', run)
   }, [])
 
-  const turnOn = () => pushOf()!.subscribe({ userVisibleOnly: true, applicationServerKey: key! }).then(sub => setSubscribed({ sub }),
+  const turnOn = () => ready!.push.subscribe({ userVisibleOnly: true, applicationServerKey: ready!.key }).then(sub => setSubscribed({ sub }),
     () => setState(globalThis.Notification?.permission === 'denied' ? 'denied' : 'failed'))
 
   /** For the settings screen. */
