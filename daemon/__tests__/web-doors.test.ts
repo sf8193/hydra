@@ -158,11 +158,15 @@ test('a board change makes the server look for something to alert, with no page 
   expect(reads).toBe(before + 1)
 })
 
-// Guards: a device taken off the list keeping the board and chats it had read.
-test('a refused device is told to clear what it keeps', async () => {
-  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
-  const server = startWebServer(web.page, 0, '<p>app</p>', liveDeps, { port: 0, login: () => LOGIN, devices: () => [], machine: async () => NAME })
-  stops.push(server.stop)
-  const res = await fetch(`http://127.0.0.1:${server.remotePort}/`, { headers: theirs })
-  expect([res.status, res.headers.get('clear-site-data')]).toEqual([403, '"cache", "storage"'])
+// Guards: a device taken off the list keeping the board it had read, and a listed phone cleared because Tailscale was slow to answer.
+test('a refused device gets the page that clears what it keeps; an unread machine name does not', async () => {
+  const page = async (devices: string[], machine: () => Promise<string | undefined>) => {
+    const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+    const server = startWebServer(web.page, 0, '<p>app</p>', liveDeps, { port: 0, login: () => LOGIN, devices: () => devices, machine })
+    stops.push(server.stop)
+    const res = await fetch(`http://127.0.0.1:${server.remotePort}/`, { headers: theirs })
+    return [res.status, (await res.text()).includes("startsWith('hydra.off.')")]
+  }
+  expect(await page([], async () => NAME)).toEqual([403, true])
+  expect(await page([PHONE], async () => undefined)).toEqual([503, false])
 })

@@ -52,8 +52,11 @@ export type Activity = {
   running?: true
 }
 /** POST /api/chats/:thread/messages. `key` is the page's own: the same key again to that chat sends nothing and returns the first id. */
-/** `session`: the one running in the chat when it was written. `asks`: the questions it was written under. Sent only while both still hold. */
-export type PostRequest = { key: string; text: string; session?: string; asks?: string[] }
+/**
+ * `session`: the one running in the chat when it was written. `asks`: the questions it was written under. Sent only while both still hold. `after`: the key of an earlier message written under the same questions: once that one
+ * went, it is what closed them, and this one still follows it.
+ */
+export type PostRequest = { key: string; text: string; session?: string; asks?: string[]; after?: string }
 export type PostResponse = { id: string }
 /** POST /api/sessions/:sessionId/fix. `shown`: the status the page showed, so a session that has moved on is left alone. 200 {} when started. */
 export type FixRequest = { shown: string }

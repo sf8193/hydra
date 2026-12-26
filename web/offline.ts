@@ -30,10 +30,16 @@ export const saveChats = (chats: Chats) => save(KEPT_CHATS, Object.fromEntries(O
 export const runningIn = (board: BoardResponse, thread: string): string | undefined =>
   board.own.findLast(id => board.threads[id] === thread && !board.crashed.includes(id))
 
-/** This tab's unsent messages after another tab wrote its own, from `was` to `is`: what it added is taken, what it dropped is dropped. */
+/** This tab's unsent messages after another tab wrote its own, from `was` to `is`. The same list when nothing changed, so two tabs settle. */
 export function merged(mine: Outgoing[], was: Outgoing[], is: Outgoing[]): Outgoing[] {
-  const has = (list: Outgoing[], o: Outgoing) => list.some(x => x.key === o.key)
-  return [...mine.filter(o => !has(was, o) || has(is, o)), ...is.filter(o => !has(was, o) && !has(mine, o))]
+  const find = (list: Outgoing[], o: Outgoing) => list.find(x => x.key === o.key)
+  const next = [...mine.flatMap(o => {
+    const before = find(was, o), now = find(is, o)
+    if (!before) return [o]
+    if (!now) return []
+    return [JSON.stringify(before) === JSON.stringify(now) ? o : now]
+  }), ...is.filter(o => !find(was, o) && !find(mine, o))]
+  return next.length === mine.length && next.every((o, i) => o === mine[i]) ? mine : next
 }
 
 export function keepThePage(): void {

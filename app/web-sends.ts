@@ -26,10 +26,24 @@ export function sentOnce(file: string) {
   }
 }
 
-/** Why a message must no longer go, or nothing. */
-export function overtaken({ board, threads, own, crashed, starting }: BoardResponse, thread: string, { session, asks }: Pick<PostRequest, 'session' | 'asks'>): string | undefined {
-  if (session && !(own.includes(session) && threads[session] === thread && !crashed.includes(session))) return 'the session it was written to has ended'
-  if (!asks?.length) return undefined
+/** What hydra knows beside the board. */
+export type Lineage = {
+  /** The agent's own conversation of a session: a resumed one keeps it, under a new session id. */
+  conversationOf: (thread: string, session: string) => string | undefined
+  /** Past the time a restart takes to bring sessions back. */
+  settled: () => boolean
+}
+
+/** Why a message must no longer go, `later` when it can't be told yet, or nothing. `after` went: see PostRequest. */
+export function overtaken({ board, threads, own, crashed, starting }: BoardResponse, thread: string, { session, asks }: Pick<PostRequest, 'session' | 'asks'>, { conversationOf, settled }: Lineage, after = false): { why: string } | 'later' | undefined {
+  if (session) {
+    const running = own.filter(id => threads[id] === thread && !crashed.includes(id))
+    const was = conversationOf(thread, session)
+    if (!running.some(id => id === session || (was !== undefined && conversationOf(thread, id) === was))) {
+      return !running.length && !settled() ? 'later' : { why: 'the session it was written to has ended' }
+    }
+  }
+  if (!asks?.length || after) return undefined
   const open = waiting(board, new Set(starting), new Set(crashed)).filter(w => threads[w.id] === thread).flatMap(w => w.asks)
-  return asks.some(ask => open.includes(ask)) ? undefined : 'the question it answers is no longer open'
+  return asks.some(ask => open.includes(ask)) ? undefined : { why: 'the question it answers is no longer open' }
 }

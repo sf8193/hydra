@@ -169,8 +169,8 @@ function App() {
   const post = (out: Outgoing): Promise<boolean> => {
     const set = (next: Partial<Outgoing>) => setOutbox(all => all.map(o => o.key === out.key ? { ...o, ...next } : o))
     set({ state: 'sending' })
-    const { key, text, session, asks } = out
-    return call<PostResponse>(`/api/chats/${encodeURIComponent(out.thread)}/messages`, { key, text, session, asks }, AbortSignal.timeout(SEND_MS)).then(
+    const { key, text, session, asks, after } = out
+    return call<PostResponse>(`/api/chats/${encodeURIComponent(out.thread)}/messages`, { key, text, session, asks, after }, AbortSignal.timeout(SEND_MS)).then(
       ({ id }) => { set({ state: 'sent', id }); return true },
       (err: Error) => {
         // One from the menu never goes by itself later: by then the chat may hold another session.
@@ -201,8 +201,9 @@ function App() {
   }, [])
   const send = (to: string, text: string, asks?: string[], command?: true) => {
     // Behind what is already held for this chat, so they arrive in the order written.
-    const behind = outbox.some(o => o.thread === to && o.state === 'waiting')
-    const out: Outgoing = { key: newKey(), thread: to, text, state: behind ? 'waiting' : 'sending', asks, command, session: data && runningIn(data, to) }
+    const behind = !command && outbox.some(o => o.thread === to && o.state === 'waiting')
+    const before = asks && outbox.findLast(o => o.thread === to && o.state !== 'failed' && o.asks?.join('\n') === asks.join('\n'))
+    const out: Outgoing = { key: newKey(), thread: to, text, state: behind ? 'waiting' : 'sending', asks, command, after: before?.key, session: data && runningIn(data, to) }
     setOutbox(all => [...all, out])
     if (!behind) void post(out)
   }
@@ -271,12 +272,14 @@ function App() {
       },
     }
   }
+  // What a message answers. A stuck session's first line, or main's being down, is its state: it goes once that clears.
+  const asked = (w: Waiting) => w.mark === 'stuck' ? (w.row ? w.asks.slice(1) : []) : w.asks
   const controls = (w: Waiting) => {
-    const to = threadOf(w.id), fix = restart(w), on = w.asks.join('\n')
+    const to = threadOf(w.id), fix = restart(w)
     return <>
       {fix && <Restart fix={fix} />}
       {to && data!.own.includes(w.id) && <Reply key={to} name={w.name} draft={drafts[to] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [to]: text }))}
-        send={text => send(to, text, w.asks)} last={outbox.findLast(o => o.thread === to && o.asks?.join('\n') === on)} />}
+        send={text => send(to, text, asked(w))} last={outbox.findLast(o => o.thread === to && o.asks?.join('\n') === asked(w).join('\n'))} />}
     </>
   }
 
@@ -318,7 +321,7 @@ function App() {
         <div class={width ? 'cols sized' : 'cols'} style={{ '--_work': `${width}px` }}>
           <ChatView key={thread} solo={!panelOpen} covered={panelOpen && covers} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread && !lost} reload={() => loadChat(thread)}
             question={questions.length > 0 && <Question key={questions.join('\n')} asks={questions} stuck={here.some(w => w.mark === 'stuck')} fix={here.filter(w => w.id === 'main').map(restart)[0]} />}
-            draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={text => send(thread, text, questions.length ? here.flatMap(w => w.asks) : undefined)} retry={post} dismiss={dismiss} />
+            draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={text => send(thread, text, questions.length ? here.flatMap(asked) : undefined)} retry={post} dismiss={dismiss} />
           {panelOpen && !covers && <Divider width={width} setWidth={setWidth} close={togglePanel} />}
           {panelOpen && <Panel key={`${thread} ${owner}`} phone={covers} thread={thread} name={name} mark={cur?.mark} view={panel.view} setView={view => setPanel(p => ({ ...p, view }))}
             board={data} kids={all.filter(r => cur && r.parent === cur.s)} open={openRow} />}
