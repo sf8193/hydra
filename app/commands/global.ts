@@ -175,18 +175,26 @@ export async function handleKillIntercept(msg: InboundMessage, name: string): Pr
   debouncedRefreshListDisplay()
 }
 
+const HYDRA_CLI = join(import.meta.dir, '..', '..', 'cli', 'hydra.ts')
+const restartEnv = () => ({ ...process.env, PATH: `${homedir()}/.asdf/shims:${homedir()}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin` })
+
+/**
+ * Why a restart would be refused, or undefined. The background `hydra restart` would say so only to /dev/null, so the build on disk
+ * is asked first (a daemon that was running before a pull has the old build's checks in memory), without blocking while `bun` starts.
+ */
+export const restartRefusal = (force = false): Promise<string | undefined> => new Promise(resolve => {
+  execFile('bun', [HYDRA_CLI, 'restart', PLATFORM, '--dry-run', ...(force ? ['--force'] : [])], { timeout: 30_000, env: restartEnv() },
+    (err, _out, stderr) => resolve(err ? (String(stderr).trim() || err.message).slice(0, 1500) : undefined))
+})
+
+/** Starts `hydra restart` on its own, so it outlives this daemon. Throws when it could not be started. */
+export function restartInBackground(flags = ''): void {
+  execSync(`nohup bun "${HYDRA_CLI}" restart ${PLATFORM}${flags} > /dev/null 2>&1 &`, { stdio: 'pipe', timeout: 10_000, killSignal: 'SIGKILL', shell: '/bin/bash', env: restartEnv() })
+}
+
 export async function handleRestartIntercept(msg: InboundMessage): Promise<void> {
-  // The background `hydra restart` below would refuse and say so only to /dev/null. Ask the build on disk first (a daemon that was
-  // running before a pull has the old build's checks in memory), without blocking the gateway while `bun` starts.
-  // `restart +force` goes on past runs in progress, which `hydra restart` otherwise names and refuses (cli/lifecycle.ts).
-  const hydraCli = join(import.meta.dir, '..', '..', 'cli', 'hydra.ts')
   const force = /\+force\b/.test(msg.content)
-  const dryRun = await new Promise<string | undefined>(resolve => {
-    execFile('bun', [hydraCli, 'restart', PLATFORM, '--dry-run', ...(force ? ['--force'] : [])], {
-      timeout: 30_000,
-      env: { ...process.env, PATH: `${homedir()}/.asdf/shims:${homedir()}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin` },
-    }, (err, _out, stderr) => resolve(err ? (String(stderr).trim() || err.message).slice(0, 1500) : undefined))
-  })
+  const dryRun = await restartRefusal(force)
   if (dryRun !== undefined) {
     await safeSend(msg.channelId, `❌ Not restarting: ${dryRun}\nThe running daemon is left as it is.`, { replyTo: msg.id })
     return
@@ -197,7 +205,6 @@ export async function handleRestartIntercept(msg: InboundMessage): Promise<void>
   const activeRuns = getActiveRuns().length
   const cancelNote = activeRuns > 0 ? ` (${activeRuns} run${activeRuns > 1 ? 's' : ''} in progress, taken up again after the restart)` : ''
 
-  const hydraTs = join(import.meta.dir, '..', '..', 'cli', 'hydra.ts')
   const fast = /\+fast\b/.test(msg.content)
   const fastFlag = `${fast ? ' --fast' : ''}${force ? ' --force' : ''}`
   const modeNote = fast ? '' : ' (validating)'
@@ -210,13 +217,7 @@ export async function handleRestartIntercept(msg: InboundMessage): Promise<void>
 
   let restartFailed = false
   try {
-    execSync(`nohup bun "${hydraTs}" restart ${PLATFORM}${fastFlag} > /dev/null 2>&1 &`, {
-      stdio: 'pipe',
-      timeout: 10_000,
-      killSignal: 'SIGKILL',
-      shell: '/bin/bash',
-      env: { ...process.env, PATH: `${homedir()}/.asdf/shims:${homedir()}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin` },
-    })
+    restartInBackground(fastFlag)
   } catch (err) {
     restartFailed = true
     const errMsg = err instanceof Error ? err.message : String(err)

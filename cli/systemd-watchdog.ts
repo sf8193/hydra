@@ -3,18 +3,10 @@ import { existsSync, mkdirSync, rmSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
 import { atomicWriteFileSync } from '../infra/atomic-write.js'
+import { systemctl, timerActive, unitPaths, userUnits, type Control, type Units } from '../infra/watchdog-loaded.js'
 import type { HydraConfig } from './helpers.js'
 
 export const WATCHDOG_INTERVAL_S = 120
-
-export function userUnits(platform: string) {
-  const dir = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'systemd', 'user')
-  const name = `hydra-watchdog-${platform}`
-  return { dir, timer: `${name}.timer`, service: `${name}.service` }
-}
-
-type Units = ReturnType<typeof userUnits>
-export const unitPaths = ({ dir, timer, service }: Units) => [join(dir, timer), join(dir, service)]
 
 // systemd expands % specifiers even inside quotes. ExecStart's ":" disables $ expansion.
 const quote = (s: string) => JSON.stringify(s.replaceAll('%', '%%'))
@@ -48,13 +40,6 @@ WantedBy=timers.target
   return { service, timer }
 }
 
-type Control = (...args: string[]) => string
-
-function systemctl(...args: string[]): string {
-  if (process.env.HYDRA_NO_LAUNCHD === '1') throw new Error('watchdog disabled during tests')
-  return execFileSync('systemctl', ['--user', ...args], { encoding: 'utf8', stdio: 'pipe', timeout: 15_000 })
-}
-
 function readLinger(): string {
   return execFileSync('loginctl', ['show-user', String(process.getuid!()), '--property=Linger', '--value'],
     { encoding: 'utf8', stdio: 'pipe', timeout: 5000 })
@@ -85,15 +70,6 @@ export function installTimer(cfg: HydraConfig, bun: string, run: Control = syste
   run('daemon-reload')
   run('enable', '--now', units.timer)
   return true
-}
-
-export function timerActive(units: Units, run: Control = systemctl): boolean {
-  // A oneshot stays "activating" while it runs. Block migration if the
-  // manager can't confirm that an installed watchdog has stopped.
-  try {
-    const states = run('show', '--property=ActiveState', '--value', units.timer, units.service)
-    return states.trim().split(/\s+/).some(s => s !== 'inactive' && s !== 'failed')
-  } catch { return unitPaths(units).some(existsSync) }
 }
 
 export function controlTimer(units: Units, action: 'start' | 'stop' | 'uninstall', run: Control = systemctl, warn = console.warn): void {

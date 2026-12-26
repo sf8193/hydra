@@ -6,6 +6,7 @@ import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
 import type { FixRequest, PageEvent, PostRequest, PushRequest, SpawnRequest, KeysRequest, Activity } from '../shared/web-api.js'
 import type { FleetResponse, Turn } from '../shared/web-fleet.js'
+import type { SettingsResponse } from '../shared/web-settings.js'
 import { buildPage, withHydras, WORKER } from '../web/build.js'
 
 /** What makes one of several: the others its page shows, the pages it answers, that it lets no device in, or the key it signs alerts with. */
@@ -207,6 +208,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         if (fix[1] === 'main' && main >= 0) { asked.splice(main, 1); emit({ type: 'board' }) }
         return Response.json({})
       }
+      if (route === 'GET /api/settings') return Response.json({ computers: [{ name: 'Mac mini', address: 'https://mini.tail1234.ts.net' }], restartNeeded: true, here: 'https://studio.tail1234.ts.net', devices: ['100.101.102.103'], login: 'sam@example.com', model: { now: 'sonnet', choices: [{ engine: 'Claude', models: ['opus', 'sonnet', 'haiku'] }, { engine: 'Codex', models: ['sol'] }, { engine: 'omp', models: ['omp-sonnet'] }, { engine: 'Antigravity', models: ['neon'] }] }, version: '1a2b3c4d', since: 1_767_225_600_000, watched: true } satisfies SettingsResponse)
+      if (route.startsWith('POST /api/settings/')) return route.endsWith('restart') ? Response.json({ error: 'a review is running' }, { status: 409 }) : Response.json({})
       if (route === 'GET /api/fleet') return Response.json(fleet())
       if (route === 'GET /api/since') return Response.json({ changes: [{ name: 'otter', thread: 'web-otter', text: 'Its checks passed', at: Date.now() }, { name: 'pixel', thread: 'web-pixel', text: 'Writing the tests for the grouped view', at: Date.now() }], more: 0 })
       if (route === 'GET /api/decisions') return Response.json({

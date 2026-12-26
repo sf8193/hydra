@@ -34,6 +34,8 @@ import { chatOf, conversationOf, withRunPosts } from './web-chat.js'
 import { actOn, actRequest, cardLines, openCardsByThread } from './web-act.js'
 import { mergeAsks, mergeCards, prState } from './web-merge.js'
 import { changesSince, fleetNow } from './web-fleet.js'
+import { webSettings } from './web-settings.js'
+import { startRequest } from './spawn-models.js'
 import { decisionsOf } from './web-decisions.js'
 import { alertsFile, HEARD_MS, startAlerts } from './web-alerts.js'
 import { overtaken, sentOnce } from './web-sends.js'
@@ -221,6 +223,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     }
   }
   const unlisten = page.listen(tell)
+  const settings = webSettings(remote?.hydras, remote?.machine ?? (async () => undefined))
   pruneWebFiles()
   const noting = setInterval(noteConversations, NOTE_CONVERSATIONS_MS)
   const turns = new Map<string, number>()
@@ -311,6 +314,13 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       const why = alerts.subscribe(await req.json().catch(() => undefined), req.headers.get('x-forwarded-for')!, from)
       return why === undefined ? Response.json({}) : refuse(400, why)
     }
+    if (route === 'POST /api/push/test') {
+      if (!door || !alerts) return refuse(403, 'alerts are tested from the phone')
+      const why = await alerts.test(req.headers.get('x-forwarded-for')!)
+      return why === undefined ? Response.json({}) : refuse(409, why)
+    }
+    const setting = await settings(route, req, from)
+    if (setting) return setting
     if (route === 'GET /api/fleet') return Response.json(fleetNow())
     if (route === 'GET /api/since') { const q = new URL(req.url).searchParams; return Response.json(changesSince(Number(q.get('from') || NaN))) }
     if (route === 'GET /api/ended') return Response.json(deps.ended(new URL(req.url).searchParams.get('q') ?? ''))
@@ -326,9 +336,11 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'POST /api/sessions') {
       const body = await fields(req, 'key', 'topic')
       if (!body) return refuse(400, 'send {"key": "...", "topic": "..."}')
+      const asked = startRequest(body.topic)
+      if (typeof asked === 'string') return refuse(422, asked)
       if (!spawns.has(body.key)) {
         if (!deps.takes(DEFAULT_SESSION_CHANNEL, page.operator())) return refuse(409, unheard)
-        spawns.set(body.key, deps.spawn(body.topic, page.operator()))
+        spawns.set(body.key, deps.spawn(asked.topic, page.operator(), asked.picked))
       }
       const started = await spawns.get(body.key)!
       if (!('error' in started)) return Response.json(started)
