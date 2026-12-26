@@ -94,7 +94,7 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
       // Not while the page may be behind: a command to an ended session would bring it back.
       command={owner && !lost && live.fresh && !board?.crashed(owner) && !main && chat?.loaded && !chat.ended ? text => { panel.uncover(); send(text, { command: true }) } : undefined} />
     <div class={panel.width ? 'cols sized' : 'cols'} style={{ '--_work': `${panel.width}px` }}>
-      <ChatView key={thread} solo={!panel.open} covered={sessions.open || (panel.open && panel.covers)} name={name} thread={thread} chat={chat} outbox={outbox.all} failed={live.unread === thread && !lost} reload={() => live.loadChat(thread)}
+      <ChatView key={thread} solo={!panel.open} covered={sessions.open || (panel.open && panel.covers)} name={name} thread={thread} chat={chat} outbox={outbox.all} failed={live.failedChat === thread && !lost} reload={() => live.loadChat(thread)}
         question={<>
           <div class="tapped"><Held thread={thread} outbox={outbox.all} undo={outbox.dismiss} chat /></div>
           {(asks.length > 0 || data?.cards?.[thread]) && <Question key={asks.join('\n')} asks={asks} stuck={needs.some(w => w.mark === 'stuck')} fix={needs.filter(w => w.id === 'main').map(restart)[0]}>

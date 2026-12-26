@@ -5,7 +5,7 @@ import { noSession } from './call.js'
 import { useHydra } from './hydra.js'
 
 /** `error`: why the last read failed; `data` is then from the one before, unless hydra said there is no session. Neither while the first is out. */
-export type Read<T> = { data?: T; error?: Error }
+type Read<T> = { data?: T; error?: Error }
 
 /**
  * Reads `path` now, whenever `again` changes, and when the page or the signal comes back; never while the page is hidden. Only the newest

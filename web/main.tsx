@@ -20,7 +20,7 @@ import { useLive } from './live.js'
 import { Home } from './home.js'
 import { watchKeyboard } from './keyboard.js'
 import { forget, keepThePage } from './offline.js'
-import { sameAsks, useOutbox, useStart } from './outbox.js'
+import { useOutbox, useStart } from './outbox.js'
 import { Session, usePanel, usePanelChoice } from './session.js'
 import { Fleet } from './fleet.js'
 import { useRestarts } from './restarts.js'
@@ -140,7 +140,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
         {cardsOf(to, w.asks)}
         <Held thread={to} outbox={outbox.all} undo={outbox.dismiss} />
         <Reply key={to} name={w.name} {...draftOf(to)}
-          send={text => send(to, text, { asks: w.answers })} last={outbox.all.findLast(o => o.thread === to && sameAsks(o, w.answers))} />
+          send={text => send(to, text, { asks: w.answers })} last={outbox.lastFor(to, w.answers)} />
       </>}
     </>
   }

@@ -20,6 +20,6 @@ export function useHash() {
     addEventListener('hashchange', on)
     return () => removeEventListener('hashchange', on)
   }, [])
-  /** The second draws an address at once, ahead of the browser's own event. */
+  /** `setHash` draws an address at once, ahead of the browser's own event. */
   return [hash, setHash] as const
 }
