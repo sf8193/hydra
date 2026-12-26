@@ -37,6 +37,8 @@
 
 /* A session: header, chat, panel. Parts only a phone needs are hidden here. */
 .back,.unfold{display:none}
+/* The phone's own parts: its way into the sessions, and what the sessions panel adds there. */
+.lead,.top,.views,.app .newtask,.scrim{display:none}
 .sess{flex:1;display:flex;flex-direction:column;min-height:0}
 .bar{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;justify-content:space-between;padding:16px 28px 12px}
 .next{display:flex;flex-direction:column;align-items:flex-end;gap:2px;margin-right:10px}
@@ -72,7 +74,6 @@
 .app .mate{display:grid;grid-template-columns:22px 70px minmax(0,1fr) 116px;gap:2px 12px;align-items:center;width:100%;min-height:48px;padding:6px 0}
 .kin{display:flex;flex-wrap:wrap;gap:0 10px;align-items:center}
 .app .btn.newer{align-self:center;margin-bottom:6px}
-.app .toturn{display:none}
 .acts>[role=status]:empty{position:absolute}
 .up{transform:rotate(180deg)}
 .msgs{flex:1;overflow-y:auto;padding:22px 28px;display:flex;flex-direction:column;gap:22px}
@@ -120,12 +121,19 @@
 /* ---------- Phone ---------- */
 @media(max-width:800px){
 :root{--_panel:shut}
-.app .toturn{display:flex;align-items:center;min-width:44px;height:44px;justify-content:center}
-.tab .t .count{display:none}
 .app{flex-direction:column;height:auto;min-height:100dvh;overflow:visible}
-.side{flex:none;flex-direction:row;overflow-x:auto;padding:8px}
+/* The sessions lie over the screen from the left, and are out of sight until asked for. The tabs are in there too. */
+.side{position:fixed;z-index:20;top:0;bottom:0;left:0;width:min(300px,85vw);overflow-y:auto;overscroll-behavior:contain;transform:translateX(-100%);visibility:hidden;padding:calc(8px + env(safe-area-inset-top,0px)) 8px calc(8px + env(safe-area-inset-bottom,0px)) calc(8px + env(safe-area-inset-left,0px))}
+.drawn .side{transform:none;visibility:visible}
+.scrim{display:block;position:fixed;inset:0;z-index:19}
+.tabs{display:none}
+.views{display:flex;flex-direction:column;flex:none;margin-bottom:8px}
+.app .newtask{display:flex;margin-top:8px}
+.lead{display:flex;align-items:center}
+.app .toturn{display:flex;align-items:center;min-width:44px;height:44px;justify-content:center}
+.top{display:flex;gap:4px;align-items:center;flex:none;min-height:53px;padding:env(safe-area-inset-top,0px) 6px 0}
 .brand{display:none}
-.app .side .row{width:auto;flex:none}
+.app .side .row{width:100%;min-height:44px;flex:none}
 .page{padding:20px 16px}
 .app .call{grid-template-columns:22px minmax(0,1fr) auto}
 .call .age{display:none!important}
@@ -148,7 +156,6 @@
 
 /* In a session, and on the question screen, the header row replaces the session strip and the tabs. */
 .app.insession{position:fixed;inset:var(--_top,0px) 0 auto;height:var(--_view,100dvh);min-height:0;overflow:hidden;padding-inline:env(safe-area-inset-left,0px) env(safe-area-inset-right,0px)}
-.insession .side,.insession .tabs{display:none}
 .insession .main{min-height:0}
 .back{display:flex}
 
@@ -156,7 +163,7 @@
 .bar{display:grid;grid-template:"back title panel more" auto "back state panel more" auto/auto minmax(0,1fr) auto auto;align-content:center;gap:0 4px;height:calc(53px + env(safe-area-inset-top,0px));padding:env(safe-area-inset-top,0px) 6px 0}
 .turn .bar{grid-template:"back title" auto/auto minmax(0,1fr)}
 .ttl,.hr{display:contents}
-.back{grid-area:back}
+.back,.bar .lead{grid-area:back}
 .bar h1{grid-area:title;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;--_title:1.07}
 .next{grid-area:state;display:block;margin:0}
 .next .st{display:inline-flex}
