@@ -125,6 +125,8 @@ export type SpawnCarry = {
   reuseWorktree?: SessionWorktree
   adoptedWorktrees?: AdoptedWorktree[]
   progress?: SessionInfo['progress']
+  lastWorkAt?: number
+  autoHandoff?: SessionInfo['autoHandoff']
   lastOperatorMessageAt?: number
   attentionAt?: number
   actingRecords: Array<Pick<SessionInfo, 'policy' | 'kickoffHash'> | undefined>
@@ -323,6 +325,8 @@ export async function resolveOrCreateThread(
           carry.reportOwedSince ??= existing.reportOwedSince
           carry.initiator ??= existing.initiator
           carry.progress ??= existing.progress
+          carry.lastWorkAt ??= existing.lastWorkAt
+          carry.autoHandoff ??= existing.autoHandoff ? { ...existing.autoHandoff } : undefined
           carry.lastOperatorMessageAt ??= answeredAt(existing)
           carry.attentionAt ??= existing.attentionAt
         }

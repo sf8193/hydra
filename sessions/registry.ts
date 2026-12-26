@@ -34,6 +34,9 @@ export type SessionMetadata = {
   platform: string
 }
 
+/** Per-climb automatic handoff markers (app/auto-handoff.ts): persisted so a daemon restart does not re-nudge or re-ask a session already past a line; cleared when context drops below each line. */
+export type AutoHandoffMarks = { convergeTold?: true; fullAsked?: true; cacheAsked?: true }
+
 /** What a session last said is in flight and next, and what it needs from the operator; `at` epoch ms. */
 export type SessionProgress = { inFlight: string; next: string; needsYou: string[]; at: number; /** When each `needsYou` line was first seen by hydra (ms), by its lowercased text: a line sent again keeps its age. Absent on a record from before; `at` stands then. */ needsSeen?: Record<string, number>; /** When hydra first saw this turn (the holder with this next step), ms: sent again unchanged it keeps its age. Absent on a record from before; `needsSeen` or `at` stands then. */ turnSeen?: number; /** Whose turn the session's own next step is, in its own word; absent on a record from before the field (unknown). */ holder?: OverviewHolder; /** Where `next` is done, when the session said (http(s)): the board links `next` to it. */ nextUrl?: string; /** What kind of act `next` is, when the session said (one of ACTS' pairs): drawn as its bold label before `next`, which then starts after the verb. Absent on a record from before the field. */ act?: OverviewItem['act']; /** Where the case stands, one phase or one per track (shared/phases.ts): drawn on the row and followed by an overview item following this session as its builder. Absent on a record from before the field. */ phase?: OverviewItem['phase']; /** When the session checks again (ISO 8601 parsed to epoch ms). Dropped on a new progress that leaves it out. */ waitUntil?: number; /** What the session is doing meanwhile (≤200 chars). Dropped on a new progress that leaves it out. */ meanwhile?: string; /** When hydra last delivered an inbound message to this session after `waitUntil` was set (epoch ms). Stamped at delivery, never sent by the session. */ wokenAt?: number; /** The reply that first carried each line, and each overview item whoever holds it: its message link, by `lineAskKey` or `itemAskKey` (shared/home-board.ts). Only a reply that posts has one; a line or item set by `set_progress` has none. The board links the act to it (the item's `move_url` then follows as its tool), and an ask with none to the thread. */ askUrls?: Record<string, string>; overview?: ProgressOverview }
 
@@ -79,6 +82,8 @@ export type SessionInfo = ReplyMarks & {
   threadUrl?: string
   lastReplyId?: string
   progress?: SessionProgress  // the latest `progress` it set, on a posted reply or with set_progress (app/progress.ts), shown on the Home tab
+  lastWorkAt?: number  // when a message from a person or another session last reached this session (sessions/message-tally.ts); excludes hydra notices
+  autoHandoff?: AutoHandoffMarks  // per-climb markers for converge nudge and automatic handoffs (app/auto-handoff.ts)
   /** The git worktree the session works in: present whole or not at all (see SessionWorktree). */
   worktree?: SessionWorktree
   /** Worktrees the session made itself with `git worktree add` (the mod reports each: adopt_worktree). A kill removes them when nothing is lost; absent means none. */
@@ -312,7 +317,7 @@ export type SpawnOpts = {
   worktreeBranchSuffix?: string // appended to `wt/<name>` to avoid branch collisions between same-named builders
   preserveWorktree?: boolean  // recovery: reuse the dead session's on-disk worktree instead of destroying+recreating it (keeps unpushed work + lets --resume find the transcript)
   reuseWorktree?: SessionWorktree  // recovery: explicit worktree to adopt in place — survives even after the dead record it came from is deleted (resume-fail fallback tiers)
-  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; reportOwedSince?: number; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; conversation?: SessionConversation; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[]; progress?: SessionProgress; lastOperatorMessageAt?: number; attentionAt?: number; host?: HostName; respawnCount?: number }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
+  carryOver?: { artifacts?: string[]; contextLinks?: string[]; description?: string; predecessor?: Predecessor; launchCwd?: string; disallowedTools?: string[]; parentId?: string | null; reportOwedSince?: number; initiator?: string; policy?: LaunchPolicy; kickoffHash?: string; conversation?: SessionConversation; sessionName?: string; adoptedWorktrees?: AdoptedWorktree[]; progress?: SessionProgress; lastWorkAt?: number; autoHandoff?: AutoHandoffMarks; lastOperatorMessageAt?: number; attentionAt?: number; host?: HostName; respawnCount?: number }  // recovery: deliverables/description (and a handoff successor's predecessor, a fork's launch dir and blocked tools) to re-apply — carried explicitly so fallback tiers keep them after the dead record is gone
 }
 
 // ---------------------------------------------------------------------------

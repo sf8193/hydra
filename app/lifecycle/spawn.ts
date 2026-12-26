@@ -86,6 +86,8 @@ async function spawnOnHost(host: HostName, args: { topic: string; chatId?: strin
     adoptedWorktrees: opts?.carryOver?.adoptedWorktrees,
     // The session's progress, from recovery (its record may be gone); a resume also takes it off the record it replaces (resolveOrCreateThread).
     progress: opts?.carryOver?.progress,
+    lastWorkAt: opts?.carryOver?.lastWorkAt,
+    autoHandoff: opts?.carryOver?.autoHandoff,
     lastOperatorMessageAt: opts?.carryOver?.lastOperatorMessageAt,
     attentionAt: opts?.carryOver?.attentionAt,
     // The launch policy of the conversation this start continues or replaces (resume, fork): see restricted.ts.
@@ -247,6 +249,8 @@ async function spawnOnHost(host: HostName, args: { topic: string; chatId?: strin
       ...(phaseBudgetMs ? { budgetDeadline: now + phaseBudgetMs } : {}),
       ...(carry.predecessor ? { predecessor: carry.predecessor } : {}),
       ...(resume && carry.progress ? { progress: carry.progress } : {}),   // the same conversation goes on; a handoff, fork or fresh start begins blank
+      ...(resume && carry.lastWorkAt !== undefined ? { lastWorkAt: carry.lastWorkAt } : {}),
+      ...(resume && carry.autoHandoff ? { autoHandoff: { ...carry.autoHandoff } } : {}),
       ...(resume && carry.attentionAt ? { attentionAt: carry.attentionAt } : {}),   // hydra's call for the operator stands until they answer it
       lastOperatorMessageAt: resume ? carry.lastOperatorMessageAt ?? 0 : 0,   // and when the operator answered in it; 0, never: the mark a record of this build carries
       ...(launchCwd ? { launchCwd } : {}),
