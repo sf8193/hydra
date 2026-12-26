@@ -1,4 +1,4 @@
-// What a session did between a chat's messages, in a few words a step, gathered while its log is read for the messages (claude-chat.ts).
+// What a session did between a chat's messages, in a few words a step, gathered while its log is read for the messages (claude-chat.ts, codex-chat.ts, agy-chat.ts).
 
 import { basename } from 'path'
 import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
