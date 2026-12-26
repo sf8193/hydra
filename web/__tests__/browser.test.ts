@@ -466,17 +466,24 @@ describe.skipIf(!chrome)('the page in a browser', () => {
 
   // Guards: a closed or hidden page asking for the screen for ever, or asks piling up on a slow host.
   test('asks for the screen only while it is shown, one at a time', async () => {
-    const quiet = async () => { await Bun.sleep(300); const n = asked('/screen'); await Bun.sleep(1500); return asked('/screen') - n }
+    await cdp('Page.enable')
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = setTimeout; window.setTimeout = (fn, ms, ...a) => real(fn, ms === 1000 ? 150 : ms, ...a) }` })
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await click('.ptabs button', 'Terminal')
+    await until(`!!${term}`)
+    const quiet = async () => { await Bun.sleep(120); const n = asked('/screen'); await Bun.sleep(450); return asked('/screen') - n }
     // Counted in the page: the browser itself holds back a second request for one address.
     await js(`window.asks = 0; const real = window.fetch; window.fetch = (url, init) => { if (String(url).endsWith('/screen')) window.asks++; return real(url, init) }`)
     await make('hold')
-    await Bun.sleep(2500)
+    await Bun.sleep(350)
     const held = await js(`window.asks`)
-    await Bun.sleep(1500)
+    await Bun.sleep(450)
     expect(await js(`window.asks`)).toBe(held)
     await make('let')
     const n = asked('/screen')
-    await Bun.sleep(1500)
+    await until(`true`)
+    for (let w = 0; w < 2000 && asked('/screen') <= n; w += 15) await Bun.sleep(15)
     expect(asked('/screen')).toBeGreaterThan(n)
     await hide(true)
     expect(await quiet()).toBe(0)
@@ -486,6 +493,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await quiet()).toBe(0)
     await click('.ico.flip')
     await until(`!!${term}`)
+    await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
   }, 30_000)
 
   // Guards: wrapped lines breaking the screen's menus and rules, and its prompt cut off below the panel.
@@ -543,10 +551,15 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await click('.ptabs button', 'Summary')
     await until(`${panel}.textContent.includes('Not updating: the other machine is down')`)
     // Nothing on the board changes: the summary has to ask again by itself, and wait out an answer slower than its tries are apart.
-    await make('slowpanel?ms=3200')
-    await make('busy')
-    await until(`${panel}.textContent.includes('42% used') && !${panel}.textContent.includes('Not updating')`)
-    await make('slowpanel?ms=0')
+    await js(`(() => { const real = window.setTimeout; window.__realST = real; window.setTimeout = (fn, ms, ...a) => real(fn, ms === 3000 ? 250 : ms, ...a) })()`)
+    try {
+      await make('slowpanel?ms=400')
+      await make('busy')
+      await until(`${panel}.textContent.includes('42% used') && !${panel}.textContent.includes('Not updating')`)
+      await make('slowpanel?ms=0')
+    } finally {
+      await js(`if (window.__realST) { window.setTimeout = window.__realST; delete window.__realST }`)
+    }
     await click('.ptabs button', 'Terminal')
   }, 20_000)
 
@@ -735,8 +748,14 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     for (const t of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type: t, x, y, button: 'left', clickCount: 1 })
   }
   const focused = `document.activeElement === ${term}`
-  /** What arrived, characters joined and named keys in brackets, once it has settled. */
-  const arrived = async () => { await Bun.sleep(1800); return fake.typedKeys.map(k => 'text' in k ? k.text : `<${k.key}>`.repeat(k.times ?? 1)).join('') }
+  /** What arrived, characters joined and named keys in brackets. */
+  const typed = () => fake.typedKeys.map(k => 'text' in k ? k.text : `<${k.key}>`.repeat(k.times ?? 1)).join('')
+  const arrived = async (ms = 400) => { await Bun.sleep(ms); return typed() }
+  const waitTyped = async (want: string, quietMs = 200) => {
+    for (let w = 0; w < 8000 && typed() !== want; w += 15) await Bun.sleep(15)
+    if (quietMs) await Bun.sleep(quietMs)
+    return typed()
+  }
   const terminal = async (name: string) => {
     await chat(name)
     if (!await js(`!!${panel}`)) await click('.ico.flip')
@@ -758,7 +777,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await hit('c', 2)
     await hit('d', 2)
     for (const k of ['ArrowDown', 'Enter', 'Escape', 'Tab']) await hit(k)
-    expect(await arrived()).toBe('Enter; C-c<Down><Enter><Escape><Tab>')
+    expect(await waitTyped('Enter; C-c<Down><Enter><Escape><Tab>')).toBe('Enter; C-c<Down><Enter><Escape><Tab>')
     expect([fake.mostTyping(), new Set(fake.typedKeys.map(k => `${k.thread} ${k.session}`)).size, fake.typedKeys[0]!.session]).toEqual([1, 1, 's-web-otter'])
     expect(fake.typedKeys.length).toBeLessThan(10)
     fake.typedKeys.length = 0
@@ -776,7 +795,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await terminal('otter')
     await clickIn('.term pre')
     for (const k of ['a', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter', 'ArrowDown', 'b']) await hit(k)
-    await arrived()
+    await waitTyped('a<Down><Down><Down><Enter><Down>b')
     expect(fake.typedKeys.map(k => 'text' in k ? k.text : [k.key, k.times ?? 1])).toEqual(['a', ['Down', 3], ['Enter', 1], ['Down', 1], 'b'])
   }, 20_000)
 
@@ -810,7 +829,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await js(`${panel}.textContent.includes('nothing was typed')`)).toBe(true)
     await clickIn('.term pre')
     await hit('e')
-    expect(await arrived()).toBe('e')
+    expect(await waitTyped('e')).toBe('e')
     expect(await js(`${panel}.textContent.includes('nothing was typed')`)).toBe(false)
   }, 30_000)
 
@@ -824,7 +843,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until(`!!${term}`)
     await clickIn('.term pre')
     await hit('c')
-    expect(await arrived()).toBe('abc')
+    expect(await waitTyped('abc')).toBe('abc')
     expect(fake.mostTyping()).toBe(1)
     await make('unsure')
     await hit('d')
@@ -836,7 +855,8 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until(`!!${term}`)
     await clickIn('.term pre')
     await hit('e')
-    await arrived()
+    await waitTyped('abce', 0)
+    await until(`!${panel}.querySelector('[role=alert]')`)
     expect(await js(`!!${panel}.querySelector('[role=alert]')`)).toBe(false)
   }, 30_000)
 
@@ -848,7 +868,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await cdp('Browser.grantPermissions', { permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] })
     await js(`navigator.clipboard.writeText('two\\nlines')`)
     await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'v', windowsVirtualKeyCode: 86, modifiers: 4, commands: ['paste'] })
-    expect(await arrived()).toBe('two\nlines')
+    expect(await waitTyped('two\nlines')).toBe('two\nlines')
     await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', windowsVirtualKeyCode: 65, modifiers: 4, commands: ['selectAll'] })
     expect(await js(`${term}.contains(getSelection().anchorNode)`)).toBe(true)
   }, 20_000)
@@ -867,7 +887,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await arrived()).toBe('')
     await clickIn('.term pre')
     await hit('y')
-    await arrived()
+    await waitTyped('y', 200)
     expect(fake.typedKeys.map(k => k.session)).toEqual(['fresh-web-pixel'])
   }, 30_000)
 
@@ -879,7 +899,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await terminal('otter')
     expect(await js(`[...document.querySelectorAll('.keys button')].every(b => b.getBoundingClientRect().bottom <= innerHeight && b.getBoundingClientRect().height >= 44)`)).toBe(true)
     for (const k of ['Down', 'Enter']) await click(`.keys button[aria-label="${k}"]`)
-    expect(await arrived()).toBe('<Down><Enter>')
+    expect(await waitTyped('<Down><Enter>')).toBe('<Down><Enter>')
     // Refused: a tap at once is dropped, and one a second after the refusal goes in, however recent the last tap.
     fake.typedKeys.length = 0
     await make('fail')
@@ -890,7 +910,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await tap()
     await Bun.sleep(700)
     await tap()
-    expect(await arrived()).toBe('<Down>')
+    expect(await waitTyped('<Down>', 400)).toBe('<Down>')
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
   }, 30_000)
 
@@ -999,27 +1019,27 @@ describe.skipIf(!chrome)('the page in a browser', () => {
   // Guards: a working session's line appearing only when its turn ends, and a hidden or idle page reading for ever.
   test('reads a working chat again while it is seen, and no other', async () => {
     const read = (name: string) => fake.reads.filter(p => p === `/api/chats/web-${name}`).length
-    // The page's 15 s between reads, as 1.5 s.
+    // The page's 15 s between reads, as 0.4 s.
     await cdp('Page.enable')
-    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = setInterval; window.setInterval = (fn, ms) => real(fn, ms === 15000 ? 1500 : ms) }` })
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = setInterval; window.setInterval = (fn, ms) => real(fn, ms === 15000 ? 400 : ms) }` })
     await make('ask?id=otter&text=Which+one&since=5')
     await fresh('#/home')
     await until(`!!document.querySelector('.item')`)
     await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
     await chat('pixel')
-    await Bun.sleep(300)
+    await Bun.sleep(150)
     let n = read('pixel')
-    await Bun.sleep(1700)
+    await Bun.sleep(650)
     expect(read('pixel')).toBe(n + 1)
     await hide(true)
     n = read('pixel')
-    await Bun.sleep(1700)
+    await Bun.sleep(650)
     expect(read('pixel')).toBe(n)
     await hide(false)
     await chat('birch')   // crashed
-    await Bun.sleep(300)
+    await Bun.sleep(150)
     n = read('birch')
-    await Bun.sleep(1700)
+    await Bun.sleep(650)
     expect(read('birch')).toBe(n)
   }, 20_000)
 
