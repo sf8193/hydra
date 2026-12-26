@@ -9,6 +9,7 @@ import { ChatView } from './chat.js'
 import { chatRefs } from './chatrefs.js'
 import { Divider } from './divider.js'
 import { MAIN_EMOJI, SessionHeader } from './frame.js'
+import { useGlide } from './glide.js'
 import { Held } from './held.js'
 import { Interrupt } from './interrupt.js'
 import { chatScreen, useHydra } from './hydra.js'
@@ -29,6 +30,9 @@ export function usePanelChoice() {
   const [preview, setPreview] = useStored<number | null>(deviceKey('preview.width'), null, undefined, () => localStorage)
   return { choice, setChoice, width, setWidth, preview, setPreview }
 }
+
+/** What a wide Preview leaves the chat, as preview.css has it. */
+const CHAT_BESIDE_PREVIEW_PX = 560
 
 /** layout.css says whether a session opens with its panel. Where it does not, the panel lies over the chat. */
 const startsShut = () => getComputedStyle(document.documentElement).getPropertyValue('--_panel').trim() === 'shut'
@@ -124,17 +128,18 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
   /** Every session's name and the address of its chat, for the names a message puts in code. */
   const chats = new Map(board?.every.flatMap(r => { const to = board.threadOf(r.s.sessionId); return to ? [[r.s.name, hydra.hash(chatScreen(to))]] : [] }))
   const cols = useRef<HTMLDivElement>(null)
-  const preview = usePreview(thread, chat?.entries ?? [], cols, panel.open && !panel.covers ? panel.width ?? 0 : 0, panel.show)
-  const shows = preview.files.length > 0, body = <Preview key={thread} thread={thread} preview={preview} />
-  const inTab = preview.place === 'tab' && panel.open
-  return <OpenPreview.Provider value={preview.show}><div class={panel.open ? 'sess paneled' : 'sess'}>
+  const preview = usePreview(thread, chat?.entries ?? [], cols, panel.covers ? { open: panel.open, show: panel.show } : undefined)
+  // Beside the chat, Preview opens the panel over the choice to keep it shut, which stands for every other chat.
+  const beside = panel.open || preview.open, sizes = preview.open ? panel.preview : panel
+  const shut = () => { if (!panel.covers) preview.leave(); if (panel.open) panel.toggle() }
+  useGlide(cols, thread, beside ? preview.open ? 'preview' : panel.view : '')
+  return <OpenPreview.Provider value={preview.showFile}><div class={beside ? 'sess paneled' : 'sess'}>
     <SessionHeader key={ofSession} place={place} name={name} emoji={main ? MAIN_EMOJI : row?.s.emoji} title={row?.s.description ?? gone?.description ?? name} cur={row} kin={row ? kinOf(board!, row) : []}
-      star={row && star} others={board?.waiting.filter(w => board.threadOf(w.id) !== thread).length ?? 0} open={open} show={sessions.show} questions={questions} panel={panel}
-      preview={shows ? { open: preview.place === 'column' || inTab, fresh: preview.fresh, toggle: preview.place === 'column' || inTab ? preview.close : preview.open } : undefined}
+      star={row && star} others={board?.waiting.filter(w => board.threadOf(w.id) !== thread).length ?? 0} open={open} show={sessions.show} questions={questions} panel={{ open: beside, covers: panel.covers, toggle: beside ? shut : panel.toggle }}
+      preview={preview.files.length ? { open: preview.open, fresh: preview.fresh, toggle: preview.open ? preview.leave : preview.show } : undefined}
       mute={mute} command={command} />
-    <div ref={cols} class={`cols${panel.width ? ' sized' : ''}${panel.preview.width ? ' psized' : ''}`} style={{ '--_work': `${panel.width}px`, '--_preview': `${panel.preview.width}px` }}>
-      {preview.place === 'column' && <>{body}<Divider side="left" label="Preview width" width={panel.preview.width} setWidth={panel.preview.setWidth} close={preview.close} /></>}
-      <ChatView key={thread} refs={chatRefs(row?.s, chats)} solo={!panel.open} covered={sessions.open || (panel.open && panel.covers)} name={name} names={board?.every.map(r => r.s.name) ?? []} thread={thread} chat={chat} outbox={outbox.all} failed={live.failedChat === thread && !lost} reload={() => live.loadChat(thread)}
+    <div ref={cols} class={sizes.width ? 'cols sized' : 'cols'} style={{ '--_work': `${sizes.width}px` }}>
+      <ChatView key={thread} refs={chatRefs(row?.s, chats)} covered={sessions.open || (panel.open && panel.covers)} name={name} names={board?.every.map(r => r.s.name) ?? []} thread={thread} chat={chat} outbox={outbox.all} failed={live.failedChat === thread && !lost} reload={() => live.loadChat(thread)}
         live={!lost && live.fresh} interrupt={!lost && live.fresh && chat?.working && <Interrupt key={chat.working} thread={thread} session={chat.working} name={name} reread={() => live.reread(thread)} />}
         question={<>
           <div class="tapped"><Held thread={thread} outbox={outbox.all} undo={outbox.dismiss} chat /></div>
@@ -143,9 +148,9 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
           </Question>}
         </>}
         draft={draft} setDraft={setDraft} send={(text, files) => send(text, { asks: asks.length ? needs.flatMap(w => w.answers) : undefined, files })} retry={outbox.retry} dismiss={outbox.dismiss} />
-      {panel.open && !panel.covers && <Divider width={panel.width} setWidth={panel.setWidth} close={panel.toggle} />}
-      {panel.open && <Panel key={ofSession} phone={panel.covers} thread={thread} name={name} mark={row?.mark} view={panel.view} setView={view => { preview.leaveTab(); panel.setView(view) }}
-        preview={shows && !preview.wide ? { on: inTab, fresh: preview.fresh, pick: preview.open, body } : undefined}
+      {beside && !panel.covers && <Divider key={String(preview.open)} width={sizes.width} setWidth={sizes.setWidth} chatMin={preview.open ? CHAT_BESIDE_PREVIEW_PX : undefined} close={shut} />}
+      {beside && <Panel key={ofSession} phone={panel.covers} thread={thread} name={name} mark={row?.mark} view={panel.view} setView={view => { preview.leave(); panel.setView(view); panel.show() }}
+        preview={preview.files.length ? { on: preview.open, fresh: preview.fresh, pick: preview.show, body: <Preview key={thread} thread={thread} preview={preview} /> } : undefined}
         board={data} kids={row ? board!.kidsOf(row) : []} open={open} handOff={command && (() => command('handoff'))} />}
     </div>
   </div></OpenPreview.Provider>

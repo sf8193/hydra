@@ -1,7 +1,7 @@
 // The server behind the web page: the board, starting a session, writing to one, and live events. It listens on 127.0.0.1 only, on two
 // doors (web-door.ts says who comes in by each).
 
-import { MAX_FILES, NEW_CHAT } from '../shared/web-files.js'
+import { MAX_FILES, NEW_CHAT, previewAt } from '../shared/web-files.js'
 import { runPosts } from './protocol/run-posts.js'
 import type { PageLink } from '../gateways/gateway.js'
 import { gateway, DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
@@ -290,8 +290,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     }
     const file = /^GET \/api\/chats\/([^/]+)\/files\/([^/]+)\/(\d+)$/.exec(route)
     if (file) return deps.isThreadId(file[1]!) && fileResponse(file[1]!, file[2]!, Number(file[3])) || refuse(404, 'no such file')
-    const shown = /^GET \/preview\/([^/]+)\/([^/]+)\/(\d+)$/.exec(route)
-    if (shown) return deps.isThreadId(shown[1]!) && previewResponse(shown[1]!, shown[2]!, Number(shown[3]), url!.searchParams.has('run'), device === undefined ? [] : remote?.pages() ?? []) || refuse(404, 'no such page')
+    const shown = req.method === 'GET' ? previewAt(url?.pathname ?? '') : undefined
+    if (shown) return deps.isThreadId(shown[0]) && previewResponse(req, shown, device === undefined ? [] : remote?.pages() ?? []) || refuse(404, 'no such page')
     const to = uploadTo(req)
     if (to) {
       if (to !== NEW_CHAT && !deps.isThreadId(to)) return refuse(404, `${to} is not a chat`)

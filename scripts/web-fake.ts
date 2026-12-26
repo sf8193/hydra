@@ -8,7 +8,7 @@ import type { FixRequest, PageEvent, PostRequest, PushRequest, SpawnRequest, Key
 import type { FleetResponse, Turn } from '../shared/web-fleet.js'
 import type { SettingsResponse } from '../shared/web-settings.js'
 import { buildPage, FAVICON, framePolicy, withHydras, WORKER } from '../web/build.js'
-import { previewHeaders, previewKind } from '../shared/web-files.js'
+import { previewAt, previewHeaders, previewKind } from '../shared/web-files.js'
 
 /** What makes one of several: the others its page shows, the pages it answers, that it lets no device in, or the key it signs alerts with. */
 type Among = { hydras?: Record<string, string>; pages?: () => string[]; refuses?: boolean; alertKey?: string }
@@ -49,8 +49,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const emit = (event: PageEvent) => { for (const s of streams) s.enqueue(`data: ${JSON.stringify(event)}\n\n`) }
   const say = (thread: string, m: ChatMessage, key?: string) => { chats.set(thread, [...chats.get(thread) ?? [], m]); emit({ type: 'message', thread, message: m, ...(key && { key }) }) }
   const sent = new Map<string, string>()
-  /** Every preview asked for, and every request a page shown in one made of this hydra: those name themselves with `stray`. */
-  const previews: string[] = [], strays: string[] = []
+  /** Every request a shown page made of this hydra: those name themselves with `stray`. */
+  const strays: string[] = []
   /** What the files made by hand hold, by message. */
   const made = new Map<string, string>()
   const uploads = new Map<string, { name: string; data: Blob }>()
@@ -130,9 +130,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html', 'content-security-policy': framePolicy(url.origin, hydras) } })
       // A file its session sends, with the request's body in it.
       if (route === 'POST /_fake/file') { const name = url.searchParams.get('name')!, m = { ...message({ who: 'session' }, url.searchParams.get('text') ?? 'Here it is.'), files: [name] }; made.set(m.id, await req.text()); say(thread, m); return Response.json({}) }
-      const shown = /^GET \/preview\/[^/]+\/([^/]+)\/0$/.exec(route), kind = shown && previewKind(chats.get(decodeURIComponent(url.pathname.split('/')[2]!))?.find(m => m.id === shown[1])?.files[0] ?? '')
-      if (shown) previews.push(url.pathname + url.search)
-      if (kind === 'page' || kind === 'drawing') return new Response(made.get(shown![1]!), { headers: previewHeaders(kind, url.searchParams.has('run'), pages()) })
+      const shown = req.method === 'GET' ? previewAt(url.pathname) : undefined, kind = shown && previewKind(chats.get(shown[0])?.find(m => m.id === shown[1])?.files[0] ?? '')
+      if (kind === 'page' || kind === 'drawing') { const headers = previewHeaders(req, kind, pages()); return headers ? new Response(made.get(shown![1]), { headers }) : new Response('no such page', { status: 404 }) }
       // The operator's answer is in: the session asks nothing and works on.
       if (route === 'POST /_fake/answered') {
         const s = flat(sessions).find(s => s.sessionId === url.searchParams.get('id'))!
@@ -402,7 +401,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       return res
     },
   })
-  return { previews, strays, forks, acts, posts, writtenTo, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
+  return { strays, forks, acts, posts, writtenTo, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
 }
 
 if (import.meta.main) console.log(`fake hydra on ${(await startFake(Number(process.env.FAKE_PORT ?? 7641))).url}`)

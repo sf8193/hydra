@@ -1,17 +1,7 @@
-/* Preview: a column left of the chat, or a view of the panel. */
+/* Preview: a view of the panel. */
 .pv{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column}
-@media(min-width:801px){
-/* The chat keeps the middle of the row, whatever opens beside it: Preview has the space left of it, the panel the space on the right.
-   --_side is that space, --_pw what Preview takes and --_rw what the panel does. Preview pulled wider than its side moves the chat to the
-   middle of what is left, which is never less than 560px (divider.tsx). */
-.cols{container-type:inline-size;--_side:calc((100cqw - 756px)/2);--_start:min(960px,var(--_side))}   /* --_start: Preview's width until it is dragged. */
-.app .chat,.app .chat.solo{flex:1 1 0;margin:0;--_spare:max(0px,calc(100% - 756px));--_left:max(clamp(0px,calc(var(--_side) - var(--_pw,0px)),var(--_spare)),min(calc(var(--_pw,0px) - var(--_side)),calc(var(--_spare)/2)));--_right:calc(var(--_spare) - var(--_left))}
-.paneled .cols{--_rw:min(560px,var(--_side))}.paneled .cols.sized{--_rw:var(--_work)}
-.cols:has(>.pcol){--_pw:max(300px,min(var(--_start),calc(100cqw - var(--_rw,0px) - 560px)))}.psized:has(>.pcol){--_start:var(--_preview)}
-.app .pcol{flex:0 0 var(--_pw);border-right:1px solid var(--border)}
-/* From the width where Preview has its column (preview.tsx, hasRoom). */
-@container(min-width:1628px){.cols:not(.sized)>.work,.cols:not(.sized)>.work:has(.term){flex-basis:min(560px,calc((100cqw - 756px)/2))}}
-}
+/* Wide, where the chat can spare it; the chat keeps 560px. */
+@media(min-width:801px){.cols:not(.sized)>.work:has(>.pv){flex:0 0 clamp(300px,calc(100% - 560px),740px)}.sized>.work:has(>.pv){flex-basis:clamp(300px,var(--_work),calc(100% - 560px))}}
 .pvh{display:flex;align-items:center;gap:2px;flex:none;padding:6px 10px 6px 12px}.pvh>:first-child{flex:1;min-width:0}
 .app .pvh select{height:44px;border:0;background:none;font:inherit;font-weight:var(--weight-strong);color:var(--text);text-overflow:ellipsis;border-radius:calc(var(--radius)*.85);cursor:pointer}.app .pvh select:hover{background:var(--surface-sunken)}.app .pvh select:focus-visible{outline:2px solid var(--focus)}
 .pvh b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

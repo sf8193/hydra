@@ -32,7 +32,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await size(1920)
     await js(`document.querySelector('.ico.flip[aria-pressed=true]')?.click()`)
     try {
-      await until(`!!document.querySelector('.chat.solo')`)
+      await until(`!!document.querySelector('.chat') && !document.querySelector('.work')`)
       const middle = (of: string) => `(r => (r.left + r.right) / 2)(document.querySelector('${of}').getBoundingClientRect())`
       await until(`Math.abs(${middle('.send')} - ${middle('.cols')}) < 1 && Math.abs(${middle('.msgs > .m.session')} - ${middle('.cols')}) < 1`)
       expect(await js(`${log}.getBoundingClientRect().right === innerWidth`)).toBe(true)

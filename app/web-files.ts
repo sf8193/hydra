@@ -36,7 +36,8 @@ export function fileResponse(thread: string, message: string, index: number): Re
 }
 
 /** A page or a drawing of a chat, for Preview to show. Any other file is only ever a download. */
-export function previewResponse(thread: string, message: string, index: number, run: boolean, framedBy: readonly string[]): Response | undefined {
+export function previewResponse(req: Request, [thread, message, index]: [string, string, number], framedBy: readonly string[]): Response | undefined {
   const file = filesOf(thread, message)[index], kind = file && previewKind(file.name)
-  return kind === 'page' || kind === 'drawing' ? new Response(Bun.file(file!.path), { headers: previewHeaders(kind, run, framedBy) }) : undefined
+  const headers = kind === 'page' || kind === 'drawing' ? previewHeaders(req, kind, framedBy) : undefined
+  return headers && new Response(Bun.file(file!.path), { headers })
 }

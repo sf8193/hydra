@@ -121,15 +121,20 @@ test('refuses what is too large or not from the page', async () => {
   expect((await post({ key: 'k', text: '', files: [1] })).status).toBe(400)
 })
 
-// Guards: a page a session sent running as part of hydra, or its scripts running unasked; and any other file, or a page opened as a download, drawn at all.
-test('serves a page and a drawing shut off, and nothing else to be shown', async () => {
+// Guards: a page a session sent running as part of hydra, its scripts running for anyone who follows a link to it, and any other file drawn at all.
+test('serves a page and a drawing shut off, scripts only to the app\'s own frame, and nothing else to be shown', async () => {
   const names = ['mock.html', 'flow.svg', 'plan.md', 'tool.js']
   const { id } = await web.send(chat, 'here', { author: 'in-log', files: names.map(n => put(n, `<script>${n}</script>`)) } as never)
-  const get = async (path: string) => { const r = await fetch(`http://127.0.0.1:${server.port}${path}`); return [r.status, r.headers.get('content-type'), /sandbox[^;]*/.exec(r.headers.get('content-security-policy') ?? '')?.[0], /script-src [^;]*/.exec(r.headers.get('content-security-policy') ?? '')?.[0]] }
-  const shown = `/preview/${chat}/${id}`
-  expect(await get(`${shown}/0`)).toEqual([200, 'text/html; charset=utf-8', 'sandbox', undefined])
-  expect(await get(`${shown}/0?run`)).toEqual([200, 'text/html; charset=utf-8', 'sandbox allow-scripts', "script-src 'unsafe-inline'"])
-  expect(await get(`${shown}/1?run`)).toEqual([200, 'image/svg+xml', 'sandbox', undefined])
+  const get = async (path: string, loadedFor?: string) => {
+    const r = await fetch(`http://127.0.0.1:${server.port}${path}`, { headers: { ...(loadedFor && { 'sec-fetch-dest': loadedFor }) } }), policy = r.headers.get('content-security-policy') ?? ''
+    return [r.status, r.headers.get('content-type'), /sandbox[^;]*/.exec(policy)?.[0], /script-src [^;]*/.exec(policy)?.[0]]
+  }
+  const shown = `/preview/${chat}/${id}`, still = [200, 'text/html; charset=utf-8', 'sandbox', undefined]
+  expect([await get(`${shown}/0`, 'iframe'), await get(`${shown}/0?run`), await get(`${shown}/0?run`, 'object')]).toEqual([still, still, still])
+  expect(await get(`${shown}/0?run`, 'iframe')).toEqual([200, 'text/html; charset=utf-8', 'sandbox allow-scripts', "script-src 'unsafe-inline'"])
+  expect(await get(`${shown}/1?run`, 'iframe')).toEqual([200, 'image/svg+xml', 'sandbox', undefined])
+  // In a tab of its own, from a link in the chat, say, the app's policy would not hold it.
+  expect([(await get(`${shown}/0?run`, 'document'))[0], (await get(`${shown}/1`, 'document'))[0]]).toEqual([404, 404])
   expect([(await get(`${shown}/2`))[0], (await get(`${shown}/3`))[0], (await get(`/preview/${other}/${id}/0`))[0]]).toEqual([404, 404, 404])
   expect(await get(`/api/chats/${chat}/files/${id}/0`)).toEqual([200, 'application/octet-stream', 'sandbox', undefined])
 })

@@ -76,15 +76,13 @@ function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry
   </div>
 }
 
-export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name, names, thread, chat, outbox, failed, reload, question, draft, setDraft, send, retry, dismiss }: {
+export function ChatView({ live, interrupt, refs = NO_REFS, covered, name, names, thread, chat, outbox, failed, reload, question, draft, setDraft, send, retry, dismiss }: {
   /** What the page shows is current: hydra is reached, and the board has been read since it was. */
   live: boolean
   /** Ends what the session is doing, while it is doing something. */
   interrupt?: ComponentChildren
   /** What messages can link to. */
   refs?: ChatRefs
-  /** No panel beside it. */
-  solo: boolean
   /** The panel lies over it. */
   covered: boolean
   name: string; /** Every session's, for `@` in the box. */ names: readonly string[]; thread: string; chat: Chat | undefined; outbox: Outgoing[]
@@ -258,7 +256,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
     clear()
   }
 
-  return <div class={`chat${solo ? ' solo' : ''}${dropped.over ? ' dropping' : ''}`} {...dropped.on}>
+  return <div class={`chat${dropped.over ? ' dropping' : ''}`} {...dropped.on}>
     <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0} {...putAway}
       // A picture's width is known only once it loads, and what stood beside it can then move below.
       onLoadCapture={follow}

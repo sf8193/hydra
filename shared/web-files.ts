@@ -22,12 +22,24 @@ export const previewKind = (path: string): PreviewKind | undefined => {
 /** Where a page or a drawing is served to be shown. The app may frame this path and nothing else of hydra's (web/build.ts, framePolicy). */
 export const PREVIEW_PATH = '/preview/'
 
+/** The thread, message and place of the file such an address names. */
+export const previewAt = (path: string): [thread: string, message: string, index: number] | undefined => {
+  const [, thread, message, index] = new RegExp(`^${PREVIEW_PATH}([^/]+)/([^/]+)/(\\d+)$`).exec(path) ?? []
+  return index === undefined ? undefined : [thread!, message!, Number(index)]
+}
+
 /**
- * How one is served: apart from hydra, whoever opens the address. `run`: its scripts may run, which only the operator asks for. No policy
- * stops their WebRTC, so they can send out what the page itself holds. `framedBy`: the other hydras' pages that may show it.
+ * How one is served: apart from hydra. Its scripts run only where the app asked, in its own frame: the browser says what it is loading for,
+ * which no link can set. Undefined in a tab of its own, where the app's policy would not hold it (web/build.ts, framePolicy). No policy
+ * stops a running page's WebRTC, so it can send out what it holds itself. `framedBy`: the other hydras' pages that may show it.
  */
-export const previewHeaders = (kind: 'page' | 'drawing', run: boolean, framedBy: readonly string[] = []): Record<string, string> => ({
-  'content-type': kind === 'page' ? 'text/html; charset=utf-8' : 'image/svg+xml',
-  'content-security-policy': `sandbox${run && kind === 'page' ? ' allow-scripts' : ''}; default-src 'none'; ${run && kind === 'page' ? "script-src 'unsafe-inline'; " : ''}style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'; frame-ancestors ${["'self'", ...framedBy].join(' ')}`,
-  'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'private, max-age=3600',
-})
+export function previewHeaders(req: Request, kind: 'page' | 'drawing', framedBy: readonly string[] = []): Record<string, string> | undefined {
+  const loadedFor = req.headers.get('sec-fetch-dest')
+  if (loadedFor === 'document') return undefined
+  const run = kind === 'page' && loadedFor === 'iframe' && new URL(req.url).searchParams.has('run')
+  return {
+    'content-type': kind === 'page' ? 'text/html; charset=utf-8' : 'image/svg+xml',
+    'content-security-policy': `sandbox${run ? ' allow-scripts' : ''}; default-src 'none'; ${run ? "script-src 'unsafe-inline'; " : ''}style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'; frame-ancestors ${["'self'", ...framedBy].join(' ')}`,
+    'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'private, max-age=3600', 'vary': 'sec-fetch-dest',
+  }
+}

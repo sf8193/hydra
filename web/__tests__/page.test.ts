@@ -11,7 +11,7 @@ import { buildPage } from '../build.js'
 import { PrLinks } from '../links.js'
 import { chatRefs } from '../chatrefs.js'
 import { markdown } from '../markdown.js'
-import { hasRoom, newestOf, previewsIn } from '../preview.js'
+import { newestOf, previewsIn } from '../preview.js'
 import { firstNew } from '../seen.js'
 import { apply, askedBy, atWork, whyStopped, finishLoad, kept, settle, startLoad, timeline, unanswered, unshown } from '../store.js'
 import { boardOf } from '../board.js'
@@ -280,11 +280,6 @@ test('lists what a chat has for Preview, one of each name, the newest first', ()
   const all = previewsIn([m('1', ['mock.html', 'numbers.csv']), m('2', ['plan.md', 'flow.svg']), m('3', ['mock.html']), m('4', ['mine.html'], 'operator')])
   expect(newestOf(all).map(f => f.key)).toEqual(['3/0', '2/1', '2/0'])
   expect(all.map(f => f.key)).toContain('1/0')
-})
-
-// Guards: the column coming and going at one width while a window is resized, and one squeezed in beside a panel dragged wide.
-test('gives Preview a column where both fit, and takes it away only a little later', () => {
-  expect([[1668, 0, false], [1667, 0, false], [1628, 0, true], [1627, 0, true], [1860, 844, false], [1860, 845, false]].map(([row, panel, was]) => hasRoom(row as number, panel as number, was as boolean))).toEqual([true, false, true, false, true, false])
 })
 
 // Guards: a drawing that slides from under the finger as it grows, and one lost off its paper once it is whole again.

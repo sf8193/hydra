@@ -33,7 +33,7 @@ export type View = typeof VIEWS[number][0]
 
 /** Its caller keys it by thread, so nothing read for one chat is ever drawn in another. */
 export function Panel({ thread, name, mark, view, setView, board, kids, open, phone, handOff, preview }: {
-  /** Where Preview has no column of its own and there is something for it: its tab, and what it shows once picked. */
+  /** Where the chat has something for it: its tab, and what it shows. */
   preview: { on: boolean; fresh: boolean; pick: () => void; body: ComponentChildren } | undefined
   /** Absent where a command would reach no session. */
   handOff: (() => void) | undefined

@@ -55,12 +55,20 @@ describeBrowser('Preview in a browser', (h) => {
     await until(`${told}.includes('ran')`)
     await run('last.html', `say('ran')`)
     await until(`${told}.includes('ran')`)
+    // By a link to its running address, in a tab of its own, which the app's policy does not hold: the one that leaves for elsewhere.
+    await run('leave.html', `say('ran'); location.href = OUT`)
+    const own = await js(`document.querySelector('.pv iframe').src`)
+    await cdp('Page.navigate', { url: own })
+    await until(`document.body?.textContent === 'no such page'`)
+    await fresh('#/s/web-pixel')
+    await until(`location.hash === '#/s/web-pixel' && !!document.querySelector('.msgs')`)
     expect([out, h.fake.strays, await js(`location.hash`)]).toEqual([[], [], '#/s/web-pixel'])
   }, 20_000)
 
   // Guards: scripts running unasked: as a page opens, after a reload, in its next version, or by a link in it to its own running address.
   test('runs a page\'s scripts only when asked, and forgets that', async () => {
     await width(1920)
+    await send('last.html', '<script>1</script>')
     await fresh('#/s/web-pixel')
     await until(`${shown} === 'last.html' && !!document.querySelector('.pvn button')`)
     const sandbox = `document.querySelector('.pv iframe').getAttribute('sandbox')`
@@ -78,45 +86,73 @@ describeBrowser('Preview in a browser', (h) => {
     expect(await js(`${told}.length`)).toBe(0)
   }, 20_000)
 
-  // Guards: the chat jumping as Preview comes and goes, a closed one coming back with the next file, a file under the reader swapped for
-  // another, and a tab that opens itself where there is no room.
-  test('opens beside a chat that stays where it is, once closed stays closed, and in a tab waits to be picked', async () => {
+  // Guards: Preview closed by hand coming back with the next file, a file under the reader swapped for another, one that comes unseen going
+  // unmarked, the chat moving where it need not, and a Preview that opens itself where there is no room or over a terminal typed in.
+  test('opens by itself where there is room, once closed waits to be asked, and moves the chat only as far as it must', async () => {
+    const box = `Math.round(document.querySelector('.send').getBoundingClientRect().left)`, open = `!!document.querySelector('.work .pv')`, mark = `!!document.querySelector('.pvbtn .newmark')`
+    const still = `document.getAnimations().every(a => !a.effect.target.matches('.msgs, .dock'))`
     await width(1920)
-    await send('plan.md', '## The plan\n\n1. **One** step', 'web-lead')
     await fresh('#/s/web-lead')
-    await until(`document.querySelector('.pcol .pvw h3, .pcol .pvw h2, .pcol .pvw h4')?.textContent === 'The plan'`)
-    const box = `Math.round(document.querySelector('.send').getBoundingClientRect().left)`
-    const at = await js(box)
-    await send('flow.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>', 'web-lead')
-    await until(`!!document.querySelector('.pvbtn .newmark')`)
-    expect(await js(shown)).toBe('plan.md')
-    await click('[aria-label="Close Preview"]')
-    await until(`!document.querySelector('.pcol')`)
-    expect(await js(box)).toBe(at)
-    await send('more.md', 'more', 'web-lead')
-    await until(`[...document.querySelectorAll('button.file')].some(e => e.textContent.includes('more.md'))`)
-    expect(await js(`[!!document.querySelector('.pcol'), !!document.querySelector('.pvbtn .newmark')]`)).toEqual([false, true])
-    // Tapped in the chat, it opens at that file.
-    await click('button.file', 'flow.svg')
-    await until(`!!document.querySelector('.pcol .zoom img')?.naturalWidth && ${shown} === 'flow.svg'`)
-    expect(await js(box)).toBe(at)
+    await until(`!!document.querySelector('.work .wgrid') && !!document.querySelector('.send')`)
+    const summary = await js(box)
     await click('.ico.flip')
     await until(`!document.querySelector('.work')`)
-    expect(await js(box)).toBe(at)
-    await click('.ico.flip')
+    // The panel fits beside the centred chat, and Preview, which is wider, does not.
+    expect(await js(box)).toBe(summary)
+    await send('plan.md', '## The plan\n\n1. **One** step', 'web-lead')
+    await until(`${open} && document.querySelector('.pvw :is(h2, h3, h4)')?.textContent === 'The plan'`)
+    await until(still)
+    expect([await js(box) < summary, await js(`document.querySelector('.send').getBoundingClientRect().right <= document.querySelector('.work').getBoundingClientRect().left`)]).toEqual([true, true])
+    await send('flow.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>', 'web-lead')
+    await until(mark)
+    expect(await js(shown)).toBe('plan.md')
+    await click('.pvbtn')
+    await until(`!${open} && ${still}`)
+    expect([await js(box), await js(`!!document.querySelector('.work')`)]).toEqual([summary, false])
+    await send('more.md', 'more', 'web-lead')
+    await until(`[...document.querySelectorAll('button.file')].some(e => e.textContent.includes('more.md'))`)
+    expect(await js(`[${open}, ${mark}]`)).toEqual([false, true])
+    // Tapped in the chat, it opens at that file; another view is one tap away, at its own width, and leaves Preview shut.
+    await click('button.file', 'flow.svg')
+    await until(`!!document.querySelector('.work .zoom img')?.naturalWidth && ${shown} === 'flow.svg'`)
+    await click('.ptabs button', 'Terminal')
+    await until(`!!document.querySelector('.term') && !${open} && ${still}`)
+    await js(`document.querySelector('.term pre').focus()`)
+    await send('typed.md', 'x', 'web-pixel')
+    await js(`location.hash = '#/s/web-pixel'`)
+    await until(open)
+    // Where there is no room it waits, and one sent after the panel is shut on it is marked.
     await width(1200)
-    await until(`!document.querySelector('.pcol') && [...document.querySelectorAll('.ptabs button')].some(b => b.textContent.startsWith('Preview'))`)
-    expect(await js(`[document.querySelector('.ptabs .on').textContent, !!document.querySelector('.pv')]`)).toEqual(['Summary', false])
-    await click('.ptabs button', 'Preview')
-    await until(`!!document.querySelector('.work .pv')`)
+    await click('.ico.flip')
+    await until(`!document.querySelector('.work')`)
+    await send('typed.md', 'y', 'web-pixel')
+    await until(mark)
+    expect(await js(open)).toBe(false)
+    await click('.pvbtn')
+    await until(open)
     await click('[aria-label="Full screen"]')
     await until(`!!document.querySelector('dialog.pv[open]')`)
     await press('Escape', 27)
-    await until(`!document.querySelector('dialog.pv') && !!document.querySelector('.work .pv')`)
+    await until(`!document.querySelector('dialog.pv') && ${open}`)
     // A chat with nothing for it has no tab and no button.
     await js(`location.hash = '#/s/web-otter'`)
     await until(`document.querySelector('.msgs')?.getAttribute('aria-label') === 'Messages with otter'`)
-    expect(await js(`[!!document.querySelector('.pvbtn'), document.querySelector('.ptabs').textContent]`)).toEqual([false, 'SummaryTerminal'])
+    expect(await js(`!!document.querySelector('.pvbtn')`)).toBe(false)
+    await width(1100)
+  }, 20_000)
+
+  // Guards: Preview taking the terminal from under someone typing in it.
+  test('only marks a new file while the terminal is typed in', async () => {
+    await width(1920)
+    await fresh('#/s/web-birch')
+    await js(`location.hash = '#/s/web-otter'`)
+    await until(`!!document.querySelector('.ptabs')`)
+    await click('.ptabs button', 'Terminal')
+    await until(`!!document.querySelector('.term pre')?.textContent`)
+    await js(`document.querySelector('.term pre').focus()`)
+    await send('while-typing.md', 'x', 'web-otter')
+    await until(`!!document.querySelector('.pvbtn .newmark')`)
+    expect(await js(`[!!document.querySelector('.term'), !!document.querySelector('.pv')]`)).toEqual([true, false])
     await width(1100)
   }, 20_000)
 })
