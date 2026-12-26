@@ -591,6 +591,7 @@ console.log(JSON.stringify({ r1, r2, port: port[0] }))
       expect(control.r2).toBe(0)
       expect(control.port).toBeGreaterThan(0)
       const boxed = JSON.parse((await run(['bun', probe])).out.trim()) as { r1: number; r2: number; port: number }
+      expect(boxed.r1).toBe(0)
       expect(boxed.r2).not.toBe(0)
       expect(boxed.port).toBe(0)
     })

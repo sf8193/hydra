@@ -42,12 +42,16 @@ unset CLAUDE_CODE_OAUTH_TOKEN HYDRA_FALLBACK_OAUTH_TOKEN
 # /tmp keeps Unix socket paths well below macOS's ~104-char limit. If HYDRA_TEST_STATE_DIR is set, keep
 # the caller's TMPDIR so testStateDirRefusal still recognizes that override.
 uid=$(id -u)
-# Sweep /tmp/ht-* leftovers older than a day (e.g. from kill -9), stopping each exact tmux socket first.
-for stale in $(find /tmp/ -maxdepth 1 -type d -name 'ht-*' -mtime +0 2>/dev/null); do
-  [ -S "$stale/t/tmux-$uid/default" ] && tmux -S "$stale/t/tmux-$uid/default" kill-server 2>/dev/null || true
-  for sock in "$stale"/hydra-test-*/tmux/tmux-"$uid"/default; do
-    [ -S "$sock" ] && tmux -S "$sock" kill-server 2>/dev/null || true
+kill_run_tmux() {
+  _root=$1
+  [ -S "$_root/t/tmux-$uid/default" ] && tmux -S "$_root/t/tmux-$uid/default" kill-server 2>/dev/null || true
+  for _sock in "$_root"/hydra-test-*/tmux/tmux-"$uid"/default; do
+    [ -S "$_sock" ] && tmux -S "$_sock" kill-server 2>/dev/null || true
   done
+}
+# Sweep /tmp/ht-?????? leftovers older than a day (e.g. from kill -9), stopping each exact tmux socket first.
+for stale in $(find /tmp/ -maxdepth 1 -type d -name 'ht-??????' -mtime +0 2>/dev/null); do
+  kill_run_tmux "$stale"
   rm -rf "$stale"
 done
 run_tmp=""
@@ -62,15 +66,11 @@ else
   dir=$(mktemp -d "${TMPDIR:-/tmp}/hydra-tmux-XXXXXX") || exit 1
 fi
 cleanup() {
-  if [ -S "$dir/tmux-$uid/default" ]; then
-    tmux -S "$dir/tmux-$uid/default" kill-server 2>/dev/null || true
-  fi
   if [ -n "$run_tmp" ]; then
-    for sock in "$run_tmp"/hydra-test-*/tmux/tmux-"$uid"/default; do
-      [ -S "$sock" ] && tmux -S "$sock" kill-server 2>/dev/null || true
-    done
+    kill_run_tmux "$run_tmp"
     rm -rf "$run_tmp"
   else
+    [ -S "$dir/tmux-$uid/default" ] && tmux -S "$dir/tmux-$uid/default" kill-server 2>/dev/null || true
     rm -rf "$dir"
   fi
 }

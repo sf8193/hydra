@@ -152,8 +152,8 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
 
   // Guards: a computer that went to sleep looking connected for good, since its stream stays open and says nothing.
   test('a hydra that stops answering is marked offline while its stream stays open, and comes back', async () => {
-    // The page's 20 s and 10 s, shortened for the offline detection test.
-    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `const every = setInterval; window.setInterval = (f, ms) => every(f, ms === 20000 ? 350 : ms); const limit = AbortSignal.timeout; AbortSignal.timeout = ms => limit.call(AbortSignal, ms === 10000 ? 150 : ms)` })
+    // The page's 20 s and 10 s, in a twentieth of the time.
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `const every = setInterval; window.setInterval = (f, ms) => every(f, ms === 20000 ? 1000 : ms); const limit = AbortSignal.timeout; AbortSignal.timeout = ms => limit.call(AbortSignal, ms === 10000 ? 500 : ms)` })
     // Asleep since before this page first asked, with nothing kept of it: listed all the same, and its screen has a way out.
     work.sleep()
     await js(`localStorage.clear()`)

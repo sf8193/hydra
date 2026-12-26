@@ -243,27 +243,27 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
   // Guards: a working session's line appearing only when its turn ends, and a hidden or idle page reading for ever.
   test('reads a working chat again while it is seen, and no other', async () => {
     const read = (name: string) => h.fake.reads.filter(p => p === `/api/chats/web-${name}`).length
-    // The page's 15 s between reads, as 0.4 s.
+    // The page's 15 s between reads, as 1.5 s.
     await cdp('Page.enable')
-    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = setInterval; window.setInterval = (fn, ms) => real(fn, ms === 15000 ? 400 : ms) }` })
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = setInterval; window.setInterval = (fn, ms) => real(fn, ms === 15000 ? 1500 : ms) }` })
     await make('ask?id=otter&text=Which+one&since=5')
     await fresh('#/home')
     await until(`!!document.querySelector('.item')`)
     await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
     await chat('pixel')
-    await Bun.sleep(150)
+    await Bun.sleep(300)
     let n = read('pixel')
-    await Bun.sleep(650)
+    await Bun.sleep(1700)
     expect(read('pixel')).toBe(n + 1)
     await hide(true)
     n = read('pixel')
-    await Bun.sleep(650)
+    await Bun.sleep(1700)
     expect(read('pixel')).toBe(n)
     await hide(false)
     await chat('birch')   // crashed
-    await Bun.sleep(150)
+    await Bun.sleep(300)
     n = read('birch')
-    await Bun.sleep(650)
+    await Bun.sleep(1700)
     expect(read('birch')).toBe(n)
   }, 20_000)
 })

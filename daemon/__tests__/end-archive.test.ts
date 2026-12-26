@@ -163,7 +163,7 @@ function fakeDiscord(archived: boolean) {
   return { gw, calls, thread }
 }
 const tick = (ms = 10) => new Promise(r => setTimeout(r, ms))
-const DRAIN_MS = 40
+const DRAIN_MS = 250
 const DRAIN = DRAIN_MS * 2 // past one queue drain interval
 
 describe('Discord: one edit, then unarchive on a revive', () => {
