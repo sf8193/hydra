@@ -1158,6 +1158,22 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await js(`uploads`)).toBe(2)
   }, 20_000)
 
+  // Guards: a picture of the chat, dragged by accident and let go over it, attached to the next message.
+  test('does not attach a picture of the chat dragged back onto it', async () => {
+    await fresh('#/s/web-otter')
+    await until(`!!document.querySelector('.clip input')`)
+    await make('files')
+    await until(`document.querySelector('.pic img')?.naturalWidth > 0`)
+    await js(`document.querySelector('.pic img').scrollIntoView({ block: 'center' })`)
+    const [x, y] = await js(`(r => [r.x + r.width / 2, r.y + r.height / 2])(document.querySelector('.pic img').getBoundingClientRect())`) as [number, number]
+    const mouse = (type: string, dx = 0, dy = 0) => cdp('Input.dispatchMouseEvent', { type, x: x + dx, y: y + dy, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
+    await mouse('mousePressed')
+    for (const d of [10, 30, 60]) await mouse('mouseMoved', d, d)
+    await mouse('mouseReleased', 60, 60)
+    await Bun.sleep(300)
+    expect(await js(`document.querySelectorAll('.held .file').length`)).toBe(0)
+  }, 20_000)
+
   // Guards: every button on a phone's chat dead until the app is restarted. iOS leaves the page scrolled once its keyboard is gone, and
   // judges taps by that. Chrome has no such keyboard, so the page is made tall and scrolled by hand.
   test('a phone chat puts a page left scrolled back once nothing is typed in, and leaves it while there is', async () => {

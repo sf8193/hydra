@@ -9,7 +9,7 @@ import { useDone } from './copy.js'
 import { useHydra } from './hydra.js'
 import type { Key } from './stored.js'
 
-/** A picture opens large; any other file downloads. */
+/** A picture opens large; any other file downloads. No picture drags: the chat would take its own back as a new file. */
 export function Files({ thread, message }: { thread: string; message: ChatMessage }) {
   const [large, setLarge] = useState<number>()
   /** The ones that did not load: no signal, from before hydra kept files, or past its history. */
@@ -22,7 +22,7 @@ export function Files({ thread, message }: { thread: string; message: ChatMessag
   const step = (by: number) => setLarge(was => pictures[(pictures.indexOf(was!) + by + pictures.length) % pictures.length])
   return <div class="files">
     {message.files.map((f, i) => gone.has(i) ? <div key={i} class="file mute">{f} couldn't be loaded</div>
-      : imageType(f) ? <button key={i} class="pic" aria-label={`Open ${f}`} onClick={() => setLarge(i)}><img src={url(i)} crossOrigin="anonymous" alt={f} onError={() => setGone(was => new Set(was).add(i))} /></button>
+      : imageType(f) ? <button key={i} class="pic" aria-label={`Open ${f}`} onClick={() => setLarge(i)}><img draggable={false} src={url(i)} crossOrigin="anonymous" alt={f} onError={() => setGone(was => new Set(was).add(i))} /></button>
       : <a key={i} class="file" href={url(i)} download={f} target={hydra.home ? undefined : '_blank'}><b>{f}</b>{/\.hei[cf]$/i.test(f) && <span class="mute">HEIC photo, can't be shown here</span>}</a>)}
     {large !== undefined && <Large src={url(large)} name={message.files[large]!} step={pictures.length > 1 ? step : undefined} close={() => setLarge(undefined)} />}
   </div>
@@ -39,7 +39,7 @@ function Large({ src, name, step, close }: { src: string; name: string; step?: (
     onKeyDown={e => { const by = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0; if (by) step?.(by) }}
     onTouchStart={e => { e.stopPropagation() /* or the side panel behind takes the swipe */; from.current = e.touches.length === 1 ? e.touches[0]!.clientX : undefined }}
     onTouchEnd={e => { const by = e.changedTouches[0]!.clientX - (from.current ?? NaN); if (Math.abs(by) > 50) step?.(by < 0 ? 1 : -1) }}>
-    <img src={src} crossOrigin="anonymous" alt={name} />
+    <img draggable={false} src={src} crossOrigin="anonymous" alt={name} />
     <div class="acts">
       {/* Fetched, since a browser ignores `download` on another hydra's address and would only open it. */}
       <button class="btn" onClick={() => void picture(src).then(blob => save(blob, name), () => {})}>Download</button>
@@ -119,7 +119,7 @@ export function useHeld(thread: string) {
 
 export function HeldFiles({ held, drop }: { held: Held[]; drop: (h: Held) => void }) {
   return held.length ? <div class="files held">{held.map(h => <div key={h.key} class="file">
-    {h.preview && <img src={h.preview} alt="" />}
+    {h.preview && <img draggable={false} src={h.preview} alt="" />}
     <span><b>{h.name}</b> <span class="mute" role="status">{h.error ? `Not attached: ${h.error}` : h.id ? '' : 'Attaching…'}</span></span>
     {h.again && <button class="btn" onClick={h.again}>Try again</button>}
     <button aria-label={`Remove ${h.name}`} onClick={() => drop(h)}>×</button>
