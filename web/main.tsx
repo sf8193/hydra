@@ -408,7 +408,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     go('/home')
   }
   // Main has no row to say whether it is working, so its chat is read either way.
-  const working = !!thread && (thread === main || cur?.mark === 'working' || !!chats[thread]?.working)
+  const working = !!thread && (thread === main || cur?.mark === 'working' || cur?.s.status.state === 'working' || !!chats[thread]?.working)
   useEffect(() => {
     if (!working) return
     const again = setInterval(() => { if (!document.hidden) loadChat(thread) }, REREAD_MS)
