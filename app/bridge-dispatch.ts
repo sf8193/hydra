@@ -1,6 +1,3 @@
-import { engineProfile } from '../shared/engines/index.js'
-import { recordTicket } from '../infra/linear-tickets.js'
-import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { existsSync } from 'fs'
 import { isAbsolute, join } from 'path'
 import { gateway, STATE_DIR } from '../infra/config.js'
@@ -31,6 +28,7 @@ import { formatContextPercent, type DeliveryResult } from '../engines/engine-ada
 import { resolveEngine } from '../sessions/engine-instances.js'
 import { dispatchAdvance, finishPrivateProtocolChildLaunch, markPrivateProtocolChildLaunching, protocolChildRequiresPrivate, protocolSpawnRequiresPrivate, registerProtocolChild, registerProtocolChildResult } from '../sessions/protocol-registry.js'
 import { watchPr, unwatchPr, reportGithubPost, listWatches, getWatchesBySession, formatWatchEntry, fetchPrTitle } from '../connectors/github/pr-watch.js'
+import { reportLinearTicket } from './ticket-report.js'
 import { postLatestStatus } from './latest-status.js'
 import { parsePrUrl } from '../shared/pr-url.js'
 import { resolvePrUrl } from '../connectors/github/detect-pr.js'
@@ -58,7 +56,7 @@ import { ENGINE_PROFILES, type EngineName } from '../shared/engines/index.js'
 import { isRestrictedSession, isToolAllowed, isWriteConfinedSession, predecessorAsker, refusalText } from '../sessions/tool-surface.js'
 import { deliveryRefusal } from './restricted.js'
 import { operatorQuoteMeta } from './operator-quote.js'
-import { parseRateLimits, reportUsage } from './usage-alerts.js'
+import { reportRateLimits } from './usage-alerts.js'
 import { markReplied } from '../infra/home-status.js'
 import { noteHeard } from './recover-idle.js'
 import { assertPostable } from './postable.js'
@@ -676,13 +674,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       }
 
       case 'report_github_post': return { content: [{ type: 'text', text: reportGithubPost(callerSessionId ?? 'main', call.args.since, call.args) }] }
-      case 'report_linear_ticket': {
-        const info = registry.get(callerSessionId ?? 'main')
-        // Only the mod can tell Linear's words from the model's, so an engine without it reports nothing.
-        const thread = (callerSessionId ?? 'main') === 'main' ? DEFAULT_SESSION_CHANNEL : info && engineProfile(info.engine).runsHydraMod ? info.threadId : undefined
-        if (!thread) throw new Error('report_linear_ticket: only a session running hydra\'s mod reports tickets')
-        return { content: [{ type: 'text', text: recordTicket(thread, call.args) }] }
-      }
+      case 'report_linear_ticket': return { content: [{ type: 'text', text: reportLinearTicket(callerSessionId, call.args) }] }
       case 'adopt_worktree': return { content: [{ type: 'text', text: await adoptWorktree(callerSessionId, call.args.path) }] }
       case 'unwatch_pr': return { content: [{ type: 'text', text: unwatchPr(call.args.pr_url, callerSessionId) }] }
 
@@ -890,12 +882,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
 
         return { content: [{ type: 'text', text: `phase extended by ${minutes}m: ${reason}` }] }
       }
-      case 'report_usage': {
-        // An observer's report: malformed or unknown entries are dropped, never an error to the caller.
-        const readings = parseRateLimits(call.args)
-        for (const r of readings) reportUsage(r)
-        return { content: [{ type: 'text', text: `recorded ${readings.length} window(s)` }] }
-      }
+      case 'report_usage': return { content: [{ type: 'text', text: reportRateLimits(call.args) }] }
       case 'report_unposted': return { content: [{ type: 'text', text: postLatestStatus(callerSessionId, call.args.text) }] }
       case 'report_legibility_gate': return { content: [{ type: 'text', text: recordLegibilityGate(callerSessionId, call.args) }] }
       default: {

@@ -169,3 +169,10 @@ export function parseRateLimits(args: Record<string, unknown>): UsageReading[] {
   }
   return readings
 }
+
+/** report_usage: an observer's report, so malformed or unknown entries are dropped, never an error to the caller. */
+export function reportRateLimits(args: Parameters<typeof parseRateLimits>[0]): string {
+  const readings = parseRateLimits(args)
+  for (const r of readings) reportUsage(r)
+  return `recorded ${readings.length} window(s)`
+}

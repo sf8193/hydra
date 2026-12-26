@@ -1,7 +1,7 @@
 // The panel beside a web chat: what hydra knows of the chat's running session, and its terminal. Read-only.
 
 import { getWatchesBySession } from '../connectors/github/pr-watch.js'
-import { talksOf } from '../connectors/slack/runtime.js'
+import { talksOf } from '../connectors/slack/talk.js'
 import { ticketsOf } from '../infra/linear-tickets.js'
 import { standingProgress } from '../infra/home-status.js'
 import { boardLinks, linearIssue } from '../infra/artifacts.js'
