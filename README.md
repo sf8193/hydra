@@ -108,6 +108,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | [Web app on a phone](#web-app-on-a-phone) (`hydra web phone`) | you want the web app away from this Mac | open it on this Mac |
 | [Several hydras in one app](#several-hydras-in-one-app) (`[gateways.web] hydras` and `pages`, `hydra web key`) | you run web hydras on more than one computer and want one app for all | open each at its own address |
 | [Alerts on the phone](#alerts-on-the-phone) | you want to hear that a session needs you without opening the app | open the app and look |
+| [Web app settings](#web-app-settings) (the gear under the sessions) | you want to add a computer, send a test alert, change the default model or restart without a terminal | edit `hydra.toml` and `.env` |
 | [Linux watchdog](#linux-startup) (automatic with user systemd) | you want Hydra to recover after a crash | start it with `hydra up <platform>` |
 | A teammate in a place's `allow` ([ACCESS.md](ACCESS.md)) | they should drive sessions in that channel | 👍 the bot's "Stranger danger" prompt: that one person, in that one thread (they may still need to tag the bot) |
 | A session bound to a thread ([ACCESS.md](ACCESS.md#binding-a-session-to-a-thread)) | a session started elsewhere should follow a channel thread | — |
@@ -176,6 +177,10 @@ For alerts from all of them, each must sign with the same key. Stop the other we
 ### Alerts on the phone
 
 On an iPhone (iOS 18.4 or later), add the web app to the Home Screen and tap **Turn on** at the top of Home. When a session starts needing you, the phone shows its name and question; a tap opens the question screen. Apple carries the message and cannot read it. Only a device still in `tailscale_devices` is sent to.
+
+### Web app settings
+
+The gear under the sessions adds and removes the other computers (`[gateways.web] hydras`), turns this phone's alerts on or off and sends a test, sets `HYDRA_MODEL` in the state `.env`, and restarts hydra. It never changes who may come in.
 
 ## Docs
 

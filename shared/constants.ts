@@ -523,3 +523,4 @@ export const OUTCOME_ROOM = 300
 export const HOME_NAME = 'Home'
 /** What it may call another. */
 export const HYDRA_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 -]{0,19}$/
+export const isHydraName = (name: string): boolean => HYDRA_NAME_RE.test(name) && name.toLowerCase() !== HOME_NAME.toLowerCase()

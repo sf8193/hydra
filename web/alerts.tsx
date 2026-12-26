@@ -93,9 +93,12 @@ export function useAlerts(elsewhere: number) {
   const turnOn = () => pushOf()!.subscribe({ userVisibleOnly: true, applicationServerKey: key! }).then(sub => setSubscribed({ sub }),
     () => setState(globalThis.Notification?.permission === 'denied' ? 'denied' : 'failed'))
 
-  if (!state) return { subscribed, key }
-  if (dismissed) return { subscribed, key, link: state === 'ask' && key ? <p class="none"><button class="sm mute" onClick={() => { setDismissed(false); void turnOn() }}>Turn on alerts</button></p> : undefined }
-  return { subscribed, key, line: <div class="alerts" role="status">
+  /** For the settings screen. */
+  const phone = { here: onPhone(), why: state && state !== 'ask' ? WORDS[state] : undefined, turnOn: key && (() => void turnOn()), turnOff: () => void subscribed?.sub.unsubscribe().then(() => { setSubscribed(undefined); setState('ask') }) }
+
+  if (!state) return { subscribed, key, phone }
+  if (dismissed) return { subscribed, key, phone, link: state === 'ask' && key ? <p class="none"><button class="sm mute" onClick={() => { setDismissed(false); void turnOn() }}>Turn on alerts</button></p> : undefined }
+  return { subscribed, key, phone, line: <div class="alerts" role="status">
     <span>{WORDS[state]}</span>
     {(state === 'ask' || state === 'failed') && key && <button class="btn pri" onClick={() => void turnOn()}>Turn on</button>}
     <button class="btn" onClick={() => setDismissed(true)}>Not now</button>

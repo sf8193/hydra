@@ -1,4 +1,5 @@
 import { registry, threadRegistry } from '../sessions/registry.js'
+import type { Picked } from './spawn-models.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { safeSend } from '../infra/util.js'
 import { gateway } from '../infra/config.js'
@@ -63,15 +64,16 @@ export async function fixSession(sessionId: string, shown: string, user: string)
 }
 
 /** The Home tab's "spawn" box: a topic, optionally `template [model]:` prefixed and `--codex` flagged, becomes a session. */
-export async function runHomeSpawnAction(topic: string, userId: string): Promise<{ threadId: string } | { error: string }> {
+export async function runHomeSpawnAction(topic: string, userId: string, picked?: Picked): Promise<{ threadId: string } | { error: string }> {
   try {
-    let parsed = parseTemplateTopic(topic)
+    // A typed `spawn` form is what chat makes of it: its task is never read again for a template.
+    let parsed = picked?.typed ? null : parseTemplateTopic(topic)
     let modelOverride: string | undefined
     let engine: ProviderId | undefined
 
     // "review sonnet: topic" — parseTemplateTopic sees "review sonnet" as candidate, misses it.
     // Fall back: split prefix on space to find "template model: topic".
-    if (!parsed) {
+    if (!parsed && !picked?.typed) {
       const colonIdx = topic.indexOf(':')
       if (colonIdx > 0) {
         const prefix = topic.slice(0, colonIdx).trim().toLowerCase()
@@ -105,6 +107,9 @@ export async function runHomeSpawnAction(topic: string, userId: string): Promise
     const spawnOpts = {
       ...(parsed && buildTemplateSpawnOpts(parsed.templateName, parsed.template, modelOverride)),
       ...(engine && { engine }),
+      // A typed `spawn` form's, as chat passes them.
+      ...(picked?.model && { model: picked.model }),
+      ...(picked?.engine && { engine: picked.engine }),
       initiator: userId,
     }
 

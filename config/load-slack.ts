@@ -1,4 +1,4 @@
-import { DISCORD_GATEWAY_TOKEN_ENV, HOME_NAME, HYDRA_NAME_RE, SLACK_GATEWAY_TOKEN_ENVS } from '../shared/constants.js'
+import { DISCORD_GATEWAY_TOKEN_ENV, HOME_NAME, isHydraName, SLACK_GATEWAY_TOKEN_ENVS } from '../shared/constants.js'
 import { ENV_NAME_RE, tokenVarRefusal } from '../shared/spawn-env.js'
 import { lineEmojiProblem } from '../shared/slack-lines.js'
 import { DEFAULT_SLACK_APP, SLACK_APP_DEFAULTS, SLACK_APP_ID_RE, parsePlace, type Connectors, type GateSettings, type Gateways, type HydraConfig, type LoadEnv, type SlackApp } from './types.js'
@@ -79,7 +79,7 @@ export function readSlack(doc: Table, r: Readers, env: LoadEnv) {
         for (const name of Object.keys(others)) {
           const at = `${path}.hydras.${name}`
           // Drawn in the switch and in an alert's title, and part of an address.
-          if (!HYDRA_NAME_RE.test(name) || name.toLowerCase() === HOME_NAME.toLowerCase()) { error(at, `a name is 1 to 20 letters, digits, spaces or dashes, and "${HOME_NAME}" is this hydra's own`); continue }
+          if (!isHydraName(name)) { error(at, `a name is 1 to 20 letters, digits, spaces or dashes, and "${HOME_NAME}" is this hydra's own`); continue }
           const [origin] = tailnetOrigin(str(others, name, `${path}.hydras`) ?? '', at)
           if (origin && Object.values(hydras).includes(origin)) error(at, `${origin} is listed twice`)
           else if (origin) hydras[name] = origin

@@ -18,7 +18,8 @@ import { ensureBridgePlugin } from './init-claude.js'
 import { FALLBACK_TOKEN_VAR } from '../shared/claude-signin.js'
 import { modsExport, syncMods } from '../infra/mods.js'
 import { checkDaemonCpu } from './watchdog-cpu.js'
-import { controlTimer, installTimer, lingerWarning, timerActive, unitPaths, userUnits, WATCHDOG_INTERVAL_S } from './systemd-watchdog.js'
+import { plistLabel, unitPaths, userUnits } from '../infra/watchdog-loaded.js'
+import { controlTimer, installTimer, lingerWarning, WATCHDOG_INTERVAL_S } from './systemd-watchdog.js'
 import { noteRestart } from './watchdog-restarts.js'
 import { startOnce } from './start-once.js'
 import { bootRefusal } from '../infra/migrate.js'
@@ -608,16 +609,13 @@ async function preflight(cfg: HydraConfig, stateDirOpt?: string): Promise<void> 
 // Per-platform watchdog
 // ---------------------------------------------------------------------------
 
+export function plistPath(platform: string): string {
+  return join(homedir(), 'Library', 'LaunchAgents', `${plistLabel(platform)}.plist`)
+}
+
 export function watchdogPaths(platform: string, os = process.platform): string[] {
   if (os === 'linux') return unitPaths(userUnits(platform))
   return os === 'darwin' ? [plistPath(platform)] : []
-}
-
-/** A loaded watchdog can start the daemon during a migration. */
-export function watchdogLoaded(platform: string): boolean {
-  if (process.platform === 'linux') return timerActive(userUnits(platform))
-  if (process.platform !== 'darwin') return false
-  try { execFileSync('launchctl', ['list', plistLabel(platform)], { stdio: 'pipe' }); return true } catch { return false }
 }
 
 function setWatchdog(platform: string, action: 'start' | 'stop'): void {
@@ -629,14 +627,6 @@ function setWatchdog(platform: string, action: 'start' | 'stop'): void {
     try { execFileSync('launchctl', [cmd, plist], { stdio: 'pipe' }) } catch {}
     console.log(`${cmd}ed watchdog`)
   }
-}
-
-function plistLabel(platform: string): string {
-  return `com.hydra.watchdog.${platform}`
-}
-
-export function plistPath(platform: string): string {
-  return join(homedir(), 'Library', 'LaunchAgents', `${plistLabel(platform)}.plist`)
 }
 
 function escapeXmlText(s: string): string {
