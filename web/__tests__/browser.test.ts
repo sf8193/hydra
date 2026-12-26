@@ -1358,4 +1358,18 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until(`document.title !== ${JSON.stringify(was)}`)
     await hide(false)
   }, 20_000)
+
+  // Guards: an answer that was never sent folded away with the status lines, and the step under way not named.
+  test('folds a status line, keeps an unsent answer open, and names the step under way', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await make('words')
+    await until(`[...document.querySelectorAll('.msgs details.folded .gist')].some(e => e.textContent.includes('Left a status'))`)
+    expect(await js(`[...document.querySelectorAll('.msgs .m')].find(e => e.textContent.includes('Never sent')).tagName`)).toBe('DIV')
+    await make('running')
+    await js(`location.hash = '#/s/web-pixel'`)
+    await until(`document.querySelector('.doing .step')?.textContent === 'pixel: Ran the relaunch test 50 times'`)
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+  }, 20_000)
 })

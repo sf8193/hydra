@@ -108,6 +108,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | [Web app on a phone](#web-app-on-a-phone) (`hydra web phone`) | you want the web app away from this Mac | open it on this Mac |
 | [Several hydras in one app](#several-hydras-in-one-app) (`[gateways.web] hydras` and `pages`, `hydra web key`) | you run web hydras on more than one computer and want one app for all | open each at its own address |
 | [Alerts on the phone](#alerts-on-the-phone) | you want to hear that a session needs you without opening the app | open the app and look |
+| [Hands-free](#hands-free) (an iPhone Shortcut) | you want to hear what needs you and answer by voice | open the app and look |
 | [Web app settings](#web-app-settings) (the gear under the sessions) | you want to add a computer, send a test alert, change the default model or restart without a terminal | edit `hydra.toml` and `.env` |
 | [Linux watchdog](#linux-startup) (automatic with user systemd) | you want Hydra to recover after a crash | start it with `hydra up <platform>` |
 | A teammate in a place's `allow` ([ACCESS.md](ACCESS.md)) | they should drive sessions in that channel | 👍 the bot's "Stranger danger" prompt: that one person, in that one thread (they may still need to tag the bot) |
@@ -179,6 +180,10 @@ For alerts from all of them, each must sign with the same key. Stop the other we
 On an iPhone (iOS 18.4 or later), add the web app to the Home Screen and tap **Turn on** at the top of Home. When a session starts needing you, the phone shows its name and question; a tap opens the question screen. Apple carries the message and cannot read it. Only a device still in `tailscale_devices` is sent to.
 
 **Later** on a question takes it off the count and the alerts for 2 hours or until 8:00. **Mute alerts**, in a session's ⋯ menu, stops its alerts only. On a keyboard, `a` to `d` tap the open card's answers.
+
+### Hands-free
+
+An iPhone Shortcut run by Siri can read what needs you and send what you say back. It uses the phone access above: `GET /api/brief` answers `{ say, question }`, and `POST /api/brief/answer` with that `question` and your words as `text` answers `{ say }`. It sends only while that question still waits; stuck sessions, long questions and merges a session declares are answered on screen. Anyone who can run the Shortcut can answer, so turn Siri off on the locked phone if that matters.
 
 ### Web app settings
 

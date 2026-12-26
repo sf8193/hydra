@@ -19,8 +19,9 @@ export function Work({ a, toggled }: { a: Activity; toggled: () => void }) {
     return () => clearInterval(tick)
   }, [a.running])
   // A running one's time is as of its last line; the rest has passed since.
+  // A running one's time is as of its last line; the rest has passed since.
   const ms = a.running ? a.ms + Math.max(0, now - Date.parse(a.to)) : a.ms
-  return <details class="m quiet" onToggle={toggled}>
+  return <details class="m quiet" onToggle={toggled} aria-live={a.running ? 'off' : undefined}>
     <summary>{a.running ? 'Working' : 'Worked'} for {lasted(ms)}</summary>
     <ul>
       {a.did.map(d => <li>{d}</li>)}

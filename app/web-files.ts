@@ -4,7 +4,7 @@ import { filesOf } from '../infra/web-files.js'
 import type { PostRequest, WrittenTo } from '../shared/web-api.js'
 import { imageType, MAX_FILES } from '../shared/web-files.js'
 
-const isWrittenTo = (v: unknown): v is WrittenTo => typeof v === 'string' || typeof (v as { crashed?: unknown } | null)?.crashed === 'string'
+export const isWrittenTo = (v: unknown): v is WrittenTo => typeof v === 'string' || typeof (v as { crashed?: unknown } | null)?.crashed === 'string'
 
 /** A page's message, or undefined for anything else: words, files, or both. */
 export async function postRequest(req: Request): Promise<PostRequest & { files: string[] } | undefined> {

@@ -2,8 +2,8 @@
 
 import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { nowDate, nowMs } from '../shared/clock.js'
 import { Go, wordsFor } from './act.js'
-import { nowDate } from '../shared/clock.js'
 import { useSuggest } from './suggest.js'
 import { Attach, dragsFiles, Files, HeldFiles, pasted, useHeld } from './files.js'
 import { elsewhere, NO_REFS, type ChatRefs } from './chatrefs.js'
@@ -18,6 +18,8 @@ const touch = () => matchMedia('(pointer: coarse)').matches
 
 /** How far from the end still counts as reading the end. */
 export const AT_END_PX = 40
+/** How lately a message must have been sent to fade in: one read after a time away, or after the connection dropped, is older. */
+const FRESH_MS = 10_000
 
 /** Parsed once per text and what it can link to, not on every keystroke in the box below. */
 function Text({ text, refs = NO_REFS }: { text: string; refs?: ChatRefs }) {
@@ -33,25 +35,31 @@ function When({ at }: { at: string }) {
   return <time class="when sm mute" dateTime={at}>{sent.toLocaleString([], { hour: 'numeric', minute: '2-digit', ...(!today && { month: 'short', day: 'numeric' }) })}</time>
 }
 
-/** `toggled`: opening a folded one changes where the end of the chat is. */
-function Message({ thread, e, toggled, refs }: { thread: string; e: Entry; toggled: () => void; refs: ChatRefs }) {
+/** `toggled`: opening a folded one changes where the end of the chat is. `fresh`: it has just come, so it fades in. */
+function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry; toggled: () => void; refs: ChatRefs; fresh: boolean }) {
   /** A phone has no hover: a tap shows when it was sent. */
   const [timed, setTimed] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   // The last message's would open below the end of the chat.
   useLayoutEffect(() => { if (timed && touch()) box.current!.querySelector('.when')!.scrollIntoView({ block: 'nearest' }) }, [timed])
-  if ('notice' in e || e.latest) return <div class="m quiet"><Text text={e.text} refs={refs} /></div>
+  const came = fresh ? ' fresh' : ''
+  if ('notice' in e) return <div class={`m quiet${came}`}><Text text={e.text} refs={refs} /></div>
+  // The words a session leaves after its reply are a footnote: one line until asked for. One never sent is the answer, and stays open.
+  if (e.latest && !e.unsent) return <details class={`m quiet folded${came}`} onToggle={toggled}>
+    <summary><span class="mute">Status</span> <span class="gist">{gist(e.text)}</span></summary>
+    <Text text={e.text} refs={refs} />
+  </details>
   const who = e.from.who
   if (who === 'other') refs = elsewhere(refs)
   // What sessions tell each other is theirs to act on: the operator sees that it was said, and opens it to read.
-  if (e.from.who === 'other' && e.from.toSession) return <details class="m peer folded" onToggle={toggled}>
+  if (e.from.who === 'other' && e.from.toSession) return <details class={`m peer folded${came}`} onToggle={toggled}>
     <summary><span class="mute">from {e.from.name}</span> <span class="gist">{gist(e.text)}</span></summary>
     {e.text && <Text text={e.text} refs={refs} />}
     <Files thread={thread} message={e} />
     {e.text && <Copy text={e.text} />}
     <When at={e.at} />
   </details>
-  return <div ref={box} class={`${who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm'}${timed ? ' timed' : ''}`} onClick={() => setTimed(was => !was)}>
+  return <div ref={box} class={`${who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm'}${came}${timed ? ' timed' : ''}`} onClick={() => setTimed(was => !was)}>
     <span class="vh">{who === 'operator' ? 'You: ' : who === 'session' ? 'Session: ' : ''}</span>
     {e.from.who === 'other' && <div class="mute sm">from {e.from.name}</div>}
     {e.text && <Text text={e.text} refs={refs} />}
@@ -62,7 +70,11 @@ function Message({ thread, e, toggled, refs }: { thread: string; e: Entry; toggl
   </div>
 }
 
-export function ChatView({ refs = NO_REFS, solo, covered, name, names, thread, chat, outbox, failed, reload, question, draft, setDraft, send, retry, dismiss }: {
+export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name, names, thread, chat, outbox, failed, reload, question, draft, setDraft, send, retry, dismiss }: {
+  /** What the page shows is current: hydra is reached, and the board has been read since it was. */
+  live: boolean
+  /** Ends what the session is doing, while it is doing something. */
+  interrupt?: ComponentChildren
   /** What messages can link to. */
   refs?: ChatRefs
   /** No panel beside it. */
@@ -83,7 +95,30 @@ export function ChatView({ refs = NO_REFS, solo, covered, name, names, thread, c
   const sending = unshown(outbox, thread, entries)
   /** The operator spoke last and nothing has answered: the seconds before a session's first words, which would otherwise look like nothing happening. */
   const newest = entries.at(-1)
-  const waits = !chat?.ended && !sending.some(o => o.state === 'failed' || o.state === 'unsure') && (sending.length > 0 || (!!newest && 'from' in newest && newest.from.who === 'operator'))
+  const waits = !chat?.ended && !sending.some(o => o.state === 'failed' || o.state === 'unsure') && (sending.some(o => o.state !== 'waiting') || (!!newest && 'from' in newest && newest.from.who === 'operator'))
+  /** The stretch under way, when the log says there is one. */
+  const running = chat?.activity.findLast(a => a.running)
+  // A page that may be behind says nothing of what runs now.
+  const working = live && (waits || !!running)
+  const onIt = `${name} is on it`
+  const doing = running?.now ? `${name}: ${running.now}` : onIt
+  // What arrives just now, after the chat is drawn, fades in: not what it was opened with, nor what was sent while the reader was away.
+  // Decided once for each, so a send tried again does not fade again.
+  const newestSeen = useRef<string | undefined>(undefined)
+  const sentHere = useRef(new Set<string>())
+  const fresh = useRef(new Set<string>())
+  if (newestSeen.current !== undefined) {
+    for (const o of sending) if (!sentHere.current.has(o.key)) fresh.current.add(o.key)
+    for (const e of entries) {
+      const news = e.at > newestSeen.current && nowMs() - Date.parse(e.at) < FRESH_MS
+      // What was sent from this page was on screen already, as its bubble.
+      if (news && !outbox.some(o => o.id === e.id)) fresh.current.add(e.id)
+    }
+  }
+  if (chat?.loaded) {
+    newestSeen.current = entries.at(-1)?.at ?? ''
+    for (const o of sending) sentHere.current.add(o.key)
+  }
   const log = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
   /** The log's size as last seen, and its messages': a scroll that comes with a new one is the text reflowing, a picture taking its place or the question under it growing, not the reader. */
@@ -138,6 +173,8 @@ export function ChatView({ refs = NO_REFS, solo, covered, name, names, thread, c
     <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0}
       // A picture's width is known only once it loads, and what stood beside it can then move below.
       onLoadCapture={() => { if (log.current && atEnd.current) toEnd() }}
+      // A fold that opens smoothly has its height only now.
+      onTransitionEnd={e => { if (e.propertyName === 'height' && log.current) here(log.current) }}
       onScroll={e => {
         const el = e.currentTarget
         const reflowed = sizeOf(el) !== size.current
@@ -148,8 +185,8 @@ export function ChatView({ refs = NO_REFS, solo, covered, name, names, thread, c
       }}>
       {failed && <p role="alert" class="failed">Couldn't load this chat. <button class="btn" onClick={reload}>Try again</button></p>}
       {timeline(entries, chat?.activity ?? []).map(e => 'did' in e ? <Work key={e.id} a={e} toggled={() => log.current && here(log.current)} />
-        : <Fragment key={e.id}>{e.id === line && <div class="m new">New since you left</div>}<Message thread={thread} refs={refs} e={e} toggled={() => log.current && here(log.current)} /></Fragment>)}
-      {sending.map(o => <div key={o.key} class="m mine">
+        : <Fragment key={e.id}>{e.id === line && <div class="m new">New since you left</div>}<Message thread={thread} refs={refs} fresh={fresh.current.has(e.id)} e={e} toggled={() => log.current && here(log.current)} /></Fragment>)}
+      {sending.map(o => <div key={o.key} class={fresh.current.has(o.key) ? 'm mine fresh' : 'm mine'}>
         {o.text && <Text text={o.text} />}
         {o.files?.map(f => <div class="file">{f.name}</div>)}
         {o.state === 'failed' || o.state === 'unsure'
@@ -158,10 +195,16 @@ export function ChatView({ refs = NO_REFS, solo, covered, name, names, thread, c
           </div>
           : <div class="mute sm">{wordsFor(o)}{o.state === 'waiting' && o.error && <> <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></>}</div>}
       </div>)}
-      {waits && <div class="m mute waits" role="status"><i class="live" data-s="working" />{name} is on it</div>}
     </div>
     {behind && <button class="btn newer" onClick={() => { toEnd(); focus() }}>New messages ↓</button>}
     {chat?.ended && <p class="else sm mute" role="status">This session has ended. Writing here brings it back, which can take a minute.</p>}
+    {/* What the session is doing now, and the way to stop it, over the box. */}
+    <div class="doing">
+      {working && <div class="m mute waits"><i class="live" data-s="working" /><span class="step">{doing}</span></div>}
+      {/* A screen reader hears that work began, not each step and second of it. */}
+      <span class="vh" role="status">{working ? onIt : ''}</span>
+      {interrupt}
+    </div>
     {question}
     <HeldFiles held={held} drop={drop} />
     {suggest.list}
