@@ -612,13 +612,22 @@ console.log(r.stdout.toString().trim())
       const wrap = boxed ? `${SANDBOX_EXEC} -f ${profileFile} ` : ''
       writeFileSync(script, `#!/bin/bash\n${wrap}${inj} ${mode} > ${marker}.inj 2>&1\nIFS= read -r -t 1 line\necho "got=[$line]" > ${marker}\n`, { mode: 0o755 })
       Bun.spawnSync(`tmux -S ${privSock} new-session -d -x 80 -y 24 -s ${name}`.split(' ').concat(script), { env: tmuxEnv })
-      for (const end = Date.now() + 8000; Date.now() < end; await Bun.sleep(150)) if (existsSync(marker)) return readFileSync(marker, 'utf8').trim()
+      for (const end = Date.now() + 8000; Date.now() < end; await Bun.sleep(50)) if (existsSync(marker)) return readFileSync(marker, 'utf8').trim()
       return 'timeout'
     }
 
-    test.skipIf(!haveTmux || !haveClang).each(['rw', 'r', 'fd0'])('opened %s: the control types into the pane; under the profile nothing arrives', async mode => {
-      expect(await inPane(`c-${mode}`, false, mode)).toBe('got=[HYDRA_INJECTED]')   // so the refusal below is the profile
-      expect(await inPane(`b-${mode}`, true, mode)).toBe('got=[]')
+    const tiocsti = new Map<string, [string, string]>()
+    beforeAll(async () => {
+      if (!haveTmux || !haveClang) return
+      const modes = ['rw', 'r', 'fd0']
+      const results = await Promise.all(modes.map(async mode => [mode, await Promise.all([inPane(`c-${mode}`, false, mode), inPane(`b-${mode}`, true, mode)])] as const))
+      for (const [mode, pair] of results) tiocsti.set(mode, pair)
+    })
+
+    test.skipIf(!haveTmux || !haveClang).each(['rw', 'r', 'fd0'])('opened %s: the control types into the pane; under the profile nothing arrives', mode => {
+      const [control, boxed] = tiocsti.get(mode)!
+      expect(control).toBe('got=[HYDRA_INJECTED]')   // so the refusal below is the profile
+      expect(boxed).toBe('got=[]')
     })
   })
 

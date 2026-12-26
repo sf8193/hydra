@@ -159,10 +159,11 @@ function fakeDiscord(archived: boolean) {
     send: async () => { calls.push(`send:archived=${thread.archived}`); return { id: 'm1', channelId: 'th' } },
   }
   ;(gw as any).client = { channels: { fetch: async () => thread }, user: { id: 'bot' } }
+  ;(gw as any).threadEditQueue.drainMs = 40
   return { gw, calls, thread }
 }
-const tick = (ms = 20) => new Promise(r => setTimeout(r, ms))
-const DRAIN = 1_150 // the rename queue's drain interval, and a little over
+const tick = (ms = 10) => new Promise(r => setTimeout(r, ms))
+const DRAIN = 80 // past the shortened 40 ms queue drain interval
 
 describe('Discord: one edit, then unarchive on a revive', () => {
   test('the done repaint goes first, and the archive is its own edit one drain interval later', async () => {
