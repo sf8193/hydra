@@ -44,7 +44,7 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
   const notice = (id: string, at: number, text: string) => notices.push({ id, at: new Date(at).toISOString(), text })
   const activity = new Map<string, ChatResponse['activity'][number]>()
   // Only a conversation a session is in now can be at work: a crashed or left one reads as mid-turn for good.
-  const live = new Set(records.filter(r => r.endedAt == null && !r.past).map(conversationOf))
+  const live = new Set(records.filter(r => r.endedAt == null && !r.past).map(r => conversationOf(r) ?? r.sessionId))
   const toRead = new Set(oncePerConversation(records))
   for (const r of records) {
     if (toRead.has(r)) {
@@ -55,7 +55,7 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
       else if (!r.visitor && (!engine.chat || r.endedAt != null || r.past)) notice(`unread-${r.sessionId}-${r.claudeSessionId}`, r.startedAt, engine.chat ? `${r.past ? 'part of ' : ''}the history of ${r.tmuxName} is gone` : `the history of ${r.tmuxName} can't be shown: hydra can't read ${r.engine} chats`)
       // A visitor's work would read as the chat's own session's.
       // A fork repeats its parent's lines and may add to a stretch, under the same id: the longer one is kept.
-      if (!r.visitor) for (const { running, ...a } of chat?.activity ?? []) if (a.to >= (activity.get(a.id)?.to ?? '')) activity.set(a.id, { ...a, ...(running && live.has(conversationOf(r)) && { running }) })
+      if (!r.visitor) for (const { running, ...a } of chat?.activity ?? []) if (a.to >= (activity.get(a.id)?.to ?? '')) activity.set(a.id, { ...a, ...(running && live.has(conversationOf(r) ?? r.sessionId) && { running }) })
       for (const m of chat?.messages ?? []) {
         if (r.visitor && m.from.who === 'session' && !supplied.has(m.id)) visiting.set(m.id, r.tmuxName)
         supplied.add(m.id)

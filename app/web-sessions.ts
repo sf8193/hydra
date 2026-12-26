@@ -112,7 +112,7 @@ function expand(record: ChatRecord, ids: string[]): ChatRecord[] {
 export function sessionsOf(thread: string): ChatRecord[] {
   const main = expand({ sessionId: 'main', tmuxName: 'main', engine: 'claude', startedAt: 0, main: true }, mainConversations())
   const others = visitorsOf(thread).flatMap(v => expand(
-    { sessionId: v.sessionId, tmuxName: v.tmuxName, engine: v.engine, startedAt: 0, visitor: true, ...codexThread(v.sessionId) },
+    { sessionId: v.sessionId, tmuxName: v.tmuxName, engine: v.engine, startedAt: 0, visitor: true, codexHomeName: v.codexHomeName, ...codexThread(v.sessionId) },
     conversations(v.sessionId, v.engine, undefined, registry.get(v.sessionId)?.tmuxName)))
   if (thread === DEFAULT_SESSION_CHANNEL) return [...main, ...others]
   const own = (threadRegistry.get(thread)?.sessionHistory ?? []).flatMap(h =>

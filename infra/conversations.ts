@@ -10,7 +10,7 @@ import type { ProviderId } from '../engines/engine-adapter.js'
 const path = join(STATE_DIR, 'web-conversations.json')
 
 /** A session that replied in a chat that is not its own: what its history takes to read, kept since the session may end. */
-export type Visitor = { sessionId: string; tmuxName: string; engine: ProviderId }
+export type Visitor = { sessionId: string; tmuxName: string; engine: ProviderId; codexHomeName?: string }
 type Saved = { conversations?: Record<string, string[]>; visitors?: Record<string, Visitor[]> }
 
 const log = (what: string): void => { process.stderr.write(`daemon: web chats: ${what}\n`) }
