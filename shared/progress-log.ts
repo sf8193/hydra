@@ -19,6 +19,8 @@ export type ProgressChange = {
   key: string
   turn?: true
   answered?: true
+  /** On an `answered` line: when the turn it ends began, ms. A successor that only repeated that turn logged no line of its own. */
+  askedAt?: number
   for?: FollowedRef[]
   name?: string
   builder?: string
@@ -113,7 +115,8 @@ export function progressChanges(sessionName: string, was: FeedState | undefined,
 }
 
 /** The turn-ending change recorded when the operator answers a session whose standing holder was "you". */
-export const answeredChange = (sessionName: string): ProgressChange => ({
+export const answeredChange = (sessionName: string, askedAt?: number): ProgressChange => ({
+  ...(askedAt !== undefined && { askedAt }),
   key: sessionName,
   turn: true,
   answered: true,
