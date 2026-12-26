@@ -42,7 +42,9 @@ const SAME_WINDOW_MS = 5 * 60_000
 // Readings further apart than this are worth a stderr line.
 const DISAGREE_POINTS = 2
 
-type WindowState = { alerted: number; windows: Partial<Record<UsageSource, string>> }
+type Read = { percentUsed: number; at: number; resetsAt?: string }
+/** `read`: Claude's own last figure, kept for currentUsage across a restart. The alert rules never read it. */
+type WindowState = { alerted: number; windows: Partial<Record<UsageSource, string>>; read?: Read }
 type State = Partial<Record<UsageKind, WindowState>>
 
 export type UsageAlertsIO = {
@@ -75,8 +77,8 @@ const defaultIO: UsageAlertsIO = {
 
 let io = defaultIO
 let state: State | undefined
-// Last reading per source and window, for the cross-check and currentUsage. Memory only: the mod re-reports after a restart.
-const last = new Map<string, { percentUsed: number; at: number; resetsAt?: string }>()
+// Last reading per source and window since this start, for the cross-check and currentUsage.
+const last = new Map<string, Read>()
 
 export function _setUsageAlertsIO(custom: UsageAlertsIO): void { io = custom; state = undefined; last.clear() }
 export function _resetUsageAlertsIO(): void { io = defaultIO; state = undefined; last.clear() }
@@ -127,6 +129,8 @@ export function reportUsage(r: UsageReading): void {
   const before = JSON.stringify(w)
   const prevWindow = w.windows[r.source]
   if (r.resetsAt) w.windows[r.source] = r.resetsAt
+  // Not the pane's: its reset time is words, so a kept one would never expire, and the probe reads the footer again by itself.
+  if (r.source === 'claude') w.read = { percentUsed: r.percentUsed, at: now, resetsAt: r.resetsAt }
   // While the claude source is fresh it decides this window; the pane's reading was only the cross-check.
   if (!claudeFresh) {
     const thresholds = USAGE_THRESHOLDS[r.kind]
@@ -141,10 +145,16 @@ export function reportUsage(r: UsageReading): void {
   if (JSON.stringify(w) !== before) io.save(state!)
 }
 
+/** The kept figure; undefined for a file from before it was kept, or a broken one. */
+function keptReading(kind: UsageKind): Read | undefined {
+  const read = windowState(kind).read
+  return typeof read?.percentUsed === 'number' && typeof read.at === 'number' && (read.resetsAt === undefined || typeof read.resetsAt === 'string') ? read : undefined
+}
+
 /** Each window's latest reading, Claude's own figure before the pane's. None for a window that has reset since it was read. */
 export function currentUsage(): { label: string; percent: number; resets?: string; at: number }[] {
   return (Object.keys(LABELS) as UsageKind[]).flatMap(kind => {
-    const claude = last.get(`claude:${kind}`), pane = last.get(`pane:${kind}`)
+    const claude = last.get(`claude:${kind}`) ?? keptReading(kind), pane = last.get(`pane:${kind}`)
     // As for the alerts: Claude's figure decides while it is fresh, then whichever was read last.
     const r = claude && (!pane || io.now() - claude.at < CLAUDE_FRESH_MS || claude.at >= pane.at) ? claude : pane
     // The pane's reset time is words, which parse to NaN and pass.

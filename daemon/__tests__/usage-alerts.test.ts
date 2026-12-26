@@ -1,6 +1,6 @@
 import { DiscordGateway } from '../../gateways/discord.js'
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
-import { reportUsage, parseRateLimits, _setUsageAlertsIO, _resetUsageAlertsIO, type UsageReading } from '../../app/usage-alerts.js'
+import { reportUsage, parseRateLimits, currentUsage, _setUsageAlertsIO, _resetUsageAlertsIO, type UsageReading } from '../../app/usage-alerts.js'
 
 const T0 = 1_800_000_000_000
 const H = 60 * 60_000
@@ -100,7 +100,7 @@ describe('re-arming', () => {
 
   test('state persists: a fresh process does not re-announce a posted threshold', () => {
     reportUsage(claude('five_hour', 85, RESET_A))
-    expect(saved).toEqual({ five_hour: { alerted: 80, windows: { claude: RESET_A } } })
+    expect(saved).toEqual({ five_hour: { alerted: 80, windows: { claude: RESET_A }, read: { percentUsed: 85, at: T0, resetsAt: RESET_A } } })
     install() // reload from the store, as after a daemon restart
     reportUsage(claude('five_hour', 86, RESET_A))
     reportUsage(claude('five_hour', 95, RESET_A))
@@ -118,7 +118,7 @@ describe('re-arming', () => {
   test('nothing changed: nothing is written', () => {
     reportUsage(claude('five_hour', 10, RESET_A))
     saved = undefined
-    reportUsage(claude('five_hour', 11, RESET_A))
+    reportUsage(claude('five_hour', 10, RESET_A))
     expect(saved).toBeUndefined()
   })
 })
@@ -208,4 +208,18 @@ describe('parseRateLimits', () => {
     expect(parseRateLimits({})).toEqual([])
     expect(parseRateLimits({ rate_limits: 'nope' })).toEqual([])
   })
+})
+
+// Guards: the page's limits gone after a restart until main takes another turn.
+test('a reading survives a restart, and does not show once its window has reset', () => {
+  reportUsage(claude('five_hour', 42, RESET_A))
+  reportUsage(claude('seven_day', 85, RESET_B))
+  now += 3 * H
+  install()   // a restart: only the file is left
+  expect(currentUsage()).toEqual([{ label: 'weekly limit', percent: 85, resets: RESET_B, at: T0 }])
+  reportUsage(pane(86))
+  expect(pcts()).toEqual(['85 weekly'])
+  stored = { seven_day: { alerted: 80, windows: {}, read: { percentUsed: '85' } } }
+  install()
+  expect(currentUsage()).toEqual([])
 })
