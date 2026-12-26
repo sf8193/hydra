@@ -18,7 +18,7 @@ export { ciMark, dropRepeats, LINK_KINDS, LINK_WORD, linkKey, linkKind, linkLabe
  */
 export const HOME_STATUSES = [
   'disconnected', 'working', 'blocked',
-  'login_required', 'usage_limit', 'plan_mode', 'resume_prompt', 'unknown_dialog',
+  'login_required', 'usage_limit', 'out_of_usage', 'plan_mode', 'resume_prompt', 'unknown_dialog',
   'needs_you', 'idle',
 ] as const
 export type HomeStatus = typeof HOME_STATUSES[number]

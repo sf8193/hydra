@@ -116,3 +116,10 @@ describe('claude chat', () => {
     expect(readChat(join(dir, 'gone.jsonl'), '9')).toBeNull()
   })
 })
+
+// Guards: a turn that died on an API error left spinning, its reason never shown; or an old error outliving the turn after it.
+it('a turn that ends on an API error says it stopped, until the session goes on', () => {
+  const said = (text: string, isApiErrorMessage?: true) => JSON.stringify({ type: 'assistant', uuid: 'e', timestamp: AT, isApiErrorMessage, message: { content: [{ type: 'text', text }] } })
+  expect(read(said('You\'ve hit your session limit · resets 3pm', true)).stopped).toEqual({ at: AT, error: { words: 'You\'ve hit your session limit · resets 3pm' } })
+  expect(read(said('API Error', true), said('Back.')).stopped).toBeUndefined()
+})

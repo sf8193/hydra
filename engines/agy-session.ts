@@ -11,11 +11,13 @@ import { readFileSync, statSync } from 'fs'
 import { join } from 'path'
 import { STATE_DIR } from '../infra/config.js'
 import { readRange } from '../infra/usage.js'
+import type { StopError } from '../shared/web-api.js'
+import { errorWords } from './claude-chat.js'
 
 export const agyStateDir = () => join(STATE_DIR, 'agy-sessions')
 export const agyStateFile = (sessionId: string): string => join(agyStateDir(), `${sessionId}.json`)
 
-export type AgyState = { conversationId: string; transcriptPath: string; live: 'working' | 'idle'; backgroundWork: boolean }
+export type AgyState = { conversationId: string; transcriptPath: string; live: 'working' | 'idle'; backgroundWork: boolean; /** The Stop hook's `error`, when the turn ended on one. */ error?: string }
 type Step = { type?: string; created_at?: string; content?: string; tool_calls?: unknown[]; input_tokens?: number; cache_read_tokens?: number; output_tokens?: number }
 
 /** The hook's record for a session; null before agy has sent its first event. */
@@ -51,6 +53,14 @@ function stepsFromLastAsk(path: string): Step[] {
     try { size = statSync(path).size } catch { return [] }
     if (bytes >= size || bytes >= MAX_TAIL_BYTES) return steps
   }
+}
+
+/** agy's error, from a Stop at `atMs`. Its quota error gives the time left ("Resets in 158h3m14s"), not a date. */
+export function agyError(text: string, atMs: number): StopError {
+  if (!/quota reached/i.test(text)) return { words: errorWords(text) }
+  const [, h = 0, m = 0, s = 0] = /Resets in (?=\d)(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)(?:\.\d+)?s)?/.exec(text) ?? []
+  const left = (Number(h) * 3600 + Number(m) * 60 + Number(s)) * 1000
+  return { usageOf: 'Antigravity', ...(left > 0 && { resetsAt: new Date(atMs + left).toISOString() }) }
 }
 
 const isAnswer = (s: Step | undefined): s is Step => s?.type === 'PLANNER_RESPONSE' && !s.tool_calls?.length && !!s.content?.trim()

@@ -87,6 +87,11 @@ type SessionRow = {
 /** A session's status, given whether something waits on the operator (needsOperator, read with its thread's decision cards). */
 type Probe = (s: SessionInfo, waitsOnOperator: boolean) => Promise<{ status: HomeStatus; actionable: boolean; oauthUrl: string | null }>
 
+function outOfUsage(s: SessionInfo): boolean {
+  const error = s.adapter?.stopped?.(s)?.error
+  return !!error && 'usageOf' in error && !(error.resetsAt && Date.parse(error.resetsAt) <= nowMs())
+}
+
 const sessionStatus: Probe = async (s, waitsOnOperator) => {
   const { live, working } = await sessionLiveAsync(s)
   const stuck = confirmedStuckState(s.tmuxName)
@@ -95,6 +100,7 @@ const sessionStatus: Probe = async (s, waitsOnOperator) => {
     live,
     working,
     stuck: stuck?.kind ?? null,
+    outOfUsage: outOfUsage(s),
     waitsOnOperator,
   })
   return { status, ...buttonTarget(status, stuck, s.sessionType, daemonPastOrphanGrace()) }
@@ -102,7 +108,7 @@ const sessionStatus: Probe = async (s, waitsOnOperator) => {
 
 function buttonTarget(status: HomeStatus, stuck: BlockingState | null, sessionType: string, daemonWarm: boolean): { actionable: boolean; oauthUrl: string | null } {
   return {
-    actionable: status === 'disconnected' ? homeRecoverable(sessionType, stuck, daemonWarm) : !stuck || homeActionable(stuck),
+    actionable: status === 'out_of_usage' ? false : status === 'disconnected' ? homeRecoverable(sessionType, stuck, daemonWarm) : !stuck || homeActionable(stuck),
     oauthUrl: status === 'login_required' ? stuck?.oauthUrl ?? null : null,
   }
 }

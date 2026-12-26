@@ -145,7 +145,12 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
     if ((line.type !== 'assistant' && line.type !== 'user') || !Array.isArray(line.message?.content)) continue
     const blocks = line.message.content as Block[]
     work.line(at)
-    if (line.type === 'assistant' && line.isApiErrorMessage) work.end()
+    delete out.stopped
+    if (line.type === 'assistant' && line.isApiErrorMessage) {
+      work.end()
+      // The log's only word that a turn is over with no answer to show for it.
+      if (line.timestamp) out.stopped = { at: line.timestamp, error: { words: errorWords(textOf(blocks.filter(b => b?.type === 'text'))) } }
+    }
     if (line.type === 'assistant' && !line.isApiErrorMessage && endsTurn(line.message.stop_reason, blocks.filter(b => b?.type === 'tool_use').length)) {
       ended = true
       work.end()
@@ -189,6 +194,12 @@ export function closed({ out, said, work }: Omit<Sorting, 'chat'>, latest: ChatM
   if (activity.length) out.activity = activity
   if (said.length) out.said = said
   return out
+}
+
+/** An engine's error as the chat quotes it: its first line, cut short. */
+export const errorWords = (text: string): string => {
+  const line = text.trim().split('\n')[0]!
+  return line.length > 160 ? `${line.slice(0, 159)}…` : line
 }
 
 /** Whole lines only: a half-written last line waits for the next read. Null when the file cannot be opened. */

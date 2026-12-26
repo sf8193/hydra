@@ -336,6 +336,8 @@ export interface EngineAdapter {
   chat?(record: Pick<SessionInfo, 'sessionId' | 'claudeSessionId' | 'codexThreadId' | 'codexHomeName' | 'tmuxName'> & { main?: true }, chatId: string): SessionChat | null
   /** The record's field that names a conversation, for an engine whose is not `claudeSessionId`. */
   readonly conversationField?: 'codexThreadId'
+  /** Its last turn is over, by the engine's own word. Absent when only the chat's log can say, or nothing can. */
+  stopped?(info: Pick<SessionInfo, 'sessionId'>): Stopped | undefined
   /** The id of the conversation a running session is in now, which a /clear changes. */
   conversationNow?(info: Pick<SessionInfo, 'tmuxName'>): string | undefined
   /** When a running session's last turn ended, while it is not in another; a change means a turn ended. */

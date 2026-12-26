@@ -13,7 +13,7 @@ import type {
   EngineAdapter, LaunchInput, LaunchResult, DeliveryResult, Notification, StopResult,
   ContextUsage, RecoveryPlan, RecoverySource, Turn,
 } from './engine-adapter.js'
-import { withoutIntents } from './engine-adapter.js'
+import { withoutIntents, type Stopped } from './engine-adapter.js'
 import type { BlockingState } from './engine-adapter.js'
 import type { SessionLiveness } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
@@ -26,7 +26,7 @@ import { AGY_API_KEY_NAME, claudeConfigDir, contextWindowOf, formatNotification 
 import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform } from '../shared/session-instructions.js'
 import { withRaisedFdLimit } from '../shared/spawn-env.js'
 import { AGY_CONFIG, copyClaudeMcpServers, hooksConfigIn, linkClaudeCustomizations, mcpConfigIn, registerHydraHooks, registerHydraTools } from './agy-config.js'
-import { agyContextTokens, agyState, agyStateDir, agyStateFile, agyTurn } from './agy-session.js'
+import { agyContextTokens, agyError, agyState, agyStateDir, agyStateFile, agyTurn } from './agy-session.js'
 import { readAgyChat } from './agy-chat.js'
 import { nowMs } from '../shared/clock.js'
 
@@ -58,8 +58,15 @@ export class AgyEngine implements EngineAdapter {
     const state = agyState(record.sessionId)
     const chat = state ? readAgyChat(state.transcriptPath, state.conversationId, chatId) : null
     // Not the transcript's word: a turn that dies on an error leaves nothing there.
-    const at = chat && this.turnEndedAt(record)
-    return at ? { ...chat!, stopped: { at: new Date(at).toISOString() } } : chat
+    const stopped = chat && this.stopped(record)
+    return stopped ? { ...chat!, stopped } : chat
+  }
+
+  stopped(info: Pick<SessionInfo, 'sessionId'>): Stopped | undefined {
+    const at = this.turnEndedAt(info)
+    if (!at) return undefined
+    const error = agyState(info.sessionId)?.error
+    return { at: new Date(at).toISOString(), ...(error && { error: agyError(error, at) }) }
   }
 
   turnEndedAt(info: Pick<SessionInfo, 'sessionId'>): number | undefined {

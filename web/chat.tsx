@@ -10,7 +10,7 @@ import { elsewhere, NO_REFS, type ChatRefs } from './chatrefs.js'
 import { Copy } from './copy.js'
 import { markdown } from './markdown.js'
 import { useNewLine } from './seen.js'
-import { atWork, timeline, unshown, type Chat, type Entry, type Outgoing } from './store.js'
+import { atWork, timeline, unshown, whyStopped, type Chat, type Entry, type Outgoing } from './store.js'
 import { Work } from './work.js'
 
 /** On a phone Return is a new line and the button sends: iOS holds Shift by itself where a sentence starts, so Return would do either. */
@@ -94,6 +94,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   const line = useNewLine(thread, chat, covered)
   const sending = unshown(outbox, thread, entries)
   const { running, waits } = atWork(chat, sending)
+  const why = live ? whyStopped(chat, sending, name) : undefined
   // A page that may be behind says nothing of what runs now.
   const working = live && (waits || !!running)
   const onIt = `${name} is on it`
@@ -238,6 +239,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
           </div>
           : <div class="mute sm">{wordsFor(o)}{o.state === 'waiting' && o.error && <> <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></>}</div>}
       </div>)}
+      {why && <div class="m quiet" role="status">{why}</div>}
     </div>
     <div class="dock" ref={dock}>
     {(behind || away) && <button class="btn newer" onClick={() => { toEnd(); focus() }}>{behind ? 'New message' : 'Latest'} ↓</button>}

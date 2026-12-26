@@ -14,7 +14,7 @@ if (file) {
   let owner: number | undefined
   try { owner = JSON.parse(readFileSync(file, 'utf8')).pid } catch {}
   if (owner !== undefined && owner !== process.ppid) process.exit(0)
-  const state = { pid: process.ppid, conversationId: input.conversationId, transcriptPath: input.transcriptPath, live: event === 'Stop' ? 'idle' : 'working', backgroundWork: event === 'Stop' && input.fullyIdle === false }
+  const state = { pid: process.ppid, conversationId: input.conversationId, transcriptPath: input.transcriptPath, live: event === 'Stop' ? 'idle' : 'working', backgroundWork: event === 'Stop' && input.fullyIdle === false, ...(event === 'Stop' && input.terminationReason === 'ERROR' && input.error && { error: String(input.error) }) }
   const temp = `${file}.${process.pid}.tmp`   // two hooks can run at once
   writeFileSync(temp, JSON.stringify(state))
   renameSync(temp, file)

@@ -12,7 +12,7 @@ import { PrLinks } from '../links.js'
 import { chatRefs } from '../chatrefs.js'
 import { markdown } from '../markdown.js'
 import { firstNew } from '../seen.js'
-import { apply, atWork, finishLoad, kept, settle, startLoad, timeline, unshown } from '../store.js'
+import { apply, atWork, whyStopped, finishLoad, kept, settle, startLoad, timeline, unshown } from '../store.js'
 import { rows, waiting } from '../tree.js'
 // @ts-expect-error the two checks are plain scripts that also run under node
 import { check } from '../style/check-theme.mjs'
@@ -228,6 +228,15 @@ test('a stop ends both the stretch under way and the wait, but only for what cam
   expect(atWork(chat('2026-01-01T00:00:13Z'), [])).toEqual({ running: undefined, waits: false })
   // The stop of the turn before: the new message's turn has not told the engine yet.
   expect(atWork(chat('2026-01-01T00:00:05Z'), [])).toEqual({ running: stretch, waits: true })
+})
+
+// Guards: a turn that died said to have answered nothing when it had, or an old error shown under a new message.
+test('says why a turn stopped, and that a message went unanswered only when it did', () => {
+  const asked = { ...msg('q', '2026-01-01T00:00:10Z'), from: { who: 'operator' as const } }
+  const chat = (...entries: (typeof asked | ReturnType<typeof msg>)[]) => ({ entries: [asked, ...entries], activity: [], pending: null, loaded: true, stopped: { at: '2026-01-01T00:00:20Z', error: { words: 'API Error: it broke' } } })
+  expect(whyStopped(chat(), [], 'reef')).toBe('reef stopped on an error: API Error: it broke. Your message was not answered.')
+  expect(whyStopped(chat(msg('a', '2026-01-01T00:00:15Z')), [], 'reef')).toBe('reef stopped on an error: API Error: it broke')
+  expect(whyStopped(chat({ ...asked, id: 'again', at: '2026-01-01T00:00:30Z' }), [], 'reef')).toBeUndefined()
 })
 
 // Guards: a stretch of work drawn under the reply it led to, or a wrong time on it.

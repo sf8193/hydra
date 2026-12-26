@@ -14,6 +14,8 @@ export type HomeStatusInputs = {
   live: LiveState | null
   working: boolean
   stuck: BlockingKind | null
+  /** The engine ran out of usage with no dialog to dismiss: unlike `usage_limit`, nothing for the operator to press. */
+  outOfUsage?: boolean
   /** needsOperator: something the operator has not answered since it was asked. */
   waitsOnOperator: boolean
 }
@@ -27,6 +29,7 @@ const BUTTONS = {
   blocked: { glyph: '■', label: 'Blocked', tone: 'danger' },
   login_required: { glyph: '■', label: 'Login needed', tone: 'danger' },
   usage_limit: { glyph: '■', label: 'Usage limit', tone: 'danger' },
+  out_of_usage: { glyph: '■', label: 'Usage limit', tone: 'danger' },
   plan_mode: { glyph: '■', label: 'Plan approval', tone: 'danger' },
   resume_prompt: { glyph: '■', label: 'Resume prompt', tone: 'danger' },
   unknown_dialog: { glyph: '■', label: 'Dialog open', tone: 'danger' },
@@ -222,6 +225,7 @@ export function homeStatus(s: HomeStatusInputs): HomeStatus {
   if (!s.connected) return 'disconnected'
   if (s.stuck) return s.stuck
   if (s.working) return 'working'
+  if (s.outOfUsage) return 'out_of_usage'
   if (s.live === 'blocked') return 'blocked'
   if (s.waitsOnOperator) return 'needs_you'
   return 'idle'
