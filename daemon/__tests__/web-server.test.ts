@@ -183,6 +183,9 @@ test('main answers in more than one chat, and each chat shows only its own', () 
 test('a chat says which history it cannot show, and how its sessions ended', () => {
   const chat = chatOf(thread, [{ ...record('acorn'), endedAt: at(2), endedAs: 'handed off' }, record('new'), record('birch', 'codex'), { ...record('main'), visitor: true }], engine => engine === 'codex' ? {} : { chat: () => null })
   expect(chat.notices.map(n => n.text)).toEqual(['the history of acorn is gone', 'acorn handed off', "the history of birch can't be shown: hydra can't read codex chats"])
+  // Guards: an ended session whose log was read called gone.
+  const read = chatOf(thread, [{ ...record('acorn'), endedAt: at(2), endedAs: 'handed off' }, record('new')], () => ({ chat: () => ({ messages: [], edits: [], deletes: [] }) }))
+  expect(read.notices.map(n => n.text)).toEqual(['acorn handed off'])
 })
 
 test('the operator\'s DM alert and a relayed answer show up live', async () => {

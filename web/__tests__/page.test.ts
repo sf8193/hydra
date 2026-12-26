@@ -220,7 +220,6 @@ test('leaves Cmd, Ctrl and Shift+Tab to the browser', () => {
   expect([press('a'), press(' '), press('@', { ctrlKey: true, altKey: true }), press('Tab'), press('ArrowDown')]).toEqual([{ text: 'a' }, { text: ' ' }, { text: '@' }, { key: 'Tab' }, { key: 'Down' }])
 })
 
-// Guards: a stretch of work drawn under the reply it led to, or a wrong time on it.
 // Guards: a spinner that never ends on a turn that died, and one that blinks off as a turn starts.
 test('a stop ends both the stretch under way and the wait, but only for what came before it', () => {
   const asked = { ...msg('q', '2026-01-01T00:00:10Z'), from: { who: 'operator' as const } }
@@ -231,6 +230,7 @@ test('a stop ends both the stretch under way and the wait, but only for what cam
   expect(atWork(chat('2026-01-01T00:00:05Z'), [])).toEqual({ running: stretch, waits: true })
 })
 
+// Guards: a stretch of work drawn under the reply it led to, or a wrong time on it.
 test('puts work after the message that began it, and says how long', () => {
   const said = (id: string, at: string) => ({ id, at, from: { who: 'session' as const }, text: id, files: [] })
   const stretch = (id: string, from: string) => ({ id, from, to: from, ms: 0, did: [] })
