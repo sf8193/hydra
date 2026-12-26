@@ -124,3 +124,11 @@ test('an open event stream is closed at the next event once its device leaves th
   await web.publishHomeTab()
   expect((await reader.read()).done).toBe(true)
 })
+
+// Guards: this Mac (any agent on it) choosing where the operator's alerts go. The phone's own address comes only through the remote door.
+test('alerts are turned on through the remote door only', async () => {
+  const { ask } = serve()
+  expect(await ask('local', '/api/push', {}, true)).toBe(403)
+  // Past the door, and refused for what it sent.
+  expect(await ask('remote', '/api/push', theirs, true)).toBe(400)
+})
