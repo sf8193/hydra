@@ -10,9 +10,15 @@ test('a message by a bot is handed on, marked isBot', async () => {
   const g = new DiscordGateway()
   const got: InboundMessage[] = []
   g.onMessage(async m => { got.push(m) })
-  const { client } = await (g as any).open() as { client: Client }
-  void g.start('test-token')
-  while (client.listenerCount('messageCreate') === 0) await Bun.sleep(0)
+  // Calls start() on an unopened gateway, matching daemon.ts startGateway().
+  const started = g.start('test-token')
+  const conn = await new Promise<{ client: Client }>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    started.catch(err => { clearTimeout(timer); reject(err) })
+    const tick = () => (g as any).conn?.client.listenerCount('messageCreate') > 0 ? resolve((g as any).conn) : (timer = setTimeout(tick, 1))
+    tick()
+  })
+  const client = conn.client
   // A Discord id is a number: the gateway orders them.
   const fake = (bot: boolean) => ({ id: bot ? '1001' : '1002', channelId: 'C1', author: { id: bot ? 'U-BOT' : 'U-PERSON', username: 'x', bot }, content: 'hi', attachments: new Map(), channel: { type: ChannelType.GuildText, isDMBased: () => false, isThread: () => false }, reference: null, createdTimestamp: Date.now(), createdAt: new Date() })
   client.emit('messageCreate', fake(true) as any)
