@@ -1,0 +1,10 @@
+/* Files in a chat. A picture's height is set, so loading one moves nothing. */
+.app .pic{max-width:100%;border-radius:var(--radius);overflow:hidden;background:var(--surface-sunken)}
+.pic img{display:block;height:180px;max-width:100%;object-fit:contain}
+.app a.file{color:var(--link);text-decoration:none;min-height:44px}.app a.file:hover{text-decoration:underline}
+.files{align-items:flex-start}.m .files{margin-top:0;max-width:100%}.file{overflow-wrap:anywhere}.m.mine .file,.m.mine .pic{background:var(--surface-page)}
+.large{border:0;padding:0;margin:0;width:100vw;height:100dvh;max-width:none;max-height:none;background:var(--surface-page)}
+.large img{width:100%;height:100%;object-fit:contain}
+.app .large .btn{position:absolute;right:16px;top:calc(16px + env(safe-area-inset-top,0px))}
+.held{margin:0;padding-block:0 8px}
+.chat.dropping{outline:2px solid var(--focus);outline-offset:-4px}

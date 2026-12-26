@@ -6,7 +6,7 @@ export class Refused extends Error {
 }
 
 export async function call<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal } : { signal })
+  const res = await fetch(path, body ? { method: 'POST', signal, ...(body instanceof Blob ? { headers: { 'content-type': 'application/octet-stream' }, body } : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) } : { signal })
     .catch(() => { throw new Error('hydra is not reachable') })
   const out = await res.json().catch(() => undefined)
   // A body past the limit is turned away before anything reads it, so it has no words of its own.

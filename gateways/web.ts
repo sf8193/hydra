@@ -2,14 +2,14 @@
 // A send mints an id and tells the page.
 
 import { createHash, randomUUID } from 'crypto'
-import { writeFileSync } from 'fs'
+import { readFileSync, rmSync, writeFileSync } from 'fs'
 import { nowDate, nowMs } from '../shared/clock.js'
 import type { ChatResponse, PageEvent } from '../shared/web-api.js'
 import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
 import { WEB_DM_DIGIT } from '../shared/gateways/web.js'
 import { isWebThread } from '../shared/specialist-name.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
-import type { ButtonClick, ChannelInfo, ChatGateway, FetchedMessage, HomeDrawing, InboundMessage, InboundOutcome, PageLink, SendOptions, SentMessage, ThreadInfo } from './gateway.js'
+import type { ButtonClick, ChannelInfo, ChatGateway, DownloadedFile, FetchedMessage, HomeDrawing, InboundMessage, InboundOutcome, InboxStore, PageLink, Upload, SendOptions, SentMessage, ThreadInfo } from './gateway.js'
 
 /** Well inside the age at which the watchdog calls a heartbeat stale. */
 const HEARTBEAT_MS = 10_000
@@ -44,6 +44,8 @@ export class WebGateway implements ChatGateway {
   private hear: (event: PageEvent) => void = () => {}
   /** What the operator wrote: nobody else edits or deletes it. */
   private readonly theirs = new Set<string>()
+  /** By message. */
+  private readonly attached = new Map<string, readonly Upload[]>()
   /** The page lists every item and nests sessions; a feed's line is plain text. */
   readonly homeDrawing: HomeDrawing = {
     fits: () => true, surface: 'web', nests: true, uncut: true, eachCrash: true, layout: DEFAULT_LAYOUT,
@@ -138,7 +140,14 @@ export class WebGateway implements ChatGateway {
   }
   async startThreadOnMessage(): Promise<string> { return newThreadId() }
   async getThreadStarterInfo(): Promise<null> { return null }
-  async downloadAttachments(): Promise<[]> { return [] }
+  /** Nothing is fetched: the page's upload is on this disk. It moves to where this session can read it. */
+  async downloadAttachments(_channelId: string, messageId: string, store: InboxStore): Promise<DownloadedFile[]> {
+    const files = this.attached.get(messageId) ?? []
+    if (!files.length) return []
+    const paths = await store(files.map(f => ({ name: f.name, data: readFileSync(f.path) })))
+    for (const [i, f] of files.entries()) if (f.staged) { rmSync(f.path, { force: true }); f.path = paths[i]!; f.staged = false }
+    return files.map((f, i) => ({ path: paths[i]!, name: f.name, contentType: f.contentType, sizeKB: (f.size / 1024).toFixed(0) }))
+  }
 
   noSessionFor(threadId: string): void { void this.send(threadId, 'No session is running in this chat, so main got your message.') }
   /** A change to the board: the page reads it again, so nothing of it is sent. */
@@ -151,19 +160,20 @@ export class WebGateway implements ChatGateway {
     },
     setChatReader: chat => { this.chat = chat },
     operator: () => this.operators()[0] ?? '',
-    post: (thread, text, key) => {
+    post: (thread, text, key, files = []) => {
       const operator = this.page.operator()
       const { id } = this.mint(thread)
       this.theirs.add(id)
+      if (files.length) this.attached.set(id, files)
       const at = nowDate()
       const isThread = !gatewayProfile('web').isDmId(thread)
       // The same message the other gateways hand the router, so it is gated, queued and delivered by the same rules.
       void this.handlers.message!({
         id, channelId: thread, authorId: operator, authorUsername: operator, content: text, isDM: true, isThread, isBot: false,
         parentChannelId: isThread ? dmId(operator) : null, hasExistingThread: false, existingThreadId: null, referenceMessageId: null,
-        effectiveThreadId: isThread ? thread : null, attachments: [], createdAt: at,
+        effectiveThreadId: isThread ? thread : null, attachments: files.map((f, i) => ({ id: String(i), name: f.name, contentType: f.contentType, size: f.size, url: '' })), createdAt: at,
       }).catch(err => process.stderr.write(`web gateway: message ${id} in ${thread} was not delivered: ${err}\n`))
-      this.hear({ type: 'message', thread, message: { id, at: at.toISOString(), from: { who: 'operator' }, text, files: [] }, key })
+      this.hear({ type: 'message', thread, message: { id, at: at.toISOString(), from: { who: 'operator' }, text, files: files.map(f => f.path) }, key })
       return id
     },
   }

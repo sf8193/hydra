@@ -1,0 +1,82 @@
+// Files in a chat: the ones a message carries, and the ones waiting to go with the next.
+
+import { useEffect, useRef, useState } from 'preact/hooks'
+import type { ChatMessage } from '../shared/chat-entry.js'
+import type { UploadResponse } from '../shared/web-api.js'
+import { MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
+import { fileName, imageType, MAX_FILES } from '../shared/web-files.js'
+import { call } from './call.js'
+
+/** A picture opens large; any other file downloads. */
+export function Files({ thread, message }: { thread: string; message: ChatMessage }) {
+  const [large, setLarge] = useState<number>()
+  /** The ones that did not load: moved or deleted since. */
+  const [gone, setGone] = useState<ReadonlySet<number>>(new Set())
+  const url = (i: number) => `/api/chats/${encodeURIComponent(thread)}/files/${encodeURIComponent(message.id)}/${i}`
+  if (!message.files.length) return null
+  return <div class="files">
+    {message.files.map((f, i) => gone.has(i) ? <div key={i} class="file mute">{fileName(f)} is gone</div>
+      : imageType(f) ? <button key={i} class="pic" aria-label={`Open ${fileName(f)}`} onClick={() => setLarge(i)}><img src={url(i)} alt={fileName(f)} onError={() => setGone(was => new Set(was).add(i))} /></button>
+      : <a key={i} class="file" href={url(i)} download={fileName(f)}><b>{fileName(f)}</b></a>)}
+    {large !== undefined && <Large src={url(large)} name={fileName(message.files[large]!)} close={() => setLarge(undefined)} />}
+  </div>
+}
+
+function Large({ src, name, close }: { src: string; name: string; close: () => void }) {
+  const box = useRef<HTMLDialogElement>(null)
+  useEffect(() => box.current!.showModal(), [])
+  return <dialog ref={box} class="large" aria-label={name} onClose={close} onClick={() => box.current!.close()}>
+    <img src={src} alt={name} /><button class="btn">Close</button>
+  </dialog>
+}
+
+export type Held = { key: number; name: string; preview?: string; /** Once hydra has it. */ id?: string; error?: string }
+/** By chat, so going to another and back keeps them. */
+const waiting = new Map<string, Held[]>()
+let made = 0
+
+/** The files to go with a chat's next message: each is sent to hydra as soon as it is picked. */
+export function useHeld(thread: string) {
+  const [, redraw] = useState(0)
+  const held = waiting.get(thread) ?? []
+  const shown = useRef(true)
+  useEffect(() => () => { shown.current = false }, [])
+  const set = (next: (was: Held[]) => Held[]) => { waiting.set(thread, next(waiting.get(thread) ?? [])); if (shown.current) redraw(n => n + 1) }
+  const forget = (gone: Held[]) => { for (const h of gone) if (h.preview) URL.revokeObjectURL(h.preview) }
+  const upload = (file: File) => {
+    const key = ++made
+    const error = (waiting.get(thread) ?? []).length >= MAX_FILES ? `only ${MAX_FILES} files fit in one message` : file.size > MAX_ATTACHMENT_BYTES ? 'larger than 25 MB' : undefined
+    set(was => [...was, { key, name: file.name, error, ...(imageType(file.name) && { preview: URL.createObjectURL(file) }) }])
+    if (error) return
+    const done = (what: Partial<Held>) => set(was => was.map(h => h.key === key ? { ...h, ...what } : h))
+    call<UploadResponse>(`/api/chats/${encodeURIComponent(thread)}/files?name=${encodeURIComponent(file.name)}`, file)
+      .then(({ id }) => done({ id }), (err: Error) => done({ error: err.message }))
+  }
+  return {
+    held,
+    /** Some are still on their way, or did not get there. */
+    unready: held.some(h => !h.id),
+    add: (files: Iterable<File>) => { for (const f of files) upload(f) },
+    drop: (h: Held) => { forget([h]); set(was => was.filter(x => x.key !== h.key)) },
+    clear: () => { forget(held); set(() => []) },
+  }
+}
+
+export function HeldFiles({ held, drop }: { held: Held[]; drop: (h: Held) => void }) {
+  return held.length ? <div class="files held">{held.map(h => <div key={h.key} class="file">
+    {h.preview && <img src={h.preview} alt="" />}
+    <span><b>{h.name}</b> <span class="mute" role="status">{h.error ? `Not attached: ${h.error}` : h.id ? '' : 'Attaching…'}</span></span>
+    <button aria-label={`Remove ${h.name}`} onClick={() => drop(h)}>×</button>
+  </div>)}</div> : null
+}
+
+export function Attach({ add }: { add: (files: Iterable<File>) => void }) {
+  return <label class="clip"><input type="file" multiple aria-label="Attach files" onChange={e => { add([...e.currentTarget.files ?? []]); e.currentTarget.value = '' }} />
+    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3.5v11M3.5 9h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg></label>
+}
+
+/** Copied cells and text come with a picture of themselves: then the words are what was meant. */
+export const pasted = (data: DataTransfer | null): File[] => data?.getData('text/plain') ? [] : [...data?.files ?? []]
+export const dragsFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
+// A file dropped beside a chat would replace the page with itself.
+for (const type of ['dragover', 'drop'] as const) globalThis.document?.addEventListener(type, e => { if (dragsFiles(e)) e.preventDefault() })

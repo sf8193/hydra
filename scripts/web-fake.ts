@@ -42,6 +42,7 @@ export async function startFake(port: number) {
   const emit = (event: PageEvent) => { for (const s of streams) s.enqueue(`data: ${JSON.stringify(event)}\n\n`) }
   const say = (thread: string, m: ChatMessage, key?: string) => { chats.set(thread, [...chats.get(thread) ?? [], m]); emit({ type: 'message', thread, message: m, ...(key && { key }) }) }
   const sent = new Map<string, string>()
+  const uploads = new Map<string, { name: string; data: Blob }>()
   const started = new Map<string, string>()
   let failNext = false, loseNext = false, tooLong = false, downUntil = 0, boardDelayMs = 0
   /** The key of every send that arrived, in order. */
@@ -92,6 +93,8 @@ export async function startFake(port: number) {
         emit({ type: 'board' })
         return Response.json({})
       }
+      // A picture, a document, and a picture deleted since.
+      if (route === 'POST /_fake/files') { say(thread, { ...message({ who: 'session' }, 'The chart, and the numbers behind it.'), files: ['/tmp/chart.png', '/tmp/numbers.csv', '/gone.png'] }); return Response.json({}) }
       if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }
       if (route === 'POST /_fake/ask') {
         const id = url.searchParams.get('id')!
@@ -206,17 +209,25 @@ export async function startFake(port: number) {
         emit({ type: 'reread', thread })
         return Response.json({})
       }
+      const upload = /^\/api\/chats\/[^/]+\/files$/.test(url.pathname)
+      if (upload) { const id = `up${++n}`; await Bun.sleep(200); uploads.set(id, { name: url.searchParams.get('name')!, data: await req.blob() }); return Response.json({ id }) }
+      const file = /^\/api\/chats\/([^/]+)\/files\/([^/]+)\/(\d+)$/.exec(url.pathname)
+      if (file) {
+        const path = chats.get(file[1]!)?.find(m => m.id === file[2])?.files[Number(file[3])] ?? ''
+        const data = path === '/gone.png' ? undefined : [...uploads.values()].find(u => `/${u.name}` === path)?.data ?? Bun.file(new URL('../web/icon.png', import.meta.url))
+        return data ? new Response(data) : new Response('no such file', { status: 404 })
+      }
       const chat = /^\/api\/chats\/([^/]+)(\/messages)?$/.exec(url.pathname)
       if (chat && !chat[2]) reads.push(url.pathname)
       if (chat && !chat[2]) return Response.json({ activity: work.get(chat[1]!) ?? [], messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] })
       if (chat) {
-        const { key, text } = await req.json() as PostRequest
+        const { key, text, files = [] } = await req.json() as PostRequest
         keys.push(key)
         await Bun.sleep(300)
         if (tooLong) { tooLong = false; return new Response(null, { status: 413 }) }
         if (failNext) { failNext = false; return Response.json({ error: 'the session could not be reached' }, { status: 409 }) }
         let id = sent.get(key)
-        if (!id) { const m = message({ who: 'operator' }, text); id = m.id; sent.set(key, id); say(chat[1]!, m, key) }
+        if (!id) { const m = { ...message({ who: 'operator' }, text), files: files.map(f => `/${uploads.get(f)!.name}`) }; id = m.id; sent.set(key, id); say(chat[1]!, m, key) }
         // Taken, and the answer lost on the way back.
         if (loseNext) { loseNext = false; return new Response('gateway timeout', { status: 504 }) }
         return Response.json({ id })
