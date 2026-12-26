@@ -750,10 +750,8 @@ export class ThreadRegistry {
     this.persist()
   }
 
-  /**
-   * Whether hydra made `threadId` for `sessionId`'s lineage (its entry), or, with no session named, for its last session's. An entry
-   * from before entries kept it, or a session with none (a guest, a record older than the history), reads the thread's own `hydraMade`.
-   */
+  /** Whether hydra made `threadId` for `sessionId`'s lineage (its entry), or, with no session named, for its last session's. An entry
+   *  from before entries kept it, or a session with none (a guest, a record older than the history), reads the thread's own `hydraMade`. */
   madeFor(threadId: string, sessionId?: string): boolean {
     const thread = this.threads.get(threadId)
     const entry = sessionId ? thread?.sessionHistory.findLast(h => h.sessionId === sessionId) : thread?.sessionHistory.at(-1)

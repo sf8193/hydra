@@ -1,5 +1,6 @@
 // The panel beside a web chat: what hydra knows of the chat's running session, and its terminal. Read-only.
 
+import { isCompletePhase } from '../shared/phases.js'
 import { getWatchesBySession } from '../connectors/github/pr-watch.js'
 import { talksOf } from '../connectors/slack/talk.js'
 import { ticketsOf } from '../infra/linear-tickets.js'
@@ -84,7 +85,7 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
   return {
     startedAt,
     // Nothing is under way with nothing running, a finished case, or a turn that is the operator's.
-    ...(plan && { plan: { steps: atRest(plan.steps, !running(thread) || progress?.holder === 'you' || !!progress?.phase?.every(p => p === 'complete')), count: planCount(plan.steps), at: plan.at } }),
+    ...(plan && { plan: { steps: atRest(plan.steps, !running(thread) || progress?.holder === 'you' || isCompletePhase(progress?.phase)), count: planCount(plan.steps), at: plan.at } }),
     ...(tickets.length && { tickets: tickets.slice(0, TICKETS) }),
     ...(talks.length && { threads: talks }),
     steps: stepsOf(thread, sessionsOf(thread), resolveEngine, progress?.inFlight ? { at: progress.at, doing: progress.inFlight } : undefined),

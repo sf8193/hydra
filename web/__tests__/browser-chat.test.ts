@@ -79,13 +79,13 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       reads.out++
       return real(url, how).finally(() => reads.back++)
     } })()`)
-    await make('hold')
+    await make('hold-chat')
     try {
       for (let i = 0; i < 4; i++) await make('work?thread=web-otter')
       // Events come in order, so with this one drawn the page has heard all four.
       await make('reply?text=heard+them')
       await until(`${log}.textContent.includes('heard them')`)
-    } finally { await make('release') }
+    } finally { await make('release-chat') }
     await until(`reads.back === 2`)
     await drawn()
     expect(await js(`reads.out`)).toBe(2)

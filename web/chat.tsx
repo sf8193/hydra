@@ -1,8 +1,10 @@
 // One chat: the messages, oldest first, and the box to write in.
 
 import { Fragment, type ComponentChildren } from 'preact'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { citedIn } from '../shared/cited.js'
 import { nowDate, nowMs } from '../shared/clock.js'
+import { Cited } from './cited.js'
 import { cancellable, Go, wordsFor } from './act.js'
 import { Quick, useSuggest } from './suggest.js'
 import { Attach, Files, HeldFiles, takePasted, useDrop, useHeld } from './files.js'
@@ -44,6 +46,7 @@ function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry
   /** A phone has no hover: a tap shows when it was sent. */
   const [timed, setTimed] = useState(false)
   const hydra = useHydra()
+  const cited = useContext(Cited)
   const box = useRef<HTMLDivElement>(null)
   // The last message's would open below the end of the chat.
   useLayoutEffect(() => { if (timed && touch()) box.current!.querySelector('.when')!.scrollIntoView({ block: 'nearest' }) }, [timed])
@@ -56,6 +59,11 @@ function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry
     <Text text={e.text} refs={refs} />
   </details>
   const who = e.from.who
+  const names = who === 'session' ? cited?.open[e.id] : undefined
+  if (names?.length) {
+    const all = citedIn(e.text)
+    refs = { ...refs, key: `${refs.key} ${e.id} ${names}`, files: new Map(names.map(s => [s, () => cited!.show(e.id, all.findIndex(c => c.span === s))])) }
+  }
   if (who === 'other') refs = elsewhere(refs)
   // What sessions tell each other is theirs to act on: the operator sees that it was said, and opens it to read.
   if (e.from.who === 'other' && e.from.toSession) return <details class={`m peer folded${came}`} onToggle={toggled}>

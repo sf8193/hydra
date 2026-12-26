@@ -211,6 +211,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     expect(await arrived()).toBe('')
     await js(`document.querySelector('.send textarea').focus()`)
     await command('k')
+    await until(`${finder}.open`)
     await press('Escape', 27)
     await until(`!${finder}.open`)
     expect(await js(`[document.activeElement.tagName, document.querySelector('.send textarea').value]`)).toEqual(['TEXTAREA', ''])
@@ -258,6 +259,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await click('.ico.flip')
     await until(`!!${panel}`)
     await command('k')
+    await until(`${finder}.open`)
     await press('Escape', 27)
     await until(`!${finder}.open`)
     expect(await js(`!!${panel}`)).toBe(true)
@@ -266,6 +268,19 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await open()
     await until(`/^\\(\\d+\\) hydra$/.test(document.title)`)
   }, 30_000)
+
+  // Guards: ⌘K between a close and its queued close event, swallowed or opening a finder that the late event then empties.
+  test('⌘K reopens a full finder before the previous close event fires', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    const finder = `document.querySelector('.finder')`
+    const k = `dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true }))`
+    await js(k)
+    await until(`${finder}.querySelector('[role=option]')`)
+    // One task: the close event is still queued when the key arrives.
+    await js(`new Promise(done => { ${finder}.addEventListener('close', () => setTimeout(done, 100), { once: true }); ${finder}.close(); ${k} })`)
+    expect(await js(`[${finder}.open, !!${finder}.querySelector('[role=option]')]`)).toEqual([true, true])
+  }, 20_000)
 
   // Guards: a copy that is not the message as it was written.
   test('copies a message as it was written', async () => {
@@ -409,8 +424,10 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     const clear = `(() => { const last = [...document.querySelectorAll('.msgs > .m')].at(-1).getBoundingClientRect(); return last.bottom <= document.querySelector('.dock').getBoundingClientRect().top + 1 })()`
     await until(clear)
     await type('.send textarea', 'one\ntwo\nthree\nfour')
-    await until(`document.querySelector('.send textarea').offsetHeight > 80 && ${clear}`)
-    expect(await js(`[document.querySelector('.send textarea').offsetHeight > 80, ${clear}]`)).toEqual([true, true])
+    // Wait until the textarea finishes its 0.12 s height transition and ResizeObserver settles, so `clear` checks the final height.
+    await until(`document.querySelector('.send textarea').offsetHeight > 80 && !document.querySelector('.send textarea').getAnimations().length`)
+    await js(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`)
+    expect(await js(clear)).toBe(true)
     await type('.send textarea', '')
     // A button scrolled under the box is behind it: it would otherwise take the tap meant for the box.
     expect(await js(`(() => {
@@ -445,8 +462,6 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     }
     const acts = `[...document.querySelectorAll('.finder li.do b')].map(e => e.textContent)`
     const find = async (words: string) => {
-      // The page hears a close a moment late, and a press before that only closes again.
-      await Bun.sleep(200)
       await command()
       await until(`document.querySelector('.finder').open`)
       await cdp('Input.insertText', { text: words })

@@ -5,6 +5,7 @@ import type { RefObject } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { PREVIEW_PATH, type PreviewKind } from '../shared/web-files.js'
 import { ago } from './age.js'
+import { CitedFile } from './cited.js'
 import { Text } from './chat.js'
 import { chatPath, useHydra } from './hydra.js'
 import type { Entry } from './store.js'
@@ -31,7 +32,7 @@ const KEPT = 200
 const busy = () => !!document.activeElement?.closest('.term') || !!getSelection()?.toString()
 
 /** `row`: what the chat and the panel share. `phone`: whether the panel shows, where it lies over the chat, and what opens it; undefined beside one. */
-export function usePreview(thread: string, entries: readonly Entry[], row: RefObject<HTMLElement | null>, phone: { open: boolean; show: () => void } | undefined) {
+export function usePreview(thread: string, entries: readonly Entry[], row: RefObject<HTMLElement | null>, phone: { open: boolean; show: () => void; hide: () => void } | undefined) {
   const hydra = useHydra()
   /** By chat: shut by hand, and the newest file seen. */
   const [kept, setKept] = useStored<Record<string, { shut?: boolean; seen?: string }>>(hydra.key('previews'), {}, all => Object.fromEntries(Object.entries(all).slice(-KEPT)), () => localStorage)
@@ -40,22 +41,26 @@ export function usePreview(thread: string, entries: readonly Entry[], row: RefOb
   const [on, setOn] = useState<string>()
   const [picked, setPicked] = useState<{ thread: string; name: string; /** Absent: its newest version, whichever that is. */ key?: string }>()
 
+  /** A file a session named, which lies over the chat's own files until closed or one of those is picked. */
+  const [named, setNamed] = useState<{ thread: string; message: string; n: number }>()
+  const cited = named?.thread === thread ? named : undefined
+
   const all = previewsIn(entries), files = newestOf(all), newest = files[0]
   const pick = picked?.thread === thread ? picked : undefined
   const shown = (pick && all.find(f => pick.key ? f.key === pick.key : f.name === pick.name)) ?? newest
-  const open = !!newest && on === thread && phone?.open !== false
+  const open = !!(newest || cited) && on === thread && phone?.open !== false
   // Opened by a file, never by the window growing: that would take the panel from under the reader.
   useLayoutEffect(() => {
     if (newest && on !== thread && !phone && !kept[thread]?.shut && row.current!.clientWidth >= ROOM_PX && !busy()) setOn(thread)
   }, [thread, newest?.key])
   useEffect(() => {
-    if (!open) return
+    if (!open || !newest) return
     // Another file sent meanwhile must not take this one's place under the reader.
     setPicked(was => was?.thread === thread ? was : { thread, name: shown!.name })
     if (shown === newest && kept[thread]?.seen !== newest!.key) note({ seen: newest!.key })
   }, [open, shown?.key, newest?.key])
 
-  const leave = () => { if (on === thread) { note({ shut: true }); setOn(undefined); setPicked(undefined) } }
+  const leave = () => { if (on === thread) { note({ shut: true }); setOn(undefined); setPicked(undefined); setNamed(undefined) } }
   // Over the chat, Escape shuts the panel (session.tsx), and this with it. Heard first, since shutting takes this away; a dialog's is its own.
   useLayoutEffect(() => {
     if (!phone || !open) return
@@ -64,10 +69,13 @@ export function usePreview(thread: string, entries: readonly Entry[], row: RefOb
     return () => document.removeEventListener('keydown', escape, true)
   }, [!phone, open])
 
-  const choose = (f: Shown) => setPicked({ thread, name: f.name, ...(files.includes(f) ? {} : { key: f.key }) })
+  const choose = (f: Shown) => { setNamed(undefined); setPicked({ thread, name: f.name, ...(files.includes(f) ? {} : { key: f.key }) }) }
   const show = () => { note({ shut: false }); setOn(thread); phone?.show() }
+  const showNamed = (message: string, n: number) => { setNamed({ thread, message, n }); show() }
   return {
-    files, shown, choose, open, show,
+    files, shown, choose, open, show, cited, showNamed,
+    /** Back to the chat's own files, or shut where it has none. */
+    closeNamed: () => { setNamed(undefined); if (!newest) { setOn(undefined); phone?.hide() } },
     /** Shut, or left for another view: in this chat it opens by itself no more. */
     leave,
     /** A file came that has not been looked at. */
@@ -79,13 +87,15 @@ export function usePreview(thread: string, entries: readonly Entry[], row: RefOb
 
 const FULL = icon('M3 7V3h4M11 3h4v4M15 11v4h-4M7 15H3v-4'), SAVE = icon('M9 3v8M5.500 8L9 11.500 12.500 8M3.500 14.500h11')
 
-export function Preview({ thread, preview: { files, shown, choose } }: { thread: string; preview: ReturnType<typeof usePreview> }) {
+export function Preview({ thread, preview }: { thread: string; preview: ReturnType<typeof usePreview> }) {
+  const { files, shown, choose, cited, closeNamed } = preview
   const [full, setFull] = useState(false)
   /** The version whose scripts were asked for, until another is shown. */
   const [ran, setRan] = useState<string>()
   useLayoutEffect(() => setRan(undefined), [shown?.key])
   const box = useRef<HTMLDialogElement>(null), hydra = useHydra()
   useLayoutEffect(() => { if (full) box.current!.showModal() }, [full])
+  if (cited) return <CitedFile key={`${cited.message}/${cited.n}`} thread={thread} message={cited.message} n={cited.n} close={closeNamed} />
   if (!shown) return null
   const at = hydra.url(chatPath(thread, `/files/${encodeURIComponent(shown.message)}/${shown.index}`))
   const listed = files.includes(shown) ? files : [shown, ...files]
