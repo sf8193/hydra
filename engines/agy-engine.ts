@@ -43,6 +43,10 @@ const modelFlags = (model: string, apiKeyMode: boolean): string[] =>
   apiKeyMode && model === AGY_HELIUM ? [`--model ${shq('gemini-api://gemini-helium')}`, '--effort high'] : [`--model ${shq(model)}`]
 
 /** The `--settings` JSON for one launch (never saved by agy): the folder is trusted, so agy does not stop to ask, and a key file means API-key mode. */
+/** agy's model flags for hydra's id. With an API key agy does not know `gemini-helium-high`, and starts another model without a word. */
+const modelFlags = (model: string, apiKeyMode: boolean): string[] =>
+  apiKeyMode && model === 'gemini-helium-high' ? [`--model ${shq('gemini-api://gemini-helium')}`, '--effort high'] : [`--model ${shq(model)}`]
+
 export function agySettings(cwd: string, apiKeyMode: boolean): string {
   return JSON.stringify({ trustedWorkspaces: [cwd], ...(apiKeyMode ? { modelProvider: 'gemini' } : {}) })
 }
