@@ -40,16 +40,17 @@
 /* The phone's own parts: its way into the sessions, and what the sessions panel adds there. */
 .lead,.top,.views,.app .newtask,.scrim,.htag{display:none}
 .sess{flex:1;display:flex;flex-direction:column;min-height:0}
-.bar{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;justify-content:space-between;padding:16px 28px 12px}
-.next{display:flex;flex-direction:column;align-items:flex-end;gap:2px;margin-right:10px}
-.next>.mute{max-width:min(38ch,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ttl{flex:1 1 240px}
+.bar{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;justify-content:space-between;padding:10px 28px 8px}
+.hr>.next{margin-right:10px}
+.ttl{flex:1 1 240px;display:flex;flex-wrap:wrap;gap:2px 12px;align-items:center}.ttl h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cols{flex:1;display:flex;min-height:0}
 .chat{flex:1 1 400px;display:flex;flex-direction:column}
 .chat.solo{flex:0 1 800px;margin:0 auto}
-.app .send{display:flex;align-items:flex-end;gap:8px;padding:4px 28px 18px}
+.app .send{flex:none;display:flex;align-items:flex-end;gap:6px;margin:4px 28px 18px;padding:6px 8px}
+.send .clip{margin-bottom:2px}
+/* From the second line on the words take the whole width, over + and Send. */
+.send[data-tall]{flex-wrap:wrap}.app .send[data-tall] textarea{order:-1;flex:1 0 100%;padding-inline:8px}.send[data-tall] .btn{margin-left:auto}
 .go{display:flex;gap:8px}.go>input{flex:1;min-width:0}.app .go>.btn{height:auto}.home>.go>.btn{margin-bottom:14px}
-.app .send>input{flex:1}
 /* The chat gets the room: the panel starts narrow. A terminal needs more, or its 80 columns shrink past reading. */
 .work{flex:0 1 340px;display:flex;flex-direction:column}
 .work:has(.term){flex-basis:560px}
@@ -61,8 +62,9 @@
 .links{grid-column:1/-1}
 .else:empty{display:none}
 .else{display:flex;flex-wrap:wrap;gap:0 14px;align-items:center;padding:0 28px;min-height:34px}
-.pin{margin:0 28px 10px;padding:14px 18px;flex-direction:row;flex-wrap:wrap;gap:10px 24px;align-items:center;justify-content:space-between}
-.pin>div:first-child{flex:1 1 260px}
+.pin{margin:0 28px 10px;padding:14px 16px;gap:10px}
+.pin .eyebrow{margin-bottom:4px}.pin .card .acts{flex-direction:column;margin-top:8px}.pin .merge .acts{margin-top:8px}
+.pin>*{flex:none}
 .pin .acts{margin:0;padding:0}
 .pin{overflow-y:auto}
 .pin h2+h2{margin-top:8px}
@@ -71,7 +73,6 @@
 .more>div{position:absolute;right:0;top:48px;z-index:5;padding:6px;width:250px}
 .held{padding:0 28px}
 .tapped{padding:0 28px}
-.pin .card .acts{flex-wrap:wrap}.pin .card .acts .btn{height:auto;min-height:44px;white-space:normal}
 .tile{display:flex;flex-direction:column;gap:9px}
 .tile.wide,.sum{grid-column:1/-1}
 .tile.big{grid-column:1/-1}
@@ -94,7 +95,7 @@
 .ctx{margin:0;display:grid;gap:12px}
 .ans{flex:none;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:8px}
 .ans .acts{margin:0;padding:0}
-.ans .btn{flex:1 1 auto;min-width:40%;height:auto;min-height:48px;padding:11px 14px;white-space:normal}
+.ans .btn{flex:1 1 auto;min-width:40%;height:auto;min-height:48px;padding:11px 14px;white-space:normal}.ans .card .acts .btn{min-height:48px}
 .rest{display:flex;justify-content:space-between}
 .clear{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px 24px 15vh;text-align:center}
 
@@ -163,50 +164,50 @@ html,body{overscroll-behavior-x:none}
 .back{display:flex}
 
 /* The header: 52px plus the notch. Title over state, a button each side. */
-.bar{display:grid;grid-template:"back title star panel more" auto "back state star panel more" auto/auto minmax(0,1fr) auto auto auto;align-content:center;gap:0 4px;height:calc(53px + env(safe-area-inset-top,0px));padding:env(safe-area-inset-top,0px) 6px 0}
+.bar{display:grid;grid-template:"back title star panel more" auto/auto minmax(0,1fr) auto auto auto;align-content:center;gap:0;height:calc(53px + env(safe-area-inset-top,0px));padding:env(safe-area-inset-top,0px) 6px 0}
 .turn .bar{grid-template:"back title" auto/auto minmax(0,1fr)}
-.ttl,.hr{display:contents}
+.hr{display:contents}.ttl{grid-area:title;gap:2px 8px;flex-wrap:nowrap}
 .back,.bar .lead{grid-area:back}
-.bar h1{grid-area:title;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;--_title:1.07}
-.next{grid-area:state;display:block;margin:0}
-.next .st{display:inline-flex}
-.next .mute,.kin{display:none}
+.bar h1{--_title:1.1}
+.now-at{flex:none}.sess:not(.paneled) .now-at>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.hr>.next,.kin{display:none}
 .star{grid-area:star}.flip{grid-area:panel}.more{grid-area:more}
 
 /* The chat fills the rest. The panel lies over it, so closing it finds the chat where it was. */
 .cols{position:relative}
 .chat,.chat.solo{flex:1;width:100%;min-height:0;margin:0}
 .msgs{padding-block:14px}
-.app .send{padding:6px 12px calc(8px + env(safe-area-inset-bottom,0px))}
+.app .send{margin:6px 12px calc(8px + env(safe-area-inset-bottom,0px))}
 .work{position:absolute;inset:0;z-index:4}
 .paneled .chat{visibility:hidden}
-.paneled .bar{height:auto;padding-block:calc(4px + env(safe-area-inset-top,0px)) 4px;grid-template:"back title star panel more" auto "back state star panel more" auto "back kin star panel more" auto/auto minmax(0,1fr) auto auto auto}
-.paneled .kin{display:flex;grid-area:kin}
+/* Over the panel there is room for the state's word and the session's relatives, each on a line of its own. */
+.paneled .bar{height:auto;padding-block:calc(4px + env(safe-area-inset-top,0px)) 4px;grid-template:"back title star panel more" auto "state state state state state" auto "kin kin kin kin kin" auto/auto minmax(0,1fr) auto auto auto}
+.paneled .ttl{display:contents}.paneled .bar h1{grid-area:title;align-self:center}.paneled .now-at{grid-area:state;padding-inline:10px}.paneled .kin{display:flex;grid-area:kin;padding-inline:10px}
 .wgrid{padding-bottom:calc(28px + env(safe-area-inset-bottom,0px))}
 
 /* An open question folds to two lines each, and never takes more than half the view.
    When folding hides words, its answers hide too, so nobody taps an answer they could not read. */
-.pin{margin:0 12px 6px;padding:12px 14px;flex-flow:column;align-items:stretch;gap:8px}
-.pin>div:first-child{flex:none}
+.pin{margin:0 12px 6px;padding:12px 14px;gap:8px}
 .pin .acts{flex-wrap:nowrap}
+.pin .later{margin-block:-4px -6px}
 .pin .acts .btn{flex:1 1 0;padding-inline:10px;overflow:hidden;text-overflow:ellipsis}
 .pin:not(.full) h2,.pin:not(.full) p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 /* A PR's description holds lists and headings, so it folds as one block. */
 .pin:not(.full) .merge .about{max-height:2lh;overflow:hidden}
 /* Its margins would take room from the two lines. */
-.pin:not(.full) .about>:first-child{margin-top:0}.pin:not(.full) .about>:last-child{margin-bottom:0}
-.pin .card .acts .btn{flex:1 1 100%;padding-block:9px}
+.pin:not(.full) .about>*{margin:0!important}
+.pin .card .acts .btn{flex:none;padding-inline:14px}
 .pin.long .unfold{display:block}
 .pin.long:not(.full) .btn:not(.unfold){display:none}
 .pin.full .unfold{display:block}
 .pin.full{overflow-y:auto}.pin.full .acts{flex-flow:column}.pin.full .acts .btn{flex:none;height:auto;min-height:44px;padding-block:9px;white-space:normal}
 
 /* With the keyboard up there is no home bar, and the question shrinks to one row. */
-[data-keyboard] .app .send{padding-bottom:8px}
+[data-keyboard] .app .send{margin-bottom:8px}
 [data-keyboard] .pin:not(.full) h2{-webkit-line-clamp:1}
 /* One row holds the question and its button: Later or a card beside them would take the whole width. */
 [data-keyboard] .pin:not(.full)>:not(:first-child,:last-child){display:none}
-[data-keyboard] .pin:not(.full) p,[data-keyboard] .pin:not(.full) .about{display:none}
+[data-keyboard] .pin:not(.full) :is(p,.about,.eyebrow){display:none}
 [data-keyboard] .pin:not(.full){flex-flow:row;align-items:center;padding-block:6px}
 [data-keyboard] .pin:not(.full)>div:first-child{flex:1}
 [data-keyboard] .pin:not(.full) .btn{display:none}

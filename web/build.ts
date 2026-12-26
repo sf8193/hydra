@@ -1,9 +1,10 @@
 // The page as one HTML file: script, styles and fonts inline, so serving it is one route and it loads nothing from anywhere else.
 
 import { join } from 'path'
+import { deviceKey } from './stored.js'
 
 /** The look in use: a file in style/themes/. */
-const THEME = 'tuned'
+const THEME = 'warm'
 
 const FONTS = [
   ['Figtree', 'figtree'], ['Geist Mono', 'geist-mono'], ['Atkinson Hyperlegible Next', 'atkinson-hyperlegible-next'],
@@ -11,7 +12,7 @@ const FONTS = [
 ] as const
 
 /** Sets the chosen look (look.tsx) before anything is drawn, and again when another tab changes it. */
-const LOOK = `{const look=()=>{try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem('hydra.look'))}catch{}};look();addEventListener('storage',look)}`
+const LOOK = `{const look=()=>{try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem('${deviceKey('look')}'))}catch{}};look();addEventListener('storage',look)}`
 
 const file = (path: string) => Bun.file(join(import.meta.dir, path))
 

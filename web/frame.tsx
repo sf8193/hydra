@@ -145,7 +145,9 @@ export function SessionHeader({ place, name, emoji, title, cur, kin, star, other
     <MenuButton show={show} asks={others} questions={questions} />
     <div class="ttl">
       {/* A phone hides the line under the title that says who this is, so its emoji leads the title there. */}
-      <h1>{emoji && <span class="htag" aria-hidden="true">{emoji} </span>}{mute.until !== undefined && <span class="htag"><Muted /> </span>}{place}{title}</h1>
+      <h1 title={title}>{emoji && <span class="htag" aria-hidden="true">{emoji} </span>}{mute.until !== undefined && <span class="htag"><Muted /> </span>}{place}{title}</h1>
+      {/* A phone shows the mark alone: its shape says the state, and the question or the step over the box says it in words. */}
+      {cur && <span class="now-at" title={cur.status}><i class="dot" data-s={cur.mark} /><span>{cur.status}</span></span>}
       <div class="kin sm">
         <span class="mute">{cur ? `${cur.s.emoji} ${name}` : name}</span>
         {cur && <PrStates s={cur.s} />}
@@ -154,7 +156,7 @@ export function SessionHeader({ place, name, emoji, title, cur, kin, star, other
       </div>
     </div>
     <div class="hr">
-      {cur && <div class="next"><span class="st"><i class="dot" data-s={cur.mark} />{cur.status}</span>{now && <span class="step"><span class="mute sm" title={now}>Now: {now}</span><For since={cur.s.progress!.inFlightSeen} /></span>}</div>}
+      {cur && now && <div class="next"><span class="step"><span class="mute sm" title={now}>Now: {now}</span><For since={cur.s.progress!.inFlightSeen} /></span></div>}
       {star && <button class="ico star" aria-label="Star: keep at the top" aria-pressed={star.on} title={star.on ? 'Starred: kept at the top' : 'Keep at the top'} onClick={star.toggle}>
         <Star on={star.on} />
       </button>}

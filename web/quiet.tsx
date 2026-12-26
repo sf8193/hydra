@@ -27,7 +27,7 @@ export function Later({ board, thread, set }: { board: Board; thread: string; se
   return <div class="acts later">
     {until ? <><span class="sm">Later, back {clock(until)}</span><button class="btn" onClick={() => put(0)}>Bring back</button></>
       : choosing ? <><button class="btn" onClick={() => put(nowMs() + SOON_MS)}>In 2 hours</button><button class="btn" onClick={() => put(morning())}>Tomorrow {MORNING}:00</button></>
-        : <button class="btn" onClick={() => setChoosing(true)}>Later</button>}
+        : <button class="btn putoff" onClick={() => setChoosing(true)}>Later</button>}
   </div>
 }
 

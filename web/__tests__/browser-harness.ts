@@ -120,7 +120,7 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       socket.onmessage = ({ data }) => {
         const m = JSON.parse(data as string)
         if (m.id) waiting.get(m.id)!(m.result)
-        if (m.method === 'Runtime.exceptionThrown') thrown.push(m.params.exceptionDetails.exception?.description)
+        if (m.method === 'Runtime.exceptionThrown') thrown.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text)
       }
       await cdp('Runtime.enable')
       // Every load starts with no kept board or chats. A kept one is on screen before hydra has answered, so "loaded" would no longer

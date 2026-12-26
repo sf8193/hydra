@@ -3,6 +3,7 @@
 import { useLayoutEffect, useState } from 'preact/hooks'
 import type { ComponentChildren } from 'preact'
 import { PrLinks } from './links.js'
+import { Eyebrow } from './question.js'
 import { doing, type Waiting } from './tree.js'
 
 /** A skip holds only for the questions it was made on: a new one brings the session back. */
@@ -39,7 +40,7 @@ export function Turn({ place, queue, stale, unsent, home, open, controls }: {
     {!queue || (stale && !q) ? <div class="clear"><p class="mute" role="status">{stale ? "Couldn't read the sessions." : 'Reading the sessions…'}</p></div> : q ? <>
       <div class="qa" key={skipKey(q)}>
         <div class="who"><span class="em" aria-hidden="true">{q.row?.s.emoji}</span><span>{q.name}</span><span class="mute sm">{q.row?.s.age}</span></div>
-        <section class="ask" data-s={q.mark}>{q.asks.map(a => <h2>{a}</h2>)}</section>
+        <section class="ask" data-s={q.mark}><Eyebrow mark={q.mark} />{q.asks.map(a => <h2>{a}</h2>)}</section>
         <dl class="ctx">
           <div><dt>Working on</dt><dd>{q.work}</dd></div>
           {q.row && doing(q.row.s) && <div><dt>So far</dt><dd>{doing(q.row.s)}</dd></div>}

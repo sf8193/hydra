@@ -28,7 +28,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await js(`(async () => { const c = document.createElement('canvas'); c.width = 900; c.height = 300; const d = new DataTransfer()
       d.items.add(new File([await new Promise(r => c.toBlob(r))], 'wide.png')); d.items.add(new File(['a,b'], 'costs.csv'))
       const i = document.querySelector('.clip input'); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })) })()`)
-    await until(`document.querySelector('.send .btn')?.disabled === false`)
+    await until(`document.querySelector('.send .btn')?.ariaDisabled === 'false'`)
     await click('.send .btn', 'Send')
     await until(`[...document.querySelectorAll('.m.mine .pic img')].at(-1)?.naturalWidth === 900`)
     await until(end)
@@ -46,7 +46,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await js(`(() => { const d = new DataTransfer(); d.items.add(new File(['x'], 'slow.txt')); const i = document.querySelector('.clip input'); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })) })()`)
     await chat('pixel')
     await chat('otter')
-    await until(`document.querySelector('.held')?.textContent.includes('slow.txt') && document.querySelector('.send .btn')?.disabled === false`)
+    await until(`document.querySelector('.held')?.textContent.includes('slow.txt') && document.querySelector('.send .btn')?.ariaDisabled === 'false'`)
     const paste = (html: string) => js(`(() => { const d = new DataTransfer(); d.setData('text/plain', 'copied.txt'); ${html} d.items.add(new File(['x'], 'copied.txt')); document.querySelector('textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })) })()`)
     await paste(`d.setData('text/html', '<b>cells</b>');`)
     expect(await js(`document.querySelectorAll('.held .file').length`)).toBe(1)
@@ -66,7 +66,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     expect(await js(rows)).toEqual([['again.txt', true], ['huge.bin', false]])
     await click('.held .btn', 'Try again')
     await click('.held button[aria-label="Remove huge.bin"]')
-    await until(`document.querySelector('.send .btn')?.disabled === false`)
+    await until(`document.querySelector('.send .btn')?.ariaDisabled === 'false'`)
     await click('.send .btn', 'Send')
     await until(`[...document.querySelectorAll('.m.mine a.file')].some(f => f.textContent === 'again.txt')`)
     expect(await js(`uploads`)).toBe(2)
@@ -107,11 +107,15 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await js(`(async () => { const d = new DataTransfer(), c = document.createElement('canvas')
       for (const name of ['a.png', 'b.png']) d.items.add(new File([await new Promise(r => c.toBlob(r))], name))
       const i = document.querySelector('.clip input'); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })) })()`)
-    await until(`document.querySelector('.send .btn')?.disabled === false`)
+    await until(`document.querySelector('.send .btn')?.ariaDisabled === 'false'`)
     await click('.send .btn', 'Send')
     await until(`!!document.querySelector('.m.mine [aria-label="Open a.png"]')`)
     await js(`document.querySelector('.m.mine [aria-label="Open a.png"]').click()`)
     await until(`document.querySelector('.large')?.open`)
+    // A phone has no arrow keys: both buttons show there.
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
+    expect(await js(`['.prev', '.next'].map(s => document.querySelector('.large ' + s).offsetWidth >= 44)`)).toEqual([true, true])
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
     await js(`document.querySelector('.large [aria-label="Copy image"]').focus()`)
     const shown = () => js(`document.querySelector('.large img').alt`)
     await press('ArrowRight', 39)
@@ -368,6 +372,20 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     })()`)).toEqual([true, true])
   }, 20_000)
 
+  // Guards: a file pasted into Home's box not going with the session it starts; and a start of a file alone, which hydra can't make, sent anyway.
+  test('starts a session with a pasted file, once it has words', async () => {
+    await fresh('#/home')
+    await until(`!!document.querySelector('.home .box')`)
+    await js(`(() => { const d = new DataTransfer(); d.items.add(new File(['x'], 'button.txt')); document.querySelector('.home .box').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })) })()`)
+    await until(`document.querySelector('.go .btn')?.ariaDisabled === 'false'`)
+    await click('.go .btn', 'Start')
+    await until(`document.querySelector('.home [role=alert]')?.textContent.includes('needs a task')`)
+    await js(`document.querySelector('.home .box').focus()`)
+    await cdp('Input.insertText', { text: 'why is this so big' })
+    await click('.go .btn', 'Start')
+    await until(`location.hash.startsWith('#/s/web-finch') && [...document.querySelectorAll('.m.mine a.file')].some(f => f.textContent === 'button.txt')`)
+  }, 20_000)
+
   // Guards: an action in ⌘K shown with nothing typed or for a chat that has none, taking the keyboard nowhere, or restarting unasked.
   test('does from ⌘K what its buttons do, and asks before a restart', async () => {
     const command = async () => {
@@ -469,20 +487,6 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await cdp('Emulation.setEmulatedMedia', { features: [] })
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
-  }, 20_000)
-
-  // Guards: a file pasted into Home's box not going with the session it starts; and a start of a file alone, which hydra can't make, sent anyway.
-  test('starts a session with a pasted file, once it has words', async () => {
-    await fresh('#/home')
-    await until(`!!document.querySelector('.home .box')`)
-    await js(`(() => { const d = new DataTransfer(); d.items.add(new File(['x'], 'button.txt')); document.querySelector('.home .box').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })) })()`)
-    await until(`document.querySelector('.go .btn')?.disabled === false`)
-    await click('.go .btn', 'Start')
-    await until(`document.querySelector('.home [role=alert]')?.textContent.includes('needs a task')`)
-    await js(`document.querySelector('.home .box').focus()`)
-    await cdp('Input.insertText', { text: 'why is this so big' })
-    await click('.go .btn', 'Start')
-    await until(`location.hash.startsWith('#/s/web-finch') && [...document.querySelectorAll('.m.mine a.file')].some(f => f.textContent === 'button.txt')`)
   }, 20_000)
 
   // Guards: a PR's text loading a picture, a Re-check asking twice, or one GitHub did not answer wiping the last result.

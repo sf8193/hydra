@@ -22,11 +22,16 @@
 .suggest{flex:none;max-height:min(264px,40vh);overflow-y:auto;margin:0 28px 6px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-raised)}
 .app .suggest button{display:block;width:100%;min-height:36px;padding:6px 12px}.app .suggest button[aria-selected=true],.app .suggest button:hover{background:var(--surface-sunken)}
 @media(max-width:800px){.suggest{margin-inline:16px}.app .suggest button{min-height:44px}}
-/* When a message was sent: under its end on a desk's hover, a line of it on a phone's tap. */
-.when{position:absolute;top:100%;right:0;z-index:1;white-space:nowrap;line-height:18px;opacity:0}.m:hover>.when{opacity:1}
+/* When a message was sent: beside a reply's copy button, and under the end of the operator's own. A desk shows it on hover; a phone
+   under the last reply of a run, and on a tap for the rest. */
+.when{position:absolute;top:100%;right:0;z-index:1;white-space:nowrap;line-height:18px;opacity:0}.m:hover>.when{opacity:1}.copy~.when{right:auto;left:32px}
 /* Another session's message has its copy button at the right: its time goes left. The gap under a message with either holds it. */
 @media(min-width:801px){.app .m.peer>.when{right:auto;left:0}.msgs>.m:has(>.when){margin-bottom:4px}}
-@media(max-width:800px){.when{opacity:1;position:static;line-height:1.4}.m:not(.timed,[open])>.when{position:absolute;clip-path:inset(50%)}}
+@media(max-width:800px){.when{opacity:1;position:static;line-height:1.4}.m:not(.timed,[open])>.when{position:absolute;clip-path:inset(50%)}
+.session:not(:has(+.session))>.when{position:static;clip-path:none}
+.session:is(.timed,:not(:has(+.session)))>.copy~.when{position:absolute;top:auto;bottom:0;left:30px;height:24px;display:flex;align-items:center}
+/* Of several replies in a row only the last shows its time untapped; forking always takes a tap. */
+.m:not(.timed)>.when>.forkhere:not(:disabled,:focus-visible){clip-path:inset(50%);pointer-events:none;height:0;min-height:0}}
 /* A long step wraps: `.now` alone, which the current one also is, cuts its words to one line. */
 .sum li.now{white-space:normal;overflow:visible}
 /* "Fork from here", in words beside when the message was sent. Kept in view while it runs or says why it failed. */

@@ -109,7 +109,6 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
 
   // Guards: hidden tabs holding every connection the browser has to hydra.
   test('gives the stream up while hidden and takes it again when shown', async () => {
-    const hide = (hidden: boolean) => js(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event('visibilitychange'))`)
     const listeners = async (n: number) => { for (let i = 0; i < 100 && h.fake.listeners() !== n; i++) await Bun.sleep(50); return h.fake.listeners() }
     await hide(true)
     expect(await listeners(0)).toBe(0)

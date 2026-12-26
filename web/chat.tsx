@@ -47,7 +47,7 @@ function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry
   useLayoutEffect(() => { if (timed && touch()) box.current!.querySelector('.when')!.scrollIntoView({ block: 'nearest' }) }, [timed])
   const came = fresh ? ' fresh' : ''
   if ('notice' in e && e.fork) return <div class={`m quiet${came}`}>Forked from <a href={hydra.hash(chatScreen(e.fork.thread))}>{e.fork.name}</a>, after {new Date(e.fork.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div>
-  if ('notice' in e) return <div class={`m quiet${came}`}><Text text={e.text} refs={refs} /></div>
+  if ('notice' in e) return <div class={`m quiet${e.card ? ' closed' : ''}${came}`}><Text text={e.text} refs={refs} /></div>
   // The words a session leaves after its reply are a footnote: one line until asked for. One never sent is the answer, and stays open.
   if (e.latest && !e.unsent) return <details class={`m quiet folded${came}`} onToggle={toggled}>
     <summary><span class="mute">Status</span> <span class="gist">{gist(e.text)}</span></summary>
@@ -63,7 +63,7 @@ function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry
     {e.text && <Copy text={e.text} />}
     <When at={e.at} />
   </details>
-  return <div ref={box} class={`${who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm'}${came}${timed ? ' timed' : ''}`} onClick={() => setTimed(was => !was)}>
+  return <div ref={box} class={`${who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm session'}${came}${timed ? ' timed' : ''}`} onClick={() => setTimed(was => !was)}>
     <span class="vh">{who === 'operator' ? 'You: ' : who === 'session' ? 'Session: ' : ''}</span>
     {e.from.who === 'other' && <div class="mute sm">from {e.from.name}</div>}
     {e.text && <Text text={e.text} refs={refs} />}
@@ -181,14 +181,26 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
 
   // The box grows with what is typed, smoothly where motion is wanted: from the height it had to the height its words need.
   const box = useRef<HTMLTextAreaElement>(null)
-  useLayoutEffect(() => {
+  const fit = () => {
     const el = box.current!, was = el.style.height
     el.style.height = 'auto'
+    // Judged beside the buttons each time: judged at the full width it could go back and forth between the two.
+    const shape = el.parentElement!
+    shape.toggleAttribute('data-tall', false)
+    shape.toggleAttribute('data-tall', el.scrollHeight > el.clientHeight + 1)
     const to = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`
     el.style.height = was
     void el.offsetHeight
     el.style.height = to
-  }, [draft, solo])
+  }
+  useLayoutEffect(fit, [draft])
+  // A new width wraps the same words anew: a phone turned, a panel opened. It can still be told of one as the chat goes, with no box left.
+  useEffect(() => {
+    let width = 0
+    const resized = new ResizeObserver(([e]) => { if (box.current && e!.contentRect.width !== width) { width = e!.contentRect.width; fit() } })
+    resized.observe(box.current!.parentElement!)
+    return () => resized.disconnect()
+  }, [])
 
   // What floats over the foot of the chat: the log ends above it. A reader at the end stays there as either changes size: the box growing,
   // a phone's keyboard shrinking the log, a scrollbar appearing.
@@ -264,7 +276,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
         onInput={e => setDraft(e.currentTarget.value)}
         onPaste={e => takePasted(e, add)}
         onKeyDown={e => { if (!suggest.key(e) && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch()) { e.preventDefault(); submit() } }} />
-      <Go label="Send" ready={!!draft.trim() || held.length > 0} busy={unready} run={submit} />
+      <Go arrow label="Send" ready={!!draft.trim() || held.length > 0} busy={unready} run={submit} />
     </div>
     </div>
   </div>
