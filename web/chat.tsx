@@ -54,7 +54,9 @@ function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry
   </div>
 }
 
-export function ChatView({ refs = NO_REFS, solo, covered, name, thread, chat, outbox, failed, reload, question, draft, setDraft, send, retry, dismiss }: {
+export function ChatView({ interrupt, refs = NO_REFS, solo, covered, name, thread, chat, outbox, failed, reload, question, draft, setDraft, send, retry, dismiss }: {
+  /** Ends what the session is doing, while it is doing something. */
+  interrupt?: ComponentChildren
   /** What messages can link to. */
   refs?: ChatRefs
   /** No panel beside it. */
@@ -159,12 +161,16 @@ export function ChatView({ refs = NO_REFS, solo, covered, name, thread, chat, ou
           </div>
           : <div class="mute sm">{wordsFor(o)}{o.state === 'waiting' && o.error && <> <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></>}</div>}
       </div>)}
-      {(waits || running) && <div class="m mute waits"><i class="live" data-s="working" /><span class="step">{running ? <Now name={name} a={running} /> : `${name} is on it`}</span></div>}
-      {/* A screen reader hears that work began, not each step and second of it. */}
-      <span class="vh" role="status">{waits || running ? `${name} is on it` : ''}</span>
     </div>
     {behind && <button class="btn newer" onClick={() => { toEnd(); focus() }}>New messages ↓</button>}
     {chat?.ended && <p class="else sm mute" role="status">This session has ended. Writing here brings it back, which can take a minute.</p>}
+    {/* What the session is doing now, and the way to stop it, over the box. */}
+    <div class="doing">
+      {(waits || running) && <div class="m mute waits"><i class="live" data-s="working" /><span class="step">{running ? <Now name={name} a={running} /> : `${name} is on it`}</span></div>}
+      {/* A screen reader hears that work began, not each step and second of it. */}
+      <span class="vh" role="status">{waits || running ? `${name} is on it` : ''}</span>
+      {interrupt}
+    </div>
     {question}
     <HeldFiles held={held} drop={drop} />
     <div class="send">

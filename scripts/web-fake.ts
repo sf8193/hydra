@@ -141,6 +141,20 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         return Response.json({})
       }
       // A message with everything the chat draws.
+      // A status left after a reply, and an answer that was never sent.
+      if (route === 'POST /_fake/words') {
+        // The status last: anything a session says after it replaces it.
+        say('web-otter', { ...message({ who: 'session' }, 'Never sent: the answer itself.'), unsent: true })
+        say('web-otter', { ...message({ who: 'session' }, 'Left a status after the reply.'), latest: true })
+        return Response.json({})
+      }
+      // A stretch under way in pixel's chat, where Interrupt shows.
+      if (route === 'POST /_fake/running') {
+        work.set('web-pixel', [{ id: 'r1', from: new Date(Date.now() - 180_000).toISOString(), to: new Date().toISOString(), ms: 180_000, did: ['Read 6 files', 'Ran the relaunch test 50 times'], running: true }])
+        chats.set('web-pixel', [message({ who: 'operator' }, 'Can you check the board tests too?')])
+        emit({ type: 'reread', thread: 'web-pixel' })
+        return Response.json({})
+      }
       if (route === 'POST /_fake/rich') {
         say(thread, message({ who: 'session' }, [
           '## The relaunch test is fixed', '', 'It read the real clock. `pixel` saw the same in the board tests, and #212 carries the fix.', '',
