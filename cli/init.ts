@@ -344,7 +344,10 @@ export async function initPlatform(
     if (platform === 'slack') {
       const suggested = io.defaultBotName()
       const botName = opts.name || await io.ask(`Bot name (unique in your Slack workspace) [${suggested}]: `) || suggested
-      const acquired = await acquireSlackTokens(slackGatewayManifest(botName), {}, io)
+      const acquired = await acquireSlackTokens(slackGatewayManifest(botName), {
+        ...(userId && { operatorId: userId }),
+        onAppCreated: created => { createdApp = { appId: created.appId, appUrl: created.appUrl } },
+      }, io)
       if (!acquired.ok) {
         if (acquired.createdApp) createdApp = acquired.createdApp
         return fail(acquired.error)

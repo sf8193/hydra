@@ -166,6 +166,8 @@ describe('hydra slack connect', () => {
     expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toContain('router = "main"')
 
     const out = h.allText()
+    expect(out).toContain('Backed up and wrote')
+    expect(out).toContain('undo: mv ')
     expect(out.indexOf('Backed up and wrote')).toBeLessThan(out.indexOf('✓ Connected to Acme'))
     expect(out).toContain('✓ Heard your tag in #general.')
     expect(out).toContain('✓ maple answered in the thread.')
@@ -189,8 +191,43 @@ describe('hydra slack connect', () => {
     expect(await slackConnect({ daemonName: 'web' }, h2.io)).toBe(0)
     expect(createCalls).toBe(0)
     expect(readFileSync(join(dir, '.env.bak'), 'utf8')).toBe("SPAWN_CWD='/orig'\n")
+    expect(h2.allText()).not.toContain('undo: mv ' + join(dir, '.env.bak'))
     expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toContain('router = "main"')
     expect(h2.allText()).not.toContain(BOT_TOKEN)
+  })
+
+  // Guards: network/5xx blips clearing valid tokens (R1), mixed app tokens / stuck bad xapp- (R2), duplicate display_name failing post-create (C2).
+  test('503 keeps saved tokens untouched; creating a new app clears stale bot token; half-saved Enter starts over; duplicate display_name fails before create', async () => {
+    const toml = `${WEB_TOML.replace('["web:sam"]', '["web:sam", "slack:U0123ABCDEF"]')}\n[slack.apps.default]\nbot_token_env = "${CONNECTOR_BOT_VAR}"\nsocket_token_env = "${CONNECTOR_APP_VAR}"\ndisplay_name = "hydra"\nrouter = "main"\n`
+    const env = `${CONNECTOR_BOT_VAR}=${BOT_TOKEN}\n${CONNECTOR_APP_VAR}=${APP_TOKEN}\n`
+    const d1 = makeStateDir(toml, env)
+    const h1 = makeIO(d1, [], slackFetch({ authTest: () => new Response('', { status: 503 }) }))
+    expect(await slackConnect({ daemonName: 'web' }, h1.io)).toBe(1)
+    expect(readFileSync(join(d1, '.env'), 'utf8')).toBe(env)
+    expect(h1.allText()).toContain('kept existing tokens')
+
+    const d2 = makeStateDir(toml, `${CONNECTOR_BOT_VAR}=xoxb-old\n${CONNECTOR_APP_VAR}=xapp-old\n`)
+    const h2 = makeIO(d2, ['', CONFIG_TOKEN, ''], slackFetch({
+      authTest: auth => new Response(JSON.stringify(auth === 'Bearer xoxb-old' ? { ok: false, error: 'token_revoked' } : { ok: true, user_id: 'U0123ABCDEF', user: 'hydra', team: 'Acme' })),
+    }), {
+      oauthListener: () => ({ redirectUrl: 'http://localhost:9999/callback', state: 'st-1', waitForCode: async () => null, close: () => {} }),
+    })
+    expect(await slackConnect({ daemonName: 'web' }, h2.io)).toBe(1)
+    const env2 = readFileSync(join(d2, '.env'), 'utf8')
+    expect(env2).toContain(`${CONNECTOR_APP_VAR}=${APP_TOKEN}`)
+    expect(env2).not.toContain('xoxb-old')
+
+    const d3 = makeStateDir(WEB_TOML, `${CONNECTOR_APP_VAR}=xapp-stuck\n`)
+    const h3 = makeIO(d3, ['', '', CONFIG_TOKEN, 'n'], slackFetch())
+    expect(await slackConnect({ daemonName: 'web' }, h3.io)).toBe(0)
+    expect(readFileSync(join(d3, '.env'), 'utf8')).toContain(`${CONNECTOR_BOT_VAR}=${BOT_TOKEN}`)
+
+    const d4 = makeStateDir(`${WEB_TOML}\n[slack.apps.sales]\nbot_token_env = "SALES_BOT"\nsocket_token_env = "SALES_APP"\ndisplay_name = "Sales"\n`, '')
+    let created = 0
+    const h4 = makeIO(d4, [], slackFetch({ create: () => { created++; return new Response('', { status: 500 }) } }))
+    expect(await slackConnect({ daemonName: 'web', name: 'sales' }, h4.io)).toBe(1)
+    expect(created).toBe(0)
+    expect(h4.allText()).toContain('already used by [slack.apps.sales]')
   })
 
   test('rejects bad manual tokens without writing .env, detects other-app token var collision, rejects multi-line addresses before creating an app, and does not mislabel not_allowed_token_type as admin approval', async () => {

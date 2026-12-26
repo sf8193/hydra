@@ -147,11 +147,11 @@ export async function configTokenOwner(configToken: string, fetchFn: FetchLike =
 
 export type SlackVerifyResult =
   | { ok: true; botName: string; teamName: string }
-  | { ok: false; error: string }
+  | { ok: false; error: string; rejected?: boolean }
 
 export type SlackSocketResult =
   | { ok: true; wsUrl: string }
-  | { ok: false; error: string }
+  | { ok: false; error: string; rejected?: boolean }
 
 /** Request a fresh Socket Mode WebSocket URL from Slack (`apps.connections.open`). */
 export async function openSlackSocket(appToken: string, fetchFn: FetchLike = fetch, signal?: AbortSignal): Promise<SlackSocketResult> {
@@ -171,15 +171,15 @@ export async function openSlackSocket(appToken: string, fetchFn: FetchLike = fet
     return { ok: false, error: 'Slack apps.connections.open returned invalid JSON' }
   }
   if (!connData.ok || !connData.url) {
-    return { ok: false, error: `Slack app-level token rejected (${redactSlackSecrets(connData.error || 'missing socket URL', [appToken])}) — check Socket Mode and connections:write scope` }
+    return { ok: false, error: `Slack app-level token rejected (${redactSlackSecrets(connData.error || 'missing socket URL', [appToken])}) — check Socket Mode and connections:write scope`, rejected: true }
   }
   return { ok: true, wsUrl: connData.url }
 }
 
 /** Verify both Slack tokens live: xoxb- via auth.test, xapp- via apps.connections.open. */
 export async function verifySlackTokens(botToken: string, appToken: string, fetchFn: FetchLike = fetch, signal?: AbortSignal): Promise<SlackVerifyResult> {
-  if (!botToken.startsWith('xoxb-')) return { ok: false, error: 'bot token must start with xoxb-' }
-  if (!appToken.startsWith('xapp-')) return { ok: false, error: 'app-level token must start with xapp-' }
+  if (!botToken.startsWith('xoxb-')) return { ok: false, error: 'bot token must start with xoxb-', rejected: true }
+  if (!appToken.startsWith('xapp-')) return { ok: false, error: 'app-level token must start with xapp-', rejected: true }
 
   let authResp: Response
   try {
@@ -196,7 +196,7 @@ export async function verifySlackTokens(botToken: string, appToken: string, fetc
   try { authData = await authResp.json() as typeof authData } catch {
     return { ok: false, error: 'Slack auth.test returned invalid JSON' }
   }
-  if (!authData.ok) return { ok: false, error: `Slack bot token rejected (${redactSlackSecrets(authData.error || 'unknown error', [botToken, appToken])})` }
+  if (!authData.ok) return { ok: false, error: `Slack bot token rejected (${redactSlackSecrets(authData.error || 'unknown error', [botToken, appToken])})`, rejected: true }
 
   const conn = await openSlackSocket(appToken, fetchFn, signal)
   if (!conn.ok) return conn
@@ -218,6 +218,7 @@ export async function acquireSlackTokens(
   manifestYaml: string,
   opts: {
     installWaitMs?: number
+    operatorId?: string
     configTokenPrompt?: string
     configTokenPageUrl?: string
     stopOnAdminError?: boolean
@@ -265,9 +266,10 @@ export async function acquireSlackTokens(
       createdApp = { appId: created.appId, appUrl: created.appUrl }
       appToken = created.appToken
       opts.onAppCreated?.(created)
-      userId = await configTokenOwner(configToken, io.fetch, io.signal)
+      userId = opts.operatorId ? undefined : await configTokenOwner(configToken, io.fetch, io.signal)
+      const shownUser = opts.operatorId || userId
       const installMins = Math.round((opts.installWaitMs ?? INSTALL_WAIT_MS) / 60_000)
-      io.log(`\n  ✓ Created the Slack app ${created.appId}${userId ? `. You are slack:${userId} (the owner of that token)` : ''}.`)
+      io.log(`\n  ✓ Created the Slack app ${created.appId}${shownUser ? `. You are slack:${shownUser}${opts.operatorId ? '' : ' (the owner of that token)'}` : ''}.`)
       const install = new URL(created.installUrl)
       install.searchParams.set('state', listener.state)
       io.log(`  Opening Slack's install page. If your browser doesn't open, go to:\n  ${install}`)

@@ -98,18 +98,20 @@ function makeDefaultIO(opts: SlackConnectOptions): SlackConnectIO {
   }
 }
 
-/** Update all matching keys (including `export` and duplicates) in `.env` text, keeping other lines intact. */
-export function upsertEnvVars(envText: string, updates: Readonly<Record<string, string>>): string {
+/** Update all matching keys (including `export` and duplicates) in `.env` text; `undefined` deletes the key. */
+export function upsertEnvVars(envText: string, updates: Readonly<Record<string, string | undefined>>): string {
   const seen = new Set<string>()
   const lines = envText ? envText.split('\n') : []
   if (lines.length && lines.at(-1) === '') lines.pop()
-  const out = lines.map(line => {
+  const out: string[] = []
+  for (const line of lines) {
     const kv = parseEnvLine(line)
-    if (!kv || !Object.hasOwn(updates, kv[0])) return line
+    if (!kv || !Object.hasOwn(updates, kv[0])) { out.push(line); continue }
+    const val = updates[kv[0]]
     seen.add(kv[0])
-    return `${/^\s*export\s+/.test(line) ? 'export ' : ''}${kv[0]}=${updates[kv[0]]}`
-  })
-  for (const [k, v] of Object.entries(updates)) if (!seen.has(k)) out.push(`${k}=${v}`)
+    if (val !== undefined) out.push(`${/^\s*export\s+/.test(line) ? 'export ' : ''}${kv[0]}=${val}`)
+  }
+  for (const [k, v] of Object.entries(updates)) if (!seen.has(k) && v !== undefined) out.push(`${k}=${v}`)
   return out.join('\n') + '\n'
 }
 
@@ -132,13 +134,17 @@ export function addOperatorSlackAddress(tomlText: string, operatorId: string, ad
 const envForLoad = (stateDir: string, platform: string, configDir: string): LoadEnv =>
   systemEnv(RESERVED_SESSION_NAMES, stateDir, statePlatform(stateDir, platform), configDir)
 
-function writeBackup(path: string, content: string, mode: number, backedUp: Set<string>, keepExistingBak = false): void {
+/** Write `content` atomically with `mode`, backing up once per run unless `keepExistingBak` preserves a prior backup; returns true iff this run wrote `.bak`. */
+function writeBackup(path: string, content: string, mode: number, backedUp: Set<string>, keepExistingBak = false): boolean {
   const bak = `${path}.bak`
+  let wroteBak = false
   if (existsSync(path) && !backedUp.has(path) && !(keepExistingBak && existsSync(bak))) {
     atomicWriteFileSync(bak, readFileSync(path, 'utf8'), path.endsWith('.env') ? 0o600 : (statSync(path).mode & 0o777))
+    wroteBak = true
   }
   backedUp.add(path)
   atomicWriteFileSync(path, content, mode)
+  return wroteBak
 }
 
 async function slackChannelName(botToken: string, channel: string, fetchFn: FetchLike, signal?: AbortSignal): Promise<string> {
@@ -280,9 +286,9 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
   if (existingBot) secrets.push(existingBot)
   if (existingApp) secrets.push(existingApp)
   const resumingEnv = Boolean(existingBot || existingApp)
-  const saveEnv = (updates: Record<string, string>) => {
+  const saveEnv = (updates: Record<string, string | undefined>) => {
     mkdirSync(io.stateDir, { recursive: true, mode: 0o700 })
-    writeBackup(envPath, upsertEnvVars(existsSync(envPath) ? readFileSync(envPath, 'utf8') : '', updates), 0o600, backedUp, resumingEnv)
+    if (writeBackup(envPath, upsertEnvVars(existsSync(envPath) ? readFileSync(envPath, 'utf8') : '', updates), 0o600, backedUp, resumingEnv)) wroteEnvBak = true
   }
 
   let appToken = existingApp
@@ -290,56 +296,80 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
   let userId = existingOpSlack ?? ''
   let appName = existingDefault?.displayName || opts.name || SLACK_APP_DEFAULTS.name
   let wroteEnv = false
+  let wroteEnvBak = false
   let verified: { ok: true; botName: string; teamName: string } | undefined
+  const nameTaken = (name: string) => Object.values(baseLoad.config.slackApps).find(a => a.id !== DEFAULT_SLACK_APP && a.displayName.toLowerCase() === name.toLowerCase())
+  if (opts.name) {
+    const taken = nameTaken(opts.name)
+    if (taken) return fail(`display_name "${opts.name}" is already used by [slack.apps.${taken.id}]; nothing changed`)
+  }
 
   try {
-    // If both saved keys exist, verify them first; if revoked/invalid, clear them so the user can replace them.
+    // If both saved keys exist, verify them first; clear ONLY when Slack rejected them (never on a network/5xx blip).
     if (appToken && botToken) {
       const check = await verifySlackTokens(botToken, appToken, io.fetch, io.signal)
       if (io.signal?.aborted) return fail('input closed before setup finished')
       if (check.ok) verified = check
-      else { warn(`Saved Slack tokens did not verify (${redactSlackSecrets(check.error, secrets)}); enter new ones.`); appToken = undefined; botToken = undefined }
+      else if (!check.rejected) return fail(`${check.error}; kept existing tokens and config untouched`)
+      else { warn(`Saved Slack tokens were rejected (${redactSlackSecrets(check.error, secrets)}); enter new ones.`); appToken = undefined; botToken = undefined }
+    }
+
+    // Half-saved pair: ask for the missing token (Enter drops the pair and starts over).
+    if ((appToken && !botToken) || (!appToken && botToken)) {
+      if (!appToken) {
+        const entered = await io.ask('App-level token (xapp-…, or Enter to start over): ', { secret: true })
+        if (entered) { appToken = entered; secrets.push(entered) } else { appToken = undefined; botToken = undefined }
+      } else {
+        const entered = await io.ask('Bot token (xoxb-…, or Enter to start over): ', { secret: true })
+        if (entered) { botToken = entered; secrets.push(entered) } else { appToken = undefined; botToken = undefined }
+      }
+      if (appToken && botToken) {
+        const check = await verifySlackTokens(botToken, appToken, io.fetch, io.signal)
+        if (io.signal?.aborted) return fail('input closed before setup finished')
+        if (check.ok) verified = check
+        else if (!check.rejected) return fail(`${check.error}; kept existing tokens untouched`)
+        else { warn(`Saved/entered token pair was rejected (${redactSlackSecrets(check.error, secrets)}); starting over.`); appToken = undefined; botToken = undefined }
+      }
     }
 
     if (!appToken || !botToken) {
-      if (!appToken && !botToken) {
-        const chosen = opts.name || await io.ask(`App name (unique in your Slack workspace) [${appName}]: `) || appName
-        if ([...chosen].length > 35) return fail(`app name is ${[...chosen].length} characters; Slack allows at most 35; nothing changed`)
-        appName = chosen
-        const manifestYaml = slackManifest({ id: DEFAULT_SLACK_APP, botTokenEnv: CONNECTOR_BOT_VAR, socketTokenEnv: CONNECTOR_APP_VAR, displayName: appName, description: SLACK_APP_DEFAULTS.description }, { several: Object.keys(baseLoad.config.slackApps).length > 0 })
-        const acquired = await acquireSlackTokens(manifestYaml, {
-          installWaitMs: io.installWaitMs,
-          configTokenPageUrl: CONFIG_TOKEN_PAGE_URL,
-          configTokenPrompt: 'App configuration token (Enter to create the app by hand): ',
-          stopOnAdminError: true,
-          stopOnMissingBot: true,
-          onAppCreated: created => {
-            createdApp = { appId: created.appId, appUrl: created.appUrl }
-            secrets.push(created.appToken, created.clientSecret)
-            saveEnv({ [CONNECTOR_APP_VAR]: created.appToken })
-            wroteEnv = true
-          },
-          onBotToken: tok => { secrets.push(tok); saveEnv({ [CONNECTOR_BOT_VAR]: tok }); wroteEnv = true },
-        }, { ask: io.ask, log: say, fetch: io.fetch, oauthListener: io.oauthListener, openUrl: io.openUrl, signal: io.signal })
-        if (!acquired.ok) {
-          if (acquired.createdApp) createdApp = acquired.createdApp
-          if (acquired.adminBlocked) {
-            io.close()
-            warn(`${acquired.error} ${tomlPath} was not changed.`)
-            if (createdApp) warn(`Once approved, run ${checkCmd} slack connect again (your app is at ${createdApp.appUrl}).`)
-            return 1
-          }
-          return fail(acquired.error)
-        }
+      const chosen = opts.name || await io.ask(`App name (unique in your Slack workspace) [${appName}]: `) || appName
+      if ([...chosen].length > 35) return fail(`app name is ${[...chosen].length} characters; Slack allows at most 35; nothing changed`)
+      const taken = nameTaken(chosen)
+      if (taken) return fail(`display_name "${chosen}" is already used by [slack.apps.${taken.id}]; nothing changed`)
+      appName = chosen
+      const manifestYaml = slackManifest({ id: DEFAULT_SLACK_APP, botTokenEnv: CONNECTOR_BOT_VAR, socketTokenEnv: CONNECTOR_APP_VAR, displayName: appName, description: SLACK_APP_DEFAULTS.description }, { several: Object.keys(baseLoad.config.slackApps).length > 0 })
+      const acquired = await acquireSlackTokens(manifestYaml, {
+        installWaitMs: io.installWaitMs,
+        ...(userId && { operatorId: userId }),
+        configTokenPageUrl: CONFIG_TOKEN_PAGE_URL,
+        configTokenPrompt: 'App configuration token (Enter to create the app by hand): ',
+        stopOnAdminError: true,
+        stopOnMissingBot: true,
+        onAppCreated: created => {
+          createdApp = { appId: created.appId, appUrl: created.appUrl }
+          secrets.push(created.appToken, created.clientSecret)
+          // Clear any stale bot token from an earlier app so the next run never pairs mixed apps.
+          saveEnv({ [CONNECTOR_APP_VAR]: created.appToken, [CONNECTOR_BOT_VAR]: undefined })
+          wroteEnv = true
+        },
+        onBotToken: tok => { secrets.push(tok); saveEnv({ [CONNECTOR_BOT_VAR]: tok }); wroteEnv = true },
+      }, { ask: io.ask, log: say, fetch: io.fetch, oauthListener: io.oauthListener, openUrl: io.openUrl, signal: io.signal })
+      if (!acquired.ok) {
         if (acquired.createdApp) createdApp = acquired.createdApp
-        appToken = acquired.appToken
-        botToken = acquired.botToken
-        if (acquired.userId) userId ||= acquired.userId
-        secrets.push(appToken, botToken)
-      } else {
-        if (!appToken) { appToken = await io.ask('App-level token (xapp-…): ', { secret: true }); if (appToken) secrets.push(appToken) }
-        if (!botToken) { botToken = await io.ask('Bot token (xoxb-…): ', { secret: true }); if (botToken) secrets.push(botToken) }
+        if (acquired.adminBlocked) {
+          io.close()
+          warn(`${acquired.error} ${tomlPath} was not changed.`)
+          if (createdApp) warn(`Once approved, run ${checkCmd} slack connect again (your app is at ${createdApp.appUrl}).`)
+          return 1
+        }
+        return fail(acquired.error)
       }
+      if (acquired.createdApp) createdApp = acquired.createdApp
+      appToken = acquired.appToken
+      botToken = acquired.botToken
+      if (acquired.userId) userId ||= acquired.userId
+      secrets.push(appToken, botToken)
       if (!appToken || !botToken || !appToken.startsWith('xapp-') || !botToken.startsWith('xoxb-') || /[\s'"]/.test(appToken) || /[\s'"]/.test(botToken)) {
         return fail('need single-line xapp- and xoxb- tokens without whitespace or quotes')
       }
@@ -360,14 +390,16 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
     const otherOwner = Object.entries(baseLoad.config.people).find(([id, p]) => id !== opId && p.addresses.includes(addr))
     if (otherOwner) return fail(`${addr} already belongs to people.${otherOwner[0]}; ${tomlPath} was not changed`)
 
+    const hadTomlBak = backedUp.has(tomlPath)
     const savedToml = saveSlackConnectToml(io.stateDir, tomlPath, envForLoad(io.stateDir, io.platform, io.configDir), opId, addr, appName, !existingOpSlack, !isOurDefault, backedUp)
     if (!savedToml.ok) return fail(savedToml.error)
+    const wroteTomlBak = !hadTomlBak && backedUp.has(tomlPath)
 
     const parts = [
-      wroteEnv && `.env (${CONNECTOR_BOT_VAR}, ${CONNECTOR_APP_VAR}, mode 0600; undo: mv ${envPath}.bak ${envPath})`,
-      savedToml.wrote && `${HYDRA_TOML} (${addr} on ${opId}, [slack.apps.default] with display_name = ${JSON.stringify(appName)} and router = "main"; undo: mv ${tomlPath}.bak ${tomlPath})`,
+      wroteEnv && `.env (${CONNECTOR_BOT_VAR}, ${CONNECTOR_APP_VAR}, mode 0600${wroteEnvBak ? `; undo: mv ${envPath}.bak ${envPath}` : ''})`,
+      savedToml.wrote && `${HYDRA_TOML} (${addr} on ${opId}, [slack.apps.default] with display_name = ${JSON.stringify(appName)} and router = "main"${wroteTomlBak ? `; undo: mv ${tomlPath}.bak ${tomlPath}` : ''})`,
     ].filter(Boolean)
-    if (parts.length) say(`${backedUp.size ? 'Backed up and wrote' : 'Wrote'} ${parts.join(' and ')}.`)
+    if (parts.length) say(`${wroteEnvBak || wroteTomlBak ? 'Backed up and wrote' : 'Wrote'} ${parts.join(' and ')}.`)
 
     const alreadyUp = !wroteEnv && !savedToml.wrote && isOurDefault && Boolean(existingOpSlack) && !opts.stateDirOpt && io.daemonRunning() && (await io.defaultAppUp())
     if (alreadyUp) { io.close(); say(`✓ Already connected to ${verified!.teamName} as @${verified!.botName} (you are ${addr}).`); return 0 }

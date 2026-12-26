@@ -448,6 +448,34 @@ describe('initPlatform end-to-end flow', () => {
     })
   })
 
+  test('slack flow prints created app URL if input closes at the bot-token prompt, and keeps --operator in the log', async () => {
+    await withTempHome(async (home, workdir) => {
+      const { io, errors } = makeIO(home, 'slack', ['MyBot', 'xoxe.xoxp-cfg'], {
+        fetch: async url => url.endsWith('/apps.manifest.create')
+          ? new Response(JSON.stringify(CREATED))
+          : new Response(JSON.stringify({ ok: true, user_id: 'U_TOKEN_OWNER' })),
+        ask: async prompt => {
+          if (prompt.startsWith('Bot name')) return 'MyBot'
+          if (prompt.startsWith('App configuration token')) return 'xoxe.xoxp-cfg'
+          throw new InputClosedError()
+        },
+      })
+      expect(await initPlatform('slack', { operator: 'U0OVERRIDE1' }, io)).toBe(1)
+      expect(errors.join('\n')).toContain('https://api.slack.com/apps/A0TEST')
+
+      const ok = makeIO(home, 'slack', ['MyBot', 'xoxe.xoxp-cfg', 'xoxb-1', workdir], {
+        fetch: async url => url.endsWith('/apps.manifest.create')
+          ? new Response(JSON.stringify(CREATED))
+          : url.endsWith('/auth.test')
+            ? new Response(JSON.stringify({ ok: true, user: 'mybot', user_id: 'U_TOKEN_OWNER', team: 'Acme' }))
+            : new Response(JSON.stringify({ ok: true, url: 'wss://slack.test' })),
+      })
+      expect(await initPlatform('slack', { operator: 'U0OVERRIDE1' }, ok.io)).toBe(0)
+      expect(ok.logs.join('\n')).toContain('You are slack:U0OVERRIDE1.')
+      expect(ok.logs.join('\n')).not.toContain('U_TOKEN_OWNER')
+    })
+  })
+
   test('slack flow with a configuration token creates the app and asks only for the bot token', async () => {
     await withTempHome(async (home, workdir) => {
       const { io, logs, askCalls } = makeIO(home, 'slack', ['MyBot', 'xoxe.xoxp-cfg', 'xoxb-1', 'U0123456789', workdir], {
