@@ -14,7 +14,7 @@ import { webSends } from '../../app/web-sends.js'
 import { buildPage } from '../../web/build.js'
 import { compressed, liveDeps, startWebServer, TURN_END_MS, withRealButtons } from '../../app/web-server.js'
 import { liveSettings } from '../../app/web-settings.js'
-import { boardThreads, endedTurns, grownLogs, GROWN_EVERY_MS, sessionsOf, ownThreads, startingSessions, taskOf } from '../../app/web-sessions.js'
+import { boardThreads, endedTurns, grownLogs, sessionsOf, ownThreads, startingSessions, taskOf } from '../../app/web-sessions.js'
 import { claudeConfigDir } from '../../shared/constants.js'
 import { onYouOf } from '../../shared/home-board.js'
 import { mainTmux } from '../../sessions/main.js'
@@ -638,25 +638,22 @@ test('names a tab icon in its HTML and serves it', async () => {
   expect([(await buildPage()).includes('<link rel="icon" href="/favicon.png">'), icon.headers.get('content-type'), unasked.headers.get('content-type')]).toEqual([true, 'image/png', 'image/png'])
 })
 
-// Guards: a step that shows only at the next 15 s read, or a busy log making the page read without pause.
-test('a chat is told to read again when its log grows, but not over and over', () => {
+// Guards: a step that shows late or only at the next 15 s read, and a quiet log read over and over.
+test('a chat is told to read again each time its log has grown', () => {
   const dir = join(claudeConfigDir(), 'sessions'), file = join(dir, 'web-grow.json')
   const logs = join(claudeConfigDir(), 'projects', 'web-grow'), log = join(logs, 'grow.jsonl')
   mkdirSync(dir, { recursive: true })
   mkdirSync(logs, { recursive: true })
   writeFileSync(file, JSON.stringify({ sessionId: 'grow', status: 'busy', statusUpdatedAt: 1, pid: process.pid, tmux: `${mainTmux()}:@1.%1` }))
-  const seen = new Map<string, { bytes: number; told: number }>()
+  const seen = new Map<string, number>()
   try {
     writeFileSync(log, 'a\n')
     expect(grownLogs(seen)).toEqual([])
-    expect(grownLogs(seen)).toEqual([])
-    appendFileSync(log, 'b\n')
-    expect(grownLogs(seen)).toEqual([DEFAULT_SESSION_CHANNEL])
-    appendFileSync(log, 'c\n')
-    expect(grownLogs(seen)).toEqual([])
-    // Once the time is past, what grew meanwhile is told.
-    seen.get('main')!.told -= GROWN_EVERY_MS
-    expect(grownLogs(seen)).toEqual([DEFAULT_SESSION_CHANNEL])
+    for (const line of ['b\n', 'c\n']) {
+      appendFileSync(log, line)
+      expect(grownLogs(seen)).toEqual([DEFAULT_SESSION_CHANNEL])
+      expect(grownLogs(seen)).toEqual([])
+    }
   } finally { rmSync(file, { force: true }); rmSync(logs, { recursive: true, force: true }) }
 })
 
