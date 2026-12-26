@@ -19,8 +19,8 @@ export function useDrawer(phone: boolean, where: string) {
   useLayoutEffect(() => setOn(undefined), [where, phone])
   useEffect(() => {
     if (!open) return
-    // Also closes a phone's keyboard.
-    nav.current!.querySelector('button')!.focus()
+    // Also closes a phone's keyboard without scrolling the page behind the drawer.
+    nav.current!.querySelector('button')!.focus({ preventScroll: true })
     const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOn(undefined) } }
     document.addEventListener('keydown', escape, true)
     return () => {
@@ -42,6 +42,7 @@ export function useDrawer(phone: boolean, where: string) {
       if (Math.abs(dx) < 2 * Math.abs(dy)) return void (swipe.current = undefined)
       s.taken = true
     }
+    e.preventDefault()
     s.dx = dx
     const width = nav.current!.offsetWidth
     Object.assign(nav.current!.style, { visibility: 'visible', transition: 'none', transform: `translateX(${Math.max(-width, Math.min(0, (open ? 0 : -width) + dx))}px)` })
@@ -66,7 +67,7 @@ export function useDrawer(phone: boolean, where: string) {
     // Heard on what was touched: taken out of the page mid-swipe, it still gets the rest, and the screen around it would not.
     const at = e.target!, heard = new AbortController()
     const over = (last: Event) => { heard.abort(); end(last) }
-    at.addEventListener('touchmove', move, { passive: true, signal: heard.signal })
+    at.addEventListener('touchmove', move, { passive: false, signal: heard.signal })
     at.addEventListener('touchend', over, { signal: heard.signal })
     at.addEventListener('touchcancel', over, { signal: heard.signal })
   }

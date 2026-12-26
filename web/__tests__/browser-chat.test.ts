@@ -1,0 +1,247 @@
+import { expect, test } from 'bun:test'
+import { describeBrowser } from './browser-harness.js'
+
+describeBrowser('the page in a browser: chat and home basics', (h) => {
+  const { cdp, js, until, log, mine, send, click, press, make, open } = h
+  // Guards: a refused send looking sent, a retry sending twice, or the page forgetting a failed message on reload.
+  test('a refused send says so, survives a reload, and is tried again under the same key', async () => {
+    await make('fail')
+    await send('refused once')
+    await until(`${log}.textContent.includes('Not sent: the session could not be reached')`)
+    await js(`window.__beforeReload = 1; location.reload()`)
+    await until(`!window.__beforeReload && ${log}?.textContent.includes('Not sent')`)
+    await click('.msgs .btn', 'Try again')
+    await until(`!${log}.textContent.includes('Not sent') && ${mine('refused once')} === 1`)
+    expect(h.fake.keys).toEqual([h.fake.keys[0]!, h.fake.keys[0]!])
+    expect(await js(`document.activeElement === ${log}`)).toBe(true)
+  }, 20_000)
+
+  // Guards: a message hydra took showing as not sent, or twice, when only the answer was lost.
+  test('a send whose answer is lost is settled by the echo under its key', async () => {
+    await make('lose')
+    await send('answer lost')
+    await until(`${mine('answer lost')} === 1 && !${log}.textContent.includes('Sending…')`)
+    await Bun.sleep(500)
+    expect(await js(`${log}.textContent.includes('Not sent') || ${log}.textContent.includes("Couldn't confirm")`)).toBe(false)
+  }, 20_000)
+
+  // Guards: a new message yanking someone who is reading further up.
+  test('does not move a reader who scrolled up, and offers the new messages', async () => {
+    await js(`${log}.scrollTop = 0`)
+    await Bun.sleep(100)
+    await make('reply')
+    await until(`!!document.querySelector('.newer')`)
+    expect(await js(`${log}.scrollTop`)).toBe(0)
+    await click('.newer')
+    await until(`!document.querySelector('.newer') && ${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight < 40`)
+  }, 20_000)
+
+  /** Two frames on: a scroll is told to the page with the next one. */
+  const drawn = () => js(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`)
+
+  // Guards: a scroll up in the instant the chat grows being taken for the growth's own, which moves the reader back to the end. The page hears of
+  // the scroll a frame late, so the growth can be seen first (a picture's load) or with it.
+  test.each([['with the scroll', ''], ['before the scroll', `grown.dispatchEvent(new Event('load'));`]])('does not move a reader who scrolls up as the chat grows, seen %s', async (_, seen) => {
+    await js(`${log}.scrollTop = ${log}.scrollHeight`)
+    await drawn()
+    await js(`(() => { const grown = document.createElement('div'); grown.id = 'grown'; grown.style.height = '60px'; ${log}.append(grown); ${log}.scrollTop = 0; ${seen} })()`)
+    await drawn()
+    const top = await js(`${log}.scrollTop`)
+    await js(`document.querySelector('#grown').remove(); ${log}.scrollTop = ${log}.scrollHeight`)
+    expect(top).toBe(0)
+  }, 20_000)
+
+  // Guards: the floating box growing in the frame the reader scrolls up (a step appears, a question arrives), which moves them back to the end.
+  test('does not move a reader who scrolls up as the floating box grows', async () => {
+    await js(`${log}.scrollTop = ${log}.scrollHeight`)
+    await Bun.sleep(100)
+    // In a frame callback, so the box's new height is seen before the scroll is told.
+    await js(`new Promise(done => requestAnimationFrame(() => { const grown = document.createElement('div'); grown.id = 'grown'; grown.style.height = '60px'; grown.style.flex = 'none'; document.querySelector('.dock').append(grown); ${log}.scrollTop -= 300; done() }))`)
+    await Bun.sleep(100)
+    const below = await js(`${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight`)
+    await js(`document.querySelector('#grown').remove(); ${log}.scrollTop = ${log}.scrollHeight`)
+    expect(below).toBeGreaterThan(200)
+  }, 20_000)
+
+  // Guards: the log's own shift taken for a scroll up, which leaves a reader who was at the end above it: text reflowing at a new width, or
+  // something above the screen going as a message comes (an old status, a deleted message).
+  const fromEnd = `${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight`
+  test('keeps a reader at the end when a phone is turned', async () => {
+    const size = async (width: number, height: number) => { await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await until(`innerWidth === ${width}`); await drawn() }
+    await size(390, 780)
+    await js(`${log}.scrollTop = ${log}.scrollHeight`)
+    await drawn()
+    await size(780, 390)
+    const left = await js(fromEnd)
+    await size(1100, 700)
+    await js(`${log}.scrollTop = ${log}.scrollHeight`)
+    await drawn()
+    expect(left).toBeLessThan(2)
+  }, 20_000)
+  test('keeps a reader at the end when something above goes as a message comes', async () => {
+    const block = (id: string, height: number) => `const ${id} = document.createElement('div'); ${id}.id = '${id}'; ${id}.style.cssText = 'flex:none;height:${height}px';`
+    await js(`(() => { ${block('above', 100)} ${block('long', 2000)} ${log}.prepend(above, long); ${log}.scrollTop = ${log}.scrollHeight })()`)
+    await drawn()
+    await js(`(() => { ${block('below', 122)} document.querySelector('#above').remove(); ${log}.append(below); below.dispatchEvent(new Event('load')) })()`)
+    await drawn()
+    const left = await js(fromEnd)
+    await js(`document.querySelector('#below').remove(); document.querySelector('#long').remove(); ${log}.scrollTop = ${log}.scrollHeight`)
+    expect(left).toBeLessThan(2)
+  }, 20_000)
+
+  // Guards: the browser's own move up, as the log gets taller, taken for a scroll up when a message is drawn before the page has looked.
+  test('keeps a reader at the end when the log gets taller as a message comes', async () => {
+    await js(`${log}.scrollTop = ${log}.scrollHeight`)
+    await drawn()
+    // The height is read between the two, so the browser has moved the log before it grows.
+    await js(`(() => { const el = ${log}; el.style.marginTop = '-100px'; void el.scrollTop; const came = document.createElement('div'); came.id = 'came'; came.style.cssText = 'flex:none;height:120px'; el.append(came); came.dispatchEvent(new Event('load')) })()`)
+    await drawn()
+    const left = await js(fromEnd)
+    await js(`document.querySelector('#came').remove(); ${log}.style.marginTop = ''; ${log}.scrollTop = ${log}.scrollHeight`)
+    expect(left).toBeLessThan(2)
+  }, 20_000)
+
+  // Guards: what arrived while the stream was down never showing.
+  test('says when the connection is lost, and catches up when it is back', async () => {
+    await make('drop')
+    await until(`document.querySelector('.lost').textContent.includes('Offline, as of')`)
+    await until(`document.querySelector('.lost').textContent === '' && ${log}.textContent.includes('while you were disconnected')`)
+  }, 20_000)
+
+  // Guards: a start whose answer is lost starting a second session when tried again.
+  test('tries a start again under the same key', async () => {
+    await click('.tab .t', 'Home')
+    await until(`!!document.querySelector('input.box')`)
+    await make('lose')
+    const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }
+    const press = async () => { await cdp('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', ...enter }); await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...enter }) }
+    await js(`document.querySelector('input.box').focus()`)
+    await cdp('Input.insertText', { text: 'count the ducks' })
+    h.fake.keys.length = 0
+    await press()
+    await until(`document.querySelector('.home [role=alert]')?.textContent.includes("Couldn't confirm")`)
+    await press()
+    await until(`document.querySelector('.bar h1')?.textContent.endsWith('count the ducks')`)
+    expect(h.fake.keys).toEqual([h.fake.keys[0]!, h.fake.keys[0]!])
+  }, 20_000)
+
+  // Guards: a ring around the whole chat for someone who clicked into it, or none for someone at the keyboard.
+  test('marks the focused messages for a keyboard only', async () => {
+    const ring = `getComputedStyle(${log}).boxShadow !== 'none' || getComputedStyle(${log}).outlineStyle !== 'none'`
+    const point = { x: 5, y: 300, button: 'left', clickCount: 1 }
+    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...point })
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point })
+    await js(`${log}.blur(); ${log}.focus()`)
+    expect(await js(ring)).toBe(false)
+    const tab = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...tab })
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...tab })
+    await js(`${log}.focus()`)
+    expect(await js(ring)).toBe(true)
+  }, 20_000)
+
+  // Guards: the box not finding a session because its parent is folded, and a send too long reading as maybe sent.
+  test('searches under folded parents, and says a send past the limit was refused', async () => {
+    await click('.tab .t', 'Home')
+    await until(`!!document.querySelector('[aria-label="Hide sessions under lead"]')`)
+    await js(`document.querySelector('[aria-label="Hide sessions under lead"]').click(); document.querySelector('input.box').focus()`)
+    await cdp('Input.insertText', { text: 'maple' })
+    await until(`[...document.querySelectorAll('.list .nm b')].some(b => b.textContent === 'maple')`)
+    await open()
+    // The chat takes focus just after it draws; type once it has.
+    await until(`document.activeElement === ${log}`)
+    await make('toolong')
+    await send('far too long')
+    await until(`${log}.textContent.includes('Not sent: it is too long')`)
+  }, 20_000)
+
+  // Guards: a crashed session's question being a dead end.
+  test('opens the chat of a need that has no session row', async () => {
+    await click('.tab .t', 'Home')
+    await until(`!!document.querySelector('.list')`)
+    await click('button.open', 'birch crashed')
+    await until(`location.hash === '#/s/web-birch' && document.querySelector('h1')?.textContent === 'session ended'`)
+    // Hydra's line about the crash is no question: held for a signal, the words must still go once the session is back.
+    await until(`document.activeElement?.className === 'msgs'`)   // where opening a chat leaves the keyboard
+    await send('go on')
+    await until(`document.querySelector('.msgs').textContent.includes('go on')`)
+    expect(h.fake.writtenTo.at(-1)).toEqual({ session: { crashed: 'birch' }, asks: [] })
+  }, 20_000)
+
+  // Guards: a row's question that cannot be read in full or answered where it is, and a restart that says nothing.
+  test('answers and restarts from a row\'s fold-out', async () => {
+    await click('.tab .t', 'Home')
+    await until(`!!document.querySelector('.list')`)
+    // An earlier test folded it.
+    await js(`document.querySelector('[aria-label="Show sessions under lead"]')?.click()`)
+    await until(`!!document.querySelector('[aria-label="Show details for otter"]')`)
+    await js(`document.querySelector('[aria-label="Show details for otter"]').click()`)
+    await until(`document.querySelector('.peek')?.textContent.includes('Merge PR 212?')`)
+    await js(`document.querySelector('.peek input').focus()`)
+    await cdp('Input.insertText', { text: 'yes, merge it' })
+    await press('Enter', 13)
+    await until(`document.querySelector('.peek').textContent.includes('Sent: yes, merge it')`)
+
+    await js(`document.querySelector('[aria-label="Show details for sparrow"]').click()`)
+    h.fake.fixed.length = 0
+    await make('fail')
+    await click('.peek .btn', 'Unstick')
+    await until(`document.querySelector('.peek').textContent.includes('it moved on before the restart')`)
+    await js(`document.querySelector('[aria-label="Show details for birch"]').click()`)
+    await click('.peek .btn', 'Restart')
+    await until(`document.querySelector('.peek').textContent.includes('Restarting')`)
+    // A board read while it starts must not take the word away: the answer does.
+    await make('reread?thread=web-otter')
+    await fetch(`${h.fake.url}/_fake/board`, { method: 'POST' })
+    await Bun.sleep(150)
+    expect(await js(`document.querySelector('.peek').textContent.includes('Restarting')`)).toBe(true)
+    await until(`!document.querySelector('.peek').textContent.includes('Restarting')`)
+    expect(h.fake.fixed).toEqual(['sparrow login_required', 'birch crashed'])
+  }, 20_000)
+
+  // Guards: an ended session that cannot be found, or written to without knowing that brings it back.
+  test('finds an ended session, opens its chat and says what writing does', async () => {
+    await click('.tab .t', 'Home')
+    await until(`!!document.querySelector('input.box')`)
+    await js(`document.querySelector('input.box').focus()`)
+    await cdp('Input.insertText', { text: 'setup docs' })
+    await until(`!!document.querySelector('[aria-label="Ended sessions"]')`)
+    expect(await js(`document.querySelector('.list').textContent.includes('birch')`)).toBe(false)
+    await click('[aria-label="Ended sessions"] button.open', 'cedar')
+    await until(`location.hash === '#/s/web-cedar' && document.querySelector('.chat')?.textContent.includes('Writing here brings it back') && document.querySelector('h1').textContent === 'Refresh the setup docs' && document.querySelector('.kin').textContent === 'cedar'`)
+  }, 20_000)
+
+  // Guards: a question missing from a phone's question screen, or the screen not reachable from the number.
+  test('asks a phone one question at a time', async () => {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
+    await js(`location.hash = '#/home'`)
+    await until(`getComputedStyle(document.querySelector('.toturn')).display !== 'none'`)
+    const badge = await js(`document.querySelector('.toturn').textContent`)
+    await js(`document.querySelector('.toturn').click()`)
+    await until(`document.querySelector('.turn h1')?.textContent === '${badge} need you'`)
+    const seen: string[] = []
+    while (await js(`!!document.querySelector('.qa')`)) {
+      seen.push(await js(`document.querySelector('.qa .who span:nth-child(2)').textContent`))
+      await click('.rest button', 'Skip for now')
+      await Bun.sleep(50)
+    }
+    expect(seen.length).toBe(Number(badge))
+    expect(new Set(seen)).toEqual(new Set(['birch', 'otter', 'sparrow']))
+    await until(`document.querySelector('.clear h2').textContent === 'You skipped ${badge}'`)
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+  }, 20_000)
+
+  // Guards: "Nothing needs you" said before the board has been read, and a reply box on a row whose chat is another's.
+  test('claims nothing before the board is read, and offers no reply where it would go elsewhere', async () => {
+    await make('slowboard')
+    await cdp('Page.navigate', { url: `${h.fake.url}/?fresh#/turn` })
+    await until(`!!document.querySelector('.turn')`)
+    expect(await js(`document.querySelector('.turn').textContent.includes('Nothing needs you')`)).toBe(false)
+    await until(`!!document.querySelector('.qa')`)
+    await js(`location.hash = '#/home'`)
+    await until(`!!document.querySelector('[aria-label="Show details for maple"]')`)
+    await js(`document.querySelector('[aria-label="Show details for maple"]').click()`)
+    await until(`!!document.querySelector('.peek')`)
+    expect(await js(`!!document.querySelector('.peek input')`)).toBe(false)
+  }, 20_000)
+})

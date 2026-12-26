@@ -1,0 +1,160 @@
+import { expect, test } from 'bun:test'
+import { describeBrowser } from './browser-harness.js'
+
+describeBrowser('the page in a browser: phone', (h) => {
+  const { thrown, cdp, js, until, log, click, press, make, open, type, fresh } = h
+  // Guards: a phone with no way to send, or one whose Return sends half a message.
+  test('sends from a phone with a button, and Return there is a new line', async () => {
+    await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
+    try {
+      await fresh('#/s/web-pixel')
+      await until(`!!document.querySelector('.send textarea')`)
+      expect(await js(`!!document.querySelector('.send button')`)).toBe(false)
+      const before = h.fake.keys.length
+      await type('.send textarea', 'one')
+      const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', ...enter })
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...enter })
+      await cdp('Input.insertText', { text: 'two' })
+      await until(`document.querySelector('.send textarea').value === 'one\\ntwo'`)
+      expect(h.fake.keys.length).toBe(before)
+      await click('.send button', 'Send')
+      await until(`[...document.querySelectorAll('.m.mine')].at(-1)?.textContent.includes('two') && document.querySelector('.send textarea').value === ''`)
+      expect(h.fake.keys.length).toBe(before + 1)
+      await js(`location.hash = '#/home'`)
+      await until(`!!document.querySelector('.home .box')`)
+      await type('.home .box', 'count the geese')
+      await click('.home .go button', 'Start')
+      await until(`location.hash.startsWith('#/s/')`)
+    } finally {
+      await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    }
+  }, 20_000)
+
+  // Guards: a phone's panel listing something other than the desk's sidebar, staying over the chat picked from it, or costing the chat its
+  // draft and place; focus lost on Escape; New task not opening the keyboard; and a swipe that blocks a scroll, takes a sideways one, leaves
+  // the panel half open, or moves the page behind.
+  test('slides the sessions over a phone\'s screen, and leaves the chat as it was', async () => {
+    const names = `[...document.querySelectorAll('.side .row:not(.newtask) .sid')].map(e => e.textContent).join()`
+    const shown = `getComputedStyle(document.querySelector('.side')).visibility === 'visible'`
+    const at = (width: number) => cdp('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false })
+    await at(1100)
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await until(`${names}.includes('otter')`)
+    const desk = await js(names)
+    await at(390)
+    await cdp('Page.navigate', { url: 'about:blank' })
+    // A chat opened is read twice, once more as the event stream comes up; a scroll made before that lands is taken back to the end.
+    const reads = () => h.fake.reads.filter(p => p === '/api/chats/web-otter').length
+    const before = reads()
+    await open()
+    while (reads() < before + 2) await Bun.sleep(50)
+    await until(`${log}.getAttribute('aria-busy') === 'false'`)
+    await Bun.sleep(100)
+    expect(await js(shown)).toBe(false)
+    await type('.send textarea', 'half a thought')
+    await js(`${log}.scrollTop = 0`)
+    await Bun.sleep(200)
+    // The keyboard is up: the screen is short until the panel takes the focus.
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 420, deviceScaleFactor: 1, mobile: false })
+    await Bun.sleep(200)
+    await click('.menubtn')
+    await until(shown)
+    await at(390)
+    await until(`document.querySelector('.side').contains(document.activeElement)`)
+    expect(await js(`[${names}, document.querySelector('main').inert, document.querySelector('.side').contains(document.activeElement)]`)).toEqual([desk, true, true])
+    await press('Escape', 27)
+    await until(`!(${shown}) && document.activeElement.classList.contains('menubtn')`)
+    expect(await js(`[document.querySelector('.send textarea').value, ${log}.scrollTop, document.activeElement.className]`)).toEqual(['half a thought', 0, 'ico menubtn'])
+    await click('.menubtn')
+    await until(shown)
+    // The box has the focus within the tap itself: nothing is awaited between it and the look.
+    expect(await js(`document.querySelector('.newtask').click(); document.activeElement.className`)).toBe('box')
+    await click('.menubtn')
+    await until(shown)
+    await click('.side .row', 'pixel')
+    await until(`!(${shown}) && ${log}.getAttribute('aria-label') === 'Messages with pixel'`)
+    // A finger from the left edge opens it, one going back shuts it, and one going up or down only scrolls.
+    const settled = (want: 'open' | 'closed' | 'stay') => want === 'stay'
+      ? Bun.sleep(400) // past the 200 ms CSS transition on a busy runner so a stray open would show
+      : until(`${want === 'open' ? '' : '!'}(${shown}) && document.querySelector('.side').style.transform === ''`)
+    const swipe = async (from: [number, number], to: [number, number], want: 'open' | 'closed' | 'stay') => {
+      await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from[0], y: from[1] }] })
+      for (let i = 1; i <= 5; i++) await cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from[0] + (to[0] - from[0]) * i / 5, y: from[1] + (to[1] - from[1]) * i / 5 }] })
+      await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await settled(want)
+    }
+    await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
+    try {
+      await swipe([10, 300], [30, 500], 'stay')
+      await swipe([200, 300], [380, 300], 'stay')
+      expect(await js(shown)).toBe(false)
+      await swipe([10, 300], [250, 310], 'open')
+      expect(await js(shown)).toBe(true)
+      await swipe([250, 300], [20, 310], 'closed')
+      expect(await js(shown)).toBe(false)
+      // A second finger mid-swipe puts it back.
+      const touches = (type: string, ...points: [number, number][]) => cdp('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
+      await touches('touchStart', [10, 300])
+      await touches('touchMove', [120, 300])
+      await touches('touchStart', [120, 300], [200, 400])
+      await touches('touchEnd')
+      await settled('stay')
+      expect(await js(`[${shown}, document.querySelector('.side').style.transform]`)).toEqual([false, ''])
+      // What is touched may leave the page before the finger does.
+      await js(`const gone = document.createElement('div'); gone.id = 'gone'; gone.style.cssText = 'position:fixed;left:0;top:250px;width:100px;height:100px;z-index:2'; document.querySelector('.msgs').append(gone)`)
+      await touches('touchStart', [10, 300])
+      await touches('touchMove', [160, 300])
+      await js(`document.querySelector('#gone').remove()`)
+      await touches('touchEnd')
+      await settled('open')
+      expect(await js(`[${shown}, document.querySelector('.side').style.transform]`)).toEqual([true, ''])
+      await swipe([250, 300], [20, 310], 'closed')
+      // A guest's row leads to the chat already open: nothing changes but the panel, which shuts.
+      await make('guest')
+      await click('.menubtn')
+      await until(`[...document.querySelectorAll('.side .row')].some(e => e.textContent.includes('wasp'))`)
+      await click('.side .row', 'wasp')
+      await until(`!(${shown})`)
+      // Something scrolled sideways keeps a finger from the edge.
+      await js(`const tx = document.querySelector('.msgs'); const wide = document.createElement('div'); wide.id = 'wide'; wide.style.cssText = 'position:fixed;left:0;top:200px;width:200px;height:200px;overflow:auto;z-index:2'; wide.innerHTML = '<div style="width:900px;height:200px"></div>'; tx.append(wide); wide.scrollLeft = 300`)
+      await swipe([20, 300], [250, 300], 'stay')
+      expect(await js(shown)).toBe(false)
+      // A Home scrolled down stays there through a swipe open and shut.
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 300, deviceScaleFactor: 1, mobile: false })
+      await js(`location.hash = '#/home'`)
+      await until(`!!document.querySelector('.home')`)
+      await js(`scrollTo(0, 150)`)
+      const down = await js(`scrollY`)
+      expect(down).toBeGreaterThan(0)
+      await swipe([10, 150], [250, 150], 'open')
+      expect(await js(shown)).toBe(true)
+      await swipe([250, 150], [20, 150], 'closed')
+      expect(await js(`[${shown}, scrollY]`)).toEqual([false, down])
+    } finally {
+      await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
+      await js(`sessionStorage.clear()`)
+      await at(1100)
+      await cdp('Page.navigate', { url: 'about:blank' })
+    }
+    expect(thrown).toEqual([])
+  }, 40_000)
+
+  // Guards: every button on a phone's chat dead until the app is restarted. iOS leaves the page scrolled once its keyboard is gone, and
+  // judges taps by that. Chrome has no such keyboard, so the page is made tall and scrolled by hand.
+  test('a phone chat puts a page left scrolled back once nothing is typed in, and leaves it while there is', async () => {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
+    await fresh('#/s/web-otter')
+    await until(`!!document.querySelector('.send textarea')`)
+    await js(`document.body.style.minHeight = '2000px'; document.querySelector('.send textarea').focus({ preventScroll: true }); void scrollTo(0, 80)`)
+    await Bun.sleep(150)
+    expect(await js('scrollY')).toBe(80)
+    // A Chrome with no window sends no focusout of its own.
+    await js(`(() => { const t = document.querySelector('.send textarea'); t.blur(); t.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })()`)
+    await until('scrollY === 0')
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+  }, 20_000)
+})

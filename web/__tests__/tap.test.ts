@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { startFake } from '../../scripts/web-fake.js'
+import { UNDO_MS } from '../outbox.js'
 
 const chrome = [process.env.CHROME, '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && existsSync(p))
 if (!chrome && process.env.CI) throw new Error('no Chrome found: set CHROME')
@@ -18,11 +19,12 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
   const cdp = (method: string, params: object = {}) => new Promise<any>(done => { waiting.set(++calls, done); socket.send(JSON.stringify({ id: calls, method, params })) })
   const js = async (expression: string) => (await cdp('Runtime.evaluate', { expression, returnByValue: true })).result?.value
   const until = async (expression: string) => {
-    for (let waited = 0; waited < 12_000; waited += 50) { if (await js(expression)) return; await Bun.sleep(50) }
+    for (let waited = 0; waited < 12_000; waited += 15) { if (await js(expression)) return; await Bun.sleep(15) }
     throw new Error(`never true: ${expression}`)
   }
   const button = (text: string) => `[...document.querySelectorAll('button')].find(b => b.textContent.includes('${text}'))`
   const ask = async () => {
+    await js(`try { localStorage.removeItem('hydra.outbox') } catch {}`)
     await fetch(`${fake.url}/_fake/card?thread=web-otter`, { method: 'POST' })
     await cdp('Page.navigate', { url: 'about:blank' })
     await cdp('Page.navigate', { url: `${fake.url}/#/s/web-otter` })
@@ -38,6 +40,21 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     socket = new WebSocket(pages.find(p => p.type === 'page')!.webSocketDebuggerUrl)
     await new Promise(done => { socket.onopen = done })
     socket.onmessage = ({ data }) => { const m = JSON.parse(data as string); waiting.get(m.id)?.(m.result) }
+    // Hold the page's 3 s Undo timers instead of racing real time; clearTimeout cancels them and __flushHeld fires any left.
+    // Shorten the 5 s retry interval to 150 ms (that test only waits for the retry).
+    await cdp('Page.enable')
+    await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
+      const _st = window.setTimeout, _ct = window.clearTimeout;
+      const _held = new Map();
+      let _nextId = 1_000_000;
+      window.setTimeout = (fn, ms, ...a) => {
+        if (ms >= ${UNDO_MS - 500} && ms <= ${UNDO_MS}) { const id = _nextId++; _held.set(id, () => fn(...a)); return id }
+        return _st(fn, ms, ...a);
+      };
+      window.clearTimeout = (id) => { if (_held.delete(id)) return; return _ct(id) };
+      window.__heldCount = () => _held.size;
+      window.__flushHeld = () => { const fns = [..._held.values()]; _held.clear(); for (const fn of fns) fn() };
+    ` })
   }, 30_000)
   afterAll(async () => { browser?.kill(); await browser?.exited; fake?.stop(); rmSync(profile, { recursive: true, force: true }) })
 
@@ -45,9 +62,12 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
   test('Undo sends nothing', async () => {
     await ask()
     await js(`${button('Wait until Monday')}.click()`)
+    await until(`window.__heldCount() > 0`)
     await until(button('Undo'))
     await js(`${button('Undo')}.click()`)
-    await Bun.sleep(3500)
+    await js(`window.__flushHeld()`)
+    // Allow any in-flight HTTP /act POST to reach the fake server before asserting nothing was sent.
+    await Bun.sleep(200)
     expect(fake.acts).toEqual([])
   }, 20_000)
   // Guards against a tap waiting in a pocketed phone until the app is next opened.
@@ -56,7 +76,8 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     await js(`${button('Wait until Monday')}.click()`)
     await until(button('Undo'))
     await js(`Object.defineProperty(document, 'hidden', { get: () => true, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`)
-    await Bun.sleep(500)
+    // Held Undo timers are never flushed: the answer must go out by itself.
+    for (let i = 0; i < 400 && fake.acts.length < 1; i++) await Bun.sleep(15)
     expect(fake.acts.map(a => a.split(' ')[1])).toEqual(['b'])
   }, 20_000)
   // Guards against a lost answer leaving the tap unsent, or sending it under a new key.
@@ -65,7 +86,9 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     await ask()
     await fetch(`${fake.url}/_fake/lose`, { method: 'POST' })
     await js(`${button('Merge today')}.click()`)
-    for (let i = 0; i < 300 && fake.acts.length < 2; i++) await Bun.sleep(50)
+    await until(`window.__heldCount() > 0`)
+    await js(`window.__flushHeld()`)
+    for (let i = 0; i < 600 && fake.acts.length < 2; i++) await Bun.sleep(15)
     expect(fake.acts).toEqual([fake.acts[0]!, fake.acts[0]!])
   }, 30_000)
   // Guards against a letter typed in the message box, or a second press, answering a question.
@@ -80,7 +103,12 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     await press('b')
     await until(button('Undo'))
     await press('a')
-    await Bun.sleep(3500)
+    await until(`window.__heldCount() > 0`)
+    // Drain chained Undo timers too: if a second press queued a later goAt, its effect registers only after the first fires.
+    for (let i = 0; i < 3; i++) { await js(`window.__flushHeld()`); await Bun.sleep(50) }
+    for (let i = 0; i < 200 && fake.acts.length < 1; i++) await Bun.sleep(15)
+    // Wait past any second HTTP /act POST triggered by the ignored second key press.
+    await Bun.sleep(200)
     expect(fake.acts.map(a => a.split(' ')[1])).toEqual(['b'])
   }, 20_000)
   // Guards against Later leaving the count as it was, or hiding the question from its chat.

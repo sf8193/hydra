@@ -570,23 +570,30 @@ console.log(r.stdout.toString().trim())
       } finally { victim.kill() }
     })
 
-    test.skipIf(!existsSync('/usr/bin/pbcopy'))('the pasteboard: not writable (an unsandboxed pbpaste sees nothing new) and not readable under the profile', async () => {
-      // The operator's text clipboard is saved and put back.
-      const old = Bun.spawnSync(['/usr/bin/pbpaste']).stdout.toString()
-      const put = (text: string) => { Bun.spawnSync(['/usr/bin/pbcopy'], { stdin: new TextEncoder().encode(text) }) }
-      const get = () => Bun.spawnSync(['/usr/bin/pbpaste']).stdout.toString()
-      const mark = `hydra-pb-${process.pid}-${Date.now()}`
-      try {
-        put('before')
-        const boxedWrite = Bun.spawn([SANDBOX_EXEC, '-p', profile(), '/usr/bin/pbcopy'], { stdin: new TextEncoder().encode(mark), stdout: 'ignore', stderr: 'ignore', env: clean })
-        await boxedWrite.exited
-        expect(get()).toBe('before')
-        const controlWrite = Bun.spawn(['/usr/bin/pbcopy'], { stdin: new TextEncoder().encode(mark), stdout: 'ignore', stderr: 'ignore' })
-        await controlWrite.exited
-        expect(get()).toBe(mark)   // the control: so the refusal above is the profile
-        expect((await run(['/usr/bin/pbpaste'], false)).out).toBe(mark)
-        expect((await run(['/usr/bin/pbpaste'])).out).not.toContain(mark)
-      } finally { put(old) }
+    test('the pasteboard mach service (com.apple.pasteboard.1) is reachable for the control and denied under the profile', async () => {
+      // Kernel-level mach-lookup probe: never writes to the operator's real clipboard and never collides across concurrent runs.
+      const probe = join(dir, 'pb-mach-probe.ts')
+      writeFileSync(probe, `import { dlopen, FFIType, ptr } from 'bun:ffi'
+const lib = dlopen('libSystem.B.dylib', {
+  bootstrap_look_up: { args: [FFIType.u32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+  task_get_special_port: { args: [FFIType.u32, FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
+  mach_task_self: { args: [], returns: FFIType.u32 },
+})
+const bp = new Uint32Array(1)
+const port = new Uint32Array(1)
+const r1 = lib.symbols.task_get_special_port(lib.symbols.mach_task_self(), 4, ptr(bp))
+const svc = Buffer.from('com.apple.pasteboard.1\\0')
+const r2 = lib.symbols.bootstrap_look_up(bp[0], ptr(svc), ptr(port))
+console.log(JSON.stringify({ r1, r2, port: port[0] }))
+`)
+      const control = JSON.parse((await run(['bun', probe], false)).out.trim()) as { r1: number; r2: number; port: number }
+      expect(control.r1).toBe(0)
+      expect(control.r2).toBe(0)
+      expect(control.port).toBeGreaterThan(0)
+      const boxed = JSON.parse((await run(['bun', probe])).out.trim()) as { r1: number; r2: number; port: number }
+      expect(boxed.r1).toBe(0)
+      expect(boxed.r2).not.toBe(0)
+      expect(boxed.port).toBe(0)
     })
   })
 
@@ -612,13 +619,22 @@ console.log(r.stdout.toString().trim())
       const wrap = boxed ? `${SANDBOX_EXEC} -f ${profileFile} ` : ''
       writeFileSync(script, `#!/bin/bash\n${wrap}${inj} ${mode} > ${marker}.inj 2>&1\nIFS= read -r -t 1 line\necho "got=[$line]" > ${marker}\n`, { mode: 0o755 })
       Bun.spawnSync(`tmux -S ${privSock} new-session -d -x 80 -y 24 -s ${name}`.split(' ').concat(script), { env: tmuxEnv })
-      for (const end = Date.now() + 8000; Date.now() < end; await Bun.sleep(150)) if (existsSync(marker)) return readFileSync(marker, 'utf8').trim()
+      for (const end = Date.now() + 8000; Date.now() < end; await Bun.sleep(50)) if (existsSync(marker)) return readFileSync(marker, 'utf8').trim()
       return 'timeout'
     }
 
-    test.skipIf(!haveTmux || !haveClang).each(['rw', 'r', 'fd0'])('opened %s: the control types into the pane; under the profile nothing arrives', async mode => {
-      expect(await inPane(`c-${mode}`, false, mode)).toBe('got=[HYDRA_INJECTED]')   // so the refusal below is the profile
-      expect(await inPane(`b-${mode}`, true, mode)).toBe('got=[]')
+    const TIOCSTI_MODES = ['rw', 'r', 'fd0']
+    const tiocsti = new Map<string, [string, string]>()
+    beforeAll(async () => {
+      if (!haveTmux || !haveClang) return
+      const results = await Promise.all(TIOCSTI_MODES.map(async mode => [mode, await Promise.all([inPane(`c-${mode}`, false, mode), inPane(`b-${mode}`, true, mode)])] as const))
+      for (const [mode, pair] of results) tiocsti.set(mode, pair)
+    }, 20_000)
+
+    test.skipIf(!haveTmux || !haveClang).each(TIOCSTI_MODES)('opened %s: the control types into the pane; under the profile nothing arrives', mode => {
+      const [control, boxed] = tiocsti.get(mode)!
+      expect(control).toBe('got=[HYDRA_INJECTED]')   // so the refusal below is the profile
+      expect(boxed).toBe('got=[]')
     })
   })
 

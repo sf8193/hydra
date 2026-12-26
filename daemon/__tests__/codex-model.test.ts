@@ -201,7 +201,7 @@ describe('CodexEngine deferred turns', () => {
     engine.connections.set('s', conn)
 
     engine.handleNotification(conn, 'turn/completed', { turn: { id: conn.currentTurnId } })
-    await new Promise(resolve => setTimeout(resolve, 850))
+    for (let waited = 0; waited < 3000 && stalled === 0; waited += 10) await new Promise(resolve => setTimeout(resolve, 10))
 
     expect(attempts).toBe(3)
     expect(conn.deferredTurnQueue).toEqual(['ROUND_2'])
@@ -306,7 +306,7 @@ describe('CodexEngine deferred turns', () => {
 
     engine.queueTurn('s', 'A')
     engine.queueTurn('s', 'B')
-    await new Promise(resolve => setTimeout(resolve, 850))
+    for (let waited = 0; waited < 3000 && engine.scheduling.get('s')?.startState !== 'stalled'; waited += 10) await new Promise(resolve => setTimeout(resolve, 10))
 
     expect(starts).toEqual(['A', 'A', 'A'])
     expect(conn.deferredTurnQueue).toEqual(['A', 'B'])
@@ -714,13 +714,23 @@ describe('Codex ! bounded wait for a pending start', () => {
     let reply!: (v: any) => void
     const { engine, interrupts } = setup(m => m === 'turn/start' ? new Promise(r => { reply = r }) : {})
     engine.queueTurn('s', 'A')
-    const started = Date.now()
-    const p = engine.interruptActiveTurn('s')
-    await tick(5)
-    reply({ turn: { id: 'A-turn' } })
-    expect(await p).toBe(true)
-    expect(Date.now() - started).toBeLessThan(150)
-    expect(interrupts).toEqual(['A-turn'])
+    const real = globalThis.setTimeout
+    const pollDelays: number[] = []
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if (typeof ms === 'number' && ms >= 10) pollDelays.push(ms)
+      return real(fn, ms, ...rest)
+    }) as typeof setTimeout
+    try {
+      const p = engine.interruptActiveTurn('s')
+      await tick(5)
+      reply({ turn: { id: 'A-turn' } })
+      expect(await p).toBe(true)
+      expect(pollDelays.length).toBeGreaterThan(0)
+      expect(Math.max(...pollDelays)).toBeLessThan(150)
+      expect(interrupts).toEqual(['A-turn'])
+    } finally {
+      globalThis.setTimeout = real
+    }
   })
 
   test('a start that never acks within the wait: false, no RPC, and the later turn is untouched', async () => {

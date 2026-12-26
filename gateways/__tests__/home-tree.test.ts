@@ -1,8 +1,8 @@
 // The tree module of the Home design language (docs/home-board-language.md): every live session is one row, nested under the session that
 // spawned it; a builder an item names is a link, not a chip; the Slack tab stays inside Slack's block cap by folding the deepest rows into a count.
 import { describe, expect, test } from 'bun:test'
-import { discordHomePages, EMBED_LIMITS, onYouFits as discordFits } from '../discord-home.js'
-import { slackHomeBlocks, onYouFits as slackFits } from '../slack-home.js'
+import { onYouFits as discordFits } from '../discord-home.js'
+import { onYouFits as slackFits } from '../slack-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { homeTroubleMove } from '../../infra/home-status.js'
 import { moreText, notListedText, boardOverview, needsOf, HOME_STATUSES, inTrouble, LONG_IDLE_MS, type BoardNeed, type BoardSession } from '../../shared/home-board.js'
@@ -10,62 +10,7 @@ import { DEFAULT_LAYOUT, type HomeLayout } from '../../shared/home-layout.js'
 import { foldable, foldDeepest, nest, rowCount } from '../../shared/home-tree.js'
 import { __test as classicTest } from '../../app/home-classic.js'
 import { NOW, pmRows, row, thread } from './fixtures/rollup-board.js'
-
-type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
-const tab = (rows: Row[], layout: HomeLayout = DEFAULT_LAYOUT) => dashboardTest!.buildBoard(rows, 0, [], { at: NOW, fits: slackFits, layout, nests: true })
-/** The holder groups alone: no tree, so no row holds what a session says. */
-const HOLDERS: HomeLayout = { modules: ['on_you', 'on_me', 'on_others'] }
-const command = (rows: Row[], layout: HomeLayout = DEFAULT_LAYOUT) => dashboardTest!.buildBoard(rows, 0, [], { at: NOW, fits: discordFits, layout })
-/** Slack rejects the whole view for a section or context text over 3000 characters, a context block of more than 10 elements, or an empty element, and the tab would retry every 20 s: every board the specs draw is held to those limits. */
-const checked = (b: ReturnType<typeof tab>): ReturnType<typeof slackHomeBlocks> => {
-  const blocks = slackHomeBlocks(b)
-  blocks.forEach((x, i) => {
-    if (x.type === 'section') { expect(x.text.text.length, `block ${i} section text`).toBeLessThanOrEqual(3000); expect(x.text.text.length, `block ${i} empty section`).toBeGreaterThan(0) }
-    if (x.type === 'context') {
-      expect(x.elements.length, `block ${i} context elements`).toBeLessThanOrEqual(10)
-      expect(x.elements.length, `block ${i} empty context`).toBeGreaterThan(0)
-      for (const e of x.elements) { expect(e.text.length, `block ${i} context text`).toBeLessThanOrEqual(3000); expect(e.text.length, `block ${i} empty element`).toBeGreaterThan(0) }
-    }
-    if (x.type === 'header') expect(x.text.text.length, `block ${i} header`).toBeLessThanOrEqual(150)
-    if (x.type === 'section' && x.accessory) {
-      expect(x.accessory.action_id.length, `block ${i} button action_id`).toBeLessThanOrEqual(255)
-      expect((x.accessory.url ?? '').length, `block ${i} button url`).toBeLessThanOrEqual(3000)
-      expect((x.accessory.value ?? '').length, `block ${i} button value`).toBeLessThanOrEqual(2000)
-    }
-    if (x.type === 'input') { expect(x.element.action_id.length, `block ${i} input action_id`).toBeLessThanOrEqual(255); expect(x.element.placeholder.text.length, `block ${i} placeholder`).toBeLessThanOrEqual(150) }
-  })
-  return blocks
-}
-const slackText = (b: ReturnType<typeof tab>) => checked(b).flatMap(x => x.type === 'context' ? x.elements.map(e => e.text) : x.type === 'section' ? [x.text.text] : []).join('\n')
-/** The board as Discord pages, each held to Discord's limits: embeds per message, a title, a description, and the characters of a whole message. */
-const embedsChecked = (b: ReturnType<typeof tab>): ReturnType<typeof discordHomePages> => {
-  const pages = discordHomePages(b)
-  for (const [p, page] of pages.entries()) {
-    expect(page.length, `page ${p} embeds`).toBeLessThanOrEqual(EMBED_LIMITS.embeds)
-    expect(page.reduce((n, e) => n + (e.title?.length ?? 0) + (e.description?.length ?? 0) + (e.footer?.text.length ?? 0), 0), `page ${p} characters`).toBeLessThanOrEqual(EMBED_LIMITS.total)
-    for (const e of page) { expect((e.title ?? '').length, `page ${p} title`).toBeLessThanOrEqual(EMBED_LIMITS.title); expect((e.description ?? '').length, `page ${p} description`).toBeLessThanOrEqual(EMBED_LIMITS.description) }
-  }
-  return pages
-}
-const discordText = (b: ReturnType<typeof tab>) => embedsChecked(b).flat().map(e => `${e.title ?? ''}\n${e.description ?? ''}`).join('\n')
-const rowsOf = (ss: readonly BoardSession[]): BoardSession[] => ss.flatMap(s => [s, ...rowsOf(s.children ?? [])])
-/** How many rows of `name` the text draws (a row names its session in bold, then a dash; a nested one may name its parent first). */
-const drawn = (text: string, name: string) => text.match(new RegExp(`\\|${name}>\\*( ←[^—\\n]*)? — `, 'g'))?.length ?? 0
-/** What the page says of sessions it does not draw as a row: the count of those folded, and the sessions named on a names line (its links, and the number left over). */
-const aside = (blocks: ReturnType<typeof slackHomeBlocks>) => {
-  let folded = 0
-  let named = 0
-  for (const b of blocks) {
-    if (b.type !== 'context') continue
-    const texts = b.elements.map(e => e.text)
-    folded += Number(/\+(\d+) working or idle sessions? folded to fit/.exec(texts[0]!)?.[1] ?? 0)
-    if (/block limit:_/.test(texts[0]!)) named += texts.reduce((n, t) => n + (t.match(/<https?:/g) ?? []).length, 0) + Number(/\+(\d+) more$/.exec(texts.at(-1)!)?.[1] ?? 0)
-  }
-  return { folded, named }
-}
-/** A session name, every other one long (the specs' names are otherwise four characters, which never reaches the cuts of a name, a names line or a row). */
-const nameAt = (prefix: string, i: number): string => `${prefix}${String(i).padStart(3, '0')}${i % 2 ? '-' + 'long-name-part-'.repeat(4) : ''}`
-const kid = (name: string, parentId: string, over: Partial<Row> = {}) => row(name, '🐾', { parentId, progress: { inFlight: 'building', next: 'testing', needsYou: [], at: NOW - 3_600_000 }, ...over })
+import { aside, checked, command, discordText, drawn, embedsChecked, HOLDERS, kid, nameAt, rowsOf, slackText, tab, type Row } from './fixtures/home-tree-helpers.js'
 
 describe('the tree: a child is nested under its parent, once', () => {
   test('every session of a parent with children is one row, the children nested under it, and no builder is a chip', () => {
@@ -434,44 +379,6 @@ describe('the Slack tab is the classic board unless a layout is set', () => {
     expect('layout' in tab(pmRows())).toBe(true)
     expect('layout' in classicTest!.buildBoard(pmRows() as never, 0, [], NOW)).toBe(false)
   })
-})
-
-describe('fuzz: random forests on the Slack tab', () => {
-  const STATUSES = ['working', 'idle', 'needs_you', 'login_required', 'working', 'idle'] as const
-  const seeded = (seed: number) => () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296
-  test('600 forests of up to 160 sessions: under the cap, every session once (row, idle line or count), every one in trouble named, every need listed or counted', () => {
-    const t = { boards: 0, sessions: 0, trouble: 0, folded: 0, needs: 0, over: 0 }
-    for (let seed = 1; seed <= 600; seed++) {
-      const rnd = seeded(seed)
-      const n = 1 + Math.floor(rnd() * 160)
-      const rows: Row[] = []
-      for (let i = 0; i < n; i++) {
-        const name = nameAt('s', i)
-        const parent = i && rnd() < 0.8 ? nameAt('s', Math.floor(rnd() * i)) : undefined
-        const status = STATUSES[Math.floor(rnd() * STATUSES.length)]!
-        const asks = status === 'needs_you' && rnd() < 0.7
-        rows.push(row(name, '🐾', { ...(parent ? { parentId: parent } : {}), status, lastActive: NOW - Math.floor(rnd() * 3 * LONG_IDLE_MS), progress: { inFlight: 'building', next: 'testing', needsYou: asks ? [`q ${name}`] : [], at: NOW - 3_600_000 } }))
-      }
-      const b = tab(rows)
-      embedsChecked(command(rows))   // the same forest on Discord stays inside its embed limits
-      const blocks = checked(b)
-      const text = slackText(b)
-      expect(blocks.length, `seed ${seed}`).toBeLessThan(100)
-      const { folded, named: left } = aside(blocks)
-      const names = rowsOf(b.sessions).map(s => s.name)
-      expect(new Set(names).size, `seed ${seed}`).toBe(names.length)
-      expect(names.length + b.longIdle.length + b.more, `seed ${seed}`).toBe(n)
-      // The rows left on the page, plus what was counted, are the rows built.
-      const onPage = (text.match(/ — /g) ?? []).length
-      expect(onPage + folded + left + b.longIdle.length + b.more, `seed ${seed}`).toBe(n)
-      const troubled = rows.filter(r => r.status !== 'working' && r.status !== 'idle')
-      for (const r of troubled) expect(text, `seed ${seed} ${r.name}`).toContain(`|${r.name}>`)
-      const you = b.onYou!
-      expect(you.needs.length + you.more, `seed ${seed}`).toBeGreaterThanOrEqual(rows.filter(r => (r.progress as { needsYou: string[] }).needsYou.length).length)
-      t.boards++; t.sessions += n; t.trouble += troubled.length; t.folded += folded; t.needs += you.needs.length + you.more; t.over += left ? 1 : 0
-    }
-    console.log(`slack tab fuzz: ${t.boards} boards, ${t.sessions} sessions, ${t.trouble} in trouble, ${t.folded} folded into counts, ${t.over} boards past the last-resort cut, ${t.needs} needs listed or counted`)
-  }, 60_000)
 })
 
 describe('fuzz: one parent with a wide family of sessions in trouble', () => {

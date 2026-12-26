@@ -9,7 +9,7 @@ import { chatOf } from '../../app/web-chat.js'
 import type { SessionChat } from '../../engines/engine-adapter.js'
 import { runHomeStatusAction } from '../../app/home-actions.js'
 import { webSends } from '../../app/web-sends.js'
-import { liveDeps, startWebServer, withRealButtons } from '../../app/web-server.js'
+import { liveDeps, startWebServer, TURN_END_MS, withRealButtons } from '../../app/web-server.js'
 import { liveSettings } from '../../app/web-settings.js'
 import { boardThreads, endedTurns, sessionsOf, ownThreads, startingSessions, taskOf } from '../../app/web-sessions.js'
 import { claudeConfigDir } from '../../shared/constants.js'
@@ -440,29 +440,54 @@ describe('the reply tool', () => {
   })
 })
 
+/** Starts `serve()` while capturing its 2 s TURN_END_MS poll callback so tests can tick it without real sleeps. */
+function serveWithTick() {
+  const real = globalThis.setInterval
+  let tick: (() => void) | undefined
+  const spy = spyOn(globalThis, 'setInterval').mockImplementation(((fn: () => void, ms?: number, ...args: unknown[]) => {
+    if (ms === TURN_END_MS) {
+      tick = fn
+      const dummy = { unref() {} } as unknown as ReturnType<typeof setInterval>
+      return dummy
+    }
+    return real(fn, ms, ...(args as []))
+  }) as typeof setInterval)
+  try {
+    const served = serve()
+    expect(tick).toBeDefined()
+    return { ...served, tick: tick! }
+  } finally {
+    spy.mockRestore()
+  }
+}
+
 // Guards: a session that never connects reading as starting for good on an open page, since no board changes when the wait runs out.
 test('tells an open page when a session stops starting', async () => {
   stillStarting.add('slow')
-  const { base } = serve()
+  const { base, tick } = serveWithTick()
   const reader = (await fetch(`${base}/api/events`)).body!.pipeThrough(new TextDecoderStream()).getReader()
   let text = ''
   const boards = async (n: number) => { while ((text.match(/"type":"board"/g)?.length ?? 0) < n) text += (await reader.read()).value }
+  tick()
   await boards(1)
   stillStarting.clear()
+  tick()
   await boards(2)
   await reader.cancel()
 }, 10_000)
 
 // Guards: main going or coming back with nobody told, since neither changes the board: no notice, and no alert on the phone.
 test('tells of a board when main goes, once, and when it is back', async () => {
-  const { base } = serve()
+  const { base, tick } = serveWithTick()
   const reader = (await fetch(`${base}/api/events`)).body!.pipeThrough(new TextDecoderStream()).getReader()
   let text = ''
   void (async () => { for (;;) { const { value, done } = await reader.read(); if (done) return; text += value } })().catch(() => {})
   const boards = () => text.match(/"type":"board"/g)?.length ?? 0
   try {
     mainDown = 1
-    await Bun.sleep(4_500)
+    tick()
+    tick()
+    await Bun.sleep(50)
     expect(boards()).toBe(1)
     emit('main:bridge-registered', {})
     await Bun.sleep(50)

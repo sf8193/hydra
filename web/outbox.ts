@@ -12,7 +12,8 @@ import { kept, settle, waits, type Outgoing } from './store.js'
 import { useStored } from './stored.js'
 
 /** How often a waiting message is tried, and how long one try is waited on: bringing a session back takes tens of seconds. */
-const WAITING_MS = 5000, SEND_MS = 60_000
+export const WAITING_MS = 5000
+const SEND_MS = 60_000
 /** How long a tap can be taken back. */
 export const UNDO_MS = 3000
 

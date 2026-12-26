@@ -52,7 +52,7 @@ const BOARD_SESSIONS = 60
 /** How often each running session's conversation id is noted. */
 const NOTE_CONVERSATIONS_MS = 10_000
 /** How soon an open page hears that a turn ended. Only looked for while a page is open. */
-const TURN_END_MS = 2_000
+export const TURN_END_MS = 2_000
 /** Far above any message a person types. */
 const MAX_BODY_BYTES = 1024 * 1024
 /**
