@@ -61,12 +61,14 @@ export function atWork(chat: Chat | undefined, sending: Outgoing[]): { running?:
   return { running, waits }
 }
 
+export const isAtWork = ({ running, waits }: ReturnType<typeof atWork>): boolean => !!running || waits
+
 /** Why the last turn ended with nothing to show, until something newer is said. */
 export function whyStopped(chat: Chat | undefined, sending: Outgoing[], name: string): string | undefined {
-  const { at, error } = chat?.stopped ?? {}
-  if (!chat || chat.ended || !error || sending.length) return undefined
+  if (!chat?.stopped?.error || chat.ended || sending.length) return undefined
+  const { at, error } = chat.stopped
   const said = chat.entries.filter(e => 'from' in e)
-  const newer = (e: Entry) => Date.parse(e.at) > Date.parse(at!)
+  const newer = (e: Entry) => Date.parse(e.at) > Date.parse(at)
   const asked = said.findLastIndex(e => e.from.who === 'operator')
   if (said.some(e => (e.from.who === 'operator' || e.from.who === 'session') && newer(e))) return undefined
   const why = 'words' in error ? `${name} stopped on an error: ${error.words}`

@@ -52,7 +52,7 @@ export function withRunPosts(chat: ChatResponse, { posts, struck }: ReturnType<t
 }
 
 /** `records`: the thread's sessions, oldest first, and any visitor. A session whose history can't be shown says so, so it never looks like an empty chat. */
-export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat'>, task?: ChatMessage, pending = new Map<string, ChatMessage>()): ChatResponse {
+export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat' | 'turnEndedAt'>, task?: ChatMessage, pending = new Map<string, ChatMessage>()): ChatResponse {
   const chats: SessionChat[] = []
   let stopped: SessionChat['stopped']
   const visiting = new Map<string, string>()   // message id to the visitor who said it
@@ -60,8 +60,9 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
   const notices: ChatResponse['notices'] = []
   const notice = (id: string, at: number, text: string) => notices.push({ id, at: new Date(at).toISOString(), text })
   const activity = new Map<string, ChatResponse['activity'][number]>()
+  const here = (r: ChatRecord) => r.endedAt == null && !r.past
   // Only a conversation a session is in now can be at work: a crashed or left one reads as mid-turn for good.
-  const live = new Set(records.filter(r => r.endedAt == null && !r.past).map(r => conversationOf(r) ?? r.sessionId))
+  const live = new Set(records.filter(here).map(r => conversationOf(r) ?? r.sessionId))
   const toRead = new Set(oncePerConversation(records))
   for (const r of records) {
     if (toRead.has(r)) {
@@ -70,8 +71,12 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
       if (chat) chats.push(chat)
       // A session still running with no log yet has said nothing.
       else if (!r.visitor && (!engine.chat || r.endedAt != null || r.past)) notice(`unread-${r.sessionId}-${conversationOf(r)}`, r.startedAt, engine.chat ? `${r.past ? 'part of ' : ''}the history of ${r.tmuxName} is gone` : `the history of ${r.tmuxName} can't be shown: hydra can't read ${r.engine} chats`)
-      // Only the word of a session that is in the chat now.
-      if (!r.visitor && r.endedAt == null && !r.past && chat?.stopped && chat.stopped.at >= (stopped?.at ?? '')) stopped = chat.stopped
+      // Only the word of a session that is in the chat now: its engine's on when the turn ended, and its chat's on why.
+      if (!r.visitor && here(r)) {
+        const ended = engine.turnEndedAt?.(r)
+        const at = [ended === undefined ? '' : new Date(ended).toISOString(), chat?.stopped?.at ?? ''].sort()[1]!
+        if (at && at >= (stopped?.at ?? '')) stopped = { ...chat?.stopped, at }
+      }
       // A visitor's work would read as the chat's own session's.
       // A fork repeats its parent's lines and may add to a stretch, under the same id: the longer one is kept.
       if (!r.visitor) for (const { running, ...a } of chat?.activity ?? []) if (a.to >= (activity.get(a.id)?.to ?? '')) activity.set(a.id, { ...a, ...(running && live.has(conversationOf(r) ?? r.sessionId) && { running }) })

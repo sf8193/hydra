@@ -10,7 +10,7 @@ import { elsewhere, NO_REFS, type ChatRefs } from './chatrefs.js'
 import { Copy } from './copy.js'
 import { markdown } from './markdown.js'
 import { useNewLine } from './seen.js'
-import { atWork, timeline, unshown, whyStopped, type Chat, type Entry, type Outgoing } from './store.js'
+import { atWork, isAtWork, timeline, unshown, whyStopped, type Chat, type Entry, type Outgoing } from './store.js'
 import { Work } from './work.js'
 
 /** On a phone Return is a new line and the button sends: iOS holds Shift by itself where a sentence starts, so Return would do either. */
@@ -96,7 +96,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   const { running, waits } = atWork(chat, sending)
   const why = live ? whyStopped(chat, sending, name) : undefined
   // A page that may be behind says nothing of what runs now.
-  const working = live && (waits || !!running)
+  const working = live && isAtWork({ running, waits })
   const onIt = `${name} is on it`
   const doing = running?.now ? `${name}: ${running.now}` : onIt
   // What arrives just now, after the chat is drawn, fades in: not what it was opened with, nor what was sent while the reader was away.

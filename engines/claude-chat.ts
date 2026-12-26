@@ -145,12 +145,13 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
     if ((line.type !== 'assistant' && line.type !== 'user') || !Array.isArray(line.message?.content)) continue
     const blocks = line.message.content as Block[]
     work.line(at)
-    delete out.stopped
-    if (line.type === 'assistant' && line.isApiErrorMessage) {
-      work.end()
-      // The log's only word that a turn is over with no answer to show for it.
-      if (line.timestamp) out.stopped = { at: line.timestamp, error: { words: errorWords(textOf(blocks.filter(b => b?.type === 'text'))) } }
+    const failed = line.type === 'assistant' && line.isApiErrorMessage
+    // Why this chat's last turn ended: another chat's turn, in the same log, neither sets nor clears it.
+    if (work.here()) {
+      delete out.stopped
+      if (failed && line.timestamp) out.stopped = { at: line.timestamp, error: { words: errorWords(textOf(blocks.filter(b => b?.type === 'text'))) } }
     }
+    if (failed) work.end()
     if (line.type === 'assistant' && !line.isApiErrorMessage && endsTurn(line.message.stop_reason, blocks.filter(b => b?.type === 'tool_use').length)) {
       ended = true
       work.end()

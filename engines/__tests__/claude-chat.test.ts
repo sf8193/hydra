@@ -123,3 +123,11 @@ it('a turn that ends on an API error says it stopped, until the session goes on'
   expect(read(said('You\'ve hit your session limit · resets 3pm', true)).stopped).toEqual({ at: AT, error: { words: 'You\'ve hit your session limit · resets 3pm' } })
   expect(read(said('API Error', true), said('Back.')).stopped).toBeUndefined()
 })
+
+// Guards: main's chat quoting the error of a turn that was for another chat.
+it('an API error belongs to the chat whose turn it ended', () => {
+  const asked = (chat: string) => JSON.stringify({ type: 'user', uuid: chat, timestamp: AT, isMeta: true, origin, message: { content: tag(operator, 'hi').replace('chat_id="9"', `chat_id="${chat}"`) } })
+  const failed = JSON.stringify({ type: 'assistant', uuid: 'e', timestamp: AT, isApiErrorMessage: true, message: { content: [{ type: 'text', text: 'API Error' }] } })
+  expect(read(asked('other'), failed).stopped).toBeUndefined()
+  expect(read(asked('9'), failed).stopped).toBeDefined()
+})
