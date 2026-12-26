@@ -3,7 +3,7 @@
 const SIZE = 64
 
 export function tabIcon(dot: boolean): void {
-  // Safari reads a page's icon once, as it loads, so a dot drawn later never shows there; and a pinned tab has been seen to lose its
+  // WebKit reads a page's icon once, as it loads (startIconLoading), so a dot drawn later never shows; and a pinned tab has been seen to lose its
   // icon for a letter. Its link is left as the page came.
   if (navigator.vendor.startsWith('Apple')) return
   // The page's own HTML names it (build.ts).
