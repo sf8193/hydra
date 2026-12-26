@@ -26,7 +26,6 @@
 @media(max-width:800px){.app .tx .cardhead .copy{width:44px;height:44px}}
 
 /* Closer within a turn, wider where it passes from the operator to the sessions and back. */
-.app .msgs{gap:14px}
 .msgs>.m.mine+:not(.mine),.msgs>:not(.mine)+.m.mine{margin-top:14px}
 /* The copy button sits in that gap, and takes no tap while unseen. */
 @media(min-width:801px){.app .copy{height:18px;pointer-events:none}.app .m:hover>.copy,.app .copy:focus-visible,.app .tx .cardhead .copy{pointer-events:auto}}
@@ -45,5 +44,5 @@
 /* The step under way and Interrupt read as one row. */
 .doing{display:flex;align-items:center;gap:12px;padding:0 28px 8px;min-width:0}
 .doing:has(>.vh:only-child){padding:0}
-.doing>.waits{flex:1;min-width:0}.doing>.interrupt{padding:0;margin-left:auto;flex:none}
+.doing>.waits{flex:1;min-width:0}
 @media(max-width:800px){.doing{padding-inline:16px}}

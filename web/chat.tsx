@@ -2,6 +2,7 @@
 
 import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { nowMs } from '../shared/clock.js'
 import { Go, wordsFor } from './act.js'
 import { Attach, dragsFiles, Files, HeldFiles, pasted, useHeld } from './files.js'
 import { elsewhere, NO_REFS, type ChatRefs } from './chatrefs.js'
@@ -16,6 +17,8 @@ const touch = () => matchMedia('(pointer: coarse)').matches
 
 /** How far from the end still counts as reading the end. */
 export const AT_END_PX = 40
+/** How lately a message must have been sent to fade in: one read after a time away, or after the connection dropped, is older. */
+const FRESH_MS = 10_000
 
 /** Parsed once per text and what it can link to, not on every keystroke in the box below. */
 function Text({ text, refs = NO_REFS }: { text: string; refs?: ChatRefs }) {
@@ -25,8 +28,7 @@ function Text({ text, refs = NO_REFS }: { text: string; refs?: ChatRefs }) {
 /** The first line's plain words, for a folded message. */
 const gist = (text: string) => text.trim().split('\n')[0]!.replace(/[*_`#>]/g, '')
 
-/** `toggled`: opening a folded one changes where the end of the chat is. */
-/** `fresh`: it came while the chat was on screen, so it fades in. */
+/** `toggled`: opening a folded one changes where the end of the chat is. `fresh`: it has just come, so it fades in. */
 function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry; toggled: () => void; refs: ChatRefs; fresh: boolean }) {
   const came = fresh ? ' fresh' : ''
   if ('notice' in e) return <div class={`m quiet${came}`}><Text text={e.text} refs={refs} /></div>
@@ -79,11 +81,14 @@ export function ChatView({ interrupt, refs = NO_REFS, solo, covered, name, threa
   const waits = !chat?.ended && !sending.some(o => o.state === 'failed' || o.state === 'unsure') && (sending.length > 0 || (!!newest && 'from' in newest && newest.from.who === 'operator'))
   /** The stretch under way, when the log says there is one. Its time is the whole stretch's, so it is not put beside one step. */
   const running = chat?.activity.findLast(a => a.running)
-  // What arrives after the chat is drawn fades in: not what it was opened with, nor history read later, nor the operator's own words,
-  // which were on screen already as they were sent.
+  const onIt = `${name} is on it`
+  // Past the steps the server lists (`more`), the last one listed is not the one under way.
+  const doing = running?.did.length && !running.more ? `${name}: ${running.did.at(-1)}` : onIt
+  // What arrives just now, after the chat is drawn, fades in: not what it was opened with, nor what was sent while the reader was away,
+  // nor the operator's own words, which were on screen already as they were sent.
   const newestSeen = useRef<string | undefined>(undefined)
   const fresh = useRef(new Set<string>())
-  if (newestSeen.current !== undefined) for (const e of entries) if (e.at > newestSeen.current && !('from' in e && e.from.who === 'operator')) fresh.current.add(e.id)
+  if (newestSeen.current !== undefined) for (const e of entries) if (e.at > newestSeen.current && nowMs() - Date.parse(e.at) < FRESH_MS && !('from' in e && e.from.who === 'operator')) fresh.current.add(e.id)
   if (chat?.loaded) newestSeen.current = entries.at(-1)?.at ?? ''
   const log = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
@@ -140,7 +145,7 @@ export function ChatView({ interrupt, refs = NO_REFS, solo, covered, name, threa
       // A picture's width is known only once it loads, and what stood beside it can then move below.
       onLoadCapture={() => { if (log.current && atEnd.current) toEnd() }}
       // A fold that opens smoothly has its height only now.
-      onTransitionEnd={() => log.current && here(log.current)}
+      onTransitionEnd={e => { if (e.propertyName === 'height' && log.current) here(log.current) }}
       onScroll={e => {
         const el = e.currentTarget
         const reflowed = sizeOf(el) !== size.current
@@ -166,9 +171,9 @@ export function ChatView({ interrupt, refs = NO_REFS, solo, covered, name, threa
     {chat?.ended && <p class="else sm mute" role="status">This session has ended. Writing here brings it back, which can take a minute.</p>}
     {/* What the session is doing now, and the way to stop it, over the box. */}
     <div class="doing">
-      {(waits || running) && <div class="m mute waits"><i class="live" data-s="working" /><span class="step">{running?.did.length ? `${name}: ${running.did.at(-1)}` : `${name} is on it`}</span></div>}
+      {(waits || running) && <div class="m mute waits"><i class="live" data-s="working" /><span class="step">{doing}</span></div>}
       {/* A screen reader hears that work began, not each step and second of it. */}
-      <span class="vh" role="status">{waits || running ? `${name} is on it` : ''}</span>
+      <span class="vh" role="status">{waits || running ? onIt : ''}</span>
       {interrupt}
     </div>
     {question}
