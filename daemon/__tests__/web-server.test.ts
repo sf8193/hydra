@@ -1,7 +1,7 @@
 // The server behind the web page, over real HTTP on a free port.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { executeTool } from '../../app/bridge-dispatch.js'
 import { replyAuthor } from '../../app/party.js'
 import { chatOf } from '../../app/web-chat.js'
@@ -14,13 +14,14 @@ import { onYouOf } from '../../shared/home-board.js'
 import { mainTmux } from '../../sessions/main.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 import { WebGateway } from '../../gateways/web.js'
-import { DEFAULT_SESSION_CHANNEL, gateway } from '../../infra/config.js'
+import { DEFAULT_SESSION_CHANNEL, gateway, STATE_DIR } from '../../infra/config.js'
 import { projectsRoot } from '../../infra/usage.js'
 import { emit } from '../../infra/event-bus.js'
 import * as access from '../../sessions/access.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
 import type { ChatMessage } from '../../shared/chat-entry.js'
+import { progressDayFile } from '../../shared/progress-log.js'
 import type { PageEvent } from '../../shared/web-api.js'
 
 const thread = 'web-00000000-0000-4000-8000-000000000001'
@@ -456,4 +457,21 @@ test('offers a button only where one does something', () => {
   const row = (state: string) => ({ status: { state, actionable: true, url: '' } })
   const board = withRealButtons({ sessions: [{ ...row('blocked'), children: [row('plan_mode')] }] } as never)
   expect([board.sessions[0]!.status.actionable, board.sessions[0]!.children![0]!.status.actionable]).toEqual([false, true])
+})
+
+// Guards: an answer missing from Decisions until the agent writes it to its log, which a turn under way can hold up for minutes.
+test('Decisions shows an answer the page sent before any log holds it', async () => {
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+  web.onMessage(async () => {})
+  const server = startWebServer(web.page, 0, '', { ...liveDeps, takes: () => true, isThreadId: () => true, revive: async () => undefined })
+  stops.push(server.stop)
+  const base = `http://127.0.0.1:${server.port}`, theirs = 'web-00000000-0000-4000-8000-0000000000d1'
+  const { id } = await (await fetch(`${base}/api/chats/${theirs}/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: 'k', text: 'Use B' }) })).json() as { id: string }
+  const file = progressDayFile(STATE_DIR, Date.now())
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, `${JSON.stringify({ ts: new Date().toISOString(), session: 'otter', session_id: 's1', thread_id: theirs, key: 'otter', turn: true, answered: true, asks: ['A or B?'], message: id })}\n`)
+  try {
+    const { calls } = await (await fetch(`${base}/api/decisions`)).json() as { calls: { question: string; answer: string }[] }
+    expect(calls.map(c => [c.question, c.answer])).toEqual([['A or B?', 'Use B']])
+  } finally { rmSync(file) }
 })

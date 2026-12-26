@@ -93,7 +93,8 @@ export const liveDeps = {
       .map(s => ({ name: s.name, emoji: emojiOfName(s.name), description: s.description, thread: s.thread_id, endedAt: s.ended_at })),
   }),
   act: actOn,
-  decisions: () => decisionsOf(thread => chatOf(thread, sessionsOf(thread), resolveEngine).messages),
+  /** `chat`: the whole one the page shows, so an answer no log holds yet is found. */
+  decisions: (chat: (thread: string) => ChatResponse) => decisionsOf(thread => chat(thread).messages),
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
   chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => {
     const read = withRunPosts(chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending), runPosts(thread))
@@ -247,6 +248,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const pendingIn = (thread: string) => posted.get(thread) ?? posted.set(thread, new Map()).get(thread)!
   /** The page's key for each message it sent, by the message's id. */
   const keys = new Map<string, string>()
+  /** The one way a chat is put together: for the page, a session's `fetch_messages` and Decisions. */
   const chatIn = (thread: string): ChatResponse => { const read = deps.chat(thread, pendingIn(thread)); return { ...read, messages: named(thread, read.messages) } }
   page.setChatReader(chatIn)
   const spawns = new Map<string, ReturnType<typeof deps.spawn>>()
@@ -309,7 +311,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /api/fleet') return Response.json(fleetNow())
     if (route === 'GET /api/since') { const q = new URL(req.url).searchParams; return Response.json(changesSince(Number(q.get('from') || NaN))) }
     if (route === 'GET /api/ended') return Response.json(deps.ended(new URL(req.url).searchParams.get('q') ?? ''))
-    if (route === 'GET /api/decisions') return Response.json(await deps.decisions())
+    if (route === 'GET /api/decisions') return Response.json(await deps.decisions(chatIn))
     const fix = /^POST \/api\/sessions\/([^/]+)\/fix$/.exec(route)
     if (fix) {
       const body = await fields(req, 'shown')
