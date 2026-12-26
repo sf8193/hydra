@@ -103,7 +103,7 @@ More: [several computers in one app](../README.md#several-hydras-in-one-app), [h
 
 A `.html`, `.md`, `.svg` or `.mmd` file a session sends shows in the panel beside the chat. On a wide window it opens by itself, until you shut it in that chat; elsewhere the eye in the header, or a tap on the file, opens it.
 
-A page is shut off from hydra and the network, and its scripts are off. **Run them** turns them on until you leave that version of the page. A running page still can't read hydra, but it can send out what it holds and what you type into it, and a script that never ends can freeze the app on an iPhone until you close it.
+A page is shut off from hydra and the network, and its scripts are off. **Run them** turns them on until you leave that version of the page (Safari 16.4 or later). A running page still can't read hydra, but it can send out what it holds and what you type into it, and a script that never ends can freeze the app on an iPhone until you close it.
 
 ## Who can reach it
 

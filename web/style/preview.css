@@ -1,6 +1,6 @@
 /* Preview: a view of the panel. */
 .pv{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column}
-/* Wide, where the chat can spare it; the chat keeps 560px. */
+/* Wide, where the chat can spare it: the chat keeps 560px as long as Preview has its least. */
 @media(min-width:801px){.cols:not(.sized)>.work:has(>.pv){flex:0 0 clamp(300px,calc(100% - 560px),740px)}.sized>.work:has(>.pv){flex-basis:clamp(300px,var(--_work),calc(100% - 560px))}}
 .pvh{display:flex;align-items:center;gap:2px;flex:none;padding:6px 10px 6px 12px}.pvh>:first-child{flex:1;min-width:0}
 .app .pvh select{height:44px;border:0;background:none;font:inherit;font-weight:var(--weight-strong);color:var(--text);text-overflow:ellipsis;border-radius:calc(var(--radius)*.85);cursor:pointer}.app .pvh select:hover{background:var(--surface-sunken)}.app .pvh select:focus-visible{outline:2px solid var(--focus)}

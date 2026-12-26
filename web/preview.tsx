@@ -62,7 +62,7 @@ export function usePreview(thread: string, entries: readonly Entry[], row: RefOb
     /** A file came that has not been looked at. */
     fresh: !!newest && kept[thread]?.seen !== newest.key,
     /** Shut, or left for another view: in this chat it opens by itself no more. */
-    leave: () => { if (on === thread) { note({ shut: true }); setOn(undefined) } },
+    leave: () => { if (on === thread) { note({ shut: true }); setOn(undefined); setPicked(undefined) } },
     /** A message's file, as tapped in the chat. */
     showFile: (message: string, index: number) => { const f = all.find(f => f.message === message && f.index === index); if (f) { choose(f); show() } },
   }
@@ -72,8 +72,9 @@ const FULL = icon('M3 7V3h4M11 3h4v4M15 11v4h-4M7 15H3v-4'), SAVE = icon('M9 3v8
 
 export function Preview({ thread, preview: { files, shown, choose } }: { thread: string; preview: ReturnType<typeof usePreview> }) {
   const [full, setFull] = useState(false)
-  /** The version whose scripts were asked for: that ends with this, and with the next version. */
+  /** The version whose scripts were asked for, until another is shown. */
   const [ran, setRan] = useState<string>()
+  useLayoutEffect(() => setRan(undefined), [shown?.key])
   const box = useRef<HTMLDialogElement>(null), hydra = useHydra()
   useLayoutEffect(() => { if (full) box.current!.showModal() }, [full])
   if (!shown) return null

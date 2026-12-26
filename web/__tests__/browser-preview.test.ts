@@ -141,6 +141,52 @@ describeBrowser('Preview in a browser', (h) => {
     await width(1100)
   }, 20_000)
 
+  // Guards: a page's scripts running again as it is picked again, the mark for a new file opening an old one, a Preview shut on a narrow
+  // window back on a wide one, and the chat sliding in from where it stood before the window was resized.
+  test('forgets what was run and picked as it is left, and where the chat stood as the window is resized', async () => {
+    const pick = (name: string) => js(`(() => { const s = document.querySelector('.pvh select'); s.value = [...s.options].find(o => o.textContent.startsWith('${name}')).value; s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    await width(1920)
+    await send('b.md', 'b', 'web-maple')
+    await send('a.html', '<script>1</script>', 'web-maple')
+    await fresh('#/s/web-maple')
+    await until(`${shown} === 'a.html' && !!document.querySelector('.pvn button')`)
+    await click('.pvn button', 'Run them')
+    await until(`document.querySelector('.pv iframe').getAttribute('sandbox') === 'allow-scripts'`)
+    await pick('b.md')
+    await until(`!!document.querySelector('.pvw')`)
+    await pick('a.html')
+    await until(`!!document.querySelector('.pvn button')`)
+    expect(await js(`document.querySelector('.pv iframe').getAttribute('sandbox')`)).toBe('')
+    await click('.pvbtn')
+    await until(`!document.querySelector('.pv')`)
+    await send('c.md', 'c', 'web-maple')
+    await until(`!!document.querySelector('.pvbtn .newmark')`)
+    await click('.pvbtn')
+    await until(`${shown} === 'c.md' && !document.querySelector('.pvbtn .newmark')`)
+    // Below 800 the panel lies over the chat.
+    await width(700)
+    await until(`!document.querySelector('.work')`)
+    await click('.ico.flip')
+    await until(`!!document.querySelector('.work')`)
+    if (!await js(`!!document.querySelector('.pv')`)) await click('.ptabs button', 'Preview')
+    await until(`!!document.querySelector('.pv')`)
+    await click('.ico.flip')
+    await until(`!document.querySelector('.work')`)
+    await width(1400)
+    await until(`!!document.querySelector('.ptabs')`)
+    expect(await js(`!!document.querySelector('.pv')`)).toBe(false)
+    await click('.ico.flip')
+    // The glide of shutting it ends first.
+    await until(`!document.querySelector('.work') && !document.getAnimations().some(a => a.effect.target.matches('.msgs, .dock'))`)
+    await width(2560)
+    await until(`innerWidth === 2560 && document.querySelector('.cols').clientWidth === 2560 - document.querySelector('.side').offsetWidth`)
+    // Two frames, for the watcher to hear of it.
+    await js(`new Promise(d => requestAnimationFrame(() => requestAnimationFrame(d)))`)
+    expect(await js(`document.querySelector('.ico.flip').click(), new Promise(d => requestAnimationFrame(() => d(document.getAnimations().filter(a => a.effect.target.matches('.msgs, .dock')).length)))`)).toBe(0)
+    await until(`!!document.querySelector('.work')`)
+    await width(1100)
+  }, 20_000)
+
   // Guards: Preview taking the terminal from under someone typing in it.
   test('only marks a new file while the terminal is typed in', async () => {
     await width(1920)

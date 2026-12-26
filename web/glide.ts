@@ -15,9 +15,9 @@ export function useGlide(row: RefObject<HTMLElement | null>, thread: string, bes
     const by = was?.thread === thread ? was.left - last.current!.left : 0
     if (by && !matchMedia('(prefers-reduced-motion: reduce)').matches)
       for (const part of [words, words.parentElement!.querySelector('.dock')!]) part.animate([{ transform: `translateX(${by}px)` }, { transform: 'none' }], { duration: GLIDE_MS, easing: 'ease-out' })
-    // A resize moves it too: the next glide starts from there.
+    // A resize moves it too: the next glide starts from there. The padding alone can take all of it, so the box with it is watched.
     const sized = new ResizeObserver(stand)
-    sized.observe(words)
+    sized.observe(words, { box: 'border-box' })
     return () => sized.disconnect()
   }, [thread, beside])
 }

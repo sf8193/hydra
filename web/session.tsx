@@ -131,7 +131,7 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
   const preview = usePreview(thread, chat?.entries ?? [], cols, panel.covers ? { open: panel.open, show: panel.show } : undefined)
   // Beside the chat, Preview opens the panel over the choice to keep it shut, which stands for every other chat.
   const beside = panel.open || preview.open, sizes = preview.open ? panel.preview : panel
-  const shut = () => { if (!panel.covers) preview.leave(); if (panel.open) panel.toggle() }
+  const shut = () => { preview.leave(); if (panel.open) panel.toggle() }
   useGlide(cols, thread, beside ? preview.open ? 'preview' : panel.view : '')
   return <OpenPreview.Provider value={preview.showFile}><div class={beside ? 'sess paneled' : 'sess'}>
     <SessionHeader key={ofSession} place={place} name={name} emoji={main ? MAIN_EMOJI : row?.s.emoji} title={row?.s.description ?? gone?.description ?? name} cur={row} kin={row ? kinOf(board!, row) : []}
@@ -149,7 +149,8 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
         </>}
         draft={draft} setDraft={setDraft} send={(text, files) => send(text, { asks: asks.length ? needs.flatMap(w => w.answers) : undefined, files })} retry={outbox.retry} dismiss={outbox.dismiss} />
       {beside && !panel.covers && <Divider key={String(preview.open)} width={sizes.width} setWidth={sizes.setWidth} chatMin={preview.open ? CHAT_BESIDE_PREVIEW_PX : undefined} close={shut} />}
-      {beside && <Panel key={ofSession} phone={panel.covers} thread={thread} name={name} mark={row?.mark} view={panel.view} setView={view => { preview.leave(); panel.setView(view); panel.show() }}
+      {beside && <Panel key={ofSession} phone={panel.covers} thread={thread} name={name} mark={row?.mark} view={panel.view} // Asks for the panel, as its own button does, so it stays open in the next chat too.
+        setView={view => { preview.leave(); panel.setView(view); panel.show() }}
         preview={preview.files.length ? { on: preview.open, fresh: preview.fresh, pick: preview.show, body: <Preview key={thread} thread={thread} preview={preview} /> } : undefined}
         board={data} kids={row ? board!.kidsOf(row) : []} open={open} handOff={command && (() => command('handoff'))} />}
     </div>
