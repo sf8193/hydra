@@ -170,8 +170,9 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     const before = await js(names) as string[]
     const star = '[aria-label="Star pixel: keep at the top"]'
     await click(star)
-    await until(`${names}[0] === 'pixel'`)
-    expect(await js(`[location.hash, document.activeElement.getAttribute('aria-pressed')]`)).toEqual(['#/home', 'true'])
+    // frame.tsx returns focus to the moved star in a setTimeout after starred.toggle().
+    await until(`${names}[0] === 'pixel' && document.activeElement?.getAttribute('aria-pressed') === 'true'`)
+    expect(await js('location.hash')).toBe('#/home')
     await click(star)
     await until(`${names}[0] !== 'pixel'`)
     expect(await js(names)).toEqual(before)
