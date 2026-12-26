@@ -607,6 +607,24 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(thrown).toEqual([])
   }, 30_000)
 
+  // Guards: the click that takes focus also selecting text, and text that can no longer be selected to copy.
+  test('selects nothing with the first press, and selects by dragging after', async () => {
+    await terminal('otter')
+    await js(`document.activeElement.blur(); getSelection().removeAllRanges()`)
+    const drag = async () => {
+      const [x, y] = await js(`(r => [r.x + 30, r.y + 22])(document.querySelector('.term pre').getBoundingClientRect())`)
+      const mouse = (type: string, dx: number) => cdp('Input.dispatchMouseEvent', { type, x: x + dx, y, button: 'left', buttons: 1, clickCount: 1 })
+      await mouse('mousePressed', 0)
+      await mouse('mouseMoved', 120)
+      await mouse('mouseReleased', 120)
+      return js(`String(getSelection())`)
+    }
+    expect(await drag()).toBe('')
+    expect(await js(focused)).toBe(true)
+    await Bun.sleep(600)   // not a double click
+    expect(await drag()).not.toBe('')
+  }, 20_000)
+
   // Guards: half a word going in after its first half was refused, with nothing left on screen to say so.
   test('stops at a failure and says so until a key goes in', async () => {
     await terminal('otter')
