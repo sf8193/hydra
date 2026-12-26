@@ -54,7 +54,7 @@ export function finishLoad(chat: Chat, { messages, notices, activity, ended, str
  * seconds before a session's first words. Both end once the engine says it stopped after them: a turn can die with no answer.
  */
 export function atWork(chat: Chat | undefined, sending: Outgoing[]): { running?: Activity; waits: boolean } {
-  const newest = chat?.entries.at(-1)
+  const newest = lastSaid(chat?.entries ?? [])
   const asked = !!newest && 'from' in newest && newest.from.who === 'operator' ? newest.at : undefined
   const over = (at: string) => !!chat?.stopped && Date.parse(chat.stopped.at) >= Date.parse(at)
   const running = chat?.activity.findLast(a => a.running && !over(a.to))
@@ -69,7 +69,7 @@ export const isAtWork = ({ running, waits }: ReturnType<typeof atWork>): boolean
 export function whyStopped(chat: Chat | undefined, sending: Outgoing[], name: string): string | undefined {
   if (!chat?.stopped?.error || chat.ended || sending.some(o => o.state !== 'failed' && o.state !== 'unsure')) return undefined
   const { error, errorAt = chat.stopped.at } = chat.stopped
-  const said = chat.entries.filter(e => 'from' in e)
+  const said = chat.entries.filter(e => 'from' in e).filter(e => !('command' in e && e.command))
   const newer = (e: Entry) => Date.parse(e.at) > Date.parse(errorAt)
   const asked = said.findLastIndex(e => e.from.who === 'operator')
   if (said.some(e => (e.from.who === 'operator' || e.from.who === 'session') && newer(e))) return undefined
@@ -91,11 +91,19 @@ export function timeline(entries: Entry[], activity: Activity[]): (Entry | Activ
   return [...out, ...activity.slice(next)]
 }
 
-/** The outbox after a read: a message carrying a send's key is that send, arrived. */
-export const settle = (outbox: Outgoing[], messages: (ChatMessage & { key?: string })[]): Outgoing[] => outbox.map(o => {
+/**
+ * The outbox after a read: a message carrying a send's key is that send, arrived. `sent`: the sends of this chat marked sent before the
+ * read began. Hydra holds what was sent, so a message among them that the read does not have is gone (a command, after a restart).
+ */
+export const settle = (outbox: Outgoing[], messages: (ChatMessage & { key?: string })[], sent?: ReadonlySet<string>): Outgoing[] => outbox.flatMap((o): Outgoing[] => {
   const held = messages.find(m => m.key === o.key)
-  return held ? { ...o, state: 'sent', id: held.id } : o
+  if (held) return [{ ...o, state: 'sent', id: held.id }]
+  // By id: after a restart hydra no longer knows which key a message in a log had.
+  return !o.act && sent?.has(o.key) && !messages.some(m => m.id === o.id) ? [] : [o]
 })
+
+/** The newest entry that can be waiting for a session: hydra answers a command itself. */
+export const lastSaid = (entries: Entry[]): Entry | undefined => entries.findLast(e => !('command' in e && e.command))
 
 /** The sends the chat does not show yet. */
 export const unshown = (outbox: Outgoing[], thread: string, entries: Entry[]): Outgoing[] =>

@@ -243,7 +243,7 @@ export type PageLink = {
   /** The operator's user id. */
   operator(): string
   /** The operator writes `text` in `thread`: it goes the way any inbound message does. Returns its id. `key` goes out on the event; `files` are waiting ones, by id (infra/web-files.ts). */
-  post(thread: string, text: string, key: string, files?: readonly string[]): string
+  post(thread: string, text: string, key: string, files?: readonly string[], command?: true): string
   /** The server hands over how it puts a chat together, so the gateway's history reads answer with the chat the page shows. */
   setChatReader(chat: (thread: string) => ChatResponse): void
   /** The board changed in a way only the page reads: it asks for it again. */

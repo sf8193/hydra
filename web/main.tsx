@@ -87,7 +87,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const place = hydra.home ? '' : `${hydra.name} · `
   const thread = 'thread' in route ? route.thread : undefined
   const outbox = useOutbox(hydra, id => live.reread(id))
-  const live = useLive(hydra, shown, thread, outbox.heard)
+  const live = useLive(hydra, shown, thread, outbox.heard, outbox.sentIn)
   const { data, board, fresh, lost, asOf, loadBoard } = live
   const send = (to: string, text: string, about: Omit<Parameters<typeof outbox.send>[2], 'session'>) => outbox.send(to, text, { ...about, session: board?.writtenTo(to) })
   const restart = useRestarts(hydra, board)
