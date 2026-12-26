@@ -1,24 +1,25 @@
 // What Fleet and "Since you left" say, and how the progress log becomes it. Pure.
 
+import type { CheckStatusType } from './board-links.js'
 import type { ProgressEntry } from './progress-log.js'
 
 /** A session's turn, as it declared it: its own, the operator's, or someone else's. */
 export type Turn = 'working' | 'you' | 'others'
 export type Segment = { state: Turn; from: number; to: number }   // ms
-export type Lane = { name: string; thread: string; segments: Segment[]; waitedMs: number }
+export type Lane = { name: string; sessionId: string; thread: string; segments: Segment[]; waitedMs: number }
 
 /** GET /api/fleet */
 export type FleetResponse = {
   /** The day drawn, ms: from the hour of its first declared turn to now. */
   from: number; to: number
   lanes: (Lane & { emoji: string })[]
-  prs: { number: number; repo: string; title?: string; url: string; check: string }[]
+  prs: { number: number; repo: string; title?: string; url: string; check: CheckStatusType }[]
   /** `resets`: an ISO time, or the terminal footer's own words. Absent when hydra was not told. */
   limits: { label: string; percent: number; resets?: string; at: number }[]
   coming: { name: string; at: number }[]
 }
 
-/** GET /api/since?from=&to= (ms): the sessions whose turn or next step changed then, newest first, in their own words. */
+/** GET /api/since?from= (ms): the sessions that changed or ended since, newest first, in their own words; `text` is empty where one has none. */
 export type SinceResponse = { changes: { name: string; thread: string; text: string; at: number }[]; more: number }
 
 const HOUR = 3_600_000
@@ -31,7 +32,12 @@ const LEAST_MS = 60_000
  */
 export function lanesOf(entries: readonly ProgressEntry[], start: number, now: number, until: (e: ProgressEntry) => number | 'unknown' | undefined): { from: number; lanes: Lane[] } {
   const bySession = new Map<string, ProgressEntry[]>()
-  for (const e of entries) if (e.turn) bySession.set(e.session_id, [...bySession.get(e.session_id) ?? [], e])
+  for (const e of entries) {
+    if (!e.turn) continue
+    const list = bySession.get(e.session_id)
+    if (list) list.push(e)
+    else bySession.set(e.session_id, [e])
+  }
   const lanes = [...bySession.values()].flatMap(list => {
     const lines = list.map(e => ({ e, at: Date.parse(e.ts) })).filter(l => l.at <= now).sort((a, b) => a.at - b.at)
     const last = lines.at(-1)
@@ -56,7 +62,7 @@ export function lanesOf(entries: readonly ProgressEntry[], start: number, now: n
     close(end)
     if (segments.reduce((n, s) => n + s.to - s.from, 0) < LEAST_MS) return []
     const waitedMs = segments.reduce((n, s) => n + (s.state === 'you' ? s.to - s.from : 0), 0)
-    return [{ name: last.e.session, thread: last.e.thread_id, segments, waitedMs }]
+    return [{ name: last.e.session, sessionId: last.e.session_id, thread: last.e.thread_id, segments, waitedMs }]
   }).sort((a, b) => b.waitedMs - a.waitedMs || a.segments[0]!.from - b.segments[0]!.from)
   const first = Math.min(...lanes.map(l => l.segments[0]!.from))
   const hour = new Date(first)

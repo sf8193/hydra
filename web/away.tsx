@@ -39,7 +39,7 @@ export function SinceYouLeft() {
     if (from === undefined) return
     let live = true
     // A read that fails shows nothing and is asked again at the next visit: the stretch is kept until "Got it".
-    call<SinceResponse>(`/api/since?from=${from}&to=${to}`).then(r => { if (live) setGot(r) }, () => {})
+    call<SinceResponse>(`/api/since?from=${from}`).then(r => { if (live) setGot(r) }, () => {})
     return () => { live = false }
   }, [from, to])
   if (from === undefined || !got?.changes.length) return null
@@ -48,7 +48,7 @@ export function SinceYouLeft() {
     <div>
       <h2>Since you left, {ago(new Date(from).toISOString())} ago</h2>
       <ul>
-        {got.changes.map(c => <li key={c.name}><button onClick={() => { location.hash = `/s/${encodeURIComponent(c.thread)}` }}>{c.name}</button> {c.text}</li>)}
+        {got.changes.map(c => <li key={`${c.thread} ${c.name}`}><button onClick={() => { location.hash = `/s/${encodeURIComponent(c.thread)}` }}>{c.name}</button> {c.text}</li>)}
       </ul>
       {got.more > 0 && <p class="mute sm">{got.more} more changed.</p>}
     </div>

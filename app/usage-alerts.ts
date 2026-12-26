@@ -144,7 +144,9 @@ export function reportUsage(r: UsageReading): void {
 /** Each window's latest reading, Claude's own figure before the pane's. None for a window that has reset since it was read. */
 export function currentUsage(): { label: string; percent: number; resets?: string; at: number }[] {
   return (Object.keys(LABELS) as UsageKind[]).flatMap(kind => {
-    const r = last.get(`claude:${kind}`) ?? last.get(`pane:${kind}`)
+    const claude = last.get(`claude:${kind}`), pane = last.get(`pane:${kind}`)
+    // As for the alerts: Claude's figure decides while it is fresh, then whichever was read last.
+    const r = claude && (!pane || io.now() - claude.at < CLAUDE_FRESH_MS || claude.at >= pane.at) ? claude : pane
     // The pane's reset time is words, which parse to NaN and pass.
     if (!r || Date.parse(r.resetsAt ?? '') <= io.now()) return []
     return [{ label: LABELS[kind], percent: r.percentUsed, ...(r.resetsAt && { resets: r.resetsAt }), at: r.at }]

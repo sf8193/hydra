@@ -70,7 +70,7 @@ export async function startFake(port: number) {
     const lane = (name: string, ...parts: [Turn | null, number][]) => {
       let at = from
       const segments = parts.flatMap(([state, hours]) => { const s = at; at += hours * HOUR; return state ? [{ state, from: s, to: at }] : [] })
-      return { name, emoji: '🦦', thread: `web-${name}`, segments, waitedMs: segments.reduce((n, s) => n + (s.state === 'you' ? s.to - s.from : 0), 0) }
+      return { name, sessionId: name, emoji: '🦦', thread: `web-${name}`, segments, waitedMs: segments.reduce((n, s) => n + (s.state === 'you' ? s.to - s.from : 0), 0) }
     }
     return {
       from, to,
