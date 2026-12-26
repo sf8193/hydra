@@ -30,7 +30,7 @@ export function Finder({ every, rowless, search, current, threadOf, openThread, 
     const thread = threadOf(id)
     return thread ? [{ key: id, thread, emoji, name, what, need, go: () => openThread(thread) }] : []
   }
-  const rows = (list: Row[]) => list.flatMap(r => item(r.s.sessionId, r.s.emoji, r.s.name, r.s.description, !!r.need))
+  const rows = (list: Row[]) => list.flatMap(r => item(r.s.sessionId, r.s.emoji, r.s.name, r.s.description, !!r.need && !r.later))
   const lost = found.rowless.flatMap(w => item(w.id, '', w.name, w.work, true))
   // Those that need the operator first, each group in Home's order.
   const live = [...rows(found.rows), ...lost].sort((a, b) => Number(b.need) - Number(a.need))
@@ -40,7 +40,7 @@ export function Finder({ every, rowless, search, current, threadOf, openThread, 
 
   /** The next in Home's order after the chat on screen, round and round. */
   const next = () => {
-    const owed = [...rows(every.filter(r => r.need)), ...rowless.flatMap(w => item(w.id, '', w.name, w.work, true))]
+    const owed = [...rows(every.filter(r => r.need && !r.later)), ...rowless.flatMap(w => item(w.id, '', w.name, w.work, true))]
     // By chat, once each: guests share their host's.
     const chats = [...new Set(owed.map(i => i.thread))]
     const to = chats[(chats.indexOf(current!) + 1) % chats.length]

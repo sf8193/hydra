@@ -4,6 +4,7 @@ import type { ComponentChildren, Ref } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { ago } from './age.js'
 import { PrStates } from './links.js'
+import { clock, morning, Muted } from './quiet.js'
 import type { Row } from './tree.js'
 
 export const MAIN_EMOJI = '🐉'
@@ -47,7 +48,7 @@ export function Sidebar({ hydras, rows, stars, folded, fold, slim, toggle, curre
     {rows.map(r => <div key={r.s.sessionId} class="srow">
       <button class={current === r.s.sessionId ? 'row on' : 'row'} aria-current={current === r.s.sessionId}
         style={`--_depth:${r.depth}`} title={r.s.name} onClick={() => open(r)}>
-        <span class="em" aria-hidden="true">{r.s.emoji}</span><span class="sid">{r.s.name}</span>
+        <span class="em" aria-hidden="true">{r.s.emoji}</span><span class="sid">{r.s.name}</span>{r.muted !== undefined && <Muted />}
         {stars.has(r.s.sessionId) && <span class="starred" role="img" aria-label="Starred">★</span>}
         <span class="dot end" data-s={r.mark} role="img" aria-label={r.hiddenNeeds ? `${r.status}, ${r.hiddenNeeds} under it need you` : r.status} />
       </button>
@@ -73,7 +74,9 @@ export function Tabs({ current, asks, open }: { current: string | undefined; ask
 }
 
 /** The commands hydra takes as messages in a session's own chat. Stop asks once first. */
-function Menu({ name, command }: { name: string; command: (text: string) => void }) {
+type Mute = { until: number | null | undefined; /** undefined turns alerts on. */ set: (until: number | null | undefined) => void }
+
+function Menu({ name, command, mute }: { name: string; command: (text: string) => void; mute: Mute }) {
   const [state, setState] = useState<'shut' | 'open' | 'stop'>('shut')
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -92,6 +95,10 @@ function Menu({ name, command }: { name: string; command: (text: string) => void
     {state === 'open' && <div>
       <button onClick={() => run('handoff')}>Hand off</button>
       <button onClick={() => run('fork')}>Fork</button>
+      {mute.until === undefined ? <>
+        <button onClick={() => { setState('shut'); mute.set(morning()) }}>Mute alerts until tomorrow</button>
+        <button onClick={() => { setState('shut'); mute.set(null) }}>Mute alerts</button>
+      </> : <button onClick={() => { setState('shut'); mute.set(undefined) }}>Turn alerts on</button>}
       <button onClick={() => setState('stop')}>Stop</button>
     </div>}
     {/* Cancel is where Stop was, so a double click stops nothing. */}
@@ -113,7 +120,7 @@ function For({ since }: { since: number | undefined }) {
   return since === undefined ? null : <span class="mute sm">· {ago(new Date(since).toISOString())}</span>
 }
 
-export function SessionHeader({ place, name, emoji, title, cur, kin, star, others, open, show, questions, panel, command }: {
+export function SessionHeader({ place, name, emoji, title, cur, kin, star, others, open, show, questions, panel, command, mute }: {
   /** Whose session, where the page shows another hydra: two can both have a main. */
   place: string
   name: string; emoji: string | undefined; title: string; cur: Row | undefined
@@ -126,16 +133,18 @@ export function SessionHeader({ place, name, emoji, title, cur, kin, star, other
   panel: { open: boolean; /** It lies over the chat, so its button reads as closing it. */ covers: boolean; toggle: () => void }
   /** Absent where a command would reach no session, or bring an ended one back. */
   command: ((text: string) => void) | undefined
+  mute: Mute
 }) {
   const now = cur?.mark === 'working' && cur.s.progress?.inFlight
   return <header class="bar">
     <MenuButton show={show} asks={others} questions={questions} />
     <div class="ttl">
       {/* A phone hides the line under the title that says who this is, so its emoji leads the title there. */}
-      <h1>{emoji && <span class="htag" aria-hidden="true">{emoji} </span>}{place}{title}</h1>
+      <h1>{emoji && <span class="htag" aria-hidden="true">{emoji} </span>}{mute.until !== undefined && <span class="htag"><Muted /> </span>}{place}{title}</h1>
       <div class="kin sm">
         <span class="mute">{cur ? `${cur.s.emoji} ${name}` : name}</span>
         {cur && <PrStates s={cur.s} />}
+        {mute.until !== undefined && <><span class="mute">Alerts off{mute.until !== null && ` until ${clock(mute.until)}`}</span><button onClick={() => mute.set(undefined)}>Turn on</button></>}
         {kin.map(([label, r]) => <><span class="mute">{label}</span><button onClick={() => open(r)}>{r.s.emoji} {r.s.name}</button></>)}
       </div>
     </div>
@@ -147,7 +156,7 @@ export function SessionHeader({ place, name, emoji, title, cur, kin, star, other
       <button class="ico flip" aria-label={panel.open ? 'Close panel' : 'Open panel'} aria-pressed={panel.open} onClick={panel.toggle}>
         <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d={panel.open && panel.covers ? 'M4.5 4.5l9 9M13.5 4.5l-9 9' : 'M2.5 3.5h13v11h-13zM11 3.5v11'} fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
       </button>
-      {command && <Menu name={name} command={command} />}
+      {command && <Menu name={name} command={command} mute={mute} />}
     </div>
   </header>
 }

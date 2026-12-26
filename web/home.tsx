@@ -11,11 +11,12 @@ import { PrLinks } from './links.js'
 import { useSearch, type Ended } from './search.js'
 import { doing, FILTERS, passes, waitingOf, withParents, type Filter, type Row, type Waiting } from './tree.js'
 import { ago } from './age.js'
+import { clock, Muted } from './quiet.js'
 
 const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }
 
-export function Home({ away, alerts, unsent, rows, every, rowless, unread, open, fold, folded, start, openThread, controls, search, openEnded }: {
+export function Home({ away, alerts, unsent, rows, every, rowless, waiting, unread, open, fold, folded, start, openThread, controls, search, openEnded }: {
   away: ReturnType<typeof useAway>
   alerts: { line?: ComponentChildren; link?: ComponentChildren }
   unsent: ComponentChildren
@@ -24,6 +25,8 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
   every: Row[]
   /** Needs no row holds. */
   rowless: Waiting[]
+  /** What needs the operator now: not what was put off. */
+  waiting: Waiting[]
   openThread: (w: Waiting) => (() => void) | undefined
   /** The answer box and the restart button of a session. */
   controls: (w: Waiting) => ComponentChildren
@@ -45,8 +48,9 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
   /** Not the tree as folded: what was typed or picked can be under a fold. */
   const listed = query || filtered
   const match = new Set(matches)
-  const shown = filtered ? withParents(every, r => match.has(r) && passes(filter, r.mark, !!r.need)) : query ? matches : rows
-  const owedRows = found.filter(w => passes(filter, w.mark, true))
+  const shown = filtered ? withParents(every, r => match.has(r) && passes(filter, r.mark, !!r.need && !r.later)) : query ? matches : rows
+  // A need with no row that was put off is under no filter.
+  const owedRows = filtered ? found.filter(w => waiting.some(x => x.id === w.id) && passes(filter, w.mark, true)) : found
   // An ended session is under no filter.
   const ended = filtered ? [] : endedFound
 
@@ -80,7 +84,9 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
       {shown.map(r => {
         const { s } = r
         const under = r.hiddenNeeds ? `${r.hiddenNeeds} under it need${r.hiddenNeeds === 1 ? 's' : ''} you` : ''
-        const need = [r.need, under].filter(Boolean).join(' · ')
+        const need = [r.need, r.later && `Later, back ${clock(r.later)}`, under].filter(Boolean).join(' · ')
+        /** Unset where nothing waits, or what does is put off: the cell is then quiet. */
+        const tone = need && !r.later ? (r.mark === 'stuck' ? 'stuck' : 'you') : undefined
         return <div class="item" key={s.sessionId} style={`--_depth:${query && !filtered ? 0 : r.depth}`}>
           {!listed && r.guides.map(g => <i class={GUIDE[g.kind]} style={`--_col:${g.col}`} />)}
           <div class="line">
@@ -91,12 +97,12 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
             </span>
             <button class="open" onClick={() => open(r)}>
               <span class="nm">
-                <span class="em" aria-hidden="true">{s.emoji}</span><b>{s.name}</b>
+                <span class="em" aria-hidden="true">{s.emoji}</span><b>{s.name}</b>{r.muted !== undefined && <Muted />}
                 <i class={r.mark === 'you' ? 'live none' : 'live'} data-s={r.mark} role="img" aria-label={r.status} />
               </span>
               <span class="job"><span>{s.description}</span><span class="mute sm">{doing(s) !== r.need && doing(s)}</span></span>
-              <span class="need" data-s={need ? (r.mark === 'stuck' ? 'stuck' : 'you') : undefined}>
-                {need && <><i class="dot" data-s={r.mark === 'stuck' ? 'stuck' : 'you'} /><span><span class="vh">Needs you: </span>{need}</span></>}
+              <span class="need" data-s={tone}>
+                {tone ? <><i class="dot" data-s={tone} /><span><span class="vh">Needs you: </span>{need}</span></> : need && <span class="mute">{need}</span>}
               </span>
               <span class="mute age sm">{s.age.replace(/ ago$/, '')}</span>
             </button>
