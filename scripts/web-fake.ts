@@ -135,6 +135,8 @@ export async function startFake(port: number) {
       if (route === 'POST /_fake/busy') { busy = !busy; return Response.json({}) }
       if (route === 'POST /_fake/hold') { holdNext = true; return Response.json({}) }
       if (route === 'POST /_fake/let') { held?.(); held = undefined; return Response.json({}) }
+      // A board of one session.
+      if (route === 'POST /_fake/one') { sessions.splice(0, sessions.length, session('otter', '🦦', 'Fix the flaky relaunch test', 'working')); emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/board') { emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/fail') { failNext = true; return Response.json({}) }
       if (route === 'POST /_fake/lose') { loseNext = true; return Response.json({}) }

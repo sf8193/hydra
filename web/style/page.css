@@ -38,3 +38,9 @@
 /* The phone's offer of alerts, at the top of Home. */
 .alerts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}.alerts>span{flex:1 0 100%}
 .m.waits{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:8px;text-align:left}
+/* The phone's sessions panel: what is behind it is dimmed, and it slides unless motion is unwanted. */
+.scrim{background:color-mix(in oklab,var(--terminal) 55%,transparent)}
+.views{border-bottom:1px solid var(--border)}
+.top{border-bottom:1px solid var(--border)}.top h1{font-size:calc(var(--text-size)*1.07);font-weight:var(--weight-strong)}
+/* Visible at once on the way in, so it can take focus; hidden only when the way out is over. */
+@media(prefers-reduced-motion:no-preference){.side{transition:transform .2s ease-out,visibility 0s .2s}.drawn .side{transition:transform .2s ease-out}}
