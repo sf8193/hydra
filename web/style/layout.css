@@ -117,6 +117,7 @@
 /* ---------- Phone ---------- */
 @media(max-width:800px){
 :root{--_panel:shut}
+html,body{overscroll-behavior-x:none}
 .app{flex-direction:column;height:auto;min-height:100dvh;overflow:visible}
 /* The sessions lie over the screen from the left, and are out of sight until asked for. The tabs are in there too. */
 .side{position:fixed;z-index:20;top:0;bottom:0;left:0;width:min(300px,85vw);overflow-y:auto;overscroll-behavior:contain;transform:translateX(-100%);visibility:hidden;padding:calc(8px + env(safe-area-inset-top,0px)) 8px calc(8px + env(safe-area-inset-bottom,0px)) calc(8px + env(safe-area-inset-left,0px))}

@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { startFake } from '../../scripts/web-fake.js'
-import { UNDO_MS, WAITING_MS } from '../outbox.js'
+import { UNDO_MS } from '../outbox.js'
 
 const chrome = [process.env.CHROME, '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && existsSync(p))
 if (!chrome && process.env.CI) throw new Error('no Chrome found: set CHROME')
@@ -54,7 +54,6 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
       window.clearTimeout = (id) => { if (_held.delete(id)) return; return _ct(id) };
       window.__heldCount = () => _held.size;
       window.__flushHeld = () => { const fns = [..._held.values()]; _held.clear(); for (const fn of fns) fn() };
-      const _si = window.setInterval; window.setInterval = (fn, ms, ...a) => _si(fn, ms === ${WAITING_MS} ? 150 : ms, ...a);
     ` })
   }, 30_000)
   afterAll(async () => { browser?.kill(); await browser?.exited; fake?.stop(); rmSync(profile, { recursive: true, force: true }) })
