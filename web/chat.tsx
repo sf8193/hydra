@@ -123,6 +123,8 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   const atEnd = useRef(true)
   /** The log's size as last seen, and its messages': a scroll that comes with a new one is the text reflowing, a picture taking its place or the question under it growing, not the reader. */
   const size = useRef('')
+  /** Where the log was scrolled to as last seen. */
+  const top = useRef(0)
   const sizeOf = (el: HTMLElement) => `${el.clientWidth} ${el.clientHeight} ${el.scrollHeight}`
   const [behind, setBehind] = useState(false)
   const toEnd = () => {
@@ -130,12 +132,24 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
     setBehind(false)
     log.current!.scrollTop = log.current!.scrollHeight
     size.current = sizeOf(log.current!)
+    top.current = log.current!.scrollTop
   }
   /** Whether the reader is at the end, as the log stands. */
   const here = (el: HTMLElement) => {
     size.current = sizeOf(el)
+    top.current = el.scrollTop
     atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX
     if (atEnd.current) setBehind(false)
+  }
+  /**
+   * Keeps a reader who was at the end there as the log changes. One who has just scrolled up is still down as at the end, since the scroll is
+   * told a frame late, so where the log is now decides; a log that got shorter only moves up to its new end.
+   */
+  const follow = () => {
+    const el = log.current
+    if (!el || !atEnd.current) return
+    if (el.scrollTop < Math.min(top.current, el.scrollHeight - el.clientHeight) - AT_END_PX) here(el)
+    else toEnd()
   }
   const seen = useRef(new Set<string>())
   // Any change can move the end (an edit can grow the last message); only a new entry is news to someone reading further up.
@@ -143,8 +157,8 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
     const ids = [...entries.map(e => e.id), ...sending.map(o => o.key)]
     const news = ids.some(id => !seen.current.has(id))
     seen.current = new Set(ids)
-    if (atEnd.current) toEnd()
-    else if (news) setBehind(true)
+    follow()
+    if (news && !atEnd.current) setBehind(true)
   }, [chat?.entries, outbox, line, waits, refs.key])
   const focus = () => log.current!.focus({ preventScroll: true })
   // Whatever opened the chat (a row, a new session) is gone or behind it: the keyboard starts at the messages.
@@ -152,7 +166,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
 
   useEffect(() => {
     // A phone's keyboard shrinks the log: a reader at the end stays there.
-    const resized = new ResizeObserver(() => { if (log.current && atEnd.current) toEnd() })
+    const resized = new ResizeObserver(follow)
     resized.observe(log.current!)
     return () => resized.disconnect()
   }, [])
@@ -172,16 +186,14 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
     onDrop={e => { setDropping(false); if (dragsFiles(e)) add(e.dataTransfer!.files) }}>
     <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0}
       // A picture's width is known only once it loads, and what stood beside it can then move below.
-      onLoadCapture={() => { if (log.current && atEnd.current) toEnd() }}
+      onLoadCapture={follow}
       // A fold that opens smoothly has its height only now.
       onTransitionEnd={e => { if (e.propertyName === 'height' && log.current) here(log.current) }}
       onScroll={e => {
         const el = e.currentTarget
-        const reflowed = sizeOf(el) !== size.current
-        size.current = sizeOf(el)
-        // By `el`: a last scroll can come after the log is gone.
-        if (reflowed && atEnd.current) { el.scrollTop = el.scrollHeight; return }
-        here(el)
+        // A last scroll can come after the log is gone, which `follow` leaves alone.
+        if (sizeOf(el) !== size.current && atEnd.current) follow()
+        else here(el)
       }}>
       {failed && <p role="alert" class="failed">Couldn't load this chat. <button class="btn" onClick={reload}>Try again</button></p>}
       {timeline(entries, chat?.activity ?? []).map(e => 'did' in e ? <Work key={e.id} a={e} toggled={() => log.current && here(log.current)} />
