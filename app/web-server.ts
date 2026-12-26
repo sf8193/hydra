@@ -28,6 +28,8 @@ import { on } from '../infra/event-bus.js'
 import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { mainDownSince, restartMain, withMain } from './main-down.js'
 import { chatOf, conversationOf, withRunPosts } from './web-chat.js'
+import { readQuiet } from '../infra/web-quiet.js'
+import { quietRoute } from './web-quiet.js'
 import { actOn, actRequest, cardLines, openCardsByThread } from './web-act.js'
 import { mergeAsks, mergeCards, prState } from './web-merge.js'
 import { changesSince, fleetNow } from './web-fleet.js'
@@ -78,6 +80,7 @@ export const liveDeps = {
     own: ownThreads(),
     crashed: crashedSessions(),
     cards: openCardsByThread(),
+    quiet: readQuiet(),
     threads,
     mainThread: DEFAULT_SESSION_CHANNEL,
     starting: startingSessions(),
@@ -198,6 +201,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /api/fleet') return Response.json(fleetNow())
     if (route === 'GET /api/since') { const q = new URL(req.url).searchParams; return Response.json(changesSince(Number(q.get('from') || NaN))) }
     if (route === 'GET /api/ended') return Response.json(deps.ended(new URL(req.url).searchParams.get('q') ?? ''))
+    if (route === 'POST /api/quiet') return quietRoute(req, () => tell({ type: 'board' }))
     if (route === 'GET /api/decisions') return Response.json(await deps.decisions(chatIn))
     const fix = /^POST \/api\/sessions\/([^/]+)\/fix$/.exec(route)
     if (fix) {
