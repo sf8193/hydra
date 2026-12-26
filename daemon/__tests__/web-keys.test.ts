@@ -8,6 +8,7 @@ import { keysCommand, keysRequest, typeKeys } from '../../app/session-keys.js'
 import { hosts } from '../../infra/host/pool.js'
 import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
+import { waitFor } from './handoff-thread.js'
 import { fakeAdapter } from './test-harness.js'
 import './arm-gate.js'
 
@@ -26,23 +27,20 @@ function seed(name: string, over: Record<string, unknown> = {}) {
 }
 afterEach(() => { for (const s of [...registry.values()]) if (s.threadId === THREAD) registry.delete(s.sessionId); registry.deleteThread(THREAD); _setDaemonStartedAtForTesting(undefined) })
 
-/** A tmux session that writes what is typed into it to a file. Waits until `cat` has created the file instead of sleeping blindly. */
-async function terminal(name: string): Promise<(want?: string) => Promise<string>> {
+const WAIT_MS = 1500
+const SETTLE_MS = 300
+
+/** A tmux session that writes what is typed into it to a file. Waits until `cat` has created the file. */
+async function terminal(name: string): Promise<(want: string) => Promise<string>> {
   const file = join(dir, name)
   made.push(name)
   tmux('new-session', '-d', '-s', name, `stty -echo -ixon; printf '\\033[?2004h'; cat > ${file}`)   // asks for bracketed paste, as the TUIs do
-  for (let i = 0; i < 300 && !existsSync(file); i++) await Bun.sleep(15)
+  await waitFor(() => existsSync(file), WAIT_MS)
   if (!existsSync(file)) throw new Error(`terminal ${name} never created ${file}`)
-  return async (want?: string) => {
-    if (want !== undefined) {
-      for (let i = 0; i < 300; i++) {
-        const got = readFileSync(file, 'utf8')
-        if (got === want) return got
-        await Bun.sleep(15)
-      }
-      return readFileSync(file, 'utf8')
-    }
-    await Bun.sleep(150)
+  return async (want: string) => {
+    // Wait for the expected output, then settle so a late extra key or prefix leak still shows up.
+    if (want) await waitFor(() => readFileSync(file, 'utf8') === want, WAIT_MS)
+    await Bun.sleep(SETTLE_MS)
     return readFileSync(file, 'utf8')
   }
 }
@@ -132,5 +130,5 @@ test('keys never reach a session whose name only starts with the one shown', asy
   seed('wk-pre')
   expect(await typeKeys(THREAD, { session: 'wk-pre', text: 'rm' })).toContain('nothing was typed')
   await typeKeys(THREAD, { session: 'wk-pre', key: 'Enter' })
-  expect(await read()).toBe('')
+  expect(await read('')).toBe('')
 })

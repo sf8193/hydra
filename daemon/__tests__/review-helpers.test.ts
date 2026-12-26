@@ -12,10 +12,11 @@ import delegatedBuildProto from '../../protocols/delegated-build.js'
 
 const { runs, threadToRun, sessionToRun } = __test!
 
+const BASE_TIME = Date.now()
 function sess(sessionId: string, extra: Record<string, unknown> = {}) {
   registry.set(sessionId, {
     sessionId, tmuxName: sessionId, topic: '', threadId: `thread-${sessionId}`,
-    createdAt: Date.now(), lastActive: Date.now(), listening: false,
+    createdAt: BASE_TIME, lastActive: BASE_TIME, listening: false,
     engine: 'claude', sessionType: 'thread_owner', adapter: { liveness: (i: any) => i.deadAt ? 'dead' : 'alive', isConnected: () => false }, ...extra,
   } as any)
 }
@@ -44,12 +45,10 @@ beforeEach(() => {
   // other test files wipe the registry's hooks; restore the real runner hooks
   resetProtocolRegistry(); __test!.registerRunnerHooks()
   process.stderr.write = (() => true) as any
-  const now = Date.now()
-  // Create parent before child with ordered timestamps so legacy initiator checks (parent.createdAt <= child.createdAt) never flip across a ms tick.
-  sess('rh-owner', { createdAt: now, lastActive: now })
-  sess('rh-critic', { sessionType: 'thread_guest', initiator: 'rh-owner', createdAt: now + 1, lastActive: now + 1 })
-  sess('rh-helper', { initiator: 'rh-critic', createdAt: now + 2, lastActive: now + 2 })
-  sess('rh-stranger', { createdAt: now + 3, lastActive: now + 3 })
+  sess('rh-owner')
+  sess('rh-critic', { sessionType: 'thread_guest', initiator: 'rh-owner' })
+  sess('rh-helper', { initiator: 'rh-critic' })
+  sess('rh-stranger')
   sends = []; gwSends = []
   spyOn(transport, 'deliver').mockImplementation((async (sid: string, msg: any) => { sends.push({ sid, msg }); return { status: 'accepted' } }) as any)
   spyOn(gateway, 'send').mockImplementation((async (...a: any[]) => { gwSends.push(a); return { id: 'm1' } }) as any)
