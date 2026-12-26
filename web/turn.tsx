@@ -8,7 +8,9 @@ import { doing, type Waiting } from './tree.js'
 /** A skip holds only for the questions it was made on: a new one brings the session back. */
 const skipKey = (w: Waiting) => `${w.id} ${w.asks.join(' ')}`
 
-export function Turn({ queue, stale, unsent, home, open, controls }: {
+export function Turn({ place, queue, stale, unsent, home, open, controls }: {
+  /** Whose questions, where the page shows another hydra. */
+  place: string
   /** Undefined until the board has been read. */
   queue: Waiting[] | undefined
   /** The last read of the board failed, so an empty queue proves nothing. */
@@ -31,7 +33,7 @@ export function Turn({ queue, stale, unsent, home, open, controls }: {
   return <div class="turn">
     <header class="bar">
       <button class="back" aria-label="All sessions" onClick={home}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 3.5L5.5 9l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
-      <div class="ttl"><h1>{queue?.length ? `${queue.length} need${queue.length === 1 ? 's' : ''} you` : 'All sessions'}</h1></div>
+      <div class="ttl"><h1>{place}{queue?.length ? `${queue.length} need${queue.length === 1 ? 's' : ''} you` : 'All sessions'}</h1></div>
     </header>
     {unsent}
     {!queue || (stale && !q) ? <div class="clear"><p class="mute" role="status">{stale ? "Couldn't read the sessions." : 'Reading the sessions…'}</p></div> : q ? <>

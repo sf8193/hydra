@@ -4,12 +4,15 @@
 
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
-import type { FixRequest, PageEvent, PostRequest, SpawnRequest, KeysRequest, Activity } from '../shared/web-api.js'
+import type { FixRequest, PageEvent, PostRequest, PushRequest, SpawnRequest, KeysRequest, Activity } from '../shared/web-api.js'
 import type { FleetResponse, Turn } from '../shared/web-fleet.js'
-import { buildPage, WORKER } from '../web/build.js'
+import { buildPage, withHydras, WORKER } from '../web/build.js'
+
+/** What makes one of several: the others its page shows, the pages it answers, that it lets no device in, or the key it signs alerts with. */
+type Among = { hydras?: Record<string, string>; pages?: () => string[]; refuses?: boolean; alertKey?: string }
 
 /** A fresh fake hydra on `port` (0: any free one). */
-export async function startFake(port: number) {
+export async function startFake(port: number, { hydras = {}, pages = () => [], refuses, alertKey }: Among = {}) {
   const session = (name: string, emoji: string, description: string, state: HomeStatus, extra: Partial<BoardSession> = {}): BoardSession => ({
     sessionId: name, name, emoji, description, url: '', age: '4m ago', status: { state, actionable: false, url: '' }, links: [], holds: false, activeAt: 0, ...extra,
   })
@@ -45,6 +48,15 @@ export async function startFake(port: number) {
   const sent = new Map<string, string>()
   const uploads = new Map<string, { name: string; data: Blob }>()
   const started = new Map<string, string>()
+  /** Every message that arrived, by chat. */
+  const posts: { thread: string; text: string }[] = []
+  /** Every subscription taken for alerts. */
+  const subscribed: PushRequest[] = []
+  let broken = false
+  /** While set, everything asked is left unanswered, as by a computer asleep; the streams already open stay so. */
+  let asleep: Promise<void> | undefined, wake = () => {}
+  /** What the page last said of where it is: on this hydra's screen, or behind another's. */
+  let front: boolean | undefined
   let failNext = false, loseNext = false, tooLong = false, downUntil = 0, boardDelayMs = 0
   /** The key of every send that arrived, in order. */
   const keys: string[] = []
@@ -63,7 +75,12 @@ export async function startFake(port: number) {
   const work = new Map<string, Activity[]>()
   /** Every restart asked for. */
   const fixed: string[] = []
-  const html = await buildPage()
+  const html = withHydras(await buildPage(), hydras)
+  /** POST /_fake/card?thread= opens a decision card; `acts` is every tap that arrived. */
+  const cards: Record<string, { id: string; question: string; options: { choice: string; label: string; pick?: true }[] }[]> = {}
+  const acts: string[] = []
+  let mergeAsked = false
+  let asks = 0
 
   const HOUR = 3_600_000
   const fleet = (): FleetResponse => {
@@ -88,10 +105,7 @@ export async function startFake(port: number) {
     return { steps: [] }
   }
 
-  const server = Bun.serve({
-    hostname: '127.0.0.1',
-    port,
-    async fetch(req, server) {
+  const answer = async (req: Request, server: Bun.Server<undefined>): Promise<Response> => {
       server.timeout(req, 0)
       const url = new URL(req.url), route = `${req.method} ${url.pathname}`, thread = url.searchParams.get('thread') ?? 'web-otter'
       if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html' } })
@@ -110,6 +124,8 @@ export async function startFake(port: number) {
         return Response.json({})
       }
       if (route === 'GET /api/here') return Response.json({})
+      if (route === 'GET /api/push' && alertKey) return Response.json({ key: alertKey })
+      if (route === 'POST /api/push' && alertKey) { subscribed.push(await req.json() as PushRequest); return Response.json({}) }
       // A picture, a document, and a picture deleted since.
       if (route === 'POST /_fake/files') { say(thread, { ...message({ who: 'session' }, 'The chart, and the numbers behind it.'), files: ['chart.png', 'numbers.csv', 'gone.png'] }); return Response.json({}) }
       if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript' } })
@@ -143,6 +159,24 @@ export async function startFake(port: number) {
       // A board of one session.
       if (route === 'POST /_fake/one') { sessions.splice(0, sessions.length, session('otter', '🦦', 'Fix the flaky relaunch test', 'working')); emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/board') { emit({ type: 'board' }); return Response.json({}) }
+      if (route === 'POST /_fake/card') {
+        cards[thread] = [{ id: `c${++asks}`, question: 'Merge today or wait until Monday?', options: [{ choice: 'a', label: 'Merge today', pick: true }, { choice: 'b', label: 'Wait until Monday' }] }]
+        emit({ type: 'board' })
+        return Response.json({})
+      }
+      // `POST /_fake/merge` puts a PR to merge on otter.
+      if (route === 'POST /_fake/merge') { mergeAsked = true; emit({ type: 'board' }); return Response.json({}) }
+      if (/^\/api\/chats\/web-otter\/merge$/.test(url.pathname)) return Response.json({ merges: [{ need: 'otter', url: relaunch, repo: 'o/r', number: 212, title: 'Fix the relaunch test', sha: 'a'.repeat(40), base: 'sf/first-part', mainBranch: 'main', state: 'OPEN', draft: false, conflict: false, failed: false, open: 2, additions: 41, deletions: 12, files: 3, about: 'The test waited on a real clock. It now waits on the fake one.\nNo change to what the app does.', checks: [{ name: 'unit tests', state: 'passed' }, { name: 'typecheck', state: 'passed' }, { name: 'browser', state: 'running' }] }] })
+      const tapped = /^\/api\/chats\/([^/]+)\/act$/.exec(url.pathname)
+      if (tapped) {
+        const { key, act } = await req.json() as { key: string; act: { choice: string } }
+        acts.push(`${key} ${act.choice}`)
+        // Taken, and the answer lost on the way back.
+        if (loseNext) { loseNext = false; return new Response('gateway timeout', { status: 504 }) }
+        delete cards[tapped[1]!]
+        emit({ type: 'board' })
+        return Response.json({})
+      }
       if (route === 'POST /_fake/fail') { failNext = true; return Response.json({}) }
       if (route === 'POST /_fake/lose') { loseNext = true; return Response.json({}) }
       if (route === 'POST /_fake/toolong') { tooLong = true; return Response.json({}) }
@@ -158,7 +192,8 @@ export async function startFake(port: number) {
       }
       if (Date.now() < downUntil) return new Response('down', { status: 503 })
       if (route === 'GET /api/board' && boardDelayMs) { const wait = boardDelayMs; boardDelayMs = 0; await Bun.sleep(wait) }
-      if (route === 'GET /api/board') return Response.json({ board: board(), threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch', ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
+      if (route === 'GET /api/board' && broken) return Response.json({ of: 'another version' })
+      if (route === 'GET /api/board') return Response.json({ ...(mergeAsked && { merges: [{ thread: 'web-otter', need: 'otter', url: relaunch }] }), board: board(), cards, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch', ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
       const fix = /^\/api\/sessions\/([^/]+)\/fix$/.exec(url.pathname)
       if (fix) {
         const { shown } = await req.json() as FixRequest
@@ -256,6 +291,7 @@ export async function startFake(port: number) {
       if (chat) {
         const { key, text, files = [] } = await req.json() as PostRequest
         keys.push(key)
+        posts.push({ thread: chat[1]!, text })
         await Bun.sleep(300)
         if (tooLong) { tooLong = false; return new Response(null, { status: 413 }) }
         if (failNext) { failNext = false; return Response.json({ error: 'the session could not be reached' }, { status: 409 }) }
@@ -266,9 +302,22 @@ export async function startFake(port: number) {
         return Response.json({ id })
       }
       return new Response('no such path', { status: 404 })
+  }
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port,
+    // As the real door does (app/web-server.ts), but by origin alone.
+    async fetch(req, server) {
+      const page = pages().find(p => p === req.headers.get('origin'))
+      if (asleep) await asleep
+      if (/\/api\/(here|events)/.test(req.url)) front = !req.url.endsWith('?behind')
+      const res = refuses && !req.url.includes('/_fake/') ? Response.json({ error: 'this device is not on the list', off: true }, { status: 403 })
+        : page && req.method === 'OPTIONS' ? new Response(null, { status: 204, headers: { 'access-control-allow-headers': 'content-type' } }) : await answer(req, server)
+      if (page) res.headers.set('access-control-allow-origin', page)
+      return res
     },
   })
-  return { url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
+  return { acts, posts, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
 }
 
 if (import.meta.main) console.log(`fake hydra on ${(await startFake(Number(process.env.FAKE_PORT ?? 7641))).url}`)

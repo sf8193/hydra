@@ -106,6 +106,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 |---|---|---|
 | Gateway, operator and places (what `hydra init` writes) | always | — |
 | [Web app on a phone](#web-app-on-a-phone) (`hydra web phone`) | you want the web app away from this Mac | open it on this Mac |
+| [Several hydras in one app](#several-hydras-in-one-app) (`[gateways.web] hydras` and `pages`, `hydra web key`) | you run web hydras on more than one computer and want one app for all | open each at its own address |
 | [Alerts on the phone](#alerts-on-the-phone) | you want to hear that a session needs you without opening the app | open the app and look |
 | [Linux watchdog](#linux-startup) (automatic with user systemd) | you want Hydra to recover after a crash | start it with `hydra up <platform>` |
 | A teammate in a place's `allow` ([ACCESS.md](ACCESS.md)) | they should drive sessions in that channel | 👍 the bot's "Stranger danger" prompt: that one person, in that one thread (they may still need to tag the bot) |
@@ -151,6 +152,26 @@ tailscale_devices = ["100.64.0.7", "fd7a:115c:a1e0::7"]   # a device has two add
 Restart hydra, then run `tailscale serve --bg 7434`. `hydra web phone` says what is still missing and lists your devices. Never point Serve at 7433, use `--tcp`, or turn on Funnel.
 
 With no signal the app opens on the last board and chats it read, marked "Offline, as of" that time. What you write is held on the phone and sent once when hydra is reachable. It is not sent, and says why, if its question has closed or its session has ended.
+
+### Several hydras in one app
+
+The page of one hydra can show others too, with a switch at the top of the sessions. The phone talks to each one directly. On the hydra whose page you open:
+
+```toml
+[gateways.web]
+hydras = { Work = "https://laptop.tail1234.ts.net" }
+```
+
+On each other one, beside its own `tailscale_login` and `tailscale_devices`:
+
+```toml
+[gateways.web]
+pages = ["https://mac.tail1234.ts.net"]
+```
+
+Restart both. A device that isn't in the other's `tailscale_devices` never sees it in the switch. Listing a computer there lets every program on it in, its agents included. The switch shows only at the Tailscale address, not on localhost.
+
+For alerts from all of them, each must sign with the same key. Stop the other web hydra, run `hydra web key | ssh laptop hydra web key --set` on the first, then start it again.
 
 ### Alerts on the phone
 

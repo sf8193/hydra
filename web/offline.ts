@@ -1,34 +1,37 @@
 // What the phone keeps for when there is no signal: the last board and chats it read, and the messages not yet sent.
 
 import type { BoardResponse } from '../shared/web-api.js'
+import type { Hydra } from './hydra.js'
 import type { Chats, Outgoing } from './store.js'
-import { keep, recall } from './stored.js'
+import { keep, recall, type Key } from './stored.js'
 
 /** The newest chats and, of each, the newest entries kept: a browser's storage is a few megabytes. */
 const CHATS = 8, ENTRIES = 60
 const store = () => localStorage
 
-const BOARD = 'hydra.off.board', KEPT_CHATS = 'hydra.off.chats'
 /** The page's own policy names its script's hash, so it changes with every version: data kept by another version is not drawn. */
 const build = () => document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content') ?? ''
 
 type Saved<T> = { build: string; at?: number; data: T }
-const load = <T,>(key: string): Saved<T> | undefined => {
+const load = <T,>(key: Key): Saved<T> | undefined => {
   const saved = recall<Saved<T>>(key, store)
   return saved?.build === build() ? saved : undefined
 }
-const save = (key: string, data: unknown, at?: number) => keep(key, { build: build(), at, data }, store)
+const save = (key: Key, data: unknown, at?: number) => keep(key, { build: build(), at, data }, store)
 
-export const savedBoard = () => load<BoardResponse>(BOARD)
-export const saveBoard = (data: BoardResponse, at: number) => save(BOARD, data, at)
+export const savedBoard = (hydra: Hydra) => load<BoardResponse>(hydra.key('off.board'))
+export const saveBoard = (hydra: Hydra, data: BoardResponse, at: number) => save(hydra.key('off.board'), data, at)
 
-export const savedChats = (): Chats => load<Chats>(KEPT_CHATS)?.data ?? {}
-export const saveChats = (chats: Chats) => save(KEPT_CHATS, Object.fromEntries(Object.entries(chats).filter(([, c]) => c.loaded).slice(-CHATS)
+export const savedChats = (hydra: Hydra): Chats => load<Chats>(hydra.key('off.chats'))?.data ?? {}
+export const saveChats = (hydra: Hydra, chats: Chats) => save(hydra.key('off.chats'), Object.fromEntries(Object.entries(chats).filter(([, c]) => c.loaded).slice(-CHATS)
   .map(([thread, c]) => [thread, { ...c, entries: c.entries.slice(-ENTRIES), pending: null }])))
+
+/** Drops the copies of a hydra that will not have this device, or whose board can't be drawn. What was written to it stays. */
+export const forget = (hydra: Hydra) => { keep(hydra.key('off.board'), null, store); keep(hydra.key('off.chats'), null, store) }
 
 /** Something of this chat has not arrived yet, so a new message queues behind it. A menu command waits for nothing. */
 export const mustWait = (outbox: Outgoing[], thread: string): boolean =>
-  outbox.some(o => o.thread === thread && !o.command && (o.state === 'waiting' || o.state === 'sending'))
+  outbox.some(o => o.thread === thread && !o.command && !o.act && (o.state === 'waiting' || o.state === 'sending'))
 
 /** This tab's unsent messages after another tab wrote its own, from `was` to `is`. The same list when nothing changed, so two tabs settle. */
 export function merged(mine: Outgoing[], was: Outgoing[], is: Outgoing[]): Outgoing[] {

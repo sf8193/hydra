@@ -26,7 +26,7 @@ export function useDrawer(phone: boolean, where: string) {
     return () => {
       document.removeEventListener('keydown', escape, true)
       // The page may be scrolled past the button, and stays where it was.
-      if (document.activeElement === document.body || nav.current!.contains(document.activeElement)) document.querySelector<HTMLElement>('.menubtn')?.focus({ preventScroll: true })
+      if (document.activeElement === document.body || nav.current?.contains(document.activeElement)) document.querySelector<HTMLElement>('.menubtn')?.focus({ preventScroll: true })
     }
   }, [open])
 

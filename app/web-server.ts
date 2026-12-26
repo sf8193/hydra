@@ -14,6 +14,7 @@ import { areWaiting, KEEP_DAYS, named, pruneWebFiles, saveWaiting } from '../inf
 import { fileResponse, postRequest } from './web-files.js'
 import { homeBoardFor } from './dashboard.js'
 import { homeStatusAction } from '../infra/home-status.js'
+import { COPIES } from '../shared/web-hydras.js'
 import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
 import type { BoardSession, HomeBoard } from '../shared/home-board.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
@@ -30,12 +31,14 @@ import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { mainDownSince, restartMain, withMain } from './main-down.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { chatOf, withRunPosts } from './web-chat.js'
+import { actOn, actRequest, cardLines, openCardsByThread } from './web-act.js'
+import { mergeAsks, mergeCards, prState } from './web-merge.js'
 import { changesSince, fleetNow } from './web-fleet.js'
 import { decisionsOf } from './web-decisions.js'
-import { HEARD_MS, startAlerts } from './web-alerts.js'
+import { alertsFile, HEARD_MS, startAlerts } from './web-alerts.js'
 import { overtaken, sentOnce } from './web-sends.js'
 import { daemonPastOrphanGrace } from '../sessions/occupancy.js'
-import { ICON, MANIFEST, WORKER } from '../web/build.js'
+import { ICON, MANIFEST, WORKER, withHydras } from '../web/build.js'
 import { panelOf, screenOf } from './web-panel.js'
 import { keysRequest, typeKeys } from './session-keys.js'
 import { boardThreads, chatState, crashedSessions, endedTurns, noteConversations, ownThreads, sessionsOf, startingSessions, taskOf, withInFlight } from './web-sessions.js'
@@ -67,20 +70,21 @@ export const withRealButtons = (board: HomeBoard): HomeBoard => {
 
 export const liveDeps = {
   endedTurns,
-  alertsFile: join(STATE_DIR, 'web-push.json'),
+  alertsFile: alertsFile(STATE_DIR),
   sentFile: join(STATE_DIR, 'web-sent.json'),
   settled: () => daemonPastOrphanGrace() && !recovering(),
   conversationOf: (thread: string, session: string): string | undefined =>
     registry.get(session)?.claudeSessionId ?? threadRegistry.get(thread)?.sessionHistory.findLast(h => h.sessionId === session)?.claudeSessionId,
   mainDownSince,
-  board: async (): Promise<BoardResponse> => withMain({
+  board: async (): Promise<BoardResponse> => { const threads = boardThreads(); const res = withMain({
     board: withInFlight(withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS, DEFAULT_LAYOUT))),
     own: ownThreads(),
     crashed: crashedSessions(),
-    threads: boardThreads(),
+    cards: openCardsByThread(),
+    threads,
     mainThread: DEFAULT_SESSION_CHANNEL,
     starting: startingSessions(),
-  }),
+  }); return { ...res, merges: mergeAsks(res.board, res.threads) } },
   starting: startingSessions,
   spawn: runHomeSpawnAction,
   fix: (id: string, shown: string, user: string) => id === 'main' ? restartMain() : fixSession(id, shown, user),
@@ -88,9 +92,13 @@ export const liveDeps = {
     sessions: endedSessions(ENDED_DAYS, undefined, undefined, s => `${s.name} ${s.description}`.toLowerCase().includes(q.toLowerCase()))
       .map(s => ({ name: s.name, emoji: emojiOfName(s.name), description: s.description, thread: s.thread_id, endedAt: s.ended_at })),
   }),
+  act: actOn,
   decisions: () => decisionsOf(thread => chatOf(thread, sessionsOf(thread), resolveEngine).messages),
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
-  chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => ({ ...withRunPosts(chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending), runPosts(thread)), ...(chatState(thread) === 'ended' && { ended: true as const }) }),
+  chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => {
+    const read = withRunPosts(chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending), runPosts(thread))
+    return { ...read, notices: [...read.notices, ...cardLines(thread)], ...(chatState(thread) === 'ended' && { ended: true as const }) }
+  },
   /** Brings the chat's session back where it has to be before `text` can reach it; a string says why it can't be. */
   revive: async (thread: string, user: string, text: string): Promise<string | undefined> => {
     // A session being killed still looks live: a message would be lost with it, and `respawn` refused for it.
@@ -107,7 +115,11 @@ export const liveDeps = {
 const refuse = (status: number, error: string): Response => Response.json({ error }, { status })
 
 /** The second door, where every request is from another device: who may pass, and what this machine is called. */
-export type RemoteDoor = { port: number; login: () => string | undefined; devices: () => readonly string[]; machine: () => Promise<string | undefined> }
+export type RemoteDoor = { port: number; login: () => string | undefined; devices: () => readonly string[]; machine: () => Promise<string | undefined>
+  /** The other hydras' pages it also answers, by origin. */
+  pages: () => readonly string[]
+  /** The other hydras its own page shows, by name. */
+  hydras: Readonly<Record<string, string>> }
 
 /**
  * Why the door a request came in by does not take it, or undefined. The door decides what a request is, never what it says of itself:
@@ -137,9 +149,9 @@ function mayEnter(req: Request, remote: RemoteDoor): string | undefined {
   return remote.devices().includes(req.headers.get('x-forwarded-for') ?? '') ? undefined : 'this device is not on the list'
 }
 
-/** Drops the page and what it read, which a device off the list must not open again. What it never sent stays: those are the operator's words. */
+/** Drops the page and what it read, of the other hydras it shows too, which a device off the list must not open again. What it never sent stays: those are the operator's words. */
 const NOT_YOURS = `<!doctype html><meta name="viewport" content="width=device-width"><p>This hydra isn't yours.</p><script>
-for (const k of Object.keys(localStorage)) if (k.startsWith('hydra.off.')) localStorage.removeItem(k)
+for (const k of Object.keys(localStorage)) if (${COPIES}.test(k)) localStorage.removeItem(k)
 self.caches?.keys().then(all => all.forEach(k => caches.delete(k)))
 </script>`
 
@@ -156,12 +168,15 @@ function noteRefusal(from: string, why: string): void {
 /** The chat a file is being sent to; undefined for any other request. */
 const uploadTo = (req: Request): string | undefined => req.method === 'POST' ? /^\/api\/chats\/([^/]+)\/files$/.exec(URL.parse(req.url)?.pathname ?? '')?.[1] : undefined
 
-/** Why a request is another website's doing, or undefined. No Origin (curl, an agent) is not a browser's cross-site write. */
-export function crossSite(req: Request): string | undefined {
+/** The listed page of another hydra a request came from. It says nothing of whether its device may come in. */
+const otherPage = (req: Request, door: RemoteDoor | undefined): string | undefined => door?.pages().find(p => p === req.headers.get('origin'))
+
+/** Why a request is another website's doing, or undefined. No Origin (curl, an agent) is not a browser's cross-site write. `page`: a listed one it came from. */
+export function crossSite(req: Request, page?: string): string | undefined {
   const host = req.headers.get('host') ?? ''
-  if (req.method === 'GET') return undefined
   const origin = req.headers.get('origin')
-  if (origin !== null && origin.replace(/^https?:\/\//, '') !== host) return `origin "${origin}" is not this page`
+  if (origin !== null && origin !== page && origin.replace(/^https?:\/\//, '') !== host) return `origin "${origin}" is not this page`
+  if (req.method === 'GET') return undefined
   // A form on another site can post text without asking first; it can post neither of these.
   const takes = uploadTo(req) ? 'application/octet-stream' : 'application/json'
   if (!req.headers.get('content-type')?.startsWith(takes)) return `a write takes ${takes}`
@@ -177,19 +192,21 @@ async function fields<K extends string>(req: Request, ...names: K[]): Promise<Re
 
 /** `html` is the page (web/build.ts), built before the server starts so that a page that does not build stops the boot. */
 export function startWebServer(page: PageLink, port: number, html: string, deps: typeof liveDeps = liveDeps, remote?: RemoteDoor): { port: number; remotePort?: number; stop(): void } {
-  const mark = /<meta name="hydra-page" content="(\w+)">/.exec(html)?.[1]
+  // Only a device on the network can reach the others, so this Mac's own address shows this hydra alone.
+  const served = { local: html, remote: withHydras(html, remote?.hydras ?? {}) }
+  const markOf = (html: string) => /<meta name="hydra-page" content="(\w+)">/.exec(html)?.[1]
   const streams = new Set<ReadableStreamDefaultController<string>>()
   /** The device each stream goes to. A page holds one only while it is on screen (web/main.tsx). */
   const deviceOf = new WeakMap<ReadableStreamDefaultController<string>, string>()
-  /** When each device last asked for anything, ms. */
-  const heard = new Map<string, number>()
+  /** When each device last made an `/api/` request with this hydra on its screen, ms; and those that show another hydra. */
+  const heard = new Map<string, number>(), behind = new Set<string>()
   /** For a stream from another device: whether it may still be told anything. */
   const stillAllowed = new WeakMap<ReadableStreamDefaultController<string>, () => boolean>()
   // Only where a phone can come in. A file that cannot be read costs the alerts, not the page.
   let alerts: ReturnType<typeof startAlerts> | undefined
   const lastHeard = (device: string) => heard.get(device) ?? 0
-  const onScreen = (device: string) => nowMs() - lastHeard(device) < HEARD_MS && [...streams].some(s => deviceOf.get(s) === device)
-  try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine, onScreen, lastHeard }) } catch (err) {
+  const onScreen = (device: string) => !behind.has(device) && nowMs() - lastHeard(device) < HEARD_MS && [...streams].some(s => deviceOf.get(s) === device)
+  try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine, pages: remote.pages, onScreen, lastHeard }) } catch (err) {
     process.stderr.write(`daemon: web: no alerts: ${err instanceof Error ? err.message : err}\n`)
   }
   const tell = (event: PageEvent): void => {
@@ -223,6 +240,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   // The sends on their way, by chat and key, so a retry gets the same answer; `done` remembers those that went.
   const done = sentOnce(deps.sentFile)
   const sent = new Map<string, ReturnType<typeof deliver>>()
+  const acted = new Map<string, Promise<string | undefined>>()
   // What the page sent, until a log holds it: a message waiting for a session, or taken by hydra as a command, is in none.
   // ponytail: in memory, so a restart shows a queued one only once it is delivered.
   const posted = new Map<string, Map<string, ChatMessage>>()
@@ -242,7 +260,16 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     }, new CountQueuingStrategy({ highWaterMark: MAX_UNREAD_EVENTS })), { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } })
   }
 
+  /** Another hydra's page may read what it is told, a refusal too: it tells one that will not have this device from one that is asleep. */
   async function answer(req: Request, door: RemoteDoor | undefined): Promise<Response> {
+    const page = otherPage(req, door)
+    const res = await answerTo(req, door, page)
+    if (page) { res.headers.set('access-control-allow-origin', page); res.headers.append('vary', 'origin') }
+    return res
+  }
+
+  async function answerTo(req: Request, door: RemoteDoor | undefined, from: string | undefined): Promise<Response> {
+    const html = door ? served.remote : served.local
     const route = `${req.method} ${URL.parse(req.url)?.pathname ?? ''}`   // no Host, or a bad one, leaves no URL: checked all the same
     // No refusal of the device, so it says nothing: the page holds what it has and tries again.
     if (door && !await door.machine()) return new Response('tailscale has not said what this machine is called', { status: 503 })
@@ -250,10 +277,18 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     const stranger = await notHere(req, door)
     if (stranger && door) noteRefusal(req.headers.get('x-forwarded-for') || 'an unnamed device', stranger)
     if (stranger && door && route === 'GET /') return new Response(NOT_YOURS, { status: 403, headers: { 'content-type': 'text/html; charset=utf-8' } })
-    const why = stranger ?? crossSite(req)
+    // A browser asks before another page's write. Only a listed page's is answered; this hydra's own never asks.
+    if (!stranger && from && req.method === 'OPTIONS') return new Response(null, { status: 204, headers: { 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '600' } })
+    const why = stranger ?? crossSite(req, from)
     // `off`: this device may no longer come in, and the page clears what it kept.
     if (why) return Response.json({ error: why, ...(stranger && door && { off: true }) }, { status: 403 })
-    if (door) heard.set(req.headers.get('x-forwarded-for')!, nowMs())
+    if (door) {
+      const device = req.headers.get('x-forwarded-for')!
+      if (new URL(req.url).searchParams.has('behind')) behind.add(device)
+      else if (route === 'GET /api/here' || route === 'GET /api/events') behind.delete(device)
+      // The page itself is asked for before it can say which hydra it shows.
+      if (!behind.has(device) && route.includes(' /api/')) heard.set(device, nowMs())
+    }
     if (route === 'GET /api/here') return Response.json({})
     // Only a file may be larger; a body that does not say its size is not read.
     if (req.method !== 'GET' && !uploadTo(req) && !(Number(req.headers.get('content-length') ?? NaN) <= MAX_BODY_BYTES)) return refuse(413, 'it is too long')
@@ -262,13 +297,13 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /manifest.webmanifest') return new Response(MANIFEST, { headers: { 'content-type': 'application/manifest+json' } })
     if (route === 'GET /icon.png') return new Response(Bun.file(ICON))
     if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' } })
-    if (route === 'GET /api/board') return Response.json({ ...await deps.board(), page: mark })
-    if (route === 'GET /api/events') return events(door && (() => mayEnter(req, door) === undefined), door && req.headers.get('x-forwarded-for'))
+    if (route === 'GET /api/board') return Response.json({ ...await deps.board(), page: markOf(html) })
+    if (route === 'GET /api/events') return events(door && (() => mayEnter(req, door) === undefined && (!from || otherPage(req, door) !== undefined)), door && req.headers.get('x-forwarded-for'))
     if (route === 'GET /api/push') return alerts ? Response.json({ key: alerts.publicKey }) : refuse(404, 'no alerts here')
     if (route === 'POST /api/push') {
       // The device's own address comes with the request, so only one from another device can ask.
       if (!door || !alerts) return refuse(403, 'alerts are turned on from the phone')
-      const why = alerts.subscribe(await req.json().catch(() => undefined), req.headers.get('x-forwarded-for')!)
+      const why = alerts.subscribe(await req.json().catch(() => undefined), req.headers.get('x-forwarded-for')!, from)
       return why === undefined ? Response.json({}) : refuse(400, why)
     }
     if (route === 'GET /api/fleet') return Response.json(fleetNow())
@@ -318,6 +353,21 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       pruneWebFiles()
       return Response.json({ id: saveWaiting(new URL(req.url).searchParams.get('name') ?? '', new Uint8Array(await req.arrayBuffer())) })
     }
+    const merges = /^GET \/api\/chats\/([^/]+)\/merge$/.exec(route)
+    if (merges) { const pr = new URL(req.url).searchParams.get('pr'); return Response.json({ merges: pr === null ? await mergeCards(merges[1]!, { board: deps.board }) : await prState(pr) }) }
+    const act = /^POST \/api\/chats\/([^/]+)\/act$/.exec(route)
+    if (act) {
+      const thread = act[1]!, body = actRequest(await req.json().catch(() => undefined))
+      if (!body) return refuse(400, 'send {"key": "...", "act": {...}}')
+      if (!deps.takes(thread, page.operator())) return refuse(409, unheard)
+      const key = `act ${thread} ${body.key}`
+      let done = acted.get(key)
+      if (!done) acted.set(key, done = deps.act(thread, body.act, page.operator(), { board: deps.board, say }))
+      const why = await done
+      if (why === undefined) return Response.json({})
+      acted.delete(key)
+      return refuse(409, why)
+    }
     const chat = /^(GET|POST) \/api\/chats\/([^/]+)(\/messages)?$/.exec(route)
     if (!chat || (chat[1] === 'POST') !== !!chat[3]) return refuse(404, 'no such path')
     const thread = chat[2]!
@@ -364,6 +414,13 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       process.stderr.write(`web server: a message to ${thread} was not sent: ${err instanceof Error ? err.stack : err}\n`)
       return { refused: err instanceof Error ? err.message : String(err) }
     }
+  }
+
+  /** Says something in a chat as the operator, once a key: what a tapped act tells the session. */
+  async function say(thread: string, key: string, text: string): Promise<void> {
+    // Looked for inside the lock: two devices tapping at once tell it once.
+    const said = await withTargetLock(`web-send ${thread}`, async () => done.get(`${thread} ${key}`) ? { id: '' } : deliver(thread, key, text, [], {}))
+    if (said === 'later' || 'refused' in said) throw new Error(said === 'later' ? 'sessions are still coming back' : said.refused)
   }
 
   const listen = (port: number, door: RemoteDoor | undefined) => Bun.serve({

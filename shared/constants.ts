@@ -518,3 +518,8 @@ export const DEFAULT_WAKE_ON: readonly WakeEvent[] = ['feedback', 'close']
 
 /** Room kept on a message that carries buttons for the line its close adds, so the edit that adds it still fits: a decision card's outcome, a config proposal's Approve or Reject line. */
 export const OUTCOME_ROOM = 300
+
+/** What a page calls the hydra it came from, where it shows others too. */
+export const HOME_NAME = 'Home'
+/** What it may call another. */
+export const HYDRA_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 -]{0,19}$/

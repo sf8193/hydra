@@ -564,6 +564,10 @@ export type HydraConfig = {
   tailscaleLogin?: string
   /** `[gateways.web] tailscale_devices`: the Tailscale addresses that may, signed in as that login. None listed: no device. */
   tailscaleDevices?: string[]
+  /** `[gateways.web] hydras`: the other hydras this one's page also shows, by name, each an https origin. */
+  hydras?: Record<string, string>
+  /** `[gateways.web] pages`: the origins of other hydras' pages that may read and write here. Who may come in is still the login's and the devices' to say. */
+  pages?: string[]
   /** Every Slack app, by id (no prototype: look one up with Object.hasOwn). */
   slackApps: Record<string, SlackApp>
   /** `[slack] line_emoji`: what stands for Slack in the lines a session's thread shows about its Slack traffic. Absent: `DEFAULT_LINE_EMOJI`. A custom emoji exists in one Discord server only: the line falls back when the gateway cannot render it. */

@@ -41,6 +41,7 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     chat: (_thread, pending) => ({ messages: [...pending.values()], notices: [], activity: [] }),
     takes: (_thread, user) => user === 'sam' && !off,
     decisions: async () => ({ calls: [], rules: [] }),
+    act: async () => undefined,
     endedTurns: () => [],
     alertsFile: '/unused',
     sentFile: '/unused',

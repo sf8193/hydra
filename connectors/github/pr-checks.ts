@@ -85,6 +85,9 @@ export function conflictChange(last: boolean | undefined, mergeable: boolean | n
   return { conflict, newConflict: conflict && !last }
 }
 
+/** A check run's conclusions that mean it failed. */
+export const FAILED_CONCLUSIONS: ReadonlySet<string> = new Set(['failure', 'cancelled', 'timed_out', 'startup_failure', 'action_required'])
+
 /**
  * Roll up GitHub check-runs and combined commit statuses for a single head SHA.
  * Green (`status: 'success'`) means:
@@ -116,7 +119,7 @@ export function summarizeCheckStatus(
     total += runs.length
     hasPending = hasPending || runs.some(r => r.status !== 'completed')
     for (const r of runs) {
-      if (r.conclusion === 'failure' || r.conclusion === 'cancelled' || r.conclusion === 'timed_out' || r.conclusion === 'startup_failure' || r.conclusion === 'action_required') {
+      if (r.conclusion && FAILED_CONCLUSIONS.has(r.conclusion)) {
         failed.push({ name: r.name, conclusion: r.conclusion, url: r.html_url })
       }
     }

@@ -19,12 +19,22 @@ export const MANIFEST = JSON.stringify({ name: 'hydra', short_name: 'hydra', sta
 /** Keeps the page for when there is no signal. */
 export const WORKER = join(import.meta.dir, 'sw.js')
 
+/** The page of a hydra that also shows others: it is told who they are, and may reach them and no one else. */
+export function withHydras(html: string, hydras: Readonly<Record<string, string>>): string {
+  const origins = Object.values(hydras)
+  if (!origins.length) return html
+  const said = JSON.stringify(hydras)
+  // Its own mark, so an open page loads again when the list changes.
+  return html.replace(/(<meta name="hydra-page" content="\w+)">/, (_, mark) => `${mark}${new Bun.CryptoHasher('sha256').update(said).digest('hex').slice(0, 8)}">\n<meta name="hydra-others" content="${Bun.escapeHTML(said)}">`)
+    .replace("img-src 'self'", `img-src 'self' ${origins.join(' ')}`).replace("connect-src 'self'", `connect-src 'self' ${origins.join(' ')}`)
+}
+
 export async function buildPage(): Promise<string> {
   const built = await Bun.build({ entrypoints: [join(import.meta.dir, 'main.tsx')], target: 'browser', minify: true, throw: false })
   if (!built.success) throw new Error(`the page did not build: ${built.logs.join('; ')}`)
   // A literal closing tag inside the script would end it early.
   const script = (await built.outputs[0]!.text()).replaceAll('</script', '<\\/script')
-  const styles = await Promise.all(['style/contract.css', `style/themes/${THEME}.css`, 'style/components.css', 'style/page.css', 'style/decisions.css', 'style/files.css', 'style/layout.css'].map(p => file(p).text()))
+  const styles = await Promise.all(['style/contract.css', `style/themes/${THEME}.css`, 'style/components.css', 'style/page.css', 'style/decisions.css', 'style/files.css', 'style/switch.css', 'style/merge.css', 'style/layout.css'].map(p => file(p).text()))
   const used = styles[1]!
   // Only the fonts the theme names are sent.
   const fonts = await Promise.all(FONTS.filter(([family]) => used.includes(family)).map(async ([family, name]) =>

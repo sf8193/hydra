@@ -1,6 +1,6 @@
 // The parts around a screen: the sessions on the side, the tabs, and a session's header.
 
-import type { Ref } from 'preact'
+import type { ComponentChildren, Ref } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { PrStates } from './links.js'
 import type { Row } from './tree.js'
@@ -19,7 +19,9 @@ export function MenuButton({ show, asks, questions }: { show: () => void; asks: 
 }
 
 /** The sessions: a desk's sidebar, and on a phone the panel that slides over the screen, with the views at its top. */
-export function Sidebar({ rows, slim, toggle, current, main, openMain, open, views, newTask, nav }: {
+export function Sidebar({ hydras, rows, slim, toggle, current, main, openMain, open, views, newTask, nav }: {
+  /** The switch between hydras. */
+  hydras: ComponentChildren
   rows: Row[]; slim: boolean; toggle: () => void
   /** The sessionId of the open session, or 'main'. */
   current: string | undefined
@@ -29,6 +31,7 @@ export function Sidebar({ rows, slim, toggle, current, main, openMain, open, vie
   nav: Ref<HTMLElement>
 }) {
   return <nav class={slim ? 'side slim' : 'side'} ref={nav} aria-label="Sessions">
+    {hydras}
     <div class="views">{TABS.map(([id, label]) => <button key={id} class={views.current === id ? 'row on' : 'row'} aria-current={views.current === id ? 'page' : undefined} onClick={() => views.open(id)}>
       <span class="sid">{label}</span>{id === 'home' && views.asks > 0 && <span class="count end">{views.asks}</span>}
     </button>)}</div>
@@ -88,7 +91,9 @@ function Menu({ name, command }: { name: string; command: (text: string) => void
   </div>
 }
 
-export function SessionHeader({ name, emoji, title, cur, kin, others, open, show, questions, panel, command }: {
+export function SessionHeader({ place, name, emoji, title, cur, kin, others, open, show, questions, panel, command }: {
+  /** Whose session, where the page shows another hydra: two can both have a main. */
+  place: string
   name: string; emoji: string | undefined; title: string; cur: Row | undefined
   kin: (readonly [string, Row])[]
   /** How many other sessions need the operator: the one thing a phone's session screen still says about them. */
@@ -103,7 +108,7 @@ export function SessionHeader({ name, emoji, title, cur, kin, others, open, show
     <MenuButton show={show} asks={others} questions={questions} />
     <div class="ttl">
       {/* A phone hides the line under the title that says who this is, so its emoji leads the title there. */}
-      <h1>{emoji && <span class="htag" aria-hidden="true">{emoji} </span>}{title}</h1>
+      <h1>{emoji && <span class="htag" aria-hidden="true">{emoji} </span>}{place}{title}</h1>
       <div class="kin sm">
         <span class="mute">{cur ? `${cur.s.emoji} ${name}` : name}</span>
         {cur && <PrStates s={cur.s} />}

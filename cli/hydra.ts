@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { spawnSync } from 'child_process'
+import { webKeyCommand } from './web-key.js'
 import { webAllowed, webPhone } from './web-phone.js'
 import { randomUUID } from 'crypto'
 import { join, resolve } from 'path'
@@ -57,6 +58,8 @@ Setup:
   hydra uninstall <platform>           Remove the watchdog
 
   hydra web phone                      What is still missing before the web app opens on a phone (changes nothing)
+  hydra web key | ssh <other> hydra web key --set
+                                       Give another web hydra this one's alert key, so one phone hears from both
 
 Schedules (hydra.toml's [schedules]; <state dir>/jobs.toml until \`hydra migrate\` moves it there):
   hydra schedules list <platform>      Each schedule's runner, next run and last result
@@ -732,8 +735,10 @@ async function main(): Promise<void> {
     }
 
     case 'web': {
-      if (filtered[1] !== 'phone') { console.error('usage: hydra web phone'); process.exit(64) }
-      process.exit(await webPhone(webAllowed(resolveConfig('web', stateDirOpt))) ? 0 : 1)
+      const web = resolveConfig('web', stateDirOpt)
+      if (filtered[1] === 'phone') process.exit(await webPhone(webAllowed(web)) ? 0 : 1)
+      if (filtered[1] !== 'key') { console.error('usage: hydra web phone | hydra web key [--set]'); process.exit(64) }
+      process.exit(await webKeyCommand(web.stateDir, filtered.includes('--set')))
     }
 
     case 'route': {

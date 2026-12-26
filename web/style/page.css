@@ -44,7 +44,7 @@
 /* The phone's sessions panel: what is behind it is dimmed, and it slides unless motion is unwanted. */
 .app .scrim{background:color-mix(in oklab,var(--terminal) 55%,transparent)}
 .views{border-bottom:1px solid var(--border)}
-.top{border-bottom:1px solid var(--border)}.top>span{font-size:calc(var(--text-size)*1.07);font-weight:var(--weight-strong)}
+.top,.bar{background:var(--surface-page)}.top{border-bottom:1px solid var(--border)}.top>span{font-size:calc(var(--text-size)*1.07);font-weight:var(--weight-strong)}
 /* Visible at once on the way in, so it can take focus; hidden only when the way out is over. */
 @media(prefers-reduced-motion:no-preference){.side{transition:transform .2s ease-out,visibility 0s .2s}.sessions-open .side{transition:transform .2s ease-out}}
 .m.folded{display:block;cursor:default}.m.folded>summary{cursor:pointer;font-size:calc(var(--text-size)*.934);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.m.folded[open]>summary .gist{display:none}.m.folded[open]>summary{margin-bottom:8px}

@@ -5,7 +5,7 @@ import type { ComponentChildren } from 'preact'
 import type { HomeBoard } from '../shared/home-board.js'
 import type { EndedResponse } from '../shared/web-api.js'
 import { Go } from './act.js'
-import { SinceYouLeft } from './away.js'
+import { SinceYouLeft, type useAway } from './away.js'
 import { PrLinks } from './links.js'
 import { doing, type Row, type Waiting } from './tree.js'
 import { ago } from './age.js'
@@ -17,7 +17,8 @@ export type Ended = EndedResponse['sessions'][number]
 const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }
 
-export function Home({ alerts, unsent, rows, every, rowless, unread, open, fold, folded, start, openThread, controls, search, openEnded }: {
+export function Home({ away, alerts, unsent, rows, every, rowless, unread, open, fold, folded, start, openThread, controls, search, openEnded }: {
+  away: ReturnType<typeof useAway>
   alerts: { line?: ComponentChildren; link?: ComponentChildren }
   unsent: ComponentChildren
   rows: Row[]; folded: ReadonlySet<string>
@@ -78,7 +79,7 @@ export function Home({ alerts, unsent, rows, every, rowless, unread, open, fold,
     {unsent}
     <p role="status" class="sm mute">{starting ? 'Starting…' : ''}</p>
     {error && <p role="alert" class="failed">{error}</p>}
-    {!query && <SinceYouLeft />}
+    {!query && <SinceYouLeft away={away} />}
     <div class="heads sm mute" aria-hidden="true"><span>Session</span><span>Working on</span><span>Needs you</span></div>
     <div class="list">
       {shown.map(r => {

@@ -1,5 +1,5 @@
 // The web server's two doors: this Mac's, and the one Tailscale Serve forwards to, where every request is from another device.
-import { afterEach, expect, spyOn, test } from 'bun:test'
+import { afterEach, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { createECDH } from 'crypto'
 import { mkdtempSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -12,13 +12,15 @@ import './arm-gate.js'
 
 const NAME = 'mac.tail1.ts.net', LOGIN = 'sam@example.com'
 const PHONE = '100.64.0.7'
+/** The page of another hydra, which this one answers. */
+const OTHER = 'https://home.tail1.ts.net'
 const theirs = { host: NAME, 'tailscale-user-login': LOGIN, 'x-forwarded-for': PHONE }
 const stops: (() => void)[] = []
 afterEach(() => { for (const stop of stops.splice(0)) stop() })
 
 function serve(machine: () => Promise<string | undefined> = async () => NAME, listed: string[] = [PHONE]) {
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
-  const server = startWebServer(web.page, 0, '<p>app</p>', { ...liveDeps, takes: () => true, isThreadId: () => true, spawn: async () => ({ threadId: 't' }) }, { port: 0, login: () => LOGIN, devices: () => listed, machine })
+  const server = startWebServer(web.page, 0, '<p>app</p>', { ...liveDeps, takes: () => true, isThreadId: () => true, spawn: async () => ({ threadId: 't' }) }, { port: 0, login: () => LOGIN, devices: () => listed, machine, pages: () => [OTHER], hydras: {} })
   stops.push(server.stop)
   const ask = async (door: 'local' | 'remote', path: string, headers: Record<string, string>, write = false) => {
     const res = await fetch(`http://127.0.0.1:${door === 'local' ? server.port : server.remotePort}${path}`, { headers: { ...(write && { 'content-type': 'application/json' }), ...headers }, ...(write && { method: 'POST', body: JSON.stringify({ key: 'k', topic: 'go' }) }) })
@@ -29,7 +31,7 @@ function serve(machine: () => Promise<string | undefined> = async () => NAME, li
   /** The page, a read, the event stream and a write. */
   const all = async (door: 'local' | 'remote', headers: Record<string, string>) =>
     [await ask(door, '/', headers), await ask(door, '/api/ended', headers), await ask(door, '/api/events', headers), await ask(door, '/api/sessions', headers, true)]
-  return { ask, all }
+  return { ask, all, at: `http://127.0.0.1:${server.remotePort}` }
 }
 
 // Guards: another device on the network reaching the page, by another login, none, or a name it chose to send.
@@ -120,7 +122,7 @@ test('a request whose Host leaves no address is refused', async () => {
 test('an open event stream is closed at the next event once its device leaves the list', async () => {
   const listed = [PHONE]
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
-  const server = startWebServer(web.page, 0, '', liveDeps, { port: 0, login: () => LOGIN, devices: () => listed, machine: async () => NAME })
+  const server = startWebServer(web.page, 0, '', liveDeps, { port: 0, login: () => LOGIN, devices: () => listed, machine: async () => NAME, pages: () => [], hydras: {} })
   stops.push(server.stop)
   const reader = (await fetch(`http://127.0.0.1:${server.remotePort}/api/events`, { headers: theirs })).body!.getReader()
   await reader.read()
@@ -144,7 +146,7 @@ test('a board change makes the server look for something to alert, with no page 
   let reads = 0
   // Nothing waits on this board, so nothing is ever sent.
   const board = async () => { reads++; return { starting: [], crashed: [], board: { sessions: [], recent: [], longIdle: [], more: 0 } } as unknown as BoardResponse }
-  const server = startWebServer(web.page, 0, '', { ...liveDeps, board, alertsFile: file }, { port: 0, login: () => LOGIN, devices: () => [PHONE], machine: async () => NAME })
+  const server = startWebServer(web.page, 0, '', { ...liveDeps, board, alertsFile: file }, { port: 0, login: () => LOGIN, devices: () => [PHONE], machine: async () => NAME, pages: () => [], hydras: {} })
   stops.push(server.stop)
   const ecdh = createECDH('prime256v1')
   ecdh.generateKeys()
@@ -158,15 +160,85 @@ test('a board change makes the server look for something to alert, with no page 
   expect(reads).toBe(before + 1)
 })
 
+// Guards: another website reading or writing through the operator's phone, a listed page getting a device in that is not on the list, and a page
+// that cannot tell a refusal from a hydra that is asleep.
+test('another hydra\'s page is answered by name on a read, a write, the stream and the browser\'s question before one; any other site is not', async () => {
+  const { at } = serve()
+  const asked = async (from: Record<string, string>) => Promise.all([['GET', '/api/ended'], ['POST', '/api/sessions'], ['GET', '/api/events'], ['OPTIONS', '/api/sessions']].map(async ([method, path]) => {
+    const res = await fetch(at + path, { method, headers: { ...from, ...(method === 'POST' && { 'content-type': 'application/json' }) }, ...(method === 'POST' && { body: JSON.stringify({ key: 'k', topic: 'go' }) }) })
+    void res.body?.cancel()
+    return [res.status, res.headers.get('access-control-allow-origin')]
+  }))
+  expect(await asked({ ...theirs, origin: OTHER })).toEqual([[200, OTHER], [200, OTHER], [200, OTHER], [204, OTHER]])
+  for (const origin of ['https://evil.example', `${OTHER}.evil.example`, 'http://home.tail1.ts.net', 'null']) expect(await asked({ ...theirs, origin })).toEqual(Array(4).fill([403, null]))
+  expect(await asked({ ...theirs, 'x-forwarded-for': '100.64.0.8', origin: OTHER })).toEqual(Array(4).fill([403, OTHER]))
+})
+
 // Guards: a device taken off the list keeping the board it had read, and a listed phone cleared because Tailscale was slow to answer.
 test('a refused device gets the page that clears what it keeps; an unread machine name does not', async () => {
   const page = async (devices: string[], machine: () => Promise<string | undefined>) => {
     const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
-    const server = startWebServer(web.page, 0, '<p>app</p>', liveDeps, { port: 0, login: () => LOGIN, devices: () => devices, machine })
+    const server = startWebServer(web.page, 0, '<p>app</p>', liveDeps, { port: 0, login: () => LOGIN, devices: () => devices, machine, pages: () => [], hydras: {} })
     stops.push(server.stop)
     const res = await fetch(`http://127.0.0.1:${server.remotePort}/`, { headers: theirs })
-    return [res.status, (await res.text()).includes("startsWith('hydra.off.')")]
+    return [res.status, (await res.text()).includes("hydra(@.*)?")]
   }
   expect(await page([], async () => NAME)).toEqual([403, true])
   expect(await page([PHONE], async () => undefined)).toEqual([503, false])
+})
+
+// Guards: a question seen on screen alerting after all, one of the hydra behind the one on screen being called told though nobody saw it, and a page no longer listed still reading.
+test('an open app that shows another hydra is still alerted by this one, and its stream ends once its page is off the list', async () => {
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+  const file = join(mkdtempSync(join(tmpdir(), 'alerts-')), 'push.json'), real = globalThis.fetch
+  const pages = [OTHER], ecdh = createECDH('prime256v1')
+  ecdh.generateKeys()
+  let needs: object[] = [], pushes = 0
+  const posted = spyOn(globalThis, 'fetch').mockImplementation(((url: string, init: RequestInit) => String(url).includes('push.apple.com') ? (pushes++, Promise.resolve(new Response('', { status: 201 }))) : real(url, init)) as unknown as typeof fetch)
+  try {
+    const board = async () => ({ starting: [], crashed: [], board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: { needs } } }) as unknown as BoardResponse
+    const server = startWebServer(web.page, 0, '', { ...liveDeps, board, alertsFile: file }, { port: 0, login: () => LOGIN, devices: () => [PHONE], machine: async () => NAME, pages: () => pages, hydras: {} })
+    stops.push(server.stop)
+    const ask = (path: string, init: RequestInit = {}) => real(`http://127.0.0.1:${server.remotePort}${path}`, { ...init, headers: { ...theirs, origin: OTHER, 'content-type': 'application/json' } })
+    await ask('/api/push', { method: 'POST', body: JSON.stringify({ endpoint: 'https://web.push.apple.com/a', keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: Buffer.alloc(16).toString('base64url') } }) })
+    await Bun.sleep(20)
+    const reader = (await ask('/api/events')).body!.getReader()
+    await reader.read()
+    /** A question stands long enough. */
+    const asked = async (text: string) => {
+      needs = [{ text, since: 0 }]
+      await web.publishHomeTab()
+      await Bun.sleep(20)
+      setSystemTime(new Date(Date.now() + 11_000))
+      await web.publishHomeTab()
+      await Bun.sleep(20)
+      return pushes
+    }
+    // Held back, and then the app opens again on another hydra: this one is asked for the page first, and nobody saw the question here.
+    expect(await asked('Seen by nobody?')).toBe(0)
+    setSystemTime(new Date(Date.now() + 1000))
+    await ask('/')
+    setSystemTime(new Date(Date.now() + 46_000))
+    await web.publishHomeTab()
+    await Bun.sleep(20)
+    expect(pushes).toBe(1)
+    pushes = 0
+    await ask('/api/here')
+    expect(await asked('Ship it?')).toBe(0)
+    // Read there, and the app put away before it says again that it is on screen.
+    setSystemTime(new Date(Date.now() + 1000))
+    await ask('/api/board')
+    setSystemTime(new Date(Date.now() + 46_000))
+    await web.publishHomeTab()
+    await Bun.sleep(20)
+    expect(pushes).toBe(0)
+    // The switch is used: the app stays on screen, with this hydra behind.
+    await ask('/api/here?behind')
+    expect(await asked('And this?')).toBe(1)
+    pages.length = 0
+    await web.publishHomeTab()
+    let last = await reader.read()
+    for (let i = 0; i < 9 && !last.done; i++) last = await reader.read()
+    expect(last.done).toBe(true)
+  } finally { setSystemTime(); posted.mockRestore() }
 })
