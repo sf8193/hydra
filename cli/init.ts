@@ -24,7 +24,7 @@ import { seedByteConfig } from './init-claude.js'
 import { ensureEnginesSignedIn, type EngineState } from './init-engines.js'
 import { pairDiscordOperator, verifyDiscordToken, discordInviteUrl, type SocketFactory, type PairingSocket } from './init-discord.js'
 import type { FetchLike } from './init-http.js'
-import { INSTALL_WAIT_MS, configTokenOwner, createSlackGatewayApp, exchangeSlackCode, slackAppUrl, slackGatewayManifest, slackManifestUrl, startOAuthListener, verifySlackTokens, type OAuthListener } from './init-slack.js'
+import { acquireSlackTokens, slackGatewayManifest, startOAuthListener, verifySlackTokens, type OAuthListener } from './init-slack.js'
 import { MANAGED_SETTINGS_PATH, channelsEnabled } from './managed-settings.js'
 import { lifecycleInstall, watchdogPaths, type InstallOpts } from './lifecycle.js'
 
@@ -344,50 +344,14 @@ export async function initPlatform(
     if (platform === 'slack') {
       const suggested = io.defaultBotName()
       const botName = opts.name || await io.ask(`Bot name (unique in your Slack workspace) [${suggested}]: `) || suggested
-      const configToken = await io.ask('App configuration token (api.slack.com/apps → "Your App Configuration Tokens"; Enter to create the app by hand): ', { secret: true })
-      let appToken: string
-      let botToken: string | undefined
-      if (configToken) {
-        const listener = io.oauthListener()
-        try {
-          const created = await createSlackGatewayApp(configToken, slackGatewayManifest(botName), listener.redirectUrl, io.fetch, io.signal)
-          if (io.signal?.aborted) return fail('input closed before setup finished')
-          if (!created.ok) {
-            if (created.appId) createdApp = { appId: created.appId, appUrl: slackAppUrl(created.appId) }
-            return fail(created.error)
-          }
-          appToken = created.appToken
-          createdApp = created
-          userId ||= await configTokenOwner(configToken, io.fetch, io.signal) ?? ''
-          io.log(`\n  ✓ Created the Slack app ${created.appId}${userId ? `. You are slack:${userId} (the owner of that token)` : ''}.`)
-          const install = new URL(created.installUrl)
-          install.searchParams.set('state', listener.state)
-          io.log(`  Opening Slack's install page. If your browser doesn't open, go to:\n  ${install}`)
-          io.log('  Click Allow. Waiting up to 3 minutes...')
-          io.openUrl(install.toString())
-          const code = await listener.waitForCode(INSTALL_WAIT_MS, io.signal)
-          if (io.signal?.aborted) return fail('input closed before setup finished')
-          const exchanged = code ? await exchangeSlackCode(created, code, listener.redirectUrl, io.fetch, io.signal) : undefined
-          if (exchanged?.ok) {
-            botToken = exchanged.botToken
-            io.log('  ✓ Installed.\n')
-          } else {
-            io.log(`  ${exchanged ? exchanged.error : 'Not installed yet (if Slack says "Request to Workspace Install Submitted", a workspace admin must approve the app)'}. Copy the Bot User OAuth Token (xoxb-) from OAuth & Permissions at ${created.appUrl}.\n`)
-          }
-        } finally {
-          listener.close()
-        }
-      } else {
-        const manifest = slackGatewayManifest(botName)
-        io.log('\n1. Open this link to create your Slack app with all scopes pre-filled:\n')
-        io.log(`   ${slackManifestUrl(manifest)}\n`)
-        io.log('   (Or paste the manifest manually at api.slack.com/apps → Create New App → From a manifest:)\n')
-        io.log(manifest)
-        io.log('2. Basic Information → App-Level Tokens → Generate (scope: connections:write) → copy xapp- token.')
-        io.log('3. Install App → Install to Workspace, then copy the Bot User OAuth Token (xoxb-) from OAuth & Permissions.\n')
-        appToken = await io.ask('App-level token (xapp-…): ', { secret: true })
+      const acquired = await acquireSlackTokens(slackGatewayManifest(botName), {}, io)
+      if (!acquired.ok) {
+        if (acquired.createdApp) createdApp = acquired.createdApp
+        return fail(acquired.error)
       }
-      botToken ??= await io.ask('Bot token (xoxb-…): ', { secret: true })
+      if (acquired.createdApp) createdApp = acquired.createdApp
+      if (acquired.userId) userId ||= acquired.userId
+      const { appToken, botToken } = acquired
       if (/[\r\n]/.test(appToken) || /[\r\n]/.test(botToken)) return fail('tokens must be single-line values')
       io.log('Verifying Slack tokens...')
       const v = await verifySlackTokens(botToken, appToken, io.fetch, io.signal)

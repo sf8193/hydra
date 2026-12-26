@@ -9,6 +9,7 @@ import {
   CONNECTOR_APP_VAR,
   CONNECTOR_BOT_VAR,
   addOperatorSlackAddress,
+  countWorkingSessions,
   slackConnect,
   upsertEnvVars,
   type SlackConnectIO,
@@ -72,7 +73,7 @@ function makeIO(stateDir: string, answers: string[], fetchFn: FetchLike, overrid
   return { io, opened, allText: () => [...logs, ...errors].join('\n'), getRestarted: () => restarted }
 }
 
-function slackFetch(opts: { create?: (body: URLSearchParams) => Response } = {}): FetchLike {
+function slackFetch(opts: { create?: (body: URLSearchParams) => Response; authTest?: (auth: string) => Response } = {}): FetchLike {
   return async (url, init) => {
     const auth = String((init?.headers as Record<string, string> | undefined)?.Authorization ?? '')
     if (url === 'https://slack.com/api/apps.manifest.create') {
@@ -85,6 +86,7 @@ function slackFetch(opts: { create?: (body: URLSearchParams) => Response } = {})
     }
     if (url === 'https://slack.com/api/oauth.v2.access') return new Response(JSON.stringify({ ok: true, access_token: BOT_TOKEN }))
     if (url === 'https://slack.com/api/auth.test') {
+      if (opts.authTest) return opts.authTest(auth)
       return new Response(JSON.stringify(auth === `Bearer ${CONFIG_TOKEN}` ? { ok: true, user_id: 'U0123ABCDEF' } : { ok: true, user: 'hydra', team: 'Acme' }))
     }
     if (url === 'https://slack.com/api/apps.connections.open') return new Response(JSON.stringify({ ok: true, url: 'wss://slack.example/socket' }))
@@ -94,15 +96,23 @@ function slackFetch(opts: { create?: (body: URLSearchParams) => Response } = {})
 }
 
 describe('hydra slack connect helpers', () => {
+  // Guards: stale duplicate keys winning in `.env` (last line wins in sourceEnvText).
   test('upsertEnvVars updates all duplicate keys (including export), keeps comments, and appends missing keys', () => {
     const out = upsertEnvVars("# comment\nSPAWN_CWD='/work'\nCONNECTOR_SLACK_BOT_TOKEN=old1\nexport CONNECTOR_SLACK_BOT_TOKEN=old2\n", { [CONNECTOR_BOT_VAR]: 'new-bot', [CONNECTOR_APP_VAR]: 'new-app' })
     expect(out).toBe(`# comment\nSPAWN_CWD='/work'\n${CONNECTOR_BOT_VAR}=new-bot\nexport ${CONNECTOR_BOT_VAR}=new-bot\n${CONNECTOR_APP_VAR}=new-app\n`)
   })
 
+  // Guards: silently corrupting multi-line `[people.<op>].addresses` arrays.
   test('addOperatorSlackAddress edits single-line addresses arrays and refuses multi-line forms', () => {
     expect(addOperatorSlackAddress(WEB_TOML, 'operator', 'slack:U0123ABCDEF')).toContain('addresses = ["web:sam", "slack:U0123ABCDEF"]')
     expect(addOperatorSlackAddress('operator = "op"\n[people.op]\naddresses = ["web:sam",]\n', 'op', 'slack:U0123ABCDEF')).toContain('addresses = ["web:sam", "slack:U0123ABCDEF"]')
     expect(addOperatorSlackAddress('operator = "op"\n[people.op]\naddresses = [\n  "web:sam",\n]\n', 'op', 'slack:U0123ABCDEF')).toMatchObject({ error: expect.stringContaining('add "slack:U0123ABCDEF"') })
+  })
+
+  // Guards: `hydra list` returns a bare array (not `{ sessions: [...] }`).
+  test('countWorkingSessions counts live non-main sessions from list response array', () => {
+    expect(countWorkingSessions([{ name: 'main' }, { name: 'maple' }, { name: 'cedar', dead_at: 1 }, { name: 'oak' }])).toBe(2)
+    expect(countWorkingSessions({ sessions: [{ name: 'maple' }] })).toBe(0)
   })
 })
 
@@ -239,13 +249,29 @@ describe('hydra slack connect', () => {
     expect(h2.allText()).not.toContain(CONFIG_TOKEN)
   })
 
-  test('running twice when configured verifies both keys and reports already connected', async () => {
+  test('running twice: prints already connected only when daemon is up; if daemon is not up, restarts and waits; revoked saved tokens prompt for new ones', async () => {
     const toml = `${WEB_TOML.replace('["web:sam"]', '["web:sam", "slack:U0123ABCDEF"]')}\n[slack.apps.default]\nbot_token_env = "${CONNECTOR_BOT_VAR}"\nsocket_token_env = "${CONNECTOR_APP_VAR}"\ndisplay_name = "hydra"\nrouter = "main"\n`
-    const dir = makeStateDir(toml, `${CONNECTOR_BOT_VAR}=${BOT_TOKEN}\n${CONNECTOR_APP_VAR}=${APP_TOKEN}\n`)
-    const h = makeIO(dir, [], slackFetch())
-    expect(await slackConnect({ daemonName: 'web' }, h.io)).toBe(0)
-    expect(h.allText()).toContain('✓ Already connected to Acme as @hydra')
-    expect(h.getRestarted()).toBe(0)
+    const env = `${CONNECTOR_BOT_VAR}=${BOT_TOKEN}\n${CONNECTOR_APP_VAR}=${APP_TOKEN}\n`
+    const d1 = makeStateDir(toml, env)
+    const h1 = makeIO(d1, [], slackFetch())
+    expect(await slackConnect({ daemonName: 'web' }, h1.io)).toBe(0)
+    expect(h1.allText()).toContain('✓ Already connected to Acme as @hydra')
+    expect(h1.getRestarted()).toBe(0)
+
+    const d2 = makeStateDir(toml, env)
+    let up = false
+    const h2 = makeIO(d2, [''], slackFetch(), { defaultAppUp: async () => up, restart: async () => { up = true }, tagWaitMs: 0 })
+    expect(await slackConnect({ daemonName: 'web' }, h2.io)).toBe(0)
+    expect(h2.allText()).not.toContain('✓ Already connected')
+    expect(h2.allText()).toContain('No tag arrived yet.')
+
+    const d3 = makeStateDir(toml, `${CONNECTOR_BOT_VAR}=xoxb-revoked\n${CONNECTOR_APP_VAR}=xapp-revoked\n`)
+    const h3 = makeIO(d3, ['', '', APP_TOKEN, BOT_TOKEN, 'n'], slackFetch({
+      authTest: auth => new Response(JSON.stringify(auth === 'Bearer xoxb-revoked' ? { ok: false, error: 'token_revoked' } : { ok: true, user: 'hydra', team: 'Acme' })),
+    }))
+    expect(await slackConnect({ daemonName: 'web' }, h3.io)).toBe(0)
+    expect(h3.allText()).toContain('token_revoked')
+    expect(readFileSync(join(d3, '.env'), 'utf8')).toContain(`${CONNECTOR_BOT_VAR}=${BOT_TOKEN}`)
   })
 
   test('restart refusal passes refusal words through and names working sessions in prompt', async () => {

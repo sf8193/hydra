@@ -84,11 +84,15 @@ export type CreateSlackAppResult =
 /** Where an app's settings live. */
 export const slackAppUrl = (appId: string): string => `https://api.slack.com/apps/${appId}`
 
+/** Whether Slack refused an app create or install because a workspace admin must approve it. */
+export const isSlackAdminError = (msg: string): boolean =>
+  /admin|approval|request_to_workspace_install|restricted_action|enterprise_is_restricted|not_allowed_for_workspace/i.test(msg)
+
 /**
  * Create a Slack app from a manifest YAML and an app configuration token (api.slack.com/apps → "Your App Configuration Tokens"; it lives 12 hours).
  * Slack returns the xapp- token with the app. The bot token needs a browser install, so the caller sends the user to `installUrl`.
  */
-export async function createSlackGatewayApp(configToken: string, manifestYaml: string, redirectUrl: string, fetchFn: FetchLike = fetch, signal?: AbortSignal): Promise<CreateSlackAppResult> {
+export async function createSlackApp(configToken: string, manifestYaml: string, redirectUrl: string, fetchFn: FetchLike = fetch, signal?: AbortSignal): Promise<CreateSlackAppResult> {
   let resp: Response
   try {
     resp = await fetchFn('https://slack.com/api/apps.manifest.create', {
@@ -201,6 +205,105 @@ export async function verifySlackTokens(botToken: string, appToken: string, fetc
 }
 
 export type OAuthListener = { redirectUrl: string; state: string; waitForCode: (ms: number, signal?: AbortSignal) => Promise<string | null>; close: () => void }
+
+export type AcquireSlackTokensResult =
+  | { ok: true; appToken: string; botToken: string; userId?: string; createdApp?: { appId: string; appUrl: string } }
+  | { ok: false; error: string; adminBlocked?: boolean; createdApp?: { appId: string; appUrl: string } }
+
+/**
+ * Shared create/install/manual Slack app flow used by both `hydra init slack` and `hydra slack connect`.
+ * Fires `onAppCreated` as soon as Slack returns the `xapp-` token and `onBotToken` as soon as OAuth returns `xoxb-` so a closed terminal never loses a Slack app.
+ */
+export async function acquireSlackTokens(
+  manifestYaml: string,
+  opts: {
+    installWaitMs?: number
+    configTokenPrompt?: string
+    configTokenPageUrl?: string
+    stopOnAdminError?: boolean
+    stopOnMissingBot?: boolean
+    onAppCreated?: (created: Extract<CreateSlackAppResult, { ok: true }>) => void
+    onBotToken?: (botToken: string) => void
+  },
+  io: {
+    ask: (prompt: string, o?: { secret?: boolean }) => Promise<string>
+    log: (line: string) => void
+    fetch: FetchLike
+    oauthListener: () => OAuthListener
+    openUrl: (url: string) => void
+    signal?: AbortSignal
+  },
+): Promise<AcquireSlackTokensResult> {
+  if (opts.configTokenPageUrl) {
+    io.log(`Opening ${opts.configTokenPageUrl} — under "Your App Configuration Tokens", click Generate Token.`)
+    io.openUrl(opts.configTokenPageUrl)
+  }
+  const configToken = await io.ask(
+    opts.configTokenPrompt ?? 'App configuration token (api.slack.com/apps → "Your App Configuration Tokens"; Enter to create the app by hand): ',
+    { secret: true },
+  )
+  let appToken: string | undefined
+  let botToken: string | undefined
+  let userId: string | undefined
+  let createdApp: { appId: string; appUrl: string } | undefined
+
+  if (configToken) {
+    const listener = io.oauthListener()
+    try {
+      const created = await createSlackApp(configToken, manifestYaml, listener.redirectUrl, io.fetch, io.signal)
+      if (io.signal?.aborted) return { ok: false, error: 'input closed before setup finished' }
+      if (!created.ok) {
+        if (created.appId) createdApp = { appId: created.appId, appUrl: slackAppUrl(created.appId) }
+        const admin = Boolean(opts.stopOnAdminError && isSlackAdminError(created.error))
+        return {
+          ok: false,
+          error: admin ? `Slack requires a workspace admin to approve creating apps (${created.error}). Nothing was changed.` : created.error,
+          adminBlocked: admin,
+          createdApp,
+        }
+      }
+      createdApp = { appId: created.appId, appUrl: created.appUrl }
+      appToken = created.appToken
+      opts.onAppCreated?.(created)
+      userId = await configTokenOwner(configToken, io.fetch, io.signal)
+      const installMins = Math.round((opts.installWaitMs ?? INSTALL_WAIT_MS) / 60_000)
+      io.log(`\n  ✓ Created the Slack app ${created.appId}${userId ? `. You are slack:${userId} (the owner of that token)` : ''}.`)
+      const install = new URL(created.installUrl)
+      install.searchParams.set('state', listener.state)
+      io.log(`  Opening Slack's install page. If your browser doesn't open, go to:\n  ${install}`)
+      io.log(`  Click Allow. Waiting up to ${installMins} minute${installMins === 1 ? '' : 's'}...`)
+      io.openUrl(install.toString())
+      const code = await listener.waitForCode(opts.installWaitMs ?? INSTALL_WAIT_MS, io.signal)
+      if (io.signal?.aborted) return { ok: false, error: 'input closed before setup finished', createdApp }
+      const exchanged = code ? await exchangeSlackCode(created, code, listener.redirectUrl, io.fetch, io.signal) : undefined
+      if (exchanged?.ok) {
+        botToken = exchanged.botToken
+        opts.onBotToken?.(botToken)
+        io.log('  ✓ Installed.\n')
+      } else {
+        const reason = exchanged ? exchanged.error : 'Not installed yet (if Slack says "Request to Workspace Install Submitted", a workspace admin must approve the app)'
+        if (opts.stopOnAdminError && isSlackAdminError(reason)) {
+          return { ok: false, error: `Slack needs a workspace admin to approve this app (${reason}).`, adminBlocked: true, createdApp }
+        }
+        io.log(`  ${reason}. Copy the Bot User OAuth Token (xoxb-) from OAuth & Permissions at ${created.appUrl}.\n`)
+      }
+    } finally {
+      listener.close()
+    }
+  } else {
+    io.log('\n1. Open this link to create your Slack app with all scopes pre-filled:\n')
+    io.log(`   ${slackManifestUrl(manifestYaml)}\n`)
+    io.log('   (Or paste the manifest manually at api.slack.com/apps → Create New App → From a manifest:)\n')
+    io.log(manifestYaml)
+    io.log('2. Basic Information → App-Level Tokens → Generate (scope: connections:write) → copy xapp- token.')
+    io.log('3. Install App → Install to Workspace, then copy the Bot User OAuth Token (xoxb-) from OAuth & Permissions.\n')
+    appToken = await io.ask('App-level token (xapp-…): ', { secret: true })
+  }
+  botToken ??= await io.ask(opts.stopOnMissingBot && createdApp ? `Bot token (xoxb-…) from ${createdApp.appUrl} (Enter to stop): ` : 'Bot token (xoxb-…): ', { secret: true })
+  if (io.signal?.aborted) return { ok: false, error: 'input closed before setup finished', createdApp }
+  if (opts.stopOnMissingBot && !botToken) return { ok: false, error: 'stopped before installing the bot token', createdApp }
+  return { ok: true, appToken: appToken ?? '', botToken, ...(userId && { userId }), ...(createdApp && { createdApp }) }
+}
 
 /** A one-shot local web server for Slack's install redirect. Only a request carrying its own `state` is answered; `code` is null when the user cancelled. */
 export function startOAuthListener(): OAuthListener {

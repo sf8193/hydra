@@ -19,7 +19,7 @@ import type { FetchLike } from '../init-http.js'
 import { ensureBridgePlugin, installBridgePlugin, seedByteConfig } from '../init-claude.js'
 import { channelsEnabled } from '../managed-settings.js'
 import {
-  createSlackGatewayApp, exchangeSlackCode, slackGatewayManifest, slackGatewayManifestJson, slackManifestUrl,
+  createSlackApp, exchangeSlackCode, slackGatewayManifest, slackGatewayManifestJson, slackManifestUrl,
   startOAuthListener, verifySlackTokens,
 } from '../init-slack.js'
 
@@ -402,13 +402,13 @@ describe('initPlatform end-to-end flow', () => {
     expect(JSON.parse(slackGatewayManifestJson('My "Bot"'))).toEqual(Bun.YAML.parse(slackGatewayManifest('My "Bot"')) as any)
   })
 
-  test('createSlackGatewayApp posts the manifest with generate_app_token and returns the xapp- token; Slack refusals and a missing token are errors', async () => {
+  test('createSlackApp posts the manifest with generate_app_token and returns the xapp- token; Slack refusals and a missing token are errors', async () => {
     let sent: { url: string; auth: string; body: URLSearchParams } | undefined
     const ok: FetchLike = async (url, init) => {
       sent = { url, auth: String((init!.headers as Record<string, string>).Authorization), body: init!.body as URLSearchParams }
       return new Response(JSON.stringify({ ...CREATED, app_token: 'xapp-1-A0TEST-1-abc' }))
     }
-    const r = await createSlackGatewayApp('xoxe.xoxp-cfg', slackGatewayManifest('MyBot'), 'http://localhost:9/callback', ok)
+    const r = await createSlackApp('xoxe.xoxp-cfg', slackGatewayManifest('MyBot'), 'http://localhost:9/callback', ok)
     expect(r).toEqual({ ok: true, appId: 'A0TEST', appToken: 'xapp-1-A0TEST-1-abc', appUrl: 'https://api.slack.com/apps/A0TEST', clientId: '1', clientSecret: 'cs-fixture-7f3e9', installUrl: 'https://slack.com/oauth/v2/authorize?client_id=1&redirect_uri=http%3A%2F%2Flocalhost%3A9%2Fcallback' })
     expect(JSON.parse(sent!.body.get('manifest')!).oauth_config.redirect_urls).toEqual(['http://localhost:9/callback'])
     expect(sent!.url).toBe('https://slack.com/api/apps.manifest.create')
@@ -416,13 +416,13 @@ describe('initPlatform end-to-end flow', () => {
     expect(sent!.body.get('generate_app_token')).toBe('true')
     expect(JSON.parse(sent!.body.get('manifest')!).settings.socket_mode_enabled).toBe(true)
 
-    const refused = await createSlackGatewayApp('bad', slackGatewayManifest('MyBot'), 'http://localhost:9/callback', async () => new Response(JSON.stringify({ ok: false, error: 'invalid_auth' })))
+    const refused = await createSlackApp('bad', slackGatewayManifest('MyBot'), 'http://localhost:9/callback', async () => new Response(JSON.stringify({ ok: false, error: 'invalid_auth' })))
     expect(refused).toEqual({ ok: false, error: 'Slack refused to create the app (invalid_auth)' })
-    const noToken = await createSlackGatewayApp('xoxe.xoxp-cfg', slackGatewayManifest('MyBot'), 'http://localhost:9/callback', async () => new Response(JSON.stringify({ ok: true, app_id: 'A0TEST' })))
+    const noToken = await createSlackApp('xoxe.xoxp-cfg', slackGatewayManifest('MyBot'), 'http://localhost:9/callback', async () => new Response(JSON.stringify({ ok: true, app_id: 'A0TEST' })))
     expect(noToken.ok).toBe(false)
-    expect(await createSlackGatewayApp('t', slackGatewayManifest('MyBot'), 'http://localhost:9/callback', async () => new Response('', { status: 503 })))
+    expect(await createSlackApp('t', slackGatewayManifest('MyBot'), 'http://localhost:9/callback', async () => new Response('', { status: 503 })))
       .toEqual({ ok: false, error: 'Slack apps.manifest.create returned HTTP 503' })
-    const down = await createSlackGatewayApp('t', slackGatewayManifest('MyBot'), 'http://localhost:9/callback', async () => { throw new Error('boom') })
+    const down = await createSlackApp('t', slackGatewayManifest('MyBot'), 'http://localhost:9/callback', async () => { throw new Error('boom') })
     expect(down).toEqual({ ok: false, error: 'could not reach Slack API (apps.manifest.create): boom' })
   })
 
