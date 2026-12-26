@@ -6,7 +6,7 @@ import { Fragment, type ComponentChildren } from 'preact'
 import { nowMs } from '../shared/clock.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { Text } from './chat.js'
-import { commandOf } from './finder.js'
+import { asksQuestions, commandOf } from './finder.js'
 import { Held } from './held.js'
 import { elsewhere } from './letters.js'
 import { PrLinks } from './links.js'
@@ -144,7 +144,7 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   const press = useRef((_: KeyboardEvent) => {})
   press.current = e => {
     // Heard while typing too: the draft stays with its chat.
-    if (commandOf(e) === 'j' && !document.querySelector('dialog[open]')) { e.preventDefault(); return q ? skip() : again() }
+    if (asksQuestions(commandOf(e)) && !document.querySelector('dialog[open]')) { e.preventDefault(); return q ? skip() : again() }
     // Still typing what was meant for the one before.
     if (early) setMoved(n => n + 1)
     const typing = elsewhere(e.target) || !!box.current!.closest('[inert]')

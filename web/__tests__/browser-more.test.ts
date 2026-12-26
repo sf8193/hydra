@@ -183,8 +183,8 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     expect(await js(names)).toEqual(before)
   }, 20_000)
 
-  // Guards: ⌘K or ⌘J typed into a session's terminal or left in a draft, and ⌘J losing the chat it was pressed in.
-  test('switches sessions by ⌘K and ⌘J, with nothing reaching a terminal or a draft', async () => {
+  // Guards: ⌘K, ⌘B or ⌘J typed into a session's terminal or left in a draft, and the chat they were pressed in being lost.
+  test('switches sessions by ⌘K, ⌘B and ⌘J, with nothing reaching a terminal or a draft', async () => {
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
     await terminal('otter')
@@ -207,6 +207,21 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await press('Escape', 27)
     await until(`!${finder}.open`)
     expect(await js(`[document.activeElement.tagName, document.querySelector('.send textarea').value]`)).toEqual(['TEXTAREA', ''])
+    // ⌘B, the key the page names, from a terminal and then from the box. Safari keeps ⌘J.
+    await terminal('otter')
+    await clickIn('.term pre')
+    await arrived()
+    const before = await arrived()
+    await command('b')
+    await until(`location.hash === '#/turn'`)
+    expect(await arrived()).toBe(before)
+    await chat('pixel')
+    await type('.send textarea', 'half')
+    await command('b')
+    await until(`location.hash === '#/turn'`)
+    await chat('pixel')
+    expect(await js(`document.querySelector('.send textarea').value`)).toBe('half')
+    await js(`(t => { t.select(); document.execCommand('delete') })(document.querySelector('.send textarea'))`)
     // ⌘J leaves the chat for what needs the operator, and nothing in the draft.
     await command('j')
     await until(`location.hash === '#/turn' && !!document.querySelector('.qa')`)
@@ -407,42 +422,6 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await click('.go .btn', 'Start')
     await until(`location.hash.startsWith('#/s/web-finch') && [...document.querySelectorAll('.m.mine a.file')].some(f => f.textContent === 'button.txt')`)
   }, 20_000)
-
-  // Guards: a Mac with no way to the questions from the keyboard (it keeps ⌘J), Control+J leaving a new line in a draft or
-  // reaching a terminal, and another Control key taken from the Mac.
-  test('takes Control+J for ⌘J on a Mac, and names it', async () => {
-    const control = async (key: string) => {
-      const k = { key, code: `Key${key.toUpperCase()}`, modifiers: 2, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) }
-      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...k })
-      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
-    }
-    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `for (const [name, value] of [['platform', 'MacIntel']]) Object.defineProperty(navigator, name, { get: () => value })` })
-    try {
-      await cdp('Page.navigate', { url: 'about:blank' })
-      await open()
-      expect(await js(`document.querySelector('.finder input').placeholder`)).toContain('⌃J')
-      await terminal('otter')
-      await clickIn('.term pre')
-      await control('k')
-      expect(await js(`document.querySelector('.finder').open`)).toBe(false)
-      await arrived()
-      const before = await arrived()
-      await control('j')
-      await until(`location.hash === '#/turn'`)
-      expect(await arrived()).toBe(before)
-      await chat('otter')
-      await type('.send textarea', 'half')
-      await control('j')
-      await until(`location.hash === '#/turn'`)
-      await chat('otter')
-      expect(await js(`document.querySelector('.send textarea').value`)).toBe('half')
-    } finally {
-      await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
-      await type('.send textarea', ' ')
-      await cdp('Page.navigate', { url: 'about:blank' })
-      await open()
-    }
-  }, 30_000)
 
   // Guards: an action in ⌘K shown with nothing typed or for a chat that has none, taking the keyboard nowhere, or restarting unasked.
   test('does from ⌘K what its buttons do, and asks before a restart', async () => {
