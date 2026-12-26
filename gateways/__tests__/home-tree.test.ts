@@ -298,6 +298,26 @@ describe('the Slack tab stays inside Slack\'s block cap', () => {
     for (const r of rows) expect(t).toContain(`|${r.name}>`)
   })
 
+  test('a session name over Slack\'s section limit is cut so the board stays valid', () => {
+    const b = tab([row('n'.repeat(3100), '🐾', { sessionId: 's1', url: 'https://x.test/s' })])
+    checked(b)
+  })
+
+  // Guards: an overflow names line dropping a troubled session behind quiet ones when truncated past Slack's context limit.
+  test('a truncated overflow names line lists sessions in trouble before quiet ones', () => {
+    const need = { inFlight: '', next: '', needsYou: ['q'], at: NOW - 1000 }
+    const holder = row('holder', '🐾', { status: 'login_required', lastActive: NOW - 1 })
+    const quiet = Array.from({ length: 260 }, (_, i) => {
+      const name = `q${String(i).padStart(3, '0')}-${'long-'.repeat(12)}`
+      return kid(name, i ? `q${String(i - 1).padStart(3, '0')}-${'long-'.repeat(12)}` : 'holder', { status: 'working', lastActive: NOW - i, progress: need })
+    })
+    const deep = kid('deep-trouble', quiet[quiet.length - 1]!.name, { status: 'login_required', lastActive: NOW - 10000 })
+    const rows = [holder, ...quiet, deep]
+    const blocks = checked(tab(rows))
+    expect(blocks.length).toBeLessThan(100)
+    expect(slackText(tab(rows))).toContain('|deep-trouble>')
+  })
+
   test('a small board folds nothing', () => {
     expect(slackText(tab(pmRows()))).not.toContain('folded to fit')
   })
@@ -505,7 +525,8 @@ describe('fuzz: tree_root at every depth, with and without overviews, trouble ou
   test('Slack and Discord: the root has its own row, every session in trouble is drawn, and the sessions are drawn or counted exactly', () => {
     const t = { boards: 0, sessions: 0, trouble: 0, folded: 0, cut: 0 }
     for (const modules of [['on_you', 'tree'], ['on_you', 'tree', 'idle'], ['on_you', 'tree', 'idle', 'recent']] as const) {
-      for (let seed = 1; seed <= 150; seed++) {
+      // Fixed seeds 1..30 (5 breaks tested; worst caught at seed 2, 4× = 8, kept 30 for depth variety).
+      for (let seed = 1; seed <= 30; seed++) {
         const rnd = seeded(seed * 17 + modules.length)
         const n = 2 + Math.floor(rnd() * 30)
         const rows: Row[] = []
