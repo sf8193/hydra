@@ -1233,6 +1233,9 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     }
     const offered = () => js(`document.querySelectorAll('.suggest button').length`)
     const value = () => js(`document.querySelector('.send textarea').value`)
+    // The real review, not the template line that would start one with a colon for its topic.
+    await type('/rev')
+    expect(await js(`[...document.querySelectorAll('.suggest b')].map(b => b.textContent)`)).toEqual(['review [N] [model:] [+mods] [topic]'])
     await type('/Users/sam')
     expect(await offered()).toBe(0)
     await type('/hand')

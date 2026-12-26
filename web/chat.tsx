@@ -37,6 +37,9 @@ function When({ at }: { at: string }) {
 function Message({ thread, e, toggled, refs }: { thread: string; e: Entry; toggled: () => void; refs: ChatRefs }) {
   /** A phone has no hover: a tap shows when it was sent. */
   const [timed, setTimed] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  // The last message's would open below the end of the chat.
+  useLayoutEffect(() => { if (timed && touch()) box.current!.querySelector('.when')!.scrollIntoView({ block: 'nearest' }) }, [timed])
   if ('notice' in e || e.latest) return <div class="m quiet"><Text text={e.text} refs={refs} /></div>
   const who = e.from.who
   if (who === 'other') refs = elsewhere(refs)
@@ -48,7 +51,7 @@ function Message({ thread, e, toggled, refs }: { thread: string; e: Entry; toggl
     {e.text && <Copy text={e.text} />}
     <When at={e.at} />
   </details>
-  return <div class={`${who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm'}${timed ? ' timed' : ''}`} onClick={() => setTimed(was => !was)}>
+  return <div ref={box} class={`${who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm'}${timed ? ' timed' : ''}`} onClick={() => setTimed(was => !was)}>
     <span class="vh">{who === 'operator' ? 'You: ' : who === 'session' ? 'Session: ' : ''}</span>
     {e.from.who === 'other' && <div class="mute sm">from {e.from.name}</div>}
     {e.text && <Text text={e.text} refs={refs} />}

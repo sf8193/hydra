@@ -13,7 +13,7 @@ import { Merges } from './merge.js'
 import { Held } from './held.js'
 import { Decisions } from './decisions.js'
 import { useDrafts } from './drafts.js'
-import { useStored } from './stored.js'
+import { recall, useStored } from './stored.js'
 import { useDrawer } from './drawer.js'
 import type { Ended } from './search.js'
 import { Finder } from './finder.js'
@@ -96,7 +96,8 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
   /** The starred chats, by thread, kept on this device. */
   const [stars, setStars] = useStored<string[]>(hydra.key('stars'), [], undefined, () => localStorage)
-  const star = (id: string) => ({ on: stars.includes(id), toggle: () => setStars(was => was.includes(id) ? was.filter(t => t !== id) : [...was, id]) })
+  // Over what is stored now, so a star set in another tab stays.
+  const star = (id: string) => ({ on: stars.includes(id), toggle: () => { const was = recall<string[]>(hydra.key('stars'), () => localStorage) ?? []; setStars(stars.includes(id) ? was.filter(t => t !== id) : [...was, id]) } })
   /** The ended sessions opened from a search, by thread: no board row says who they were. */
   const found = useRef<Record<string, { name: string; description: string }>>({})
   const panel = usePanel(thread, panelChoice)
@@ -162,7 +163,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   if (!shown) return null
   return <div class={[thread || 'turn' in route ? 'app insession' : 'app', drawer.open ? 'sessions-open' : ''].join(' ').trim()} onTouchStart={drawer.onTouchStart}>
     {/* Picking the hydra already shown changes no screen, which is what shuts the panel. Opening the list of them picks none. */}
-    <Sidebar hydras={<div onClick={e => { if ((e.target as Element).closest('[aria-pressed]')) drawer.hide() }}>{choice}</div>} rows={board?.starredFirst(stars, folded) ?? []} stars={new Set(stars.flatMap(t => board?.ownerOf(t) ?? []))} folded={folded} fold={fold} slim={slim && !panel.covers} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : board?.rowOf(thread)?.s.sessionId}
+    <Sidebar hydras={<div onClick={e => { if ((e.target as Element).closest('[aria-pressed]')) drawer.hide() }}>{choice}</div>} {...board?.starredFirst(stars, folded) ?? { rows: [], starred: new Set<string>() }} folded={folded} fold={fold} slim={slim && !panel.covers} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : board?.rowOf(thread)?.s.sessionId}
       main={!!main} openMain={() => openThread(main!)} open={openRow}
       views={{ current: tab, asks, open: id => { if (id === tab) drawer.hide(); go(`/${id}`) } }} newTask={newTask} nav={drawer.nav} />
     {drawer.open && <button class="scrim" aria-label="Close sessions" onClick={drawer.hide} />}

@@ -20,7 +20,7 @@ import { DAY_MS, dayOf, KEEP_DAYS_DEFAULT } from '../shared/day-files.js'
 import { parseProgressEntry, progressDayFile, type ProgressEntry } from '../shared/progress-log.js'
 import { jobsFromSchedules } from '../shared/schedules.js'
 import { oneLine } from '../shared/untrusted-text.js'
-import { lanesOf, type FleetResponse, type SinceResponse, type Watching } from '../shared/web-fleet.js'
+import { lanesOf, MAIN_EMOJI, type FleetResponse, type SinceResponse, type Watching } from '../shared/web-fleet.js'
 import { currentUsage } from './usage-alerts.js'
 
 /** How far back a turn still held today is looked for. */
@@ -75,7 +75,7 @@ function clockJobs(): Job[] {
 
 /** The running sessions a watch delivers to. */
 const watchers = (w: WatchEntry): Watching[] => w.to === 'main'
-  ? [{ name: 'main', emoji: emojiOfName('main'), thread: DEFAULT_SESSION_CHANNEL }]
+  ? [{ name: 'main', emoji: MAIN_EMOJI, thread: DEFAULT_SESSION_CHANNEL }]
   : [...registry.values()].filter(s => occupied(occupancy(s)) && watchedBy(w, s))
     .map(s => ({ name: s.tmuxName, emoji: emojiOfName(s.tmuxName), thread: routeThreadId(s) ?? s.threadId }))
 

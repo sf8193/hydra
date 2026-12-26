@@ -9,6 +9,8 @@ export type Turn = 'working' | 'you' | 'others'
 export type Segment = { state: Turn; from: number; to: number }   // ms
 export type Lane = { name: string; sessionId: string; thread: string; segments: Segment[]; waitedMs: number }
 
+export const MAIN_EMOJI = '🐉'
+
 export type Watching = { name: string; emoji: string; thread: string }
 
 /** GET /api/fleet */

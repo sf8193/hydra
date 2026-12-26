@@ -78,7 +78,7 @@ export function Home({ away, alerts, unsent, rows, every, rowless, waiting, unre
     <p role="status" class="sm mute">{starting ? 'Starting…' : ''}</p>
     {error && <p role="alert" class="failed">{error}</p>}
     {!query && <SinceYouLeft away={away} />}
-    {every.length > 0 && <div class="filters sm" role="group" aria-label="Show">{FILTERS.map(([id, label]) => <button key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}</div>}
+    {(every.length > 0 || filtered) && <div class="filters sm" role="group" aria-label="Show">{FILTERS.map(([id, label]) => <button key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}</div>}
     <div class="heads sm mute" aria-hidden="true"><span>Session</span><span>Working on</span><span>Needs you</span></div>
     <div class="list">
       {shown.map(r => {

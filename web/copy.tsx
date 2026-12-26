@@ -16,7 +16,7 @@ export function useFlash<T>() {
   return [said, say] as const
 }
 
-export function Copy({ text, what = 'message' }: { text: string | (() => string); what?: string }) {
+export function Copy({ text, what = 'message' }: { text: string | (() => string); what?: 'message' | 'code' | "the screen's text" | 'the settings lines' | 'the command' }) {
   const [done, setDone] = useFlash<true>()
   // A refused clipboard leaves the icon as it was: no tick for a copy that did not happen.
   return <>

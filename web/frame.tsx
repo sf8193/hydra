@@ -2,12 +2,13 @@
 
 import type { ComponentChildren, Ref } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { MAIN_EMOJI } from '../shared/web-fleet.js'
 import { ago } from './age.js'
 import { PrStates } from './links.js'
 import { clock, morning, Muted } from './quiet.js'
 import type { Row } from './tree.js'
 
-export const MAIN_EMOJI = '🐉'
+export { MAIN_EMOJI }
 export const TABS = [['home', 'Home'], ['fleet', 'Fleet'], ['decisions', 'Decisions']] as const
 
 /** A phone's way into the sessions, with the number that opens the question screen. A desk shows neither (layout.css). */
@@ -21,12 +22,12 @@ export function MenuButton({ show, asks, questions }: { show: () => void; asks: 
 }
 
 /** The sessions: a desk's sidebar, and on a phone the panel that slides over the screen, with the views at its top. */
-export function Sidebar({ hydras, rows, stars, folded, fold, slim, toggle, current, main, openMain, open, views, newTask, nav }: {
+export function Sidebar({ hydras, rows, starred, folded, fold, slim, toggle, current, main, openMain, open, views, newTask, nav }: {
   /** The switch between hydras. */
   hydras: ComponentChildren
   rows: Row[]; slim: boolean; toggle: () => void
   /** The sessionIds starred, and the parents folded: folding is one state with Home's. */
-  stars: ReadonlySet<string>; folded: ReadonlySet<string>; fold: (row: Row) => void
+  starred: ReadonlySet<string>; folded: ReadonlySet<string>; fold: (row: Row) => void
   /** The sessionId of the open session, or 'main'. */
   current: string | undefined
   main: boolean; openMain: () => void; open: (row: Row) => void
@@ -49,7 +50,7 @@ export function Sidebar({ hydras, rows, stars, folded, fold, slim, toggle, curre
       <button class={current === r.s.sessionId ? 'row on' : 'row'} aria-current={current === r.s.sessionId}
         style={`--_depth:${r.depth}`} title={r.s.name} onClick={() => open(r)}>
         <span class="em" aria-hidden="true">{r.s.emoji}</span><span class="sid">{r.s.name}</span>{r.muted !== undefined && <Muted />}
-        {stars.has(r.s.sessionId) && <span class="starred" role="img" aria-label="Starred">★</span>}
+        {starred.has(r.s.sessionId) && <span class="starred" role="img" aria-label="Starred">★</span>}
         <span class="dot end" data-s={r.mark} role="img" aria-label={r.hiddenNeeds ? `${r.status}, ${r.hiddenNeeds} under it need you` : r.status} />
       </button>
       {r.kids > 0 && <button class="fold" aria-expanded={!folded.has(r.s.sessionId)} aria-label={`${folded.has(r.s.sessionId) ? 'Show' : 'Hide'} sessions under ${r.s.name}`} onClick={() => fold(r)}>

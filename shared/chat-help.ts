@@ -59,6 +59,8 @@ export function chatCommands(): ChatCommand[] {
     if (!line.startsWith('• ') || line.includes('(Discord only)')) continue
     for (const part of line.split(' · ')) {
       const [names = '', about = ''] = part.split(' — ')
+      // A template starts a session only outside a live one; typed in a chat, `review:` would review it.
+      if (about.startsWith('templated')) continue
       for (const [, syntax] of names.matchAll(/`([^`]+)`/g)) {
         const word = syntax!.split(/[<[]/)[0]!.trim(), key = word.replace(/:$/, '')
         if (!/^kill(!| [-+])/.test(word) && !out.has(key)) out.set(key, { word, syntax: syntax!, about })
