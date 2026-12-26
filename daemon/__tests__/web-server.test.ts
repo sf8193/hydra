@@ -8,6 +8,7 @@ import { chatOf } from '../../app/web-chat.js'
 import type { SessionChat } from '../../engines/engine-adapter.js'
 import { runHomeStatusAction } from '../../app/home-actions.js'
 import { liveDeps, startWebServer, withRealButtons } from '../../app/web-server.js'
+import { liveSettings } from '../../app/web-settings.js'
 import { boardThreads, endedTurns, sessionsOf, ownThreads, startingSessions, taskOf } from '../../app/web-sessions.js'
 import { claudeConfigDir } from '../../shared/constants.js'
 import { onYouOf } from '../../shared/home-board.js'
@@ -475,4 +476,15 @@ test('Decisions shows an answer the page sent before any log holds it', async ()
     const { calls } = await (await fetch(`${base}/api/decisions`)).json() as { calls: { question: string; answer: string }[] }
     expect(calls.map(c => [c.question, c.answer])).toEqual([['A or B?', 'Use B']])
   } finally { rmSync(file) }
+})
+
+// Guards: a write that forgets to ask, so hydra acts for the page while the web gateway is off.
+test('with the web gateway off every write is refused, and only Restart goes on', async () => {
+  const { post } = serve(undefined, true)
+  const said = async (path: string) => ((await (await post(path, {})).json()) as { error: string }).error
+  const chat = `/api/chats/${thread}`
+  for (const path of ['/api/sessions', '/api/sessions/s1/fix', `${chat}/messages`, `${chat}/act`, `${chat}/keys`, '/api/push/test', '/api/settings/model', '/api/settings/computers', '/api/anything-new'])
+    expect([path, await said(path)]).toEqual([path, 'hydra is not taking messages: no web operator, or [gateways.web] is off'])
+  const refusal = spyOn(liveSettings, 'refusal').mockReturnValue('hydra.toml does not load' as never), restart = spyOn(liveSettings, 'restart').mockImplementation(() => {})
+  try { expect(await said('/api/settings/restart')).toBe('hydra.toml does not load') } finally { refusal.mockRestore(); restart.mockRestore() }
 })

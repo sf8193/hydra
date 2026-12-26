@@ -125,7 +125,6 @@ export type DecisionsResponse = {
 export type Card = { id: string; question: string; /** The session's lines on it, one a line. */ context?: string; options: { choice: string; label: string; pick?: true }[] }
 /** POST /api/chats/:thread/act: `{ key, act }`, something tapped. 200 {} or 409 { error }; the same key again does nothing more. */
 export type Act = { kind: 'answer'; id: string; choice: string } | { kind: 'merge'; need: string; /** As shown: a retargeted or pushed PR is refused. */ sha: string; base: string; url: string; /** As the card showed them: worse by the tap is refused. */ failed: boolean; open: number }
-export type ErrorResponse = { error: string }
 
 /**
  * GET /api/events, one per `data:` line. A message's id is the same here and in the chat, so the page keeps one of each. Nothing is kept: after a lost connection, read the board and the open chat again.
