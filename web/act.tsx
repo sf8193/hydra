@@ -60,7 +60,7 @@ const said = (o: Outgoing) => [o.text, ...o.files?.map(f => f.name) ?? []].filte
 /** It waits, and is not on its way: one tried with no error may be in another tab's hands. */
 export const cancellable = (o: Outgoing) => o.state === 'waiting' && (!!o.error || !o.at)
 
-/** Every send that was refused or got no answer, wherever it was typed: it stays until it is tried again or dismissed. */
+/** Every send that waits, was refused or got no answer, wherever it was typed: it stays until it goes, or is cancelled or dismissed. */
 export function Unsent({ outbox, nameOf, retry, dismiss }: {
   outbox: Outgoing[]; nameOf: (thread: string) => string
   retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void

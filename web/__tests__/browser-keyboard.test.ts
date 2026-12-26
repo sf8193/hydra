@@ -97,6 +97,8 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       expect((await card())[1]).toBe(false)
       await js(`${box}.focus()`)
       await frames()
+      // As on an iPhone, where a tapped button takes no focus: only the button itself can put the keyboard away.
+      await js(`document.querySelector('.pin .unfold').addEventListener('mousedown', e => e.preventDefault())`)
       await unfold()
       expect(await card()).toEqual([false, true])
     } finally { await desk() }
