@@ -3,6 +3,7 @@
 import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { Go, wordsFor } from './act.js'
+import { nowDate } from '../shared/clock.js'
 import { useSuggest } from './suggest.js'
 import { Attach, dragsFiles, Files, HeldFiles, pasted, useHeld } from './files.js'
 import { elsewhere, NO_REFS, type ChatRefs } from './chatrefs.js'
@@ -28,7 +29,7 @@ const gist = (text: string) => text.trim().split('\n')[0]!.replace(/[*_`#>]/g, '
 
 /** When a message was sent, with the day where that is not today. */
 function When({ at }: { at: string }) {
-  const sent = new Date(at), today = sent.toDateString() === new Date().toDateString()
+  const sent = new Date(at), today = sent.toDateString() === nowDate().toDateString()
   return <time class="when sm mute" dateTime={at}>{sent.toLocaleString([], { hour: 'numeric', minute: '2-digit', ...(!today && { month: 'short', day: 'numeric' }) })}</time>
 }
 

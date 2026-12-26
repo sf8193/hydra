@@ -23,3 +23,5 @@
 /* When a message was sent: under its end on a desk's hover, a line of it on a phone's tap. */
 .when{position:absolute;top:100%;right:0;z-index:1;white-space:nowrap;line-height:22px;opacity:0}.m:hover>.when{opacity:1}
 @media(max-width:800px){.when{opacity:1;position:static;line-height:1.4}.m:not(.timed)>.when{position:absolute;clip-path:inset(50%)}}
+/* A long step wraps: `.now` alone, which the current one also is, cuts its words to one line. */
+.sum li.now{white-space:normal;overflow:visible}
