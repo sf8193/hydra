@@ -127,8 +127,13 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   const top = useRef(0)
   const sizeOf = (el: HTMLElement) => `${el.clientWidth} ${el.clientHeight} ${el.scrollHeight}`
   const [behind, setBehind] = useState(false)
+  /** At the end the browser must not shift the log to keep the text on screen in place: that would look like the reader scrolling up. */
+  const mark = (el: HTMLElement, end: boolean) => {
+    atEnd.current = end
+    el.style.overflowAnchor = end ? 'none' : ''
+  }
   const toEnd = () => {
-    atEnd.current = true
+    mark(log.current!, true)
     setBehind(false)
     log.current!.scrollTop = log.current!.scrollHeight
     size.current = sizeOf(log.current!)
@@ -138,17 +143,19 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   const here = (el: HTMLElement) => {
     size.current = sizeOf(el)
     top.current = el.scrollTop
-    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX
+    mark(el, el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX)
     if (atEnd.current) setBehind(false)
   }
   /**
    * Keeps a reader who was at the end there as the log changes. One who has just scrolled up is still down as at the end, since the scroll is
-   * told a frame late, so where the log is now decides; a log that got shorter only moves up to its new end.
+   * told a frame late, so where the log is now decides. Not after a new width: the text can get shorter and longer again before this looks,
+   * which moves the log up too.
    */
   const follow = () => {
     const el = log.current
     if (!el || !atEnd.current) return
-    if (el.scrollTop < Math.min(top.current, el.scrollHeight - el.clientHeight) - AT_END_PX) here(el)
+    const sameWidth = size.current.startsWith(`${el.clientWidth} `)
+    if (sameWidth && el.scrollTop < Math.min(top.current, el.scrollHeight - el.clientHeight) - AT_END_PX) here(el)
     else toEnd()
   }
   const seen = useRef(new Set<string>())
