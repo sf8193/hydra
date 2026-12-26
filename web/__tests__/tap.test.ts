@@ -1,0 +1,71 @@
+// Tapping an answer in a real browser against the fake server: the wait, Undo, a page put away, and a lost answer.
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { existsSync, mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { startFake } from '../../scripts/web-fake.js'
+
+const chrome = [process.env.CHROME, '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && existsSync(p))
+if (!chrome && process.env.CI) throw new Error('no Chrome found: set CHROME')
+
+describe.skipIf(!chrome)('a tapped answer in a browser', () => {
+  const profile = mkdtempSync(join(tmpdir(), 'hydra-tap-'))
+  let fake: Awaited<ReturnType<typeof startFake>>
+  let browser: Bun.Subprocess<'ignore', 'ignore', 'pipe'>
+  let socket: WebSocket
+  let calls = 0
+  const waiting = new Map<number, (result: any) => void>()
+  const cdp = (method: string, params: object = {}) => new Promise<any>(done => { waiting.set(++calls, done); socket.send(JSON.stringify({ id: calls, method, params })) })
+  const js = async (expression: string) => (await cdp('Runtime.evaluate', { expression, returnByValue: true })).result?.value
+  const until = async (expression: string) => {
+    for (let waited = 0; waited < 12_000; waited += 50) { if (await js(expression)) return; await Bun.sleep(50) }
+    throw new Error(`never true: ${expression}`)
+  }
+  const button = (text: string) => `[...document.querySelectorAll('button')].find(b => b.textContent.startsWith('${text}'))`
+  const ask = async () => {
+    await fetch(`${fake.url}/_fake/card?thread=web-otter`, { method: 'POST' })
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await cdp('Page.navigate', { url: `${fake.url}/#/s/web-otter` })
+    await until(button('Wait until Monday'))
+  }
+
+  beforeAll(async () => {
+    fake = await startFake(0)
+    browser = Bun.spawn([chrome!, '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, ...(process.env.CI ? ['--no-sandbox'] : []), 'about:blank'], { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' })
+    let said = ''
+    for await (const chunk of browser.stderr) { said += new TextDecoder().decode(chunk); if (/DevTools listening on \S+/.test(said)) break }
+    const pages = await (await fetch(`http://127.0.0.1:${/127\.0\.0\.1:(\d+)/.exec(said)![1]}/json/list`)).json() as { type: string; webSocketDebuggerUrl: string }[]
+    socket = new WebSocket(pages.find(p => p.type === 'page')!.webSocketDebuggerUrl)
+    await new Promise(done => { socket.onopen = done })
+    socket.onmessage = ({ data }) => { const m = JSON.parse(data as string); waiting.get(m.id)?.(m.result) }
+  }, 30_000)
+  afterAll(async () => { browser?.kill(); await browser?.exited; fake?.stop(); rmSync(profile, { recursive: true, force: true }) })
+
+  // Guards against Undo sending anyway.
+  test('Undo sends nothing', async () => {
+    await ask()
+    await js(`${button('Wait until Monday')}.click()`)
+    await until(button('Undo'))
+    await js(`${button('Undo')}.click()`)
+    await Bun.sleep(5500)
+    expect(fake.acts).toEqual([])
+  }, 20_000)
+  // Guards against a tap waiting in a pocketed phone until the app is next opened.
+  test('a page put away during the wait sends at once', async () => {
+    await ask()
+    await js(`${button('Wait until Monday')}.click()`)
+    await until(button('Undo'))
+    await js(`Object.defineProperty(document, 'hidden', { get: () => true, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`)
+    await Bun.sleep(500)
+    expect(fake.acts.map(a => a.split(' ')[1])).toEqual(['b'])
+  }, 20_000)
+  // Guards against a lost answer leaving the tap unsent, or sending it under a new key.
+  test('a lost answer is tried again under the same key', async () => {
+    fake.acts.length = 0
+    await ask()
+    await fetch(`${fake.url}/_fake/lose`, { method: 'POST' })
+    await js(`${button('Merge today')}.click()`)
+    for (let i = 0; i < 300 && fake.acts.length < 2; i++) await Bun.sleep(50)
+    expect(fake.acts).toEqual([fake.acts[0]!, fake.acts[0]!])
+  }, 30_000)
+})

@@ -20,6 +20,8 @@ export type BoardResponse = {
   own: string[]
   /** Crashed sessions still on `board.onYou`, by session id. */
   crashed: string[]
+  /** Each chat's open decision cards, oldest first. */
+  cards?: Record<string, Card[]>
   /** Sessions not connected yet but not given up on, by session id: a board's `disconnected` for one of these means starting. */
   starting: string[]
   /** The page this hydra serves (its `hydra-page` mark): one open since before an update loads itself again. */
@@ -116,6 +118,9 @@ export type DecisionsResponse = {
   calls: { id: string; thread: string; session: string; emoji: string; question: string; answer: string; at: string; hit?: boolean }[]
   rules: { text: string; file?: string; uses: number }[]
 }
+export type Card = { id: string; question: string; options: { choice: string; label: string; pick?: true }[] }
+/** POST /api/chats/:thread/act: `{ key, act }`, something tapped. 200 {} or 409 { error }; the same key again does nothing more. */
+export type Act = { kind: 'answer'; id: string; choice: string }
 export type ErrorResponse = { error: string }
 
 /** GET /api/events, one per `data:` line. A message's id is the same here and in the chat, so the page keeps one of each. Nothing is kept: after a lost connection, read the board and the open chat again. */

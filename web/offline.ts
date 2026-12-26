@@ -31,7 +31,7 @@ export const forget = (hydra: Hydra) => { keep(hydra.key('off.board'), null, sto
 
 /** Something of this chat has not arrived yet, so a new message queues behind it. A menu command waits for nothing. */
 export const mustWait = (outbox: Outgoing[], thread: string): boolean =>
-  outbox.some(o => o.thread === thread && !o.command && (o.state === 'waiting' || o.state === 'sending'))
+  outbox.some(o => o.thread === thread && !o.command && !o.act && (o.state === 'waiting' || o.state === 'sending'))
 
 /** This tab's unsent messages after another tab wrote its own, from `was` to `is`. The same list when nothing changed, so two tabs settle. */
 export function merged(mine: Outgoing[], was: Outgoing[], is: Outgoing[]): Outgoing[] {
