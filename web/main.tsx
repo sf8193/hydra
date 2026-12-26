@@ -2,15 +2,11 @@
 
 import { render, type ComponentChildren } from 'preact'
 import { flushSync } from 'preact/compat'
-import { useEffect, useErrorBoundary, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { nowMs } from '../shared/clock.js'
-import { HERE_MS } from '../shared/constants.js'
-import type { BoardResponse, ChatResponse, EndedResponse, PageEvent } from '../shared/web-api.js'
-import { Reply, Restart, Unsent, type Fix } from './act.js'
+import { useEffect, useErrorBoundary, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import type { EndedResponse } from '../shared/web-api.js'
+import { Reply, Restart, Unsent } from './act.js'
 import { useAlerts, useAlertsFrom } from './alerts.js'
 import { useAway } from './away.js'
-import { Refused, Unreachable } from './call.js'
-import { boardOf } from './board.js'
 import { Cards } from './cards.js'
 import { Merges } from './merge.js'
 import { ChatView } from './chat.js'
@@ -21,33 +17,22 @@ import type { Ended } from './search.js'
 import { Finder } from './finder.js'
 import { MAIN_EMOJI, MenuButton, Sidebar, SessionHeader, Tabs, TABS } from './frame.js'
 import { HOME, HYDRAS, HydraProvider, placeOf, type Hydra } from './hydra.js'
-import { loadNewer } from './newer.js'
+import { useLive } from './live.js'
 import { Home } from './home.js'
 import { watchKeyboard } from './keyboard.js'
-import { forget, keepThePage, saveBoard, saveChats, savedBoard, savedChats } from './offline.js'
+import { forget, keepThePage } from './offline.js'
 import { sameAsks, useOutbox, useStart } from './outbox.js'
 import { Panel, type View } from './panel.js'
 import { Question } from './question.js'
 import { Divider } from './divider.js'
 import { Fleet } from './fleet.js'
+import { useRestarts } from './restarts.js'
 import { routeOf, useHash, type Route } from './route.js'
 import { Settings } from './settings.js'
-import { apply, finishLoad, startLoad, type Chats } from './store.js'
 import { deviceKey, useStored } from './stored.js'
 import { Switch, type Facts } from './switch.js'
 import { Turn } from './turn.js'
 import type { Row, Waiting } from './tree.js'
-
-/** How long a restart is waited for before it is called unconfirmed. */
-const RESTART_MS = 120_000
-/** How long before asking again after the event stream is refused (the browser retries a dropped one itself). */
-const RECONNECT_MS = 2000
-/** How long that is waited on before hydra is taken to be gone. */
-const HERE_LATE_MS = 10_000
-/** How long a kept board shows unmarked: a mark that comes and goes on every open moves the chat under the reader. */
-const MARK_MS = 1000
-/** How often the chat of a working session is read again: a running stretch of work comes with no event. */
-const REREAD_MS = 15_000
 
 /** layout.css says whether a session opens with its panel. Where it does not, the panel lies over the chat. */
 const panelStartsShut = () => getComputedStyle(document.documentElement).getPropertyValue('--_panel').trim() === 'shut'
@@ -111,83 +96,17 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   const { call, go } = hydra
   const place = hydra.home ? '' : `${hydra.name} · `
   const thread = 'thread' in route ? route.thread : undefined
-  /** The board kept from last time, until hydra answers. `at`: when what is shown was read. */
-  const [saved] = useState(() => savedBoard(hydra))
-  const [data, setData] = useState<BoardResponse | undefined>(saved?.data)
-  const board = useMemo(() => data && boardOf(data), [data])
-  const [readAt, setReadAt] = useState(saved?.at)
-  const [fresh, setFresh] = useState(false)
-  const [late, setLate] = useState(false)
-  useEffect(() => { const mark = setTimeout(() => setLate(true), MARK_MS); return () => clearTimeout(mark) }, [])
-  const [chats, setChats] = useState<Chats>(() => savedChats(hydra))
-  useEffect(() => saveChats(hydra, chats), [chats])
-  const [unread, setUnread] = useState<string>()
+  const { all: outbox, tap, retry, dismiss, heard, ...out } = useOutbox(hydra, id => live.reread(id))
+  const live = useLive(hydra, shown, thread, heard)
+  const { data, board, chats, unread, fresh, lost, asOf, loadBoard, loadChat } = live
+  const send = (to: string, text: string, about: Omit<Parameters<typeof out.send>[2], 'session'>) => out.send(to, text, { ...about, session: board?.writtenTo(to) })
+  const restart = useRestarts(hydra, board)
   const [drafts, setDrafts] = useStored<Record<string, string>>(hydra.key('drafts'), {})
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
   /** Where it starts shut, the chat it was opened on: it closes on leaving. */
   const [over, setOver] = useState<string>()
-  const [lost, setLost] = useState(false)
-  const [boardFailed, setBoardFailed] = useState(false)
-  const [refused, setRefused] = useState(false)
-  /** Each restart asked for, with the status it was asked from: once that changes, what became of it is old news. */
-  const [fixes, setFixes] = useState<Record<string, { from: string; state: 'restarting' | { error: string } }>>({})
   /** The ended sessions opened from a search, by thread: no board row says who they were. */
   const found = useRef<Record<string, { name: string; description: string }>>({})
-  const open = useRef(thread)
-  open.current = thread
-  // Only the newest read of a chat counts: an older one can answer last.
-  const reads = useRef<Record<string, number>>({})
-  const reread = (id?: string) => { void loadBoard(); if (id !== undefined && open.current === id) loadChat(id) }
-  const { all: outbox, tap, retry, dismiss, heard, ...out } = useOutbox(hydra, id => reread(id))
-  const send = (to: string, text: string, about: Omit<Parameters<typeof out.send>[2], 'session'>) => out.send(to, text, { ...about, session: board?.writtenTo(to) })
-
-  /** Hydra will not have this device: another one leaves the page, and the page's own answers a reload with one that clears what was kept. */
-  const noteOff = (err: unknown) => {
-    if (!(err instanceof Refused && err.off)) return
-    if (hydra.home) location.reload()
-    else { forget(hydra); setRefused(true) }
-  }
-  const front = useRef(shown)
-  front.current = shown
-  const said = (path: string) => front.current && !document.hidden ? path : `${path}?behind`
-  const boardReads = useRef(0)
-  const loadBoard = () => {
-    const read = ++boardReads.current
-    return call<BoardResponse>(said('/api/board')).then(
-      res => {
-        if (boardReads.current !== read) return
-        if (hydra.home) void loadNewer(res.page)
-        setData(res)
-        setFresh(true)
-        const at = nowMs()
-        setReadAt(at)
-        saveBoard(hydra, res, at)
-        setBoardFailed(false)
-        const now = boardOf(res)
-        heard({ board: now })
-        setFixes(was => Object.fromEntries(Object.entries(was).filter(([id, f]) => now.statusOf(id) === f.from)))
-      },
-      err => {
-        if (boardReads.current !== read) return
-        noteOff(err)
-        setBoardFailed(true)
-      })
-  }
-  const loadChat = (id: string) => {
-    setUnread(undefined)
-    setChats(all => ({ ...all, [id]: startLoad(all[id]) }))
-    const read = reads.current[id] = (reads.current[id] ?? 0) + 1
-    call<ChatResponse>(`/api/chats/${encodeURIComponent(id)}`).then(
-      res => {
-        if (reads.current[id] !== read) return
-        setChats(all => ({ ...all, [id]: finishLoad(all[id]!, res) }))
-        heard({ messages: res.messages })
-      },
-      () => { if (reads.current[id] === read) setUnread(id) })
-  }
-
-  useEffect(() => { if (thread) loadChat(thread) }, [thread])
-
   const [covers, setCovers] = useState(panelStartsShut)
   useEffect(() => {
     const on = () => setCovers(panelStartsShut())
@@ -206,57 +125,11 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     return () => document.removeEventListener('keydown', escape)
   }, [covers, over])
 
-  /** Says the app is on screen, and whether with this hydra: one that shows another still wants alerts from this. */
-  const sayHere = useRef(() => {})
-  useEffect(() => {
-    let source: EventSource | undefined, retry: ReturnType<typeof setTimeout> | undefined
-    // A phone that drops off the network leaves its stream looking open, and would be taken to be showing the app.
-    sayHere.current = () => {
-      if (document.hidden) return
-      const asked = source
-      void call(said('/api/here'), undefined, AbortSignal.timeout(HERE_LATE_MS)).catch(err => {
-        noteOff(err)
-        // So does the stream of a computer that went to sleep, from here: it stays open and says nothing.
-        if (err instanceof Unreachable && source === asked && !document.hidden) { setLost(true); disconnect(); connect() }
-      })
-    }
-    // A hidden tab has no stream, and its title is all that is read of it.
-    const ping = setInterval(() => { if (document.hidden) void loadBoard(); else sayHere.current() }, HERE_MS)
-    const connect = () => {
-      const stream = source = new EventSource(hydra.url(said('/api/events')))
-      // Nothing is kept for a page that was away: on every (re)connect it reads again.
-      source.onopen = () => { setLost(false); heard({ up: true }); void loadBoard(); if (open.current) loadChat(open.current) }
-      source.onerror = () => {
-        setLost(true)
-        if (stream.readyState === EventSource.CLOSED) retry = setTimeout(connect, RECONNECT_MS)
-      }
-      source.onmessage = ({ data }) => {
-        const event = JSON.parse(data) as PageEvent
-        if (event.type === 'board') return void loadBoard()
-        // A chat not on screen is read again when it is opened.
-        if (event.type === 'reread') return void (event.thread === open.current && loadChat(event.thread))
-        heard({ event })
-        // A chat never opened is read whole when it is.
-        setChats(all => all[event.thread] ? { ...all, [event.thread]: apply(all[event.thread]!, event) } : all)
-      }
-    }
-    const disconnect = () => { clearTimeout(retry); source?.close() }
-    // A browser holds only a few connections to one address, so a hidden tab gives its stream up; showing it again reads anew.
-    const shown = () => { disconnect(); if (!document.hidden) connect() }
-    document.addEventListener('visibilitychange', shown)
-    addEventListener('online', shown)
-    void loadBoard()
-    if (!document.hidden) connect()
-    return () => { document.removeEventListener('visibilitychange', shown); removeEventListener('online', shown); clearInterval(ping); disconnect() }
-  }, [])
-
-  useEffect(() => { if (HYDRAS.length > 1) sayHere.current() }, [shown])
-
   const startNow = useStart(hydra)
   const start = async (topic: string) => {
     const got = await startNow(topic)
     if ('error' in got) return got.error
-    void loadBoard()
+    loadBoard()
     go(`/s/${encodeURIComponent(got.thread)}`)
   }
 
@@ -277,42 +150,15 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     document.querySelector<HTMLInputElement>('.box')?.focus()
     go('/home')
   }
-  // Main has no row to say whether it is working, so its chat is read either way.
-  const working = !!thread && (thread === main || cur?.mark === 'working')
-  useEffect(() => {
-    if (!working) return
-    const again = setInterval(() => { if (!document.hidden) loadChat(thread) }, REREAD_MS)
-    return () => clearInterval(again)
-  }, [thread, working])
   const owed = board?.waiting ?? []
   const asks = owed.length
   const otherKey = useAlertsFrom(hydra, alerts.subscribed, alerts.key, elsewhere, fresh && !lost)
   const away = useAway(hydra, shown)
-  useEffect(() => report({ asks, lost, known: !!data || boardFailed || lost, fresh, ...(refused && { refused }) }), [data, lost, boardFailed, refused])
+  useEffect(() => report({ asks, lost, known: !!data || live.failed || lost, fresh, ...(live.refused && { refused: true }) }), [data, lost, live.failed, live.refused])
   const searchEnded = (q: string) => call<EndedResponse>(`/api/ended?q=${encodeURIComponent(q)}`)
   const openEnded = (e: Ended) => { found.current[e.thread] = e; openThread(e.thread) }
   const chatFor = (w: Waiting) => { const id = threadOf(w.id); return id ? () => openThread(id) : undefined }
 
-  const restart = (w: Waiting): Fix | undefined => {
-    const status = w.row?.s.status
-    // With no row, a session hydra still has a chat for is one that crashed.
-    const shown = status ? (w.row!.mark === 'stuck' && status.actionable ? status.state : undefined)
-      : board?.crashed(w.id) ? 'crashed' : undefined
-    if (!shown) return undefined
-    const set = (state: 'restarting' | { error: string } | undefined) => setFixes(({ [w.id]: _, ...rest }) => state ? { ...rest, [w.id]: { from: shown, state } } : rest)
-    return {
-      label: shown === 'crashed' || shown === 'disconnected' ? 'Restart' : 'Unstick',
-      state: fixes[w.id]?.state,
-      run: () => {
-        set('restarting')
-        // Answered once the session has started, which can take tens of seconds.
-        const late = setTimeout(() => set({ error: "Couldn't confirm it restarted." }), RESTART_MS)
-        call(`/api/sessions/${encodeURIComponent(w.id)}/fix`, { shown })
-          .then(() => set(undefined), (err: Error) => set({ error: err.message }))
-          .finally(() => clearTimeout(late))
-      },
-    }
-  }
   const asked = (w: Waiting) => w.answers
   /** The buttons under a chat's question: its decision cards, and the PRs it asks to merge. */
   const cardsOf = (to: string, asks: string[]) => data && <>
@@ -360,9 +206,9 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     <main class="main" inert={drawer.open}>
       <Tabs current={tab} asks={asks} open={id => go(`/${id}`)} />
       {tab && <header class="top"><MenuButton show={drawer.show} asks={asks} questions={toTurn} /><span>{place}{TABS.find(t => t[0] === tab)?.[1] ?? 'Settings'}</span></header>}
-      <p class="lost" role="status">{readAt && (lost || (!fresh && late)) ? `${lost ? 'Offline, as' : 'As'} of ${new Date(readAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : lost ? 'Connection lost. Reconnecting…' : ''}</p>
-      {boardFailed && !lost && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={() => void loadBoard()}>Try again</button></p>}
-      {'turn' in route ? <Turn place={place} queue={data && owed} stale={boardFailed} unsent={unsent} home={() => go('/home')} open={chatFor} controls={controls} />
+      <p class="lost" role="status">{asOf ? `${lost ? 'Offline, as' : 'As'} of ${new Date(asOf).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : lost ? 'Connection lost. Reconnecting…' : ''}</p>
+      {live.failed && !lost && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={loadBoard}>Try again</button></p>}
+      {'turn' in route ? <Turn place={place} queue={data && owed} stale={live.failed} unsent={unsent} home={() => go('/home')} open={chatFor} controls={controls} />
       : thread ? <div class={panelOpen ? 'sess paneled' : 'sess'}>
         <SessionHeader key={`${thread} ${owner}`} place={place} name={name} emoji={thread === main ? MAIN_EMOJI : cur?.s.emoji} title={cur?.s.description ?? gone?.description ?? name} cur={cur} kin={kin} others={owed.length - here.length} open={openRow} show={drawer.show} questions={toTurn}
           panel={{ open: panelOpen, covers, toggle: togglePanel }}
