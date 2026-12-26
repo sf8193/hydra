@@ -105,10 +105,15 @@ if [ "$has_parallel" -eq 0 ]; then
   if [ -z "${HYDRA_TEST_WORKERS:-}" ] && [ "$workers" -gt 6 ] 2>/dev/null; then workers=6; fi
   extra="--parallel=$workers"
 fi
+t0=$(date +%s)
 if [ "$has_timings" -eq 0 ] && [ -f "$root/scripts/test-timings.json" ]; then
   TMUX_TMPDIR=$dir HYDRA_NO_LAUNCHD=1 bun test ${extra:+"$extra"} --timings="$root/scripts/test-timings.json" "$@"
 else
   TMUX_TMPDIR=$dir HYDRA_NO_LAUNCHD=1 bun test ${extra:+"$extra"} "$@"
 fi
 status=$?
+if [ "$status" -eq 0 ] && [ "$#" -eq 0 ]; then
+  bun "$root/scripts/check-test-speed.ts" --elapsed-sec "$(($(date +%s) - t0))"
+  status=$?
+fi
 exit $status
