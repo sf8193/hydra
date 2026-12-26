@@ -192,6 +192,7 @@ The gear under the sessions adds and removes the other computers (`[gateways.web
 ## Docs
 
 **Set up**
+- [Web app](docs/web.md): talk to sessions from a browser and phone, with no Discord or Slack.
 - [Discord](docs/discord.md) or [Slack](docs/slack.md): create the bot, tokens, first operator. [First-machine tips](docs/ONBOARDING_TIPS.md).
 - [Access control](ACCESS.md): who the bot hears, in which channels and threads; upgrading from `access.json`.
 - [Claude login fallback](docs/claude-token.md): keep sessions working when the claude.ai login lapses.
