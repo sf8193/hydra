@@ -190,6 +190,7 @@ export type ToolArgsMap = {
   }
   unbind_conversation: {
     conversation?: unknown
+    why?: unknown
   }
   list_watches: {
     all?: boolean
@@ -429,6 +430,7 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
   },
   unbind_conversation: {
     conversation: 'unknown',
+    why: 'unknown',
   },
   list_watches: {
     all: 'boolean',

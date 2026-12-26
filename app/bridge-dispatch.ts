@@ -691,7 +691,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         return { content: [{ type: 'text', text: await bindConversation(registry.get(callerSessionId ?? ''), call.args.conversation, { target: call.args.target, why: call.args.why, callerSessionId }) }] }
 
       case 'unbind_conversation':
-        return { content: [{ type: 'text', text: unbindConversation(registry.get(callerSessionId ?? ''), call.args.conversation) }] }
+        return { content: [{ type: 'text', text: await unbindConversation(registry.get(callerSessionId ?? ''), call.args.conversation, call.args.why) }] }
 
       case 'send_to_thread': {
         // A restricted caller was held to its sends_to above (restrictedRefusal): what it sends is rendered and landed by sends-to.ts, not by the route below.

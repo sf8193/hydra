@@ -192,6 +192,14 @@ export class ConversationTable {
     return out.sort((a, b) => b.oldestAgeMin - a.oldestAgeMin)
   }
   get(channel: string, threadTs: string, app?: string): ConversationEntry | undefined { return this.entries.get(watchKey(app, channel, threadTs)) }
+  /** How many of this conversation's owed messages are actively inside a send RPC right now (not merely queued). */
+  sendingCount(channel: string, threadTs: string, app?: string): number {
+    const key = watchKey(app, channel, threadTs)
+    const entry = this.entries.get(key)
+    const sending = this.delivery.sendingOf(key)
+    if (!entry?.owed?.length || !sending?.size) return 0
+    return entry.owed.filter(ts => sending.has(ts)).length
+  }
 
   /**
    * Whether this Slack thread is a hydra session's own (on the Slack gateway, a thread hydra itself talks in). No new conversation may be bound to it,
@@ -350,7 +358,9 @@ export class ConversationTable {
     this.delivery.cancel(key)
     const entry = this.entries.get(key)
     if (!entry) return false
-    if (entry.owed?.length) this.notices.drop('unbound', entry, entry.owed, 'its conversation was unbound before they were delivered', !quiet)
+    const sending = this.delivery.sendingOf(key)
+    const dropped = entry.owed?.filter(ts => !sending?.has(ts)) ?? []
+    if (dropped.length) this.notices.drop('unbound', entry, dropped, 'its conversation was unbound before they were delivered', !quiet)
     this.remove(entry, who)
     this.persist()
     return true

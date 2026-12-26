@@ -143,9 +143,9 @@ describe('any session listens to a Slack thread: bound to its own thread', () =>
     expect(getConversationTable().get('C9', '1793732224.093059')).toMatchObject({ specialist: MINE, mentionedBy: 'tool' })
     expect(formatConversationsFor({ threadId: MINE }).join()).toContain('slack:C9:1793732224.093059')
     expect(formatConversationsFor({ threadId: OTHER })).toEqual([])
-    expect(() => unbindConversation({ threadId: OTHER }, 'slack:C9:1793732224.093059')).toThrow(`is bound to ${MINE}, not ${OTHER}`)
+    await expect(unbindConversation({ threadId: OTHER }, 'slack:C9:1793732224.093059')).rejects.toThrow(`is bound to ${MINE}, not ${OTHER}`)
     await expect(bindConversation({ threadId: OTHER }, 'slack:C9:1793732224.093059')).rejects.toThrow(`is bound to ${MINE}; only the operator moves it`)
-    expect(unbindConversation({ threadId: MINE }, 'slack:C9:1793732224.093059')).toBe('slack:C9:1793732224.093059 is unbound')
+    expect(await unbindConversation({ threadId: MINE }, 'slack:C9:1793732224.093059')).toBe('slack:C9:1793732224.093059 is unbound')
   })
 
   test('a session hosted in a Slack thread binds a thread to itself as a thread, not a specialist', async () => {
@@ -154,7 +154,7 @@ describe('any session listens to a Slack thread: bound to its own thread', () =>
     expect(isToolAllowed('sw-slack', 'bind_conversation')).toBe(true)
     expect(await bindConversation({ threadId: SLACK }, 'slack:C9:1793732224.093060')).toContain('is bound to this session')
     expect(getConversationTable().get('C9', '1793732224.093060')).toMatchObject({ specialist: SLACK, mentionedBy: 'tool' })
-    expect(unbindConversation({ threadId: SLACK }, 'slack:C9:1793732224.093060')).toBe('slack:C9:1793732224.093060 is unbound')
+    expect(await unbindConversation({ threadId: SLACK }, 'slack:C9:1793732224.093060')).toBe('slack:C9:1793732224.093060 is unbound')
   })
 
   test("a session never binds another hydra session's own thread, however the conversation is spelled", async () => {
@@ -244,7 +244,7 @@ describe('any session listens to a Slack thread: bound to its own thread', () =>
         await bindConversation({ threadId: MINE }, 'slack:C9:7.000001')
         expect(threadHeld(MINE)).toBe(true)
         expect(threadHeld(OTHER)).toBe(false)
-        unbindConversation({ threadId: MINE }, 'slack:C9:7.000001')
+        await unbindConversation({ threadId: MINE }, 'slack:C9:7.000001')
         expect(threadHeld(MINE)).toBe(false)
       } finally { off() }
     })
@@ -373,7 +373,7 @@ describe('any session listens to a Slack thread: bound to its own thread', () =>
     test('unbind ends it while no session is in the thread', async () => {
       session('sw-binder', MINE)
       await bindConversation({ threadId: MINE }, 'slack:C9:10.000001')
-      expect(unbindConversation({ threadId: MINE }, 'slack:C9:10.000001')).toContain('is unbound')
+      expect(await unbindConversation({ threadId: MINE }, 'slack:C9:10.000001')).toContain('is unbound')
       expect(getConversationTable().get('C9', '10.000001')).toBeUndefined()
     })
   })
@@ -417,8 +417,8 @@ describe('bind_conversation / unbind_conversation', () => {
     expect(await bindConversation(food, 'slack:C1:1793732224.093059')).toStartWith(`slack:C1:1793732224.093059 is bound to ${FOOD}`)
     expect(getConversationTable().get('C1', '1793732224.093059')).toMatchObject({ specialist: FOOD, mentionedBy: 'tool' })
     expect(formatConversations()[0]).toContain(`slack:C1:1793732224.093059 (slack:C1) → ${FOOD}`)
-    expect(unbindConversation(food, 'slack:C1:1793732224.093059')).toBe('slack:C1:1793732224.093059 is unbound')
-    expect(unbindConversation(food, 'slack:C1:1793732224.093059')).toContain('was not bound')
+    expect(await unbindConversation(food, 'slack:C1:1793732224.093059')).toBe('slack:C1:1793732224.093059 is unbound')
+    expect(await unbindConversation(food, 'slack:C1:1793732224.093059')).toContain('was not bound')
   })
 
   test('the operator view as fields: each conversation with its place, target (spelled with its kind), session, idle seconds, owed count and who holds it, in the lines\' order', async () => {
@@ -472,7 +472,7 @@ describe('bind_conversation / unbind_conversation', () => {
     await expect(bindConversation(food, 'slack:C1:9.000001')).rejects.toThrow(`is bound to ${OPS}; only the operator moves it`)
     for (const ts of ['1.000001', '2.000001']) await bindConversation(food, `slack:C1:${ts}`)
     await expect(bindConversation(food, 'slack:C1:4.000001')).rejects.toThrow('conversation table is full')
-    expect(() => unbindConversation({ threadId: OPS_THREAD }, 'slack:C1:1.000001')).toThrow(`is bound to ${FOOD}, not ${OPS}`)
+    await expect(unbindConversation({ threadId: OPS_THREAD }, 'slack:C1:1.000001')).rejects.toThrow(`is bound to ${FOOD}, not ${OPS}`)
   })
 
   test("a rule there doesn't count: it takes chosen people's messages, not the place", async () => {
@@ -519,7 +519,7 @@ describe('bind_conversation / unbind_conversation', () => {
     registry.set('sw-rn', { sessionId: 'sw-rn', tmuxName: 'sw-rn', threadId: FOOD_THREAD, sessionType: 'thread_owner', engine: 'claude', createdAt: Date.now() } as any)
     getConversationTable().bind('C1', '8.000001', 'old-food')
     expect(((await executeTool('list_watches', {}, 'sw-rn')).content[0] as { text: string }).text).toContain('slack:C1:8.000001')
-    expect(unbindConversation(food, 'slack:C1:8.000001')).toContain('is unbound')
+    expect(await unbindConversation(food, 'slack:C1:8.000001')).toContain('is unbound')
   })
 
   test('conversation ids: a thread, or a DM', () => {
@@ -1025,7 +1025,7 @@ describe('a live session is told, as input, what the connector says about its ow
     listening('told-h', MINE)
     await bindConversation({ threadId: MINE }, 'slack:C9:12.000001')
     getConversationTable().get('C9', '12.000001')!.owed = [`${Math.floor(Date.now() / 1000)}.000001`]
-    expect(unbindConversation({ threadId: MINE }, 'slack:C9:12.000001')).toBe('slack:C9:12.000001 is unbound; 1 message it still owed were dropped')
+    expect(await unbindConversation({ threadId: MINE }, 'slack:C9:12.000001')).toBe('slack:C9:12.000001 is unbound; 1 message it still owed were dropped')
     await settle()
     expect(heard).toEqual([])
   })
