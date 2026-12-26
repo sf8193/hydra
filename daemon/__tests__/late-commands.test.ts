@@ -5,7 +5,7 @@ import * as hydraConfig from '../../infra/hydra-config.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { handleCommandsIntercept } from '../../app/commands/global.js'
 import { listTemplates } from '../../app/templates.js'
-import { isTypedCommand as isTyped } from '../../app/typed-commands.js'
+import { hydraAnswers, isTypedCommand as isTyped } from '../../app/typed-commands.js'
 
 const isTypedCommand = (text: string, liveThread = false): boolean => isTyped(text, { liveThread })
 import { setHydra } from './test-hydra.js'
@@ -145,4 +145,9 @@ test('a tagged approve, reject or cancel in a thread is not run late: the prelud
       expect(sent.filter(s => s.startsWith('Not run'))).toHaveLength(1)
     }
   } finally { delete (gateway as any).botId }
+})
+
+// Guards: text the session gets marked as hydra's own, so the page never says it is being worked on.
+test('text that reaches a session is not hydra\'s to answer', () => {
+  expect(['!retry', 'approve', 'cancel.', 'yes merge', 'retry it', 'list sessions'].map(t => hydraAnswers(t, { liveThread: true }))).toEqual([false, false, false, false, false, true])
 })

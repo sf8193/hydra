@@ -69,7 +69,7 @@ export const isAtWork = ({ running, waits }: ReturnType<typeof atWork>): boolean
 export function whyStopped(chat: Chat | undefined, sending: Outgoing[], name: string): string | undefined {
   if (!chat?.stopped?.error || chat.ended || sending.some(o => o.state !== 'failed' && o.state !== 'unsure')) return undefined
   const { error, errorAt = chat.stopped.at } = chat.stopped
-  const said = chat.entries.filter(e => 'from' in e).filter(e => !('command' in e && e.command))
+  const said = chat.entries.filter(e => 'from' in e).filter(e => !isCommand(e))
   const newer = (e: Entry) => Date.parse(e.at) > Date.parse(errorAt)
   const asked = said.findLastIndex(e => e.from.who === 'operator')
   if (said.some(e => (e.from.who === 'operator' || e.from.who === 'session') && newer(e))) return undefined
@@ -103,7 +103,8 @@ export const settle = (outbox: Outgoing[], messages: (ChatMessage & { key?: stri
 })
 
 /** The newest entry that can be waiting for a session: hydra answers a command itself. */
-export const lastSaid = (entries: Entry[]): Entry | undefined => entries.findLast(e => !('command' in e && e.command))
+export const lastSaid = (entries: Entry[]): Entry | undefined => entries.findLast(e => !isCommand(e))
+const isCommand = (e: Entry): boolean => 'command' in e && !!e.command
 
 /** The sends the chat does not show yet. */
 export const unshown = (outbox: Outgoing[], thread: string, entries: Entry[]): Outgoing[] =>

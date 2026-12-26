@@ -1,5 +1,4 @@
 // The server behind the web page, over real HTTP on a free port.
-import { hydraAnswers } from '../../app/typed-commands.js'
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -547,7 +546,11 @@ test.each([['behind another', 1, 0], ['for its session', 2, 1]])('a message stil
   expect([res.status, heard, revives]).toEqual([409, [], revived])
 })
 
-// Guards: a message the session gets marked as hydra's own to answer, so the page never says it is being worked on.
-test('text that reaches the session is not marked a command', () => {
-  expect(['!retry', 'approve', 'cancel.', 'retry it', 'list sessions'].map(t => hydraAnswers(t, { liveThread: true }))).toEqual([false, false, false, false, true])
+// Guards: the page told to wait on nothing for a message the session gets, or on a session for one hydra answers.
+test('a posted message is marked a command only when hydra answers it', async () => {
+  const { post, base } = serve()
+  await post(`/api/chats/${thread}/messages`, { key: 'bang', text: '!retry' })
+  await post(`/api/chats/${thread}/messages`, { key: 'list', text: 'list sessions' })
+  const read = await (await fetch(`${base}/api/chats/${thread}`)).json() as { messages: { text: string; command?: true }[] }
+  expect(['!retry', 'list sessions'].map(t => !!read.messages.find(m => m.text === t)!.command)).toEqual([false, true])
 })

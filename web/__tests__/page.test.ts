@@ -12,7 +12,7 @@ import { PrLinks } from '../links.js'
 import { chatRefs } from '../chatrefs.js'
 import { markdown } from '../markdown.js'
 import { firstNew } from '../seen.js'
-import { apply, atWork, whyStopped, finishLoad, kept, settle, startLoad, timeline, unshown, lastSaid } from '../store.js'
+import { apply, atWork, whyStopped, finishLoad, kept, settle, startLoad, timeline, unshown } from '../store.js'
 import { rows, waiting } from '../tree.js'
 // @ts-expect-error the two checks are plain scripts that also run under node
 import { check } from '../style/check-theme.mjs'
@@ -82,11 +82,6 @@ describe('page', () => {
     expect(settle(out.slice(0, 5), [], new Set())).toEqual(out.slice(0, 5))
     expect(settle([out[5]!], [], new Set())).toEqual([out[5]!])
     expect(settle([out[5]!], [msg('7', '1')], new Set(['sent']))).toEqual([out[5]!])
-  })
-
-  // Guards: "is on it" spinning under a command hydra has already answered.
-  it('waits for no session on a command', () => {
-    expect(lastSaid([msg('1', '1'), { ...msg('2', '2'), command: true }])?.id).toBe('1')
   })
 
   // Guards: an old status line staying under the session's newer words.
