@@ -64,8 +64,8 @@ export function Finder({ every, rowless, search, questions, threadOf, openThread
     if (key !== 'k' && !(ask && questions)) return
     e.preventDefault()
     e.stopPropagation()
-    if (ask) { if (open) shut(); questions!() }
-    else if (open) shut()
+    if (ask) { if (box.current!.open) shut(); questions!() }
+    else if (box.current!.open) shut()
     else { setTyped(''); setChosen(undefined); setOpen(true); box.current!.showModal() }
   }
   useEffect(() => {

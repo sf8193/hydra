@@ -211,6 +211,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     expect(await arrived()).toBe('')
     await js(`document.querySelector('.send textarea').focus()`)
     await command('k')
+    await until(`${finder}.open`)
     await press('Escape', 27)
     await until(`!${finder}.open`)
     expect(await js(`[document.activeElement.tagName, document.querySelector('.send textarea').value]`)).toEqual(['TEXTAREA', ''])
@@ -252,6 +253,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await click('.ico.flip')
     await until(`!!${panel}`)
     await command('k')
+    await until(`${finder}.open`)
     await press('Escape', 27)
     await until(`!${finder}.open`)
     expect(await js(`!!${panel}`)).toBe(true)
@@ -260,6 +262,28 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await open()
     await until(`/^\\(\\d+\\) hydra$/.test(document.title)`)
   }, 30_000)
+
+  // Guards: ⌘K swallowed when the dialog closed before its queued close event updated React's copy of open.
+  test('⌘K opens the finder even if the previous close event has not fired yet', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    const command = async (key: string) => {
+      const k = { key, code: `Key${key.toUpperCase()}`, modifiers: process.platform === 'darwin' ? 4 : 2, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) }
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...k })
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
+    }
+    const finder = `document.querySelector('.finder')`
+    await js(`${finder}.addEventListener('close', e => e.stopImmediatePropagation(), { capture: true, once: true })`)
+    await command('k')
+    await until(`${finder}.open`)
+    await press('Escape', 27)
+    await until(`!${finder}.open`)
+    await command('k')
+    await until(`${finder}.open`)
+    expect(await js(`${finder}.open`)).toBe(true)
+    await press('Escape', 27)
+    await until(`!${finder}.open`)
+  }, 20_000)
 
   // Guards: a copy that is not the message as it was written.
   test('copies a message as it was written', async () => {
