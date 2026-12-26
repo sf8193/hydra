@@ -84,7 +84,7 @@ async function png(src: string): Promise<Blob> {
 function Act({ label, done, run }: { label: string; done?: string; run: () => Promise<unknown> }) {
   const [said, say] = useFlash<string>()
   return <>
-    <button class="btn" aria-label={label} onClick={() => void run().then(() => say(done), () => say("Didn't work"))}>{said ?? label}</button>
+    <button class="btn" aria-label={label} onClick={() => { say(undefined); void run().then(() => say(done), () => say("Didn't work")) }}>{said ?? label}</button>
     <span class="vh" role="status">{said}</span>
   </>
 }

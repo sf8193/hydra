@@ -1198,7 +1198,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until(`!!document.querySelector('.m.mine [aria-label="Open a.png"]')`)
     await js(`document.querySelector('.m.mine [aria-label="Open a.png"]').click()`)
     await until(`document.querySelector('.large')?.open`)
-    await js(`document.querySelector('.large [aria-label="Download"]').focus()`)
+    await js(`document.querySelector('.large [aria-label="Copy image"]').focus()`)
     const shown = () => js(`document.querySelector('.large img').alt`)
     await press('ArrowRight', 39)
     await until(`document.querySelector('.large img').alt === 'b.png'`)
