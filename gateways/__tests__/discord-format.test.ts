@@ -117,7 +117,7 @@ describe('DiscordGateway.shapeOutbound', () => {
 describe('DiscordGateway.send', () => {
   test('a message that is only attachments sends no content: a body Discord takes (files alone are a valid message)', async () => {
     const gw = new DiscordGateway({ heartbeatPath: null }) as any
-    const client = gw.client
+    const { client } = await gw.open()
     let payload: any
     gw.fetchTextChannel = async () => ({ id: 'c', isThread: () => false, send: async (p: any) => { payload = p; return { id: 'm1' } } })
     const file = join(mkdtempSync(join(tmpdir(), 'discord-format-test-')), 't.png')

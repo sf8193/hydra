@@ -20,7 +20,8 @@ export const ALLOWED: readonly string[] = [
   'boot-probe.ts -> ./sessions/registry.js',
   // cli/hydra.ts loads host-cli on `hydra host` only: it reaches infra/config.ts, which exits without the platform token, and every other hydra command runs without one.
   'cli/hydra.ts -> ./host-cli.js',
-  // Only the running platform's client library is loaded.
+  // Only the running platform's client library is loaded, and discord.js only when the gateway opens its connection.
+  'gateways/discord.ts -> discord.js',
   'gateways/setup.ts -> ./discord.js',
   'gateways/setup.ts -> ./slack.js',
   // The web gateway reads the daemon's state folder, which every hydra command would then load too (cli/lifecycle.ts reads this table).

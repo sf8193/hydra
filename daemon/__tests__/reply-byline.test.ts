@@ -1,3 +1,4 @@
+import * as discord from 'discord.js'
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { executeTool } from '../../app/bridge-dispatch.js'
 import { bylineLine } from '../../infra/quiet-send.js'
@@ -148,7 +149,7 @@ describe('each gateway renders the byline in the message it sends', () => {
     const sent: any[] = []
     const gw = Object.create(DiscordGateway.prototype) as DiscordGateway
     const ch = { id: '100', isTextBased: () => true, isThread: () => false, parentId: null, send: async (p: any) => { sent.push(p); return { id: 'm1', channelId: '100' } } }
-    ;(gw as any).client = { channels: { fetch: async () => ch } }
+    ;(gw as any).conn = { discord, client: { channels: { fetch: async () => ch } } }
     ;(gw as any).noteSent = () => {}
     return { gw, sent }
   }
@@ -209,7 +210,7 @@ describe('each gateway renders the byline in the message it sends', () => {
     const d = Object.create(DiscordGateway.prototype) as DiscordGateway
     const dEdits: any[] = []
     const ch = { id: '100', isTextBased: () => true, isThread: () => false, parentId: null, messages: { fetch: async () => ({ edit: async (p: any) => { dEdits.push(p); return { id: 'm1' } } }) } }
-    ;(d as any).client = { channels: { fetch: async () => ch } }
+    ;(d as any).conn = { discord, client: { channels: { fetch: async () => ch } } }
     await d.edit('100', 'm1', 'updated', { byline: line })
     expect(dEdits[0]).toBe(`-# ${line}\nupdated`)
 
@@ -226,7 +227,7 @@ describe('each gateway renders the byline in the message it sends', () => {
     const d = Object.create(DiscordGateway.prototype) as DiscordGateway
     const dEdits: any[] = []
     const ch = { id: '100', isTextBased: () => true, isThread: () => false, parentId: null, messages: { fetch: async () => ({ edit: async (p: any) => { dEdits.push(p); return { id: 'm1' } } }) } }
-    ;(d as any).client = { channels: { fetch: async () => ch } }
+    ;(d as any).conn = { discord, client: { channels: { fetch: async () => ch } } }
     await d.edit('100', 'm1', 'closed', { clearButtons: true })
     expect(dEdits[0]).toEqual({ content: 'closed', components: [] })
 

@@ -1,3 +1,4 @@
+import * as discordJs from 'discord.js'
 // What the gateways say about the emoji a Slack line shows (`[slack] line_emoji`), and Discord's no-preview send that keeps its links bare.
 import { describe, expect, test } from 'bun:test'
 import { MessageFlags } from 'discord.js'
@@ -13,7 +14,7 @@ const CUSTOM = '<:slack:1573045794259603566>'
 describe('canRenderEmoji', () => {
   const discord = (known: string[]) => {
     const gw = Object.create(DiscordGateway.prototype) as DiscordGateway
-    ;(gw as any).client = { emojis: { cache: new Map(known.map(id => [id, {}])) } }
+    ;(gw as any).conn = { discord: discordJs, client: { emojis: { cache: new Map(known.map(id => [id, {}])) } } }
     return gw
   }
   test('Discord: a unicode emoji always; a custom one only when a guild the bot is in has it', () => {
@@ -35,7 +36,7 @@ describe('Discord send with unfurl: false', () => {
     const sent: any[] = []
     const gw = Object.create(DiscordGateway.prototype) as DiscordGateway
     const ch = { id: '100', isTextBased: () => true, isThread: () => false, parentId: null, send: async (p: any) => { sent.push(p); return { id: 'm1', channelId: '100' } } }
-    ;(gw as any).client = { channels: { fetch: async () => ch } }
+    ;(gw as any).conn = { discord: discordJs, client: { channels: { fetch: async () => ch } } }
     ;(gw as any).noteSent = () => {}
     return { gw, sent }
   }
@@ -54,7 +55,7 @@ describe('Discord send: unfurl: false beside link_previews = "single"', () => {
     const sent: any[] = []
     const gw = Object.create(DiscordGateway.prototype) as DiscordGateway
     const ch = { id: '100', isTextBased: () => true, isThread: () => false, parentId: null, send: async (p: any) => { sent.push(p); return { id: 'm1', channelId: '100' } } }
-    ;(gw as any).client = { channels: { fetch: async () => ch } }
+    ;(gw as any).conn = { discord: discordJs, client: { channels: { fetch: async () => ch } } }
     ;(gw as any).noteSent = () => {}
     await gw.send('100', 'one https://example.com/a', { unfurl: false })
     await gw.send('100', 'one https://example.com/a')

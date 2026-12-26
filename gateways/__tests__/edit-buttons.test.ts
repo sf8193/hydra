@@ -1,3 +1,4 @@
+import * as discord from 'discord.js'
 // An edit that is to keep a message's buttons gives them again: Slack's update replaces the blocks they sit in, so a text edit alone
 // (what the void of a missed card does) leaves the card with nothing to tap. The payload each gateway builds is read here.
 import { expect, test } from 'bun:test'
@@ -40,7 +41,7 @@ test('Discord: an edit given buttons sends them as components; without, it sends
   const d = Object.create(DiscordGateway.prototype) as DiscordGateway
   const edits: any[] = []
   const ch = { id: '100', isTextBased: () => true, isThread: () => false, parentId: null, messages: { fetch: async () => ({ edit: async (p: any) => { edits.push(p); return { id: 'm1' } } }) } }
-  ;(d as any).client = { channels: { fetch: async () => ch } }
+  ;(d as any).conn = { discord, client: { channels: { fetch: async () => ch } } }
   await d.edit('100', 'm1', 'voided', { buttons: WHY })
   expect(edits[0].components).toHaveLength(1)
   expect(JSON.stringify(edits[0].components)).toContain('decision:0123456789:why:once')
@@ -61,7 +62,7 @@ test('Discord: an edit given subtext marks every line as subtext', async () => {
   const d = Object.create(DiscordGateway.prototype) as DiscordGateway
   const edits: any[] = []
   const ch = { id: '100', isTextBased: () => true, isThread: () => false, parentId: null, messages: { fetch: async () => ({ edit: async (p: any) => { edits.push(p); return { id: 'm1' } } }) } }
-  ;(d as any).client = { channels: { fetch: async () => ch } }
+  ;(d as any).conn = { discord, client: { channels: { fetch: async () => ch } } }
   await d.edit('100', 'm1', 'one\ntwo', { subtext: true })
   expect(edits[0]).toBe('-# one\n-# two')
 })
@@ -115,7 +116,7 @@ test('Discord: a post is the thread\'s newest message', async () => {
   const d = Object.create(DiscordGateway.prototype) as DiscordGateway
   ;(d as any).seenHandlers = []; d.onMessageSeen(noteTail)
   const ch = { id: '100', isTextBased: () => true, isThread: () => false, parentId: null, send: async () => ({ id: '7007', channelId: '100' }) }
-  ;(d as any).client = { channels: { fetch: async () => ch } }
+  ;(d as any).conn = { discord, client: { channels: { fetch: async () => ch } } }
   ;(d as any).noteSent = () => {}
   await d.send('100', 'hi')
   expect(tailOf('100')).toBe('7007')
@@ -126,7 +127,7 @@ test('Discord: a silent post carries SUPPRESS_NOTIFICATIONS (4096), beside suppr
 
   const bodies: any[] = []
   const ch = { id: '100', isTextBased: () => true, isThread: () => false, parentId: null, send: async (b: any) => { bodies.push(b); return { id: 'm1', channelId: '100' } } }
-  ;(d as any).client = { channels: { fetch: async () => ch } }
+  ;(d as any).conn = { discord, client: { channels: { fetch: async () => ch } } }
   ;(d as any).noteSent = () => {}
   await d.send('100', 'note', { subtext: true, silent: true })
   await d.send('100', 'note', { subtext: true, silent: true, unfurl: false })
@@ -138,7 +139,7 @@ test('Discord: a post with a key carries it as an enforced nonce, so a retry of 
   const d = Object.create(DiscordGateway.prototype) as DiscordGateway
   const bodies: any[] = []
   const ch = { id: '100', isTextBased: () => true, isThread: () => false, parentId: null, send: async (b: any) => { bodies.push(b); return { id: 'm1', channelId: '100' } } }
-  ;(d as any).client = { channels: { fetch: async () => ch } }
+  ;(d as any).conn = { discord, client: { channels: { fetch: async () => ch } } }
   ;(d as any).noteSent = () => {}
   await d.send('100', 'note', { subtext: true, nonce: 'k1' })
   await d.send('100', 'note', { subtext: true })

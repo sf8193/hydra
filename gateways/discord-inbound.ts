@@ -1,6 +1,6 @@
 // A discord.js message as the daemon's inbound message. A leaf: no gateway state.
 
-import { ChannelType, type Message } from 'discord.js'
+import type { Message } from 'discord.js'
 import type { AttachmentInfo, InboundMessage } from './gateway.js'
 
 /** `late`: the message was fetched after a gap in the connection, not heard live. */
@@ -19,7 +19,7 @@ export function normalizeDiscordMessage(msg: Message, late = false): InboundMess
     authorId: msg.author.id,
     authorUsername: msg.author.username,
     content: msg.content,
-    isDM: msg.channel.type === ChannelType.DM || msg.channel.isDMBased(),
+    isDM: msg.channel.isDMBased(),
     isThread: msg.channel.isThread(),
     isBot: msg.author.bot,
     parentChannelId: msg.channel.isThread() ? (msg.channel.parentId ?? null) : null,

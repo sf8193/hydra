@@ -10,10 +10,11 @@ test('a message by a bot is handed on, marked isBot', async () => {
   const g = new DiscordGateway()
   const got: InboundMessage[] = []
   g.onMessage(async m => { got.push(m) })
+  const { client } = await (g as any).open() as { client: Client }
   void g.start('test-token')
+  while (client.listenerCount('messageCreate') === 0) await Bun.sleep(0)
   // A Discord id is a number: the gateway orders them.
   const fake = (bot: boolean) => ({ id: bot ? '1001' : '1002', channelId: 'C1', author: { id: bot ? 'U-BOT' : 'U-PERSON', username: 'x', bot }, content: 'hi', attachments: new Map(), channel: { type: ChannelType.GuildText, isDMBased: () => false, isThread: () => false }, reference: null, createdTimestamp: Date.now(), createdAt: new Date() })
-  const client = (g as any).client as Client
   client.emit('messageCreate', fake(true) as any)
   client.emit('messageCreate', fake(false) as any)
   await Bun.sleep(20)
@@ -29,8 +30,9 @@ test('a message heard is reported as seen in its thread, by anyone', async () =>
   g.onMessage(async () => {})
   const who: Array<string | undefined> = []
   g.onMessageSeen((t, id, author) => { noteTail(t, id); who.push(author) })
+  const { client } = await (g as any).open() as { client: Client }
   void g.start('test-token')
-  const client = (g as any).client as Client
+  while (client.listenerCount('messageCreate') === 0) await Bun.sleep(0)
   client.emit('messageCreate', { id: '2001', channelId: 'T7', author: { id: 'U', username: 'x', bot: false }, content: 'hi', attachments: new Map(), channel: { type: ChannelType.GuildText, isDMBased: () => false, isThread: () => false }, reference: null, createdTimestamp: Date.now(), createdAt: new Date() } as any)
   await Bun.sleep(20)
   login.mockRestore()

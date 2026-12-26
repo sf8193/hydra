@@ -4,20 +4,20 @@
  */
 
 import { tagOf, type Phase } from '../shared/phases.js'
-import {
+import type {
   ApplicationCommand,
   ApplicationCommandOptionType,
-  MessageFlags,
-  type APIEmbed,
-  type AutocompleteInteraction,
-  type ChatInputApplicationCommandData,
-  type ChatInputCommandInteraction,
-  type Client,
-  type Guild,
-  type Interaction,
-  type MessageMentionOptions,
-  type TextBasedChannel,
+  APIEmbed,
+  AutocompleteInteraction,
+  ChatInputApplicationCommandData,
+  ChatInputCommandInteraction,
+  Client,
+  Guild,
+  Interaction,
+  MessageMentionOptions,
+  TextBasedChannel,
 } from 'discord.js'
+type Discord = typeof import('discord.js')
 import type { HomeAutocompleteRequest, HomeDrawing, HomeRequest } from './gateway.js'
 import { NEEDS_LAYOUT, SESSIONS_LAYOUT, type HomeLayout } from '../shared/home-layout.js'
 import { HOLDER_MARKS, linkLabel, moreText, footnoteText, ciMark, fitOverview, holderWords, holdsLinks, looseCi, ownOverview, ownStatusShown, inTrouble, holderTitle, chipOfNeed, oldestFirst, LONG_IDLE_TITLE, prMentions, type BoardHeld, type BoardNeed, type BoardOnYou, type BoardOverview, type BoardSession, type HomeBoard, type OnYouFits, type OverviewGroup, type BoardItem, type BoardChip, type BoardItemLink } from '../shared/home-board.js'
@@ -33,27 +33,30 @@ import { linkFace } from '../shared/link-icons.js'
 import { actFace, type Act } from '../shared/acts.js'
 import { compactHoldText, holdByLabel, MAX_HOLDS_PER_CASE_ON_BOARD, type BoardHold } from '../shared/holds.js'
 
-const SCOPE_OPTIONS = [{
-  type: ApplicationCommandOptionType.String as const,
-  name: 'scope',
-  description: "In a session's thread, the board is that session and the ones it spawned; all shows every session",
-  required: false,
-  choices: [{ name: 'all', value: 'all' }],
-}]
-
-const WHO_OPTION = {
-  type: ApplicationCommandOptionType.String as const,
-  name: 'who',
-  description: 'Show everything one holder owes (you, me, or a name)',
-  required: false,
-  autocomplete: true,
-}
+export const HOME_COMMAND_NAME = 'action_items'
+export const SESSIONS_COMMAND_NAME = 'sessions'
 
 /** One command answers one question: `/action_items` what waits on whom, `/sessions` who is running. Each is a layout of the Home modules. */
-export const HOME_COMMAND: ChatInputApplicationCommandData = { name: 'action_items', description: 'What waits on you, on me and on others, shown to you alone', options: [...SCOPE_OPTIONS, WHO_OPTION] }
-export const SESSIONS_COMMAND: ChatInputApplicationCommandData = { name: 'sessions', description: 'Every session and where each is at, shown to you alone', options: SCOPE_OPTIONS }
-/** The commands, each with its fixed layout: none for `/action_items`, which draws the gateway's default (hydra.toml may set it). */
-export const HOME_COMMANDS: { command: ChatInputApplicationCommandData; layout?: HomeLayout }[] = [{ command: HOME_COMMAND }, { command: SESSIONS_COMMAND, layout: SESSIONS_LAYOUT }]
+export function homeCommands(discord: Discord): { command: ChatInputApplicationCommandData; layout?: HomeLayout }[] {
+  const scope = [{
+    type: discord.ApplicationCommandOptionType.String as ApplicationCommandOptionType.String,
+    name: 'scope',
+    description: "In a session's thread, the board is that session and the ones it spawned; all shows every session",
+    required: false,
+    choices: [{ name: 'all', value: 'all' }],
+  }]
+  const who = {
+    type: discord.ApplicationCommandOptionType.String as ApplicationCommandOptionType.String,
+    name: 'who',
+    description: 'Show everything one holder owes (you, me, or a name)',
+    required: false,
+    autocomplete: true,
+  }
+  return [
+    { command: { name: HOME_COMMAND_NAME, description: 'What waits on you, on me and on others, shown to you alone', options: [...scope, who] } },
+    { command: { name: SESSIONS_COMMAND_NAME, description: 'Every session and where each is at, shown to you alone', options: scope }, layout: SESSIONS_LAYOUT },
+  ]
+}
 
 /** The command's name before it was renamed: a guild that still has it registered gets it removed (registerHomeIn). */
 const RETIRED_COMMAND = 'home'
@@ -663,8 +666,8 @@ export function discordHomePages(board: HomeBoard, maxPages = MAX_PAGES): APIEmb
 }
 
 /** Answers one `/action_items`: deferred at once (Discord waits 3 s for a first answer), then the handler's board or refusal, seen by the asker alone. */
-export async function answerHomeCommand(interaction: ChatInputCommandInteraction, handler: (req: HomeRequest) => Promise<void>, layout?: HomeLayout): Promise<void> {
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral })
+export async function answerHomeCommand(interaction: ChatInputCommandInteraction, handler: (req: HomeRequest) => Promise<void>, discord: Discord, layout?: HomeLayout): Promise<void> {
+  await interaction.deferReply({ flags: discord.MessageFlags.Ephemeral })
   let shown = false
   try {
     const who = layout ? undefined : interaction.options.getString('who') ?? undefined
@@ -679,14 +682,14 @@ export async function answerHomeCommand(interaction: ChatInputCommandInteraction
         const [first, ...rest] = discordHomePages(board)
         await interaction.editReply({ embeds: first!, allowedMentions: NO_MENTIONS })
         shown = true
-        for (const embeds of rest) await interaction.followUp({ embeds, flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS })
+        for (const embeds of rest) await interaction.followUp({ embeds, flags: discord.MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS })
       },
       refuse: async text => { await interaction.editReply({ content: text, allowedMentions: NO_MENTIONS }) },
     })
   } catch (err) {
     // A page already shown stays: the failure follows it.
     const failure = { content: `Could not show the Home board: ${err}`, allowedMentions: NO_MENTIONS }
-    await (shown ? interaction.followUp({ ...failure, flags: MessageFlags.Ephemeral }) : interaction.editReply({ ...failure, embeds: [] })).catch(() => {})
+    await (shown ? interaction.followUp({ ...failure, flags: discord.MessageFlags.Ephemeral }) : interaction.editReply({ ...failure, embeds: [] })).catch(() => {})
     throw err
   }
 }
@@ -711,16 +714,17 @@ export async function answerHomeAutocompleteCommand(
 export function dispatchHomeInteraction(
   interaction: Interaction,
   home: { handler: (req: HomeRequest) => Promise<void>; autocomplete?: (req: HomeAutocompleteRequest) => Promise<string[]> },
+  discord: Discord,
 ): void {
   if (interaction.isAutocomplete?.()) {
-    if (interaction.commandName === HOME_COMMAND.name && home.autocomplete) {
-      answerHomeAutocompleteCommand(interaction, home.autocomplete).catch(e => process.stderr.write(`discord gateway: /${HOME_COMMAND.name} autocomplete failed: ${e}\n`))
+    if (interaction.commandName === HOME_COMMAND_NAME && home.autocomplete) {
+      answerHomeAutocompleteCommand(interaction, home.autocomplete).catch(e => process.stderr.write(`discord gateway: /${HOME_COMMAND_NAME} autocomplete failed: ${e}\n`))
     }
     return
   }
-  const cmd = interaction.isChatInputCommand() ? HOME_COMMANDS.find(h => h.command.name === interaction.commandName) : undefined
+  const cmd = interaction.isChatInputCommand() ? homeCommands(discord).find(h => h.command.name === interaction.commandName) : undefined
   if (cmd && interaction.isChatInputCommand()) {
-    answerHomeCommand(interaction, home.handler, cmd.layout).catch(e => process.stderr.write(`discord gateway: /${cmd.command.name} failed: ${e}\n`))
+    answerHomeCommand(interaction, home.handler, discord, cmd.layout).catch(e => process.stderr.write(`discord gateway: /${cmd.command.name} failed: ${e}\n`))
   }
 }
 
@@ -731,19 +735,19 @@ export async function postHomePages(ch: TextBasedChannel, board: HomeBoard, repl
 }
 
 /** The registered command is ours as we set it: name, description and options. Fields Discord fills in itself (contexts, integration types) are not compared, or every restart would edit it. */
-function sameAsOurs(c: ApplicationCommand, ours: ChatInputApplicationCommandData): boolean {
-  return c.name === ours.name && c.description === ours.description && ApplicationCommand.optionsEqual(c.options, ours.options ?? [])
+function sameAsOurs(c: ApplicationCommand, ours: ChatInputApplicationCommandData, discord: Discord): boolean {
+  return c.name === ours.name && c.description === ours.description && discord.ApplicationCommand.optionsEqual(c.options, ours.options ?? [])
 }
 
 /** Registers `/action_items` and `/sessions` in one guild if one of `operators` is in it, where it is missing or differs. True when it is there now. Throws what Discord refuses. */
-export async function registerHomeIn(guild: Guild, operators: string[]): Promise<boolean> {
+export async function registerHomeIn(guild: Guild, operators: string[], discord: Discord): Promise<boolean> {
   const member = await Promise.any(operators.map(id => guild.members.fetch(id))).catch(() => null)
   if (!member) return false
   const commands = await guild.commands.fetch()
-  for (const { command } of HOME_COMMANDS) {
+  for (const { command } of homeCommands(discord)) {
     const existing = commands.find(c => c.name === command.name)
     if (!existing) await guild.commands.create(command)
-    else if (!sameAsOurs(existing, command)) await existing.edit(command)
+    else if (!sameAsOurs(existing, command, discord)) await existing.edit(command)
   }
   // After the new command is there, so a failed create leaves the operator the old one.
   await commands.find(c => c.name === RETIRED_COMMAND)?.delete()
@@ -754,11 +758,11 @@ export async function registerHomeIn(guild: Guild, operators: string[]): Promise
  * Registers `/action_items` in every guild one of `operators` is in (registerHomeIn): Discord allows 200 creates a guild a day, so a restart
  * that changes nothing creates nothing. Returns the guilds' names; a guild that fails is logged and the next still registers.
  */
-export async function registerHomeCommand(client: Pick<Client, 'guilds'>, operators: string[]): Promise<string[]> {
+export async function registerHomeCommand(client: Pick<Client, 'guilds'>, operators: string[], discord: Discord): Promise<string[]> {
   const done: string[] = []
   for (const guild of client.guilds.cache.values()) {
     try {
-      if (await registerHomeIn(guild, operators)) done.push(guild.name)
+      if (await registerHomeIn(guild, operators, discord)) done.push(guild.name)
     } catch (err) {
       process.stderr.write(`discord gateway: /action_items registration failed in guild ${guild.id}: ${err}\n`)
     }
