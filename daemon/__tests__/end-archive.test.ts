@@ -33,7 +33,7 @@ const PATHS: Array<{ path: string; ended: SessionEnd | undefined; opts?: { keepR
   { path: 'protocol closing / complete / phase ended / cancelled', ended: 'killed by hydra', mark: 'done' },
   { path: 'idle reap, resumable (keepRecord)', ended: 'killed by hydra', opts: { keepRecord: true }, mark: 'killed' },
   { path: 'replaced by a new spawn (keepWatches)', ended: 'killed by hydra', opts: { keepWatches: true }, mark: 'killed' },
-  { path: 'resume health check failed (keepWatches)', ended: 'killed by hydra', opts: { keepWatches: true }, mark: 'killed' },
+  { path: 'resume health check failed (keepWatches)', ended: 'died from crash', opts: { keepWatches: true }, mark: 'crashed' },
   { path: 'launch verification refused (keepWatches)', ended: 'killed by hydra', opts: { keepWatches: true }, mark: 'killed' },
   { path: 'handoff', ended: 'handed off', opts: { keepWatches: true }, mark: 'killed' },
   { path: 'kill_and_respawn handoff', ended: 'handed off', opts: { keepWatches: true }, mark: 'killed' },
