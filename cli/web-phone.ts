@@ -3,10 +3,9 @@
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { loadHydraConfig } from '../config/load.js'
-import { exposed, forwardsTo, serveConfig, tailscaleSelf } from '../infra/tailscale.js'
+import { exposed, forwardsTo, serveConfig, tailscaleSelf, webPorts } from '../infra/tailscale.js'
 import { systemEnv } from '../infra/load-env.js'
 import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
-import { DEFAULT_WEB_PORT, DEFAULT_WEB_REMOTE_PORT } from '../shared/constants.js'
 
 /** What of the web hydra's hydra.toml says who may come in. */
 type Allowed = { login?: string; devices?: string[]; problem?: string }
@@ -21,7 +20,7 @@ export function webAllowed(cfg: { stateDir: string; configDir?: string }): Allow
 
 /** Prints each thing missing, or the address to open; true when nothing is. */
 export async function webPhone({ login, devices = [], problem }: Allowed, say: (line: string) => void = console.log): Promise<boolean> {
-  const local = Number(process.env.HYDRA_WEB_PORT || DEFAULT_WEB_PORT), remote = Number(process.env.HYDRA_WEB_REMOTE_PORT || DEFAULT_WEB_REMOTE_PORT)
+  const { local, remote } = webPorts()
   const [self, serve] = await Promise.all([tailscaleSelf(), serveConfig()])
   const missing = [
     ...(problem ? [problem] : login ? [] : ['Login not set: add tailscale_login = "<your Tailscale login>" under [gateways.web] in hydra.toml, then restart hydra']),

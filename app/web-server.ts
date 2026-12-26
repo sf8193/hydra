@@ -107,6 +107,11 @@ async function notHere(req: Request, remote: RemoteDoor | undefined): Promise<st
   const machine = await remote.machine()
   if (!machine) return 'tailscale has not said what this machine is called'
   if (name !== machine) return wrong
+  return mayEnter(req, remote)
+}
+
+/** Whether the operator's login and a listed device sent it; asked again for a stream that is still open. */
+function mayEnter(req: Request, remote: RemoteDoor): string | undefined {
   // Serve sets both itself, replacing what a client sent; a tagged device gets no login.
   const login = remote.login()?.toLowerCase()
   if (!login || req.headers.get('tailscale-user-login')?.toLowerCase() !== login) return 'this hydra is not yours'
@@ -145,8 +150,11 @@ async function fields<K extends string>(req: Request, ...names: K[]): Promise<Re
 /** `html` is the page (web/build.ts), built before the server starts so that a page that does not build stops the boot. */
 export function startWebServer(page: PageLink, port: number, html: string, deps: typeof liveDeps = liveDeps, remote?: RemoteDoor): { port: number; remotePort?: number; stop(): void } {
   const streams = new Set<ReadableStreamDefaultController<string>>()
+  /** For a stream from another device: whether it may still be told anything. */
+  const stillAllowed = new WeakMap<ReadableStreamDefaultController<string>, () => boolean>()
   const tell = (event: PageEvent): void => {
     for (const s of streams) {
+      if (stillAllowed.get(s)?.() === false) { streams.delete(s); s.close(); continue }
       s.enqueue(`data: ${JSON.stringify(event)}\n\n`)
       if (s.desiredSize! <= 0) { streams.delete(s); s.close() }
     }
@@ -179,10 +187,10 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const spawns = new Map<string, ReturnType<typeof deps.spawn>>()
   const unheard = 'hydra is not taking messages: no web operator, or [gateways.web] is off'
 
-  const events = (): Response => {
+  const events = (allowed?: () => boolean): Response => {
     let stream: ReadableStreamDefaultController<string>
     return new Response(new ReadableStream<string>({
-      start(c) { stream = c; streams.add(c); c.enqueue(': connected\n\n') },
+      start(c) { stream = c; streams.add(c); if (allowed) stillAllowed.set(c, allowed); c.enqueue(': connected\n\n') },
       cancel() { streams.delete(stream) },
     }, new CountQueuingStrategy({ highWaterMark: MAX_UNREAD_EVENTS })), { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } })
   }
@@ -200,7 +208,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /manifest.webmanifest') return new Response(MANIFEST, { headers: { 'content-type': 'application/manifest+json' } })
     if (route === 'GET /icon.png') return new Response(Bun.file(ICON))
     if (route === 'GET /api/board') return Response.json(await deps.board())
-    if (route === 'GET /api/events') return events()
+    if (route === 'GET /api/events') return events(door && (() => mayEnter(req, door) === undefined))
     if (route === 'GET /api/ended') return Response.json(deps.ended(new URL(req.url).searchParams.get('q') ?? ''))
     const fix = /^POST \/api\/sessions\/([^/]+)\/fix$/.exec(route)
     if (fix) {
@@ -288,6 +296,10 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     },
   })
   const server = listen(port, undefined)
-  const away = remote && listen(remote.port, remote)
+  // A second door that cannot open costs the phone, not this Mac's page.
+  let away: ReturnType<typeof listen> | undefined
+  try { away = remote && listen(remote.port, remote) } catch (err) {
+    process.stderr.write(`daemon: web: no second door on 127.0.0.1:${remote!.port}: ${err instanceof Error ? err.message : err}\n`)
+  }
   return { port: server.port!, ...(away && { remotePort: away.port! }), stop: () => { clearInterval(noting); clearInterval(watching); unlisten(); for (const off of subscribed) off(); void server.stop(true); void away?.stop(true) } }
 }

@@ -56,10 +56,11 @@ Setup:
     --config-dir <path>                Claude config dir (default: ~/.claude)
   hydra uninstall <platform>           Remove the watchdog
 
+  hydra web phone                      What is still missing before the web app opens on a phone (changes nothing)
+
 Schedules (hydra.toml's [schedules]; <state dir>/jobs.toml until \`hydra migrate\` moves it there):
   hydra schedules list <platform>      Each schedule's runner, next run and last result
   hydra schedules sync <platform>      Have the daemon load them now, and register runner = "launchd" ones with launchd
-  hydra web phone                      What is still missing before the web app opens on a phone (changes nothing)
   hydra schedules run <platform> <name>  Run one now, through the daemon; Ctrl-C cancels it
   hydra schedules mark-done <platform> <name>  Mark a daemon schedule's latest slot done without running it
   A schedule's runner is launchd unless it says runner = "daemon"; delivery is always the daemon's.

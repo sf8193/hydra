@@ -1,8 +1,9 @@
 // The web server's two doors: this Mac's, and the one Tailscale Serve forwards to, where every request is from another device.
 import { afterEach, expect, spyOn, test } from 'bun:test'
+import { readFileSync } from 'fs'
 import { liveDeps, startWebServer } from '../../app/web-server.js'
 import { WebGateway } from '../../gateways/web.js'
-import { exposed } from '../../infra/tailscale.js'
+import { exposed, forwardsTo } from '../../infra/tailscale.js'
 import './arm-gate.js'
 
 const NAME = 'mac.tail1.ts.net', LOGIN = 'sam@example.com'
@@ -88,5 +89,28 @@ test('serving this Mac\'s door, or funnel on the web app, is said loudly', () =>
   expect(exposed(to(74330), 7433, 7434)).toEqual([])
   expect(exposed(to(7433), 7433, 7434)[0]).toContain('own door')
   expect(exposed(to(7434, true), 7433, 7434)[0]).toContain('Funnel is ON')
-  expect(exposed(JSON.stringify({ Foreground: { x: { TCP: { 10000: { TCPForward: 'localhost:7433' } } } } }), 7433, 7434)).toHaveLength(1)
+  // A raw forward carries forged headers to either port, and is not Serve being set up.
+  for (const port of [7433, 7434]) {
+    const raw = JSON.stringify({ Foreground: { x: { TCP: { 10000: { TCPForward: `localhost:${port}` } } } } })
+    expect([exposed(raw, 7433, 7434)[0]?.includes('raw TCP'), forwardsTo(raw, port)]).toEqual([true, false])
+  }
+})
+
+// Guards: the second door decided before hydra.toml is read, so it never opens.
+test('the daemon starts the web server after it loads hydra.toml', () => {
+  const daemon = readFileSync(new URL('../../daemon.ts', import.meta.url), 'utf8')
+  expect(daemon.indexOf('startWebServer(gateway.page')).toBeGreaterThan(daemon.indexOf('startHydraConfig({'))
+})
+
+// Guards: a device taken off the list still reading every chat over the stream it had open.
+test('an open event stream is closed at the next event once its device leaves the list', async () => {
+  const listed = [PHONE]
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+  const server = startWebServer(web.page, 0, '', liveDeps, { port: 0, login: () => LOGIN, devices: () => listed, machine: async () => NAME })
+  stops.push(server.stop)
+  const reader = (await fetch(`http://127.0.0.1:${server.remotePort}/api/events`, { headers: theirs })).body!.getReader()
+  await reader.read()
+  listed.length = 0
+  await web.publishHomeTab()
+  expect((await reader.read()).done).toBe(true)
 })
