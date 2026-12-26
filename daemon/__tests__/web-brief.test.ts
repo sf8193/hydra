@@ -67,6 +67,13 @@ test('with a second question waiting, the answer names the one read', async () =
   expect(sent.map(m => m.text)).toEqual(['You asked "Ship it?" I say: yes'])
 })
 
+// Guards: a spoken "kill" ending the session it answers.
+test('a spoken "kill" reaches the session as words', async () => {
+  const { sent, deps, question } = setup(board('Stop it?'))
+  await answerBrief({ question, text: 'kill' }, deps)
+  expect(sent.map(m => m.text)).toEqual(['You asked "Stop it?" I say: kill'])
+})
+
 // Guards: a yes to a question only half heard.
 test('a question too long to read in full is not answered by voice', () => {
   expect(briefOf(board(`Ship it, ${'and '.repeat(120)}not keep it?`))).toEqual({ say: 'One needs you. Answer on screen: otter, too long to read.' })
