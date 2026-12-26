@@ -94,9 +94,9 @@ function slackFetch(opts: { create?: (body: URLSearchParams) => Response } = {})
 }
 
 describe('hydra slack connect helpers', () => {
-  test('upsertEnvVars updates existing lines (including export), keeps comments, and appends missing keys', () => {
-    const out = upsertEnvVars("# comment\nSPAWN_CWD='/work'\nexport CONNECTOR_SLACK_BOT_TOKEN=old\n", { [CONNECTOR_BOT_VAR]: 'new-bot', [CONNECTOR_APP_VAR]: 'new-app' })
-    expect(out).toBe(`# comment\nSPAWN_CWD='/work'\nexport ${CONNECTOR_BOT_VAR}=new-bot\n${CONNECTOR_APP_VAR}=new-app\n`)
+  test('upsertEnvVars updates all duplicate keys (including export), keeps comments, and appends missing keys', () => {
+    const out = upsertEnvVars("# comment\nSPAWN_CWD='/work'\nCONNECTOR_SLACK_BOT_TOKEN=old1\nexport CONNECTOR_SLACK_BOT_TOKEN=old2\n", { [CONNECTOR_BOT_VAR]: 'new-bot', [CONNECTOR_APP_VAR]: 'new-app' })
+    expect(out).toBe(`# comment\nSPAWN_CWD='/work'\n${CONNECTOR_BOT_VAR}=new-bot\nexport ${CONNECTOR_BOT_VAR}=new-bot\n${CONNECTOR_APP_VAR}=new-app\n`)
   })
 
   test('addOperatorSlackAddress edits single-line addresses arrays and refuses multi-line forms', () => {
@@ -162,13 +162,14 @@ describe('hydra slack connect', () => {
     for (const secret of [CONFIG_TOKEN, APP_TOKEN, BOT_TOKEN, CLIENT_SECRET]) expect(out).not.toContain(secret)
   })
 
-  test('saves xapp- immediately if OAuth times out, leaves hydra.toml untouched, and resumes on next run without creating a second app', async () => {
-    const dir = makeStateDir(WEB_TOML, '')
+  test('saves xapp- immediately if OAuth times out, preserves original .env.bak across resume, and resumes without creating a second app', async () => {
+    const dir = makeStateDir(WEB_TOML, "SPAWN_CWD='/orig'\n")
     const h1 = makeIO(dir, ['mybot', CONFIG_TOKEN, ''], slackFetch(), {
       oauthListener: () => ({ redirectUrl: 'http://localhost:9999/callback', state: 'st-1', waitForCode: async () => null, close: () => {} }),
     })
     expect(await slackConnect({ daemonName: 'web' }, h1.io)).toBe(1)
     expect(readFileSync(join(dir, '.env'), 'utf8')).toContain(`${CONNECTOR_APP_VAR}=${APP_TOKEN}`)
+    expect(readFileSync(join(dir, '.env.bak'), 'utf8')).toBe("SPAWN_CWD='/orig'\n")
     expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toBe(WEB_TOML)
     expect(h1.allText()).toContain('A0CONN')
     expect(h1.allText()).not.toContain(APP_TOKEN)
@@ -177,8 +178,49 @@ describe('hydra slack connect', () => {
     const h2 = makeIO(dir, [BOT_TOKEN, 'U0123ABCDEF', 'n'], slackFetch({ create: () => { createCalls++; return new Response('', { status: 500 }) } }))
     expect(await slackConnect({ daemonName: 'web' }, h2.io)).toBe(0)
     expect(createCalls).toBe(0)
+    expect(readFileSync(join(dir, '.env.bak'), 'utf8')).toBe("SPAWN_CWD='/orig'\n")
     expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toContain('router = "main"')
     expect(h2.allText()).not.toContain(BOT_TOKEN)
+  })
+
+  test('rejects bad manual tokens without writing .env, detects other-app token var collision, rejects multi-line addresses before creating an app, and does not mislabel not_allowed_token_type as admin approval', async () => {
+    const d1 = makeStateDir(WEB_TOML, "SPAWN_CWD='/work'\n")
+    const h1 = makeIO(d1, ['', '', 'bad-app', 'bad-bot'], slackFetch())
+    expect(await slackConnect({ daemonName: 'web' }, h1.io)).toBe(1)
+    expect(readFileSync(join(d1, '.env'), 'utf8')).toBe("SPAWN_CWD='/work'\n")
+
+    const d2 = makeStateDir(`${WEB_TOML}\n[slack.apps.sales]\nbot_token_env = "${CONNECTOR_BOT_VAR}"\n`, '')
+    const h2 = makeIO(d2, [], slackFetch())
+    expect(await slackConnect({ daemonName: 'web' }, h2.io)).toBe(1)
+    expect(h2.allText()).toContain('slack.apps.sales')
+
+    const d3 = makeStateDir('operator = "op"\n[people.op]\naddresses = [\n  "web:sam",\n]\n', '')
+    let created = 0
+    const h3 = makeIO(d3, ['', CONFIG_TOKEN], slackFetch({ create: () => { created++; return new Response('', { status: 500 }) } }))
+    expect(await slackConnect({ daemonName: 'web' }, h3.io)).toBe(1)
+    expect(created).toBe(0)
+
+    const d4 = makeStateDir(WEB_TOML, '')
+    const h4 = makeIO(d4, ['', CONFIG_TOKEN], slackFetch({ create: () => new Response(JSON.stringify({ ok: false, error: 'not_allowed_token_type' })) }))
+    expect(await slackConnect({ daemonName: 'web' }, h4.io)).toBe(1)
+    expect(h4.allText()).toContain('not_allowed_token_type')
+    expect(h4.allText()).not.toContain('workspace admin')
+  })
+
+  test('fails with health/log hint when restarted default app never comes up, and includes several-app membership events when another Slack app exists', async () => {
+    const toml = `${WEB_TOML}\n[slack.apps.sales]\nbot_token_env = "SALES_BOT"\nsocket_token_env = "SALES_APP"\n`
+    const dir = makeStateDir(toml, '')
+    let sentEvents: string[] = []
+    const h = makeIO(dir, ['', CONFIG_TOKEN, ''], slackFetch({
+      create: body => {
+        sentEvents = JSON.parse(body.get('manifest')!).settings.event_subscriptions.bot_events
+        return new Response(JSON.stringify({ ok: true, app_id: 'A0CONN', app_token: APP_TOKEN, oauth_authorize_url: 'https://slack.com/oauth/v2/authorize?client_id=1', credentials: { client_id: '1', client_secret: CLIENT_SECRET } }))
+      },
+    }), { defaultAppUp: async () => false, daemonUpWaitMs: 0 })
+    expect(await slackConnect({ daemonName: 'web' }, h.io)).toBe(1)
+    expect(sentEvents).toContain('member_joined_channel')
+    expect(sentEvents).toContain('member_left_channel')
+    expect(h.allText()).toContain('not connected yet')
   })
 
   test('refuses non-matching [slack.apps.default] and admin approval refusal without changing files', async () => {

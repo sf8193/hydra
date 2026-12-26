@@ -124,9 +124,9 @@ export async function exchangeSlackCode(created: { clientId: string; clientSecre
     if (!resp.ok) return { ok: false, error: `Slack oauth.v2.access returned HTTP ${resp.status}` }
     const data = await resp.json() as { ok?: boolean; error?: string; access_token?: string }
     if (data.ok && data.access_token?.startsWith('xoxb-')) return { ok: true, botToken: data.access_token }
-    return { ok: false, error: `Slack did not issue the bot token (${data.error || 'no xoxb- token'})` }
+    return { ok: false, error: `Slack did not issue the bot token (${redactSlackSecrets(data.error || 'no xoxb- token', [created.clientSecret, code])})` }
   } catch (err) {
-    return { ok: false, error: `could not reach Slack API (oauth.v2.access): ${err instanceof Error ? err.message : String(err)}` }
+    return { ok: false, error: `could not reach Slack API (oauth.v2.access): ${redactSlackSecrets(err instanceof Error ? err.message : String(err), [created.clientSecret, code])}` }
   }
 }
 
@@ -159,7 +159,7 @@ export async function openSlackSocket(appToken: string, fetchFn: FetchLike = fet
       signal: fetchSignal(signal),
     })
   } catch (err) {
-    return { ok: false, error: `could not reach Slack API (apps.connections.open): ${err instanceof Error ? err.message : String(err)}` }
+    return { ok: false, error: `could not reach Slack API (apps.connections.open): ${redactSlackSecrets(err instanceof Error ? err.message : String(err), [appToken])}` }
   }
   if (!connResp.ok) return { ok: false, error: `Slack apps.connections.open returned HTTP ${connResp.status}` }
   let connData: { ok?: boolean; error?: string; url?: string }
@@ -167,7 +167,7 @@ export async function openSlackSocket(appToken: string, fetchFn: FetchLike = fet
     return { ok: false, error: 'Slack apps.connections.open returned invalid JSON' }
   }
   if (!connData.ok || !connData.url) {
-    return { ok: false, error: `Slack app-level token rejected (${connData.error || 'missing socket URL'}) — check Socket Mode and connections:write scope` }
+    return { ok: false, error: `Slack app-level token rejected (${redactSlackSecrets(connData.error || 'missing socket URL', [appToken])}) — check Socket Mode and connections:write scope` }
   }
   return { ok: true, wsUrl: connData.url }
 }
@@ -185,14 +185,14 @@ export async function verifySlackTokens(botToken: string, appToken: string, fetc
       signal: fetchSignal(signal),
     })
   } catch (err) {
-    return { ok: false, error: `could not reach Slack API (auth.test): ${err instanceof Error ? err.message : String(err)}` }
+    return { ok: false, error: `could not reach Slack API (auth.test): ${redactSlackSecrets(err instanceof Error ? err.message : String(err), [botToken, appToken])}` }
   }
   if (!authResp.ok) return { ok: false, error: `Slack auth.test returned HTTP ${authResp.status}` }
   let authData: { ok?: boolean; error?: string; user?: string; team?: string }
   try { authData = await authResp.json() as typeof authData } catch {
     return { ok: false, error: 'Slack auth.test returned invalid JSON' }
   }
-  if (!authData.ok) return { ok: false, error: `Slack bot token rejected (${authData.error || 'unknown error'})` }
+  if (!authData.ok) return { ok: false, error: `Slack bot token rejected (${redactSlackSecrets(authData.error || 'unknown error', [botToken, appToken])})` }
 
   const conn = await openSlackSocket(appToken, fetchFn, signal)
   if (!conn.ok) return conn

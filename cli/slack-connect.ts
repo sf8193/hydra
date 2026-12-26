@@ -97,17 +97,16 @@ function makeDefaultIO(opts: SlackConnectOptions): SlackConnectIO {
 
 /** Update or append keys in `.env` text, preserving every other line and comment. */
 export function upsertEnvVars(envText: string, updates: Readonly<Record<string, string>>): string {
-  const remaining = new Map(Object.entries(updates))
+  const seen = new Set<string>()
   const lines = envText ? envText.split('\n') : []
   if (lines.length && lines.at(-1) === '') lines.pop()
   const out = lines.map(line => {
     const kv = parseEnvLine(line)
-    if (!kv || !remaining.has(kv[0])) return line
-    const val = remaining.get(kv[0])!
-    remaining.delete(kv[0])
-    return `${/^\s*export\s+/.test(line) ? 'export ' : ''}${kv[0]}=${val}`
+    if (!kv || !Object.hasOwn(updates, kv[0])) return line
+    seen.add(kv[0])
+    return `${/^\s*export\s+/.test(line) ? 'export ' : ''}${kv[0]}=${updates[kv[0]]}`
   })
-  for (const [k, v] of remaining) out.push(`${k}=${v}`)
+  for (const [k, v] of Object.entries(updates)) if (!seen.has(k)) out.push(`${k}=${v}`)
   return out.join('\n') + '\n'
 }
 
@@ -132,7 +131,7 @@ const envForLoad = (stateDir: string, platform: string, configDir: string): Load
   systemEnv(RESERVED_SESSION_NAMES, stateDir, statePlatform(stateDir, platform), configDir)
 
 const isAdminError = (msg: string): boolean =>
-  /admin|approval|request_to_workspace_install|restricted_action|enterprise_is_restricted|not_allowed/i.test(msg)
+  /admin|approval|request_to_workspace_install|restricted_action|enterprise_is_restricted|not_allowed_for_workspace/i.test(msg)
 
 async function slackChannelName(botToken: string, channel: string, fetchFn: FetchLike, signal?: AbortSignal): Promise<string> {
   try {
@@ -142,11 +141,12 @@ async function slackChannelName(botToken: string, channel: string, fetchFn: Fetc
   } catch { return channel }
 }
 
-function writeBackup(path: string, content: string, mode: number, backedUp: Set<string>): void {
-  if (existsSync(path) && !backedUp.has(path)) {
-    atomicWriteFileSync(`${path}.bak`, readFileSync(path, 'utf8'), path.endsWith('.env') ? 0o600 : (statSync(path).mode & 0o777))
-    backedUp.add(path)
+function writeBackup(path: string, content: string, mode: number, backedUp: Set<string>, keepExistingBak = false): void {
+  const bak = `${path}.bak`
+  if (existsSync(path) && !backedUp.has(path) && !(keepExistingBak && existsSync(bak))) {
+    atomicWriteFileSync(bak, readFileSync(path, 'utf8'), path.endsWith('.env') ? 0o600 : (statSync(path).mode & 0o777))
   }
+  backedUp.add(path)
   atomicWriteFileSync(path, content, mode)
 }
 
@@ -166,7 +166,7 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
   const fail = (msg: string): number => {
     io.close()
     warn(`error: ${msg}`)
-    if (createdApp) warn(`Your Slack app ${createdApp.appId} is at ${createdApp.appUrl}. To reuse it, run hydra slack connect again, press Enter at the configuration token prompt, skip the creation link, and paste its xapp- and xoxb- tokens.`)
+    if (createdApp) warn(`Your Slack app ${createdApp.appId} is at ${createdApp.appUrl}. To reuse it, run ${checkCmd} slack connect again, press Enter at the configuration token prompt, skip the creation link, and paste its xapp- and xoxb- tokens.`)
     return 1
   }
 
@@ -182,19 +182,26 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
   const rawDefault = (parsedToml.slack as { apps?: Record<string, Record<string, unknown>> } | undefined)?.apps?.default
   const isOurDefault = Boolean(rawDefault && rawDefault.bot_token_env === CONNECTOR_BOT_VAR && rawDefault.socket_token_env === CONNECTOR_APP_VAR && rawDefault.router === 'main')
   if (rawDefault && !isOurDefault) return fail(`[slack.apps.default] is already declared in ${tomlPath} (not this connector setup); nothing changed`)
+  const collidingApp = Object.values(baseLoad.config.slackApps).find(a => a.id !== DEFAULT_SLACK_APP && (a.botTokenEnv === CONNECTOR_BOT_VAR || a.botTokenEnv === CONNECTOR_APP_VAR || a.socketTokenEnv === CONNECTOR_BOT_VAR || a.socketTokenEnv === CONNECTOR_APP_VAR))
+  if (collidingApp) return fail(`[slack.apps.${collidingApp.id}] already uses ${CONNECTOR_BOT_VAR} or ${CONNECTOR_APP_VAR}; nothing changed`)
 
   const opId = baseLoad.config.operator
   if (!opId || !Object.hasOwn(baseLoad.config.people, opId)) return fail(`${tomlPath} has no operator in [people]; nothing changed`)
   const existingOpSlack = baseLoad.config.people[opId].addresses.find(a => a.startsWith('slack:'))?.slice('slack:'.length)
+  if (!existingOpSlack) {
+    const dryAddr = addOperatorSlackAddress(originalToml, opId, 'slack:U00000000')
+    if (typeof dryAddr !== 'string') return fail(`${dryAddr.error}; nothing changed`)
+  }
 
   const existingBot = readEnvFileValue(envPath, CONNECTOR_BOT_VAR)?.trim() || undefined
   const existingApp = readEnvFileValue(envPath, CONNECTOR_APP_VAR)?.trim() || undefined
   if (existingBot) secrets.push(existingBot)
   if (existingApp) secrets.push(existingApp)
+  const resumingEnv = Boolean(existingBot || existingApp)
 
   const saveEnv = (updates: Record<string, string>) => {
     mkdirSync(io.stateDir, { recursive: true, mode: 0o700 })
-    writeBackup(envPath, upsertEnvVars(existsSync(envPath) ? readFileSync(envPath, 'utf8') : '', updates), 0o600, backedUp)
+    writeBackup(envPath, upsertEnvVars(existsSync(envPath) ? readFileSync(envPath, 'utf8') : '', updates), 0o600, backedUp, resumingEnv)
   }
 
   // Already fully set up: verify both keys and stop.
@@ -221,7 +228,7 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
         const chosen = opts.name || await io.ask(`App name (unique in your Slack workspace) [${appName}]: `) || appName
         if ([...chosen].length > 35) return fail(`app name is ${[...chosen].length} characters; Slack allows at most 35; nothing changed`)
         appName = chosen
-        const manifestYaml = slackManifest({ id: DEFAULT_SLACK_APP, botTokenEnv: CONNECTOR_BOT_VAR, socketTokenEnv: CONNECTOR_APP_VAR, displayName: appName, description: SLACK_APP_DEFAULTS.description })
+        const manifestYaml = slackManifest({ id: DEFAULT_SLACK_APP, botTokenEnv: CONNECTOR_BOT_VAR, socketTokenEnv: CONNECTOR_APP_VAR, displayName: appName, description: SLACK_APP_DEFAULTS.description }, { several: Object.keys(baseLoad.config.slackApps).length > 0 })
         say(`Opening ${CONFIG_TOKEN_PAGE_URL} — under "Your App Configuration Tokens", click Generate Token.`)
         io.openUrl(CONFIG_TOKEN_PAGE_URL)
         const configToken = await io.ask('App configuration token (Enter to create the app by hand): ', { secret: true })
@@ -257,7 +264,7 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
               if (isAdminError(reason)) {
                 io.close()
                 warn(`Slack needs a workspace admin to approve this app (${reason}). ${tomlPath} was not changed.`)
-                warn(`Once approved, run hydra slack connect again (your app is at ${created.appUrl}).`)
+                warn(`Once approved, run ${checkCmd} slack connect again (your app is at ${created.appUrl}).`)
                 return 1
               }
               say(`  ${reason}. Copy the Bot User OAuth Token (xoxb-) from ${created.appUrl}, or press Enter to stop.`)
@@ -275,15 +282,16 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
       if (!botToken) { botToken = await io.ask('Bot token (xoxb-…): ', { secret: true }); if (botToken) secrets.push(botToken) }
     }
 
-    if (!appToken || !botToken || /[\r\n]/.test(appToken) || /[\r\n]/.test(botToken)) return fail('need single-line xapp- and xoxb- tokens')
+    if (!appToken || !botToken || !appToken.startsWith('xapp-') || !botToken.startsWith('xoxb-') || /[\s'"]/.test(appToken) || /[\s'"]/.test(botToken)) {
+      return fail('need single-line xapp- and xoxb- tokens without whitespace or quotes')
+    }
+    const verified = await verifySlackTokens(botToken, appToken, io.fetch, io.signal)
+    if (io.signal?.aborted) return fail('input closed before setup finished')
+    if (!verified.ok) return fail(verified.error)
     if (existingApp !== appToken || existingBot !== botToken) {
       saveEnv({ [CONNECTOR_APP_VAR]: appToken, [CONNECTOR_BOT_VAR]: botToken })
       wroteEnv = true
     }
-
-    const verified = await verifySlackTokens(botToken, appToken, io.fetch, io.signal)
-    if (io.signal?.aborted) return fail('input closed before setup finished')
-    if (!verified.ok) return fail(verified.error)
 
     if (!userId) {
       say('Your Slack member ID: click your name in Slack → ⋯ (More) → Copy member ID. It looks like U0123ABCDEF.')
@@ -339,7 +347,14 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
     if (refusal) { io.close(); warn(refusal); warn(`Run hydra restart ${io.platform} once it finishes, then run ${checkCmd} slack connect again.`); return 1 }
     await io.restart()
     const upBy = now() + (io.daemonUpWaitMs ?? 30_000)
-    while (now() < upBy && !io.signal?.aborted && !(await io.defaultAppUp())) await sleep(Math.min(pollMs, 500))
+    let appIsUp = false
+    while (!io.signal?.aborted) {
+      appIsUp = await io.defaultAppUp()
+      if (appIsUp || now() >= upBy) break
+      await sleep(Math.min(pollMs, 500))
+    }
+    if (io.signal?.aborted) return fail('input closed before setup finished')
+    if (!appIsUp) { io.close(); warn(`Restarted, but Slack app default is not connected yet. Check ${checkCmd} health and ${io.daemonLog}.`); return 1 }
 
     // Wait on the daemon's event stream for the first tag (`route`) and its answer (`reply`).
     const sinceMs = now()
@@ -351,6 +366,7 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
       if (tag || now() >= tagBy) break
       await sleep(pollMs)
     }
+    if (io.signal?.aborted) return fail('input closed before setup finished')
     if (!tag) { io.close(); say(`No tag arrived yet. Once you invite @${verified.botName} and tag it, check ${checkCmd} health and ${io.daemonLog}.`); return 0 }
     const ch = /^slack:(?:[a-z][a-z0-9_-]{0,34}:)?([CGD][A-Z0-9]+)/.exec(tag.conversation)?.[1]
     say(`✓ Heard your tag in #${ch ? await slackChannelName(botToken, ch, io.fetch, io.signal) : tag.conversation}.`)
@@ -362,6 +378,7 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
       if (reply || now() >= replyBy) break
       await sleep(pollMs)
     }
+    if (io.signal?.aborted) return fail('input closed before setup finished')
     io.close()
     if (!reply) { say(`No answer arrived in 2 minutes. Check: ${checkCmd} health, ${checkCmd} list, and ${io.daemonLog}.`); return 1 }
     say(`✓ ${reply.by} answered in the thread.`)
