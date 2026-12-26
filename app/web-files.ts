@@ -2,7 +2,7 @@
 
 import { filesOf } from '../infra/web-files.js'
 import type { PostRequest, WrittenTo } from '../shared/web-api.js'
-import { imageType, MAX_FILES } from '../shared/web-files.js'
+import { imageType, MAX_FILES, previewHeaders } from '../shared/web-files.js'
 
 export const isWrittenTo = (v: unknown): v is WrittenTo => typeof v === 'string' || typeof (v as { crashed?: unknown } | null)?.crashed === 'string'
 
@@ -33,4 +33,10 @@ export function fileResponse(thread: string, message: string, index: number): Re
     'cross-origin-resource-policy': 'same-origin', 'cache-control': 'private, max-age=3600',
     'content-disposition': `${type ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
   } })
+}
+
+/** A page or a drawing of a chat, for Preview to show. Any other file is only ever a download. */
+export function previewResponse(req: Request, [thread, message, index]: [string, string, number], framedBy: readonly string[]): Response | undefined {
+  const file = filesOf(thread, message)[index], headers = file && previewHeaders(req, file.name, framedBy)
+  return headers && new Response(Bun.file(file!.path), { headers })
 }

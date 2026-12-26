@@ -200,7 +200,7 @@ html,body{overscroll-behavior-x:none}
 
 /* The chat fills the rest. The panel lies over it, so closing it finds the chat where it was. */
 .cols{position:relative}
-.chat,.chat.solo{flex:1;width:100%;min-height:0;margin:0}
+.chat{flex:1;width:100%;min-height:0;margin:0}
 .msgs{padding-block:14px}
 .app .send{margin:6px 12px calc(8px + env(safe-area-inset-bottom,0px))}
 .work{position:absolute;inset:0;z-index:4}

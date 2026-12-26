@@ -90,16 +90,15 @@
 .app .send .btn{position:relative;display:grid;place-items:center;width:36px;height:36px;padding:0;border:0;border-radius:50%}
 .app .send .btn::after{content:'';position:absolute;inset:-4px}
 .app .send .btn[aria-disabled=true]{background:var(--surface-sunken);color:var(--text-muted);cursor:default}
-/* A wide chat keeps a column of readable width a little left of the middle, where the eye takes the middle to be. */
+/* The chat's words keep a column of readable width in the middle of the row, and stand left of it only as far as an open panel needs
+   (glide.ts). The chat itself takes all the panel leaves, so it scrolls from its edge. A scrollbar that takes room (--_sb) comes out of
+   the column and the right side, so the words stay centred. */
 @media(min-width:801px){
-.chat{--_left:max(0px,calc((100% - 756px)*.45));--_right:max(0px,calc((100% - 756px)*.55))}
-.app .dock{padding-left:var(--_left);padding-right:var(--_right)}
+.cols{container-type:inline-size}
+.chat{--_spare:max(0px,calc(100% - 756px));--_left:clamp(0px,calc((100cqw - 756px + var(--_sb,0px))/2),var(--_spare));--_right:calc(var(--_spare) - var(--_left))}
 .app .msgs{padding-left:calc(var(--_left) + 28px);padding-right:calc(var(--_right) + 28px)}
-/* With no panel the chat takes the whole width, so it scrolls from the window's edge, and holds a column in the middle. A scrollbar that
-   takes room (--_sb) comes out of the column and the right side, so the words stay centred. */
-.chat.solo{--_left:max(0px,calc((100% - 756px + var(--_sb,0px))/2));--_right:max(0px,calc((100% - 756px - var(--_sb,0px))/2))}
 /* The floating box stops at the column, so the wheel over the empty sides reaches the messages. */
-.app .chat.solo>.dock{margin:0 var(--_right) 0 var(--_left);padding:0}
+.app .chat>.dock{margin:0 var(--_right) 0 var(--_left)}
 }
 .finder{background:color-mix(in oklab,var(--surface-raised) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur))}
 /* `/` and `@`, while writing with a finger. Quiet, and as easy to hit as the buttons beside them. */

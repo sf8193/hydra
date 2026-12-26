@@ -1,12 +1,13 @@
 // The web server's two doors: this Mac's, and the one Tailscale Serve forwards to, where every request is from another device.
 import { afterEach, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { createECDH } from 'crypto'
-import { mkdtempSync, readFileSync } from 'fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { liveDeps, startWebServer } from '../../app/web-server.js'
 import { WebGateway } from '../../gateways/web.js'
 import type { BoardResponse } from '../../shared/web-api.js'
+import { keep } from '../../infra/web-files.js'
 import { exposed, forwardsTo } from '../../infra/tailscale.js'
 import './arm-gate.js'
 
@@ -248,4 +249,17 @@ test('an open app that shows another hydra is still alerted by this one, and its
     for (let i = 0; i < 9 && !last.done; i++) last = await reader.read()
     expect(last.done).toBe(true)
   } finally { setSystemTime(); posted.mockRestore() }
+})
+
+// Guards: Preview blank on a phone, whose page comes by another address than this Mac's, or in another hydra's page; and a framed page's write let in.
+test('a phone\'s page may frame previews at the address it came from, and another hydra\'s page may frame this one\'s', async () => {
+  const { at, ask } = serve()
+  const policy = async (path: string) => (await fetch(at + path, { headers: theirs })).headers.get('content-security-policy')
+  expect(await policy('/')).toBe(`frame-ancestors 'none'; frame-src https://${NAME}/preview/`)
+  const thread = 'web-00000000-0000-4000-8000-0000000000d1'
+  const dir = mkdtempSync(join(tmpdir(), 'hydra-doors-')); writeFileSync(join(dir, 'mock.html'), '<p>mock')
+  keep(thread, 'm1', [join(dir, 'mock.html')])
+  rmSync(dir, { recursive: true })
+  expect(await policy(`/preview/${thread}/m1/0`)).toContain(`frame-ancestors 'self' ${OTHER}`)
+  expect(await ask('remote', '/api/sessions', { ...theirs, origin: 'null' }, true)).toBe(403)
 })

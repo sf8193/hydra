@@ -1,5 +1,6 @@
 // The panel beside a chat: what the session is (Summary) and what its screen shows (Terminal).
 
+import type { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { parsePrUrl } from '../shared/pr-url.js'
 import type { KeyName, KeysRequest, PanelResponse, ScreenResponse } from '../shared/web-api.js'
@@ -13,6 +14,7 @@ import { terminalKeys, typed } from './keys.js'
 import { usePaper } from './paper.js'
 import { useRead } from './read.js'
 import { Refs } from './refs.js'
+import { NewMark } from './to-preview.js'
 import type { Row } from './tree.js'
 
 /** Between one answer and the next ask for the screen. */
@@ -30,7 +32,9 @@ const VIEWS = [['sum', 'Summary'], ['term', 'Terminal']] as const
 export type View = typeof VIEWS[number][0]
 
 /** Its caller keys it by thread, so nothing read for one chat is ever drawn in another. */
-export function Panel({ thread, name, mark, view, setView, board, kids, open, phone, handOff }: {
+export function Panel({ thread, name, mark, view, setView, board, kids, open, phone, handOff, preview }: {
+  /** Where the chat has something for it: its tab, and what it shows. */
+  preview: { on: boolean; fresh: boolean; pick: () => void; body: ComponentChildren } | undefined
   /** Absent where a command would reach no session. */
   handOff: (() => void) | undefined
   /** The session's state, whose colour shows through a glass terminal. */
@@ -44,8 +48,9 @@ export function Panel({ thread, name, mark, view, setView, board, kids, open, ph
 }) {
   const hydra = useHydra()
   return <aside class="work" data-s={mark} aria-label="Panel">
-    <div class="ptabs">{VIEWS.map(([id, label]) => <button key={id} class={view === id ? 'on' : ''} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}</div>
-    {view === 'term'
+    <div class="ptabs">{VIEWS.map(([id, label]) => <button key={id} class={view === id && !preview?.on ? 'on' : ''} aria-pressed={view === id && !preview?.on} onClick={() => setView(id)}>{label}</button>)}
+      {preview && <button class={preview.on ? 'on' : ''} aria-pressed={preview.on} onClick={preview.pick}>Preview{preview.fresh && <NewMark />}</button>}</div>
+    {preview?.on ? preview.body : view === 'term'
       ? <Terminal screenAt={hydra.url(chatPath(thread, '/screen'))} keysAt={hydra.url(chatPath(thread, '/keys'))} name={name} phone={phone} />
       : <Summary path={chatPath(thread, '/panel')} name={name} handOff={handOff} board={board} kids={kids} open={open} />}
   </aside>
