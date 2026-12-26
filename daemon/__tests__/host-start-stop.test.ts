@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { LocalHost } from '../../infra/host/local-host.js'
+import { KILL_TIMEOUT_MS, LocalHost, localTimeouts } from '../../infra/host/local-host.js'
 import { _setTmuxForTesting } from '../../infra/tmux.js'
 
 const host = new LocalHost()
@@ -62,10 +62,13 @@ esac
   afterEach(() => { process.env.PATH = savedPath; rmSync(dir, { recursive: true, force: true }) })
 
   test('a tmux that does not answer is "not responding" within the bound, not a hang and not "stopped"', async () => {
-    const start = Date.now()
-    expect(await host.stop('hang')).toBe('unreachable')
-    expect(Date.now() - start).toBeLessThan(4500)
-  }, 8000)
+    localTimeouts.killMs = 150
+    try {
+      const start = Date.now()
+      expect(await host.stop('hang')).toBe('unreachable')
+      expect(Date.now() - start).toBeLessThan(1500)
+    } finally { localTimeouts.killMs = KILL_TIMEOUT_MS }
+  })
 
   test('the kill names the session exactly, so otter does not end otter-2', async () => {
     await host.stop('otter')

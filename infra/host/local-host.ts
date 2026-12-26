@@ -22,12 +22,14 @@ import { PaneQueue, paneName } from './pane-queue.js'
 export const SCREEN_TIMEOUT_MS = 5_000
 /** Every write into a pane. Longer than a read's TMUX_TIMEOUT_MS: typing a long message into a busy pane can outlast a read. */
 export const INTERACT_TIMEOUT_MS = 3_000
-/** Tests shorten this. In the installed Codex TUI an immediate Enter can leave text in the composer; a settling interval submitted reliably. */
-export const keyTiming = { settleMs: 250 }
-
-const run = (args: string[]): Promise<string> => tmuxAsync(args, INTERACT_TIMEOUT_MS)
 /** The kill gets a read's patience: tmux answers a kill at once unless the server is hung. */
 export const KILL_TIMEOUT_MS = 3_000
+/** Tests shorten this. In the installed Codex TUI an immediate Enter can leave text in the composer; a settling interval submitted reliably. */
+export const keyTiming = { settleMs: 250 }
+/** Tests shorten these to check the hang bound without waiting 3 s. */
+export const localTimeouts = { interactMs: INTERACT_TIMEOUT_MS, killMs: KILL_TIMEOUT_MS }
+
+const run = (args: string[]): Promise<string> => tmuxAsync(args, localTimeouts.interactMs)
 
 /** What tmux is given for a pane: it matches a bare session name by prefix too. */
 const tmuxTarget = (t: PaneTarget): string => (t.exact ? exactSessionPane(t.tmuxName) + (t.window ?? '') : paneName(t))
@@ -67,7 +69,7 @@ export class LocalHost implements Host {
    */
   async stop(tmuxName: string): Promise<StopOutcome> {
     try {
-      await tmuxAsync(['kill-session', '-t', exactSession(tmuxName)], KILL_TIMEOUT_MS)
+      await tmuxAsync(['kill-session', '-t', exactSession(tmuxName)], localTimeouts.killMs)
       return 'stopped'
     } catch (err) {
       if (tmuxTimedOut(err)) return 'unreachable'

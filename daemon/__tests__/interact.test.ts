@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { LocalHost } from '../../infra/host/local-host.js'
+import { INTERACT_TIMEOUT_MS, LocalHost, localTimeouts } from '../../infra/host/local-host.js'
 
 let dir: string
 const savedPath = process.env.PATH
@@ -79,8 +79,11 @@ test('an interrupt does not land between a typed message and its Enter', async (
   expect(calls().filter(c => c[0] === 'send-keys').map(c => c.slice(2))).toEqual([['p', '-l', 'SLOW'], ['p', 'Enter'], ['p', 'Escape']])
 })
 
-test('a tmux that does not answer is a failed send in 3 s, not a hang', async () => {
-  const start = Date.now()
-  await expect(host.interact({ tmuxName: 'hang' }, { kind: 'keys', keys: ['Enter'] })).rejects.toThrow()
-  expect(Date.now() - start).toBeLessThan(4500)
-}, 8000)
+test('a tmux that does not answer is a failed send within the bound, not a hang', async () => {
+  localTimeouts.interactMs = 150
+  try {
+    const start = Date.now()
+    await expect(host.interact({ tmuxName: 'hang' }, { kind: 'keys', keys: ['Enter'] })).rejects.toThrow()
+    expect(Date.now() - start).toBeLessThan(1500)
+  } finally { localTimeouts.interactMs = INTERACT_TIMEOUT_MS }
+})
