@@ -26,6 +26,8 @@ import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { mainDownSince, restartMain, withMain } from './main-down.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
+import { changesSince, fleetNow } from './web-fleet.js'
+import { decisionsOf } from './web-decisions.js'
 import { startAlerts } from './web-alerts.js'
 import { overtaken, sentOnce } from './web-sends.js'
 import { daemonPastOrphanGrace } from '../sessions/occupancy.js'
@@ -42,6 +44,8 @@ const BOARD_SESSIONS = 60
 const NOTE_CONVERSATIONS_MS = 10_000
 /** How soon an open page hears that a turn ended. Only looked for while a page is open. */
 const TURN_END_MS = 2_000
+/** A device quiet for longer is not taken to have the app on screen, whatever its stream says. */
+const HEARD_MS = 45_000
 /** Far above any message a person types. */
 const MAX_BODY_BYTES = 1024 * 1024
 /** A page this many events behind is dropped: it reconnects and reads again. */
@@ -82,6 +86,7 @@ export const liveDeps = {
     sessions: endedSessions(ENDED_DAYS, undefined, undefined, s => `${s.name} ${s.description}`.toLowerCase().includes(q.toLowerCase()))
       .map(s => ({ name: s.name, emoji: emojiOfName(s.name), description: s.description, thread: s.thread_id, endedAt: s.ended_at })),
   }),
+  decisions: () => decisionsOf(thread => chatOf(thread, sessionsOf(thread), resolveEngine).messages),
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
   chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => ({ ...chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending), ...(chatState(thread) === 'ended' && { ended: true as const }) }),
   /** Brings the chat's session back where it has to be before `text` can reach it; a string says why it can't be. */
@@ -167,11 +172,15 @@ async function fields<K extends string>(req: Request, ...names: K[]): Promise<Re
 /** `html` is the page (web/build.ts), built before the server starts so that a page that does not build stops the boot. */
 export function startWebServer(page: PageLink, port: number, html: string, deps: typeof liveDeps = liveDeps, remote?: RemoteDoor): { port: number; remotePort?: number; stop(): void } {
   const streams = new Set<ReadableStreamDefaultController<string>>()
+  /** The device each stream goes to. A page holds one only while it is on screen (web/main.tsx). */
+  const deviceOf = new WeakMap<ReadableStreamDefaultController<string>, string>()
+  /** When each device last asked for anything, ms. */
+  const heard = new Map<string, number>()
   /** For a stream from another device: whether it may still be told anything. */
   const stillAllowed = new WeakMap<ReadableStreamDefaultController<string>, () => boolean>()
   // Only where a phone can come in. A file that cannot be read costs the alerts, not the page.
   let alerts: ReturnType<typeof startAlerts> | undefined
-  try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine }) } catch (err) {
+  try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine, onScreen: device => nowMs() - (heard.get(device) ?? 0) < HEARD_MS && [...streams].some(s => deviceOf.get(s) === device) }) } catch (err) {
     process.stderr.write(`daemon: web: no alerts: ${err instanceof Error ? err.message : err}\n`)
   }
   const tell = (event: PageEvent): void => {
@@ -214,10 +223,10 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const spawns = new Map<string, ReturnType<typeof deps.spawn>>()
   const unheard = 'hydra is not taking messages: no web operator, or [gateways.web] is off'
 
-  const events = (allowed?: () => boolean): Response => {
+  const events = (allowed?: () => boolean, device?: string | null): Response => {
     let stream: ReadableStreamDefaultController<string>
     return new Response(new ReadableStream<string>({
-      start(c) { stream = c; streams.add(c); if (allowed) stillAllowed.set(c, allowed); c.enqueue(': connected\n\n') },
+      start(c) { stream = c; streams.add(c); if (allowed) stillAllowed.set(c, allowed); if (device) deviceOf.set(c, device); c.enqueue(': connected\n\n') },
       cancel() { streams.delete(stream) },
     }, new CountQueuingStrategy({ highWaterMark: MAX_UNREAD_EVENTS })), { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } })
   }
@@ -233,13 +242,15 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     const why = stranger ?? crossSite(req)
     // `off`: this device may no longer come in, and the page clears what it kept.
     if (why) return Response.json({ error: why, ...(stranger && door && { off: true }) }, { status: 403 })
+    if (door) heard.set(req.headers.get('x-forwarded-for')!, nowMs())
+    if (route === 'GET /api/here') return Response.json({})
     // No other site may frame the page and steal clicks.
     if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "frame-ancestors 'none'" } })
     if (route === 'GET /manifest.webmanifest') return new Response(MANIFEST, { headers: { 'content-type': 'application/manifest+json' } })
     if (route === 'GET /icon.png') return new Response(Bun.file(ICON))
     if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' } })
     if (route === 'GET /api/board') return Response.json(await deps.board())
-    if (route === 'GET /api/events') return events(door && (() => mayEnter(req, door) === undefined))
+    if (route === 'GET /api/events') return events(door && (() => mayEnter(req, door) === undefined), door && req.headers.get('x-forwarded-for'))
     if (route === 'GET /api/push') return alerts ? Response.json({ key: alerts.publicKey }) : refuse(404, 'no alerts here')
     if (route === 'POST /api/push') {
       // The device's own address comes with the request, so only one from another device can ask.
@@ -247,7 +258,10 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       const why = alerts.subscribe(await req.json().catch(() => undefined), req.headers.get('x-forwarded-for')!)
       return why === undefined ? Response.json({}) : refuse(400, why)
     }
+    if (route === 'GET /api/fleet') return Response.json(fleetNow())
+    if (route === 'GET /api/since') { const q = new URL(req.url).searchParams; return Response.json(changesSince(Number(q.get('from') || NaN))) }
     if (route === 'GET /api/ended') return Response.json(deps.ended(new URL(req.url).searchParams.get('q') ?? ''))
+    if (route === 'GET /api/decisions') return Response.json(await deps.decisions())
     const fix = /^POST \/api\/sessions\/([^/]+)\/fix$/.exec(route)
     if (fix) {
       const body = await fields(req, 'shown')

@@ -40,6 +40,7 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     isThreadId: id => web.isThreadId(id),
     chat: (_thread, pending) => ({ messages: [...pending.values()], notices: [], activity: [] }),
     takes: (_thread, user) => user === 'sam' && !off,
+    decisions: async () => ({ calls: [], rules: [] }),
     endedTurns: () => [],
     alertsFile: '/unused',
     sentFile: '/unused',

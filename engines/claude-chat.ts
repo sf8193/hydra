@@ -11,7 +11,7 @@ import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
 import { endsTurn } from './conversation-forensics.js'
 import type { SaidProgress, SessionChat } from './engine-adapter.js'
 
-type ToolInput = Record<string, unknown> & { chat_id?: string; text?: string; files?: string[]; message_id?: string; progress?: { in_flight?: unknown } | null }
+export type ToolInput = Record<string, unknown> & { chat_id?: string; text?: string; files?: string[]; message_id?: string; progress?: { in_flight?: unknown } | null }
 type Call = { tool: 'reply' | 'edit_message' | 'delete_message' | 'set_progress'; input: ToolInput }
 /** The channel hydra delivers on. Only its own mark on a delivery makes a message the operator's. */
 const CHANNEL = BRIDGE_MCP_SERVER_KEY
@@ -31,7 +31,7 @@ const ENTITIES: Record<string, string> = { quot: '"', apos: "'", lt: '<', gt: '>
 const unescape = (s: string): string => s.replace(/&(quot|apos|lt|gt|amp);/g, (_, e: string) => ENTITIES[e]!)
 
 /** Who wrote a delivery, or null for what is not a chat message: a reaction, or hydra's own notice. */
-function authorOf(meta: Record<string, string>): ChatAuthor | null {
+export function authorOf(meta: Record<string, string>): ChatAuthor | null {
   if (meta.reaction) return null
   if (meta.operator === 'true') return { who: 'operator' }
   if (meta.initiator?.startsWith('sends_to:')) return { who: 'other', name: meta.initiator.slice('sends_to:'.length) }
@@ -67,8 +67,35 @@ function received(line: Line, got: ReturnType<typeof delivery>): { message: Chat
   return { message: { id, at, from, text: files.length && body === '(attachment)' ? '' : body, files }, chat: meta.chat_id, person }
 }
 
+/** A message hydra pasted into a session that has no channel: the same envelope, read the same way. */
+export function pasted(raw: string, id: string, at: string): ReturnType<typeof received> {
+  if (!raw.startsWith('<channel source="hydra"')) return null
+  const head = HEADER.exec(raw)
+  return head && received({ uuid: id, timestamp: at }, { meta: attributes(head[1]!), raw, head: head[0] })
+}
+
 const textOf = (content: unknown): string =>
   typeof content === 'string' ? content : Array.isArray(content) ? content.map((b: Block) => b?.text ?? '').join('') : ''
+
+type Sorting = { out: SessionChat; said: SaidProgress[]; chat: string; work: ReturnType<typeof activityOf> }
+
+/** What one of hydra's own calls that succeeded did to `chat`. `id`: the reply's, when its result names none. True: it was a reply here. */
+export function hydraCall({ out, said, chat, work }: Sorting, tool: string, input: ToolInput, result: string, at: string, id?: string): boolean {
+  const doing = progressField(input.progress?.in_flight)
+  if (doing && (tool === 'set_progress' ? work.here() : tool === 'reply' && input.chat_id === chat) && !result.includes(PROGRESS_IGNORED)) said.push({ at: Date.parse(at), doing })
+  if (tool === 'reply') {
+    if (input.chat_id) work.replied(input.chat_id)
+    if (input.chat_id !== chat) return false
+    work.cut(at)
+    // "sent (id: 1)" or "sent 2 parts (ids: 1, 2)": one message, under its first part's id.
+    const sent = /\(ids?: ([^,)\s]+)/.exec(result)?.[1] ?? id
+    if (sent && at) out.messages.push({ id: sent, at, from: { who: 'session' }, text: input.text ?? '', files: Array.isArray(input.files) ? input.files : [] })
+    return true
+  }
+  if (input.message_id && tool === 'delete_message') out.deletes.push(input.message_id)
+  else if (input.message_id && tool === 'edit_message') out.edits.push({ id: input.message_id, text: input.text ?? '' })
+  return false
+}
 
 /**
  * Pure. One log can talk in several chats (main answers wherever it was asked), so only the messages of `chat` come out, by the chat a
@@ -143,24 +170,10 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
         if (!call) continue
         delete pending[block.tool_use_id]
         if (block.is_error) continue
-        const { tool, input } = call
-        const doing = progressField(input.progress?.in_flight)
-        if (doing && (tool === 'set_progress' ? work.here() : tool === 'reply' && input.chat_id === chat) && !textOf(block.content).includes(PROGRESS_IGNORED)) {
-          said.push({ at: Date.parse(at), doing })
-        }
-        if (tool === 'reply') {
-          if (input.chat_id) work.replied(input.chat_id)
-          // "sent (id: 1)" or "sent 2 parts (ids: 1, 2)": one message, under its first part's id.
-          const id = /\(ids?: ([^,)\s]+)/.exec(textOf(block.content))?.[1]
-          if (input.chat_id !== chat) continue
+        if (hydraCall({ out, said, chat, work }, call.tool, call.input, textOf(block.content), line.timestamp ?? '')) {
           unanswered = false
           replied = true
           latest = undefined
-          work.cut(at)
-          if (id && line.timestamp) out.messages.push({ id, at: line.timestamp, from: { who: 'session' }, text: input.text ?? '', files: Array.isArray(input.files) ? input.files : [] })
-        } else if (input.message_id) {
-          if (tool === 'delete_message') out.deletes.push(input.message_id)
-          else out.edits.push({ id: input.message_id, text: input.text ?? '' })
         }
       }
     }

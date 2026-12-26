@@ -24,7 +24,7 @@ export async function buildPage(): Promise<string> {
   if (!built.success) throw new Error(`the page did not build: ${built.logs.join('; ')}`)
   // A literal closing tag inside the script would end it early.
   const script = (await built.outputs[0]!.text()).replaceAll('</script', '<\\/script')
-  const styles = await Promise.all(['style/contract.css', `style/themes/${THEME}.css`, 'style/components.css', 'style/page.css', 'style/layout.css'].map(p => file(p).text()))
+  const styles = await Promise.all(['style/contract.css', `style/themes/${THEME}.css`, 'style/components.css', 'style/page.css', 'style/decisions.css', 'style/layout.css'].map(p => file(p).text()))
   const used = styles[1]!
   // Only the fonts the theme names are sent.
   const fonts = await Promise.all(FONTS.filter(([family]) => used.includes(family)).map(async ([family, name]) =>

@@ -30,6 +30,9 @@ import { decisionsEnabled } from '../infra/hydra-config.js'
 import { codexTurnOutcome, defaultTurnSources, isCodexWorking } from './codex-observation.js'
 import type { CodexPiggyback } from '../sessions/codex-piggyback.js'
 import { codexReconnecting } from './codex-reconnecting.js'
+import { readCodexChat } from './codex-chat.js'
+import { markForCodex } from './codex-mark.js'
+import { codexLastTurn, findRollout } from './codex-rollout.js'
 import { replyContextLine } from '../shared/reply-context.js'
 import { shq } from '../infra/launch-files.js'
 import { nowMs } from '../shared/clock.js'
@@ -71,6 +74,7 @@ export class CodexEngineAdapter implements EngineAdapter {
   readonly provider = 'codex' as const
   readonly channel = 'engine' as const
   readonly window = 'hydra-chat'
+  readonly conversationField = 'codexThreadId'
   constructor(
     private readonly engine: CodexEngine,
     private readonly proc: typeof codexLaunchProcess,
@@ -103,6 +107,21 @@ export class CodexEngineAdapter implements EngineAdapter {
   // truth. A queued turn waits out a reconnect, so deliverable == alive.
   isConnected(info: SessionInfo): boolean {
     return this.liveness(info) === 'alive'
+  }
+
+  chat(record: Parameters<NonNullable<EngineAdapter['chat']>>[0], chatId: string) {
+    const path = record.codexThreadId && findRollout(codexHomeDirFn(record.codexHomeName ?? record.tmuxName), record.codexThreadId)
+    return path ? readCodexChat(path, chatId) : null
+  }
+
+  conversationNow(info: Pick<SessionInfo, 'tmuxName'>): string | undefined {
+    return [...this.registry.values()].find(s => s.engine === 'codex' && s.tmuxName === info.tmuxName)?.codexThreadId
+  }
+
+  turnEndedAt(info: Pick<SessionInfo, 'sessionId'>): number | undefined {
+    const s = this.registry.get(info.sessionId)
+    const last = s?.codexThreadId ? codexLastTurn(codexHomeDirFn(s.codexHomeName ?? s.tmuxName), s.codexThreadId) : null
+    return last?.boundary === 'closed' ? last.at ?? undefined : undefined
   }
 
   // ⚠ F4s (pinned, fixed in S10): tmux window_activity of the session's current
@@ -206,7 +225,9 @@ export class CodexEngineAdapter implements EngineAdapter {
   }
 
   // Every delivery is a priced turn, so the intents decide whether it gets one.
-  deliver(info: SessionInfo, msg: Notification): Promise<DeliveryResult> {
+  deliver(info: SessionInfo, raw: Notification): Promise<DeliveryResult> {
+    // Marked here, before anything rides ahead of the words.
+    const msg = typeof raw.content === 'string' && raw.content ? { ...raw, content: markForCodex(raw.content, raw.meta) } : raw
     if (msg.optional === true) return Promise.resolve({ status: 'rejected', retryable: false, reason: 'optional delivery dropped for codex' })
     // Ride the next turn the user creates instead of paying for a standalone
     // one, CI failures and changes-requested included — Sam's call

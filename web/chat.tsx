@@ -46,6 +46,9 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
   const entries = chat?.entries ?? []
   const line = useNewLine(thread, chat, covered)
   const sending = unshown(outbox, thread, entries)
+  /** The operator spoke last and nothing has answered: the seconds before a session's first words, which would otherwise look like nothing happening. */
+  const newest = entries.at(-1)
+  const waits = !chat?.ended && !sending.some(o => o.state === 'failed' || o.state === 'unsure') && (sending.length > 0 || (!!newest && 'from' in newest && newest.from.who === 'operator'))
   const log = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
   /** The log's size as last seen: a scroll that comes with a new one is the text reflowing or the question under it growing, not the reader. */
@@ -71,7 +74,7 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
     seen.current = new Set(ids)
     if (atEnd.current) toEnd()
     else if (news) setBehind(true)
-  }, [chat?.entries, outbox, line])
+  }, [chat?.entries, outbox, line, waits])
   const focus = () => log.current!.focus({ preventScroll: true })
   // Whatever opened the chat (a row, a new session) is gone or behind it: the keyboard starts at the messages.
   useEffect(focus, [])
@@ -111,6 +114,7 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
           </div>
           : <div class="mute sm">{o.state === 'sending' ? 'Sending…' : o.state === 'waiting' ? 'Waiting for signal' : 'Sent'}</div>}
       </div>)}
+      {waits && <div class="m mute waits" role="status"><i class="live" data-s="working" />{name} is on it</div>}
     </div>
     {behind && <button class="btn newer" onClick={() => { toEnd(); focus() }}>New messages ↓</button>}
     {chat?.ended && <p class="else sm mute" role="status">This session has ended. Writing here brings it back, which can take a minute.</p>}

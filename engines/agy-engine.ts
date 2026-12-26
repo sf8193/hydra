@@ -27,6 +27,7 @@ import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform }
 import { withRaisedFdLimit } from '../shared/spawn-env.js'
 import { AGY_CONFIG, copyClaudeMcpServers, hooksConfigIn, linkClaudeCustomizations, mcpConfigIn, registerHydraHooks, registerHydraTools } from './agy-config.js'
 import { agyContextTokens, agyState, agyStateDir, agyStateFile, agyTurn } from './agy-session.js'
+import { readAgyChat } from './agy-chat.js'
 import { nowMs } from '../shared/clock.js'
 
 /** A Gemini API key, if the operator keeps one: agy then runs in its API-key mode, else on its own login. Only this file's path is on a command line. */
@@ -52,6 +53,16 @@ export class AgyEngine implements EngineAdapter {
   ) {}
 
   async start(): Promise<void> {}
+
+  chat(record: Parameters<NonNullable<EngineAdapter['chat']>>[0], chatId: string) {
+    const state = agyState(record.sessionId)
+    return state ? readAgyChat(state.transcriptPath, state.conversationId, chatId) : null
+  }
+
+  turnEndedAt(info: Pick<SessionInfo, 'sessionId'>): number | undefined {
+    if (agyState(info.sessionId)?.live !== 'idle') return undefined
+    try { return statSync(agyStateFile(info.sessionId)).mtimeMs } catch { return undefined }
+  }
 
   async launch(input: LaunchInput): Promise<LaunchResult> {
     const { sessionId, tmuxName } = input
@@ -121,7 +132,9 @@ export class AgyEngine implements EngineAdapter {
   // paste reached the pane, not that Enter sent it.
   private async paste(info: SessionInfo, msg: Notification): Promise<DeliveryResult> {
     const { content, meta } = withoutIntents(msg)
-    const text = formatNotification(content, meta as Record<string, string> | undefined)
+    // No text may look like an envelope of its own: the chat reader takes each one as a message hydra sent (agy-chat.ts).
+    const clean = (s: unknown) => String(s).replace(/<(\/?)channel/gi, '<\\$1channel')
+    const text = formatNotification(typeof content === 'string' ? clean(content) : content, Object.fromEntries(Object.entries(meta ?? {}).map(([k, v]) => [k, clean(v)])))
     const pollMs = this.timing.pollMs ?? 250
     const landedWaitMs = this.timing.landedWaitMs ?? LANDED_WAIT_MS
     if (nowMs() - info.createdAt < FRESH_START_MS) {

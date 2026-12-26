@@ -62,6 +62,10 @@ export type PostResponse = { id: string }
 export type FixRequest = { shown: string }
 /** GET /api/ended?q=...: ended sessions of the last 30 days whose name or description holds `q`, newest first, at most 50. */
 export type EndedResponse = { sessions: { name: string; emoji: string; description: string; thread: string; endedAt: string }[] }
+/** `at`: when Linear last said so (ms); `status` is no fresher than that. */
+export type Ticket = { key: string; title: string; url: string; status?: string; at: number }
+/** The last thing said in a Slack thread, when (ms), and the people heard there. */
+export type Talk = { who: string; text: string; at: number; people: string[] }
 /** GET /api/chats/:thread/panel: read when the panel opens and when the board changes. 404 { error } with no running session. */
 export type PanelResponse = {
   /** When this chat's first session started; ms. */
@@ -70,6 +74,10 @@ export type PanelResponse = {
   memory?: number
   /** `state` is hydra's last known one, such as "checks passed". Absent when hydra has none: never guess. */
   links: { title: string; url: string; repo?: string; state?: string }[]
+  /** Linear tickets the chat's sessions looked up, newest first. */
+  tickets?: Ticket[]
+  /** Slack threads the running session is having. No `url` while Slack isn't connected. */
+  threads?: (Talk & { place: string; url?: string })[]
   /** What the chat's sessions said they were working on, oldest first, each from when it was first said (ms). A record, not a plan. `now`: the running session is on it. */
   steps: { text: string; at: number; now?: true }[]
   /** What the running session said comes next, and whose turn that is; no holder once the operator has answered it. */
@@ -82,6 +90,11 @@ export type ScreenResponse = { text: string; session: string }
 export type KeyName = 'Up' | 'Down' | 'Left' | 'Right' | 'Enter' | 'Escape' | 'Tab' | 'Backspace'
 /** `times`: the named key pressed that many times at once, 1 to 100 (a held key). */
 export type KeysRequest = { session: string } & ({ text: string } | { key: KeyName; times?: number })
+/** GET /api/decisions: newest first. `hit`: whether the session's guess held; only where a decision card recorded one, as the rules are. */
+export type DecisionsResponse = {
+  calls: { id: string; thread: string; session: string; emoji: string; question: string; answer: string; at: string; hit?: boolean }[]
+  rules: { text: string; file?: string; uses: number }[]
+}
 export type ErrorResponse = { error: string }
 
 /** GET /api/events, one per `data:` line. A message's id is the same here and in the chat, so the page keeps one of each. Nothing is kept: after a lost connection, read the board and the open chat again. */

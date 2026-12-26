@@ -82,7 +82,7 @@ export function endedTurns(seen: Map<string, number>): string[] {
     ...[...registry.values()].map(s => ({ key: s.sessionId, engine: s.engine, tmuxName: s.tmuxName, thread: routeThreadId(s) ?? s.threadId })),
   ]
   return running.flatMap(({ key, engine, tmuxName, thread }) => {
-    const at = resolveEngine(engine).turnEndedAt?.({ tmuxName })
+    const at = resolveEngine(engine).turnEndedAt?.({ tmuxName, sessionId: key })
     const before = seen.get(key)
     if (at === undefined) {
       if (before === undefined) seen.set(key, 0)
@@ -93,9 +93,16 @@ export function endedTurns(seen: Map<string, number>): string[] {
   })
 }
 
+/** A running Codex session's thread, which its history entry learns only when it ends. */
+function codexThread(sessionId: string): Pick<ChatRecord, 'codexThreadId' | 'codexHomeName'> {
+  const s = registry.get(sessionId)
+  return s?.codexThreadId ? { codexThreadId: s.codexThreadId, codexHomeName: s.codexHomeName } : {}
+}
+
 /** One record per conversation: only the last carries how the session ended. */
 function expand(record: ChatRecord, ids: string[]): ChatRecord[] {
-  return ids.length ? ids.map((claudeSessionId, i) => ({ ...record, claudeSessionId, ...(i < ids.length - 1 && { endedAt: undefined, past: true as const }) })) : [record]
+  const id = resolveEngine(record.engine).conversationField ?? 'claudeSessionId'
+  return ids.length ? ids.map((conversation, i) => ({ ...record, [id]: conversation, ...(i < ids.length - 1 && { endedAt: undefined, past: true as const }) })) : [record]
 }
 
 /**
@@ -105,11 +112,11 @@ function expand(record: ChatRecord, ids: string[]): ChatRecord[] {
 export function sessionsOf(thread: string): ChatRecord[] {
   const main = expand({ sessionId: 'main', tmuxName: 'main', engine: 'claude', startedAt: 0, main: true }, mainConversations())
   const others = visitorsOf(thread).flatMap(v => expand(
-    { sessionId: v.sessionId, tmuxName: v.tmuxName, engine: v.engine, startedAt: 0, visitor: true },
+    { sessionId: v.sessionId, tmuxName: v.tmuxName, engine: v.engine, startedAt: 0, visitor: true, codexHomeName: v.codexHomeName, ...codexThread(v.sessionId) },
     conversations(v.sessionId, v.engine, undefined, registry.get(v.sessionId)?.tmuxName)))
   if (thread === DEFAULT_SESSION_CHANNEL) return [...main, ...others]
   const own = (threadRegistry.get(thread)?.sessionHistory ?? []).flatMap(h =>
-    expand(h, conversations(h.sessionId, h.engine, h.claudeSessionId, h.endedAt == null ? registry.get(h.sessionId)?.tmuxName : undefined)))
+    expand({ ...h, ...(h.endedAt == null && codexThread(h.sessionId)) }, conversations(h.sessionId, h.engine, h.claudeSessionId, h.endedAt == null ? registry.get(h.sessionId)?.tmuxName : undefined)))
   return [...own, ...main.map(r => ({ ...r, visitor: true as const })), ...others]
 }
 

@@ -3,12 +3,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { parsePrUrl } from '../shared/pr-url.js'
 import type { KeyName, KeysRequest, PanelResponse, ScreenResponse } from '../shared/web-api.js'
-import { ago } from './age.js'
+import { since } from './age.js'
 import { ansiRuns } from './ansi.js'
 import { call, noSession } from './call.js'
 import { AT_END_PX } from './chat.js'
 import { terminalKeys, typed } from './keys.js'
 import { usePaper } from './paper.js'
+import { Refs } from './refs.js'
 import type { Row } from './tree.js'
 
 /** Between one answer and the next ask for the screen. */
@@ -67,7 +68,7 @@ function Summary({ path, board, kids, open }: { path: string; board: unknown; ki
     {problem && <p class="sum mute" role="status">{problem}</p>}
     {panel && <>
       <section class="sum"><Steps panel={panel} /><dl>
-        <div><dt>Started</dt><dd>{ago(new Date(panel.startedAt).toISOString())} ago</dd></div>
+        <div><dt>Started</dt><dd>{since(panel.startedAt)}</dd></div>
         {panel.memory !== undefined && <div><dt>Memory</dt><dd>{panel.memory}% used</dd></div>}
       </dl></section>
       <section class="links"><h2>Links</h2>
@@ -76,7 +77,8 @@ function Summary({ path, board, kids, open }: { path: string; board: unknown; ki
           {/* Only a web address is followed: a link can come from anywhere a session read it. */}
           <span>{/^https?:/i.test(l.url) ? <a href={l.url} target="_blank" rel="noreferrer noopener">{l.title}</a> : l.title}{l.repo && <span class="mute"> ({l.repo})</span>}</span>
           <span class="mute sm">{l.state}</span>
-        </li>)}</ul> : <p class="mute">No links yet.</p>}
+        </li>)}</ul> : !panel.tickets && !panel.threads && <p class="mute">No links yet.</p>}
+        <Refs panel={panel} />
       </section>
     </>}
     {kids.length > 0 && <section class="tile wide">
@@ -101,7 +103,7 @@ function Steps({ panel: { steps, next } }: { panel: PanelResponse }) {
       {steps.slice(all ? 0 : -STEPS).map(s => {
         // Waiting on the operator, it is not at work on the last one.
         const now = s.now && !waits
-        return <li key={`${s.at} ${s.text}`} class={now ? 'now' : 'done'} aria-current={now ? 'step' : undefined}><span>{s.text}</span><span class="mute sm">{ago(new Date(s.at).toISOString())} ago</span></li>
+        return <li key={`${s.at} ${s.text}`} class={now ? 'now' : 'done'} aria-current={now ? 'step' : undefined}><span>{s.text}</span><span class="mute sm">{since(s.at)}</span></li>
       })}
       {next && <li class={waits ? 'wait' : 'later'}><span>{next.text}</span><span class="mute sm">{waits ? 'waiting for you' : typeof next.holder === 'object' ? `waiting for ${next.holder.external}` : 'next'}</span></li>}
     </ol>
