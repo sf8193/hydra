@@ -590,11 +590,11 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await clickIn('.term pre')
     await until(`${panel}.textContent.includes("Typing into otter's terminal")`)
     expect(await js(`${focused} && String(getSelection()) === ''`)).toBe(true)
-    for (const c of 'Enter; kill-server') await hit(c)
+    for (const c of 'Enter; C-c') await hit(c)
     await hit('c', 2)
     await hit('d', 2)
     for (const k of ['ArrowDown', 'Enter', 'Escape', 'Tab']) await hit(k)
-    expect(await arrived()).toBe('Enter; kill-server<Down><Enter><Escape><Tab>')
+    expect(await arrived()).toBe('Enter; C-c<Down><Enter><Escape><Tab>')
     expect([fake.mostTyping(), new Set(fake.typedKeys.map(k => `${k.thread} ${k.session}`)).size, fake.typedKeys[0]!.session]).toEqual([1, 1, 's-web-otter'])
     expect(fake.typedKeys.length).toBeLessThan(10)
     fake.typedKeys.length = 0
