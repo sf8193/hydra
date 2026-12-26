@@ -1,14 +1,16 @@
 // A terminal's text with its colour codes, as runs of text and the look of each. Text stays text: nothing here makes HTML.
 
+import { shade, type Paper, type Rgb } from './shade.js'
+
 export type Look = { color?: string; background?: string; fontWeight?: 'bold'; opacity?: number }
 export type Run = { text: string; look: Look }
 
 // The terminal is dark in both themes (--terminal), so one set of sixteen serves.
-const SIXTEEN = ['#3b4048', '#e06c75', '#98c379', '#e5c07b', '#61afef', '#c678dd', '#56b6c2', '#c8ccd4',
-  '#6b7280', '#ff8a93', '#b5e890', '#ffd68a', '#8cc8ff', '#e29bf5', '#7fd9e4', '#ffffff']
+const SIXTEEN: Rgb[] = [[59, 64, 72], [224, 108, 117], [152, 195, 121], [229, 192, 123], [97, 175, 239], [198, 120, 221], [86, 182, 194], [200, 204, 212],
+  [107, 114, 128], [255, 138, 147], [181, 232, 144], [255, 214, 138], [140, 200, 255], [226, 155, 245], [127, 217, 228], [255, 255, 255]]
 const STEPS = [0, 95, 135, 175, 215, 255]
 
-const rgb = (r: number, g: number, b: number) => `rgb(${r},${g},${b})`
+const rgb = (r: number, g: number, b: number): Rgb => [r, g, b]
 /** A colour of the 256: the sixteen, a 6x6x6 cube, then greys. */
 const indexed = (n: number) => {
   if (n < 16) return SIXTEEN[n]
@@ -17,7 +19,7 @@ const indexed = (n: number) => {
   return rgb(STEPS[Math.floor(c / 36)]!, STEPS[Math.floor(c / 6) % 6]!, STEPS[c % 6]!)
 }
 
-type State = { fg?: string; bg?: string; bold?: boolean; dim?: boolean; inverse?: boolean }
+export type State = { fg?: Rgb; bg?: Rgb; bold?: boolean; dim?: boolean; inverse?: boolean }
 
 /** One "set graphics" code list, applied to the state. A code not listed is ignored. */
 function apply(s: State, params: string): State {
@@ -53,19 +55,13 @@ function apply(s: State, params: string): State {
   return next
 }
 
-const look = ({ fg, bg, bold, dim, inverse }: State): Look => {
-  const color = inverse ? bg ?? 'var(--terminal)' : fg
-  const background = inverse ? fg ?? 'var(--terminal-text)' : bg
-  return { ...(color && { color }), ...(background && { background }), ...(bold && { fontWeight: 'bold' }), ...(dim && { opacity: 0.65 }) }
-}
-
 /** Escape sequences: a colour or cursor code, a title or link (to its end mark), or any other two-character one. */
 const ESCAPE = /\x1b(?:\[([0-?]*)[ -/]*([@-~])|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]*[0-~])?/g
 
-export function ansiRuns(text: string): Run[] {
+export function ansiRuns(text: string, paper: Paper): Run[] {
   const runs: Run[] = []
   let state: State = {}, from = 0
-  const take = (to: number) => { if (to > from) runs.push({ text: text.slice(from, to), look: look(state) }) }
+  const take = (to: number) => { if (to > from) runs.push({ text: text.slice(from, to), look: shade(state, paper) }) }
   for (const m of text.matchAll(ESCAPE)) {
     take(m.index)
     from = m.index + m[0].length

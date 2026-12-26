@@ -9,6 +9,7 @@ import { ansiRuns } from './ansi.js'
 import { call, noSession, Refused } from './call.js'
 import { AT_END_PX } from './chat.js'
 import { keyQueue, typed } from './keys.js'
+import { usePaper } from './paper.js'
 import type { Row } from './tree.js'
 
 /** Between one answer and the next ask for the screen. */
@@ -28,7 +29,9 @@ const VIEWS = [['sum', 'Summary'], ['term', 'Terminal']] as const
 export type View = typeof VIEWS[number][0]
 
 /** Its caller keys it by thread, so nothing read for one chat is ever drawn in another. */
-export function Panel({ thread, name, view, setView, board, kids, open, phone }: {
+export function Panel({ thread, name, mark, view, setView, board, kids, open, phone }: {
+  /** The session's state, whose colour shows through a glass terminal. */
+  mark: Row['mark'] | undefined
   /** It lies over the chat: keys are buttons there. */
   phone: boolean
   thread: string; name: string; view: View; setView: (view: View) => void
@@ -37,7 +40,7 @@ export function Panel({ thread, name, view, setView, board, kids, open, phone }:
   kids: Row[]; open: (row: Row) => void
 }) {
   const path = `/api/chats/${encodeURIComponent(thread)}`
-  return <aside class="work" aria-label="Panel">
+  return <aside class="work" data-s={mark} aria-label="Panel">
     <div class="ptabs">{VIEWS.map(([id, label]) => <button key={id} class={view === id ? 'on' : ''} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}</div>
     {view === 'term'
       ? <Terminal path={path} name={name} phone={phone} />
@@ -162,12 +165,13 @@ function Terminal({ path, name, phone }: { path: string; name: string; phone: bo
     return () => resized.disconnect()
   }, [shown])
   // The blank rows under a short screen are not its bottom.
-  const runs = useMemo(() => ansiRuns((screen?.text ?? '').trimEnd()), [screen?.text])
+  const [box, paper] = usePaper()
+  const runs = useMemo(() => paper ? ansiRuns((screen?.text ?? '').trimEnd(), paper) : [], [screen?.text, paper])
   /** The widest line, in characters: page.css sizes the text by it. */
   const cols = useMemo(() => Math.max(1, ...runs.map(r => r.text).join('').split('\n').map(l => l.trimEnd().length)), [runs])
   const typing = focused && !phone
   return <>
-    <div class="term">
+    <div class="term" ref={box}>
       <div class="sm" role="status">{problem ?? (typing ? `Typing into ${name}'s terminal. Shift+Tab leaves.` : `Live view of ${name}'s screen.${phone ? '' : ' Click it to type.'}`)}</div>
       {lost && <div class="sm failed" role="alert">{lost}</div>}
       {shown && <pre class="mono" ref={pre} style={{ '--_cols': cols }} tabIndex={0} aria-label={`${name}'s screen`}

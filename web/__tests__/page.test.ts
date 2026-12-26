@@ -1,5 +1,6 @@
 import { typed } from '../keys.js'
 import { ansiRuns } from '../ansi.js'
+import { contrast, mix, type Paper, type Rgb } from '../shade.js'
 import { describe, expect, it, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
@@ -168,15 +169,31 @@ describe('page', () => {
 
 // Guards: the terminal drawn in the wrong colours, or with its escape codes showing as text.
 test('reads the colour codes and drops every other escape', () => {
-  const runs = ansiRuns('a\x1b[1;31mred\x1b[0m\x1b[38;5;196mcube\x1b[48;2;1;2;3mtrue\x1b[0;7minv\x1b[m\x1b[2K\x1b]0;title\x07\x1b[58;5;1;2mdim\x1b(Bz')
+  const black: Rgb = [22, 24, 29], solid: Paper = { back: black, text: [255, 255, 255], lightest: black }
+  const runs = ansiRuns('a\x1b[1;31mred\x1b[0m\x1b[38;5;196mcube\x1b[48;2;1;2;3mtrue\x1b[0;7minv\x1b[m\x1b[2K\x1b]0;title\x07\x1b[58;5;1;2mdim\x1b(Bz', solid)
   expect(runs.map(r => r.text).join('')).toBe('aredcubetrueinvdimz')
   expect(runs.map(r => [r.text, r.look])).toEqual([
-    ['a', {}], ['red', { color: '#e06c75', fontWeight: 'bold' }], ['cube', { color: 'rgb(255,0,0)' }],
-    ['true', { color: 'rgb(255,0,0)', background: 'rgb(1,2,3)' }], ['inv', { color: 'var(--terminal)', background: 'var(--terminal-text)' }],
+    ['a', {}], ['red', { color: 'rgb(224,108,117)', fontWeight: 'bold' }], ['cube', { color: 'rgb(255,0,0)' }],
+    ['true', { color: 'rgb(255,0,0)', background: 'rgb(1,2,3)' }], ['inv', { color: 'rgb(22,24,29)', background: 'rgb(255,255,255)' }],
     ['dim', { opacity: 0.65 }], ['z', { opacity: 0.65 }],
   ])
   // Colon parts stay with their code: an underline style is not dim or a reset.
-  expect(ansiRuns('\x1b[1;4:2ma\x1b[4:0;38:2::1:2:3mb').map(r => r.look)).toEqual([{ fontWeight: 'bold' }, { fontWeight: 'bold', color: 'rgb(1,2,3)' }])
+  expect(ansiRuns('\x1b[1;4:2ma\x1b[4:0;38:2::1:2:3mb', solid).map(r => r.look)).toEqual([{ fontWeight: 'bold' }, { fontWeight: 'bold', color: 'rgb(1,2,3)' }])
+})
+
+// Guards: words that vanish when something light passes behind a glass terminal, in any of the 256 colours; and a picture drawn in blocks recoloured.
+test('keeps every terminal colour readable through glass with white behind it', () => {
+  const rgb = (s: string) => s.match(/\d+/g)!.map(Number) as unknown as Rgb
+  const glass: Paper = { back: [22, 24, 29], text: [255, 255, 255], lightest: [78, 80, 83] }
+  for (let n = 0; n < 256; n++)
+    for (const [codes, least] of [[`38;5;${n}`, 4.5], [`2;38;5;${n}`, 3], [`48;5;${n}`, 4.5], [`7;38;5;${n}`, 4.5], [`2;48;5;${n}`, 3], [`2;7;38;5;${n}`, 3]] as const) {
+      const { color, background, opacity = 1 } = ansiRuns(`\x1b[${codes}mx`, glass)[0]!.look
+      // As a browser draws it: opacity fades the block with its words.
+      const faded = (c: string) => mix(rgb(c), glass.lightest, opacity)
+      const seen = contrast(faded(color!), background ? faded(background) : glass.lightest)
+      if (seen < least) throw new Error(`${codes}: ${seen.toFixed(2)}`)
+    }
+  expect(ansiRuns('\x1b[38;2;40;40;40;48;2;30;30;30mx', glass)[0]!.look).toEqual({ color: 'rgb(40,40,40)', background: 'rgb(30,30,30)' })
 })
 
 // Guards: Ctrl+C or Ctrl+D quitting a session, the browser's shortcuts being swallowed, and no way out of the terminal by keyboard.
