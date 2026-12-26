@@ -20,6 +20,7 @@ import { readEvents } from '../../../cli/events.js'
 import { sessionCapabilities, isSpecialistOccupant, isToolAllowed, advertiseTools } from '../../../sessions/tool-surface.js'
 import { emit } from '../../../infra/event-bus.js'
 import { transport } from '../../../sessions/bridge-transport.js'
+import { _setDaemonStartedAtForTesting } from '../../../sessions/occupancy.js'
 import { handleCLIRequest } from '../../../app/cli-handler.js'
 import { executeTool } from '../../../app/bridge-dispatch.js'
 import { alsoHeard, BASE, hydra, view } from './slack-config.js'
@@ -959,10 +960,11 @@ describe('a live session is told, as input, what the connector says about its ow
   const realSend = gateway.send
   beforeEach(() => {
     heard.length = 0; posted.length = 0
+    _setDaemonStartedAtForTesting(Date.now())
     ;(gateway as any).send = async (c: string, text: string) => { posted.push([c, text]); return 'id' }
   })
   beforeEach(() => { stopConversationTable(); startConversationTable() })
-  afterEach(() => { (gateway as any).send = realSend; stopConversationTable(); for (const t of [MINE, OPS_THREAD]) registry.deleteThread(t) })
+  afterEach(() => { _setDaemonStartedAtForTesting(undefined); (gateway as any).send = realSend; stopConversationTable(); for (const t of [MINE, OPS_THREAD]) registry.deleteThread(t) })
   /** A session in `threadId` whose input is recorded; `alive: false` is one that was killed. */
   const listening = (id: string, threadId: string, alive = true) => {
     sessionIds.push(id)
