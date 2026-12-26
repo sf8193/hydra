@@ -82,6 +82,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   /** POST /_fake/card?thread= opens a decision card; `acts` is every tap that arrived. */
   const cards: Record<string, { id: string; question: string; options: { choice: string; label: string; pick?: true }[] }[]> = {}
   const acts: string[] = []
+  /** What POST /api/quiet put off; mute is not faked. */
+  const later: Record<string, Record<string, number>> = {}
   let mergeAsked = false
   let asks = 0
 
@@ -149,7 +151,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       }
       // A stretch under way in pixel's chat, where Interrupt shows.
       if (route === 'POST /_fake/running') {
-        work.set('web-pixel', [{ id: 'r1', from: new Date(Date.now() - 180_000).toISOString(), to: new Date().toISOString(), ms: 180_000, did: ['Read 6 files', 'Ran the relaunch test 50 times'], running: true }])
+        work.set('web-pixel', [{ id: 'r1', from: new Date(Date.now() - 180_000).toISOString(), to: new Date().toISOString(), ms: 180_000, did: ['Read 6 files'], more: 3, running: true, now: 'Ran the relaunch test 50 times' }])
         chats.set('web-pixel', [message({ who: 'operator' }, 'Can you check the board tests too?')])
         emit({ type: 'reread', thread: 'web-pixel' })
         return Response.json({})
@@ -188,6 +190,12 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       // A board of one session.
       if (route === 'POST /_fake/one') { sessions.splice(0, sessions.length, session('otter', '🦦', 'Fix the flaky relaunch test', 'working')); emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/board') { emit({ type: 'board' }); return Response.json({}) }
+      if (route === 'POST /api/quiet') {
+        const { kind, thread: at, asks: put, until } = await req.json() as { kind: string; thread: string; asks: string[]; until: number }
+        if (kind === 'later') later[at] = until ? Object.fromEntries(put.map(a => [a, until])) : {}
+        emit({ type: 'board' })
+        return Response.json({})
+      }
       if (route === 'POST /_fake/card') {
         cards[thread] = [{ id: `c${++asks}`, question: 'Merge today or wait until Monday?', options: [{ choice: 'a', label: 'Merge today', pick: true }, { choice: 'b', label: 'Wait until Monday' }] }]
         emit({ type: 'board' })
@@ -222,7 +230,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (Date.now() < downUntil) return new Response('down', { status: 503 })
       if (route === 'GET /api/board' && boardDelayMs) { const wait = boardDelayMs; boardDelayMs = 0; await Bun.sleep(wait) }
       if (route === 'GET /api/board' && broken) return Response.json({ of: 'another version' })
-      if (route === 'GET /api/board') return Response.json({ ...(mergeAsked && { merges: [{ thread: 'web-otter', need: 'otter', url: relaunch }] }), board: board(), cards, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch', ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
+      if (route === 'GET /api/board') return Response.json({ ...(mergeAsked && { merges: [{ thread: 'web-otter', need: 'otter', url: relaunch }] }), board: board(), cards, quiet: { later, muted: {} }, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch', ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
       const fix = /^\/api\/sessions\/([^/]+)\/fix$/.exec(url.pathname)
       if (fix) {
         const { shown } = await req.json() as FixRequest
@@ -340,7 +348,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port,
-    // As the real door does (app/web-server.ts), but by origin alone.
+    // As the real door does (app/web-door.ts), but by origin alone.
     async fetch(req, server) {
       const page = pages().find(p => p === req.headers.get('origin'))
       if (asleep) await asleep

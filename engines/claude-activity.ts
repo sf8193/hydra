@@ -130,7 +130,8 @@ export function activityOf(chat: string, own: boolean) {
             id: steps[0]![0], from: spans[0]!.since, to: spans.at(-1)!.until,
             ms: spans.reduce((sum, s) => sum + Date.parse(s.until) - Date.parse(s.since) - s.waited, 0),
             did: did.slice(0, MAX_STEPS), ...(did.length > MAX_STEPS && { more: did.length - MAX_STEPS }),
-            ...(running && !questions.size && spans.includes(running) && { running: true as const }),
+            // The newest step goes with it: past the ones listed, it is not the last of them.
+            ...(running && !questions.size && spans.includes(running) && { running: true as const, now: did.at(-1)! }),
           })
         }
         spans = []

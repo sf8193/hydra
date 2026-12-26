@@ -34,7 +34,7 @@ function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry
   if ('notice' in e) return <div class={`m quiet${came}`}><Text text={e.text} refs={refs} /></div>
   // The words a session leaves after its reply are a footnote: one line until asked for. One never sent is the answer, and stays open.
   if (e.latest && !e.unsent) return <details class={`m quiet folded${came}`} onToggle={toggled}>
-    <summary><span class="gist">{gist(e.text)}</span></summary>
+    <summary><span class="mute">Status</span> <span class="gist">{gist(e.text)}</span></summary>
     <Text text={e.text} refs={refs} />
   </details>
   const who = e.from.who
@@ -56,7 +56,9 @@ function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry
   </div>
 }
 
-export function ChatView({ interrupt, refs = NO_REFS, solo, covered, name, thread, chat, outbox, failed, reload, question, draft, setDraft, send, retry, dismiss }: {
+export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name, thread, chat, outbox, failed, reload, question, draft, setDraft, send, retry, dismiss }: {
+  /** What the page shows is current: hydra is reached, and the board has been read since it was. */
+  live: boolean
   /** Ends what the session is doing, while it is doing something. */
   interrupt?: ComponentChildren
   /** What messages can link to. */
@@ -78,18 +80,30 @@ export function ChatView({ interrupt, refs = NO_REFS, solo, covered, name, threa
   const sending = unshown(outbox, thread, entries)
   /** The operator spoke last and nothing has answered: the seconds before a session's first words, which would otherwise look like nothing happening. */
   const newest = entries.at(-1)
-  const waits = !chat?.ended && !sending.some(o => o.state === 'failed' || o.state === 'unsure') && (sending.length > 0 || (!!newest && 'from' in newest && newest.from.who === 'operator'))
-  /** The stretch under way, when the log says there is one. Its time is the whole stretch's, so it is not put beside one step. */
+  const waits = !chat?.ended && !sending.some(o => o.state === 'failed' || o.state === 'unsure') && (sending.some(o => o.state !== 'waiting') || (!!newest && 'from' in newest && newest.from.who === 'operator'))
+  /** The stretch under way, when the log says there is one. */
   const running = chat?.activity.findLast(a => a.running)
+  // A page that may be behind says nothing of what runs now.
+  const working = live && (waits || !!running)
   const onIt = `${name} is on it`
-  // Past the steps the server lists (`more`), the last one listed is not the one under way.
-  const doing = running?.did.length && !running.more ? `${name}: ${running.did.at(-1)}` : onIt
-  // What arrives just now, after the chat is drawn, fades in: not what it was opened with, nor what was sent while the reader was away,
-  // nor the operator's own words, which were on screen already as they were sent.
+  const doing = running?.now ? `${name}: ${running.now}` : onIt
+  // What arrives just now, after the chat is drawn, fades in: not what it was opened with, nor what was sent while the reader was away.
+  // Decided once for each, so a send tried again does not fade again.
   const newestSeen = useRef<string | undefined>(undefined)
+  const sentHere = useRef(new Set<string>())
   const fresh = useRef(new Set<string>())
-  if (newestSeen.current !== undefined) for (const e of entries) if (e.at > newestSeen.current && nowMs() - Date.parse(e.at) < FRESH_MS && !('from' in e && e.from.who === 'operator')) fresh.current.add(e.id)
-  if (chat?.loaded) newestSeen.current = entries.at(-1)?.at ?? ''
+  if (newestSeen.current !== undefined) {
+    for (const o of sending) if (!sentHere.current.has(o.key)) fresh.current.add(o.key)
+    for (const e of entries) {
+      const news = e.at > newestSeen.current && nowMs() - Date.parse(e.at) < FRESH_MS
+      // What was sent from this page was on screen already, as its bubble.
+      if (news && !outbox.some(o => o.id === e.id)) fresh.current.add(e.id)
+    }
+  }
+  if (chat?.loaded) {
+    newestSeen.current = entries.at(-1)?.at ?? ''
+    for (const o of sending) sentHere.current.add(o.key)
+  }
   const log = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
   /** The log's size as last seen, and its messages': a scroll that comes with a new one is the text reflowing, a picture taking its place or the question under it growing, not the reader. */
@@ -184,7 +198,7 @@ export function ChatView({ interrupt, refs = NO_REFS, solo, covered, name, threa
       {failed && <p role="alert" class="failed">Couldn't load this chat. <button class="btn" onClick={reload}>Try again</button></p>}
       {timeline(entries, chat?.activity ?? []).map(e => 'did' in e ? <Work key={e.id} a={e} toggled={() => log.current && here(log.current)} />
         : <Fragment key={e.id}>{e.id === line && <div class="m new">New since you left</div>}<Message thread={thread} refs={refs} fresh={fresh.current.has(e.id)} e={e} toggled={() => log.current && here(log.current)} /></Fragment>)}
-      {sending.map(o => <div key={o.key} class={o.state === 'sending' ? 'm mine fresh' : 'm mine'}>
+      {sending.map(o => <div key={o.key} class={fresh.current.has(o.key) ? 'm mine fresh' : 'm mine'}>
         {o.text && <Text text={o.text} />}
         {o.files?.map(f => <div class="file">{f.name}</div>)}
         {o.state === 'failed' || o.state === 'unsure'
@@ -199,9 +213,9 @@ export function ChatView({ interrupt, refs = NO_REFS, solo, covered, name, threa
     {chat?.ended && <p class="else sm mute" role="status">This session has ended. Writing here brings it back, which can take a minute.</p>}
     {/* What the session is doing now, and the way to stop it, over the box. */}
     <div class="doing">
-      {(waits || running) && <div class="m mute waits"><i class="live" data-s="working" /><span class="step">{doing}</span></div>}
+      {working && <div class="m mute waits"><i class="live" data-s="working" /><span class="step">{doing}</span></div>}
       {/* A screen reader hears that work began, not each step and second of it. */}
-      <span class="vh" role="status">{waits || running ? onIt : ''}</span>
+      <span class="vh" role="status">{working ? onIt : ''}</span>
       {interrupt}
     </div>
     {question}

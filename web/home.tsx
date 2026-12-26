@@ -11,6 +11,7 @@ import { PrLinks } from './links.js'
 import { useSearch, type Ended } from './search.js'
 import { doing, waitingOf, type Row, type Waiting } from './tree.js'
 import { ago } from './age.js'
+import { clock, Muted } from './quiet.js'
 
 const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }
@@ -71,7 +72,9 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
       {shown.map(r => {
         const { s } = r
         const under = r.hiddenNeeds ? `${r.hiddenNeeds} under it need${r.hiddenNeeds === 1 ? 's' : ''} you` : ''
-        const need = [r.need, under].filter(Boolean).join(' · ')
+        const need = [r.need, r.later && `Later, back ${clock(r.later)}`, under].filter(Boolean).join(' · ')
+        /** Unset where nothing waits, or what does is put off: the cell is then quiet. */
+        const tone = need && !r.later ? (r.mark === 'stuck' ? 'stuck' : 'you') : undefined
         return <div class="item" key={s.sessionId} style={`--_depth:${query ? 0 : r.depth}`}>
           {!query && r.guides.map(g => <i class={GUIDE[g.kind]} style={`--_col:${g.col}`} />)}
           <div class="line">
@@ -82,12 +85,12 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
             </span>
             <button class="open" onClick={() => open(r)}>
               <span class="nm">
-                <span class="em" aria-hidden="true">{s.emoji}</span><b>{s.name}</b>
+                <span class="em" aria-hidden="true">{s.emoji}</span><b>{s.name}</b>{r.muted !== undefined && <Muted />}
                 <i class={r.mark === 'you' ? 'live none' : 'live'} data-s={r.mark} role="img" aria-label={r.status} />
               </span>
               <span class="job"><span>{s.description}</span><span class="mute sm">{doing(s) !== r.need && doing(s)}</span></span>
-              <span class="need" data-s={need ? (r.mark === 'stuck' ? 'stuck' : 'you') : undefined}>
-                {need && <><i class="dot" data-s={r.mark === 'stuck' ? 'stuck' : 'you'} /><span><span class="vh">Needs you: </span>{need}</span></>}
+              <span class="need" data-s={tone}>
+                {tone ? <><i class="dot" data-s={tone} /><span><span class="vh">Needs you: </span>{need}</span></> : need && <span class="mute">{need}</span>}
               </span>
               <span class="mute age sm">{s.age.replace(/ ago$/, '')}</span>
             </button>

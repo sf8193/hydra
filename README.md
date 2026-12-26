@@ -178,6 +178,8 @@ For alerts from all of them, each must sign with the same key. Stop the other we
 
 On an iPhone (iOS 18.4 or later), add the web app to the Home Screen and tap **Turn on** at the top of Home. When a session starts needing you, the phone shows its name and question; a tap opens the question screen. Apple carries the message and cannot read it. Only a device still in `tailscale_devices` is sent to.
 
+**Later** on a question takes it off the count and the alerts for 2 hours or until 8:00. **Mute alerts**, in a session's ⋯ menu, stops its alerts only. On a keyboard, `a` to `d` tap the open card's answers.
+
 ### Web app settings
 
 The gear under the sessions adds and removes the other computers (`[gateways.web] hydras`), turns this phone's alerts on or off and sends a test, sets `HYDRA_MODEL` in the state `.env`, and restarts hydra. It never changes who may come in.

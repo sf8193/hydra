@@ -10,8 +10,8 @@ export function lasted(ms: number): string {
   return !hours ? `${minutes} min` : `${hours} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`
 }
 
-/** How long a stretch has taken, as words; a running one's grows by the second. */
-function useLasted(a: Activity): string {
+/** `toggled`: opening it changes where the end of the chat is. */
+export function Work({ a, toggled }: { a: Activity; toggled: () => void }) {
   const [now, setNow] = useState(nowMs)
   useEffect(() => {
     if (!a.running) return
@@ -19,14 +19,10 @@ function useLasted(a: Activity): string {
     return () => clearInterval(tick)
   }, [a.running])
   // A running one's time is as of its last line; the rest has passed since.
-  return lasted(a.running ? a.ms + Math.max(0, now - Date.parse(a.to)) : a.ms)
-}
-
-/** `toggled`: opening it changes where the end of the chat is. */
-export function Work({ a, toggled }: { a: Activity; toggled: () => void }) {
-  const time = useLasted(a)
+  // A running one's time is as of its last line; the rest has passed since.
+  const ms = a.running ? a.ms + Math.max(0, now - Date.parse(a.to)) : a.ms
   return <details class="m quiet" onToggle={toggled} aria-live={a.running ? 'off' : undefined}>
-    <summary>{a.running ? 'Working' : 'Worked'} for {time}</summary>
+    <summary>{a.running ? 'Working' : 'Worked'} for {lasted(ms)}</summary>
     <ul>
       {a.did.map(d => <li>{d}</li>)}
       {a.more !== undefined && <li>and {a.more} more</li>}
