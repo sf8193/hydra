@@ -8,6 +8,8 @@ import { call, Refused } from './call.js'
 const KEYS_TIMEOUT_MS = 15_000
 /** After a failure, keys still coming are dropped until this long passes without one: a fast typist has not seen it yet. */
 const PAUSE_MS = 1000
+/** The most presses of one key hydra takes in a request. */
+const MAX_TIMES = 100
 
 const NAMED: Record<string, KeyName> = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Enter: 'Enter', Escape: 'Escape', Tab: 'Tab', Backspace: 'Backspace' }
 
@@ -27,7 +29,8 @@ export function typed(e: Pressed): { text: string } | { key: KeyName } | undefin
 
 /**
  * The keys of one chat's terminal, kept while the page is open, whatever is on screen: one queue, so what was typed goes in order, and a
- * failure is still told on return. One request is out at a time, and characters typed meanwhile join into the next. A failure drops
+ * failure is still told on return. One request is out at a time; characters typed meanwhile, or repeats of one named key (a held key), join
+ * into the next. A failure drops
  * everything waiting and nothing is sent again by itself: a late key on a changed screen can do harm.
  */
 function queue(path: string) {
@@ -58,7 +61,9 @@ function queue(path: string) {
     press: (req: KeysRequest, joins = false, tap = false) => {
       if (nowMs() - quietFrom < PAUSE_MS) { if (!tap) quietFrom = nowMs(); return }
       const last = waiting.at(-1)
-      if (joins && last?.joins && last.req.session === req.session && 'text' in last.req && 'text' in req) last.req = { ...last.req, text: last.req.text + req.text }
+      const was = last?.req.session === req.session ? last.req : undefined
+      if (joins && last?.joins && was && 'text' in was && 'text' in req) last.req = { ...was, text: was.text + req.text }
+      else if (was && 'key' in was && 'key' in req && was.key === req.key && (was.times ?? 1) < MAX_TIMES) last!.req = { ...was, times: (was.times ?? 1) + 1 }
       else waiting.push({ req, joins })
       next()
     },

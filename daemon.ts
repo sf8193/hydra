@@ -44,9 +44,9 @@ import { initIdleLimits } from './sessions/idle-limit.js'
 import { paneProbe } from './sessions/occupancy.js'
 import { killedByHydra, backfillAnchorChannelIds } from './app/session-lifecycle.js'
 import { runHomeStatusAction, runHomeSpawnAction } from './app/home-actions.js'
-import { startWebServer } from './app/web-server.js'
+import { liveDeps, startWebServer } from './app/web-server.js'
+import { exposed, machineName, serveConfig, webPorts } from './infra/tailscale.js'
 import { buildPage } from './web/build.js'
-import { DEFAULT_WEB_PORT } from './shared/constants.js'
 import { startLoopWatch, timed, pendingGap, heldNotAsleep } from './shared/loop-watch.js'
 import { createResumeDetector, installResumeDetector } from './shared/resume.js'
 import { sysctlLastSleep } from './infra/last-sleep.js'
@@ -244,18 +244,6 @@ export async function boot(): Promise<void> {
     gateway.operators = operatorIds
   }
 
-  if (gateway.page) {
-    const asked = process.env.HYDRA_WEB_PORT || String(DEFAULT_WEB_PORT)
-    try {
-      if (!/^\d+$/.test(asked)) throw new Error('HYDRA_WEB_PORT is not a port number')
-      webServer = startWebServer(gateway.page, Number(asked), await buildPage())
-    } catch (err) {
-      process.stderr.write(`daemon: cannot serve the web page on 127.0.0.1:${asked}: ${err instanceof Error ? err.message : err}\n`)
-      process.exit(1)
-    }
-    process.stderr.write(`daemon: web page on http://127.0.0.1:${webServer.port}\n`)
-  }
-
   backfillAnchorChannelIds().catch(err => {
     process.stderr.write(`daemon: anchorChannelId backfill failed: ${err}\n`)
   })
@@ -337,6 +325,11 @@ export async function boot(): Promise<void> {
   // ---------------------------------------------------------------------------
 
   // Before the gateway: a message held once it is up rewrites held-for-specialist.json from memory, which must already hold the file.
+  // Built before the gateway starts: from there to the listeners boot must not pause, or its own work runs half set up.
+  const page = gateway.page && await buildPage().catch(err => {
+    process.stderr.write(`daemon: cannot build the web page: ${err instanceof Error ? err.message : err}\n`)
+    process.exit(1)
+  })
   loadHeld()
   step('starting the gateway')
   void startGateway(startupGapMs).then(() => afterGatewayUp({
@@ -359,6 +352,21 @@ export async function boot(): Promise<void> {
 
   step('loading hydra.toml')
   startHydraConfig({ alert: notifyOperator })
+  // After the load: whether there is a second door is hydra.toml's to say.
+  if (gateway.page) {
+    try {
+      const ports = webPorts()
+      const login = () => currentHydraConfig().tailscaleLogin
+      webServer = startWebServer(gateway.page, ports.local, page!, liveDeps, login() ? { port: ports.remote, login, devices: () => currentHydraConfig().tailscaleDevices ?? [], machine: machineName } : undefined)
+      // Said, not waited on: Tailscale can be slow at boot.
+      void serveConfig().then(serve => { for (const line of serve ? exposed(serve, ports.local, ports.remote) : ['could not check how Tailscale Serve is set']) process.stderr.write(`daemon: WARNING: ${line}\n`) })
+    } catch (err) {
+      process.stderr.write(`daemon: cannot serve the web page: ${err instanceof Error ? err.message : err}\n`)
+      process.exit(1)
+    }
+    process.stderr.write(`daemon: web page on http://127.0.0.1:${webServer.port}\n`)
+  }
+
   step('starting the hosts')
   startHosts(currentHydraConfig().hosts ?? {})
   step('starting the PR watcher')

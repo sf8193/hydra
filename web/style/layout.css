@@ -17,7 +17,6 @@
 .head{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justify-content:space-between;margin-bottom:22px}
 
 /* Home. --_depth is how many parents a session has; --_col is which parent line a guide draws */
-.home{max-width:1180px}
 .item{position:relative}
 .g{position:absolute;top:0;bottom:0;left:calc(var(--_col)*28px + 16px);width:0;z-index:1}
 .g.last{bottom:auto;height:32px}

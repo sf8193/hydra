@@ -12,6 +12,10 @@ const FONTS = [
 
 const file = (path: string) => Bun.file(join(import.meta.dir, path))
 
+/** The Home Screen: what a phone needs to open the page like an app. */
+export const ICON = join(import.meta.dir, 'icon.png')
+export const MANIFEST = JSON.stringify({ name: 'hydra', short_name: 'hydra', start_url: '/', display: 'standalone', icons: [{ src: '/icon.png', sizes: '512x512', type: 'image/png' }] })
+
 export async function buildPage(): Promise<string> {
   const built = await Bun.build({ entrypoints: [join(import.meta.dir, 'main.tsx')], target: 'browser', minify: true, throw: false })
   if (!built.success) throw new Error(`the page did not build: ${built.logs.join('; ')}`)
@@ -24,7 +28,7 @@ export async function buildPage(): Promise<string> {
     `@font-face{font-family:'${family}';font-weight:100 900;font-display:swap;src:url(data:font/woff2;base64,${Buffer.from(await file(`fonts/${name}-latin-wght-normal.woff2`).arrayBuffer()).toString('base64')}) format('woff2')}`))
   const hash = new Bun.CryptoHasher('sha256').update(script).digest('base64')
   // The second guard behind markdown.tsx: only this script runs, and nothing is loaded from another origin.
-  const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'`
+  const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'`
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -32,6 +36,9 @@ export async function buildPage(): Promise<string> {
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>hydra</title>
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <style>${fonts.join('')}${styles.join('\n')}</style>
 </head>
 <body>
