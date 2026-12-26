@@ -41,6 +41,8 @@ export type ChatResponse = {
   messages: (ChatMessage & { key?: string })[]
   /** How the thread's sessions ended, to be shown among the messages by `at`. */
   notices: { id: string; at: string; text: string }[]
+  /** The session whose turn an Interrupt would end now. */
+  working?: string
   /** Messages and notices a run's end removed: a page that was away drops what it still holds of them. */
   struck?: string[]
   /**

@@ -9,7 +9,8 @@ import { DEFAULT_SESSION_CHANNEL } from '../../infra/config.js'
 import { onYouOf } from '../../shared/home-board.js'
 import type { BoardResponse } from '../../shared/web-api.js'
 import { merged, mustWait } from '../offline.js'
-import { waiting, writtenTo } from '../tree.js'
+import { writtenTo } from '../board.js'
+import { waiting } from '../tree.js'
 import type { Outgoing } from '../store.js'
 
 const board = (asks: string[], crashed: string[] = []) => ({

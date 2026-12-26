@@ -7,6 +7,7 @@ import { randomUUID } from 'crypto'
 import { basename, join } from 'path'
 import { nowMs } from '../shared/clock.js'
 import { CHAT_KEPT_DAYS } from '../shared/constants.js'
+import { DAY_MS } from '../shared/day-files.js'
 import { isWebThread } from '../shared/specialist-name.js'
 import { STATE_DIR } from './state-dir.js'
 
@@ -14,7 +15,7 @@ const ROOT = join(STATE_DIR, 'web-files')
 /** What the page sent and no message has named yet, each in a folder of its id. */
 const WAITING = join(ROOT, 'waiting')
 /** A waiting one's too: its message can wait on a phone with no signal. */
-const KEEP_MS = CHAT_KEPT_DAYS * 24 * 60 * 60 * 1000
+const KEEP_MS = CHAT_KEPT_DAYS * DAY_MS
 /** The copies hydra sends for a session held to its folder are numbered (engines/write-confinement.ts). */
 const NUMBERED = /\/confined-send-[^/]+\/\d+-/
 /** In characters: at 4 bytes each still under a file system's 255. */
