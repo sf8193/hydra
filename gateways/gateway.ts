@@ -167,6 +167,7 @@ export type SessionVisualOpts = {
   state: AnchorState
   emoji: string
   sessionName: string
+  model?: string
   description?: string
   topic?: string
   badge?: string

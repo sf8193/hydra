@@ -6,7 +6,7 @@ import { SUPERSCRIPT, type SessionVisualOpts } from './gateway.js'
 // Position 1 (leftmost):  presence indicator — identity, protocol, or state override
 // Position 2 (middle):    focus — what the session is working on
 // Position 3 (after · ):  identity tag — tmux name (used in commands)
-// Position 4 (suffix):    lineage — respawn count as superscript
+// Position 4 (suffix):    lineage — respawn count as superscript, then · and the model alias
 //
 // Precedence for position 1 (highest wins):
 //   1. Dead:         › ✅ ended on purpose, thread archived / › ☠️ ended, thread goes on / › 💥 crashed (may need the operator)
@@ -47,6 +47,7 @@ export function formatThreadName(opts: SessionVisualOpts): { name: string; prior
     ? (opts.respawnCount <= 9 ? SUPERSCRIPT[opts.respawnCount] : '⁹⁺')
     : ''
 
-  const name = `${position1} ${title} · ${opts.sessionName}${countSuffix}`.slice(0, 100)
+  const modelTag = opts.model ? ` · ${opts.model}` : ''
+  const name = `${position1} ${title} · ${opts.sessionName}${countSuffix}${modelTag}`.slice(0, 100)
   return { name, priority: isStateOverride ? 'high' : 'normal' }
 }

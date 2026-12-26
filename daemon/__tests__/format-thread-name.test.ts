@@ -110,3 +110,14 @@ describe('formatThreadName', () => {
     expect(name).toBe('› ☠️ fixing auth middleware · glyph²')
   })
 })
+
+describe('formatThreadName model tag', () => {
+  test('the model follows the session name and its respawn count', () => {
+    const { name } = formatThreadName({ ...base, model: 'opus', respawnCount: 2 })
+    expect(name).toBe('🔣 fixing auth middleware · glyph² · opus')
+  })
+
+  test('a dead session keeps its model', () => {
+    expect(formatThreadName({ ...base, state: 'done', model: 'sonnet' }).name).toBe('› ✅ fixing auth middleware · glyph · sonnet')
+  })
+})
