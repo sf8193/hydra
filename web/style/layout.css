@@ -189,6 +189,7 @@
 .pin .acts{flex-wrap:nowrap}
 .pin .acts .btn{flex:1 1 0;padding-inline:10px;overflow:hidden;text-overflow:ellipsis}
 .pin:not(.full) h2,.pin:not(.full) p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.pin .card .acts{flex-wrap:wrap}.pin .card .acts .btn{flex:1 1 100%;height:auto;min-height:44px;padding-block:9px;white-space:normal}
 .pin.long .unfold{display:block}
 .pin.long:not(.full) .btn:not(.unfold){display:none}
 .pin.full .unfold{display:block}

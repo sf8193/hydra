@@ -260,6 +260,8 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
         // Sent again with its key, an act is done once, so a lost answer is as good as no signal.
         const later = !(err instanceof Refused) && waits(act)
         set({ state: later ? 'waiting' : 'failed', error: err instanceof Refused ? err.message : later ? err.message : 'no signal' })
+        // What was tapped may have closed meanwhile.
+        if (err instanceof Refused) { void loadBoard(); if (open.current === out.thread) loadChat(out.thread) }
         return !later
       })
     const { key, text, session, asks, after } = out
@@ -427,7 +429,11 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
   ] : []
 
   const tab = 'tab' in route ? route.tab : undefined
-  const dismiss = (o: Outgoing) => setOutbox(all => all.filter(x => x.key !== o.key))
+  const dismiss = (o: Outgoing) => {
+    setOutbox(all => all.filter(x => x.key !== o.key))
+    // Hydra may hold a tap whose answer was lost, so the page reads what stands.
+    if (o.act && o.state !== 'held') void loadBoard()
+  }
   const nameOf = (id: string) => {
     const own = data?.own.findLast(s => data.threads[s] === id)
     return all.find(r => r.s.sessionId === own)?.s.name ?? (id === main ? 'main' : found.current[id]?.name ?? 'a session')
@@ -456,7 +462,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
         <div class={width ? 'cols sized' : 'cols'} style={{ '--_work': `${width}px` }}>
           <ChatView key={thread} solo={!panelOpen} covered={drawer.open || (panelOpen && covers)} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread && !lost} reload={() => loadChat(thread)}
             question={<>
-              <div class="held"><Held thread={thread} outbox={outbox} undo={dismiss} chat /></div>
+              <div class="tapped"><Held thread={thread} outbox={outbox} undo={dismiss} chat /></div>
               {(questions.length > 0 || data?.cards?.[thread]) && <Question key={questions.join('\n')} asks={questions} stuck={here.some(w => w.mark === 'stuck')} fix={here.filter(w => w.id === 'main').map(restart)[0]}>
                 {data?.cards?.[thread] && <Cards asks={questions} cards={data.cards[thread]} outbox={outbox} tap={(label, act) => tap(thread, label, act)} />}
               </Question>}
