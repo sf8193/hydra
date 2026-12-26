@@ -32,6 +32,7 @@ import { actOn, actRequest, cardLines, openCardsByThread } from './web-act.js'
 import { mergeAsks, mergeCards, prState } from './web-merge.js'
 import { changesSince, fleetNow } from './web-fleet.js'
 import { webSettings } from './web-settings.js'
+import { webBrief } from './web-brief.js'
 import { startRequest } from './spawn-models.js'
 import { decisionsOf } from './web-decisions.js'
 import { alertsFile, startAlerts } from './web-alerts.js'
@@ -109,8 +110,8 @@ export const liveDeps = {
   takes: (user: string): boolean => heardIn({ isDM: true, channelId: DEFAULT_SESSION_CHANNEL, parentChannelId: null }, user),
 }
 
-/** The writes taken while `[gateways.web]` is off: a restart, which may be what mends it, and the phone's alert address, which every open of the app sends. */
-const OPEN_WHILE_OFF: ReadonlySet<string> = new Set(['POST /api/settings/restart', 'POST /api/push'])
+/** The writes taken while `[gateways.web]` is off: a restart, which may be what mends it, the phone's alert address, which every open of the app sends, and a spoken answer, which says so aloud. */
+const OPEN_WHILE_OFF: ReadonlySet<string> = new Set(['POST /api/settings/restart', 'POST /api/push', 'POST /api/brief/answer'])
 
 const refuse = (status: number, error: string): Response => Response.json({ error }, { status })
 
@@ -166,7 +167,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   async function answer(req: Request, { device, from, mayStay }: Visitor): Promise<Response> {
     const html = device === undefined ? served.local : served.remote
     const route = `${req.method} ${URL.parse(req.url)?.pathname ?? ''}`   // a bad port in the Host leaves no URL
-    if (device !== undefined) pages.noteAsked(device, req)
+    // A spoken brief is not the app on screen: alerts stay due.
+    if (device !== undefined && !route.includes(' /api/brief')) pages.noteAsked(device, req)
     if (route === 'GET /api/here') return Response.json({})
     // Only a file may be larger; a body that does not say its size is not read.
     if (req.method !== 'GET' && !uploadTo(req) && !(Number(req.headers.get('content-length') ?? NaN) <= MAX_BODY_BYTES)) return refuse(413, 'it is too long')
@@ -190,6 +192,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       const why = await alerts.test(device)
       return why === undefined ? Response.json({}) : refuse(409, why)
     }
+    const spoken = await webBrief(route, req, { board: deps.board, isThreadId: deps.isThreadId, went: sends.went, send: sends.send })
+    if (spoken) return spoken
     const setting = await settings(route, req, from)
     if (setting) return setting
     if (route === 'GET /api/fleet') return Response.json(fleetNow())

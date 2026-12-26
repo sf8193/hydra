@@ -149,6 +149,8 @@ export function webSends(page: PageLink, deps: SendDeps) {
     act: (thread: string, key: string, act: Act) => acting(`${thread} ${key}`, () => deps.act(thread, act, page.operator(), { board: deps.board, say })),
     /** What the page sent to a chat that no log holds yet, by id. The chat reader takes out each one it finds in a log. */
     pending,
+    /** Whether a message of this key went to the chat already. */
+    went: (thread: string, key: string): boolean => done.get(`${thread} ${key}`) !== undefined,
     keyOf: (id: string) => keys.get(id),
   }
 }
