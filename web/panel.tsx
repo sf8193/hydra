@@ -56,7 +56,7 @@ function Summary({ path, name, handOff, board, kids, open }: { path: string; nam
   return <div class="wgrid">
     {error && <p class="sum mute" role="status">{noSession(error) ? GONE : `Not updating: ${error.message}`}</p>}
     {panel && <>
-      <section class="sum">{panel.plan ? <Checklist plan={panel.plan} steps={panel.steps} next={panel.next} /> : <Steps panel={panel} />}<dl>
+      <section class="sum">{panel.plan ? <Checklist plan={panel.plan} past={panel.steps} next={panel.next} /> : <Steps panel={panel} />}<dl>
         <div><dt>Started</dt><dd>{since(panel.startedAt)}</dd></div>
         {panel.memory !== undefined && <Memory percent={panel.memory} name={name} handOff={handOff} />}
       </dl></section>
@@ -95,14 +95,15 @@ function Memory({ percent, name, handOff }: { percent: number; name: string; han
 }
 
 /** The session's checklist, over what it has worked on. */
-function Checklist({ plan: { steps, count, asOf }, ...past }: { plan: NonNullable<PanelResponse['plan']>; steps: PanelResponse['steps']; next: PanelResponse['next'] }) {
+function Checklist({ plan: { steps, count, asOf }, past, next }: { plan: NonNullable<PanelResponse['plan']>; past: PanelResponse['steps']; next: PanelResponse['next'] }) {
   return <>
     <h2>{count}{asOf !== undefined && <span class="mute sm"> as of {new Date(asOf).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>}</h2>
     <ol aria-label="Checklist">
       {steps.map(s => <li class={s.state === 'left' ? 'later' : s.state} aria-current={s.state === 'now' ? 'step' : undefined}><span>{s.step}</span><span class="vh">{s.state}</span></li>)}
     </ol>
-    {past.next && <Steps panel={{ steps: [], next: past.next }} />}
-    {past.steps.length > 0 && <details><summary class="sm mute">Earlier</summary><Steps panel={{ steps: past.steps }} /></details>}
+    {/* Apart from the list, or it reads as one more step; under a finished list only a wait on the operator says anything. */}
+    {next && (next.holder === 'you' || steps.some(s => s.state !== 'done')) && <p class="sm">{next.holder === 'you' ? 'Waiting for you' : typeof next.holder === 'object' ? `Waiting for ${next.holder.external}` : 'Next'}: {next.text}</p>}
+    {past.length > 0 && <details><summary class="sm mute">Earlier</summary><Steps panel={{ steps: past }} /></details>}
   </>
 }
 

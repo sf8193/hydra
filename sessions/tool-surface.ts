@@ -104,7 +104,7 @@ const keepsPlan = (sessionId: string): boolean => {
 }
 
 // The reply sentence is for an engine that shows a model a field's type and no description of it (Codex).
-const PLAN_SENTENCE = 'In work of 3 steps or more, progress.plan lists every step, each done, now or left.'
+const PLAN_SENTENCE = 'In work of 3 steps or more, progress.plan lists every step, each done, now or left; as soon as one changes, send it with set_progress, without waiting to reply.'
 const PLAN_FIELD = { type: 'array', maxItems: PLAN_MAX, description: 'Every step in order, a few words each. Send it when you start and when a state changes; omit it to keep the last.', items: { type: 'object', properties: { step: { type: 'string' }, state: { type: 'string', enum: ['done', 'now', 'left'] } }, required: ['step', 'state'] } }
 
 /** `reply` and `set_progress` with the checklist in their progress. */
