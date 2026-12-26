@@ -589,7 +589,8 @@ export function buildInitialPrompt(params: {
   if (opts?.promptPrefix) {
     prompt = `${opts.promptPrefix}\n\n${prompt}`
   }
-  if (opts?.handedOffFrom && drawsChats()) prompt = withPlanNotice(prompt, threadRegistry.get(threadId)?.plan)
+  // Any start into the thread that carries no conversation: a handoff, a respawn.
+  if (!isResume && !isFork && drawsChats()) prompt = withPlanNotice(prompt, threadRegistry.get(threadId)?.plan)
   return { prompt: hydraPrompt(withHoldsNotice(withDoneNotice(prompt, opts?.ephemeral), ownerHoldsOf({ sessionType: sessionType ?? 'thread_owner', threadId }))), armFirstReply }
 }
 
@@ -725,9 +726,6 @@ export function recordAndAnnounceSpawn(params: {
     // Who spawned it, by thread: the spawner's session may be gone by the time anyone asks, and a handoff successor shares its thread.
     // A start that continues the thread's session (handoff, resurrect) whose spawner's record is gone keeps what the thread already says.
     const continues = originType === 'handoff' || originType === 'resurrect'
-    // A fresh start is other work: the last one's checklist is not its.
-    const kept = continues ? undefined : threadRegistry.get(threadId)
-    if (kept) delete kept.plan
     // A guest in a thread has no thread of its own to answer from (its record's threadId is its host's): its children name none.
     const spawner = carry.parentId ? registry.get(carry.parentId) : undefined
     // A specialist's session answers to nobody, so its thread has no spawner (ownsLineage would let the placeholder's spawner spawn into it).

@@ -1,7 +1,7 @@
 // Who has spoken in a web thread: the sessions its history names, each under every conversation it has had, and main. Also the task the
 // thread was started with, which no session's log holds as a message.
 
-import { planCount } from '../shared/plan.js'
+import { hasOwnPlan, planCount } from '../shared/plan.js'
 import { getActiveProtocolBadge } from '../sessions/anchor-state.js'
 import { conversationsOf, visitorsOf } from '../infra/conversations.js'
 import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
@@ -56,8 +56,8 @@ export function withInFlight(board: HomeBoard): HomeBoard {
     const { inFlight, inFlightSeen } = info?.progress ?? {}
     // A run's mark and round, which Discord wears on the thread's name.
     const badge = info && getActiveProtocolBadge(info.threadId)
-    const plan = info && info.sessionType !== 'thread_guest' ? threadRegistry.get(info.threadId)?.plan : undefined
-    return { ...s, ...(badge && { description: `${badge} ${s.description}` }), ...(s.progress && inFlight && { progress: { ...s.progress, inFlight, ...(inFlightSeen !== undefined && { inFlightSeen }) } }), ...(s.progress && plan && { progress: { ...s.progress, ...(inFlight && { inFlight }), ...(inFlightSeen !== undefined && { inFlightSeen }), plan: planCount(plan.steps) } }), ...(s.children && { children: s.children.map(each) }) }
+    const plan = info && hasOwnPlan(info) ? threadRegistry.get(info.threadId)?.plan : undefined
+    return { ...s, ...(badge && { description: `${badge} ${s.description}` }), ...(s.progress && (inFlight || plan) && { progress: { ...s.progress, ...(inFlight && { inFlight }), ...(inFlightSeen !== undefined && { inFlightSeen }), ...(plan && { plan: { count: planCount(plan.steps), at: plan.at } }) } }), ...(s.children && { children: s.children.map(each) }) }
   }
   return { ...board, sessions: board.sessions.map(each) }
 }

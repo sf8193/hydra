@@ -95,9 +95,9 @@ function Memory({ percent, name, handOff }: { percent: number; name: string; han
 }
 
 /** The session's checklist, over what it has worked on. */
-function Checklist({ plan: { steps, count, asOf }, past, next }: { plan: NonNullable<PanelResponse['plan']>; past: PanelResponse['steps']; next: PanelResponse['next'] }) {
+function Checklist({ plan: { steps, count, at }, past, next }: { plan: NonNullable<PanelResponse['plan']>; past: PanelResponse['steps']; next: PanelResponse['next'] }) {
   return <>
-    <h2>{count}{asOf !== undefined && <span class="mute sm"> as of {new Date(asOf).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>}</h2>
+    <h2>{count} <span class="mute sm">{since(at)}</span></h2>
     <ol aria-label="Checklist">
       {steps.map(s => <li class={s.state === 'left' ? 'later' : s.state} aria-current={s.state === 'now' ? 'step' : undefined}><span>{s.step}</span><span class="vh">{s.state}</span></li>)}
     </ol>

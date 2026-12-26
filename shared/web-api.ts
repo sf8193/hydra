@@ -114,8 +114,8 @@ export type Ticket = { key: string; title: string; url: string; status?: string;
 export type Talk = { who: string; text: string; at: number; people: string[] }
 /** GET /api/chats/:thread/panel: read when the panel opens and when the board changes. 404 { error } with no running session. */
 export type PanelResponse = {
-  /** The thread's checklist. `asOf`: when it was last sent (ms), when the session has gone on without sending it. */
-  plan?: { steps: PlanStep[]; count: string; asOf?: number }
+  /** The thread's checklist, and when the session last sent it (ms). */
+  plan?: { steps: PlanStep[]; count: string; at: number }
   /** When this chat's first session started; ms. */
   startedAt: number
   /** Percent of its memory used; absent when hydra can't tell. */

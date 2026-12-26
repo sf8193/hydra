@@ -16,7 +16,7 @@ import { CHECK_WORDS } from '../shared/board-links.js'
 import { parsePrUrl } from '../shared/pr-url.js'
 import type { PanelResponse, ScreenResponse } from '../shared/web-api.js'
 import { stepsOf } from './web-chat.js'
-import { planCount } from '../shared/plan.js'
+import { atRest, planCount } from '../shared/plan.js'
 import { sessionsOf } from './web-sessions.js'
 
 /** The newest few: a session can read many tickets on the way to the one it works on. */
@@ -83,11 +83,8 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
   const other = (title: string): string | undefined => (title.toUpperCase().match(/\b[A-Z][A-Z0-9]*-\d+\b/g) ?? []).find(k => teams.has(k.split('-')[0]) && !tickets.some(t => t.key === k))
   return {
     startedAt,
-    ...(plan && { plan: {
-      // With nothing running here, no step is under way.
-      steps: running(thread) ? plan.steps : plan.steps.map(s => s.state === 'now' ? { ...s, state: 'left' as const } : s),
-      count: planCount(plan.steps), ...(plan.stale && { asOf: plan.at }),
-    } }),
+    // Nothing is under way with nothing running, a finished case, or a turn that is the operator's.
+    ...(plan && { plan: { steps: atRest(plan.steps, !running(thread) || progress?.holder === 'you' || !!progress?.phase?.every(p => p === 'complete')), count: planCount(plan.steps), at: plan.at } }),
     ...(tickets.length && { tickets: tickets.slice(0, TICKETS) }),
     ...(talks.length && { threads: talks }),
     steps: stepsOf(thread, sessionsOf(thread), resolveEngine, progress?.inFlight ? { at: progress.at, doing: progress.inFlight } : undefined),

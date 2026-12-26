@@ -777,7 +777,7 @@ export type BoardProgress = {
   /** What the session itself is on (itemsOf's `self`): one line under its overview, with the PRs it names linked. */
   self?: OwnItem
   /** What the session said it is on now; `self` names its next step instead once it has said whose turn that is. Only the web page's board has it (app/web-sessions.ts). */
-  inFlight?: string; /** Since when, ms. */ inFlightSeen?: number; /** Its checklist, "3 of 6": the web page's board alone. */ plan?: string
+  inFlight?: string; /** Since when, ms. */ inFlightSeen?: number; /** Its checklist, "3 of 6", and when it was sent (ms): the web page's board alone. */ plan?: { count: string; at: number }
   /** The PRs the fields may name, the session's own (its watches and deliverables): what `prMentions` links. */
   prs: string[]
   /** Each watched PR's CI. */

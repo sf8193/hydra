@@ -2,10 +2,10 @@
 
 export const PLAN_MAX = 20
 const STEP_MAX = 80
-const STATES = ['done', 'now', 'left'] as const
+export const STATES = ['done', 'now', 'left'] as const
 export type PlanStep = { step: string; state: typeof STATES[number] }
-/** `at`: when the session last sent it, ms. `stale`: it has sent progress since without it. */
-export type Plan = { steps: PlanStep[]; at: number; stale?: true }
+/** `at`: when the session last sent it, ms. */
+export type Plan = { steps: PlanStep[]; at: number }
 
 /** The list a session sent, or why it is not one. */
 export function readPlan(raw: unknown): { steps: PlanStep[] } | { why: string } {
@@ -19,6 +19,12 @@ export function readPlan(raw: unknown): { steps: PlanStep[] } | { why: string } 
   }
   return { steps }
 }
+
+/** A guest's thread is its host's, and so is its list. */
+export const hasOwnPlan = (info: { sessionType?: string }): boolean => info.sessionType !== 'thread_guest'
+
+/** With nothing under way (`rest`), no step is. */
+export const atRest = (steps: readonly PlanStep[], rest: boolean): PlanStep[] => steps.map(s => rest && s.state === 'now' ? { ...s, state: 'left' } : s)
 
 export const planCount = (steps: readonly PlanStep[]): string => `${steps.filter(s => s.state === 'done').length} of ${steps.length}`
 

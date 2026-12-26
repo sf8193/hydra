@@ -1,4 +1,4 @@
-import { PLAN_MAX } from '../shared/plan.js'
+import { hasOwnPlan, PLAN_MAX, STATES } from '../shared/plan.js'
 import { registry, threadRegistry } from './registry.js'
 import { drawsChats, gateway } from '../infra/config.js'
 import { operatorAloneIn } from './access.js'
@@ -100,12 +100,12 @@ const reportsTickets = (sessionId: string): boolean => {
 /** A thread's own session, where hydra draws its checklist beside the chat. Elsewhere the tools stay as they were, byte for byte. */
 const keepsPlan = (sessionId: string): boolean => {
   const info = registry.get(sessionId)
-  return drawsChats() && !!info && info.sessionType !== 'thread_guest'
+  return drawsChats() && !!info && hasOwnPlan(info)
 }
 
 // The reply sentence is for an engine that shows a model a field's type and no description of it (Codex).
 const PLAN_SENTENCE = 'In work of 3 steps or more, progress.plan lists every step, each done, now or left; as soon as one changes, send it with set_progress, without waiting to reply.'
-const PLAN_FIELD = { type: 'array', maxItems: PLAN_MAX, description: 'Every step in order, a few words each. Send it when you start and when a state changes; omit it to keep the last.', items: { type: 'object', properties: { step: { type: 'string' }, state: { type: 'string', enum: ['done', 'now', 'left'] } }, required: ['step', 'state'] } }
+const PLAN_FIELD = { type: 'array', maxItems: PLAN_MAX, description: 'Every step in order, a few words each. Send it when you start and when a state changes; omit it to keep the last.', items: { type: 'object', properties: { step: { type: 'string' }, state: { type: 'string', enum: STATES } }, required: ['step', 'state'] } }
 
 /** `reply` and `set_progress` with the checklist in their progress. */
 function withPlan(t: SessionTool): SessionTool {

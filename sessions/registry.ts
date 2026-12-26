@@ -706,7 +706,7 @@ export class ThreadRegistry {
     const now = nowMs()
     let thread = this.threads.get(threadId)
     // Read before this start's entry is pushed: the entry it continues is the thread's last.
-    const madeForThis = !!opts.hydraMade || (!!opts.continuesThread && this.madeFor(threadId))
+    const madeForThis = !!opts.hydraMade || (!!opts.continuesThread && this.madeFor(threadId)); if (!opts.continuesThread) delete thread?.plan  // another's work: the checklist is not its
     if (!thread) {
       thread = {
         threadId,

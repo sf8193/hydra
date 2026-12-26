@@ -12,11 +12,16 @@ import { KEYS_HINT } from './finder.js'
 import { PrLinks } from './links.js'
 import { useSearch, type Ended } from './search.js'
 import { doing, FILTERS, passes, waitingOf, withParents, type Filter, type Row, type Waiting } from './tree.js'
-import { ago } from './age.js'
+import { ago, since } from './age.js'
+import { nowMs } from '../shared/clock.js'
 import { clock, Muted } from './quiet.js'
 
 const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }
+
+/** Past this a count says how old it is: the session may have gone on without sending its list. */
+const PLAN_OLD_MS = 30 * 60_000
+const planned = ({ count, at }: { count: string; at: number }) => nowMs() - at > PLAN_OLD_MS ? `${count} (${since(at)})` : count
 
 export function Home({ away, alerts, unsent, rows, every, rowless, waiting, unread, open, fold, folded, start, openThread, controls, search, openEnded }: {
   away: ReturnType<typeof useAway>
@@ -109,7 +114,7 @@ export function Home({ away, alerts, unsent, rows, every, rowless, waiting, unre
                 <span class="em" aria-hidden="true">{s.emoji}</span><b>{s.name}</b>{r.muted !== undefined && <Muted />}
                 <i class={r.mark === 'you' ? 'live none' : 'live'} data-s={r.mark} role="img" aria-label={r.status} />
               </span>
-              <span class="job"><span>{s.description}</span><span class="mute sm">{s.progress?.plan && <>{s.progress.plan} · </>}{doing(s) !== r.need && doing(s)}</span></span>
+              <span class="job"><span>{s.description}</span><span class="mute sm">{[s.progress?.plan && planned(s.progress.plan), doing(s) !== r.need && doing(s)].filter(Boolean).join(' · ')}</span></span>
               <span class="need" data-s={tone}>
                 {tone ? <><i class="dot" data-s={tone} /><span><span class="vh">Needs you: </span>{need}</span></> : need && <span class="mute">{need}</span>}
               </span>
