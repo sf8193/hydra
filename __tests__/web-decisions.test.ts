@@ -3,6 +3,8 @@ import { decisionsFrom } from '../app/web-decisions.js'
 import { codexChatFrom } from '../engines/codex-chat.js'
 import { markForCodex } from '../engines/codex-mark.js'
 import type { Entry } from '../infra/decision-log.js'
+import { on } from '../infra/event-bus.js'
+import { markOperatorWrote } from '../infra/home-status.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { ProgressEntry } from '../shared/progress-log.js'
 
@@ -13,6 +15,14 @@ const answered = (to: number, question: string, message?: string): ProgressEntry
   ({ ts: at(to), session: 'otter', session_id: 's1', thread_id: 't1', key: 'otter', turn: true, answered: true, asks: [question], message })
 
 describe('decisions', () => {
+  // Guards against the answered line losing what was asked or which message answered, which empties the tab.
+  test('marking an answer says what was asked and by which message', () => {
+    const heard: unknown[] = []
+    const off = on('session:operator-answered', e => { heard.push([e.asks, e.message]) }, 'test')
+    markOperatorWrote({ sessionId: 's1', tmuxName: 'otter', threadId: 't1', progress: { next: 'Merge?', needsYou: [], holder: 'you', at: 1 } }, 2, 'm1')
+    off()
+    expect(heard).toEqual([[['Merge?'], 'm1']])
+  })
   // Guards against showing a follow-up, or anything picked by time, in place of the message that answered.
   test('each question carries the message with its id, or nothing', async () => {
     const chat = [said(3, 'operator', 'Merge it'), said(4, 'operator', 'also rename it')]
@@ -44,6 +54,9 @@ describe('decisions', () => {
     ]
     const out = await decisionsFrom([answered(5, 'Merge?', 'no')], cards, () => [said(5, 'operator', 'no')])
     expect(out.calls.map(c => [c.answer, c.hit])).toEqual([['no', false]])
-    expect(out.rules).toEqual([{ text: 'Merge when green', uses: 1 }])
+    // Declined, so nothing was done on the rule.
+    expect(out.rules).toEqual([])
+    const agreed = cards.map(e => e.event === 'closed' ? { ...e, choice: 'a' } as Entry : e)
+    expect((await decisionsFrom([], agreed, () => [])).rules).toEqual([{ text: 'Merge when green', uses: 1 }])
   })
 })

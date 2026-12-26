@@ -5,11 +5,11 @@ import type { DecisionsResponse } from '../shared/web-api.js'
 import { ago } from './age.js'
 import { call } from './call.js'
 
-export type Call = DecisionsResponse['calls'][number]
+type Call = DecisionsResponse['calls'][number]
 
 export function Decisions({ changed, open }: {
-  /** A question answered changes how many wait. */
-  changed: number
+  /** A question answered changes what waits. */
+  changed: string
   open: (c: Call) => void
 }) {
   const [data, setData] = useState<DecisionsResponse>()
