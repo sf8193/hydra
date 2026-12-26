@@ -7,7 +7,8 @@ import { HOME, HYDRAS, type Hydra } from './hydra.js'
 import { deviceKey, useStored } from './stored.js'
 
 /** Only the Home Screen app on a phone: a browser tab there cannot be alerted, and the desk is not offered it. */
-const onPhone = () => matchMedia('(display-mode: standalone)').matches && Math.min(screen.width, screen.height) <= 500
+const PHONE_SHORT_SIDE = 500
+const onPhone = () => matchMedia('(display-mode: standalone)').matches && Math.min(screen.width, screen.height) <= PHONE_SHORT_SIDE
 
 type Push = { getSubscription(): Promise<PushSubscription | null>; subscribe(options: { userVisibleOnly: true; applicationServerKey: Uint8Array }): Promise<PushSubscription> }
 /** Without a service worker: iOS 18.4 and later only. */
@@ -80,8 +81,8 @@ export function useAlerts(elsewhere: number) {
         await sub.unsubscribe()
         sub = null
       }
-      if (sub) setSubscribed({ sub })
-      else setState(globalThis.Notification?.permission === 'denied' ? 'denied' : 'ask')
+      setSubscribed(sub ? { sub } : undefined)
+      if (!sub) setState(globalThis.Notification?.permission === 'denied' ? 'denied' : 'ask')
     }
     // No key means this hydra sends none, so nothing is offered.
     const run = () => void check().catch(() => {})

@@ -278,7 +278,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, covered, name, names
           ? <div class="sm failed" role="alert">
             {wordsFor(o)} <button class="btn" onClick={() => { (o.command ? dismiss : retry)(o); focus() }}>{o.command ? 'Dismiss' : 'Try again'}</button>
           </div>
-          : <div class="mute sm">{wordsFor(o)}{o.state === 'waiting' && o.error && <> <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></>}</div>}
+          : <div class="mute sm">{wordsFor(o)}{o.state === 'waiting' && <> <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></>}</div>}
       </div>)}
       {why && <div class="m quiet" role="status">{why}</div>}
       {live && !chat?.ended && chat?.otherModel && <div class="m quiet" role="status">{name}: asked for {chat.otherModel.asked}, running {chat.otherModel.running}</div>}

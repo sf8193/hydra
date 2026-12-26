@@ -58,8 +58,7 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
       (err: Error) => {
         // One from the menu never goes by itself later: by then the chat may hold another session.
         const later = err instanceof Unreachable && !out.command
-        // A 502 or 503 says it did not go; a lost or timed-out answer says nothing.
-        const refused = err instanceof Refused || (out.command && err instanceof Unreachable && (err.status === 502 || err.status === 503))
+        const refused = err instanceof Refused || (out.command && err instanceof Unreachable && err.unsent)
         // Not over an echo that already said it arrived.
         setAll(all => all.map(o => o.key === key && o.state !== 'sent' ? { ...o, state: refused ? 'failed' : later ? 'waiting' : 'unsure', error: err.message } : o))
         return !later

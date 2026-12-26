@@ -35,7 +35,7 @@ export function Reply({ name, draft, setDraft, send, last }: {
   return <>
     <div class="go"><input class="reply" enterkeyhint="send" aria-label={`Reply to ${name}`} placeholder={`Reply to ${name}`} value={draft} onInput={e => setDraft(e.currentTarget.value)}
       onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) submit() }} /><Go label="Send" ready={!!draft.trim()} run={submit} /></div>
-    {(last?.state === 'sending' || last?.state === 'sent' || (last?.state === 'waiting' && !last.error)) && <p class="sm mute sent" role="status">{last.state === 'sent' ? `Sent: ${last.text}` : 'Sending…'}</p>}
+    {(last?.state === 'sending' || last?.state === 'sent') && <p class="sm mute sent" role="status">{last.state === 'sent' ? `Sent: ${last.text}` : 'Sending…'}</p>}
   </>
 }
 
@@ -48,7 +48,7 @@ export function wordsFor(o: Outgoing): ComponentChildren {
     // A refused merge says itself what did not happen.
     case 'failed': return merge ? o.error : `Not sent: ${o.error}`
     case 'unsure': return merge ? <Outcome thread={o.thread} url={merge.url} /> : "Couldn't confirm it was sent."
-    case 'waiting': return o.error ? 'Waiting for signal' : 'Sending…'
+    case 'waiting': return o.error ? 'Waiting for signal' : 'Waiting to send'
     case 'sending': return 'Sending…'
   }
 }
@@ -61,7 +61,7 @@ export function Unsent({ outbox, nameOf, retry, dismiss }: {
   outbox: Outgoing[]; nameOf: (thread: string) => string
   retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void
 }) {
-  return <>{outbox.filter(o => o.state === 'waiting' && o.error).map(o => <div key={o.key} class="unsent sm mute" role="status">
+  return <>{outbox.filter(o => o.state === 'waiting').map(o => <div key={o.key} class="unsent sm mute" role="status">
     <span class="sent">To {nameOf(o.thread)}: {said(o)}</span><span>{wordsFor(o)}</span><button class="btn" onClick={() => dismiss(o)}>Cancel</button>
   </div>)}{outbox.filter(o => o.state === 'failed' || o.state === 'unsure').map(o => <div key={o.key} class="unsent sm failed" role="alert">
     <span class="sent">To {nameOf(o.thread)}: {said(o)}</span>

@@ -234,3 +234,26 @@ test('a key piped from another hydra is taken whole or not at all, and drops the
   expect(said.at(-1)).toContain('1 phone')
   expect([webKey(to), JSON.parse(readFileSync(file(to), 'utf8')).phones, statSync(file(to)).mode & 0o777]).toEqual([key, [], 0o600])
 })
+
+// Guards: a question put off until morning never alerted, when the phone joined after it was put off and nothing else changed.
+test('a question put off when the phone joins is alerted when it comes back, with nothing else to prompt a look', async () => {
+  jest.useFakeTimers()
+  try {
+    const dir = mkdtempSync(join(tmpdir(), 'alerts-'))
+    const ecdh = createECDH('prime256v1')
+    ecdh.generateKeys()
+    let clock = 0
+    const posts: string[] = []
+    const board = async () => ({ starting: [], crashed: [], own: ['s1'], threads: { s1: 'web-1' }, ...(clock < 50_000 && { quiet: { later: { 'web-1': { q: 50_000 } }, muted: {} } }),
+      board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: { needs: [{ text: 'q', since: 0, session: { sessionId: 's1', name: 'acorn', url: '' } }] } } }) as unknown as BoardResponse
+    const alerts = startAlerts({ file: join(dir, 'push.json'), board, devices: () => ['100.0.0.1'], machine: async () => 'box.ts.net', pages: () => [], onScreen: () => false, lastHeard: () => 0, now: () => clock,
+      fetch: (async (url: string) => { posts.push(url); return new Response('', { status: 201 }) }) as unknown as typeof fetch })
+    alerts.subscribe({ endpoint: 'https://web.push.apple.com/a', keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: Buffer.alloc(16).toString('base64url') } }, '100.0.0.1')
+    // Its own quiet read, and no second look to set the timer for it.
+    await new Promise(done => setImmediate(done))
+    for (const ms of [50_000, 10_000]) { clock += ms; jest.advanceTimersByTime(ms); await new Promise(done => setImmediate(done)) }
+    expect(posts).toHaveLength(1)
+    alerts.stop()
+    rmSync(dir, { recursive: true })
+  } finally { jest.useRealTimers() }
+})

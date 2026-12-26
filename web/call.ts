@@ -10,6 +10,8 @@ export class Refused extends Error {
 export class Unreachable extends Error {
   /** `status`: of an answer that came from in front of hydra, or from a hydra not yet ready. */
   constructor(readonly status?: number) { super('hydra is not reachable') }
+  /** It did not go. A lost or timed-out answer says nothing. */
+  get unsent(): boolean { return this.status === 502 || this.status === 503 }
 }
 
 /** Made by a hydra (hydra.ts), so a bare path asks no one. */
