@@ -5,6 +5,7 @@ import type { ComponentChildren } from 'preact'
 import type { HomeBoard } from '../shared/home-board.js'
 import type { EndedResponse } from '../shared/web-api.js'
 import { Go } from './act.js'
+import { SinceYouLeft } from './away.js'
 import { PrLinks } from './links.js'
 import { doing, type Row, type Waiting } from './tree.js'
 import { ago } from './age.js'
@@ -77,6 +78,7 @@ export function Home({ alerts, unsent, rows, every, rowless, unread, open, fold,
     {unsent}
     <p role="status" class="sm mute">{starting ? 'Starting…' : ''}</p>
     {error && <p role="alert" class="failed">{error}</p>}
+    {!query && <SinceYouLeft />}
     <div class="heads sm mute" aria-hidden="true"><span>Session</span><span>Working on</span><span>Needs you</span></div>
     <div class="list">
       {shown.map(r => {

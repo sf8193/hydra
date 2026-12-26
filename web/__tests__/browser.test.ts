@@ -109,7 +109,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
   // Guards: what arrived while the stream was down never showing.
   test('says when the connection is lost, and catches up when it is back', async () => {
     await make('drop')
-    await until(`document.querySelector('.lost').textContent.includes('Connection lost')`)
+    await until(`document.querySelector('.lost').textContent.includes('Offline, as of')`)
     await until(`document.querySelector('.lost').textContent === '' && ${log}.textContent.includes('while you were disconnected')`)
   }, 20_000)
 
@@ -126,7 +126,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await press()
     await until(`document.querySelector('.home [role=alert]')?.textContent.includes("Couldn't confirm")`)
     await press()
-    await until(`document.querySelector('h1')?.textContent === 'count the ducks'`)
+    await until(`document.querySelector('.bar h1')?.textContent.endsWith('count the ducks')`)
     expect(fake.keys).toEqual([fake.keys[0]!, fake.keys[0]!])
   }, 20_000)
 
@@ -251,7 +251,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await cdp('Input.insertText', { text })
   }
   const fresh = async (hash: string) => {
-    await js(`sessionStorage.clear()`)
+    await js(`sessionStorage.clear(); ['hydra.outbox', 'hydra.off.board', 'hydra.off.chats'].forEach(k => localStorage.removeItem(k))`)
     await cdp('Page.navigate', { url: `${fake.url}/?${Math.random()}${hash}` })
   }
 
@@ -993,4 +993,63 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until(`!document.querySelector('.pin')`)
     expect(fake.fixed).toContain('main crashed')
   }, 20_000)
+  // Guards: a phone's panel listing something other than the desk's sidebar, staying over the chat picked from it, or costing the chat its
+  // draft and place.
+  test('slides the sessions over a phone\'s screen, and leaves the chat as it was', async () => {
+    const names = `[...document.querySelectorAll('.side > .row:not(.newtask) .sid')].map(e => e.textContent).join()`
+    const shown = `getComputedStyle(document.querySelector('.side')).visibility === 'visible'`
+    const at = (width: number) => cdp('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false })
+    await at(1100)
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await until(`${names}.includes('otter')`)
+    const desk = await js(names)
+    await at(390)
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    expect(await js(shown)).toBe(false)
+    await type('.send textarea', 'half a thought')
+    await js(`${log}.scrollTop = 0`)
+    await Bun.sleep(200)
+    // The keyboard is up: the screen is short until the panel takes the focus.
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 420, deviceScaleFactor: 1, mobile: false })
+    await Bun.sleep(200)
+    await click('.menubtn')
+    await until(shown)
+    await at(390)
+    expect(await js(`[${names}, document.querySelector('main').inert, document.querySelector('.side').contains(document.activeElement)]`)).toEqual([desk, true, true])
+    await press('Escape', 27)
+    await until(`!(${shown})`)
+    expect(await js(`[document.querySelector('.send textarea').value, ${log}.scrollTop, document.activeElement.className]`)).toEqual(['half a thought', 0, 'ico menubtn'])
+    await click('.menubtn')
+    await until(shown)
+    // Within the tap itself, so no await between it and the look.
+    await click('.menubtn')
+    await until(shown)
+    expect(await js(`document.querySelector('.newtask').click(); document.activeElement.className`)).toBe('box')
+    await click('.menubtn')
+    await until(shown)
+    await click('.side > .row', 'pixel')
+    await until(`!(${shown}) && ${log}.getAttribute('aria-label') === 'Messages with pixel'`)
+    // A finger from the left edge opens it, one going back shuts it, and one going up or down only scrolls.
+    const swipe = async (from: [number, number], to: [number, number]) => {
+      await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from[0], y: from[1] }] })
+      for (let i = 1; i <= 5; i++) await cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from[0] + (to[0] - from[0]) * i / 5, y: from[1] + (to[1] - from[1]) * i / 5 }] })
+      await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await Bun.sleep(400)
+    }
+    await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
+    await swipe([10, 300], [30, 500])
+    await swipe([200, 300], [380, 300])
+    expect(await js(shown)).toBe(false)
+    await swipe([10, 300], [250, 310])
+    expect(await js(shown)).toBe(true)
+    await swipe([250, 300], [20, 310])
+    expect(await js(shown)).toBe(false)
+    await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
+    await js(`sessionStorage.clear()`)
+    await at(1100)
+    await cdp('Page.navigate', { url: 'about:blank' })
+    expect(thrown).toEqual([])
+  }, 40_000)
 })

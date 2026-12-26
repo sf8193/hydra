@@ -82,6 +82,11 @@ export type ScreenResponse = { text: string; session: string }
 export type KeyName = 'Up' | 'Down' | 'Left' | 'Right' | 'Enter' | 'Escape' | 'Tab' | 'Backspace'
 /** `times`: the named key pressed that many times at once, 1 to 100 (a held key). */
 export type KeysRequest = { session: string } & ({ text: string } | { key: KeyName; times?: number })
+/** GET /api/decisions: newest first. `hit`: whether the session's guess held; only where a decision card recorded one, as the rules are. */
+export type DecisionsResponse = {
+  calls: { id: string; thread: string; session: string; emoji: string; question: string; answer: string; at: string; hit?: boolean }[]
+  rules: { text: string; file?: string; uses: number }[]
+}
 export type ErrorResponse = { error: string }
 
 /** GET /api/events, one per `data:` line. A message's id is the same here and in the chat, so the page keeps one of each. Nothing is kept: after a lost connection, read the board and the open chat again. */

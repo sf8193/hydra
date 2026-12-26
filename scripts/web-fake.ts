@@ -5,7 +5,8 @@
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
 import type { FixRequest, PageEvent, PostRequest, SpawnRequest, KeysRequest, Activity } from '../shared/web-api.js'
-import { buildPage } from '../web/build.js'
+import type { FleetResponse, Turn } from '../shared/web-fleet.js'
+import { buildPage, WORKER } from '../web/build.js'
 
 /** A fresh fake hydra on `port` (0: any free one). */
 export async function startFake(port: number) {
@@ -64,6 +65,21 @@ export async function startFake(port: number) {
   const html = await buildPage()
 
   const HOUR = 3_600_000
+  const fleet = (): FleetResponse => {
+    const to = Date.now(), from = to - 5 * HOUR
+    const lane = (name: string, ...parts: [Turn | null, number][]) => {
+      let at = from
+      const segments = parts.flatMap(([state, hours]) => { const s = at; at += hours * HOUR; return state ? [{ state, from: s, to: at }] : [] })
+      return { name, sessionId: name, emoji: '🦦', thread: `web-${name}`, segments, waitedMs: segments.reduce((n, s) => n + (s.state === 'you' ? s.to - s.from : 0), 0) }
+    }
+    return {
+      from, to,
+      lanes: [lane('otter', ['working', 2], ['you', 1.5], ['working', 0.5], ['you', 1]), lane('lead', ['working', 1], ['others', 3], ['working', 1]), lane('pixel', [null, 3], ['working', 0.01], [null, 0.5], ['you', 0.01], [null, 0.5], ['working', 0.98])],
+      prs: [{ number: 212, repo: 'r', title: 'Fix the relaunch test', url: relaunch, check: 'success' }, { number: 214, repo: 'r', url: 'https://github.com/o/r/pull/214', check: 'pending' }],
+      limits: [{ label: '5-hour limit', percent: 42, resets: new Date(to + 2 * HOUR).toISOString(), at: to }, { label: 'weekly limit', percent: 81, resets: 'Oct 2, 6am', at: to }],
+      coming: [{ name: 'morning', at: to + 14 * HOUR }, { name: 'ledger-review', at: to + 90 * HOUR }],
+    }
+  }
   const stepsIn = (thread: string) => {
     const said = (texts: string[]) => texts.map((text, i) => ({ text, at: Date.now() - (texts.length - i) * HOUR / 2, ...(i === texts.length - 1 && { now: true }) }))
     if (thread === 'web-otter') return { steps: said([...Array.from({ length: 9 }, (_, i) => `Look at failed run ${i + 1}`), 'Find why the test fails', 'Give the test a fake clock', 'Run it 50 times', 'Its checks passed']), next: { text: 'Merge PR 212?', holder: 'you' } }
@@ -92,6 +108,7 @@ export async function startFake(port: number) {
         emit({ type: 'board' })
         return Response.json({})
       }
+      if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript' } })
       if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }
       if (route === 'POST /_fake/ask') {
         const id = url.searchParams.get('id')!
@@ -119,6 +136,8 @@ export async function startFake(port: number) {
       if (route === 'POST /_fake/busy') { busy = !busy; return Response.json({}) }
       if (route === 'POST /_fake/hold') { holdNext = true; return Response.json({}) }
       if (route === 'POST /_fake/let') { held?.(); held = undefined; return Response.json({}) }
+      // A board of one session.
+      if (route === 'POST /_fake/one') { sessions.splice(0, sessions.length, session('otter', '🦦', 'Fix the flaky relaunch test', 'working')); emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/board') { emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/fail') { failNext = true; return Response.json({}) }
       if (route === 'POST /_fake/lose') { loseNext = true; return Response.json({}) }
@@ -147,6 +166,16 @@ export async function startFake(port: number) {
         if (fix[1] === 'main' && main >= 0) { asked.splice(main, 1); emit({ type: 'board' }) }
         return Response.json({})
       }
+      if (route === 'GET /api/fleet') return Response.json(fleet())
+      if (route === 'GET /api/since') return Response.json({ changes: [{ name: 'otter', thread: 'web-otter', text: 'Its checks passed', at: Date.now() }, { name: 'pixel', thread: 'web-pixel', text: 'Writing the tests for the grouped view', at: Date.now() }], more: 0 })
+      if (route === 'GET /api/decisions') return Response.json({
+        calls: [
+          { id: '1', thread: 'web-pixel', session: 'pixel', emoji: '🟪', question: 'Group the board by turn or by age?', answer: 'By turn', at: new Date(Date.now() - HOUR / 3).toISOString(), hit: true },
+          { id: '2', thread: 'web-otter', session: 'otter', emoji: '🦦', question: 'Slow the test down, or give it a fake clock?', answer: 'Fake clock. A slow test only hides it, and the next busy machine fails it again.', at: new Date(Date.now() - 2 * HOUR).toISOString() },
+          { id: '3', thread: 'web-cedar', session: 'cedar', emoji: '🌲', question: 'Merge the docs with a broken link?', answer: 'No, fix it first', at: new Date(Date.now() - 30 * HOUR).toISOString(), hit: false },
+        ],
+        rules: [{ text: 'Fix the cause of a flaky test. Never slow it down.', file: 'CLAUDE.md', uses: 3 }],
+      })
       if (route === 'GET /api/ended') {
         const sessions = [{ name: 'cedar', emoji: '🌲', description: 'Refresh the setup docs', thread: 'web-cedar', endedAt: '2026-01-01T00:00:00.000Z' }]
         const q = url.searchParams.get('q')!.toLowerCase()
