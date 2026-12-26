@@ -3,11 +3,12 @@
 import { render, type ComponentChildren } from 'preact'
 import { flushSync } from 'preact/compat'
 import { useEffect, useErrorBoundary, useRef, useState } from 'preact/hooks'
-import type { EndedResponse } from '../shared/web-api.js'
+import type { QuietRequest, EndedResponse } from '../shared/web-api.js'
 import { Reply, Restart, Unsent } from './act.js'
 import { useAlerts, useAlertsFrom } from './alerts.js'
 import { useAway } from './away.js'
 import { Cards } from './cards.js'
+import { Later } from './quiet.js'
 import { Merges } from './merge.js'
 import { Held } from './held.js'
 import { Decisions } from './decisions.js'
@@ -128,9 +129,11 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const chatFor = (w: Waiting) => { const id = threadOf(w.id); return id ? () => openThread(id) : undefined }
 
   /** The buttons under a chat's question: its decision cards, and the PRs it asks to merge. */
+  const hush = (change: QuietRequest) => void hydra.call('/api/quiet', change).then(loadBoard, () => {})
   const cardsOf = (to: string, asks: string[], letters: boolean) => data && <>
     {data.cards?.[to] && <Cards asks={asks} cards={data.cards[to]} outbox={outbox} keys={letters ? to : undefined} tap={(label, act) => tap(to, label, act)} />}
     <Merges thread={to} board={data} outbox={outbox} tap={(label, act) => tap(to, label, act)} />
+    {board && <Later board={board} thread={to} set={hush} />}
   </>
   const controls = (w: Waiting) => {
     const to = threadOf(w.id), fix = restart(w)
@@ -163,7 +166,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       {live.failed && !lost && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={loadBoard}>Try again</button></p>}
       {'turn' in route ? <Turn place={place} queue={data && owed} stale={live.failed} unsent={unsent} home={() => go('/home')} open={chatFor} controls={controls} />
       : thread ? <Session place={place} thread={thread} live={live} outbox={outbox} send={(text, about) => send(thread, text, about)} retry={retry} dismiss={dismiss} panel={panel} sessions={drawer} known={found.current[thread]}
-        restart={restart} cards={asks => cardsOf(thread, asks, true)} {...draftOf(thread)} open={openRow} questions={toTurn} />
+        restart={restart} hush={hush} cards={asks => cardsOf(thread, asks, true)} {...draftOf(thread)} open={openRow} questions={toTurn} />
       : tab === 'settings' ? <Settings alerts={alerts.phone} on={!!alerts.subscribed} working={all.filter(r => r.mark === 'working').length} />
       : tab === 'fleet' ? <Fleet />
       : tab === 'decisions' ? <Decisions changed={owed.flatMap(w => w.asks).join('\n')} open={c => { found.current[c.thread] ??= { name: c.session, description: c.session }; openThread(c.thread) }} />

@@ -1,0 +1,57 @@
+import { describe, expect, test } from 'bun:test'
+import { mkdtempSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { decide } from '../app/web-alerts.js'
+import { quietRequest } from '../app/web-quiet.js'
+import { answeredLater, changeQuiet, readQuiet } from '../infra/web-quiet.js'
+import type { HomeBoard } from '../shared/home-board.js'
+import type { BoardResponse, Quiet } from '../shared/web-api.js'
+import { boardOf } from '../web/board.js'
+
+const NOW = 1_000_000, THREAD = 'web-1'
+const file = () => join(mkdtempSync(join(tmpdir(), 'quiet-')), 'web-quiet.json')
+/** A board where birch, with no row, asks each of `asks`; crashed, it is stuck. */
+const res = (asks: string[], quiet: Quiet, crashed: string[] = []): BoardResponse => ({
+  board: { sessions: [], recent: [], onYou: { needs: asks.map(text => ({ session: { sessionId: 'birch', name: 'birch', url: '' }, text, since: 0 })) } } as unknown as HomeBoard,
+  threads: { birch: THREAD }, own: [], crashed, starting: [], mainThread: 'web-main', quiet,
+}) as BoardResponse
+const later = (...asks: string[]): Quiet => ({ later: { [THREAD]: Object.fromEntries(asks.map(a => [a, NOW + 10])) }, muted: {} })
+
+describe('Later and mute', () => {
+  // Guards against a put-off question still counted, or gone from its own chat, or a changed one staying hidden.
+  test('a put-off question leaves the count, not the chat', () => {
+    const board = boardOf(res(['Merge?'], later('Merge?')))
+    expect(board.waiting).toEqual([])
+    expect(board.needsIn(THREAD).flatMap(w => w.asks)).toEqual(['Merge?'])
+    expect(boardOf(res(['Merge now?'], later('Merge?'))).waiting).toHaveLength(1)
+  })
+  // Guards against a crashed session being hidden.
+  test('a stuck session cannot be put off', () => {
+    expect(boardOf(res(['birch crashed'], later('birch crashed'), ['birch'])).waiting).toHaveLength(1)
+  })
+  // Guards against a muted session alerting, or one that waited through the mute never alerting.
+  test('mute holds the alert until its time', () => {
+    const { waiting } = boardOf(res(['Merge?'], { later: {}, muted: {} }))
+    const held = decide(waiting, {}, NOW, () => NOW + 60_000)
+    expect([held.send, held.wakeAt]).toEqual([[], NOW + 60_000])
+    expect(decide(waiting, held.told, NOW + 60_000).send).toHaveLength(1)
+  })
+  // Guards against a bad file hiding everything, past entries piling up, and writing there leaving it put off.
+  test('the file keeps only what still holds', () => {
+    const path = file()
+    writeFileSync(path, '{nonsense')
+    expect(readQuiet(path, NOW)).toEqual({ later: {}, muted: {} })
+    changeQuiet({ kind: 'later', thread: THREAD, asks: ['Merge?'], until: Date.now() + 60_000 }, undefined, path)
+    changeQuiet({ kind: 'mute', thread: 'web-2', until: null }, undefined, path)
+    changeQuiet({ kind: 'mute', thread: 'web-3', until: NOW }, thread => thread === 'web-2', path, NOW - 1)
+    answeredLater(THREAD, path)
+    expect(readQuiet(path)).toEqual({ later: {}, muted: {} })
+  })
+  // Outside input.
+  test('takes only a whole change with a sane time', () => {
+    expect(quietRequest({ kind: 'later', thread: THREAD, asks: ['a'], until: NOW + 5 }, NOW)).toBeDefined()
+    for (const bad of [null, { kind: 'mute', thread: '../x', until: null }, { kind: 'mute', thread: THREAD, until: NOW - 1 }, { kind: 'mute', thread: THREAD, until: 1e18 }, { kind: 'later', thread: THREAD, asks: [1], until: NOW }])
+      expect(quietRequest(bad, NOW)).toBeUndefined()
+  })
+})

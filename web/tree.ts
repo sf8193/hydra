@@ -9,6 +9,10 @@ export type Row = {
   /** The lines from parents: the column of each, and whether it stops here, joins here or passes by. */
   guides: { col: number; kind: 'pass' | 'tee' | 'last' }[]
   mark: Mark; status: string
+  /** Alerts off: until when, null until turned on. */
+  muted?: number | null
+  /** Its questions are put off until then. */
+  later?: number
   /** What it needs of the operator: every question in full, and the one line a row has room for. */
   asks: string[]
   /** The ones a message can answer: not its state, which goes when that clears. */

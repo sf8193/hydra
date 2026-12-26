@@ -31,6 +31,8 @@ import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { mainDownSince, restartMain, withMain } from './main-down.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { chatOf, conversationOf, withRunPosts } from './web-chat.js'
+import { answeredLater, readQuiet } from '../infra/web-quiet.js'
+import { quietRoute } from './web-quiet.js'
 import { actOn, actRequest, cardLines, openCardsByThread } from './web-act.js'
 import { mergeAsks, mergeCards, prState } from './web-merge.js'
 import { changesSince, fleetNow } from './web-fleet.js'
@@ -82,6 +84,7 @@ export const liveDeps = {
     own: ownThreads(),
     crashed: crashedSessions(),
     cards: openCardsByThread(),
+    quiet: readQuiet(),
     threads,
     mainThread: DEFAULT_SESSION_CHANNEL,
     starting: startingSessions(),
@@ -326,6 +329,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /api/fleet') return Response.json(fleetNow())
     if (route === 'GET /api/since') { const q = new URL(req.url).searchParams; return Response.json(changesSince(Number(q.get('from') || NaN))) }
     if (route === 'GET /api/ended') return Response.json(deps.ended(new URL(req.url).searchParams.get('q') ?? ''))
+    if (route === 'POST /api/quiet') return quietRoute(req, () => tell({ type: 'board' }))
     if (route === 'GET /api/decisions') return Response.json(await deps.decisions(chatIn))
     const fix = /^POST \/api\/sessions\/([^/]+)\/fix$/.exec(route)
     if (fix) {
@@ -423,6 +427,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       if (crashed !== undefined && revived && revived !== crashed && !broughtBack.has(crashed)) broughtBack.set(crashed, revived)
       if (!deps.takes(page.operator())) return { refused: UNHEARD }
       const id = page.post(thread, text, key, ids)
+      answeredLater(thread)
       // Before the next of this chat is checked, which may name it.
       done.put(`${thread} ${key}`, id)
       keys.set(id, key)

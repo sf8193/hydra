@@ -29,6 +29,12 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
   const [saved] = useState(() => savedBoard(hydra))
   const [data, setData] = useState<BoardResponse | undefined>(saved?.data)
   const board = useMemo(() => data && boardOf(data), [data])
+  // What was put off or muted comes back by the clock, which changes no board.
+  useEffect(() => {
+    if (!board?.wake) return
+    const back = setTimeout(() => void loadBoard(), Math.max(0, board.wake - nowMs()) + 1000)
+    return () => clearTimeout(back)
+  }, [board?.wake])
   const [readAt, setReadAt] = useState(saved?.at)
   const [fresh, setFresh] = useState(false)
   const [late, setLate] = useState(false)

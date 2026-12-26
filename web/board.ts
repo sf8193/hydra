@@ -7,18 +7,42 @@ import { everyRow, rows, runningIn, waiting, writtenTo, type Row } from './tree.
 export type Board = ReturnType<typeof boardOf>
 export function boardOf(res: BoardResponse) {
   const starting = new Set(res.starting), crashed = new Set(res.crashed)
-  const every = everyRow(res.board, starting), owed = waiting(res.board, starting, crashed)
+  const all = waiting(res.board, starting, crashed)
+  const later = res.quiet?.later ?? {}, muted = res.quiet?.muted ?? {}
+  /** The questions of one that are put off. A crash, a login or a dialog is never put off. */
+  const held = (w: (typeof all)[number]) => w.mark === 'you' ? w.asks.filter(a => later[res.threads?.[w.id]!]?.[a]) : []
+  const owed = all.flatMap(w => {
+    const off = held(w)
+    return !off.length ? [w] : off.length < w.asks.length ? [{ ...w, asks: w.asks.filter(a => !off.includes(a)) }] : []
+  })
+  /** When a chat's questions come back, if every one of them is put off. */
+  const laterIn = (thread: string): number | undefined => {
+    const mine = all.filter(w => res.threads[w.id] === thread && w.mark === 'you')
+    return mine.length && mine.every(w => held(w).length === w.asks.length) ? Math.min(...mine.flatMap(w => w.asks.map(a => later[thread]![a]!))) : undefined
+  }
+  const quieted = (r: Row): Row => {
+    const thread = res.threads[r.s.sessionId]
+    if (!thread) return r
+    const until = r.need ? laterIn(thread) : undefined
+    return { ...r, ...(muted[thread] !== undefined && { muted: muted[thread] }), ...(until && { later: until }) }
+  }
+  const every = everyRow(res.board, starting).map(quieted)
+  const times = [...Object.values(later).flatMap(asks => Object.values(asks)), ...Object.values(muted).filter(until => until !== null)]
   /** The session whose chat it is: a guest's row shares it, and a long-idle owner has none. Last: crashed ones come first. */
   const ownerOf = (thread: string): string | undefined => res.own.findLast(id => res.threads[id] === thread)
   const rowOf = (thread: string): Row | undefined => { const owner = ownerOf(thread); return every.find(r => r.s.sessionId === owner) }
   /** What waits on the operator in a chat: its own session's, and any guest's. */
-  const needsIn = (thread: string) => owed.filter(w => res.threads[w.id] === thread)
+  const needsIn = (thread: string) => all.filter(w => res.threads[w.id] === thread)
   return {
     /** Every session with a row, whatever is folded. */
     every,
     /** Everything that needs the operator, and of it what no row holds. */
-    waiting: owed, rowless: owed.filter(w => !w.row),
-    rows: (folded: ReadonlySet<string>) => rows(res.board, folded, starting),
+    waiting: owed, rowless: all.filter(w => !w.row),
+    rows: (folded: ReadonlySet<string>) => rows(res.board, folded, starting).map(quieted),
+    laterIn,
+    mutedIn: (thread: string): number | null | undefined => muted[thread],
+    /** When something put off or muted next comes back. */
+    wake: times.length ? Math.min(...times as number[]) : undefined,
     crashed: (id: string) => crashed.has(id),
     /** The chat of a session, when the board can name it. */
     threadOf: (id: string): string | undefined => res.threads[id],

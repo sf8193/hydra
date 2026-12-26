@@ -21,7 +21,7 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     for (let waited = 0; waited < 12_000; waited += 50) { if (await js(expression)) return; await Bun.sleep(50) }
     throw new Error(`never true: ${expression}`)
   }
-  const button = (text: string) => `[...document.querySelectorAll('button')].find(b => b.textContent.startsWith('${text}'))`
+  const button = (text: string) => `[...document.querySelectorAll('button')].find(b => b.textContent.includes('${text}'))`
   const ask = async () => {
     await fetch(`${fake.url}/_fake/card?thread=web-otter`, { method: 'POST' })
     await cdp('Page.navigate', { url: 'about:blank' })
@@ -83,4 +83,19 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     await Bun.sleep(3500)
     expect(fake.acts.map(a => a.split(' ')[1])).toEqual(['b'])
   }, 20_000)
+  // Guards against Later leaving the count as it was, or hiding the question from its chat.
+  test('Later takes a question off the count and keeps it in its chat', async () => {
+    await ask()
+    const count = `Number(/^\\((\\d+)\\)/.exec(document.title)?.[1] ?? 0)`
+    await until(`${count} > 0`)
+    const was = await js(count)
+    await js(`${button('Later')}.click()`)
+    await until(button('In 2 hours'))
+    await js(`${button('In 2 hours')}.click()`)
+    await until(button('Bring back'))
+    await until(`${count} === ${was - 1}`)
+    expect(await js(`!!${button('Wait until Monday')}`)).toBe(true)
+    await js(`${button('Bring back')}.click()`)
+    await until(`${count} === ${was}`)
+  }, 30_000)
 })
