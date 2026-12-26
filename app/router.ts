@@ -303,7 +303,11 @@ export function bindRouter(): void {
     if (isAllowed) {
       if (msg.isThread) threadRegistry.markEndSeen(registry.resolveThreadId(msg))   // the operator wrote here: a crash that ended the thread's last session is seen, no longer trouble (endIsTrouble)
       // A run in its prelude (`review +owner-prompted`) takes the operator's prose; every command still goes to its handler.
-      const takenByRun = async () => !!(await takeOperatorAnswer(registry.resolveThreadId(msg), bare, emoji => { void gateway.react(msg.channelId, msg.id, emoji).catch(() => {}) }))
+      const takenByRun = async () => {
+        const taken = await takeOperatorAnswer(registry.resolveThreadId(msg), bare, emoji => { void gateway.react(msg.channelId, msg.id, emoji).catch(() => {}) })
+        if (taken) keepCommand(msg)
+        return !!taken
+      }
       // Pane-probe intercept for non-thread messages (byte plan-mode posts to root channel)
       if (!msg.isThread) {
         const intercept = getThreadIntercept(msg.channelId)
@@ -629,6 +633,7 @@ export function bindRouter(): void {
 
         const cancelReviewMatch = msg.content.match(KILL_REVIEW_RE)
         if (cancelReviewMatch) {
+          keepCommand(msg)
           void handleCancelReviewIntercept(msg)
           return
         }
@@ -684,6 +689,7 @@ export function bindRouter(): void {
 
         const cancelDelegateMatch = msg.content.match(KILL_DELEGATE_RE)
         if (cancelDelegateMatch) {
+          keepCommand(msg)
           void gateway.react(msg.channelId, msg.id, '🛑').catch(() => {})
           const threadId = registry.resolveThreadId(msg)
           const run = getRunByThread(threadId)
@@ -694,6 +700,7 @@ export function bindRouter(): void {
 
         const cancelBuildMatch = msg.content.match(KILL_BUILD_RE)
         if (cancelBuildMatch) {
+          keepCommand(msg)
           void handleCancelBuildIntercept(msg)
           return
         }
@@ -713,6 +720,7 @@ export function bindRouter(): void {
           const threadId = registry.resolveThreadId(msg)
           const occupied = isThreadOccupied(threadId)
           if (occupied === 'spike') {
+            keepCommand(msg)
             void handleCancelSpikeIntercept(msg)
           } else if (!occupied) {
             void safeSend(msg.channelId, `No spike in progress in this thread.`, { replyTo: msg.id })

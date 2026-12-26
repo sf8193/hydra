@@ -14,6 +14,8 @@ import './arm-gate.js'
 let h: TestHarness
 let alive: ReturnType<typeof spyOn>
 const web = new WebGateway('/unused')
+type Saved = { messageIds: string[]; posts: { id: string }[]; stayInThread?: string[] }
+const saved: Saved[] = []
 const real = { page: (gateway as { page?: unknown }).page, isThreadId: gateway.isThreadId }
 beforeEach(() => {
   alive = spyOn(engines.claude, 'liveness').mockReturnValue('alive')
@@ -36,7 +38,10 @@ function onWeb(): string {
   threadToRun.set(thread, id)
   for (const session of h.run.sessionToRole.keys()) sessionToRun.set(session, id)
   web.page.setChatReader(t => liveDeps.chat(t, new Map()))
-  Object.assign(gateway, { page: web.page, isThreadId: (t: string) => web.isThreadId(t), fetchMessages: web.fetchMessages.bind(web), fetchMessagePage: web.fetchMessagePage.bind(web), fetchMessageById: web.fetchMessageById.bind(web) })
+  // Every post asks for a redraw right after its own save, so the file is read as a restart there would find it.
+  saved.length = 0
+  const redraw = () => { try { saved.push(JSON.parse(readFileSync(join(STATE_DIR, 'runs', `${h.run.id}.json`), 'utf8'))) } catch {} }
+  Object.assign(gateway, { page: { ...web.page, redraw }, isThreadId: (t: string) => web.isThreadId(t), fetchMessages: web.fetchMessages.bind(web), fetchMessagePage: web.fetchMessagePage.bind(web), fetchMessageById: web.fetchMessageById.bind(web) })
   return thread
 }
 const read = async (thread: string) => (await gateway.fetchMessages(thread, 100)).map(m => m.content.split('\n')[0]!)
@@ -50,8 +55,8 @@ describe('a review on web', () => {
     await h.advance('critic', 'Fix the retry.\nStructural: 0 · Bounded: 1', 'approve')
     expect(await read(thread)).toContain('Fix the retry.')
 
-    const file = JSON.parse(readFileSync(join(STATE_DIR, 'runs', `${h.run.id}.json`), 'utf8')) as { messageIds: string[]; posts: { id: string }[]; stayInThread?: string[] }
-    expect(file.posts.filter(p => !file.messageIds.includes(p.id))).toEqual([])
+    expect(saved.flatMap(f => f.posts.filter(p => !f.messageIds.includes(p.id)))).toEqual([])
+    const file = saved.at(-1)!
     Object.assign(h.run, { messageIds: file.messageIds, posts: file.posts, stayInThread: file.stayInThread })
 
     const closing = h.advance('owner', 'Review Summary: approved.')

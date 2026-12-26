@@ -90,12 +90,12 @@ export async function lineSend(thread: string, text: string): Promise<void> {
 }
 
 /** A line posted beside a live run that is not its own, such as a guest's spawn line: kept, never struck. */
+// To the thread's file only: saving the run here would, during a boot resume, write it before its guests are back.
 registerRunLineKeeper((thread, id, text) => {
-  const run = gateway.page && getRunByThread(thread)
-  if (run) keep(run, thread, posted(id, text))
+  if (gateway.page && getRunByThread(thread)) keepPosts(thread, [posted(id, text)])
 })
 
-/** The command that started a run is in no agent's log. */
+/** The operator's words that hydra takes for a run, its commands among them, are in no agent's log. */
 export function keepCommand(msg: InboundMessage): void {
   if (gateway.page) keepPosts(msg.channelId, [{ id: msg.id, at: msg.createdAt.toISOString(), from: { who: 'operator' }, text: msg.content }])
 }
