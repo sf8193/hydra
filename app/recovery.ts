@@ -322,6 +322,7 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
       }
     }
 
+    if (kickoffChanged || restartedFresh) delete thread.plan   // nor does its checklist carry over; its session has ended by now
     try {
       const { prompt, kickoffHash: bornUnder } = respawnPrompt()
       // A conversation restarted fresh is replaced by a new birth from the kickoff, not a resurrection told to pick up where it left off.
