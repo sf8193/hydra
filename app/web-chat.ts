@@ -53,10 +53,10 @@ export function withRunPosts(chat: ChatResponse, { posts, struck }: ReturnType<t
 }
 
 /** `records`: the thread's sessions, oldest first, and any visitor. A session whose history can't be shown says so, so it never looks like an empty chat. */
-export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat' | 'turnEndedAt'>, task?: ChatMessage, pending = new Map<string, ChatMessage>()): ChatResponse {
+export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat' | 'turnEndedAt' | 'stopError'>, task?: ChatMessage, pending = new Map<string, ChatMessage>()): ChatResponse {
   const chats: SessionChat[] = []
   let stopped: SessionChat['stopped']
-  const errors = new Map<string, NonNullable<SessionChat['stopped']>>()   // by conversation
+  const stops = new Map<string, NonNullable<SessionChat['stopped']>>()   // what each log says, by conversation
   const visiting = new Map<string, string>()   // message id to the visitor who said it
   const supplied = new Set<string>()   // ids an earlier record already holds: a fork repeats its parent's
   const notices: ChatResponse['notices'] = []
@@ -73,7 +73,7 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
       if (chat) chats.push(chat)
       // A session still running with no log yet has said nothing.
       else if (!r.visitor && (!engine.chat || r.endedAt != null || r.past)) notice(`unread-${r.sessionId}-${conversationOf(r)}`, r.startedAt, engine.chat ? `${r.past ? 'part of ' : ''}the history of ${r.tmuxName} is gone` : `the history of ${r.tmuxName} can't be shown: hydra can't read ${r.engine} chats`)
-      if (chat?.stopped) errors.set(conversationOf(r) ?? r.sessionId, chat.stopped)
+      if (chat?.stopped) stops.set(conversationOf(r) ?? r.sessionId, chat.stopped)
       // A visitor's work would read as the chat's own session's.
       // A fork repeats its parent's lines and may add to a stretch, under the same id: the longer one is kept.
       if (!r.visitor) for (const { running, ...a } of chat?.activity ?? []) if (a.to >= (activity.get(a.id)?.to ?? '')) activity.set(a.id, { ...a, ...(running && live.has(conversationOf(r) ?? r.sessionId) && { running }) })
@@ -84,13 +84,16 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
     }
     if (r.endedAt != null) notice(`end-${r.sessionId}`, r.endedAt, `${r.tmuxName} ${r.endedAs ?? 'ended'}`)
   }
-  // Only the word of a session that is in the chat now: its engine's on when the turn ended, and its log's on why. Every such
-  // record, not one a conversation: a resumed one is read under the ended record before it.
+  // Only the word of a session that is in the chat now: its engine's on when the turn ended, its engine's or its log's on why.
+  // Every such record, not one a conversation: a resumed one is read under the ended record before it.
   for (const r of records.filter(r => !r.visitor && here(r))) {
+    const engine = engineOf(r.engine)
     // Main's record is named `main`; its terminal is not.
-    const ended = engineOf(r.engine).turnEndedAt?.(r.main ? { ...r, tmuxName: mainTmux() } : r)
-    const own = errors.get(conversationOf(r) ?? r.sessionId)
-    const at = [ended === undefined ? '' : new Date(ended).toISOString(), own?.at ?? ''].sort()[1]!
+    const ms = engine.turnEndedAt?.(r.main ? { ...r, tmuxName: mainTmux() } : r)
+    const ended = ms === undefined ? '' : new Date(ms).toISOString()
+    const why = ended ? engine.stopError?.(r) : undefined
+    const own = why ? { at: ended, error: why } : stops.get(conversationOf(r) ?? r.sessionId)
+    const at = own && own.at > ended ? own.at : ended
     if (at && at >= (stopped?.at ?? '')) stopped = { at, ...(own?.error && { error: own.error, errorAt: own.at }) }
   }
   // A sent message is kept only until a log holds it.

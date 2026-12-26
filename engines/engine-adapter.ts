@@ -269,7 +269,7 @@ export type ForkPlan = NonNullable<SpawnOpts['forkFrom']>
 // ---------------------------------------------------------------------------
 
 /** What one session said and was told in its chat. `edits` and `deletes` may name an earlier session's messages. */
-export type SessionChat = { messages: ChatMessage[]; edits: { id: string; text: string }[]; deletes: string[]; activity?: Activity[]; said?: SaidProgress[]; /** The engine's own word that its last turn is over, however it ended. */ stopped?: ChatResponse['stopped'] }
+export type SessionChat = { messages: ChatMessage[]; edits: { id: string; text: string }[]; deletes: string[]; activity?: Activity[]; said?: SaidProgress[]; /** The log's own word that a turn ended with no answer, and why. */ stopped?: ChatResponse['stopped'] }
 /** What a session said, at `at` (ms), it was on, in the progress a reply or set_progress carried and hydra took. */
 export type SaidProgress = { at: number; doing: string }
 

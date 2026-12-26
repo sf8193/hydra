@@ -46,8 +46,10 @@ export type ChatResponse = {
   notices: { id: string; at: string; text: string }[]
   /** The session whose turn an Interrupt would end now. */
   working?: string
-  /** A running session's engine says its turn ended, at `at`. Absent while it works, and where the engine cannot say. */
-  /** `errorAt`: when the turn that ended on `error` did, which a later turn's end leaves behind. */
+  /**
+   * A running session's turn ended at `at`: absent while it works, and where nothing can say. `errorAt`: when the turn that ended on
+   * `error` did, which a later turn's end leaves behind.
+   */
   stopped?: { at: string; error?: StopError; errorAt?: string }
   /** Messages and notices a run's end removed: a page that was away drops what it still holds of them. */
   struck?: string[]

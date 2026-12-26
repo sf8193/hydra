@@ -12,7 +12,7 @@ import { join } from 'path'
 import { STATE_DIR } from '../infra/config.js'
 import { readRange } from '../infra/usage.js'
 import type { StopError } from '../shared/web-api.js'
-import { errorWords } from './claude-chat.js'
+import { errorWords } from '../shared/stop-error.js'
 
 export const agyStateDir = () => join(STATE_DIR, 'agy-sessions')
 export const agyStateFile = (sessionId: string): string => join(agyStateDir(), `${sessionId}.json`)

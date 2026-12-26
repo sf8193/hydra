@@ -140,3 +140,10 @@ it('a new message or an interrupt drops the error before it', () => {
   expect(read(idle(operator, 'go'), failed, idle(operator, 'try again')).stopped).toBeUndefined()
   expect(read(idle(operator, 'go'), failed, interrupted).stopped).toBeUndefined()
 })
+
+// Guards: a woken session showing the last turn's error before its first line.
+it('a wake-up drops the error before it', () => {
+  const failed = JSON.stringify({ type: 'assistant', uuid: 'e', timestamp: AT, isApiErrorMessage: true, message: { content: [{ type: 'text', text: 'API Error' }] } })
+  const woken = JSON.stringify({ type: 'user', uuid: 'w', timestamp: AT, isMeta: true, message: { content: 'A task finished.' } })
+  expect(read(idle(operator, 'go'), failed, woken).stopped).toBeUndefined()
+})

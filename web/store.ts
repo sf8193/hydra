@@ -67,7 +67,7 @@ export const isAtWork = ({ running, waits }: ReturnType<typeof atWork>): boolean
 
 /** Why the last turn ended with nothing to show, until something newer is said. */
 export function whyStopped(chat: Chat | undefined, sending: Outgoing[], name: string): string | undefined {
-  if (!chat?.stopped?.error || chat.ended || sending.length) return undefined
+  if (!chat?.stopped?.error || chat.ended || sending.some(o => o.state !== 'failed' && o.state !== 'unsure')) return undefined
   const { error, errorAt = chat.stopped.at } = chat.stopped
   const said = chat.entries.filter(e => 'from' in e)
   const newer = (e: Entry) => Date.parse(e.at) > Date.parse(errorAt)

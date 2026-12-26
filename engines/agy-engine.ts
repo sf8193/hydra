@@ -62,13 +62,7 @@ export class AgyEngine implements EngineAdapter {
 
   chat(record: Parameters<NonNullable<EngineAdapter['chat']>>[0], chatId: string) {
     const state = agyState(record.sessionId)
-    const chat = state ? readAgyChat(state.transcriptPath, state.conversationId, chatId) : null
-    // Not the transcript's word: a turn that dies on an error leaves nothing there.
-    if (!chat) return chat
-    const at = this.turnEndedAt(record)
-    if (!at) return chat
-    const error = this.stopError(record)
-    return { ...chat, stopped: { at: new Date(at).toISOString(), ...(error && { error }) } }
+    return state ? readAgyChat(state.transcriptPath, state.conversationId, chatId) : null
   }
 
   stopError(info: Pick<SessionInfo, 'sessionId'>): StopError | undefined {

@@ -2,6 +2,7 @@
 // In comes each channel delivery hydra made; out goes each reply, edit_message and delete_message that succeeded, and the last words
 // of a turn a person started: one that sent no reply is the answer (`unsent`), and more said after a reply is the `latest` status.
 
+import { errorWords } from '../shared/stop-error.js'
 import { readFileSync } from 'fs'
 import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
 import { progressField } from '../shared/text.js'
@@ -135,6 +136,8 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
     if (prompt && at) {
       if (chatId !== undefined || typed) work.start(at, chatId)
       else work.resume(at)
+      // A turn under way again, a wake-up's too: the reason the last one stopped is past.
+      if (work.here()) delete out.stopped
     } else if (chatId !== undefined) {
       // Arrived while queued: between turns it starts one; within one only a message, not a reaction or a notice, moves the work.
       if (!work.running()) work.start(at, chatId)
@@ -198,12 +201,6 @@ export function closed({ out, said, work }: Omit<Sorting, 'chat'>, latest: ChatM
   if (activity.length) out.activity = activity
   if (said.length) out.said = said
   return out
-}
-
-/** An engine's error as the chat quotes it: its first line, cut short. */
-export const errorWords = (text: string): string => {
-  const line = text.trim().split('\n')[0]!
-  return line.length > 160 ? `${line.slice(0, 159)}…` : line
 }
 
 /** Whole lines only: a half-written last line waits for the next read. Null when the file cannot be opened. */
