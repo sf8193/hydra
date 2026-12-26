@@ -44,7 +44,10 @@ function onProgressSet(info: SessionInfo, was: FeedState | undefined, items: Fee
 
 function onOperatorAnswered(ev: { sessionId: string; tmuxName: string; threadId: string; at: number; asks: string[]; since: number }): void {
   const forRefs = followersFor({ sessionId: ev.sessionId, name: ev.tmuxName })
-  const change = { ...answeredChange(ev.tmuxName, ev.asks, ev.since), ...(forRefs.length ? { for: forRefs } : {}) }
+  const info = registry.get(ev.sessionId), p = info?.progress
+  // Not before the session existed: a resume carries its predecessor's progress.
+  const askedAt = p && Math.max(p.turnSeen ?? p.at, info.createdAt)
+  const change = { ...answeredChange(ev.tmuxName, ev.asks, ev.since, askedAt), ...(forRefs.length ? { for: forRefs } : {}) }
   recordProgressChanges({ session: ev.tmuxName, sessionId: ev.sessionId, threadId: ev.threadId }, [change], ev.at)
 }
 
