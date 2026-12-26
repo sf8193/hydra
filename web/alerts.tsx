@@ -94,7 +94,7 @@ export function useAlerts(elsewhere: number) {
     () => setState(globalThis.Notification?.permission === 'denied' ? 'denied' : 'failed'))
 
   /** For the settings screen. */
-  const phone = { here: onPhone(), turnOn: key && (() => void turnOn()), turnOff: () => void subscribed?.sub.unsubscribe().then(() => { setSubscribed(undefined); setState('ask') }) }
+  const phone = { here: onPhone(), why: state && state !== 'ask' ? WORDS[state] : undefined, turnOn: key && (() => void turnOn()), turnOff: () => void subscribed?.sub.unsubscribe().then(() => { setSubscribed(undefined); setState('ask') }) }
 
   if (!state) return { subscribed, key, phone }
   if (dismissed) return { subscribed, key, phone, link: state === 'ask' && key ? <p class="none"><button class="sm mute" onClick={() => { setDismissed(false); void turnOn() }}>Turn on alerts</button></p> : undefined }

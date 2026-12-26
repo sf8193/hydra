@@ -22,9 +22,9 @@ function useSettings(hydra: Hydra) {
     try { await hydra.call(path, body); await read(); return true } catch (e) { setError((e as Error).message); return false }
   }
   const restart = async () => {
-    const was = data!.since
-    if (!await post('/api/settings/restart', {})) return
-    setRestarting(was)
+    // Before the request, which waits on the dry run: a second tap must find the button gone.
+    setRestarting(data!.since)
+    if (!await post('/api/settings/restart', {})) setRestarting(undefined)
   }
   useEffect(() => {
     if (restarting === undefined) return
@@ -80,6 +80,7 @@ function Alerts({ phone, on }: { phone: ReturnType<typeof useAlerts>['phone']; o
         {on ? <><button class="btn" onClick={() => void HOME.call('/api/push/test', {}).then(() => setSaid('Sent. If nothing arrives, look in Settings, Notifications, hydra, and check Focus.'), (e: Error) => setSaid(e.message))}>Send a test alert</button><button class="btn" onClick={phone.turnOff}>Turn off</button></>
           : <button class="btn pri" onClick={phone.turnOn}>Turn on</button>}
       </div>}
+    {phone.why && <p role="status">{phone.why}</p>}
     {said && <p role="status">{said}</p>}
   </section>
 }

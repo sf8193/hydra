@@ -39,6 +39,24 @@ describe('changing the computers', () => {
     expect(web().tailscale_devices).toEqual(['100.1.1.1'])
   })
 
+  // Guards: a computer typed with a slash that can't be removed; a comment eating the live line or being rewritten.
+  test.each([
+    ['a pasted slash', '\n[gateways.web.hydras]\nmini = "https://mini.tail1.ts.net/"\n', '\n[gateways.web.hydras]\n'],
+    ['a commented twin', '\n[gateways.web.hydras]\n# mini = "https://old.tail1.ts.net"\nmini = "https://mini.tail1.ts.net" # keep\n', '\n[gateways.web.hydras]\n# mini = "https://old.tail1.ts.net"\n# keep\n'],
+    ['last of an inline table', 'hydras = { a = "https://a.tail1.ts.net", mini = "https://mini.tail1.ts.net" }\n', 'hydras = { a = "https://a.tail1.ts.net" }\n'],
+  ])('removes with %s', (_, before, after) => {
+    writeFileSync(toml, HEAD + before)
+    expect(changeComputers(dir, env, { remove: 'https://mini.tail1.ts.net' })).toBeUndefined()
+    expect(read()).toBe(HEAD + after)
+  })
+
+  // Guards: an add tidying commas somewhere else in the file.
+  test('adds to an inline table and touches nothing else', () => {
+    writeFileSync(toml, `# shape: { a = 1, }\n${HEAD}hydras = {}\n`)
+    expect(add('mini')).toBeUndefined()
+    expect(read()).toBe(`# shape: { a = 1, }\n${HEAD}hydras = { "mini" = "https://mini.tail1.ts.net" }\n`)
+  })
+
   // Guards: a refused change still writing, and text from the request becoming TOML of its own.
   test.each([
     ['evil"\ntailscale_devices = ["6.6.6.6"]\n#', 'https://mini.tail1.ts.net'],

@@ -12,7 +12,8 @@ import { withHydraTomlLock, writeIfUnchanged } from './append.js'
 import { atomicWriteFileSync } from './atomic-write.js'
 
 const HEADER = /^[ \t]*\[gateways\.web\.hydras\][^\n]*\n?/m
-const INLINE = /^[ \t]*hydras[ \t]*=[ \t]*\{/m
+/** The opening of an inline table, and the brace that shuts an empty one. */
+const INLINE = /^([ \t]*hydras[ \t]*=[ \t]*\{)([ \t]*\}?)/m
 
 /** The file as a value, with the computers left out: two files that agree here differ in nothing but them. */
 const rest = (doc: Doc): Doc => {
@@ -30,15 +31,17 @@ function candidates(text: string, change: ComputersRequest, name: string): strin
   if ('add' in change) {
     const pair = `${JSON.stringify(name)} = ${JSON.stringify(change.add.address)}`
     if (HEADER.test(text)) return [text.replace(HEADER, h => `${h.replace(/\n?$/, '\n')}${pair}\n`)]
-    if (INLINE.test(text)) return [text.replace(INLINE, open => `${open} ${pair},`).replace(/,([ \t]*)\}/, '$1}')]
+    if (INLINE.test(text)) return [text.replace(INLINE, (_, open: string, shut: string) => shut.endsWith('}') ? `${open} ${pair} }` : `${open} ${pair},${shut}`)]
     return [`${text.replace(/\n*$/, '\n')}\n[gateways.web.hydras]\n${pair}\n`]
   }
   // The name is letters, digits, spaces and dashes, so it needs no escaping in a pattern.
-  const pair = new RegExp(`(?:"${name}"|'${name}'|${name})[ \\t]*=[ \\t]*(?:"[^"\\n]*"|'[^'\\n]*')[ \\t]*`, 'g')
+  // A pair starts a line, or follows `{` or `,`: never the middle of a comment.
+  const pair = new RegExp(`(?<=^[ \\t]*|[{,][ \\t]*)(?:"${name}"|'${name}'|${name})[ \\t]*=[ \\t]*(?:"[^"\\n]*"|'[^'\\n]*')[ \\t]*`, 'gm')
   return [...text.matchAll(pair)].flatMap(m => {
     const before = text.slice(0, m.index), after = text.slice(m.index + m[0].length)
-    // A whole line, then a pair of an inline table with the comma after it or before it.
-    return [before.replace(/[ \t]*$/, '') + after.replace(/^\n/, ''), before + after.replace(/^,[ \t]*/, ''), before.replace(/,[ \t]*$/, ' ') + after]
+    // The last of an inline table takes the comma before it; else a whole line, else the comma after.
+    return [...(/,[ \t]*$/.test(before) ? [before.replace(/,[ \t]*$/, after.startsWith(',') ? '' : ' ') + after] : []),
+      before.replace(/[ \t]*$/, '') + after.replace(/^\n/, ''), before + after.replace(/^,[ \t]*/, '')]
   })
 }
 
@@ -51,7 +54,7 @@ export function changeComputers(stateDir: string, env: LoadEnv, change: Computer
     let doc: Doc
     try { doc = Bun.TOML.parse(text) as Doc } catch (e) { return `hydra.toml isn't valid TOML (${(e as Error).message}); fix it first` }
     const had = computersIn(doc)
-    const name = 'add' in change ? change.add.name : Object.keys(had).find(n => had[n] === change.remove)
+    const name = 'add' in change ? change.add.name : Object.keys(had).find(n => URL.parse(String(had[n]))?.origin === change.remove)
     if (name === undefined) return 'there is no computer at that address'
     if (!isHydraName(name)) return 'a name is 1 to 20 letters, digits, spaces or dashes'
     if ('add' in change && Object.keys(had).some(n => n.toLowerCase() === name.toLowerCase())) return `there is already a computer called ${name}`
