@@ -170,6 +170,11 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until(`!!document.querySelector('.list')`)
     await click('button.open', 'birch crashed')
     await until(`location.hash === '#/s/web-birch' && document.querySelector('h1')?.textContent === 'session ended'`)
+    // Hydra's line about the crash is no question: held for a signal, the words must still go once the session is back.
+    await until(`document.activeElement?.className === 'msgs'`)   // where opening a chat leaves the keyboard
+    await send('go on')
+    await until(`document.querySelector('.msgs').textContent.includes('go on')`)
+    expect(fake.writtenTo.at(-1)).toEqual({ session: { crashed: 'birch' }, asks: [] })
   }, 20_000)
 
   // Guards: a row's question that cannot be read in full or answered where it is, and a restart that says nothing.

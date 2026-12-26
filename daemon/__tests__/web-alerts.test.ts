@@ -10,7 +10,7 @@ import type { BoardResponse } from '../../shared/web-api.js'
 import { encrypt, newVapidKeys } from '../../shared/web-push.js'
 import type { Waiting } from '../../web/tree.js'
 
-const waits = (...asks: string[]): Waiting => ({ id: 's1', name: 'acorn', mark: 'you', asks, work: '' })
+const waits = (...asks: string[]): Waiting => ({ id: 's1', name: 'acorn', mark: 'you', asks, answers: asks, work: '' })
 const said = (list: Waiting[], told: Told, at: number) => decide(list, told, at).send.map(a => a.body)
 
 test('encrypts the worked example of RFC 8291 to the published bytes', () => {

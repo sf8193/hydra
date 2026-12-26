@@ -1,7 +1,7 @@
 // What the page knows of a chat, and how an event or a fresh read changes it. Pure.
 
 import type { ChatMessage } from '../shared/chat-entry.js'
-import type { Act, Activity, ChatResponse, PageEvent } from '../shared/web-api.js'
+import type { Act, Activity, ChatResponse, PageEvent, WrittenTo } from '../shared/web-api.js'
 
 export type Notice = { notice: true; id: string; at: string; text: string }
 export type Entry = ChatMessage | Notice
@@ -9,7 +9,7 @@ export type Entry = ChatMessage | Notice
 export type Chat = { entries: Entry[]; /** As of the last read: no event carries it. */ activity: Activity[]; pending: PageEvent[] | null; loaded: boolean; /** No session runs here: writing brings it back. */ ended?: true }
 export type Chats = Record<string, Chat>
 /** A message this page sent. `key` goes with every try, so the server sends it once; `id` is known once it has. `failed`: hydra refused it. `unsure`: no answer came, so it may have arrived. `waiting`: hydra could not be reached, so it goes when it can be. */
-export type Outgoing = { key: string; thread: string; text: string; /** Uploads, by id. */ files?: { id: string; name: string }[]; state: 'held' | 'sending' | 'sent' | 'failed' | 'unsure' | 'waiting'; /** Something tapped, not typed: it goes to /act and is never drawn as a message. */ act?: Act; /** While held: when it goes, ms. */ goAt?: number; id?: string; error?: string; /** The session running in the chat, and the questions open under it, when it was written. */ session?: string; asks?: string[]; /** The key of the message before it under the same questions. */ after?: string; /** From the menu: never sent again by itself, since by then the chat may hold another session. */ command?: true }
+export type Outgoing = { key: string; thread: string; text: string; /** Uploads, by id. */ files?: { id: string; name: string }[]; state: 'held' | 'sending' | 'sent' | 'failed' | 'unsure' | 'waiting'; /** Something tapped, not typed: it goes to /act and is never drawn as a message. */ act?: Act; /** While held: when it goes, ms. */ goAt?: number; id?: string; error?: string; /** The session in the chat, and the questions open under it, when it was written. */ session?: WrittenTo; asks?: string[]; /** The key of the message before it under the same questions. */ after?: string; /** From the menu: never sent again by itself, since by then the chat may hold another session. */ command?: true }
 
 /** Whether a tapped act that could not be sent waits and goes later. Only an answer: anything else would act on what the operator saw long ago. */
 export const waits = (act: Act): boolean => act.kind === 'answer'

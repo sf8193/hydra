@@ -17,7 +17,8 @@ export type ChatRecord = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'en
   past?: true
 }
 
-const conversationOf = (r: ChatRecord) => r.claudeSessionId ?? r.codexThreadId
+/** The agent's own conversation a session was in, whichever engine ran it: a resumed session keeps it, under a new session id. */
+export const conversationOf = (r: Pick<ChatRecord, 'claudeSessionId' | 'codexThreadId'>) => r.claudeSessionId ?? r.codexThreadId
 
 /** A resumed session is listed again under the same conversation, which is read once. */
 const oncePerConversation = (records: readonly ChatRecord[]): ChatRecord[] =>

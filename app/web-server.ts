@@ -30,7 +30,7 @@ import { on } from '../infra/event-bus.js'
 import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { mainDownSince, restartMain, withMain } from './main-down.js'
 import { nowDate, nowMs } from '../shared/clock.js'
-import { chatOf, withRunPosts } from './web-chat.js'
+import { chatOf, conversationOf, withRunPosts } from './web-chat.js'
 import { actOn, actRequest, cardLines, openCardsByThread } from './web-act.js'
 import { mergeAsks, mergeCards, prState } from './web-merge.js'
 import { changesSince, fleetNow } from './web-fleet.js'
@@ -76,7 +76,8 @@ export const liveDeps = {
   sentFile: join(STATE_DIR, 'web-sent.json'),
   settled: () => daemonPastOrphanGrace() && !recovering(),
   conversationOf: (thread: string, session: string): string | undefined =>
-    registry.get(session)?.claudeSessionId ?? threadRegistry.get(thread)?.sessionHistory.findLast(h => h.sessionId === session)?.claudeSessionId,
+    conversationOf(registry.get(session) ?? {}) ?? conversationOf(threadRegistry.get(thread)?.sessionHistory.findLast(h => h.sessionId === session) ?? {}),
+  lastIn: (thread: string): string | undefined => threadRegistry.get(thread)?.sessionHistory.at(-1)?.sessionId,
   mainDownSince,
   board: async (): Promise<BoardResponse> => { const threads = boardThreads(); const res = withMain({
     board: withInFlight(withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS, DEFAULT_LAYOUT))),
@@ -95,7 +96,8 @@ export const liveDeps = {
       .map(s => ({ name: s.name, emoji: emojiOfName(s.name), description: s.description, thread: s.thread_id, endedAt: s.ended_at })),
   }),
   act: actOn,
-  decisions: () => decisionsOf(thread => chatOf(thread, sessionsOf(thread), resolveEngine).messages),
+  /** `chat`: the page's read of a chat, which also holds sent messages no log has yet. */
+  decisions: (chat: (thread: string) => ChatResponse) => decisionsOf(thread => chat(thread).messages),
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
   chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => {
     const read = withRunPosts(chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending), runPosts(thread))
@@ -248,8 +250,11 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   // ponytail: in memory, so a restart shows a queued one only once it is delivered.
   const posted = new Map<string, Map<string, ChatMessage>>()
   const pendingIn = (thread: string) => posted.get(thread) ?? posted.set(thread, new Map()).get(thread)!
+  /** Crashed session id → the session its first message brought back. Later messages for the crashed one go only there. */
+  const broughtBack = new Map<string, string>()
   /** The page's key for each message it sent, by the message's id. */
   const keys = new Map<string, string>()
+  /** The one way a chat is put together: for the page, a session's `fetch_messages` and Decisions. */
   const chatIn = (thread: string): ChatResponse => { const read = deps.chat(thread, pendingIn(thread)); return { ...read, messages: named(thread, read.messages) } }
   page.setChatReader(chatIn)
   const spawns = new Map<string, ReturnType<typeof deps.spawn>>()
@@ -319,7 +324,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /api/fleet') return Response.json(fleetNow())
     if (route === 'GET /api/since') { const q = new URL(req.url).searchParams; return Response.json(changesSince(Number(q.get('from') || NaN))) }
     if (route === 'GET /api/ended') return Response.json(deps.ended(new URL(req.url).searchParams.get('q') ?? ''))
-    if (route === 'GET /api/decisions') return Response.json(await deps.decisions())
+    if (route === 'GET /api/decisions') return Response.json(await deps.decisions(chatIn))
     const fix = /^POST \/api\/sessions\/([^/]+)\/fix$/.exec(route)
     if (fix) {
       const body = await fields(req, 'shown')
@@ -410,12 +415,16 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   async function deliver(thread: string, key: string, text: string, ids: readonly string[], written: Pick<PostRequest, 'session' | 'asks' | 'after'>): Promise<{ id: string } | { refused: string } | 'later'> {
     try {
       if (!deps.takes(thread, page.operator())) return { refused: unheard }
-      const stale = written.session || written.asks?.length
-        ? overtaken(await deps.board(), thread, written, deps, done.get(`${thread} ${written.after}`) !== undefined) : undefined
+      const crashed = typeof written.session === 'object' ? written.session.crashed : undefined
+      const session = crashed === undefined ? written.session : broughtBack.get(crashed) ?? written.session
+      const stale = session || written.asks?.length
+        ? overtaken(await deps.board(), thread, { ...written, session }, deps, done.get(`${thread} ${written.after}`) !== undefined) : undefined
       if (stale) return stale === 'later' ? stale : { refused: stale.why }
       if (!areWaiting(ids)) return { refused: `a file is no longer here: it was sent already, or attached over ${KEEP_DAYS} days ago` }
       const refused = await deps.revive(thread, page.operator(), text)
       if (refused !== undefined) return { refused }
+      const revived = registry.getByThread(thread)
+      if (crashed !== undefined && revived && revived !== crashed && !broughtBack.has(crashed)) broughtBack.set(crashed, revived)
       const id = page.post(thread, text, key, ids)
       // Before the next of this chat is checked, which may name it.
       done.put(`${thread} ${key}`, id)

@@ -32,15 +32,21 @@ export type Lineage = {
   conversationOf: (thread: string, session: string) => string | undefined
   /** Past the time a restart takes to bring sessions back. */
   settled: () => boolean
+  /** The last session the chat had, running or not. */
+  lastIn: (thread: string) => string | undefined
 }
 
 /** Why a message must no longer go, `later` when it can't be told yet, or nothing. `afterWent`: see PostRequest.after. */
-export function overtaken(res: BoardResponse, thread: string, { session, asks }: Pick<PostRequest, 'session' | 'asks'>, { conversationOf, settled }: Lineage, afterWent = false): { why: string } | 'later' | undefined {
+export function overtaken(res: BoardResponse, thread: string, { session, asks }: Pick<PostRequest, 'session' | 'asks'>, { conversationOf, settled, lastIn }: Lineage, afterWent = false): { why: string } | 'later' | undefined {
   const { board, threads, crashed, starting } = res
-  if (session) {
-    const running = runningIn(res, thread)
-    const was = conversationOf(thread, session)
-    if (!running.some(id => id === session || (was !== undefined && conversationOf(thread, id) === was))) {
+  const running = runningIn(res, thread)
+  const to = typeof session === 'object' ? session.crashed : session
+  if (to) {
+    const was = conversationOf(thread, to)
+    const same = (id: string | undefined) => id !== undefined && (id === to || (was !== undefined && conversationOf(thread, id) === was))
+    // Still down with nobody after it: this message is what brings it back. Not told from the board, which drops a crash once it is seen.
+    const revives = typeof session === 'object' && !running.length && same(lastIn(thread))
+    if (!revives && !running.some(same)) {
       // A resumed session names its conversation only once it connects.
       const coming = running.some(id => starting.includes(id) && conversationOf(thread, id) === undefined)
       return coming || (!running.length && !settled()) ? 'later' : { why: 'the session it was written to has ended' }
