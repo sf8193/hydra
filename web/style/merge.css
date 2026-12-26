@@ -1,2 +1,8 @@
 /* A PR to merge, inside its question. */
-.merge p{margin:4px 0;overflow-wrap:anywhere}.merge .about{white-space:pre-line}
+.merge p,.merge .about{margin:4px 0;overflow-wrap:anywhere}
+/* The words on Merge say what it does ("into another branch", "anyway"), so it is never cut to share its line. */
+.pin .merge .acts{flex-wrap:wrap}.pin .merge .acts .btn{flex:1 0 auto;max-width:100%}
+/* A heading in a PR's text stays under the question over it, and every line is as tall as the next, so a fold cuts between two. */
+.merge .about :is(h3,h4,h5){font-family:inherit;font-size:inherit;line-height:inherit}.merge .about code{line-height:1}
+.warn{display:flex;gap:8px;margin:6px 0;color:var(--status-stuck);font-size:calc(var(--text-size)*.934);line-height:1.4;font-weight:calc((var(--weight-regular) + var(--weight-strong))/2);overflow-wrap:anywhere}
+.warn .dot{margin-top:calc((1.4em - 11px)/2)}.warn a{color:inherit}

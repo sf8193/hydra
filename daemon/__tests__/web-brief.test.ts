@@ -1,6 +1,8 @@
 // Hands-free: what is read aloud, and that a spoken answer reaches only the question it was read.
 import { expect, test } from 'bun:test'
-import { answerBrief, aloud, briefOf, type BriefDeps } from '../../app/web-brief.js'
+import { answerBrief, aloud, briefOf, replyBrief, tellBrief, type BriefDeps } from '../../app/web-brief.js'
+import { isTypedCommand } from '../../app/typed-commands.js'
+import type { ChatMessage } from '../../shared/chat-entry.js'
 import type { BoardResponse, PostRequest } from '../../shared/web-api.js'
 
 const thread = 'web-1'
@@ -11,11 +13,13 @@ const board = (...asks: string[]): BoardResponse => ({
 
 function setup(res: BoardResponse) {
   const sent: PostRequest[] = []
-  const state = { res }
+  const state = { res, chat: [] as ChatMessage[], working: undefined as string | undefined }
   const deps: BriefDeps = {
     board: async () => state.res, isThreadId: id => id.startsWith('web-'),
     went: (_t, key) => sent.some(m => m.key === key),
     send: async (_t, m) => { sent.push(m); return { id: '1' } },
+    running: () => [{ name: 'main', thread: 'web-main' }, { name: 'otter', thread }],
+    chat: () => state.chat, working: async () => state.working,
   }
   return { sent, state, deps, question: briefOf(res, 'k1').question! }
 }
@@ -94,11 +98,69 @@ test('a question too long to read in full is not answered by voice', () => {
 
 // Guards: a merge answered by voice.
 test('a chat with a merge to do is read as on screen, with no question to answer', () => {
-  const res = { ...board('Merge it?'), merges: [{ thread, need: 'n', url: 'u' }] }
+  const res = { ...board('Merge it?'), merges: [{ thread, need: 'n', url: 'u', words: 'Merge it?' }] }
   expect(briefOf(res)).toEqual({ say: 'One needs you. Answer on screen: otter, a merge.' })
 })
 
 // Guards: speech that changes what is asked, or reads an address out letter by letter.
 test('links, commit ids and markdown are not read aloud', () => {
   expect(aloud('Ship **[the fix](https://x.test/1)** at `4c274d06` if x > 5? See https://x.test/2')).toBe('Ship the fix at a commit if x > 5? See a link')
+})
+
+// Guards: words reaching a session nobody named, or run as a hydra command, or sent twice by a repeat.
+test('told by name, once, behind the voice note, never as a command', async () => {
+  const { sent, deps } = setup(board())
+  for (const name of ['otte', '', undefined]) expect((await tellBrief({ name, text: 'hi', key: 'a' }, deps)).say).toStartWith('Not sent.')
+  expect(sent).toHaveLength(0)
+  const first = await tellBrief({ name: ' Otter. ', text: 'restart', key: 'a' }, deps)
+  expect(first.say).toBe('Sent to otter.')
+  expect(await tellBrief({ name: 'otter', text: 'restart', key: 'a' }, deps)).toEqual(first)
+  expect(sent).toHaveLength(1)
+  expect(sent[0]!.session).toBe('s1')
+  expect(sent[0]!.text).toContain('ask before you merge')
+  expect(isTypedCommand(sent[0]!.text, { liveThread: false })).toBe(false)
+})
+
+// Guards: a message wiping a question, or standing in for a tap on a merge.
+test('nothing is told over an open question, a put off one, or a merge', async () => {
+  const off: BoardResponse = { ...board('Ship it?'), quiet: { later: { [thread]: { 'Ship it?': 9e15 } }, muted: {} } }
+  const followed = board()
+  followed.board.onYou!.needs.push({ text: 'Ship it?', since: 1, session: { sessionId: 'p1', name: 'wolf', url: '' }, chip: { name: 'otter' } })
+  const deep = board()
+  deep.board.onYou!.needs.push({ text: 'Mine', since: 1, session: { sessionId: 'p1', name: 'wolf', url: '' }, chip: { name: 'sage' }, folded: [{ text: 'Ship it?', since: 1, session: { sessionId: 's1', name: 'otter', url: '' } }] })
+  const card = { ...board(), cards: { [thread]: [{ id: 'c', question: 'Ship it?', options: [] }] } }
+  const merge = { ...board(), merges: [{ thread, need: 'n', url: 'u', words: 'Merge it?' }] }
+  for (const [res, why] of [[board('Ship it?'), 'What needs me'], [off, 'What needs me'], [followed, 'What needs me'], [deep, 'What needs me'], [card, 'What needs me'], [merge, 'on screen']] as const) {
+    const { sent, deps } = setup(res)
+    expect((await tellBrief({ name: 'otter', text: 'yes', key: 'a' }, deps)).say).toContain(why)
+    expect(sent).toHaveLength(0)
+  }
+})
+
+// Guards: an old reply, or older work's, heard as the answer to what was just asked.
+test('the reply read is the newest finished one, and says when the session is still working', async () => {
+  const { state, deps } = setup(board())
+  const said = (at: string, text: string, more: Partial<ChatMessage> = {}): ChatMessage => ({ id: at, at, text, from: { who: 'session' }, files: [], ...more })
+  const after = '2026-01-01T00:00:02.000Z'
+  state.chat = [said('2026-01-01T00:00:01.000Z', 'Old news.'), said('2026-01-01T00:00:03.000Z', 'idle', { latest: true })]
+  expect(await replyBrief('otter', null, deps)).toBe('otter said: Old news.')
+  expect(await replyBrief('otter', after, deps)).toBe('No reply yet.')
+  state.working = 's1'
+  state.chat.push(said('2026-01-01T00:00:04.000Z', `Done. ${'More words here. '.repeat(60)}`))
+  const read = await replyBrief('otter', after, deps)
+  expect(read).toStartWith('otter is still working. Its last message: Done.')
+  expect(read).toEndWith("here. There's more on screen.")
+  expect(read.length).toBeLessThanOrEqual(600)
+})
+
+// Guards: the loop reading one question twice, or saying nothing waits when something does.
+test('the next read skips what was heard, and says what is left', () => {
+  const res = board('Ship it?')
+  res.board.onYou!.needs.push({ text: 'Tea?', since: 2, session: { sessionId: 's2', name: 'wolf', url: '' } })
+  res.threads.s2 = 'web-2'
+  res.own.push('s2')
+  const one = briefOf(res, 'k'), two = briefOf(res, 'k', one.heard)
+  expect(two.say).toBe('Next. wolf asks: Tea?')
+  expect(briefOf(res, 'k', two.heard)).toEqual({ say: 'That was the last one. 2 still wait on screen.' })
+  expect(briefOf(board(), 'k', two.heard)).toEqual({ say: 'That was the last one.' })
 })

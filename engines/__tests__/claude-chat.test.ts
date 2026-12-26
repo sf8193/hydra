@@ -67,7 +67,7 @@ describe('claude chat', () => {
     const say = (uuid: string, text: string, stop_reason = 'end_turn') => JSON.stringify({ type: 'assistant', uuid, timestamp: AT, message: { stop_reason, content: [{ type: 'text', text }] } })
     const stop = JSON.stringify({ type: 'user', message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } })
     expect(read(idle(operator, 'q'), say('n', 'let me look', 'tool_use'), say('a', 'the answer'), say('b', 'afterthought')).messages.slice(1))
-      .toEqual([{ id: 'a', at: AT, from: { who: 'session' }, text: 'the answer', files: [], unsent: true }])
+      .toEqual([{ id: 'a', at: AT, from: { who: 'session' }, text: 'the answer', files: [], unsent: true, cut: 'b' }])
     expect(read(idle(operator, 'q'), stop, say('d', 'later turn')).messages).toHaveLength(1)
     expect(read(idle('message_id="2" user="bob" user_id="88"', 'q'), say('e', 'to a person')).messages).toHaveLength(2)
     expect(read(idle('message_id="" user="otter" user_id="session"', 'q'), say('f', 'to a session')).messages).toHaveLength(1)

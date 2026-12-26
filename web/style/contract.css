@@ -6,7 +6,7 @@
 /* @required --surface-page color: The main area behind rows, chat and panels, and the open tab. */
 /* @required --surface-frame color: The sidebar and the tab strip. */
 /* @required --text color: Names, titles and messages. */
-/* @required --status-needs-you color: The block that must catch your eye: Home cell, question card, count, and inside the needs-you mark and Fleet bar. Pick something bright. */
+/* @required --status-needs-you color: The block that must catch your eye: Home cell, count, the ring round "pick" on a choice, and inside the needs-you mark and Fleet bar. Pick something bright. */
 /* @required --status-stuck color: The "stuck" mark, and the tint behind a stuck cell. */
 /* @required --status-working color: The "working" mark and Fleet bar. */
 /* @required --status-waiting color: The "waiting on someone else" mark and Fleet bar. */
@@ -33,9 +33,9 @@ color-scheme:light dark;
 /* @optional --border-control color: Edges of text boxes and buttons, and the lines from parent to child. */
 --border-control:color-mix(in oklab,var(--text) 54%,var(--surface-page));
 
-/* @optional --status-needs-you-edge color: The thin edge of that mark and bar, and the "new since you left" line. */
+/* @optional --status-needs-you-edge color: The thin edge of that mark and bar, a question card's edge and its "Needs your call", and the "new since you left" line. */
 --status-needs-you-edge:light-dark(color-mix(in oklab,var(--status-needs-you) 60%,var(--text)),var(--status-needs-you));
-/* @optional --status-needs-you-text color: Words and mark on the block, and the main button on a question card (its words take the block colour). */
+/* @optional --status-needs-you-text color: Words and mark on the block. */
 --status-needs-you-text:light-dark(var(--text),var(--surface-page));
 /* @optional --status-stuck-fill color: The block behind a stuck session's cell. */
 --status-stuck-fill:color-mix(in oklab,var(--status-stuck) 30%,var(--surface-page));
@@ -69,6 +69,8 @@ color-scheme:light dark;
 
 /* @optional --font-text font: Everything except the terminal. The app must already ship the font. */
 --font-text:system-ui,sans-serif;
+/* @optional --font-display font: The chat's title, headings in replies, and the question on a card. */
+--font-display:var(--font-text);
 /* @optional --font-mono font: The terminal. */
 --font-mono:ui-monospace,monospace;
 /* @optional --text-size length 14px 16px: Body size. Every other size is a fixed share of it. */
@@ -77,9 +79,9 @@ color-scheme:light dark;
 --weight-regular:400;
 /* @optional --weight-strong number 600 800: Titles, and the name of any session that needs you. */
 --weight-strong:700;
-/* @optional --radius length 0px 12px: Corner size. Cards use 1.5 times it, small parts less. */
+/* @optional --radius length 0px 12px: Corner size. Cards and the message box use up to twice it, small parts less. */
 --radius:8px;
-/* @optional --shadow-raised shadow: Under menus. */
+/* @optional --shadow-raised shadow: Under menus, question cards and the message box. */
 --shadow-raised:0 6px 20px light-dark(color-mix(in oklab,var(--text) 18%,transparent),color-mix(in oklab,var(--surface-frame) 80%,transparent));
 }
 /* Solid again for someone who asks for less see-through or more contrast, and where a browser has no blur. */

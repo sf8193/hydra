@@ -4,6 +4,10 @@ import type { ComponentChildren } from 'preact'
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { Restart, type Fix } from './act.js'
 
+/** What a question's card is, over its words. */
+const CALLED = { you: 'Needs your call', stuck: 'Stuck', later: 'Put off' }
+export const Eyebrow = ({ mark }: { mark: keyof typeof CALLED }) => <span class="eyebrow">{CALLED[mark]}</span>
+
 /** On a phone each question folds to two lines (layout.css). Its caller keys it by the questions, so new ones start folded. */
 export function Question({ asks, stuck, later, fix, children }: { /** Every question here is put off. */ later?: boolean; children?: ComponentChildren; asks: string[]; stuck: boolean; /** Main's: every other session is restarted from Home, or by writing to it. */ fix: Fix | undefined }) {
   const [full, setFull] = useState(false)
@@ -12,14 +16,22 @@ export function Question({ asks, stuck, later, fix, children }: { /** Every ques
   const box = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     if (full) return
-    const measure = () => setLong([...box.current!.querySelectorAll('h2, p')].some(h => h.scrollHeight > h.clientHeight + 1))
+    const measure = () => setLong([...box.current!.querySelectorAll('h2, p, .about')].some(h => h.scrollHeight > h.clientHeight + 1))
     measure()
     const resized = new ResizeObserver(measure)
     resized.observe(box.current!)
     return () => resized.disconnect()
   }, [full])
-  return <section ref={box} class={`ask pin${long ? ' long' : ''}${full ? ' full' : ''}`} data-s={stuck ? 'stuck' : later ? 'later' : 'you'} aria-label={later ? 'Put off' : 'Needs you'}>
-    <div>{asks.map(a => <h2>{a}</h2>)}</div>
+  const mark = stuck ? 'stuck' : later ? 'later' : 'you'
+  // With a phone's keyboard up this is one line: a tap on it puts the keyboard away and opens the whole. Its answers are hidden until then,
+  // so the same tap cannot choose one.
+  const openUp = () => {
+    if (full || !document.documentElement.hasAttribute('data-keyboard')) return
+    ;(document.activeElement as HTMLElement).blur()
+    setFull(true)
+  }
+  return <section ref={box} class={`ask pin${long ? ' long' : ''}${full ? ' full' : ''}`} data-s={mark} aria-label={CALLED[mark]} onClick={openUp}>
+    <div><Eyebrow mark={mark} />{asks.map(a => <h2>{a}</h2>)}</div>
     {fix && <Restart fix={fix} />}
     {children}
     <div class="acts"><button class="btn unfold" aria-expanded={full} onClick={() => setFull(!full)}>{full ? 'Show less' : 'Read and answer'}</button></div>

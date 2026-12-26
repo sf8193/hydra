@@ -9,5 +9,6 @@
 .app .large .prev,.app .large .next{position:absolute;top:calc(50% - 22px);min-width:44px;font-size:24px}.app .large .prev{left:calc(8px + env(safe-area-inset-left,0px))}.app .large .next{right:calc(8px + env(safe-area-inset-right,0px))}
 .held{margin:0;padding-block:0 8px}
 .app .held button{width:44px;height:44px;flex:none}.app .held .btn{width:auto;margin:0}
-.chat.dropping{position:relative}
-.chat.dropping::after{content:"Drop to attach";position:absolute;inset:4px;border:2px dashed var(--focus);border-radius:var(--radius);z-index:2;display:grid;place-items:center;pointer-events:none;background:color-mix(in oklab,var(--surface-page) 92%,transparent);font-weight:var(--weight-strong)}
+.dropping{position:relative}
+.dropping::after{content:"Drop to attach";position:absolute;inset:4px;border:2px dashed var(--focus);border-radius:var(--radius);z-index:2;display:grid;place-items:center;pointer-events:none;background:color-mix(in oklab,var(--surface-page) 92%,transparent);font-weight:var(--weight-strong)}
+.home>.go>.clip{margin-bottom:14px}.home>.held{padding-inline:0}

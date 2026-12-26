@@ -157,7 +157,8 @@ test('a board change makes the server look for something to alert, with no page 
   const before = reads
   await web.publishHomeTab()
   await Bun.sleep(20)
-  expect(reads).toBe(before + 1)
+  // Once for alerts, and once to note the merges asked (app/web-merge-heads.ts).
+  expect(reads).toBe(before + 2)
 })
 
 // Guards: another website reading or writing through the operator's phone, a listed page getting a device in that is not on the list, and a page

@@ -14,7 +14,7 @@ import type {
   ContextUsage, RecoveryPlan, RecoverySource, Turn,
 } from './engine-adapter.js'
 import { withoutIntents } from './engine-adapter.js'
-import type { StopError } from '../shared/web-api.js'
+import type { ChatResponse, StopError } from '../shared/web-api.js'
 import type { BlockingState } from './engine-adapter.js'
 import type { SessionLiveness } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
@@ -27,8 +27,8 @@ import { AGY_API_KEY_NAME, claudeConfigDir, contextWindowOf, formatNotification 
 import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform } from '../shared/session-instructions.js'
 import { withRaisedFdLimit } from '../shared/spawn-env.js'
 import { AGY_CONFIG, copyClaudeMcpServers, hooksConfigIn, linkClaudeCustomizations, mcpConfigIn, registerHydraHooks, registerHydraTools } from './agy-config.js'
-import { AGY_HELIUM } from '../shared/engines/agy.js'
-import { agyContextTokens, agyError, agyState, agyStateDir, agyStateFile, agyTurn } from './agy-session.js'
+import { AGY_HELIUM, AGY_HELIUM_BY_KEY } from '../shared/engines/agy.js'
+import { agyContextTokens, agyError, agyOtherModel, agyState, agyStateDir, agyStateFile, agyTurn } from './agy-session.js'
 import { readAgyChat } from './agy-chat.js'
 import { nowMs } from '../shared/clock.js'
 
@@ -40,7 +40,7 @@ const READY_WAIT_MS = 60_000
 
 /** agy's model flags for hydra's id. With an API key agy does not know `gemini-helium-high`, and starts another model without a word. */
 const modelFlags = (model: string, apiKeyMode: boolean): string[] =>
-  apiKeyMode && model === AGY_HELIUM ? [`--model ${shq('gemini-api://gemini-helium')}`, '--effort high'] : [`--model ${shq(model)}`]
+  apiKeyMode && model === AGY_HELIUM ? [`--model ${shq(AGY_HELIUM_BY_KEY)}`, '--effort high'] : [`--model ${shq(model)}`]
 
 /** The `--settings` JSON for one launch (never saved by agy): the folder is trusted, so agy does not stop to ask, and a key file means API-key mode. */
 export function agySettings(cwd: string, apiKeyMode: boolean): string {
@@ -65,6 +65,10 @@ export class AgyEngine implements EngineAdapter {
     return state ? readAgyChat(state.transcriptPath, state.conversationId, chatId) : null
   }
 
+  otherModel(record: { sessionId: string; model?: string }): ChatResponse['otherModel'] {
+    return agyOtherModel(record.model, agyState(record.sessionId)?.model)
+  }
+
   stopError(info: Pick<SessionInfo, 'sessionId'>): StopError | undefined {
     const at = this.turnEndedAt(info)
     if (!at) return undefined
@@ -73,8 +77,7 @@ export class AgyEngine implements EngineAdapter {
   }
 
   turnEndedAt(info: Pick<SessionInfo, 'sessionId'>): number | undefined {
-    if (agyState(info.sessionId)?.live !== 'idle') return undefined
-    try { return statSync(agyStateFile(info.sessionId)).mtimeMs } catch { return undefined }
+    return agyState(info.sessionId)?.endedAt
   }
 
   async launch(input: LaunchInput): Promise<LaunchResult> {
@@ -190,7 +193,8 @@ export class AgyEngine implements EngineAdapter {
   interrupt(info: SessionInfo): Promise<void> { return this.claude.interrupt(info) }
 
   // agy's own record (agy-session.ts): the turn is over when agy has stopped with nothing running and its transcript ends in an answer to a message from at or
-  // after sinceMs; that answer's text is what the reply guard relays. `live` is agy's hook's word: working from a model call until a stop.
+  // after sinceMs; that answer's text is what the reply guard relays. `live` is agy's hook's word, working from a model call until a stop, or idle once
+  // Escape has ended the turn (agy-session.ts).
   turn(info: SessionInfo, sinceMs: number): Turn {
     const { complete, text } = agyTurn(info.sessionId, sinceMs)
     const state = agyState(info.sessionId)

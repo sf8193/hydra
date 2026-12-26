@@ -1,5 +1,6 @@
 // Files in a chat: the ones a message carries, and the ones waiting to go with the next.
 
+import { touch } from './keyboard.js'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { UploadResponse } from '../shared/web-api.js'
@@ -127,6 +128,21 @@ export function useHeld(thread: string) {
   }
 }
 
+/** A file dropped anywhere on what this is spread on is added, and `over` while one is held there. */
+export function useDrop(add: (files: Iterable<File>) => void) {
+  const [over, setOver] = useState(false)
+  /** Files, and not over a session's answer box, which takes none. */
+  const takes = (e: DragEvent) => dragsFiles(e) && !(e.target as Element).closest?.('.peek')
+  return {
+    over,
+    on: {
+      onDragOver: (e: DragEvent) => setOver(takes(e)),
+      onDragLeave: (e: DragEvent) => { if (!(e.currentTarget as Node).contains(e.relatedTarget as Node | null)) setOver(false) },
+      onDrop: (e: DragEvent) => { setOver(false); if (takes(e)) add(e.dataTransfer!.files) },
+    },
+  }
+}
+
 export function HeldFiles({ held, drop }: { held: Held[]; drop: (h: Held) => void }) {
   return held.length ? <div class="files held">{held.map(h => <div key={h.key} class="file">
     {h.preview && <img draggable={false} src={h.preview} alt="" />}
@@ -144,12 +160,20 @@ const IPHONE = 'image/jpeg,image/png,image/gif,image/webp,video/mp4,video/quickt
 const accept = globalThis.CSS?.supports('-webkit-touch-callout', 'none') ? IPHONE : undefined
 
 export function Attach({ add }: { add: (files: Iterable<File>) => void }) {
-  return <label class="clip"><input type="file" multiple accept={accept} aria-label="Attach files" onChange={e => { add([...e.currentTarget.files ?? []]); e.currentTarget.value = '' }} />
+  // A phone's keyboard steps between fields with its arrows: the hidden file field is left out of them, and the paperclip itself takes the
+  // Tab key in its place.
+  const finger = touch()
+  return <label class="clip" tabIndex={finger ? 0 : undefined} onKeyDown={e => { if (finger && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.currentTarget.querySelector('input')!.click() } }}><input type="file" multiple accept={accept} aria-label="Attach files" tabIndex={finger ? -1 : undefined} onChange={e => { add([...e.currentTarget.files ?? []]); e.currentTarget.value = '' }} />
+    {finger && <span class="vh">Attach files</span>}
     <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3.5v11M3.5 9h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg></label>
 }
 
 /** Copied cells and text come styled, and with a picture of themselves: then the words are what was meant. A copied file comes with its name as plain text. */
-export const pasted = (data: DataTransfer | null): File[] => data?.getData('text/plain') && data.getData('text/html') ? [] : [...data?.files ?? []]
+export function takePasted(e: ClipboardEvent, add: (files: Iterable<File>) => void) {
+  const data = e.clipboardData
+  const files = data?.getData('text/plain') && data.getData('text/html') ? [] : [...data?.files ?? []]
+  if (files.length) { e.preventDefault(); add(files) }
+}
 export const dragsFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
 // A file dropped beside a chat would replace the page with itself.
 for (const type of ['dragover', 'drop'] as const) globalThis.document?.addEventListener(type, e => { if (dragsFiles(e)) e.preventDefault() })

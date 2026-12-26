@@ -10,7 +10,8 @@ describeBrowser('the page in a browser: phone', (h) => {
     try {
       await fresh('#/s/web-pixel')
       await until(`!!document.querySelector('.send textarea')`)
-      expect(await js(`!!document.querySelector('.send button')`)).toBe(false)
+      // Pressed with nothing to send, it leaves the box its focus.
+      expect(await js(`(() => { const t = document.querySelector('.send textarea'), b = document.querySelector('.send .btn'); t.focus(); const kept = !b.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); b.click(); return [b.ariaDisabled, kept] })()`)).toEqual(['true', true])
       const before = h.fake.keys.length
       await type('.send textarea', 'one')
       const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }
@@ -19,7 +20,7 @@ describeBrowser('the page in a browser: phone', (h) => {
       await cdp('Input.insertText', { text: 'two' })
       await until(`document.querySelector('.send textarea').value === 'one\\ntwo'`)
       expect(h.fake.keys.length).toBe(before)
-      await click('.send button', 'Send')
+      await click('.send .btn', 'Send')
       await until(`[...document.querySelectorAll('.m.mine')].at(-1)?.textContent.includes('two') && document.querySelector('.send textarea').value === ''`)
       expect(h.fake.keys.length).toBe(before + 1)
       await js(`location.hash = '#/home'`)
@@ -27,6 +28,37 @@ describeBrowser('the page in a browser: phone', (h) => {
       await type('.home .box', 'count the geese')
       await click('.home .go button', 'Start')
       await until(`location.hash.startsWith('#/s/')`)
+    } finally {
+      await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    }
+  }, 20_000)
+
+  // Guards: the message box stuck in its tall shape, a target too small for a finger, and a phone's header that says its state by colour alone.
+  test('gives the words the whole box from the second line on, and back, with the header still naming the state', async () => {
+    await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
+    try {
+      await fresh('#/s/web-otter')
+      await until(`!!document.querySelector('.send textarea') && !!document.querySelector('.bar .now-at')`)
+      const tall = () => js(`(() => { const [t, plus, send] = ['textarea', '.clip', '.btn'].map(s => document.querySelector('.send ' + s).getBoundingClientRect()); return [t.bottom <= plus.top, t.left < plus.right, t.right > send.left] })()`)
+      expect(await tall()).toEqual([false, false, false])
+      await type('.send textarea', 'one\ntwo')
+      expect(await tall()).toEqual([true, true, true])
+      // 21px from the middle of each, straight up, is still the button.
+      expect(await js(`['.clip', '.btn'].map(s => { const b = document.querySelector('.send ' + s), r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2 - 21)) })`)).toEqual([true, true])
+      await type('.send textarea', 'one')
+      expect(await tall()).toEqual([false, false, false])
+      // Which one depends on the specs before this.
+      // The same words at a new width.
+      await type('.send textarea', 'a line that fits a wide box and not a narrow one')
+      expect(await tall()).toEqual([true, true, true])
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 780, height: 390, deviceScaleFactor: 1, mobile: true })
+      await until(`!document.querySelector('.send').hasAttribute('data-tall')`)
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
+      await until(`document.querySelector('.send').hasAttribute('data-tall')`)
+      expect(await js(`document.querySelector('.bar .now-at .dot').checkVisibility() && document.querySelector('.bar .now-at .dot').offsetWidth > 8`)).toBe(true)
+      expect(await js(`document.querySelector('.bar .now-at').innerText`)).toMatch(/^(Needs you|Working)$/)
     } finally {
       await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })

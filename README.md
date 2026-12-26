@@ -185,7 +185,7 @@ On an iPhone (iOS 18.4 or later), add the web app to the Home Screen and tap **T
 
 ### Hands-free
 
-An iPhone Shortcut run by Siri can read what needs you and send what you say back. It uses the phone access above: `GET /api/brief` answers `{ say, question }`, and `POST /api/brief/answer` with that `question` and your words as `text` answers `{ say }`. It sends only while that question still waits; stuck sessions, long questions and merges a session declares are answered on screen. Anyone who can run the Shortcut can answer, so turn Siri off on the locked phone if that matters.
+An iPhone Shortcut run by Siri can read what needs you and send what you say back. It uses the phone access above: `GET /api/brief` answers `{ say, question }`, and `POST /api/brief/answer` with that `question` and your words as `text` answers `{ say }`. It sends only while that question still waits; stuck sessions, long questions and merges a session declares are answered on screen. It can also tell a running session something by name (`POST /api/brief/tell` with `name`, `text` and a `key`, answering `{ say, after }`) and read its newest reply (`GET /api/brief/reply?name=…&after=…`). Nothing is told over an open question, and the session is told the words were said by voice. `GET /api/brief?heard=…`, with the `heard` of the last answer, goes on to the next question. Anyone who can run the Shortcut can answer, tell and listen, so turn Siri off on the locked phone if that matters.
 
 ### Web app settings
 

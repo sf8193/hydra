@@ -1,11 +1,13 @@
 import { spawn } from 'child_process'
-import { existsSync } from 'fs'
+import { randomUUID } from 'crypto'
+import { existsSync, readFileSync, rmSync } from 'fs'
 import { SESSION_IDENTITY_VARS, scrubbedSpawnEnv } from '../shared/spawn-env.js'
 import type { HostTaskAnswer } from '../shared/host-protocol.js'
 import { CLAUDE_CONFIG } from './config.js'
 import { claudeSignIn, signInEnv } from './claude-signin.js'
+import { transcriptPathFor } from './usage.js'
 
-// The one-shot read-only fork behind ask_predecessor. Only the host runs it (check-owners: host tasks).
+// One-shot forks: the read-only one behind ask_predecessor, run by the host (check-owners: host tasks), and the cut behind "Fork from here".
 
 // Read-only by construction, not by instruction: only the read tools exist, in plan mode.
 // No MCP servers (plugins' included), so the fork can't register with Hydra; no session
@@ -72,4 +74,49 @@ export async function runFork(args: string[], cwd: string, timeoutMs: number): P
       else resolve({ ok: true, text: answer })
     })
   })
+}
+
+/** A long conversation is sent whole once. */
+const CUT_TIMEOUT_MS = 180_000
+
+/** The one run that writes a shorter conversation: no tools, hooks or MCP servers, so it does nothing and registers as nothing. */
+const cutArgv = (from: string, at: string, id: string, model?: string): string[] => [
+  '--resume', from, '--fork-session', '--session-id', id,
+  // Claude honours this only with -p, and ignores it in silence without.
+  '--resume-session-at', at,
+  '--strict-mcp-config', '--tools', '', '--settings', '{"disableAllHooks":true}',
+  ...(model ? ['--model', model] : []),
+  '-p', '--', 'Reply with just OK.',
+]
+
+/** Removes a cut conversation nothing came of. */
+export function dropCut(id: string): void {
+  const path = transcriptPathFor(id)
+  if (path) rmSync(path, { force: true })
+}
+
+/**
+ * A new conversation holding `from` up to the line `at`, and nothing after. The flag can change with a Claude update without a word,
+ * so the new log is read back: it must have that line and none that came after it in the old.
+ */
+export async function cutConversation(from: string, at: string, cwd: string, model?: string): Promise<{ id: string; /** When that line was written. */ at: string } | { error: string }> {
+  const source = transcriptPathFor(from)
+  if (!source) return { error: 'its history is gone' }
+  const read = () => readFileSync(source, 'utf8').split('\n')
+  const uuidOf = (line: string): string | undefined => {
+    try { const l = JSON.parse(line) as { type?: string; uuid?: string }; return l.type === 'user' || l.type === 'assistant' ? l.uuid : undefined } catch { return undefined }
+  }
+  const before = read(), cut = before.findIndex(l => uuidOf(l) === at)
+  if (cut < 0) return { error: 'that point is not in its history' }
+  const when = (JSON.parse(before[cut]!) as { timestamp: string }).timestamp
+  const id = randomUUID()
+  const ran = await runFork(cutArgv(from, at, id, model), cwd, CUT_TIMEOUT_MS)
+  const path = transcriptPathFor(id)
+  const made = ran.ok && path ? readFileSync(path, 'utf8') : ''
+  const has = new Set(made.split('\n').map(uuidOf))
+  // Read again: the source may have written a turn while the run was out.
+  const later = read().slice(cut + 1).map(uuidOf).filter(uuid => uuid !== undefined)
+  if (has.has(at) && !later.some(uuid => has.has(uuid))) return { id, at: when }
+  dropCut(id)
+  return { error: ran.ok ? 'Claude did not cut the history there' : ran.reason }
 }

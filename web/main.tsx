@@ -8,7 +8,7 @@ import { Reply, Restart, Unsent } from './act.js'
 import { useAlerts, useAlertsFrom } from './alerts.js'
 import { useAway } from './away.js'
 import { Cards } from './cards.js'
-import { Later } from './quiet.js'
+import { Later, morning } from './quiet.js'
 import { Merges } from './merge.js'
 import { Held } from './held.js'
 import { Decisions } from './decisions.js'
@@ -24,7 +24,7 @@ import { Home } from './home.js'
 import { watchKeyboard } from './keyboard.js'
 import { forget, keepThePage } from './offline.js'
 import { useOutbox, useStart } from './outbox.js'
-import { Session, usePanel, usePanelChoice } from './session.js'
+import { Session, sessionActions, usePanel, usePanelChoice } from './session.js'
 import { Fleet } from './fleet.js'
 import { tabIcon } from './tab-icon.js'
 import { useRestarts } from './restarts.js'
@@ -101,10 +101,12 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   /** The ended sessions opened from a search, by thread: no board row says who they were. */
   const found = useRef<Record<string, { name: string; description: string }>>({})
   const panel = usePanel(thread, panelChoice)
+  /** Settings' Restart was pressed, or chosen in ⌘K: it asks once more. */
+  const [restartAsked, setRestartAsked] = useState(false)
 
   const startNow = useStart(hydra)
-  const start = async (topic: string) => {
-    const got = await startNow(topic)
+  const start = async (topic: string, files?: string[]) => {
+    const got = await startNow(topic, files)
     if ('error' in got) return got.error
     loadBoard()
     go(chatScreen(got.thread))
@@ -162,12 +164,27 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const nameOf = (id: string) => board?.nameOf(id) ?? found.current[id]?.name ?? 'a session'
   const unsent = <Unsent outbox={outbox.all} retry={outbox.retry} dismiss={outbox.dismiss} nameOf={nameOf} />
 
+  const openTab = (id: string) => { if (id === tab) drawer.hide(); go(`/${id}`) }
   if (!shown) return null
+  const here = thread ? sessionActions(thread, live, panel, (text, about) => send(thread, text, about), hush) : undefined
+  const who = thread ? nameOf(thread) : ''
+  const command = here?.command
+  const actions = [
+    ...(command ? [{ name: `Hand off ${who}`, go: () => command('handoff') }] : []),
+    ...(command && here.mute.until === undefined ? [{ name: `Mute ${who} until tomorrow`, go: () => here.mute.set(morning()) }, { name: `Mute ${who}`, go: () => here.mute.set(null) }] : []),
+    // Wherever the header offers Turn on: an ended chat can still be muted.
+    ...(here && here.mute.until !== undefined ? [{ name: `Unmute ${who}`, go: () => here.mute.set(undefined) }] : []),
+    { name: 'Fleet', go: () => openTab('fleet') },
+    { name: 'Decisions', go: () => openTab('decisions') },
+    { name: 'Settings', go: () => openTab('settings') },
+    { name: 'Restart hydra', go: () => { setRestartAsked(true); openTab('settings') } },
+    { name: 'New session', go: newTask },
+  ]
   return <div class={[thread || 'turn' in route ? 'app insession' : 'app', drawer.open ? 'sessions-open' : ''].join(' ').trim()} onTouchStart={drawer.onTouchStart}>
     {/* Picking the hydra already shown changes no screen, which is what shuts the panel. Opening the list of them picks none. */}
     <Sidebar hydras={<div onClick={e => { if ((e.target as Element).closest('[aria-pressed]')) drawer.hide() }}>{choice}</div>} rows={board?.starredFirst(stars, folded) ?? []} star={rowStar} folded={folded} fold={fold} slim={slim && !panel.covers} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : board?.rowOf(thread)?.s.sessionId}
       main={!!main} openMain={() => openThread(main!)} open={openRow}
-      views={{ current: tab, asks, open: id => { if (id === tab) drawer.hide(); go(`/${id}`) } }} newTask={newTask} nav={drawer.nav} />
+      views={{ current: tab, asks, open: openTab }} newTask={newTask} nav={drawer.nav} />
     {drawer.open && <button class="scrim" aria-label="Close sessions" onClick={drawer.hide} />}
     <main class="main" inert={drawer.open}>
       <Tabs current={tab} asks={asks} open={id => go(`/${id}`)} />
@@ -177,13 +194,13 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       {'turn' in route ? <Turn place={place} queue={data && owed} stale={live.failed} unsent={unsent} home={() => go('/home')} open={chatFor} controls={controls} />
       : thread ? <Session place={place} thread={thread} live={live} outbox={outbox} send={(text, about) => send(thread, text, about)} panel={panel} sessions={drawer} known={found.current[thread]}
         restart={restart} hush={hush} star={star(thread)} cards={asks => cardsOf(thread, asks, true)} {...draftOf(thread)} open={openRow} questions={toTurn} />
-      : tab === 'settings' ? <Settings alerts={alerts.phone} on={!!alerts.subscribed} working={all.filter(r => r.mark === 'working').length} />
+      : tab === 'settings' ? <Settings alerts={alerts.phone} on={!!alerts.subscribed} working={all.filter(r => r.mark === 'working').length} asked={restartAsked} setAsked={setRestartAsked} />
       : tab === 'fleet' ? <Fleet />
       : tab === 'decisions' ? <Decisions changed={owed.flatMap(w => w.asks).join('\n')} open={c => { found.current[c.thread] ??= { name: c.session, description: c.session }; openThread(c.thread) }} />
       : <Home away={away} alerts={{ ...alerts, line: <>{alerts.line}{otherKey}</> }} unsent={unsent} rows={tree} every={all} rowless={board?.rowless ?? []} waiting={owed} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start}
         openThread={chatFor} controls={controls} search={searchEnded} openEnded={openEnded} />}
     </main>
-    <Finder every={all} rowless={board?.rowless ?? []} search={searchEnded} current={thread} threadOf={threadOf} openThread={openThread} openEnded={openEnded} />
+    <Finder every={all} rowless={board?.rowless ?? []} search={searchEnded} current={thread} threadOf={threadOf} openThread={openThread} openEnded={openEnded} actions={actions} />
   </div>
 }
 

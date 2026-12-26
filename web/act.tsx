@@ -14,9 +14,15 @@ export function Restart({ fix }: { fix: Fix }) {
   </div>
 }
 
-/** Beside a box once there is something to send. Pressing it leaves the box its focus, so a phone's keyboard stays up. */
-export function Go({ label, ready, run, busy = false }: { label: string; ready: boolean; run: () => void; busy?: boolean }) {
-  return ready ? <button class="btn pri" disabled={busy} onMouseDown={e => e.preventDefault()} onClick={run}>{label}</button> : null
+/**
+ * Beside a box once there is something to send. Pressing it leaves the box its focus, so a phone's keyboard stays up:
+ * never `disabled`, since a press on a disabled button takes the focus and runs nothing.
+ */
+export function Go({ label, ready, run, busy = false, arrow }: { label: string; ready: boolean; run: () => void; busy?: boolean; /** Drawn as an arrow, which keeps its place while there is nothing to send. */ arrow?: true }) {
+  const off = busy || !ready
+  return ready || arrow ? <button class="btn pri" title={arrow && label} aria-disabled={off} onMouseDown={e => e.preventDefault()} onClick={() => { if (!off) run() }}>{arrow
+    ? <><span class="vh">{label}</span><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 14.5v-11M4.5 8L9 3.5 13.5 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg></>
+    : label}</button> : null
 }
 
 /** A box that writes to the session's chat. The draft is the chat's own, so it is the same there. */

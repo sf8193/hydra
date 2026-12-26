@@ -40,6 +40,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
     message({ who: 'other', name: 'lead' }, 'The relaunch test fails every few runs. Find out why.'),
     message({ who: 'session' }, 'The test read the **real clock**. It now passes `50/50` runs.\n\n| Run | Result |\n|---|---|\n| before | 4 fail |\n| after | 0 fail |\n\n- review found nothing\n- [PR 212](https://example.com/pr/212)'),
     message({ who: 'operator' }, 'Nice. Is it safe to merge?'),
+    { ...message({ who: 'session' }, 'Yes, merge it.'), cut: 'line-4' },
     ...Array.from({ length: 14 }, (_, i) => message({ who: 'session' }, `Progress note ${i + 1}: checked another path, nothing new.`)),
   ]]])
 
@@ -51,6 +52,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const started = new Map<string, string>()
   /** Every message that arrived, by chat. */
   const posts: { thread: string; text: string }[] = []
+  /** The message of every fork asked for. */
+  const forks: string[] = []
   /** Every subscription taken for alerts. */
   const subscribed: PushRequest[] = []
   let broken = false
@@ -72,6 +75,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   /** Every keys request taken, in order, and the most that were out at once. */
   const typedKeys: ({ thread: string } & KeysRequest)[] = []
   let typing = 0, mostTyping = 0, unsure = false
+  let turnOver = false
   const sessionOf = new Map<string, string>()
   const work = new Map<string, Activity[]>()
   /** Every restart asked for. */
@@ -84,7 +88,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const acts: string[] = []
   /** What POST /api/quiet put off; mute is not faked. */
   const later: Record<string, Record<string, number>> = {}
-  let mergeAsked = false
+  let mergeAsked = false, githubDown = false, pushed = false
   let asks = 0
 
   const HOUR = 3_600_000
@@ -202,9 +206,13 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         emit({ type: 'board' })
         return Response.json({})
       }
+      // `POST /_fake/github-down` turns GitHub's answering off, or back on.
+      if (route === 'POST /_fake/github-down') { githubDown = !githubDown; return Response.json({}) }
+      // `POST /_fake/push` puts commits on that PR after it was asked about.
+      if (route === 'POST /_fake/push') { pushed = true; return Response.json({}) }
       // `POST /_fake/merge` puts a PR to merge on otter.
       if (route === 'POST /_fake/merge') { mergeAsked = true; emit({ type: 'board' }); return Response.json({}) }
-      if (/^\/api\/chats\/web-otter\/merge$/.test(url.pathname)) return Response.json({ merges: [{ need: 'otter', url: relaunch, repo: 'o/r', number: 212, title: 'Fix the relaunch test', sha: 'a'.repeat(40), base: 'sf/first-part', mainBranch: 'main', state: 'OPEN', draft: false, conflict: false, failed: false, open: 2, additions: 41, deletions: 12, files: 3, about: 'The test waited on a real clock. It now waits on the fake one.\nNo change to what the app does.', checks: [{ name: 'unit tests', state: 'passed' }, { name: 'typecheck', state: 'passed' }, { name: 'browser', state: 'running' }] }] })
+      if (/^\/api\/chats\/web-otter\/merge$/.test(url.pathname)) return Response.json({ merges: [githubDown ? { need: 'otter', url: relaunch, error: 'GitHub answered 502' } : { ...(pushed && { asked: 'b'.repeat(40) }), at: Date.now() - 4 * 60_000, need: 'otter', url: relaunch, repo: 'o/r', number: 212, title: 'Fix the relaunch test', sha: 'a'.repeat(40), base: 'sf/first-part', mainBranch: 'main', state: 'OPEN', draft: false, conflict: false, failed: false, open: 2, additions: 41, deletions: 12, files: 3, about: '## Why\nThe test waited on a **real** clock. It now waits on `fakeClock`.\n\n- No change to what the app does\n- [The CI run](https://example.com/run) that failed\n\n![shot](https://example.com/x.png) <img src=x>', checks: [{ name: 'unit tests', state: 'passed' }, { name: 'typecheck', state: 'passed' }, { name: 'browser', state: 'running' }] }] })
       const tapped = /^\/api\/chats\/([^/]+)\/act$/.exec(url.pathname)
       if (tapped) {
         const { key, act } = await req.json() as { key: string; act: { choice: string } }
@@ -268,7 +276,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         return new Response(new ReadableStream<string>({ start(c) { stream = c; streams.add(c); c.enqueue(': connected\n\n') }, cancel() { streams.delete(stream) } }), { headers: { 'content-type': 'text/event-stream' } })
       }
       if (route === 'POST /api/sessions') {
-        const { topic, key } = await req.json() as SpawnRequest
+        const { topic, key, files = [] } = await req.json() as SpawnRequest
         keys.push(key)
         const before = started.get(key)
         if (before) return Response.json({ threadId: before })
@@ -277,6 +285,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         sessions.push(s)
         threads.set(s.sessionId, `web-${s.name}`)
         started.set(key, `web-${s.name}`)
+        if (files.length) say(`web-${s.name}`, { ...message({ who: 'operator' }, topic), files: files.map(id => uploads.get(id)!.name) })
         emit({ type: 'board' })
         if (loseNext) { loseNext = false; return new Response('gateway timeout', { status: 504 }) }
         return Response.json({ threadId: `web-${s.name}` })
@@ -292,6 +301,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         typedKeys.push({ thread: keysAt[1]!, ...body })
         return Response.json({})
       }
+      if (route === 'POST /_fake/turnover') { turnOver = !turnOver; return Response.json({}) }
       if (route === 'POST /_fake/unsure') { unsure = true; return Response.json({}) }
       if (/^\/api\/chats\/[^/]+\/interrupt$/.test(url.pathname)) return Response.json({})
       const panel = /^\/api\/chats\/([^/]+)\/(panel|screen)$/.exec(url.pathname)
@@ -327,9 +337,10 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         const data = path === 'gone.png' ? undefined : [...uploads.values()].find(u => u.name === path)?.data ?? Bun.file(new URL('../web/icon.png', import.meta.url))
         return data ? new Response(data) : new Response('no such file', { status: 404 })
       }
+      if (req.method === 'POST' && url.pathname.endsWith('/fork')) { forks.push((await req.json() as { message: string }).message); await Bun.sleep(400); return Response.json({ threadId: 'web-pixel' }) }
       const chat = /^\/api\/chats\/([^/]+)(\/messages)?$/.exec(url.pathname)
       if (chat && !chat[2]) reads.push(url.pathname)
-      if (chat && !chat[2]) return Response.json({ activity: work.get(chat[1]!) ?? [], ...(chat[1] === 'web-pixel' && { working: 'pixel' }), messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] })
+      if (chat && !chat[2]) return Response.json({ activity: work.get(chat[1]!) ?? [], ...(chat[1] === 'web-pixel' && !turnOver && { working: 'pixel' }), messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] })
       if (chat) {
         const { key, text, files = [], session, asks } = await req.json() as PostRequest
         writtenTo.push({ session, asks })
@@ -360,7 +371,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       return res
     },
   })
-  return { acts, posts, writtenTo, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
+  return { forks, acts, posts, writtenTo, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
 }
 
 if (import.meta.main) console.log(`fake hydra on ${(await startFake(Number(process.env.FAKE_PORT ?? 7641))).url}`)

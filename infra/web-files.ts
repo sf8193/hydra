@@ -2,7 +2,7 @@
 // The page is served this copy and a session is given a copy of it, so what a path a session named holds later changes nothing, and a
 // session held to its own folder can put nothing here.
 
-import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
+import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
 import { randomUUID } from 'crypto'
 import { basename, join } from 'path'
 import { nowMs } from '../shared/clock.js'
@@ -44,13 +44,22 @@ export function saveWaiting(name: string, data: Uint8Array): string {
 }
 export const areWaiting = (ids: readonly string[]): boolean => new Set(ids).size === ids.length && ids.every(id => ID.test(id) && existsSync(join(WAITING, id)))
 
+/** The one file in a waiting upload's folder. */
+const waitingName = (id: string): string => readdirSync(join(WAITING, id))[0]!
+
+/** What waits under these ids (`areWaiting`), in their order. */
+export const waitingFiles = (ids: readonly string[]): { name: string; data: Uint8Array }[] => ids.map(id => {
+  const name = waitingName(id)
+  return { name, data: readFileSync(join(WAITING, id, name)) }
+})
+
 /** The waiting files become the message's. */
 export function attach(thread: string, message: string, ids: readonly string[]): void {
   const dir = ids.length ? folder(thread, message) : undefined
   if (!dir) return
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   for (const [i, id] of ids.entries()) {
-    const name = readdirSync(join(WAITING, id))[0]!
+    const name = waitingName(id)
     renameSync(join(WAITING, id, name), join(dir, `${i}-${name}`))
     rmSync(join(WAITING, id), { recursive: true })
   }

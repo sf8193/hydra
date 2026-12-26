@@ -4,18 +4,22 @@ import { Fragment, type ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { Go, wordsFor } from './act.js'
-import { useSuggest } from './suggest.js'
-import { Attach, dragsFiles, Files, HeldFiles, pasted, useHeld } from './files.js'
+import { Quick, useSuggest } from './suggest.js'
+import { Attach, Files, HeldFiles, takePasted, useDrop, useHeld } from './files.js'
 import { elsewhere, NO_REFS, type ChatRefs } from './chatrefs.js'
 import { Copy } from './copy.js'
+import { ForkHere } from './fork.js'
+import { chatScreen, useHydra } from './hydra.js'
+import { touch } from './keyboard.js'
 import { markdown } from './markdown.js'
 import { useNewLine } from './seen.js'
 import { atWork, isAtWork, timeline, unshown, whyStopped, type Chat, type Entry, type Outgoing } from './store.js'
 import { Work } from './work.js'
 
-/** On a phone Return is a new line and the button sends: iOS holds Shift by itself where a sentence starts, so Return would do either. */
-const touch = () => matchMedia('(pointer: coarse)').matches
-
+/** How far a finger goes down the messages before the keyboard closes. Past AT_END_PX, so a reader on the way up is not sent back to the end. */
+const DRAG_PX = 56
+/** What a tap on has its own use for, so the keyboard stays. */
+const TAPPABLE = 'a, button, summary, img, video, input, label'
 /** How far from the end still counts as reading the end. */
 export const AT_END_PX = 40
 /** How lately a message must have been sent to fade in: one read after a time away, or after the connection dropped, is older. */
@@ -30,20 +34,22 @@ function Text({ text, refs = NO_REFS }: { text: string; refs?: ChatRefs }) {
 const gist = (text: string) => text.trim().split('\n')[0]!.replace(/[*_`#>]/g, '')
 
 /** When a message was sent, with the day where that is not today. */
-function When({ at }: { at: string }) {
+function When({ at, children }: { at: string; children?: ComponentChildren }) {
   const sent = new Date(at), today = sent.toDateString() === nowDate().toDateString()
-  return <time class="when sm mute" dateTime={at}>{sent.toLocaleString([], { hour: 'numeric', minute: '2-digit', ...(!today && { month: 'short', day: 'numeric' }) })}</time>
+  return <span class="when sm mute"><time dateTime={at}>{sent.toLocaleString([], { hour: 'numeric', minute: '2-digit', ...(!today && { month: 'short', day: 'numeric' }) })}</time>{children}</span>
 }
 
 /** `toggled`: opening a folded one changes where the end of the chat is. `fresh`: it has just come, so it fades in. */
 function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry; toggled: () => void; refs: ChatRefs; fresh: boolean }) {
   /** A phone has no hover: a tap shows when it was sent. */
   const [timed, setTimed] = useState(false)
+  const hydra = useHydra()
   const box = useRef<HTMLDivElement>(null)
   // The last message's would open below the end of the chat.
   useLayoutEffect(() => { if (timed && touch()) box.current!.querySelector('.when')!.scrollIntoView({ block: 'nearest' }) }, [timed])
   const came = fresh ? ' fresh' : ''
-  if ('notice' in e) return <div class={`m quiet${came}`}><Text text={e.text} refs={refs} /></div>
+  if ('notice' in e && e.fork) return <div class={`m quiet${came}`}>Forked from <a href={hydra.hash(chatScreen(e.fork.thread))}>{e.fork.name}</a>, after {new Date(e.fork.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div>
+  if ('notice' in e) return <div class={`m quiet${e.card ? ' closed' : ''}${came}`}><Text text={e.text} refs={refs} /></div>
   // The words a session leaves after its reply are a footnote: one line until asked for. One never sent is the answer, and stays open.
   if (e.latest && !e.unsent) return <details class={`m quiet folded${came}`} onToggle={toggled}>
     <summary><span class="mute">Status</span> <span class="gist">{gist(e.text)}</span></summary>
@@ -59,14 +65,14 @@ function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry
     {e.text && <Copy text={e.text} />}
     <When at={e.at} />
   </details>
-  return <div ref={box} class={`${who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm'}${came}${timed ? ' timed' : ''}`} onClick={() => setTimed(was => !was)}>
+  return <div ref={box} class={`${who === 'operator' ? 'm mine' : who === 'other' ? 'm peer' : 'm session'}${came}${timed ? ' timed' : ''}`} onClick={() => setTimed(was => !was)}>
     <span class="vh">{who === 'operator' ? 'You: ' : who === 'session' ? 'Session: ' : ''}</span>
     {e.from.who === 'other' && <div class="mute sm">from {e.from.name}</div>}
     {e.text && <Text text={e.text} refs={refs} />}
     <Files thread={thread} message={e} />
     {e.edited && <div class="mute sm">edited</div>}
     {who !== 'operator' && e.text && <Copy text={e.text} />}
-    <When at={e.at} />
+    <When at={e.at}>{who === 'session' && e.cut && <ForkHere thread={thread} message={e.id} />}</When>
   </div>
 }
 
@@ -96,7 +102,8 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
   const { running, waits } = atWork(chat, sending)
   const why = live ? whyStopped(chat, sending, name) : undefined
   // A page that may be behind says nothing of what runs now.
-  const working = live && isAtWork({ running, waits })
+  // Whoever can be interrupted is at work, by the same read: the row never offers Interrupt alone.
+  const working = live && (!!chat?.working || isAtWork({ running, waits }))
   const onIt = `${name} is on it`
   const doing = running?.now ? `${name}: ${running.now}` : onIt
   // What arrives just now, after the chat is drawn, fades in: not what it was opened with, nor what was sent while the reader was away.
@@ -176,14 +183,26 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
 
   // The box grows with what is typed, smoothly where motion is wanted: from the height it had to the height its words need.
   const box = useRef<HTMLTextAreaElement>(null)
-  useLayoutEffect(() => {
+  const fit = () => {
     const el = box.current!, was = el.style.height
     el.style.height = 'auto'
+    // Judged beside the buttons each time: judged at the full width it could go back and forth between the two.
+    const shape = el.parentElement!
+    shape.toggleAttribute('data-tall', false)
+    shape.toggleAttribute('data-tall', el.scrollHeight > el.clientHeight + 1)
     const to = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`
     el.style.height = was
     void el.offsetHeight
     el.style.height = to
-  }, [draft, solo])
+  }
+  useLayoutEffect(fit, [draft])
+  // A new width wraps the same words anew: a phone turned, a panel opened. It can still be told of one as the chat goes, with no box left.
+  useEffect(() => {
+    let width = 0
+    const resized = new ResizeObserver(([e]) => { if (box.current && e!.contentRect.width !== width) { width = e!.contentRect.width; fit() } })
+    resized.observe(box.current!.parentElement!)
+    return () => resized.disconnect()
+  }, [])
 
   // What floats over the foot of the chat: the log ends above it. A reader at the end stays there as either changes size: the box growing,
   // a phone's keyboard shrinking the log, a scrollbar appearing.
@@ -203,8 +222,31 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
     return () => grown.disconnect()
   }, [])
 
+  // A tap on the messages, or a finger drawn down them, puts a phone's keyboard away. Where the finger landed while the box was being
+  // written in; null otherwise, so nothing here happens on a desk.
+  const finger = useRef<{ x: number; y: number } | null>(null)
+  const selected = () => !getSelection()?.isCollapsed
+  const putAway = {
+    // A mouse beside a touch screen is not held to where a finger once landed.
+    onPointerDown: (e: PointerEvent) => { if (e.pointerType === 'mouse') finger.current = null },
+    onTouchStart: (e: TouchEvent) => { finger.current = document.activeElement === box.current ? { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY } : null },
+    onTouchMove: (e: TouchEvent) => {
+      const from = finger.current, to = e.touches[0]!
+      if (from && to.clientY - from.y > DRAG_PX && to.clientY - from.y > Math.abs(to.clientX - from.x) && !selected()) box.current!.blur()
+    },
+    // Ahead of the browser's own move of the focus, which would close the keyboard on a link too.
+    onMouseDown: (e: MouseEvent) => { if (finger.current && (e.target as Element).closest(TAPPABLE)) e.preventDefault() },
+    onClickCapture: (e: MouseEvent) => {
+      if (!finger.current || (e.target as Element).closest(TAPPABLE) || selected()) return
+      finger.current = null
+      box.current!.blur()
+      // The tap has done its one thing: it does not also open the message's time.
+      e.stopPropagation()
+    },
+  }
+
   const { held, unready, add, drop, clear } = useHeld(thread)
-  const [dropping, setDropping] = useState(false)
+  const dropped = useDrop(add)
   const submit = () => {
     if (unready || (!draft.trim() && !held.length)) return
     toEnd()
@@ -213,10 +255,8 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
     clear()
   }
 
-  return <div class={`chat${solo ? ' solo' : ''}${dropping ? ' dropping' : ''}`}
-    onDragOver={e => setDropping(dragsFiles(e))} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false) }}
-    onDrop={e => { setDropping(false); if (dragsFiles(e)) add(e.dataTransfer!.files) }}>
-    <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0}
+  return <div class={`chat${solo ? ' solo' : ''}${dropped.over ? ' dropping' : ''}`} {...dropped.on}>
+    <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0} {...putAway}
       // A picture's width is known only once it loads, and what stood beside it can then move below.
       onLoadCapture={follow}
       // A fold that opens smoothly has its height only now.
@@ -240,6 +280,7 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
           : <div class="mute sm">{wordsFor(o)}{o.state === 'waiting' && o.error && <> <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></>}</div>}
       </div>)}
       {why && <div class="m quiet" role="status">{why}</div>}
+      {live && !chat?.ended && chat?.otherModel && <div class="m quiet" role="status">{name}: asked for {chat.otherModel.asked}, running {chat.otherModel.running}</div>}
     </div>
     <div class="dock" ref={dock}>
     {(behind || away) && <button class="btn newer" onClick={() => { toEnd(); focus() }}>{behind ? 'New message' : 'Latest'} ↓</button>}
@@ -256,11 +297,13 @@ export function ChatView({ live, interrupt, refs = NO_REFS, solo, covered, name,
     {suggest.list}
     <div class="send">
       <Attach add={add} />
-      <textarea ref={box} rows={1} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
+      <Quick draft={draft} setDraft={setDraft} box={box} />
+      <textarea ref={box} rows={1} enterkeyhint="enter" autocapitalize="sentences" onFocus={fit} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
         onInput={e => setDraft(e.currentTarget.value)}
-        onPaste={e => { const files = pasted(e.clipboardData); if (files.length) { e.preventDefault(); add(files) } }}
+        onPaste={e => takePasted(e, add)}
+        // On a phone Return is a new line and the button sends: iOS holds Shift by itself where a sentence starts, so Return would do either.
         onKeyDown={e => { if (!suggest.key(e) && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch()) { e.preventDefault(); submit() } }} />
-      <Go label="Send" ready={!!draft.trim() || held.length > 0} busy={unready} run={submit} />
+      <Go arrow label="Send" ready={!!draft.trim() || held.length > 0} busy={unready} run={submit} />
     </div>
     </div>
   </div>

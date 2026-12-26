@@ -63,8 +63,13 @@ export function withInFlight(board: HomeBoard): HomeBoard {
 /** The sessions a message in their chat reaches: a guest, or a session with no thread of its own, writes into another's. */
 export const ownThreads = (): string[] => [
   ...crashedSessions(),
-  ...[...registry.values()].filter(s => registry.getByThread(s.threadId) === s.sessionId && routeThreadId(s) === s.threadId).map(s => s.sessionId),
+  ...ownRunning().map(s => s.sessionId),
 ]
+
+const ownRunning = () => [...registry.values()].filter(s => registry.getByThread(s.threadId) === s.sessionId && routeThreadId(s) === s.threadId)
+
+/** Who can be told something or asked by name: main, and the running sessions whose chat is their own. */
+export const runningChats = () => [{ name: 'main', thread: DEFAULT_SESSION_CHANNEL }, ...ownRunning().map(s => ({ name: s.tmuxName, thread: s.threadId }))]
 
 /** The crashed sessions Home still asks about, the only ones with no row that can be restarted. */
 export const crashedSessions = (): string[] => threadRegistry.unseenCrashes().map(c => c.last.sessionId)
@@ -118,11 +123,14 @@ export function sessionsOf(thread: string): ChatRecord[] {
   return [...own, ...main.map(r => ({ ...r, visitor: true as const })), ...others]
 }
 
+/** The id of that message, by which its files are kept too. */
+export const taskId = (sessionId: string): string => `task-${sessionId}`
+
 /** What the thread's first session was asked to do, as a message from whoever asked. A specialist's kickoff is nobody's words. */
 export function taskOf(thread: string): ChatMessage | undefined {
   const meta = threadRegistry.get(thread)
   const first = meta?.sessionHistory[0]
   if (!first?.initiator || first.kickoffHash !== undefined || (first.originType !== 'spawn' && first.originType !== 'fork')) return undefined
   const from: ChatMessage['from'] = operatorIds().includes(first.initiator) ? { who: 'operator' } : { who: 'other', name: first.initiator }
-  return { id: `task-${first.sessionId}`, at: new Date(first.startedAt).toISOString(), from, text: meta!.topic, files: [] }
+  return { id: taskId(first.sessionId), at: new Date(first.startedAt).toISOString(), from, text: meta!.topic, files: [] }
 }

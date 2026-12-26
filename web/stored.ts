@@ -6,7 +6,7 @@ import { COPIES } from '../shared/web-hydras.js'
 /** A name in the browser's storage: a hydra's own (hydra.ts) or the device's. Never a bare string, which could mix up two hydras. */
 export type Key = string & { readonly key: unique symbol }
 /** The same whichever hydra is shown. */
-export const deviceKey = (name: 'panel' | 'panel.width' | 'alerts.no') => `hydra.${name}` as Key
+export const deviceKey = (name: 'panel' | 'panel.width' | 'alerts.no' | 'look') => `hydra.${name}` as Key
 
 /** Storage that is full or blocked, or holds something else, costs only the memory of it. */
 export function recall<T>(key: Key, store: () => Storage): T | null {

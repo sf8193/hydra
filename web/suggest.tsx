@@ -45,3 +45,17 @@ export function useSuggest(draft: string, setDraft: (text: string) => void, name
   </div>
   return { key, list }
 }
+
+/** `/` and `@` a tap away while writing on a phone (chat.css). A command must start the message, so `/` is there only while it is empty. */
+export function Quick({ draft, setDraft, box }: { draft: string; setDraft: (text: string) => void; box: { current: HTMLTextAreaElement | null } }) {
+  const put = (mark: '/' | '@') => {
+    const el = box.current!
+    const gap = mark === '@' && /\S$/.test(el.value.slice(0, el.selectionStart)) ? ' ' : ''
+    el.setRangeText(gap + mark, el.selectionStart, el.selectionEnd, 'end')
+    setDraft(el.value)
+  }
+  const key = (mark: '/' | '@', label: string) => <button type="button" class="qk" aria-label={label}
+    // Not to take the focus, or the keyboard would close.
+    onMouseDown={e => e.preventDefault()} onClick={() => put(mark)}>{mark}</button>
+  return <span class="quick">{!draft && key('/', 'Commands')}{key('@', 'Name a session')}</span>
+}
