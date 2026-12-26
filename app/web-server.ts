@@ -30,7 +30,7 @@ import { mainDownSince, restartMain, withMain } from './main-down.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
 import { actOn, actRequest, cardLines, cardsByThread } from './web-act.js'
-import { mergeAsks, mergeCards } from './web-merge.js'
+import { mergeAsks, mergeCards, prState } from './web-merge.js'
 import { changesSince, fleetNow } from './web-fleet.js'
 import { decisionsOf } from './web-decisions.js'
 import { HEARD_MS, startAlerts } from './web-alerts.js'
@@ -346,7 +346,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       return Response.json({ id: saveWaiting(new URL(req.url).searchParams.get('name') ?? '', new Uint8Array(await req.arrayBuffer())) })
     }
     const merges = /^GET \/api\/chats\/([^/]+)\/merge$/.exec(route)
-    if (merges) return Response.json({ merges: await mergeCards(merges[1]!, { board: deps.board }, new URL(req.url).searchParams.get('pr') ?? undefined) })
+    if (merges) { const pr = new URL(req.url).searchParams.get('pr'); return Response.json({ merges: pr === null ? await mergeCards(merges[1]!, { board: deps.board }) : await prState(pr) }) }
     const act = /^POST \/api\/chats\/([^/]+)\/act$/.exec(route)
     if (act) {
       const thread = act[1]!, body = actRequest(await req.json().catch(() => undefined))

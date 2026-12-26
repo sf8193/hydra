@@ -1,7 +1,6 @@
 // The PRs a chat's question asks the operator to merge: what GitHub says of each now, and the button.
 
 import { useEffect, useState } from 'preact/hooks'
-import { anyFailed } from '../shared/merge-needs.js'
 import type { Act, BoardResponse, MergeCard, MergeResponse } from '../shared/web-api.js'
 import { useHydra } from './hydra.js'
 import type { Outgoing } from './store.js'
@@ -67,8 +66,7 @@ export function Merges({ thread, board, outbox, tap }: { thread: string; board: 
       if ('error' in m) return <p key={m.need} class="sm failed"><a href={m.url} target="_blank" rel="noreferrer noopener">{m.url}</a>: {m.error}</p>
       // One tap a PR: until it is refused or taken back, its button is gone.
       const mine = taps.filter(o => o.act!.kind === 'merge' && o.act!.need === m.need)
-      const sent = mine.some(o => o.state !== 'failed' && o.state !== 'unsure')
-      const failedChecks = anyFailed(m)
+      const tapped = mine.some(o => o.state !== 'failed' && o.state !== 'unsure')
       const trouble = [m.draft && 'It is a draft.', m.conflict && 'It conflicts with its base branch.', m.conflict === undefined && 'GitHub has not said whether it conflicts.', m.moreThreads && 'There may be more review comments.', m.checksUnread && 'Not all checks could be read.', m.open > 0 && `${size(m.open, 'review comment')} still open.`].filter(Boolean)
       return <div key={m.need} class="merge" role="group" aria-label={`Merge ${m.title}`}>
         <p><a href={m.url} target="_blank" rel="noreferrer noopener">{m.title}</a> <span class="mute">({m.repo}#{m.number})</span></p>
@@ -81,8 +79,8 @@ export function Merges({ thread, board, outbox, tap }: { thread: string; board: 
         {trouble.length > 0 && <p class="sm failed">{trouble.join(' ')}</p>}
         {m.base !== m.mainBranch && <p class="sm failed">Merges into {m.base}, not {m.mainBranch}.</p>}
         {m.state !== 'OPEN' && <p class="sm">{m.state === 'MERGED' ? 'Already merged.' : 'Closed without merging.'}</p>}
-        {!sent && m.state !== 'CLOSED' && <div class="acts"><button class="btn pri" onClick={() => tap(`Merge ${m.repo}#${m.number}`, { kind: 'merge', need: m.need, sha: m.sha, base: m.base, url: m.url, failed: failedChecks, open: m.open })}>
-          {m.state === 'MERGED' ? 'Tell the session' : `${mine.length ? 'Try again: ' : ''}${m.base === m.mainBranch ? 'Merge' : `Merge into ${m.base}`}${failedChecks || m.open > 0 ? ' anyway' : ''}`}
+        {!tapped && m.state !== 'CLOSED' && <div class="acts"><button class="btn pri" onClick={() => tap(`Merge ${m.repo}#${m.number}`, { kind: 'merge', need: m.need, sha: m.sha, base: m.base, url: m.url, failed: m.failed, open: m.open })}>
+          {m.state === 'MERGED' ? 'Tell the session' : `${mine.length ? 'Try again: ' : ''}${m.base === m.mainBranch ? 'Merge' : `Merge into ${m.base}`}${m.failed || m.open > 0 ? ' anyway' : ''}`}
         </button></div>}
       </div>
     })}

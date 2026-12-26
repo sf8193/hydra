@@ -3,7 +3,7 @@
 import { githubGql, mergePr, readPr, type Gql } from '../connectors/github/pr-merge.js'
 import { standingProgress } from '../infra/home-status.js'
 import { registry, type SessionProgress } from '../sessions/registry.js'
-import { anyFailed, PR } from '../shared/merge-needs.js'
+import { PR } from '../shared/pr-url.js'
 import { linesAreNeeds, type BoardNeed, type HomeBoard } from '../shared/home-board.js'
 import type { Act, BoardResponse, MergeAsk, MergeCard } from '../shared/web-api.js'
 import { attr } from '../shared/untrusted-text.js'
@@ -18,10 +18,10 @@ export type MergeDeps = {
 const standing = (sessionId: string): SessionProgress | undefined => { const s = registry.get(sessionId); return s && standingProgress(s) }
 
 /**
- * The merges asked of the operator: an act "merge PR" with its link, never a link in prose. The board's needs carry them (a board cut
- * to a gateway's room, as Slack's is, has no button for what it cut), a followed
- * builder's step too. A turn the board drew a `needs_you` line in place of has neither, so that one is read from the progress itself
- * (a status that replaces the turn, such as an open dialog, is not applied to it: the session still asked).
+ * The merges asked of the operator: an act "merge PR" with its link, never a link in prose.
+ * - The board's needs carry them, a followed builder's step too. A board cut to a gateway's room, as Slack's is, has no button for what it cut.
+ * - A turn the board drew a `needs_you` line in place of has neither, so it is read from the progress. A status that replaces the turn,
+ *   such as an open dialog, is not applied to it: the session still asked.
  */
 export function mergeAsks(board: HomeBoard, threads: Record<string, string>, progressOf = standing): MergeAsk[] {
   const all = (needs: BoardNeed[]): BoardNeed[] => needs.flatMap(n => [n, ...all(n.folded ?? [])])
@@ -46,13 +46,19 @@ const why = (err: unknown): string => err instanceof Error ? err.message : Strin
 /** The merges under way, by PR: a read or a second tap waits, so neither calls a merge still running "not merged". */
 const running = new Map<string, Promise<unknown>>()
 
-/** `pr`: that one alone, asked of or not, to say what became of a merge whose answer was lost. Reading only. */
-export async function mergeCards(thread: string, deps: Pick<MergeDeps, 'board' | 'gql'>, pr?: string): Promise<MergeCard[]> {
-  const asked = pr === undefined ? asksIn(await deps.board(), thread) : PR.test(pr) ? [{ need: '', url: pr }] : []
-  if (pr !== undefined) await running.get(pr)
-  return Promise.all(asked.map(({ need, url }) => readPr(url, deps.gql ?? githubGql).then(
-    ({ facts }) => ({ need, ...facts }),
-    (err: unknown) => ({ need, url, error: why(err) }))))
+const card = (need: string, url: string, gql: Gql): Promise<MergeCard> => readPr(url, gql).then(
+  ({ facts }) => ({ need, ...facts }),
+  (err: unknown) => ({ need, url, error: why(err) }))
+
+export async function mergeCards(thread: string, deps: Pick<MergeDeps, 'board' | 'gql'>): Promise<MergeCard[]> {
+  return Promise.all(asksIn(await deps.board(), thread).map(({ need, url }) => card(need, url, deps.gql ?? githubGql)))
+}
+
+/** One PR, asked of or not, to say what became of a merge whose answer was lost. Reading only; it waits for a merge under way. */
+export async function prState(url: string, gql: Gql = githubGql): Promise<MergeCard[]> {
+  if (!PR.test(url)) return []
+  await running.get(url)
+  return [await card('', url, gql)]
 }
 
 type Tapped = Extract<Act, { kind: 'merge' }>
@@ -77,7 +83,7 @@ async function merge(thread: string, act: Tapped, deps: MergeDeps): Promise<stri
     if (pr.facts.state === 'CLOSED') return 'It was closed without merging'
     if (pr.facts.state === 'OPEN') {
       if (pr.facts.sha !== act.sha || pr.facts.base !== act.base) return 'It changed since you looked'
-      if ((!act.failed && anyFailed(pr.facts)) || pr.facts.open > act.open) return 'It changed since you looked'
+      if ((!act.failed && pr.facts.failed) || pr.facts.open > act.open) return 'It changed since you looked'
       // No answer says nothing either way, so the PR is read again before anything is said.
       let lost = false
       const refused = await mergePr(pr.id, act.sha, pr.method, gql).catch(err => { lost = true; return why(err) })

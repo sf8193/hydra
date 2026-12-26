@@ -14,7 +14,7 @@ export type Outgoing = { key: string; thread: string; text: string; /** Uploads,
 /** Whether a tapped act that could not be sent waits and goes later. Only an answer: anything else would act on what the operator saw long ago. */
 export const waits = (act: Act): boolean => act.kind === 'answer'
 
-/** What a reload keeps: what hydra does not yet have for certain. A send still out when the page went is held, and sent again: hydra takes a key once. */
+/** What a reload keeps: what hydra does not yet have for certain. A send still out when the page went is held, and sent again: hydra takes a key once. A merge not yet answered is never sent again: it becomes `unsure`. */
 export const kept = (outbox: Outgoing[]): Outgoing[] => outbox.filter(o => o.state !== 'sent').map((o): Outgoing => o.act && !waits(o.act) && o.state !== 'failed' ? { ...o, state: 'unsure' } : o.state === 'sending' ? { ...o, state: o.command ? 'unsure' : 'waiting' } : o)
 
 /** By when it was sent: a message can be delivered after a later one. */
