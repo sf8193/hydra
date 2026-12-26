@@ -18,6 +18,8 @@ const file = (path: string) => Bun.file(join(import.meta.dir, path))
 
 /** The Home Screen: what a phone needs to open the page like an app. */
 export const ICON = join(import.meta.dir, 'icon.png')
+/** The browser tab's: heavier, on its own dark tile, to read at 16 px on a light tab and a dark one. */
+export const FAVICON = join(import.meta.dir, 'favicon.png')
 export const MANIFEST = JSON.stringify({ name: 'hydra', short_name: 'hydra', start_url: '/', display: 'standalone', icons: [{ src: '/icon.png', sizes: '512x512', type: 'image/png' }] })
 
 /** Keeps the page for when there is no signal. */
@@ -57,6 +59,7 @@ export async function buildPage(): Promise<string> {
 <title>hydra</title>
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" href="/favicon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <script>${LOOK}</script>
 <style>${fonts.join('')}${styles.join('\n')}</style>
