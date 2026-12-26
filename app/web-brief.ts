@@ -6,6 +6,7 @@ import { randomUUID } from 'crypto'
 import type { BoardResponse, PostRequest, WrittenTo } from '../shared/web-api.js'
 import { boardOf } from '../web/board.js'
 import type { Waiting } from '../web/tree.js'
+import { isTypedCommand } from './typed-commands.js'
 import { isWrittenTo } from './web-files.js'
 
 export type BriefDeps = {
@@ -94,8 +95,10 @@ export async function answerBrief(body: unknown, deps: BriefDeps): Promise<strin
   if (deps.went(thread, key)) return `Sent to ${name}.`
   const asking = owedBy(res).filter(w => w.thread === thread && w.asks.includes(ask))
   if (!asking.some(w => w.voice && w.answers.includes(ask))) return asking.length ? 'Not sent: answer that one on screen.' : NOT_OPEN
-  // The session hears which question was answered: one was read, and any reply clears them all. Quoted first, the words never run as a command.
-  const outcome = await deps.send(thread, { key, text: `Answering "${ask}": ${text.trim()}`, asks: [ask], ...(session !== null && { session }) })
+  // Posted as said, which a session records on its card far more often than words with the question in front. Named where the session holds
+  // more than the one read, since any reply clears them all, or where hydra would run the words as a command.
+  const words = text.trim(), alone = asking.every(w => w.answers.length === 1) && !isTypedCommand(words, { liveThread: false })
+  const outcome = await deps.send(thread, { key, text: alone ? words : `You asked "${ask}" I say: ${words}`, asks: [ask], ...(session !== null && { session }) })
   if (outcome === 'later') return 'Not sent: sessions are still coming back. Try again in a minute.'
   return 'id' in outcome ? `Sent to ${name}.` : sentence(`Not sent: ${aloud(outcome.refused)}`)
 }
