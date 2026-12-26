@@ -1,3 +1,4 @@
+import { openedIn } from '../work.js'
 import { lasted } from '../work.js'
 import { typed } from '../keys.js'
 import { ansiRuns } from '../ansi.js'
@@ -368,4 +369,10 @@ test('reads fences as they are written, and keys a message by what it links to, 
   expect(JSON.stringify(markdown('- a\n    - b\n  - c\n  - d'), ['type', 'props', 'children'])).not.toContain('"c",{"type":"ul"')
   const chats = [['a', '#/s/a'], ['b', '#/s/b']] as [string, string][]
   expect(chatRefs(undefined, new Map(chats)).key).toBe(chatRefs(undefined, new Map(chats.toReversed())).key)
+})
+
+// Guards: opening one "Worked for" list opening the one that ends where it starts.
+test('a list is opened by a time of its own, not by the start of the next', () => {
+  const first = { from: '2026-01-01T00:00:01Z', to: '2026-01-01T00:00:04Z' }, next = { from: first.to, to: '2026-01-01T00:00:09Z' }
+  expect([openedIn([next.from], first), openedIn([next.from], next), openedIn([first.from], { from: first.from, to: first.from })]).toEqual([[], [next.from], [first.from]])
 })

@@ -348,8 +348,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         }) })
       }
       // A stretch of work after the first message; each call adds a step, and `running` keeps it going.
-      if (route === 'POST /_fake/hold') { gate = Promise.withResolvers(); return Response.json({}) }
-      if (route === 'POST /_fake/release') { gate?.resolve(); gate = undefined; return Response.json({}) }
+      if (route === 'POST /_fake/hold-chat') { gate = Promise.withResolvers(); return Response.json({}) }
+      if (route === 'POST /_fake/release-chat') { gate?.resolve(); gate = undefined; return Response.json({}) }
       if (route === 'POST /_fake/work') {
         const was = work.get(thread)?.[0]?.did ?? []
         const at = chats.get(thread)?.[0]?.at ?? new Date().toISOString()
