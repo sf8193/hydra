@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// check-theme.mjs <theme.css> [...]   Refuses a theme that would make the app unreadable. No dependencies; runs in node or bun.
+// check-theme.mjs <theme.css> [...]   Refuses a theme that would make the app unreadable. No dependencies; runs in bun, or node 22.18 and up.
 import {readFileSync} from 'node:fs';
+import {lin,ratio} from './contrast.ts';
 const CONTRACT=new URL('./contract.css',import.meta.url);
 
 /* Every pair the components draw: [front, behind, least contrast]. Text 4.5, marks and control edges 3. */
@@ -21,8 +22,8 @@ const FONTS=['Figtree','Geist Mono','Atkinson Hyperlegible Next','Atkinson Hyper
 const strip=s=>s.replace(/\/\*[\s\S]*?\*\//g,'');
 export function readContract(){
   const src=readFileSync(CONTRACT,'utf8'),names={};
-  for(const [,need,name,kind,lo,hi,what] of src.matchAll(/@(required|optional) (--[\w-]+) (color|font|length|number|shadow)(?: (\S+) (\S+))?: (.*?) \*\//g))names[name]={need,kind,lo,hi,what};
-  for(const [,n,v] of strip(src).matchAll(/(--[\w-]+):([^;]+);/g))names[n].def=v.trim();
+  for(const [,need,name,kind,lo,hi,what] of src.matchAll(/@(required|optional) (--[\w-]+) (color|font|length|percent|number|shadow)(?: (\S+) (\S+))?: (.*?) \*\//g))names[name]={need,kind,lo,hi,what};
+  for(const [,n,v] of strip(src).matchAll(/(--[\w-]+):([^;]+);/g))names[n].def??=v.trim();
   return names;
 }
 /* A theme is one :root block of "name: value;" lines. Anything else is refused. */
@@ -39,7 +40,6 @@ function parse(src){
   return {errs,vals,modes};
 }
 const split=s=>{const out=[];let d=0,cur='';for(const c of s){if(c==='(')d++;if(c===')')d--;if(c===','&&!d){out.push(cur.trim());cur='';}else cur+=c;}return [...out,cur.trim()];};
-const lin=v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4;
 const lab=([r,g,b])=>{const l=Math.cbrt(.4122214708*r+.5363325363*g+.0514459929*b),m=Math.cbrt(.2119034982*r+.6806995451*g+.1073969566*b),s=Math.cbrt(.0883024619*r+.2817188376*g+.6299787005*b);return [.2104542553*l+.793617785*m-.0040720468*s,1.9779984951*l-2.428592205*m+.4505937099*s,.0259040371*l+.7827717662*m-.808675766*s];};
 const unlab=([L,a,b])=>{const l=(L+.3963377774*a+.2158037573*b)**3,m=(L-.1055613458*a-.0638541728*b)**3,s=(L-.0894841775*a-1.291485548*b)**3;return [4.0767416621*l-3.3077115913*m+.2309699292*s,-1.2684380046*l+2.6097574011*m-.3413193965*s,-.0041960863*l-.7034186147*m+1.707614701*s].map(v=>Math.min(1,Math.max(0,v)));};
 /* Colour value -> linear RGB. Allowed: #rgb, #rrggbb, light-dark(a,b), var(--name), color-mix(in oklab,a N%,b). */
@@ -51,7 +51,7 @@ function colour(v,mode,get,seen=[]){
   if(m=v.match(/^color-mix\(in oklab,(.*)\)$/s)){const p=split(m[1]),q=p[0]?.match(/^(.*\S)\s+(\d+(?:\.\d+)?)%$/s);if(p.length===2&&q&&q[2]<=100){const a=lab(colour(q[1],mode,get,seen)),b=lab(colour(p[1],mode,get,seen)),k=q[2]/100;return unlab(a.map((x,i)=>x*k+b[i]*(1-k)));}}
   throw `"${v}" is not an allowed colour. Use #rrggbb, light-dark(), var(--name) or color-mix(in oklab, a N%, b)`;
 }
-const lum=c=>.2126*c[0]+.7152*c[1]+.0722*c[2],ratio=(a,b)=>{const [x,y]=[lum(a),lum(b)].sort((p,q)=>q-p);return (x+.05)/(y+.05);},dist=(a,b)=>Math.hypot(...lab(a).map((x,i)=>x-lab(b)[i]));
+const dist=(a,b)=>Math.hypot(...lab(a).map((x,i)=>x-lab(b)[i]));
 
 export function check(src){
   const C=readContract(),{errs,vals,modes}=parse(src),low={};
@@ -62,7 +62,7 @@ export function check(src){
     const c=C[n],v=vals[n];
     if(!c){errs.push(`unknown name ${n}`);continue;}
     if(/url\(|image|src\(|expression|javascript|@|\\/i.test(v)){errs.push(`${n}: no URLs, images or escapes in a theme`);continue;}
-    if(c.kind==='length'||c.kind==='number'){const u=c.kind==='length'?'px':'',m=v.match(/^(\d+(?:\.\d+)?)(px)?$/);if(!m||(m[2]||'')!==u||+m[1]<parseFloat(c.lo)||+m[1]>parseFloat(c.hi))errs.push(`${n}: must be from ${c.lo} to ${c.hi}, not "${v}"`);}
+    if(c.kind==='length'||c.kind==='percent'||c.kind==='number'){const u=c.kind==='length'?'px':c.kind==='percent'?'%':'',m=v.match(/^(\d+(?:\.\d+)?)(px|%)?$/);if(!m||(m[2]||'')!==u||+m[1]<parseFloat(c.lo)||+m[1]>parseFloat(c.hi))errs.push(`${n}: must be from ${c.lo} to ${c.hi}, not "${v}"`);}
     if(c.kind==='font'){const f=v.split(',').map(s=>s.trim().replace(/^(['"])(.*)\1$/,'$2'));if(f.some(x=>!/^[\w -]+$/.test(x)))errs.push(`${n}: must be a plain list of font names`);else if(f.some(x=>!FONTS.includes(x)))errs.push(`${n}: the app does not ship "${f.find(x=>!FONTS.includes(x))}". It ships: ${FONTS.join(', ')}`);}
     if(c.kind==='shadow'&&v!=='none'&&!/^(-?\d+(px)?\s+){2,4}(#[0-9a-f]{6}([0-9a-f]{2})?|light-dark\(#[0-9a-f]{6,8},\s*#[0-9a-f]{6,8}\))$/i.test(v))errs.push(`${n}: must be none, or offsets then a #rrggbbaa colour`);
   }
@@ -74,6 +74,8 @@ export function check(src){
     const val={};
     for(const n in C)if(C[n].kind==='color'&&get(n)!==undefined)try{val[n]=colour(get(n),mode,get);}catch(e){const t=`${n}: ${e}`;if(!errs.includes(t))errs.push(t);}
     for(const [f,b,min] of PAIRS)if(val[f]&&val[b]){const r=ratio(val[f],val[b]);const k=min===4.5?'text':'marks and edges';low[mode]??={};low[mode][k]=Math.min(low[mode][k]??99,r);if(r<min)errs.push(`${mode}: ${f} on ${b} is ${r.toFixed(2)}:1, needs ${min}:1${from(f,b)}`);}
+    // The lightest thing that could pass behind a glass terminal is white, and its words must still read.
+    const g=parseFloat(get('--glass'))/100;if(g>0&&val['--terminal']&&val['--terminal-text']){const over=val['--terminal'].map(v=>{const s=v<=.0031308?v*12.92:1.055*v**(1/2.4)-.055;return lin(s*(1-g)+g);}),r=ratio(val['--terminal-text'],over);if(r<4.5)errs.push(`${mode}: --terminal-text over white through --glass ${get('--glass')} is ${r.toFixed(2)}:1, needs 4.5:1`);}
     for(const [a,b,min] of APART)if(val[a]&&val[b]){const d=dist(val[a],val[b]);if(d<min)errs.push(`${mode}: ${a} and ${b} look too alike (${d.toFixed(3)} apart, needs ${min})${from(a,b)}`);}
   }
   return {errs,low,set:Object.keys(vals).length,modes};

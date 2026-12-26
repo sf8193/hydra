@@ -12,7 +12,7 @@ export function lint(file,src){
   for(const m of t.matchAll(/\b(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch)\([^)]*\)/gi))add(m,'raw colour');
   for(const m of t.matchAll(new RegExp(`(?:color|background|border[\\w-]*|fill|stroke|outline|shadow)["']?\\s*[:=][^;}"]*\\b(?:${NAMED})\\b`,'gi')))add(m,'raw colour');
   for(const m of t.matchAll(/font-family:\s*(?!var\(|inherit)[^;}]+|[;{ ]font:\s*(?!inherit|var\()[^;}]+/g))add(m,'raw font');
-  for(const m of t.matchAll(/border-radius:([^;}"]+)/g))if(m[1].replace(/var\(--radius\)|calc\(var\(--radius\)\*[\d.]+\)/g,'').split(/\s+/).some(x=>x&&!/^(0|50%)$/.test(x)))add(m,'raw corner');
+  for(const m of t.matchAll(/border-radius:([^;}"]+)/g))if(m[1].replace(/min\(calc\(var\(--radius\)\*[\d.]+\),var\(--glass-blur\)\)|inherit|var\(--radius\)|calc\(var\(--radius\)\*[\d.]+\)/g,'').split(/\s+/).some(x=>x&&!/^(0|50%)$/.test(x)))add(m,'raw corner');
   for(const m of t.matchAll(/var\((--[\w-]+)/g))if(!(m[1] in C)&&!m[1].startsWith('--_'))add(m,'not in the contract');
   return out;
 }

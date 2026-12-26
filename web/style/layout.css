@@ -72,6 +72,10 @@
 .up{transform:rotate(180deg)}
 .msgs{flex:1;overflow-y:auto;padding:22px 28px;display:flex;flex-direction:column;gap:22px}
 
+/* A glass terminal floats: as much room round it as its blur, up to 12px. */
+.app .term{margin:12px min(10px,var(--glass-blur)) min(12px,var(--glass-blur))}
+.work{position:relative}
+
 /* One question at a time */
 .turn{flex:1;display:flex;flex-direction:column;min-height:0;width:100%;max-width:640px;margin:0 auto}
 .told{padding:10px 16px 0}
