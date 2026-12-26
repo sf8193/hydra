@@ -68,7 +68,10 @@ export function actOn(thread: string, act: Act, operator: string, merging: Merge
 export function actRequest(body: unknown): { key: string; act: Act } | undefined {
   const { key, act } = (body ?? {}) as { key?: unknown; act?: Partial<Record<string, unknown>> }
   if (typeof key !== 'string' || !key) return undefined
-  if (act?.kind === 'merge') return typeof act.need === 'string' && typeof act.sha === 'string' && /^[0-9a-f]{40,64}$/.test(act.sha) ? { key, act: { kind: 'merge', need: act.need, sha: act.sha } } : undefined
+  if (act?.kind === 'merge') {
+    const { need, sha, base, url, anyway } = act
+    return typeof need === 'string' && typeof sha === 'string' && /^[0-9a-f]{40,64}$/.test(sha) && typeof base === 'string' && typeof url === 'string' && typeof anyway === 'boolean' ? { key, act: { kind: 'merge', need, sha, base, url, anyway } } : undefined
+  }
   if (act?.kind !== 'answer' || typeof act.id !== 'string' || typeof act.choice !== 'string') return undefined
   return /^[a-d]$/.test(act.choice) && /^[\w-]+$/.test(act.id) ? { key, act: { kind: 'answer', id: act.id, choice: act.choice } } : undefined
 }

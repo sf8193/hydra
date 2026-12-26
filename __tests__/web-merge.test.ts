@@ -1,6 +1,8 @@
 // Guards: merging what the operator did not see or was not asked to, merging twice, or calling a merged PR unmerged.
 import { expect, test } from 'bun:test'
 import { mergeAct, type MergeDeps } from '../app/web-merge.js'
+import { MERGE, READ } from '../connectors/github/pr-merge.js'
+import { kept } from '../web/store.js'
 import { mergesOn } from '../shared/merge-needs.js'
 import type { BoardResponse } from '../shared/web-api.js'
 
@@ -10,7 +12,7 @@ const boardOf = (...needs: object[]) => ({ board: { onYou: { needs } }, threads:
 const mark = mergesOn(boardOf(need), 'web-otter')[0]!.need
 
 /** A GitHub stand-in. `lose`: it merges and the answer never arrives. */
-function github(o: { sha?: string; state?: string; lose?: boolean; refuse?: string } = {}) {
+function github(o: { sha?: string; state?: string; lose?: boolean; refuse?: string; base?: string; timeout?: boolean } = {}) {
   const seen = { merges: 0, said: [] as string[] }
   let state = o.state ?? 'OPEN'
   const deps: MergeDeps = {
@@ -19,17 +21,18 @@ function github(o: { sha?: string; state?: string; lose?: boolean; refuse?: stri
     gql: async query => {
       if (query.startsWith('mutation')) {
         seen.merges++
+        if (o.timeout) throw new Error('timed out')
         if (o.refuse) return { errors: [{ message: o.refuse }] }
         state = 'MERGED'
         if (o.lose) throw new Error('socket closed')
         return { data: {} }
       }
-      return { data: { repository: { viewerDefaultMergeMethod: 'SQUASH', pullRequest: { id: 'P', title: 'Fix', body: '', state, isDraft: false, mergeable: 'MERGEABLE', headRefOid: o.sha ?? 'aaa', additions: 1, deletions: 1, changedFiles: 1, reviewThreads: { nodes: [] }, commits: { nodes: [] } } } } }
+      return { data: { repository: { viewerDefaultMergeMethod: 'SQUASH', pullRequest: { id: 'P', title: 'Fix', body: '', state, isDraft: false, mergeable: 'MERGEABLE', headRefOid: o.sha ?? 'aaa', baseRefName: o.base ?? 'main', additions: 1, deletions: 1, changedFiles: 1, reviewThreads: { nodes: [] }, commits: { nodes: [] } } } } }
     },
   }
   return { deps, seen }
 }
-const tap = (deps: MergeDeps) => mergeAct('web-otter', { need: mark, sha: 'aaa' }, deps)
+const tap = (deps: MergeDeps) => mergeAct('web-otter', { need: mark, sha: 'aaa', base: 'main', anyway: false }, deps)
 
 test('only a merge need of this chat with a PR link counts', () => {
   for (const other of [{ ...need, act: { verb: 'review', via: 'pr' } }, { ...need, moveUrl: 'https://evil.test/o/r/pull/7' }, { ...need, act: undefined }])
@@ -40,6 +43,7 @@ test('only a merge need of this chat with a PR link counts', () => {
 test('a moved head, a closed need and a refusal merge nothing and tell nothing', async () => {
   const moved = github({ sha: 'bbb' })
   expect(await tap(moved.deps)).toBe('It changed since you looked')
+  expect(await tap(github({ base: 'other' }).deps)).toBe('It changed since you looked')
   const gone = github()
   expect(await tap({ ...gone.deps, board: async () => boardOf() })).toContain('Nobody is asking')
   const no = github({ refuse: 'Required status check is failing' })
@@ -53,4 +57,15 @@ test('already merged, or merged with its answer lost, is merged: one call at mos
   expect([await tap(done.deps), await tap(lost.deps)]).toEqual([undefined, undefined])
   expect([done.seen.merges, lost.seen.merges]).toEqual([0, 1])
   expect(lost.seen.said).toEqual(['Merged: "Fix" (o/r#7)'])
+})
+
+// A stand-in answers any text, so a query GitHub cannot parse passes every other test.
+test('the braces of both queries balance', () => {
+  for (const q of [READ, MERGE]) expect([...q].reduce((n, c) => c === '{' ? n + 1 : c === '}' ? n - 1 : n, 0)).toBe(0)
+})
+
+test('no answer is never called not merged: from GitHub, or for a tap still on its way when the app closed', async () => {
+  expect(await tap(github({ timeout: true }).deps)).toBe("Couldn't confirm the merge: timed out")
+  const sending = { key: 'k', thread: 't', text: 'Merge', state: 'sending' as const, act: { kind: 'merge' as const, need: mark, sha: 'aaa', base: 'main', url, anyway: false } }
+  expect(kept([sending])[0]!.state).toBe('unsure')
 })

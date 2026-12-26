@@ -346,7 +346,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       return Response.json({ id: saveWaiting(new URL(req.url).searchParams.get('name') ?? '', new Uint8Array(await req.arrayBuffer())) })
     }
     const merges = /^GET \/api\/chats\/([^/]+)\/merge$/.exec(route)
-    if (merges) return Response.json({ merges: await mergeCards(merges[1]!, { board: deps.board }) })
+    if (merges) return Response.json({ merges: await mergeCards(merges[1]!, { board: deps.board }, new URL(req.url).searchParams.get('pr') ?? undefined) })
     const act = /^POST \/api\/chats\/([^/]+)\/act$/.exec(route)
     if (act) {
       const thread = act[1]!, body = actRequest(await req.json().catch(() => undefined))
@@ -410,8 +410,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
 
   /** Says something in a chat as the operator, once a key: what a tapped act tells the session. */
   async function say(thread: string, key: string, text: string): Promise<void> {
-    if (done.get(`${thread} ${key}`)) return
-    const said = await withTargetLock(`web-send ${thread}`, () => deliver(thread, key, text, [], {}))
+    // Looked for inside the lock: two devices tapping at once tell it once.
+    const said = await withTargetLock(`web-send ${thread}`, async () => done.get(`${thread} ${key}`) ? { id: '' } : deliver(thread, key, text, [], {}))
     if (said === 'later' || 'refused' in said) throw new Error(said === 'later' ? 'sessions are still coming back' : said.refused)
   }
 

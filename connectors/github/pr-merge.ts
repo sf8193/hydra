@@ -15,14 +15,14 @@ export const githubGql: Gql = async (query, variables) => {
 }
 
 // ponytail: the first 100 threads and checks; past that, `failed` still comes from GitHub's own sum of the checks.
-const READ = `query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){viewerDefaultMergeMethod pullRequest(number:$n){
-  id title body state isDraft mergeable headRefOid additions deletions changedFiles reviewThreads(first:100){nodes{isResolved}}
-  commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){nodes{... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}}}}}`
-const MERGE = 'mutation($id:ID!,$sha:GitObjectID!,$method:PullRequestMergeMethod!){mergePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha,mergeMethod:$method}){pullRequest{state}}}'
+export const READ = `query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){viewerDefaultMergeMethod defaultBranchRef{name} pullRequest(number:$n){
+  id title body state isDraft mergeable headRefOid baseRefName additions deletions changedFiles reviewThreads(first:100){nodes{isResolved}}
+  commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){nodes{... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}}}}`
+export const MERGE = 'mutation($id:ID!,$sha:GitObjectID!,$method:PullRequestMergeMethod!){mergePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha,mergeMethod:$method}){pullRequest{state}}}'
 
 type Check = { name?: string; context?: string; status?: string; conclusion?: string | null; state?: string }
-type Raw = { viewerDefaultMergeMethod: string; pullRequest: null | {
-  id: string; title: string; body: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; isDraft: boolean; mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN'; headRefOid: string
+type Raw = { viewerDefaultMergeMethod: string; defaultBranchRef: { name: string } | null; pullRequest: null | {
+  id: string; title: string; body: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; isDraft: boolean; mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN'; headRefOid: string; baseRefName: string
   additions: number; deletions: number; changedFiles: number; reviewThreads: { nodes: { isResolved: boolean }[] }
   commits: { nodes: { commit: { statusCheckRollup: null | { state: string; contexts: { nodes: Check[] } } } }[] }
 } }
@@ -45,7 +45,7 @@ export async function readPr(url: string, gql: Gql): Promise<{ facts: PrFacts; i
     method: found.viewerDefaultMergeMethod,
     facts: {
       url: `https://github.com/${owner}/${repo}/pull/${n}`, repo: `${owner}/${repo}`, number: Number(n),
-      title: pr.title, sha: pr.headRefOid, state: pr.state, draft: pr.isDraft, conflict: pr.mergeable === 'CONFLICTING',
+      title: pr.title, sha: pr.headRefOid, base: pr.baseRefName, mainBranch: found.defaultBranchRef?.name ?? pr.baseRefName, state: pr.state, draft: pr.isDraft, conflict: pr.mergeable === 'UNKNOWN' ? undefined : pr.mergeable === 'CONFLICTING',
       checks: (rollup?.contexts.nodes ?? []).map(c => ({ name: c.name ?? c.context ?? 'a check', state: checkState(c) })),
       failed: rollup?.state === 'FAILURE' || rollup?.state === 'ERROR',
       open: pr.reviewThreads.nodes.filter(t => !t.isResolved).length,
@@ -55,7 +55,7 @@ export async function readPr(url: string, gql: Gql): Promise<{ facts: PrFacts; i
   }
 }
 
-/** Merges only while the head is still `sha`; GitHub's own words when it will not. */
+/** Merges only while the head is still `sha`. A string: GitHub's own refusal. Throws when there is no answer, and it may have merged. */
 export async function mergePr(id: string, sha: string, method: string, gql: Gql): Promise<string | undefined> {
   return (await gql(MERGE, { id, sha, method })).errors?.[0]?.message
 }

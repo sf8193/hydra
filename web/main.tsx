@@ -255,12 +255,14 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
     const set = (next: Partial<Outgoing>) => setOutbox(all => all.map(o => o.key === out.key ? { ...o, ...next } : o))
     set({ state: 'sending', error: undefined })
     const { act } = out
+    // Surely not sent, so it can be said: past this, a lost answer leaves a merge unknown.
+    if (act && !waits(act) && !navigator.onLine) { set({ state: 'failed', error: 'Not merged: no signal' }); return Promise.resolve(false) }
     if (act) return call<object>(`/api/chats/${encodeURIComponent(out.thread)}/act`, { key: out.key, act }, AbortSignal.timeout(SEND_MS)).then(
       () => { set({ state: 'sent' }); void loadBoard(); if (open.current === out.thread) loadChat(out.thread); setTimeout(pump); return true },
       (err: Error) => {
         // Sent again with its key, an act is done once, so a lost answer is as good as no signal.
         const later = !(err instanceof Refused) && waits(act)
-        set({ state: later ? 'waiting' : 'failed', error: err instanceof Refused ? err.message : later ? err.message : 'no signal' })
+        set({ state: later ? 'waiting' : err instanceof Refused ? 'failed' : 'unsure', error: err.message })
         return !later
       })
     const { key, text, session, asks, after } = out

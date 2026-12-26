@@ -162,7 +162,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       }
       // `POST /_fake/merge` puts a PR to merge on otter.
       if (route === 'POST /_fake/merge') { mergeAsked = true; emit({ type: 'board' }); return Response.json({}) }
-      if (/^\/api\/chats\/web-otter\/merge$/.test(url.pathname)) return Response.json({ merges: [{ need: 'otter\nPR 212', url: relaunch, repo: 'o/r', number: 212, title: 'Fix the relaunch test', sha: 'a'.repeat(40), state: 'OPEN', draft: false, conflict: false, failed: false, open: 2, additions: 41, deletions: 12, files: 3, about: 'The test waited on a real clock. It now waits on the fake one.\nNo change to what the app does.', checks: [{ name: 'unit tests', state: 'passed' }, { name: 'typecheck', state: 'passed' }, { name: 'browser', state: 'running' }] }] })
+      if (/^\/api\/chats\/web-otter\/merge$/.test(url.pathname)) return Response.json({ merges: [{ need: 'otter\nPR 212', url: relaunch, repo: 'o/r', number: 212, title: 'Fix the relaunch test', sha: 'a'.repeat(40), base: 'sf/first-part', mainBranch: 'main', state: 'OPEN', draft: false, conflict: false, failed: false, open: 2, additions: 41, deletions: 12, files: 3, about: 'The test waited on a real clock. It now waits on the fake one.\nNo change to what the app does.', checks: [{ name: 'unit tests', state: 'passed' }, { name: 'typecheck', state: 'passed' }, { name: 'browser', state: 'running' }] }] })
       const tapped = /^\/api\/chats\/([^/]+)\/act$/.exec(url.pathname)
       if (tapped) {
         const { key, act } = await req.json() as { key: string; act: { choice: string } }

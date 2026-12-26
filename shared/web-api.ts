@@ -78,7 +78,7 @@ export type FixRequest = { shown: string }
 export type EndedResponse = { sessions: { name: string; emoji: string; description: string; thread: string; endedAt: string }[] }
 /** A PR as GitHub had it just now. `sha`: its head commit. `open`: review threads not resolved. `about`: the first lines of its description. */
 export type PrFacts = {
-  url: string; repo: string; number: number; title: string; sha: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; draft: boolean; conflict: boolean
+  url: string; repo: string; number: number; title: string; sha: string; /** The branch it merges into, and the repo's default one. */ base: string; mainBranch: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; draft: boolean; /** Absent while GitHub is still working it out. */ conflict?: boolean
   checks: { name: string; state: 'passed' | 'running' | 'failed' }[]; failed: boolean; open: number; additions: number; deletions: number; files: number; about: string
 }
 /** One merge asked of the operator. `need`: what names the question, sent back to merge. */
@@ -120,7 +120,7 @@ export type DecisionsResponse = {
 }
 export type Card = { id: string; question: string; options: { choice: string; label: string; pick?: true }[] }
 /** POST /api/chats/:thread/act: `{ key, act }`, something tapped. 200 {} or 409 { error }; the same key again does nothing more. */
-export type Act = { kind: 'answer'; id: string; choice: string } | { kind: 'merge'; need: string; sha: string }
+export type Act = { kind: 'answer'; id: string; choice: string } | { kind: 'merge'; need: string; /** As shown: a retargeted or pushed PR is refused. */ sha: string; base: string; url: string; /** The button said "anyway": they saw failed checks or open comments. */ anyway: boolean }
 export type ErrorResponse = { error: string }
 
 /** GET /api/events, one per `data:` line. A message's id is the same here and in the chat, so the page keeps one of each. Nothing is kept: after a lost connection, read the board and the open chat again. */

@@ -15,7 +15,7 @@ export type Outgoing = { key: string; thread: string; text: string; /** Uploads,
 export const waits = (act: Act): boolean => act.kind === 'answer'
 
 /** What a reload keeps: what hydra does not yet have for certain. A send still out when the page went is held, and sent again: hydra takes a key once. */
-export const kept = (outbox: Outgoing[]): Outgoing[] => outbox.filter(o => o.state !== 'sent').map((o): Outgoing => o.act && !waits(o.act) && (o.state === 'held' || o.state === 'sending') ? { ...o, state: 'failed', error: 'the app closed first' } : o.state === 'sending' ? { ...o, state: o.command ? 'unsure' : 'waiting' } : o)
+export const kept = (outbox: Outgoing[]): Outgoing[] => outbox.filter(o => o.state !== 'sent').map((o): Outgoing => o.act && !waits(o.act) && o.state === 'held' ? { ...o, state: 'failed', error: 'Not merged: the app closed first' } : o.state === 'sending' ? { ...o, state: o.command || (o.act && !waits(o.act)) ? 'unsure' : 'waiting' } : o)
 
 /** By when it was sent: a message can be delivered after a later one. */
 function place(entries: Entry[], entry: Entry): Entry[] {
