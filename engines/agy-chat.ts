@@ -49,7 +49,8 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
     if (!at) continue
     const id = `agy-${conversation}-${line.step_index}`
     if (line.type === 'USER_INPUT') {
-      const all = (line.content?.match(ENVELOPES) ?? []).flatMap((raw, i) => pasted(raw, `${id}-${i}`, at) ?? [])
+      // A pasted input starts with an envelope; one that only quotes one (a kickoff's task) is not a message.
+      const all = (line.content?.startsWith('<USER_REQUEST>\n<channel source="hydra"') ? line.content.match(ENVELOPES) ?? [] : []).flatMap((raw, i) => pasted(raw, `${id}-${i}`, at) ?? [])
       // Queued onto a turn under way, only a message of this chat moves the work.
       if (!work.running()) { work.start(at, (all.find(g => g.chat === chat) ?? all[0])?.chat); person = unanswered = replied = false }
       for (const got of all) {
