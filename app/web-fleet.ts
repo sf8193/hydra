@@ -103,8 +103,8 @@ export function changesSince(from: number): SinceResponse {
   }
   if (start < now) {
     for (const e of progressSince(start, now)) if (!e.answered) note(e.session, threadOf(e.session_id, e.thread_id), Date.parse(e.ts), e.turn ? e.move?.to : undefined)
-    // A new "in flight" line alone writes nothing to the log, and neither does an end.
-    for (const s of registry.values()) if (s.progress) note(s.tmuxName, threadOf(s.sessionId, s.threadId), s.progress.at, s.progress.inFlight)
+    // A start, an end and a new "in flight" line alone write nothing to the log.
+    for (const s of registry.values()) note(s.tmuxName, threadOf(s.sessionId, s.threadId), Math.max(s.createdAt, s.progress?.at ?? 0), s.progress?.inFlight)
     for (const t of threadRegistry.values()) for (const h of t.sessionHistory) if (h.endedAt) note(h.tmuxName, threadOf(h.sessionId, t.threadId), h.endedAt)
   }
   const all = [...changed.values()].sort((a, b) => b.at - a.at).map(({ said, ...c }) => ({ ...c, text: oneLine(said, 160) }))
