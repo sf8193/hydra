@@ -12,7 +12,7 @@ import { PrLinks } from '../links.js'
 import { chatRefs } from '../chatrefs.js'
 import { markdown } from '../markdown.js'
 import { firstNew } from '../seen.js'
-import { apply, finishLoad, kept, settle, startLoad, timeline, unshown } from '../store.js'
+import { apply, atWork, finishLoad, kept, settle, startLoad, timeline, unshown } from '../store.js'
 import { rows, waiting } from '../tree.js'
 // @ts-expect-error the two checks are plain scripts that also run under node
 import { check } from '../style/check-theme.mjs'
@@ -221,6 +221,16 @@ test('leaves Cmd, Ctrl and Shift+Tab to the browser', () => {
 })
 
 // Guards: a stretch of work drawn under the reply it led to, or a wrong time on it.
+// Guards: a spinner that never ends on a turn that died, and one that blinks off as a turn starts.
+test('a stop ends both the stretch under way and the wait, but only for what came before it', () => {
+  const asked = { ...msg('q', '2026-01-01T00:00:10Z'), from: { who: 'operator' as const } }
+  const stretch = { id: 'w', from: '2026-01-01T00:00:11Z', to: '2026-01-01T00:00:12Z', ms: 1000, did: [], running: true as const }
+  const chat = (stoppedAt: string) => ({ entries: [asked], activity: [stretch], pending: null, loaded: true, stopped: { at: stoppedAt } })
+  expect(atWork(chat('2026-01-01T00:00:13Z'), [])).toEqual({ running: undefined, waits: false })
+  // The stop of the turn before: the new message's turn has not told the engine yet.
+  expect(atWork(chat('2026-01-01T00:00:05Z'), [])).toEqual({ running: stretch, waits: true })
+})
+
 test('puts work after the message that began it, and says how long', () => {
   const said = (id: string, at: string) => ({ id, at, from: { who: 'session' as const }, text: id, files: [] })
   const stretch = (id: string, from: string) => ({ id, from, to: from, ms: 0, did: [] })

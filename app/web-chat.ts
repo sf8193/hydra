@@ -54,6 +54,7 @@ export function withRunPosts(chat: ChatResponse, { posts, struck }: ReturnType<t
 /** `records`: the thread's sessions, oldest first, and any visitor. A session whose history can't be shown says so, so it never looks like an empty chat. */
 export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat'>, task?: ChatMessage, pending = new Map<string, ChatMessage>()): ChatResponse {
   const chats: SessionChat[] = []
+  let stopped: SessionChat['stopped']
   const visiting = new Map<string, string>()   // message id to the visitor who said it
   const supplied = new Set<string>()   // ids an earlier record already holds: a fork repeats its parent's
   const notices: ChatResponse['notices'] = []
@@ -67,6 +68,8 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
       const engine = engineOf(r.engine)
       const chat = engine.chat?.(r, thread)
       if (chat) chats.push(chat)
+      // Only the word of a session that is in the chat now.
+      if (!r.visitor && r.endedAt == null && !r.past && chat?.stopped && chat.stopped.at >= (stopped?.at ?? '')) stopped = chat.stopped
       // A session still running with no log yet has said nothing.
       else if (!r.visitor && (!engine.chat || r.endedAt != null || r.past)) notice(`unread-${r.sessionId}-${conversationOf(r)}`, r.startedAt, engine.chat ? `${r.past ? 'part of ' : ''}the history of ${r.tmuxName} is gone` : `the history of ${r.tmuxName} can't be shown: hydra can't read ${r.engine} chats`)
       // A visitor's work would read as the chat's own session's.
@@ -82,7 +85,7 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
   // A sent message is kept only until a log holds it.
   for (const id of supplied) pending.delete(id)
   const messages = merge([...chats, { messages: [...task ? [task] : [], ...pending.values()], edits: [], deletes: [] }])
-  return { messages: messages.map(m => visiting.has(m.id) ? { ...m, from: { who: 'other', name: visiting.get(m.id)! } } : m.from.who === 'other' ? { ...m, text: wordsOf(m.text) } : m), notices, activity: [...activity.values()].sort((a, b) => Date.parse(a.from) - Date.parse(b.from)) }
+  return { messages: messages.map(m => visiting.has(m.id) ? { ...m, from: { who: 'other', name: visiting.get(m.id)! } } : m.from.who === 'other' ? { ...m, text: wordsOf(m.text) } : m), notices, activity: [...activity.values()].sort((a, b) => Date.parse(a.from) - Date.parse(b.from)), ...(stopped && { stopped }) }
 }
 
 /**

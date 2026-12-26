@@ -310,10 +310,13 @@ test('the turn reports agy\'s own word: working or idle, the answer once it is o
   const since = Date.UTC(2026, 10, 21, 4, 55, 17)
   say('working')
   expect(engine.turn(t, since)).toMatchObject({ confirmedComplete: false, live: 'working' })
+  // Guards: a chat left saying "on it" after a turn that died with no answer. The stop is the word of the state file, not of the transcript.
+  expect(engine.chat(t, 'web-1')!.stopped).toBeUndefined()
   say('idle')
   const idle = engine.turn(t, since)
   expect(idle).toMatchObject({ confirmedComplete: true, live: 'idle' })
   expect(idle.answer()).toBe('done')
+  expect(Date.parse(engine.chat(t, 'web-1')!.stopped!.at)).toBeGreaterThan(since)
   say('idle', true)
   expect(engine.turn(t, since)).toMatchObject({ confirmedComplete: false, live: 'idle', backgroundWork: true })
   expect(engine.usage({ ...t, sessionMetadata: { model: 'gemini-4-neon-high' } })).toEqual({ usedTokens: 0, contextWindow: 1_048_576, percent: 0 })

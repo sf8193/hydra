@@ -6,7 +6,7 @@ import type { Act, Activity, ChatResponse, PageEvent, WrittenTo } from '../share
 export type Notice = { notice: true; id: string; at: string; text: string }
 export type Entry = ChatMessage | Notice
 /** `pending` holds the events that arrived while a read was out, so the read cannot undo them; null when none is out. */
-export type Chat = { entries: Entry[]; /** As of the last read: no event carries it. */ activity: Activity[]; pending: PageEvent[] | null; loaded: boolean; /** No session runs here: writing brings it back. */ ended?: true; /** As of the last read (ChatResponse.working). */ working?: string }
+export type Chat = { entries: Entry[]; /** As of the last read: no event carries it. */ activity: Activity[]; pending: PageEvent[] | null; loaded: boolean; /** No session runs here: writing brings it back. */ ended?: true; /** As of the last read (ChatResponse.working). */ working?: string; stopped?: ChatResponse['stopped'] }
 export type Chats = Record<string, Chat>
 /** A message this page sent. `key` goes with every try, so the server sends it once; `id` is known once it has. `failed`: hydra refused it. `unsure`: no answer came, so it may have arrived. `waiting`: hydra could not be reached, so it goes when it can be. */
 export type Outgoing = { key: string; thread: string; text: string; /** Uploads, by id. */ files?: { id: string; name: string }[]; state: 'held' | 'sending' | 'sent' | 'failed' | 'unsure' | 'waiting'; /** Something tapped, not typed: it goes to /act and is never drawn as a message. */ act?: Act; /** While held: when it goes, ms. */ goAt?: number; id?: string; error?: string; /** The session in the chat, and the questions open under it, when it was written. */ session?: WrittenTo; asks?: string[]; /** The key of the message before it under the same questions. */ after?: string; /** From the menu: never sent again by itself, since by then the chat may hold another session. */ command?: true }
@@ -36,15 +36,29 @@ function change(entries: Entry[], event: PageEvent): Entry[] {
   }
 }
 
-export const startLoad = (chat: Chat | undefined): Chat => ({ entries: chat?.entries ?? [], activity: chat?.activity ?? [], pending: [], loaded: chat?.loaded ?? false, ended: chat?.ended, working: chat?.working })
+export const startLoad = (chat: Chat | undefined): Chat => ({ entries: chat?.entries ?? [], activity: chat?.activity ?? [], pending: [], loaded: chat?.loaded ?? false, ended: chat?.ended, working: chat?.working, stopped: chat?.stopped })
 
 export const apply = (chat: Chat, event: PageEvent): Chat => ({ ...chat, entries: change(chat.entries, event), pending: chat.pending && [...chat.pending, event] })
 
 /** The read replaces what was held, except live notices: hydra keeps none of those, so the page's copy is the only one. */
-export function finishLoad(chat: Chat, { messages, notices, activity, ended, struck, working }: ChatResponse): Chat {
+export function finishLoad(chat: Chat, { messages, notices, activity, ended, struck, working, stopped }: ChatResponse): Chat {
   const kept = [...chat.entries.filter(e => 'notice' in e), ...notices.map(n => ({ ...n, notice: true as const }))].reduce(place, messages as Entry[])
   const gone = new Set(struck)
-  return { entries: (chat.pending ?? []).reduce(change, kept).filter(e => !gone.has(e.id)), activity, pending: null, loaded: true, ended, working }
+  return { entries: (chat.pending ?? []).reduce(change, kept).filter(e => !gone.has(e.id)), activity, pending: null, loaded: true, ended, working, stopped }
+}
+
+/**
+ * Is a session at work here? `running` is the stretch under way; `waits` says the operator spoke last and nothing has answered, the
+ * seconds before a session's first words. Both end once the engine says it stopped after them: a turn can die with no answer.
+ */
+export function atWork(chat: Chat | undefined, sending: Outgoing[]): { running?: Activity; waits: boolean } {
+  const newest = chat?.entries.at(-1)
+  const asked = !!newest && 'from' in newest && newest.from.who === 'operator' ? newest.at : undefined
+  const over = (at: string) => !!chat?.stopped && Date.parse(chat.stopped.at) >= Date.parse(at)
+  const running = chat?.activity.findLast(a => a.running && !over(a.to))
+  // A send the chat does not show yet is newer than any stop.
+  const waits = !chat?.ended && !sending.some(o => o.state === 'failed' || o.state === 'unsure') && (sending.some(o => o.state !== 'waiting') || (asked !== undefined && !over(asked)))
+  return { running, waits }
 }
 
 /** The chat as drawn: each stretch of work after the message that began it. */
