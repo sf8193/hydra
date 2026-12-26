@@ -256,3 +256,11 @@ test('the page takes Claude\'s figure over a newer footer one only if read since
   now += H
   expect(left()).toEqual([4])
 })
+
+test('an older footer figure does not replace a newer Claude one', () => {
+  reportUsage(pane(50))
+  now += 1
+  reportUsage(claude('seven_day', 85, RESET_B))
+  now += 2 * H
+  expect(currentUsage().map(l => l.left)).toEqual([15])
+})

@@ -45,7 +45,8 @@ function parse(out: string, at: number): Limit[] | undefined {
 
 /** `keyed`: agy sessions here run on an API key, so the figure is not theirs. */
 export function agyUsage(keyed: () => boolean, run: () => Promise<string | undefined> = ask) {
-  let good: { limits: Limit[]; at: number } | undefined
+  /** The last good answer's; each carries the time it was read. */
+  let good: Limit[] = []
   let askedAt = -Infinity, failing = false
   /** The last reading, at once: an ask it starts is for a later call. */
   return (): Limit[] => {
@@ -54,14 +55,13 @@ export function agyUsage(keyed: () => boolean, run: () => Promise<string | undef
       askedAt = now
       void run().then(out => {
         const at = nowMs(), limits = out === undefined ? undefined : parse(out, at)
-        if (limits) good = { limits, at }
+        if (limits) good = limits
         // Said once when the asks start failing, not at every one.
         else if (!failing) process.stderr.write('daemon: agy: `agy usage --json` failed, so Fleet drops its quota once the last reading is old\n')
         failing = !limits
       })
     }
-    if (!good || now - good.at >= KEEP_MS) return []
     const unused = keyed() ? { unused: 'sessions here use the API key' } : {}
-    return good.limits.filter(l => !(Date.parse(l.resets ?? '') <= now)).map(l => ({ ...l, ...unused }))
+    return good.filter(l => now - l.at < KEEP_MS && !(Date.parse(l.resets ?? '') <= now)).map(l => ({ ...l, ...unused }))
   }
 }
