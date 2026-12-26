@@ -1,7 +1,8 @@
 // Guards: a late Interrupt reaching a session that finished or was replaced, a draft kept past its sending or its 30 days, and links lost with their session.
 import { expect, test } from 'bun:test'
+import { _reportsForTesting } from '../app/reply-guard.js'
 import { panelOf } from '../app/web-panel.js'
-import { stopTurn } from '../app/web-stop.js'
+import { interruptTurn } from '../app/web-interrupt.js'
 import { keepEndedProgress } from '../sessions/ended-progress.js'
 import { registry, threadRegistry, type SessionInfo, type ThreadMetadata } from '../sessions/registry.js'
 import { current, written } from '../web/drafts.js'
@@ -11,22 +12,27 @@ test('a press stops only the session shown, while it works', async () => {
   const info = { sessionId: 's1', threadId: 'web-a', tmuxName: 't1', createdAt: Date.now(), adapter: { isConnected: () => true, turn: () => ({ live }), interrupt: async () => { stopped++ } } } as unknown as SessionInfo
   registry.set('s1', info)
   registry.setThread('web-a', 's1')
-  await stopTurn('web-a', 'replaced')
+  await interruptTurn('web-a', 'replaced')
   live = 'idle'
-  await stopTurn('web-a', 's1')
+  await interruptTurn('web-a', 's1')
   live = 'working'
   info.paused = true
-  await stopTurn('web-a', 's1')
+  await interruptTurn('web-a', 's1')
   expect(stopped).toBe(0)
   info.paused = false
-  expect(await stopTurn('web-a', 's1')).toBeUndefined()
+  expect(await interruptTurn('web-a', 's1')).toBeUndefined()
   expect(stopped).toBe(1)
   // The clock of a report it owes restarts, so idle alone can't relay the stopped turn.
   info.reportOwedSince = 0
   info.originType = 'spawn'
   info.originFrom = 'boss'
-  await stopTurn('web-a', 's1')
+  await interruptTurn('web-a', 's1')
   expect(info.reportOwedSince).toBeGreaterThan(0)
+  expect(_reportsForTesting().get('s1')?.idleTrusted).toBe(false)
+  // And one that owes none is given none.
+  info.reportOwedSince = undefined
+  await interruptTurn('web-a', 's1')
+  expect(info.reportOwedSince).toBeUndefined()
   registry.delete('s1')
 })
 

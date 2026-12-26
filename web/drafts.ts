@@ -8,7 +8,7 @@ import { keep, recall, type Key } from './stored.js'
 type Saved = Record<string, { text: string; at: number }>
 const store = () => localStorage
 
-/** Without the sent ones, and those left longer than a chat's history is kept. */
+/** Without the sent ones, and those left longer than 30 days. */
 export const current = (saved: Saved, now: number): Saved =>
   Object.fromEntries(Object.entries(saved).filter(([, d]) => d.text && now - d.at < KEEP_DAYS_DEFAULT * DAY_MS))
 

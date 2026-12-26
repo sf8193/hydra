@@ -19,7 +19,7 @@ export type KeptLinks = { artifacts?: string[]; contextLinks?: string[] }
 
 const expired = (e: EndedProgress): boolean => nowMs() - e.endedAt >= ENDED_PROGRESS_MS
 
-/** The session of `thread` ended: keeps what it last said (standing, so an answered "you" turn is not carried over), and the items an earlier one left if it never spoke of its own. One that said nothing leaves what is there. Drops the expired of `all`. The caller persists. */
+/** The session of `thread` ended: keeps what it last said (standing, so an answered "you" turn is not carried over), and the items an earlier one left if it never spoke of its own. One that said nothing leaves what is there. Adds the session's links to the thread's. Drops the expired of `all`. The caller persists. */
 export function keepEndedProgress(
   all: Iterable<ThreadMetadata>,
   thread: ThreadMetadata,

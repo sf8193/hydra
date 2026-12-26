@@ -67,7 +67,7 @@ export function running(thread: string): Running | undefined {
 }
 
 export function panelOf(thread: string): PanelResponse | { unread: string } | undefined {
-  const facts = running(thread)?.facts() ?? ended(thread)
+  const facts = running(thread)?.facts() ?? keptFacts(thread)
   if (!facts) return undefined
   const { talks, watcher, startedAt, memory, progress } = facts
   // With the ended sessions' of the thread, so a resumed chat does not lose them.
@@ -100,7 +100,7 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
 }
 
 /** What a chat with no session still has: its ended sessions' links. */
-function ended(thread: string): ReturnType<Running['facts']> | undefined {
+function keptFacts(thread: string): ReturnType<Running['facts']> | undefined {
   const meta = threadRegistry.get(thread)
   return meta?.links && { talks: [], watcher: '', startedAt: meta.sessionHistory[0]?.startedAt ?? meta.createdAt }
 }

@@ -9,7 +9,7 @@ export function Interrupt({ thread, session, name }: { thread: string; session: 
   // Sent once, now or never: a press that waited for signal would stop a later turn.
   const press = () => {
     setState('asked')
-    call(`/api/chats/${encodeURIComponent(thread)}/stop`, { session }).then(() => setState('ready'), (err: Error) => setState({ error: err.message }))
+    call(`/api/chats/${encodeURIComponent(thread)}/interrupt`, { session }).then(() => setState('ready'), (err: Error) => setState({ error: err.message }))
   }
   return <div class="interrupt">
     {typeof state === 'object' && <span class="sm failed" role="alert">{state.error}</span>}
