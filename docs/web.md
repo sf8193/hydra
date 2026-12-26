@@ -65,7 +65,7 @@ It adds Claude's chat plugin, a `hydra` command in `~/.local/bin`, and a watchdo
 
 If your `~/.zshrc` or `~/.bashrc` exports either of those, remove the export: it would win again later. Then open a new terminal. If `hydra` is still not found, add `~/.local/bin` to your `PATH`.
 
-**6. Open <http://localhost:7433>**, type `hello` in the main chat and wait for the answer. To start a session, type `spawn: <what to do>`. `hydra --daemon web list` names the sessions. To watch one in a terminal: `tmux attach -t <name>` (`web-byte` is the main one).
+**6. Open <http://localhost:7433>**, type `hello` in the main chat and wait for the answer. After an install or a crash the main session can start up to two minutes after the page. To start a session, type `spawn: <what to do>`. `hydra --daemon web list` names the sessions. To watch one in a terminal: `tmux attach -t <name>` (`web-byte` is the main one).
 
 ### If a Discord or Slack hydra already runs here
 
@@ -120,7 +120,7 @@ hydra down web                                                   # stop
 
 `down` stops hydra and the main session. **Sessions you spawned keep running.** End each one first with `hydra --daemon web kill <name>`, using the names from `hydra --daemon web list`.
 
-To remove it, end the sessions that way, then run the commands below. The two folders hold your settings and chats. Left behind: `~/hydra-web-daemon.log`, `~/hydra-web-byte.log`, `~/hydra-watchdog-web.log`, `~/hydra-watchdog.log` (a Discord or Slack hydra writes it too), the `PATH` line in `~/.zshrc`, and `~/hydra-work`, which is your own work.
+To remove it, end the sessions that way, then run the commands below. The two folders hold your settings and chats. Left behind: `~/hydra-web-daemon.log`, `~/hydra-web-byte.log`, `~/hydra-watchdog-web.log`, `~/hydra-watchdog.log` (a Discord or Slack hydra writes it too), and `~/hydra-work`, which is your own work.
 
 ```bash
 hydra down web && hydra uninstall web

@@ -208,8 +208,7 @@ export async function lifecycleUp(platform: string): Promise<void> {
   }
 
   console.log(`starting ${platform} byte...`)
-  // Under the watchdog's lock: a tick that lands now must not start main over this one.
-  await startOnce(join(cfg.stateDir, 'main-start.lock'), () => tmuxExists(cfg.byteTmux), () => startByte(cfg))
+  await startByte(cfg)
 
   setWatchdog(platform, 'start')
 
@@ -413,10 +412,8 @@ export async function lifecycleWatchdog(platform: string): Promise<void> {
     restart: r => restartDaemonForWatchdog(cfg, { reason: r, now, beatAt }),
   })
 
-  // Not while the daemon is held back from a restart: its socket isn't there. A restarted one is waited for, so that after a
-  // fresh install or a reboot main starts with it, not a tick (120 s) later.
-  const daemonReady = restarted ? await waitForSocket(cfg.sockPath, cfg.socketTimeout, true) : byteRevivalAllowed(verdict)
-  if (daemonReady && !tmuxExists(cfg.byteTmux) && tmuxExists(cfg.daemonTmux)) {
+  // Not while the daemon is restarted or held back from a restart: its socket isn't there. The next tick (120 s) revives the byte.
+  if (!restarted && byteRevivalAllowed(verdict) && !tmuxExists(cfg.byteTmux) && tmuxExists(cfg.daemonTmux)) {
     await startOnce(join(cfg.stateDir, 'main-start.lock'), () => tmuxExists(cfg.byteTmux), async () => {
       appendLog(cfg.watchdogLog, `Bot session '${cfg.byteTmux}' missing (daemon alive), reviving`)
       await startByte(cfg)
