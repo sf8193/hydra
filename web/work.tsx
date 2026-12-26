@@ -25,7 +25,7 @@ function useLasted(a: Activity): string {
 /** `toggled`: opening it changes where the end of the chat is. */
 export function Work({ a, toggled }: { a: Activity; toggled: () => void }) {
   const time = useLasted(a)
-  return <details class="m quiet" onToggle={toggled}>
+  return <details class="m quiet" onToggle={toggled} aria-live={a.running ? 'off' : undefined}>
     <summary>{a.running ? 'Working' : 'Worked'} for {time}</summary>
     <ul>
       {a.did.map(d => <li>{d}</li>)}
