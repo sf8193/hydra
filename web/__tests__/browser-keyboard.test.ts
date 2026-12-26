@@ -43,8 +43,9 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       const find = async (): Promise<[number, number]> => {
         // Until the chat has stopped moving: a drag's scroll can land late, and the words are then not where they were measured.
         await js(`new Promise(done => { const quiet = () => { clearTimeout(timer); timer = setTimeout(() => { ${log}.removeEventListener('scroll', quiet); done(1) }, 300) }; let timer; ${log}.addEventListener('scroll', quiet); quiet() })`)
-        // A paragraph that is what a finger would hit, whatever floats over the chat; failing that, say what was there instead.
-        const at = await js(`(() => { const view = ${log}.getBoundingClientRect(); const all = [...${log}.querySelectorAll('.m.session .tx p')].map(p => { const r = p.getBoundingClientRect(); return { p, x: r.x + 10, y: r.y + r.height / 2 } }).filter(a => a.y > view.top && a.y < view.bottom); const hit = all.find(a => document.elementFromPoint(a.x, a.y) === a.p); return hit ? [hit.x, hit.y] : all.map(a => Math.round(a.y) + ' ' + document.elementFromPoint(a.x, a.y)?.className).join(', ') })()`)
+        // A place on the messages with nothing to press: a message's words where some are in view, any bare spot where what floats over
+        // the chat's foot leaves none. If there is neither, say what is there.
+        const at = await js(`(() => { const view = ${log}.getBoundingClientRect(), x = 30, seen = []; for (let y = view.top + 8; y < view.bottom; y += 8) { const e = document.elementFromPoint(x, y); if (e && ${log}.contains(e) && !e.closest('a, button, summary, img, video, input, label')) seen.push([x, y, e.tagName]) } const hit = seen.find(s => s[2] === 'P') ?? seen[0]; return hit ? [hit[0], hit[1]] : document.elementFromPoint(x, view.top + 8)?.className ?? 'nothing' })()`)
         expect(at).toBeArray()
         return at
       }
