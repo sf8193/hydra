@@ -30,6 +30,6 @@
 .term pre{white-space:pre;font-size:clamp(10px,calc((100cqi - 48px) / (var(--_cols) * .61)),calc(var(--text-size)*.867))}
 /* A long name never pushes the buttons under it to where Stop was. */
 .more>div p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* The terminal that has the keys is plain to see. The phone's keys sit under it, on the page's own colours. */
-.term pre:focus{outline:2px solid var(--focus);outline-offset:-2px}
-.keys{display:flex;gap:8px;padding:8px 16px calc(8px + env(safe-area-inset-bottom,0px))}.keys>.btn{flex:1}
+/* The terminal that has the keys is plain to see: a line round the whole piece, just inside a flat one, and just outside glass on a band of plain page, so no glow dims it. The phone's keys sit under it, on the page's own colours. */
+.term pre:focus{outline:none}.term:has(>pre:focus){outline:2px solid var(--focus);outline-offset:min(2px,calc(var(--glass-blur) - 2px));box-shadow:0 0 0 min(6px,var(--glass-blur)) var(--surface-page)}
+.keys{background:var(--surface-page);display:flex;gap:8px;padding:8px 16px calc(8px + env(safe-area-inset-bottom,0px))}.keys>.btn{flex:1}

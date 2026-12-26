@@ -16,4 +16,6 @@
 --frame-selected:light-dark(#ffffff,#2a2e35);
 --font-text:Figtree,system-ui,sans-serif;
 --font-mono:'Geist Mono',ui-monospace,monospace;
+--glass:24%;
+--glass-blur:24px;
 }

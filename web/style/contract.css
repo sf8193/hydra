@@ -62,6 +62,11 @@ color-scheme:light dark;
 /* @optional --terminal-text color: Words on it. */
 --terminal-text:light-dark(var(--surface-page),var(--text));
 
+/* @optional --glass percent 0% 30%: How see-through the terminal is. 0% is solid. */
+--glass:0%;
+/* @optional --glass-blur length 0px 32px: How soft things look through the glass. The terminal floats once this is above 0px. */
+--glass-blur:0px;
+
 /* @optional --font-text font: Everything except the terminal. The app must already ship the font. */
 --font-text:system-ui,sans-serif;
 /* @optional --font-mono font: The terminal. */
@@ -77,5 +82,8 @@ color-scheme:light dark;
 /* @optional --shadow-raised shadow: Under menus. */
 --shadow-raised:0 6px 20px light-dark(color-mix(in oklab,var(--text) 18%,transparent),color-mix(in oklab,var(--surface-frame) 80%,transparent));
 }
+/* Solid again for someone who asks for less see-through or more contrast, and where a browser has no blur. */
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){:root{--glass:0%!important;--glass-blur:0px!important}}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){:root{--glass:0%!important;--glass-blur:0px!important}}
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
