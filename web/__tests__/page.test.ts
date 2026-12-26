@@ -227,3 +227,19 @@ test('puts work after the message that began it, and says how long', () => {
   expect(drawn.map(e => e.id)).toEqual(['asked', 'first', 'answer', 'now'])
   expect([40_000, 12 * 60_000, 95 * 60_000, 120 * 60_000].map(lasted)).toEqual(['40 s', '12 min', '1 h 35 min', '2 h'])
 })
+
+// Guards: a bare number taken for this session's PR when it could be another's, a name linked in running text, and a code block whose
+// copy is not exactly its code.
+test('links only what is surely meant, and keeps a code block exact', () => {
+  const pr = (repo: string) => ({ url: `https://github.com/o/${repo}/pull/7`, number: '7', state: 'checks passed' })
+  const refs = (prs: ReturnType<typeof pr>[]) => ({ key: 'k', prs, chats: new Map([['reef', '#/s/web-reef']]) })
+  const drawn = (text: string, prs = [pr('a')]) => elements(markdown(text, refs(prs)))
+  expect(drawn('see #7')).toEqual(['p', 'a https://github.com/o/a/pull/7', 'span'])
+  expect(drawn('see #7', [pr('a'), pr('b')])).toEqual(['p'])
+  expect(drawn('see #8, o/r#7 and a&#7;')).toEqual(['p'])
+  expect(drawn('ask reef or `reef` or `reef x`')).toEqual(['p', 'a #/s/web-reef', 'code', 'code'])
+  const [card] = markdown('```sh\n  echo "#7 **x**"\n\n```') as VNode<{ children: VNode<any>[] }>[]
+  const [head, pre] = card!.props.children
+  expect((head!.props as any).children[1].props.text).toBe('  echo "#7 **x**"\n')
+  expect((pre!.props as any).children.props.children).toBe('  echo "#7 **x**"\n')
+})
