@@ -5,6 +5,7 @@ import { nowMs } from '../shared/clock.js'
 import type { ComputersRequest, SettingsResponse } from '../shared/web-settings.js'
 import { Copy } from './copy.js'
 import { HOME, useHydra, type Hydra } from './hydra.js'
+import { Look } from './look.js'
 import type { useAlerts } from './alerts.js'
 
 /** How often, and for how long, a restarting hydra is asked whether it is back. */
@@ -102,6 +103,7 @@ export function Settings({ alerts, on, working, asked, setAsked }: { alerts: Ret
   return <div class="page settings">
     {home.data ? <Computers own={home} here={hydra.home} /> : home.error && <p class="failed sm" role="alert">{home.error}</p>}
     <Alerts phone={alerts} on={on} />
+    <Look />
     {shown.error && <p class="failed sm" role="alert">{!hydra.home && `${hydra.name}: `}{shown.error}</p>}
     {!data ? <p class="mute" role="status">{shown.error ? '' : 'Reading…'}</p> : <>
       <section><h2>New sessions start with{!hydra.home && `, on ${hydra.name}`}</h2>

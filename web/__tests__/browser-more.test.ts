@@ -449,4 +449,25 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
   }, 20_000)
+
+  // Guards: a chosen look losing to the device's own, forgotten on reload, or drawn only after a first paint in the other one.
+  test('a forced look wins over the device\'s and survives a reload', async () => {
+    const dark = `matchMedia('(prefers-color-scheme: dark)').matches`, scheme = `getComputedStyle(document.documentElement).colorScheme`
+    await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
+    await cdp('Page.navigate', { url: `${h.fake.url}/#/settings` })
+    await until(`!!document.querySelector('[aria-label=Look]')`)
+    await js(`(() => { const s = document.querySelector('[aria-label=Look]'); s.value = 'dark'; s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    expect(await js(`[${dark}, ${scheme}]`)).toEqual([false, 'dark'])
+    await cdp('Page.reload')
+    // Already set when the body is first there, before the page's own script has drawn anything.
+    const early = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `new MutationObserver((_, o) => { if (document.body) { window.firstLook = document.documentElement.dataset.theme; o.disconnect() } }).observe(document, { childList: true, subtree: true })` })
+    await cdp('Page.reload')
+    await until(`!!document.querySelector('[aria-label=Look]')`)
+    expect(await js(`[window.firstLook, ${scheme}, document.querySelector('[aria-label=Look]').value]`)).toEqual(['dark', 'dark', 'dark'])
+    await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: early.identifier })
+    await js(`localStorage.removeItem('hydra.look')`)
+    await cdp('Emulation.setEmulatedMedia', { features: [] })
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+  }, 20_000)
 })

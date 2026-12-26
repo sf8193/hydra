@@ -10,6 +10,9 @@ const FONTS = [
   ['Atkinson Hyperlegible Mono', 'atkinson-hyperlegible-mono'], ['Instrument Sans', 'instrument-sans'],
 ] as const
 
+/** Sets the chosen look (look.tsx) before anything is drawn, and again when another tab changes it. */
+const LOOK = `{const look=()=>{try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem('hydra.look'))}catch{}};look();addEventListener('storage',look)}`
+
 const file = (path: string) => Bun.file(join(import.meta.dir, path))
 
 /** The Home Screen: what a phone needs to open the page like an app. */
@@ -39,10 +42,10 @@ export async function buildPage(): Promise<string> {
   // Only the fonts the theme names are sent.
   const fonts = await Promise.all(FONTS.filter(([family]) => used.includes(family)).map(async ([family, name]) =>
     `@font-face{font-family:'${family}';font-weight:100 900;font-display:swap;src:url(data:font/woff2;base64,${Buffer.from(await file(`fonts/${name}-latin-wght-normal.woff2`).arrayBuffer()).toString('base64')}) format('woff2')}`))
-  const hash = new Bun.CryptoHasher('sha256').update(script).digest('base64')
-  // The second guard behind markdown.tsx: only this script runs, and nothing is loaded from another origin.
-  const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'`
-  const mark = new Bun.CryptoHasher('sha256').update(script + styles.join()).digest('hex').slice(0, 16)
+  const hashOf = (code: string) => `'sha256-${new Bun.CryptoHasher('sha256').update(code).digest('base64')}'`
+  // The second guard behind markdown.tsx: only these two scripts run, and nothing is loaded from another origin.
+  const policy = `default-src 'none'; script-src ${hashOf(script)} ${hashOf(LOOK)}; style-src 'unsafe-inline'; font-src data:; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'`
+  const mark = new Bun.CryptoHasher('sha256').update(LOOK + script + styles.join()).digest('hex').slice(0, 16)
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -54,6 +57,7 @@ export async function buildPage(): Promise<string> {
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="apple-touch-icon" href="/icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<script>${LOOK}</script>
 <style>${fonts.join('')}${styles.join('\n')}</style>
 </head>
 <body>
