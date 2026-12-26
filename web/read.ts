@@ -9,8 +9,8 @@ export type Read<T> = { data?: T; error?: Error }
 
 /**
  * Reads `path` now, whenever `again` changes, and when the page or the signal comes back; never while the page is hidden. Only the newest
- * read counts, since an older one can answer last. `path` undefined: there is nothing to read. `every`: how soon to read again, ms, from
- * what is known now.
+ * read counts, since an older one can answer last. `path` undefined: there is nothing to read. `every`: how long after an
+ * answer to read again, ms, from what is known now; a slow answer is waited out.
  */
 export function useRead<T>(path: string | undefined, { again, every }: { again?: unknown; every?: (now: Read<T>) => number | undefined } = {}): Read<T> {
   const { call } = useHydra()
@@ -37,8 +37,8 @@ export function useRead<T>(path: string | undefined, { again, every }: { again?:
   const wait = every?.(now)
   useEffect(() => {
     if (wait === undefined) return
-    const timer = setInterval(() => newest.current(), wait)
-    return () => clearInterval(timer)
-  }, [wait])
+    const timer = setTimeout(() => newest.current(), wait)
+    return () => clearTimeout(timer)
+  }, [wait, got])
   return now
 }
