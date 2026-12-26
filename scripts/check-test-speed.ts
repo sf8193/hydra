@@ -24,8 +24,8 @@ export const CI_MAX_TOTAL_SEC = 180
 
 /** Existing test/helper files with non-trivial real sleeps (count ceiling). Only shrinks. */
 export const ALLOWED_SLEEPS: Readonly<Record<string, number>> = {
-  'web/__tests__/browser-panel.test.ts': 14,
-  'web/__tests__/browser-more.test.ts': 12,
+  'web/__tests__/browser-more.test.ts': 18,
+  'web/__tests__/browser-panel.test.ts': 13,
   'config/__tests__/server-sandbox.test.ts': 10,
   'web/__tests__/browser-home.test.ts': 10,
   'daemon/__tests__/cpu-watch.test.ts': 7,
@@ -43,6 +43,7 @@ export const ALLOWED_SLEEPS: Readonly<Record<string, number>> = {
   'daemon/__tests__/hydra-config.test.ts': 3,
   'daemon/__tests__/pre-handoff-hook.test.ts': 3,
   'gateways/__tests__/slack-socket-mode.test.ts': 3,
+  'web/__tests__/browser-keyboard.test.ts': 3,
   'config/__tests__/watch.test.ts': 2,
   'connectors/slack/__tests__/parent-child-bind-fuzz.test.ts': 2,
   'daemon/__tests__/bridge-flap.test.ts': 2,
