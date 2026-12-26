@@ -110,6 +110,18 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await until(`!document.querySelector('.newer') && ${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight < 40`)
   }, 20_000)
 
+  // Guards: a scroll up in the instant the chat grows being taken for the growth's own, which moves the reader back to the end. The page hears of
+  // the scroll a frame late, so the growth can be seen first (a picture's load) or with it.
+  test.each([['with the scroll', ''], ['before the scroll', `grown.dispatchEvent(new Event('load'));`]])('does not move a reader who scrolls up as the chat grows, seen %s', async (_, seen) => {
+    await js(`${log}.scrollTop = ${log}.scrollHeight`)
+    await Bun.sleep(100)
+    await js(`(() => { const grown = document.createElement('div'); grown.id = 'grown'; grown.style.height = '60px'; ${log}.append(grown); ${log}.scrollTop = 0; ${seen} })()`)
+    await Bun.sleep(100)
+    const top = await js(`${log}.scrollTop`)
+    await js(`document.querySelector('#grown').remove(); ${log}.scrollTop = ${log}.scrollHeight`)
+    expect(top).toBe(0)
+  }, 20_000)
+
   // Guards: what arrived while the stream was down never showing.
   test('says when the connection is lost, and catches up when it is back', async () => {
     await make('drop')
