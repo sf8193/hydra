@@ -41,4 +41,5 @@
 .scrim{background:color-mix(in oklab,var(--terminal) 55%,transparent)}
 .views{border-bottom:1px solid var(--border)}
 .top{border-bottom:1px solid var(--border)}.top h1{font-size:calc(var(--text-size)*1.07);font-weight:var(--weight-strong)}
-@media(prefers-reduced-motion:no-preference){.side{transition:transform .2s ease-out,visibility .2s}}
+/* Visible at once on the way in, so it can take focus; hidden only when the way out is over. */
+@media(prefers-reduced-motion:no-preference){.side{transition:transform .2s ease-out,visibility 0s .2s}.drawn .side{transition:transform .2s ease-out}}

@@ -88,8 +88,8 @@ function Menu({ name, command }: { name: string; command: (text: string) => void
   </div>
 }
 
-export function SessionHeader({ name, title, cur, kin, others, open, show, questions, panel, command }: {
-  name: string; title: string; cur: Row | undefined
+export function SessionHeader({ name, emoji, title, cur, kin, others, open, show, questions, panel, command }: {
+  name: string; emoji: string | undefined; title: string; cur: Row | undefined
   kin: (readonly [string, Row])[]
   /** How many other sessions need the operator: the one thing a phone's session screen still says about them. */
   others: number
@@ -102,7 +102,8 @@ export function SessionHeader({ name, title, cur, kin, others, open, show, quest
   return <header class="bar">
     <MenuButton show={show} asks={others} questions={questions} />
     <div class="ttl">
-      <h1>{title}</h1>
+      {/* A phone hides the line under the title that says who this is, so its emoji leads the title there. */}
+      <h1>{emoji && <span class="htag" aria-hidden="true">{emoji} </span>}{title}</h1>
       <div class="kin sm">
         <span class="mute">{cur ? `${cur.s.emoji} ${name}` : name}</span>
         {cur && <PrStates s={cur.s} />}
