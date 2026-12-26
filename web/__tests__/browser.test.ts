@@ -1331,4 +1331,16 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
   }, 20_000)
+
+  // Guards: the newest message hidden under the box that now floats over the chat, as it opens or as the box grows.
+  test('keeps the newest message above the floating box', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    const clear = `(() => { const last = [...document.querySelectorAll('.msgs > .m')].at(-1).getBoundingClientRect(); return last.bottom <= document.querySelector('.dock').getBoundingClientRect().top + 1 })()`
+    await until(clear)
+    await type('.send textarea', 'one\ntwo\nthree\nfour')
+    await Bun.sleep(400)
+    expect(await js(`[document.querySelector('.send textarea').offsetHeight > 80, ${clear}]`)).toEqual([true, true])
+    await type('.send textarea', '')
+  }, 20_000)
 })

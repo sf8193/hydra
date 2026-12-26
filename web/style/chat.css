@@ -47,3 +47,25 @@
 .doing:has(>.vh:only-child){padding:0}
 .doing>.waits{flex:1;min-width:0}.doing>.interrupt{padding:0;margin-left:auto;flex:none}
 @media(max-width:800px){.doing{padding-inline:16px}}
+
+/* What floats over the foot of the chat, which scrolls under it: light glass, half the theme's see-through so words on it stay
+   readable over anything. --glass is 0 for someone who asks for less see-through, and then it is solid. */
+.chat{position:relative}
+.app .msgs{padding-bottom:calc(var(--_dock,0px) + 12px)}
+.dock{position:absolute;left:0;right:0;bottom:0;display:flex;flex-direction:column;background:color-mix(in oklab,var(--surface-page) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur))}
+.dock>.pin{max-height:calc(var(--_view,100dvh)*.5);box-shadow:0 0 0 min(3px,var(--glass-blur)) color-mix(in oklab,var(--status-needs-you) var(--glass),transparent)}
+.dock>.pin[data-s=stuck]{box-shadow:0 0 0 min(3px,var(--glass-blur)) color-mix(in oklab,var(--status-stuck) var(--glass),transparent)}
+.app .dock>.newer{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);margin:0 0 8px;white-space:nowrap;background:color-mix(in oklab,var(--surface-raised) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur));box-shadow:var(--shadow-raised)}
+.app .send textarea{max-height:calc(6*1.4em + 24px)}
+@media(prefers-reduced-motion:no-preference){.app .send textarea{transition:height .12s ease-out}}
+/* The ring takes the colour of what the session is at. */
+.app .chat:has(.doing .waits) .send textarea:focus-visible{outline-color:var(--status-working);border-color:var(--status-working)}
+.app .chat:has(.pin[data-s=you]) .send textarea:focus-visible{outline-color:var(--status-needs-you-edge);border-color:var(--status-needs-you-edge)}
+.app .chat:has(.pin[data-s=stuck]) .send textarea:focus-visible{outline-color:var(--status-stuck);border-color:var(--status-stuck)}
+/* A wide chat keeps a column of readable width a little left of the middle, where the eye takes the middle to be. */
+@media(min-width:801px){
+.chat{--_left:max(0px,calc((100% - 756px)*.45));--_right:max(0px,calc((100% - 756px)*.55))}
+.app .dock{padding-left:var(--_left);padding-right:var(--_right)}
+.app .msgs{padding-left:calc(var(--_left) + 28px);padding-right:calc(var(--_right) + 28px)}
+}
+.finder{background:color-mix(in oklab,var(--surface-raised) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur))}

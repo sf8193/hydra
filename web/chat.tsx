@@ -90,10 +90,13 @@ export function ChatView({ interrupt, refs = NO_REFS, solo, covered, name, threa
   /** The log's size as last seen, and its messages': a scroll that comes with a new one is the text reflowing, a picture taking its place or the question under it growing, not the reader. */
   const size = useRef('')
   const sizeOf = (el: HTMLElement) => `${el.clientWidth} ${el.clientHeight} ${el.scrollHeight}`
+  /** `behind`: something came while the reader was up the chat. `away`: the reader is up it at all. */
   const [behind, setBehind] = useState(false)
+  const [away, setAway] = useState(false)
   const toEnd = () => {
     atEnd.current = true
     setBehind(false)
+    setAway(false)
     log.current!.scrollTop = log.current!.scrollHeight
     size.current = sizeOf(log.current!)
   }
@@ -101,6 +104,7 @@ export function ChatView({ interrupt, refs = NO_REFS, solo, covered, name, threa
   const here = (el: HTMLElement) => {
     size.current = sizeOf(el)
     atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX
+    setAway(!atEnd.current)
     if (atEnd.current) setBehind(false)
   }
   const seen = useRef(new Set<string>())
@@ -121,6 +125,29 @@ export function ChatView({ interrupt, refs = NO_REFS, solo, covered, name, threa
     const resized = new ResizeObserver(() => { if (log.current && atEnd.current) toEnd() })
     resized.observe(log.current!)
     return () => resized.disconnect()
+  }, [])
+
+  // The box grows with what is typed, smoothly where motion is wanted: from the height it had to the height its words need.
+  const box = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    const el = box.current!, was = el.style.height
+    el.style.height = 'auto'
+    const to = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`
+    el.style.height = was
+    void el.offsetHeight
+    el.style.height = to
+  }, [draft, solo])
+
+  // What floats over the foot of the chat: the log ends above it, and a reader at the end stays there as it grows.
+  const dock = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const grown = new ResizeObserver(() => {
+      if (!log.current || !dock.current) return
+      log.current.style.setProperty('--_dock', `${dock.current.offsetHeight}px`)
+      if (atEnd.current) toEnd()
+    })
+    grown.observe(dock.current!)
+    return () => grown.disconnect()
   }, [])
 
   const { held, unready, add, drop, clear } = useHeld(thread)
@@ -162,7 +189,8 @@ export function ChatView({ interrupt, refs = NO_REFS, solo, covered, name, threa
           : <div class="mute sm">{wordsFor(o)}{o.state === 'waiting' && o.error && <> <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></>}</div>}
       </div>)}
     </div>
-    {behind && <button class="btn newer" onClick={() => { toEnd(); focus() }}>New messages ↓</button>}
+    <div class="dock" ref={dock}>
+    {(behind || away) && <button class="btn newer" onClick={() => { toEnd(); focus() }}>{behind ? 'New message' : 'Latest'} ↓</button>}
     {chat?.ended && <p class="else sm mute" role="status">This session has ended. Writing here brings it back, which can take a minute.</p>}
     {/* What the session is doing now, and the way to stop it, over the box. */}
     <div class="doing">
@@ -175,11 +203,12 @@ export function ChatView({ interrupt, refs = NO_REFS, solo, covered, name, threa
     <HeldFiles held={held} drop={drop} />
     <div class="send">
       <Attach add={add} />
-      <textarea rows={Math.min(6, draft.split('\n').length)} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
+      <textarea ref={box} rows={1} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
         onInput={e => setDraft(e.currentTarget.value)}
         onPaste={e => { const files = pasted(e.clipboardData); if (files.length) { e.preventDefault(); add(files) } }}
         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch()) { e.preventDefault(); submit() } }} />
       <Go label="Send" ready={!!draft.trim() || held.length > 0} busy={unready} run={submit} />
+    </div>
     </div>
   </div>
 }
