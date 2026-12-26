@@ -27,4 +27,6 @@ test('a Slack line is kept as words, not markup', () => {
   const entry = {} as ConversationEntry
   noteTalk(entry, 'Ada', '<@U1> see <https://a.test|the doc> in <#C1|help> &amp; say if a &lt; b', 0)
   expect(entry.talk?.text).toBe('see the doc in help & say if a < b')
+  noteTalk(entry, 'Ada', '<!here>', 1)
+  expect(entry.talk?.text).toBe('(a tag)')
 })

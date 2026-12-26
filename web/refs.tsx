@@ -1,9 +1,8 @@
 // The Linear tickets and Slack threads under Links in a chat's Summary.
 
 import type { PanelResponse } from '../shared/web-api.js'
-import { ago } from './age.js'
+import { since } from './age.js'
 
-const since = (at: number): string => `${ago(new Date(at).toISOString())} ago`
 const out = (url: string | undefined, text: string) => url?.startsWith('https://') ? <a href={url} target="_blank" rel="noreferrer noopener">{text}</a> : text
 
 export function Refs({ panel: { tickets = [], threads = [] } }: { panel: PanelResponse }) {

@@ -1,4 +1,5 @@
 // What a Slack conversation is made of: its entry, the config and deps the table runs on, the limits, and the outcome and drop names. Types plus the constants that go with them; the table is watch.ts, and its verbs are intake.ts, delivery.ts and notices.ts.
+import type { Talk } from '../../shared/web-api.js'
 import type { Guard, HydraConfig } from '../../config/types.js'
 import type { Apps } from './app.js'
 import type { GuardInput, GuardVerdict } from '../../infra/guard.js'
@@ -104,7 +105,7 @@ export type ConversationEntry = {
   /** Last matching event, delivered or not: the idle clock. */
   lastEventAt: number
   /** The last thing said here, by a person heard or the session answering, and the people heard: shown beside the session's web chat. */
-  talk?: { who: string; text: string; at: number; people: string[] }
+  talk?: Talk
   /** ts of messages already delivered (recent ones, oldest dropped): the exact dedupe. */
   delivered?: string[]
   /** ts of messages accepted but not yet delivered. Persisted before sending; tells catch-up where to look. */
