@@ -16,13 +16,12 @@ self.addEventListener('fetch', e => {
   const { pathname } = new URL(e.request.url)
   if (e.request.method !== 'GET' || pathname !== '/') return
   const came = fetch(e.request).then(async res => {
-    const cache = await caches.open(CACHE)
-    // A device taken off the list keeps no page.
-    if (res.status === 403) await caches.delete(CACHE)
-    else if (res.ok) e.waitUntil(cache.put(pathname, res.clone()))
+    // Whatever the cache does, the reply that came is shown. A device taken off the list keeps no page.
+    const copy = res.ok ? res.clone() : undefined
+    e.waitUntil((res.status === 403 ? caches.delete(CACHE) : copy ? caches.open(CACHE).then(c => c.put(pathname, copy)) : Promise.resolve()).catch(() => {}))
     return res
   })
-  const kept = () => caches.match(pathname)
+  const kept = () => caches.match(pathname).catch(() => undefined)
   const slow = new Promise(done => setTimeout(done, SLOW_MS)).then(kept)
   // Tailscale answers for a hydra that is down with a 5xx.
   const net = came.then(async res => res.status >= 500 ? await kept() ?? res : res, async () => await kept() ?? Response.error())

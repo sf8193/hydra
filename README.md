@@ -150,6 +150,8 @@ tailscale_devices = ["100.64.0.7", "fd7a:115c:a1e0::7"]   # a device has two add
 
 Restart hydra, then run `tailscale serve --bg 7434`. `hydra web phone` says what is still missing and lists your devices. Never point Serve at 7433, use `--tcp`, or turn on Funnel.
 
+With no signal the app opens on the last board and chats it read, marked "Offline, as of" that time. What you write is held on the phone and sent once when hydra is reachable. It is not sent, and says why, if its question has closed or its session has ended.
+
 ### Several hydras in one app
 
 The page of one hydra can show others too, with a switch at the top of the sessions. The phone talks to each one directly. On the hydra whose page you open:

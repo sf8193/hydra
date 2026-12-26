@@ -74,7 +74,7 @@ describe('page', () => {
   // Guards: a reload forgetting what hydra may not have, or calling an unanswered send refused.
   it('keeps over a reload what is not known to be sent', () => {
     const out = (key: string, state: 'sending' | 'sent' | 'failed') => ({ key, thread: 't', text: key, state })
-    expect(kept([out('a', 'sending'), out('b', 'sent'), out('c', 'failed')]).map(o => [o.key, o.state])).toEqual([['a', 'unsure'], ['c', 'failed']])
+    expect(kept([out('a', 'sending'), out('b', 'sent'), out('c', 'failed')]).map(o => [o.key, o.state])).toEqual([['a', 'waiting'], ['c', 'failed']])
   })
 
   // Guards: no line at all once the last thing seen was a status, which goes when the session says more; a line in a chat never opened before.

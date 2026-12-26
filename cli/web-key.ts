@@ -34,3 +34,14 @@ export async function setWebKey(stateDir: string, text: string, say: (line: stri
   say(`Key set.${forgot ? ` Alerts were on for ${forgot} phone${forgot === 1 ? '' : 's'} under the old key: turn them on again there.` : ''}`)
   return true
 }
+
+/** Its exit code. */
+export async function webKeyCommand(stateDir: string, set: boolean): Promise<number> {
+  if (set) return await setWebKey(stateDir, await Bun.stdin.text()) ? 0 : 1
+  // Its private half belongs on no screen and in no log.
+  if (process.stdout.isTTY) { console.error('This prints a private key, so it only goes into a pipe: hydra web key | ssh <other> hydra web key --set'); return 64 }
+  const key = webKey(stateDir)
+  if (!key) { console.error('No key yet: it is made when the web hydra first starts with tailscale_login set.'); return 1 }
+  console.log(key)
+  return 0
+}

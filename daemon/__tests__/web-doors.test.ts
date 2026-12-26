@@ -76,7 +76,7 @@ test('this Mac\'s door passes localhost only, with no login asked', async () => 
 test('while the machine\'s name can\'t be read every remote request is refused, and it is asked again', async () => {
   let name: string | undefined
   const { ask } = serve(async () => name)
-  expect(await ask('remote', '/api/ended', theirs)).toBe(403)
+  expect(await ask('remote', '/api/ended', theirs)).toBe(503)
   name = NAME
   expect(await ask('remote', '/api/ended', theirs)).toBe(200)
 })
@@ -172,4 +172,17 @@ test('another hydra\'s page is answered by name on a read, a write, the stream a
   expect(await asked({ ...theirs, origin: OTHER })).toEqual([[200, OTHER], [200, OTHER], [200, OTHER], [204, OTHER]])
   for (const origin of ['https://evil.example', `${OTHER}.evil.example`, 'http://home.tail1.ts.net', 'null']) expect(await asked({ ...theirs, origin })).toEqual(Array(4).fill([403, null]))
   expect(await asked({ ...theirs, 'x-forwarded-for': '100.64.0.8', origin: OTHER })).toEqual(Array(4).fill([403, OTHER]))
+})
+
+// Guards: a device taken off the list keeping the board it had read, and a listed phone cleared because Tailscale was slow to answer.
+test('a refused device gets the page that clears what it keeps; an unread machine name does not', async () => {
+  const page = async (devices: string[], machine: () => Promise<string | undefined>) => {
+    const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+    const server = startWebServer(web.page, 0, '<p>app</p>', liveDeps, { port: 0, login: () => LOGIN, devices: () => devices, machine, pages: () => [], hydras: {} })
+    stops.push(server.stop)
+    const res = await fetch(`http://127.0.0.1:${server.remotePort}/`, { headers: theirs })
+    return [res.status, (await res.text()).includes("hydra(@.*)?")]
+  }
+  expect(await page([], async () => NAME)).toEqual([403, true])
+  expect(await page([PHONE], async () => undefined)).toEqual([503, false])
 })

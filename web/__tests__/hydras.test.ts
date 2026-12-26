@@ -5,6 +5,24 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { startFake } from '../../scripts/web-fake.js'
 import { hydraAt, placeOf } from '../hydra.js'
+import { keep } from '../stored.js'
+
+// Guards: a full browser losing a message the other hydra has yet to get, or one hydra's kept chats pushing out the other's.
+test('a full storage gives up kept chats for a message, and never one hydra\'s for the other\'s', () => {
+  const home = hydraAt('Home'), work = hydraAt('Work', 'https://work.tail1.ts.net')
+  const full = (...held: string[]) => {
+    const has = new Map(held.map(k => [k, '1']))
+    // Room for two.
+    const store = { setItem: (k: string, v: string) => { if (!has.has(k) && has.size >= 2) throw new Error('full'); has.set(k, v) }, removeItem: (k: string) => { has.delete(k) } }
+    return { has, store: () => Object.defineProperties(Object.fromEntries(has), { setItem: { value: store.setItem }, removeItem: { value: store.removeItem } }) as unknown as Storage }
+  }
+  const one = full(home.key('off.chats'), home.key('outbox'))
+  keep(work.key('outbox'), 1, one.store)
+  expect([...one.has.keys()]).toEqual([home.key('outbox'), work.key('outbox')])
+  const two = full(home.key('off.chats'), home.key('outbox'))
+  keep(work.key('off.chats'), 1, two.store)
+  expect([...two.has.keys()]).toEqual([home.key('off.chats'), home.key('outbox')])
+})
 
 // Guards: the page's own hydra losing what a phone kept before there were others, and two mains, whose chats have one id, sharing a place.
 test('each hydra keeps its own under its address, and the first keeps the names it had', () => {
@@ -22,7 +40,7 @@ if (!chrome && process.env.CI) throw new Error('no Chrome found: set CHROME')
 describe.skipIf(!chrome)('two hydras in a browser', () => {
   type Fake = Awaited<ReturnType<typeof startFake>>
   const profile = mkdtempSync(join(tmpdir(), 'hydra-two-'))
-  let home: Fake, work: Fake, shut: Fake, browser: Bun.Subprocess<'ignore', 'ignore', 'pipe'>, socket: WebSocket
+  let home: Fake, work: Fake, shut: Fake, odd: Fake, browser: Bun.Subprocess<'ignore', 'ignore', 'pipe'>, socket: WebSocket
   let calls = 0
   const waiting = new Map<number, (result: any) => void>()
   const cdp = (method: string, params: object = {}) => new Promise<any>(done => { waiting.set(++calls, done); socket.send(JSON.stringify({ id: calls, method, params })) })
@@ -45,9 +63,10 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
 
   beforeAll(async () => {
     const pages = () => [home.url]
-    work = await startFake(0, { pages })
+    work = await startFake(0, { pages, alertKey: 'BAEC' })
+    odd = await startFake(0, { pages, alertKey: 'BAMD' })
     shut = await startFake(0, { pages, refuses: true })
-    home = await startFake(0, { hydras: { Work: work.url, Shut: shut.url } })
+    home = await startFake(0, { alertKey: 'BAEC', hydras: { Work: work.url, Shut: shut.url, Odd: odd.url } })
     browser = Bun.spawn([chrome!, '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, ...(process.env.CI ? ['--no-sandbox'] : []), 'about:blank'], { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' })
     let said = ''
     for await (const chunk of browser.stderr) { said += new TextDecoder().decode(chunk); if (/DevTools listening on \S+/.test(said)) break }
@@ -58,22 +77,25 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
     socket.onmessage = ({ data }) => { const m = JSON.parse(data as string); if (m.id) waiting.get(m.id)!(m.result) }
     await cdp('Runtime.enable')
     await cdp('Network.enable')
+    await cdp('Page.enable')
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
   }, 30_000)
   afterAll(async () => {
     socket?.close()
     browser?.kill()
     await browser?.exited
-    for (const f of [home, work, shut]) f?.stop()
+    for (const f of [home, work, shut, odd]) f?.stop()
     rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
   })
 
   // Guards: a message held for one hydra's main going to the other's, whose chat has the same id; one asleep holding the other up; and a
-  // hydra that refuses this device staying in the switch.
+  // hydra that refuses this device staying in the switch, or making the page load itself again and again.
   test('a held message goes only to the hydra it was written for, once that one is back', async () => {
     await open('#/home')
     await until(`${choice}.includes('Work')`)
-    expect(await js(choice)).not.toContain('Shut')
+    await js(`window.sameLoad = true`)
+    await Bun.sleep(500)
+    expect([await js(`window.sameLoad`), await js(choice).then((c: string) => c.includes('Shut'))]).toEqual([true, false])
     await sleep(true)
     await open('#/at/Work/s/web-main')
     await until(`${choice}.includes('Offline')`)
@@ -91,6 +113,22 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
     await Bun.sleep(500)
     expect([home.posts, work.posts]).toEqual([[{ thread: 'web-main', text: 'for home' }], [{ thread: 'web-main', text: 'for work' }]])
   }, 40_000)
+
+  // Guards: another hydra's alerts failing in silence because it signs with another key, and one with the right key called wrong.
+  test('says on a hydra\'s own Home that its alerts can\'t arrive, and only there', async () => {
+    // A Home Screen app on a phone, with alerts already on under the first hydra's key.
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
+      const real = matchMedia; window.matchMedia = q => q.includes('standalone') ? { matches: true } : real(q)
+      Object.defineProperty(screen, 'width', { value: 390 })
+      window.pushManager = { getSubscription: async () => ({ options: { applicationServerKey: new Uint8Array([4, 1, 2]).buffer }, toJSON: () => ({ endpoint: 'https://web.push.apple.com/a' }) }) }` })
+    const line = `document.querySelector('.alerts')?.textContent ?? ''`
+    await open('#/at/Odd/home')
+    await until(`(${line}).includes("Odd's alerts won't arrive")`)
+    for (let i = 0; i < 100 && !(home.subscribed.length && work.subscribed.length); i++) await Bun.sleep(50)
+    for (const hash of ['#/at/Work/home', '#/home']) { await js(`location.hash = '${hash}'`); await Bun.sleep(200); expect([hash, await js(line)]).toEqual([hash, '']) }
+    expect([home.subscribed.at(-1)?.as, work.subscribed.at(-1)?.as, odd.subscribed]).toEqual(['Home', 'Work', []])
+    await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+  }, 20_000)
 
   // Guards: the files' same-origin rule, or the page's policy, keeping another hydra's pictures out.
   test('a picture sent on the other hydra is drawn', async () => {

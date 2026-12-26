@@ -27,17 +27,22 @@ export function Reply({ name, draft, setDraft, send, last }: {
   return <>
     <div class="go"><input class="reply" enterkeyhint="send" aria-label={`Reply to ${name}`} placeholder={`Reply to ${name}`} value={draft} onInput={e => setDraft(e.currentTarget.value)}
       onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) submit() }} /><Go label="Send" ready={!!draft.trim()} run={submit} /></div>
-    {(last?.state === 'sending' || last?.state === 'sent' || last?.state === 'waiting') && <p class="sm mute sent" role="status">{last.state === 'sending' ? 'Sending…' : `${last.state === 'sent' ? 'Sent' : 'Waiting for signal'}: ${last.text}`}</p>}
+    {(last?.state === 'sending' || last?.state === 'sent' || (last?.state === 'waiting' && !last.error)) && <p class="sm mute sent" role="status">{last.state === 'sent' ? `Sent: ${last.text}` : 'Sending…'}</p>}
   </>
 }
+
+/** A message's words and the names of its files. */
+const said = (o: Outgoing) => [o.text, ...o.files?.map(f => f.name) ?? []].filter(Boolean).join(', ')
 
 /** Every send that was refused or got no answer, wherever it was typed: it stays until it is tried again or dismissed. */
 export function Unsent({ outbox, nameOf, retry, dismiss }: {
   outbox: Outgoing[]; nameOf: (thread: string) => string
   retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void
 }) {
-  return <>{outbox.filter(o => o.state === 'failed' || o.state === 'unsure').map(o => <div key={o.key} class="unsent sm failed" role="alert">
-    <span class="sent">To {nameOf(o.thread)}: {[o.text, ...o.files?.map(f => f.name) ?? []].filter(Boolean).join(', ')}</span>
+  return <>{outbox.filter(o => o.state === 'waiting' && o.error).map(o => <div key={o.key} class="unsent sm mute" role="status">
+    <span class="sent">To {nameOf(o.thread)}: {said(o)}</span><span>Waiting for signal</span><button class="btn" onClick={() => dismiss(o)}>Cancel</button>
+  </div>)}{outbox.filter(o => o.state === 'failed' || o.state === 'unsure').map(o => <div key={o.key} class="unsent sm failed" role="alert">
+    <span class="sent">To {nameOf(o.thread)}: {said(o)}</span>
     <span>{o.state === 'failed' ? `Not sent: ${o.error}` : "Couldn't confirm it was sent."}</span>
     {!o.command && <button class="btn" onClick={() => retry(o)}>Try again</button>}<button class="btn" onClick={() => dismiss(o)}>Dismiss</button>
   </div>)}</>

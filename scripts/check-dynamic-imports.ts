@@ -23,6 +23,8 @@ export const ALLOWED: readonly string[] = [
   // Only the running platform's client library is loaded.
   'gateways/setup.ts -> ./discord.js',
   'gateways/setup.ts -> ./slack.js',
+  // The web gateway reads the daemon's state folder, which every hydra command would then load too (cli/lifecycle.ts reads this table).
+  'gateways/setup.ts -> ./web.js',
 ]
 
 // Bun's transpiler drops types and comments and keeps every runtime `import()`, so a type query is never mistaken for a load and a load is never missed by its spelling.

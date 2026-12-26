@@ -62,6 +62,10 @@ describe.skipIf(!chrome)('the page in a browser', () => {
       if (m.method === 'Runtime.exceptionThrown') thrown.push(m.params.exceptionDetails.exception?.description)
     }
     await cdp('Runtime.enable')
+    // Every load starts with no kept board or chats. A kept one is on screen before hydra has answered, so "loaded" would no longer
+    // mean the read is done, which these specs wait on (offline.test.ts has the rules of what is kept).
+    await cdp('Page.enable')
+    await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.removeItem('hydra.off.board'); localStorage.removeItem('hydra.off.chats') } catch {}` })
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
     await open()
   }, 30_000)

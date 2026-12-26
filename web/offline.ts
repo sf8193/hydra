@@ -1,36 +1,48 @@
-// What the phone keeps for when there is no signal: the last board and chats it read, and whether a message written then may still be sent.
+// What the phone keeps for when there is no signal: the last board and chats it read, and the messages not yet sent.
 
 import type { BoardResponse } from '../shared/web-api.js'
 import type { Hydra } from './hydra.js'
 import type { Chats, Outgoing } from './store.js'
-import { keep, recall } from './stored.js'
-import { waiting } from './tree.js'
+import { keep, recall, type Key } from './stored.js'
 
 /** The newest chats and, of each, the newest entries kept: a browser's storage is a few megabytes. */
 const CHATS = 8, ENTRIES = 60
 const store = () => localStorage
 
-export type SavedBoard = { at: number; data: BoardResponse }
-export const savedBoard = (hydra: Hydra) => recall<SavedBoard>(hydra.key('off.board'), store)
-export const saveBoard = (hydra: Hydra, data: BoardResponse, at: number) => keep(hydra.key('off.board'), { at, data } satisfies SavedBoard, store)
+/** The page's own policy names its script's hash, so it changes with every version: data kept by another version is not drawn. */
+const build = () => document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content') ?? ''
 
-export const savedChats = (hydra: Hydra): Chats => recall<Chats>(hydra.key('off.chats'), store) ?? {}
-export const saveChats = (hydra: Hydra, chats: Chats) => keep(hydra.key('off.chats'), Object.fromEntries(Object.entries(chats).filter(([, c]) => c.loaded).slice(-CHATS)
-  .map(([thread, c]) => [thread, { ...c, entries: c.entries.slice(-ENTRIES), pending: null }])), store)
+type Saved<T> = { build: string; at?: number; data: T }
+const load = <T,>(key: Key): Saved<T> | undefined => {
+  const saved = recall<Saved<T>>(key, store)
+  return saved?.build === build() ? saved : undefined
+}
+const save = (key: Key, data: unknown, at?: number) => keep(key, { build: build(), at, data }, store)
+
+export const savedBoard = (hydra: Hydra) => load<BoardResponse>(hydra.key('off.board'))
+export const saveBoard = (hydra: Hydra, data: BoardResponse, at: number) => save(hydra.key('off.board'), data, at)
+
+export const savedChats = (hydra: Hydra): Chats => load<Chats>(hydra.key('off.chats'))?.data ?? {}
+export const saveChats = (hydra: Hydra, chats: Chats) => save(hydra.key('off.chats'), Object.fromEntries(Object.entries(chats).filter(([, c]) => c.loaded).slice(-CHATS)
+  .map(([thread, c]) => [thread, { ...c, entries: c.entries.slice(-ENTRIES), pending: null }])))
 
 /** A hydra that will not have this device leaves nothing of itself here but what was written to it. */
 export const forget = (hydra: Hydra) => { keep(hydra.key('off.board'), null, store); keep(hydra.key('off.chats'), null, store) }
 
-/** A session is running in the chat. */
-export const runsIn = (board: BoardResponse, thread: string): boolean =>
-  board.own.some(id => board.threads[id] === thread && !board.crashed.includes(id))
+/** Something of this chat has not arrived yet, so a new message queues behind it. A menu command waits for nothing. */
+export const mustWait = (outbox: Outgoing[], thread: string): boolean =>
+  outbox.some(o => o.thread === thread && !o.command && (o.state === 'waiting' || o.state === 'sending'))
 
-/** Why a message that waited must not be sent now that hydra can be asked, or nothing. `board` was just read. */
-export function overtaken(out: Outgoing, board: BoardResponse): string | undefined {
-  if (out.had && !runsIn(board, out.thread)) return 'the session ended while you were offline'
-  if (!out.on) return undefined
-  const open = waiting(board.board, new Set(board.starting), new Set(board.crashed)).filter(w => board.threads[w.id] === out.thread).flatMap(w => w.asks)
-  return out.on.split('\n').some(ask => open.includes(ask)) ? undefined : 'the question was answered while you were offline'
+/** This tab's unsent messages after another tab wrote its own, from `was` to `is`. The same list when nothing changed, so two tabs settle. */
+export function merged(mine: Outgoing[], was: Outgoing[], is: Outgoing[]): Outgoing[] {
+  const find = (list: Outgoing[], o: Outgoing) => list.find(x => x.key === o.key)
+  const next = [...mine.flatMap(o => {
+    const before = find(was, o), now = find(is, o)
+    if (!before) return [o]
+    if (!now) return []
+    return [JSON.stringify(before) === JSON.stringify(now) ? o : now]
+  }), ...is.filter(o => !find(was, o) && !find(mine, o))]
+  return next.length === mine.length && next.every((o, i) => o === mine[i]) ? mine : next
 }
 
 export function keepThePage(): void {

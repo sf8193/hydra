@@ -7,7 +7,7 @@ import { gateway, DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
 import { heardIn } from '../sessions/access.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
-import type { BoardResponse, ChatResponse, EndedResponse, PageEvent } from '../shared/web-api.js'
+import type { BoardResponse, ChatResponse, EndedResponse, PageEvent, PostRequest } from '../shared/web-api.js'
 import { MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import { areWaiting, KEEP_DAYS, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
 import { fileResponse, postRequest } from './web-files.js'
@@ -21,8 +21,8 @@ import { join } from 'path'
 import { DESTROY_RE, HEALTH_RE, LIST_RE, PEEK_RE, USAGE_RE, COMMANDS_RE, KILL_RE, RESTART_RE, RESUME_RE, THREAD_KILL_RE } from './command-patterns.js'
 import { RESPAWN_RE } from '../infra/recovery-selection.js'
 import { untilKilled } from './lifecycle/kill.js'
-import { reviveThreadForDelivery } from './recovery.js'
-import { registry } from '../sessions/registry.js'
+import { recovering, reviveThreadForDelivery } from './recovery.js'
+import { registry, threadRegistry } from '../sessions/registry.js'
 import { withTargetLock } from '../sessions/specialists.js'
 import { on } from '../infra/event-bus.js'
 import { fixSession, runHomeSpawnAction } from './home-actions.js'
@@ -31,7 +31,9 @@ import { nowDate, nowMs } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
 import { changesSince, fleetNow } from './web-fleet.js'
 import { decisionsOf } from './web-decisions.js'
-import { startAlerts } from './web-alerts.js'
+import { HEARD_MS, startAlerts } from './web-alerts.js'
+import { overtaken, sentOnce } from './web-sends.js'
+import { daemonPastOrphanGrace } from '../sessions/occupancy.js'
 import { ICON, MANIFEST, WORKER, withHydras } from '../web/build.js'
 import { panelOf, screenOf } from './web-panel.js'
 import { keysRequest, typeKeys } from './session-keys.js'
@@ -65,6 +67,10 @@ export const withRealButtons = (board: HomeBoard): HomeBoard => {
 export const liveDeps = {
   endedTurns,
   alertsFile: join(STATE_DIR, 'web-push.json'),
+  sentFile: join(STATE_DIR, 'web-sent.json'),
+  settled: () => daemonPastOrphanGrace() && !recovering(),
+  conversationOf: (thread: string, session: string): string | undefined =>
+    registry.get(session)?.claudeSessionId ?? threadRegistry.get(thread)?.sessionHistory.findLast(h => h.sessionId === session)?.claudeSessionId,
   mainDownSince,
   board: async (): Promise<BoardResponse> => withMain({
     board: withInFlight(withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS, DEFAULT_LAYOUT))),
@@ -134,6 +140,12 @@ function mayEnter(req: Request, remote: RemoteDoor): string | undefined {
   return remote.devices().includes(req.headers.get('x-forwarded-for') ?? '') ? undefined : 'this device is not on the list'
 }
 
+/** Drops the page and what it read, of the other hydras it shows too, which a device off the list must not open again. What it never sent stays: those are the operator's words. */
+const NOT_YOURS = `<!doctype html><meta name="viewport" content="width=device-width"><p>This hydra isn't yours.</p><script>
+for (const k of Object.keys(localStorage)) if (/^hydra(@.*)?\\.off\\./.test(k)) localStorage.removeItem(k)
+self.caches?.keys().then(all => all.forEach(k => caches.delete(k)))
+</script>`
+
 /** A line for a refused device, at most once a minute each: it retries by itself, and a stranger can ask without end. */
 const REFUSAL_EVERY_MS = 60_000
 const refusedAt = new Map<string, number>()
@@ -177,11 +189,15 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const streams = new Set<ReadableStreamDefaultController<string>>()
   /** The device each stream goes to. A page holds one only while it is on screen (web/main.tsx). */
   const deviceOf = new WeakMap<ReadableStreamDefaultController<string>, string>()
+  /** When each device last asked for anything, ms. */
+  const heard = new Map<string, number>()
   /** For a stream from another device: whether it may still be told anything. */
   const stillAllowed = new WeakMap<ReadableStreamDefaultController<string>, () => boolean>()
   // Only where a phone can come in. A file that cannot be read costs the alerts, not the page.
   let alerts: ReturnType<typeof startAlerts> | undefined
-  try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine, pages: remote.pages, onScreen: device => [...streams].some(s => deviceOf.get(s) === device) }) } catch (err) {
+  const lastHeard = (device: string) => heard.get(device) ?? 0
+  const onScreen = (device: string) => nowMs() - lastHeard(device) < HEARD_MS && [...streams].some(s => deviceOf.get(s) === device)
+  try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine, pages: remote.pages, onScreen, lastHeard }) } catch (err) {
     process.stderr.write(`daemon: web: no alerts: ${err instanceof Error ? err.message : err}\n`)
   }
   const tell = (event: PageEvent): void => {
@@ -212,9 +228,9 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const reread = ({ threadId }: { threadId: string }) => tell({ type: 'reread', thread: threadId })
   const subscribed = [on('main:bridge-registered', () => tell({ type: 'board' }), 'web: main is back'), on('session:bridge-registered', reread, 'web: a chat has its session'), on('session:death', reread, 'web: a chat lost its session'),
     on('session:marked-dead', ({ sessionId }) => { const threadId = boardThreads()[sessionId]; if (threadId) reread({ threadId }) }, 'web: a chat\'s session crashed')]
-  // Each send's answer by chat and key, a retry's too while the first is still on its way.
-  // ponytail: in memory and never pruned; a restart forgets, so a send retried across one is sent twice.
-  const sent = new Map<string, Promise<{ id: string } | { refused: string }>>()
+  // The sends on their way, by chat and key, so a retry gets the same answer; `done` remembers those that went.
+  const done = sentOnce(deps.sentFile)
+  const sent = new Map<string, ReturnType<typeof deliver>>()
   // What the page sent, until a log holds it: a message waiting for a session, or taken by hydra as a command, is in none.
   // ponytail: in memory, so a restart shows a queued one only once it is delivered.
   const posted = new Map<string, Map<string, ChatMessage>>()
@@ -245,14 +261,19 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   async function answerTo(req: Request, door: RemoteDoor | undefined, from: string | undefined): Promise<Response> {
     const html = door ? pages.remote : pages.local
     const route = `${req.method} ${URL.parse(req.url)?.pathname ?? ''}`   // no Host, or a bad one, leaves no URL: checked all the same
+    // No refusal of the device, so it says nothing: the page holds what it has and tries again.
+    if (door && !await door.machine()) return new Response('tailscale has not said what this machine is called', { status: 503 })
     // First, so the page, a read, a write and the event stream all pass it.
     const stranger = await notHere(req, door)
     if (stranger && door) noteRefusal(req.headers.get('x-forwarded-for') || 'an unnamed device', stranger)
-    if (stranger && door && route === 'GET /') return new Response('<!doctype html><meta name="viewport" content="width=device-width"><p>This hydra isn\'t yours.</p>', { status: 403, headers: { 'content-type': 'text/html; charset=utf-8' } })
+    if (stranger && door && route === 'GET /') return new Response(NOT_YOURS, { status: 403, headers: { 'content-type': 'text/html; charset=utf-8' } })
     // A browser asks before another page's write. Only a listed page's is answered; this hydra's own never asks.
     if (!stranger && from && req.method === 'OPTIONS') return new Response(null, { status: 204, headers: { 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '600' } })
     const why = stranger ?? crossSite(req, from)
-    if (why) return refuse(403, why)
+    // `off`: this device may no longer come in, and the page clears what it kept.
+    if (why) return Response.json({ error: why, ...(stranger && door && { off: true }) }, { status: 403 })
+    if (door) heard.set(req.headers.get('x-forwarded-for')!, nowMs())
+    if (route === 'GET /api/here') return Response.json({})
     // Only a file may be larger; a body that does not say its size is not read.
     if (req.method !== 'GET' && !uploadTo(req) && !(Number(req.headers.get('content-length') ?? NaN) <= MAX_BODY_BYTES)) return refuse(413, 'it is too long')
     // No other site may frame the page and steal clicks.
@@ -327,26 +348,34 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     const body = await postRequest(req)
     if (!body) return refuse(400, 'send {"key": "...", "text": "..."}, and "files" for any')
     const key = `${thread} ${body.key}`
+    const before = done.get(key)
+    if (before) return Response.json({ id: before })
     // Nothing is awaited between the read and the write, so two sends of one key cannot both pass.
     let answer = sent.get(key)
     if (!answer) {
       // One at a time, so they go in order. Its own key: the revive takes the thread's lock.
-      answer = withTargetLock(`web-send ${thread}`, () => deliver(thread, body.key, body.text, body.files))
+      answer = withTargetLock(`web-send ${thread}`, () => deliver(thread, body.key, body.text, body.files, body))
       sent.set(key, answer)
     }
     const outcome = await answer
-    if ('id' in outcome) return Response.json(outcome)
-    sent.delete(key)   // nothing was sent, so the same key may try again
+    sent.delete(key)   // one that went is in `done`; any other may be tried again
+    if (outcome !== 'later' && 'id' in outcome) return Response.json(outcome)
+    if (outcome === 'later') return new Response('sessions are still coming back', { status: 503 })
     return refuse(409, outcome.refused)
   }
 
-  async function deliver(thread: string, key: string, text: string, ids: readonly string[]): Promise<{ id: string } | { refused: string }> {
+  async function deliver(thread: string, key: string, text: string, ids: readonly string[], written: Pick<PostRequest, 'session' | 'asks' | 'after'>): Promise<{ id: string } | { refused: string } | 'later'> {
     try {
       if (!deps.takes(thread, page.operator())) return { refused: unheard }
+      const stale = written.session || written.asks?.length
+        ? overtaken(await deps.board(), thread, written, deps, done.get(`${thread} ${written.after}`) !== undefined) : undefined
+      if (stale) return stale === 'later' ? stale : { refused: stale.why }
       if (!areWaiting(ids)) return { refused: `a file is no longer here: it was sent already, or attached over ${KEEP_DAYS} days ago` }
       const refused = await deps.revive(thread, page.operator(), text)
       if (refused !== undefined) return { refused }
       const id = page.post(thread, text, key, ids)
+      // Before the next of this chat is checked, which may name it.
+      done.put(`${thread} ${key}`, id)
       keys.set(id, key)
       pendingIn(thread).set(id, { id, at: nowDate().toISOString(), from: { who: 'operator' }, text, files: [] })
       return { id }

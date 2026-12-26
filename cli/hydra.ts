@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import { spawnSync } from 'child_process'
-import { setWebKey, webKey } from './web-key.js'
+import { webKeyCommand } from './web-key.js'
 import { webAllowed, webPhone } from './web-phone.js'
 import { randomUUID } from 'crypto'
 import { join, resolve } from 'path'
@@ -738,13 +738,7 @@ async function main(): Promise<void> {
       const web = resolveConfig('web', stateDirOpt)
       if (filtered[1] === 'phone') process.exit(await webPhone(webAllowed(web)) ? 0 : 1)
       if (filtered[1] !== 'key') { console.error('usage: hydra web phone | hydra web key [--set]'); process.exit(64) }
-      if (filtered.includes('--set')) process.exit(await setWebKey(web.stateDir, await Bun.stdin.text()) ? 0 : 1)
-      // Its private half belongs on no screen and in no log.
-      if (process.stdout.isTTY) { console.error('This prints a private key, so it only goes into a pipe: hydra web key | ssh <other> hydra web key --set'); process.exit(64) }
-      const key = webKey(web.stateDir)
-      if (!key) { console.error('No key yet: it is made when the web hydra first starts with tailscale_login set.'); process.exit(1) }
-      console.log(key)
-      process.exit(0)
+      process.exit(await webKeyCommand(web.stateDir, filtered.includes('--set')))
     }
 
     case 'route': {

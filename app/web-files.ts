@@ -5,12 +5,14 @@ import type { PostRequest } from '../shared/web-api.js'
 import { imageType, MAX_FILES } from '../shared/web-files.js'
 
 /** A page's message, or undefined for anything else: words, files, or both. */
-export async function postRequest(req: Request): Promise<Required<PostRequest> | undefined> {
+export async function postRequest(req: Request): Promise<PostRequest & { files: string[] } | undefined> {
   const body = await req.json().catch(() => undefined) as Partial<Record<keyof PostRequest, unknown>> | null | undefined
-  const { key, text, files = [] } = body ?? {}
+  const { key, text, files = [], session, asks, after } = body ?? {}
   if (typeof key !== 'string' || !key.trim() || typeof text !== 'string') return undefined
   if (!Array.isArray(files) || files.length > MAX_FILES || !files.every(f => typeof f === 'string')) return undefined
-  return text.trim() || files.length ? { key, text, files } : undefined
+  if (session !== undefined && typeof session !== 'string' || after !== undefined && typeof after !== 'string') return undefined
+  if (asks !== undefined && !(Array.isArray(asks) && asks.every(a => typeof a === 'string'))) return undefined
+  return text.trim() || files.length ? { key, text, files, session, asks, after } : undefined
 }
 
 /** One file of a chat. Nothing here runs or is drawn as a page, even opened by its own address. */

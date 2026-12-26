@@ -12,7 +12,7 @@ export type Hydra = {
   /** The one the page came from. */
   home: boolean
   url: (path: string) => Url
-  call: <T>(path: string, body?: object) => Promise<T>
+  call: <T>(path: string, body?: object, signal?: AbortSignal) => Promise<T>
   /** Where something of this hydra is kept, or held in memory. */
   key: (name: string) => Key
   /** The address of a screen of it. */
@@ -26,7 +26,7 @@ export function hydraAt(name: string, origin?: string): Hydra {
   const hash = (path: string) => `#${origin ? `/at/${encodeURIComponent(name)}` : ''}${path}`
   return {
     name, home: !origin, url, hash,
-    call: (path, body) => request(url(path), body),
+    call: (path, body, signal) => request(url(path), body, signal),
     // The page's own keep the keys they had before there were others. By address, so a new name loses nothing.
     key: k => `hydra${origin ? `@${origin}` : ''}.${k}` as Key,
     go: path => { location.hash = hash(path) },

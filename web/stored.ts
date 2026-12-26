@@ -11,8 +11,13 @@ export const deviceKey = (name: 'panel' | 'panel.width' | 'alerts.no') => `hydra
 export function recall<T>(key: Key, store: () => Storage): T | null {
   try { return JSON.parse(store().getItem(key)!) } catch { return null }
 }
+/** The chats kept of each hydra (offline.ts). */
+const COPY = /^hydra(@.*)?\.off\.chats$/
 export function keep(key: Key, value: unknown, store: () => Storage): void {
-  try { store().setItem(key, JSON.stringify(value)) } catch {}
+  const write = () => store().setItem(key, JSON.stringify(value))
+  // Full: the kept chats are only a copy, and what is written now may be a message nothing else has. One hydra's copy never costs another's.
+  const makeRoom = () => { for (const k of Object.keys(store())) if (COPY.test(k) && (k === key || !COPY.test(key))) store().removeItem(k) }
+  try { write() } catch { try { makeRoom(); write() } catch {} }
 }
 
 /** `save` picks what of it is worth keeping. */

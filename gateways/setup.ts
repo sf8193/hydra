@@ -4,7 +4,6 @@ import type { ChatPlatform } from '../config/types.js'
 import { isChatPlatform } from '../shared/gateways/index.js'
 import { DISCORD_GATEWAY_TOKEN_ENV, DISCORD_HEALTH_URL, SLACK_GATEWAY_TOKEN_ENVS, SLACK_HEALTH_URL } from '../shared/constants.js'
 import type { ChatGateway } from './gateway.js'
-import { WebGateway } from './web.js'
 
 export type GatewaySetup = {
   /** The variables its tokens are read from, the first one handed to `start`. `prefix`: how a real token begins. */
@@ -29,7 +28,7 @@ export const GATEWAY_SETUP: Record<ChatPlatform, GatewaySetup> = {
   },
   web: {
     tokens: [],
-    create: async ({ heartbeatPath }) => new WebGateway(heartbeatPath),
+    create: async ({ heartbeatPath }) => new (await import('./web.js')).WebGateway(heartbeatPath),
   },
 }
 

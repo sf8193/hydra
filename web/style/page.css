@@ -38,6 +38,9 @@
 /* The phone's offer of alerts, at the top of Home. */
 .alerts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}.alerts>span{flex:1 0 100%}
 .m.waits{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:8px;text-align:left}
+.m.waits .live{animation:spin .9s linear infinite}@keyframes spin{to{transform:rotate(1turn)}}
+/* Still for someone who asked for less motion would look stuck: it fades instead. */
+@media(prefers-reduced-motion:reduce){.m.waits .live{animation:fade 1.2s ease-in-out infinite alternate}}@keyframes fade{to{opacity:.25}}
 /* The phone's sessions panel: what is behind it is dimmed, and it slides unless motion is unwanted. */
 .app .scrim{background:color-mix(in oklab,var(--terminal) 55%,transparent)}
 .views{border-bottom:1px solid var(--border)}

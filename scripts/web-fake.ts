@@ -4,15 +4,15 @@
 
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
-import type { FixRequest, PageEvent, PostRequest, SpawnRequest, KeysRequest, Activity } from '../shared/web-api.js'
+import type { FixRequest, PageEvent, PostRequest, PushRequest, SpawnRequest, KeysRequest, Activity } from '../shared/web-api.js'
 import type { FleetResponse, Turn } from '../shared/web-fleet.js'
 import { buildPage, withHydras, WORKER } from '../web/build.js'
 
-/** What makes one of several: the others its page shows, the pages it answers, or that it lets this device in from none. */
-type Among = { hydras?: Record<string, string>; pages?: () => string[]; refuses?: boolean }
+/** What makes one of several: the others its page shows, the pages it answers, that it lets no device in, or the key it signs alerts with. */
+type Among = { hydras?: Record<string, string>; pages?: () => string[]; refuses?: boolean; alertKey?: string }
 
 /** A fresh fake hydra on `port` (0: any free one). */
-export async function startFake(port: number, { hydras = {}, pages = () => [], refuses }: Among = {}) {
+export async function startFake(port: number, { hydras = {}, pages = () => [], refuses, alertKey }: Among = {}) {
   const session = (name: string, emoji: string, description: string, state: HomeStatus, extra: Partial<BoardSession> = {}): BoardSession => ({
     sessionId: name, name, emoji, description, url: '', age: '4m ago', status: { state, actionable: false, url: '' }, links: [], holds: false, activeAt: 0, ...extra,
   })
@@ -50,6 +50,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const started = new Map<string, string>()
   /** Every message that arrived, by chat. */
   const posts: { thread: string; text: string }[] = []
+  /** Every subscription taken for alerts. */
+  const subscribed: PushRequest[] = []
   let broken = false
   let failNext = false, loseNext = false, tooLong = false, downUntil = 0, boardDelayMs = 0
   /** The key of every send that arrived, in order. */
@@ -112,6 +114,9 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         emit({ type: 'board' })
         return Response.json({})
       }
+      if (route === 'GET /api/here') return Response.json({})
+      if (route === 'GET /api/push' && alertKey) return Response.json({ key: alertKey })
+      if (route === 'POST /api/push' && alertKey) { subscribed.push(await req.json() as PushRequest); return Response.json({}) }
       // A picture, a document, and a picture deleted since.
       if (route === 'POST /_fake/files') { say(thread, { ...message({ who: 'session' }, 'The chart, and the numbers behind it.'), files: ['chart.png', 'numbers.csv', 'gone.png'] }); return Response.json({}) }
       if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript' } })
@@ -277,13 +282,13 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
     // As the real door does (app/web-server.ts), but by origin alone.
     async fetch(req, server) {
       const page = pages().find(p => p === req.headers.get('origin'))
-      const res = refuses && !req.url.includes('/_fake/') ? Response.json({ error: 'this device is not on the list' }, { status: 403 })
+      const res = refuses && !req.url.includes('/_fake/') ? Response.json({ error: 'this device is not on the list', off: true }, { status: 403 })
         : page && req.method === 'OPTIONS' ? new Response(null, { status: 204, headers: { 'access-control-allow-headers': 'content-type' } }) : await answer(req, server)
       if (page) res.headers.set('access-control-allow-origin', page)
       return res
     },
   })
-  return { posts, broken: () => { broken = true }, url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
+  return { posts, subscribed, broken: () => { broken = true }, url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
 }
 
 if (import.meta.main) console.log(`fake hydra on ${(await startFake(Number(process.env.FAKE_PORT ?? 7641))).url}`)

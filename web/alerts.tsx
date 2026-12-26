@@ -28,13 +28,22 @@ const madeUnder = (sub: PushSubscription, key: Uint8Array) => { const its = sub.
 const tell = (hydra: Hydra, sub: PushSubscription, elsewhere: number) =>
   hydra.call('/api/push', { ...sub.toJSON(), ...(HYDRAS.length > 1 && { as: hydra.name, elsewhere }) } satisfies PushRequest)
 
-/** Keeps a hydra other than the page's own told where to send its alerts. `up`: it answers now. */
+/** Keeps a hydra other than the page's own told where to send its alerts, and gives a line where they can't arrive. `up`: it answers now. */
 export function useAlertsFrom(hydra: Hydra, sub: Subscribed | undefined, elsewhere: number, up: boolean) {
+  const [differs, setDiffers] = useState(false)
   useEffect(() => {
     if (hydra.home || !sub || !up) return
-    // One that sends none, or signs with another key, is left out (`hydra web key`).
-    void hydra.call<{ key: string }>('/api/push').then(({ key }) => madeUnder(sub.sub, bytesOf(key)) ? tell(hydra, sub.sub, elsewhere) : console.warn(`${hydra.name} signs alerts with another key: see hydra web key`)).catch(() => {})
+    // One that gives no key sends none.
+    void hydra.call<{ key?: string }>('/api/push').then(({ key }) => {
+      const other = !!key && !madeUnder(sub.sub, bytesOf(key))
+      setDiffers(other)
+      return key && !other ? tell(hydra, sub.sub, elsewhere) : undefined
+    }).catch(() => {})
   }, [sub, elsewhere, up])
+  return differs && sub && up ? <div class="alerts" role="status">
+    <span>{hydra.name}'s alerts won't arrive on this phone: it signs them with another key. Stop its web hydra, run this on {HOME.name}'s computer, then start it again:</span>
+    <code class="mono sm">hydra web key | ssh {'<'}{hydra.name}'s computer{'>'} hydra web key --set</code>
+  </div> : undefined
 }
 
 /** New at every look, so that every open of the app says it again. */
