@@ -994,7 +994,8 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(fake.fixed).toContain('main crashed')
   }, 20_000)
   // Guards: a phone's panel listing something other than the desk's sidebar, staying over the chat picked from it, or costing the chat its
-  // draft and place.
+  // draft and place; focus lost on Escape; New task not opening the keyboard; and a swipe that blocks a scroll, takes a sideways one, leaves
+  // the panel half open, or moves the page behind.
   test('slides the sessions over a phone\'s screen, and leaves the chat as it was', async () => {
     const names = `[...document.querySelectorAll('.side > .row:not(.newtask) .sid')].map(e => e.textContent).join()`
     const shown = `getComputedStyle(document.querySelector('.side')).visibility === 'visible'`
@@ -1023,9 +1024,7 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await js(`[document.querySelector('.send textarea').value, ${log}.scrollTop, document.activeElement.className]`)).toEqual(['half a thought', 0, 'ico menubtn'])
     await click('.menubtn')
     await until(shown)
-    // Within the tap itself, so no await between it and the look.
-    await click('.menubtn')
-    await until(shown)
+    // The box has the focus within the tap itself: nothing is awaited between it and the look.
     expect(await js(`document.querySelector('.newtask').click(); document.activeElement.className`)).toBe('box')
     await click('.menubtn')
     await until(shown)
@@ -1046,6 +1045,29 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await js(shown)).toBe(true)
     await swipe([250, 300], [20, 310])
     expect(await js(shown)).toBe(false)
+    // A second finger mid-swipe puts it back.
+    const touches = (type: string, ...points: [number, number][]) => cdp('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
+    await touches('touchStart', [10, 300])
+    await touches('touchMove', [120, 300])
+    await touches('touchStart', [120, 300], [200, 400])
+    await touches('touchEnd')
+    await Bun.sleep(400)
+    expect(await js(`[${shown}, document.querySelector('.side').style.transform]`)).toEqual([false, ''])
+    // Something scrolled sideways keeps a finger from the edge.
+    await js(`const tx = document.querySelector('.msgs'); const wide = document.createElement('div'); wide.id = 'wide'; wide.style.cssText = 'position:fixed;left:0;top:200px;width:200px;height:200px;overflow:auto;z-index:2'; wide.innerHTML = '<div style="width:900px;height:200px"></div>'; tx.append(wide); wide.scrollLeft = 300`)
+    await swipe([20, 300], [250, 300])
+    expect(await js(shown)).toBe(false)
+    // A Home scrolled down stays there through a swipe open and shut.
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 300, deviceScaleFactor: 1, mobile: false })
+    await js(`location.hash = '#/home'`)
+    await until(`!!document.querySelector('.home')`)
+    await js(`scrollTo(0, 150)`)
+    const down = await js(`scrollY`)
+    expect(down).toBeGreaterThan(0)
+    await swipe([10, 150], [250, 150])
+    expect(await js(shown)).toBe(true)
+    await swipe([250, 150], [20, 150])
+    expect(await js(`[${shown}, scrollY]`)).toEqual([false, down])
     await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
     await js(`sessionStorage.clear()`)
     await at(1100)

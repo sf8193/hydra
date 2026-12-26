@@ -125,7 +125,7 @@
 /* The sessions lie over the screen from the left, and are out of sight until asked for. The tabs are in there too. */
 .side{position:fixed;z-index:20;top:0;bottom:0;left:0;width:min(300px,85vw);overflow-y:auto;overscroll-behavior:contain;transform:translateX(-100%);visibility:hidden;padding:calc(8px + env(safe-area-inset-top,0px)) 8px calc(8px + env(safe-area-inset-bottom,0px)) calc(8px + env(safe-area-inset-left,0px))}
 .drawn .side{transform:none;visibility:visible}
-.scrim{display:block;position:fixed;inset:0;z-index:19}
+.scrim{display:block;position:fixed;inset:0;z-index:19;touch-action:none}
 .tabs{display:none}
 .views{display:flex;flex-direction:column;flex:none;margin-bottom:8px}
 .app .newtask{display:flex;margin-top:8px}
@@ -155,7 +155,7 @@
 .lane .tot{display:none}
 .need[data-s]{margin-block:6px 2px}
 
-/* In a session, and on the question screen, the header row replaces the session strip and the tabs. */
+/* In a session, and on the question screen, the screen is as tall as what the keyboard leaves, and scrolls inside. */
 .app.insession{position:fixed;inset:var(--_top,0px) 0 auto;height:var(--_view,100dvh);min-height:0;overflow:hidden;padding-inline:env(safe-area-inset-left,0px) env(safe-area-inset-right,0px)}
 .insession .main{min-height:0}
 .back{display:flex}
