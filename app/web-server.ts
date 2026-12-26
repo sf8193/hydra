@@ -12,7 +12,7 @@ import type { BoardResponse, ChatResponse, EndedResponse, PageEvent } from '../s
 import { CHAT_KEPT_DAYS, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import { areWaiting, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
 import { throughDoor, type RemoteDoor, type Visitor } from './web-door.js'
-import { fileResponse, postRequest, uploadTo, isFileIds } from './web-files.js'
+import { fileResponse, postRequest, previewResponse, uploadTo, isFileIds } from './web-files.js'
 import { homeBoardFor } from './dashboard.js'
 import { homeStatusAction } from '../infra/home-status.js'
 import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
@@ -43,7 +43,7 @@ import { alertsFile, startAlerts } from './web-alerts.js'
 import { oncePerKey, UNHEARD, webSends } from './web-sends.js'
 import { openPages } from './web-streams.js'
 import { daemonPastOrphanGrace } from '../sessions/occupancy.js'
-import { FAVICON, ICON, MANIFEST, WORKER, withHydras } from '../web/build.js'
+import { FAVICON, framePolicy, ICON, MANIFEST, WORKER, withHydras } from '../web/build.js'
 import { panelOf, screenOf } from './web-panel.js'
 import { interruptTurn, workingIn } from './web-interrupt.js'
 import { keysRequest, typeKeys } from './session-keys.js'
@@ -208,8 +208,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     // Only a file may be larger; a body that does not say its size is not read.
     if (req.method !== 'GET' && !uploadTo(req) && !(Number(req.headers.get('content-length') ?? NaN) <= MAX_BODY_BYTES)) return refuse(413, 'it is too long')
     if (req.method === 'POST' && !OPEN_WHILE_OFF.has(route) && !deps.takes(page.operator())) return refuse(409, UNHEARD)
-    // No other site may frame the page and steal clicks.
-    if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "frame-ancestors 'none'" } })
+    // The door let this host in, so it is one of hydra's own names.
+    if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': framePolicy(`${device === undefined ? 'http' : 'https'}://${req.headers.get('host')}`, device === undefined ? {} : remote?.hydras) } })
     if (route === 'GET /manifest.webmanifest') return new Response(MANIFEST, { headers: { 'content-type': 'application/manifest+json' } })
     if (route === 'GET /icon.png') return new Response(Bun.file(ICON))
     // The second is asked for by browsers on their own.
@@ -290,6 +290,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     }
     const file = /^GET \/api\/chats\/([^/]+)\/files\/([^/]+)\/(\d+)$/.exec(route)
     if (file) return deps.isThreadId(file[1]!) && fileResponse(file[1]!, file[2]!, Number(file[3])) || refuse(404, 'no such file')
+    const shown = /^GET \/preview\/([^/]+)\/([^/]+)\/(\d+)$/.exec(route)
+    if (shown) return deps.isThreadId(shown[1]!) && previewResponse(shown[1]!, shown[2]!, Number(shown[3]), url!.searchParams.has('run'), device === undefined ? [] : remote?.pages() ?? []) || refuse(404, 'no such page')
     const to = uploadTo(req)
     if (to) {
       if (to !== NEW_CHAT && !deps.isThreadId(to)) return refuse(404, `${to} is not a chat`)

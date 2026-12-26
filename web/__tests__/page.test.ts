@@ -11,11 +11,13 @@ import { buildPage } from '../build.js'
 import { PrLinks } from '../links.js'
 import { chatRefs } from '../chatrefs.js'
 import { markdown } from '../markdown.js'
+import { hasRoom, newestOf, previewsIn } from '../preview.js'
 import { firstNew } from '../seen.js'
 import { apply, askedBy, atWork, whyStopped, finishLoad, kept, settle, startLoad, timeline, unanswered, unshown } from '../store.js'
 import { boardOf } from '../board.js'
 import type { Act, BoardResponse } from '../../shared/web-api.js'
 import { rows, waiting } from '../tree.js'
+import { zoomed } from '../zoom.js'
 // @ts-expect-error the two checks are plain scripts that also run under node
 import { check } from '../style/check-theme.mjs'
 // @ts-expect-error as above
@@ -270,6 +272,27 @@ test('leaves out an answered question for a while only', () => {
   const left = (...[state, ago]: Parameters<typeof sent>) => unanswered(sent(state, ago), 't', ['Which?', 'And?'])
   expect([left('held', 0), left('sent', 1000), left('waiting', 3_600_000)]).toEqual([['And?'], ['And?'], ['And?']])
   expect([left('failed', 0), left('sent', 180_000)]).toEqual([['Which?', 'And?'], ['Which?', 'And?']])
+})
+
+// Guards: an old version of a mock shown as the newest, the operator's own upload taking over Preview, and a file it can't show listed in it.
+test('lists what a chat has for Preview, one of each name, the newest first', () => {
+  const m = (id: string, files: string[], who: 'session' | 'operator' = 'session') => ({ id, at: `2026-01-01T00:0${id}:00Z`, from: { who }, text: '', files })
+  const all = previewsIn([m('1', ['mock.html', 'numbers.csv']), m('2', ['plan.md', 'flow.svg']), m('3', ['mock.html']), m('4', ['mine.html'], 'operator')])
+  expect(newestOf(all).map(f => f.key)).toEqual(['3/0', '2/1', '2/0'])
+  expect(all.map(f => f.key)).toContain('1/0')
+})
+
+// Guards: the column coming and going at one width while a window is resized, and one squeezed in beside a panel dragged wide.
+test('gives Preview a column where both fit, and takes it away only a little later', () => {
+  expect([[1668, 0, false], [1667, 0, false], [1628, 0, true], [1627, 0, true], [1860, 844, false], [1860, 845, false]].map(([row, panel, was]) => hasRoom(row as number, panel as number, was as boolean))).toEqual([true, false, true, false, true, false])
+})
+
+// Guards: a drawing that slides from under the finger as it grows, and one lost off its paper once it is whole again.
+test('zooms about the point under the pointer, and comes back to the whole', () => {
+  const at = (v: { scale: number; x: number }, px: number) => (px - v.x) / v.scale
+  const two = zoomed({ scale: 1, x: 0, y: 0 }, 2, 100, 0), four = zoomed(two, 2, -30, 0)
+  expect([at(two, 100), at(four, -30)]).toEqual([100, at(two, -30)])
+  expect(zoomed(four, 0.01, 50, 50)).toEqual({ scale: 1, x: 0, y: 0 })
 })
 
 // Guards: a spinner that never ends on a turn that died, and one that blinks off as a turn starts.

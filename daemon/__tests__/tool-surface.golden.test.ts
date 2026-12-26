@@ -4,7 +4,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test'
 import { registry } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { advertiseTools, getToolsForSession, isToolAllowed, pushChangedToolSurfaces } from '../../sessions/tool-surface.js'
-import { UNIVERSAL_TOOLS } from '../../shared/tool-definitions.js'
+import { PREVIEW_NOTE, UNIVERSAL_TOOLS } from '../../shared/tool-definitions.js'
 import { DECISION_TOOL_NAMES, LEGIBILITY_TOOL_NAMES } from '../../shared/constants.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { EMPTY_CONFIG } from '../../config/load.js'
@@ -57,11 +57,14 @@ test('turning decisions on adds the decision tools to the sessions that have the
 test('where hydra draws the chats, main and a mod-running owner gain the ticket reporter, and no other session', () => {
   mk('g-owner', 'thread_owner'); mk('g-guest', 'thread_guest'); mk('g-agy', 'thread_owner', { engine: 'agy' })
   const has = (id: string) => [isToolAllowed(id, 'report_linear_ticket'), getToolsForSession(id).some(t => t.name === 'report_linear_ticket')]
+  // What a page it sends becomes, said only where that is so.
+  const told = () => getToolsForSession('g-owner').find(t => t.name === 'reply')!.description.includes(PREVIEW_NOTE)
   try {
-    expect(has('g-owner')).toEqual([false, false])
+    expect([has('g-owner'), told()]).toEqual([[false, false], false])
     discord.drawsChats = true
     for (const id of ['main', 'g-owner']) expect(has(id)).toEqual([true, true])
     for (const id of ['g-guest', 'g-agy']) expect(has(id)).toEqual([false, false])
+    expect(told()).toBe(true)
   } finally {
     delete discord.drawsChats
     for (const id of ['g-owner', 'g-guest', 'g-agy']) registry.delete(id)

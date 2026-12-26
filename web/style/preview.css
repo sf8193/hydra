@@ -1,0 +1,37 @@
+/* Preview: a column left of the chat, or a view of the panel. */
+.pv{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column}
+@media(min-width:801px){
+/* The chat keeps the middle of the row, whatever opens beside it: Preview has the space left of it, the panel the space on the right.
+   --_side is that space, --_pw what Preview takes and --_rw what the panel does. Preview pulled wider than its side moves the chat to the
+   middle of what is left, which is never less than 560px (divider.tsx). */
+.cols{container-type:inline-size;--_side:calc((100cqw - 756px)/2);--_start:min(960px,var(--_side))}   /* --_start: Preview's width until it is dragged. */
+.app .chat,.app .chat.solo{flex:1 1 0;margin:0;--_spare:max(0px,calc(100% - 756px));--_left:max(clamp(0px,calc(var(--_side) - var(--_pw,0px)),var(--_spare)),min(calc(var(--_pw,0px) - var(--_side)),calc(var(--_spare)/2)));--_right:calc(var(--_spare) - var(--_left))}
+.paneled .cols{--_rw:min(560px,var(--_side))}.paneled .cols.sized{--_rw:var(--_work)}
+.cols:has(>.pcol){--_pw:max(300px,min(var(--_start),calc(100cqw - var(--_rw,0px) - 560px)))}.psized:has(>.pcol){--_start:var(--_preview)}
+.app .pcol{flex:0 0 var(--_pw);border-right:1px solid var(--border)}
+/* From the width where Preview has its column (preview.tsx, hasRoom). */
+@container(min-width:1628px){.cols:not(.sized)>.work,.cols:not(.sized)>.work:has(.term){flex-basis:min(560px,calc((100cqw - 756px)/2))}}
+}
+.pvh{display:flex;align-items:center;gap:2px;flex:none;padding:6px 10px 6px 12px}.pvh>:first-child{flex:1;min-width:0}
+.app .pvh select{height:44px;border:0;background:none;font:inherit;font-weight:var(--weight-strong);color:var(--text);text-overflow:ellipsis;border-radius:calc(var(--radius)*.85);cursor:pointer}.app .pvh select:hover{background:var(--surface-sunken)}.app .pvh select:focus-visible{outline:2px solid var(--focus)}
+.pvh b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pv>iframe{flex:1;min-height:0;width:100%;border:0;background:Canvas;color-scheme:light}
+.pvs{padding:12px 20px}
+.pvw{flex:1;min-height:0;overflow-y:auto;padding:6px 24px 28px;overflow-wrap:anywhere}
+/* A plan keeps a line that reads well, however wide the column. */
+.pvw>*{max-width:700px;margin-inline:auto}.pvw .tx{white-space:normal;line-height:1.6;text-wrap:pretty}
+.pvw pre{white-space:pre-wrap;font:calc(var(--text-size)*.867)/1.55 var(--font-mono)}
+.pvn{flex:none;display:flex;align-items:center;gap:10px;padding:4px 10px 4px 20px;border-top:1px solid var(--border)}.pvn span{flex:1}.app .pvn button{min-height:44px;padding:0 10px;color:var(--link);font-weight:calc((var(--weight-regular) + var(--weight-strong))/2)}
+/* Drawings come with dark lines on nothing, so they lie on light paper at night too. */
+.zoom{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none;cursor:grab;background:Canvas;color-scheme:light}.zoom:active{cursor:grabbing}
+.zoom img{position:absolute;inset:4%;width:92%;height:92%;object-fit:contain;user-select:none;-webkit-user-select:none}
+.zb{position:absolute;right:14px;bottom:calc(14px + env(safe-area-inset-bottom,0px));display:flex;color-scheme:light dark;background:var(--surface-raised);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-raised)}
+:root[data-theme=light] .zb{color-scheme:light}:root[data-theme=dark] .zb{color-scheme:dark}
+.app .zb button{min-width:48px;height:44px;display:grid;place-items:center;color:var(--text)}
+.large.pv{display:flex;background:var(--surface-page);padding:env(safe-area-inset-top,0px) 0 0;-webkit-backdrop-filter:none;backdrop-filter:none}.large .zoom img{inset:4%;width:92%;height:92%}
+/* A file not looked at yet. */
+.newmark{display:inline-block;width:8px;height:8px;margin-left:7px;border-radius:50%;background:var(--status-needs-you);box-shadow:0 0 0 1px var(--status-needs-you-edge)}
+.ico:has(>.newmark){position:relative}.ico>.newmark{position:absolute;top:8px;right:6px;margin:0}
+.app button.file{min-height:44px;padding:8px 14px;background:var(--surface-sunken);color:var(--link);text-align:left}.app button.file:hover{text-decoration:underline}
+.pvbtn[aria-pressed=true]{color:var(--text)}
+@media(max-width:800px){.app .pvbtn{display:none}.pvn,.pvh{padding-left:16px}}

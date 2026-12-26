@@ -15,6 +15,7 @@ import { chatScreen, useHydra } from './hydra.js'
 import type { useLive } from './live.js'
 import type { useOutbox } from './outbox.js'
 import { Panel, type View } from './panel.js'
+import { OpenPreview, Preview, usePreview } from './preview.js'
 import { Question } from './question.js'
 import type { Outgoing } from './store.js'
 import { deviceKey, useStored } from './stored.js'
@@ -24,14 +25,15 @@ import type { Row, Waiting } from './tree.js'
 export function usePanelChoice() {
   const [choice, setChoice] = useStored<{ view: View; shut: boolean }>(deviceKey('panel'), { view: 'sum', shut: false })
   const [width, setWidth] = useStored<number | null>(deviceKey('panel.width'), null, undefined, () => localStorage)
-  return { choice, setChoice, width, setWidth }
+  const [preview, setPreview] = useStored<number | null>(deviceKey('preview.width'), null, undefined, () => localStorage)
+  return { choice, setChoice, width, setWidth, preview, setPreview }
 }
 
 /** layout.css says whether a session opens with its panel. Where it does not, the panel lies over the chat. */
 const startsShut = () => getComputedStyle(document.documentElement).getPropertyValue('--_panel').trim() === 'shut'
 
 /** The panel of the chat on screen. `covers`: this is a phone, where it lies over the chat. */
-export function usePanel(thread: string | undefined, { choice, setChoice, width, setWidth }: ReturnType<typeof usePanelChoice>) {
+export function usePanel(thread: string | undefined, { choice, setChoice, width, setWidth, preview, setPreview }: ReturnType<typeof usePanelChoice>) {
   /** Where it starts shut, the chat it was opened on: it closes on leaving. */
   const [over, setOver] = useState<string>()
   const [covers, setCovers] = useState(startsShut)
@@ -52,9 +54,10 @@ export function usePanel(thread: string | undefined, { choice, setChoice, width,
     return () => document.removeEventListener('keydown', escape)
   }, [covers, over])
   return {
-    covers, open, width, setWidth, view: choice.view,
+    covers, open, width, setWidth, preview: { width: preview, setWidth: setPreview }, view: choice.view,
     setView: (view: View) => setChoice(p => ({ ...p, view })),
     toggle: () => covers ? setOver(open ? undefined : thread) : setChoice(p => ({ ...p, shut: open })),
+    show: () => covers ? setOver(thread) : setChoice(p => ({ ...p, shut: false })),
     /** Shuts it where it lies over the chat; beside one it stays. */
     uncover,
   }
@@ -119,11 +122,17 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
   const { command, mute } = sessionActions(thread, live, panel, send, hush)
   /** Every session's name and the address of its chat, for the names a message puts in code. */
   const chats = new Map(board?.every.flatMap(r => { const to = board.threadOf(r.s.sessionId); return to ? [[r.s.name, hydra.hash(chatScreen(to))]] : [] }))
-  return <div class={panel.open ? 'sess paneled' : 'sess'}>
+  const cols = useRef<HTMLDivElement>(null)
+  const preview = usePreview(thread, chat?.entries ?? [], cols, panel.open && !panel.covers ? panel.width ?? 0 : 0, panel.show)
+  const shows = preview.files.length > 0, body = <Preview key={thread} thread={thread} preview={preview} />
+  const inTab = preview.place === 'tab' && panel.open
+  return <OpenPreview.Provider value={preview.show}><div class={panel.open ? 'sess paneled' : 'sess'}>
     <SessionHeader key={ofSession} place={place} name={name} emoji={main ? MAIN_EMOJI : row?.s.emoji} title={row?.s.description ?? gone?.description ?? name} cur={row} kin={row ? kinOf(board!, row) : []}
       star={row && star} others={board?.waiting.filter(w => board.threadOf(w.id) !== thread).length ?? 0} open={open} show={sessions.show} questions={questions} panel={panel}
+      preview={shows ? { open: preview.place === 'column' || inTab, fresh: preview.fresh, toggle: preview.place === 'column' || inTab ? preview.close : preview.open } : undefined}
       mute={mute} command={command} />
-    <div class={panel.width ? 'cols sized' : 'cols'} style={{ '--_work': `${panel.width}px` }}>
+    <div ref={cols} class={`cols${panel.width ? ' sized' : ''}${panel.preview.width ? ' psized' : ''}`} style={{ '--_work': `${panel.width}px`, '--_preview': `${panel.preview.width}px` }}>
+      {preview.place === 'column' && <>{body}<Divider side="left" label="Preview width" width={panel.preview.width} setWidth={panel.preview.setWidth} close={preview.close} /></>}
       <ChatView key={thread} refs={chatRefs(row?.s, chats)} solo={!panel.open} covered={sessions.open || (panel.open && panel.covers)} name={name} names={board?.every.map(r => r.s.name) ?? []} thread={thread} chat={chat} outbox={outbox.all} failed={live.failedChat === thread && !lost} reload={() => live.loadChat(thread)}
         live={!lost && live.fresh} interrupt={!lost && live.fresh && chat?.working && <Interrupt key={chat.working} thread={thread} session={chat.working} name={name} reread={() => live.reread(thread)} />}
         question={<>
@@ -134,10 +143,11 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
         </>}
         draft={draft} setDraft={setDraft} send={(text, files) => send(text, { asks: asks.length ? needs.flatMap(w => w.answers) : undefined, files })} retry={outbox.retry} dismiss={outbox.dismiss} />
       {panel.open && !panel.covers && <Divider width={panel.width} setWidth={panel.setWidth} close={panel.toggle} />}
-      {panel.open && <Panel key={ofSession} phone={panel.covers} thread={thread} name={name} mark={row?.mark} view={panel.view} setView={panel.setView}
+      {panel.open && <Panel key={ofSession} phone={panel.covers} thread={thread} name={name} mark={row?.mark} view={panel.view} setView={view => { preview.leaveTab(); panel.setView(view) }}
+        preview={shows && !preview.wide ? { on: inTab, fresh: preview.fresh, pick: preview.open, body } : undefined}
         board={data} kids={row ? board!.kidsOf(row) : []} open={open} handOff={command && (() => command('handoff'))} />}
     </div>
-  </div>
+  </div></OpenPreview.Provider>
 }
 
 /** Its parent and its children, each with the word before it. */

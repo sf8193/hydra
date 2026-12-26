@@ -202,4 +202,13 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
     await open('#/at/Work/home')
     await until(`document.querySelectorAll('.item').length > 3`)
   }, 20_000)
+  // Guards: another hydra's previews blank in this one's page, by either's policy.
+  test('shows a page a session of the other hydra sent', async () => {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1920, height: 800, deviceScaleFactor: 1, mobile: false })
+    await fetch(`${work.url}/_fake/file?thread=web-pixel&name=mock.html`, { method: 'POST', body: '<script>parent.postMessage("ran", "*")</script>' })
+    await open('#/at/Work/s/web-pixel')
+    await until(`!!document.querySelector('.pvn button')`)
+    await js(`window.told = []; window.onmessage = e => told.push(e.data); document.querySelector('.pvn button').click()`)
+    await until(`told.includes('ran')`)
+  }, 20_000)
 })

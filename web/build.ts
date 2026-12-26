@@ -1,6 +1,7 @@
 // The page as one HTML file: script, styles and fonts inline, so serving it is one route and it loads nothing from anywhere else.
 
 import { join } from 'path'
+import { PREVIEW_PATH } from '../shared/web-files.js'
 import { deviceKey } from './stored.js'
 
 /** The look in use: a file in style/themes/. */
@@ -33,21 +34,29 @@ export function withHydras(html: string, hydras: Readonly<Record<string, string>
   // Its own mark, so an open page loads again when the list changes.
   return html.replace(/(<meta name="hydra-page" content="\w+)">/, (_, mark) => `${mark}${new Bun.CryptoHasher('sha256').update(said).digest('hex').slice(0, 8)}">\n<meta name="hydra-others" content="${Bun.escapeHTML(said)}">`)
     .replace("img-src 'self'", `img-src 'self' ${origins.join(' ')}`).replace("connect-src 'self'", `connect-src 'self' ${origins.join(' ')}`)
+    .replace("frame-src 'self'", `frame-src 'self' ${origins.map(o => o + PREVIEW_PATH).join(' ')}`)
 }
+
+/**
+ * The page's own header beside the policy in it, which can't name the address it is served from: a frame shows a preview and nothing else,
+ * so a shown page that sends its frame on gets nowhere, hydra's own addresses included. And no other site frames the page to steal clicks.
+ */
+export const framePolicy = (own: string, hydras: Readonly<Record<string, string>> = {}): string =>
+  `frame-ancestors 'none'; frame-src ${[own, ...Object.values(hydras)].map(o => o + PREVIEW_PATH).join(' ')}`
 
 export async function buildPage(): Promise<string> {
   const built = await Bun.build({ entrypoints: [join(import.meta.dir, 'main.tsx')], target: 'browser', minify: true, throw: false })
   if (!built.success) throw new Error(`the page did not build: ${built.logs.join('; ')}`)
   // A literal closing tag inside the script would end it early.
   const script = (await built.outputs[0]!.text()).replaceAll('</script', '<\\/script')
-  const styles = await Promise.all(['style/contract.css', `style/themes/${THEME}.css`, 'style/components.css', 'style/page.css', 'style/decisions.css', 'style/files.css', 'style/switch.css', 'style/merge.css', 'style/settings.css', 'style/finder.css', 'style/chat.css', 'style/interrupt.css', 'style/small.css', 'style/layout.css'].map(p => file(p).text()))
+  const styles = await Promise.all(['style/contract.css', `style/themes/${THEME}.css`, 'style/components.css', 'style/page.css', 'style/decisions.css', 'style/files.css', 'style/preview.css', 'style/switch.css', 'style/merge.css', 'style/settings.css', 'style/finder.css', 'style/chat.css', 'style/interrupt.css', 'style/small.css', 'style/layout.css'].map(p => file(p).text()))
   const used = styles[1]!
   // Only the fonts the theme names are sent.
   const fonts = await Promise.all(FONTS.filter(([family]) => used.includes(family)).map(async ([family, name]) =>
     `@font-face{font-family:'${family}';font-weight:100 900;font-display:swap;src:url(data:font/woff2;base64,${Buffer.from(await file(`fonts/${name}-latin-wght-normal.woff2`).arrayBuffer()).toString('base64')}) format('woff2')}`))
   const hashOf = (code: string) => `'sha256-${new Bun.CryptoHasher('sha256').update(code).digest('base64')}'`
   // The second guard behind markdown.tsx: only these two scripts run, and nothing is loaded from another origin.
-  const policy = `default-src 'none'; script-src ${hashOf(script)} ${hashOf(LOOK)}; style-src 'unsafe-inline'; font-src data:; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'`
+  const policy = `default-src 'none'; script-src ${hashOf(script)} ${hashOf(LOOK)}; style-src 'unsafe-inline'; font-src data:; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'`
   const mark = new Bun.CryptoHasher('sha256').update(LOOK + script + styles.join()).digest('hex').slice(0, 16)
   return `<!doctype html>
 <html lang="en">
