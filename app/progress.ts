@@ -159,7 +159,7 @@ function parseOverview(raw: unknown, at: number, prior?: ProgressOverview, resol
  * one that cannot be read leaves `prior` and the note says why. The schema asks for this shape; the model may still send another, so it is checked here.
  */
 /** What a progress arrives with besides its words: `askUrl`, the link of the reply message that carries it (and so each line and item it first carries) (a reply that posts has one; `set_progress` has none); `decisions`, whether the decision tool is on (a session is only pointed to a tool that is); `resolveLink`, the gateway's link resolver when present. */
-export type ProgressFrom = { askUrl?: string; /** That reply's id, where it has no link. */ askId?: string; decisions?: boolean; resolveLink?: (url: string) => { url: string } | { why: string } }
+export type ProgressFrom = { askUrl?: string; /** That reply's id. */ askId?: string; decisions?: boolean; resolveLink?: (url: string) => { url: string } | { why: string } }
 
 /** Whether a line to the operator reads as a choice put to them (its links apart: a "?" in a query string is no question): a question, a "whether", a "default:" or an "or". A choice belongs on a decision card, where the operator taps the answer. */
 export const readsAsChoice = (text: string): boolean => /\?|\bwhether\b|\bdefault:|\bor\b/i.test(text.replace(/https?:\/\/\S+/gi, ''))

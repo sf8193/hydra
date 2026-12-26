@@ -40,7 +40,7 @@ function Said({ message }: { message: ChatMessage }) {
   </section>
 }
 
-export function Turn({ place, queue, stale, unsent, home, leave, open, live, outbox, nameOf, controls, later }: {
+export function Turn({ place, queue, stale, unsent, home, leave, open, live, outbox, nameOf, draftOf, controls, later }: {
   /** Whose questions, where the page shows another hydra. */
   place: string
   /** Undefined until the board has been read. */
@@ -56,6 +56,8 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   live: ReturnType<typeof useLive>
   outbox: ReturnType<typeof useOutbox>
   nameOf: (thread: string) => string
+  /** What is typed to it and not sent. */
+  draftOf: (w: Waiting) => string
   /** The answers, the box and the restart button for it. `early`: a press on one was meant for what was there before. */
   controls: (w: Waiting, early: boolean) => ComponentChildren
   /** The button that puts it off. */
@@ -68,7 +70,13 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   // An answer on its way has answered: its question goes now, not when the board next says so.
   const waiting = queue?.flatMap(w => { const asks = unanswered(outbox.all, threadOf(w), w.asks); return asks.length ? [{ ...w, asks }] : [] })
   const left = waiting?.filter(w => !skipped.has(skipKey(w)))
-  const q = left?.find(w => w.id === held) ?? left?.[0]
+  // Nor may one take its place because its question closed elsewhere: words half typed would go on as keys.
+  const box = useRef<HTMLDivElement>(null), deck = useRef<HTMLDivElement>(null), shown = useRef<Waiting | undefined>(undefined)
+  const [, redraw] = useState(0)
+  const writing = !!document.activeElement?.matches('.turn input.reply')
+  const closed = writing && shown.current && draftOf(shown.current) && queue?.every(w => w.id !== shown.current!.id) ? shown.current : undefined
+  const q = closed ?? left?.find(w => w.id === held) ?? left?.[0]
+  shown.current = q
   const after = left?.find(w => w !== q)
   const key = q && skipKey(q)
   useLayoutEffect(() => setHeld(q?.id), [q?.id])
@@ -76,19 +84,20 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   // The questions each has had since it last needed nothing, so that one back with its second says so.
   const had = useRef(new Map<string, string[]>())
   if (waiting) had.current = new Map(waiting.map(w => [w.id, [...new Set([...had.current.get(w.id) ?? [], ...w.asks.filter(a => w.answers.includes(a))])]]))
-  const all = q ? had.current.get(q.id)! : []
+  const all = (q && had.current.get(q.id)) ?? []
 
   // A second press of a letter or a tap must not answer the question that has just come.
+  const cards = q && live.data?.cards?.[threadOf(q)!]?.filter(c => !outbox.all.some(o => o.act?.kind === 'answer' && o.act.id === c.id && o.state !== 'failed')).map(c => c.id).join()
   const [early, setEarly] = useState(false), opened = useRef(false)
   useLayoutEffect(() => {
     if (!opened.current) return void (opened.current = true)
     setEarly(true)
     const wait = setTimeout(() => setEarly(false), SETTLE_MS)
     return () => clearTimeout(wait)
-  }, [key])
+  }, [key, cards])
 
   // The clock alone brings back a question whose answer has stood long enough.
-  const lapse = nextLapse(outbox.all), [, redraw] = useState(0)
+  const lapse = nextLapse(outbox.all)
   useEffect(() => {
     if (lapse === undefined) return
     const wait = setTimeout(() => redraw(n => n + 1), lapse - nowMs() + 50)
@@ -96,12 +105,12 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   }, [lapse])
 
   // The chat on screen and the next one's are read, once a question, and no other.
-  const said = q && askedBy(live.board?.askedWith(q), live.chats[threadOf(q)!])
+  const said = q && askedBy(live.board!.askedWith(q), live.chats[threadOf(q)!])
   const read = useRef(new Set<string>())
   useEffect(() => {
     for (const w of [q, after]) {
       const to = w && threadOf(w)
-      if (!to || !live.board!.askedWith(w) || read.current.has(skipKey(w))) continue
+      if (!to || live.board!.askedWith(w).every(a => !a) || read.current.has(skipKey(w))) continue
       read.current.add(skipKey(w))
       live.loadChat(to)
     }
@@ -116,13 +125,12 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
     setHeld(waiting!.find(w => skipKey(w) === last)!.id)
     setSkipped(was => { const less = new Set(was); less.delete(last); return less })
   }
-  const box = useRef<HTMLDivElement>(null), deck = useRef<HTMLDivElement>(null)
   const onTouchStart = useSwipe(deck, { left: q && skip, right: back })
 
   const press = useRef((_: KeyboardEvent) => {})
   press.current = e => {
     // Heard while typing too: the draft stays with its chat.
-    if (commandOf(e) === 'j') { e.preventDefault(); return q ? skip() : again() }
+    if (commandOf(e) === 'j' && !document.querySelector('dialog[open]')) { e.preventDefault(); return q ? skip() : again() }
     const typing = elsewhere(e.target) || !!box.current!.closest('[inert]')
     const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.repeat && !e.isComposing && !e.defaultPrevented
     if (e.key === 'Escape' && plain) {
@@ -146,8 +154,9 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
     return () => removeEventListener('keydown', on)
   }, [])
 
-  /** The last answer tapped, while it is on its way. */
-  const tapped = outbox.all.findLast(o => o.act && (o.state === 'held' || o.state === 'sending'))
+  /** The last answer tapped, while it is on its way; before it a merge, which nothing takes back later. */
+  const going = outbox.all.filter(o => o.act && (o.state === 'held' || o.state === 'sending'))
+  const tapped = going.findLast(o => o.act!.kind === 'merge') ?? going.at(-1)
   const merges = q ? live.data?.merges?.filter(m => m.thread === threadOf(q)).map(m => m.url) : undefined
   return <div class="turn" ref={box} onTouchStart={onTouchStart}>
     <header class="bar">
@@ -165,7 +174,10 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
           {q.row && <dl class="ctx"><PrLinks s={q.row.s} but={merges} /></dl>}
         </div>
         {/* Not by its questions: a new one must not take the box from under the typing. */}
-        <div class="ans">{controls(q, early)}</div>
+        <div class="ans" onFocusOut={() => redraw(n => n + 1)}>
+          {closed && <p class="sm mute" role="status">This no longer waits. What you send still goes to {q.name}.</p>}
+          {controls(q, early)}
+        </div>
       </div>
       <div class="rest">
         <button aria-keyshortcuts="s" onClick={skip}><kbd aria-hidden="true">s</kbd>Skip for now</button>

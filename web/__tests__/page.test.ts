@@ -138,13 +138,14 @@ describe('page', () => {
     const need = (text: string, more: object = {}) => ({ session: { name: 'kid', url: '', sessionId: 'kid' }, text, since: 5, ...more })
     const b = (askedIn: object, ...needs: ReturnType<typeof need>[]) => boardOf({ board: board([s('kid', 'working')], { needs, more: 0, pastDay: 0 }), threads: { kid: 't' }, own: ['kid'], starting: [], crashed: [], mainThread: 'm', askedIn, merges: [{ thread: 't', need: 'n', url: 'u', words: 'Merge?\nAnd?', ask: 'Merge?' }] } as unknown as BoardResponse)
     const withOf = (x: ReturnType<typeof b>) => x.askedWith(x.waiting[0]!)
-    expect(withOf(b({ kid: { 'which?': 'm1' } }, need('Which?')))).toEqual({ id: 'm1' })
-    expect(withOf(b({ kid: { 'item\nK\nwhich?': 'm2' } }, need('Which?', { key: 'K' })))).toEqual({ id: 'm2' })
-    expect(withOf(b({ kid: { 'another?': 'm1' } }, need('Which?')))).toBeUndefined()
-    expect(withOf(b({}, need('Which?', { decision: 'c1' })))).toEqual({ near: 5 })
+    expect(withOf(b({ kid: { 'which?': 'm1' } }, need('Which?')))).toEqual([{ id: 'm1' }])
+    expect(withOf(b({ kid: { 'item\nK\nwhich?': 'm2' } }, need('Which?', { key: 'K' })))).toEqual([{ id: 'm2' }])
+    expect(withOf(b({ kid: { 'another?': 'm1' } }, need('Which?')))).toEqual([undefined])
+    expect(withOf(b({}, need('Which?', { decision: 'c1' })))).toEqual([{ near: 5 }])
     const tap = (id: string) => ({ kind: 'answer' as const, id, choice: 'a' })
     const both = b({}, need('One', { key: 'K', cards: ['c1'] }), need('Two', { key: 'L', cards: ['c2', 'c3'] }))
     expect([both.answeredBy('t', tap('c1')), both.answeredBy('t', tap('c2'))]).toEqual([['One'], []])
+    expect(both.askedByCard('t', 'c3')).toEqual(['Two'])
     expect(both.answeredBy('t', { kind: 'merge', need: 'n' } as Act)).toEqual(['Merge?'])
   })
 
@@ -257,9 +258,10 @@ test('finds the message a question came with, or none', () => {
   const at = Date.parse('2026-01-01T12:00:00Z')
   const said = (id: string, seconds: number, more = {}) => ({ id, at: new Date(at + seconds * 1000).toISOString(), from: { who: 'session' as const }, text: id, files: [], ...more })
   const chat = { entries: [said('old', -600), said('before', -90), said('card', -2), said('status', 1, { latest: true }), said('later', 40)], activity: [], pending: null, loaded: true }
-  expect(askedBy({ id: 'before' }, chat)?.id).toBe('before')
-  expect(askedBy({ near: at }, chat)?.id).toBe('card')
-  expect([askedBy(undefined, chat), askedBy({ id: 'gone' }, chat), askedBy({ near: at + 600_000 }, chat)]).toEqual([undefined, undefined, undefined])
+  expect(askedBy([{ id: 'before' }], chat)?.id).toBe('before')
+  expect(askedBy([{ near: at }, { id: 'card' }], chat)?.id).toBe('card')
+  // The last: two questions, each with a message of its own.
+  expect([[], [undefined], [{ id: 'gone' }], [{ near: at + 600_000 }], [{ id: 'before' }, { near: at }], [{ id: 'before' }, undefined]].map(asked => askedBy(asked, chat))).toEqual(Array(6).fill(undefined))
 })
 
 // Guards: a question answered in words that never comes back though its session still asks it, and one shown again while its answer is on its way.

@@ -15,6 +15,7 @@ export function writtenTo(board: BoardResponse, thread: string): WrittenTo | und
   return runningIn(board, thread).at(-1) ?? (crashed === undefined ? undefined : { crashed })
 }
 
+export type AskedWith = { id: string } | { near: number } | undefined
 export type Board = ReturnType<typeof boardOf>
 export function boardOf(res: BoardResponse) {
   const starting = new Set(res.starting), crashed = new Set(res.crashed)
@@ -29,6 +30,8 @@ export function boardOf(res: BoardResponse) {
   })
   /** What waits on the operator in a chat: its own session's, and any guest's. */
   const needsIn = (thread: string) => all.filter(w => res.threads[w.id] === thread)
+  /** The board's lines a card is for: its own, or an item's it is filed under. */
+  const askingFor = (thread: string, id: string) => needsIn(thread).flatMap(w => w.lines.filter(n => n.decision === id || n.cards?.includes(id)))
   /** When a chat's questions come back, if every one that can be put off is. */
   const laterIn = (thread: string): number | undefined => {
     const mine = needsIn(thread), off = mine.flatMap(held)
@@ -92,15 +95,17 @@ export function boardOf(res: BoardResponse) {
     /** The questions a tap in this chat answers. */
     answeredBy: (thread: string, act: Act): string[] => act.kind === 'answer'
       // An item several cards are filed under is still asked by the rest.
-      ? needsIn(thread).flatMap(w => w.lines.filter(n => n.decision === act.id || (n.cards?.length === 1 && n.cards[0] === act.id)).map(n => n.text))
+      ? askingFor(thread, act.id).filter(n => n.cards === undefined || n.cards.length === 1).map(n => n.text)
       : res.merges?.filter(m => m.thread === thread && m.need === act.need).flatMap(m => m.ask ?? []) ?? [],
-    /** What a session said as it asked the first of these: that reply's id, or for a card when it was posted (ms). Undefined where hydra doesn't know. */
-    askedWith: (w: Waiting): { id: string } | { near: number } | undefined => {
-      const line = w.asks.flatMap(a => w.lines.find(n => n.text === a && !n.state) ?? [])[0]
+    /** The questions a card is for. */
+    askedByCard: (thread: string, id: string): string[] => askingFor(thread, id).map(n => n.text),
+    /** What a session said as it asked each of its questions: that reply's id, or for a card when it was posted (ms). Undefined where hydra doesn't know. */
+    askedWith: (w: Waiting): AskedWith[] => w.asks.filter(a => w.answers.includes(a)).map(a => {
+      const line = w.lines.find(n => n.text === a && !n.state)
       if (!line || !res.own.includes(w.id)) return undefined
       const id = res.askedIn?.[w.id]?.[line.key ? itemAskKey(line.key, line.text) : lineAskKey(line.text)]
       return id ? { id } : line.decision ? { near: line.since } : undefined
-    },
+    }),
     /** The status a restart would be asked from, if the session still has one. */
     statusOf: (id: string): string | undefined => every.find(r => r.s.sessionId === id)?.s.status.state ?? (crashed.has(id) ? 'crashed' : undefined),
   }

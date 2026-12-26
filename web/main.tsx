@@ -149,7 +149,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const later = (to: string) => board && <Later board={board} thread={to} set={hush} letter={inTurn ? 'l' : undefined} />
   const tapIn = (to: string) => (label: string, act: Act) => outbox.tap(to, label, act, board?.answeredBy(to, act) ?? [])
   /** Its question was answered in words, which closes no card. */
-  const answering = (to: string, c: Card) => { const asks = board?.answeredBy(to, { kind: 'answer', id: c.id, choice: '' }) ?? []; return asks.length > 0 && !unanswered(outbox.all, to, asks).length }
+  const answering = (to: string, c: Card) => { const asks = board?.askedByCard(to, c.id) ?? []; return asks.length > 0 && !unanswered(outbox.all, to, asks).length }
   const cardsOf = (to: string, asks: string[], letters: boolean) => data && <>
     {/* The question screen leaves out what was put off, its card too: a letter must answer what is shown. */}
     {data.cards?.[to] && <Cards asks={asks} cards={inTurn ? data.cards[to].filter(c => !board?.putOff(to, c.question) && !answering(to, c)) : data.cards[to]} outbox={outbox.all} lettersFor={letters ? to : undefined} tap={tapIn(to)} />}
@@ -205,7 +205,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       <p class="lost" role="status">{asOf ? `${lost ? 'Offline, as' : 'As'} of ${new Date(asOf).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : lost ? 'Connection lost. Reconnecting…' : ''}</p>
       {live.failed && !lost && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={loadBoard}>Try again</button></p>}
       {inTurn ? <Turn place={place} queue={data && owed} stale={live.failed} unsent={unsent} home={() => go('/home')} leave={() => go(before.current)} open={chatFor}
-        live={live} outbox={outbox} nameOf={nameOf} controls={controls} later={w => { const to = threadOf(w.id); return to && board!.owns(w.id) ? later(to) : null }} />
+        live={live} outbox={outbox} nameOf={nameOf} draftOf={w => draftOf(threadOf(w.id) ?? '').draft} controls={controls} later={w => { const to = threadOf(w.id); return to && board!.owns(w.id) ? later(to) : null }} />
       : thread ? <Session place={place} thread={thread} live={live} outbox={outbox} send={(text, about) => send(thread, text, about)} panel={panel} sessions={drawer} known={found.current[thread]}
         restart={restart} hush={hush} star={star(thread)} cards={asks => cardsOf(thread, asks, true)} {...draftOf(thread)} open={openRow} questions={toTurn} />
       : tab === 'settings' ? <Settings alerts={alerts.phone} on={!!alerts.subscribed} working={all.filter(r => r.mark === 'working').length} asked={restartAsked} setAsked={setRestartAsked} />

@@ -35,7 +35,7 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
   /** False: hydra could not be reached, and it waits. */
   const post = (out: Outgoing): Promise<boolean> => {
     const set = (next: Partial<Outgoing>) => setAll(all => all.map(o => o.key === out.key ? { ...o, ...next } : o))
-    set({ state: 'sending', error: undefined })
+    set({ state: 'sending', error: undefined, at: nowMs() })
     const { act } = out
     // Surely not sent, so it can be said: past this, a lost answer leaves a merge unknown.
     if (act && !waits(act) && !navigator.onLine) { set({ state: 'failed', error: 'Not merged: no signal' }); return Promise.resolve(false) }
@@ -114,7 +114,7 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
     send(thread: string, text: string, { session, asks, command, files }: Pick<Outgoing, 'session' | 'asks' | 'command' | 'files'>) {
       const behind = !command && mustWait(all, thread)
       const before = asks && all.findLast(o => o.thread === thread && o.state !== 'failed' && sameAsks(o, asks))
-      const out: Outgoing = { key: newKey(), at: nowMs(), thread, text, state: behind ? 'waiting' : 'sending', asks, command, files, after: before?.key, session }
+      const out: Outgoing = { key: newKey(), thread, text, state: behind ? 'waiting' : 'sending', asks, command, files, after: before?.key, session }
       setAll(all => [...all, out])
       if (!behind) void post(out)
     },

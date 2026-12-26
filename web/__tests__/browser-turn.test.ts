@@ -82,6 +82,13 @@ describeBrowser('the question screen in a browser', (h) => {
     await until(`${asks} === 'Which hall?|And which day?'`)
     for (const k of 'have') await hit(k)
     expect(await js(`[document.activeElement.value, ${who}, !!document.querySelector('.undo .unsent')]`)).toEqual(['we have', 'lead', false])
+    // Its questions close elsewhere: it stays under the typing, and goes once that is sent.
+    await make('answered?id=lead')
+    await until(`document.querySelector('.ans').textContent.includes('no longer waits')`)
+    for (const k of 'als') await hit(k)
+    expect(await js(`[document.activeElement.value, ${who}]`)).toEqual(['we haveals', 'lead'])
+    await ask('lead', 'Which room?', '&since=-90&card')
+    await until(`!document.querySelector('.ans').textContent.includes('no longer waits')`)
     await press('Enter', 13)
     await until(`${who} !== 'lead'`)
     await ask('lead', 'Who opens?', '&since=-88')

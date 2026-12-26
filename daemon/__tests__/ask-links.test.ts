@@ -127,14 +127,13 @@ test('a reply that carries a needs_you line records the link of its first messag
   expect(registry.get(SID)!.progress?.askUrls).toEqual({ [lineAskKey('approve the refund')]: `https://discord.com/channels/1/${THREAD_ID}/m1` })
 })
 
-// Guards: the web app, whose messages have no link, showing no reason beside a question, or an old one beside new words.
-test('where a message has no link, a line records the reply that first asked it in these words', async () => {
-  spies.push(spyOn(gateway, 'getMessageUrl').mockImplementation((() => '') as any))
+// Guards: the web app showing no reason beside a question, or an old one beside new words.
+test('a line records the reply that first asked it in these words, by its id', async () => {
   const progress = { in_flight: 'a', next: 'b', needs_you: ['Which venue?'], holder: 'me' as const }
   const ids = () => registry.get(SID)!.progress?.askIds
   await executeTool('reply', { chat_id: THREAD_ID, text: 'two fit', progress }, SID)
   await executeTool('reply', { chat_id: THREAD_ID, text: 'still waiting', progress }, SID)
-  expect([ids(), registry.get(SID)!.progress?.askUrls]).toEqual([{ [lineAskKey('Which venue?')]: 'm1' }, undefined])
+  expect(ids()).toEqual({ [lineAskKey('Which venue?')]: 'm1' })
   await executeTool('set_progress', { progress: { ...progress, needs_you: ['Raise the cap?'] } }, SID)
   expect(ids()).toBeUndefined()
 })

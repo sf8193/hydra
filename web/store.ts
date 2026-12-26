@@ -4,6 +4,7 @@ import { nowMs } from '../shared/clock.js'
 import { stillOut } from '../shared/stop-error.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { Act, Activity, ChatResponse, PageEvent, WrittenTo } from '../shared/web-api.js'
+import type { AskedWith } from './board.js'
 
 export type Notice = { notice: true } & ChatResponse['notices'][number]
 export type Entry = ChatMessage | Notice
@@ -11,7 +12,7 @@ export type Entry = ChatMessage | Notice
 export type Chat = { entries: Entry[]; /** As of the last read: no event carries it. */ activity: Activity[]; pending: PageEvent[] | null; loaded: boolean; /** No session runs here: writing brings it back. */ ended?: true; /** As of the last read (ChatResponse.working). */ working?: string; stopped?: ChatResponse['stopped']; otherModel?: ChatResponse['otherModel'] }
 export type Chats = Record<string, Chat>
 /** A message this page sent. `key` goes with every try, so the server sends it once; `id` is known once it has. `failed`: hydra refused it. `unsure`: no answer came, so it may have arrived. `waiting`: hydra could not be reached, so it goes when it can be. */
-export type Outgoing = { key: string; thread: string; text: string; /** When it was written, ms. */ at?: number; /** Uploads, by id. */ files?: { id: string; name: string }[]; state: 'held' | 'sending' | 'sent' | 'failed' | 'unsure' | 'waiting'; /** Something tapped, not typed: it goes to /act and is never drawn as a message. */ act?: Act; /** While held: when it goes, ms. */ goAt?: number; id?: string; error?: string; /** The session in the chat, and the questions open under it, when it was written. */ session?: WrittenTo; asks?: string[]; /** The key of the message before it under the same questions. */ after?: string; /** From the menu: never sent again by itself, since by then the chat may hold another session. */ command?: true }
+export type Outgoing = { key: string; thread: string; text: string; /** When it last went out, or was tapped, ms. */ at?: number; /** Uploads, by id. */ files?: { id: string; name: string }[]; state: 'held' | 'sending' | 'sent' | 'failed' | 'unsure' | 'waiting'; /** Something tapped, not typed: it goes to /act and is never drawn as a message. */ act?: Act; /** While held: when it goes, ms. */ goAt?: number; id?: string; error?: string; /** The session in the chat, and the questions open under it, when it was written. */ session?: WrittenTo; asks?: string[]; /** The key of the message before it under the same questions. */ after?: string; /** From the menu: never sent again by itself, since by then the chat may hold another session. */ command?: true }
 
 /** Whether a tapped act that could not be sent waits and goes later. Only an answer: anything else would act on what the operator saw long ago. */
 export const waits = (act: Act): boolean => act.kind === 'answer'
@@ -113,13 +114,15 @@ export const unshown = (outbox: Outgoing[], thread: string, entries: Entry[]): O
 /** How far from its card's posting what a session said about it may be. */
 const CARD_WITHIN_MS = 2 * 60_000
 
-/** What the session said when it asked (board.ts, askedWith). Undefined where that can't be told: an older message would pass for the reason. */
-export function askedBy(asked: { id: string } | { near: number } | undefined, chat: Chat | undefined): ChatMessage | undefined {
-  if (!asked) return undefined
+/** What the session said when it asked (board.ts, askedWith): the one message all its questions came with. Undefined where there is none or it can't be told, since another would pass for the reason. */
+export function askedBy(asked: readonly AskedWith[], chat: Chat | undefined): ChatMessage | undefined {
   const said = chat?.entries.filter((e): e is ChatMessage => 'from' in e && e.from.who === 'session' && !!e.text && !(e.latest && !e.unsent)) ?? []
-  if ('id' in asked) return said.find(m => m.id === asked.id)
-  const far = (m: ChatMessage) => Math.abs(Date.parse(m.at) - asked.near)
-  return said.filter(m => far(m) <= CARD_WITHIN_MS).sort((a, b) => far(a) - far(b))[0]
+  const [first, ...rest] = asked.map(a => {
+    if (!a || 'id' in a) return a && said.find(m => m.id === a.id)
+    const far = (m: ChatMessage) => Math.abs(Date.parse(m.at) - a.near)
+    return said.filter(m => far(m) <= CARD_WITHIN_MS).sort((a, b) => far(a) - far(b))[0]
+  })
+  return rest.every(m => m === first) ? first : undefined
 }
 
 /** How long an answer that arrived stands while the board still lists its question. A typed one closes no card: its session does, or asks on. */
