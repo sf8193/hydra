@@ -263,7 +263,7 @@ export function applyProgress(info: SessionInfo, progress: ReplyProgress | null 
     const wasAnswered = Boolean(prev?.holder === 'you' && prev.at <= answeredAt(info))
     info.progress = r.progress
     registry.debouncedPersist()
-    emit('session:progress-set', { info, ...before, ...(wasAnswered ? { wasAnswered: true as const } : {}) })
+    emit('session:progress-set', { info, ...before, ...(prev && { heldSince: Math.max(prev.turnSeen ?? prev.at, info.createdAt) }), ...(wasAnswered ? { wasAnswered: true as const } : {}) })
   }
   return r
 }
