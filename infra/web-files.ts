@@ -6,15 +6,16 @@ import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, renameSync
 import { randomUUID } from 'crypto'
 import { basename, join } from 'path'
 import { nowMs } from '../shared/clock.js'
+import { CHAT_KEPT_DAYS } from '../shared/constants.js'
+import { DAY_MS } from '../shared/day-files.js'
 import { isWebThread } from '../shared/specialist-name.js'
 import { STATE_DIR } from './state-dir.js'
 
 const ROOT = join(STATE_DIR, 'web-files')
 /** What the page sent and no message has named yet, each in a folder of its id. */
 const WAITING = join(ROOT, 'waiting')
-/** As long as chat history is kept. A waiting one too: its message can wait on a phone with no signal. */
-export const KEEP_DAYS = 30
-const KEEP_MS = KEEP_DAYS * 24 * 60 * 60 * 1000
+/** A waiting one's too: its message can wait on a phone with no signal. */
+const KEEP_MS = CHAT_KEPT_DAYS * DAY_MS
 /** The copies hydra sends for a session held to its folder are numbered (engines/write-confinement.ts). */
 const NUMBERED = /\/confined-send-[^/]+\/\d+-/
 /** In characters: at 4 bytes each still under a file system's 255. */
@@ -82,5 +83,5 @@ export function pruneWebFiles(now = nowMs()): void {
     const dir = join(ROOT, thread, e)
     if (now - statSync(dir).mtimeMs > KEEP_MS) { rmSync(dir, { recursive: true, force: true }); gone++ }
   }
-  if (gone) process.stderr.write(`daemon: web: forgot ${gone} message(s)' files or unsent uploads over ${KEEP_DAYS} days old\n`)
+  if (gone) process.stderr.write(`daemon: web: forgot ${gone} message(s)' files or unsent uploads over ${CHAT_KEPT_DAYS} days old\n`)
 }

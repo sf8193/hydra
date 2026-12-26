@@ -5,14 +5,14 @@ import { join } from 'path'
 import { linearIssue } from './artifacts.js'
 import { atomicWriteFileSync } from './atomic-write.js'
 import { STATE_DIR } from './config.js'
-import { KEEP_DAYS_DEFAULT } from '../shared/day-files.js'
+import { CHAT_KEPT_DAYS } from '../shared/constants.js'
+import { DAY_MS } from '../shared/day-files.js'
 import type { Ticket } from '../shared/web-api.js'
 import { nowMs } from '../shared/clock.js'
 
 /** More than the panel lists, so a PR naming one looked up earlier is not called another ticket. */
 const KEEP = 20
-/** As long as chat history is kept. */
-const DROP_MS = KEEP_DAYS_DEFAULT * 86_400_000
+const DROP_MS = CHAT_KEPT_DAYS * DAY_MS
 
 const path = join(STATE_DIR, 'linear-tickets.json')
 let held: Record<string, Ticket[]> | undefined

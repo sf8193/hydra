@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'fs'
 import { atomicWriteFileSync } from '../infra/atomic-write.js'
 import type { BoardResponse, PostRequest } from '../shared/web-api.js'
-import { runningIn, waiting } from '../web/tree.js'
+import { boardOf } from '../web/board.js'
 
 /** How many sends are remembered: far more than a page can hold unsent. */
 const REMEMBERED = 500
@@ -38,8 +38,7 @@ export type Lineage = {
 
 /** Why a message must no longer go, `later` when it can't be told yet, or nothing. `afterWent`: see PostRequest.after. */
 export function overtaken(res: BoardResponse, thread: string, { session, asks }: Pick<PostRequest, 'session' | 'asks'>, { conversationOf, settled, lastIn }: Lineage, afterWent = false): { why: string } | 'later' | undefined {
-  const { board, threads, crashed, starting } = res
-  const running = runningIn(res, thread)
+  const board = boardOf(res), running = board.runningIn(thread)
   const to = typeof session === 'object' ? session.crashed : session
   if (to) {
     const was = conversationOf(thread, to)
@@ -48,11 +47,10 @@ export function overtaken(res: BoardResponse, thread: string, { session, asks }:
     const revives = typeof session === 'object' && !running.length && same(lastIn(thread))
     if (!revives && !running.some(same)) {
       // A resumed session names its conversation only once it connects.
-      const coming = running.some(id => starting.includes(id) && conversationOf(thread, id) === undefined)
+      const coming = running.some(id => res.starting.includes(id) && conversationOf(thread, id) === undefined)
       return coming || (!running.length && !settled()) ? 'later' : { why: 'the session it was written to has ended' }
     }
   }
   if (!asks?.length || afterWent) return undefined
-  const open = waiting(board, new Set(starting), new Set(crashed)).filter(w => threads[w.id] === thread).flatMap(w => w.asks)
-  return asks.some(ask => open.includes(ask)) ? undefined : { why: 'the question it answers is no longer open' }
+  return board.stillOpen(thread, asks) ? undefined : { why: 'the question it answers is no longer open' }
 }

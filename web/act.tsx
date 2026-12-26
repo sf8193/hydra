@@ -1,5 +1,6 @@
 // What the operator can do about a session from outside its chat: answer by typing, and restart it. And what of that did not arrive.
 
+import type { ComponentChildren } from 'preact'
 import { Outcome } from './merge.js'
 import type { Outgoing } from './store.js'
 
@@ -32,6 +33,20 @@ export function Reply({ name, draft, setDraft, send, last }: {
   </>
 }
 
+/** What became of a send, in the same words wherever it is shown. */
+export function wordsFor(o: Outgoing): ComponentChildren {
+  const merge = o.act?.kind === 'merge' ? o.act : undefined
+  switch (o.state) {
+    case 'held': return ''
+    case 'sent': return 'Sent'
+    // A refused merge says itself what did not happen.
+    case 'failed': return merge ? o.error : `Not sent: ${o.error}`
+    case 'unsure': return merge ? <Outcome thread={o.thread} url={merge.url} /> : "Couldn't confirm it was sent."
+    case 'waiting': return o.error ? 'Waiting for signal' : 'Sending…'
+    case 'sending': return 'Sending…'
+  }
+}
+
 /** A message's words and the names of its files. */
 const said = (o: Outgoing) => [o.text, ...o.files?.map(f => f.name) ?? []].filter(Boolean).join(', ')
 
@@ -41,10 +56,10 @@ export function Unsent({ outbox, nameOf, retry, dismiss }: {
   retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void
 }) {
   return <>{outbox.filter(o => o.state === 'waiting' && o.error).map(o => <div key={o.key} class="unsent sm mute" role="status">
-    <span class="sent">To {nameOf(o.thread)}: {said(o)}</span><span>Waiting for signal</span><button class="btn" onClick={() => dismiss(o)}>Cancel</button>
+    <span class="sent">To {nameOf(o.thread)}: {said(o)}</span><span>{wordsFor(o)}</span><button class="btn" onClick={() => dismiss(o)}>Cancel</button>
   </div>)}{outbox.filter(o => o.state === 'failed' || o.state === 'unsure').map(o => <div key={o.key} class="unsent sm failed" role="alert">
     <span class="sent">To {nameOf(o.thread)}: {said(o)}</span>
-    <span>{o.act?.kind === 'merge' ? o.state === 'failed' ? o.error : <Outcome thread={o.thread} url={o.act.url} /> : o.state === 'failed' ? `Not sent: ${o.error}` : "Couldn't confirm it was sent."}</span>
+    <span>{wordsFor(o)}</span>
     {/* A tap is made again only where what it acts on is shown. */}
     {!o.command && !o.act && <button class="btn" onClick={() => retry(o)}>Try again</button>}<button class="btn" onClick={() => dismiss(o)}>Dismiss</button>
   </div>)}</>

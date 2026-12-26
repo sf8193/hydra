@@ -1,7 +1,6 @@
 // The board's sessions as the rows of the tree. Pure.
 
 import type { BoardNeed, BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
-import type { BoardResponse, WrittenTo } from '../shared/web-api.js'
 
 export type Mark = 'working' | 'you' | 'stuck' | 'others'
 export type Row = {
@@ -99,6 +98,8 @@ export type Waiting = {
   work: string
 }
 
+export const waitingOf = (r: Row): Waiting => ({ id: r.s.sessionId, name: r.s.name, mark: r.mark === 'stuck' ? 'stuck' : 'you', asks: r.asks, answers: r.answers, row: r, work: r.s.description })
+
 /** Everything that needs the operator, the longest wait first. Home's count, its rows without a session and the question screen are all this list. */
 export function waiting(board: HomeBoard, starting = NONE, crashed = NONE): Waiting[] {
   const all = everyRow(board, starting), needs = board.onYou?.needs ?? []
@@ -110,24 +111,10 @@ export function waiting(board: HomeBoard, starting = NONE, crashed = NONE): Wait
   for (const n of needs) if (!all.some(r => isOf(n, r.s))) rowless.set(n.session?.sessionId ?? n.text, [...rowless.get(n.session?.sessionId ?? n.text) ?? [], n])
 
   return [
-    ...all.filter(r => r.need).map((r): Waiting => ({ id: r.s.sessionId, name: r.s.name, mark: r.mark === 'stuck' ? 'stuck' : 'you', asks: r.asks, answers: r.answers, since: oldest(needs.filter(n => isOf(n, r.s))), row: r, work: r.s.description })),
+    ...all.filter(r => r.need).map((r): Waiting => ({ ...waitingOf(r), since: oldest(needs.filter(n => isOf(n, r.s))) })),
     ...[...rowless].map(([id, mine]): Waiting => ({ id, name: mine[0]!.session?.name ?? 'hydra', mark: crashed.has(id) ? 'stuck' : 'you', asks: textsOf(mine), answers: answersOf(mine), since: oldest(mine), work: work(id, mine[0]!) })),
   ].sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity))
 }
-
-/** The sessions running in a chat: a crashed one is not. */
-export const runningIn = (board: { own: readonly string[]; threads: Record<string, string>; crashed: readonly string[] }, thread: string): string[] =>
-  board.own.filter(id => board.threads[id] === thread && !board.crashed.includes(id))
-
-/** Which session a message typed in a chat now is for. Main has none to name: what waits for it goes to whichever main is back. */
-export function writtenTo(board: BoardResponse, thread: string): WrittenTo | undefined {
-  const crashed = thread === board.mainThread ? undefined : board.own.findLast(id => board.threads[id] === thread && board.crashed.includes(id))
-  return runningIn(board, thread).at(-1) ?? (crashed === undefined ? undefined : { crashed })
-}
-
-/** The status a restart would be asked from, if the session still has one. */
-export const statusOf = (board: HomeBoard, crashed: readonly string[], id: string): string | undefined =>
-  everyRow(board).find(r => r.s.sessionId === id)?.s.status.state ?? (crashed.includes(id) ? 'crashed' : undefined)
 
 /** What it said it is on; its next step where it has not said, or an overview's lead. */
 export const doing = (s: BoardSession): string => s.progress?.inFlight ?? s.progress?.self?.move ?? s.progress?.overview?.lead ?? ''

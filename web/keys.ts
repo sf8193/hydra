@@ -1,6 +1,7 @@
 // What is typed into a terminal: which keys go, and sending them one request at a time, in the order typed.
 
 import { nowMs } from '../shared/clock.js'
+import { MAX_PRESSES } from '../shared/constants.js'
 import type { KeyName, KeysRequest } from '../shared/web-api.js'
 import { Refused, request, type Url } from './call.js'
 
@@ -8,8 +9,6 @@ import { Refused, request, type Url } from './call.js'
 const KEYS_TIMEOUT_MS = 15_000
 /** After a failure, keys still coming are dropped until this long passes without one: a fast typist has not seen it yet. */
 const PAUSE_MS = 1000
-/** The most presses of one key hydra takes in a request. */
-const MAX_TIMES = 100
 
 const NAMED: Record<string, KeyName> = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Enter: 'Enter', Escape: 'Escape', Tab: 'Tab', Backspace: 'Backspace' }
 
@@ -63,7 +62,7 @@ function queue(url: Url) {
       const last = waiting.at(-1)
       const was = last?.req.session === req.session ? last.req : undefined
       if (joins && last?.joins && was && 'text' in was && 'text' in req) last.req = { ...was, text: was.text + req.text }
-      else if (was && 'key' in was && 'key' in req && was.key === req.key && (was.times ?? 1) < MAX_TIMES) last!.req = { ...was, times: (was.times ?? 1) + 1 }
+      else if (was && 'key' in was && 'key' in req && was.key === req.key && (was.times ?? 1) < MAX_PRESSES) last!.req = { ...was, times: (was.times ?? 1) + 1 }
       else waiting.push({ req, joins })
       next()
     },
