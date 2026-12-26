@@ -2,7 +2,7 @@
 
 import { useState } from 'preact/hooks'
 import { nowMs } from '../shared/clock.js'
-import { wordsFor } from './act.js'
+import { cancellable, wordsFor } from './act.js'
 import { UNDO_MS } from './outbox.js'
 import type { Outgoing } from './store.js'
 
@@ -20,7 +20,7 @@ export function Held({ thread, nameOf, outbox, undo, chat }: {
   return <>{outbox.filter(o => o.act && (nameOf || o.thread === thread) && o.state !== 'sent' && (chat || o.state === 'held' || o.state === 'sending')).map(o => <div key={o.key} class={`unsent sm ${o.state === 'failed' ? 'failed' : 'mute'}`} role="status">
     <span class="sent">{nameOf && `To ${nameOf(o.thread)}: `}{o.text}</span>
     <span>{wordsFor(o)}</span>
-    {o.state !== 'sending' && <button class="btn" onClick={() => undo(o)}>{o.state === 'held' ? 'Undo' : o.state === 'waiting' ? 'Cancel' : 'Dismiss'}</button>}
+    {o.state !== 'sending' && (o.state !== 'waiting' || cancellable(o)) && <button class="btn" onClick={() => undo(o)}>{o.state === 'held' ? 'Undo' : o.state === 'waiting' ? 'Cancel' : 'Dismiss'}</button>}
     {o.state === 'held' && <Left key={o.goAt} goAt={o.goAt!} />}
   </div>)}</>
 }

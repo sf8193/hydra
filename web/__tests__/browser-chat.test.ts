@@ -344,4 +344,22 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       await h.cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
     }
   }, 20_000)
+
+  // Guards: only the first message held for a chat offering Cancel, so the one that takes it back cannot itself be taken back.
+  test('offers Cancel on every message that waits', async () => {
+    await make('ask?id=otter&text=Ship+it%3F')
+    await h.fresh('#/s/web-otter')
+    await until(`!!document.querySelector('.send textarea') && !!document.querySelector('.pin')`)
+    await js(`window.real = fetch; window.fetch = (u, o) => String(u).endsWith('/messages') ? Promise.reject(new TypeError('no signal')) : real(u, o)`)
+    await send('merge it')
+    await send('wait, do not')
+    await send('not yet')
+    const held = `[...document.querySelectorAll('.msgs .m.mine')].filter(m => [...m.querySelectorAll('.btn')].some(b => b.textContent === 'Cancel')).map(m => m.querySelector('.tx').textContent)`
+    await until(`${held}.length === 3`)
+    await js(`[...document.querySelectorAll('.msgs .btn')].filter(b => b.textContent === 'Cancel')[1].click()`)
+    await until(`${held}.join() === 'merge it,not yet'`)
+    // What followed the cancelled one now follows what it followed, or hydra would refuse it once the question closes.
+    await until(`(() => { const [a, b, c] = JSON.parse(localStorage.getItem('hydra.outbox')).filter(o => o.state === 'waiting'); return !!b && !c && b.after === a.key })()`)
+    await js(`[...document.querySelectorAll('.msgs .btn')].filter(b => b.textContent === 'Cancel').forEach(b => b.click()); window.fetch = real`)
+  }, 20_000)
 })

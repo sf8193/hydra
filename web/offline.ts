@@ -3,7 +3,7 @@
 import type { BoardResponse } from '../shared/web-api.js'
 import type { Hydra } from './hydra.js'
 import type { Chats, Outgoing } from './store.js'
-import { keep, recall, type Key } from './stored.js'
+import { keep, KEPT_CHATS, recall, type Key } from './stored.js'
 
 /** The newest chats and, of each, the newest entries kept: a browser's storage is a few megabytes. */
 const CHATS = 8, ENTRIES = 60
@@ -22,12 +22,12 @@ const save = (key: Key, data: unknown, at?: number) => keep(key, { build: build(
 export const savedBoard = (hydra: Hydra) => load<BoardResponse>(hydra.key('off.board'))
 export const saveBoard = (hydra: Hydra, data: BoardResponse, at: number) => save(hydra.key('off.board'), data, at)
 
-export const savedChats = (hydra: Hydra): Chats => load<Chats>(hydra.key('off.chats'))?.data ?? {}
-export const saveChats = (hydra: Hydra, chats: Chats) => save(hydra.key('off.chats'), Object.fromEntries(Object.entries(chats).filter(([, c]) => c.loaded).slice(-CHATS)
+export const savedChats = (hydra: Hydra): Chats => load<Chats>(hydra.key(KEPT_CHATS))?.data ?? {}
+export const saveChats = (hydra: Hydra, chats: Chats) => save(hydra.key(KEPT_CHATS), Object.fromEntries(Object.entries(chats).filter(([, c]) => c.loaded).slice(-CHATS)
   .map(([thread, c]) => [thread, { ...c, entries: c.entries.slice(-ENTRIES), pending: null, working: undefined, activity: c.activity.map(({ running, ...a }) => a) }])))
 
 /** Drops the copies of a hydra that will not have this device, or whose board can't be drawn. What was written to it stays. */
-export const forget = (hydra: Hydra) => { keep(hydra.key('off.board'), null, store); keep(hydra.key('off.chats'), null, store) }
+export const forget = (hydra: Hydra) => { keep(hydra.key('off.board'), null, store); keep(hydra.key(KEPT_CHATS), null, store) }
 
 /** Something of this chat has not arrived yet, so a new message queues behind it. A menu command waits for nothing. */
 export const mustWait = (outbox: Outgoing[], thread: string): boolean =>

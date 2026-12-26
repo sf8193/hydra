@@ -85,6 +85,22 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       await tapOn('.pin h2')
       expect(await js(`[${typing}, document.querySelector('.pin').classList.contains('full')]`)).toEqual([false, true])
       expect(h.fake.keys.length).toBe(sent)
+      // Its own button folds it with the keyboard up, and opens it the same way.
+      const card = () => js(`[${typing}, document.querySelector('.pin').classList.contains('full')]`)
+      await screen(780)
+      await js(`${box}.focus()`)
+      await screen(430)
+      await until(`document.documentElement.hasAttribute('data-keyboard')`)
+      // The open card scrolls inside itself on a short screen.
+      const unfold = async () => { await js(`document.querySelector('.pin .unfold').scrollIntoView({ block: 'nearest' })`); await frames(); await tapOn('.pin .unfold') }
+      await unfold()
+      expect((await card())[1]).toBe(false)
+      await js(`${box}.focus()`)
+      await frames()
+      // As on an iPhone, where a tapped button takes no focus: only the button itself can put the keyboard away.
+      await js(`document.querySelector('.pin .unfold').addEventListener('mousedown', e => e.preventDefault())`)
+      await unfold()
+      expect(await card()).toEqual([false, true])
     } finally { await desk() }
   }, 30_000)
 
