@@ -74,7 +74,7 @@ test('this Mac\'s door passes localhost only, with no login asked', async () => 
 test('while the machine\'s name can\'t be read every remote request is refused, and it is asked again', async () => {
   let name: string | undefined
   const { ask } = serve(async () => name)
-  expect(await ask('remote', '/api/ended', theirs)).toBe(403)
+  expect(await ask('remote', '/api/ended', theirs)).toBe(503)
   name = NAME
   expect(await ask('remote', '/api/ended', theirs)).toBe(200)
 })
@@ -156,4 +156,13 @@ test('a board change makes the server look for something to alert, with no page 
   await web.publishHomeTab()
   await Bun.sleep(20)
   expect(reads).toBe(before + 1)
+})
+
+// Guards: a device taken off the list keeping the board and chats it had read.
+test('a refused device is told to clear what it keeps', async () => {
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+  const server = startWebServer(web.page, 0, '<p>app</p>', liveDeps, { port: 0, login: () => LOGIN, devices: () => [], machine: async () => NAME })
+  stops.push(server.stop)
+  const res = await fetch(`http://127.0.0.1:${server.remotePort}/`, { headers: theirs })
+  expect([res.status, res.headers.get('clear-site-data')]).toEqual([403, '"cache", "storage"'])
 })

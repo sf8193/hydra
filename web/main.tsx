@@ -10,7 +10,8 @@ import { ChatView } from './chat.js'
 import { Sidebar, SessionHeader, Tabs, TABS } from './frame.js'
 import { Home } from './home.js'
 import { watchKeyboard } from './keyboard.js'
-import { keepThePage, overtaken, runsIn, saveBoard, saveChats, savedBoard, savedChats } from './offline.js'
+import { keepThePage, merged, runningIn, saveBoard, saveChats, savedBoard, savedChats } from './offline.js'
+import { nowMs } from '../shared/clock.js'
 import { Panel, type View } from './panel.js'
 import { Question } from './question.js'
 import { Divider } from './divider.js'
@@ -23,6 +24,8 @@ import { everyRow, rows, statusOf, waiting, type Row, type Waiting } from './tre
 const RESTART_MS = 120_000
 /** How long before asking again after the event stream is refused (the browser retries a dropped one itself). */
 const RECONNECT_MS = 2000
+/** How often a held message is tried, and how long one try is waited on: bringing a session back takes tens of seconds. */
+const HELD_MS = 5000, SEND_MS = 60_000
 /** How often the chat of a working session is read again: a running stretch of work comes with no event. */
 const REREAD_MS = 15_000
 
@@ -88,9 +91,8 @@ function App() {
         if (boardReads.current !== read) return
         setData(res)
         setFresh(true)
-        setReadAt(Date.now())
-        saveBoard(res, Date.now())
-        void flush(res)
+        setReadAt(nowMs())
+        saveBoard(res, nowMs())
         setBoardFailed(false)
         setFixes(was => Object.fromEntries(Object.entries(was).filter(([id, f]) => statusOf(res.board, res.crashed, id) === f.from)))
       },
@@ -137,7 +139,7 @@ function App() {
     const connect = () => {
       const stream = source = new EventSource('/api/events')
       // Nothing is kept for a page that was away: on every (re)connect it reads again.
-      source.onopen = () => { setLost(false); void loadBoard(); if (open.current) loadChat(open.current) }
+      source.onopen = () => { setLost(false); void pump(); void loadBoard(); if (open.current) loadChat(open.current) }
       source.onerror = () => {
         setLost(true)
         if (stream.readyState === EventSource.CLOSED) retry = setTimeout(connect, RECONNECT_MS)
@@ -163,31 +165,46 @@ function App() {
     return () => { document.removeEventListener('visibilitychange', shown); removeEventListener('online', shown); disconnect() }
   }, [])
 
-  const post = (out: Outgoing) => {
+  /** False: hydra could not be reached, and it is held. */
+  const post = (out: Outgoing): Promise<boolean> => {
     const set = (next: Partial<Outgoing>) => setOutbox(all => all.map(o => o.key === out.key ? { ...o, ...next } : o))
     set({ state: 'sending' })
-    return call<PostResponse>(`/api/chats/${encodeURIComponent(out.thread)}/messages`, { key: out.key, text: out.text }).then(
-      ({ id }) => set({ state: 'sent', id }),
-      // Not over an echo that already said it arrived.
-      // One from the menu never goes by itself later: by then the chat may hold another session.
-      (err: Error) => setOutbox(all => all.map(o => o.key === out.key && o.state !== 'sent' ? { ...o, state: err instanceof Refused ? 'failed' : err instanceof Unreachable && !o.command ? 'waiting' : 'unsure', error: err.message } : o)))
+    const { key, text, session, asks } = out
+    return call<PostResponse>(`/api/chats/${encodeURIComponent(out.thread)}/messages`, { key, text, session, asks }, AbortSignal.timeout(SEND_MS)).then(
+      ({ id }) => { set({ state: 'sent', id }); return true },
+      (err: Error) => {
+        // One from the menu never goes by itself later: by then the chat may hold another session.
+        const held = err instanceof Unreachable && !out.command
+        // Not over an echo that already said it arrived.
+        setOutbox(all => all.map(o => o.key === key && o.state !== 'sent' ? { ...o, state: err instanceof Refused ? 'failed' : held ? 'waiting' : 'unsure', error: err.message } : o))
+        return !held
+      })
   }
-  /** Sends what waited for a signal, in the order written, unless the board just read has overtaken it. */
-  const flushing = useRef(false)
-  const flush = async (board: BoardResponse) => {
-    if (flushing.current) return
-    flushing.current = true
-    for (const out of unsentNow.current.filter(o => o.state === 'waiting')) {
-      const why = overtaken(out, board)
-      if (why) setOutbox(all => all.map(o => o.key === out.key ? { ...o, state: 'failed', error: why } : o))
-      else await post(out)
-    }
-    flushing.current = false
+  /** Sends what is held, in the order written, and stops at the first that cannot go. */
+  const pumping = useRef(false)
+  const pump = async () => {
+    if (pumping.current) return
+    pumping.current = true
+    for (const out of unsentNow.current.filter(o => o.state === 'waiting')) if (!await post(out)) break
+    pumping.current = false
   }
-  const send = (to: string, text: string, on?: string, command?: true) => {
-    const out: Outgoing = { key: newKey(), thread: to, text, state: 'sending', on, command, ...(data && runsIn(data, to) && { had: true }) }
+  const held = outbox.some(o => o.state === 'waiting')
+  useEffect(() => {
+    if (!held) return
+    const again = setInterval(() => void pump(), HELD_MS)
+    return () => clearInterval(again)
+  }, [held])
+  useEffect(() => {
+    const other = (e: StorageEvent) => { if (e.key === 'hydra.outbox') setOutbox(all => merged(all, JSON.parse(e.oldValue ?? '[]'), JSON.parse(e.newValue ?? '[]'))) }
+    addEventListener('storage', other)
+    return () => removeEventListener('storage', other)
+  }, [])
+  const send = (to: string, text: string, asks?: string[], command?: true) => {
+    // Behind what is already held for this chat, so they arrive in the order written.
+    const behind = outbox.some(o => o.thread === to && o.state === 'waiting')
+    const out: Outgoing = { key: newKey(), thread: to, text, state: behind ? 'waiting' : 'sending', asks, command, session: data && runningIn(data, to) }
     setOutbox(all => [...all, out])
-    post(out)
+    if (!behind) void post(out)
   }
   /** The key of each topic whose start got no answer: trying it again must not start a second session. */
   const spawning = useRef(new Map<string, string>())
@@ -259,7 +276,7 @@ function App() {
     return <>
       {fix && <Restart fix={fix} />}
       {to && data!.own.includes(w.id) && <Reply key={to} name={w.name} draft={drafts[to] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [to]: text }))}
-        send={text => send(to, text, on)} last={outbox.findLast(o => o.thread === to && o.on === on)} />}
+        send={text => send(to, text, w.asks)} last={outbox.findLast(o => o.thread === to && o.asks?.join('\n') === on)} />}
     </>
   }
 
@@ -289,7 +306,7 @@ function App() {
       main={!!main} openMain={() => go(`/s/${encodeURIComponent(main!)}`)} open={openRow} />
     <main class="main">
       <Tabs current={tab} asks={asks} open={id => go(`/${id}`)} questions={() => go('/turn')} />
-      <p class="lost" role="status">{!lost ? '' : readAt ? `Offline, as of ${new Date(readAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'Connection lost. Reconnecting…'}</p>
+      <p class="lost" role="status">{readAt && (lost || !fresh) ? `${lost ? 'Offline, as' : 'As'} of ${new Date(readAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : lost ? 'Connection lost. Reconnecting…' : ''}</p>
       {boardFailed && !lost && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={() => void loadBoard()}>Try again</button></p>}
       {'turn' in route ? <Turn queue={data && owed} stale={boardFailed} unsent={unsent} home={() => go('/home')} open={chatFor} controls={controls} />
       : thread ? <div class={panelOpen ? 'sess paneled' : 'sess'}>
@@ -301,7 +318,7 @@ function App() {
         <div class={width ? 'cols sized' : 'cols'} style={{ '--_work': `${width}px` }}>
           <ChatView key={thread} solo={!panelOpen} covered={panelOpen && covers} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread && !lost} reload={() => loadChat(thread)}
             question={questions.length > 0 && <Question key={questions.join('\n')} asks={questions} stuck={here.some(w => w.mark === 'stuck')} fix={here.filter(w => w.id === 'main').map(restart)[0]} />}
-            draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={text => send(thread, text, questions.length ? here.flatMap(w => w.asks).join('\n') : undefined)} retry={post} dismiss={dismiss} />
+            draft={drafts[thread] ?? ''} setDraft={text => setDrafts(all => ({ ...all, [thread]: text }))} send={text => send(thread, text, questions.length ? here.flatMap(w => w.asks) : undefined)} retry={post} dismiss={dismiss} />
           {panelOpen && !covers && <Divider width={width} setWidth={setWidth} close={togglePanel} />}
           {panelOpen && <Panel key={`${thread} ${owner}`} phone={covers} thread={thread} name={name} mark={cur?.mark} view={panel.view} setView={view => setPanel(p => ({ ...p, view }))}
             board={data} kids={all.filter(r => cur && r.parent === cur.s)} open={openRow} />}

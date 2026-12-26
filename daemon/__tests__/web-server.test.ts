@@ -42,6 +42,7 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     takes: (_thread, user) => user === 'sam' && !off,
     endedTurns: () => [],
     alertsFile: '/unused',
+    sentFile: '/unused',
     starting: () => [...stillStarting],
     mainDownSince: () => mainDown,
     fix: async (id, shown) => id === 'stuck-1' && shown === 'plan_mode' ? undefined : 'that screen is gone',

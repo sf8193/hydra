@@ -1,32 +1,39 @@
-// What the phone keeps for when there is no signal: the last board and chats it read, and whether a message written then may still be sent.
+// What the phone keeps for when there is no signal: the last board and chats it read, and the messages not yet sent.
 
 import type { BoardResponse } from '../shared/web-api.js'
 import type { Chats, Outgoing } from './store.js'
 import { keep, recall } from './stored.js'
-import { waiting } from './tree.js'
 
 /** The newest chats and, of each, the newest entries kept: a browser's storage is a few megabytes. */
 const CHATS = 8, ENTRIES = 60
 const store = () => localStorage
 
-export type SavedBoard = { at: number; data: BoardResponse }
-export const savedBoard = () => recall<SavedBoard>('hydra.off.board', store)
-export const saveBoard = (data: BoardResponse, at: number) => keep('hydra.off.board', { at, data } satisfies SavedBoard, store)
+const BOARD = 'hydra.off.board', KEPT_CHATS = 'hydra.off.chats'
+/** The page's own policy names its script's hash, so it changes with every version: data kept by another version is not drawn. */
+const build = () => document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content') ?? ''
 
-export const savedChats = (): Chats => recall<Chats>('hydra.off.chats', store) ?? {}
-export const saveChats = (chats: Chats) => keep('hydra.off.chats', Object.fromEntries(Object.entries(chats).filter(([, c]) => c.loaded).slice(-CHATS)
-  .map(([thread, c]) => [thread, { ...c, entries: c.entries.slice(-ENTRIES), pending: null }])), store)
+type Saved<T> = { build: string; at: number; data: T }
+const load = <T,>(key: string): Saved<T> | undefined => {
+  const saved = recall<Saved<T>>(key, store)
+  return saved?.build === build() ? saved : undefined
+}
+const save = (key: string, data: unknown, at = 0) => keep(key, { build: build(), at, data }, store)
 
-/** A session is running in the chat. */
-export const runsIn = (board: BoardResponse, thread: string): boolean =>
-  board.own.some(id => board.threads[id] === thread && !board.crashed.includes(id))
+export const savedBoard = () => load<BoardResponse>(BOARD)
+export const saveBoard = (data: BoardResponse, at: number) => save(BOARD, data, at)
 
-/** Why a message that waited must not be sent now that hydra can be asked, or nothing. `board` was just read. */
-export function overtaken(out: Outgoing, board: BoardResponse): string | undefined {
-  if (out.had && !runsIn(board, out.thread)) return 'the session ended while you were offline'
-  if (!out.on) return undefined
-  const open = waiting(board.board, new Set(board.starting), new Set(board.crashed)).filter(w => board.threads[w.id] === out.thread).flatMap(w => w.asks)
-  return out.on.split('\n').some(ask => open.includes(ask)) ? undefined : 'the question was answered while you were offline'
+export const savedChats = (): Chats => load<Chats>(KEPT_CHATS)?.data ?? {}
+export const saveChats = (chats: Chats) => save(KEPT_CHATS, Object.fromEntries(Object.entries(chats).filter(([, c]) => c.loaded).slice(-CHATS)
+  .map(([thread, c]) => [thread, { ...c, entries: c.entries.slice(-ENTRIES), pending: null }])))
+
+/** The session running in the chat. */
+export const runningIn = (board: BoardResponse, thread: string): string | undefined =>
+  board.own.findLast(id => board.threads[id] === thread && !board.crashed.includes(id))
+
+/** This tab's unsent messages after another tab wrote its own, from `was` to `is`: what it added is taken, what it dropped is dropped. */
+export function merged(mine: Outgoing[], was: Outgoing[], is: Outgoing[]): Outgoing[] {
+  const has = (list: Outgoing[], o: Outgoing) => list.some(x => x.key === o.key)
+  return [...mine.filter(o => !has(was, o) || has(is, o)), ...is.filter(o => !has(was, o) && !has(mine, o))]
 }
 
 export function keepThePage(): void {

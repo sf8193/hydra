@@ -7,7 +7,7 @@ import { gateway, DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
 import { heardIn } from '../sessions/access.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
-import type { BoardResponse, ChatResponse, EndedResponse, PageEvent } from '../shared/web-api.js'
+import type { BoardResponse, ChatResponse, EndedResponse, PageEvent, PostRequest } from '../shared/web-api.js'
 import { homeBoardFor } from './dashboard.js'
 import { homeStatusAction } from '../infra/home-status.js'
 import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
@@ -27,6 +27,7 @@ import { mainDownSince, restartMain, withMain } from './main-down.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
 import { startAlerts } from './web-alerts.js'
+import { overtaken, sentOnce } from './web-sends.js'
 import { ICON, MANIFEST, WORKER } from '../web/build.js'
 import { panelOf, screenOf } from './web-panel.js'
 import { keysRequest, typeKeys } from './session-keys.js'
@@ -60,6 +61,7 @@ export const withRealButtons = (board: HomeBoard): HomeBoard => {
 export const liveDeps = {
   endedTurns,
   alertsFile: join(STATE_DIR, 'web-push.json'),
+  sentFile: join(STATE_DIR, 'web-sent.json'),
   mainDownSince,
   board: async (): Promise<BoardResponse> => withMain({
     board: withInFlight(withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS, DEFAULT_LAYOUT))),
@@ -189,8 +191,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const reread = ({ threadId }: { threadId: string }) => tell({ type: 'reread', thread: threadId })
   const subscribed = [on('main:bridge-registered', () => tell({ type: 'board' }), 'web: main is back'), on('session:bridge-registered', reread, 'web: a chat has its session'), on('session:death', reread, 'web: a chat lost its session'),
     on('session:marked-dead', ({ sessionId }) => { const threadId = boardThreads()[sessionId]; if (threadId) reread({ threadId }) }, 'web: a chat\'s session crashed')]
-  // Each send's answer by chat and key, a retry's too while the first is still on its way.
-  // ponytail: in memory and never pruned; a restart forgets, so a send retried across one is sent twice.
+  // Each send's answer by chat and key, a retry's too while the first is still on its way; `done` remembers those that went.
+  const done = sentOnce(deps.sentFile)
   const sent = new Map<string, Promise<{ id: string } | { refused: string }>>()
   // What the page sent, until a log holds it: a message waiting for a session, or taken by hydra as a command, is in none.
   // ponytail: in memory, so a restart shows a queued one only once it is delivered.
@@ -215,7 +217,9 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     // First, so the page, a read, a write and the event stream all pass it.
     const stranger = await notHere(req, door)
     if (stranger && door) noteRefusal(req.headers.get('x-forwarded-for') || 'an unnamed device', stranger)
-    if (stranger && door && route === 'GET /') return new Response('<!doctype html><meta name="viewport" content="width=device-width"><p>This hydra isn\'t yours.</p>', { status: 403, headers: { 'content-type': 'text/html; charset=utf-8' } })
+    if (stranger && door && route === 'GET /') return new Response('<!doctype html><meta name="viewport" content="width=device-width"><p>This hydra isn\'t yours.</p>', { status: 403, headers: { 'content-type': 'text/html; charset=utf-8', 'clear-site-data': '"cache", "storage"' } })
+    // Not a refusal of the device, so nothing it keeps is cleared.
+    if (door && !await door.machine()) return refuse(503, 'tailscale has not said what this machine is called')
     const why = stranger ?? crossSite(req)
     if (why) return refuse(403, why)
     // No other site may frame the page and steal clicks.
@@ -278,22 +282,28 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     const body = await fields(req, 'key', 'text')
     if (!body) return refuse(400, 'send {"key": "...", "text": "..."}')
     const key = `${thread} ${body.key}`
+    const before = done.get(key)
+    if (before) return Response.json({ id: before })
+    const { session, asks } = body as unknown as Partial<PostRequest>
+    if ((session !== undefined && typeof session !== 'string') || (asks !== undefined && !(Array.isArray(asks) && asks.every(a => typeof a === 'string')))) return refuse(400, '"session" is a string and "asks" a list of them')
     // Nothing is awaited between the read and the write, so two sends of one key cannot both pass.
     let answer = sent.get(key)
     if (!answer) {
       // One at a time, so they go in order. Its own key: the revive takes the thread's lock.
-      answer = withTargetLock(`web-send ${thread}`, () => deliver(thread, body.key, body.text))
+      answer = withTargetLock(`web-send ${thread}`, () => deliver(thread, body.key, body.text, { session, asks }))
       sent.set(key, answer)
     }
     const outcome = await answer
-    if ('id' in outcome) return Response.json(outcome)
+    if ('id' in outcome) { done.put(key, outcome.id); return Response.json(outcome) }
     sent.delete(key)   // nothing was sent, so the same key may try again
     return refuse(409, outcome.refused)
   }
 
-  async function deliver(thread: string, key: string, text: string): Promise<{ id: string } | { refused: string }> {
+  async function deliver(thread: string, key: string, text: string, written: Pick<PostRequest, 'session' | 'asks'>): Promise<{ id: string } | { refused: string }> {
     try {
       if (!deps.takes(thread, page.operator())) return { refused: unheard }
+      const stale = written.session || written.asks?.length ? overtaken(await deps.board(), thread, written) : undefined
+      if (stale) return { refused: stale }
       const refused = await deps.revive(thread, page.operator(), text)
       if (refused !== undefined) return { refused }
       const id = page.post(thread, text, key)
