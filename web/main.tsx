@@ -149,10 +149,10 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const later = (to: string) => board && <Later board={board} thread={to} set={hush} letter={inTurn ? 'l' : undefined} />
   const tapIn = (to: string) => (label: string, act: Act) => outbox.tap(to, label, act, board?.answeredBy(to, act) ?? [])
   /** Its question was answered in words, which closes no card. */
-  const answering = (to: string, c: Card) => { const asks = board?.askedByCard(to, c.id) ?? []; return asks.length > 0 && !unanswered(outbox.all, to, asks).length }
+  const answered = (to: string, c: Card) => { const asks = board?.askedByCard(to, c.id) ?? []; return asks.length > 0 && !unanswered(outbox.all, to, asks).length }
   const cardsOf = (to: string, asks: string[], letters: boolean) => data && <>
     {/* The question screen leaves out what was put off, its card too: a letter must answer what is shown. */}
-    {data.cards?.[to] && <Cards asks={asks} cards={inTurn ? data.cards[to].filter(c => !board?.putOff(to, c.question) && !answering(to, c)) : data.cards[to]} outbox={outbox.all} lettersFor={letters ? to : undefined} tap={tapIn(to)} />}
+    {data.cards?.[to] && <Cards asks={asks} cards={inTurn ? data.cards[to].filter(c => !board?.putOff(to, c.question) && !answered(to, c)) : data.cards[to]} outbox={outbox.all} lettersFor={letters ? to : undefined} tap={tapIn(to)} />}
     <Merges thread={to} board={data} outbox={outbox.all} tap={tapIn(to)} />
     {!inTurn && later(to)}
   </>

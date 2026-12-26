@@ -99,8 +99,8 @@
 .reason{display:flex;flex-direction:column;gap:4px}.reason .few{max-height:4lh;overflow:hidden}.app .reason>button{align-self:flex-start;min-height:44px}
 /* Over the page, so it moves nothing. */
 .undo{position:absolute;inset:auto 16px 22px;z-index:2}.undo .unsent{margin:8px 0 0;padding:8px 8px 0 14px}.undo .sent{flex:1;min-width:0}.undo .left{margin-inline:-14px -8px}
-.qa .ask{flex:none;padding:16px 18px;gap:8px}
-.ctx{margin:0;display:grid;gap:12px}
+.qa .ask{padding:16px 18px;gap:8px}
+.ctx{margin:0}
 .ans{flex:none;padding:4px 16px 12px;display:flex;flex-direction:column;gap:8px}
 .picks{display:contents}.ans .acts{margin:0;padding:0}
 .ans .btn{flex:1 1 auto;height:auto;min-height:48px;padding:11px 14px;white-space:normal}.ans .card .acts .btn{min-height:48px}
