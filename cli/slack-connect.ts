@@ -48,7 +48,7 @@ export type SlackConnectIO = {
   sockPath: string
   daemonLog: string
   daemonRunning: () => boolean
-  workingSessions: () => Promise<number>
+  liveSessions: () => Promise<number>
   restartRefused: () => Promise<string | undefined>
   restart: () => Promise<void>
   defaultAppUp: () => Promise<boolean>
@@ -63,7 +63,7 @@ export type SlackConnectIO = {
 }
 
 /** Count live non-main sessions from `hydra list`'s response (`app/cli-handler.ts` returns a bare array). */
-export function countWorkingSessions(data: unknown): number {
+export function countLiveSessions(data: unknown): number {
   if (!Array.isArray(data)) return 0
   return data.filter((s: { name?: string; dead_at?: number; deadAt?: number }) => s.name !== 'main' && !s.dead_at && !s.deadAt).length
 }
@@ -80,10 +80,10 @@ function makeDefaultIO(opts: SlackConnectOptions): SlackConnectIO {
     stateDir, platform, configDir: cfg?.configDir ?? cli.configDir, sockPath,
     daemonLog: cfg?.daemonLog ?? join(homedir(), `hydra-${platform}-daemon.log`),
     daemonRunning: cli.daemonRunning,
-    workingSessions: async () => {
+    liveSessions: async () => {
       try {
         const res = await sendRequest(sockPath, { type: 'cli', command: 'list', id: randomUUID(), params: {} })
-        return res.ok ? countWorkingSessions(res.data) : 0
+        return res.ok ? countLiveSessions(res.data) : 0
       } catch { return 0 }
     },
     restartRefused: () => restartRefusedBy(platform, sockPath, stateDir),
@@ -189,8 +189,8 @@ async function restartAndWaitUp(io: SlackConnectIO, checkCmd: string, warn: (s: 
   const sleep = io.sleep ?? (ms => Bun.sleep(ms))
   const now = io.now ?? nowMs
   const pollMs = io.pollMs ?? 1_500
-  const working = await io.workingSessions()
-  const note = working > 0 ? ` (${working} working session${working === 1 ? '' : 's'} keep running.)` : ''
+  const live = await io.liveSessions()
+  const note = live > 0 ? ` (${live} session${live === 1 ? '' : 's'} keep running.)` : ''
   if (/^n/i.test((await io.ask(`Restart hydra now to load the keys?${note} [Y/n]: `)).trim())) {
     io.close()
     say(`Skipped restart. Run hydra restart ${io.platform} when you're ready, then run ${checkCmd} slack connect again.`)

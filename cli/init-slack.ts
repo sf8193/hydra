@@ -285,10 +285,10 @@ export async function acquireSlackTokens(
         opts.onBotToken?.(botToken)
         io.log('  ✓ Installed.\n')
       } else {
-        const reason = exchanged ? exchanged.error : 'Not installed yet (if Slack says "Request to Workspace Install Submitted", a workspace admin must approve the app)'
-        if (opts.stopOnAdminError && isSlackAdminError(reason)) {
-          return { ok: false, error: `Slack needs a workspace admin to approve this app (${reason}).`, adminBlocked: true, createdApp }
+        if (opts.stopOnAdminError && exchanged && !exchanged.ok && isSlackAdminError(exchanged.error)) {
+          return { ok: false, error: `Slack needs a workspace admin to approve this app (${exchanged.error}).`, adminBlocked: true, createdApp }
         }
+        const reason = exchanged ? exchanged.error : 'Not installed yet (if Slack says "Request to Workspace Install Submitted", a workspace admin must approve the app)'
         io.log(`  ${reason}. Copy the Bot User OAuth Token (xoxb-) from OAuth & Permissions at ${created.appUrl}.\n`)
       }
     } finally {

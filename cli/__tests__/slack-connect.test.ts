@@ -9,7 +9,7 @@ import {
   CONNECTOR_APP_VAR,
   CONNECTOR_BOT_VAR,
   addOperatorSlackAddress,
-  countWorkingSessions,
+  countLiveSessions,
   slackConnect,
   upsertEnvVars,
   type SlackConnectIO,
@@ -58,7 +58,7 @@ function makeIO(stateDir: string, answers: string[], fetchFn: FetchLike, overrid
     sockPath: join(stateDir, 'daemon.sock'),
     daemonLog: join(stateDir, 'daemon.log'),
     daemonRunning: () => true,
-    workingSessions: async () => 0,
+    liveSessions: async () => 0,
     restartRefused: async () => undefined,
     restart: async () => { restarted++ },
     defaultAppUp: async () => true,
@@ -110,9 +110,9 @@ describe('hydra slack connect helpers', () => {
   })
 
   // Guards: `hydra list` returns a bare array (not `{ sessions: [...] }`).
-  test('countWorkingSessions counts live non-main sessions from list response array', () => {
-    expect(countWorkingSessions([{ name: 'main' }, { name: 'maple' }, { name: 'cedar', dead_at: 1 }, { name: 'oak' }])).toBe(2)
-    expect(countWorkingSessions({ sessions: [{ name: 'maple' }] })).toBe(0)
+  test('countLiveSessions counts live non-main sessions from list response array', () => {
+    expect(countLiveSessions([{ name: 'main' }, { name: 'maple' }, { name: 'cedar', dead_at: 1 }, { name: 'oak' }])).toBe(2)
+    expect(countLiveSessions({ sessions: [{ name: 'maple' }] })).toBe(0)
   })
 })
 
@@ -176,7 +176,9 @@ describe('hydra slack connect', () => {
 
   test('saves xapp- immediately if OAuth times out, preserves original .env.bak across resume, and resumes without creating a second app', async () => {
     const dir = makeStateDir(WEB_TOML, "SPAWN_CWD='/orig'\n")
+    const asked: string[] = []
     const h1 = makeIO(dir, ['mybot', CONFIG_TOKEN, ''], slackFetch(), {
+      ask: async p => { asked.push(p); return p.startsWith('App name') ? 'mybot' : p.startsWith('App configuration token') ? CONFIG_TOKEN : '' },
       oauthListener: () => ({ redirectUrl: 'http://localhost:9999/callback', state: 'st-1', waitForCode: async () => null, close: () => {} }),
     })
     expect(await slackConnect({ daemonName: 'web' }, h1.io)).toBe(1)
@@ -184,6 +186,8 @@ describe('hydra slack connect', () => {
     expect(readFileSync(join(dir, '.env.bak'), 'utf8')).toBe("SPAWN_CWD='/orig'\n")
     expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toBe(WEB_TOML)
     expect(h1.allText()).toContain('A0CONN')
+    expect(asked.some(p => p.startsWith('Bot token (xoxb-…)'))).toBe(true)
+    expect(h1.allText()).not.toContain('needs a workspace admin')
     expect(h1.allText()).not.toContain(APP_TOKEN)
 
     let createCalls = 0
@@ -321,7 +325,7 @@ describe('hydra slack connect', () => {
     const dir = makeStateDir(WEB_TOML, '')
     let seenPrompt = ''
     const h = makeIO(dir, ['', CONFIG_TOKEN, ''], slackFetch(), {
-      workingSessions: async () => 2,
+      liveSessions: async () => 2,
       ask: async p => {
         if (p.includes('Restart hydra now')) { seenPrompt = p; return '' }
         return p.includes('configuration token') ? CONFIG_TOKEN : ''
@@ -329,7 +333,7 @@ describe('hydra slack connect', () => {
       restartRefused: async () => 'refusing to restart: a review run is in progress.',
     })
     expect(await slackConnect({ daemonName: 'web' }, h.io)).toBe(1)
-    expect(seenPrompt).toContain('2 working sessions keep running')
+    expect(seenPrompt).toContain('2 sessions keep running')
     expect(h.allText()).toContain('refusing to restart: a review run is in progress.')
     expect(h.getRestarted()).toBe(0)
   })
