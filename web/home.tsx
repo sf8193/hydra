@@ -87,8 +87,8 @@ export function Home({ away, alerts, unsent, rows, every, rowless, unread, open,
                 <i class={r.mark === 'you' ? 'live none' : 'live'} data-s={r.mark} role="img" aria-label={r.status} />
               </span>
               <span class="job"><span>{s.description}</span><span class="mute sm">{doing(s) !== r.need && doing(s)}</span></span>
-              <span class="need" data-s={need ? (r.mark === 'stuck' ? 'stuck' : 'you') : undefined}>
-                {need && <><i class="dot" data-s={r.mark === 'stuck' ? 'stuck' : 'you'} /><span><span class="vh">Needs you: </span>{need}</span></>}
+              <span class="need" data-s={need && !r.later ? (r.mark === 'stuck' ? 'stuck' : 'you') : undefined}>
+                {need && <>{!r.later && <i class="dot" data-s={r.mark === 'stuck' ? 'stuck' : 'you'} />}<span><span class={r.later ? 'mute' : undefined}>{!r.later && <span class="vh">Needs you: </span>}{need}</span></span></>}
               </span>
               <span class="mute age sm">{s.age.replace(/ ago$/, '')}</span>
             </button>

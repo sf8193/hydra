@@ -36,6 +36,15 @@ describe('Later and mute', () => {
     expect(boardOf(bare).waiting.map(w => w.asks)).toEqual([['Needs you']])
     expect(boardOf(bare).puttableIn(THREAD)).toEqual([])
   })
+  // Guards against a guest's bare hold in the chat taking away "Bring back", or a row that asks nothing reading as put off.
+  test('a chat is put off when its questions are, and only the rows that asked them', () => {
+    const chat = res(['Ship?'], later('Ship?'))
+    chat.threads = { birch: THREAD, guest: THREAD }
+    chat.board.sessions = [{ sessionId: 'guest', name: 'guest', description: '', holds: true, status: { state: 'working' } }] as unknown as HomeBoard['sessions']
+    const board = boardOf(chat)
+    expect(board.laterIn(THREAD)).toBe(NOW + 10)
+    expect(board.every.map(r => [r.s.sessionId, r.later])).toEqual([['guest', undefined]])
+  })
   // Guards against a muted session alerting, or one that waited through the mute never alerting.
   test('mute holds the alert until its time', () => {
     const { waiting } = boardOf(res(['Merge?'], { later: {}, muted: {} }))

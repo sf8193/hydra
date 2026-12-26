@@ -23,6 +23,9 @@ const MARK_MS = 1000
 const REREAD_MS = 15_000
 
 /** `shown`: this hydra is the one on screen. `thread`: the chat on screen. `heard`: told all that hydra says. */
+/** How often a time that has come is looked for. */
+const RECHECK_MS = 15_000
+
 export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined, heard: (what: Heard) => void) {
   const { call } = hydra
   /** The board kept from last time, until hydra answers. `at`: when what is shown was read. */
@@ -32,10 +35,9 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
   // What was put off or muted comes back by the clock, which changes no board.
   useEffect(() => {
     if (!board?.wake) return
-    const left = board.wake - nowMs()
-    // A device clock ahead of hydra's gets here early and reads the same board: it asks again, not at once.
-    const back = setTimeout(() => void loadBoard(), left > 0 ? left + 1000 : 30_000)
-    return () => clearTimeout(back)
+    // Asked until the board says so: a read can fail, and a device clock can run ahead of hydra's.
+    const back = setInterval(() => { if (nowMs() > board.wake!) void loadBoard() }, RECHECK_MS)
+    return () => clearInterval(back)
   }, [board])
   const [readAt, setReadAt] = useState(saved?.at)
   const [fresh, setFresh] = useState(false)

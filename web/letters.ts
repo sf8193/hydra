@@ -22,7 +22,7 @@ export function useLetters(box: RefObject<HTMLElement | null>, on: boolean, pick
     if (!on) return
     const press = (e: KeyboardEvent) => {
       // A card behind the open panel is not one the operator is looking at.
-      const letter = letterOf(e, elsewhere(e.target) || !box.current?.checkVisibility({ visibilityProperty: true }))
+      const letter = letterOf(e, elsewhere(e.target) || !!box.current?.closest('[inert]') || !box.current?.checkVisibility({ visibilityProperty: true }))
       if (letter) pick(letter)
     }
     addEventListener('keydown', press)
