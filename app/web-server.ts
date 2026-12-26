@@ -99,7 +99,11 @@ async function notHere(req: Request, remote: RemoteDoor | undefined): Promise<st
   const host = (req.headers.get('host') ?? '').toLowerCase()
   const name = host.replace(/:\d+$/, ''), wrong = `host "${host}" is not this machine`
   // A hostile page can point its own name at 127.0.0.1; the Host it then sends is still its own.
-  if (!remote) return name === 'localhost' || name === '127.0.0.1' ? undefined : wrong
+  if (!remote) {
+    // Serve adds these to all it forwards, so one pointed here by mistake gets nothing in, whatever Host it carries.
+    if ([...req.headers.keys()].some(k => k === 'x-forwarded-for' || k.startsWith('tailscale-'))) return 'this was forwarded from another device'
+    return name === 'localhost' || name === '127.0.0.1' ? undefined : wrong
+  }
   const machine = await remote.machine()
   if (!machine) return 'tailscale has not said what this machine is called'
   if (name !== machine) return wrong

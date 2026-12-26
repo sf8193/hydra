@@ -2,7 +2,7 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import { liveDeps, startWebServer } from '../../app/web-server.js'
 import { WebGateway } from '../../gateways/web.js'
-import { exposed, portsOf } from '../../infra/tailscale.js'
+import { exposed } from '../../infra/tailscale.js'
 import './arm-gate.js'
 
 const NAME = 'mac.tail1.ts.net', LOGIN = 'sam@example.com'
@@ -74,12 +74,19 @@ test('while the machine\'s name can\'t be read every remote request is refused, 
   expect(await ask('remote', '/api/ended', theirs)).toBe(200)
 })
 
+// Guards: Serve pointed at this Mac's own door, which asks no login, letting another device in with a forged Host.
+test('this Mac\'s door refuses anything Serve forwarded, whatever Host it carries', async () => {
+  const { all } = serve()
+  expect(await all('local', { 'x-forwarded-for': PHONE })).toEqual([403, 403, 403, 403])
+  expect(await all('local', { 'tailscale-headers-info': 'x' })).toEqual([403, 403, 403, 403])
+})
+
 // Guards: Serve pointed at this Mac's own door, or Funnel on, going unsaid.
 test('serving this Mac\'s door, or funnel on the web app, is said loudly', () => {
-  const at = 'mac.tail1.ts.net:443'
-  const to = (port: number, funnel = false) => portsOf({ Web: { [at]: { Handlers: { '/': { Proxy: `http://127.0.0.1:${port}` } } } }, ...(funnel && { AllowFunnel: { [at]: true } }) })
+  const to = (port: number, funnel = false) => JSON.stringify({ Web: { 'mac:443': { Handlers: { '/': { Proxy: `http://127.0.0.1:${port}` } } } }, ...(funnel && { AllowFunnel: { 'mac:443': true } }) })
   expect(exposed(to(7434), 7433, 7434)).toEqual([])
-  expect(exposed(to(7433), 7433, 7434)[0]).toContain('asks for no login')
+  expect(exposed(to(74330), 7433, 7434)).toEqual([])
+  expect(exposed(to(7433), 7433, 7434)[0]).toContain('own door')
   expect(exposed(to(7434, true), 7433, 7434)[0]).toContain('Funnel is ON')
-  expect(exposed(portsOf({ Foreground: { x: { TCP: { '10000': { TCPForward: '127.0.0.1:7433' } } } } }), 7433, 7434)).toHaveLength(1)
+  expect(exposed(JSON.stringify({ Foreground: { x: { TCP: { 10000: { TCPForward: 'localhost:7433' } } } } }), 7433, 7434)).toHaveLength(1)
 })

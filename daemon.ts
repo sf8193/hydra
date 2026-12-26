@@ -45,7 +45,7 @@ import { paneProbe } from './sessions/occupancy.js'
 import { killedByHydra, backfillAnchorChannelIds } from './app/session-lifecycle.js'
 import { runHomeStatusAction, runHomeSpawnAction } from './app/home-actions.js'
 import { liveDeps, startWebServer } from './app/web-server.js'
-import { exposed, machineName, servedPorts } from './infra/tailscale.js'
+import { exposed, machineName, serveConfig } from './infra/tailscale.js'
 import { buildPage } from './web/build.js'
 import { DEFAULT_WEB_PORT, DEFAULT_WEB_REMOTE_PORT } from './shared/constants.js'
 import { startLoopWatch, timed, pendingGap, heldNotAsleep } from './shared/loop-watch.js'
@@ -254,7 +254,7 @@ export async function boot(): Promise<void> {
       const login = () => currentHydraConfig().tailscaleLogin
       webServer = startWebServer(gateway.page, Number(asked), await buildPage(), liveDeps, login() ? { port: Number(remoteAsked), login, devices: () => currentHydraConfig().tailscaleDevices ?? [], machine: machineName } : undefined)
       // Said, not waited on: Tailscale can be slow at boot.
-      void servedPorts().then(ports => { for (const line of ports ? exposed(ports, Number(asked), Number(remoteAsked)) : []) process.stderr.write(`daemon: WARNING: ${line}\n`) })
+      void serveConfig().then(serve => { for (const line of serve ? exposed(serve, Number(asked), Number(remoteAsked)) : []) process.stderr.write(`daemon: WARNING: ${line}\n`) })
     } catch (err) {
       process.stderr.write(`daemon: cannot serve the web page on 127.0.0.1:${asked}: ${err instanceof Error ? err.message : err}\n`)
       process.exit(1)

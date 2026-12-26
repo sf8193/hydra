@@ -29,39 +29,14 @@ export async function tailscaleSelf(): Promise<{ name: string; https: boolean; d
   return { name, https: !!status.CertDomains?.length, devices }
 }
 
-/** The local ports Serve forwards to, and those among them the public internet reaches (Funnel); undefined when it does not say. */
-export async function servedPorts(): Promise<{ served: number[]; public: number[] } | undefined> {
-  const config = await ask('serve', 'status', '--json') as ServeConfig | undefined
-  return config && portsOf(config)
+/** Serve's settings as one text, Funnel's among them; undefined when Tailscale does not say. */
+export async function serveConfig(): Promise<string | undefined> {
+  const config = await ask('serve', 'status', '--json')
+  return config === undefined ? undefined : JSON.stringify(config)
 }
 
-/** What of `tailscale serve status --json` is read. */
-type ServeConfig = {
-  Web?: Record<string, { Handlers?: Record<string, { Proxy?: string }> }>
-  TCP?: Record<string, { TCPForward?: string }>
-  AllowFunnel?: Record<string, boolean>
-  Foreground?: Record<string, ServeConfig>
-}
-
-/** Pure. A foreground `tailscale serve` is listed apart from a background one, and a raw TCP forward apart from a web one. */
-export function portsOf(config: ServeConfig): { served: number[]; public: number[] } {
-  const served: number[] = [], open: number[] = []
-  const local = (target?: string) => Number(/(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)/.exec(String(target))?.[1])
-  for (const c of [config, ...Object.values(config.Foreground ?? {})]) {
-    for (const [at, web] of Object.entries(c.Web ?? {})) {
-      for (const h of Object.values(web.Handlers ?? {})) {
-        served.push(local(h.Proxy))
-        if (c.AllowFunnel?.[at]) open.push(local(h.Proxy))
-      }
-    }
-    for (const [at, tcp] of Object.entries(c.TCP ?? {})) {
-      if (!tcp.TCPForward) continue
-      served.push(local(tcp.TCPForward))
-      if (Object.entries(c.AllowFunnel ?? {}).some(([host, on]) => on && host.endsWith(`:${at}`))) open.push(local(tcp.TCPForward))
-    }
-  }
-  return { served: served.filter(Boolean), public: open.filter(Boolean) }
-}
+/** Whether it forwards to this port of this Mac, by any of the ways Serve can. */
+export const forwardsTo = (config: string, port: number): boolean => new RegExp(`(127\\.0\\.0\\.1|localhost|\\[::1\\]):${port}(?!\\d)`).test(config)
 
 let known: string | undefined
 let failedAt = -Infinity
@@ -74,10 +49,11 @@ export async function machineName(): Promise<string | undefined> {
   return known
 }
 
-/** What is wrong with how Serve is set, to say loudly at start: the local door served out, or a door open to the internet. */
-export function exposed(ports: { served: number[]; public: number[] }, local: number, remote: number): string[] {
+/** What is wrong with how Serve is set, to say loudly: the local door served out, or the web app open to the internet. */
+export function exposed(config: string, local: number, remote: number): string[] {
+  const open = /"AllowFunnel":\{[^}]*:true/.test(config) && (forwardsTo(config, local) || forwardsTo(config, remote))
   return [
-    ...(ports.served.includes(local) ? [`Tailscale Serve forwards to port ${local}, this Mac's own door, which asks for no login: point it at ${remote} or turn it off`] : []),
-    ...(ports.public.some(p => p === local || p === remote) ? ['Tailscale Funnel is ON for the web app: it is open to the public internet. Turn it off with `tailscale funnel reset`'] : []),
+    ...(forwardsTo(config, local) ? [`Tailscale Serve forwards to port ${local}, this Mac's own door: point it at ${remote}`] : []),
+    ...(open ? ['Tailscale Funnel is ON for the web app: it is open to the public internet. Turn it off with `tailscale funnel reset`'] : []),
   ]
 }
