@@ -1,7 +1,8 @@
 // The two Home commands (docs/home-board-language.md): /action_items answers "what waits on whom" and /sessions answers "where is every session".
 // Moving the session tree out of /action_items must hide no need: a session in trouble, or whose turn is the operator's, is still an item there.
 import { describe, expect, test } from 'bun:test'
-import { discordHomePages, HOME_COMMAND, HOME_COMMANDS, HOME_DRAWING, SESSIONS_COMMAND } from '../discord-home.js'
+import * as discord from 'discord.js'
+import { discordHomePages, homeCommands, HOME_COMMAND_NAME, HOME_DRAWING, SESSIONS_COMMAND_NAME } from '../discord-home.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { inTrouble } from '../../shared/home-board.js'
 import { NEEDS_LAYOUT, SESSIONS_LAYOUT, type HomeLayout } from '../../shared/home-layout.js'
@@ -29,8 +30,9 @@ describe('two commands, each a layout', () => {
   })
 
   test('the two are registered under their own names, only /sessions carrying a layout of its own', () => {
-    expect(HOME_COMMANDS.map(c => c.command.name)).toEqual([HOME_COMMAND.name, SESSIONS_COMMAND.name])
-    expect(HOME_COMMANDS.map(c => c.layout)).toEqual([undefined, SESSIONS_LAYOUT])
+    const cmds = homeCommands(discord)
+    expect(cmds.map(c => c.command.name)).toEqual([HOME_COMMAND_NAME, SESSIONS_COMMAND_NAME])
+    expect(cmds.map(c => c.layout)).toEqual([undefined, SESSIONS_LAYOUT])
   })
 })
 

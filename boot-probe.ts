@@ -29,6 +29,7 @@ try {
   await import('./app/bridge-server.js')
   await import('./app/session-lifecycle.js')
   await import('./app/router.js')
+  await import('discord.js')
 } catch (err) {
   process.stderr.write(`boot-probe: FAILED — ${err}\n`)
   process.exit(1)
