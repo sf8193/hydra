@@ -185,7 +185,8 @@ html,body{overscroll-behavior-x:none}
 .rest:has(.later .btn+.btn) .tochat{display:none}
 /* What the swipe under way will do. */
 .turn[data-swiped]::after{position:absolute;top:210px}.turn[data-swiped=left]::after{content:'Skip';right:26px}.turn[data-swiped=right]::after{content:'Back';left:26px}
-.undo{inset:auto 12px calc(66px + env(safe-area-inset-bottom,0px))}.turn:has(.undo .unsent) .ans{padding-bottom:78px}
+/* Over the row under the answers: it moves none of them, now or as it goes, and hides none. */
+.undo{inset:auto 6px calc(2px + env(safe-area-inset-bottom,0px))}.undo .unsent{margin:0;padding-top:2px}
 .hr{display:contents}.ttl{grid-area:title;gap:2px 8px;flex-wrap:nowrap}
 .back,.bar .lead{grid-area:back}
 .bar h1{--_title:1.1}

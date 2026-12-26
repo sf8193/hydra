@@ -133,6 +133,8 @@ export function Turn({ place, queue, stale, unsent, home, leave, next, open, liv
     return () => removeEventListener('keydown', on)
   }, [])
 
+  /** The last answer tapped, while it is on its way. */
+  const tapped = outbox.all.findLast(o => o.act && (o.state === 'held' || o.state === 'sending'))
   const merges = q ? live.data?.merges?.filter(m => m.thread === threadOf(q)).map(m => m.url) : undefined
   return <div class="turn" ref={box} onTouchStart={onTouchStart}>
     <header class="bar">
@@ -162,6 +164,6 @@ export function Turn({ place, queue, stale, unsent, home, leave, next, open, liv
       <button class="btn" onClick={home}>All sessions</button>
     </div>}
     {/* The answer before, while it can be taken back: its question comes back with it. */}
-    <div class="undo"><Held nameOf={nameOf} outbox={outbox.all} undo={o => { outbox.dismiss(o); setHeld(queue?.find(w => threadOf(w) === o.thread)?.id) }} /></div>
+    <div class="undo"><Held nameOf={nameOf} outbox={tapped ? [tapped] : []} undo={o => { outbox.dismiss(o); setHeld(queue?.find(w => threadOf(w) === o.thread)?.id) }} /></div>
   </div>
 }

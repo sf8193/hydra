@@ -41,7 +41,7 @@ describeBrowser('the question screen in a browser', (h) => {
     await until(`${asks} === 'Tell the docs when?' && ${ready}`)
     await click('.ans .card .btn', 'Monday')
     await until(`${who} === 'lead' && ${ready} && document.querySelector('.undo').textContent.includes('To pixel: Monday')`)
-    await click('.undo .unsent:last-child .btn', 'Undo')
+    await click('.undo .btn', 'Undo')
     await until(`${who} === 'pixel' && ${asks} === 'Tell the docs when?' && ${ready}`)
     // Enter goes to the box, where a letter is only a letter; Escape comes out of it before it leaves.
     await press('Enter', 13)
@@ -102,8 +102,17 @@ describeBrowser('the question screen in a browser', (h) => {
     }
     try {
       await ask('pixel', 'Swipe me?', '&since=-50&card')
+      await ask('pixel', 'And first?', '&since=-51&card')
       await fresh('#/turn')
-      await until(`${who} === 'pixel' && !!document.querySelector('.ans .card .btn')`)
+      await until(`${who} === 'pixel' && document.querySelector('.ans')?.textContent.includes('And first?') && ${ready}`)
+      // Undo comes and goes with nothing moved or covered: a tap meant for one button must not land on another.
+      await js(`[...document.querySelectorAll('.ans .card')].find(e => e.textContent.includes('And first?')).querySelector('.btn').click()`)
+      await until(`!${asks}.includes('And first?') && !!document.querySelector('.undo .unsent')`)
+      const place = () => js(`document.querySelector('.ans .card .btn').getBoundingClientRect().y`)
+      const during = await place()
+      expect(await js(`document.querySelector('.deck').getBoundingClientRect().bottom <= document.querySelector('.undo').getBoundingClientRect().top`)).toBe(true)
+      await until(`!document.querySelector('.undo .unsent')`)
+      expect(await place()).toBe(during)
       const [x, y] = await js(`(r => [r.right - 10, r.y + 20])(document.querySelector('.ans .card .btn').getBoundingClientRect())`)
       const before = h.fake.acts.length
       await swipe([200, 200], [180, 420])
