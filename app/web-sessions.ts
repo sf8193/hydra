@@ -57,7 +57,7 @@ export function withInFlight(board: HomeBoard): HomeBoard {
     // A run's mark and round, which Discord wears on the thread's name.
     const badge = info && getActiveProtocolBadge(info.threadId)
     const plan = info && hasOwnPlan(info) ? threadRegistry.get(info.threadId)?.plan : undefined
-    return { ...s, ...(badge && { description: `${badge} ${s.description}` }), ...(s.progress && (inFlight || plan) && { progress: { ...s.progress, ...(inFlight && { inFlight }), ...(inFlightSeen !== undefined && { inFlightSeen }), ...(plan && { plan: { count: planCount(plan.steps), at: plan.at } }) } }), ...(s.children && { children: s.children.map(each) }) }
+    return { ...s, ...(badge && { description: `${badge} ${s.description}` }), ...(s.progress && inFlight && { progress: { ...s.progress, inFlight, ...(inFlightSeen !== undefined && { inFlightSeen }) } }), ...(plan && { plan: { count: planCount(plan.steps), at: plan.at } }), ...(s.children && { children: s.children.map(each) }) }
   }
   return { ...board, sessions: board.sessions.map(each) }
 }

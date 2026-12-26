@@ -1,6 +1,7 @@
 // Guards: a checklist that lies: dropped by a reply that left it out, taken from a bad list, or shown as fresh after the session moved on.
 import { expect, test } from 'bun:test'
 import { keepPlan } from '../app/plan.js'
+import { codexStaticTools } from '../engines/bridge-tools.js'
 import { buildInitialPrompt } from '../app/lifecycle/spawn-stages.js'
 import { threadRegistry } from '../sessions/registry.js'
 import { atRest, planCount } from '../shared/plan.js'
@@ -42,4 +43,10 @@ test('only a start that goes on with the thread is told its list', () => {
   threadRegistry.get(own.threadId)!.plan = { steps: [{ step: 'the owner step', state: 'now' }], at: 1 }
   const told = (continuesThread: boolean, isResume = false) => buildInitialPrompt({ sessionId: 's', tmuxName: 'n', threadId: own.threadId, topic: 't', engine: 'claude', effectiveCwd: '/tmp', isHandoff: false, isFork: false, isResurrect: false, isResume, continuesThread, opts: {} }).prompt.includes('the owner step')
   expect([told(true), told(false), told(true, true)]).toEqual([true, false, false])
+})
+
+// Guards: Codex and Antigravity, whose tools are listed by their own sidecar at launch, left with no field to send.
+test('the sidecar\'s tools carry the checklist only when the launch says so', () => {
+  const field = 'plan":{"type":"array"'
+  expect([JSON.stringify(codexStaticTools(false, true)).split(field).length - 1, JSON.stringify(codexStaticTools(false, false)).includes(field)]).toEqual([2, false])
 })

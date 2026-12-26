@@ -103,7 +103,8 @@ function Checklist({ plan: { steps, count, at }, past, next }: { plan: NonNullab
     </ol>
     {/* Apart from the list, or it reads as one more step; under a finished list only a wait on the operator says anything. */}
     {next && (next.holder === 'you' || steps.some(s => s.state !== 'done')) && <p class="sm">{next.holder === 'you' ? 'Waiting for you' : typeof next.holder === 'object' ? `Waiting for ${next.holder.external}` : 'Next'}: {next.text}</p>}
-    {past.length > 0 && <details><summary class="sm mute">Earlier</summary><Steps panel={{ steps: past }} /></details>}
+    {/* Under a finished list what it is on now is new work, so it is not folded away. */}
+    {past.length > 0 && <details open={steps.every(s => s.state === 'done')}><summary class="sm mute">Earlier</summary><Steps panel={{ steps: past }} /></details>}
   </>
 }
 

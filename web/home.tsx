@@ -114,7 +114,7 @@ export function Home({ away, alerts, unsent, rows, every, rowless, waiting, unre
                 <span class="em" aria-hidden="true">{s.emoji}</span><b>{s.name}</b>{r.muted !== undefined && <Muted />}
                 <i class={r.mark === 'you' ? 'live none' : 'live'} data-s={r.mark} role="img" aria-label={r.status} />
               </span>
-              <span class="job"><span>{s.description}</span><span class="mute sm">{[s.progress?.plan && planned(s.progress.plan), doing(s) !== r.need && doing(s)].filter(Boolean).join(' · ')}</span></span>
+              <span class="job"><span>{s.description}</span><span class="mute sm">{[s.plan && planned(s.plan), doing(s) !== r.need && doing(s)].filter(Boolean).join(' · ')}</span></span>
               <span class="need" data-s={tone}>
                 {tone ? <><i class="dot" data-s={tone} /><span><span class="vh">Needs you: </span>{need}</span></> : need && <span class="mute">{need}</span>}
               </span>

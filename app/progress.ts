@@ -276,7 +276,9 @@ export function applyProgress(info: SessionInfo, progress: ReplyProgress | null 
     info.progress = r.progress
     registry.debouncedPersist()
     const planNote = keepPlan(info, progress!.plan, r.progress.at)
-    if (planNote) r.note = [r.note, planNote].filter(Boolean).join('; ')
+    // With a refused overview the call answers with the refusal alone, so the note goes in it.
+    if (planNote && r.refused) r.refused += `; ${planNote}`
+    else if (planNote) r.note = [r.note, planNote].filter(Boolean).join('; ')
     emit('session:progress-set', { info, ...before, ...(prev && { heldSince: Math.max(turnSeenOf(prev), info.createdAt) }), ...(wasAnswered ? { wasAnswered: true as const } : {}) })
     if (progress?.add_holds !== undefined || progress?.lift_holds !== undefined) {
       const hm = applyHoldMutations(info, progress.add_holds, progress.lift_holds, r.progress.at)

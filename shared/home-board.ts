@@ -499,7 +499,7 @@ export type BoardSession = {
   age: string
   /** The status the button shows, whether pressing it acts, and where it links when it does not. */
   status: { state: HomeStatus; actionable: boolean; url: string }
-  progress?: BoardProgress
+  progress?: BoardProgress; /** Its checklist, "3 of 6", and when it was sent (ms): the web page's board alone. */ plan?: { count: string; at: number }
   /** Shown when there is no progress. */
   links: BoardLink[]
   /** Whether it holds a need on the operator (needsOf): decided once on the row, read by what may fold and what sits outside a tree_root. */
@@ -777,7 +777,7 @@ export type BoardProgress = {
   /** What the session itself is on (itemsOf's `self`): one line under its overview, with the PRs it names linked. */
   self?: OwnItem
   /** What the session said it is on now; `self` names its next step instead once it has said whose turn that is. Only the web page's board has it (app/web-sessions.ts). */
-  inFlight?: string; /** Since when, ms. */ inFlightSeen?: number; /** Its checklist, "3 of 6", and when it was sent (ms): the web page's board alone. */ plan?: { count: string; at: number }
+  inFlight?: string; /** Since when, ms. */ inFlightSeen?: number
   /** The PRs the fields may name, the session's own (its watches and deliverables): what `prMentions` links. */
   prs: string[]
   /** Each watched PR's CI. */
