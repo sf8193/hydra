@@ -167,7 +167,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     expect(await value()).toBe('')
   }, 20_000)
 
-  // Guards: a star in the list opening the chat instead, or not coming off again.
+  // Guards: a star in the list opening the chat instead, not coming off again, or drawn unlike the header's.
   test('stars a session from the list without opening it, and takes the star off', async () => {
     await fresh('#/home')
     const names = `[...document.querySelectorAll('.side .srow .sid')].map(e => e.textContent)`
@@ -178,6 +178,13 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     // frame.tsx returns focus to the moved star in a setTimeout after starred.toggle().
     await until(`${names}[0] === 'pixel' && document.activeElement?.getAttribute('aria-pressed') === 'true'`)
     expect(await js('location.hash')).toBe('#/home')
+    // Filled like the header's: a grey star in the list read as not showing.
+    const look = (svg: string) => js(`(() => { const s = getComputedStyle(document.querySelector(${JSON.stringify(svg)})); return [s.fill, s.color] })()`)
+    const listed = await look(`${star} path`)
+    await js(`location.hash = '#/s/web-pixel'`)
+    await until(`document.querySelector('.ico.star')?.ariaPressed === 'true'`)
+    expect(await look('.ico.star path')).toEqual(listed)
+    await js(`location.hash = '#/home'`)
     await click(star)
     await until(`${names}[0] !== 'pixel'`)
     expect(await js(names)).toEqual(before)
