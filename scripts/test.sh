@@ -20,6 +20,16 @@ if [ "$(bun --version 2>/dev/null)" != "$want" ]; then
   exit 1
 fi
 
+# Clear inherited hydra/platform session env vars so tests run against defaults, not the caller's live session
+# (e.g. a spawned session leaks HYDRA_MODEL into model-name assertions). Keep explicit test opt-in knobs.
+for _v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
+  case "$_v" in
+    HYDRA_TEST_*|HYDRA_LIVE_*|HYDRA_*_E2E|HYDRA_*_E2E_*|HYDRA_REAL_*) ;;
+    HYDRA_*|DAEMON_SOCK|CHAT_PLATFORM|CLAUDE_CODE_PLUGIN_DIRS|DISCORD_*|SLACK_*|SPAWN_CWD|DEFAULT_SESSION*) unset "$_v" ;;
+  esac
+done
+unset _v
+
 # infra/config.ts exits without a bot token; a dummy one also keeps a session's real token out of
 # the run. A set channel skips config's network lookup of the default one.
 export DISCORD_BOT_TOKEN=test-token DEFAULT_SESSION_CHANNEL=000000000000000000
