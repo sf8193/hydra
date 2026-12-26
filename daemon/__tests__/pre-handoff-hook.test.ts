@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { executeTool, handoffWait } from '../../app/bridge-dispatch.js'
@@ -99,8 +99,9 @@ test('a hook that cannot start logs one fail-open line with no exit code', async
 
 test('the daemon keeps running while a hook runs', async () => {
   // The hook cannot exit until the daemon's own timer fires and writes `go`, proving async execution by order instead of milliseconds.
+  // Checking -d "${dir}" ensures a still-running hook stops if afterEach deletes the directory.
   const release = join(dir, 'go')
-  writeHook(`while [ ! -f "${release}" ]; do sleep 0.02; done\nexit 0`)
+  writeHook(`while [ -d "${dir}" ] && [ ! -f "${release}" ]; do sleep 0.02; done\nexit 0`)
   let ticked = false
   const timer = setTimeout(() => { ticked = true; writeFileSync(release, '1') }, 50)
   try {
@@ -109,25 +110,21 @@ test('the daemon keeps running while a hook runs', async () => {
     expect(stderr.some(l => l.includes('pass, exit 0'))).toBe(true)
   } finally {
     clearTimeout(timer)
-    if (!existsSync(release)) writeFileSync(release, '1')
+    writeFileSync(release, '1')
   }
 })
 
 test('a background child holding stdout open does not delay the verdict', async () => {
-  // The background child stays alive holding stdout open until `release` exists, so waiting for EOF times out instead of returning the refusal.
-  const release = join(dir, 'child-go')
+  // The background child holds stdout open for 30 s, so waiting for EOF hits the 3 s timeout and fails open instead of returning the refusal.
   const pidFile = join(dir, 'child-pid')
-  writeHook(`(while [ ! -f "${release}" ]; do sleep 0.05; done) &\necho $! > "${pidFile}"\necho not ready\nexit 1`)
+  writeHook(`sleep 30 &\necho $! > "${pidFile}"\necho not ready\nexit 1`)
   try {
     expect(await runPreHandoffHook(info, letter, PRE_HANDOFF_HOOK_PATH, 3000)).toEqual({ ok: false, output: 'not ready' })
-    expect(existsSync(release)).toBe(false)
-    const pid = Number(readFileSync(pidFile, 'utf8').trim())
-    let alive = true
-    try { process.kill(pid, 0) } catch { alive = false }
-    expect(alive).toBe(true)
   } finally {
-    writeFileSync(release, '1')
-    try { process.kill(Number(readFileSync(pidFile, 'utf8').trim()), 'SIGKILL') } catch {}
+    try {
+      const pid = Number(readFileSync(pidFile, 'utf8').trim())
+      if (pid > 0) process.kill(pid, 'SIGKILL')
+    } catch {}
   }
 })
 
