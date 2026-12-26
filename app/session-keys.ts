@@ -111,6 +111,7 @@ export async function typeKeys(thread: string, req: KeysRequest): Promise<string
   try {
     // Nothing is awaited between the check above and this: the host queues writes to one pane in the order they arrive.
     await at.host.interact(at.pane, what)
+    if ('text' in req) noteClear(registry.get(req.session), req.text)
   } catch (err) {
     process.stderr.write(`daemon: web keys to ${at.pane.tmuxName}: ${err instanceof Error ? err.message : err}\n`)
     return tmuxExitedWithStatus(err) ? 'tmux refused the keys, so nothing was typed' : 'no answer from the terminal: the keys may or may not have gone in'

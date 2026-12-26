@@ -4,10 +4,10 @@ import { execFileSync } from 'child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { keysRequest, typeKeys } from '../../app/session-keys.js'
+import { keysCommand, keysRequest, typeKeys } from '../../app/session-keys.js'
 import { hosts } from '../../infra/host/pool.js'
 import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
-import { registry, type SessionInfo } from '../../sessions/registry.js'
+import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { fakeAdapter } from './test-harness.js'
 import './arm-gate.js'
 
@@ -48,6 +48,23 @@ test('keys are refused for another session, a paused one, control characters and
     expect(interact).not.toHaveBeenCalled()
   } finally { interact.mockRestore() }
   expect([{ session: 's', key: 'C-c' }, { session: 's', key: 'Up', text: 'a' }, { session: 's', text: '' }, { text: 'a' }, null].map(keysRequest)).toEqual([undefined, undefined, undefined, undefined, undefined])
+})
+
+// Guards: a session that typed /clear, by the keys command or in the page's terminal, never told its thread's holds again.
+test('a typed /clear has the next message bring the holds again', async () => {
+  const interact = spyOn(hosts.local, 'interact').mockResolvedValue(undefined as never)
+  try {
+    threadRegistry.set(THREAD, { threadId: THREAD, sessionHistory: [], holds: [{ id: 'h-1', dont: 'merge', until: 'approved', by: 'you', setAt: 1, setBy: 'a' }] } as never)
+    seed('wk-clear', { adapter: fakeAdapter({ liveness: () => 'alive', surface: () => 'pane', sendKeys: async () => ({ queued: true }) }) })
+    const info = registry.get('wk-clear')!
+    for (const type of [(text: string) => typeKeys(THREAD, { session: 'wk-clear', text }), (text: string) => keysCommand({ id: 'm', channelId: THREAD } as never, info, text)]) {
+      await type('/clearly not')
+      expect(info.holdsUntold).toBeUndefined()
+      await type('/clear')
+      expect(info.holdsUntold).toBe(true)
+      delete info.holdsUntold
+    }
+  } finally { interact.mockRestore(); threadRegistry.delete(THREAD) }
 })
 
 // Guards: text read as a key name or tmux command, an Enter added, or keys sent close together landing out of order.
