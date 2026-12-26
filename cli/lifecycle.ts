@@ -696,6 +696,11 @@ export async function lifecycleInstall(platform: string, opts?: InstallOpts, io 
   requireSpawnCwd(cfg)
   if (!existsSync(cfg.stateDir)) mkdirSync(cfg.stateDir, { recursive: true })
   ensureBridgePlugin(cfg.configDir, line => console.log(line))
+  // Linked here, not left to the daemon's first start: preflight checks the link before any watchdog tick can create it.
+  const bridge = bridgePluginVersions(cfg.configDir).length
+    ? syncHydraBridge({ claudeConfig: cfg.configDir, hydraDir: cfg.hydraDir, platform, sockPath: cfg.sockPath, log: console.log })
+    : undefined
+  await bridge?.ready
 
   // On a fresh Mac preflight can exit before Claude is signed in. Keep the
   // LaunchAgent loaded so it can bring Hydra up once login is complete.
@@ -711,12 +716,7 @@ export async function lifecycleInstall(platform: string, opts?: InstallOpts, io 
   }
 
   installCLILink(cfg.hydraDir, io.os)
-  if (io.os === 'linux' && bridgePluginVersions(cfg.configDir).length) {
-    // Preflight checks the link before the first watchdog tick can create it.
-    const bridge = syncHydraBridge({ claudeConfig: cfg.configDir, hydraDir: cfg.hydraDir, platform, sockPath: cfg.sockPath, log: console.log })
-    await bridge.ready
-    if (bridge.failed.length) throw new Error('Could not prepare the bridge plugin. Fix the errors above and retry installation.')
-  }
+  if (io.os === 'linux' && bridge?.failed.length) throw new Error('Could not prepare the bridge plugin. Fix the errors above and retry installation.')
 
   console.log()
   await preflight(cfg)
