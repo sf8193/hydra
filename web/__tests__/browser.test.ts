@@ -1315,6 +1315,21 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await value()).toBe('')
   }, 20_000)
 
+  // Guards: a star in the list opening the chat instead, or not coming off again.
+  test('stars a session from the list without opening it, and takes the star off', async () => {
+    await fresh('#/home')
+    const names = `[...document.querySelectorAll('.side .srow .sid')].map(e => e.textContent)`
+    await until(`${names}.includes('pixel')`)
+    const before = await js(names) as string[]
+    const star = '[aria-label="Star pixel: keep at the top"]'
+    await click(star)
+    await until(`${names}[0] === 'pixel'`)
+    expect(await js(`[location.hash, document.activeElement.getAttribute('aria-pressed')]`)).toEqual(['#/home', 'true'])
+    await click(star)
+    await until(`${names}[0] !== 'pixel'`)
+    expect(await js(names)).toEqual(before)
+  }, 20_000)
+
   // Guards: every button on a phone's chat dead until the app is restarted. iOS leaves the page scrolled once its keyboard is gone, and
   // judges taps by that. Chrome has no such keyboard, so the page is made tall and scrolled by hand.
   test('a phone chat puts a page left scrolled back once nothing is typed in, and leaves it while there is', async () => {

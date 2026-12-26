@@ -10,12 +10,14 @@
 .app .copied .copy,.app .term .copy{position:static;flex:none;opacity:1;width:44px;height:44px;margin:0}
 .term{position:relative}.app .term .copy{position:absolute;top:2px;right:2px;left:auto}.term>[role=status]{padding-right:44px}
 @media(max-width:800px){.app .filters button,.app .by button{min-height:44px}}
-/* A sidebar row's star and fold. */
-.srow{position:relative;display:flex;flex:none;align-items:center}.srow>.row{flex:1;min-width:0}.srow:has(>.fold)>.row{padding-right:34px}
-.app .srow>.fold{position:absolute;right:2px;display:grid;place-items:center;width:28px;height:28px;color:var(--text-muted)}
-.starred{color:var(--text-muted);font-size:calc(var(--text-size)*.8)}
-.slim .fold,.slim .starred{display:none}
-@media(max-width:800px){.app .srow>.fold{width:44px;height:44px}.srow:has(>.fold)>.row{padding-right:52px}}
+/* A sidebar row's star and fold, in columns at its end. */
+.srow{position:relative;display:flex;flex:none;align-items:center}.srow>.row{flex:1;min-width:0}.srow:has(>button+button)>.row{padding-right:66px}
+.srow .sid{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app .srow>.fold,.app .srow>.starbtn{position:absolute;right:2px;display:grid;place-items:center;width:28px;height:28px;color:var(--text-muted)}
+.app .srow>.starbtn{right:30px;opacity:0}
+.srow:hover>.starbtn,.srow:has(:focus-visible)>.starbtn,.app .srow>.starbtn[aria-pressed=true]{opacity:1}
+.slim .fold,.slim .starbtn{display:none}
+@media(max-width:800px){.app .srow>.fold,.app .srow>.starbtn{width:44px;height:44px}.app .srow>.starbtn{right:46px;opacity:.5}.app .srow>.starbtn[aria-pressed=true]{opacity:1}.srow:has(>button+button)>.row{padding-right:96px}}
 /* The message box's list. */
 .suggest{flex:none;max-height:min(264px,40vh);overflow-y:auto;margin:0 28px 6px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-raised)}
 .app .suggest button{display:block;width:100%;min-height:36px;padding:6px 12px}.app .suggest button[aria-selected=true],.app .suggest button:hover{background:var(--surface-sunken)}

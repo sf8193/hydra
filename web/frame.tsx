@@ -21,13 +21,15 @@ export function MenuButton({ show, asks, questions }: { show: () => void; asks: 
   </div>
 }
 
+const Star = ({ on }: { on: boolean }) => <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.5l2 4.2 4.500.6-3.300 3.1.900 4.600L9 12.800 4.900 15l.900-4.600-3.300-3.100 4.500-.6z" fill={on ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
+
 /** The sessions: a desk's sidebar, and on a phone the panel that slides over the screen, with the views at its top. */
-export function Sidebar({ hydras, rows, starred, folded, fold, slim, toggle, current, main, openMain, open, views, newTask, nav }: {
+export function Sidebar({ hydras, rows, star, folded, fold, slim, toggle, current, main, openMain, open, views, newTask, nav }: {
   /** The switch between hydras. */
   hydras: ComponentChildren
   rows: Row[]; slim: boolean; toggle: () => void
-  /** The sessionIds starred, and the parents folded: folding is one state with Home's. */
-  starred: ReadonlySet<string>; folded: ReadonlySet<string>; fold: (row: Row) => void
+  /** Absent where a row's chat is another's. The parents folded are one state with Home's. */
+  star: (row: Row) => { on: boolean; toggle: () => void } | undefined; folded: ReadonlySet<string>; fold: (row: Row) => void
   /** The sessionId of the open session, or 'main'. */
   current: string | undefined
   main: boolean; openMain: () => void; open: (row: Row) => void
@@ -46,17 +48,19 @@ export function Sidebar({ hydras, rows, starred, folded, fold, slim, toggle, cur
     {main && <button class={current === 'main' ? 'row on' : 'row'} aria-current={current === 'main'} title="main" onClick={openMain}>
       <span class="em" aria-hidden="true">{MAIN_EMOJI}</span><span class="sid">main</span>
     </button>}
-    {rows.map(r => <div key={r.s.sessionId} class="srow">
+    {rows.map(r => { const starred = star(r); return <div key={r.s.sessionId} class="srow">
       <button class={current === r.s.sessionId ? 'row on' : 'row'} aria-current={current === r.s.sessionId}
         style={`--_depth:${r.depth}`} title={r.s.name} onClick={() => open(r)}>
         <span class="em" aria-hidden="true">{r.s.emoji}</span><span class="sid">{r.s.name}</span>{r.muted !== undefined && <Muted />}
-        {starred.has(r.s.sessionId) && <span class="starred" role="img" aria-label="Starred">★</span>}
         <span class="dot end" data-s={r.mark} role="img" aria-label={r.hiddenNeeds ? `${r.status}, ${r.hiddenNeeds} under it need you` : r.status} />
       </button>
+      {starred && <button class="starbtn" aria-label={`Star ${r.s.name}: keep at the top`} aria-pressed={starred.on} title={starred.on ? 'Starred: kept at the top' : 'Keep at the top'}
+        // Not the start of a swipe on the phone's panel. The row moves with its star, and takes the keyboard's place with it.
+        onTouchStart={e => e.stopPropagation()} onClick={e => { const at = e.currentTarget; starred.toggle(); setTimeout(() => at.focus()) }}><Star on={starred.on} /></button>}
       {r.kids > 0 && <button class="fold" aria-expanded={!folded.has(r.s.sessionId)} aria-label={`${folded.has(r.s.sessionId) ? 'Show' : 'Hide'} sessions under ${r.s.name}`} onClick={() => fold(r)}>
         <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d={folded.has(r.s.sessionId) ? 'M6 4l4 4-4 4' : 'M4 6l4 4 4-4'} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
       </button>}
-    </div>)}
+    </div> })}
     <button class="row newtask" onClick={newTask}><span class="em" aria-hidden="true">＋</span><span class="sid">New task</span></button>
     <button class={views.current === 'settings' ? 'row gear on' : 'row gear'} aria-label="Settings" title="Settings" onClick={() => views.open('settings')}>
       <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><circle cx="12" cy="12" r="3" /><path d="M10.3 3h3.4l.5 2.6 1.8 1 2.5-.9 1.7 3-2 1.7v2.2l2 1.7-1.7 3-2.5-.9-1.8 1-.5 2.6h-3.4l-.5-2.6-1.8-1-2.5.9-1.7-3 2-1.7v-2.2l-2-1.7 1.7-3 2.5.9 1.8-1z" /></svg>
@@ -152,7 +156,7 @@ export function SessionHeader({ place, name, emoji, title, cur, kin, star, other
     <div class="hr">
       {cur && <div class="next"><span class="st"><i class="dot" data-s={cur.mark} />{cur.status}</span>{now && <span class="step"><span class="mute sm" title={now}>Now: {now}</span><For since={cur.s.progress!.inFlightSeen} /></span>}</div>}
       {star && <button class="ico star" aria-label="Star: keep at the top" aria-pressed={star.on} title={star.on ? 'Starred: kept at the top' : 'Keep at the top'} onClick={star.toggle}>
-        <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.5l2 4.2 4.500.6-3.300 3.1.900 4.600L9 12.800 4.900 15l.900-4.600-3.300-3.100 4.500-.6z" fill={star.on ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
+        <Star on={star.on} />
       </button>}
       <button class="ico flip" aria-label={panel.open ? 'Close panel' : 'Open panel'} aria-pressed={panel.open} onClick={panel.toggle}>
         <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d={panel.open && panel.covers ? 'M4.5 4.5l9 9M13.5 4.5l-9 9' : 'M2.5 3.5h13v11h-13zM11 3.5v11'} fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
