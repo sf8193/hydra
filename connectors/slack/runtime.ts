@@ -119,7 +119,7 @@ export const slackRuntimeDeps = {
     } finally { clearTimeout(timer) }
   },
 }
-const hydraConfig = () => currentHydraConfig()
+export const hydraConfig = () => currentHydraConfig()
 /** How long bind_conversation waits for Slack to say who can read a thread. */
 const READ_THREAD_TIMEOUT_MS = 10_000
 
@@ -129,7 +129,7 @@ function config(app?: string): ConversationConfig | null {
 }
 
 /** Without a connection, the tools still name channels by id; `#name` places resolve once the app is up. */
-function offlineView(app?: string): Pick<ConversationConfig, 'hydra' | 'directory' | 'app'> {
+export function offlineView(app?: string): Pick<ConversationConfig, 'hydra' | 'directory' | 'app'> {
   return config(app) ?? { hydra: hydraConfig(), directory: NO_DIRECTORY, ...(app && { app }) }
 }
 
@@ -514,7 +514,7 @@ const SLACK_CHUNK = 3900
  * Whether the caller answers this conversation: a per-conversation session answers its own conversation and no other; a
  * shared session, any conversation bound to its specialist. `bound` is who the conversation is bound to (current id), `me` who the caller acts for.
  */
-function mayAnswerConversation(h: HydraConfig, caller: SessionInfo | undefined, me: string | undefined, bound: string | undefined, id: string): boolean {
+export function mayAnswerConversation(h: HydraConfig, caller: SessionInfo | undefined, me: string | undefined, bound: string | undefined, id: string): boolean {
   const ownSession = !!bound && isOwnSessionOf(caller, bound, id, h)
   return isConversationSession(caller) ? ownSession : (!!me && bound === me)
 }
@@ -732,9 +732,10 @@ export async function replyInConversation(callerSessionId: string | undefined, c
   const stillMine = () => stillBound(c.channel, c.threadTs, bound) && (!nested || stillBound(nested.channel, nested.threadTs, nestedBound))
   // Through the app that heard the conversation, and no other. A thread opened under a message is bound to the replier as its first part lands,
   // so the person's answer in it comes back to the session that asked, not to whoever the rules name for that place.
-  const opening = (): string | undefined => opened ? bindOpenedThread(h, me!, c.channel, opened, app, `reply in the thread of message ${opened}`, 'tool') : undefined
+  const say = <T,>(unbound?: T) => { getConversationTable().touch(c.channel, thread ?? TOP_LEVEL, app, { who: caller?.tmuxName ?? 'main', text }); return unbound }
+  const opening = (): string | undefined => opened ? say(bindOpenedThread(h, me!, c.channel, opened, app, `reply in the thread of message ${opened}`, 'tool')) : undefined
   const afterPost = () => {
-    getConversationTable().touch(c.channel, c.threadTs, app, { who: caller?.tmuxName ?? 'main', text }); onPosted?.()
+    getConversationTable().touch(c.channel, c.threadTs, app); onPosted?.(); say()
     // 📤 in the replier's own thread, where 📨 is shown: a conversation bound to a plain session's own thread (a specialist's conversation gets neither).
     const own = plain && bound && isSessionThread(bound) && caller ? routeThreadId(caller) : undefined
     const link = slackConversationLink(id)
@@ -949,15 +950,6 @@ export function formatConversations(now = nowMs(), only?: (e: ConversationEntry)
 /** The operator's view as fields, in formatConversations' order. */
 export function conversationRows(now = nowMs()): ConversationRow[] {
   return getConversationTable().list().map(e => row(e, now))
-}
-
-/** The Slack threads this session (none: main) is bound to and something was said in, newest first, at most 10. */
-export function talksOf(session: Parameters<typeof boundAs>[0]) {
-  const h = hydraConfig()
-  const me = session ? boundAs(session) : MAIN
-  return getConversationTable().list()
-    .flatMap(e => e.talk && e.specialist && currentId(h, e.specialist) === me ? [{ ...e.talk, place: placeName(offlineView(appOfEntry(e)), e.channel), url: slackConversationLink(conversationId(e)) }] : [])
-    .sort((a, b) => b.at - a.at).slice(0, 10)
 }
 
 /** The conversations a session may see: those bound to it (boundAs). One session never reads another's. */

@@ -3,6 +3,7 @@
 import { render } from 'preact'
 import { flushSync } from 'preact/compat'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { nowMs } from '../shared/clock.js'
 import type { BoardResponse, ChatResponse, EndedResponse, PageEvent, PostResponse, SpawnResponse } from '../shared/web-api.js'
 import { Reply, Restart, Unsent, type Fix } from './act.js'
 import { useAlerts } from './alerts.js'
@@ -93,8 +94,8 @@ function App() {
         if (boardReads.current !== read) return
         setData(res)
         setFresh(true)
-        setReadAt(Date.now())
-        saveBoard(res, Date.now())
+        setReadAt(nowMs())
+        saveBoard(res, nowMs())
         void flush(res)
         setBoardFailed(false)
         setFixes(was => Object.fromEntries(Object.entries(was).filter(([id, f]) => statusOf(res.board, res.crashed, id) === f.from)))

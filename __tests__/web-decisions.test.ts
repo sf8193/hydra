@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { decisionsFrom } from '../app/web-decisions.js'
+import { codexChatFrom } from '../engines/codex-chat.js'
 import type { Entry } from '../infra/decision-log.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { ProgressEntry } from '../shared/progress-log.js'
@@ -22,6 +23,12 @@ describe('decisions', () => {
     const found = new Map(), lines = [answered(1, 5, 'Merge?')]
     expect((await decisionsFrom(lines, [], () => [], found)).calls).toEqual([])
     expect((await decisionsFrom(lines, [], () => [said(4, 'operator', 'Merge it')], found)).calls.map(c => c.answer)).toEqual(['Merge it'])
+  })
+  // Guards against every Codex answer going missing: its log times a message after hydra marked it.
+  test('a Codex answer logged just after the mark shows', async () => {
+    const line = JSON.stringify({ timestamp: new Date(Date.parse(at(5)) + 2000).toISOString(), type: 'event_msg', payload: { type: 'item_completed', item: { type: 'UserMessage', id: 'u1', content: [{ type: 'text', text: 'Merge it' }] } } })
+    const { calls } = await decisionsFrom([answered(1, 5, 'Merge?')], [], thread => codexChatFrom([line], thread).messages)
+    expect(calls.map(c => c.answer)).toEqual(['Merge it'])
   })
   // Guards against whatever was typed next showing as a decision.
   test('a turn that asked nothing decides nothing', async () => {

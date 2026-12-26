@@ -5,7 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { liveDeps, startWebServer } from '../../app/web-server.js'
 import { codexChatFrom } from '../../engines/codex-chat.js'
-import { CodexEngineAdapter } from '../../engines/codex-engine-adapter.js'
+import { markForCodex } from '../../engines/codex-mark.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 import { WebGateway } from '../../gateways/web.js'
 import { areWaiting, filesOf, named, pruneWebFiles } from '../../infra/web-files.js'
@@ -98,17 +98,12 @@ test('forgets files after a month', async () => {
   expect(kept()).toEqual([false, 0])
 })
 
-// Guards: a Codex chat losing its files once hydra restarts, since its log knows a message by another id; or the line that prevents it reaching a session on Discord.
-test('a Codex session is told the id of a message with files, and its chat finds them by it', async () => {
-  const told: string[] = []
-  const adapter = Object.assign(Object.create(CodexEngineAdapter.prototype), { engine: { steer: async (_: string, text: string) => { told.push(text); return { status: 'accepted', via: 'x' } } } }) as CodexEngineAdapter
+// Guards: a Codex chat losing its files once hydra restarts: its log knows a message by an id of its own, and only hydra's mark holds the one they are kept under.
+test('a Codex chat finds a message\'s files by its mark', async () => {
   const { id } = await web.send(chat, 'look', { files: [put('plot.png', 'x')], author: { who: 'other', name: 'lead' } })
-  const deliver = (message_id: string, content: string) => adapter.deliverTurn({ sessionId: 'c' } as never, { type: 'notification', content, meta: { chat_id: chat, message_id } } as never)
-  await deliver(id, '[result from lead] look')
-  await deliver('123', 'no files')
-  expect(told[1]).toBe('no files')
-  const line = JSON.stringify({ timestamp: '2026-01-01T00:00:00.000Z', type: 'event_msg', payload: { type: 'item_completed', item: { type: 'UserMessage', id: 'codex-own', content: [{ type: 'text', text: told[0] }] } } })
-  expect(named(chat, codexChatFrom([line], chat).messages).map(m => [m.id, m.from, m.text, m.files])).toEqual([[id, { who: 'other', name: 'lead' }, 'look', ['plot.png']]])
+  const text = markForCodex('[result from lead] look', { chat_id: chat, message_id: id, user: 'lead', user_id: 'session', initiator: 'sends_to:lead' })
+  const line = JSON.stringify({ timestamp: '2026-01-01T00:00:00.000Z', type: 'event_msg', payload: { type: 'item_completed', item: { type: 'UserMessage', id: 'codex-own', content: [{ type: 'text', text }] } } })
+  expect(named(chat, codexChatFrom([line], chat).messages).map(m => [m.id, m.files])).toEqual([[id, ['plot.png']]])
 })
 
 // Guards: a body of any size read into memory, and another website sending one (a form can send text, not these types).

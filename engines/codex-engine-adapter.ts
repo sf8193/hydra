@@ -3,8 +3,6 @@
 // Codex engine adapter — wraps the CodexEngine (app-server + unix socket)
 // and the disposable tmux TUI.
 
-import { filesOf } from '../infra/web-files.js'
-import { messageIdLine } from './codex-chat.js'
 import { engineCommand } from './engine-program.js'
 import { execFile, execFileSync } from 'child_process'
 import { promisify } from 'util'
@@ -33,6 +31,7 @@ import { codexTurnOutcome, defaultTurnSources, isCodexWorking } from './codex-ob
 import type { CodexPiggyback } from '../sessions/codex-piggyback.js'
 import { codexReconnecting } from './codex-reconnecting.js'
 import { readCodexChat } from './codex-chat.js'
+import { markForCodex } from './codex-mark.js'
 import { codexLastTurn, findRollout } from './codex-rollout.js'
 import { replyContextLine } from '../shared/reply-context.js'
 import { shq } from '../infra/launch-files.js'
@@ -109,11 +108,13 @@ export class CodexEngineAdapter implements EngineAdapter {
     return this.liveness(info) === 'alive'
   }
 
-  // ⚠ F4s (pinned, fixed in S10): tmux window_activity of the session's current
-  // window, which after surface repair is the static anchor, not the TUI pane.
   chat(record: Parameters<NonNullable<EngineAdapter['chat']>>[0], chatId: string) {
     const path = record.codexThreadId && findRollout(codexHomeDirFn(record.codexHomeName ?? record.tmuxName), record.codexThreadId)
     return path ? readCodexChat(path, chatId) : null
+  }
+
+  conversationNow(info: Pick<SessionInfo, 'tmuxName'>): string | undefined {
+    return [...this.registry.values()].find(s => s.engine === 'codex' && s.tmuxName === info.tmuxName)?.codexThreadId
   }
 
   turnEndedAt(info: Pick<SessionInfo, 'sessionId'>): number | undefined {
@@ -122,6 +123,8 @@ export class CodexEngineAdapter implements EngineAdapter {
     return last?.boundary === 'closed' ? last.at ?? undefined : undefined
   }
 
+  // ⚠ F4s (pinned, fixed in S10): tmux window_activity of the session's current
+  // window, which after surface repair is the static anchor, not the TUI pane.
   turn(info: SessionInfo, sinceMs: number): Turn {
     const outcome = codexTurnOutcome(info, sinceMs, defaultTurnSources)
     return {
@@ -221,7 +224,9 @@ export class CodexEngineAdapter implements EngineAdapter {
   }
 
   // Every delivery is a priced turn, so the intents decide whether it gets one.
-  deliver(info: SessionInfo, msg: Notification): Promise<DeliveryResult> {
+  deliver(info: SessionInfo, raw: Notification): Promise<DeliveryResult> {
+    // Marked here, before anything rides ahead of the words.
+    const msg = typeof raw.content === 'string' && raw.content ? { ...raw, content: markForCodex(raw.content, raw.meta) } : raw
     if (msg.optional === true) return Promise.resolve({ status: 'rejected', retryable: false, reason: 'optional delivery dropped for codex' })
     // Ride the next turn the user creates instead of paying for a standalone
     // one, CI failures and changes-requested included — Sam's call
@@ -265,8 +270,6 @@ export class CodexEngineAdapter implements EngineAdapter {
     if (reply) deliveryText += `\n\n[${reply}]`
     const downloadedFiles = meta?.downloaded_files
     if (downloadedFiles) deliveryText += `\n\n[attachments: ${downloadedFiles}]`
-    // A rollout keeps no id of hydra's, and the web chat finds a message's files by it. Only there: elsewhere no message has any.
-    if (meta?.chat_id && meta.message_id && filesOf(meta.chat_id, meta.message_id).length) deliveryText += messageIdLine(meta.message_id)
 
     if (mode === 'next-turn') {
       const accepted = this.engine.queueTurn(info.sessionId, deliveryText)

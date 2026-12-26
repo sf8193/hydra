@@ -33,17 +33,22 @@ export function SinceYouLeft() {
     listeners.add(on)
     return () => void listeners.delete(on)
   }, [])
+  const done = () => { const next = { seen: nowMs() }; write(next); setAway(next) }
   const { from, to } = away ?? {}
   useEffect(() => {
     setGot(undefined)
     if (from === undefined) return
     let live = true
-    // A read that fails shows nothing and is asked again at the next visit: the stretch is kept until "Got it".
-    call<SinceResponse>(`/api/since?from=${from}`).then(r => { if (live) setGot(r) }, () => {})
+    // A read that fails shows nothing and keeps the stretch, to be asked again when Home is next opened.
+    call<SinceResponse>(`/api/since?from=${from}`).then(r => {
+      if (!live) return
+      setGot(r)
+      // With nothing to show there is no "Got it", so the stretch ends here.
+      if (!r.changes.length) done()
+    }, () => {})
     return () => { live = false }
   }, [from, to])
   if (from === undefined || !got?.changes.length) return null
-  const done = () => { const next = { seen: nowMs() }; write(next); setAway(next) }
   return <section class="away" aria-label="Since you left">
     <div>
       <h2>Since you left, {ago(new Date(from).toISOString())} ago</h2>

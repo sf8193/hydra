@@ -14,6 +14,9 @@ import type { DecisionsResponse } from '../shared/web-api.js'
 /** The most answers read from chats: each one's chat is read whole. */
 const SHOWN = 40
 
+/** How soon after the mark a log that keeps no send time writes the message (Codex). */
+const LOGGED_AFTER_MS = 10_000
+
 type Call = DecisionsResponse['calls'][number]
 /** An answer's words as the chat holds them. */
 type Said = { id: string; text: string }
@@ -55,8 +58,9 @@ export async function decisionsFrom(entries: readonly ProgressEntry[], cards: En
         // A read is synchronous and can be large: let the daemon answer others between two.
         await new Promise(resolve => setImmediate(resolve))
       }
-      // The message that ended the turn: the last one sent before hydra marked it, never a later one.
-      const last = chats.get(a.thread)!.findLast(m => m.from.who === 'operator' && Date.parse(m.at) >= a.from && Date.parse(m.at) <= a.to)
+      // The message that ended the turn: the last one sent before hydra marked it. A Codex log times it just after.
+      const mine = chats.get(a.thread)!.filter(m => m.from.who === 'operator' && Date.parse(m.at) >= a.from)
+      const last = mine.findLast(m => Date.parse(m.at) <= a.to) ?? mine.find(m => Date.parse(m.at) <= a.to + LOGGED_AFTER_MS)
       // Only words found are kept: a log can take minutes to write a message sent mid-turn.
       if (last?.text) found.set(id, said = { id: last.id, text: last.text })
     }

@@ -21,6 +21,16 @@ describe('lanesOf', () => {
     expect(lanes[0]!.segments).toEqual([{ state: 'you', from: at(3), to: at(5) }, { state: 'working', from: at(5), to: at(8) }])
     expect(lanes[0]!.waitedMs).toBe(2 * 3_600_000)
   })
+  // Guards: the wait vanishing for a successor that only repeated "on you", which logs no line until it is answered.
+  test('draws the wait an answer ends where no line began it', () => {
+    const { lanes } = lanesOf([line(5, { answered: true, askedAt: at(4), holder: { from: 'you' } })], at(3), at(8), () => undefined)
+    expect(lanes[0]!.waitedMs).toBe(3_600_000)
+  })
+  // Guards: the same wait vanishing when the session moves on by itself.
+  test('draws the wait a session leaves unanswered where no line began it', () => {
+    const { lanes } = lanesOf([line(6, { askedAt: at(4), holder: { from: 'you', to: 'me' } })], at(3), at(8), () => undefined)
+    expect(lanes[0]!.segments).toEqual([{ state: 'you', from: at(4), to: at(6) }, { state: 'working', from: at(6), to: at(8) }])
+  })
   // Guards: a session that died holding "you" counting as waiting until now.
   test('stops where the session stopped, or at its last line when hydra does not know', () => {
     const lines = [line(4, { holder: { to: 'you' } }), line(4, { holder: { to: 'you' } }, 'b')]
