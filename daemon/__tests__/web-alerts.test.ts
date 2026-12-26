@@ -1,5 +1,5 @@
 // Alerts to the operator's phone: what is said and when, who is sent to, and the bytes Apple gets.
-import { expect, test } from 'bun:test'
+import { expect, jest, test } from 'bun:test'
 import { createECDH } from 'crypto'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
@@ -32,13 +32,11 @@ test('a question alerts once it has stood ten seconds: not again, not after a re
   expect(said([waits('ship it?')], decide([], first.told, 5_000).told, 11_000)).toEqual([])
 })
 
-test('the same words are new after ten minutes away, or one minute for a stuck session', () => {
-  const back = (w: Waiting, away: number) => {
-    const told: Told = { [`s1\n${w.asks[0]}`]: { since: 0, told: true, ...(w.mark === 'stuck' && { stuck: true }) } }
-    return decide([w], decide([], told, 100_000).told, 100_000 + away).told[`s1\n${w.asks[0]}`]!.told === undefined
-  }
-  const blocked: Waiting = { ...waits('Blocked'), mark: 'stuck' }
-  expect([back(waits('q'), 599_000), back(waits('q'), 600_000), back(blocked, 59_000), back(blocked, 60_000)]).toEqual([false, true, false, true])
+// The two minutes: after a restart a stuck dialog is off the board until it has been probed twice.
+test('the same words are new after ten minutes away, not sooner', () => {
+  const back = (away: number) => said([waits('Plan mode')], decide([], { 's1\nPlan mode': { since: 0, told: true } }, 0).told, away + 10_000)
+  const again = (away: number) => said([waits('Plan mode')], decide([waits('Plan mode')], decide([], { 's1\nPlan mode': { since: 0, told: true } }, 0).told, away).told, away + 10_000)
+  expect([back(120_000), again(120_000), again(599_000), again(600_000)]).toEqual([[], [], [], ['Plan mode']])
 })
 
 test('only Apple\'s push service is taken as an address', () => {
@@ -58,14 +56,18 @@ async function rig(answers: number[]) {
   const posts: string[] = []
   let clock = 0, devices = ['100.0.0.1'], asks: string[] = []
   const board = async () => ({ starting: [], crashed: [], board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: { needs: asks.map(text => ({ text, since: 0 })) } } }) as unknown as BoardResponse
-  const alerts = startAlerts({ file: join(dir, 'push.json'), board, devices: () => devices, machine: async () => 'box.ts.net', now: () => clock,
+  const start = () => startAlerts({ file: join(dir, 'push.json'), board, devices: () => devices, machine: async () => 'box.ts.net', now: () => clock,
     fetch: (async (url: string) => { posts.push(url); return new Response('', { status: answers.shift() ?? 201 }) }) as unknown as typeof fetch })
+  let alerts = start()
   const subscribe = (name: string, device: string) => alerts.subscribe({ endpoint: `https://web.push.apple.com/${name}`, keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: Buffer.alloc(16).toString('base64url') } }, device)
   subscribe('a', '100.0.0.1')
   await alerts.look()
   return {
     join: subscribe,
     posts,
+    restart: async () => { alerts.stop(); alerts = start(); await alerts.look() },
+    /** Time passes, and nobody asks it to look. */
+    wait: async (ms: number) => { clock += ms; jest.advanceTimersByTime(ms); await new Promise(done => setImmediate(done)) },
     ask: async (text: string) => { asks = [text]; await alerts.look() },
     later: async (ms: number) => { clock += ms; await alerts.look() },
     unlist: () => { devices = [] },
@@ -109,4 +111,25 @@ test('a send that may pass is tried once more a minute later, and a refusal of o
     expect(posts).toHaveLength(tries)
     done()
   }
+})
+
+test('what was told stays told across a restart', async () => {
+  const { posts, ask, later, restart, done } = await rig([])
+  await ask('q')
+  await later(10_000)
+  await restart()
+  await later(10_000)
+  expect(posts).toHaveLength(1)
+  done()
+})
+
+test('it looks again by itself when a question has stood long enough', async () => {
+  jest.useFakeTimers()
+  try {
+    const { posts, ask, wait, done } = await rig([])
+    await ask('q')
+    await wait(10_000)
+    expect(posts).toHaveLength(1)
+    done()
+  } finally { jest.useRealTimers() }
 })

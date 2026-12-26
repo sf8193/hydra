@@ -11,8 +11,8 @@ import { waiting, type Waiting } from '../web/tree.js'
 
 /** A question that settles by itself within this stays quiet. */
 const STANDS_MS = 10_000
-/** Gone this long, the same words are a new question. A session stuck twice is two stops, so sooner. */
-const FORGET_MS = 10 * 60_000, FORGET_STUCK_MS = 60_000
+/** Gone this long, the same words are a new question. Longer than a restart takes to see a stuck dialog again (two probes, a minute apart). */
+const FORGET_MS = 10 * 60_000
 const RETRY_MS = 60_000
 const SEND_TIMEOUT_MS = 10_000
 const TOKEN_REUSE_MS = 3600_000
@@ -26,21 +26,19 @@ const navigateTo = (machine: string) => `https://${machine}/#/turn`
 const TITLE_MAX = 80, BODY_MAX = 300
 
 /** One question seen waiting. `gone`: since when it has not been. */
-type Seen = { since: number; gone?: number; stuck?: true; told?: true; retryAt?: number }
+type Seen = { since: number; gone?: number; told?: true; retryAt?: number }
 export type Told = Record<string, Seen>
 export type Alert = { id: string; title: string; body: string; keys: string[] }
 
 /** Pure: what to say now, what is known afterwards, and when to look again if nothing else calls for it. */
 export function decide(list: readonly Waiting[], was: Told, now: number): { send: Alert[]; told: Told; wakeAt?: number } {
   const told: Told = {}, send: Alert[] = [], wake: number[] = []
-  const forgetAfter = (s: Seen) => s.stuck ? FORGET_STUCK_MS : FORGET_MS
   for (const w of list) {
     const due: { key: string; ask: string }[] = []
-    for (const [i, ask] of w.asks.entries()) {
+    for (const ask of w.asks) {
       const key = `${w.id}\n${ask}`, old = was[key]
-      const { gone, ...seen }: Seen = old && !(old.gone !== undefined && now - old.gone >= forgetAfter(old)) ? old : { since: now }
-      // A stuck session's first line is its state; the rest are its questions.
-      told[key] = { ...seen, ...(w.mark === 'stuck' && i === 0 && { stuck: true }) }
+      const { gone, ...seen }: Seen = old && !(old.gone !== undefined && now - old.gone >= FORGET_MS) ? old : { since: now }
+      told[key] = seen
       if (seen.told) continue
       const at = seen.retryAt ?? seen.since + STANDS_MS
       if (now >= at) due.push({ key, ask })
@@ -52,7 +50,7 @@ export function decide(list: readonly Waiting[], was: Told, now: number): { send
   for (const [key, s] of Object.entries(was)) {
     if (told[key] || !s.told) continue
     const gone = s.gone ?? now
-    if (now - gone < forgetAfter(s)) told[key] = { ...s, gone }
+    if (now - gone < FORGET_MS) told[key] = { ...s, gone }
   }
   return { send, told, ...(wake.length && { wakeAt: Math.min(...wake) }) }
 }
