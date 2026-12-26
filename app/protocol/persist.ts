@@ -33,6 +33,7 @@ export function snapshotRun(run: ProtocolRun): RunRecord {
     stayInThread: run.stayInThread,
     messageIds: run.messageIds,
     statusHistory: run.statusHistory,
+    posts: run.posts,
     preludeBrief: run.preludeBrief,
     preludeBriefVersion: run.preludeBriefVersion,
     repliesBeforeBrief: run._repliesBeforeBrief,

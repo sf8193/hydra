@@ -61,6 +61,14 @@ export function markdown(source: string): ComponentChildren[] {
     } else if (/^#{1,6}\s/.test(line)) {
       flush()
       out.push(<p><b>{inline(line.replace(/^#+\s+/, ''))}</b></p>)
+    } else if (/^>( |$)/.test(line)) {
+      flush()
+      const quoted = [line]
+      while (/^>( |$)/.test(lines[i + 1] ?? '')) quoted.push(lines[++i]!)
+      out.push(<blockquote>{markdown(quoted.map(q => q.slice(2)).join('\n'))}</blockquote>)
+    } else if (/^(-{3,}|\*{3,})\s*$/.test(line)) {
+      flush()
+      out.push(<hr />)
     } else if (!line.trim()) flush()
     else para.push(line)
   }

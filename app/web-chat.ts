@@ -1,6 +1,7 @@
 // A web chat as the page reads it, put together when asked: each session the thread has had is read by its engine, and how each one
 // ended is added from the thread's history.
 
+import type { runPosts } from './protocol/run-posts.js'
 import { wordsOf } from '../shared/relayed.js'
 import type { EngineAdapter, SaidProgress, SessionChat } from '../engines/engine-adapter.js'
 import type { ThreadSessionEntry } from '../sessions/registry.js'
@@ -34,6 +35,18 @@ function merge(chats: readonly SessionChat[]): ChatMessage[] {
   // A status is old news once any conversation of the chat has said something later.
   const last = all.findLast(m => m.from.who === 'session')
   return all.filter(m => !m.latest || m === last)
+}
+
+/** The chat with what hydra posted for a run among it, and without what a run's end struck (protocol/run-posts.ts). */
+export function withRunPosts(chat: ChatResponse, { posts, struck }: ReturnType<typeof runPosts>): ChatResponse {
+  const have = new Set([...chat.messages, ...chat.notices].map(e => e.id))
+  const added = posts.filter(p => !have.has(p.id))
+  const inOrder = <T extends { id: string; at: string }>(entries: T[]) => entries.filter(e => !struck.has(e.id)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  return {
+    ...chat,
+    messages: inOrder([...chat.messages, ...added.flatMap(p => (p.from ? [{ id: p.id, at: p.at, from: p.from, text: p.text, files: [] }] : []))]),
+    notices: inOrder([...chat.notices, ...added.filter(p => !p.from).map(({ id, at, text }) => ({ id, at, text }))]),
+  }
 }
 
 /** `records`: the thread's sessions, oldest first, and any visitor. A session whose history can't be shown says so, so it never looks like an empty chat. */

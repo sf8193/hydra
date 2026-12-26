@@ -3,7 +3,7 @@
 // runs in the background after the run has ended, so a slow or failing platform read
 // never holds up the owner's advance() or the completion event.
 import { gateway } from '../../infra/config.js'
-import { safeSend } from '../../infra/util.js'
+import { runSend, strikePost } from './run-posts.js'
 import { dumpTranscript } from '../../infra/transcript-dump.js'
 import type { ProtocolRun } from './state.js'
 
@@ -31,7 +31,7 @@ export async function announceUnsavedTranscripts(): Promise<void> {
     const line = stage.reading
       ? `_📼 messages left in place: the daemon stopped before the transcript was saved_`
       : `_📼 the daemon stopped while clearing the review; ${stage.left} left in place_`
-    return safeSend(run.threadId, line).catch(() => {})
+    return runSend(run, line).catch(() => {})
   }))
 }
 
@@ -42,7 +42,7 @@ async function saveAndStrike(run: ProtocolRun): Promise<void> {
     ...(run.params.topic ? { topic: String(run.params.topic) } : {}),
   }, run.statusHistory, {
     since: new Date(run.startedAt - START_MARGIN_MS),
-    onSlow: reason => { void safeSend(run.threadId, `_📼 still saving the transcript: ${reason}, retrying_`) },
+    onSlow: reason => { void runSend(run, `_📼 still saving the transcript: ${reason}, retrying_`) },
   })
 
   if ('threadGone' in dump) {
@@ -51,14 +51,14 @@ async function saveAndStrike(run: ProtocolRun): Promise<void> {
   }
   if ('failed' in dump) {
     const n = run.messageIds.length
-    void safeSend(run.threadId, `_📼 transcript not saved (${dump.failed}), so ${n === 1 ? 'this run\'s message was' : `this run's ${n} messages were`} left in place_`)
+    void runSend(run, `_📼 transcript not saved (${dump.failed}), so ${n === 1 ? 'this run\'s message was' : `this run's ${n} messages were`} left in place_`)
     return
   }
   const unreadNote = dump.unread.length > 0 ? ` · ${dump.unread.length} left in place: could not be read` : ''
   // Saved, then struck: all but the lines the run leaves in the thread (stayInThread), which are saved too.
   const strikeIds = dump.kept.filter(id => !run.stayInThread?.includes(id))
   if (!run.strike || strikeIds.length === 0) {
-    void safeSend(run.threadId, `_📼 transcript saved: \`${dump.saved}\`${unreadNote}_`)
+    void runSend(run, `_📼 transcript saved: \`${dump.saved}\`${unreadNote}_`)
     return
   }
 
@@ -67,11 +67,11 @@ async function saveAndStrike(run: ProtocolRun): Promise<void> {
   const total = strikeIds.length + dump.unread.length
   pending.set(run, { reading: false, left: total })
   for (let i = 0; i < strikeIds.length; i++) {
-    try { await gateway.delete(run.threadId, strikeIds[i]); struck++ } catch { failures++ }
+    try { await gateway.delete(run.threadId, strikeIds[i]); strikePost(run.threadId, strikeIds[i]); struck++ } catch { failures++ }
     pending.set(run, { reading: false, left: total - struck })
     if (i < strikeIds.length - 1) await new Promise(r => setTimeout(r, DELETE_GAP_MS))
   }
   const goneNote = dump.alreadyGone.length > 0 ? ` · ${dump.alreadyGone.length} already deleted` : ''
   const failNote = failures > 0 ? ` · ⚠️ ${failures} delete${failures > 1 ? 's' : ''} failed` : ''
-  void safeSend(run.threadId, `_📼 transcript saved: \`${dump.saved}\` · ${struck}/${strikeIds.length} messages struck${goneNote}${unreadNote}${failNote}_`)
+  void runSend(run, `_📼 transcript saved: \`${dump.saved}\` · ${struck}/${strikeIds.length} messages struck${goneNote}${unreadNote}${failNote}_`)
 }

@@ -2,6 +2,7 @@ import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { addCapability, removeCapability, setToolDescription, removeToolDescriptions, setToolInputSchema, removeToolInputSchemas } from '../../sessions/tool-surface.js'
 import { killsInProgress } from '../session-lifecycle.js'
 import { forgetRun, persistRun } from './persist.js'
+import { keepPosts } from './run-posts.js'
 import type { ProtocolChildSpawnMetadata } from '../../sessions/protocol-registry.js'
 import { pushToolSurface } from '../../sessions/tool-surface.js'
 import { requiredLenses } from '../../protocols/modifiers.js'
@@ -271,5 +272,6 @@ export function cleanupRun(run: ProtocolRun): void {
   for (const sid of run.sessionToRole.keys()) sessionToRun.delete(sid)
   threadToRun.delete(run.threadId)
   runs.delete(run.id)
+  keepPosts(run.threadId, run.posts)
   forgetRun(run)
 }

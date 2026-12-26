@@ -1,6 +1,7 @@
 // Who has spoken in a web thread: the sessions its history names, each under every conversation it has had, and main. Also the task the
 // thread was started with, which no session's log holds as a message.
 
+import { getActiveProtocolBadge } from '../sessions/anchor-state.js'
 import { conversationsOf, visitorsOf } from '../infra/conversations.js'
 import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { occupied } from '../sessions/occupancy.js'
@@ -50,8 +51,11 @@ export const boardThreads = (): Record<string, string> => Object.fromEntries([
 /** The board with what each session is on. Not on the shared one: Slack and Discord draw it again whenever it changes, and show no such line. */
 export function withInFlight(board: HomeBoard): HomeBoard {
   const each = (s: BoardSession): BoardSession => {
-    const inFlight = registry.get(s.sessionId)?.progress?.inFlight
-    return { ...s, ...(s.progress && inFlight && { progress: { ...s.progress, inFlight } }), ...(s.children && { children: s.children.map(each) }) }
+    const info = registry.get(s.sessionId)
+    const inFlight = info?.progress?.inFlight
+    // A run's mark and round, which Discord wears on the thread's name.
+    const badge = info && getActiveProtocolBadge(info.threadId)
+    return { ...s, ...(badge && { description: `${badge} ${s.description}` }), ...(s.progress && inFlight && { progress: { ...s.progress, inFlight } }), ...(s.children && { children: s.children.map(each) }) }
   }
   return { ...board, sessions: board.sessions.map(each) }
 }

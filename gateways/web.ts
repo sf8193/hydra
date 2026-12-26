@@ -133,8 +133,8 @@ export class WebGateway implements ChatGateway {
     return [...said, ...notices.map(n => line(n.id, n.at, 'hydra', n.text))].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).slice(-limit)
   }
   async readLinkedMessage(): Promise<undefined> { return undefined }
-  // Empty on purpose: a page is what a transcript save deletes after writing it out, and the logs would bring those messages back.
-  async fetchMessagePage(): Promise<{ messages: [] }> { return { messages: [] } }
+  /** The whole chat at once: what a transcript save writes out. What it then deletes is noted as struck, so the logs don't bring it back. */
+  async fetchMessagePage(channelId: string): Promise<{ messages: FetchedMessage[] }> { return { messages: await this.fetchMessages(channelId, Infinity) } }
   // Not "deleted" (null): with no store, web cannot tell.
   async fetchMessageById(): Promise<never> { throw new Error('web keeps no messages') }
   async createThread(): Promise<ThreadInfo> {

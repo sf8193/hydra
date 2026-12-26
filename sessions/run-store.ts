@@ -49,6 +49,7 @@ export type RunRecord = {
   stayInThread?: string[]
   messageIds: string[]
   statusHistory: string[]
+  posts?: Array<{ id: string; at: string; from?: import('../shared/chat-entry.js').ChatAuthor; text: string }>
   preludeBrief?: string
   preludeBriefVersion?: number
   repliesBeforeBrief?: number

@@ -752,10 +752,6 @@
     ],
     [
       "app_protocol_notify",
-      "infra_util"
-    ],
-    [
-      "app_protocol_notify",
       "infra_config"
     ],
     [

@@ -6,6 +6,8 @@
  *
  * Deciding is `planResume`, a value; the rest of the file carries it out (decide, then act).
  */
+import { gateway } from '../../infra/config.js'
+import { keepPosts, runSend } from './run-posts.js'
 import { registry } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { occupancy } from '../../sessions/session-reachability.js'
@@ -110,7 +112,7 @@ async function resumeRun(rec: RunRecord): Promise<void> {
     _enteredFallback: rec.enteredFallback, _begun: rec.begun, _pendingFallback: rec.pendingFallback, disconnectTimers: new Map(),
     decisions: rec.decisions, strike: rec.strike, stayInThread: rec.stayInThread, messageIds: rec.messageIds, statusHistory: rec.statusHistory,
     preludeBrief: rec.preludeBrief, preludeBriefVersion: rec.preludeBriefVersion, _repliesBeforeBrief: rec.repliesBeforeBrief,
-    operatorReplies: rec.operatorReplies, _starterNotedAt: rec.starterNotedAt, summary: rec.summary,
+    operatorReplies: rec.operatorReplies, _starterNotedAt: rec.starterNotedAt, summary: rec.summary, posts: rec.posts,
   }
   runs.set(run.id, run)
   threadToRun.set(run.threadId, run.id)
@@ -184,7 +186,7 @@ async function announceResumed(run: ProtocolRun): Promise<void> {
   const line = holder
     ? `🔄 hydra restarted; the ${run.protocol.display.toLowerCase()} goes on at ${whereRunStood(run)}. **${holder}** has the turn.`
     : `🔄 hydra restarted; the ${run.protocol.display.toLowerCase()} goes on at ${whereRunStood(run)}.`
-  void safeSend(run.threadId, line).catch(() => {})
+  void runSend(run, line).catch(() => {})
   for (const sid of run.participants.values()) {
     const mine = sid === actorSid
     const pattern = mine ? formatAdvanceUsagePattern(run.protocol, run.phase) : undefined
@@ -205,7 +207,8 @@ async function endRun(rec: RunRecord, why: string): Promise<void> {
   const text = proto
     ? lostRunText(proto, why, whereRunStood({ protocol: proto, phase: rec.phase, currentRound: rec.currentRound, rounds: rec.rounds }))
     : `⚠️ **A ${rec.protocol} run was lost:** ${why}. Start it again the way you started it.`
-  await safeSend(rec.threadId, text).catch(() => {})
+  const ids = await safeSend(rec.threadId, text).catch(() => [])
+  keepPosts(rec.threadId, [...rec.posts ?? [], ...(gateway.page && ids[0] ? [{ id: ids[0], at: nowDate().toISOString(), text }] : [])])
   const owner = registry.get(rec.ownerSessionId)
   if (owner && occupied(occupancy(owner))) transport.sendOrQueue(owner.sessionId, { type: 'notification', content: `[system] ${text}`, meta: { chat_id: rec.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() } })
   removeRunRecord(rec.id)

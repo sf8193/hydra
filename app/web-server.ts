@@ -2,6 +2,7 @@
 // doors: any request from the operator's own machine is theirs (no login), and one forwarded from another device must name
 // this machine and carry their Tailscale login from a listed device. What the first must refuse is another website open in their browser.
 
+import { runPosts } from './protocol/run-posts.js'
 import type { PageLink } from '../gateways/gateway.js'
 import { gateway, DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
 import { heardIn } from '../sessions/access.js'
@@ -28,7 +29,7 @@ import { on } from '../infra/event-bus.js'
 import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { mainDownSince, restartMain, withMain } from './main-down.js'
 import { nowDate, nowMs } from '../shared/clock.js'
-import { chatOf } from './web-chat.js'
+import { chatOf, withRunPosts } from './web-chat.js'
 import { changesSince, fleetNow } from './web-fleet.js'
 import { decisionsOf } from './web-decisions.js'
 import { HEARD_MS, startAlerts } from './web-alerts.js'
@@ -89,7 +90,7 @@ export const liveDeps = {
   }),
   decisions: () => decisionsOf(thread => chatOf(thread, sessionsOf(thread), resolveEngine).messages),
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
-  chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => ({ ...chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending), ...(chatState(thread) === 'ended' && { ended: true as const }) }),
+  chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => ({ ...withRunPosts(chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending), runPosts(thread)), ...(chatState(thread) === 'ended' && { ended: true as const }) }),
   /** Brings the chat's session back where it has to be before `text` can reach it; a string says why it can't be. */
   revive: async (thread: string, user: string, text: string): Promise<string | undefined> => {
     // A session being killed still looks live: a message would be lost with it, and `respawn` refused for it.
