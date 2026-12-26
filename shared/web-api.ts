@@ -74,6 +74,15 @@ export type PostResponse = { id: string }
 export type FixRequest = { shown: string }
 /** GET /api/ended?q=...: ended sessions of the last 30 days whose name or description holds `q`, newest first, at most 50. */
 export type EndedResponse = { sessions: { name: string; emoji: string; description: string; thread: string; endedAt: string }[] }
+/** A PR as GitHub had it just now. `sha`: its head commit. `open`: review threads not resolved. `about`: the first lines of its description. */
+export type PrFacts = {
+  url: string; repo: string; number: number; title: string; sha: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; draft: boolean; conflict: boolean
+  checks: { name: string; state: 'passed' | 'running' | 'failed' }[]; failed: boolean; open: number; additions: number; deletions: number; files: number; about: string
+}
+/** One merge asked of the operator. `need`: what names the question, sent back to merge. */
+export type MergeCard = { need: string } & (PrFacts | { url: string; error: string })
+/** GET /api/chats/:thread/merge: asked only while the question is on screen. */
+export type MergeResponse = { merges: MergeCard[] }
 /** `at`: when Linear last said so (ms); `status` is no fresher than that. */
 export type Ticket = { key: string; title: string; url: string; status?: string; at: number }
 /** The last thing said in a Slack thread, when (ms), and the people heard there. */
