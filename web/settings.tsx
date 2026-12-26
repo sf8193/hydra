@@ -5,6 +5,7 @@ import { nowMs } from '../shared/clock.js'
 import type { ComputersRequest, SettingsResponse } from '../shared/web-settings.js'
 import { Copy } from './copy.js'
 import { HOME, useHydra, type Hydra } from './hydra.js'
+import { Look } from './look.js'
 import type { useAlerts } from './alerts.js'
 
 /** How often, and for how long, a restarting hydra is asked whether it is back. */
@@ -43,6 +44,9 @@ function useSettings(hydra: Hydra) {
   }, [restarting])
   return { data, error, post, restart, restarting: restarting !== undefined }
 }
+
+/** The keyboard goes to the restart question, at Cancel: it can be asked from ⌘K, and a second Enter must not restart. */
+const focus = (button: HTMLButtonElement | null) => button?.focus()
 
 const keyCommand = (computer: string) => `hydra web key | ssh <${computer}> hydra web key --set`
 
@@ -88,16 +92,18 @@ function Alerts({ phone, on }: { phone: ReturnType<typeof useAlerts>['phone']; o
   </section>
 }
 
-export function Settings({ alerts, on, working }: { alerts: ReturnType<typeof useAlerts>['phone']; on: boolean; working: number }) {
+export function Settings({ alerts, on, working, asked, setAsked }: { alerts: ReturnType<typeof useAlerts>['phone']; on: boolean; working: number; /** Restart was pressed: it asks once more. */ asked: boolean; setAsked: (asked: boolean) => void }) {
   const hydra = useHydra()
   const shown = useSettings(hydra)
   // Its own reading even on the page's own hydra, so what one part is refused is said in that part.
   const home = useSettings(HOME)
-  const [asked, setAsked] = useState(false)
+  // Leaving takes the question back.
+  useEffect(() => () => setAsked(false), [])
   const data = shown.data
   return <div class="page settings">
     {home.data ? <Computers own={home} here={hydra.home} /> : home.error && <p class="failed sm" role="alert">{home.error}</p>}
     <Alerts phone={alerts} on={on} />
+    <Look />
     {shown.error && <p class="failed sm" role="alert">{!hydra.home && `${hydra.name}: `}{shown.error}</p>}
     {!data ? <p class="mute" role="status">{shown.error ? '' : 'Reading…'}</p> : <>
       <section><h2>New sessions start with{!hydra.home && `, on ${hydra.name}`}</h2>
@@ -110,7 +116,7 @@ export function Settings({ alerts, on, working }: { alerts: ReturnType<typeof us
         <p>{data.version ? `Version ${data.version}, running` : 'Running'} since {new Date(data.since).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.
           {` The background check is ${data.watched ? 'on' : 'off'}.`}</p>
         <div class="line2">{shown.restarting ? <span role="status">Restarting… this page loads again when it is back.</span>
-          : asked ? <><span>{working === 1 ? '1 session is' : `${working} sessions are`} working. Restart?</span><button class="btn pri" onClick={() => { setAsked(false); void shown.restart() }}>Yes, restart</button><button class="btn" onClick={() => setAsked(false)}>Cancel</button></>
+          : asked ? <><span>{working === 1 ? '1 session is' : `${working} sessions are`} working. Restart?</span><button class="btn pri" onClick={() => { setAsked(false); void shown.restart() }}>Yes, restart</button><button ref={focus} class="btn" onClick={() => setAsked(false)}>Cancel</button></>
           : <button class="btn" onClick={() => setAsked(true)}>Restart</button>}</div>
       </section>
     </>}

@@ -2,8 +2,11 @@
 .app textarea{flex:1;font:inherit;font-size:16px;color:inherit;border:1px solid var(--border-control);border-radius:var(--radius);padding:11px 14px;background:var(--surface-raised);resize:none;line-height:1.4}
 .app textarea::placeholder{color:var(--text-muted)}
 .m .tx{white-space:normal;max-width:100%}.m.peer,.m.mine{flex:none}.m{flex:none;overflow-wrap:anywhere}
-.failed{color:var(--text)}.sm.failed{background:var(--status-stuck-fill);color:var(--status-stuck-text);border-radius:var(--radius);padding:6px 8px}
-.lost:empty{display:none}.lost{background:var(--status-stuck-fill);color:var(--status-stuck-text);padding:6px 16px}
+/* What went wrong, in words, after the stuck mark. */
+.failed,.lost{color:var(--status-stuck);font-weight:calc((var(--weight-regular) + var(--weight-strong))/2)}
+.failed::before,.lost:not(:empty)::before{content:'';flex:none;display:inline-block;width:11px;height:11px;margin-right:8px;background:var(--_mark);-webkit-mask:var(--_shape) center/contain no-repeat;mask:var(--_shape) center/contain no-repeat}
+.failed .btn,.lost .btn{color:var(--text)}.failed a{color:inherit}
+.lost:empty{display:none}.lost{background:var(--surface-sunken);padding:6px 16px}
 .home [role=status]:empty{display:none}
 .shut{transform:rotate(-90deg)}.none{padding:18px 6px}
 /* The messages take focus when a chat opens: a line along the top, and only for a keyboard. */

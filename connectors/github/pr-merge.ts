@@ -2,6 +2,7 @@
 
 import { loadGhToken } from './gh-api.js'
 import { FAILED_CONCLUSIONS } from './pr-checks.js'
+import { nowMs } from '../../shared/clock.js'
 import { parsePrUrl } from '../../shared/pr-url.js'
 import type { PrFacts } from '../../shared/web-api.js'
 
@@ -35,9 +36,20 @@ const checkState = (c: Check): 'passed' | 'running' | 'failed' => {
   return ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(said) ? 'passed' : FAILED_CONCLUSIONS.has(said.toLowerCase()) || said === 'ERROR' || said === 'STALE' ? 'failed' : 'running'
 }
 
+/** The first lines of a description, as markdown: up to 4 with words in them and 400 characters. */
+function opening(body: string): string {
+  const lines = body.replace(/<!--[\s\S]*?-->/g, '').trim().split('\n').map(l => l.trimEnd())
+  let seen = 0
+  const end = lines.findIndex(l => l && ++seen > 4)
+  const text = lines.slice(0, end < 0 ? undefined : end).join('\n').trim()
+  // Cut between words: half an address would still be a link, to somewhere else.
+  return text.length <= 400 ? text : `${text.slice(0, 401).replace(/\s*\S*$/, '')} …`
+}
+
 /** `url` is a PR's address on github.com. `id` and `method` are what `merge` takes. */
 export async function readPr(url: string, gql: Gql): Promise<{ facts: PrFacts; id: string; method: string }> {
   const { owner, repo, prNumber: n } = parsePrUrl(url)!
+  const at = nowMs()
   const res = await gql(READ, { owner, repo, n })
   const found = (res.data as { repository?: Raw } | undefined)?.repository
   const pr = found?.pullRequest
@@ -57,7 +69,7 @@ export async function readPr(url: string, gql: Gql): Promise<{ facts: PrFacts; i
       ...(pr.reviewThreads.pageInfo?.hasNextPage && { moreThreads: true as const }),
       ...(unread && { checksUnread: true as const }),
       additions: pr.additions, deletions: pr.deletions, files: pr.changedFiles,
-      about: pr.body.replace(/<!--[\s\S]*?-->/g, '').split('\n').map(l => l.trim()).filter(Boolean).slice(0, 4).join('\n').slice(0, 400),
+      about: opening(pr.body), at,
     },
   }
 }

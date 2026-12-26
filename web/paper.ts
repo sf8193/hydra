@@ -1,4 +1,4 @@
-// The terminal's background and text as the theme in use paints them, read again when the device's settings change either.
+// The terminal's background and text as the theme in use paints them, read again when the device's settings or the chosen look change either.
 
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Paper, Rgb } from './shade.js'
@@ -22,7 +22,9 @@ export function usePaper() {
     read()
     const settings = ['(prefers-color-scheme: dark)', '(prefers-reduced-transparency: reduce)', '(prefers-contrast: more)'].map(q => matchMedia(q))
     for (const s of settings) s.addEventListener('change', read)
-    return () => { for (const s of settings) s.removeEventListener('change', read) }
+    const forced = new MutationObserver(read)
+    forced.observe(document.documentElement, { attributeFilter: ['data-theme'] })
+    return () => { forced.disconnect(); for (const s of settings) s.removeEventListener('change', read) }
   }, [])
   return [box, paper] as const
 }

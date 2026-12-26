@@ -8,3 +8,5 @@ export const imageType = (path: string): string | undefined => {
 }
 
 export const MAX_FILES = 10
+/** Where a file for a session not started yet is sent, in a chat's place. */
+export const NEW_CHAT = 'new'

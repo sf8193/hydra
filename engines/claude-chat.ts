@@ -113,7 +113,9 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
   // The turn so far, as this chat sees it.
   let person = false, unanswered = false, replied = false, ended = false
   let latest: ChatMessage | undefined
-  const newTurn = () => { person = unanswered = replied = ended = false }
+  /** Where the turn under way begins in the messages: a fork can be cut after the session's ones once it ends. */
+  let turn = 0
+  const newTurn = () => { person = unanswered = replied = ended = false; turn = out.messages.length }
   for (const raw of lines) {
     let line: Line
     try { line = JSON.parse(raw) as Line } catch { continue }
@@ -133,6 +135,8 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
     // with the turn before it, in its chat. Either way the wait before the line is not work, though the log never ended a turn.
     const chatId = sent?.meta.chat_id
     const typed = !line.isMeta && !line.isCompactSummary && (line.origin?.kind ?? 'human') === 'human'
+    // A turn still open here failed or was killed: a later turn's end is not its own.
+    if (prompt && (chatId !== undefined || typed)) turn = out.messages.length
     if (prompt && at) {
       if (chatId !== undefined || typed) work.start(at, chatId)
       else work.resume(at)
@@ -140,7 +144,7 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
       if (work.here()) delete out.stopped
     } else if (chatId !== undefined) {
       // Arrived while queued: between turns it starts one; within one only a message, not a reaction or a notice, moves the work.
-      if (!work.running()) work.start(at, chatId)
+      if (!work.running()) { work.start(at, chatId); turn = out.messages.length }
       else if (got?.chat) work.moved(at, got.chat)
     }
     if (got) {
@@ -157,7 +161,7 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
       delete out.stopped
       if (failed && line.timestamp) out.stopped = { at: line.timestamp, error: { words: errorWords(textOf(blocks.filter(b => b?.type === 'text'))) } }
     }
-    if (failed) work.end()
+    if (failed) { work.end(); turn = out.messages.length }
     if (line.type === 'assistant' && !line.isApiErrorMessage && endsTurn(line.message.stop_reason, blocks.filter(b => b?.type === 'tool_use').length)) {
       ended = true
       work.end()
@@ -165,8 +169,10 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
       if (text && line.uuid && line.timestamp) {
         const said: ChatMessage = { id: line.uuid, at: line.timestamp, from: { who: 'session' }, text, files: [] }
         latest = person && replied ? { ...said, latest: true } : undefined
-        if (unanswered) { work.cut(at); out.messages.push({ ...said, unsent: true }); unanswered = false }
+        if (unanswered) { work.cut(at); const unsent: ChatMessage = { ...said, unsent: true }; out.messages.push(unsent); unanswered = false }
       }
+      // The line with the turn's words, not its thinking, which a tool call can still follow. Main's log talks in other chats too.
+      if (own && line.uuid && text) for (const m of [...out.messages.slice(turn), ...latest ? [latest] : []]) if (m.from.who === 'session') m.cut = line.uuid
     }
     for (const block of blocks) {
       if (line.type === 'assistant' && block?.type === 'tool_use' && block.id) {

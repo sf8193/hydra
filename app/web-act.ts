@@ -4,7 +4,7 @@
 import { STATE_DIR } from '../infra/config.js'
 import { closedLine, decisionOf, isAnswer, LETTERS, NONE, openCards, readLog, type Answer, type Asked, type Closed } from '../infra/decision-log.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
-import type { Act, Card } from '../shared/web-api.js'
+import type { Act, Card, ChatResponse } from '../shared/web-api.js'
 import { answeredLater } from '../infra/web-quiet.js'
 import { decisionClick, optionOf } from './decisions.js'
 import { mergeAct, type MergeDeps } from './web-merge.js'
@@ -27,12 +27,12 @@ const outcome = (a: Asked, c: Closed): string =>
   !isAnswer(c) ? UNANSWERED[c.how] : c.choice === NONE ? c.evidence.text : optionOf(a, c.choice)
 
 /** One line for each card of the chat that has closed, among its messages by when it did. */
-export function cardLines(thread: string, stateDir = STATE_DIR): { id: string; at: string; text: string }[] {
+export function cardLines(thread: string, stateDir = STATE_DIR): ChatResponse['notices'] {
   const log = readLog(stateDir)
   return log.flatMap(a => {
     if (a.event !== 'asked' || a.thread !== thread) return []
     const c = closedLine(log, a.id)
-    return c ? [{ id: `card-${a.id}`, at: c.at, text: `${a.question} → ${outcome(a, c)}` }] : []
+    return c ? [{ id: `card-${a.id}`, at: c.at, text: `${a.question} → ${outcome(a, c)}`, card: true as const }] : []
   })
 }
 

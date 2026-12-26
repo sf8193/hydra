@@ -731,7 +731,7 @@ export function recordAndAnnounceSpawn(params: {
     threadRegistry.recordSpawn(threadId, {
       anchorMessageId, anchorChannelId, threadUrl: url || undefined, topic, respawnCount, ...(drawsChats() && { initiator: opts?.initiator }),
       sessionId, tmuxName, originType, originFrom, model: launched.model, parentChannelId,
-      label: sessionLabel,
+      label: sessionLabel, disallowedTools: carry.disallowedTools,
       claudeSessionId: launched.identity.claudeSessionId,
       codexThreadId: launched.identity.codexThreadId,
       codexHomeName: launched.identity.codexHomeName,

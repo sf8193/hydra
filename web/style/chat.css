@@ -2,27 +2,28 @@
 .m .tx{line-height:1.65}
 .tx p{white-space:pre-line}.tx ul,.tx ol{margin:0;padding-left:22px}
 .tx>*+*{margin-top:12px!important}
-.tx h3,.tx h4,.tx h5{margin:0;line-height:1.3;font-weight:var(--weight-strong);letter-spacing:-.011em}
-.tx h3{font-size:calc(var(--text-size)*1.34)}.tx h4{font-size:calc(var(--text-size)*1.14)}.tx h5{font-size:var(--text-size)}
+.tx h3,.tx h4,.tx h5{font-family:var(--font-display);margin:0;line-height:1.3;font-weight:var(--weight-strong);letter-spacing:-.011em}
+.tx h3{font-size:calc(var(--text-size)*1.34)}.tx h4{font-size:calc(var(--text-size)*1.18);font-weight:600}.tx h5{font-size:var(--text-size)}
 .tx>*+h3,.tx>*+h4{margin-top:24px!important}.tx>*+h5{margin-top:18px!important}
 .tx h3+*,.tx h4+*,.tx h5+*{margin-top:8px!important}
-.tx li+li{margin-top:5px}.tx li>ul,.tx li>ol{margin-top:5px!important}.tx li::marker{color:var(--text-muted)}
+.tx li+li{margin-top:5px}.tx li>ul,.tx li>ol{margin-top:5px!important}.tx li::marker{color:var(--text-muted)}.tx ul>li::marker{color:var(--status-needs-you-edge);font-size:.8em}
 .tx blockquote{margin:0;padding:2px 0 2px 14px;border-left:3px solid var(--border-control);color:var(--text-muted)}
 .tx hr{border:0;border-top:1px solid var(--border);margin:20px 0 0!important}
 .scrolls{overflow-x:auto;max-width:100%}.tx table{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:calc(var(--text-size)*.934)}
 .tx th,.tx td{border-bottom:1px solid var(--border);padding:7px 18px 7px 0;text-align:left;vertical-align:top;overflow-wrap:normal}
 .tx th{color:var(--text-muted);font-weight:var(--weight-strong);font-size:calc(var(--text-size)*.867);border-bottom-color:var(--border-control)}
 .tx th.num,.tx td.num{text-align:right}.tx th:last-child,.tx td:last-child{padding-right:0}.tx tr:last-child td{border-bottom:0}
-.tx code{font-family:var(--font-mono);background:color-mix(in oklab,var(--text) 6%,transparent);border-radius:calc(var(--radius)*.5);padding:1px 5px;font-size:.88em}
+.tx code{font-family:var(--font-mono);background:color-mix(in oklab,var(--link) 9%,transparent);color:color-mix(in oklab,var(--link) 80%,var(--text));border-radius:calc(var(--radius)*.35);padding:1px 5px;font-size:.84em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 .tx .card-code{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-raised);max-width:100%;align-self:stretch;min-width:min(100%,260px)}
 .tx .cardhead{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 4px 0 12px;min-height:30px;border-bottom:1px solid var(--border);color:var(--text-muted);font-family:var(--font-mono);font-size:calc(var(--text-size)*.8)}
 .app .tx .cardhead .copy{position:static;opacity:1;width:32px;height:28px;margin:0 0 0 auto;align-self:center;display:grid;place-items:center}
 .tx .card-code pre{margin:0;overflow-x:auto;max-width:100%;padding:12px 14px;line-height:1.55;font-size:calc(var(--text-size)*.9)}
-.tx .card-code pre code{background:none;padding:0;font-size:1em}
+.tx .card-code pre code{background:none;color:inherit;padding:0;font-size:1em}
 .tx .chip{padding:1px 8px;box-decoration-break:clone;-webkit-box-decoration-break:clone;border:1px solid var(--border);border-radius:calc(var(--radius)*.85);text-decoration:none;font-weight:var(--weight-strong);font-size:.92em}
 .tx .chip:hover{border-color:var(--border-control)}
 .tx .chip .state{margin-left:7px;white-space:nowrap;color:var(--text-muted);font-weight:var(--weight-regular)}.tx .chip .state.bad{color:var(--status-stuck-text);background:var(--status-stuck-fill);border-radius:calc(var(--radius)*.5);padding:0 5px}
-.tx a.who-link{text-decoration:none}.tx a.who-link code{color:var(--link);font-weight:var(--weight-strong)}.tx a.who-link:hover code{text-decoration:underline}
+/* Code has the links' colour, so a session's name, which leads to its chat, is underlined too. */
+.tx a.who-link code{color:var(--link);font-weight:var(--weight-strong);text-decoration:underline;text-underline-offset:2px}
 @media(max-width:800px){.app .tx .cardhead .copy{width:44px;height:44px}}
 
 /* Closer within a turn, wider where it passes from the operator to the sessions and back. */
@@ -52,25 +53,43 @@
 /* What floats over the foot of the chat, which scrolls under it: light glass, half the theme's see-through so words on it stay
    readable over anything. --glass is 0 for someone who asks for less see-through, and then it is solid. */
 .chat{position:relative}
+/* The header has no line under it: the words fade out as they reach it. This hangs in the chat, not on the header, which iOS needs plain. */
+.chat::before{content:'';position:absolute;inset:0 0 auto;height:22px;z-index:1;pointer-events:none;background:linear-gradient(var(--surface-page),color-mix(in oklab,var(--surface-page) 74%,transparent) 35%,color-mix(in oklab,var(--surface-page) 28%,transparent) 70%,transparent)}
+:root[data-keys] .chat:has(>.msgs:focus-visible)::before{top:2px}
 /* Paging and focus stop above the box too: without the scroll padding, what it covers counts as seen. */
 .app .msgs{padding-bottom:calc(var(--_dock,0px) + 16px);scroll-padding-bottom:var(--_dock,0px)}
-/* The glass is behind, not on the box itself: a box with a blur of its own leaves the button above it nothing to blur. */
+/* A still glow at its foot says the state again, and goes with the glass. The glass is behind, not on the box itself: a box with a blur of its own leaves the button above it nothing to blur. */
 .dock{position:absolute;left:0;right:0;bottom:0;z-index:2;max-height:100%;display:flex;flex-direction:column}
-.dock::before{content:'';position:absolute;inset:0;z-index:-1;background:color-mix(in oklab,var(--surface-page) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur))}
+.dock::before{content:'';position:absolute;inset:0;z-index:-1;background:radial-gradient(70% 100% at 50% 100%,color-mix(in oklab,var(--_glow) calc(var(--glass)*.45),transparent),transparent),color-mix(in oklab,var(--surface-page) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur))}
 /* On a short window the box's lists and question give way, and scroll. */
 .dock>.suggest,.dock>.held{flex:0 1 auto;min-height:0;overflow-y:auto}
 .dock>.pin{flex:0 1 auto;min-height:0;max-height:calc(var(--_view,100dvh)*.5)}
-.dock>.pin[data-s=you]{box-shadow:0 0 0 min(3px,var(--glass-blur)) color-mix(in oklab,var(--status-needs-you) var(--glass),transparent)}
-.dock>.pin[data-s=stuck]{box-shadow:0 0 0 min(3px,var(--glass-blur)) color-mix(in oklab,var(--status-stuck) var(--glass),transparent)}
+/* A desk has the room to show a card whole. */
+@media(min-width:801px){.dock>.pin{max-height:75dvh}}
+.dock>.pin:not([data-s=later]){box-shadow:var(--shadow-raised),0 0 0 min(3px,var(--glass-blur)) color-mix(in oklab,var(--_edge) calc(var(--glass)*.4),transparent)}
 .app .dock>.newer{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);margin:0 0 8px;white-space:nowrap;background:color-mix(in oklab,var(--surface-raised) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur));box-shadow:var(--shadow-raised)}
+.app .dock:has(>.pin)>.newer{margin-bottom:13px}
 /* On a phone it sits at the right edge, where the end of a narrow table seldom reaches. */
 @media(max-width:800px){.app .dock>.newer{left:auto;right:8px;transform:none}}
-.app .send textarea{max-height:calc(6*1.4em + 24px)}
+.app .send textarea{max-height:calc(6*1.4em + 14px)}
 @media(prefers-reduced-motion:no-preference){.app .send textarea{transition:height .12s ease-out}}
-/* The ring takes the colour of what the session is at. */
-.app .chat:has(.doing .waits) .send textarea:focus-visible{outline-color:var(--status-working);border-color:var(--status-working)}
-.app .chat:has(.pin[data-s=you]) .send textarea:focus-visible{outline-color:var(--status-needs-you-edge);border-color:var(--status-needs-you-edge)}
-.app .chat:has(.pin[data-s=stuck]) .send textarea:focus-visible{outline-color:var(--status-stuck);border-color:var(--status-stuck)}
+/* One shape holds +, the words and Send, and floats. Writing in it takes its edge one step up; the ring, in the colour of what the
+   session is at, is for a keyboard. Someone who asks for more contrast has the stronger edge from the start. */
+.chat{--_ring:var(--focus);--_glow:transparent}
+.chat:has(.doing .waits){--_ring:var(--status-working);--_glow:var(--status-working)}
+.chat:has(.pin[data-s=you]){--_ring:var(--status-needs-you-edge);--_glow:var(--status-needs-you)}
+.chat:has(.pin[data-s=stuck]){--_ring:var(--status-stuck);--_glow:var(--status-stuck)}
+.send{border:1px solid var(--border);border-radius:calc(var(--radius)*2);background:var(--surface-raised);box-shadow:var(--shadow-raised),inset 0 1px 0 light-dark(transparent,color-mix(in oklab,var(--text) 7%,transparent))}
+.send:has(textarea:focus){border-color:color-mix(in oklab,var(--border-control) 55%,var(--border))}
+@media(prefers-contrast:more){.send{border-color:var(--border-control)}.send:has(textarea:focus){border-color:var(--text);outline:1px solid var(--text)}}
+:root[data-keys] .send:has(textarea:focus){border-color:var(--_ring);outline:2px solid var(--_ring);outline-offset:-1px}
+.app .send textarea{border:0;background:none;outline:none;padding:7px 2px}
+/* Both are smaller to the eye than to a finger, which gets 44px. */
+.app .send .clip{width:32px;height:32px;border:0;border-radius:50%}.app .send .clip:hover{color:var(--text);background:var(--surface-sunken)}
+.app .send .clip input{inset:-6px;width:44px;height:44px}
+.app .send .btn{position:relative;display:grid;place-items:center;width:36px;height:36px;padding:0;border:0;border-radius:50%}
+.app .send .btn::after{content:'';position:absolute;inset:-4px}
+.app .send .btn[aria-disabled=true]{background:var(--surface-sunken);color:var(--text-muted);cursor:default}
 /* A wide chat keeps a column of readable width a little left of the middle, where the eye takes the middle to be. */
 @media(min-width:801px){
 .chat{--_left:max(0px,calc((100% - 756px)*.45));--_right:max(0px,calc((100% - 756px)*.55))}

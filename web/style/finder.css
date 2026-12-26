@@ -9,6 +9,8 @@
 .finder li[aria-selected=true]{background:var(--surface-sunken)}
 .finder .what{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .finder b{white-space:nowrap}
+/* An action is not a session: a line sets the first apart, and its name is lighter. */
+.finder li:not(.do)+li.do{border-top:1px solid var(--border);border-top-left-radius:0;border-top-right-radius:0}.finder li.do b{font-weight:var(--weight-regular)}
 
 /* On a desk the button shows with the pointer or the keyboard, in the gap under its message, so no text moves. */
 .m{position:relative}
@@ -17,3 +19,4 @@
 .m:hover>.copy,.app .copy:focus-visible{opacity:1}
 /* A phone has no pointer to hover with: the button is always there, faint, under its message, and large enough to tap. */
 @media(max-width:800px){.app .copy{position:static;width:44px;height:44px;margin:-10px -12px -10px;align-self:flex-start;opacity:.6}}
+@media(max-width:800px){.app .m>.tx{position:relative;z-index:2}}

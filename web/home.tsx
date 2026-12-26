@@ -6,6 +6,8 @@ import type { HomeBoard } from '../shared/home-board.js'
 import type { EndedResponse } from '../shared/web-api.js'
 import { Go } from './act.js'
 import { SinceYouLeft, type useAway } from './away.js'
+import { NEW_CHAT } from '../shared/web-files.js'
+import { Attach, HeldFiles, takePasted, useDrop, useHeld } from './files.js'
 import { KEYS_HINT } from './finder.js'
 import { PrLinks } from './links.js'
 import { useSearch, type Ended } from './search.js'
@@ -36,7 +38,7 @@ export function Home({ away, alerts, unsent, rows, every, rowless, waiting, unre
   unread: Pick<HomeBoard, 'longIdle' | 'more'> | undefined
   open: (row: Row) => void; fold: (row: Row) => void
   /** Resolves to why the session did not start, or nothing. */
-  start: (topic: string) => Promise<string | undefined>
+  start: (topic: string, files: string[]) => Promise<string | undefined>
 }) {
   const [task, setTask] = useState('')
   const [peek, setPeek] = useState<string>()
@@ -59,22 +61,28 @@ export function Home({ away, alerts, unsent, rows, every, rowless, waiting, unre
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" class={peek === id ? 'up' : ''}>{FOLD}</svg>
   </button>
 
+  const { held, unready, add, drop } = useHeld(NEW_CHAT)
+  const dropped = useDrop(add)
+
   const submit = async (text = task) => {
     const topic = text.trim()
-    if (!topic || starting) return
+    if (starting || unready) return
+    if (!topic) { if (held.length) setError('A session needs a task: say what to do with the file.'); return }
     setStarting(true)
-    const why = await start(topic)
+    const why = await start(topic, held.map(h => h.id!))
     setStarting(false)
     setError(why)
-    if (!why) setTask('')
+    // Only what was sent: a file added while it started stays.
+    if (!why) { setTask(''); held.forEach(drop) }
   }
 
-  return <div class="page home">
+  return <div class={dropped.over ? 'page home dropping' : 'page home'} {...dropped.on}>
     <h1 class="vh">Home</h1>
     {alerts.line}
-    <div class="go"><input class="box" enterkeyhint="go" title={KEYS_HINT} aria-label="Find a session, or type a task and press Enter to start a new one" placeholder="Find any session, or start a task"
-      value={task} readOnly={starting} onInput={e => { setTask(e.currentTarget.value); setError(undefined) }}
-      onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) void submit(e.currentTarget.value) }} /><Go label="Start" ready={!!task.trim()} run={() => void submit()} busy={starting} /></div>
+    <div class="go"><Attach add={add} /><input class="box" enterkeyhint="go" title={KEYS_HINT} aria-label="Find a session, or type a task and press Enter to start a new one" placeholder="Find any session, or start a task"
+      value={task} readOnly={starting} onInput={e => { setTask(e.currentTarget.value); setError(undefined) }} onPaste={e => takePasted(e, add)}
+      onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) void submit(e.currentTarget.value) }} /><Go label="Start" ready={!!task.trim() || held.length > 0} run={() => void submit()} busy={starting || unready} /></div>
+    <HeldFiles held={held} drop={drop} />
     {unsent}
     <p role="status" class="sm mute">{starting ? 'Starting…' : ''}</p>
     {error && <p role="alert" class="failed">{error}</p>}

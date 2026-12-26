@@ -181,7 +181,7 @@ describe('page', () => {
     expect(script).not.toContain('</script')
     // The Home Screen's two links are this server's own.
     expect(html).not.toMatch(/<link (?!rel="(manifest|apple-touch-icon)" href="\/[a-z])|<script src=|url\(["']?https?:/)
-    expect(html).toContain("font-family:'Figtree';")
+    expect(html).toContain("font-family:'Geist Mono';")
   })
 
   // Guards: a theme that makes the page unreadable, or a colour written into the page where a theme cannot change it.

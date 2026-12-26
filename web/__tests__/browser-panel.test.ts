@@ -73,7 +73,7 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     expect(thrown).toEqual([])
   }, 20_000)
 
-  // long history, which the specs above send.
+  // Guards: a drag that moves one side only, selects the chat's words, or is forgotten on reload.
   test('dragging the line sizes both sides and is remembered; a double click and the keys work too', async () => {
     await reopen(1400)
     const design = await wide('.work'), chat0 = await wide('.chat')
@@ -200,7 +200,7 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     await click('.flip')
     await until(`document.querySelector('.flip').ariaLabel === 'Close panel'`)
     await say('Behind the panel')
-    await Bun.sleep(300)
+    await until(`${log}.textContent.includes('Behind the panel')`)
     await click('.flip')
     await until(`${after}?.includes('Behind the panel')`)
     await click('.flip')

@@ -9,7 +9,7 @@ import type { ThreadSessionEntry } from '../sessions/registry.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { ChatResponse, PanelResponse } from '../shared/web-api.js'
 
-export type ChatRecord = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'engine' | 'claudeSessionId' | 'codexThreadId' | 'codexHomeName' | 'startedAt' | 'endedAt' | 'endedAs'> & {
+export type ChatRecord = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'engine' | 'claudeSessionId' | 'codexThreadId' | 'codexHomeName' | 'model' | 'startedAt' | 'endedAt' | 'endedAs'> & {
   /** Not one of the chat's own sessions: what it said is shown under its name, and nothing is noted when it can't be read. */
   visitor?: true
   /** Main's: its log talks in several chats. */
@@ -53,9 +53,10 @@ export function withRunPosts(chat: ChatResponse, { posts, struck }: ReturnType<t
 }
 
 /** `records`: the thread's sessions, oldest first, and any visitor. A session whose history can't be shown says so, so it never looks like an empty chat. */
-export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat' | 'turnEndedAt' | 'stopError'>, task?: ChatMessage, pending = new Map<string, ChatMessage>()): ChatResponse {
+export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat' | 'turnEndedAt' | 'stopError' | 'otherModel'>, task?: ChatMessage, pending = new Map<string, ChatMessage>()): ChatResponse {
   const chats: SessionChat[] = []
   let stopped: SessionChat['stopped']
+  let otherModel: ChatResponse['otherModel']
   const stops = new Map<string, NonNullable<SessionChat['stopped']>>()   // what each log says, by conversation
   const visiting = new Map<string, string>()   // message id to the visitor who said it
   const supplied = new Set<string>()   // ids an earlier record already holds: a fork repeats its parent's
@@ -91,6 +92,7 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
     // Main's record is named `main`; its terminal is not.
     const ms = engine.turnEndedAt?.(r.main ? { ...r, tmuxName: mainTmux() } : r)
     const ended = ms === undefined ? '' : new Date(ms).toISOString()
+    otherModel = engine.otherModel?.(r) ?? otherModel
     const why = ended ? engine.stopError?.(r) : undefined
     const own = why ? { at: ended, error: why } : stops.get(conversationOf(r) ?? r.sessionId)
     const at = own && own.at > ended ? own.at : ended
@@ -99,7 +101,7 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
   // A sent message is kept only until a log holds it.
   for (const id of supplied) pending.delete(id)
   const messages = merge([...chats, { messages: [...task ? [task] : [], ...pending.values()], edits: [], deletes: [] }])
-  return { messages: messages.map(m => visiting.has(m.id) ? { ...m, from: { who: 'other', name: visiting.get(m.id)! } } : m.from.who === 'other' ? { ...m, text: wordsOf(m.text) } : m), notices, activity: [...activity.values()].sort((a, b) => Date.parse(a.from) - Date.parse(b.from)), ...(stopped && { stopped }) }
+  return { messages: messages.map(m => visiting.has(m.id) ? { ...m, from: { who: 'other', name: visiting.get(m.id)! } } : m.from.who === 'other' ? { ...m, text: wordsOf(m.text) } : m), notices, activity: [...activity.values()].sort((a, b) => Date.parse(a.from) - Date.parse(b.from)), ...(stopped && { stopped }), ...(otherModel && { otherModel }) }
 }
 
 /**

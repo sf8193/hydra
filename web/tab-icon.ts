@@ -13,7 +13,11 @@ export function tabIcon(dot: boolean): void {
     const canvas = Object.assign(document.createElement('canvas'), { width: SIZE, height: SIZE })
     const pen = canvas.getContext('2d')!
     pen.drawImage(icon, 0, 0, SIZE, SIZE)
-    pen.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--status-needs-you')
+    // As painted: the canvas refuses the theme's own words for it, `light-dark(...)`.
+    const paint = document.body.appendChild(document.createElement('i'))
+    paint.style.color = 'var(--status-needs-you)'
+    pen.fillStyle = getComputedStyle(paint).color
+    paint.remove()
     pen.arc(SIZE * 0.72, SIZE * 0.28, SIZE * 0.26, 0, 2 * Math.PI)
     pen.fill()
     link.href = canvas.toDataURL()

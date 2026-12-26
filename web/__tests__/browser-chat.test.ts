@@ -11,7 +11,8 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await js(`window.__beforeReload = 1; location.reload()`)
     await until(`!window.__beforeReload && ${log}?.textContent.includes('Not sent')`)
     await click('.msgs .btn', 'Try again')
-    await until(`!${log}.textContent.includes('Not sent') && ${mine('refused once')} === 1`)
+    await until(`!${log}.textContent.includes('Not sent') && !${log}.textContent.includes('Sending…') && ${mine('refused once')} === 1`)
+    for (let w = 0; w < 8000 && h.fake.keys.length < 2; w += 20) await Bun.sleep(20)
     expect(h.fake.keys).toEqual([h.fake.keys[0]!, h.fake.keys[0]!])
     expect(await js(`document.activeElement === ${log}`)).toBe(true)
   }, 20_000)
@@ -243,5 +244,17 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await js(`document.querySelector('[aria-label="Show details for maple"]').click()`)
     await until(`!!document.querySelector('.peek')`)
     expect(await js(`!!document.querySelector('.peek input')`)).toBe(false)
+  }, 20_000)
+
+  // Guards: two forks from two presses, a press that shows nothing while the fork is made, and the new chat not opening.
+  test('forks from a message once, says so while it runs, and opens the new chat', async () => {
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    const button = `document.querySelector('.msgs .forkhere')`
+    await js(`${button}.click()`)
+    await until(`${button}?.textContent === 'Forking…' && ${button}.disabled`)
+    await js(`${button}.click()`)
+    await until(`location.hash === '#/s/web-pixel'`)
+    expect(h.fake.forks).toHaveLength(1)
   }, 20_000)
 })
