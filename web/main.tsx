@@ -12,6 +12,7 @@ import { Refused, Unreachable } from './call.js'
 import { Cards } from './cards.js'
 import { Merges } from './merge.js'
 import { ChatView } from './chat.js'
+import { chatRefs } from './chatrefs.js'
 import { Held, UNDO_MS } from './held.js'
 import { Decisions } from './decisions.js'
 import { useDrawer } from './drawer.js'
@@ -505,7 +506,7 @@ function App({ hydra, shown, route, show, device: { slim, setSlim, panel, setPan
           // Not while the page may be behind: a command to an ended session would bring it back.
           command={owner && !lost && fresh && !crashed.has(owner) && thread !== main && chats[thread]?.loaded && !chats[thread].ended ? text => { setOver(undefined); send(thread, text, { command: true }) } : undefined} />
         <div class={width ? 'cols sized' : 'cols'} style={{ '--_work': `${width}px` }}>
-          <ChatView key={thread} solo={!panelOpen} covered={drawer.open || (panelOpen && covers)} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread && !lost} reload={() => loadChat(thread)}
+          <ChatView key={thread} refs={chatRefs(cur?.s, new Map(all.flatMap(r => threadOf(r.s.sessionId) ? [[r.s.name, hydra.hash(`/s/${encodeURIComponent(threadOf(r.s.sessionId)!)}`)]] : [])))} solo={!panelOpen} covered={drawer.open || (panelOpen && covers)} name={name} thread={thread} chat={chats[thread]} outbox={outbox} failed={unread === thread && !lost} reload={() => loadChat(thread)}
             question={<>
               <div class="tapped"><Held thread={thread} outbox={outbox} undo={dismiss} chat /></div>
               {(questions.length > 0 || data?.cards?.[thread]) && <Question key={questions.join('\n')} asks={questions} stuck={here.some(w => w.mark === 'stuck')} fix={here.filter(w => w.id === 'main').map(restart)[0]}>
