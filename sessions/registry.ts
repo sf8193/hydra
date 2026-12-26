@@ -258,7 +258,7 @@ export type ThreadMetadata = {
   totalMessages: number
   sessionHistory: ThreadSessionEntry[]
   forkedFrom?: { thread: string; /** When the turn it was cut after ended. */ at: string }
-  endedProgress?: EndedProgress; links?: KeptLinks; holds?: Hold[]  // endedProgress: last work for next-session diff; links: its ended sessions' links; holds: active thread holds (shared/holds.ts)
+  endedProgress?: EndedProgress; links?: KeptLinks; holds?: Hold[]; plan?: import('../shared/plan.js').Plan  // endedProgress: last work for next-session diff; links: its ended sessions' links; holds: active thread holds (shared/holds.ts)
   listenOverride?: boolean
   /** Non-operators the operator has acknowledged in this thread: their messages reach the session here and nowhere else. */
   allowedSenders?: string[]
@@ -715,14 +715,14 @@ export class ThreadRegistry {
         threadUrl: opts.threadUrl,
         topic: opts.topic,
         respawnCount: opts.respawnCount,
-        createdAt: now, lastActive: now, lastHeard: now,
-        totalMessages: 0,
+        createdAt: now, lastActive: now, lastHeard: now, totalMessages: 0,
         sessionHistory: [],
         parentChannelId: opts.parentChannelId,
         ...(opts.hydraMade && { hydraMade: true }),
       }
       this.threads.set(threadId, thread)
     } else {
+      if (!opts.continuesThread) delete thread.plan  // another's work: the checklist is not its
       thread.lastActive = now
       thread.threadUrl = opts.threadUrl || thread.threadUrl
       if (opts.anchorChannelId) thread.anchorChannelId = opts.anchorChannelId

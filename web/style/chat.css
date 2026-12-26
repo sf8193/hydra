@@ -95,6 +95,11 @@
 .chat{--_left:max(0px,calc((100% - 756px)*.45));--_right:max(0px,calc((100% - 756px)*.55))}
 .app .dock{padding-left:var(--_left);padding-right:var(--_right)}
 .app .msgs{padding-left:calc(var(--_left) + 28px);padding-right:calc(var(--_right) + 28px)}
+/* With no panel the chat takes the whole width, so it scrolls from the window's edge, and holds a column in the middle. A scrollbar that
+   takes room (--_sb) comes out of the column and the right side, so the words stay centred. */
+.chat.solo{--_left:max(0px,calc((100% - 756px + var(--_sb,0px))/2));--_right:max(0px,calc((100% - 756px - var(--_sb,0px))/2))}
+/* The floating box stops at the column, so the wheel over the empty sides reaches the messages. */
+.app .chat.solo>.dock{margin:0 var(--_right) 0 var(--_left);padding:0}
 }
 .finder{background:color-mix(in oklab,var(--surface-raised) calc(100% - var(--glass)/2),transparent);-webkit-backdrop-filter:blur(var(--glass-blur));backdrop-filter:blur(var(--glass-blur))}
 /* `/` and `@`, while writing with a finger. Quiet, and as easy to hit as the buttons beside them. */
