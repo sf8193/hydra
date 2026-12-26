@@ -41,7 +41,7 @@ function Message({ thread, e, toggled }: { thread: string; e: Entry; toggled: ()
     {e.text && <Text text={e.text} />}
     <Files thread={thread} message={e} />
     {e.edited && <div class="mute sm">edited</div>}
-    {e.text && <Copy text={e.text} />}
+    {who !== 'operator' && e.text && <Copy text={e.text} />}
   </div>
 }
 
@@ -137,7 +137,6 @@ export function ChatView({ solo, covered, name, thread, chat, outbox, failed, re
             {wordsFor(o)} <button class="btn" onClick={() => { (o.command ? dismiss : retry)(o); focus() }}>{o.command ? 'Dismiss' : 'Try again'}</button>
           </div>
           : <div class="mute sm">{wordsFor(o)}{o.state === 'waiting' && o.error && <> <button class="btn" onClick={() => { dismiss(o); focus() }}>Cancel</button></>}</div>}
-        {o.text && <Copy text={o.text} />}
       </div>)}
       {waits && <div class="m mute waits" role="status"><i class="live" data-s="working" />{name} is on it</div>}
     </div>
