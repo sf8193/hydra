@@ -10,20 +10,13 @@ import { STATE_DIR } from '../../infra/config.js'
 import { handoffSpawnOpts, killSession } from '../../app/session-lifecycle.js'
 import { adoptWorktree, formatWorktrees, worktreeRows } from '../../app/session-worktrees.js'
 import { registry, type AdoptedWorktree, type SessionInfo } from '../../sessions/registry.js'
-import { fixtureRoot, git, gitCommit, gitInit } from './git-fixture.js'
+import { copyRepoWithOrigin, fixtureRoot, git, gitCommit } from './git-fixture.js'
 
 const { path: root, cleanup } = fixtureRoot('adopted-wt')
 afterAll(cleanup)
 
 function repoWithOrigin(): string {
-  const base = mkdtempSync(join(root, 'r-'))
-  const remote = join(base, 'remote.git'), repo = join(base, 'repo')
-  gitInit(remote, '--bare')
-  gitInit(repo, '-b', 'main')
-  gitCommit(repo, 'init', '--allow-empty')
-  git(repo, 'remote', 'add', 'origin', remote)
-  git(repo, 'push', '-q', '-u', 'origin', 'main')
-  return repo
+  return copyRepoWithOrigin(mkdtempSync(join(root, 'r-')))
 }
 
 // What a session does itself, plain git, then the mod reports it.

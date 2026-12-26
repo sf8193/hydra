@@ -9,19 +9,13 @@ import * as worktreeManager from '../../infra/worktree-manager.js'
 import { scratchSessionIds, splitOwnFromHistory, killSession } from '../../app/session-lifecycle.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import { threadRegistry } from '../../sessions/registry.js'
-import { fixtureRoot, git, gitCommit, gitInit } from './git-fixture.js'
+import { copyRepoWithOrigin, fixtureRoot, git, gitCommit, gitInit } from './git-fixture.js'
 
 const { path: root, cleanup } = fixtureRoot('scratch-wt')
 afterAll(cleanup)
 
 function repoWithOrigin(base: string, name: string): string {
-  const remote = join(base, `${name}-remote.git`), repo = join(base, name)
-  gitInit(remote, '--bare')
-  gitInit(repo, '-b', 'main')
-  gitCommit(repo, 'init', '--allow-empty')
-  git(repo, 'remote', 'add', 'origin', remote)
-  git(repo, 'push', '-q', '-u', 'origin', 'main')
-  return repo
+  return copyRepoWithOrigin(base, name, `${name}-remote.git`)
 }
 
 const repoWithRemote = (): string => repoWithOrigin(mkdtempSync(join(root, 'rwr-')), 'repo')
