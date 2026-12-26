@@ -27,7 +27,7 @@ export function agyState(sessionId: string): AgyState | null {
     const said = JSON.parse(readFileSync(file, 'utf8')) as AgyState, saidAt = statSync(file).mtimeMs
     if (said.live === 'idle') return { ...said, endedAt: saidAt }
     const at = interruptedAt(said.transcriptPath, saidAt)
-    return at === undefined ? said : { ...said, live: 'idle', endedAt: at }
+    return at === undefined ? said : { ...said, live: 'idle', endedAt: at, backgroundWork: taskRunning(tailSteps(said.transcriptPath)) }
   } catch { return null }
 }
 
@@ -36,6 +36,17 @@ function interruptedAt(path: string, saidAt: number): number | undefined {
   if (tailSteps(path).at(-1)?.status !== 'CANCELED') return undefined
   const at = statSync(path).mtimeMs
   return at > saidAt ? at : undefined   // an older one: the model has been called again since, so the turn goes on
+}
+
+/**
+ * Is a command agy moved to the background still unannounced? Only a stop says so, and Escape brings none. The step that started it stays RUNNING
+ * for good; its end comes as a SYSTEM_MESSAGE from the task. A task started further back than the tail is not seen.
+ */
+function taskRunning(steps: Step[]): boolean {
+  return steps.some((s, i) => {
+    const task = s.status === 'RUNNING' && /background task with task id: \S*?(task-\d+)/.exec(s.content ?? '')?.[1]
+    return !!task && !steps.slice(i + 1).some(later => later.type === 'SYSTEM_MESSAGE' && new RegExp(`/${task}(?!\\d)`).test(later.content ?? ''))
+  })
 }
 
 // Only the tail is read (a cut first line, or one agy is still writing, is skipped). The hook names agy's full transcript, where a tool's whole output is a line:

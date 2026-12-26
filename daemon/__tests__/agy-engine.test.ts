@@ -339,6 +339,12 @@ test('a turn Escape ended reads as idle from agy\'s transcript, and is no answer
   hookSaid(60_000)
   steps(canceled, { type: 'USER_INPUT', created_at: '2026-11-21T04:56:00Z' })
   expect(engine.turn(t, 0).live).toBe('working')
+  // A command still running in the background keeps the interrupted session busy; its own message ends that.
+  const started = { type: 'GENERIC', status: 'RUNNING', content: 'Tool is running as a background task with task id: c/task-4\nTask Description: tests' }
+  steps(started, canceled)
+  expect(engine.turn(t, 0)).toMatchObject({ live: 'idle', backgroundWork: true })
+  steps(started, { type: 'SYSTEM_MESSAGE', content: 'sender=c/task-4 finished' }, canceled)
+  expect(engine.turn(t, 0).backgroundWork).toBeUndefined()
 })
 
 test('a resume continues the dead session\'s conversation, found in the dead session\'s record', async () => {
