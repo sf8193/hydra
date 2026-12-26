@@ -252,7 +252,7 @@ export async function boot(): Promise<void> {
       const remoteAsked = process.env.HYDRA_WEB_REMOTE_PORT || String(DEFAULT_WEB_REMOTE_PORT)
       if (!/^\d+$/.test(remoteAsked)) throw new Error('HYDRA_WEB_REMOTE_PORT is not a port number')
       const login = () => currentHydraConfig().tailscaleLogin
-      webServer = startWebServer(gateway.page, Number(asked), await buildPage(), liveDeps, login() ? { port: Number(remoteAsked), login, machine: machineName } : undefined)
+      webServer = startWebServer(gateway.page, Number(asked), await buildPage(), liveDeps, login() ? { port: Number(remoteAsked), login, devices: () => currentHydraConfig().tailscaleDevices ?? [], machine: machineName } : undefined)
       // Said, not waited on: Tailscale can be slow at boot.
       void servedPorts().then(ports => { for (const line of ports ? exposed(ports, Number(asked), Number(remoteAsked)) : []) process.stderr.write(`daemon: WARNING: ${line}\n`) })
     } catch (err) {

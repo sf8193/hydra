@@ -22,7 +22,7 @@ import { registry } from '../sessions/registry.js'
 import { withTargetLock } from '../sessions/specialists.js'
 import { on } from '../infra/event-bus.js'
 import { fixSession, runHomeSpawnAction } from './home-actions.js'
-import { nowDate } from '../shared/clock.js'
+import { nowDate, nowMs } from '../shared/clock.js'
 import { chatOf } from './web-chat.js'
 import { ICON, MANIFEST } from '../web/build.js'
 import { panelOf, screenOf } from './web-panel.js'
@@ -89,7 +89,7 @@ export const liveDeps = {
 const refuse = (status: number, error: string): Response => Response.json({ error }, { status })
 
 /** The second door, where every request is from another device: who may pass, and what this machine is called. */
-export type RemoteDoor = { port: number; login: () => string | undefined; machine: () => Promise<string | undefined> }
+export type RemoteDoor = { port: number; login: () => string | undefined; devices: () => readonly string[]; machine: () => Promise<string | undefined> }
 
 /**
  * Why the door a request came in by does not take it, or undefined. The door decides what a request is, never what it says of itself:
@@ -103,9 +103,21 @@ async function notHere(req: Request, remote: RemoteDoor | undefined): Promise<st
   const machine = await remote.machine()
   if (!machine) return 'tailscale has not said what this machine is called'
   if (name !== machine) return wrong
-  // Serve sets this itself, dropping one a client sent; a tagged device gets none.
+  // Serve sets both itself, replacing what a client sent; a tagged device gets no login.
   const login = remote.login()?.toLowerCase()
-  return login && req.headers.get('tailscale-user-login')?.toLowerCase() === login ? undefined : 'this hydra is not yours'
+  if (!login || req.headers.get('tailscale-user-login')?.toLowerCase() !== login) return 'this hydra is not yours'
+  // A second address in the header matches no listed one.
+  return remote.devices().includes(req.headers.get('x-forwarded-for') ?? '') ? undefined : 'this device is not on the list'
+}
+
+/** A line for a refused device, at most once a minute each: it retries by itself, and a stranger can ask without end. */
+const REFUSAL_EVERY_MS = 60_000
+const refusedAt = new Map<string, number>()
+function noteRefusal(from: string, why: string): void {
+  if (nowMs() - (refusedAt.get(from) ?? -Infinity) < REFUSAL_EVERY_MS) return
+  if (refusedAt.size > 100) refusedAt.clear()   // only something on this Mac can make up addresses
+  refusedAt.set(from, nowMs())
+  process.stderr.write(`daemon: web: refused ${from.slice(0, 80)}: ${why.slice(0, 200)}\n`)
 }
 
 /** Why a request is another website's doing, or undefined. No Origin (curl, an agent) is not a browser's cross-site write. */
@@ -175,6 +187,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     const route = `${req.method} ${new URL(req.url).pathname}`
     // First, so the page, a read, a write and the event stream all pass it.
     const stranger = await notHere(req, door)
+    if (stranger && door) noteRefusal(req.headers.get('x-forwarded-for') || 'an unnamed device', stranger)
     if (stranger && door && route === 'GET /') return new Response('<!doctype html><meta name="viewport" content="width=device-width"><p>This hydra isn\'t yours.</p>', { status: 403, headers: { 'content-type': 'text/html; charset=utf-8' } })
     const why = stranger ?? crossSite(req)
     if (why) return refuse(403, why)

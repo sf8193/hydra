@@ -15,11 +15,18 @@ async function ask(...args: string[]): Promise<unknown> {
   } catch { return undefined }
 }
 
-/** This machine's name on the network (lower case) and whether the network gives it HTTPS; undefined when Tailscale does not say. */
-export async function tailscaleSelf(): Promise<{ name: string; https: boolean } | undefined> {
-  const status = await ask('status', '--json') as { Self?: { DNSName?: string }; CertDomains?: string[] } | undefined
+/** A device of the network and who is signed in on it. */
+export type Device = { name: string; os: string; addresses: string[]; login: string }
+type Node = { HostName?: string; OS?: string; TailscaleIPs?: string[]; UserID?: number }
+type Status = { Self?: Node & { DNSName?: string }; Peer?: Record<string, Node>; User?: Record<string, { LoginName?: string }>; CertDomains?: string[] }
+
+/** This machine's name on the network (lower case), whether it gives it HTTPS, and its devices; undefined when Tailscale does not say. */
+export async function tailscaleSelf(): Promise<{ name: string; https: boolean; devices: Device[] } | undefined> {
+  const status = await ask('status', '--json') as Status | undefined
   const name = status?.Self?.DNSName?.replace(/\.$/, '').toLowerCase()
-  return name ? { name, https: !!status?.CertDomains?.length } : undefined
+  if (!status || !name) return undefined
+  const devices = [status.Self!, ...Object.values(status.Peer ?? {})].map(n => ({ name: n.HostName ?? '?', os: n.OS ?? '?', addresses: n.TailscaleIPs ?? [], login: status.User?.[String(n.UserID)]?.LoginName ?? '' }))
+  return { name, https: !!status.CertDomains?.length, devices }
 }
 
 /** The local ports Serve forwards to, and those among them the public internet reaches (Funnel); undefined when it does not say. */

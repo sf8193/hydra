@@ -1,19 +1,19 @@
 // The web server's two doors: this Mac's, and the one Tailscale Serve forwards to, where every request is from another device.
-import { afterEach, expect, test } from 'bun:test'
-import { webPhone } from '../../cli/web-phone.js'
+import { afterEach, expect, spyOn, test } from 'bun:test'
 import { liveDeps, startWebServer } from '../../app/web-server.js'
 import { WebGateway } from '../../gateways/web.js'
 import { exposed, portsOf } from '../../infra/tailscale.js'
 import './arm-gate.js'
 
 const NAME = 'mac.tail1.ts.net', LOGIN = 'sam@example.com'
-const theirs = { host: NAME, 'tailscale-user-login': LOGIN }
+const PHONE = '100.64.0.7'
+const theirs = { host: NAME, 'tailscale-user-login': LOGIN, 'x-forwarded-for': PHONE }
 const stops: (() => void)[] = []
 afterEach(() => { for (const stop of stops.splice(0)) stop() })
 
-function serve(machine: () => Promise<string | undefined> = async () => NAME) {
+function serve(machine: () => Promise<string | undefined> = async () => NAME, listed: string[] = [PHONE]) {
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
-  const server = startWebServer(web.page, 0, '<p>app</p>', { ...liveDeps, takes: () => true, isThreadId: () => true, spawn: async () => ({ threadId: 't' }) }, { port: 0, login: () => LOGIN, machine })
+  const server = startWebServer(web.page, 0, '<p>app</p>', { ...liveDeps, takes: () => true, isThreadId: () => true, spawn: async () => ({ threadId: 't' }) }, { port: 0, login: () => LOGIN, devices: () => listed, machine })
   stops.push(server.stop)
   const ask = async (door: 'local' | 'remote', path: string, headers: Record<string, string>, write = false) => {
     const res = await fetch(`http://127.0.0.1:${door === 'local' ? server.port : server.remotePort}${path}`, { headers: { ...(write && { 'content-type': 'application/json' }), ...headers }, ...(write && { method: 'POST', body: JSON.stringify({ key: 'k', topic: 'go' }) }) })
@@ -32,12 +32,30 @@ test('the remote door passes only this machine\'s name with the operator\'s logi
   const { all, ask } = serve()
   expect(await all('remote', theirs)).toEqual([200, 200, 200, 200])
   expect(await all('remote', { ...theirs, 'tailscale-user-login': 'other@example.com' })).toEqual([403, 403, 403, 403])
-  expect(await all('remote', { host: NAME })).toEqual([403, 403, 403, 403])
+  expect(await all('remote', { host: NAME, 'x-forwarded-for': PHONE })).toEqual([403, 403, 403, 403])
   expect(await all('remote', { ...theirs, host: 'box.tail1.ts.net' })).toEqual([403, 403, 403, 403])
   // A forged Host: localhost is no way in, the right login included.
   expect(await all('remote', { ...theirs, host: 'localhost' })).toEqual([403, 403, 403, 403])
   expect(await ask('remote', '/api/sessions', { ...theirs, origin: 'https://evil.example' }, true)).toBe(403)
   expect(await ask('remote', '/api/sessions', { ...theirs, origin: `https://${NAME}` }, true)).toBe(200)
+})
+
+// Guards: another of the operator's own devices, or a request naming no one address, getting in.
+test('the remote door passes a listed device only: one address, on the list', async () => {
+  const { all } = serve()
+  for (const from of ['100.64.0.8', `${PHONE}, 100.64.0.8`, `100.64.0.8, ${PHONE}`, '']) expect(await all('remote', { ...theirs, 'x-forwarded-for': from })).toEqual([403, 403, 403, 403])
+  expect(await serve(undefined, []).all('remote', theirs)).toEqual([403, 403, 403, 403])
+})
+
+// Guards: a refused device filling the log, or leaving no trace of who it was.
+test('a refused device is logged with its address and why, once a minute', async () => {
+  const { ask } = serve()
+  const written = spyOn(process.stderr, 'write').mockImplementation(() => true)
+  try {
+    const from = { ...theirs, 'x-forwarded-for': '100.64.0.99' }
+    for (let i = 0; i < 3; i++) await ask('remote', '/api/ended', from)
+    expect(written.mock.calls.map(c => String(c[0])).filter(l => l.includes('refused'))).toEqual(['daemon: web: refused 100.64.0.99: this device is not on the list\n'])
+  } finally { written.mockRestore() }
 })
 
 // Guards: this Mac's door taking a network name, which asks it for no login.

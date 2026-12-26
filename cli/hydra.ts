@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import { spawnSync } from 'child_process'
-import { webLogin, webPhone } from './web-phone.js'
+import { webAllowed, webPhone } from './web-phone.js'
 import { randomUUID } from 'crypto'
 import { join, resolve } from 'path'
 import { resolveConfig, resolveSocket, discoverSockets, pickSocket, sendRequest, printResponse, SPAWNING_REQUEST_TIMEOUT_MS } from './helpers.js'
@@ -732,7 +732,7 @@ async function main(): Promise<void> {
 
     case 'web': {
       if (filtered[1] !== 'phone') { console.error('usage: hydra web phone'); process.exit(64) }
-      process.exit(await webPhone(webLogin(resolveConfig('web', stateDirOpt))) ? 0 : 1)
+      process.exit(await webPhone(webAllowed(resolveConfig('web', stateDirOpt))) ? 0 : 1)
     }
 
     case 'route': {
