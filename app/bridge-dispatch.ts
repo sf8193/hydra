@@ -1,3 +1,4 @@
+import { engineProfile } from '../shared/engines/index.js'
 import { recordTicket } from '../infra/linear-tickets.js'
 import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { existsSync } from 'fs'
@@ -675,7 +676,13 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       }
 
       case 'report_github_post': return { content: [{ type: 'text', text: reportGithubPost(callerSessionId ?? 'main', call.args.since, call.args) }] }
-      case 'report_linear_ticket': return { content: [{ type: 'text', text: recordTicket(callerSessionId && callerSessionId !== 'main' ? registry.get(callerSessionId)?.threadId ?? callerSessionId : DEFAULT_SESSION_CHANNEL, call.args) }] }
+      case 'report_linear_ticket': {
+        const info = registry.get(callerSessionId ?? 'main')
+        // Only the mod can tell Linear's words from the model's, so an engine without it reports nothing.
+        const thread = (callerSessionId ?? 'main') === 'main' ? DEFAULT_SESSION_CHANNEL : info && engineProfile(info.engine).runsHydraMod ? info.threadId : undefined
+        if (!thread) throw new Error('report_linear_ticket: only a session running hydra\'s mod reports tickets')
+        return { content: [{ type: 'text', text: recordTicket(thread, call.args) }] }
+      }
       case 'adopt_worktree': return { content: [{ type: 'text', text: await adoptWorktree(callerSessionId, call.args.path) }] }
       case 'unwatch_pr': return { content: [{ type: 'text', text: unwatchPr(call.args.pr_url, callerSessionId) }] }
 

@@ -2,6 +2,7 @@
 
 import { readFileSync } from 'fs'
 import { join } from 'path'
+import { linearIssue } from './artifacts.js'
 import { atomicWriteFileSync } from './atomic-write.js'
 import { STATE_DIR } from './config.js'
 import { nowMs } from '../shared/clock.js'
@@ -29,10 +30,10 @@ export const ticketsOf = (thread: string): Ticket[] => load()[thread] ?? []
 
 /** One lookup as reported from inside a session: nothing is kept unless the link is a Linear issue's and there is a title. */
 export function recordTicket(thread: string, said: { url: string; title: string; status?: string }): string {
-  const url = /^https:\/\/linear\.app\/[\w-]+\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(?:\/[^\s"<>]*)?$/.exec(said.url)
+  const issue = said.url.startsWith('https://') && said.url.length <= 500 && !/[\s"<>]/.test(said.url) ? linearIssue(said.url) : null
   const title = said.title.trim().slice(0, 200)
-  if (!url || !title) throw new Error('report_linear_ticket: needs a Linear issue link and its title')
-  const key = url[1]!.toUpperCase()
+  if (!issue || !title) throw new Error('report_linear_ticket: needs a Linear issue link and its title')
+  const { key } = issue
   const status = said.status?.trim().slice(0, 40)
   const at = nowMs()
   const all = Object.fromEntries(Object.entries(load()).filter(([, t]) => at - t[0]!.at < DROP_MS))

@@ -732,9 +732,18 @@ export async function replyInConversation(callerSessionId: string | undefined, c
   const stillMine = () => stillBound(c.channel, c.threadTs, bound) && (!nested || stillBound(nested.channel, nested.threadTs, nestedBound))
   // Through the app that heard the conversation, and no other. A thread opened under a message is bound to the replier as its first part lands,
   // so the person's answer in it comes back to the session that asked, not to whoever the rules name for that place.
-  const opening = (): string | undefined => opened ? bindOpenedThread(h, me!, c.channel, opened, app, `reply in the thread of message ${opened}`, 'tool') : undefined
+  const said = { who: caller?.tmuxName ?? 'main', text }
+  const opening = (): string | undefined => {
+    if (!opened) return undefined
+    const unbound = bindOpenedThread(h, me!, c.channel, opened, app, `reply in the thread of message ${opened}`, 'tool')
+    getConversationTable().touch(c.channel, opened, app, said)
+    return unbound
+  }
   const afterPost = () => {
-    getConversationTable().touch(c.channel, c.threadTs, app, { who: caller?.tmuxName ?? 'main', text }); onPosted?.()
+    // The words are noted on the thread they went into, which under a DM's message is not `c`.
+    const inThread = c.threadTs === TOP_LEVEL && thread !== undefined
+    getConversationTable().touch(c.channel, c.threadTs, app, inThread ? undefined : said); onPosted?.()
+    if (nested) getConversationTable().touch(c.channel, nested.threadTs, app, said)
     // 📤 in the replier's own thread, where 📨 is shown: a conversation bound to a plain session's own thread (a specialist's conversation gets neither).
     const own = plain && bound && isSessionThread(bound) && caller ? routeThreadId(caller) : undefined
     const link = slackConversationLink(id)
@@ -956,7 +965,8 @@ export function talksOf(session: Parameters<typeof boundAs>[0]) {
   const h = hydraConfig()
   const me = session ? boundAs(session) : MAIN
   return getConversationTable().list()
-    .flatMap(e => e.talk && e.specialist && currentId(h, e.specialist) === me ? [{ ...e.talk, place: placeName(offlineView(appOfEntry(e)), e.channel), url: slackConversationLink(conversationId(e)) }] : [])
+    // Whose it may answer, as reply reads it: a conversation's own session sees no sibling's.
+    .flatMap(e => e.talk && e.specialist && mayAnswerConversation(h, session as SessionInfo | undefined, me, currentId(h, e.specialist), conversationId(e)) ? [{ ...e.talk, place: placeName(offlineView(appOfEntry(e)), e.channel), url: slackConversationLink(conversationId(e)) }] : [])
     .sort((a, b) => b.at - a.at).slice(0, 10)
 }
 
