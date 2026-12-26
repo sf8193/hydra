@@ -65,7 +65,7 @@ It adds Claude's chat plugin, a `hydra` command in `~/.local/bin`, and a watchdo
 
 If your `~/.zshrc` or `~/.bashrc` exports either of those, remove the export: it would win again later. Then open a new terminal. If `hydra` is still not found, add `~/.local/bin` to your `PATH`.
 
-**6. Open <http://localhost:7433>**, type `hello` in the main chat and wait for the answer. After an install or a crash the main session can start up to two minutes after the page. To start a session, type `spawn: <what to do>`. `hydra --daemon web list` names the sessions. To watch one in a terminal: `tmux attach -t <name>` (`web-byte` is the main one).
+**6. Open <http://localhost:7433>**, type `hello` in the main chat and wait for the answer. If the main session alone dies, the watchdog brings it back within two minutes. To start a session, type `spawn: <what to do>`. `hydra --daemon web list` names the sessions. To watch one in a terminal: `tmux attach -t <name>` (`web-byte` is the main one).
 
 ### If a Discord or Slack hydra already runs here
 

@@ -39,6 +39,10 @@ import { GATEWAY_PLATFORMS } from '../shared/gateways/index.js'
 // Start byte (replaces start-byte.sh)
 // ---------------------------------------------------------------------------
 
+/** Starts main if it is missing, one caller at a time. Wait for the daemon's socket first: without it startByte exits and leaves the lock. */
+const startMain = (cfg: HydraConfig, before = () => {}): Promise<void> =>
+  startOnce(join(cfg.stateDir, 'main-start.lock'), () => tmuxExists(cfg.byteTmux), () => { before(); return startByte(cfg) })
+
 export async function startByte(cfg: HydraConfig): Promise<void> {
   if (!existsSync(cfg.sockPath) || !statSync(cfg.sockPath).isSocket()) {
     console.error(`error: daemon socket not found at ${cfg.sockPath}`)
@@ -208,7 +212,7 @@ export async function lifecycleUp(platform: string): Promise<void> {
   }
 
   console.log(`starting ${platform} byte...`)
-  await startByte(cfg)
+  await startMain(cfg)
 
   setWatchdog(platform, 'start')
 
@@ -412,12 +416,11 @@ export async function lifecycleWatchdog(platform: string): Promise<void> {
     restart: r => restartDaemonForWatchdog(cfg, { reason: r, now, beatAt }),
   })
 
-  // Not while the daemon is restarted or held back from a restart: its socket isn't there. The next tick (120 s) revives the byte.
-  if (!restarted && byteRevivalAllowed(verdict) && !tmuxExists(cfg.byteTmux) && tmuxExists(cfg.daemonTmux)) {
-    await startOnce(join(cfg.stateDir, 'main-start.lock'), () => tmuxExists(cfg.byteTmux), async () => {
-      appendLog(cfg.watchdogLog, `Bot session '${cfg.byteTmux}' missing (daemon alive), reviving`)
-      await startByte(cfg)
-    })
+  // Not when the daemon was due a restart and didn't get one. One that is starting is waited for, so that after a fresh install or a
+  // reboot main starts with it, not a tick (120 s) later.
+  if ((restarted || byteRevivalAllowed(verdict)) && !tmuxExists(cfg.byteTmux) && tmuxExists(cfg.daemonTmux)) {
+    if (await waitForSocket(cfg.sockPath, cfg.socketTimeout, true)) await startMain(cfg, () => appendLog(cfg.watchdogLog, `Bot session '${cfg.byteTmux}' missing (daemon alive), reviving`))
+    else appendLog(cfg.watchdogLog, `Bot session '${cfg.byteTmux}' missing, not started: the daemon's socket did not appear`)
   }
 
   if (!tmuxExists(cfg.transcribeTmux)) {

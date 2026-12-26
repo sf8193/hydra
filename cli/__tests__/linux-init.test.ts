@@ -159,6 +159,54 @@ test('install adds the hydra command to .zshrc once, when the shell PATH lacks i
   expect(readFileSync(join(home, '.zshrc'), 'utf8').match(/\.local\/bin/g)).toHaveLength(1)
 })
 
+/** One watchdog tick over a tmux that only remembers its sessions. */
+function tick(env: Record<string, string> = {}) {
+  const state = join(home, '.hydra-web')
+  const config = join(home, '.claude')
+  const plugin = join(bridgePluginCache(config), '0.0.6')
+  const bin = join(home, 'bin')
+  for (const d of [state, plugin, bin]) mkdirSync(d, { recursive: true })
+  // Starting the daemon's session makes the socket, as the daemon would.
+  writeFileSync(join(bin, 'tmux'), `#!/bin/sh
+case "$1" in
+  has-session) for a; do n=$a; done; test -e "${home}/session-\${n#=}" ;;
+  new-session) case "$*" in
+    *"-s web-daemon"*) : > "${home}/session-web-daemon"; (cd "${state}"; sleep 1; python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind("daemon.sock")') >/dev/null 2>&1 & ;;
+    *"-s web-byte"*) : > "${home}/session-web-byte" ;;
+  esac ;;
+esac
+`, { mode: 0o755 })
+  const script = `
+    import { lifecycleWatchdog } from ${JSON.stringify(join(import.meta.dir, '../lifecycle.ts'))}
+    await lifecycleWatchdog('web')`
+  // Every folder resolveConfig would add is already here, so none goes ahead of the stub tmux.
+  const PATH = [bin, ...['.npm-global/bin', '.asdf/shims', '.local/bin', '.bun/bin'].map(d => join(home, d)), '/opt/homebrew/bin', '/usr/local/bin', dirname(process.execPath), '/usr/bin', '/bin'].join(':')
+  const r = Bun.spawnSync([process.execPath, '-e', script], { env: { HOME: home, PATH, CLAUDE_CONFIG_DIR: config, TMUX_TMPDIR: home, HYDRA_NO_LAUNCHD: '1', HYDRA_TRANSCRIBE_ENABLED: '0', ...env }, cwd: home })
+  expect(r.exitCode, r.stderr.toString()).toBe(0)
+  return { main: existsSync(join(home, 'session-web-byte')), lock: existsSync(join(state, 'main-start.lock')) }
+}
+
+// Guards: main starting a tick (120 s) after the daemon, so a fresh install or a reboot answers nothing for two minutes.
+test('the tick that starts a missing daemon starts main too', () => {
+  expect(tick()).toEqual({ main: true, lock: false })
+}, 30_000)
+
+// Guards: a main that died alone staying down, since only a tick that restarts the daemon would start it.
+test('a tick over a healthy daemon starts a missing main', () => {
+  const state = join(home, '.hydra-web')
+  mkdirSync(state, { recursive: true })
+  writeFileSync(join(home, 'session-web-daemon'), '')
+  writeFileSync(join(state, 'daemon.alive'), String(Date.now()))
+  Bun.spawnSync(['python3', '-c', 'import socket; socket.socket(socket.AF_UNIX).bind("daemon.sock")'], { cwd: state })
+  expect(tick()).toEqual({ main: true, lock: false })
+}, 30_000)
+
+// Guards: `hydra up` waiting a minute on the lock of a tick that found the daemon still starting, and gave up on main.
+test('a tick over a daemon with no socket yet leaves no lock', () => {
+  writeFileSync(join(home, 'session-web-daemon'), '')
+  expect(tick({ HYDRA_SOCKET_TIMEOUT: '1000' })).toEqual({ main: false, lock: false })
+}, 30_000)
+
 test.skipIf(process.platform !== 'linux')('install resumes saved Slack setup without a user manager or a macOS LaunchAgent', () => {
   const cli = join(import.meta.dir, '..', 'hydra.ts')
   const config = join(home, '.claude')
