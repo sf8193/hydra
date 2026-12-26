@@ -41,7 +41,6 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     await new Promise(done => { socket.onopen = done })
     socket.onmessage = ({ data }) => { const m = JSON.parse(data as string); waiting.get(m.id)?.(m.result) }
     // Hold the page's 3 s Undo timers instead of racing real time; clearTimeout cancels them and __flushHeld fires any left.
-    // Shorten the 5 s retry interval to 150 ms (that test only waits for the retry).
     await cdp('Page.enable')
     await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
       const _st = window.setTimeout, _ct = window.clearTimeout;
@@ -89,7 +88,7 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     await until(`window.__heldCount() > 0`)
     await js(`window.__flushHeld()`)
     for (let i = 0; i < 600 && fake.acts.length < 2; i++) await Bun.sleep(15)
-    expect(fake.acts).toEqual([fake.acts[0]!, fake.acts[0]!])
+    expect(fake.acts, `outbox=${await js(`localStorage.getItem('hydra.outbox')`)} hidden=${await js(`document.hidden`)}`).toEqual([fake.acts[0]!, fake.acts[0]!])
   }, 30_000)
   // Guards against a letter typed in the message box, or a second press, answering a question.
   test('a letter answers the card on screen, never while typing', async () => {

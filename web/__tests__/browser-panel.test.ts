@@ -200,7 +200,7 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     await click('.flip')
     await until(`document.querySelector('.flip').ariaLabel === 'Close panel'`)
     await say('Behind the panel')
-    await Bun.sleep(300)
+    await until(`${log}.textContent.includes('Behind the panel')`)
     await click('.flip')
     await until(`${after}?.includes('Behind the panel')`)
     await click('.flip')

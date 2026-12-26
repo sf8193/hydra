@@ -1,7 +1,7 @@
 // One session's screen: its header, its chat with the open question over the box, and the panel beside it or, on a phone, over it.
 
 import type { ComponentChildren } from 'preact'
-import { useEffect, useLayoutEffect, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { QuietRequest } from '../shared/web-api.js'
 import type { Fix } from './act.js'
 import type { Board } from './board.js'
@@ -69,6 +69,19 @@ export function sessionActions(thread: string, live: ReturnType<typeof useLive>,
   return { command, mute: { until: board?.mutedIn(thread), set: (until: number | null | undefined) => hush(until === undefined ? { kind: 'unmute', thread } : { kind: 'mute', thread, until }) } }
 }
 
+/**
+ * The key of what belongs to a chat's session, so that it starts afresh with another one. Whose the chat is, the board says: the first time
+ * it does is no change, or what was drawn while it was out would vanish and come again.
+ */
+function useSessionKey(thread: string, board: Board | undefined): string {
+  const early = useRef<{ thread: string; owner?: { id: string | undefined } } | undefined>(undefined)
+  const owner = board?.ownerOf(thread)
+  if (!board) early.current = { thread }
+  else if (early.current?.thread === thread) early.current.owner ??= { id: owner }
+  const drawn = early.current?.thread === thread ? early.current : undefined
+  return drawn && (!drawn.owner || drawn.owner.id === owner) ? thread : `${thread} ${owner}`
+}
+
 export function Session({ place, thread, live, outbox, send, panel, sessions, known, restart, star, hush, cards, draft, setDraft, open, questions }: {
   /** Whose session, where the page shows another hydra. */
   place: string
@@ -94,7 +107,7 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
   const hydra = useHydra()
   const { data, board, lost } = live, chat = live.chats[thread]
   const main = thread === data?.mainThread
-  const owner = board?.ownerOf(thread), row = board?.rowOf(thread)
+  const owner = board?.ownerOf(thread), row = board?.rowOf(thread), ofSession = useSessionKey(thread, board)
   // Every need Home opens this chat for: the session's own, and any guest's.
   const needs = board?.needsIn(thread) ?? []
   // A session with no row (crashed, ended, or off the board) is still called by its name.
@@ -107,7 +120,7 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
   /** Every session's name and the address of its chat, for the names a message puts in code. */
   const chats = new Map(board?.every.flatMap(r => { const to = board.threadOf(r.s.sessionId); return to ? [[r.s.name, hydra.hash(chatScreen(to))]] : [] }))
   return <div class={panel.open ? 'sess paneled' : 'sess'}>
-    <SessionHeader key={`${thread} ${owner}`} place={place} name={name} emoji={main ? MAIN_EMOJI : row?.s.emoji} title={row?.s.description ?? gone?.description ?? name} cur={row} kin={row ? kinOf(board!, row) : []}
+    <SessionHeader key={ofSession} place={place} name={name} emoji={main ? MAIN_EMOJI : row?.s.emoji} title={row?.s.description ?? gone?.description ?? name} cur={row} kin={row ? kinOf(board!, row) : []}
       star={row && star} others={board?.waiting.filter(w => board.threadOf(w.id) !== thread).length ?? 0} open={open} show={sessions.show} questions={questions} panel={panel}
       mute={mute} command={command} />
     <div class={panel.width ? 'cols sized' : 'cols'} style={{ '--_work': `${panel.width}px` }}>
@@ -121,7 +134,7 @@ export function Session({ place, thread, live, outbox, send, panel, sessions, kn
         </>}
         draft={draft} setDraft={setDraft} send={(text, files) => send(text, { asks: asks.length ? needs.flatMap(w => w.answers) : undefined, files })} retry={outbox.retry} dismiss={outbox.dismiss} />
       {panel.open && !panel.covers && <Divider width={panel.width} setWidth={panel.setWidth} close={panel.toggle} />}
-      {panel.open && <Panel key={`${thread} ${owner}`} phone={panel.covers} thread={thread} name={name} mark={row?.mark} view={panel.view} setView={panel.setView}
+      {panel.open && <Panel key={ofSession} phone={panel.covers} thread={thread} name={name} mark={row?.mark} view={panel.view} setView={panel.setView}
         board={data} kids={row ? board!.kidsOf(row) : []} open={open} handOff={command && (() => command('handoff'))} />}
     </div>
   </div>
