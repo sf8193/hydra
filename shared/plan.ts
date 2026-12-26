@@ -1,5 +1,7 @@
 // A session's checklist of its work, which the web app shows as "3 of 6". The session sends it in its progress; hydra keeps it on the thread.
 
+import { firstChars } from './text.js'
+
 export const PLAN_MAX = 20
 const STEP_MAX = 80
 export const STATES = ['done', 'now', 'left'] as const
@@ -15,7 +17,7 @@ export function readPlan(raw: unknown): { steps: PlanStep[] } | { why: string } 
     const step = typeof item?.step === 'string' ? item.step.trim() : ''
     const state = STATES.find(s => s === item?.state)
     if (!step || !state) return { why: `each plan step has a "step" and a "state": ${STATES.join(', ')}` }
-    steps.push({ step: step.length > STEP_MAX ? `${step.slice(0, STEP_MAX - 1)}…` : step, state })
+    steps.push({ step: step.length > STEP_MAX ? `${firstChars(step, STEP_MAX - 1)}…` : step, state })
   }
   return { steps }
 }

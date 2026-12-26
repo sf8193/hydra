@@ -29,7 +29,7 @@ type Ended = Pick<ChatRecord, 'sessionId' | 'tmuxName' | 'startedAt' | 'endedAt'
 
 /**
  * How an ended record's session ended, in words that follow its name (`ENDED_BY_HYDRA`: in the chat, hydra is named first). "killed by
- * hydra" is never said to a person: hydra started it again in the same chat, or it did not. A new launch that crashed at once is no restart.
+ * hydra" is never said to a person: a session of its name started in the same chat, or none did. A new launch that crashed at once is no restart.
  */
 export function endWords(records: readonly Ended[], ended: Ended & { endedAt: number }): string {
   if (ended.endedAs !== 'killed by hydra') return ended.endedAs ?? 'ended'

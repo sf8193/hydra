@@ -763,7 +763,6 @@ export class ThreadRegistry {
     const entry = this.threads.get(threadId)?.sessionHistory.findLast(h => h.sessionId === sessionId)
     if (!entry) return false
     entry.restartedFresh = true
-    delete this.threads.get(threadId)!.plan   // nothing of the old conversation reaches the fresh one, its checklist included
     this.persist()
     return true
   }
