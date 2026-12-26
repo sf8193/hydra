@@ -1,6 +1,8 @@
 // Guards: a ticket shows only from what Linear answered about one issue, and only with a Linear address (the page links to it).
 import { expect, test } from 'bun:test'
 import { recordTicket, ticketsOf } from '../infra/linear-tickets.js'
+import { noteTalk } from '../connectors/slack/entries.js'
+import type { ConversationEntry } from '../connectors/slack/conversation-types.js'
 import { linearTicket } from '../mod/hooks/watch.js'
 
 const url = 'https://linear.app/acme/issue/ENG-7/fix-the-thing'
@@ -19,4 +21,10 @@ test('a link that is not a Linear issue is refused, and a second lookup replaces
   recordTicket('web-t', { url, title: 'Fix', status: 'Todo' })
   recordTicket('web-t', { url, title: 'Fix', status: 'Done' })
   expect(ticketsOf('web-t').map(t => [t.key, t.status])).toEqual([['ENG-7', 'Done']])
+})
+
+test('a Slack line is kept as words, not markup', () => {
+  const entry = {} as ConversationEntry
+  noteTalk(entry, 'Ada', '<@U1> see <https://a.test|the doc> in <#C1|help> &amp; say if a &lt; b', 0)
+  expect(entry.talk?.text).toBe('see the doc in help & say if a < b')
 })
