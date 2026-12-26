@@ -2,11 +2,10 @@
 // envelope (formatNotification), so who wrote it and in which chat are read exactly. A step names no tool call: each result follows its
 // call's step, one to a call, in order.
 
-import { readFileSync } from 'fs'
 import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
-import { hydraCall, pasted, type ToolInput } from './claude-chat.js'
+import { closed, hydraCall, pasted, wholeLines, type ToolInput } from './claude-chat.js'
 import type { SaidProgress, SessionChat } from './engine-adapter.js'
 
 type Args = Record<string, unknown> & { ServerName?: string; ToolName?: string; Arguments?: Record<string, unknown> }
@@ -88,16 +87,10 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
       }
     }
   }
-  if (latest) out.messages.push(latest)
-  const activity = work.result(latest?.at)
-  if (activity.length) out.activity = activity
-  if (said.length) out.said = said
-  return out
+  return closed({ out, said, work }, latest)
 }
 
-/** Whole lines only: a half-written last line waits for the next read. Null when the file cannot be opened. */
 export function readAgyChat(path: string, conversation: string, chat: string): SessionChat | null {
-  let text: string
-  try { text = readFileSync(path, 'utf8') } catch { return null }
-  return agyChatFrom(text.slice(0, text.lastIndexOf('\n') + 1).split('\n'), conversation, chat)
+  const lines = wholeLines(path)
+  return lines && agyChatFrom(lines, conversation, chat)
 }
