@@ -5,7 +5,7 @@ import type { ChatMessage } from '../shared/chat-entry.js'
 import type { UploadResponse } from '../shared/web-api.js'
 import { MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import { imageType, MAX_FILES } from '../shared/web-files.js'
-import { useDone } from './copy.js'
+import { useFlash } from './copy.js'
 import { useHydra } from './hydra.js'
 import type { Key } from './stored.js'
 
@@ -42,8 +42,9 @@ function Large({ src, name, step, close }: { src: string; name: string; step?: (
     <img draggable={false} src={src} crossOrigin="anonymous" alt={name} />
     <div class="acts">
       {/* Fetched, since a browser ignores `download` on another hydra's address and would only open it. */}
-      <button class="btn" onClick={() => void picture(src).then(blob => save(blob, name), () => {})}>Download</button>
-      {copies && <CopyImage key={src} src={src} />}
+      <Act key={`save ${src}`} label="Download" run={() => picture(src).then(blob => save(blob, name))} />
+      {/* Safari allows a write only straight from the tap, so it gets the promise of the picture. */}
+      {copies && <Act key={`copy ${src}`} label="Copy image" done="Copied" run={() => navigator.clipboard.write([new ClipboardItem({ 'image/png': png(src) })])} />}
       <button class="btn" onClick={shut}>Close</button>
     </div>
     {step && <><button class="btn prev" aria-label="Previous picture" onClick={() => step(-1)}>‹</button><button class="btn next" aria-label="Next picture" onClick={() => step(1)}>›</button></>}
@@ -71,12 +72,10 @@ async function png(src: string): Promise<Blob> {
   return new Promise((done, failed) => canvas.toBlob(b => b ? done(b) : failed(new Error('not drawn')), 'image/png'))
 }
 
-function CopyImage({ src }: { src: string }) {
-  const [done, did] = useDone()
-  // Safari allows a write only straight from the tap, so it gets the promise of the picture.
-  return <button class="btn" onClick={() => void navigator.clipboard.write([new ClipboardItem({ 'image/png': png(src) })]).then(did, () => {})}>
-    <span role="status">{done ? 'Copied' : 'Copy image'}</span>
-  </button>
+/** A button that says for a moment what came of it. */
+function Act({ label, done, run }: { label: string; done?: string; run: () => Promise<unknown> }) {
+  const [said, say] = useFlash<string>()
+  return <button class="btn" onClick={() => void run().then(() => say(done), () => say("Didn't work"))}><span role="status">{said ?? label}</span></button>
 }
 
 export type Held = { key: number; name: string; preview?: string; /** Once hydra has it. */ id?: string; error?: string; /** Sends it once more. Absent where that can't help. */ again?: () => void }

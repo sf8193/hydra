@@ -1174,6 +1174,18 @@ describe.skipIf(!chrome)('the page in a browser', () => {
     expect(await js(`document.querySelectorAll('.held .file').length`)).toBe(0)
   }, 20_000)
 
+  // Guards: a download of a picture that fails saying nothing, as if the tap were lost.
+  test('says when a large picture could not be downloaded', async () => {
+    await fresh('#/s/web-otter')
+    await until(`!!document.querySelector('.clip input')`)
+    await make('files')
+    await until(`document.querySelector('.pic img')?.naturalWidth > 0`)
+    await js(`window.fetch = () => Promise.reject(new TypeError('no signal'))`)
+    await click('.pic')
+    await click('.large .btn', 'Download')
+    await until(`document.querySelector('.large')?.textContent.includes("Didn't work")`)
+  }, 20_000)
+
   // Guards: every button on a phone's chat dead until the app is restarted. iOS leaves the page scrolled once its keyboard is gone, and
   // judges taps by that. Chrome has no such keyboard, so the page is made tall and scrolled by hand.
   test('a phone chat puts a page left scrolled back once nothing is typed in, and leaves it while there is', async () => {
