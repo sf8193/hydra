@@ -1,10 +1,13 @@
-// Hands-free: what an iPhone Shortcut reads aloud, and where it sends what was said back (docs for the Shortcut are the operator's own).
-// Every reply is a sentence to speak, status 200. `question` is one string the Shortcut passes back untouched; it decides nothing: what it
+// Hands-free: what an iPhone Shortcut reads aloud, and where it sends what was said back (README, "Hands-free").
+// A request the door lets in is answered with a sentence to speak, status 200. `question` is one string the Shortcut passes back untouched; it decides nothing: what it
 // names must still wait on the board. Words only: no card is tapped and nothing is merged by voice.
 
 import { randomUUID } from 'crypto'
+import { cutAtWord } from '../shared/text.js'
 import type { BoardResponse, PostRequest, WrittenTo } from '../shared/web-api.js'
 import { boardOf } from '../web/board.js'
+import { isPreludeWord, isTypedCommand } from './typed-commands.js'
+import { isWrittenTo } from './web-files.js'
 
 export type BriefDeps = {
   board: () => Promise<BoardResponse>
@@ -22,11 +25,11 @@ const ASK_MAX = 300
 export const aloud = (text: string): string => text
   .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
   .replace(/<?https?:\/\/[^\s>)]+>?/g, 'a link')
-  .replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/g, '')
-  .replace(/[`*#>|~]+/g, '')
+  .replace(/^\s*>/gm, '')
+  .replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/g, 'a commit')
+  .replace(/[`*#|~]+/g, '')
   .replace(/\s+/g, ' ').replace(/ ([.,?!])/g, '$1').trim()
 
-const cut = (text: string, max: number): string => text.length <= max ? text : `${text.slice(0, max).replace(/\s+\S*$/, '')}, and more`
 const sentence = (text: string): string => /[.?!]$/.test(text) ? text : `${text}.`
 
 /** Everything waiting, each with where a spoken answer would go, or why it can't be given by voice. */
@@ -34,8 +37,9 @@ function owedBy(res: BoardResponse) {
   const board = boardOf(res)
   return board.waiting.map(w => {
     const thread = board.threadOf(w.id)
-    const screen = w.mark === 'stuck' ? 'stuck' : thread !== undefined && res.merges?.some(m => m.thread === thread) ? 'a merge' : !thread || !w.answers.length ? 'on screen only' : undefined
-    return { ...w, thread, screen, session: thread === undefined ? undefined : board.writtenTo(thread) }
+    // A guest shares another session's chat, so words written there would reach that one.
+    const screen = w.mark === 'stuck' ? 'stuck' : thread !== undefined && res.merges?.some(m => m.thread === thread) ? 'a merge' : !thread || !board.owns(w.id) || !w.answers.length ? 'on screen only' : undefined
+    return { ...w, voice: screen === undefined ? { thread: thread!, ask: w.answers[0]!, session: board.writtenTo(thread!) } : undefined, thread, screen }
   })
 }
 
@@ -49,25 +53,23 @@ function unpack(text: unknown): Question | undefined {
   try { q = JSON.parse(Buffer.from(text, 'base64url').toString()) } catch { return undefined }
   if (!Array.isArray(q) || q.length !== 4) return undefined
   const [thread, key, session, ask] = q as unknown[]
-  const to = session === null || typeof session === 'string' || typeof (session as { crashed?: unknown })?.crashed === 'string'
-  return typeof thread === 'string' && typeof key === 'string' && key && to && typeof ask === 'string' && ask ? q as Question : undefined
+  return typeof thread === 'string' && typeof key === 'string' && key && (session === null || isWrittenTo(session)) && typeof ask === 'string' && ask ? q as Question : undefined
 }
 
 export function briefOf(res: BoardResponse, key: string = randomUUID()): { say: string; question?: string } {
   const owed = owedBy(res)
   if (!owed.length) return { say: 'Nothing needs you.' }
-  const first = owed.find(w => !w.screen)
+  const first = owed.find(w => w.voice), to = first?.voice
   const parts = [owed.length === 1 ? 'One needs you.' : `${owed.length} need you.`]
-  if (first) {
-    const ask = first.answers[0]!
-    const card = res.cards?.[first.thread!]?.find(c => c.question === ask)
+  if (first && to) {
+    const card = res.cards?.[to.thread]?.find(c => c.question === to.ask)
     const choices = card ? ` Choices: ${card.options.map(o => `${o.choice}, ${aloud(o.label)}`).join('; ')}.` : ''
     const more = first.answers.length > 1 ? ` They have ${first.answers.length - 1} more.` : ''
-    parts.push(`${first.name} asks: ${sentence(cut(aloud(ask), ASK_MAX))}${choices}${more}`)
+    parts.push(`${first.name} asks: ${sentence(cutAtWord(aloud(to.ask), ASK_MAX))}${choices}${more}`)
   }
   const rest = owed.filter(w => w !== first).map(w => w.screen ? `${w.name}, ${w.screen}` : w.name)
   if (rest.length) parts.push(`${first ? 'Also' : 'Answer on screen'}: ${rest.join('; ')}.`)
-  return { say: cut(parts.join(' '), SAY_MAX), ...(first && { question: pack([first.thread!, key, first.session ?? null, first.answers[0]!]) }) }
+  return { say: cutAtWord(parts.join(' '), SAY_MAX), ...(to && { question: pack([to.thread, key, to.session ?? null, to.ask]) }) }
 }
 
 const NOT_OPEN = 'Not sent: that question is no longer open.'
@@ -82,7 +84,10 @@ export async function answerBrief(body: unknown, deps: BriefDeps): Promise<strin
   const res = await deps.board(), name = boardOf(res).nameOf(thread) ?? 'the session'
   // Its first send closed the question, so a repeat is told what happened before the board is asked.
   if (deps.went(thread, key)) return `Sent to ${name}.`
-  if (!owedBy(res).some(w => !w.screen && w.thread === thread && w.answers.includes(ask))) return NOT_OPEN
+  const asking = owedBy(res).filter(w => w.thread === thread && w.asks.includes(ask))
+  if (!asking.some(w => !w.screen && w.answers.includes(ask))) return asking.length ? 'Not sent: answer that one on screen.' : NOT_OPEN
+  // Dictated words are posted as typed ones are, where "restart" or "status" is run. "Approve" and "cancel" are likelier answers than commands here.
+  if (isTypedCommand(text, { liveThread: true }) && !isPreludeWord(text.trim())) return 'Not sent: hydra would run those words as a command. Say it another way.'
   const outcome = await deps.send(thread, { key, text: text.trim(), asks: [ask], ...(session !== null && { session }) })
   if (outcome === 'later') return 'Not sent: sessions are still coming back. Try again in a minute.'
   return 'id' in outcome ? `Sent to ${name}.` : sentence(`Not sent: ${aloud(outcome.refused)}`)

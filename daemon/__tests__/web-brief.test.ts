@@ -49,12 +49,24 @@ test('a made-up question, or no words, reaches no session', async () => {
   expect(sent).toHaveLength(0)
 })
 
+// Guards: a "yes" to a guest going to its host, and dictated words run as a command.
+test('a guest is answered on screen, and a command word is not sent', async () => {
+  const guest = { ...board('Ship it?'), own: [] }
+  expect(briefOf(guest)).toEqual({ say: 'One needs you. Answer on screen: otter, on screen only.' })
+  const { sent, state, deps, question } = setup(board('Ship it?'))
+  expect(await answerBrief({ question, text: 'restart' }, deps)).toBe('Not sent: hydra would run those words as a command. Say it another way.')
+  state.res = guest
+  expect(await answerBrief({ question, text: 'yes' }, deps)).toBe('Not sent: answer that one on screen.')
+  expect(sent).toHaveLength(0)
+})
+
 // Guards: a merge answered by voice.
 test('a chat with a merge to do is read as on screen, with no question to answer', () => {
   const res = { ...board('Merge it?'), merges: [{ thread, need: 'n', url: 'u' }] }
   expect(briefOf(res)).toEqual({ say: 'One needs you. Answer on screen: otter, a merge.' })
 })
 
+// Guards: speech that changes what is asked, or reads an address out letter by letter.
 test('links, commit ids and markdown are not read aloud', () => {
-  expect(aloud('Ship **[the fix](https://x.test/1)** at `4c274d06`? See https://x.test/2')).toBe('Ship the fix at? See a link')
+  expect(aloud('Ship **[the fix](https://x.test/1)** at `4c274d06` if x > 5? See https://x.test/2')).toBe('Ship the fix at a commit if x > 5? See a link')
 })
