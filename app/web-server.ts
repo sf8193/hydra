@@ -196,7 +196,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "frame-ancestors 'none'" } })
     if (route === 'GET /manifest.webmanifest') return new Response(MANIFEST, { headers: { 'content-type': 'application/manifest+json' } })
     if (route === 'GET /icon.png') return new Response(Bun.file(ICON))
-    if (route === 'GET /favicon.png') return new Response(Bun.file(FAVICON))
+    // The second is asked for by browsers on their own.
+    if (route === 'GET /favicon.png' || route === 'GET /favicon.ico') return new Response(Bun.file(FAVICON))
     if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' } })
     if (route === 'GET /api/board') return Response.json({ ...await deps.board(), page: markOf(html) })
     if (route === 'GET /api/events') return pages.open(who)
