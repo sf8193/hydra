@@ -113,8 +113,12 @@ export const liveDeps = {
     return chatState(thread) === 'live' ? undefined : 'the session came back and ended again at once'
   },
   /** Whether a message from this user would be heard at all: false with no operator, or with `[gateways.web] off`. */
-  takes: (thread: string, user: string): boolean => heardIn({ isDM: true, channelId: thread, parentChannelId: null }, user),
+  takes: (user: string): boolean => heardIn({ isDM: true, channelId: DEFAULT_SESSION_CHANNEL, parentChannelId: null }, user),
 }
+
+const UNHEARD = 'hydra is not taking messages: no web operator, or [gateways.web] is off'
+/** The writes taken while `[gateways.web]` is off: a restart, which may be what mends it, and the phone's alert address, which every open of the app sends. */
+const OPEN_WHILE_OFF: ReadonlySet<string> = new Set(['POST /api/settings/restart', 'POST /api/push'])
 
 const refuse = (status: number, error: string): Response => Response.json({ error }, { status })
 
@@ -258,7 +262,6 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const chatIn = (thread: string): ChatResponse => { const read = deps.chat(thread, pendingIn(thread)); return { ...read, messages: named(thread, read.messages) } }
   page.setChatReader(chatIn)
   const spawns = new Map<string, ReturnType<typeof deps.spawn>>()
-  const unheard = 'hydra is not taking messages: no web operator, or [gateways.web] is off'
 
   const events = (allowed?: () => boolean, device?: string | null): Response => {
     let stream: ReadableStreamDefaultController<string>
@@ -300,6 +303,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /api/here') return Response.json({})
     // Only a file may be larger; a body that does not say its size is not read.
     if (req.method !== 'GET' && !uploadTo(req) && !(Number(req.headers.get('content-length') ?? NaN) <= MAX_BODY_BYTES)) return refuse(413, 'it is too long')
+    if (req.method === 'POST' && !OPEN_WHILE_OFF.has(route) && !deps.takes(page.operator())) return refuse(409, UNHEARD)
     // No other site may frame the page and steal clicks.
     if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "frame-ancestors 'none'" } })
     if (route === 'GET /manifest.webmanifest') return new Response(MANIFEST, { headers: { 'content-type': 'application/manifest+json' } })
@@ -329,7 +333,6 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (fix) {
       const body = await fields(req, 'shown')
       if (!body) return refuse(400, 'send {"shown": "..."}')
-      if (!deps.takes(DEFAULT_SESSION_CHANNEL, page.operator())) return refuse(409, unheard)
       const why = await deps.fix(fix[1]!, body.shown, page.operator())
       return why === undefined ? Response.json({}) : refuse(409, why)
     }
@@ -338,10 +341,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       if (!body) return refuse(400, 'send {"key": "...", "topic": "..."}')
       const asked = startRequest(body.topic)
       if (typeof asked === 'string') return refuse(422, asked)
-      if (!spawns.has(body.key)) {
-        if (!deps.takes(DEFAULT_SESSION_CHANNEL, page.operator())) return refuse(409, unheard)
-        spawns.set(body.key, deps.spawn(asked.topic, page.operator(), asked.picked))
-      }
+      if (!spawns.has(body.key)) spawns.set(body.key, deps.spawn(asked.topic, page.operator(), asked.picked))
       const started = await spawns.get(body.key)!
       if (!('error' in started)) return Response.json(started)
       spawns.delete(body.key)   // nothing started, so the same key may try again
@@ -357,7 +357,6 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (typing) {
       const body = keysRequest(await req.json().catch(() => undefined))
       if (!body) return refuse(400, 'send {"session": "..."} with "text" or "key"')
-      if (!deps.takes(DEFAULT_SESSION_CHANNEL, page.operator())) return refuse(409, unheard)
       const why = await typeKeys(typing[1]!, body)
       return why === undefined ? Response.json({}) : refuse(409, why)
     }
@@ -366,7 +365,6 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     const to = uploadTo(req)
     if (to) {
       if (!deps.isThreadId(to)) return refuse(404, `${to} is not a chat`)
-      if (!deps.takes(to, page.operator())) return refuse(409, unheard)
       pruneWebFiles()
       return Response.json({ id: saveWaiting(new URL(req.url).searchParams.get('name') ?? '', new Uint8Array(await req.arrayBuffer())) })
     }
@@ -376,7 +374,6 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (act) {
       const thread = act[1]!, body = actRequest(await req.json().catch(() => undefined))
       if (!body) return refuse(400, 'send {"key": "...", "act": {...}}')
-      if (!deps.takes(thread, page.operator())) return refuse(409, unheard)
       const key = `act ${thread} ${body.key}`
       let done = acted.get(key)
       if (!done) acted.set(key, done = deps.act(thread, body.act, page.operator(), { board: deps.board, say }))
@@ -414,17 +411,19 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
 
   async function deliver(thread: string, key: string, text: string, ids: readonly string[], written: Pick<PostRequest, 'session' | 'asks' | 'after'>): Promise<{ id: string } | { refused: string } | 'later'> {
     try {
-      if (!deps.takes(thread, page.operator())) return { refused: unheard }
       const crashed = typeof written.session === 'object' ? written.session.crashed : undefined
       const session = crashed === undefined ? written.session : broughtBack.get(crashed) ?? written.session
       const stale = session || written.asks?.length
         ? overtaken(await deps.board(), thread, { ...written, session }, deps, done.get(`${thread} ${written.after}`) !== undefined) : undefined
       if (stale) return stale === 'later' ? stale : { refused: stale.why }
       if (!areWaiting(ids)) return { refused: `a file is no longer here: it was sent already, or attached over ${KEEP_DAYS} days ago` }
+      // Asked again here and before the post: the gateway may go off while this waits.
+      if (!deps.takes(page.operator())) return { refused: UNHEARD }
       const refused = await deps.revive(thread, page.operator(), text)
       if (refused !== undefined) return { refused }
       const revived = registry.getByThread(thread)
       if (crashed !== undefined && revived && revived !== crashed && !broughtBack.has(crashed)) broughtBack.set(crashed, revived)
+      if (!deps.takes(page.operator())) return { refused: UNHEARD }
       const id = page.post(thread, text, key, ids)
       // Before the next of this chat is checked, which may name it.
       done.put(`${thread} ${key}`, id)
