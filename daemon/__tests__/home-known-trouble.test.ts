@@ -17,11 +17,12 @@ import { __test as dashboardTest } from '../../app/dashboard.js'
 
 const STUCK = 'stuck-name'
 
+const BASE = Date.now()
 const ids = Array.from({ length: 60 }, (_, i) => `kt-${i}`)
 const wire = (id: string) => transport.set(id, { sessionId: id, buf: '', socket: { write: () => true, end() {}, destroyed: false } } as never)
 for (const [i, id] of ids.entries()) {
   registry.set(id, {
-    sessionId: id, tmuxName: id === 'kt-59' ? STUCK : `kt${i}`, threadId: `${id}-thread`, topic: 't', createdAt: Date.now(), lastActive: Date.now() - i,
+    sessionId: id, tmuxName: id === 'kt-59' ? STUCK : `kt${i}`, threadId: `${id}-thread`, topic: 't', createdAt: BASE, lastActive: BASE - i,
     listening: false, engine: 'claude', sessionType: 'thread_owner', adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null }),
   } as never)
 }
@@ -44,7 +45,7 @@ test('a session with a confirmed stuck dialog, least recently active of 60, is r
 // Guards: trouble ranked first pushing a need off the board: the cap filled with sessions that have no bridge, one session waiting on the operator past it.
 test('the cap filled with sessions in trouble does not hide a session waiting on the operator: its On you item and the count show', async () => {
   for (const id of ids) transport.delete(id)
-  for (const id of ids.slice(0, 50)) registry.get(id)!.lastActive = Date.now()        // 50 sessions with no bridge: more than the 40 rows
+  for (const [i, id] of ids.slice(0, 50).entries()) registry.get(id)!.lastActive = BASE + 1000 - i        // 50 sessions with no bridge: more than the 40 rows
   const waiting = registry.get('kt-55')!
   wire('kt-55')
   waiting.progress = { inFlight: 'x', next: 'y', needsYou: ['pick the refund'], at: Date.now() }
@@ -58,7 +59,7 @@ test('the cap filled with sessions in trouble does not hide a session waiting on
 // Guards: a session stuck at a login dialog, which has no need line of its own, dropped past a cap filled with sessions that have no bridge.
 test('the cap filled with sessions in trouble does not hide a session stuck at a login: it is read, in On you and counted', async () => {
   for (const id of ids) transport.delete(id)
-  for (const id of ids.slice(0, 50)) registry.get(id)!.lastActive = Date.now()
+  for (const [i, id] of ids.slice(0, 50).entries()) registry.get(id)!.lastActive = BASE + 1000 - i
   registry.get('kt-55')!.progress = undefined
   wire('kt-59')
   const stuck = spyOn(paneProbeModule, 'confirmedStuckState').mockImplementation((name: string) => name === STUCK ? { kind: 'login_required', planPath: null, loginStage: null, oauthUrl: null } as never : null)
@@ -74,7 +75,7 @@ test('the cap filled with sessions in trouble does not hide a session stuck at a
 // Guards: the past-cap read taking only Progress and a confirmed dialog: a session whose one need is a decision card, past a cap filled with sessions that have no bridge, cut from the board and from On you.
 test('the cap filled with sessions in trouble does not hide a session whose only need is a decision card: it is read, its card in On you and counted', async () => {
   for (const id of ids) transport.delete(id)
-  for (const id of ids.slice(0, 50)) registry.get(id)!.lastActive = Date.now()
+  for (const [i, id] of ids.slice(0, 50).entries()) registry.get(id)!.lastActive = BASE + 1000 - i
   for (const id of ids) registry.get(id)!.progress = undefined
   const carded = registry.get('kt-56')!
   wire('kt-56')
