@@ -20,7 +20,7 @@ export type FleetResponse = {
   coming: { name: string; at: number }[]
 }
 
-/** GET /api/since?from= (ms): the sessions that changed or ended since, newest first, in their own words; `text` is empty where one has none. */
+/** GET /api/since?from= (ms): the sessions that changed or ended since, newest first, in their own words, else what hydra knows happened ("ended", "started"). */
 export type SinceResponse = { changes: { name: string; thread: string; text: string; at: number }[]; more: number }
 
 const turnOf = (h: HolderSide | undefined): Turn | undefined => h === 'me' ? 'working' : h === 'you' ? 'you' : typeof h === 'object' ? 'others' : undefined
