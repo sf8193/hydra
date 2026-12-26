@@ -22,11 +22,14 @@ export function webAllowed(cfg: { stateDir: string; configDir?: string }): Allow
 export async function webPhone({ login, devices = [], problem }: Allowed, say: (line: string) => void = console.log): Promise<boolean> {
   const { local, remote } = webPorts()
   const [self, serve] = await Promise.all([tailscaleSelf(), serveConfig()])
+  // Any answer, a refusal too, means the second door is open.
+  const listening = await fetch(`http://127.0.0.1:${remote}/`, { signal: AbortSignal.timeout(1000) }).then(() => true, () => false)
   const missing = [
     ...(problem ? [problem] : login ? [] : ['Login not set: add tailscale_login = "<your Tailscale login>" under [gateways.web] in hydra.toml, then restart hydra']),
     ...(self ? [] : ['Tailscale did not say what this machine is called: is it installed and connected?']),
     ...(self && !self.https ? ['HTTPS is off: turn on HTTPS certificates for the network, in the Tailscale admin console under DNS'] : []),
     ...(devices.length || problem ? [] : ['No device listed, so every one is refused: add tailscale_devices = ["<address>"] under [gateways.web], with the addresses below']),
+    ...(login && !listening ? [`Nothing listens on port ${remote}: restart the web hydra, and see its log if the port is taken`] : []),
     ...(serve && forwardsTo(serve, remote) ? [] : [`Serve is off for port ${remote}: run \`tailscale serve --bg ${remote}\``]),
     ...(serve ? exposed(serve, local, remote) : []),
   ]

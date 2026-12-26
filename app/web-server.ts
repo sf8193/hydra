@@ -1,6 +1,6 @@
 // The server behind the web page: the board, starting a session, writing to one, and live events. It listens on 127.0.0.1 only, on two
-// doors: any request from the operator's own machine is theirs (no login), and one forwarded from another device must carry their
-// Tailscale login. What the first must refuse is another website open in their browser.
+// doors: any request from the operator's own machine is theirs (no login), and one forwarded from another device must name
+// this machine and carry their Tailscale login from a listed device. What the first must refuse is another website open in their browser.
 
 import type { PageLink } from '../gateways/gateway.js'
 import { gateway, DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
@@ -98,10 +98,10 @@ export type RemoteDoor = { port: number; login: () => string | undefined; device
 async function notHere(req: Request, remote: RemoteDoor | undefined): Promise<string | undefined> {
   const host = (req.headers.get('host') ?? '').toLowerCase()
   const name = host.replace(/:\d+$/, ''), wrong = `host "${host}" is not this machine`
-  // A hostile page can point its own name at 127.0.0.1; the Host it then sends is still its own.
   if (!remote) {
     // Serve adds these to all it forwards, so one pointed here by mistake gets nothing in, whatever Host it carries.
     if ([...req.headers.keys()].some(k => k === 'x-forwarded-for' || k.startsWith('tailscale-'))) return 'this was forwarded from another device'
+    // A hostile page can point its own name at 127.0.0.1; the Host it then sends is still its own.
     return name === 'localhost' || name === '127.0.0.1' ? undefined : wrong
   }
   const machine = await remote.machine()
@@ -196,7 +196,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   }
 
   async function answer(req: Request, door: RemoteDoor | undefined): Promise<Response> {
-    const route = `${req.method} ${new URL(req.url).pathname}`
+    const route = `${req.method} ${URL.parse(req.url)?.pathname ?? ''}`   // no Host, or a bad one, leaves no URL: checked all the same
     // First, so the page, a read, a write and the event stream all pass it.
     const stranger = await notHere(req, door)
     if (stranger && door) noteRefusal(req.headers.get('x-forwarded-for') || 'an unnamed device', stranger)

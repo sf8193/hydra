@@ -325,6 +325,11 @@ export async function boot(): Promise<void> {
   // ---------------------------------------------------------------------------
 
   // Before the gateway: a message held once it is up rewrites held-for-specialist.json from memory, which must already hold the file.
+  // Built before the gateway starts: from there to the listeners boot must not pause, or its own work runs half set up.
+  const page = gateway.page && await buildPage().catch(err => {
+    process.stderr.write(`daemon: cannot build the web page: ${err instanceof Error ? err.message : err}\n`)
+    process.exit(1)
+  })
   loadHeld()
   step('starting the gateway')
   void startGateway(startupGapMs).then(() => afterGatewayUp({
@@ -352,9 +357,9 @@ export async function boot(): Promise<void> {
     try {
       const ports = webPorts()
       const login = () => currentHydraConfig().tailscaleLogin
-      webServer = startWebServer(gateway.page, ports.local, await buildPage(), liveDeps, login() ? { port: ports.remote, login, devices: () => currentHydraConfig().tailscaleDevices ?? [], machine: machineName } : undefined)
+      webServer = startWebServer(gateway.page, ports.local, page!, liveDeps, login() ? { port: ports.remote, login, devices: () => currentHydraConfig().tailscaleDevices ?? [], machine: machineName } : undefined)
       // Said, not waited on: Tailscale can be slow at boot.
-      void serveConfig().then(serve => { for (const line of serve ? exposed(serve, ports.local, ports.remote) : []) process.stderr.write(`daemon: WARNING: ${line}\n`) })
+      void serveConfig().then(serve => { for (const line of serve ? exposed(serve, ports.local, ports.remote) : ['could not check how Tailscale Serve is set']) process.stderr.write(`daemon: WARNING: ${line}\n`) })
     } catch (err) {
       process.stderr.write(`daemon: cannot serve the web page: ${err instanceof Error ? err.message : err}\n`)
       process.exit(1)

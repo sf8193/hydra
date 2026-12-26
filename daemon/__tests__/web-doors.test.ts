@@ -99,7 +99,17 @@ test('serving this Mac\'s door, or funnel on the web app, is said loudly', () =>
 // Guards: the second door decided before hydra.toml is read, so it never opens.
 test('the daemon starts the web server after it loads hydra.toml', () => {
   const daemon = readFileSync(new URL('../../daemon.ts', import.meta.url), 'utf8')
-  expect(daemon.indexOf('startWebServer(gateway.page')).toBeGreaterThan(daemon.indexOf('startHydraConfig({'))
+  const at = (text: string) => daemon.indexOf(text)
+  expect(at('startWebServer(gateway.page')).toBeGreaterThan(at('startHydraConfig({'))
+  // And nothing pauses boot between the gateway's start and the server's: the page is built before, and the server not awaited.
+  expect(at('await buildPage()')).toBeLessThan(at('void startGateway('))
+  expect(daemon.slice(at('void startGateway('), at('startWebServer(gateway.page'))).not.toMatch(/^  (const .* = )?await /m)
+})
+
+// Guards: a request with no usable Host answered with an error instead of being refused.
+test('a request whose Host leaves no address is refused', async () => {
+  const { ask } = serve()
+  expect([await ask('local', '/api/ended', { host: 'a b' }), await ask('remote', '/api/ended', { ...theirs, host: 'a b' })]).toEqual([403, 403])
 })
 
 // Guards: a device taken off the list still reading every chat over the stream it had open.
