@@ -1,4 +1,4 @@
-// Preview: the pages, plans and drawings a chat's messages carry, shown in the panel beside it. What a page holds can come from
+// Preview: the pages, plans, drawings and code a chat's messages carry, shown in the panel beside it. What a page holds can come from
 // anywhere, so it is shown shut off (shared/web-files.ts).
 
 import type { ComponentChildren, RefObject } from 'preact'

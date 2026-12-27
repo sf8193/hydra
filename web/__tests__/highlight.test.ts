@@ -21,6 +21,16 @@ test('colours across lines and keeps every character', () => {
   expect(read('echo "${#x} $#" # n\na=$HOME', 'a.sh').coloured).toEqual([['s:"${#x} $#"', 'c:# n'], ['t:$HOME']])
 })
 
+// Guards: a common line colouring the lines after it, or a property or a plain word taken for a keyword or a type.
+test('common code does not run away or colour plain names', () => {
+  const after = (first: string, name: string) => read(`${first}\nzz`, name).coloured.at(-1)
+  for (const first of ['const r = /[\\s<>[\\]()`|]/', 'xs.filter(x => /`/.test(x))', 'f(`K ${k.map(x => `- \\`${x}\\``)}`)']) expect(after(first, 'a.ts')).toEqual([])
+  for (const first of ['echo \\"hi\\"', "awk -F'|' x", "cut -d'/' x"]) expect(after(first, 'a.sh')).toEqual([])
+  expect(read('m.get(k); Array.from(x); p.catch(f); [...new Set()]', 'a.ts').coloured[0]).toEqual(['t:get', 't:Array', 't:from', 't:catch', 'k:new', 't:Set'])
+  expect(read('total! / count // avg', 'a.ts').coloured[0]).toEqual(['c:// avg'])
+  expect(read('name: Deploy to Production', 'a.yml').coloured[0]).toEqual(['t:name'])
+})
+
 test('each language has its own comments, keys and keywords', () => {
   const first = (text: string, name: string) => read(text, name).coloured[0]
   expect(first('func Run() { return nil } // x', 'a.go')).toEqual(['k:func', 't:Run', 'k:return', 'k:nil', 'c:// x'])

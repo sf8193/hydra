@@ -1,9 +1,11 @@
 // What the page and the server both know of a chat's files.
 
+const extension = (path: string): string | undefined => /\.([a-z]+)$/i.exec(path)?.[1]?.toLowerCase()
+
 /** The only kinds shown in the page. Everything else is a download, whatever it says it is. */
 const IMAGES: Readonly<Record<string, string>> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }
 export const imageType = (path: string): string | undefined => {
-  const ext = /\.([a-z]+)$/i.exec(path)?.[1]?.toLowerCase()
+  const ext = extension(path)
   return ext && Object.hasOwn(IMAGES, ext) ? IMAGES[ext] : undefined
 }
 
@@ -16,10 +18,9 @@ export type PreviewKind = 'page' | 'drawing' | 'words' | 'source'
 /** The extensions coloured as code (web/highlight.tsx), and the language of each. */
 const CODE = {
   ts: 'js', tsx: 'js', js: 'js', jsx: 'js', mjs: 'js', cjs: 'js', go: 'go', py: 'python', rs: 'rust', rb: 'ruby', sh: 'shell', bash: 'shell', zsh: 'shell', sql: 'sql',
-  css: 'css', scss: 'scss', json: 'json', toml: 'toml', yaml: 'yaml', yml: 'yaml', html: 'markup', htm: 'markup', xml: 'markup', svg: 'markup', plist: 'markup', diff: 'diff', patch: 'diff',
+  css: 'css', scss: 'css', json: 'json', toml: 'toml', yaml: 'yaml', yml: 'yaml', html: 'markup', htm: 'markup', xml: 'markup', svg: 'markup', plist: 'markup', diff: 'diff', patch: 'diff',
 } as const
 export type CodeLanguage = (typeof CODE)[keyof typeof CODE]
-const extension = (path: string): string | undefined => /\.([a-z]+)$/i.exec(path)?.[1]?.toLowerCase()
 export const codeLanguage = (path: string): CodeLanguage | undefined => {
   const ext = extension(path)
   return ext && Object.hasOwn(CODE, ext) ? CODE[ext as keyof typeof CODE] : undefined

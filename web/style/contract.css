@@ -63,7 +63,7 @@ color-scheme:light dark;
 --terminal-text:light-dark(var(--surface-page),var(--text));
 
 /* @optional --syntax-keyword color: Keywords in a file shown as code. */
---syntax-keyword:var(--link);
+--syntax-keyword:color-mix(in oklab,var(--link) 70%,var(--text));
 /* @optional --syntax-string color: Strings, and a diff's added lines. */
 --syntax-string:color-mix(in oklab,var(--status-working) 50%,var(--text));
 /* @optional --syntax-comment color: Comments. */
