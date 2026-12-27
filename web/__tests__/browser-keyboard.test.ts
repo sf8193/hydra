@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
-  const { cdp, js, until, settledRect, log, click, make, fresh } = h
+  const { cdp, js, until, settledRect, log, click, make, fresh, hurry } = h
   const box = `document.querySelector('.send textarea')`
   const typing = `document.activeElement === ${box}`
   const screen = (height: number) => cdp('Emulation.setDeviceMetricsOverride', { width: 390, height, deviceScaleFactor: 1, mobile: true })
@@ -158,51 +158,61 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
     const watch = () => js(`(() => { const el = ${box}; window.__moves = []; window.__watch?.disconnect(); let frames = 0; const tick = () => { frames++; requestAnimationFrame(tick) }; tick()
       let kicked; (window.__watch = new MutationObserver(() => { const p = el.style.position + el.style.top; if (p !== (window.__moves.at(-1)?.[0] ?? '')) { window.__moves.push([p, p ? 0 : frames - kicked]); kicked = frames } })).observe(el, { attributeFilter: ['style'] }) })()`)
     const moves = () => js(`window.__moves`)
-    const later = () => Bun.sleep(600)
+    const drawnAgain = () => until(`window.__moves.length >= 2`)
+    // The keyboard moves to `height`, and `act` runs as soon as the page has heard, before any timer can.
+    const stepThen = async (height: number, act: string) => {
+      await js(`new MutationObserver((_, o) => { o.disconnect(); ${act} }).observe(document.documentElement, { attributeFilter: ['style'] })`)
+      await screen(height)
+      await frames()
+      await Bun.sleep(50)
+    }
     const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', {
       source: `{ const orig = CSS.supports.bind(CSS); CSS.supports = (...a) => a[0] === '-webkit-touch-callout' && a[1] === 'none' ? true : orig(...a) }`,
     })
+    let unhurry = async () => {}
     try {
       await writing('otter', 'half a thought')
-      await later()
       await js(`${box}.setSelectionRange(2, 6)`)
       // With whatever draft an earlier spec left.
       const words = await js(`${box}.value`)
       await watch()
       for (const height of [470, 450, 420]) { await screen(height); await frames() }
-      await later()
+      await drawnAgain()
+      // Long enough for a second one, had the earlier steps not been dropped.
+      await Bun.sleep(50)
       const seen = await moves()
       expect(seen.map((p: [string, number]) => p[0])).toEqual(['relative1px', ''])
       expect(seen[1][1]).toBeGreaterThanOrEqual(2)
       expect(await js(`[${typing}, ${box}.value, ${box}.selectionStart, ${box}.selectionEnd]`)).toEqual([true, words, 2, 6])
+      // From here the wait is short enough to see out.
+      unhurry = await hurry({ 250: 25 })
+      await writing('otter')
+      await Bun.sleep(50)
       // Before it settles: the box left and taken up again, or the app put away. Nothing is drawn for a keyboard step that is past.
-      for (const [height, then] of [[440, `${box}.blur(); ${box}.focus()`], [425, `dispatchEvent(new Event('pagehide'))`]] as const) {
+      for (const [height, act] of [[440, `${box}.blur(); ${box}.focus()`], [425, `dispatchEvent(new Event('pagehide'))`]] as const) {
         await watch()
-        await screen(height)
-        await frames()
-        await js(then)
-        await later()
+        await stepThen(height, act)
         expect(await moves()).toEqual([])
       }
       // The keyboard starts its way a moment before the box has the focus, which the messages then give up.
       await js(`${box}.blur(); ${log}.focus()`)
-      await later()
       await watch()
-      await screen(410)
-      await frames()
-      await js(`${box}.focus()`)
-      await later()
+      await stepThen(410, `${box}.focus()`)
+      await drawnAgain()
       expect((await moves()).map((m: [string, number]) => m[0])).toEqual(['relative1px', ''])
     } finally {
+      await unhurry()
       await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
       await desk()
     }
+    const undo = await hurry({ 250: 25 })
     try {
       await writing('otter')
       await watch()
       await screen(400)
-      await later()
+      await frames()
+      await Bun.sleep(50)
       expect(await moves()).toEqual([])
-    } finally { await desk() }
+    } finally { await undo(); await desk() }
   }, 30_000)
 })
