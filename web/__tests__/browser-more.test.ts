@@ -288,7 +288,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
       const counted = async (thread: string) => { for (let i = 0; i < 200 && !(await opened()).includes(thread); i++) await Bun.sleep(25) }
       await counted('web-pixel')
       // Stepped past: left as soon as it is drawn, well inside the wait that would count it.
-      await js(`new Promise(done => { location.hash = '#/s/web-lead'; const step = () => document.querySelector('.msgs')?.getAttribute('aria-label') === 'Messages with lead' ? done(location.hash = '#/s/web-otter') : requestAnimationFrame(step); step() })`)
+      expect(await js(`new Promise(done => { const end = performance.now() + 8000; location.hash = '#/s/web-lead'; const step = () => { const drawn = document.querySelector('.msgs')?.getAttribute('aria-label') === 'Messages with lead'; if (!drawn && performance.now() < end) return requestAnimationFrame(step); location.hash = '#/s/web-otter'; done(drawn) }; step() })`)).toBe(true)
       await counted('web-otter')
       expect(await opened()).toEqual(['web-pixel', 'web-otter'])
       const k = `dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true }))`
@@ -470,7 +470,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
   test('says Stopping until the chat shows no turn, and offers Interrupt again if it still does', async () => {
     await cdp('Page.navigate', { url: 'about:blank' })
     // The page's 5 s before it offers Interrupt again, as 2 s, and its 1 s between reads meanwhile, as 200 ms.
-    const unhurry = await hurry({ 5000: 2000, 1000: 200 })
+    const unhurry = await hurry({ 5000: 2000 }, { 1000: 200 })
     await open()
     await unhurry()
     await js(`location.hash = '#/s/web-pixel'`)

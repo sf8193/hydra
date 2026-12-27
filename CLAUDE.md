@@ -29,7 +29,7 @@ claude plugin validate mod && claude plugin test mod   # the Claude Code mod (ne
 
 **While iterating, run only what your edit touches:** `bun run test --changed` (or `--changed=origin/main`), and for a `web/` edit the `web/__tests__/browser-<area>.test.ts` files it affects. Run the full `bun run test` once before review and once on the final commit, not between edits. `--changed` runs only the test files Bun's import graph links to your git changes. It misses files read by path (fixtures, shell scripts, `test-setup.ts`), processes spawned by tests (`cli/hydra.ts`, `tmux`, `sandbox-exec`), and the `web/` page bundle served dynamically to Chrome, which is why you name the browser files yourself and why the full run comes before anything goes live.
 
-In a browser test, wait on what the page did (`until`, `waitFor`, `frames`), never on the clock. To shorten one of the page's own timers, use `hurry`.
+In a browser test, wait on what the page did (`until`, `waitFor`; `frames` for layout and scroll to settle), not on the clock. To shorten one of the page's own timers, use `hurry`.
 
 Compile-check all three entry points before committing — they are independent module graphs.
 

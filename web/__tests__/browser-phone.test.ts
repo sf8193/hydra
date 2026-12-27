@@ -378,6 +378,8 @@ describeBrowser('the page in a browser: phone', (h) => {
     // A chat opened is read twice, once more as the event stream comes up; a scroll made before that lands is taken back to the end.
     await open()
     await until(`performance.getEntriesByType('resource').filter(e => e.name.endsWith('/api/chats/web-otter') && e.responseEnd).length >= 2 && ${log}.getAttribute('aria-busy') === 'false'`)
+    // The answer's body is read after its end is timed.
+    await js(`new Promise(done => setTimeout(done, 50))`)
     await frames()
     expect(await js(shown)).toBe(false)
     await type('.send textarea', 'half a thought')
@@ -529,14 +531,18 @@ describeBrowser('the page in a browser: phone', (h) => {
       expect(await js(`[${shown}, scrollY]`)).toEqual([false, down])
     } finally {
       // After two fingers at once, Chrome drops every touch of the next page navigated to. A reload, with touch still on, clears that.
-      await cdp('Page.reload')
-      await until(`document.readyState === 'complete'`)
-      await cdp('Emulation.setPageScaleFactor', { pageScaleFactor: 1 })
-      await cdp('Emulation.setEmulatedMedia', { features: [] })
-      await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
-      await js(`sessionStorage.clear()`)
-      await at(1100)
-      await cdp('Page.navigate', { url: 'about:blank' })
+      try {
+        await js(`window.__beforeReload = 1`)
+        await cdp('Page.reload')
+        await until(`!window.__beforeReload && document.readyState === 'complete'`)
+      } finally {
+        await cdp('Emulation.setPageScaleFactor', { pageScaleFactor: 1 })
+        await cdp('Emulation.setEmulatedMedia', { features: [] })
+        await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
+        await js(`sessionStorage.clear()`)
+        await at(1100)
+        await cdp('Page.navigate', { url: 'about:blank' })
+      }
     }
     expect(thrown).toEqual([])
   }, 40_000)
@@ -728,4 +734,4 @@ describeBrowser('the page in a browser: phone', (h) => {
     }
     expect(thrown).toEqual([])
   }, 30_000)
-})
+}, { unpaced: true })

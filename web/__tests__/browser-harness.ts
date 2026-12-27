@@ -10,7 +10,11 @@ const chrome = [process.env.CHROME, '/usr/bin/google-chrome', '/Applications/Goo
 // CI's runner has Chrome, so there its absence is a failure; a machine without it skips.
 if (!chrome && process.env.CI) throw new Error('no Chrome found: set CHROME')
 
-export function describeBrowser(name: string, register: (h: BrowserHarness) => void): void {
+/**
+ * `unpaced`: frames drawn as soon as asked for, not at a screen's rate, so every touch Chrome answers is that much sooner. Opt-in: specs
+ * written for a screen's pace fail under it.
+ */
+export function describeBrowser(name: string, register: (h: BrowserHarness) => void, { unpaced = false } = {}): void {
   describe.skipIf(!chrome)(name, () => {
     const profile = mkdtempSync(join(tmpdir(), 'hydra-page-'))
     let fake: Awaited<ReturnType<typeof startFake>>
@@ -42,9 +46,9 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       ...[1, 2].map(i => cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from[0] + (to[0] - from[0]) * i / 2, y: from[1] + (to[1] - from[1]) * i / 2 }] })),
       cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }),
     ])
-    /** From the next page load, the page's timers of exactly these lengths (ms) run sooner: `{ 2000: 300 }`. Returns the undo. */
-    const hurry = async (waits: Record<number, number>) => {
-      const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `for (const name of ['setTimeout', 'setInterval']) { const real = window[name].bind(window); window[name] = (f, ms, ...rest) => real(f, (${JSON.stringify(waits)})[ms] ?? ms, ...rest) }` })
+    /** From the next page load, the page's timeouts and intervals of exactly these lengths (ms) run sooner: `{ 2000: 300 }`. Returns the undo. */
+    const hurry = async (timeouts: Record<number, number>, intervals: Record<number, number> = {}) => {
+      const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `for (const [name, waits] of ${JSON.stringify([['setTimeout', timeouts], ['setInterval', intervals]])}) { const real = window[name].bind(window); window[name] = (f, ms, ...rest) => real(f, waits[ms] ?? ms, ...rest) }` })
       return () => cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
     }
     const log = `document.querySelector('.msgs')`
@@ -155,9 +159,7 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       fake = await startFake(0)
       // A mouse on every machine: a CI runner has none, and Chrome would tell the page so (a hover card is then never shown).
       const mouse = '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'
-      // Frames drawn as soon as asked for, not at a screen's rate: every wait for a frame, and every touch Chrome answers, is that much sooner.
-      const unpaced = ['--disable-frame-rate-limit', '--disable-gpu-vsync']
-      browser = Bun.spawn([chrome!, '--headless=new', mouse, ...unpaced, '--remote-debugging-port=0', `--user-data-dir=${profile}`, ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : []), 'about:blank'], { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' })
+      browser = Bun.spawn([chrome!, '--headless=new', mouse, ...(unpaced ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : []), '--remote-debugging-port=0', `--user-data-dir=${profile}`, ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : []), 'about:blank'], { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' })
       // Chrome prints the port it took.
       let said = ''
       for await (const chunk of browser.stderr) { said += new TextDecoder().decode(chunk); if (/DevTools listening on \S+/.test(said)) break }
@@ -229,5 +231,5 @@ export type BrowserHarness = {
   terminal: (name: string) => Promise<void>
   frames: (n?: number) => Promise<any>
   flick: (from: readonly [number, number], to: readonly [number, number]) => Promise<any>
-  hurry: (waits: Record<number, number>) => Promise<() => Promise<any>>
+  hurry: (timeouts: Record<number, number>, intervals?: Record<number, number>) => Promise<() => Promise<any>>
 }

@@ -12,6 +12,8 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
   // Guards: a session stopped by one stray click.
   test('sends a command from the menu, and Stop only once confirmed', async () => {
     await chat('pixel')
+    // The menu comes once the chat is read, which its name on the page does not wait for.
+    await until(`!!document.querySelector('[aria-label="Session menu"]')`)
     const menu = () => click('[aria-label="Session menu"]')
     const sends = h.fake.keys.length
     await menu()
@@ -246,8 +248,8 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
   // Guards: a working session's line appearing only when its turn ends, and a hidden or idle page reading for ever.
   test('reads a working chat again while it is seen, and no other', async () => {
     const read = (name: string) => h.fake.reads.filter(p => p === `/api/chats/web-${name}`).length
-    // The page's 15 s between reads, as 600 ms.
-    const unhurry = await hurry({ 15000: 600 })
+    // The page's 15 s between reads, as 1 s.
+    const unhurry = await hurry({}, { 15000: 1000 })
     await make('ask?id=otter&text=Which+one&since=5')
     await fresh('#/home')
     await until(`!!document.querySelector('.item')`)
@@ -255,17 +257,19 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     await chat('pixel')
     await Bun.sleep(300)
     let n = read('pixel')
-    await Bun.sleep(800)
+    await waitFor(() => read('pixel') > n, 'a read of a working chat')
+    // Half the gap between reads: a second one by now is one too many.
+    await Bun.sleep(300)
     expect(read('pixel')).toBe(n + 1)
     await hide(true)
     n = read('pixel')
-    await Bun.sleep(800)
+    await Bun.sleep(1200)
     expect(read('pixel')).toBe(n)
     await hide(false)
     await chat('birch')   // crashed
     await Bun.sleep(300)
     n = read('birch')
-    await Bun.sleep(800)
+    await Bun.sleep(1200)
     expect(read('birch')).toBe(n)
   }, 20_000)
 
