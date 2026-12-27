@@ -21,6 +21,7 @@ import { join } from 'path'
 import { existsSync, readFileSync } from 'fs'
 import { safeSend, atomicWriteFileSync, chunk } from '../../infra/util.js'
 import { HYDRA_ACTOR, BIND_WHY_MAX } from '../../shared/events.js'
+import { recordEvent } from '../../infra/events.js'
 import { mainChannel } from '../../sessions/main.js'
 import { currentHydraConfig, onHydraConfigLoad } from '../../infra/hydra-config.js'
 import { isRestricted } from '../../shared/policy-record.js'
@@ -714,6 +715,7 @@ export async function replyInConversation(callerSessionId: string | undefined, c
     const own = plain && bound && isSessionThread(bound) && caller ? routeThreadId(caller) : undefined
     const link = slackConversationLink(id)
     if (own) showLine(own, emoji => postedLine(emoji, link, text))
+    recordEvent({ kind: 'reply', app, conversation: id, by: said.who })
   }
   const binds = (said: string, unbound: string | undefined) => opened ? (unbound ? `${said}; its thread is not bound to ${me}: ${unbound}, so replies in it go to whoever the rules name here` : `${said}; replies in it come back to ${me}`) : said
   if (key !== undefined) {

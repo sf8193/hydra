@@ -49,7 +49,7 @@ describe('the example router kickoff', () => {
     expect(kickoff).not.toContain('decisions.md')
     expect(kickoff).toContain('hydra events --kind bind --since 14d')
     expect(kickoff).toContain('hydra events --conversation <conversation>')
-    expect(cli).toContain('hydra [--state-dir <dir>] events [--kind route|bind|unbind]')
+    expect(cli).toContain('hydra [--state-dir <dir>] events [--kind route|bind|unbind|reply]')
     expect(kickoff).toMatch(/a correction/)
     expect(slackDoc).not.toContain('decisions.md')
     expect(kickoff).toMatch(/Never ask a session that declined the same thread again/)

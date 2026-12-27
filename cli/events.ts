@@ -1,4 +1,4 @@
-// `hydra events [--kind route|bind|unbind] [--since <dur>] [--conversation <id>] [--by <actor>] [--to <place>] [--limit <n>] [--json]`: what the daemon decided, from the event
+// `hydra events [--kind route|bind|unbind|reply] [--since <dur>] [--conversation <id>] [--by <actor>] [--to <place>] [--limit <n>] [--json]`: what the daemon decided, from the event
 // stream it writes (infra/events.ts). Reads the day files directly, so it works with the daemon down. One line each, oldest first.
 
 import { resolveConfig } from './helpers.js'
@@ -7,7 +7,7 @@ import { eventsDir, EVENT_KINDS, matches, parseEvent, type EventKind, type Event
 import { parseDuration } from '../shared/constants.js'
 import { nowMs } from '../shared/clock.js'
 
-export const EVENTS_USAGE = 'hydra [--state-dir <dir>] events [--kind route|bind|unbind] [--since <duration, e.g. 90m, 12h, 7d>] [--conversation <id>] [--by <actor>] [--to <place>] [--limit <n>] [--json]'
+export const EVENTS_USAGE = 'hydra [--state-dir <dir>] events [--kind route|bind|unbind|reply] [--since <duration, e.g. 90m, 12h, 7d>] [--conversation <id>] [--by <actor>] [--to <place>] [--limit <n>] [--json]'
 
 /** The events that answer `q`, oldest first; with `q.limit`, the newest that many. Only the day files that can hold a match are read. */
 export const readEvents = (stateDir: string, q: EventQuery): RecordedEvent[] =>
@@ -16,6 +16,7 @@ export const readEvents = (stateDir: string, q: EventQuery): RecordedEvent[] =>
 const detail = (e: RecordedEvent): string => {
   if (e.kind === 'route') return `${e.via}${e.to ? ` → ${e.to}` : ''} · ${e.app}${e.by ? ` · by ${e.by}` : ''}${e.tagged ? ' · tagged' : ''}`
   if (e.kind === 'bind') return `${e.from ?? '(new)'} → ${e.to} · by ${e.by}${e.reason ? ` (${e.reason})` : ''}${e.why ? ` · ${e.why}` : ''}`
+  if (e.kind === 'reply') return `${e.app} · by ${e.by}`
   return `${e.from ?? '(unbound)'} · by ${e.by}${e.reason ? ` (${e.reason})` : ''}`
 }
 

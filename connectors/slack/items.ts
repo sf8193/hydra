@@ -107,6 +107,14 @@ export const NEW_TO_MAIN_NOTE = 'hydra: this Slack thread is new to main. Answer
   + 'The bind posts nothing in the Slack thread: the notice (which session took it, a link to its thread, and the reason) goes to that session\'s own thread. Later messages in the Slack thread go to that session, which answers there about the ask.'
 
 /**
+ * When the app uses `router = "main"`, main reads the thread, starts (or picks) a session with what was asked, the conversation id,
+ * and to answer with `reply` as its topic, binds the thread with `bind_conversation`, and posts nothing in Slack itself. Everyone else keeps `NEW_TO_MAIN_NOTE` unchanged.
+ */
+export const ROUTER_MAIN_NOTE = 'hydra: this Slack thread is new to main. Read the thread first, start a session for it (or pick one already on this work) with what was asked, the conversation id, and to answer with `reply` as its topic, '
+  + 'bind the thread with `bind_conversation({ conversation, target, why })`, and let that session answer in the thread. '
+  + 'Do not post in Slack yourself. The bind posts nothing in Slack.'
+
+/**
  * A delivery's items as the session the conversation is bound to reads them: whether the app that heard the thread was tagged in each (the connector's
  * own tag detection, `kind`), and who sent it. Approved is declared in `[people]`, the roster: the default a specialist's `reachable_by` admits.
  */

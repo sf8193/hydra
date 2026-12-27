@@ -2,7 +2,7 @@ import { existsSync } from 'fs'
 import { join, basename } from 'path'
 import { recordEvent } from '../../infra/events.js'
 import { HYDRA_ACTOR } from '../../shared/events.js'
-import { DEFAULT_SLACK_APP, type Guard, type HydraConfig } from '../../config/types.js'
+import { DEFAULT_SLACK_APP, routerOf, type Guard, type HydraConfig } from '../../config/types.js'
 import { appName } from './app.js'
 import { oneLine } from '../../shared/untrusted-text.js'
 import { archiveUrl, conversationId, appOfEntry, appPrefix, scopeKey, TOP_LEVEL } from '../../shared/slack-conversation.js'
@@ -14,7 +14,7 @@ import { spelledBare } from '../../shared/target-kind.js'
 import { receivedLine } from './lines.js'
 import type { RouteTarget, FileRef, SlackActions, ConversationConfig, ConversationEntry, ConversationDeps, Removal } from './conversation-types.js'
 import { isDm, placeName, placesOf, placeOptions, addressOf } from './places.js'
-import { type Item, BATCH_MAX_BYTES, EXTERNAL_AUDIENCE_NOTE, formatDelivery, NEW_TO_MAIN_NOTE, boundSessionFacts, BOUND_NOTE_ROOM, boundSessionNote, packItems, itemKey, itemOrderTs } from './items.js'
+import { type Item, BATCH_MAX_BYTES, EXTERNAL_AUDIENCE_NOTE, formatDelivery, NEW_TO_MAIN_NOTE, ROUTER_MAIN_NOTE, boundSessionFacts, BOUND_NOTE_ROOM, boundSessionNote, packItems, itemKey, itemOrderTs } from './items.js'
 import { cmpTs, insertTs, insertEdit, hasOwed, clearWaitIfDone, keyOf, noteTalk, DELIVERED_KEEP, EDITS_KEEP } from './entries.js'
 import type { Notices } from './notices.js'
 
@@ -592,7 +592,7 @@ export class Delivery {
     // what that likely means. deliverGroup added the facts already, to pack with them: adding them again changes nothing.
     const toSession = isSessionThread(target.to)
     const items = toSession ? boundSessionFacts(batch) : batch
-    const note = fresh ? NEW_TO_MAIN_NOTE : toSession ? boundSessionNote(items, appName(cfg.hydra.slackApps, appOfEntry(entry)), !!this.host.deps.speaksIn?.(target.to)) : undefined
+    const note = fresh ? (routerOf(cfg.hydra, appOfEntry(entry)) === MAIN ? ROUTER_MAIN_NOTE : NEW_TO_MAIN_NOTE) : toSession ? boundSessionNote(items, appName(cfg.hydra.slackApps, appOfEntry(entry)), !!this.host.deps.speaksIn?.(target.to)) : undefined
     const message = formatDelivery(entry, items, { place: placeName(cfg, entry.channel), ...(cfg.workspaceUrl && { workspaceUrl: cfg.workspaceUrl }), ...(note && { note }) })
     const idempotencyKey = `slack-watch-${appPrefix(entry.app, '-')}${entry.channel}-${entry.threadTs}-${itemKey(batch[0])}-${itemKey(batch[batch.length - 1])}-${target.to}`
     try { return await this.host.deps.deliver({ ...target, conversation: conversationId(entry) }, message, idempotencyKey, batch.some(i => i.operator && ANSWERING_KINDS.includes(i.kind))) } catch (err) {
