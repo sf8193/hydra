@@ -19,15 +19,14 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
   const cdp = (method: string, params: object = {}) => new Promise<any>((done, fail) => { waiting.set(++calls, { done, fail }); socket.send(JSON.stringify({ id: calls, method, params })) })
   const js = async (expression: string) => (await cdp('Runtime.evaluate', { expression, returnByValue: true })).result?.value
   const until = async (expression: string) => {
-    for (let waited = 0; waited < 12_000; waited += 15) { if (await js(expression)) return; await Bun.sleep(15) }
+    for (let waited = 0; waited < 12_000; waited += 15) { try { if (await js(expression)) return } catch {} await Bun.sleep(15) }
     throw new Error(`never true: ${expression}`)
   }
   const button = (text: string) => `[...document.querySelectorAll('button')].find(b => b.textContent.includes('${text}'))`
   const ask = async () => {
-    // Navigate to about:blank and wait until it commits so the previous page (and its pagehide / useStored effects) is gone before clearing storage and acts.
-    await cdp('Page.navigate', { url: 'about:blank' })
-    await until(`location.href === 'about:blank'`)
-    await cdp('Storage.clearDataForOrigin', { origin: new URL(fake.url).origin, storageTypes: 'local_storage' })
+    // A same-origin path with no app script: the old page is gone, and its writes land before this clear.
+    await cdp('Page.navigate', { url: `${fake.url}/nothing-here` })
+    await until(`location.pathname === '/nothing-here' && (localStorage.clear(), true)`)
     fake.acts.length = 0
     await fetch(`${fake.url}/_fake/card?thread=web-otter`, { method: 'POST' })
     await cdp('Page.navigate', { url: `${fake.url}/#/s/web-otter` })
