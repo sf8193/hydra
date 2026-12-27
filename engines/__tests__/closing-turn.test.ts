@@ -147,6 +147,10 @@ describe('a turn that failed or was canceled', () => {
     expect(shown(agy.read, agy.wake(peer), planner('ERROR'))).toBeNull()
     // agy gave up after the error: what that turn posted is not the next one's.
     expect(shown(agy.read, agy.wake(peer), ...agy.call('reply'), planner('ERROR'), agy.wake(peer), ...agy.say('again'))).toBe('again')
+    const news = (sender: string) => step('SYSTEM_MESSAGE', { content: `<SYSTEM_MESSAGE>\n[Message] sender=${sender} content=x\n</SYSTEM_MESSAGE>` })
+    expect(shown(agy.read, agy.wake(peer), ...agy.call('reply'), planner('ERROR'), news('c/task-2'), ...agy.say('green'))).toBe('green')
+    const scheduled = [step('PLANNER_RESPONSE', { tool_calls: [{ name: 'schedule', args: {} }] }), step('GENERIC', { status: 'RUNNING', content: 'background task with task id: c/task-1' })]
+    expect(shown(agy.read, agy.wake(peer), ...scheduled, planner('ERROR'), news('c/task-1'), ...agy.say('checked'))).toBeNull()
   })
 })
 

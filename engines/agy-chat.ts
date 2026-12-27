@@ -44,6 +44,8 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
   let person = false, unanswered = false, replied = false, posted = false, timer = false
   /** agy is in a turn: `work` counts one only from its first step, and a timer's check may take none. */
   let open = false
+  /** The model's last line was an ERROR: agy retries, or gives up, and then the next input or news starts a turn. */
+  let errored = false
   /** The task ids of the timers it set. */
   const timers = new Set<string>()
   let latest: ChatMessage | undefined
@@ -62,11 +64,9 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
       // A pasted input starts with an envelope; one that only quotes one (a kickoff's task) is not a message.
       const delivered = !!line.content?.startsWith('<USER_REQUEST>\n<channel source="hydra"')
       const all = (delivered ? line.content!.match(ENVELOPES) ?? [] : []).flatMap((raw, i) => pasted(raw, `${id}-${i}`, at) ?? [])
-      // Not running with the turn open: agy gave up on it (an ERROR line), so this input starts one.
-      const stale = !work.running()
       // Queued onto a turn under way, only a message of this chat moves the work.
-      if (stale) { work.start(at, (all.find(g => g.chat === chat) ?? all[0])?.chat); person = unanswered = replied = false }
-      if (!open || stale) posted = timer = false
+      if (!work.running()) { work.start(at, (all.find(g => g.chat === chat) ?? all[0])?.chat); person = unanswered = replied = false }
+      if (!open || errored) posted = timer = false
       else if (all.some(g => g.chat === chat)) timer = false
       open = true
       // Typed at the terminal: the words before are old news.
@@ -78,13 +78,14 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
         out.messages.push(got.message)
         if (got.person) person = unanswered = true
       }
-    } else if (line.type === 'SYSTEM_MESSAGE' && !open) {
+    } else if (line.type === 'SYSTEM_MESSAGE' && (!open || errored)) {
       // Woken after its turn ended: a timer's check, or a finished task, which goes on with the turn before.
       open = true
-      unanswered = posted = false
+      posted = errored = false
       timer = timers.has(/ sender=(\S+)/.exec(line.content ?? '')?.[1] ?? '')
     } else if (line.type === 'PLANNER_RESPONSE') {
       work.line(at)
+      errored = line.status === 'ERROR'
       if (line.status === 'CANCELED') {
         if (work.here()) endTurn(id, at, '', { interrupted: true })
         open = false
@@ -93,7 +94,7 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
       for (const c of calls) if (c.step) work.step(c.id, c.step, at)
       const text = line.content?.trim()
       if (calls.length || !text) continue
-      // An ERROR line's words are no answer: the turn goes on.
+      // An ERROR line's words are no answer.
       if (line.status === 'DONE') {
         open = false
         if (work.here()) endTurn(id, at, text)

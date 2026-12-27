@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import type { SessionInfo, SessionMetadata } from '../sessions/registry.js'
 import { CLAUDE_LOGIN, detectBlockingState as detectBlockingStateFn } from './claude-blocking.js'
-import type { BlockingState, LoginFallback, SessionChat } from './engine-adapter.js'
+import type { BlockingState, LoginFallback, SessionChat, LogRecord } from './engine-adapter.js'
 import { notKnownDead, type SessionLiveness } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
 import type {
@@ -635,7 +635,7 @@ export class ClaudeEngine implements EngineAdapter {
     return readClaudeStatus(info.tmuxName)?.sessionId
   }
 
-  closingTurn(record: Parameters<ClaudeEngine['chat']>[0], chatId: string) {
+  closingTurn(record: LogRecord, chatId: string) {
     return this.chat(record, chatId)?.closing ?? null
   }
 
