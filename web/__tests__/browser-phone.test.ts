@@ -147,7 +147,7 @@ describeBrowser('the page in a browser: phone', (h) => {
     await until(shown)
     await click('.side .row', 'pixel')
     await until(`!(${shown}) && ${log}.getAttribute('aria-label') === 'Messages with pixel'`)
-    // A finger from the left edge opens it, one going back shuts it, and one going up or down only scrolls.
+    // A rightward swipe past the left bezel opens it, a leftward one shuts it, and bezel/vertical/leftward-when-closed swipes stay put.
     const settled = (want: 'open' | 'closed' | 'stay') => want === 'stay'
       ? Bun.sleep(400) // past the 200 ms CSS transition on a busy runner so a stray open would show
       : until(`${want === 'open' ? '' : '!'}(${shown}) && document.querySelector('.side').style.transform === ''`)
@@ -159,25 +159,30 @@ describeBrowser('the page in a browser: phone', (h) => {
     }
     await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
     try {
-      await swipe([10, 300], [30, 500], 'stay')
-      await swipe([200, 300], [380, 300], 'stay')
-      expect(await js(shown)).toBe(false)
-      await swipe([10, 300], [250, 310], 'open')
+      await swipe([120, 300], [140, 500], 'stay')
+      // Left bezel stays with iOS Back.
+      await swipe([10, 300], [250, 310], 'stay')
+      await swipe([24, 300], [250, 310], 'stay')
+      // Leftward swipe when closed does not take the gesture.
+      await swipe([200, 300], [40, 300], 'stay')
+      expect(await js(`[${shown}, document.querySelector('.side').style.transform]`)).toEqual([false, ''])
+      // Rightward swipe anywhere past the bezel opens it.
+      await swipe([120, 300], [320, 310], 'open')
       expect(await js(shown)).toBe(true)
       await swipe([250, 300], [20, 310], 'closed')
       expect(await js(shown)).toBe(false)
       // A second finger mid-swipe puts it back.
       const touches = (type: string, ...points: [number, number][]) => cdp('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
-      await touches('touchStart', [10, 300])
-      await touches('touchMove', [120, 300])
-      await touches('touchStart', [120, 300], [200, 400])
+      await touches('touchStart', [120, 300])
+      await touches('touchMove', [240, 300])
+      await touches('touchStart', [240, 300], [300, 400])
       await touches('touchEnd')
       await settled('stay')
       expect(await js(`[${shown}, document.querySelector('.side').style.transform]`)).toEqual([false, ''])
       // What is touched may leave the page before the finger does.
-      await js(`const gone = document.createElement('div'); gone.id = 'gone'; gone.style.cssText = 'position:fixed;left:0;top:250px;width:100px;height:100px;z-index:2'; document.querySelector('.msgs').append(gone)`)
-      await touches('touchStart', [10, 300])
-      await touches('touchMove', [160, 300])
+      await js(`const gone = document.createElement('div'); gone.id = 'gone'; gone.style.cssText = 'position:fixed;left:80px;top:250px;width:100px;height:100px;z-index:2'; document.querySelector('.msgs').append(gone)`)
+      await touches('touchStart', [120, 300])
+      await touches('touchMove', [280, 300])
       await js(`document.querySelector('#gone').remove()`)
       await touches('touchEnd')
       await settled('open')
@@ -189,9 +194,31 @@ describeBrowser('the page in a browser: phone', (h) => {
       await until(`[...document.querySelectorAll('.side .row')].some(e => e.textContent.includes('wasp'))`)
       await click('.side .row', 'wasp')
       await until(`!(${shown})`)
-      // Something scrolled sideways keeps a finger from the edge.
-      await js(`const tx = document.querySelector('.msgs'); const wide = document.createElement('div'); wide.id = 'wide'; wide.style.cssText = 'position:fixed;left:0;top:200px;width:200px;height:200px;overflow:auto;z-index:2'; wide.innerHTML = '<div style="width:900px;height:200px"></div>'; tx.append(wide); wide.scrollLeft = 300`)
-      await swipe([20, 300], [250, 300], 'stay')
+      // Something scrolled sideways keeps a rightward swipe; an un-scrolled wide block still opens the panel.
+      await js(`const tx = document.querySelector('.msgs'); const wide = document.createElement('div'); wide.id = 'wide'; wide.style.cssText = 'position:fixed;left:0;top:200px;width:240px;height:200px;overflow-x:auto;z-index:2'; wide.innerHTML = '<div style="width:900px;height:200px"></div>'; tx.append(wide); wide.scrollLeft = 300`)
+      await swipe([100, 300], [320, 300], 'stay')
+      expect(await js(shown)).toBe(false)
+      await js(`document.querySelector('#wide').scrollLeft = 0`)
+      await swipe([100, 300], [320, 300], 'open')
+      expect(await js(shown)).toBe(true)
+      await swipe([250, 300], [20, 300], 'closed')
+      await js(`document.querySelector('#wide').remove()`)
+      // A dialog, a zoom canvas, and selected text keep rightward swipes.
+      await js(`const dlg = document.createElement('dialog'); dlg.id = 'tmp-dlg'; dlg.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:30'; document.body.append(dlg); dlg.showModal()`)
+      await swipe([100, 300], [320, 300], 'stay')
+      expect(await js(shown)).toBe(false)
+      await js(`document.querySelector('#tmp-dlg').close(); document.querySelector('#tmp-dlg').remove()`)
+      await js(`const zm = document.createElement('div'); zm.className = 'zoom'; zm.style.cssText = 'position:fixed;left:0;top:200px;width:300px;height:200px;z-index:2'; document.querySelector('.msgs').append(zm)`)
+      await swipe([100, 300], [320, 300], 'stay')
+      expect(await js(shown)).toBe(false)
+      await js(`document.querySelector('.zoom').remove()`)
+      await js(`const p = document.createElement('p'); p.id = 'sel'; p.textContent = 'selectable text here'; p.style.cssText = 'position:fixed;left:60px;top:260px;z-index:2'; document.querySelector('.msgs').append(p); const r = document.createRange(); r.selectNodeContents(p); const s = getSelection(); s.removeAllRanges(); s.addRange(r)`)
+      await swipe([100, 270], [320, 270], 'stay')
+      expect(await js(shown)).toBe(false)
+      await js(`getSelection().removeAllRanges(); document.querySelector('#sel').remove()`)
+      // The message box keeps rightward swipes.
+      const ta = await js(`(() => { const r = document.querySelector('.send textarea').getBoundingClientRect(); return [r.left + 40, r.top + r.height / 2] })()`)
+      await swipe([ta[0], ta[1]], [ta[0] + 200, ta[1]], 'stay')
       expect(await js(shown)).toBe(false)
       // A Home scrolled down stays there through a swipe open and shut.
       await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 300, deviceScaleFactor: 1, mobile: false })
@@ -200,7 +227,7 @@ describeBrowser('the page in a browser: phone', (h) => {
       await js(`scrollTo(0, 150)`)
       const down = await js(`scrollY`)
       expect(down).toBeGreaterThan(0)
-      await swipe([10, 150], [250, 150], 'open')
+      await swipe([120, 150], [320, 150], 'open')
       expect(await js(shown)).toBe(true)
       await swipe([250, 150], [20, 150], 'closed')
       expect(await js(`[${shown}, scrollY]`)).toEqual([false, down])

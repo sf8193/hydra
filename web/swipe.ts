@@ -2,7 +2,7 @@
 
 import { useRef } from 'preact/hooks'
 import type { RefObject } from 'preact'
-import { EDGE_PX, SLOP_PX } from './drawer.js'
+import { BEZEL_PX, SLOP_PX } from './drawer.js'
 
 /** How much of its width a swipe crosses to count. */
 const ACROSS = 1 / 4
@@ -18,8 +18,8 @@ export function useSwipe(box: RefObject<HTMLElement | null>, ways: { left?: () =
   return (e: TouchEvent) => {
     stop.current()
     const el = box.current, t = e.touches[0]!, target = e.target as Element
-    // From the edge it is the sessions list's (drawer.ts). A box being typed in, and code scrolled sideways, keep the finger.
-    if (!el || e.touches.length !== 1 || t.clientX <= EDGE_PX || target.closest('input, textarea')) return
+    // From the left bezel it is iOS Back. A box being typed in, and code scrolled sideways, keep the finger.
+    if (!el || e.touches.length !== 1 || t.clientX <= BEZEL_PX || target.closest('input, textarea')) return
     for (let at: Element | null = target; at && at !== el; at = at.parentElement) if (at.scrollWidth > at.clientWidth + 1 && getComputedStyle(at).overflowX !== 'visible' && getComputedStyle(at).overflowX !== 'hidden') return
     const around = el.parentElement!, x = t.clientX, y = t.clientY, heard = new AbortController()
     let dx = 0, taken = false

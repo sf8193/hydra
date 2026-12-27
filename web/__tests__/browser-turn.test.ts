@@ -209,7 +209,7 @@ describeBrowser('the question screen in a browser', (h) => {
     await make('answered?id=lead')
   }, 20_000)
 
-  // Guards: a swipe that answers, one that takes the sessions list's edge or a scroll, and a skipped question that can't be gone back to.
+  // Guards: a swipe that answers, one that takes the left bezel or a scroll, one on Triage that opens the sessions list, and a skipped question that can't be gone back to.
   test('skips and goes back by a swipe on a phone', async () => {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
     await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
@@ -242,11 +242,11 @@ describeBrowser('the question screen in a browser', (h) => {
       await until(`${who} !== 'pixel'`)
       await swipe([100, 200], [330, 200])
       await until(`${who} === 'pixel'`)
-      expect(await js(`[!!document.querySelector('.undo .unsent'), document.querySelector('.turn').dataset.swiped ?? '']`)).toEqual([false, ''])
+      expect(await js(`[!!document.querySelector('.undo .unsent'), document.querySelector('.turn').dataset.swiped ?? '', getComputedStyle(document.querySelector('.side')).visibility]`)).toEqual([false, '', 'hidden'])
       expect(h.fake.acts.length).toBe(before)
       await swipe([10, 300], [250, 300])
-      await until(`getComputedStyle(document.querySelector('.side')).visibility === 'visible'`)
-      expect(await js(who)).toBe('pixel')
+      await js(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`)
+      expect(await js(`[${who}, getComputedStyle(document.querySelector('.side')).visibility, document.querySelector('.side').style.transform]`)).toEqual(['pixel', 'hidden', ''])
     } finally {
       await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
