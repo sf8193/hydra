@@ -19,7 +19,7 @@ import { useDrawer } from './drawer.js'
 import type { Ended } from './search.js'
 import { Finder } from './finder.js'
 import { MenuButton, Sidebar, TABS, type Move } from './frame.js'
-import { chatScreen, HOME, HYDRAS, HydraProvider, placeOf, type Hydra } from './hydra.js'
+import { chatPath, chatScreen, HOME, HYDRAS, HydraProvider, placeOf, type Hydra } from './hydra.js'
 import { useLive } from './live.js'
 import { Home } from './home.js'
 import { watchKeyboard } from './keyboard.js'
@@ -165,7 +165,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const chatFor = (w: Waiting) => { const id = threadOf(w.id); return id ? () => openThread(id) : undefined }
 
   /** The buttons under a chat's question: its decision cards, and the PRs it asks to merge. */
-  const moveGroup = (to: string, group: string | null) => void hydra.call(`/api/chats/${encodeURIComponent(to)}/group`, { group }).then(loadBoard, (err: Error) => alert(`Not saved: ${err.message}`))
+  const moveGroup = (to: string, group: string | null) => void hydra.call(chatPath(to, '/group'), { group }).then(loadBoard, (err: Error) => alert(`Not saved: ${err.message}`))
   const later = (to: string) => board && <Later board={board} thread={to} set={live.hush} letter={inTurn ? 'l' : undefined} />
   const tapIn = (to: string) => (label: string, act: Act) => outbox.tap(to, label, act, board?.answeredBy(to, act) ?? [])
   /** Its question was answered in words, which closes no card. */
@@ -229,7 +229,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   ]
   return <div class={[thread || inTurn ? 'app insession' : 'app', drawer.open ? 'sessions-open' : ''].join(' ').trim()} onTouchStart={drawer.onTouchStart}>
     {/* Picking the hydra already shown changes no screen, which is what shuts the panel. Opening the list of them picks none. */}
-    <Sidebar hydras={<div onClick={e => { if ((e.target as Element).closest('[aria-pressed]')) drawer.hide() }}>{choice}</div>} starred={starred} rest={rest} every={board?.starredSplit(stars, new Set())[1] ?? []} groups={groups} shut={foldedGroups} toggleGroup={toggleGroup} star={rowStar} folded={folded} fold={fold} slim={slim && !panel.covers} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : board?.rowOf(thread)?.s.sessionId}
+    <Sidebar hydras={<div onClick={e => { if ((e.target as Element).closest('[aria-pressed]')) drawer.hide() }}>{choice}</div>} starred={starred} rest={rest} every={groups?.length ? board!.starredSplit(stars, new Set())[1] : []} groups={groups} shut={foldedGroups} toggleGroup={toggleGroup} star={rowStar} folded={folded} fold={fold} slim={slim && !panel.covers} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : board?.rowOf(thread)?.s.sessionId}
       main={!!main} openMain={() => openThread(main!)} open={openRow} ahead={ahead} aheadMain={() => live.prefetch(main!)}
       views={{ current: tab, asks, open: openTab, questions: toTurn }} newTask={newTask} nav={drawer.nav} />
     {drawer.open && <button class="scrim" aria-label="Close sessions" onClick={drawer.hide} />}

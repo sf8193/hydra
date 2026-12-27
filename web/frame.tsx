@@ -1,7 +1,7 @@
 // The parts around a screen: the side, with the views and the sessions, and a session's header.
 
 import type { ComponentChildren, Ref } from 'preact'
-import type { BoardGroup } from '../shared/session-group.js'
+import { OTHER_GROUP_ID, type BoardGroup } from '../shared/session-group.js'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { MAIN_EMOJI } from '../shared/web-fleet.js'
 import { ago } from './age.js'
@@ -98,8 +98,8 @@ export function Sidebar({ hydras, starred: top, rest, every, groups, shut, toggl
         return [<button key={`group ${g.id}`} class="grp-head" aria-expanded={!closed} onClick={() => toggleGroup(g.id)}>
           <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" class={closed ? 'shut' : ''}><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
           <span class="sid">{g.label}</span>
-          {closed && <span>{g.count}<span class="vh"> sessions</span></span>}
-          {closed && g.needs > 0 && <span class="grp-need"><i class="dot" data-s="you" />{g.needs}<span class="vh"> need you</span></span>}
+          {closed && <span>{g.count}<span class="vh"> session{g.count === 1 ? '' : 's'}</span></span>}
+          {closed && g.needs > 0 && <span class="grp-need"><i class="dot" data-s="you" />{g.needs}<span class="vh"> need{g.needs === 1 ? 's' : ''} you</span></span>}
         </button>, ...(closed ? [] : g.rows.map(line))]
       })]}
       <button class="row newtask" onClick={newTask}><span class="em" aria-hidden="true">＋</span><span class="sid">New task</span></button>
@@ -120,6 +120,8 @@ type Mute = { until: number | null | undefined; /** undefined turns alerts on. *
 function Menu({ name, command, mute, move }: { name: string; command: (text: string) => void; mute: Mute; move: Move | undefined }) {
   const [state, setState] = useState<'shut' | 'open' | 'stop' | 'move'>('shut')
   const box = useRef<HTMLDivElement>(null)
+  // A move no longer offered (groups gone from hydra.toml, a child now) leaves the menu it came from.
+  const at = state === 'move' && !move ? 'open' : state
   useEffect(() => {
     if (state === 'shut') return
     const away = (e: Event) => { if (!box.current!.contains(e.target as Node)) setState('shut') }
@@ -133,7 +135,7 @@ function Menu({ name, command, mute, move }: { name: string; command: (text: str
     <button class="ico" aria-label="Session menu" aria-expanded={state !== 'shut'} onClick={() => setState(state === 'shut' ? 'open' : 'shut')}>
       <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 9h.01M9 9h.01M14 9h.01" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" /></svg>
     </button>
-    {state === 'open' && <div>
+    {at === 'open' && <div>
       <button onClick={() => run('handoff')}>Hand off</button>
       <button onClick={() => run('fork')}>Fork</button>
       {mute.until === undefined ? <>
@@ -143,8 +145,8 @@ function Menu({ name, command, mute, move }: { name: string; command: (text: str
       {move && <button onClick={() => setState('move')}>Move to group</button>}
       <button onClick={() => setState('stop')}>Stop</button>
     </div>}
-    {state === 'move' && move && <div role="group" aria-label={`Move ${name} to`}>
-      {move.to.map(g => <button key={g.id} aria-current={g.current || undefined} disabled={g.current} onClick={() => { setState('shut'); move.set(g.id) }}>{g.label}</button>)}
+    {at === 'move' && move && <div role="group" aria-label={`Move ${name} to`}>
+      {move.to.map(g => <button key={g.id ?? OTHER_GROUP_ID} aria-current={g.current || undefined} disabled={g.current} onClick={() => { setState('shut'); move.set(g.id) }}>{g.label}</button>)}
       <button onClick={() => setState('open')}>Back</button>
     </div>}
     {/* Cancel is where Stop was, so a double click stops nothing. */}

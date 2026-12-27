@@ -324,7 +324,7 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
       expect(await js(`[document.querySelectorAll('.grp-head').length, document.querySelectorAll('.grp-line').length, document.querySelectorAll('.side .srow').length > 3]`)).toEqual([0, 3, true])
       await click('.brand button')
 
-      await size(390, true)
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
       // The page hears of its new width with the next frame, and only then lies the panel over it.
       await h.frames(3)
       await until(`!!document.querySelector('.menubtn')?.offsetParent`)
@@ -350,6 +350,11 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
       await click('.more button', 'Move to group')
       await until(`${menu}.join() === 'Trading,Hydra,Other,Back'`)
       expect(await js(`document.querySelector('.more [aria-current=true]').textContent`)).toBe('Hydra')
+      await click('.more > div button', 'Other')
+      await until(`!document.querySelector('.side').textContent.includes('Hydra')`)
+      await click('[aria-label="Session menu"]')
+      await click('.more button', 'Move to group')
+      await until(`document.querySelector('.more [aria-current=true]')?.textContent === 'Other'`)
       await click('.more > div button', 'Trading')
       await until(`[...document.querySelectorAll('.side .sessions > *')].map(e => e.textContent).join().indexOf('pixel') < [...document.querySelectorAll('.side .sessions > *')].map(e => e.textContent).join().indexOf('Other') && !document.querySelector('.side').textContent.includes('Hydra')`)
       await chat('otter')
@@ -362,6 +367,7 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
         await h.hit('k', process.platform === 'darwin' ? 4 : 2)
         await until(`!!document.querySelector('.finder[open] input')`)
         await type('.finder input', `Move ${who} to`)
+        await h.frames()
         const names = await js(`[...document.querySelectorAll('.finder li.do')].map(li => li.textContent).join()`)
         await press('Escape', 27)
         await until(`!document.querySelector('.finder[open]')`)

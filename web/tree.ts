@@ -2,6 +2,7 @@
 
 import type { BoardGroup } from '../shared/session-group.js'
 import type { BoardNeed, BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
+import { OTHER_GROUP_ID } from '../shared/session-group.js'
 import { nowMs } from '../shared/clock.js'
 import { since } from './age.js'
 
@@ -93,8 +94,7 @@ export function rows(board: HomeBoard, folded: ReadonlySet<string>, starting = N
   return walk(board.sessions, [])
 }
 
-/** Where a chat in no group is listed. config/load-groups.ts lets no group take this id. */
-const OTHER: BoardGroup = { id: 'other', label: 'Other' }
+const OTHER: BoardGroup = { id: OTHER_GROUP_ID, label: 'Other' }
 
 /** The groups a chat can be in, the one for none last. */
 const withOther = (groups: readonly BoardGroup[]): BoardGroup[] => [...groups, OTHER]

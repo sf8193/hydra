@@ -163,3 +163,4 @@ a{color:var(--link)}a:hover{color:var(--text)}
 .grp-need{text-transform:none;letter-spacing:normal}.hgrp-head .grp-need{color:var(--text)}
 .grp-line{border:0;border-top:1px solid color-mix(in oklab,var(--frame-text) 24%,var(--surface-frame))}
 .more>div button[aria-current=true]{font-weight:var(--weight-strong)}.more>div button[aria-current=true]::after{content:' ✓'}
+.app .more>div button:disabled{cursor:default;background:none}

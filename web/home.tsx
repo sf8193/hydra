@@ -138,7 +138,7 @@ export function Home({ away, alerts, unsent, rows, every, groups, shut, toggleGr
         const closed = shut.includes(g.id)
         return [<button key={`group ${g.id}`} class="hgrp-head" aria-expanded={!closed} onClick={() => toggleGroup(g.id)}>
           <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" class={closed ? 'shut' : ''}>{FOLD}</svg>
-          <span class="hgrp-name">{g.label}</span><span>{g.count}<span class="vh"> sessions</span></span>
+          <span class="hgrp-name">{g.label}</span><span>{g.count}<span class="vh"> session{g.count === 1 ? '' : 's'}</span></span>
           {closed && g.needs > 0 && <span class="grp-need"><i class="dot" data-s="you" />{g.needs} need{g.needs === 1 ? 's' : ''} you</span>}
         </button>, ...(closed ? [] : g.rows.map(item))]
       })}
