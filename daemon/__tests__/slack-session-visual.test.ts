@@ -222,3 +222,10 @@ describe('publishHomeTab', () => {
     expect(calls[0].view.blocks.length).toBeGreaterThan(0)
   })
 })
+
+describe('slackSessionTitles model', () => {
+  test('the model sits beside the session name, so a long description cannot cut it off', () => {
+    expect(slackSessionTitles({ ...base, model: 'opus' })).toEqual(['🔭 scout (opus) - Slack thread titles', 'scout (opus) - Slack thread titles', 'scout (opus)'])
+    expect(slackSessionTitles({ ...base, model: 'opus', description: 'x'.repeat(300) })[0]).toContain('scout (opus)')
+  })
+})

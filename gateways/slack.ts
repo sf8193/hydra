@@ -98,7 +98,7 @@ export function slackSessionTitles(opts: SessionVisualOpts): string[] {
   const clean = (s = '') => cap(s.normalize('NFC').replace(SLACK_TITLE_UNSAFE, ' ').replace(/\s+/g, ' ').trim())
   const dead = opts.state === 'done' || opts.state === 'killed' || opts.state === 'crashed'
   const icon = opts.state === 'done' ? '✅' : opts.state === 'killed' ? '☠️' : opts.state === 'crashed' ? '💥' : opts.emoji
-  const name = clean(opts.sessionName)
+  const name = clean(opts.model ? `${opts.sessionName} (${opts.model})` : opts.sessionName)
   const focus = clean(opts.description || opts.topic)
   const text = cap((focus ? `${name} - ${focus}` : name) + (opts.paused && !dead ? ' (paused)' : ''))
   return [...new Set([cap(`${icon} ${text}`), text, name])].filter(Boolean)

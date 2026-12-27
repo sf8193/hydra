@@ -13,7 +13,7 @@ import type { SessionMetadata, SpawnOpts, SpawnResult } from '../../sessions/reg
 import { clearPendingSessionToken, issueSessionToken, notePendingSessionToken } from '../../sessions/cli-caller.js'
 import { clearPhaseBudget } from '../../sessions/phase-budget.js'
 import { clearIdleLimit } from '../../sessions/idle-limit.js'
-import { resolveSpawnTarget } from '../../shared/constants.js'
+import { resolveSpawnTarget, modelAliasOf } from '../../shared/constants.js'
 import type { SessionType } from '../../shared/constants.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
 import { engineProgramRefusal } from '../../engines/engine-program.js'
@@ -22,6 +22,7 @@ import { isResumeContinuation, launchContinuationFrom, type EngineAdapter } from
 import type { HostName } from '../../shared/host-protocol.js'
 import { hostForSpawn } from '../placement.js'
 import { emojiOf } from '../../sessions/anchor-state.js'
+import { formatThreadName } from '../../gateways/discord-thread-name.js'
 import { resolveListenState, spawnToolNames } from './channel.js'
 import {
   buildInitialPrompt, continuesThread, prepareSpawnWorkspace, recordAndAnnounceSpawn,
@@ -129,8 +130,7 @@ async function spawnOnHost(host: HostName, args: { topic: string; chatId?: strin
   // fails cleanly on a duplicate name, the tier returns null, and recovery retries. Reserving
   // it here would instead leak the name on any throw before registry.set (no try/finally on
   // this large function), which is worse than the self-healing collision it would prevent.
-  const cleanTopic = topic.replace(/\*\*/g, '').replace(/\*/g, '').replace(/[\[\]<>]/g, '').replace(/\s+/g, ' ').trim()
-  const threadName = `${emojiOf({ tmuxName }, opts?.specialist)} ${cleanTopic || tmuxName} · ${tmuxName}`.slice(0, 100)
+  const threadName = formatThreadName({ state: 'live', emoji: emojiOf({ tmuxName }, opts?.specialist), sessionName: tmuxName, topic, model: modelAliasOf(model) }).name
   const isFork = !!opts?.forkFrom
   const isHandoff = !!opts?.handedOffFrom
   // The same conversation going on, on any engine (Claude's --resume, Codex's thread, agy's and omp's session).

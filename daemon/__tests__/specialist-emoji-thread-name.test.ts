@@ -105,7 +105,7 @@ describe('no thread name is built from the default emoji alone', () => {
   // The first name is a template in doSpawnSession (it runs before a record exists, so a test cannot drive it); pin that it takes its prism from emojiOf.
   test('the spawn-time thread name uses emojiOf', async () => {
     const src = await Bun.file(new URL('../../app/lifecycle/spawn.ts', import.meta.url)).text()
-    expect(src).toMatch(/const threadName = `\$\{emojiOf\(/)
+    expect(src).toMatch(/const threadName = formatThreadName\(\{ state: .live., emoji: emojiOf\(.*model: modelAliasOf\(model\) \}\)\.name/)
     expect(src).not.toMatch(/threadName = `\$\{sessionEmoji\(/)
   })
 })

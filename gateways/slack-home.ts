@@ -28,7 +28,7 @@ const CONTEXT_TEXT_MAX = 2900  // the text of one context element, under Slack's
 /** A row's line. A name is cut before it is escaped (so no entity, link or emoji is cut through): 100 characters each, which stays under SECTION_TEXT_MAX. */
 function rowText(s: BoardSession): string {
   const parent = s.parent ? ` ← ${link(s.parent.url, firstChars(s.parent.name, NAME_MAX))}` : ''
-  return `${s.emoji} *${link(s.url, firstChars(s.name, NAME_MAX))}*${parent} — ${esc(s.description)} · _${s.age}_`
+  return `${s.emoji} *${link(s.url, firstChars(s.name, NAME_MAX))}*${parent} — ${esc(cutAtWord(s.description, 80))} · _${s.age}_`
 }
 
 const url = (u: string): string => u.replace(/&/g, '&amp;').replace(/\|/g, '%7C')
