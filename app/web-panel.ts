@@ -133,33 +133,40 @@ function keptFacts(thread: string): ReturnType<Running['facts']> | undefined {
 }
 
 /** A dialog on its screen or a permission prompt holds it. Asked as connected: one held at a start-up dialog has no bridge yet. */
-async function held(tmuxName: string, s?: SessionInfo): Promise<boolean> {
-  const live = s ? (await sessionLiveAsync(s)).live : null
+function held(tmuxName: string, s?: SessionInfo): boolean {
+  // The engine's own word, not sessionLiveAsync: that one also asks tmux whether it is working, and this is read once a second.
+  let live = null
+  try { live = s?.adapter?.turn(s, 0).live ?? null } catch {}
   return homeStatus({ connected: true, live, working: false, stuck: paneProbe.stuckState(tmuxName)?.kind ?? null, waitsOnOperator: false }) !== 'idle'
 }
 
 /** The chat's terminals to choose between, its own session's first; nothing to choose with no guest. */
-async function terminalsOf(thread: string): Promise<TerminalRef[] | undefined> {
+function terminalsOf(thread: string): TerminalRef[] | undefined {
   const guests = guestsOf(thread)
   if (!guests.length) return undefined
   const owner = ownerOf(thread)
   const record = thread === DEFAULT_SESSION_CHANNEL ? undefined : liveOccupant(thread)
-  const one = async (id: string, name: string, emoji: string, role: TerminalRef['role'], tmux: string, s?: SessionInfo): Promise<TerminalRef> =>
-    ({ id, name, emoji, role, ...(await held(tmux, s) && { blocked: true }) })
-  return Promise.all([
+  const one = (id: string, name: string, emoji: string, role: TerminalRef['role'], tmux: string, s?: SessionInfo): TerminalRef =>
+    ({ id, name, emoji, role, ...(held(tmux, s) && { blocked: true }) })
+  return [
     ...(owner?.id === undefined ? [] : [one(owner.id, record?.tmuxName ?? 'main', record ? emojiOf(record) : MAIN_EMOJI, 'owner', owner.pane.tmuxName, record)]),
     ...guests.map(s => one(s.sessionId, s.tmuxName, emojiOf(s), 'guest', s.tmuxName, s)),
-  ])
+  ]
 }
 
-/** A terminal as it is now, the chat's own unless `session` names another of it; `unread` when its pane cannot be read; undefined when it does not run. */
+/**
+ * A terminal as it is now: `session`'s, or else the chat's own, or a guest's while the chat has none of its own. `unread` when its pane cannot
+ * be read; undefined when it does not run.
+ */
 export async function screenOf(thread: string, session?: string): Promise<ScreenResponse | { unread: string } | undefined> {
-  const at = running(thread, session)
+  const at = running(thread, session) ?? (session === undefined ? running(thread, guestsOf(thread)[0]?.sessionId) : undefined)
   if (!at) return undefined
   if (at.id === undefined) return { unread: NO_MAIN_TIME }
+  // Listed before the screen is waited for, so a session that ends meanwhile is still named beside its own screen.
+  const terminals = terminalsOf(thread)
   try {
     // Not the engine's surface(): that one may start a terminal, and this is read once a second.
-    return { text: await at.host.screen(at.pane, { ansi: true }), session: at.id, terminals: await terminalsOf(thread) }
+    return { text: await at.host.screen(at.pane, { ansi: true }), session: at.id, terminals }
   } catch (err) {
     return { unread: `the terminal could not be read: ${err instanceof Error ? err.message : err}` }
   }

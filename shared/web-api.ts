@@ -133,7 +133,7 @@ export type PanelResponse = {
 }
 /** GET /api/chats/:thread/screen: the terminal as it is now, ANSI colour codes included. 404 { error } with no running session, 503 { error } when its terminal cannot be read. */
 /**
- * `session`: the one whose terminal this is: the chat's own, or with `?session=` that of one in `terminals`; 404 once it has ended.
+ * `session`: the one whose terminal this is: the chat's own (a guest's while the chat has none), or with `?session=` that of one in `terminals`; 404 once it has ended.
  * `terminals`: the chat's own session and its guests, such as a review's critic; absent with no guest, and from a hydra on an older build.
  */
 export type ScreenResponse = { text: string; session: string; terminals?: TerminalRef[] }

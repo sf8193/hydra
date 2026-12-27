@@ -178,6 +178,8 @@ function Terminal({ screenAt, keysAt, name, phone }: { screenAt: Url; keysAt: Ur
             if (closed) return
             const list = res.terminals ?? []
             setTerminals(list)
+            // A choice made among one run's guests does not carry to the next run's.
+            if (!list.some(t => t.role === 'guest')) chosen.delete(screenAt)
             const held = opening.current && !list.some(t => t.role === 'owner' && t.blocked) ? list.find(t => t.blocked) : undefined
             opening.current = false
             if (held) return show(held.id)
@@ -229,7 +231,7 @@ function Terminal({ screenAt, keysAt, name, phone }: { screenAt: Url; keysAt: Ur
   /** The widest line, in characters: page.css sizes the text by it. */
   const cols = useMemo(() => Math.max(1, ...runs.map(r => r.text).join('').split('\n').map(l => l.trimEnd().length)), [runs])
   const typing = focused && !phone
-  const on = (t: TerminalRef) => pick ? t.id === pick : t.role === 'owner'
+  const on = (t: TerminalRef) => pick ? t.id === pick : screen ? t.id === screen.session : t.role === 'owner'
   // Whose screen it is, which is who the keys go to.
   const shownName = terminals.find(on)?.name ?? name
   return <>
@@ -238,7 +240,7 @@ function Terminal({ screenAt, keysAt, name, phone }: { screenAt: Url; keysAt: Ur
         const id = t.role === 'owner' ? '' : t.id
         chosen.set(screenAt, id)
         if (!on(t)) show(id)
-      }}>{t.emoji} {t.name}{t.blocked && <span class="sm mute"><i class="dot" data-s="stuck" />blocked</span>}</button>)}
+      }}>{t.emoji} {t.name}{t.blocked && ' '}{t.blocked && <span class="sm mute"><i class="dot" data-s="stuck" />blocked</span>}</button>)}
     </div>}
     <div class="term" ref={box}>
       {screen && <Copy what="the screen's text" text={() => runs.map(r => r.text).join('').split('\n').map(l => l.trimEnd()).join('\n')} />}

@@ -705,6 +705,11 @@ test('shows and types into a chat\'s own terminals only', async () => {
     expect(interact).not.toHaveBeenCalled()
     expect((await post(`/api/chats/${mine}/keys`, { session: 't-critic', key: 'Enter' })).status).toBe(200)
     expect(interact.mock.calls.map(c => c[0].tmuxName)).toEqual(['t-critic'])
+    // With the chat's own gone, its guest is still shown; with no guest either, nothing is.
+    registry.delete('t-owner')
+    expect(await (await read()).json()).toMatchObject({ session: 't-critic', terminals: [{ id: 't-critic' }] })
+    registry.delete('t-critic')
+    expect((await read()).status).toBe(404)
   } finally {
     screen.mockRestore()
     interact.mockRestore()
