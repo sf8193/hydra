@@ -7,7 +7,7 @@ import { useEffect, useState } from 'preact/hooks'
 import { DAY_MS, KEEP_DAYS_DEFAULT } from '../shared/day-files.js'
 import { nowMs } from '../shared/clock.js'
 import type { Away } from '../shared/web-fleet.js'
-import { readPast, type Reader, type ReaderResponse, type ReaderWrite, type Seen } from '../shared/web-reader.js'
+import { readPast, withOpening, type Opened, type Reader, type ReaderResponse, type ReaderWrite, type Seen } from '../shared/web-reader.js'
 import type { Hydra } from './hydra.js'
 import { keep, recall } from './stored.js'
 
@@ -184,6 +184,17 @@ export function useReader(hydra: Hydra) {
       void write(kind === 'here' ? { kind, had: s.had } : { kind }).catch(() => {})
     },
     draft: textOf,
+    openings: (): Opened => s.held.opened ?? {},
+    /** Counted here at once. Told to hydra once: with no signal this opening is lost at the next read, and nothing waits on it. */
+    opened: (thread: string) => {
+      const was = s.held.opened ?? {}, next = withOpening(was, thread, nowMs())
+      if (next !== was) {
+        s.held = { ...s.held, opened: next }
+        draw()
+      }
+      // Told even where this page's copy has it as the latest: that copy may be behind another device's.
+      void write({ kind: 'opened', thread }).catch(() => {})
+    },
     setDraft: (thread: string, text: string) => {
       const was = textOf(thread)
       const from = s.edits[thread], held = s.held.drafts[thread]?.text ?? ''

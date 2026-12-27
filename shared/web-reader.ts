@@ -1,4 +1,4 @@
-// What the operator has read, and typed and not sent, as one hydra holds it for all of their devices. The rules two devices agree by. Pure.
+// What the operator has read, opened, and typed and not sent, as one hydra holds it for all of their devices. The rules two devices agree by. Pure.
 
 import { DAY_MS, KEEP_DAYS_DEFAULT } from './day-files.js'
 import { arrived, type Away } from './web-fleet.js'
@@ -8,6 +8,13 @@ export const OTHERS_KEPT = 5
 export const DRAFT_MAX_CHARS = 64_000
 /** The writes of a draft remembered, so that one sent again after its answer was lost changes nothing. */
 const IDS_KEPT = 20
+
+/** An opening is worth half as much this much later: a chat used all last week fades over a weekend or two, not overnight. */
+export const OPENED_HALF_LIFE_MS = 3 * DAY_MS
+/** How long a chat is on a screen before that counts as opening it: stepping past one, or a wrong click, counts for nothing. */
+export const OPENED_AFTER_MS = 2000
+/** How often and how lately a chat was opened: `score` as it was `at`, when it was last opened, by hydra's clock. */
+export type Opened = Record<string, { score: number; at: number }>
 
 /** The last entry of a chat that was on a screen. */
 export type Seen = { id: string; at: string }
@@ -27,7 +34,7 @@ export type Draft = {
   was?: string
   wasAt?: number
 }
-export type Reader = { seen: Record<string, Mark>; away?: Away; drafts: Record<string, Draft> }
+export type Reader = { seen: Record<string, Mark>; away?: Away; drafts: Record<string, Draft>; /** By thread. */ opened?: Opened }
 /** GET and POST /api/reader. `now`: hydra's clock, so that an answer that comes late is told from a newer one. */
 export type ReaderResponse = Reader & { now: number }
 
@@ -43,6 +50,7 @@ export type ReaderWrite =
   | { kind: 'left' }
   /** "Since you left" was read. */
   | { kind: 'got' }
+  | { kind: 'opened'; thread: string }
 
 const kept = (others: readonly string[], add: string, without = add): string[] =>
   [...others.filter(o => o !== add && o !== without), ...add ? [add] : []].slice(-OTHERS_KEPT)
@@ -66,9 +74,21 @@ function written(draft: Draft | undefined, w: Extract<ReaderWrite, { kind: 'draf
 /** Older than this, a draft or a read mark is forgotten. */
 const old = (at: number, now: number) => now - at >= KEEP_DAYS_DEFAULT * DAY_MS
 
+export const scoreAt = (o: Opened[string] | undefined, now: number): number => o ? o.score * 0.5 ** ((now - o.at) / OPENED_HALF_LIFE_MS) : 0
+
+/** With `thread` opened. The chat opened last, shown again, is no new opening. */
+export function withOpening(opened: Opened, thread: string, now: number): Opened {
+  const was = opened[thread]
+  if (was && Object.values(opened).every(o => o.at <= was.at)) return opened
+  // After every other: a page with no signal stamps by its own clock, which may be behind hydra's.
+  const at = Math.max(now, ...Object.values(opened).map(o => o.at + 1))
+  return { ...opened, [thread]: { score: scoreAt(was, at) + 1, at } }
+}
+
 export function apply(reader: Reader, w: ReaderWrite, now: number): Reader {
   const seen = Object.fromEntries(Object.entries(reader.seen).filter(([, s]) => !old(s.marked, now)))
   const drafts = Object.fromEntries(Object.entries(reader.drafts).filter(([, d]) => !old(d.rev, now)))
+  let opened: Opened = Object.fromEntries(Object.entries(reader.opened ?? {}).filter(([, o]) => !old(o.at, now)))
   let away = reader.away
   if (w.kind === 'seen') {
     // Only forward, so the order two devices say it in does not matter.
@@ -81,9 +101,10 @@ export function apply(reader: Reader, w: ReaderWrite, now: number): Reader {
     if (draft?.others.includes(w.other)) drafts[w.thread] = w.kind === 'discard'
       ? { ...draft, others: draft.others.filter(o => o !== w.other) }
       : { ...draft, text: w.other, rev: Math.max(now, draft.rev + 1), by: '', others: kept(kept(draft.others, draft.text, w.other), w.text, w.other) }
-  } else if (w.kind === 'here') away = arrived(away ?? w.had ?? null, now)
+  } else if (w.kind === 'opened') opened = withOpening(opened, w.thread, now)
+  else if (w.kind === 'here') away = arrived(away ?? w.had ?? null, now)
   else if (away) away = w.kind === 'left' ? { ...away, seen: now } : { seen: away.seen }
-  return { seen, drafts, ...(away && { away }) }
+  return { seen, drafts, ...(away && { away }), ...(Object.keys(opened).length && { opened }) }
 }
 
 /** Whether `a` was read further than `b`. */
@@ -91,4 +112,4 @@ export const readPast = (a: Seen, b: Seen | undefined): boolean => !b || a.at > 
 
 /** Whether another page would draw anything else: the time the app was last on screen is drawn nowhere. */
 export const differs = (a: Reader, b: Reader): boolean =>
-  JSON.stringify([a.seen, a.drafts, a.away?.from, a.away?.to]) !== JSON.stringify([b.seen, b.drafts, b.away?.from, b.away?.to])
+  JSON.stringify([a.seen, a.drafts, a.opened, a.away?.from, a.away?.to]) !== JSON.stringify([b.seen, b.drafts, b.opened, b.away?.from, b.away?.to])

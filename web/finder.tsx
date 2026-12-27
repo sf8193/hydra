@@ -1,8 +1,12 @@
 // Switching sessions from the keyboard: ⌘K (Ctrl+K elsewhere) finds one, ⌘B goes through what needs the operator (turn.tsx).
 
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { nowMs } from '../shared/clock.js'
+import { MAIN_EMOJI } from '../shared/web-fleet.js'
+import type { Opened } from '../shared/web-reader.js'
+import { ranked } from './frecency.js'
 import { useSearch, type Ended, type SearchEnded } from './search.js'
-import type { Row, Waiting } from './tree.js'
+import { MAIN_WORK, type Row, type Waiting } from './tree.js'
 
 export const KEYS_HINT = '⌘K finds a session, ⌘B goes through what needs you (Ctrl elsewhere)'
 
@@ -21,8 +25,11 @@ export const asksQuestions = (key: string | undefined): boolean => key === 'b' |
 /** `thread`: the chat it leads to; an ended one has its own way there. */
 type Item = { key: string; thread?: string; action?: true; emoji: string; name: string; what: string; need: boolean; go: () => void }
 
-export function Finder({ every, rowless, search, questions, threadOf, openThread, openEnded, actions }: {
+export function Finder({ openings, current, main, every, rowless, search, questions, threadOf, openThread, openEnded, actions }: {
   every: Row[]; rowless: Waiting[]; search: SearchEnded
+  openings: () => Opened
+  /** The chat on screen, and main's, which no row stands for. */
+  current: string | undefined; main: string | undefined
   /** ⌘B: opens the question screen. Absent on that screen, where the key is its own. */
   questions: (() => void) | undefined
   threadOf: (sessionId: string) => string | undefined
@@ -32,6 +39,8 @@ export function Finder({ every, rowless, search, questions, threadOf, openThread
 }) {
   const [typed, setTyped] = useState('')
   const [open, setOpen] = useState(false)
+  /** The openings as ⌘K found them: one made meanwhile, here or on another device, moves nothing under the pointer or the arrows. */
+  const [taken, setTaken] = useState<{ opened: Opened; current: string | undefined; at: number }>({ opened: {}, current: undefined, at: 0 })
   /** The one arrowed to, by key: a board read re-sorts the list under it. */
   const [chosen, setChosen] = useState<string>()
   const box = useRef<HTMLDialogElement>(null)
@@ -44,8 +53,9 @@ export function Finder({ every, rowless, search, questions, threadOf, openThread
   }
   const rows = (list: Row[]) => list.flatMap(r => item(r.s.sessionId, r.s.emoji, r.s.name, r.s.description, !!r.need && !r.later))
   const lost = found.rowless.flatMap(w => item(w.id, '', w.name, w.work, true))
-  // Those that need the operator first, each group in Home's order.
-  const live = [...rows(found.rows), ...lost].sort((a, b) => Number(b.need) - Number(a.need))
+  const sessions = [...rows(found.rows), ...lost]
+  if (main && `main ${MAIN_WORK}`.includes(found.query) && !sessions.some(i => i.key === 'main')) sessions.push({ key: 'main', thread: main, emoji: MAIN_EMOJI, name: 'main', what: MAIN_WORK, need: false, go: () => openThread(main) })
+  const live = ranked(sessions, found.query, taken.opened, taken.current, taken.at)
   const ended: Item[] = Array.isArray(found.ended) ? found.ended.map(e => ({ key: e.thread, emoji: e.emoji, name: e.name, what: e.description, need: false, go: () => openEnded(e) })) : []
   const wanted = typed.trim().toLowerCase()
   // Below the sessions, so what is typed still finds a session first.
@@ -66,7 +76,7 @@ export function Finder({ every, rowless, search, questions, threadOf, openThread
     e.stopPropagation()
     if (ask) { shut(); questions!() }
     else if (box.current!.open) shut()
-    else { setTyped(''); setChosen(undefined); setOpen(true); box.current!.showModal() }
+    else { setTyped(''); setChosen(undefined); setTaken({ opened: openings(), current, at: nowMs() }); setOpen(true); box.current!.showModal() }
   }
   useEffect(() => {
     const on = (e: KeyboardEvent) => keys.current(e)

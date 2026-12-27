@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { MAIN_EMOJI } from '../shared/web-fleet.js'
 import { ago } from './age.js'
 import { PrStates } from './links.js'
+import { usePeek } from './peek.js'
 import { clock, morning, Muted } from './quiet.js'
 import { EYE, NewMark } from './to-preview.js'
 import type { Row } from './tree.js'
@@ -46,7 +47,8 @@ export function Sidebar({ hydras, rows, star, folded, fold, slim, toggle, curren
   newTask: () => void
   nav: Ref<HTMLElement>
 }) {
-  return <nav class={slim ? 'side slim' : 'side'} ref={nav} aria-label="Sessions">
+  const peek = usePeek(rows, slim)
+  return <><nav class={slim ? 'side slim' : 'side'} ref={nav} aria-label="Sessions">
     {hydras}
     <div class="brand"><span>hydra</span><button aria-label={slim ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!slim} onClick={toggle}>
       <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 3.5h13v11h-13zM7 3.5v11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
@@ -65,7 +67,7 @@ export function Sidebar({ hydras, rows, star, folded, fold, slim, toggle, curren
       </button>}
       {rows.map(r => { const starred = star(r); return <div key={r.s.sessionId} class="srow">
         <button class={current === r.s.sessionId ? 'row on' : 'row'} aria-current={current === r.s.sessionId}
-          style={`--_depth:${r.depth}`} title={r.s.name} onClick={() => open(r)}>
+          style={`--_depth:${r.depth}`} {...peek.on(r)} onClick={() => { peek.hide(); open(r) }}>
           <span class="em" aria-hidden="true">{r.s.emoji}</span><span class="sid">{r.s.name}</span>{r.muted !== undefined && <Muted />}
           <span class="dot end" data-s={r.mark} role="img" aria-label={r.hiddenNeeds ? `${r.status}, ${r.hiddenNeeds} under it need you` : r.status} />
         </button>
@@ -82,6 +84,7 @@ export function Sidebar({ hydras, rows, star, folded, fold, slim, toggle, curren
       <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><circle cx="12" cy="12" r="3" /><path d="M10.3 3h3.4l.5 2.6 1.8 1 2.5-.9 1.7 3-2 1.7v2.2l2 1.7-1.7 3-2.5-.9-1.8 1-.5 2.6h-3.4l-.5-2.6-1.8-1-2.5.9-1.7-3 2-1.7v-2.2l-2-1.7 1.7-3 2.5.9 1.8-1z" /></svg>
     </button>
   </nav>
+  {peek.card}</>
 }
 
 /** The commands hydra takes as messages in a session's own chat. Stop asks once first. */

@@ -107,3 +107,13 @@ test('a write past the limit, or of no shape, is refused and changes nothing', a
   expect((await post(file, { kind: 'draft', thread: T, text: 'x'.repeat(64_000), base: 0, by: 'mac', id: 'i' })).status).toBe(409)
   expect(JSON.parse(readFileSync(file, 'utf8')).drafts[T]).toBeUndefined()
 })
+
+// Guards: a file from before openings were counted set aside as broken, and every draft in it lost; and an opening not kept.
+test('a file without openings is read and takes one', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'reader-')), file = join(dir, 'web-reader.json')
+  writeFileSync(file, JSON.stringify(run(draft('mac', 'kept', 0))))
+  expect((await post(file, { kind: 'opened', thread: T })).status).toBe(200)
+  expect(readdirSync(dir)).toEqual(['web-reader.json'])
+  const now = JSON.parse(readFileSync(file, 'utf8'))
+  expect([now.drafts[T].text, now.opened[T].score]).toEqual(['kept', 1])
+})

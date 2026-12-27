@@ -137,7 +137,9 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
 
     beforeAll(async () => {
       fake = await startFake(0)
-      browser = Bun.spawn([chrome!, '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : []), 'about:blank'], { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' })
+      // A mouse on every machine: a CI runner has none, and Chrome would tell the page so (a hover card is then never shown).
+      const mouse = '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'
+      browser = Bun.spawn([chrome!, '--headless=new', mouse, '--remote-debugging-port=0', `--user-data-dir=${profile}`, ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : []), 'about:blank'], { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' })
       // Chrome prints the port it took.
       let said = ''
       for await (const chunk of browser.stderr) { said += new TextDecoder().decode(chunk); if (/DevTools listening on \S+/.test(said)) break }

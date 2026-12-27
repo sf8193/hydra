@@ -18,6 +18,7 @@ export function readerWrite(body: unknown, isChat: (id: string) => boolean = isW
   }
   const { thread, by } = w
   if (typeof thread !== 'string' || !isChat(thread)) return undefined
+  if (w.kind === 'opened') return { kind: 'opened', thread }
   if (w.kind === 'seen') {
     const { id, at } = (w.seen ?? {}) as { id?: unknown; at?: unknown }
     return text(id) && text(at) && !Number.isNaN(Date.parse(at)) ? { kind: 'seen', thread, seen: { id, at } } : undefined

@@ -270,6 +270,75 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await until(`/^\\(\\d+\\) hydra$/.test(document.title)`)
   }, 30_000)
 
+  // Guards: ⌘K, Enter not going back to the chat before; a chat stepped past counting; and a peek that stays up or never shows.
+  test('⌘K goes back to the chat open before, and a row rested on says what it is doing', async () => {
+    await make('forget')
+    await fresh('#/s/web-pixel')
+    const opened = async () => Object.keys(((await (await fetch(`${h.fake.url}/api/reader`)).json()) as { opened?: object }).opened ?? {})
+    const counted = async (thread: string) => { for (let i = 0; i < 200 && !(await opened()).includes(thread); i++) await Bun.sleep(25) }
+    await counted('web-pixel')
+    await chat('lead')
+    await chat('otter')
+    await counted('web-otter')
+    expect(await opened()).toEqual(['web-pixel', 'web-otter'])
+    const k = `dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true }))`
+    await js(k)
+    await until(`document.querySelector('.finder').open`)
+    await js(`document.querySelector('.finder input').focus()`)
+    await press('Enter', 13)
+    await until(`document.querySelector('.msgs')?.getAttribute('aria-label') === 'Messages with pixel'`)
+
+    const row = `[...document.querySelectorAll('.side .srow .row')].find(e => e.getAttribute('aria-description'))`
+    await until(`!!${row}`)
+    const over = async (at: { x: number; y: number }) => cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at })
+    const box = await js(`(r => ({ x: r.x + 20, y: r.y + r.height / 2 }))(${row}.getBoundingClientRect())`) as { x: number; y: number }
+    await over(box)
+    await until(`!!document.querySelector('.glance')`)
+    expect(await js(`document.querySelector('.glance').getBoundingClientRect().left - document.querySelector('.side').getBoundingClientRect().right`)).toBe(4)
+    await over({ x: 700, y: 300 })
+    await until(`!document.querySelector('.glance')`)
+    await over(box)
+    await until(`!!document.querySelector('.glance')`)
+    await press('Escape', 27)
+    await until(`!document.querySelector('.glance')`)
+    // A chat following its replies scrolls, and that is no reason to drop the card; the sidebar's own scroll is.
+    await over({ x: 700, y: 300 })
+    await over(box)
+    await until(`!!document.querySelector('.glance')`)
+    const scroll = (of: string) => js(`new Promise(done => { document.querySelector('${of}').dispatchEvent(new Event('scroll')); requestAnimationFrame(() => requestAnimationFrame(() => done(!!document.querySelector('.glance')))) })`)
+    expect(await scroll('.msgs')).toBe(true)
+    expect(await scroll('.side .sessions')).toBe(false)
+    // The keyboard's focus shows it too.
+    await over({ x: 700, y: 300 })
+    await js(`(rows => rows[rows.indexOf(${row}) - 1].focus())([...document.querySelectorAll('.side button')].filter(b => b.tabIndex >= 0))`)
+    await press('Tab', 9)
+    await until(`!!document.querySelector('.glance')`)
+    // From here the page's two waits are short, and its own clock says when both are over.
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = setTimeout; window.setTimeout = (fn, ms, ...a) => real(fn, ms === 2000 || ms === 500 ? 20 : ms, ...a) }` }) as { identifier: string }
+    const waited = () => js(`new Promise(done => setTimeout(done, 100))`)
+    // The page is shared with the specs after this one: put back what is changed, passing or not.
+    try {
+      // A finger has nothing to rest.
+      await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
+      await fresh('#/s/web-pixel')
+      await until(`!!${row}`)
+      await js(`${row}.dispatchEvent(new PointerEvent('pointerenter'))`)
+      await waited()
+      expect(await js(`!!document.querySelector('.glance')`)).toBe(false)
+      // Nothing is counted while nobody can see the page.
+      await hide(true)
+      await chat('sparrow')
+      await waited()
+      expect(await opened()).not.toContain('web-sparrow')
+      await hide(false)
+      await counted('web-sparrow')
+    } finally {
+      await hide(false)
+      await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
+      await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+    }
+  }, 30_000)
+
   // Guards: ⌘K between a close and its queued close event, swallowed or opening a finder that the late event then empties.
   test('⌘K reopens a full finder before the previous close event fires', async () => {
     await cdp('Page.navigate', { url: 'about:blank' })

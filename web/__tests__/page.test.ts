@@ -1,3 +1,7 @@
+import { nowMs } from '../../shared/clock.js'
+import { ranked } from '../frecency.js'
+import { peekOf } from '../peek.js'
+import { OPENED_HALF_LIFE_MS, withOpening, type Opened } from '../../shared/web-reader.js'
 import { openedIn } from '../work.js'
 import { lasted } from '../work.js'
 import { typed } from '../keys.js'
@@ -120,6 +124,17 @@ describe('page', () => {
     ({ sessionId: id, name, url: `u/${id}`, status: { state }, holds: state === 'needs_you', ...(children && { children }) }) as BoardSession
   const board = (sessions: BoardSession[], needs: HomeBoard['onYou'] = null) => ({ sessions, onYou: needs, recent: [{ name: 'birch', url: '', description: 'Fix the relaunch test' }] }) as unknown as HomeBoard
   const tree = board([s('quiet', 'working'), s('lead', 'working', [s('kid', 'idle'), s('asks', 'needs_you')]), s('stuck', 'login_required')])
+
+  // Guards: an empty card beside every row, or a peek that says neither the step nor the count.
+  test('a row with no step, no checklist and nothing waited for has no peek', () => {
+    const [bare, busy] = rows(board([s('bare', 'working'), { ...s('busy', 'working'), progress: { inFlight: 'Running the specs', prs: [], ci: [] }, plan: { count: '3 of 6', at: nowMs() } }]), new Set())
+    expect(peekOf(bare!)).toEqual([])
+    // What it waits for is not said a second time as its step.
+    expect(peekOf({ ...busy!, asks: ['Running the specs', 'And this'], need: 'Running the specs (+1 more)' })).toEqual(['Running the specs (+1 more)'])
+    expect(peekOf(busy!)).toEqual(['Running the specs', '3 of 6'])
+    // An old count says its age, as on Home.
+    expect(peekOf({ ...busy!, s: { ...busy!.s, plan: { count: '3 of 6', at: nowMs() - 3 * 3_600_000 } } })[1]).toBe('3 of 6 (3h ago)')
+  })
 
   // Guards: a stuck session's question reading as answerable, or its trouble hidden by the question.
   it('says both when a stuck session also asks', () => {
@@ -375,4 +390,25 @@ test('reads fences as they are written, and keys a message by what it links to, 
 test('a list is opened by a time of its own, not by the start of the next', () => {
   const first = { from: '2026-01-01T00:00:01Z', to: '2026-01-01T00:00:04Z' }, next = { from: first.to, to: '2026-01-01T00:00:09Z' }
   expect([openedIn([next.from], first), openedIn([next.from], next), openedIn([first.from], { from: first.from, to: first.from })]).toEqual([[], [next.from], [first.from]])
+})
+
+// Guards: ⌘K, Enter going somewhere other than the chat before this one; a chat used all last week staying above today's; and a chat
+// shown again counted as opened again.
+test('⌘K puts the chat before this one first, then what needs the operator, then the most used, and the open one last', () => {
+  const day = OPENED_HALF_LIFE_MS / 3, now = 100 * day
+  const open = (o: Opened, ...chats: [string, number][]) => chats.reduce((was, [t, at]) => withOpening(was, t, at), o)
+  // `week` five times a week ago, `today` twice today, then `back`, then `here`.
+  const opened = open({}, ...[0, 1, 2, 3, 4].flatMap((n): [string, number][] => [['week', now - 9 * day + n], ['other', now - 9 * day + n + 0.5]]), ['today', now - 40], ['x', now - 30], ['today', now - 20], ['back', now - 10], ['here', now - 5])
+  expect(withOpening(opened, 'here', now)).toBe(opened)
+  // A clock behind hydra's still leaves the newest opening newest.
+  expect(withOpening(opened, 'week', now - day).week!.at).toBeGreaterThan(opened.here!.at)
+  const items = ['week', 'never', 'today', 'asks', 'here', 'back'].map(thread => ({ thread, name: thread, need: thread === 'asks' }))
+  const names = (typed: string, current: string | undefined) => ranked(items, typed, opened, current, now).map(i => i.name)
+  expect(names('', 'here')).toEqual(['back', 'asks', 'today', 'week', 'never', 'here'])
+  // On Home, or Fleet, the newest is first.
+  expect(names('', undefined)[0]).toBe('here')
+  // The open chat not counted yet (on screen under 2 seconds): Enter still goes to the last one that counted.
+  expect(names('', 'never')[0]).toBe('here')
+  // Typed: a name that starts with it, then one holding it, then the rest; the more used breaks a tie.
+  expect(names('a', 'here').slice(0, 2)).toEqual(['asks', 'today'])
 })

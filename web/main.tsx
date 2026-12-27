@@ -12,6 +12,7 @@ import { Later, morning } from './quiet.js'
 import { Merges } from './merge.js'
 import { Held } from './held.js'
 import { Decisions } from './decisions.js'
+import { OPENED_AFTER_MS } from '../shared/web-reader.js'
 import { OtherDraft, useReader } from './reader.js'
 import { recall, useStored } from './stored.js'
 import { useDrawer } from './drawer.js'
@@ -93,6 +94,15 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const { data, board, fresh, lost, asOf, loadBoard } = live
   const send = (to: string, text: string, about: Omit<Parameters<typeof outbox.send>[2], 'session'>) => outbox.send(to, text, { ...about, session: board?.writtenTo(to) })
   const restart = useRestarts(hydra, board)
+  // Counted once it has stayed on a screen, one in front of the operator.
+  useEffect(() => {
+    if (!shown || !thread) return
+    let wait: ReturnType<typeof setTimeout>
+    const start = () => { clearTimeout(wait); if (!document.hidden) wait = setTimeout(() => reader.opened(thread), OPENED_AFTER_MS) }
+    start()
+    document.addEventListener('visibilitychange', start)
+    return () => { clearTimeout(wait); document.removeEventListener('visibilitychange', start) }
+  }, [thread, shown])
   const draftOf = (id: string) => ({ draft: reader.draft(id), setDraft: (text: string) => reader.setDraft(id, text), other: <OtherDraft reader={reader} thread={id} /> })
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
   /** The starred chats, by thread, kept on this device. */
@@ -213,7 +223,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       : <Home away={away} alerts={{ ...alerts, line: <>{alerts.line}{otherKey}</> }} unsent={unsent} rows={tree} every={all} rowless={board?.rowless ?? []} waiting={owed} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start}
         openThread={chatFor} controls={controls} search={searchEnded} openEnded={openEnded} />}
     </main>
-    <Finder every={all} rowless={board?.rowless ?? []} search={searchEnded} questions={inTurn ? undefined : toTurn} threadOf={threadOf} openThread={openThread} openEnded={openEnded} actions={actions} />
+    <Finder openings={reader.openings} current={thread} main={main} every={all} rowless={board?.rowless ?? []} search={searchEnded} questions={inTurn ? undefined : toTurn} threadOf={threadOf} openThread={openThread} openEnded={openEnded} actions={actions} />
   </div>
 }
 
