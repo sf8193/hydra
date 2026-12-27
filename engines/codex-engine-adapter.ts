@@ -115,6 +115,10 @@ export class CodexEngineAdapter implements EngineAdapter {
     return path ? readCodexChat(path, chatId) : null
   }
 
+  closingTurn(record: Parameters<NonNullable<EngineAdapter['chat']>>[0], chatId: string) {
+    return this.chat(record, chatId)?.closing ?? null
+  }
+
   logBytes(record: Pick<SessionInfo, 'codexThreadId' | 'codexHomeName' | 'tmuxName'>): number | undefined {
     return bytesOf(record.codexThreadId && findRollout(codexHomeDirFn(record.codexHomeName ?? record.tmuxName), record.codexThreadId) || undefined)
   }

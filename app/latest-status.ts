@@ -1,33 +1,67 @@
-// `[threads] latest_status`: a turn that ended without posting is shown in the session's thread as one quiet message, so what the
-// session last said is visible without it having to post. The mod reports the text (`report_unposted`, mod/hooks/register.ts).
+// `[threads] latest_status`: the closing words of a turn that posted nothing are shown where the operator reads the chat. Here hydra
+// says what the one rule (shared/closing-turn.ts) is told about a session, and keeps the one status message of a platform that shows
+// the words as a message.
+// A page hydra draws itself shows them from the same rule (app/web-chat.ts).
 
-import { gateway } from '../infra/config.js'
-import { registry } from '../sessions/registry.js'
+import { readFileSync, rmSync } from 'fs'
+import { join } from 'path'
+import { gateway, STATE_DIR } from '../infra/config.js'
+import { atomicWriteFileSync } from '../infra/atomic-write.js'
+import { latestStatusEnabled } from '../infra/hydra-config.js'
+import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
+import { operatorAloneIn } from '../sessions/access.js'
+import { confinedToWorkdir } from '../sessions/tool-surface.js'
+import { resolveEngine } from '../sessions/engine-instances.js'
 import { safeSend } from '../infra/util.js'
-import { owesChatReply } from './reply-guard.js'
 import { defuseAt } from '../shared/text.js'
+import { decideClosingStatus, mayShowClosing, type ClosingOpts, type ClosingTurn } from '../shared/closing-turn.js'
 
 /** Room for the header under the shortest message limit a gateway takes. */
 const MAX_CHARS = 1500
 
-// ponytail: in memory, so the first post after a restart leaves the older message standing and may repeat the last text; persist if that shows.
-const posted = new Map<string, { ids: string[]; body: string }>()
+type Posted = { ids: string[]; body: string }
+// Each thread's status message, kept on disk: a restart goes on with the same one, and repeats no words.
+// ponytail: never pruned, one small entry a thread that had a status.
+const file = () => join(STATE_DIR, 'latest-status.json')
+let posted: Map<string, Posted> | undefined
+const kept = (): Map<string, Posted> => {
+  if (posted) return posted
+  try { posted = new Map(Object.entries(JSON.parse(readFileSync(file(), 'utf8')) as Record<string, Posted>)) } catch { posted = new Map() }
+  return posted
+}
+const keep = (thread: string, status: Posted): void => {
+  kept().set(thread, status)
+  atomicWriteFileSync(file(), JSON.stringify(Object.fromEntries(kept())))
+}
 const chains = new Map<string, Promise<unknown>>()
+/** The turn end and log size last read, by session: a log is parsed once for each. */
+const seen = new Map<string, string>()
 
-/** Queued, never awaited: a slow platform must not hold the session's turn open. */
-export function postLatestStatus(sessionId: string | undefined, text: string): string {
-  const info = sessionId ? registry.get(sessionId) : undefined
-  if (!info) return 'no thread: nothing shown'
-  // A reply still owed: the reply guard relays this text itself.
-  if (owesChatReply(info.sessionId)) return 'not shown: a reply is owed'
-  // A turn started by the session's own timer (CronCreate, ScheduleWakeup, /loop) is not posted unless the session posts itself; 'unknown' shows as usual.
-  if (info.adapter.lastTurnWasTimer?.(info) === true) return 'not shown: timer turn'
+export function closingOpts(thread: string, sessionId: string, visitor?: true): ClosingOpts {
+  const info = registry.get(sessionId)
+  return {
+    enabled: latestStatusEnabled(),
+    // A page only the operator opens; a posted message is read by whoever the thread hears.
+    operatorOnly: gateway.closingStatus === 'chat' || operatorAloneIn(threadRegistry.get(thread)),
+    ownSession: !visitor && info?.sessionType !== 'thread_guest' && !(info && confinedToWorkdir(info)),
+  }
+}
+
+/** Queued, never awaited: a slow platform holds nothing up. */
+function post(info: SessionInfo, turn: ClosingTurn): void {
   // The text was never written for a chat: a mention in it must not ping.
-  const safe = defuseAt(text.trim())
+  const safe = defuseAt(turn.text.trim())
   const body = `Latest from ${info.tmuxName}:\n${safe.length > MAX_CHARS ? `${safe.slice(0, MAX_CHARS)}…` : safe}`
   const show = async () => {
-    const prev = posted.get(info.threadId)
+    const prev = kept().get(info.threadId)
     if (prev?.body === body) return
+    if (gateway.closingStatus === 'edit' && prev?.ids.length === 1) {
+      const gone = await gateway.edit(info.threadId, prev.ids[0]!, body).then(() => false, err => {
+        if (gateway.messageLost?.(err) !== 'gone') throw err
+        return true
+      })
+      if (!gone) return keep(info.threadId, { ids: prev.ids, body })
+    }
     // Posted again, silently, so it is always the bottom message; the older one goes only once the new one is up.
     const old = prev?.ids ?? []
     // Formatting can split it: every part is tracked, and one that cannot be deleted is tried again at the next post.
@@ -38,14 +72,41 @@ export function postLatestStatus(sessionId: string | undefined, text: string): s
       if (gateway.messageLost?.(err) === 'gone') return
       left.push(id); process.stderr.write(`daemon: latest status: could not delete ${id}: ${err}\n`)
     })
-    posted.set(info.threadId, { ids: [...left, ...ids], body })
+    keep(info.threadId, { ids: [...left, ...ids], body })
   }
   chains.set(info.threadId, (chains.get(info.threadId) ?? Promise.resolve()).then(show).catch(err => process.stderr.write(`daemon: latest status: ${err}\n`)))
-  return 'queued'
+}
+
+/**
+ * Posts the closing words of each thread's own session whose turn has ended. `since`: when this daemon started, so a restart posts no
+ * turn a second time.
+ */
+export function pollClosingStatus(since: number): void {
+  const how = gateway.closingStatus
+  if ((how !== 'repost' && how !== 'edit') || !latestStatusEnabled()) return
+  for (const info of registry.values()) {
+    if (info.sessionType !== 'thread_owner') continue
+    try {
+      const opts = closingOpts(info.threadId, info.sessionId)
+      if (!mayShowClosing(opts)) continue
+      const engine = info.adapter ?? resolveEngine(info.engine)
+      const ended = engine.turnEndedAt(info)
+      if (ended === undefined || ended < since) continue
+      // The log can be written after the engine says the turn ended: a change in either is another look.
+      const mark = `${ended}:${engine.logBytes?.(info)}`
+      if (seen.get(info.sessionId) === mark) continue
+      seen.set(info.sessionId, mark)
+      // ponytail: the whole log is parsed, once a turn; read its tail if a long one stalls the daemon.
+      const turn = decideClosingStatus(engine.closingTurn({ ...info, claudeSessionId: engine.conversationNow?.(info) ?? info.claudeSessionId }, info.threadId), opts)
+      if (turn && Date.parse(turn.at) >= since) post(info, turn)
+    } catch (err) { process.stderr.write(`daemon: latest status: ${info.tmuxName}: ${err}\n`) }
+  }
 }
 
 /** Resolves once every queued post has run. For tests. */
 export const _latestSettled = async (): Promise<void> => { await Promise.all(chains.values()) }
 
 /** Clears in-memory latest-status tracking. For tests. */
-export const _resetLatestStatusForTesting = (): void => { posted.clear(); chains.clear() }
+export const _resetLatestStatusForTesting = (): void => { posted = undefined; chains.clear(); seen.clear(); rmSync(file(), { force: true }) }
+/** As a restart leaves it: only what is on disk. */
+export const _restartLatestStatusForTesting = (): void => { posted = undefined; chains.clear(); seen.clear() }

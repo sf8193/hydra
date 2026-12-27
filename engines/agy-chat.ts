@@ -4,13 +4,14 @@
 
 import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
+import { closingAfter, type ClosingTurn } from '../shared/closing-turn.js'
 import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
-import { closed, hydraCall, pasted, wholeLines, type ToolInput } from './claude-chat.js'
+import { closed, hydraCall, pasted, POSTS, wholeLines, type ToolInput } from './claude-chat.js'
 import type { SaidProgress, SessionChat } from './engine-adapter.js'
 
 type Args = Record<string, unknown> & { ServerName?: string; ToolName?: string; Arguments?: Record<string, unknown> }
 type Line = { step_index?: number; type?: string; status?: string; created_at?: string; content?: string; tool_calls?: { name?: string; args?: Args }[] }
-type Call = { id: string; step: Step | null; tool?: string; input: ToolInput }
+type Call = { id: string; step: Step | null; tool?: string; input: ToolInput; timer?: true }
 
 /** hydra's envelopes in one input: a busy agy queues what is pasted and records several in one request. */
 const ENVELOPES = /<channel source="hydra"(?: [\w-]+="[^"]*")*>\n[\s\S]*?\n<\/channel>/g
@@ -30,6 +31,7 @@ function call(id: string, name: string, args: Args): Call {
     return { ...made(`mcp__${server}__${args.ToolName}`, args.Arguments ?? {}), ...(hydra && { tool: args.ToolName, input: args.Arguments ?? {} }) }
   }
   if (name === 'invoke_subagent') return made('Agent', { description: args.toolSummary })
+  if (name === 'schedule') return { ...made(name, {}), timer: true }
   return name === 'manage_task' ? { id, step: null, input: {} } : made(name, {})
 }
 
@@ -39,8 +41,16 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
   const work = activityOf(chat, true)
   const said: SaidProgress[] = []
   let calls: Call[] = []
-  let person = false, unanswered = false, replied = false
+  let person = false, unanswered = false, replied = false, posted = false, acked = false, timer = false
+  /** agy is in a turn: `work` counts one only from its first step, and a timer's check may take none. */
+  let open = false
+  /** The task ids of the timers it set. */
+  const timers = new Set<string>()
   let latest: ChatMessage | undefined
+  let closing: ClosingTurn | undefined
+  const endTurn = (id: string, at: string, text: string, how?: { interrupted: true }) => {
+    closing = closingAfter(closing, { id, at, text, ...((posted || (unanswered && !acked)) && { posted: true }), ...(timer && { timer: true }), ...how })
+  }
   for (const raw of lines) {
     let line: Line
     try { line = JSON.parse(raw) as Line } catch { continue }
@@ -50,22 +60,35 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
     const id = `agy-${conversation}-${line.step_index}-${at}`
     if (line.type === 'USER_INPUT') {
       // A pasted input starts with an envelope; one that only quotes one (a kickoff's task) is not a message.
-      const all = (line.content?.startsWith('<USER_REQUEST>\n<channel source="hydra"') ? line.content.match(ENVELOPES) ?? [] : []).flatMap((raw, i) => pasted(raw, `${id}-${i}`, at) ?? [])
+      const delivered = !!line.content?.startsWith('<USER_REQUEST>\n<channel source="hydra"')
+      const all = (delivered ? line.content!.match(ENVELOPES) ?? [] : []).flatMap((raw, i) => pasted(raw, `${id}-${i}`, at) ?? [])
       // Queued onto a turn under way, only a message of this chat moves the work.
       if (!work.running()) { work.start(at, (all.find(g => g.chat === chat) ?? all[0])?.chat); person = unanswered = replied = false }
+      if (!open) posted = acked = timer = false
+      else if (all.some(g => g.chat === chat)) timer = false
+      open = true
+      // Typed at the terminal: the words before are old news.
+      if (!delivered) closing = undefined
       for (const got of all) {
         if (got.chat !== chat) continue
         work.cut(at)
-        latest = undefined
+        latest = closing = undefined
         out.messages.push(got.message)
         if (got.person) person = unanswered = true
       }
+    } else if (line.type === 'SYSTEM_MESSAGE' && !open) {
+      // Woken after its turn ended: a timer's check, or a finished task, which goes on with the turn before.
+      open = true
+      unanswered = posted = acked = false
+      timer = timers.has(/ sender=(\S+)/.exec(line.content ?? '')?.[1] ?? '')
     } else if (line.type === 'PLANNER_RESPONSE') {
       work.line(at)
       calls = (line.tool_calls ?? []).map((c, i) => call(`${id}-${i}`, c.name ?? '', c.args ?? {}))
       for (const c of calls) if (c.step) work.step(c.id, c.step, at)
       const text = line.content?.trim()
       if (calls.length || !text) continue
+      open = false
+      if (work.here()) endTurn(id, at, text)
       work.end()
       const answer: ChatMessage = { id, at, from: { who: 'session' }, text, files: [] }
       latest = person && replied ? { ...answer, latest: true } : undefined
@@ -73,6 +96,12 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
     } else if (line.type === 'GENERIC') {
       work.line(at)
       const c = calls.shift()
+      if (line.status === 'CANCELED') {
+        if (work.here()) endTurn(id, at, '', { interrupted: true })
+        open = false
+      }
+      const scheduled = c?.timer && /task id: (\S+)/.exec(line.content ?? '')?.[1]
+      if (scheduled) timers.add(scheduled)
       // A command left running has only this result: it is the call's, with nothing known yet.
       if (!c || line.status === 'RUNNING') continue
       const result = line.content ?? ''
@@ -80,13 +109,17 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
       if (c.step) finished(c.step, failed, result)
       if (!c.tool || failed) continue
       const { input, tool } = c
+      if (tool === 'react' && input.chat_id === chat) acked = true
+      if (POSTS.has(tool) || tool === 'reply') posted = true
+      if (POSTS.has(tool) && work.here()) closing = undefined
       if (hydraCall({ out, said, chat, work }, tool, input, result, at, c.id)) {
         unanswered = false
         replied = true
-        latest = undefined
+        latest = closing = undefined
       }
     }
   }
+  if (closing) out.closing = closing
   return closed({ out, said, work }, latest)
 }
 

@@ -2,17 +2,20 @@
 // (codex-chat.ts) believes nothing else.
 
 import { drawsChats } from '../infra/config.js'
+import { latestStatusEnabled } from '../infra/hydra-config.js'
 import { attributes, messageOf } from './claude-chat.js'
 
 const TAG = 'hydra-message'
+/** Who reads the mark: a chat hydra draws, and `[threads] latest_status`, which must know a person's turn from news. */
+const marks = (): boolean => drawsChats() || latestStatusEnabled()
 /** No text can open or close the mark by spelling it. As written where nothing reads the mark. */
-export const escape = (text: string): string => drawsChats() ? text.replace(/<(\/?)hydra-message/gi, '<\\$1hydra-message') : text
+export const escape = (text: string): string => marks() ? text.replace(/<(\/?)hydra-message/gi, '<\\$1hydra-message') : text
 const attr = (value: string): string => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('>', '&gt;').replaceAll('\n', ' ')
 
-/** The text as Codex gets it: where hydra draws the chat, marked with its sender when a person or a session wrote it, so hydra's own notices stay bare. */
+/** The text as Codex gets it: where the mark is read, marked with its sender when a person or a session wrote it, so hydra's own notices stay bare. */
 export function markForCodex(text: string, meta: Record<string, string> = {}): string {
   // Ids and times are filled in by the reader when a delivery has none, as here.
-  if (!drawsChats() || !messageOf(meta, text, '-', '-')) return escape(text)
+  if (!marks() || !messageOf(meta, text, '-', '-')) return escape(text)
   const kept = ['operator', 'user', 'user_id', 'initiator', 'reaction', 'chat_id', 'message_id', 'ts', 'downloaded_files']
   const attrs = kept.flatMap(k => (meta[k] ? [` ${k}="${attr(meta[k]!)}"`] : [])).join('')
   return `<${TAG}${attrs}>\n${escape(text)}\n</${TAG}>`

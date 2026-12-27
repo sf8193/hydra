@@ -11,6 +11,7 @@ import type { FeedChange, Handoff, HandoffStyle } from '../shared/feed.js'
 import type { PermissionGap } from '../shared/permission-gaps.js'
 import type { ClassicBoard } from '../shared/home-board-classic.js'
 import type { ChatPlatform } from '../config/types.js'
+import type { GatewayProfile } from '../shared/gateways/profile.js'
 import type { ChatAuthor } from '../shared/chat-entry.js'
 import type { ChatResponse, PageEvent } from '../shared/web-api.js'
 
@@ -271,8 +272,8 @@ export interface ChatGateway {
   readonly maxMessageLength: number
   /** Files one message may carry. */
   readonly maxAttachments: number
-  /** `silent` sends notify nobody. */
-  readonly silentSends?: true
+  /** How `[threads] latest_status` shows here (its profile says, shared/gateways/profile.ts). 'repost': `silent` sends notify nobody. */
+  readonly closingStatus: GatewayProfile['closingStatus']
 
   // Lifecycle
   start(token: string): Promise<void>

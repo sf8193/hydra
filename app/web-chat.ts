@@ -7,6 +7,7 @@ import { wordsOf } from '../shared/relayed.js'
 import type { EngineAdapter, SaidProgress, SessionChat } from '../engines/engine-adapter.js'
 import type { ThreadSessionEntry } from '../sessions/registry.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
+import type { ClosingTurn } from '../shared/closing-turn.js'
 import type { ChatResponse, PanelResponse } from '../shared/web-api.js'
 
 export type ChatRecord = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'engine' | 'claudeSessionId' | 'codexThreadId' | 'codexHomeName' | 'model' | 'startedAt' | 'endedAt' | 'endedAs'> & {
@@ -69,8 +70,11 @@ export function withRunPosts(chat: ChatResponse, { posts, struck }: ReturnType<t
   }
 }
 
-/** `records`: the thread's sessions, oldest first, and any visitor. A session whose history can't be shown says so, so it never looks like an empty chat. */
-export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat' | 'turnEndedAt' | 'stopError' | 'otherModel'>, task?: ChatMessage, pending = new Map<string, ChatMessage>()): ChatResponse {
+/**
+ * `records`: the thread's sessions, oldest first, and any visitor. A session whose history can't be shown says so, so it never looks like
+ * an empty chat. `shows`: whose closing words to add as the chat's status, by `[threads] latest_status`; the caller decides.
+ */
+export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat' | 'closingTurn' | 'turnEndedAt' | 'stopError' | 'otherModel'>, task?: ChatMessage, pending = new Map<string, ChatMessage>(), shows: (turn: ClosingTurn | null | undefined, record: ChatRecord) => ClosingTurn | null = () => null): ChatResponse {
   const chats: SessionChat[] = []
   let stopped: SessionChat['stopped']
   let otherModel: ChatResponse['otherModel']
@@ -91,6 +95,10 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
       if (chat) chats.push(chat)
       // A session still running with no log yet has said nothing.
       else if (!r.visitor && (!engine.chat || r.endedAt != null || r.past)) notice(`unread-${r.sessionId}-${conversationOf(r)}`, r.startedAt, engine.chat ? `${r.past ? 'part of ' : ''}the history of ${r.tmuxName} is gone` : `the history of ${r.tmuxName} can't be shown: hydra can't read ${r.engine} chats`)
+      // An engine with no chat to read still says its closing words.
+      const closing = shows(chat ? chat.closing : engine.closingTurn(r, thread), r)
+      // A person's answer that was never sent is in the chat already, under the same id.
+      if (closing && !chat?.messages.some(m => m.id === closing.id)) chats.push({ messages: [{ id: closing.id, at: closing.at, from: { who: 'session' }, text: closing.text, files: [], latest: true }], edits: [], deletes: [] })
       if (chat?.stopped) stops.set(conversationOf(r) ?? r.sessionId, chat.stopped)
       // A visitor's work would read as the chat's own session's.
       // A fork repeats its parent's lines and may add to a stretch, under the same id: the longer one is kept.

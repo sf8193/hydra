@@ -6,6 +6,7 @@ export const WEB_DM_DIGIT = '0'
 export const web: GatewayProfile = {
   label: 'Web', channelNames: false, perAppDms: false, previewsWrappedLinks: false,
   postsReactions: false,
+  closingStatus: 'chat',
   reactionsInThreads: false,
   maxButtonLabel: 80,
   stateDir: '.hydra-web',

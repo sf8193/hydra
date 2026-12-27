@@ -70,6 +70,10 @@ export class AgyEngine implements EngineAdapter {
     return state ? readAgyChat(state.transcriptPath, state.conversationId, chatId) : null
   }
 
+  closingTurn(record: Parameters<NonNullable<EngineAdapter['chat']>>[0], chatId: string) {
+    return this.chat(record, chatId)?.closing ?? null
+  }
+
   logBytes(record: { sessionId: string }): number | undefined {
     return bytesOf(agyState(record.sessionId)?.transcriptPath)
   }

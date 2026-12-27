@@ -36,6 +36,12 @@ export type GatewayProfile = {
   drawsChats?: true
   /** Slash-command skill that edits hydra.toml for this platform, if one exists. */
   accessSkill?: string
+  /**
+   * How `[threads] latest_status` shows a turn's closing words: 'chat', on a page hydra draws from the logs, which only the operator opens;
+   * 'repost', one silent message posted again at the bottom, the one before deleted; 'edit', one message edited in place, where only an
+   * edit is quiet (its first post notifies); 'none', the platform cannot show them.
+   */
+  closingStatus: 'chat' | 'repost' | 'edit' | 'none'
   /** The longest button label, in characters, the platform shows whole. */
   maxButtonLabel: number
   /** `at` as a clock time the platform draws in the reader's own timezone; without it a caller writes `utcClock(at)`. Stays true once the moment has passed. */

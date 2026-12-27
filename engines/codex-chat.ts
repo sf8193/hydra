@@ -4,8 +4,9 @@
 
 import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
+import { closingAfter, type ClosingTurn } from '../shared/closing-turn.js'
 import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
-import { closed, hydraCall, messageOf, textOf, wholeLines, type ToolInput } from './claude-chat.js'
+import { closed, hydraCall, messageOf, POSTS, textOf, wholeLines, type ToolInput } from './claude-chat.js'
 import { readMark } from './codex-mark.js'
 import type { SaidProgress, SessionChat } from './engine-adapter.js'
 
@@ -50,8 +51,11 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
   const work = activityOf(chat, true)
   const said: SaidProgress[] = []
   // The turn so far.
-  let person = false, unanswered = false, replied = false
+  let person = false, unanswered = false, replied = false, posted = false, acked = false
+  /** Something said to this chat, or to none by name, started or joined the turn. */
+  let woken = false
   let answer: ChatMessage | undefined, latest: ChatMessage | undefined
+  let closing: ClosingTurn | undefined
   for (const raw of lines) {
     // Most of a rollout is reasoning and token counts, none of it read.
     if (!raw.includes('"event_msg"')) continue
@@ -60,10 +64,15 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
     const at = line?.timestamp
     if (line?.type !== 'event_msg' || !at) continue
     const event = line.payload?.type
-    if (event === 'task_started') { work.start(at, undefined); person = unanswered = replied = false; answer = undefined; continue }
-    if (event === 'turn_aborted') { work.end(); continue }
+    if (event === 'task_started') { work.start(at, undefined); person = unanswered = replied = posted = acked = woken = false; answer = undefined; continue }
+    if (event === 'turn_aborted') {
+      if (woken && work.here()) closing = closingAfter(closing, { id: `aborted-${at}`, at, text: '', interrupted: true })
+      work.end(); continue
+    }
     if (event === 'task_complete') {
       work.line(at)
+      // A kickoff nobody is owed an answer to has no chat message to mark it.
+      if (answer && woken && work.here()) closing = closingAfter(closing, { id: answer.id, at: answer.at, text: answer.text, ...((posted || (person && unanswered && !acked)) && { posted: true }) })
       work.end()
       latest = answer && person && replied ? { ...answer, latest: true } : undefined
       if (answer && unanswered) { work.cut(answer.at); out.messages.push({ ...answer, unsent: true }) }
@@ -75,13 +84,14 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
     if (item.type === 'UserMessage') {
       const text = textOf(item.content)
       // A kickoff with a task in it was asked by someone: an answer that was never sent is shown, in the chat the kickoff names.
-      if (text.startsWith(KICKOFF)) { unanswered = text.includes('<request>') && text.includes(`chat_id="${chat}"`); continue }
-      // Bare text is hydra's own, or older than the mark: whose words it is can't be told.
+      if (text.startsWith(KICKOFF)) { unanswered = text.includes('<request>') && text.includes(`chat_id="${chat}"`); woken = true; continue }
+      // Bare text is hydra's own, or older than the mark: whose words it is can't be told, but it woke the session.
       const mark = readMark(text)
+      if ((mark?.meta.chat_id ?? chat) === chat) woken = true
       const got = mark && messageOf(mark.meta, mark.text, item.id, at)
       if (got?.chat !== chat) continue
       work.cut(at)
-      latest = undefined
+      latest = closing = undefined
       out.messages.push(got.message)
       if (got.person) person = unanswered = true
     } else if (item.type === 'AgentMessage') {
@@ -93,12 +103,18 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
         work.step(call.id, call.step, at)
       }
       if (item.type !== 'McpToolCall' || item.server !== 'hydra' || item.status === 'failed' || item.result?.isError) continue
-      if (hydraCall({ out, said, chat, work }, item.tool ?? '', (item.arguments ?? {}) as ToolInput, textOf(item.result?.content), at)) {
+      const tool = item.tool ?? '', input = (item.arguments ?? {}) as ToolInput
+      if (tool === 'react' && input.chat_id === chat) acked = true
+      if (POSTS.has(tool) || tool === 'reply') posted = true
+      if (POSTS.has(tool) && work.here()) closing = undefined
+      if (hydraCall({ out, said, chat, work }, tool, input, textOf(item.result?.content), at)) {
         unanswered = false
         replied = true
+        closing = undefined
       }
     }
   }
+  if (closing) out.closing = closing
   return closed({ out, said, work }, latest)
 }
 

@@ -516,10 +516,6 @@
     ],
     [
       "sessions_tool-surface",
-      "sessions_access"
-    ],
-    [
-      "sessions_tool-surface",
       "sessions_bridge-transport"
     ],
     [

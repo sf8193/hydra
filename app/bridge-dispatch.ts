@@ -29,7 +29,6 @@ import { resolveEngine } from '../sessions/engine-instances.js'
 import { dispatchAdvance, finishPrivateProtocolChildLaunch, markPrivateProtocolChildLaunching, protocolChildRequiresPrivate, protocolSpawnRequiresPrivate, registerProtocolChild, registerProtocolChildResult } from '../sessions/protocol-registry.js'
 import { watchPr, unwatchPr, reportGithubPost, listWatches, getWatchesBySession, formatWatchEntry, fetchPrTitle } from '../connectors/github/pr-watch.js'
 import { reportLinearTicket } from './ticket-report.js'
-import { postLatestStatus } from './latest-status.js'
 import { parsePrUrl } from '../shared/pr-url.js'
 import { resolvePrUrl } from '../connectors/github/detect-pr.js'
 import { adoptWorktree } from './session-worktrees.js'
@@ -883,7 +882,6 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         return { content: [{ type: 'text', text: `phase extended by ${minutes}m: ${reason}` }] }
       }
       case 'report_usage': return { content: [{ type: 'text', text: reportRateLimits(call.args) }] }
-      case 'report_unposted': return { content: [{ type: 'text', text: postLatestStatus(callerSessionId, call.args.text) }] }
       case 'report_legibility_gate': return { content: [{ type: 'text', text: recordLegibilityGate(callerSessionId, call.args) }] }
       default: {
         const _exhaustive: never = call

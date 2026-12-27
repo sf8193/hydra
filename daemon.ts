@@ -63,6 +63,7 @@ import { jobsFromSchedules } from './shared/schedules.js'
 import { schedulesAreSource } from './infra/schedule-source.js'
 import { readDaemonState } from './infra/job-files.js'
 import { pollActivityOnce, notePendingReply, clearPendingReply } from './app/reply-guard.js'
+import { pollClosingStatus } from './app/latest-status.js'
 import { flushAllHeld } from './app/typed-delivery.js'
 import { checkExpectations } from './app/delivery-expectation.js'
 import { probeAllSessions, mainStuckCause, paneProbeSeams } from './app/pane-probe.js'
@@ -396,6 +397,10 @@ export async function boot(): Promise<void> {
     })
     timed('delivery-expectation', () => { try { checkExpectations() } catch (err) { process.stderr.write(`daemon: delivery-expectation error: ${err}\n`) } })
   }, 20_000)
+
+  // `[threads] latest_status` on a platform that shows it as a message: look for turns that have ended.
+  const up = nowMs()
+  setInterval(() => timed('latest-status', () => pollClosingStatus(up)), 3_000)
 
   // Pane probe: detect CC sessions stuck on interactive prompts (plan mode, login).
   // Lower cadence than reply guard — these stalls are minutes-scale. The login outage acts through its panes.
