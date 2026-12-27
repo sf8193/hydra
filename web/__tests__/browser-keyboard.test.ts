@@ -139,4 +139,15 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
     await js(`${box}.focus()`)
     expect(await js(shown)).toBe('')
   }, 30_000)
+
+  // Guards: the whole screen jumping on Backspace in an empty box, and a Backspace with something to delete, or to compose, swallowed.
+  test('only a Backspace with nothing to delete is cancelled', async () => {
+    const stopped = (more = '') => js(`!${box}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true${more} }))`)
+    try {
+      await writing('otter')
+      expect([await stopped(), await stopped(', isComposing: true')]).toEqual([true, false])
+      await cdp('Input.insertText', { text: 'a' })
+      expect(await stopped()).toBe(false)
+    } finally { await desk() }
+  }, 30_000)
 })
