@@ -30,6 +30,7 @@ import {
   type SpawnCarry, type SpawnOriginType,
 } from './spawn-stages.js'
 import { nowMs } from '../../shared/clock.js'
+import { guessGroup } from '../chat-group.js'
 
 /** Unified session creation -- spawn, fork, and handoff all flow through here via SpawnOpts. */
 export async function doSpawnSession(topic: string, chatId?: string, messageId?: string, opts?: SpawnOpts): Promise<SpawnResult> {
@@ -302,6 +303,12 @@ async function spawnOnHost(host: HostName, args: { topic: string; chatId?: strin
     sessionId, tmuxName, topic, engine, adapter, launched, url, sessionLabel, phaseBudgetMs,
     originType, originFrom, isJoin, armFirstReply, thread, carry, policy, kickoffHash, opts,
   })
+
+  // A new root chat no rule puts in a group gets a model's guess. Never awaited: the spawn does not wait on it.
+  if (originType === 'spawn' && !continuing && !carry.parentId && !isJoin && !opts?.ephemeral && !opts?.quiet && spawnType === 'thread_owner') {
+    void guessGroup(sessionId, thread.threadId, engine, topic, launchCwd ?? effectiveCwd)
+      .catch(err => process.stderr.write(`daemon: group guess for ${tmuxName} failed: ${err instanceof Error ? err.message : err}\n`))
+  }
 
   return { name: tmuxName, sessionId, threadId: thread.threadId, url }
 }

@@ -123,6 +123,8 @@ Anyone who can open the app can read those files, a phone included.
 
 `[groups.<id>]` in `hydra.toml` sorts the session list and Home into sections you can fold; see [`hydra.example.toml`](../hydra.example.toml) for the keys. A chat in no group is under **Other**. To move one, open its menu (or ⌘K) and pick a group; the sessions under it follow. With no groups and at most one Slack app, the list stays flat.
 
+When no key places a new chat, hydra asks a small model of the chat's own engine (Claude haiku, Gemini flash or Codex terra) to pick a declared group from its title and folder name. It runs in the background on your own sign-in, and your move always wins.
+
 ## Who can reach it
 
 - **The page listens on this computer only** (`127.0.0.1`). Nobody on your network can connect to it.
