@@ -39,6 +39,7 @@ import { askedHeads } from './web-merge-heads.js'
 import { changesSince, fleetNow } from './web-fleet.js'
 import { webSettings } from './web-settings.js'
 import { webBrief } from './web-brief.js'
+import { readerRoute } from './web-reader.js'
 import { startRequest } from './spawn-models.js'
 import { decisionsOf } from './web-decisions.js'
 import { alertsFile, startAlerts } from './web-alerts.js'
@@ -241,6 +242,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /api/since') { const q = new URL(req.url).searchParams; return Response.json(changesSince(Number(q.get('from') || NaN))) }
     if (route === 'GET /api/ended') return Response.json(deps.ended(new URL(req.url).searchParams.get('q') ?? ''))
     if (route === 'POST /api/quiet') return quietRoute(req, () => tell({ type: 'board' }))
+    if (route === 'GET /api/reader' || route === 'POST /api/reader') return readerRoute(req, () => tell({ type: 'reader' }))
     if (route === 'GET /api/decisions') return Response.json(await deps.decisions(chatIn))
     const fix = /^POST \/api\/sessions\/([^/]+)\/fix$/.exec(route)
     if (fix) {

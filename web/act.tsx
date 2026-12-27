@@ -26,15 +26,16 @@ export function Go({ label, ready, run, busy = false, arrow }: { label: string; 
 }
 
 /** A box that writes to the session's chat. The draft is the chat's own, so it is the same there. */
-export function Reply({ name, draft, setDraft, send, last }: {
-  name: string; draft: string; setDraft: (text: string) => void; send: (text: string) => void
+export function Reply({ thread, name, draft, setDraft, other, send, last }: {
+  thread: string; other: ComponentChildren; name: string; draft: string; setDraft: (text: string) => void; send: (text: string) => void
   /** The newest answer to the questions shown; one that did not arrive is in Unsent. */
   last: Outgoing | undefined
 }) {
   const submit = () => { if (draft.trim()) { send(draft.trim()); setDraft('') } }
   return <>
-    <div class="go"><input class="reply" enterkeyhint="send" aria-label={`Reply to ${name}`} placeholder={`Reply to ${name}`} value={draft} onInput={e => setDraft(e.currentTarget.value)}
+    <div class="go" data-draft={thread}><input class="reply" enterkeyhint="send" aria-label={`Reply to ${name}`} placeholder={`Reply to ${name}`} value={draft} onInput={e => setDraft(e.currentTarget.value)}
       onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) submit() }} /><Go label="Send" ready={!!draft.trim()} run={submit} /></div>
+    {other}
     {(last?.state === 'sending' || last?.state === 'sent') && <p class="sm mute sent" role="status">{last.state === 'sent' ? `Sent: ${last.text}` : 'Sending…'}</p>}
   </>
 }

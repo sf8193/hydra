@@ -20,7 +20,8 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
     // Focus as a page in front has it, or `:focus` matches nothing in a Chrome with no window.
     await cdp('Emulation.setFocusEmulationEnabled', { enabled: true })
     // No draft from the spec before.
-    await js(`Object.keys(localStorage).filter(k => k.includes('draft')).forEach(k => localStorage.removeItem(k))`)
+    await js(`Object.keys(localStorage).filter(k => k.includes('reader')).forEach(k => localStorage.removeItem(k))`)
+    await make('forget')
     await fresh(`#/s/web-${thread}`)
     await until(`!!${box} && ${log}.getAttribute('aria-busy') === 'false'`)
     await js(`${box}.focus()`)

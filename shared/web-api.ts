@@ -158,6 +158,8 @@ export type QuietRequest = { thread: string } & ({ kind: 'later'; asks: string[]
  */
 export type PageEvent =
   | { type: 'board' }
+  /** What is read or unsent changed: read it again (/api/reader). */
+  | { type: 'reader' }
   /** Read this chat again: it has text that only its log holds. */
   | { type: 'reread'; thread: string }
   /** `key`: the page's, on a message the page sent. */

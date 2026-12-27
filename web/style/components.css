@@ -150,3 +150,5 @@ a{color:var(--link)}a:hover{color:var(--text)}
 .app .ico.star[aria-pressed=true],.app .srow>.starbtn[aria-pressed=true]{color:var(--status-needs-you-edge)}.ico.star[aria-pressed=true] path,.starbtn[aria-pressed=true] path{fill:var(--status-needs-you)}
 /* The rings of what sits at the sidebar's edge are drawn inward, or the list's scroller and the window cut them. */
 @media not all and (max-width:800px){.app .sessions :focus-visible,.app .slim .views .toturn:focus-visible{outline-offset:-2px}}
+
+.other{display:flex;gap:8px;align-items:center;margin:6px 0 0}.other>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

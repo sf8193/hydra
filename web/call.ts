@@ -17,8 +17,11 @@ export class Unreachable extends Error {
 /** Made by a hydra (hydra.ts), so a bare path asks no one. */
 export type Url = string & { readonly url: unique symbol }
 
+/** A write of the reader as the page is put away. A browser refuses to keep alive more than 64 KiB, and a character can be four bytes. */
+const putAway = (url: Url, body: object) => url.endsWith('/reader') && document.hidden && JSON.stringify(body).length < 16_000
+
 export async function request<T>(url: Url, body?: object, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(url, body ? { method: 'POST', signal, /* a tap must still arrive as the page is put away */ keepalive: url.endsWith('/act'), ...(body instanceof Blob ? { headers: { 'content-type': 'application/octet-stream' }, body } : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) } : { signal })
+  const res = await fetch(url, body ? { method: 'POST', signal, /* a tap, or what was typed, must still arrive as the page is put away */ keepalive: url.endsWith('/act') || putAway(url, body), ...(body instanceof Blob ? { headers: { 'content-type': 'application/octet-stream' }, body } : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) } : { signal })
     .catch(() => { throw new Unreachable() })
   const out = await res.json().catch(() => undefined)
   // A body past the limit is turned away before anything reads it, so it has no words of its own.

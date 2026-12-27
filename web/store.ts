@@ -35,7 +35,7 @@ function change(entries: Entry[], event: PageEvent): Entry[] {
     case 'notice': return place(entries, { notice: true, id: event.id, at: event.at, text: event.text })
     case 'edit': return entries.map(e => e.id === event.id ? { ...e, text: event.text, edited: true } : e)
     case 'delete': return entries.filter(e => e.id !== event.id)
-    case 'board': case 'reread': return entries
+    case 'board': case 'reread': case 'reader': return entries
   }
 }
 

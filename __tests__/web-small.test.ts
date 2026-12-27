@@ -5,7 +5,6 @@ import { panelOf } from '../app/web-panel.js'
 import { interruptTurn } from '../app/web-interrupt.js'
 import { keepEndedProgress } from '../sessions/ended-progress.js'
 import { registry, threadRegistry, type SessionInfo, type ThreadMetadata } from '../sessions/registry.js'
-import { current, written } from '../web/drafts.js'
 import { discord } from '../shared/gateways/discord.js'
 
 discord.drawsChats = true   // as web's entry: what only a page reads is kept
@@ -37,14 +36,6 @@ test('a press stops only the session shown, while it works', async () => {
   await interruptTurn('web-a', 's1')
   expect(info.reportOwedSince).toBeUndefined()
   registry.delete('s1')
-})
-
-test('a draft stays in its own chat, and a sent or month-old one is dropped', () => {
-  const day = 86_400_000
-  const two = written(written({}, 'a', 'for a', 40 * day), 'b', 'for b', 40 * day)
-  expect([two.a?.text, two.b?.text]).toEqual(['for a', 'for b'])
-  expect(Object.keys(written(two, 'a', '', 40 * day))).toEqual(['b'])
-  expect(Object.keys(current({ old: { text: 'x', at: 0 } }, 40 * day))).toEqual([])
 })
 
 test('a thread keeps the links of every session that ended in it', () => {
