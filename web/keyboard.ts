@@ -168,6 +168,6 @@ export function watchKeyboard(): void {
   addEventListener('pageshow', changed)
   document.addEventListener('visibilitychange', () => { if (document.hidden) clearPending(); else changed() })
   // iOS says nothing more after the field is left, and settles a little later.
-  addEventListener('focusout', () => { clearTimeout(caretTimer); setTimeout(changed, 50); setTimeout(changed, 400) })
+  addEventListener('focusout', e => { if (isField(e.target)) clearTimeout(caretTimer); setTimeout(changed, 50); setTimeout(changed, 400) })
   set()
 }

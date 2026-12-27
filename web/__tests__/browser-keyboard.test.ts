@@ -184,6 +184,15 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
         await later()
         expect(await moves()).toEqual([])
       }
+      // The keyboard starts its way a moment before the box has the focus, which the messages then give up.
+      await js(`${box}.blur(); ${log}.focus()`)
+      await later()
+      await watch()
+      await screen(410)
+      await frames()
+      await js(`${box}.focus()`)
+      await later()
+      expect((await moves()).map((m: [string, number]) => m[0])).toEqual(['relative1px', ''])
     } finally {
       await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
       await desk()
