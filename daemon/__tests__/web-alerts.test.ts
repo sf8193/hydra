@@ -64,11 +64,11 @@ async function rig(answers: number[], ...waitingAlready: string[]) {
   const dir = mkdtempSync(join(tmpdir(), 'alerts-'))
   const ecdh = createECDH('prime256v1')
   ecdh.generateKeys()
-  const posts: string[] = [], sent: { redirect?: string; topic: string; urgency: string; said: string }[] = []
+  const posts: string[] = [], sent: { redirect?: string; topic: string; said: string }[] = []
   let clock = 0, pages = ['https://home.ts.net'], devices = ['100.0.0.1'], asks = waitingAlready, watching = '', heard = 0
   const board = async () => ({ starting: [], crashed: [], board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: { needs: asks.map(text => ({ text, since: 0 })) } } }) as unknown as BoardResponse
   const start = () => startAlerts({ file: join(dir, 'push.json'), board, devices: () => devices, machine: async () => 'box.ts.net', pages: () => pages, now: () => clock, onScreen: device => device === watching, lastHeard: () => heard,
-    fetch: (async (url: string, init: RequestInit) => { posts.push(url); sent.push({ redirect: init.redirect, topic: (init.headers as Record<string, string>).Topic!, urgency: (init.headers as Record<string, string>).Urgency!, said: read(init.body as Uint8Array, ecdh) }); return new Response('', { status: answers.shift() ?? 201 }) }) as unknown as typeof fetch })
+    fetch: (async (url: string, init: RequestInit) => { posts.push(url); sent.push({ redirect: init.redirect, topic: (init.headers as Record<string, string>).Topic!, said: read(init.body as Uint8Array, ecdh) }); return new Response('', { status: answers.shift() ?? 201 }) }) as unknown as typeof fetch })
   let alerts = start()
   const subscribe = (name: string, device: string, page?: string, about = {}) => alerts.subscribe({ ...about, endpoint: `https://web.push.apple.com/${name}`, keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: Buffer.alloc(16).toString('base64url') } }, device, page)
   subscribe('a', '100.0.0.1')
@@ -87,7 +87,6 @@ async function rig(answers: number[], ...waitingAlready: string[]) {
     unlistPage: () => { pages = [] },
     watch: (device: string) => { watching = device },
     ping: () => { heard = clock },
-    alert: () => ({ urgency: sent.at(-1)!.urgency, ...JSON.parse(sent.at(-1)!.said).notification as { title: string; body: string; navigate: string; silent?: boolean } }),
     done: () => { alerts.stop(); rmSync(dir, { recursive: true }) },
   }
 }
@@ -309,6 +308,12 @@ test('a plain reminder is a low-urgency alert that opens its chat; a card, a mer
   expect(alert({ ...w, mark: 'stuck' }, false, 'web/1')).toEqual(urgent)
   // Another chat's card filed under this session's item: its own chat has none.
   expect(alert({ ...w, lines: [{ text: 'PR #1', since: 0, act, cards: ['d1'] }] }, false, 'web/1')).toEqual(urgent)
+  // A filed card already told does not make the next reminder urgent.
+  const filed = { ...w, asks: ['PR #1'], lines: [{ text: 'PR #1', since: 0, act, cards: ['d1'] }, { text: 'look', since: 0 }] }
+  const told = decide([filed], decide([filed], {}, 0).told, 10_000).told
+  for (const seen of Object.values(told)) seen.told = true
+  const both = { ...filed, asks: ['PR #1', 'look'] }
+  expect(decide([both], decide([both], told, 20_000).told, 30_000).send).toMatchObject([{ body: 'look', urgency: 'low' }])
   // Worded alike, each keeps its own act.
   const twice = { ...waits('go', 'go'), lines: [{ text: 'go', since: 0, act }, { text: 'go', since: 0, act: { verb: 'send', via: 'slack' } as const }] }
   expect(alert(twice, false)).toMatchObject({ body: 'Review PR: go · Send Slack: go' })
