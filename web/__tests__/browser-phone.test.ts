@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { startFake } from '../../scripts/web-fake.js'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: phone', (h) => {
@@ -552,4 +553,96 @@ describeBrowser('the page in a browser: phone', (h) => {
     await until('scrollY === 0')
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
   }, 20_000)
+
+  // Guards: a swipe under way that outlives its screen (it throws with another hydra shown, drags the desk's sidebar, or opens what the new
+  // screen shut), and a second finger on what keeps its touch from the app (a row's star) left dragging, or the first one's lift counted.
+  test('ends a swipe on the sessions when they shut, the screen under it goes, or a second finger lands on a star', async () => {
+    const at = (width: number) => cdp('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false })
+    // Made in the page: Chrome's own touches do not reach a page loaded from another address. `down` is the fingers still on the screen, [element, x], the one that moves first.
+    const touch = (type: string, target: string, ...down: [string, number][]) => js(`(() => { const of = (name, x, i) => new Touch({ identifier: i, target: window[name], clientX: x, clientY: 300 })
+      window['${target}'].dispatchEvent(new TouchEvent('${type}', { bubbles: true, cancelable: true, touches: ${JSON.stringify(down)}.map(([n, x], i) => of(n, x, i)) })) })()`)
+    const openPanel = async () => {
+      await until(`!!document.querySelector('.menubtn')`)
+      await click('.menubtn')
+      // Focus inside it: it hears Escape only from then on.
+      await until(`document.querySelector('.side').getBoundingClientRect().left === 0 && document.querySelector('.side').contains(document.activeElement) && !!document.querySelector('.side .starbtn')`)
+    }
+    /** A finger on a row, dragged toward shutting the panel: not so far that a lift would shut it. */
+    const drag = async () => {
+      await js(`window.row = document.querySelector('.side .srow .row'); window.star = document.querySelector('.side .starbtn'); 1`)
+      await touch('touchstart', 'row', ['row', 200])
+      await touch('touchmove', 'row', ['row', 150])
+      expect((await left())[1]).toStartWith('translateX(')
+    }
+    /** By its class: a panel on its way out is still visible. */
+    const left = () => js(`[!!document.querySelector('.sessions-open'), document.querySelector('.side')?.style.transform ?? '']`)
+    let home: Awaited<ReturnType<typeof startFake>> | undefined, work: typeof home
+    try {
+      work = await startFake(0, { pages: () => [home!.url] })
+      home = await startFake(0, { hydras: { Work: work.url } })
+      await at(390)
+      await cdp('Page.navigate', { url: `${home.url}/#/s/web-otter` })
+      // The first finger goes far enough to shut it, and lifts: before the second, or after.
+      for (const secondFirst of [false, true]) {
+        await openPanel()
+        await drag()
+        await touch('touchstart', 'star', ['row', 150], ['star', 250])
+        expect(await left()).toEqual([true, ''])
+        if (secondFirst) await touch('touchend', 'star', ['row', 150])
+        const second: [string, number][] = secondFirst ? [] : [['star', 250]]
+        await touch('touchmove', 'row', ['row', 20], ...second)
+        await touch('touchend', 'row', ...second)
+        expect(await left()).toEqual([true, ''])
+        await press('Escape', 27)
+        await until(`!document.querySelector('.sessions-open')`)
+      }
+      // Shut by a key mid-swipe, it stays shut.
+      await openPanel()
+      await drag()
+      await press('Escape', 27)
+      await until(`!document.querySelector('.sessions-open')`)
+      await touch('touchend', 'row')
+      expect(await left()).toEqual([false, ''])
+      for (const [gone, back] of [
+        [() => js(`location.hash = '#/home'`), async () => {}],
+        // Two frames: the page hears of its new width with the next one, and would shut a panel opened before.
+        [() => at(1100), async () => { await at(390); await js(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`) }],
+        // And back: a throw as the panel left would have taken the first hydra's screens down.
+        [() => js(`location.hash = '#/at/Work/s/web-main'`), async () => { await js(`location.hash = '#/s/web-otter'`); await until(`!!document.querySelector('.app .menubtn') && !document.querySelector('.lost[role=alert]')`) }],
+      ] as const) {
+        await openPanel()
+        await drag()
+        await gone()
+        await until(`!document.querySelector('.sessions-open') && !document.querySelector('.side')?.style.transform`)
+        await touch('touchmove', 'row', ['row', 140])
+        await touch('touchend', 'row')
+        expect(await left()).toEqual([false, ''])
+        await back()
+      }
+      // A swipe opening a shut panel ends with its screen too.
+      for (const [gone, back] of [
+        [() => js(`location.hash = '#/s/web-pixel'`), async () => {}],
+        [() => at(1100), () => at(390)],
+      ] as const) {
+        await until(`!!document.querySelector('.msgs')`)
+        await js(`window.msgs = document.querySelector('.msgs'); 1`)
+        await touch('touchstart', 'msgs', ['msgs', 100])
+        await touch('touchmove', 'msgs', ['msgs', 250])
+        expect((await left())[1]).toStartWith('translateX(')
+        await gone()
+        await until(`!document.querySelector('.side').style.transform`)
+        await touch('touchmove', 'msgs', ['msgs', 260])
+        await touch('touchend', 'msgs')
+        expect(await left()).toEqual([false, ''])
+        await back()
+      }
+    } finally {
+      await js(`sessionStorage.clear()`)
+      await at(1100)
+      await cdp('Page.navigate', { url: 'about:blank' })
+      home?.stop()
+      work?.stop()
+    }
+    expect(thrown).toEqual([])
+  }, 30_000)
 })

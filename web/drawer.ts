@@ -44,8 +44,6 @@ export function useDrawer(phone: boolean, where: string) {
   const [on, setOn] = useState<string>()
   const open = phone && on === where
   const nav = useRef<HTMLElement>(null)
-  // Shut by a new screen, and by leaving a phone's width: it does not come back by itself.
-  useLayoutEffect(() => setOn(undefined), [where, phone])
   useEffect(() => {
     if (!open) return
     // Also closes a phone's keyboard without scrolling the page behind the drawer.
@@ -62,14 +60,19 @@ export function useDrawer(phone: boolean, where: string) {
 
   const swipe = useRef<{ x: number; y: number; dx: number; taken: boolean } | undefined>(undefined)
   const heard = useRef<AbortController | undefined>(undefined)
-  const settle = () => { const s = nav.current!.style; s.transform = s.visibility = s.transition = '' }
-  const stop = (putBack = false) => {
+  /** Ends the swipe under way, if any, and puts the panel back where it was. */
+  const stop = () => {
     heard.current?.abort()
     heard.current = undefined
-    if (putBack && swipe.current?.taken) settle()
+    // Another hydra takes the panel off the page before the swipe on it is stopped.
+    const style = nav.current?.style
+    if (swipe.current?.taken && style) style.transform = style.visibility = style.transition = ''
     swipe.current = undefined
   }
-  useEffect(() => () => stop(), [])
+  // Shut by a new screen, and by leaving a phone's width: it does not come back by itself.
+  useLayoutEffect(() => setOn(undefined), [where, phone])
+  // A swipe does not outlive what it began on: however the panel opened or shut, or the screen under it.
+  useLayoutEffect(() => stop, [open, where, phone])
   const move = (e: Event) => {
     const s = swipe.current
     if (!s) return
@@ -89,20 +92,19 @@ export function useDrawer(phone: boolean, where: string) {
   const end = (e: Event) => {
     const s = swipe.current
     stop()
-    if (!s?.taken) return
+    if (!s?.taken || e.type !== 'touchend') return
     const far = nav.current!.offsetWidth * ACROSS
-    settle()
-    if (e.type === 'touchend') setOn((open ? s.dx > -far : s.dx > far) ? where : undefined)
+    setOn((open ? s.dx > -far : s.dx > far) ? where : undefined)
   }
   const onTouchStart = (e: TouchEvent) => {
     const t = e.touches[0]!
-    // A second finger ends a swipe, and the panel goes back where it was.
-    stop(true)
     const target = touchElement(e.target)
     swipe.current = phone && e.touches.length === 1 && (open || mayOpen(target, t.clientX)) ? { x: t.clientX, y: t.clientY, dx: 0, taken: false } : undefined
     if (!swipe.current) return
     // Heard on what was touched: taken out of the page mid-swipe, it still gets the rest, and the screen around it would not.
     const at = e.target!, ac = heard.current = new AbortController()
+    // A second finger ends it. Heard on the way down: some of what it can land on keeps its touch from the app.
+    document.addEventListener('touchstart', stop, { capture: true, signal: ac.signal })
     at.addEventListener('touchmove', move, { passive: false, signal: ac.signal })
     at.addEventListener('touchend', end, { signal: ac.signal })
     at.addEventListener('touchcancel', end, { signal: ac.signal })
