@@ -109,4 +109,4 @@
 .quick{display:none}
 @media(pointer:coarse){.send:has(textarea:focus) .quick{display:flex;margin:0 -4px 2px}}
 .app .send .qk{position:relative;width:22px;height:32px;padding:0;border:0;background:none;color:var(--text-muted);font:inherit;font-size:18px}
-.app .send .qk::after{content:'';position:absolute;inset:-6px -2px}
+.app .send .qk::after{content:'';position:absolute;inset:-6px 0}

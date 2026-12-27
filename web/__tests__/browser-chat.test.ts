@@ -155,7 +155,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       expect(await js(gap)).toBe('24px')
       await js(`document.querySelector('.send textarea').focus()`)
       expect(await js(`[...document.querySelectorAll('.qk')].map(b => b.checkVisibility() && Math.round(b.getBoundingClientRect().width))`)).toEqual([22, 22])
-      expect(await js(`document.querySelector('.send textarea').getBoundingClientRect().left - [...document.querySelectorAll('.qk')].at(-1).getBoundingClientRect().right`)).toBeLessThanOrEqual(6)
+      expect(await js(`document.querySelector('.send textarea').getBoundingClientRect().left - [...document.querySelectorAll('.qk')].at(-1).getBoundingClientRect().right`)).toBeLessThanOrEqual(2)
       // As keyboard.ts marks the page while the keyboard is up.
       expect(await js(`(document.documentElement.toggleAttribute('data-keyboard', true), ${gap})`)).toBe('8px')
     } finally {
