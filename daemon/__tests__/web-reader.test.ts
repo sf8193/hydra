@@ -22,6 +22,14 @@ test('the later of two drafts is the draft, and the replaced one is kept', () =>
   expect(at(run(...Array.from({ length: OTHERS_KEPT + 2 }, (_, i) => draft(`p${i}`, `text ${i}`, 0))))[1]).toEqual(['text 1', 'text 2', 'text 3', 'text 4', 'text 5'])
 })
 
+// Guards: the draft hydra holds dropped by a swap from a box that is behind, and a late copy of sent words coming back.
+test('a swap keeps hydra\'s own draft, and sent words stay gone after newer ones', () => {
+  const two = run(draft('mac', 'old', 0), draft('phone', 'box', 0), draft('tab', 'typed on phone', NOW + 1))
+  expect(at(apply(two, { kind: 'swap', thread: T, other: 'old', text: 'box' }, NOW + 9))[1]).toEqual(['typed on phone', 'box'])
+  const sent = run(draft('mac', 'ship it', 0), draft('mac', '', NOW, 'ship it'), draft('mac', 'next', NOW + 1))
+  expect(at(apply(sent, draft('phone', 'ship it', 0), NOW + 9))).toEqual(['next', []])
+})
+
 // Guards: a write on its way while another text was swapped in, replacing it unkept; and a page's words offered again and again until
 // they push another device's out.
 test('a swapped-in text is kept from a late write, and a page offers one text, its last', () => {

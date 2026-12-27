@@ -1,16 +1,20 @@
 // What is read and typed and not sent, the same on all of the operator's devices: hydra holds it (shared/web-reader.ts). The browser's copy
-// is for the first paint and no signal, and holds what hydra has not yet taken. A box being written in is never changed from here.
+// is for the first paint and no signal, and holds what hydra has not yet taken.
+// A box with the cursor in it is not changed from here, with one exception: it has no words hydra hasn't taken, and hydra says its very
+// words were sent or cleared elsewhere. Then it empties. Words typed and not yet taken stay, and stay the draft.
 
 import { useEffect, useState } from 'preact/hooks'
 import { DAY_MS, KEEP_DAYS_DEFAULT } from '../shared/day-files.js'
 import { nowMs } from '../shared/clock.js'
 import type { Away } from '../shared/web-fleet.js'
-import type { Reader, ReaderResponse, ReaderWrite, Seen } from '../shared/web-reader.js'
+import { readPast, type Reader, type ReaderResponse, type ReaderWrite, type Seen } from '../shared/web-reader.js'
 import type { Hydra } from './hydra.js'
 import { keep, recall } from './stored.js'
 
 /** A pause this long after a key, or a new read mark, and hydra is told. */
 const PAUSE_MS = 1500
+/** A request left unanswered this long is given up, so that what waits behind it is sent. */
+const LATE_MS = 10_000
 const store = () => localStorage
 const random = () => Math.random().toString(36).slice(2)
 
@@ -78,9 +82,23 @@ export function useReader(hydra: Hydra) {
     if (res.now < s.held.now) return
     s.held = res
     keep(hydra.key('reader'), res, store)
+    settle()
     draw()
   }
-  const write = (w: ReaderWrite) => hydra.call<ReaderResponse>('/api/reader', w).then(res => { take(res); return res })
+  /** What a send or a clear elsewhere does to a box here (above): after it, the box writes on hydra's empty draft. */
+  const settle = () => {
+    for (const [thread, e] of Object.entries(s.edits)) {
+      const held = s.held.drafts[thread]
+      if (!held || held.text || e.base === held.rev) continue
+      if (!e.dirty) { if (e.text === held.was) edit(thread, { text: '', base: held.rev, dirty: false }) }
+      else if (writing() === thread && !document.hidden) {
+        // Under a new id: hydra may have set these words aside already, and would ignore the same write again.
+        edit(thread, { ...e, base: held.rev, id: random() })
+        later(thread)
+      }
+    }
+  }
+  const write = (w: ReaderWrite) => hydra.call<ReaderResponse>('/api/reader', w, AbortSignal.timeout(LATE_MS)).then(res => { take(res); return res })
   /** The box, its buttons too, that an element is part of. */
   const boxOf = (el: EventTarget | null) => (el as Element | null)?.closest?.<HTMLElement>('[data-draft]') ?? null
   const writing = () => boxOf(document.activeElement)?.dataset.draft
@@ -96,21 +114,28 @@ export function useReader(hydra: Hydra) {
       s.sending.delete(thread)
       const now = s.edits[thread]
       // Hydra may have kept another device's text: then what is typed next is still not written on top of it, which was never seen.
-      const base = (res.drafts[thread]?.text ?? '') === sent.text ? res.drafts[thread]?.rev ?? 0 : sent.base
-      if (now === sent) edit(thread, writing() === thread ? { text: sent.text, base, dirty: false } : undefined)
-      else if (now) { edit(thread, { ...now, base }); send(thread) }
+      const took = (res.drafts[thread]?.text ?? '') === sent.text, rev = res.drafts[thread]?.rev ?? 0
+      if (now === sent) edit(thread, writing() === thread ? { text: sent.text, base: took ? rev : sent.base, dirty: false } : undefined)
+      else if (now) {
+        edit(thread, { ...now, base: took ? rev : now.base })
+        // Typed meanwhile: after a pause, as any typing. Emptied meanwhile: at once.
+        if (now.text) later(thread)
+        else send(thread)
+      }
     }, () => { s.sending.delete(thread) }))
+  }
+  const later = (thread: string) => {
+    clearTimeout(s.timers[thread])
+    s.timers[thread] = setTimeout(() => send(thread), PAUSE_MS)
   }
   const sendSeen = (thread: string) => {
     const seen = s.seen[thread]
     if (seen) void write({ kind: 'seen', thread, seen }).then(() => { if (s.seen[thread] === seen) { delete s.seen[thread]; keepOf('reader.seen', thread, undefined) } }, () => {})
   }
   const flush = () => { Object.keys(s.edits).forEach(send); Object.keys(s.seen).forEach(sendSeen) }
+  const read = () => void hydra.call<ReaderResponse>('/api/reader', undefined, AbortSignal.timeout(LATE_MS)).then(take, () => {}).then(() => setReady(true))
   /** Gives hydra what it has not taken, and reads what it holds. */
-  const sync = () => {
-    flush()
-    void hydra.call<ReaderResponse>('/api/reader').then(take, () => {}).then(() => setReady(true))
-  }
+  const sync = () => { flush(); read() }
   // Set once: everything these read is in `s`.
   useEffect(() => {
     sync()
@@ -136,9 +161,13 @@ export function useReader(hydra: Hydra) {
   }, [])
 
   return {
-    ready, sync, away: s.held.away,
+    ready, sync, read, away: s.held.away,
     /** What the page says of itself for "Since you left". */
-    said: (kind: 'here' | 'left' | 'got') => void write(kind === 'here' ? { kind, had: s.had } : { kind }).catch(() => {}),
+    said: (kind: 'here' | 'left' | 'got') => {
+      // "Got it" clears the list with no signal too.
+      if (kind === 'got' && s.held.away) { s.held = { ...s.held, away: { seen: s.held.away.seen } }; draw() }
+      void write(kind === 'here' ? { kind, had: s.had } : { kind }).catch(() => {})
+    },
     draft: textOf,
     setDraft: (thread: string, text: string) => {
       const was = textOf(thread)
@@ -150,7 +179,7 @@ export function useReader(hydra: Hydra) {
       clearTimeout(s.timers[thread])
       // Emptied is sent, or meant to be gone: it goes at once.
       if (!text) send(thread)
-      else s.timers[thread] = setTimeout(() => send(thread), PAUSE_MS)
+      else later(thread)
     },
     /** The newest text another device's write replaced. */
     other: (thread: string) => s.held.drafts[thread]?.others.at(-1),
@@ -158,15 +187,17 @@ export function useReader(hydra: Hydra) {
       await s.sending.get(thread)
       clearTimeout(s.timers[thread])
       const was = s.edits[thread]
-      await write({ kind: 'swap', thread, other, text: textOf(thread) }).then(() => {
-        if (s.edits[thread] === was) edit(thread, writing() === thread ? { text: other, base: revOf(thread), dirty: false } : undefined)
+      await write({ kind: 'swap', thread, other, text: textOf(thread) }).then(res => {
+        // Discarded on another device meanwhile: nothing was swapped, and the box keeps its words.
+        if (res.drafts[thread]?.text !== other) send(thread)
+        else if (s.edits[thread] === was) edit(thread, writing() === thread ? { text: other, base: revOf(thread), dirty: false } : undefined)
         else send(thread)
       }, () => send(thread))
     },
     discard: (thread: string, other: string) => void write({ kind: 'discard', thread, other }).catch(() => {}),
     seen: (thread: string): Seen | null => {
       const mine = s.seen[thread], held = s.held.seen[thread]
-      return mine && !(held && held.at >= mine.at) ? mine : held ?? null
+      return mine && readPast(mine, held) ? mine : held ?? null
     },
     see: (thread: string, seen: Seen) => {
       const was = s.seen[thread] ?? s.held.seen[thread]

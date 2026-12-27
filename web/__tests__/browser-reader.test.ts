@@ -106,13 +106,46 @@ describeBrowser('the page in a browser: two devices', (h) => {
       const { rev } = ((await (await fetch(`${h.fake.url}/api/reader`)).json()) as { drafts: Record<string, { rev: number }> }).drafts['web-otter']!
       const sent = (await elsewhere({ kind: 'draft', thread: 'web-otter', text: before || 'from the phone', base: rev, by: 'elsewhere', id: `a${before}` })).drafts['web-otter']!
       await elsewhere({ kind: 'draft', thread: 'web-otter', text: '', base: sent.rev, by: 'elsewhere', id: `b${before}`, was: sent.text })
-      await until(`localStorage.getItem('hydra.reader').includes(${JSON.stringify(`"was":"${sent.text}"`)})`)
+      // The page is visible all along: the words that were sent leave the box.
+      await until(`${box}.value === ''`)
       await typed(`${before} more`)
       await typed(`${before} more words`)
       await leave()
       await hydraHas(`${before} more words`)
       expect(await js(`[${box}.value, !!document.querySelector('.other')]`)).toEqual([`${before} more words`, false])
     }
+  }, 40_000)
+
+  // Guards: words typed here and not yet taken, lost or set aside because another device sent the box's earlier words.
+  test('words hydra has not taken stay in the box and become the draft', async () => {
+    await make('forget')
+    await desk()
+    await write('do X')
+    await hydraHas('do X')
+    await js(`(() => { const real = window.setTimeout; window.setTimeout = (f, ms, ...rest) => ms === 1500 ? 0 : real(f, ms, ...rest) })()`)
+    await write('do X and Y')
+    const { rev } = ((await (await fetch(`${h.fake.url}/api/reader`)).json()) as { drafts: Record<string, { rev: number }> }).drafts['web-otter']!
+    await elsewhere({ kind: 'draft', thread: 'web-otter', text: '', base: rev, by: 'elsewhere', id: 'sent', was: 'do X' })
+    await until(`localStorage.getItem('hydra.reader').includes('"was":"do X"')`)
+    expect(await js(`${box}.value`)).toBe('do X and Y')
+    await leave()
+    await hydraHas('do X and Y')
+    expect(await js(`[${box}.value, !!document.querySelector('.other')]`)).toEqual(['do X and Y', false])
+  }, 40_000)
+
+  // Guards: words typed just before a phone is locked staying on it, and another device's news sending what is still being typed.
+  test('sends what is typed when the page is hidden, and not before a pause for anything else', async () => {
+    await make('forget')
+    await desk()
+    // No pause ever ends here, so only leaving sends.
+    await js(`(() => { const real = window.setTimeout; window.setTimeout = (f, ms, ...rest) => ms === 1500 ? 0 : real(f, ms, ...rest) })()`)
+    await write('still typing')
+    await elsewhere({ kind: 'seen', thread: 'web-otter', seen: { id: 'elsewhere', at: '2999-01-01T00:00:00Z' } })
+    await until(`localStorage.getItem('hydra.reader').includes('"id":"elsewhere"')`)
+    expect(await (await fetch(`${h.fake.url}/api/reader`)).text()).not.toContain('still typing')
+    await h.hide(true)
+    await hydraHas('still typing')
+    await h.hide(false)
   }, 40_000)
 
   // Guards: a draft or a read mark this browser held before hydra did, gone after the update.

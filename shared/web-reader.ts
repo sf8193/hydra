@@ -46,16 +46,17 @@ export type ReaderWrite =
 const kept = (others: readonly string[], add: string, without = add): string[] =>
   [...others.filter(o => o !== add && o !== without), ...add ? [add] : []].slice(-OTHERS_KEPT)
 
-/** Nothing is merged and nothing is dropped: a text that loses its place is kept in `others`. */
+/** Nothing is merged: a text that loses its place is kept in `others`, the last `OTHERS_KEPT` of them. */
 function written(draft: Draft | undefined, w: Extract<ReaderWrite, { kind: 'draft' }>, now: number): Draft | undefined {
   if (draft?.ids.includes(w.id)) return draft
   const rev = Math.max(now, (draft?.rev ?? 0) + 1), others = draft?.others ?? [], ids = [...draft?.ids ?? [], w.id].slice(-IDS_KEPT)
-  const taken: Draft = { text: w.text, rev, by: w.by, others, offered: draft?.offered, ids, ...(!w.text && { was: w.was ?? draft?.text }) }
+  const taken: Draft = { text: w.text, rev, by: w.by, others: kept(others, '', w.text), offered: draft?.offered, ids, was: w.text ? draft?.was : w.was ?? draft?.text }
   if (!draft || w.base === draft.rev || w.by === draft.by) return taken
-  if (w.text === draft.text) return draft
+  // The same words, or a late copy of ones already sent.
+  if (w.text === draft.text || w.text === draft.was) return draft
   // Sent or cleared from an older draft than hydra's: the newer one stays, unless it is the very text that went.
   if (!w.text) return w.was === draft.text ? taken : draft
-  if (!draft.text) return w.text === draft.was ? draft : { ...draft, ids, others: kept(others, w.text, draft.offered?.[w.by]), offered: { ...draft.offered, [w.by]: w.text } }
+  if (!draft.text) return { ...draft, ids, others: kept(others, w.text, draft.offered?.[w.by]), offered: { ...draft.offered, [w.by]: w.text } }
   return { ...taken, others: kept(others, draft.text, w.text) }
 }
 
@@ -68,7 +69,7 @@ export function apply(reader: Reader, w: ReaderWrite, now: number): Reader {
   let away = reader.away
   if (w.kind === 'seen') {
     // Only forward, so the order two devices say it in does not matter.
-    if (!(seen[w.thread] && seen[w.thread]!.at > w.seen.at)) seen[w.thread] = { ...w.seen, marked: now }
+    if (!(seen[w.thread] && readPast(seen[w.thread]!, w.seen))) seen[w.thread] = { ...w.seen, marked: now }
   } else if (w.kind === 'draft') {
     const next = written(drafts[w.thread], w, now)
     if (next) drafts[w.thread] = next
@@ -76,11 +77,14 @@ export function apply(reader: Reader, w: ReaderWrite, now: number): Reader {
     const draft = drafts[w.thread]
     if (draft?.others.includes(w.other)) drafts[w.thread] = w.kind === 'discard'
       ? { ...draft, others: draft.others.filter(o => o !== w.other) }
-      : { ...draft, text: w.other, rev: Math.max(now, draft.rev + 1), by: '', others: kept(draft.others, w.text, w.other) }
+      : { ...draft, text: w.other, rev: Math.max(now, draft.rev + 1), by: '', others: kept(kept(draft.others, draft.text, w.other), w.text, w.other) }
   } else if (w.kind === 'here') away = arrived(away ?? w.had ?? null, now)
   else if (away) away = w.kind === 'left' ? { ...away, seen: now } : { seen: away.seen }
   return { seen, drafts, ...(away && { away }) }
 }
+
+/** Whether `a` was read further than `b`. */
+export const readPast = (a: Seen, b: Seen | undefined): boolean => !b || a.at > b.at
 
 /** Whether another page would draw anything else: the time the app was last on screen is drawn nowhere. */
 export const differs = (a: Reader, b: Reader): boolean =>
