@@ -16,19 +16,6 @@ flowchart LR
         r_fb --> r_done
     end
 
-    subgraph design_phases["Design Phases"]
-
-        d_spawn["spawning"] --> d_q["questioning"]
-        d_q --> d_a["answering"]
-        d_a --> d_ind["independent"]
-        d_ind --> d_syn["synthesis"]
-        d_syn --> d_ref["refinement"]
-        d_ref -- "loop" --> d_syn
-        d_ref -. "direct phase mutation<br/>(bypasses state machine)" .-> d_audit["audit"]
-        d_audit --> d_brief["brief"]
-        d_brief --> d_done["complete"]
-    end
-
     subgraph spike_phases["Spike Phases"]
 
         s_exp["exploring"] -- "checkpoint<br/>(self-loop)" --> s_exp
@@ -51,11 +38,9 @@ flowchart LR
         exhausted -- "no" --> cancel["cancel"]
     end
 
-    subgraph roles["Grace Periods (v1 roles / v2 per-spec)"]
+    subgraph roles["Grace Periods"]
 
-        r1["Critic: <b>30s</b>"]
-        r2["Owner: <b>2min</b>"]
-        r3["Persona: <b>0s</b>"]
-        r4["Singleton: <b>30s</b>"]
-        r5["Spike explorer/guide: <b>2min</b><br/><i>(v2 spec-defined)</i>"]
+        r1["Review critic: <b>30s</b>"]
+        r2["Review owner: <b>2m</b>"]
+        r3["Spike explorer / guide: <b>2m</b>"]
     end
