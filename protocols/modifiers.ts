@@ -389,6 +389,6 @@ register({
 export function modifiersLast(content: string): string {
   const keys = namesPattern()
   if (!keys) return content
-  const m = content.match(new RegExp(`^(\\/?review(?:_v2)?)\\s+((?:\\+(?:${keys})${NAME_END}\\s*)+):?\\s*([\\s\\S]*)$`, 'i'))
+  const m = content.match(new RegExp(`^(\\/?review)\\s+((?:\\+(?:${keys})${NAME_END}\\s*)+):?\\s*([\\s\\S]*)$`, 'i'))
   return m ? `${m[1]} ${m[3]} ${m[2].trim()}` : content
 }

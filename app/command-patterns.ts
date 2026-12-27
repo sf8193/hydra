@@ -78,7 +78,7 @@ export const RECONNECT_RE = /^(?:\/reconnect|reconnect)\s*$/i
 export const COMMANDS_RE = /^(?:\/commands|commands|list commands|show commands|\/help|help)\s*$/i
 export const THREAD_KILL_RE = /^(?:kill|\/kill)(!|\s+--cascade)?(?:\s*\+(d|destroy))?\s*$/i
 export const DESTROY_RE = /^(?:destroy|\/destroy)\s*$/i
-export const KILL_REVIEW_RE = /^(?:kill review|kill review_v2)\s*$/i
+export const KILL_REVIEW_RE = /^kill review\s*$/i
 /**
  * A message that starts with a protocol word but is prose, not the command:
  * "review the timeout path too", "reviewer should…". The command form is the
@@ -87,13 +87,13 @@ export const KILL_REVIEW_RE = /^(?:kill review|kill review_v2)\s*$/i
  */
 export function isProtocolProse(content: string): boolean {
   return /^\/?(?:review|spike)/i.test(content)
-    && !/^\/?(?:review|spike)(?:_v2)?(?:\s+(?:\d+|\+[\w-]+!?|[^\s:+]+(?=:)))*\s*(?::|$)/i.test(content)
+    && !/^\/?(?:review|spike)(?:\s+(?:\d+|\+[\w-]+!?|[^\s:+]+(?=:)))*\s*(?::|$)/i.test(content)
 }
 export const USAGE_RE = /^(?:\/usage|usage)\s*$/i
 export const FORK_RE = /^(?:fork|\/fork)(?::\s*([\s\S]+))?$/i
 export const FORKS_RE = /^(?:forks|\/forks)\s*$/i
 // A model alias never starts with `+`: `review +op: topic` is a modifier, then the topic.
-export const REVIEW_RE = /^(?:\/review_v2|review_v2|\/review|review)\s*(?:([^\s+]\S*?):\s+)?(\d+)?\s*(?:([^\s+]\S*?):\s+)?([\s\S]+)?$/i
+export const REVIEW_RE = /^(?:\/review|review)\s*(?:([^\s+]\S*?):\s+)?(\d+)?\s*(?:([^\s+]\S*?):\s+)?([\s\S]+)?$/i
 
 /** A model the sender put in the topic instead of before the colon, so the command would run the default model with the alias as part of the topic. Returns the hint to send, or undefined for a topic that merely starts with a word that is also an alias ("opus is slow"). Refused: an alias then a count (`fable 3 topic`), an alias then a spaced dash (`fable - topic`), or a versioned alias such as `fable-5-2` (the form that is easy to type in place of `fable-5-2:`; a task that opens by naming a versioned model is refused too, and is retyped). The separator is a space or tab, so a list or number on the alias's next line is not read as one. */
 export function misplacedModelHint(command: 'review', topic: string, isSessionName: (word: string) => boolean = () => false): string | undefined {
@@ -195,8 +195,8 @@ export const RECOVER_RE = /^(?:recover|\/recover)(?:\s+(.+))?$/i
 export const RESUME_RE = /^(?:resume|\/resume)(?:\s+([\w-]+))?\s*$/i
 export const PEEK_RE = /^(?:peek|\/peek|screenshot|\/screenshot)(?:\s+(\S+))?\s*$/i
 export const FORK_EPH_RE = /^(?:fork-e|\/fork-e)(?::\s*([\s\S]+))?$/i
-export const SPIKE_RE = /^(?:\/spike_v2|spike_v2|\/spike|spike)\s*(?:(\S+?):\s+)?([\s\S]+)?$/i
-export const KILL_SPIKE_RE = /^(?:kill spike|kill spike_v2)\s*$/i
+export const SPIKE_RE = /^(?:\/spike|spike)\s*(?:(\S+?):\s+)?([\s\S]+)?$/i
+export const KILL_SPIKE_RE = /^kill spike\s*$/i
 export const UNWATCH_RE = /^(?:\/unwatch|unwatch)\s+<?(?:(https:\/\/[^\s|>]+)(?:\|[^>]*)?)>?\s*$/i
 export const WATCHES_RE = /^(?:\/watches|watches)\s*$/i
 export const PERM_REPLY_RE = /^(allow|deny)\s*$/i

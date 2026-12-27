@@ -60,7 +60,7 @@ export async function startProtocolRun(
     ownerSessionId,
     starterSessionId,
     starterName: starterSessionId ? registry.get(starterSessionId)?.tmuxName ?? starterSessionId : undefined,
-    phase: prelude ?? (params.skipClarify && proto.roundPhase !== proto.initialPhase ? proto.roundPhase : proto.initialPhase),
+    phase: prelude ?? proto.initialPhase,
     currentRound: 1,
     rounds,
     startedAt: nowMs(),
@@ -206,7 +206,7 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
       run.decisions.push({ phase: advancePhaseFrom, role, value: verdict, because: content })
     }
 
-    if (result.to === run.protocol.roundPhase && advancePhaseFrom !== run.protocol.roundPhase && advancePhaseFrom !== run.protocol.initialPhase && !run.protocol.isPrelude(advancePhaseFrom)) {
+    if (result.to === run.protocol.initialPhase && advancePhaseFrom !== run.protocol.initialPhase && !run.protocol.isPrelude(advancePhaseFrom)) {
       run.currentRound++
     }
 
@@ -257,18 +257,11 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
         // in effect the moment control returns here. Do not add an early await to
         // enterFallbackPhase without revisiting these call sites.
         void enterFallbackPhase(run, pending)
-      } else if (run.protocol.isClosing(run.phase)) {
-        // Cleanup is the normal successful off-ramp. There is no future actor
-        // phase where a deferred fallback should fire.
-        run._pendingFallback = undefined
-      } else if (!run.protocol.deferFallbackAcrossPhases) {
-        // Most protocols retain the historical phase-local behavior. Only a
-        // protocol that explicitly needs a later fallback opportunity may
-        // carry the marker through an intervening owner phase.
+      } else {
+        // Clear any pending fallback marker after an intervening phase that
+        // did not enter fallback or closing.
         run._pendingFallback = undefined
       }
-      // Opted-in protocols retain the marker until a fallback-capable phase
-      // or terminal cleanup.
     }
 
     return { ok: true, sentIds }

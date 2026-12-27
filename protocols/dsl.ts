@@ -35,8 +35,6 @@ type PhaseDef = {
    * a different way out, chosen by what the run was started with. The event must be one of `on`.
    */
   advanceEventWhen?: { param: string; value: unknown; event: string }
-  /** Cancellation reason used when this phase's timeout transition fires. */
-  timeoutReason?: string
   capabilities?: readonly Capability[]
   /** Children spawned in this phase must report via send_to_thread(visibility="private"). */
   privateChildren?: boolean
@@ -129,8 +127,6 @@ export type ProtocolSpec<
   grace?: GraceDef
   owner?: keyof Roles & string
   initialPhase?: keyof Phases & string
-  /** Phase that marks the start of a new round when transitioned TO. Defaults to initialPhase. */
-  roundPhase?: keyof Phases & string
   /**
    * Optional openings before initialPhase, each switched on by a run param set
    * (to `true`, or to a word the protocol reads) and naming the prelude phase the run starts in:
@@ -149,8 +145,6 @@ export type ProtocolSpec<
   // consumer can tell the caller what the result is worth without knowing
   // anything about this protocol. Required once a protocol opts into fallback.
   fallbackDegradation?: string
-  /** Keep a dead participant marker until a later fallback-capable phase. */
-  deferFallbackAcrossPhases?: boolean
   decisions?: Record<string, {
     phase: string
     actor: string
@@ -233,7 +227,6 @@ export type Protocol<
   spawnedLabel?: string
   phases: Record<string, PhaseDef>
   initialPhase: Phase
-  roundPhase: Phase
   /** Run param → prelude phase (see ProtocolSpec.preludes). */
   preludes: Readonly<Record<string, string>>
   /** The prelude a run's params switch on, if any. */
@@ -244,7 +237,6 @@ export type Protocol<
   isClosing: (phase: string) => boolean
   cancelPhase?: string
   fallbackDegradation?: string
-  deferFallbackAcrossPhases: boolean
   machine: ReturnType<typeof createStateMachine<Phase, Event>>
   windowMs: (phase: string) => number | undefined
   graceMs: (role: string) => number | undefined
@@ -396,8 +388,6 @@ export function protocol<
 
   const initialPhase = (spec.initialPhase as string) ?? phaseNames[0]
   if (!phaseNames.includes(initialPhase)) throw new Error(`protocol "${name}": initialPhase "${initialPhase}" is not a declared phase`)
-  const roundPhase = (spec.roundPhase as string) ?? initialPhase
-  if (!phaseNames.includes(roundPhase)) throw new Error(`protocol "${name}": roundPhase "${roundPhase}" is not a declared phase`)
 
   // Prelude phases are the owner's alone, and lead only onward to the run
   // proper (initialPhase), to each other, or to cancel: the runner spawns the
@@ -489,7 +479,6 @@ export function protocol<
     spawnedLabel: spec.spawnedLabel ?? roleNames.filter(r => r !== ownerRole).map(r => spec.roles[r].replace(/^The\s+/i, '').toLowerCase())[0],
     phases: spec.phases as Record<string, PhaseDef>,
     initialPhase,
-    roundPhase,
     preludes: Object.freeze(preludes),
     preludeFor: (params) => Object.entries(preludes).find(([param]) => !!params[param])?.[1],
     isPrelude: (phase) => preludePhases.has(phase),
@@ -497,7 +486,6 @@ export function protocol<
     isClosing: (phase) => closingPhases.has(phase),
     cancelPhase: spec.cancelPhase as string | undefined,
     fallbackDegradation: spec.fallbackDegradation,
-    deferFallbackAcrossPhases: spec.deferFallbackAcrossPhases ?? false,
     ownerRole,
     machine: createStateMachine(name, table as TransitionTable<string, string>),
     windowMs: (phase: string) => windows.get(phase),

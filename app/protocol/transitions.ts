@@ -716,7 +716,7 @@ export function resetTimeout(run: ProtocolRun): void {
         void enterFallbackPhase(run, actorRole, 'silence')
         return
       }
-      void fireTransition(run, 'timeout', '', run.protocol.phases[phase]?.timeoutReason ?? 'timed out')
+      void fireTransition(run, 'timeout', '', 'timed out')
     }
   }, ms)
 
@@ -741,7 +741,7 @@ export function resetTimeout(run: ProtocolRun): void {
         void enterFallbackPhase(run, cappedActor, 'silence')
         return
       }
-      await fireTransition(run, 'timeout', '', run.protocol.phases[run.phase]?.timeoutReason ?? 'total time exceeded')
+      await fireTransition(run, 'timeout', '', 'total time exceeded')
     }, Math.max(0, capLeftMs(run) ?? totalMs))
   }
 }

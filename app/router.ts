@@ -580,9 +580,8 @@ export function bindRouter(): void {
         // "review the timeout path too" is prose, not a second review: only the exact command form is a command here.
         if (isProtocolProse(msg.content) && await takenByRun()) return
 
-        // One review command — `review` / `/review` (with the `review_v2` suffix
-        // still accepted for backwards compat). Parses an optional model alias,
-        // round count, topic, and `+modifier` lenses (e.g. `+s` for security).
+        // One review command — `review` / `/review`. Parses an optional model
+        // alias, round count, topic, and `+modifier` lenses (e.g. `+s` for security).
         const reviewMatch = modifiersLast(msg.content).match(REVIEW_RE)
         if (reviewMatch) {
           const preModel = resolveProtocolModel(reviewMatch[1]?.toLowerCase(), msg.channelId, msg.id)
