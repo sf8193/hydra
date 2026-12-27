@@ -109,10 +109,10 @@ describe('hydra slack connect helpers', () => {
     expect(addOperatorSlackAddress('operator = "op"\n[people.op]\naddresses = [\n  "web:sam",\n]\n', 'op', 'slack:U0123ABCDEF')).toMatchObject({ error: expect.stringContaining('add "slack:U0123ABCDEF"') })
   })
 
-  // Guards: `hydra list` returns a bare array (not `{ sessions: [...] }`).
-  test('countLiveSessions counts live non-main sessions from list response array', () => {
-    expect(countLiveSessions([{ name: 'main' }, { name: 'maple' }, { name: 'cedar', dead_at: 1 }, { name: 'oak' }])).toBe(2)
-    expect(countLiveSessions({ sessions: [{ name: 'maple' }] })).toBe(0)
+  // Guards: `hydra list` returns a bare array of HomeStatus rows (no `dead_at`/`deadAt` field).
+  test('countLiveSessions counts non-main, non-disconnected rows from list response array', () => {
+    expect(countLiveSessions([{ name: 'main', status: 'working' }, { name: 'maple', status: 'working' }, { name: 'cedar', status: 'disconnected' }, { name: 'oak', status: 'idle' }])).toBe(2)
+    expect(countLiveSessions({ sessions: [{ name: 'maple', status: 'working' }] })).toBe(0)
   })
 })
 
@@ -191,7 +191,7 @@ describe('hydra slack connect', () => {
     expect(h1.allText()).not.toContain(APP_TOKEN)
 
     let createCalls = 0
-    const h2 = makeIO(dir, [BOT_TOKEN, 'U0123ABCDEF', 'n'], slackFetch({
+    const h2 = makeIO(dir, [BOT_TOKEN, 'U0123ABCDEF', '', 'n'], slackFetch({
       create: () => { createCalls++; return new Response('', { status: 500 }) },
       authTest: () => new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme' })),
     }))

@@ -62,10 +62,10 @@ export type SlackConnectIO = {
   signal?: AbortSignal
 }
 
-/** Count live non-main sessions from `hydra list`'s response (`app/cli-handler.ts` returns a bare array). */
+/** Count live non-main sessions from `hydra list`'s response (`app/cli-handler.ts` returns a bare array of `HomeStatus` rows). */
 export function countLiveSessions(data: unknown): number {
   if (!Array.isArray(data)) return 0
-  return data.filter((s: { name?: string; dead_at?: number; deadAt?: number }) => s.name !== 'main' && !s.dead_at && !s.deadAt).length
+  return data.filter((s: { name?: string; status?: string }) => s.name !== 'main' && s.status !== 'disconnected').length
 }
 
 function makeDefaultIO(opts: SlackConnectOptions): SlackConnectIO {
@@ -166,14 +166,25 @@ async function slackChannelName(botToken: string, channel: string, fetchFn: Fetc
   } catch { return channel }
 }
 
+async function poll<T>(io: SlackConnectIO, timeoutMs: number, everyMs: number, read: () => T | undefined | Promise<T | undefined>): Promise<T | undefined> {
+  const sleep = io.sleep ?? (ms => Bun.sleep(ms))
+  const now = io.now ?? nowMs
+  const deadline = now() + timeoutMs
+  while (!io.signal?.aborted) {
+    const found = await read()
+    if (found !== undefined || now() >= deadline) return found
+    await sleep(everyMs)
+  }
+  return undefined
+}
+
 function saveSlackConnectToml(
   stateDir: string, tomlPath: string, envForCheck: LoadEnv,
   opId: string, addr: string, appName: string,
   addAddr: boolean, addApp: boolean, backedUp: Set<string>,
-): { ok: true; wrote: boolean } | { ok: false; error: string } {
-  if (!addAddr && !addApp) return { ok: true, wrote: false }
-  let wrote = false
-  const err = withHydraTomlLock(stateDir, (): string | undefined => {
+): string | undefined {
+  if (!addAddr && !addApp) return undefined
+  return withHydraTomlLock(stateDir, (): string | undefined => {
     const from = readFileSync(tomlPath, 'utf8')
     let next = from
     if (addAddr) {
@@ -187,18 +198,13 @@ function saveSlackConnectToml(
     if (next !== from) {
       const mode = statSync(tomlPath).mode & 0o777
       if (!backedUp.has(tomlPath)) { atomicWriteFileSync(`${tomlPath}.bak`, from, mode); backedUp.add(tomlPath) }
-      const changed = writeIfUnchanged(stateDir, from, next)
-      if (changed) return changed
-      wrote = true
+      return writeIfUnchanged(stateDir, from, next)
     }
     return undefined
   }, e => e)
-  return err ? { ok: false, error: err } : { ok: true, wrote }
 }
 
 async function restartAndWaitUp(io: SlackConnectIO, checkCmd: string, warn: (s: string) => void, say: (s: string) => void, fail: (s: string) => number): Promise<true | number> {
-  const sleep = io.sleep ?? (ms => Bun.sleep(ms))
-  const now = io.now ?? nowMs
   const pollMs = io.pollMs ?? 1_500
   const live = await io.liveSessions()
   const note = live > 0 ? ` (${live} session${live === 1 ? '' : 's'} keep running.)` : ''
@@ -210,45 +216,28 @@ async function restartAndWaitUp(io: SlackConnectIO, checkCmd: string, warn: (s: 
   const refusal = await io.restartRefused()
   if (refusal) { io.close(); warn(refusal); warn(`Run hydra restart ${io.platform} once it finishes, then run ${checkCmd} slack connect again.`); return 1 }
   await io.restart()
-  const upBy = now() + (io.daemonUpWaitMs ?? 30_000)
-  let up = false
-  while (!io.signal?.aborted) {
-    up = await io.defaultAppUp()
-    if (up || now() >= upBy) break
-    await sleep(Math.min(pollMs, 500))
-  }
+  const up = await poll(io, io.daemonUpWaitMs ?? 30_000, Math.min(pollMs, 500), async () => (await io.defaultAppUp()) ? true : undefined)
   if (io.signal?.aborted) return fail('input closed before setup finished')
   if (!up) { io.close(); warn(`Restarted, but Slack app default is not connected yet. Check ${checkCmd} health and ${io.daemonLog}.`); return 1 }
   return true
 }
 
 async function waitForTagAndReply(io: SlackConnectIO, botName: string, botToken: string, checkCmd: string, say: (s: string) => void, fail: (s: string) => number): Promise<number> {
-  const sleep = io.sleep ?? (ms => Bun.sleep(ms))
   const now = io.now ?? nowMs
   const pollMs = io.pollMs ?? 1_500
   const replyWaitMs = io.replyWaitMs ?? REPLY_WAIT_MS
   const replyMins = Math.round(replyWaitMs / 60_000)
   const sinceMs = now()
   say(`Invite @${botName} to a channel with /invite @${botName}, then send "@${botName} hi". Waiting for the first tag...`)
-  let tag: Extract<RecordedEvent, { kind: 'route' }> | undefined
-  const tagBy = now() + (io.tagWaitMs ?? TAG_WAIT_MS)
-  while (!io.signal?.aborted) {
-    tag = readEvents(io.stateDir, { kind: 'route', sinceMs }).find((e): e is Extract<RecordedEvent, { kind: 'route' }> => e.kind === 'route' && e.app === DEFAULT_SLACK_APP && e.tagged && e.to !== undefined)
-    if (tag || now() >= tagBy) break
-    await sleep(pollMs)
-  }
+  const tag = await poll(io, io.tagWaitMs ?? TAG_WAIT_MS, pollMs, () =>
+    readEvents(io.stateDir, { kind: 'route', sinceMs }).find((e): e is Extract<RecordedEvent, { kind: 'route' }> => e.kind === 'route' && e.app === DEFAULT_SLACK_APP && e.tagged && e.to !== undefined))
   if (io.signal?.aborted) return fail('input closed before setup finished')
   if (!tag) { io.close(); say(`No tag arrived yet. Once you invite @${botName} and tag it, check ${checkCmd} health and ${io.daemonLog}.`); return 0 }
   const parsed = parseConversation(tag.conversation)
   say(`✓ Heard your tag in #${parsed ? await slackChannelName(botToken, parsed.channel, io.fetch, io.signal) : tag.conversation}.`)
 
-  let reply: Extract<RecordedEvent, { kind: 'reply' }> | undefined
-  const replyBy = now() + replyWaitMs
-  while (!io.signal?.aborted) {
-    reply = readEvents(io.stateDir, { kind: 'reply', conversation: tag.conversation, sinceMs: Date.parse(tag.ts) }).find((e): e is Extract<RecordedEvent, { kind: 'reply' }> => e.kind === 'reply')
-    if (reply || now() >= replyBy) break
-    await sleep(pollMs)
-  }
+  const reply = await poll(io, replyWaitMs, pollMs, () =>
+    readEvents(io.stateDir, { kind: 'reply', conversation: tag.conversation, sinceMs: Date.parse(tag.ts) }).find((e): e is Extract<RecordedEvent, { kind: 'reply' }> => e.kind === 'reply'))
   if (io.signal?.aborted) return fail('input closed before setup finished')
   io.close()
   if (!reply) { say(`No answer arrived in ${replyMins} minute${replyMins === 1 ? '' : 's'}. Check: ${checkCmd} health, ${checkCmd} list, and ${io.daemonLog}.`); return 1 }
@@ -332,13 +321,10 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
 
     // Half-saved pair: ask for the missing token (Enter drops the pair and starts over).
     if ((appToken && !botToken) || (!appToken && botToken)) {
-      if (!appToken) {
-        const entered = await io.ask('App-level token (xapp-…, or Enter to start over): ', { secret: true })
-        if (entered) { appToken = entered; secrets.push(entered) } else { appToken = undefined; botToken = undefined }
-      } else {
-        const entered = await io.ask('Bot token (xoxb-…, or Enter to start over): ', { secret: true })
-        if (entered) { botToken = entered; secrets.push(entered) } else { appToken = undefined; botToken = undefined }
-      }
+      const missingApp = !appToken
+      const entered = await io.ask(missingApp ? 'App-level token (xapp-…, or Enter to start over): ' : 'Bot token (xoxb-…, or Enter to start over): ', { secret: true })
+      if (!entered) { appToken = undefined; botToken = undefined }
+      else { secrets.push(entered); if (missingApp) appToken = entered; else botToken = entered }
       if (appToken && botToken) {
         const check = await verifySlackTokens(botToken, appToken, io.fetch, io.signal)
         if (io.signal?.aborted) return fail('input closed before setup finished')
@@ -385,7 +371,6 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
         }
         return fail(acquired.error)
       }
-      if (acquired.createdApp) createdApp = acquired.createdApp
       appToken = acquired.appToken
       botToken = acquired.botToken
       if (acquired.userId) userId ||= acquired.userId
@@ -410,26 +395,29 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
     const otherOwner = Object.entries(baseLoad.config.people).find(([id, p]) => id !== opId && p.addresses.includes(addr))
     if (otherOwner) return fail(`${addr} already belongs to people.${otherOwner[0]}; ${tomlPath} was not changed`)
 
-    if (!isOurDefault && !opts.name && !promptedName && verified!.botName && verified!.botName !== 'your bot') {
-      appName = verified!.botName
+    if (!isOurDefault && !opts.name && !promptedName) {
+      const hint = verified!.botName && verified!.botName !== 'your bot' ? verified!.botName : appName
+      appName = await io.ask(`App display name in hydra.toml [${hint}]: `) || hint
+      promptedName = true
     }
-    if (!isOurDefault && nameTaken(appName)) {
-      const chosen = await io.ask(`App name "${appName}" is already used by another Slack app; choose a unique display name: `)
+    if (!isOurDefault && ([...appName].length > 35 || nameTaken(appName))) {
+      const chosen = await io.ask(`App name "${appName}" is invalid or already used by another Slack app; choose a unique display name: `)
       if (!chosen || [...chosen].length > 35 || nameTaken(chosen)) return fail(`need a unique app name of at most 35 characters; ${tomlPath} was not changed`)
       appName = chosen
     }
+    const wroteToml = !existingOpSlack || !isOurDefault
     const hadTomlBak = backedUp.has(tomlPath)
-    const savedToml = saveSlackConnectToml(io.stateDir, tomlPath, envForLoad(io.stateDir, io.platform, io.configDir), opId, addr, appName, !existingOpSlack, !isOurDefault, backedUp)
-    if (!savedToml.ok) return fail(savedToml.error)
+    const tomlErr = saveSlackConnectToml(io.stateDir, tomlPath, envForLoad(io.stateDir, io.platform, io.configDir), opId, addr, appName, !existingOpSlack, !isOurDefault, backedUp)
+    if (tomlErr) return fail(tomlErr)
     const wroteTomlBak = !hadTomlBak && backedUp.has(tomlPath)
 
     const parts = [
       wroteEnv && `.env (${CONNECTOR_BOT_VAR}, ${CONNECTOR_APP_VAR}, mode 0600${wroteEnvBak ? `; undo: mv ${envPath}.bak ${envPath}` : ''})`,
-      savedToml.wrote && `${HYDRA_TOML} (${addr} on ${opId}, [slack.apps.default] with display_name = ${JSON.stringify(appName)} and router = "main"${wroteTomlBak ? `; undo: mv ${tomlPath}.bak ${tomlPath}` : ''})`,
+      wroteToml && `${HYDRA_TOML} (${addr} on ${opId}, [slack.apps.default] with display_name = ${JSON.stringify(appName)} and router = "main"${wroteTomlBak ? `; undo: mv ${tomlPath}.bak ${tomlPath}` : ''})`,
     ].filter(Boolean)
     if (parts.length) say(`${wroteEnvBak || wroteTomlBak ? 'Backed up and wrote' : 'Wrote'} ${parts.join(' and ')}.`)
 
-    const alreadyUp = !wroteEnv && !savedToml.wrote && isOurDefault && Boolean(existingOpSlack) && !opts.stateDirOpt && io.daemonRunning() && (await io.defaultAppUp())
+    const alreadyUp = !wroteEnv && !wroteToml && isOurDefault && Boolean(existingOpSlack) && !opts.stateDirOpt && io.daemonRunning() && (await io.defaultAppUp())
     if (alreadyUp) { io.close(); say(`✓ Already connected to ${verified!.teamName} as @${verified!.botName} (you are ${addr}).`); return 0 }
     say(`✓ Connected to ${verified!.teamName} as @${verified!.botName} (you are ${addr}).`)
 

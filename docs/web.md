@@ -101,7 +101,7 @@ More: [several computers in one app](../README.md#several-hydras-in-one-app), [h
 
 ## Tag hydra from Slack
 
-Run `hydra --daemon web slack connect`. It opens Slack's app configuration token page, creates and installs a Slack app with `router = "main"`, backs up and writes `~/.hydra-web/.env` (mode `0600`) and `~/.hydra-web/hydra.toml`, restarts the web daemon, and waits for your first channel tag and reply.
+Run `hydra --daemon web slack connect`. It opens Slack's app configuration token page, creates and installs a Slack app with `router = "main"`, backs up and writes `~/.hydra-web/.env` (mode `0600`) and `~/.hydra-web/hydra.toml`, asks to restart the web daemon (refusing while a run is in progress), and waits for your first channel tag and reply.
 
 For manual setup, see [Slack connector](slack-connector.md#apps-in-hydra-toml).
 

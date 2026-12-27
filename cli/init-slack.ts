@@ -65,11 +65,6 @@ export function slackManifestJson(manifestYaml: string, redirectUrl?: string): s
   return JSON.stringify(manifest)
 }
 
-/** The same manifest as `slackGatewayManifest`, as the JSON `apps.manifest.create` takes. */
-export function slackGatewayManifestJson(botName: string, redirectUrl?: string): string {
-  return slackManifestJson(slackGatewayManifest(botName), redirectUrl)
-}
-
 /** Replace any known secret (or Slack token prefix) in text printed to the user or logged. */
 export function redactSlackSecrets(text: string, secrets: readonly string[] = []): string {
   let out = text

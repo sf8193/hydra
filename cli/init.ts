@@ -352,7 +352,6 @@ export async function initPlatform(
         if (acquired.createdApp) createdApp = acquired.createdApp
         return fail(acquired.error)
       }
-      if (acquired.createdApp) createdApp = acquired.createdApp
       if (acquired.userId) userId ||= acquired.userId
       const { appToken, botToken } = acquired
       if (/[\r\n]/.test(appToken) || /[\r\n]/.test(botToken)) return fail('tokens must be single-line values')

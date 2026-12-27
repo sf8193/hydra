@@ -1,5 +1,5 @@
 // `hydra slack manifest`: print the Slack app manifest for this hydra, from hydra.toml's Slack apps
-// ([slack.apps.<id>]; connectors/slack/app.ts). Stdout only: nothing is written, nothing is sent.
+// ([slack.apps.<id>]; connectors/slack/app.ts). For `manifest` and `token-vars`: stdout only, nothing is written or sent.
 // `hydra slack connect`: create/install the `default` connector app (with `router = "main"`), like `hydra init slack`.
 
 import { existsSync, readFileSync } from 'fs'

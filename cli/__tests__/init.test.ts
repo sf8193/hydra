@@ -19,7 +19,7 @@ import type { FetchLike } from '../init-http.js'
 import { ensureBridgePlugin, installBridgePlugin, seedByteConfig } from '../init-claude.js'
 import { channelsEnabled } from '../managed-settings.js'
 import {
-  createSlackApp, exchangeSlackCode, slackGatewayManifest, slackGatewayManifestJson, slackManifestUrl,
+  createSlackApp, exchangeSlackCode, slackGatewayManifest, slackManifestJson, slackManifestUrl,
   startOAuthListener, verifySlackTokens,
 } from '../init-slack.js'
 
@@ -399,7 +399,7 @@ describe('initPlatform end-to-end flow', () => {
   })
 
   test('the JSON manifest sent to apps.manifest.create is the same app as the 1-click YAML manifest', () => {
-    expect(JSON.parse(slackGatewayManifestJson('My "Bot"'))).toEqual(Bun.YAML.parse(slackGatewayManifest('My "Bot"')) as any)
+    expect(JSON.parse(slackManifestJson(slackGatewayManifest('My "Bot"')))).toEqual(Bun.YAML.parse(slackGatewayManifest('My "Bot"')) as any)
   })
 
   test('createSlackApp posts the manifest with generate_app_token and returns the xapp- token; Slack refusals and a missing token are errors', async () => {
