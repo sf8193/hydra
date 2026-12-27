@@ -155,31 +155,6 @@ export function retireProtocolChildren(run: ProtocolRun, phase?: string): void {
 }
 
 
-export function validateDelegatedBuildVerification(run: ProtocolRun, content: string): string | null {
-  const reviewers = [...(run.protocolChildren?.values() ?? [])].filter(child =>
-    child.phase === run.phase && child.readThread && !!child.phaseBudgetMs && !!child.result)
-  if (reviewers.length === 0) {
-    return 'step_passed requires a current-phase reviewer spawned with read_thread=true, and phase_budget that returned a result'
-  }
-  const verdicts = reviewers.map(reviewer => ({
-    verdict: reviewer.result!.match(/(?:^|\n)[ \t]*verdict[ \t]*:[ \t]*(PASS WITH FIXES|PASS|FAIL)\b/i)?.[1]?.toUpperCase(),
-    hasEvidence: /(?:^|\n)[ \t]*evidence[ \t]*:[ \t]*\S+/i.test(reviewer.result!),
-  }))
-  if (verdicts.some(({ verdict }) => verdict === 'FAIL')) {
-    return 'step_passed is blocked because a current-phase reviewer returned `Verdict: FAIL`'
-  }
-  if (!verdicts.some(({ verdict, hasEvidence }) => verdict === 'PASS' && hasEvidence)) {
-    return 'step_passed requires at least one reviewer result with `Verdict: PASS` and non-empty `Evidence:`'
-  }
-  const hasMechanicalChecks = /(?:^|\n)[ \t]*mechanical checks[ \t]*:[ \t]*\S+/i.test(content)
-  const hasReviewer = /(?:^|\n)[ \t]*reviewer[ \t]*:[ \t]*\S+/i.test(content)
-  const hasEvidence = /(?:^|\n)[ \t]*evidence[ \t]*:[ \t]*\S+/i.test(content)
-  if (!hasMechanicalChecks || !hasReviewer || !hasEvidence) {
-    return 'step_passed requires non-empty structured proof fields: `Mechanical checks:`, `Reviewer:`, and `Evidence:`'
-  }
-  return null
-}
-
 // Lens helpers are the reviewer's own native subagents, which Hydra can't observe,
 // so the gate is on the output: `+<lens>` sections.
 // ponytail: trusts the reviewer not to write a section it didn't delegate; same trust as its own review.

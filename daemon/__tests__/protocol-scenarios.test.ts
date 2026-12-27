@@ -18,7 +18,6 @@ import { announceUnsavedTranscripts } from '../../app/protocol/save-and-strike.j
 // Real protocol definitions — the harness exercises them as-is
 import review from '../../protocols/review.js'
 import spike from '../../protocols/spike.js'
-import delegatedBuild from '../../protocols/delegated-build.js'
 import './arm-gate.js'
 
 let h: TestHarness
@@ -1506,8 +1505,17 @@ describe('tools_update on phase transition', () => {
   // review's critic is a thread_guest, whose base set already carries advance, so
   // "non-actor has no advance" is not observable there. Phase capabilities are.
   test('only the active actor gains the phase capabilities on transition', async () => {
-    h = createHarness(delegatedBuild, { rounds: 3 })
-    h.run.phase = 'building'
+    const capProto = protocol('cap-test', {
+      emoji: '🧪', display: 'Cap Test', owner: 'pm', cancelPhase: 'cancelled',
+      roles: { pm: 'PM', builder: 'Builder' },
+      phases: {
+        building: { actor: 'builder', on: { done: 'verifying', cancel: 'cancelled' }, advanceEvent: 'done' },
+        verifying: { actor: 'pm', on: { cancel: 'cancelled' }, capabilities: ['protocol_spawn'] },
+        cancelled: { actor: 'pm', on: {} },
+      },
+      windows: {},
+    })
+    h = createHarness(capProto, { rounds: 3 })
     await h.advance('builder', 'Built the feature.')
     expect(h.phase).toBe('verifying')
 

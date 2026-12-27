@@ -7,7 +7,6 @@ beforeEach(() => { origStderrWrite = process.stderr.write; process.stderr.write 
 afterEach(() => { process.stderr.write = origStderrWrite })
 
 const review = (await import('../../protocols/review.js')).default
-const quick = (await import('../../protocols/delegated-build-quick.js')).default
 const spike = (await import('../../protocols/spike.js')).default
 
 const requests = (prompt: string) => [...prompt.matchAll(/<request>([\s\S]*?)<\/request>/g)].map(m => m[1])
@@ -33,13 +32,11 @@ describe('the words a person supplied are tagged, and nothing else is', () => {
 
   test('protocol seeds tag the focus, task and question', () => {
     expect(requests(review.seed('critic', { ...ctx, topic: 'security' })!)).toEqual(['security'])
-    expect(requests(quick.seed('builder', { ...ctx, task: 'add retries' })!)).toEqual(['add retries'])
     expect(requests(spike.seed('explorer', { ...ctx, topic: 'why is CI slow' })!)).toEqual(['why is CI slow'])
   })
 
   test('their defaults are not a request', () => {
     expect(requests(review.seed('critic', ctx)!)).toEqual([])
-    expect(requests(quick.seed('builder', ctx)!)).toEqual([])
     expect(requests(spike.seed('explorer', ctx)!)).toEqual([])
   })
 

@@ -63,12 +63,11 @@ A relaunch keeps the session's crons, its phase budget's time left, and an ephem
 
 ## Two agents on one task
 
-Each runs in the session's thread; `kill review`, `kill spike` or `kill delegate` stops it.
+Each runs in the session's thread; `kill review` or `kill spike` stops it.
 
 | You want to | Type |
 |---|---|
 | An adversarial review of work already done | `review [N] [model:] [+modifiers] [topic]`; `help` lists the modifiers |
-| The session to plan steps, hand each to a builder, check and commit it | `delegate [N] [model:] <task>`. `delegate!` is the quick form: one builder does the whole task and the session approves or sends it back, with no steps, reviewer or commits |
 | One deep investigation that ends in a report | `spike <topic>` |
 
 ## End or recover

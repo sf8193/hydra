@@ -86,8 +86,8 @@ export const KILL_REVIEW_RE = /^(?:kill review|kill review_v2)\s*$/i
  * end (`review`, `review 3`, `review +op: x`, `review opus: x`).
  */
 export function isProtocolProse(content: string): boolean {
-  return /^\/?(?:review|delegate|spike)/i.test(content)
-    && !/^\/?(?:review|delegate!?|spike)(?:_v2)?(?:\s+(?:\d+|\+[\w-]+!?|[^\s:+]+(?=:)))*\s*(?::|$)/i.test(content)
+  return /^\/?(?:review|spike)/i.test(content)
+    && !/^\/?(?:review|spike)(?:_v2)?(?:\s+(?:\d+|\+[\w-]+!?|[^\s:+]+(?=:)))*\s*(?::|$)/i.test(content)
 }
 export const USAGE_RE = /^(?:\/usage|usage)\s*$/i
 export const FORK_RE = /^(?:fork|\/fork)(?::\s*([\s\S]+))?$/i
@@ -195,9 +195,6 @@ export const RECOVER_RE = /^(?:recover|\/recover)(?:\s+(.+))?$/i
 export const RESUME_RE = /^(?:resume|\/resume)(?:\s+([\w-]+))?\s*$/i
 export const PEEK_RE = /^(?:peek|\/peek|screenshot|\/screenshot)(?:\s+(\S+))?\s*$/i
 export const FORK_EPH_RE = /^(?:fork-e|\/fork-e)(?::\s*([\s\S]+))?$/i
-export const DELEGATE_QUICK_RE = /^(?:\/delegate!|delegate!)\s*(?:(\S+?):\s+)?(\d+)?\s*(?:(\S+?):\s+)?([\s\S]+)?$/i
-export const DELEGATE_RE = /^(?:\/delegate|delegate)\s*(?:(\S+?):\s+)?(\d+)?\s*(?:(\S+?):\s+)?([\s\S]+)?$/i
-export const KILL_DELEGATE_RE = /^(?:kill delegate|kill delegated-build)\s*$/i
 export const SPIKE_RE = /^(?:\/spike_v2|spike_v2|\/spike|spike)\s*(?:(\S+?):\s+)?([\s\S]+)?$/i
 export const KILL_SPIKE_RE = /^(?:kill spike|kill spike_v2)\s*$/i
 export const UNWATCH_RE = /^(?:\/unwatch|unwatch)\s+<?(?:(https:\/\/[^\s|>]+)(?:\|[^>]*)?)>?\s*$/i

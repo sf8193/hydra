@@ -6,7 +6,6 @@ import { resolveSpawnTarget, DEFAULT_MODEL } from '../../shared/constants.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import review from '../../protocols/review.js'
 import spike from '../../protocols/spike.js'
-import delegatedBuild from '../../protocols/delegated-build.js'
 import './arm-gate.js'
 
 // A run's header says which model its spawned session runs on, resolved the way the launch resolves it, so a model the sender
@@ -44,7 +43,6 @@ describe('runHeader names who runs the spawned session', () => {
 
   test('other protocols name the role they spawn', () => {
     expect(runHeader(spike, {}, 1)).toContain(`explorer: ${DEFAULT_MODEL} (claude)`)
-    expect(runHeader(delegatedBuild, {}, 1)).toContain(`builder: ${DEFAULT_MODEL} (claude)`)
   })
 
   test('the subagent review says what it runs on when the owner is known, and is silent when not', () => {

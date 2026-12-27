@@ -22,7 +22,7 @@ import {
 import {
   advancePhase, finishPrivateChildLaunch, markPrivateChildLaunching, registerChild,
   registerChildResult, registerParticipant, releasePrivateChildWhenGone, retireProtocolChildren,
-  setProtocolTools, setRunTools, criticStuckTwice, validateCriticVerdict, validateDelegatedBuildVerification, validateRequestedReviewLenses,
+  setProtocolTools, setRunTools, criticStuckTwice, validateCriticVerdict, validateRequestedReviewLenses,
 } from './protocol/tools.js'
 import { persistRun } from './protocol/persist.js'
 import {
@@ -129,11 +129,6 @@ export async function onRunAdvance(sessionId: string, content: string, verdict?:
   if (phaseDef.awaitsOperator) return { ok: false, reason: `the operator is checking ("${run.phase}"): wait for their answer` }
   if (phaseDef.actor !== role) {
     return { ok: false, reason: `not your turn (current actor: ${phaseDef.actor}, caller: ${role})` }
-  }
-
-  if (run.protocol.name === 'delegated-build' && run.phase === 'verifying' && verdict === 'step_passed') {
-    const proofError = validateDelegatedBuildVerification(run, content)
-    if (proofError) return { ok: false, reason: proofError }
   }
 
   if (run.protocol.name === 'review' && (run.phase === 'critic_turn' || run.phase === 'subagent_review')) {
@@ -576,7 +571,6 @@ function runnerHooks(name: string, protoName: string | readonly string[]) {
 function registerRunnerHooks() {
   runnerHooks('review', 'review')
   runnerHooks('spike', 'spike')
-  runnerHooks('delegated_build', ['delegated-build', 'delegated-build-quick'])
 }
 registerRunnerHooks()
 

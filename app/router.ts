@@ -12,7 +12,7 @@ import { operatorIds, fromOperator, gate, channelAllowed, channelPolicy, admitTa
 import type { DownloadedFile } from '../gateways/gateway.js'
 import { deliverReaction } from './reaction-delivery.js'
 import type { InboundMessage, InboundOutcome } from '../gateways/gateway.js'
-import { COMMAND_RE, parseModelSpawn, bareSpawnAlias, SPAWN_MOD_RE, TEMPLATES_RE, PROTOCOLS_RE, HISTORY_RE, RECOVER_RE, RESUME_RE, PEEK_RE, FORK_EPH_RE, DELEGATE_QUICK_RE, DELEGATE_RE, KILL_DELEGATE_RE, SPIKE_RE, KILL_SPIKE_RE, UNWATCH_RE, WATCHES_RE, PERM_REPLY_RE, withoutLeadingTag, ENGINE_ALIAS_FORMS, SPAWN_WT_MODEL_RE, FORK_MODEL_RE, SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE, THREAD_KILL_RE, DESTROY_RE, KILL_REVIEW_RE, isProtocolProse, USAGE_RE, FORK_RE, FORKS_RE, REVIEW_RE, misplacedModelHint, LISTEN_RE, PAUSE_RE, KEYS_RE, parseHandoffCommand, isHandoffNearMiss } from './command-patterns.js'
+import { COMMAND_RE, parseModelSpawn, bareSpawnAlias, SPAWN_MOD_RE, TEMPLATES_RE, PROTOCOLS_RE, HISTORY_RE, RECOVER_RE, RESUME_RE, PEEK_RE, FORK_EPH_RE, SPIKE_RE, KILL_SPIKE_RE, UNWATCH_RE, WATCHES_RE, PERM_REPLY_RE, withoutLeadingTag, ENGINE_ALIAS_FORMS, SPAWN_WT_MODEL_RE, FORK_MODEL_RE, SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE, THREAD_KILL_RE, DESTROY_RE, KILL_REVIEW_RE, isProtocolProse, USAGE_RE, FORK_RE, FORKS_RE, REVIEW_RE, misplacedModelHint, LISTEN_RE, PAUSE_RE, KEYS_RE, parseHandoffCommand, isHandoffNearMiss } from './command-patterns.js'
 import { transcribeDownloads, mergeTranscripts } from '../infra/transcription.js'
 
 import { handleSpawnIntercept, handleTemplateSpawn, handleKillIntercept, handleRestartIntercept, handleReconnectIntercept, handleCommandsIntercept } from './commands/global.js'
@@ -24,7 +24,6 @@ import { keysCommand } from './session-keys.js'
 import { handleThreadKillIntercept, handleHandoffIntercept, handleDestroyIntercept, handleForkIntercept, handleForksIntercept, handleResumeIntercept, handleRespawnIntercept, handlePeekIntercept } from './commands/thread.js'
 import { onThreadDeleted } from './destroy.js'
 import { handleReviewIntercept, handleCancelReviewIntercept } from './commands/review.js'
-import { handleDelegatedBuildIntercept } from './commands/delegated-build.js'
 import { handleSpikeIntercept, handleCancelSpikeIntercept } from './commands/spike.js'
 import { extractModifiers, modifiersLast, partitionSpawnModifiers } from '../protocols/modifiers.js'
 import { isThreadOccupied } from '../sessions/protocol-registry.js'
@@ -611,45 +610,6 @@ export function bindRouter(): void {
         if (cancelReviewMatch) {
           keepCommand(msg)
           void handleCancelReviewIntercept(msg)
-          return
-        }
-
-        const delegateQuickMatch = msg.content.match(DELEGATE_QUICK_RE)
-        if (delegateQuickMatch) {
-          const preModel = resolveProtocolModel(delegateQuickMatch[1]?.toLowerCase(), msg.channelId, msg.id)
-          if (preModel === false) return
-          const postModel = resolveProtocolModel(delegateQuickMatch[3]?.toLowerCase(), msg.channelId, msg.id)
-          if (postModel === false) return
-          const dRounds = parseInt(delegateQuickMatch[2] ?? '1')
-          const dTask = delegateQuickMatch[4]?.trim()
-          const selection = preModel ?? postModel
-          keepCommand(msg)
-          void handleDelegatedBuildIntercept(msg, dRounds, dTask, selection?.model, selection?.engine, { skipClarify: true })
-          return
-        }
-
-        const delegateMatch = msg.content.match(DELEGATE_RE)
-        if (delegateMatch) {
-          const preModel = resolveProtocolModel(delegateMatch[1]?.toLowerCase(), msg.channelId, msg.id)
-          if (preModel === false) return
-          const postModel = resolveProtocolModel(delegateMatch[3]?.toLowerCase(), msg.channelId, msg.id)
-          if (postModel === false) return
-          const dRounds = parseInt(delegateMatch[2] ?? '3')
-          const dTask = delegateMatch[4]?.trim()
-          const selection = preModel ?? postModel
-          keepCommand(msg)
-          void handleDelegatedBuildIntercept(msg, dRounds, dTask, selection?.model, selection?.engine)
-          return
-        }
-
-        const cancelDelegateMatch = msg.content.match(KILL_DELEGATE_RE)
-        if (cancelDelegateMatch) {
-          keepCommand(msg)
-          void gateway.react(msg.channelId, msg.id, '🛑').catch(() => {})
-          const threadId = registry.resolveThreadId(msg)
-          const run = getRunByThread(threadId)
-          if (!run) { await safeSend(msg.channelId, `No delegated build in progress.`, { replyTo: msg.id }); return }
-          await cancelRun(run, 'cancelled by user')
           return
         }
 
