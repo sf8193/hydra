@@ -10,12 +10,14 @@ import { AGY_MODEL_ALIASES, CODEX_MODEL_ALIASES, MODEL_ALIASES } from '../shared
 import type { EngineName } from '../shared/engines/index.js'
 import { AGY_API_KEY_FILE, agyApiKeyMode, agySettings } from './agy-engine.js'
 import { engineCommand } from './engine-program.js'
-import { askForkEnv } from '../infra/claude-fork.js'
+import { askForkEnv, killFork } from '../infra/claude-fork.js'
 import { claudeSignIn, signInEnv } from '../infra/claude-signin.js'
 import { CLAUDE_CONFIG } from '../infra/config.js'
 
 const TOPIC_CHARS = 500
 const KILL_GRACE_MS = 3_000
+/** A reply past this is no group id: what follows is dropped. */
+const OUTPUT_CHARS = 4_000
 
 export function groupPrompt(topic: string, groups: readonly GroupDef[], path?: string): string {
   return [
@@ -31,7 +33,7 @@ export function groupPrompt(topic: string, groups: readonly GroupDef[], path?: s
 /** Strict: the whole reply is one declared id, give or take quotes, backticks and a full stop. */
 export function parseClassifiedGroup(raw: string, validIds: ReadonlySet<string>): string | undefined {
   const id = raw.trim().replace(/^["'`*]+|["'`*.]+$/g, '').toLowerCase()
-  return validIds.has(id) ? id : undefined
+  return id !== 'none' && validIds.has(id) ? id : undefined   // 'none' is the prompt's refusal, even if a group is named so
 }
 
 export type ClassifySpec = { bin: string; args: string[]; env: NodeJS.ProcessEnv }
@@ -91,20 +93,22 @@ export async function runSpec(engine: EngineName, prompt: string): Promise<strin
       const child = groupClassifyProcess.spawn(spec, cwd)
       let out = '', err = ''
       child.stdout?.setEncoding('utf8'); child.stderr?.setEncoding('utf8')
-      child.stdout?.on('data', (d: string) => { out += d })
-      child.stderr?.on('data', (d: string) => { err += d })
-      const kill = (sig: NodeJS.Signals) => {
-        try { if (child.pid) process.kill(-child.pid, sig); else child.kill(sig) } catch { /* already gone */ }
-      }
+      child.stdout?.on('data', (d: string) => { if (out.length < OUTPUT_CHARS) out += d })
+      child.stderr?.on('data', (d: string) => { if (err.length < OUTPUT_CHARS) err += d })
+      // A timeout settles on 'close', so the folder is removed only once the run is gone.
+      let late: ReturnType<typeof setTimeout> | undefined
       const timer = setTimeout(() => {
-        kill('SIGTERM')
-        setTimeout(() => kill('SIGKILL'), KILL_GRACE_MS).unref()
-        reject(new Error(`no answer within ${groupClassifyProcess.timeoutMs}ms`))
+        killFork(child, 'SIGTERM')
+        late = setTimeout(() => killFork(child, 'SIGKILL'), KILL_GRACE_MS)
       }, groupClassifyProcess.timeoutMs)
       child.on('error', e => { clearTimeout(timer); reject(e) })
       child.on('close', (code, signal) => {
         clearTimeout(timer)
-        if (code === 0) resolve(out)
+        if (late) {
+          clearTimeout(late)
+          killFork(child, 'SIGKILL')   // what is left of the group
+          reject(new Error(`no answer within ${groupClassifyProcess.timeoutMs}ms`))
+        } else if (code === 0) resolve(out)
         else reject(new Error(`exited ${code ?? signal}: ${err.trim().slice(0, 400)}`))
       })
     })

@@ -32,7 +32,7 @@ beforeAll(() => {
   ;(transport as any).has = () => false
   ;(transport as any).sendOrQueue = () => {}
   ;(registry as any).persist = () => {}
-  ;(threadRegistry as any).persist = () => {}
+  ;(threadRegistry as any).persist = () => { saves++ }
   process.env.SPAWN_CWD = process.cwd()
   _resetReplyGuardForTesting()
 })
@@ -53,6 +53,7 @@ const config = (groups = [{ id: 'ops', label: 'Ops' }, { id: 'mine', label: 'Min
 let calls = 0
 let threads = 0
 let redraws = 0
+let saves = 0
 let answer: (reply: string) => void
 
 /** Spawns with a model that answers only when the test says. */
@@ -61,6 +62,7 @@ async function spawned(opts: SpawnOpts = {}) {
   groupClassifyRunner.run = () => { calls++; return new Promise(r => { answer = r }) }
   ;(gateway as any).page = { redraw: () => { redraws++ } }
   const r = await doSpawnSession('t', 'P', 'm', { initiator: 'sam', ...opts })
+  saves = 0   // the spawn's own writes are not the guess's
   return { ...r, meta: threadRegistry.get(r.threadId)!, end: () => registry.delete(r.sessionId) }
 }
 const settle = () => new Promise(r => setTimeout(r, 0))
@@ -75,6 +77,7 @@ test('a new root chat no rule places stores the guess and redraws', async () => 
   expect(calls).toBe(1)
   answer('ops'); await settle()
   expect(s.meta.inferredGroup).toBe('ops')
+  expect(saves).toBe(1)
   expect(redraws).toBe(1)
   s.end()
 })
@@ -87,6 +90,7 @@ test.each([['moved', 'mine'], ['moved to Other', ''], ['group removed', undefine
   else s.meta.group = moved
   answer('ops'); await settle()
   expect(s.meta.inferredGroup).toBeUndefined()
+  expect(saves).toBe(0)
   expect(redraws).toBe(0)
   s.end()
 })

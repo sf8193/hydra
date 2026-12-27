@@ -10,11 +10,18 @@ import { classifySessionGroup, groupClassifyProcess, groupPrompt, parseClassifie
 const real = { ...groupClassifyProcess }
 let spec: ClassifySpec | undefined
 let dir = ''
+let dirAtExit = false
 /** Records what would have run, and answers in its place: prints `out` and exits `code`, or never does (null). */
 function stub(out: string, code: number | null = 0) {
   groupClassifyProcess.spawn = (s, cwd) => {
     spec = s; dir = cwd
-    const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), kill: () => true })
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(), stderr: new PassThrough(),
+      kill: (sig: NodeJS.Signals) => {
+        if (sig === 'SIGTERM') setImmediate(() => { dirAtExit = existsSync(cwd); child.emit('close', null, sig) })
+        return true
+      },
+    })
     if (code !== null) child.stdout.end(out, () => setImmediate(() => child.emit('close', code)))
     return child as unknown as ReturnType<typeof real.spawn>
   }
@@ -26,6 +33,7 @@ test('only a reply that is one declared id is a guess', () => {
   const ids = new Set(['trading', 'ops'])
   for (const raw of ['trading', ' Trading \n', '`trading`', '"trading".', '**trading**']) expect(parseClassifiedGroup(raw, ids)).toBe('trading')
   for (const raw of ['none', '', 'sales', 'trading ops', 'The group is trading', 'trading\nbecause', 'slack:app']) expect(parseClassifiedGroup(raw, ids)).toBeUndefined()
+  expect(parseClassifiedGroup('none', new Set(['none']))).toBeUndefined()
 })
 
 // Guards: a chat title breaking out of its line, or an unbounded one.
@@ -46,6 +54,7 @@ describe('what each engine runs', () => {
       for (const engine of ['claude', 'omp'] as const) {
         const s = await run(engine)
         expect(s.args.join(' ')).toContain('--strict-mcp-config --tools  --settings {"disableAllHooks":true} --model claude-haiku')
+        expect(s.args).toContain('--no-session-persistence')
         expect(s.args.slice(-3)).toEqual(['-p', '--', 'PROMPT'])
         expect(s.env.HYDRA_SESSION_ID).toBeUndefined()
         expect(s.env.TMUX).toBeUndefined()
@@ -60,6 +69,7 @@ describe('what each engine runs', () => {
     const s = await run('agy')
     expect(s.args).toContain('--disable-slash-commands')
     expect(s.args).toContain('--no-server')
+    expect(s.args.join(' ')).toContain('--mode plan')
     expect(s.args.join(' ')).toContain('--model gemini-')
     expect(JSON.parse(s.args[s.args.indexOf('--settings') + 1]!)).toEqual({ trustedWorkspaces: [dir], modelProvider: 'gemini' })
     expect(s.env.GEMINI_API_KEY).toBe('k-1')
@@ -89,6 +99,7 @@ test('a non-zero exit and a timeout give no guess and clean up', async () => {
     expect(existsSync(dir)).toBe(false)
     stub('', null); groupClassifyProcess.timeoutMs = 100
     expect(await runSpec('codex', 'p')).toBeUndefined()
+    expect(dirAtExit).toBe(true)
     expect(existsSync(dir)).toBe(false)
     expect(log).toHaveBeenCalledTimes(2)
   } finally { log.mockRestore() }

@@ -49,8 +49,7 @@ export function sessionGroup(sessionId: string, cfg: HydraConfig, table: Bound):
 
 /** Asks a model to place a new root chat that nothing else places, and stores the answer. */
 export async function guessGroup(sessionId: string, threadId: string, engine: EngineName, topic: string): Promise<void> {
-  const page = gateway.page   // only the web page draws groups
-  if (!page) return
+  if (!gateway.page) return   // only the web page draws groups
   const cfg = currentHydraConfig()
   // A stored move, to a group or to none (''), is final.
   if (!cfg.groups?.length || threadRegistry.get(threadId)?.group !== undefined || sessionGroup(sessionId, cfg, boundTable(cfg))) return
@@ -62,5 +61,5 @@ export async function guessGroup(sessionId: string, threadId: string, engine: En
   if (!meta || meta.group !== undefined || !currentHydraConfig().groups?.some(g => g.id === group)) return
   meta.inferredGroup = group
   threadRegistry.persist()
-  page.redraw()
+  gateway.page?.redraw()
 }
