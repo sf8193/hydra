@@ -307,6 +307,11 @@ test('a plain reminder is a low-urgency alert that opens its chat; a card, a mer
   const urgent = { title: 'acorn', body: 'PR #1 · look', urgency: 'high' as const, screen: '/turn' }
   expect(alert(w, true, 'web/1')).toEqual(urgent)
   expect(alert({ ...w, mark: 'stuck' }, false, 'web/1')).toEqual(urgent)
+  // Another chat's card filed under this session's item: its own chat has none.
+  expect(alert({ ...w, lines: [{ text: 'PR #1', since: 0, act, cards: ['d1'] }] }, false, 'web/1')).toEqual(urgent)
+  // Worded alike, each keeps its own act.
+  const twice = { ...waits('go', 'go'), lines: [{ text: 'go', since: 0, act }, { text: 'go', since: 0, act: { verb: 'send', via: 'slack' } as const }] }
+  expect(alert(twice, false)).toMatchObject({ body: 'Review PR: go · Send Slack: go' })
 })
 
 // Guards: the sender dropping what was decided (header, chat address for another hydra's page), a silent reminder, or a card or merge

@@ -53,24 +53,25 @@ export type Chat = { thread?: string; call: boolean }
 export function decide(list: readonly Waiting[], was: Told, now: number, muted: (w: Waiting) => boolean = () => false, chat: (w: Waiting) => Chat = () => ({ call: false })): { send: Alert[]; told: Told; wakeAt?: number } {
   const told: Told = {}, send: Alert[] = [], wake: number[] = []
   for (const w of list) {
-    const due: { key: string; ask: string }[] = []
+    const due: { key: string; ask: string; nth: number }[] = []
     for (const [i, ask] of w.asks.entries()) {
       // Two items worded alike are two questions, told apart by which of them this is.
-      const key = `${w.id}\n${ask}\n${w.asks.slice(0, i).filter(a => a === ask).length}`, old = was[key]
+      const nth = w.asks.slice(0, i).filter(a => a === ask).length, key = `${w.id}\n${ask}\n${nth}`, old = was[key]
       const { gone, ...seen }: Seen = old && !(old.gone !== undefined && now - old.gone >= FORGET_MS) ? old : { since: now }
       told[key] = seen
       if (seen.told) continue
       if (muted(w)) continue
       const at = seen.retryAt ?? seen.since + STANDS_MS
-      if (now >= at) due.push({ key, ask })
+      if (now >= at) due.push({ key, ask, nth })
       else wake.push(at)
     }
     if (!due.length) continue
     const { thread, call } = chat(w), keys = due.map(d => d.key)
-    if (w.mark === 'stuck' || call) send.push({ id: w.id, title: w.name, body: due.map(d => d.ask).join(' · '), keys, urgency: 'high', screen: '/turn' })
+    // A card filed under an item here may be another chat's, which `call` does not see.
+    if (w.mark === 'stuck' || call || w.lines.some(n => n.cards?.length)) send.push({ id: w.id, title: w.name, body: due.map(d => d.ask).join(' · '), keys, urgency: 'high', screen: '/turn' })
     else {
       // Found by its words: a put-off question leaves `asks` but not `lines`.
-      const body = due.map(({ ask }) => { const act = actFace(w.lines.find(n => n.text === ask)?.act, ''); return act ? `${act.label}: ${ask}` : ask }).join(' · ')
+      const body = due.map(({ ask, nth }) => { const act = actFace(w.lines.filter(n => n.text === ask)[nth]?.act, ''); return act ? `${act.label}: ${ask}` : ask }).join(' · ')
       send.push({ id: w.id, title: `${w.name} · Reminder`, body, keys, urgency: 'low', screen: thread ? chatScreen(thread) : '/turn' })
     }
   }
