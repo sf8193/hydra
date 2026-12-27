@@ -2,12 +2,41 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 
-/** A swipe that opens it starts this close to the left edge. */
-export const EDGE_PX = 30
+/** Left bezel reserved for iOS WebKit's native Back gesture. */
+export const BEZEL_PX = 24
 /** How far a finger goes before it counts as a swipe or a scroll. */
 export const SLOP_PX = 8
 /** How much of the panel's width a swipe crosses to open or shut it. */
 const ACROSS = 1 / 3
+/** Form controls whose own gestures win over opening the panel. */
+export const CONTROLS = 'input, textarea, select, [contenteditable]'
+
+/** The element a touch landed on; iOS WebKit can report a Text node. */
+export const touchElement = (target: EventTarget | null): Element | null =>
+  target instanceof Element ? target : (target as Node | null)?.parentElement ?? null
+
+/** True when `el` can scroll horizontally. */
+export function scrollableX(el: Element): boolean {
+  if (el.scrollWidth <= el.clientWidth + 1) return false
+  const ox = getComputedStyle(el).overflowX
+  return ox === 'auto' || ox === 'scroll'
+}
+
+/** True when a finger going right can still scroll an ancestor back toward the left. */
+function scrolledLeft(target: Element): boolean {
+  for (let el: Element | null = target; el; el = el.parentElement) {
+    if (el.scrollLeft > 0 && scrollableX(el)) return true
+  }
+  return false
+}
+
+/** Whether a closed panel may open from a touch that starts at `target` and `clientX`. */
+function mayOpen(target: Element | null, clientX: number): boolean {
+  if (!target || clientX <= BEZEL_PX || target.closest(CONTROLS)) return false
+  if ((visualViewport?.scale ?? 1) > 1.01) return false
+  if (getSelection()?.isCollapsed === false) return false
+  return !scrolledLeft(target)
+}
 
 /** `phone`: the panel is one only there; a desk has its sidebar. `where`: the screen shown, which shuts it on changing. */
 export function useDrawer(phone: boolean, where: string) {
@@ -32,7 +61,15 @@ export function useDrawer(phone: boolean, where: string) {
   }, [open])
 
   const swipe = useRef<{ x: number; y: number; dx: number; taken: boolean } | undefined>(undefined)
+  const heard = useRef<AbortController | undefined>(undefined)
   const settle = () => { const s = nav.current!.style; s.transform = s.visibility = s.transition = '' }
+  const stop = (putBack = false) => {
+    heard.current?.abort()
+    heard.current = undefined
+    if (putBack && swipe.current?.taken) settle()
+    swipe.current = undefined
+  }
+  useEffect(() => () => stop(), [])
   const move = (e: Event) => {
     const s = swipe.current
     if (!s) return
@@ -40,7 +77,8 @@ export function useDrawer(phone: boolean, where: string) {
     if (!s.taken) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) < SLOP_PX) return
       // Anything not clearly sideways is a scroll, and stays one.
-      if (Math.abs(dx) < 2 * Math.abs(dy)) return void (swipe.current = undefined)
+      // When closed, only a rightward swipe opens the panel; leftward stays with the page.
+      if (Math.abs(dx) < 2 * Math.abs(dy) || (!open && dx <= 0)) return stop()
       s.taken = true
     }
     e.preventDefault()
@@ -50,7 +88,7 @@ export function useDrawer(phone: boolean, where: string) {
   }
   const end = (e: Event) => {
     const s = swipe.current
-    swipe.current = undefined
+    stop()
     if (!s?.taken) return
     const far = nav.current!.offsetWidth * ACROSS
     settle()
@@ -59,18 +97,15 @@ export function useDrawer(phone: boolean, where: string) {
   const onTouchStart = (e: TouchEvent) => {
     const t = e.touches[0]!
     // A second finger ends a swipe, and the panel goes back where it was.
-    if (swipe.current?.taken) settle()
-    // Code or a terminal scrolled sideways takes a finger going right for itself.
-    let scrolled = false
-    for (let el = e.target as Element | null; el; el = el.parentElement) scrolled ||= el.scrollLeft > 0
-    swipe.current = phone && e.touches.length === 1 && (open || (t.clientX <= EDGE_PX && !scrolled)) ? { x: t.clientX, y: t.clientY, dx: 0, taken: false } : undefined
+    stop(true)
+    const target = touchElement(e.target)
+    swipe.current = phone && e.touches.length === 1 && (open || mayOpen(target, t.clientX)) ? { x: t.clientX, y: t.clientY, dx: 0, taken: false } : undefined
     if (!swipe.current) return
     // Heard on what was touched: taken out of the page mid-swipe, it still gets the rest, and the screen around it would not.
-    const at = e.target!, heard = new AbortController()
-    const over = (last: Event) => { heard.abort(); end(last) }
-    at.addEventListener('touchmove', move, { passive: false, signal: heard.signal })
-    at.addEventListener('touchend', over, { signal: heard.signal })
-    at.addEventListener('touchcancel', over, { signal: heard.signal })
+    const at = e.target!, ac = heard.current = new AbortController()
+    at.addEventListener('touchmove', move, { passive: false, signal: ac.signal })
+    at.addEventListener('touchend', end, { signal: ac.signal })
+    at.addEventListener('touchcancel', end, { signal: ac.signal })
   }
   return { open, show: () => setOn(where), hide: () => setOn(undefined), nav, onTouchStart }
 }

@@ -88,7 +88,7 @@ export function Finder({ openings, current, main, every, rowless, search, questi
   // The browser's own dialog: Escape shuts it, and the focus goes back where it was.
   // Its Escape is its own: the panel behind hears none of it.
   // The close event is queued: ⌘K may have reopened the dialog by the time it is heard.
-  return <dialog class="finder" ref={box} aria-label="Find a session" onClose={e => setOpen(e.currentTarget.open)} onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation() }} onClick={e => { if (e.target === box.current) shut() }}>
+  return <dialog class="finder" ref={box} aria-label="Find a session" onClose={e => setOpen(e.currentTarget.open)} onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation() }} onTouchStart={e => e.stopPropagation()} onClick={e => { if (e.target === box.current) shut() }}>
     {/* The dialog itself has no padding, so a click on it is a click outside. */}
     <div>
       <input class="box" aria-label="Find a session" placeholder="Find a session · ⌘B: what needs you" value={typed} autofocus
