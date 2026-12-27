@@ -244,35 +244,8 @@ describe('protocol runner — phase-scoped spawn lifecycle', () => {
   })
 })
 
-describe('protocol runner — deferred fallback lifecycle', () => {
-  test('marker survives ineligible phases and fires at the next fallback-capable phase', async () => {
-    const proto = protocol('persistent-fallback', {
-      emoji: '🧪', display: 'Persistent Fallback', roles: { critic: 'Critic', owner: 'Owner' }, owner: 'owner',
-      phases: {
-        owner_one: { actor: 'owner', on: { next: 'owner_two' }, advanceEvent: 'next' },
-        owner_two: { actor: 'owner', on: { next: 'critic_turn' }, advanceEvent: 'next' },
-        critic_turn: { actor: 'critic', on: { fallback: 'fallback' } },
-        fallback: { actor: 'owner', on: { done: 'complete' }, advanceEvent: 'done' },
-        complete: { actor: 'owner', on: {} },
-      }, windows: {}, fallbackDegradation: 'critic unavailable',
-      deferFallbackAcrossPhases: true,
-      notifications: { onFallback: () => 'Owner fallback.' },
-    })
-    const run = createTestRun({ protocol: proto, phase: 'owner_one', _pendingFallback: 'critic' })
-
-    await onRunAdvance('test-owner', 'First owner phase.')
-    expect(run.phase).toBe('owner_two')
-    expect(run._pendingFallback).toBe('critic')
-
-    await onRunAdvance('test-owner', 'Second owner phase.')
-    expect(run.phase).toBe('fallback')
-    expect(run._pendingFallback).toBeUndefined()
-  })
-
-  test('review and spike retain phase-local fallback behavior', async () => {
-    expect(reviewProto.deferFallbackAcrossPhases).toBe(false)
-    expect(spikeProto.deferFallbackAcrossPhases).toBe(false)
-
+describe('protocol runner — fallback marker clearing', () => {
+  test('pending fallback marker clears after an intervening non-fallback phase', async () => {
     const proto = protocol('phase-local-fallback', {
       emoji: '🧪', display: 'Phase Local Fallback', roles: { worker: 'Worker', owner: 'Owner' }, owner: 'owner',
       phases: {
