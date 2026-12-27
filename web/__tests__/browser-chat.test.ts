@@ -426,16 +426,24 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     try {
       await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
       await make('answered?id=pixel')
-      await ask('PR #1414 (a diagram cleanup with a title far too long for one line of a phone)', '&act=review/pr&move=https://example.com/pr/1414')
+      await ask('PR #1414 (a diagram cleanup with a title far too long for one line of a phone)', '&act=review/pr&move=https://example.com/message&direct=https://example.com/pr/1414')
       await ask('Look at the logs', `&move=${encodeURIComponent('javascript:alert(1)')}`)
       await h.fresh('#/s/web-pixel')
-      await until(`${line}?.querySelectorAll('li').length === 2`)
+      // The same words twice, each with its own link.
+      await ask('Look at the logs', '&move=https://example.com/logs')
+      await until(`${line}?.querySelectorAll('li').length === 3`)
       expect(await js(`[!!document.querySelector('.pin'), [...${line}.querySelectorAll('b')].map(b => b.textContent), [...${line}.querySelectorAll('a')].map(a => [a.href, a.target, a.rel])]`))
-        .toEqual([false, ['Review PR', 'Reminder'], [['https://example.com/pr/1414', '_blank', 'noopener noreferrer']]])
-      expect(await js(`[${line}.querySelector('a').offsetHeight >= 44, ${line}.querySelector('.btn').offsetHeight >= 44, document.documentElement.scrollWidth <= innerWidth, ${line}.scrollWidth <= ${line}.clientWidth]`)).toEqual([true, true, true, true])
+        .toEqual([false, ['Review PR', 'Reminder', 'Reminder'], ['https://example.com/pr/1414', 'https://example.com/logs'].map(url => [url, '_blank', 'noreferrer noopener'])])
+      // With Later shut, open and taken: a finger's size, nothing past the edge, and the words still there.
+      const fits = () => js(`[${line}.querySelector('a').offsetHeight >= 44, [...${line}.querySelectorAll('.btn')].every(b => b.offsetHeight >= 44), ${line}.scrollWidth <= ${line}.clientWidth, ${line}.querySelector('a span').offsetWidth > 60]`)
+      expect(await fits()).toEqual([true, true, true, true])
       await click('.remind .btn', 'Later')
+      expect(await fits()).toEqual([true, true, true, true])
       await click('.remind .btn', 'In 2 hours')
       await until(`${line}?.dataset.s === 'later' && ${line}.textContent.includes('Later, back')`)
+      expect(await fits()).toEqual([true, true, true, true])
+      // With the keyboard up, one line.
+      expect(await js(`(() => { document.documentElement.dataset.keyboard = ''; const shown = [...${line}.querySelectorAll('li')].filter(li => li.offsetHeight).length; delete document.documentElement.dataset.keyboard; return shown })()`)).toBe(1)
       await click('.remind .btn', 'Bring back')
       await until(`${line}?.dataset.s === 'you'`)
       await ask('Merge or hold?', '&card')

@@ -145,6 +145,8 @@ export function Session({ place, thread, reader, other, live, outbox, send, pane
   const name = board?.nameOf(thread) ?? gone?.name ?? 'session'
   // A guest's under its name: an answer typed here goes to the session.
   const asks = needs.flatMap(w => w.asks.map(a => w.id === owner ? a : `${w.name}: ${a}`))
+  // The board's line behind each of `asks`, in step with it: two may say the same words.
+  const lines = needs.flatMap(w => w.asks.map((_, i) => w.lines[i]))
   const { command, mute } = sessionActions(thread, live, panel, send, hush)
   const call = !!board?.callIn(thread), stuck = needs.some(w => w.mark === 'stuck'), later = !!board?.quietIn(thread)
   const fix = needs.filter(w => w.id === 'main').map(restart)[0]
@@ -181,7 +183,7 @@ export function Session({ place, thread, reader, other, live, outbox, send, pane
         live={!lost && live.fresh} interrupt={!lost && live.fresh && chat?.working && <Interrupt key={chat.working} thread={thread} session={chat.working} name={name} reread={() => live.reread(thread)} />}
         question={<>
           <div class="tapped"><Held thread={thread} outbox={outbox.all} undo={outbox.dismiss} chat /></div>
-          {plain ? <Reminder later={later} items={needs.flatMap(w => w.asks.map(text => ({ text: w.id === owner ? text : `${w.name}: ${text}`, line: w.lines.find(l => l.text === text) })))}>{buttons()}</Reminder>
+          {plain ? <Reminder key={asks.join('\n')} later={later} items={asks.map((text, i) => ({ text, line: lines[i] }))}>{buttons()}</Reminder>
             : (asks.length > 0 || data?.cards?.[thread]) && <Question key={asks.join('\n')} asks={asks} call={call} stuck={stuck} later={later} fix={fix}>{buttons()}</Question>}
         </>}
         draft={draft} setDraft={setDraft} send={(text, files) => send(text, { asks: asks.length ? needs.flatMap(w => w.answers) : undefined, files })} retry={outbox.retry} dismiss={outbox.dismiss} />

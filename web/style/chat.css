@@ -69,13 +69,14 @@
 .dock>.suggest,.dock>.held{flex:0 1 auto;min-height:0;overflow-y:auto}
 .dock>.pin{flex:0 1 auto;min-height:0;max-height:calc(var(--_view,100dvh)*.5)}
 /* A reminder is a line, not a card: nothing to choose, so no frame's weight and no ring. */
-.remind{flex:0 1 auto;min-height:0;max-height:calc(var(--_view,100dvh)*.3);overflow-y:auto;display:flex;align-items:center;gap:8px;margin:0 28px 8px;padding:0 4px 0 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-sunken)}
-.remind ul{flex:1;min-width:0;margin:0;padding:0;list-style:none}
+.remind{flex:none;display:flex;flex-wrap:wrap;align-items:center;column-gap:8px;margin:0 28px 8px;padding:0 4px 0 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-sunken)}
+.remind ul{flex:1 1 200px;min-width:0;max-height:calc(var(--_view,100dvh)*.25);overflow-y:auto;margin:0;padding:0;list-style:none}
 .remind li{display:flex;align-items:center;gap:8px;min-height:36px}
 .remind b{flex:none}
 .remind a{display:flex;align-items:center;gap:4px;min-width:0;align-self:stretch}
 .remind span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.remind .acts{flex:none;margin:0;padding:0}
+/* Later's choices, or when it comes back, take a line of their own where one row has no room. */
+.remind .acts{margin:0 0 0 auto;padding:0;align-items:center}
 .remind[data-s=later]{color:var(--text-muted)}
 @media(max-width:800px){.remind{margin:0 12px 6px}.remind li,.remind .btn{min-height:44px}}
 /* A desk has the room to show a card whole. */

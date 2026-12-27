@@ -73,7 +73,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   /** The key of every send that arrived, in order. */
   const keys: string[] = []
   /** Questions added by hand: POST /_fake/ask?id=&text=&since=. `said`: what its session says as it asks, with `files`. `card`: with a card to answer it. */
-  const asked: { session: { sessionId: string; name: string; url: string }; text: string; since: number; decision?: string; act?: Act; moveUrl?: string }[] = []
+  const asked: { session: { sessionId: string; name: string; url: string }; text: string; since: number; decision?: string; act?: Act; moveUrl?: string; direct?: { url: string; label: string } }[] = []
   /** Every screen and summary asked for, by path. */
   const reads: string[] = []
   /** What the running session shows and uses, by thread; `hold` leaves the next screen ask unanswered until /_fake/let. */
@@ -186,8 +186,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         // `files`: names its message carries, comma between; the request's body is what the ones that are no picture hold.
         if (m) { m.files = url.searchParams.get('files')?.split(',') ?? []; made.set(m.id, await req.text()); say(`web-${id}`, m); (askedIn[id] ??= {})[text.toLowerCase()] = m.id }
         if (decision) (cards[`web-${id}`] ??= []).push({ id: decision, question: text, options: [{ choice: 'a', label: 'Today', pick: true }, { choice: 'b', label: 'Monday' }] })
-        const [verb, via] = url.searchParams.get('act')?.split('/') ?? [], moveUrl = url.searchParams.get('move')
-        asked.push({ session: { sessionId: id, name: id, url: '' }, text, ...(verb && { act: { verb, via } as Act }), ...(moveUrl && { moveUrl }), since: Number(url.searchParams.get('since') ?? (m ? Date.parse(m.at) : 10)), ...(decision && { decision }) })
+        const [verb, via] = url.searchParams.get('act')?.split('/') ?? [], moveUrl = url.searchParams.get('move'), direct = url.searchParams.get('direct')
+        asked.push({ session: { sessionId: id, name: id, url: '' }, text, ...(verb && { act: { verb, via } as Act }), ...(moveUrl && { moveUrl }), ...(direct && { direct: { url: direct, label: 'PR' } }), since: Number(url.searchParams.get('since') ?? (m ? Date.parse(m.at) : 10)), ...(decision && { decision }) })
         emit({ type: 'board' })
         return Response.json({})
       }
