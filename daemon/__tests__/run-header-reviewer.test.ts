@@ -5,7 +5,6 @@ import { runHeader } from '../../app/protocol/notify.js'
 import { resolveSpawnTarget, DEFAULT_MODEL } from '../../shared/constants.js'
 import type { SessionInfo } from '../../sessions/registry.js'
 import review from '../../protocols/review.js'
-import build from '../../protocols/build.js'
 import spike from '../../protocols/spike.js'
 import delegatedBuild from '../../protocols/delegated-build.js'
 import './arm-gate.js'
@@ -44,7 +43,6 @@ describe('runHeader names who runs the spawned session', () => {
   })
 
   test('other protocols name the role they spawn', () => {
-    expect(runHeader(build, {}, 3)).toBe(`🔨 **Build** · up to 3 rounds · critic: ${DEFAULT_MODEL} (claude)`)
     expect(runHeader(spike, {}, 1)).toContain(`explorer: ${DEFAULT_MODEL} (claude)`)
     expect(runHeader(delegatedBuild, {}, 1)).toContain(`builder: ${DEFAULT_MODEL} (claude)`)
   })

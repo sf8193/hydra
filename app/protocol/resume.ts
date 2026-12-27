@@ -13,7 +13,6 @@ import { occupancy } from '../../sessions/session-reachability.js'
 import { occupied } from '../../sessions/occupancy.js'
 import { hasUnreadableRunFiles, heldAtBoot, readRunRecords, removeRunRecord, savedClaudeId, setAsideUnreadableRunFiles, type RunRecord } from '../../sessions/run-store.js'
 import type { Protocol } from '../../protocols/dsl.js'
-import buildProto from '../../protocols/build.js'
 import delegatedBuildProto from '../../protocols/delegated-build.js'
 import delegatedBuildQuickProto from '../../protocols/delegated-build-quick.js'
 import reviewProto from '../../protocols/review.js'
@@ -29,7 +28,7 @@ import { nowDate, nowMs } from '../../shared/clock.js'
 /** How long after boot a participant's bridge has to be back before its absence is handled as a disconnect (the 3 s auto-resume, then the grace timer). */
 const RECONNECT_WINDOW_MS = 30_000
 
-const PROTOCOLS: Record<string, Protocol> = Object.fromEntries([reviewProto, buildProto, spikeProto, delegatedBuildProto, delegatedBuildQuickProto].map(p => [p.name, p]))
+const PROTOCOLS: Record<string, Protocol> = Object.fromEntries([reviewProto, spikeProto, delegatedBuildProto, delegatedBuildQuickProto].map(p => [p.name, p]))
 
 /** What a participant's session is at boot: running (re-attach it), or gone (resume it from its Claude session id, if the file has one). */
 export type GuestState = { role: string; sessionId: string; claudeSessionId?: string; running: boolean }

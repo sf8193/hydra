@@ -9,7 +9,6 @@ import delegatedBuildProto from '../../protocols/delegated-build.js'
 import delegatedBuildQuickProto from '../../protocols/delegated-build-quick.js'
 import { selectDelegatedBuildProtocol } from '../../protocols/delegated-build-select.js'
 import reviewProto from '../../protocols/review.js'
-import buildProto from '../../protocols/build.js'
 import spikeProto from '../../protocols/spike.js'
 import './arm-gate.js'
 
@@ -273,9 +272,8 @@ describe('protocol runner — deferred fallback lifecycle', () => {
     expect(run._pendingFallback).toBeUndefined()
   })
 
-  test('review, build, and spike retain phase-local fallback behavior', async () => {
+  test('review and spike retain phase-local fallback behavior', async () => {
     expect(reviewProto.deferFallbackAcrossPhases).toBe(false)
-    expect(buildProto.deferFallbackAcrossPhases).toBe(false)
     expect(spikeProto.deferFallbackAcrossPhases).toBe(false)
 
     const proto = protocol('phase-local-fallback', {

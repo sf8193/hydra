@@ -572,10 +572,9 @@ function runnerHooks(name: string, protoName: string | readonly string[]) {
   })
 }
 
-// Registry names match what isThreadOccupied() surfaces to users ("A build is already in progress").
+// Registry names match what isThreadOccupied() surfaces to users ("A review is already in progress").
 function registerRunnerHooks() {
   runnerHooks('review', 'review')
-  runnerHooks('build', 'build')
   runnerHooks('spike', 'spike')
   runnerHooks('delegated_build', ['delegated-build', 'delegated-build-quick'])
 }

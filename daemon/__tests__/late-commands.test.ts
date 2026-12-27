@@ -41,7 +41,7 @@ const fromOperator = async (content: string, over: Record<string, unknown> = {})
 const COMMANDS = [
   'spawn: fix the build', 'spawn sonnet: x', 'spawn-wt: repo topic', 'spawn +mod: topic', 'new session: x', 'kill session: x', 'kill: x',
   'list sessions', 'templates', 'restart', 'restart daemon', 'health', 'protocols', 'history', 'reconnect', 'recover', 'commands', 'help', 'usage',
-  'kill', 'kill!', 'kill --cascade', 'kill +d', 'destroy', 'fork', 'fork: a focus', 'forks', 'fork-e', 'review: the diff', 'build: a thing', 'listen',
+  'kill', 'kill!', 'kill --cascade', 'kill +d', 'destroy', 'fork', 'fork: a focus', 'forks', 'fork-e', 'review: the diff', 'listen',
   'unlisten', 'pause', 'unpause', 'keys /clear', '! stop', 'respawn', 'resume', 'peek', 'handoff', 'handoff: a note', 'approve', 'reject', 'unwatch https://github.com/o/r/pull/1', 'yes abcde', 'no abcde', 'fix: the login page', 'investigate: the outage', 'review sonnet: the diff', 'approve!', 'Approve.', 'cancel', 'cancel.', 'allow', 'deny', 'login', 'status', 'watch', 'watches',
 ]
 const PROSE = ['fix the login page', 'notatemplate: something', 'status on the PR?', 'restart the build when CI is green', 'help me with this', 'kill the process if it hangs', 'health check results look fine', 'yes please', 'login page is broken', 'hello', 'can you restart the thing later?', 'the health of the project looks fine', 'ship it', 'what is the status of the build?', 'killing time']

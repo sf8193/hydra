@@ -24,7 +24,7 @@ What you type in chat, grouped by what you want done. Only the operator's comman
 | Answer a tool-permission prompt | press **Allow** or **Deny** on the prompt, or type `allow` / `deny` in the session's thread (answers its newest prompt). Main's prompts come to your DM |
 | Approve or reject a plan, after hydra posts that it is waiting for plan approval | `approve` / `reject` |
 | Make it hear only messages that tag the bot, start with its name or reply to it; or every message again | `unlisten` / `listen` |
-| Mark it paused (messages still arrive; `keys` is blocked; refused while a build or review runs) | `pause` / `unpause` |
+| Mark it paused (messages still arrive; `keys` is blocked; refused while a review runs) | `pause` / `unpause` |
 | See its screen | `peek` (or `peek <name>`, or `tmux attach -t <name>` in a terminal) |
 | See its context use | `usage` |
 | Give it a fresh context that keeps its work | `handoff` or `handoff <model>: <note>` ([handoff.md](handoff.md)) |
@@ -63,11 +63,10 @@ A relaunch keeps the session's crons, its phase budget's time left, and an ephem
 
 ## Two agents on one task
 
-Each runs in the session's thread; `kill build`, `kill review`, `kill spike` or `kill delegate` stops it.
+Each runs in the session's thread; `kill review`, `kill spike` or `kill delegate` stops it.
 
 | You want to | Type |
 |---|---|
-| Build something, with a reviewer checking each round | `build [N] [model:] <task>` |
 | An adversarial review of work already done | `review [N] [model:] [+modifiers] [topic]`; `help` lists the modifiers |
 | The session to plan steps, hand each to a builder, check and commit it | `delegate [N] [model:] <task>`. `delegate!` is the quick form: one builder does the whole task and the session approves or sends it back, with no steps, reviewer or commits |
 | One deep investigation that ends in a report | `spike <topic>` |
@@ -96,7 +95,7 @@ A review is saved to the state dir (`runs/`) as it takes each step. When the dae
 | Ended sessions | `history` |
 | Everything on one page | the Slack app's Home tab, or `/action_items` (what waits on whom; add `who:<holder>` for everything `you`, `me`, or one person/team owes in full, with `scope: all` inside a thread for every session) and `/sessions` (every session) on Discord |
 | What sessions are waiting on you to decide | `decisions`, when `[decisions] enabled = true` ([decisions.md](decisions.md)) |
-| Daemon health | `health`; `reconnect` re-opens the chat connection; `restart` restarts the daemon, and refuses while a review or build is running; `restart +force` restarts anyway (the run is picked up again on boot) |
+| Daemon health | `health`; `reconnect` re-opens the chat connection; `restart` restarts the daemon, and refuses while a review is running; `restart +force` restarts anyway (the run is picked up again on boot) |
 | Renew the Claude login for every session, after hydra posts a login alert | `login` in main |
 
 ## Reactions

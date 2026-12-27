@@ -12,7 +12,25 @@ afterEach(() => { process.stderr.write = origStderrWrite })
 // ---------------------------------------------------------------------------
 
 const review = (await import('../../protocols/review.js')).default
-const build = (await import('../../protocols/build.js')).default
+const decideOnly = protocol('test-decide-only', {
+  emoji: '🧪', display: 'Test Decide',
+  owner: 'builder',
+  roles: { builder: 'Builder', critic: 'Critic' },
+  phases: {
+    reviewing: { actor: 'critic', on: { ok: 'end', fix: 'end' } },
+    end: { actor: 'builder', on: {} },
+  },
+  windows: {},
+  decisions: {
+    verdict: {
+      phase: 'reviewing',
+      actor: 'critic',
+      options: ['approve', 'request_changes'] as const,
+      descriptions: { approve: 'why it ships', request_changes: 'what to fix' },
+      events: { approve: 'ok', request_changes: 'fix' },
+    },
+  },
+})
 
 // ---------------------------------------------------------------------------
 // Review protocol — the DSL definition is the source of truth (v1 removed)
@@ -252,14 +270,12 @@ describe('review protocol (TypeScript DSL)', () => {
     } as any)).toThrow(/notifications\.onFallback/)
   })
 
-  test('build and spike do NOT opt into fallback (generic gate excludes them)', async () => {
+  test('spike does NOT opt into fallback (generic gate excludes it)', async () => {
     const spike = (await import('../../protocols/spike.js')).default
-    for (const proto of [build, spike]) {
-      expect(proto.phases['subagent_review']).toBeUndefined()
-      expect(proto.notifications.onFallback).toBeUndefined()
-      for (const phaseDef of Object.values(proto.phases)) {
-        expect(phaseDef.on.fallback).toBeUndefined()
-      }
+    expect(spike.phases['subagent_review']).toBeUndefined()
+    expect(spike.notifications.onFallback).toBeUndefined()
+    for (const phaseDef of Object.values(spike.phases)) {
+      expect(phaseDef.on.fallback).toBeUndefined()
     }
   })
 
@@ -298,38 +314,6 @@ describe('review protocol (TypeScript DSL)', () => {
   test('critic and owner decisions are declared', () => {
     expect(review.decisions.critic_verdict.options).toEqual(['approve', 'request_changes', 'approve_with_changes'])
     expect(review.decisions.owner_changes.options).toEqual(['applied', 'unable'])
-  })
-})
-
-// ---------------------------------------------------------------------------
-// Build protocol — parity with build.ts
-// ---------------------------------------------------------------------------
-
-describe('build protocol (TypeScript DSL)', () => {
-  test('loads with correct metadata', () => {
-    expect(build.name).toBe('build')
-    expect(build.emoji).toBe('🔨')
-  })
-
-
-
-
-  test('critic_verdict decision is declared', () => {
-    expect(build.decisions.critic_verdict).toBeDefined()
-    expect(build.decisions.critic_verdict.options).toEqual(['approve', 'request_changes'])
-  })
-
-  test('critic seed renders with task context', () => {
-    const seed = build.seed('critic', {
-      name: 'qubit',
-      sessionId: 'abc',
-      threadId: 'thread-1',
-      rounds: 3,
-      task: 'Fix the race condition',
-    })
-    expect(seed).toContain('qubit')
-    expect(seed).toContain('Fix the race condition')
-    expect(seed).toContain('verdict: "approve"')
   })
 })
 
@@ -466,7 +450,7 @@ describe('phaseInteraction', () => {
   })
 
   test('decide-only phase returns decide mode', () => {
-    expect(build.phaseInteraction('reviewing')).toEqual({ verdict: 'required', options: ['approve', 'request_changes'], descriptions: { approve: 'why it ships', request_changes: 'what to fix' } })
+    expect(decideOnly.phaseInteraction('reviewing')).toEqual({ verdict: 'required', options: ['approve', 'request_changes'], descriptions: { approve: 'why it ships', request_changes: 'what to fix' } })
   })
 
   test('both advance and decide returns both mode', async () => {
@@ -567,7 +551,7 @@ describe('roleConfig', () => {
 
 describe('protocolSeed', () => {
   test('generates advance instructions with verdict for decide phases', () => {
-    const seed = build.seed('critic', { name: 'drift', sessionId: 'a', threadId: 't', rounds: 3 })!
+    const seed = decideOnly.seed('critic', { name: 'drift', sessionId: 'a', threadId: 't', rounds: 3 })!
     expect(seed).toContain('verdict: "approve"')
     expect(seed).toContain('verdict: "request_changes"')
     expect(seed).toContain('advance')
@@ -642,10 +626,6 @@ describe('protocolSeed', () => {
 describe('live protocol cleanup defaults', () => {
   test('review cleanup phase has default behaviors', () => {
     expect(review.phases.cleanup.onEnter).toEqual(['killNonOwner', 'backstopTimer', 'notifyOwnerSummary'])
-  })
-
-  test('build closing phase has default behaviors', () => {
-    expect(build.phases.closing.onEnter).toEqual(['killNonOwner', 'backstopTimer', 'notifyOwnerSummary'])
   })
 
   test('spike reporting phase keeps explicit override (no killNonOwner, no notifyOwnerSummary)', async () => {

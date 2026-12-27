@@ -17,7 +17,6 @@ import { announceUnsavedTranscripts } from '../../app/protocol/save-and-strike.j
 
 // Real protocol definitions — the harness exercises them as-is
 import review from '../../protocols/review.js'
-import build from '../../protocols/build.js'
 import spike from '../../protocols/spike.js'
 import delegatedBuild from '../../protocols/delegated-build.js'
 import './arm-gate.js'
@@ -870,14 +869,14 @@ describe('review: +subagent direct trigger', () => {
   })
 
   test('a protocol with no fallback phase refuses the direct start rather than running normally', async () => {
-    await expect(createStartedHarness(build, { rounds: 1, params: { directSubagent: true } }))
+    await expect(createStartedHarness(spike, { rounds: 1, params: { directSubagent: true } }))
       .rejects.toThrow(/\+subagent/)
   })
 
   test('a refused direct start leaves no live run behind to hold the thread', async () => {
     const before = getActiveRuns().length
 
-    await expect(createStartedHarness(build, { rounds: 1, params: { directSubagent: true } }))
+    await expect(createStartedHarness(spike, { rounds: 1, params: { directSubagent: true } }))
       .rejects.toThrow(/\+subagent/)
 
     expect(getActiveRuns()).toHaveLength(before)
@@ -1056,110 +1055,28 @@ describe('review: reply never advances', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Build protocol scenarios
+// Verdict validation on decide-only phases
 // ---------------------------------------------------------------------------
 
-describe('build: approve → closing → complete', () => {
-  test('builder implements, critic approves, summary completes', async () => {
-    h = createHarness(build, { rounds: 3, topic: 'add retry logic' })
-    expect(h.phase).toBe('implementing')
-
-    await h.advance('builder', 'Added retry with exponential backoff.')
-    expect(h.phase).toBe('reviewing')
-
-    const result = await h.advance('critic', 'Clean implementation, ships.', 'approve')
-    expect(result.ok).toBe(true)
-    expect(h.phase).toBe('closing')
-    expect(h.decisions.some(d => d.value === 'approve')).toBe(true)
-
-    await h.advance('builder', '**Build Summary** — retry logic added.')
-    expect(h.isTerminated).toBe(true)
-
-    const event = h.completionEvents[0]
-    expect(event.outcome).toBe('complete')
-    expect(event.protocol).toBe('build')
-  })
-})
-
-describe('build: request_changes loop', () => {
-  test('critic requests changes, builder fixes, cycle repeats', async () => {
-    h = createHarness(build, { rounds: 3 })
-
-    await h.advance('builder', 'First implementation.')
-    expect(h.phase).toBe('reviewing')
-
-    await h.advance('critic', 'Missing error handling.', 'request_changes')
-    expect(h.phase).toBe('implementing')
-    expect(h.round).toBe(2)
-
-    await h.advance('builder', 'Added error handling.')
-    expect(h.phase).toBe('reviewing')
-
-    await h.advance('critic', 'Edge case in retry path.', 'request_changes')
-    expect(h.phase).toBe('implementing')
-    expect(h.round).toBe(3)
-
-    await h.advance('builder', 'Fixed edge case.')
-    expect(h.phase).toBe('reviewing')
-
-    await h.advance('critic', 'Approve reluctantly.', 'request_changes')
-    expect(h.phase).toBe('closing')
-  })
-})
-
-describe('build: advance without verdict in decide-only phase is rejected', () => {
-  test('reviewing phase requires a verdict', async () => {
-    h = createHarness(build, { rounds: 3 })
-
-    await h.advance('builder', 'Done.')
-    expect(h.phase).toBe('reviewing')
+describe('review: advance without verdict in decide-only phase is rejected', () => {
+  test('critic_turn phase requires a verdict', async () => {
+    h = createHarness(review, { rounds: 3 })
 
     const result = await h.advance('critic', 'Looks ok I guess.')
     expect(result.ok).toBe(false)
     expect(result.reason).toContain('requires a verdict')
-    expect(h.phase).toBe('reviewing')
+    expect(h.phase).toBe('critic_turn')
   })
 })
 
-describe('build: advance from wrong role rejected', () => {
-  test('builder cannot advance during review phase', async () => {
-    h = createHarness(build, { rounds: 3 })
-
-    await h.advance('builder', 'Implementation.')
-    expect(h.phase).toBe('reviewing')
-
-    const result = await h.advance('builder', 'I approve myself.', 'approve')
-    expect(result.ok).toBe(false)
-    expect(result.reason).toContain('not your turn')
-    expect(h.phase).toBe('reviewing')
-  })
-})
-
-describe('build: review timeout cancels', () => {
-  test('critic silence during review cancels the build', async () => {
-    h = createHarness(build, { rounds: 3 })
-
-    await h.advance('builder', 'Done.')
-    expect(h.phase).toBe('reviewing')
-
-    await h.tick(h.run.protocol.windowMs('reviewing')!)
-
-    expect(h.isTerminated).toBe(true)
-    expect(h.completionEvents[0].outcome).toBe('cancelled')
-  })
-})
-
-describe('build: invalid verdict rejected', () => {
+describe('review: invalid verdict rejected', () => {
   test('advance with unknown verdict value is rejected', async () => {
-    h = createHarness(build, { rounds: 3 })
+    h = createHarness(review, { rounds: 3 })
 
-    await h.advance('builder', 'Done.')
-    expect(h.phase).toBe('reviewing')
-
-    const result = await h.advance('critic', 'Not sure.', 'maybe')
+    const result = await h.advance('critic', 'Not sure.\nStructural: 1 · Bounded: 0', 'maybe')
     expect(result.ok).toBe(false)
     expect(result.reason).toContain('invalid verdict')
-    expect(h.phase).toBe('reviewing')
+    expect(h.phase).toBe('critic_turn')
   })
 })
 
@@ -1411,28 +1328,6 @@ describe('review: warning + deferral + backstop lifecycle', () => {
   })
 })
 
-describe('build: closing backstop fires completion, not cancel', () => {
-  test('closing phase backstop transitions to complete', async () => {
-    h = createHarness(build, { rounds: 1, topic: 'test' })
-
-    await h.advance('builder', 'Implementation done.')
-    expect(h.phase).toBe('reviewing')
-
-    await h.advance('critic', 'Ships.', 'approve')
-    expect(h.phase).toBe('closing')
-
-    // Verify backstopTimer set up the timeout
-    expect(h.run.timeout).toBeDefined()
-
-    // Let backstop fire
-    const closingMs = h.run.protocol.windowMs('closing')!
-    await h.tick(closingMs)
-
-    expect(h.isTerminated).toBe(true)
-    expect(h.completionEvents[0].outcome).toBe('complete')
-  })
-})
-
 // ---------------------------------------------------------------------------
 // Resume cancellation guard — exercises isTerminal(run) post-await guards
 // ---------------------------------------------------------------------------
@@ -1484,12 +1379,6 @@ describe('review: cancel during auto-resume kills spawned session', () => {
 // ---------------------------------------------------------------------------
 
 describe('PhaseInteraction.options', () => {
-  test('build reviewing carries verdict options from decision', () => {
-    const ia = build.phaseInteraction('reviewing')
-    expect(ia?.verdict).toBe('required')
-    expect(ia?.options).toEqual(['approve', 'request_changes'])
-  })
-
   test('spike exploring carries verdict options from decision', () => {
     const ia = spike.phaseInteraction('exploring')
     expect(ia?.verdict).toBe('optional')
@@ -1500,12 +1389,6 @@ describe('PhaseInteraction.options', () => {
     const ia = review.phaseInteraction('critic_turn')
     expect(ia?.verdict).toBe('required')
     expect(ia?.options).toEqual(['approve', 'request_changes', 'approve_with_changes'])
-  })
-
-  test('build implementing has no options (verdict: none)', () => {
-    const ia = build.phaseInteraction('implementing')
-    expect(ia?.verdict).toBe('none')
-    expect(ia?.options).toBeUndefined()
   })
 
   test('review owner_turn has no options (verdict: none)', () => {
@@ -1635,18 +1518,20 @@ describe('tools_update on phase transition', () => {
     expect(builderTools.some(t => t.name === 'kill_session')).toBe(false)
   })
 
-  test('advance description contains verdict options for build reviewing', async () => {
-    h = createHarness(build, { rounds: 3 })
-    await h.advance('builder', 'Implementation.')
-    expect(h.phase).toBe('reviewing')
+  test('advance description contains verdict options for review critic_turn', async () => {
+    h = createHarness(review, { rounds: 3 })
+    await h.advance('critic', 'Critique.\nStructural: 1 · Bounded: 0', 'request_changes')
+    await h.advance('owner', 'Fixed.')
+    expect(h.phase).toBe('critic_turn')
 
     const criticMsgs = h.actorMessages('critic')
-    const toolsUpdate = criticMsgs.find(m => m.type === 'tools_update')
+    const toolsUpdate = criticMsgs.filter(m => m.type === 'tools_update').at(-1)
     expect(toolsUpdate).toBeDefined()
     const tools = toolsUpdate!.tools as Array<{ name: string; description: string }>
     const advance = tools.find(t => t.name === 'advance')!
     expect(advance.description).toContain('approve')
     expect(advance.description).toContain('request_changes')
+    expect(advance.description).toContain('approve_with_changes')
   })
 
   test('advance description for verdict:none is simple', async () => {

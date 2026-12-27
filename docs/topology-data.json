@@ -255,12 +255,6 @@
       "desc": "Jobs clock: tick, dispatch detached attempts, apply results"
     },
     {
-      "id": "protocols_build",
-      "label": "protocols/build.ts",
-      "tier": 3,
-      "desc": "Build — implement/review iteration"
-    },
-    {
       "id": "sessions_tool-surface",
       "label": "sessions/tool-surface.ts",
       "tier": 2,
