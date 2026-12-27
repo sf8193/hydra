@@ -62,3 +62,19 @@ describe('anchor state', () => {
     expect(slackSessionStatus('respawned_session')).toBe('active')
   })
 })
+
+describe('the model in the title', () => {
+  const modelSent = (model: string | undefined) => {
+    stateOf({ sessionMetadata: { model } })
+    return seen.at(-1)!.model
+  }
+
+  test('a session\'s spawn-time model goes to the gateway as its alias', () => {
+    expect(modelSent('claude-opus-5-6[1m]')).toBe('opus')
+  })
+
+  test('a Codex session with no model, and a record with none, send none', () => {
+    expect(modelSent('codex-default')).toBeUndefined()
+    expect(modelSent(undefined)).toBeUndefined()
+  })
+})
