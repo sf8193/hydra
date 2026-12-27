@@ -276,7 +276,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /_fake/toolong') { tooLong = true; return Response.json({}) }
       // A session's messages that name `web/chat.tsx:2` and `gone.ts`: the first opens.
       if (url.pathname.endsWith('/cited')) return Response.json({ open: Object.fromEntries((chats.get(url.pathname.split('/')[3]!) ?? []).filter(m => m.text.includes('`web/chat.tsx:2`')).map(m => [m.id, ['web/chat.tsx:2']])) })
-      if (url.pathname.includes('/cited/')) return Response.json({ name: 'hydra/web/chat.tsx', line: 2, text: 'one\n<b>two</b>\n', cursor: 'cursor://file/x/web/chat.tsx:2' })
+      if (url.pathname.includes('/cited/')) return Response.json({ name: 'hydra/web/chat.tsx', line: 2, text: 'const one = 1\n<b>two</b>\n', cursor: 'cursor://file/x/web/chat.tsx:2' })
       if (route === 'POST /_fake/reply') { say(thread, message({ who: 'session' }, url.searchParams.get('text') ?? 'A reply that arrives while you read.')); return Response.json({}) }
       if (route === 'POST /_fake/evil') { say(thread, message({ who: 'session' }, '<img src=x onerror="document.title=\'pwned\'"> <script>document.title="pwned"</script> [click me](javascript:document.title="pwned") ![remote](https://example.com/x.png)')); return Response.json({}) }
       if (route === 'POST /_fake/reread') { chats.get(thread)!.push(message({ who: 'session' }, 'Only the log had this.')); emit({ type: 'reread', thread }); return Response.json({}) }

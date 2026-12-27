@@ -11,11 +11,23 @@ export const MAX_FILES = 10
 /** Where a file for a session not started yet is sent, in a chat's place. */
 export const NEW_CHAT = 'new'
 
-/** What Preview shows of a file: a page in a shut-off frame, a drawing as a picture, words, or a diagram's source as it is. */
+/** What Preview shows of a file: a page in a shut-off frame, a drawing as a picture, words, or a source file's or diagram's own text. */
 export type PreviewKind = 'page' | 'drawing' | 'words' | 'source'
-const PREVIEWS: Readonly<Record<string, PreviewKind>> = { html: 'page', htm: 'page', svg: 'drawing', md: 'words', mmd: 'source' }
+/** The extensions coloured as code (web/highlight.tsx), and the language of each. */
+const CODE = {
+  ts: 'js', tsx: 'js', js: 'js', jsx: 'js', mjs: 'js', cjs: 'js', go: 'go', py: 'python', rs: 'rust', rb: 'ruby', sh: 'shell', bash: 'shell', zsh: 'shell', sql: 'sql',
+  css: 'css', scss: 'scss', json: 'json', toml: 'toml', yaml: 'yaml', yml: 'yaml', html: 'markup', htm: 'markup', xml: 'markup', svg: 'markup', plist: 'markup', diff: 'diff', patch: 'diff',
+} as const
+export type CodeLanguage = (typeof CODE)[keyof typeof CODE]
+const extension = (path: string): string | undefined => /\.([a-z]+)$/i.exec(path)?.[1]?.toLowerCase()
+export const codeLanguage = (path: string): CodeLanguage | undefined => {
+  const ext = extension(path)
+  return ext && Object.hasOwn(CODE, ext) ? CODE[ext as keyof typeof CODE] : undefined
+}
+// A code file is shown as its source; a page and a drawing are shown as what they draw.
+const PREVIEWS: Readonly<Record<string, PreviewKind>> = { ...Object.fromEntries(Object.keys(CODE).map(ext => [ext, 'source'])), html: 'page', htm: 'page', svg: 'drawing', md: 'words', mmd: 'source' }
 export const previewKind = (path: string): PreviewKind | undefined => {
-  const ext = /\.([a-z]+)$/i.exec(path)?.[1]?.toLowerCase()
+  const ext = extension(path)
   return ext && Object.hasOwn(PREVIEWS, ext) ? PREVIEWS[ext] : undefined
 }
 

@@ -62,6 +62,17 @@ color-scheme:light dark;
 /* @optional --terminal-text color: Words on it. */
 --terminal-text:light-dark(var(--surface-page),var(--text));
 
+/* @optional --syntax-keyword color: Keywords in a file shown as code. */
+--syntax-keyword:var(--link);
+/* @optional --syntax-string color: Strings, and a diff's added lines. */
+--syntax-string:color-mix(in oklab,var(--status-working) 50%,var(--text));
+/* @optional --syntax-comment color: Comments. */
+--syntax-comment:var(--text-muted);
+/* @optional --syntax-number color: Numbers, and a diff's removed lines. */
+--syntax-number:var(--status-stuck);
+/* @optional --syntax-type color: Types, functions and keys. */
+--syntax-type:color-mix(in oklab,var(--link) 50%,var(--text));
+
 /* @optional --glass percent 0% 30%: How see-through the terminal is. 0% is solid. */
 --glass:0%;
 /* @optional --glass-blur length 0px 32px: How soft things look through the glass. The terminal floats once this is above 0px. */

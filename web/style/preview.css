@@ -28,8 +28,10 @@
 /* A file a session named: its words with line numbers, the named line marked. Numbers are not copied with the text. */
 .pvc{flex:1;min-height:0;overflow:auto;padding:0 0 24px}
 .pvc pre{margin:0;width:max-content;min-width:100%;font:calc(var(--text-size)*.867)/1.55 var(--font-mono)}
-.pvc span{display:block;padding-right:16px}.pvc span.at{background:var(--surface-sunken);box-shadow:inset 3px 0 0 var(--focus)}
+.pvc .ln{display:block;padding-right:16px}.pvc .ln.at{background:var(--surface-sunken);box-shadow:inset 3px 0 0 var(--focus)}
 .pvc i{display:inline-block;width:5ch;margin-right:12px;text-align:right;font-style:normal;color:var(--text-muted);user-select:none;-webkit-user-select:none}
 .pvh>.btn:not(:first-child){flex:none;margin-left:6px}
 .app .filelink{display:inline;padding:0;border:0;background:none;cursor:pointer;font:inherit}.filelink code{color:var(--link);text-decoration:underline;text-underline-offset:2px}
 .app .pvh a.btn{display:inline-flex;align-items:center;text-decoration:none}
+/* Code's colours, in a cited file and an attached one (highlight.tsx). */
+.sx-k{color:var(--syntax-keyword)}.sx-s{color:var(--syntax-string)}.sx-c{color:var(--syntax-comment)}.sx-n{color:var(--syntax-number)}.sx-t{color:var(--syntax-type)}

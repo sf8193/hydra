@@ -1,8 +1,9 @@
 // A file a session names in chat: which of the names open, and the file as Preview shows it.
 
 import { createContext } from 'preact'
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { citedIn, type CitedFileResponse, type CitedResponse } from '../shared/cited.js'
+import { linesOf } from './highlight.js'
 import { chatPath, useHydra } from './hydra.js'
 import type { Entry } from './store.js'
 
@@ -41,7 +42,7 @@ export function CitedFile({ thread, message, n, close }: { thread: string; messa
   }, [thread, message, n])
   useLayoutEffect(() => line.current?.scrollIntoView({ block: 'center' }), [got])
   const file = got && 'text' in got ? got : undefined
-  const lines = file?.text.replace(/\n$/, '').split('\n')
+  const lines = useMemo(() => file && linesOf(file.text.replace(/\n$/, ''), file.name), [file])
   return <section class="pv" aria-label="Preview">
     <header class="pvh">
       <b title={file?.name}>{file?.name ?? 'File'}</b>
@@ -53,7 +54,7 @@ export function CitedFile({ thread, message, n, close }: { thread: string; messa
       : 'refused' in got ? <p class="pvs mute" role="status">Not shown: {got.refused}.</p>
       : <>
         <p class="pvs mute sm">As it is now.{got.line !== undefined && got.line > lines!.length && ` It has ${lines!.length} lines, not ${got.line}.`}</p>
-        <div class="pvc"><pre>{lines!.map((l, i) => <span key={i} ref={i + 1 === got.line ? line : undefined} class={i + 1 === got.line ? 'at' : undefined}><i aria-hidden="true">{i + 1}</i>{l}{'\n'}</span>)}</pre></div>
+        <div class="pvc"><pre>{lines!.map((l, i) => <span key={i} ref={i + 1 === got.line ? line : undefined} class={i + 1 === got.line ? 'ln at' : 'ln'}><i aria-hidden="true">{i + 1}</i>{l}{'\n'}</span>)}</pre></div>
       </>}
   </section>
 }
