@@ -12,6 +12,8 @@ export const ios = () => !!globalThis.CSS?.supports('-webkit-touch-callout', 'no
 /** How much height must go for it to be a keyboard and not the browser's own bars. */
 const KEYBOARD_PX = 120
 const ZOOM_SCALE = 1.01
+/** How long the screen holds still before the keyboard counts as settled. */
+const SETTLE_MS = 250
 const SCROLL_Y = new Set(['auto', 'scroll', 'overlay'])
 const isField = (el: EventTarget | null): el is HTMLInputElement | HTMLTextAreaElement =>
   el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
@@ -51,6 +53,20 @@ export function watchKeyboard(): void {
       if (st) { st.x = t.clientX; st.y = st.lastY = t.clientY; st.axis = undefined; st.lastDir = undefined }
     }
   }
+  // iOS can leave its caret where the field was before the keyboard moved it. Moving the field a pixel, painted once and taken back, has
+  // the caret drawn again without touching the words or the selection, and without changing what fit() measures.
+  const onIos = ios()
+  let caretTimer: ReturnType<typeof setTimeout> | undefined
+  let laid = ''
+  const repaintCaret = () => {
+    // Asked as it fires: the field may have been left since.
+    const el = document.activeElement
+    if (!isField(el)) return
+    el.style.position = 'relative'
+    el.style.top = '1px'
+    // Two frames: the first one's callbacks run before anything is painted.
+    requestAnimationFrame(() => requestAnimationFrame(() => { el.style.position = el.style.top = '' }))
+  }
   const set = () => {
     // Pinch zoom is not a keyboard. Record tallest height before !inSession() returns so the first keyboard open in a session knows the full screen height.
     const zoomed = view.scale > ZOOM_SCALE
@@ -71,8 +87,16 @@ export function watchKeyboard(): void {
     // Only follow visualViewport.offsetTop inside a session while the keyboard is open, an input has focus, or a shifted view awaits unshift.
     if (!view.offsetTop) following = false
     else if (keyboard || isTyping()) following = true
-    root.style.setProperty('--_top', following ? `${view.offsetTop}px` : '0px')
+    const top = following ? view.offsetTop : 0
+    root.style.setProperty('--_top', `${top}px`)
     root.toggleAttribute('data-keyboard', keyboard)
+    const now = `${view.height} ${top}`
+    if (onIos && now !== laid) {
+      // Again from the start at each step of the keyboard's way.
+      clearTimeout(caretTimer)
+      caretTimer = setTimeout(repaintCaret, SETTLE_MS)
+    }
+    laid = now
   }
   // Once the keyboard is gone iOS can leave the page scrolled behind a session's screen, which is fixed: it looks right, but taps are judged
   // by the scroll and miss the buttons until the app is restarted. Nothing scrolls the page there, so it goes back to the top.
@@ -138,7 +162,7 @@ export function watchKeyboard(): void {
   addEventListener('focusin', changed)
   addEventListener('hashchange', changed)
   addEventListener('touchstart', onTouchStart, { passive: true, capture: true })
-  if (ios()) addEventListener('touchmove', onTouchMove, { passive: false, capture: true })
+  if (onIos) addEventListener('touchmove', onTouchMove, { passive: false, capture: true })
   addEventListener('pagehide', clearTouches)
   addEventListener('pageshow', changed)
   document.addEventListener('visibilitychange', () => { if (document.hidden) clearTouches(); else changed() })
