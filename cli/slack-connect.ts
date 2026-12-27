@@ -398,7 +398,6 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
     if (!isOurDefault && !opts.name && !promptedName) {
       const hint = verified!.botName && verified!.botName !== 'your bot' ? verified!.botName : appName
       appName = await io.ask(`App display name in hydra.toml [${hint}]: `) || hint
-      promptedName = true
     }
     if (!isOurDefault && ([...appName].length > 35 || nameTaken(appName))) {
       const chosen = await io.ask(`App name "${appName}" is invalid or already used by another Slack app; choose a unique display name: `)
@@ -406,10 +405,9 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
       appName = chosen
     }
     const wroteToml = !existingOpSlack || !isOurDefault
-    const hadTomlBak = backedUp.has(tomlPath)
     const tomlErr = saveSlackConnectToml(io.stateDir, tomlPath, envForLoad(io.stateDir, io.platform, io.configDir), opId, addr, appName, !existingOpSlack, !isOurDefault, backedUp)
     if (tomlErr) return fail(tomlErr)
-    const wroteTomlBak = !hadTomlBak && backedUp.has(tomlPath)
+    const wroteTomlBak = backedUp.has(tomlPath)
 
     const parts = [
       wroteEnv && `.env (${CONNECTOR_BOT_VAR}, ${CONNECTOR_APP_VAR}, mode 0600${wroteEnvBak ? `; undo: mv ${envPath}.bak ${envPath}` : ''})`,
