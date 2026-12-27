@@ -1,6 +1,8 @@
 // The board's sessions as the rows of the tree. Pure.
 
 import type { BoardNeed, BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
+import { nowMs } from '../shared/clock.js'
+import { since } from './age.js'
 
 export type Mark = 'working' | 'you' | 'stuck' | 'others'
 export type Row = {
@@ -133,12 +135,14 @@ export type Waiting = {
 
 export const waitingOf = (r: Row): Waiting => ({ id: r.s.sessionId, name: r.s.name, mark: r.mark === 'stuck' ? 'stuck' : 'you', asks: r.asks, answers: r.answers, lines: [], row: r, work: r.s.description })
 
+export const MAIN_WORK = 'hydra\'s main session'
+
 /** Everything that needs the operator, the longest wait first. Home's count, its rows without a session and the question screen are all this list; that screen leaves out what is being answered. */
 export function waiting(board: HomeBoard, starting = NONE, crashed = NONE): Waiting[] {
   const all = everyRow(board, starting), needs = board.onYou?.needs ?? []
   const oldest = (mine: BoardNeed[]) => mine.length ? Math.min(...mine.map(n => n.since)) : undefined
   // With no row a session has crashed, or is only off the board (idle over a day, past its limit) and as alive as ever.
-  const work = (id: string, n: BoardNeed) => id === 'main' ? 'hydra\'s main session' : !crashed.has(id) ? 'not on the board' : board.recent.find(r => r.name === n.session?.name && r.url === n.session.url)?.description ?? 'session ended'
+  const work = (id: string, n: BoardNeed) => id === 'main' ? MAIN_WORK : !crashed.has(id) ? 'not on the board' : board.recent.find(r => r.name === n.session?.name && r.url === n.session.url)?.description ?? 'session ended'
 
   const rowless = new Map<string, BoardNeed[]>()
   for (const n of needs) if (!all.some(r => isOf(n, r.s))) rowless.set(n.session?.sessionId ?? n.text, [...rowless.get(n.session?.sessionId ?? n.text) ?? [], n])
@@ -148,6 +152,10 @@ export function waiting(board: HomeBoard, starting = NONE, crashed = NONE): Wait
     ...[...rowless].map(([id, mine]): Waiting => ({ id, name: mine[0]!.session?.name ?? 'hydra', mark: crashed.has(id) ? 'stuck' : 'you', asks: textsOf(mine), answers: answersOf(mine), lines: mine, since: oldest(mine), work: work(id, mine[0]!) })),
   ].sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity))
 }
+
+/** Past this a count says how old it is: the session may have gone on without sending its list. */
+const PLAN_OLD_MS = 30 * 60_000
+export const planLabel = ({ count, at }: { count: string; at: number }) => nowMs() - at > PLAN_OLD_MS ? `${count} (${since(at)})` : count
 
 /** What it said it is on; its next step where it has not said, or an overview's lead. */
 export const doing = (s: BoardSession): string => s.progress?.inFlight ?? s.progress?.self?.move ?? s.progress?.overview?.lead ?? ''

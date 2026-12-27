@@ -1,4 +1,4 @@
-// `web-reader.json` in the web hydra's state folder, the one owner of what the operator has read and not sent (shared/web-reader.ts).
+// `web-reader.json` in the web hydra's state folder, the one owner of what the operator has read, opened and not sent (shared/web-reader.ts).
 // A file that cannot be understood is moved aside and read as empty; one that cannot be opened is left alone, and nothing is written over it.
 
 import { readFileSync, renameSync } from 'fs'
@@ -21,7 +21,9 @@ export function readReader(file = READER_FILE): Reader {
   }
   try {
     const was = JSON.parse(text) as Reader
-    if (isMap(was.seen) && isMap(was.drafts) && Object.values(was.drafts).every(d => typeof d.text === 'string' && typeof d.rev === 'number' && Array.isArray(d.others) && Array.isArray(d.ids))) return was
+    if (isMap(was.seen) && isMap(was.drafts) && Object.values(was.drafts).every(d => typeof d.text === 'string' && typeof d.rev === 'number' && Array.isArray(d.others) && Array.isArray(d.ids))
+      // Absent in a file written before openings were counted.
+      && (was.opened === undefined || isMap(was.opened) && Object.values(was.opened).every(o => typeof o.score === 'number' && typeof o.at === 'number'))) return was
   } catch {}
   const aside = `${file}.broken-${nowMs()}`
   renameSync(file, aside)
