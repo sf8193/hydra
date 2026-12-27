@@ -80,7 +80,7 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
   // Guards: the question's one line leading nowhere with the keyboard up, and the tap that opens it choosing an answer.
   test('a tap on the question\'s line puts the keyboard away and opens the whole question', async () => {
     try {
-      await make(`ask?id=pixel&text=${encodeURIComponent('Ship the board grouping now, or wait for the holder column that the review asked for?')}`)
+      await make(`ask?id=pixel&text=${encodeURIComponent('Ship the board grouping now, or wait for the holder column that the review asked for?')}&card`)
       await writing('pixel')
       const sent = h.fake.keys.length
       await tapOn('.pin h2')
