@@ -14,7 +14,7 @@ import { eventsDir } from '../../../shared/events.js'
 import { readEvents } from '../../../cli/events.js'
 import { ConversationTable } from '../watch.js'
 import { type ConversationConfig, type ConversationDeps, type SlackMessageEvent } from '../conversation-types.js'
-import { bindConversation, unbindConversation, operatorBind, operatorUnbind, getConversationTable, slackRuntimeDeps } from '../runtime.js'
+import { bindConversation, unbindConversation, operatorBind, operatorUnbind, replyInConversation, getConversationTable, slackRuntimeDeps } from '../runtime.js'
 import { BASE, BOT, hydra, view, oneListener } from './slack-config.js'
 import { LANDED, refused } from './outcomes.js'
 import type { DeliverOutcome } from '../../../app/targets.js'
@@ -307,6 +307,18 @@ describe('bind and unbind: recorded by every path that makes one', () => {
     await expect(operatorBind(CONV, 'specialist:no-such')).rejects.toThrow()
     await expect(bindConversation(undefined, CONV, { target: 'sw-ledger', why: 'x' })).rejects.toThrow('only main and the router')
     expect(events()).toEqual([])
+  })
+
+  test('replyInConversation records a reply event with the replier name', async () => {
+    const realPost = slackRuntimeDeps.post
+    slackRuntimeDeps.post = async () => '1000.000002'
+    try {
+      await operatorBind(CONV, 'main')
+      await replyInConversation('main', CONV, 'on it')
+      expect(events().filter(e => e.kind === 'reply')).toMatchObject([
+        { kind: 'reply', app: 'default', conversation: CONV, by: 'main' },
+      ])
+    } finally { slackRuntimeDeps.post = realPost }
   })
 })
 

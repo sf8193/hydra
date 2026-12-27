@@ -15,7 +15,7 @@ export type BindReason = 'taken' | 'renamed' | 'rerouted'
 /** Why hydra let a conversation go itself: idle past the expiry, evicted for a new one, its session thread vacant, its session killed, its thread gone or unreadable, or the thread became a hydra session's own. */
 export type UnbindReason = 'idle' | 'evicted' | 'vacant' | 'killed' | 'thread-gone' | 'hosted'
 
-export const EVENT_KINDS = ['route', 'bind', 'unbind'] as const
+export const EVENT_KINDS = ['route', 'bind', 'unbind', 'reply'] as const
 export type EventKind = (typeof EVENT_KINDS)[number]
 
 /** Days a day file is kept when `[events] keep_days` is absent. */
@@ -34,6 +34,8 @@ export type EventBody =
   | { kind: 'bind'; conversation: string; from?: string; to: string; why?: string; by: string; reason?: BindReason }
   /** A conversation let go, by someone (`by`) or by hydra itself (`by` is `hydra`, with a `reason`). */
   | { kind: 'unbind'; conversation: string; from?: string; by: string; reason?: UnbindReason }
+  /** A reply posted into a Slack conversation by `by` (its session or `main`). */
+  | { kind: 'reply'; app: string; conversation: string; by: string }
 
 export type RecordedEvent = EventBody & { ts: string }
 
@@ -41,6 +43,7 @@ const FIELDS: Record<EventKind, readonly string[]> = {
   route: ['app', 'conversation', 'by', 'tagged', 'via', 'to'],
   bind: ['conversation', 'from', 'to', 'why', 'by', 'reason'],
   unbind: ['conversation', 'from', 'by', 'reason'],
+  reply: ['app', 'conversation', 'by'],
 }
 
 /** The line for one event: `ts`, `kind`, then the kind's own fields that are set. */
@@ -76,7 +79,7 @@ export const matches = (e: RecordedEvent, q: EventQuery): boolean =>
   && (q.sinceMs === undefined || Date.parse(e.ts) >= q.sinceMs)
   && (!q.conversation || sameConversation(e.conversation, q.conversation))
   && (!q.by || e.by === q.by)
-  && (!q.to || (e.kind !== 'unbind' && e.to === q.to))
+  && (!q.to || ((e.kind === 'route' || e.kind === 'bind') && e.to === q.to))
 
 /** Parses one line; a line that is not an event (a torn write, a stranger's edit) is skipped, not fatal. */
 export function parseEvent(line: string): RecordedEvent | undefined {

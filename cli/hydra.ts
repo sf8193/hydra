@@ -209,9 +209,9 @@ Routing (hydra.toml):
                                        --message-file <path> does the same. Kept for one release with its flags, output and exit codes:
                                        0 the message is in the thread, posted now or found by its key (--json prints
                                        {"ts","permalink","reused"}); 1 nothing was posted; 75 not confirmed
-  hydra [--state-dir <dir>] events [--kind route|bind|unbind] [--since <dur>] [--conversation <id>] [--by <actor>] [--to <place>] [--limit <n>] [--json]
+  hydra [--state-dir <dir>] events [--kind route|bind|unbind|reply] [--since <dur>] [--conversation <id>] [--by <actor>] [--to <place>] [--limit <n>] [--json]
                                        What the daemon decided, from its event stream (<state dir>/events/<day>.jsonl): where messages were
-                                       delivered (or that a tag found no one), binds and unbinds with their reasons. Slack routing only for now.
+                                       delivered (or that a tag found no one), binds, unbinds and replies. Slack routing only for now.
                                        Never message text. --since takes 90m, 12h or 7d. --by keeps the events one actor made (hydra: what it did
                                        itself). --to keeps those that went to one place. --conversation slack:C..:ts also finds it through any app.
                                        --limit keeps the newest n, still oldest first. --json prints one JSON event per line
@@ -365,8 +365,8 @@ async function main(): Promise<void> {
   }
 
   if (command === 'slack') {
-    if (daemonName) { console.error('error: slack takes --state-dir <dir>, not --daemon'); process.exit(1) }
-    process.exit(slackCommand(filtered.slice(1), stateDirOpt))
+    if (daemonName && filtered[1] !== 'connect') { console.error('error: slack takes --state-dir <dir>, not --daemon'); process.exit(1) }
+    process.exit(await slackCommand(filtered.slice(1), stateDirOpt, daemonName))
   }
 
   if (command === 'init') {

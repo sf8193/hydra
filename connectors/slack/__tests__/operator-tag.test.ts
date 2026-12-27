@@ -9,7 +9,7 @@ import { STATE_DIR, gateway } from '../../../infra/config.js'
 import { registry } from '../../../sessions/registry.js'
 import { _setHydraConfigForTesting } from '../../../infra/hydra-config.js'
 import { ConversationTable } from '../watch.js'
-import { EXTERNAL_AUDIENCE_NOTE, NEW_TO_MAIN_NOTE } from '../items.js'
+import { EXTERNAL_AUDIENCE_NOTE, NEW_TO_MAIN_NOTE, ROUTER_MAIN_NOTE } from '../items.js'
 import { TOP_LEVEL } from '../../../shared/slack-conversation.js'
 import { type ConversationConfig, type SlackMessageEvent } from '../conversation-types.js'
 import { getConversationTable, operatorBind, replyInConversation, slackConversationLink, slackRuntimeDeps } from '../runtime.js'
@@ -129,6 +129,12 @@ describe("the operator's tag of their own app, in a thread nothing holds", () =>
     expect(g.sent[0].msg).not.toContain(NEW_TO_MAIN_NOTE)
     // the note is hydra's line, outside the quoted words: no sender line can pose as it
     expect(s.sent[0].msg.split('\n').filter(l => l === NEW_TO_MAIN_NOTE)).toHaveLength(1)
+    // router = "main" gets ROUTER_MAIN_NOTE instead of NEW_TO_MAIN_NOTE (everyone else stays byte-for-byte unchanged)
+    const r = setup(OP_TOKEN(`${BASE}${PEOPLE}`).replace('operator_token_env = "HYDRA_SLACK_USER_TOKEN"', 'operator_token_env = "HYDRA_SLACK_USER_TOKEN"\nrouter = "main"'))
+    r.w.handle(ev({ text: '<@UBOT> hi' }))
+    await r.w.flush()
+    expect(r.sent[0].msg).toContain(ROUTER_MAIN_NOTE)
+    expect(r.sent[0].msg).not.toContain(NEW_TO_MAIN_NOTE)
   })
 })
 

@@ -1,5 +1,6 @@
 // `hydra slack manifest`: print the Slack app manifest for this hydra, from hydra.toml's Slack apps
-// ([slack.apps.<id>]; connectors/slack/app.ts). Stdout only: nothing is written, nothing is sent.
+// ([slack.apps.<id>]; connectors/slack/app.ts). For `manifest` and `token-vars`: stdout only, nothing is written or sent.
+// `hydra slack connect`: create/install the `default` connector app (with `router = "main"`), like `hydra init slack`.
 
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
@@ -10,8 +11,9 @@ import { slackManifest } from '../connectors/slack/app.js'
 import { scanTokenEnvNames } from '../config/token-vars.js'
 import { tokenVarRefusal } from '../shared/spawn-env.js'
 import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
+import { slackConnect } from './slack-connect.js'
 
-export function slackCommand(args: string[], stateDirOpt: string | undefined): number {
+export async function slackCommand(args: string[], stateDirOpt: string | undefined, daemonName?: string): Promise<number> {
   // Hidden, for `scrub-secrets.sh`: the token variables hydra.toml names (any app's, the gateway's, any server's), one per line, so a shell entrypoint unsets a custom one too.
   // Read like the daemon reads them (config/token-vars.ts), valid file or not; a missing file names none.
   if (args.length === 1 && args[0] === 'token-vars') {
@@ -20,8 +22,17 @@ export function slackCommand(args: string[], stateDirOpt: string | undefined): n
     if (existsSync(file)) for (const name of scanTokenEnvNames(readFileSync(file, 'utf8'))) if (!tokenVarRefusal(name)) console.log(name)
     return 0
   }
+  if (args[0] === 'connect') {
+    let name: string | undefined
+    for (let i = 1; i < args.length; i++) {
+      if (args[i] === '--name' && args[i + 1] && !args[i + 1].startsWith('-')) { name = args[++i]; continue }
+      console.error('usage: hydra [--daemon <name>|--state-dir <dir>] slack connect [--name <app>]')
+      return 1
+    }
+    return await slackConnect({ ...(name && { name }), ...(daemonName && { daemonName }), ...(stateDirOpt && { stateDirOpt }) })
+  }
   if (args.length < 1 || args.length > 2 || args[0] !== 'manifest') {
-    console.error('usage: hydra [--state-dir <dir>] slack manifest [<app>]')
+    console.error('usage: hydra [--state-dir <dir>] slack manifest [<app>] | hydra [--daemon <name>|--state-dir <dir>] slack connect [--name <app>]')
     return 1
   }
   const name = args[1]
