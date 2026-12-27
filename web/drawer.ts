@@ -91,13 +91,13 @@ export function useDrawer(phone: boolean, where: string) {
   }
   const end = (e: Event) => {
     const s = swipe.current
-    const far = nav.current!.offsetWidth * ACROSS
     stop()
-    if (s?.taken && e.type === 'touchend') setOn((open ? s.dx > -far : s.dx > far) ? where : undefined)
+    if (!s?.taken || e.type !== 'touchend') return
+    const far = nav.current!.offsetWidth * ACROSS
+    setOn((open ? s.dx > -far : s.dx > far) ? where : undefined)
   }
   const onTouchStart = (e: TouchEvent) => {
     const t = e.touches[0]!
-    stop()
     const target = touchElement(e.target)
     swipe.current = phone && e.touches.length === 1 && (open || mayOpen(target, t.clientX)) ? { x: t.clientX, y: t.clientY, dx: 0, taken: false } : undefined
     if (!swipe.current) return
