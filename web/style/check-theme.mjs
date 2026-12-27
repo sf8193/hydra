@@ -8,6 +8,7 @@ const CONTRACT=new URL('./contract.css',import.meta.url);
 const PAIRS=[
 ...['--surface-page','--surface-raised','--surface-sunken'].flatMap(b=>[['--text',b,4.5],['--text-muted',b,4.5]]),
 ['--link','--surface-page',4.5],['--status-needs-you-edge','--surface-raised',4.5],...['--surface-page','--surface-raised','--surface-sunken'].map(b=>['--status-stuck',b,4.5]),['--action-text','--action',4.5],['--focus','--surface-page',3],['--border-control','--surface-page',3],
+...['keyword','string','comment','number','type'].flatMap(s=>['--surface-page','--surface-sunken'].map(b=>['--syntax-'+s,b,4.5])),
 ['--status-needs-you-text','--status-needs-you',4.5],['--status-stuck-text','--status-stuck-fill',4.5],
 ...['needs-you-edge','stuck','working','waiting','ended'].map(s=>['--status-'+s,'--surface-page',3]),
 ...['needs-you-edge','working','waiting'].map(s=>['--status-'+s,'--surface-sunken',3]),

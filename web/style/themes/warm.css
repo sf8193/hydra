@@ -17,6 +17,11 @@
 --status-stuck-fill:light-dark(#f3bdb0,#5c231a);
 --status-stuck-text:light-dark(#551009,#ffd8ce);
 --frame-selected:light-dark(#fcfbf8,#24211c);
+--syntax-keyword:light-dark(#99420f,#e5a06a);
+--syntax-string:light-dark(#47631f,#a9c388);
+--syntax-comment:light-dark(#645d52,#938c80);
+--syntax-number:light-dark(#8c3261,#d99bbd);
+--syntax-type:light-dark(#2a5884,#97bbe0);
 --font-display:ui-serif,'Iowan Old Style',Georgia,serif;
 --font-mono:'Geist Mono',ui-monospace,monospace;
 --radius:12px;

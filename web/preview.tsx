@@ -1,13 +1,14 @@
-// Preview: the pages, plans and drawings a chat's messages carry, shown in the panel beside it. What a page holds can come from
+// Preview: the pages, plans, drawings and code a chat's messages carry, shown in the panel beside it. What a page holds can come from
 // anywhere, so it is shown shut off (shared/web-files.ts).
 
 import type { ComponentChildren, RefObject } from 'preact'
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { PREVIEW_PATH, type PreviewKind } from '../shared/web-files.js'
 import { ago } from './age.js'
 import { CitedFile } from './cited.js'
 import { Text } from './chat.js'
+import { linesOf, MAX_WORDS } from './highlight.js'
 import { filePath, useHydra } from './hydra.js'
 import type { Entry } from './store.js'
 import { useStored } from './stored.js'
@@ -134,9 +135,6 @@ export function Over({ thread, message, index, close }: { thread: string; messag
   </Full>
 }
 
-/** Past this a file is not drawn as words, in characters: the page would stall. */
-const MAX_WORDS = 400_000
-
 function Body({ thread, file, at, running, run }: { thread: string; file: Pick<Shown, 'message' | 'index' | 'name' | 'kind'>; at: string; running: boolean; run: () => void }) {
   const hydra = useHydra()
   const [text, setText] = useState<string>(), [gone, setGone] = useState(false)
@@ -147,6 +145,7 @@ function Body({ thread, file, at, running, run }: { thread: string; file: Pick<S
     addEventListener('online', read)
     return () => { left = true; removeEventListener('online', read) }
   }, [at])
+  const code = useMemo(() => file.kind === 'source' && text !== undefined && linesOf(text, file.name).flatMap((line, i) => i ? ['\n', ...line] : line), [text])
   if (gone && text === undefined) return <p class="pvs mute" role="status">{file.name} couldn't be loaded.</p>
   if (text === undefined) return <p class="pvs mute" role="status">Loading…</p>
   const served = hydra.url(`${PREVIEW_PATH}${encodeURIComponent(thread)}/${encodeURIComponent(file.message)}/${file.index}`)
@@ -157,5 +156,5 @@ function Body({ thread, file, at, running, run }: { thread: string; file: Pick<S
     {!running && /<script|\son\w+\s*=/i.test(text) && <div class="pvn sm"><span class="mute">Its scripts are off.</span><button onClick={run}>Run them</button></div>}
   </>
   if (text.length > MAX_WORDS) return <p class="pvs mute">{file.name} is too long to show here. Download it to read it.</p>
-  return <div class="pvw">{file.kind === 'words' ? <Text text={text} /> : <pre>{text}</pre>}</div>
+  return <div class="pvw">{file.kind === 'words' ? <Text text={text} /> : <pre>{code}</pre>}</div>
 }

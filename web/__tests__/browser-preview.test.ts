@@ -33,6 +33,8 @@ describeBrowser('Preview in a browser', (h) => {
     await until(`!!document.querySelector('.pvc .at')`)
     expect(await js(`[document.querySelector('.pvh b').textContent, document.querySelector('.pvc .at').textContent, !!document.querySelector('.pvc b'), document.querySelector('.pvh a').getAttribute('href')]`))
       .toEqual(['hydra/web/chat.tsx', '2<b>two</b>\n', false, 'cursor://file/x/web/chat.tsx:2'])
+    // A coloured word stays in its line, and the numbers are not copied.
+    expect(await js(`[...['.pvc .sx-k', '.pvc .ln'].map(s => getComputedStyle(document.querySelector(s)).display), getComputedStyle(document.querySelector('.pvc i')).userSelect]`)).toEqual(['inline', 'block', 'none'])
     await click('.pvh .btn', 'Close')
     await until(`!document.querySelector('.pvc')`)
   }, 20_000)
@@ -209,6 +211,18 @@ describeBrowser('Preview in a browser', (h) => {
     await js(`new Promise(d => requestAnimationFrame(() => requestAnimationFrame(d)))`)
     expect(await js(`document.querySelector('.ico.flip').click(), new Promise(d => requestAnimationFrame(() => d(document.getAnimations().filter(a => a.effect.target.matches('.msgs, .dock')).length)))`)).toBe(0)
     await until(`!!document.querySelector('.work')`)
+    await width(1100)
+  }, 20_000)
+
+  // Guards: an attached code file that cannot be opened here, is drawn as markup, loses a character, or has a colour the theme does not give it.
+  test('shows an attached code file coloured, as plain words', async () => {
+    await width(1920)
+    const code = '/* one\n   two */\nconst x = "<img src=x onerror=alert(1)>"\n'
+    await send('code.ts', code, 'web-sparrow')
+    await fresh('#/s/web-sparrow')
+    await until(`!!document.querySelector('.pvw pre .sx-s')`)
+    const pre = `document.querySelector('.pvw pre')`
+    expect(await js(`[${pre}.textContent, !!${pre}.querySelector('img'), getComputedStyle(${pre}.querySelector('.sx-s')).color !== getComputedStyle(${pre}).color]`)).toEqual([code, false, true])
     await width(1100)
   }, 20_000)
 

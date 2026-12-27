@@ -111,7 +111,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | [Alerts on the phone](#alerts-on-the-phone) | you want to hear that a session needs you without opening the app | open the app and look |
 | [Hands-free](#hands-free) (an iPhone Shortcut) | you want to hear what needs you and answer by voice | open the app and look |
 | [Checklist](docs/web.md#checklist) ("3 of 6" on a web chat and on Home) | you want to see how much of a session's work is left; nothing to set up | read its replies |
-| [Preview](docs/web.md#preview) (beside a web chat) | you want to see the page, plan or drawing a session made | download the file from the chat |
+| [Preview](docs/web.md#preview) (beside a web chat) | you want to see the page, plan, drawing or code a session made | download the file from the chat |
 | [Web app settings](#web-app-settings) (the gear under the sessions) | you want to add a computer, send a test alert, change the default model or restart without a terminal | edit `hydra.toml` and `.env` |
 | [Linux watchdog](#linux-startup) (automatic with user systemd) | you want Hydra to recover after a crash | start it with `hydra up <platform>` |
 | A teammate in a place's `allow` ([ACCESS.md](ACCESS.md)) | they should drive sessions in that channel | 👍 the bot's "Stranger danger" prompt: that one person, in that one thread (they may still need to tag the bot) |
