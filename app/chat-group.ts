@@ -1,7 +1,7 @@
 // The group a chat sits in: by what is stored and known of it, and, for a new chat nothing places, by a model's guess.
 
 import { gateway } from '../infra/config.js'
-import { classifySessionGroup } from '../infra/group-classify.js'
+import { classifySessionGroup } from '../engines/group-classify.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { routeThreadId } from '../sessions/thread-route.js'
@@ -48,16 +48,19 @@ export function sessionGroup(sessionId: string, cfg: HydraConfig, table: Bound):
 }
 
 /** Asks a model to place a new root chat that nothing else places, and stores the answer. */
-export async function guessGroup(sessionId: string, threadId: string, engine: EngineName, topic: string, cwd: string): Promise<void> {
+export async function guessGroup(sessionId: string, threadId: string, engine: EngineName, topic: string): Promise<void> {
+  const page = gateway.page   // only the web page draws groups
+  if (!page) return
   const cfg = currentHydraConfig()
   // A stored move, to a group or to none (''), is final.
   if (!cfg.groups?.length || threadRegistry.get(threadId)?.group !== undefined || sessionGroup(sessionId, cfg, boundTable(cfg))) return
-  const group = await classifySessionGroup(engine, topic, cfg.groups, cwd)
+  const info = registry.get(sessionId)
+  const group = await classifySessionGroup(engine, topic, cfg.groups, info?.worktree?.repo ?? info?.sessionMetadata?.cwd)
   if (!group) return
   // Read again: the operator may have moved the chat, or the group left hydra.toml, while the model ran.
   const meta = threadRegistry.get(threadId)
   if (!meta || meta.group !== undefined || !currentHydraConfig().groups?.some(g => g.id === group)) return
   meta.inferredGroup = group
   threadRegistry.persist()
-  gateway.page?.redraw()
+  page.redraw()
 }

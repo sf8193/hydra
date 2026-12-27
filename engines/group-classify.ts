@@ -8,11 +8,11 @@ import { basename, join } from 'path'
 import type { GroupDef } from '../config/types.js'
 import { AGY_MODEL_ALIASES, CODEX_MODEL_ALIASES, MODEL_ALIASES } from '../shared/constants.js'
 import type { EngineName } from '../shared/engines/index.js'
-import { AGY_API_KEY_FILE, agySettings } from '../engines/agy-engine.js'
-import { engineCommand } from '../engines/engine-program.js'
-import { askForkEnv } from './claude-fork.js'
-import { claudeSignIn, signInEnv } from './claude-signin.js'
-import { CLAUDE_CONFIG } from './config.js'
+import { AGY_API_KEY_FILE, agySettings } from './agy-engine.js'
+import { engineCommand } from './engine-program.js'
+import { askForkEnv } from '../infra/claude-fork.js'
+import { claudeSignIn, signInEnv } from '../infra/claude-signin.js'
+import { CLAUDE_CONFIG } from '../infra/config.js'
 
 const TOPIC_CHARS = 500
 const KILL_GRACE_MS = 3_000
@@ -37,6 +37,12 @@ export function parseClassifiedGroup(raw: string, validIds: ReadonlySet<string>)
 export type ClassifySpec = { bin: string; args: string[]; env: NodeJS.ProcessEnv }
 type SpecBuilder = (prompt: string, dir: string) => Promise<ClassifySpec | undefined>
 
+/** The fork environment without Claude's config folder, for the engines that are not Claude. */
+function neutralEnv(): NodeJS.ProcessEnv {
+  const { CLAUDE_CONFIG_DIR: _, ...env } = askForkEnv()
+  return env
+}
+
 const claudeSpec: SpecBuilder = async prompt => ({
   bin: engineCommand('claude') ?? 'claude',
   args: ['--no-session-persistence', '--strict-mcp-config', '--tools', '', '--settings', '{"disableAllHooks":true}', '--model', MODEL_ALIASES.haiku!, '-p', '--', prompt],
@@ -49,12 +55,13 @@ const SPECS: Record<EngineName, SpecBuilder> = {
   agy: async (prompt, dir) => {
     const bin = engineCommand('agy')
     if (!bin) return undefined
-    // As a session's launch: a key file others can read is not used.
-    const apiKeyMode = existsSync(AGY_API_KEY_FILE) && !(statSync(AGY_API_KEY_FILE).mode & 0o077)
+    const apiKeyMode = existsSync(AGY_API_KEY_FILE)
+    // As a session's launch: a key file others can read is refused, not swapped for the login.
+    if (apiKeyMode && statSync(AGY_API_KEY_FILE).mode & 0o077) throw new Error(`${AGY_API_KEY_FILE} is readable by other users: chmod 600 it`)
     return {
       bin,
       args: ['--model', AGY_MODEL_ALIASES.flash!, '--settings', agySettings(dir, apiKeyMode), '--mode', 'plan', '--disable-slash-commands', '--output-format', 'text', '-p', prompt],
-      env: { ...askForkEnv(), AGY_CLI_DISABLE_AUTO_UPDATE: '1', ...(apiKeyMode ? { GEMINI_API_KEY: readFileSync(AGY_API_KEY_FILE, 'utf8').trim() } : {}) },
+      env: { ...neutralEnv(), AGY_CLI_DISABLE_AUTO_UPDATE: '1', ...(apiKeyMode ? { GEMINI_API_KEY: readFileSync(AGY_API_KEY_FILE, 'utf8').trim() } : {}) },
     }
   },
   codex: async prompt => {
@@ -62,7 +69,7 @@ const SPECS: Record<EngineName, SpecBuilder> = {
     return bin ? {
       bin,
       args: ['exec', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check', '-s', 'read-only', '-m', CODEX_MODEL_ALIASES.terra!, prompt],
-      env: askForkEnv(),
+      env: neutralEnv(),
     } : undefined
   },
 }

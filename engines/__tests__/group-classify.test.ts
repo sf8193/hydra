@@ -3,7 +3,7 @@ import { EventEmitter } from 'events'
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'fs'
 import { dirname } from 'path'
 import { PassThrough } from 'stream'
-import { AGY_API_KEY_FILE } from '../../engines/agy-engine.js'
+import { AGY_API_KEY_FILE } from '../agy-engine.js'
 import type { EngineName } from '../../shared/engines/index.js'
 import { classifySessionGroup, groupClassifyProcess, groupPrompt, parseClassifiedGroup, runSpec, type ClassifySpec } from '../group-classify.js'
 
@@ -54,7 +54,7 @@ describe('what each engine runs', () => {
   })
 
   // Guards: a key file other users can read being used, and the temp folder outliving the run.
-  test('agy: flash in plan mode, the key file only while it is private', async () => {
+  test('agy: flash in plan mode, a key file others can read runs nothing', async () => {
     mkdirSync(dirname(AGY_API_KEY_FILE), { recursive: true })
     writeFileSync(AGY_API_KEY_FILE, 'k-1\n'); chmodSync(AGY_API_KEY_FILE, 0o600)
     const s = await run('agy')
@@ -64,9 +64,11 @@ describe('what each engine runs', () => {
     expect(s.env.GEMINI_API_KEY).toBe('k-1')
     expect(existsSync(dir)).toBe(false)
     chmodSync(AGY_API_KEY_FILE, 0o644)
-    const open = await run('agy')
-    expect(open.env.GEMINI_API_KEY).not.toBe('k-1')
-    expect(open.args.join(' ')).not.toContain('modelProvider')
+    expect(s.env.CLAUDE_CONFIG_DIR).toBeUndefined()
+    spec = undefined
+    const log = spyOn(process.stderr, 'write').mockImplementation(() => true)
+    try { expect(await runSpec('agy', 'PROMPT')).toBeUndefined() } finally { log.mockRestore() }
+    expect(spec).toBeUndefined()
   })
 
   // Guards: a classifier that can write, or leaves a saved conversation.

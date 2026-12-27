@@ -306,7 +306,7 @@ async function spawnOnHost(host: HostName, args: { topic: string; chatId?: strin
 
   // A new root chat no rule puts in a group gets a model's guess. Never awaited: the spawn does not wait on it.
   if (originType === 'spawn' && !continuing && !carry.parentId && !isJoin && !opts?.ephemeral && !opts?.quiet && spawnType === 'thread_owner') {
-    void guessGroup(sessionId, thread.threadId, engine, topic, launchCwd ?? effectiveCwd)
+    void guessGroup(sessionId, thread.threadId, engine, topic)
       .catch(err => process.stderr.write(`daemon: group guess for ${tmuxName} failed: ${err instanceof Error ? err.message : err}\n`))
   }
 

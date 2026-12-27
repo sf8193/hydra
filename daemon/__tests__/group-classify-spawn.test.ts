@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { gateway } from '../../infra/config.js'
-import { groupClassifyRunner } from '../../infra/group-classify.js'
+import { groupClassifyRunner } from '../../engines/group-classify.js'
 import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
 import { doSpawnSession } from '../../app/session-lifecycle.js'
 import { registry, threadRegistry, type SpawnOpts } from '../../sessions/registry.js'
