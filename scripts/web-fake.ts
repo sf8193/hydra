@@ -83,7 +83,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const typedKeys: ({ thread: string } & KeysRequest)[] = []
   let typing = 0, mostTyping = 0, unsure = false
   let turnOver = false
-  let reader: Reader = { seen: {}, drafts: {} }, deaf = false, mute = false
+  let reader: Reader = { seen: {}, drafts: {} }, deaf = false, mute = false, stalled = false
   const sessionOf = new Map<string, string>()
   /** While set, a chat's read waits for it. */
   let gate: PromiseWithResolvers<void> | undefined
@@ -155,6 +155,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       // Hydra out of reach of what the device at `localhost` has to say, as with no signal.
       if (route === 'POST /_fake/deaf') { deaf = !deaf; return Response.json({}) }
       if (deaf && url.hostname === 'localhost' && url.pathname === '/api/reader') return new Response('', { status: 503 })
+      // The desk hears nothing of what happens, as with its stream stalled.
+      if (route === 'POST /_fake/deaf-desk') { stalled = !stalled; return Response.json({}) }
       // Hydra takes a page's writes and the answer is lost on the way back.
       if (route === 'POST /_fake/mute') { mute = !mute; return Response.json({}) }
       if (route === 'GET /api/reader') return Response.json({ ...reader, now: Date.now() })
@@ -162,7 +164,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         const write = readerWrite(await req.json(), id => id.startsWith('web-')), was = reader
         if (!write) return Response.json({ error: 'not a write of the reader' }, { status: 400 })
         reader = apply(was, write, Date.now())
-        if (differs(was, reader)) emit({ type: 'reader' })
+        if (differs(was, reader) && !stalled) emit({ type: 'reader' })
         if (mute && write.kind === 'draft' && write.by !== 'elsewhere') return new Response('', { status: 503 })
         return Response.json({ ...reader, now: Date.now() })
       }

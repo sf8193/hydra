@@ -154,6 +154,30 @@ describeBrowser('the page in a browser: two devices', (h) => {
     await make('mute')
     await leave()
     expect((await draft()).text).toBe('')
+    // Finished and sent on the other device, and a new draft begun there, before this page hears of either.
+    await js(`${box}.focus()`)
+    await make('mute')
+    await write('do Y')
+    await hydraHas('do Y')
+    await make('deaf-desk')
+    const longer = (await elsewhere({ kind: 'draft', thread: 'web-otter', text: 'do Y and Z', base: (await draft()).rev, by: 'elsewhere', id: 'y' })).drafts['web-otter']!
+    await elsewhere({ kind: 'draft', thread: 'web-otter', text: '', base: longer.rev, by: 'elsewhere', id: 'z', was: 'do Y and Z' })
+    await make('deaf-desk')
+    await make('mute')
+    await elsewhere({ kind: 'seen', thread: 'web-otter', seen: { id: 'poke', at: '2999-01-01T00:00:00Z' } })
+    await until(`localStorage.getItem('hydra.reader').includes('"id":"poke"')`)
+    await leave()
+    expect([(await draft()).text, await js(`${box}.value`)]).toEqual(['', ''])
+    // And where the new draft is already there: the box empties of what was sent, not of the draft's place.
+    await write('do Z')
+    await hydraHas('do Z')
+    const sent = (await elsewhere({ kind: 'draft', thread: 'web-otter', text: '', base: (await draft()).rev, by: 'elsewhere', id: 'z1', was: 'do Z' })).drafts['web-otter']!
+    await js(`${box}.focus()`)
+    await write('do W')
+    await hydraHas('do W')
+    await elsewhere({ kind: 'draft', thread: 'web-otter', text: '', base: (await draft()).rev, by: 'elsewhere', id: 'w', was: 'do W' })
+    await elsewhere({ kind: 'draft', thread: 'web-otter', text: 'next', base: sent.rev, by: 'elsewhere', id: 'n' })
+    await until(`${box}.value === ''`)
   }, 40_000)
 
   // Guards: words typed just before a phone is locked staying on it, and another device's news sending what is still being typed.

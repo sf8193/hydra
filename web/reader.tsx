@@ -48,7 +48,7 @@ export function useReader(hydra: Hydra) {
       held: held ?? { seen: {}, drafts: {}, now: 0 },
       edits: recall<Record<string, Edit>>(hydra.key('reader.edits'), store) ?? {},
       /** Read marks hydra has not taken. */
-      seen: recall<Record<string, Seen>>(hydra.key('reader.seen'), store) ?? {},
+      unsent: recall<Record<string, Seen>>(hydra.key('reader.seen'), store) ?? {},
       had: was?.away,
       // Each load writes under its own name. Kept longer, a duplicated tab would share it and write over the first with no copy kept.
       by: random(),
@@ -87,14 +87,19 @@ export function useReader(hydra: Hydra) {
   }
   /** What a send or a clear elsewhere does to a box here (above): after it, the box writes on hydra's empty draft. */
   const settle = () => {
-    for (const [thread, e] of Object.entries(s.edits)) {
+    for (const thread of Object.keys(s.edits)) {
       const held = s.held.drafts[thread]
+      if (!held) continue
+      const own = s.edits[thread]!
+      // Hydra has these words as a draft of its own, though its answer never came: they are never written again.
+      if (own.dirty && held.ids.includes(own.id!) && !held.others.includes(own.text)) edit(thread, writing() === thread ? { ...own, dirty: false } : undefined)
+      const e = s.edits[thread]
       // An emptied box is itself on its way, and would be settled again at every answer.
-      if (!held || held.text || !e.text || e.base === held.rev) continue
-      // Hydra took these very words, though its answer never came, and they have been sent since.
-      if (e.dirty && e.text === held.was && held.ids.includes(e.id!)) edit(thread, writing() === thread ? { text: '', base: held.rev, dirty: false } : undefined)
-      else if (!e.dirty) { if (e.text === held.was) edit(thread, { text: '', base: held.rev, dirty: false }) }
-      else if (writing() === thread && !document.hidden) {
+      if (!e?.text) continue
+      if (!e.dirty) {
+        // Sent or cleared since the box started. Where hydra has a newer draft, what is typed here next still does not replace it unseen.
+        if (e.text === held.was && held.wasAt! > e.base) edit(thread, { text: '', base: held.text ? e.base : held.rev, dirty: false })
+      } else if (!held.text && e.base !== held.rev && writing() === thread && !document.hidden) {
         // Under a new id: hydra may have set these words aside already, and would ignore the same write again.
         edit(thread, { ...e, base: held.rev, id: random() })
         later(thread)
@@ -132,10 +137,10 @@ export function useReader(hydra: Hydra) {
     s.timers[thread] = setTimeout(() => send(thread), PAUSE_MS)
   }
   const sendSeen = (thread: string) => {
-    const seen = s.seen[thread]
-    if (seen) void write({ kind: 'seen', thread, seen }).then(() => { if (s.seen[thread] === seen) { delete s.seen[thread]; keepOf('reader.seen', thread, undefined) } }, () => {})
+    const seen = s.unsent[thread]
+    if (seen) void write({ kind: 'seen', thread, seen }).then(() => { if (s.unsent[thread] === seen) { delete s.unsent[thread]; keepOf('reader.seen', thread, undefined) } }, () => {})
   }
-  const flush = () => { Object.keys(s.edits).forEach(send); Object.keys(s.seen).forEach(sendSeen) }
+  const flush = () => { Object.keys(s.edits).forEach(send); Object.keys(s.unsent).forEach(sendSeen) }
   const read = () => void hydra.call<ReaderResponse>('/api/reader', undefined, AbortSignal.timeout(LATE_MS)).then(take, () => {}).then(() => setReady(true))
   /** Gives hydra what it has not taken, and reads what it holds. */
   const sync = () => { flush(); read() }
@@ -179,7 +184,6 @@ export function useReader(hydra: Hydra) {
       // only another device's unseen words hold it to where it started.
       const base = !from || (!from.dirty && (!held || held === from.text)) ? revOf(thread) : from.base
       edit(thread, { text, base, dirty: true, id: random(), ...(!text && { was }) })
-      clearTimeout(s.timers[thread])
       // Emptied is sent, or meant to be gone: it goes at once.
       if (!text) send(thread)
       else later(thread)
@@ -191,21 +195,20 @@ export function useReader(hydra: Hydra) {
       clearTimeout(s.timers[thread])
       const was = s.edits[thread]
       await write({ kind: 'swap', thread, other, text: textOf(thread) }).then(res => {
-        // Discarded on another device meanwhile: nothing was swapped, and the box keeps its words.
-        if (res.drafts[thread]?.text !== other) send(thread)
-        else if (s.edits[thread] === was) edit(thread, writing() === thread ? { text: other, base: revOf(thread), dirty: false } : undefined)
+        // Discarded on another device meanwhile, or typed on since: the box keeps its words.
+        if (res.drafts[thread]?.text === other && s.edits[thread] === was) edit(thread, writing() === thread ? { text: other, base: revOf(thread), dirty: false } : undefined)
         else send(thread)
       }, () => send(thread))
     },
     discard: (thread: string, other: string) => void write({ kind: 'discard', thread, other }).catch(() => {}),
     seen: (thread: string): Seen | null => {
-      const mine = s.seen[thread], held = s.held.seen[thread]
+      const mine = s.unsent[thread], held = s.held.seen[thread]
       return mine && readPast(mine, held) ? mine : held ?? null
     },
     see: (thread: string, seen: Seen) => {
-      const was = s.seen[thread] ?? s.held.seen[thread]
+      const was = s.unsent[thread] ?? s.held.seen[thread]
       if (was && (was.at > seen.at || (was.at === seen.at && was.id === seen.id))) return
-      s.seen[thread] = seen
+      s.unsent[thread] = seen
       keepOf('reader.seen', thread, seen)
       clearTimeout(s.timers[`seen ${thread}`])
       s.timers[`seen ${thread}`] = setTimeout(() => sendSeen(thread), PAUSE_MS)

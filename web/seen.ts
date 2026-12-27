@@ -1,10 +1,9 @@
 // Where "New since you left" goes in a chat. What was seen is the same on every device (reader.tsx).
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import type { Seen } from '../shared/web-reader.js'
 import type { ReaderHandle } from './reader.js'
 import type { Chat, Entry } from './store.js'
-
-type Seen = { id: string; at: string }
 
 /** The first entry after the last one seen. By time where that one is gone: a status line goes once the session says something later. */
 export function firstNew(entries: readonly Entry[], seen: Seen | null): string | undefined {

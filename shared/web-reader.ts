@@ -23,8 +23,9 @@ export type Draft = {
   /** What each page's words are in `others`, offered with the draft gone: its next such words take their place. */
   offered?: Record<string, string>
   ids: string[]
-  /** What an empty draft held when it was sent or cleared: an old copy of it stays gone. */
+  /** What the draft last held when it was sent or cleared, and when that was: an old copy of it stays gone. */
   was?: string
+  wasAt?: number
 }
 export type Reader = { seen: Record<string, Mark>; away?: Away; drafts: Record<string, Draft> }
 /** GET and POST /api/reader. `now`: hydra's clock, so that an answer that comes late is told from a newer one. */
@@ -50,9 +51,10 @@ const kept = (others: readonly string[], add: string, without = add): string[] =
 function written(draft: Draft | undefined, w: Extract<ReaderWrite, { kind: 'draft' }>, now: number): Draft | undefined {
   if (draft?.ids.includes(w.id)) return draft
   const rev = Math.max(now, (draft?.rev ?? 0) + 1), others = draft?.others ?? [], ids = [...draft?.ids ?? [], w.id].slice(-IDS_KEPT)
-  const taken: Draft = { text: w.text, rev, by: w.by, others: kept(others, '', w.text), ids, was: w.text ? draft?.was : w.was ?? draft?.text }
+  const taken: Draft = { text: w.text, rev, by: w.by, others: kept(others, '', w.text), ids, was: w.text ? draft?.was : w.was ?? draft?.text, wasAt: w.text ? draft?.wasAt : rev }
   if (!draft || w.base === draft.rev || w.by === draft.by) return taken
-  if (w.text === draft.text) return draft
+  // Recorded all the same, so that its page knows hydra has these words if the answer is lost.
+  if (w.text === draft.text) return { ...draft, ids }
   // Sent or cleared from an older draft than hydra's: the newer one stays, unless what went holds it from its start.
   if (!w.text) return draft.text && w.was?.startsWith(draft.text) ? taken : draft
   // A late copy of words already sent: never the draft again, but offered where another has taken their place, since it may be meant.

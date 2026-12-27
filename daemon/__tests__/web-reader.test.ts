@@ -33,6 +33,14 @@ test('a swap keeps hydra\'s own draft, and sent words stay gone after newer ones
   expect(at(apply(part, draft('mac-reloaded', '', 0, 'hello'), NOW + 9))).toEqual(['', []])
 })
 
+// Guards: a page that cannot tell its words are in hydra, or that they were sent since its box started.
+test('the same words from two pages are both recorded, and a sending keeps its time', () => {
+  const second = draft('mac', 'do X', 0), two = run(draft('phone', 'do X', 0), second)
+  expect(two.drafts[T]!.ids).toContain((second as { id: string }).id)
+  const then = run(draft('phone', 'do X', 0), draft('phone', '', NOW, 'do X'), draft('phone', 'next', NOW + 1))
+  expect(then.drafts[T]).toMatchObject({ text: 'next', was: 'do X', wasAt: NOW + 1 })
+})
+
 // Guards: a write on its way while another text was swapped in, replacing it unkept; and a page's words offered again and again until
 // they push another device's out.
 test('a swapped-in text is kept from a late write, and a page offers one text, its last', () => {
