@@ -60,6 +60,10 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const started = new Map<string, string>()
   /** Every message that arrived, by chat. */
   const posts: { thread: string; text: string }[] = []
+  /** What the settings screen asked for as the name and icon. */
+  const looks: unknown[] = []
+  /** Answers settings as a hydra that predates the name and icon does: with no `look`. */
+  let unlooked = false
   /** The message of every fork asked for. */
   const forks: string[] = []
   /** Every subscription taken for alerts. */
@@ -308,7 +312,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         if (fix[1] === 'main' && main >= 0) { asked.splice(main, 1); emit({ type: 'board' }) }
         return Response.json({})
       }
-      if (route === 'GET /api/settings') return Response.json({ computers: [{ name: 'Mac mini', address: 'https://mini.tail1234.ts.net' }], restartNeeded: true, here: 'https://studio.tail1234.ts.net', devices: ['100.101.102.103'], login: 'sam@example.com', model: { now: 'sonnet', choices: [{ engine: 'Claude', models: ['opus', 'sonnet', 'haiku'] }, { engine: 'Codex', models: ['sol'] }, { engine: 'omp', models: ['omp-sonnet'] }, { engine: 'Antigravity', models: ['neon'] }] }, version: '1a2b3c4d', since: 1_767_225_600_000, watched: true } satisfies SettingsResponse)
+      if (route === 'GET /api/settings') return Response.json({ computers: [{ name: 'Mac mini', address: 'https://mini.tail1234.ts.net' }], restartNeeded: true, ...(unlooked ? {} : { look: { name: 'hydra', iconVersion: '' } }), here: 'https://studio.tail1234.ts.net', devices: ['100.101.102.103'], login: 'sam@example.com', model: { now: 'sonnet', choices: [{ engine: 'Claude', models: ['opus', 'sonnet', 'haiku'] }, { engine: 'Codex', models: ['sol'] }, { engine: 'omp', models: ['omp-sonnet'] }, { engine: 'Antigravity', models: ['neon'] }] }, version: '1a2b3c4d', since: 1_767_225_600_000, watched: true } satisfies SettingsResponse)
+      if (route === 'POST /api/settings/look') { looks.push(await req.json()); return Response.json({}) }
       if (route.startsWith('POST /api/settings/')) return route.endsWith('restart') ? Response.json({ error: 'a review is running' }, { status: 409 }) : Response.json({})
       if (route === 'GET /api/fleet') return Response.json(fleet())
       if (route === 'GET /api/since') return Response.json({ changes: [{ name: 'otter', thread: 'web-otter', text: 'Its checks passed', at: Date.now() }, { name: 'pixel', thread: 'web-pixel', text: 'Writing the tests for the grouped view', at: Date.now() }], more: 0 })
@@ -441,7 +446,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       return res
     },
   })
-  return { strays, forks, acts, posts, writtenTo, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
+  return { strays, looks, unlooked: (on = true) => { unlooked = on }, forks, acts, posts, writtenTo, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
 }
 
 if (import.meta.main) console.log(`fake hydra on ${(await startFake(Number(process.env.FAKE_PORT ?? 7641))).url}`)

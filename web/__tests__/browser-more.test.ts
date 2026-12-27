@@ -633,6 +633,65 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await open()
   }, 20_000)
 
+  // Guards: the name and icon section sending what was typed, or a picked image going up uncropped or as something other than a 512 px PNG.
+  test('the settings screen sends the typed name and a picked image as a square 512 px PNG', async () => {
+    await cdp('Page.navigate', { url: `${h.fake.url}/#/settings` })
+    await until(`!![...document.querySelectorAll('section')].find(x => x.querySelector('h2')?.textContent.startsWith('Name and icon'))`)
+    // The name is capped by characters, as the server counts them, not by UTF-16 units.
+    await js(`(() => { const i = [...document.querySelectorAll('section')].find(x => x.querySelector('h2')?.textContent.startsWith('Name and icon')).querySelector('input'); i.value = '🏕️'.repeat(40); i.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    await until(`[...[...document.querySelectorAll('section')].find(x => x.querySelector('h2')?.textContent.startsWith('Name and icon')).querySelector('input').value].length === 30`)
+    // Typing past the cap leaves the box at the cap at once, though the saved text did not change and nothing re-renders.
+    expect(await js(`(() => { const i = [...document.querySelectorAll('section')].find(x => x.querySelector('h2')?.textContent.startsWith('Name and icon')).querySelector('input'); i.value += 'xyz'; i.dispatchEvent(new Event('input', { bubbles: true })); return [...i.value].length })()`)).toBe(30)
+    await js(`(() => { const i = [...document.querySelectorAll('section')].find(x => x.querySelector('h2')?.textContent.startsWith('Name and icon')).querySelector('input'); i.value = '  Russell '; i.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    await until(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Save name')?.disabled === false`)
+    await js(`sessionStorage.setItem('hydra.reloaded', 'an-earlier-mark')`)
+    await click('button', 'Save name')
+    await waitFor(() => h.fake.looks.length === 1, 'the name sent')
+    expect(h.fake.looks[0]).toEqual({ name: 'Russell' })
+    // The reload the person asked for is not held back by the mark this tab last loaded on its own.
+    await until(`sessionStorage.getItem('hydra.reloaded') === null`)
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await cdp('Page.navigate', { url: `${h.fake.url}/#/settings` })
+    await until(`!!document.querySelector('input[type=file]')`)
+    await js(`(async () => { const c = Object.assign(document.createElement('canvas'), { width: 300, height: 200 }); const g = c.getContext('2d'); g.fillStyle = '#f00'; g.fillRect(0, 0, 100, 200); g.fillStyle = '#0f0'; g.fillRect(100, 0, 100, 200); g.fillStyle = '#00f'; g.fillRect(200, 0, 100, 200)
+      const blob = await new Promise(done => c.toBlob(done)), data = new DataTransfer(), input = document.querySelector('input[type=file]')
+      data.items.add(new File([blob], 'wide.png', { type: 'image/png' })); input.files = data.files; input.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    await waitFor(() => h.fake.looks.length === 2, 'the icon sent')
+    const png = Buffer.from((h.fake.looks[1] as { icon: string }).icon, 'base64')
+    expect([png.subarray(1, 4).toString(), png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual(['PNG', 512, 512])
+    // The page loads again after a save: nothing below needs it, and a reload under a script would fail it.
+    await cdp('Page.navigate', { url: 'about:blank' })
+    // The middle square of three bands is a quarter red, half green, a quarter blue: a stretched or off-centre crop would show red or blue at these points.
+    const corners = await js(`(async () => { const i = new Image(); i.src = 'data:image/png;base64,${png.toString('base64')}'; await i.decode(); const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d'); g.drawImage(i, 0, 0)
+      return [[140, 256], [372, 256], [256, 2]].map(([x, y]) => [...g.getImageData(x, y, 1, 1).data].join()) })()`)
+    expect(corners).toEqual(['0,255,0,255', '0,255,0,255', '0,255,0,255'])
+    // A picture too detailed to keep at 512 px goes up smaller, not refused.
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await cdp('Page.navigate', { url: `${h.fake.url}/#/settings` })
+    await until(`!!document.querySelector('input[type=file]')`)
+    await js(`(async () => { const c = Object.assign(document.createElement('canvas'), { width: 1024, height: 1024 }), g = c.getContext('2d'), d = g.createImageData(1024, 1024)
+      for (let n = 0; n < d.data.length; n += 65536) crypto.getRandomValues(d.data.subarray(n, n + 65536)); for (let n = 3; n < d.data.length; n += 4) d.data[n] = 255; g.putImageData(d, 0, 0)
+      const blob = await new Promise(done => c.toBlob(done)), data = new DataTransfer(), input = document.querySelector('input[type=file]')
+      data.items.add(new File([blob], 'noise.png', { type: 'image/png' })); input.files = data.files; input.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    await waitFor(() => h.fake.looks.length === 3, 'the second icon sent')
+    const small = Buffer.from((h.fake.looks[2] as { icon: string }).icon, 'base64')
+    expect([small.readUInt32BE(16), small.length <= 400 * 1024]).toEqual([256, true])
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+  }, 20_000)
+
+  // Guards: the settings of a hydra that predates the name and icon, which another hydra's page shows, throwing instead of drawing the rest.
+  test('draws the rest of the settings when the hydra sends no name and icon', async () => {
+    h.fake.unlooked()
+    try {
+      await cdp('Page.navigate', { url: `${h.fake.url}/#/settings` })
+      await until(`[...document.querySelectorAll('h2')].some(e => e.textContent === 'Hydra')`)
+      expect(await js(`[...document.querySelectorAll('h2')].some(e => e.textContent.startsWith('Name and icon'))`)).toBe(false)
+    } finally { h.fake.unlooked(false) }
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+  }, 20_000)
+
   // Guards: a chosen look losing to the device's own, forgotten on reload, or drawn only after a first paint in the other one.
   test('a forced look wins over the device\'s and survives a reload', async () => {
     const dark = `matchMedia('(prefers-color-scheme: dark)').matches`, scheme = `getComputedStyle(document.documentElement).colorScheme`

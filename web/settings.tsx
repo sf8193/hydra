@@ -1,11 +1,15 @@
-// Settings: the computers in the switch and this phone's alerts (the page's own hydra), and the model and restart of the one on screen.
+// Settings: the computers in the switch and this phone's alerts (the page's own hydra), and the name and icon, model and restart of the one on screen.
 
 import { useEffect, useState } from 'preact/hooks'
 import { nowMs } from '../shared/clock.js'
+import { DEFAULT_WEB_NAME } from '../shared/constants.js'
 import type { ComputersRequest, SettingsResponse } from '../shared/web-settings.js'
 import { Copy } from './copy.js'
 import { HOME, useHydra, type Hydra } from './hydra.js'
+import { squareIcon } from './icon-file.js'
+import { NAME_MAX, versioned } from '../shared/web-look.js'
 import { Look } from './look.js'
+import { reloadNow } from './newer.js'
 import type { useAlerts } from './alerts.js'
 
 /** How often, and for how long, a restarting hydra is asked whether it is back. */
@@ -78,6 +82,40 @@ function Computers({ own, here }: { own: ReturnType<typeof useSettings>; here: b
   </section>
 }
 
+/** The name and icon the app shows for the hydra on screen. On the page's own hydra the page loads again after a change, as its title, sidebar and tab icon are set at load. */
+function Identity({ shown, hydra, identity }: { shown: ReturnType<typeof useSettings>; hydra: Hydra; identity: NonNullable<SettingsResponse['look']> }) {
+  const { name, iconVersion } = identity
+  const [typed, setTyped] = useState(name)
+  const [failed, setFailed] = useState<string>()
+  const [saved, setSaved] = useState(false)
+  useEffect(() => setTyped(name), [name])
+  const clear = () => { setFailed(undefined); setSaved(false) }
+  const change = async (body: object) => {
+    clear()
+    if (!await shown.post('/api/settings/look', body)) return
+    if (hydra.home) reloadNow()
+    else setSaved(true)
+  }
+  const pick = async (file: File | undefined) => {
+    clear()
+    if (file) try { await change({ icon: await squareIcon(file) }) } catch (e) { setFailed((e as Error).message) }
+  }
+  return <section><h2>Name and icon{!hydra.home && `, on ${hydra.name}`}</h2>
+    <div class="line2">
+      {hydra.home && <img src={versioned('/icon.png', iconVersion)} alt="" width="48" height="48" />}
+      <input aria-label="Name" value={typed} onInput={e => { const cut = [...e.currentTarget.value].slice(0, NAME_MAX).join(''); e.currentTarget.value = cut; setTyped(cut); clear() }} />
+      <button class="btn pri" disabled={!typed.trim() || typed.trim() === name} onClick={() => void change({ name: typed.trim() })}>Save name</button>
+    </div>
+    <div class="line2">
+      <label class="btn pick">Choose icon<input type="file" accept="image/*" onChange={e => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void pick(file) }} /></label>
+      {(name !== DEFAULT_WEB_NAME || iconVersion) && <button class="btn" onClick={() => void change({ name: null, icon: null })}>Use the default</button>}
+    </div>
+    {failed && <p class="failed sm" role="alert">{failed}</p>}
+    {saved && <p class="sm" role="status">Saved.</p>}
+    <p class="mute sm">The icon is also the browser tab's. An app already on a Home Screen may keep its old name and icon until it is added again.{!hydra.home && ` A name set here shows on ${hydra.name}'s own page.`}</p>
+  </section>
+}
+
 function Alerts({ phone, on }: { phone: ReturnType<typeof useAlerts>['phone']; on: boolean }) {
   const [said, setSaid] = useState('')
   return <section><h2>Alerts on this phone</h2>
@@ -112,6 +150,7 @@ export function Settings({ alerts, on, working, asked, setAsked }: { alerts: Ret
           {data.model.choices.map(g => <optgroup key={g.engine} label={g.engine}>{g.models.map(m => <option key={m} value={m}>{m}</option>)}</optgroup>)}
         </select></div>
       </section>
+      {data.look && <Identity key={hydra.name} shown={shown} hydra={hydra} identity={data.look} />}
       <section><h2>{hydra.home ? 'Hydra' : `Hydra on ${hydra.name}`}</h2>
         <p>{data.version ? `Version ${data.version}, running` : 'Running'} since {new Date(data.since).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.
           {` The background check is ${data.watched ? 'on' : 'off'}.`}</p>

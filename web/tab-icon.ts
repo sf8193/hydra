@@ -1,4 +1,4 @@
-// The browser tab's icon: hydra's mark (favicon.png), with a dot while a session needs the operator. The installed app's icon is not this one.
+// The browser tab's icon: the mark the page's link names (the built-in favicon.png, or the icon set on the settings screen), with a dot while a session needs the operator.
 
 const SIZE = 64
 
@@ -9,7 +9,9 @@ export function tabIcon(dot: boolean): void {
   // The page's own HTML names it (build.ts).
   const link = document.querySelector<HTMLLinkElement>('link[rel=icon]')!
   link.dataset.dot = String(dot)
-  if (!dot) { link.href = '/favicon.png'; return }
+  // As the page named it: the settings screen's icon carries a version.
+  const plain = link.dataset.plain ??= link.getAttribute('href')!
+  if (!dot) { link.href = plain; return }
   const icon = new Image()
   icon.onload = () => {
     // A later call has the say.
@@ -26,5 +28,5 @@ export function tabIcon(dot: boolean): void {
     pen.fill()
     link.href = canvas.toDataURL()
   }
-  icon.src = '/favicon.png'
+  icon.src = plain
 }

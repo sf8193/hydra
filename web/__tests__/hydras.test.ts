@@ -300,4 +300,23 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
     await js(`window.told = []; window.onmessage = e => told.push(e.data); document.querySelector('.pvn button').click()`)
     await until(`told.includes('ran')`)
   }, 20_000)
+
+  // Guards: a name saved on another hydra going unsaid, or its note outliving the next thing the person does.
+  test('a name saved on the other hydra says Saved until the next action', async () => {
+    await open('#/at/Work/settings')
+    const input = `[...document.querySelectorAll('section')].find(x => x.querySelector('h2')?.textContent === 'Name and icon, on Work')?.querySelector('input')`
+    await until(`!!${input}`)
+    await js(`${input}.focus()`)
+    await cdp('Input.insertText', { text: ' two' })
+    await until(`!!${input}.nextElementSibling.disabled === false`)
+    const before = work.looks.length
+    await js(`${input}.nextElementSibling.click()`)
+    const status = `${input}.closest('section').querySelector('[role=status]')`
+    await until(`${status}?.innerText === 'Saved.'`)
+    expect(work.looks.length).toBe(before + 1)
+    expect(work.looks.at(-1)).toEqual({ name: 'hydra two' })
+    await js(`${input}.focus()`)
+    await cdp('Input.insertText', { text: '!' })
+    await until(`!${status}`)
+  }, 20_000)
 })

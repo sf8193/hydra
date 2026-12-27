@@ -6,4 +6,6 @@
 .settings .line2{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.settings .line2>span{flex:1;min-width:0;overflow-wrap:anywhere}
 .settings input,.app .settings select{width:auto;flex:1 1 200px}
 .app .settings select{font:inherit;color:inherit;height:44px;border:1px solid var(--border-control);border-radius:var(--radius);background:var(--surface-raised);padding:0 10px}
+.settings .pick{position:relative}.settings .pick input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer;padding:0}.settings .pick:focus-within{outline:2px solid var(--link);outline-offset:2px}
+.app .settings .btn:disabled{opacity:.5;cursor:default}
 .settings pre{background:var(--surface-sunken);border-radius:var(--radius);padding:10px 12px;margin:0;overflow-x:auto;font-family:var(--font-mono)}

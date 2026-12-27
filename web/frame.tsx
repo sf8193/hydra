@@ -4,6 +4,7 @@ import type { ComponentChildren, Ref } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { MAIN_EMOJI } from '../shared/web-fleet.js'
 import { ago } from './age.js'
+import { NAME } from './name.js'
 import { PrStates } from './links.js'
 import { usePeek } from './peek.js'
 import { clock, morning, Muted } from './quiet.js'
@@ -50,7 +51,7 @@ export function Sidebar({ hydras, rows, star, folded, fold, slim, toggle, curren
   const peek = usePeek(rows, slim)
   return <><nav class={slim ? 'side slim' : 'side'} ref={nav} aria-label="Sessions">
     {hydras}
-    <div class="brand"><span>hydra</span><button aria-label={slim ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!slim} onClick={toggle}>
+    <div class="brand"><span>{NAME}</span><button aria-label={slim ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!slim} onClick={toggle}>
       <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 3.5h13v11h-13zM7 3.5v11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
     </button></div>
     <div class="views" role="group" aria-label="Views">{TABS.map(([id, label, icon]) => <div key={id} class="view">
