@@ -14,14 +14,14 @@ import { decideClosingStatus, type ClosingTurn } from '../../shared/closing-turn
 _setHydraConfigForTesting({ ...currentHydraConfig(), latestStatus: true })
 afterAll(() => _setHydraConfigForTesting(undefined))
 
-const open = { enabled: true, operatorOnly: true, ownSession: true }
+const open = { enabled: true, operatorOnly: true, ownSession: true, sentUntil: 0 }
 let n = 0
 const at = () => new Date(Date.UTC(2026, 0, 1, 0, 0, ++n)).toISOString()
 const row = (o: object) => JSON.stringify(o)
 const peer = { user: 'acorn', user_id: 'session', chat_id: '9', message_id: '' }
 const person = { user: 'ann', user_id: '7', operator: 'true', chat_id: '9', message_id: 'm' }
 
-type Tool = 'reply' | 'react' | 'decision' | 'act_and_report' | 'advance' | 'set_progress'
+type Tool = 'reply' | 'decision' | 'act_and_report' | 'advance' | 'set_progress'
 /** One engine's lines: what woke the session, a tool call of hydra's, its closing words, a cut turn. */
 type Engine = { read: (lines: string[]) => ClosingTurn | null; turn: (lines: string[]) => string[]; wake: (meta: Record<string, string>) => string; call: (tool: Tool) => string[]; say: (text: string) => string[]; cut: () => string[] }
 
@@ -86,12 +86,6 @@ describe.each(Object.entries({ claude, codex, agy, omp }))('%s: a turn\'s closin
     expect(shown(turn(peer, e.say('old')), turn(peer, e.call(tool), e.say('after')))).toBeNull()
   })
 
-  // Guards: a status beside the reply guard's relay of the same words; a 👍 hiding what the turn then said.
-  test('a person left unanswered is the reply guard\'s; one only reacted to shows the words', () => {
-    expect(shown(turn(person, e.say('answer')))).toBeNull()
-    expect(shown(turn(person, e.call('react'), e.say('waiting on CI')))).toBe('waiting on CI')
-  })
-
   // Guards: an interrupted, canceled or failed turn showing half a thought.
   test('a cut turn shows nothing', () => {
     const cut = e.turn([e.wake(peer), ...e.cut()])
@@ -148,6 +142,8 @@ describe('the one rule', () => {
     ['a timer turn', { ...turn, timer: true as const }, {}, false],
     ['an interrupted turn', { ...turn, interrupted: true as const }, {}, false],
     ['already posted', { ...turn, posted: true as const }, {}, false],
+    ['relayed, or about to be', turn, { sentUntil: Infinity }, false],
+    ['said after the last relay', turn, { sentUntil: Date.parse(turn.at) - 1 }, true],
     ['no words', { ...turn, text: ' \n' }, {}, false],
   ])('%s', (_what, t, over, show) => {
     expect(!!decideClosingStatus(t, { ...open, ...over })).toBe(show)

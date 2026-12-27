@@ -41,7 +41,7 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
   const work = activityOf(chat, true)
   const said: SaidProgress[] = []
   let calls: Call[] = []
-  let person = false, unanswered = false, replied = false, posted = false, acked = false, timer = false
+  let person = false, unanswered = false, replied = false, posted = false, timer = false
   /** agy is in a turn: `work` counts one only from its first step, and a timer's check may take none. */
   let open = false
   /** The task ids of the timers it set. */
@@ -49,7 +49,7 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
   let latest: ChatMessage | undefined
   let closing: ClosingTurn | undefined
   const endTurn = (id: string, at: string, text: string, how?: { interrupted: true }) => {
-    closing = closingAfter(closing, { id, at, text, ...((posted || (unanswered && !acked)) && { posted: true }), ...(timer && { timer: true }), ...how })
+    closing = closingAfter(closing, { id, at, text, ...(posted && { posted: true }), ...(timer && { timer: true }), ...how })
   }
   for (const raw of lines) {
     let line: Line
@@ -64,7 +64,7 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
       const all = (delivered ? line.content!.match(ENVELOPES) ?? [] : []).flatMap((raw, i) => pasted(raw, `${id}-${i}`, at) ?? [])
       // Queued onto a turn under way, only a message of this chat moves the work.
       if (!work.running()) { work.start(at, (all.find(g => g.chat === chat) ?? all[0])?.chat); person = unanswered = replied = false }
-      if (!open) posted = acked = timer = false
+      if (!open) posted = timer = false
       else if (all.some(g => g.chat === chat)) timer = false
       open = true
       // Typed at the terminal: the words before are old news.
@@ -79,7 +79,7 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
     } else if (line.type === 'SYSTEM_MESSAGE' && !open) {
       // Woken after its turn ended: a timer's check, or a finished task, which goes on with the turn before.
       open = true
-      unanswered = posted = acked = false
+      unanswered = posted = false
       timer = timers.has(/ sender=(\S+)/.exec(line.content ?? '')?.[1] ?? '')
     } else if (line.type === 'PLANNER_RESPONSE') {
       work.line(at)
@@ -109,7 +109,6 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
       if (c.step) finished(c.step, failed, result)
       if (!c.tool || failed) continue
       const { input, tool } = c
-      if (tool === 'react' && input.chat_id === chat) acked = true
       if (POSTS.has(tool) || tool === 'reply') posted = true
       if (POSTS.has(tool) && work.here()) closing = undefined
       if (hydraCall({ out, said, chat, work }, tool, input, result, at, c.id)) {

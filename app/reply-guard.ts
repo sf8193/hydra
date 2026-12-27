@@ -57,6 +57,7 @@ import { BOT_TAGGED, boundReport } from '../shared/constants.js'
 import { REACTION_META } from './reactions.js'
 import { isSessionWorking } from '../sessions/session-activity.js'
 import { nowMs } from '../shared/clock.js'
+import { noteWordsSent } from './words-sent.js'
 
 export type ReplyGuardDeps = {
   registryGet: (sessionId: string) => SessionInfo | undefined
@@ -161,6 +162,8 @@ export function notePendingReply(sessionId: string, meta: Record<string, string>
   silenceFirstSeenAt.delete(key)
 }
 
+/** A chat reply still owed, whoever asked: the guard relays the turn's text for it. */
+export const owesChatReply = (sessionId: string): boolean => [...pending.values()].some(p => p.sessionId === sessionId)
 /** A successful reply to this chat settles the expectation. */
 export function clearPendingReply(sessionId: string, chatId: string): void {
   const key = keyOf(sessionId, chatId)
@@ -304,6 +307,7 @@ export function handleSilenceEvent(tmuxName: string, now: number = nowMs(), only
     process.stderr.write(`daemon: reply guard: ${name} silent on message ${p.messageId} in ${p.chatId}, escalating\n`)
     // Into the session's own thread, the escalation tells the operator: it waits on them until they write or the session replies.
     if (info && markAttention(info, p.chatId, now)) deps.persist?.()
+    noteWordsSent(p.sessionId, now)
     void escalateWithCapture(name, p.chatId, p.user, p.messageId, mins, outcome, !!info && !!resolveEngine(info.engine).chat)
     pending.delete(key)
     silenceFirstSeenAt.delete(key)

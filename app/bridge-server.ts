@@ -16,6 +16,7 @@ import { advertiseTools, isToolAllowed, noteDeclaredRestrictions, refusalText } 
 import { getProtocolContext } from './protocol-runner.js'
 import { maybeNudgeMissingAdvance } from './advance-nudge.js'
 import { clearPendingReply, settlePendingOnReact, notePendingFromQueue } from './reply-guard.js'
+import { noteWordsSent } from './words-sent.js'
 import { refreshSessionVisual } from '../sessions/anchor-state.js'
 import { handleCLIRequest } from './cli-handler.js'
 import { notePong, startBridgeHeartbeat } from './bridge-heartbeat.js'
@@ -380,6 +381,7 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
             // Reply guard: settle synchronously — the reply is already sent, and
             // the hooks below await (and may throw), which would strand the guard.
             clearPendingReply(conn.sessionId, args.chat_id as string)
+            noteWordsSent(conn.sessionId)
 
             if (replyInfo && !replyInfo.ephemeral) {
               autoWatch(conn.sessionId, replyText)

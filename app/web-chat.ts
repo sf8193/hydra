@@ -72,9 +72,10 @@ export function withRunPosts(chat: ChatResponse, { posts, struck }: ReturnType<t
 
 /**
  * `records`: the thread's sessions, oldest first, and any visitor. A session whose history can't be shown says so, so it never looks like
- * an empty chat. `shows`: whose closing words to add as the chat's status, by `[threads] latest_status`; the caller decides.
+ * an empty chat. `shows`: whose closing words to add as the chat's status, by `[threads] latest_status`; the caller decides. `onlyShown`:
+ * the setting is on, so a log's own status (words after a reply) gives way to it.
  */
-export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat' | 'closingTurn' | 'turnEndedAt' | 'stopError' | 'otherModel'>, task?: ChatMessage, pending = new Map<string, ChatMessage>(), shows: (turn: ClosingTurn | null | undefined, record: ChatRecord) => ClosingTurn | null = () => null): ChatResponse {
+export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat' | 'closingTurn' | 'turnEndedAt' | 'stopError' | 'otherModel'>, task?: ChatMessage, pending = new Map<string, ChatMessage>(), shows: (read: () => ClosingTurn | null | undefined, record: ChatRecord) => ClosingTurn | null = () => null, onlyShown = false): ChatResponse {
   const chats: SessionChat[] = []
   let stopped: SessionChat['stopped']
   let otherModel: ChatResponse['otherModel']
@@ -92,11 +93,11 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
     if (toRead.has(r)) {
       const engine = engineOf(r.engine)
       const chat = engine.chat?.(r, thread)
-      if (chat) chats.push(chat)
+      if (chat) chats.push(onlyShown ? { ...chat, messages: chat.messages.filter(m => !m.latest) } : chat)
       // A session still running with no log yet has said nothing.
       else if (!r.visitor && (!engine.chat || r.endedAt != null || r.past)) notice(`unread-${r.sessionId}-${conversationOf(r)}`, r.startedAt, engine.chat ? `${r.past ? 'part of ' : ''}the history of ${r.tmuxName} is gone` : `the history of ${r.tmuxName} can't be shown: hydra can't read ${r.engine} chats`)
       // An engine with no chat to read still says its closing words.
-      const closing = shows(chat ? chat.closing : engine.closingTurn(r, thread), r)
+      const closing = shows(() => chat ? chat.closing : engine.closingTurn(r, thread), r)
       // A person's answer that was never sent is in the chat already, under the same id.
       if (closing && !chat?.messages.some(m => m.id === closing.id)) chats.push({ messages: [{ id: closing.id, at: closing.at, from: { who: 'session' }, text: closing.text, files: [], latest: true }], edits: [], deletes: [] })
       if (chat?.stopped) stops.set(conversationOf(r) ?? r.sessionId, chat.stopped)

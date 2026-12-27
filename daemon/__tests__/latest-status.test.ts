@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { _latestSettled, _resetLatestStatusForTesting, _restartLatestStatusForTesting, closingOpts, pollClosingStatus } from '../../app/latest-status.js'
+import { _latestSettled, _resetLatestStatusForTesting, _restartLatestStatusForTesting, pollClosingStatus, shownClosing } from '../../app/latest-status.js'
+import { _resetReplyGuardForTesting, clearPendingReply, notePendingReply } from '../../app/reply-guard.js'
+import { _resetWordsSentForTesting, noteWordsSent } from '../../app/words-sent.js'
 import { chatOf } from '../../app/web-chat.js'
-import { decideClosingStatus, type ClosingTurn } from '../../shared/closing-turn.js'
+import type { ClosingTurn } from '../../shared/closing-turn.js'
 import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { gateway } from '../../infra/config.js'
@@ -41,7 +43,7 @@ const sends = () => {
   return calls
 }
 afterEach(() => {
-  _resetLatestStatusForTesting(); Object.assign(gateway, real); _setHydraConfigForTesting(undefined); turns.clear()
+  _resetLatestStatusForTesting(); _resetReplyGuardForTesting(); _resetWordsSentForTesting(); Object.assign(gateway, real); _setHydraConfigForTesting(undefined); turns.clear()
   for (const id of ids.splice(0)) { registry.delete(id); threadRegistry.delete(`${id}-thread`) }
 })
 
@@ -91,6 +93,20 @@ describe('[threads] latest_status, posted as a message', () => {
     expect(calls).toEqual([['send', 'ls-own', true]])
   })
 
+  // Guards: a status beside the reply guard's relay, or beside the mod's (a reply that no log holds); main's words showing.
+  test('words owed to the guard or already relayed are not posted again, nor main\'s ever', async () => {
+    session('ls-own'); on()
+    const calls = sends()
+    notePendingReply('ls-own', { chat_id: 'ls-own-thread', message_id: '5', user: 'sam' })
+    said('ls-own', 'first answer'); await poll()
+    clearPendingReply('ls-own', 'ls-own-thread'); noteWordsSent('ls-own', SINCE + 2000)
+    said('ls-own', 'relayed'); await poll()
+    expect(calls).toEqual([])
+    expect(shownClosing('ls-own-thread', 'main', undefined, () => turns.get('ls-own'))).toBeNull()
+    said('ls-own', 'later', { at: new Date(SINCE + 3000).toISOString() }); await poll()
+    expect(calls).toEqual([['send', 'later', true]])
+  })
+
   // Guards: a restart posting every session's last turn again; the setting off posting at all.
   test('a turn from before this daemon started is not posted, nor anything with the setting off', async () => {
     session('ls-old'); on()
@@ -127,7 +143,7 @@ describe('[threads] latest_status, on the page and in a thread', () => {
   const record = (id: string, visitor?: true) => ({ sessionId: id, tmuxName: id, engine: 'claude' as const, startedAt: 0, ...(visitor && { visitor }) })
   /** What the page's chat adds for this turn, with the page's own wiring of the rule (app/web-server.ts). */
   const page = (id: string, turn: ClosingTurn, visitor?: true) => chatOf(`${id}-thread`, [record(id, visitor)], () => ({ chat: () => ({ messages: [], edits: [], deletes: [], closing: turn }), closingTurn: () => null, turnEndedAt: () => undefined }), undefined, new Map(),
-    (t, r) => decideClosingStatus(t, closingOpts(`${id}-thread`, r.sessionId, r.visitor))).messages
+    (read, r) => shownClosing(`${id}-thread`, r.sessionId, r.visitor, read)).messages
 
   // Guards: the page and a thread disagreeing on the same turn.
   test.each([
@@ -141,13 +157,21 @@ describe('[threads] latest_status, on the page and in a thread', () => {
     expect([calls.length > 0, page('ls-own', turns.get('ls-own')!).length > 0]).toEqual([show, show])
   })
 
+  // Guards: words after a reply hidden in a thread and shown on the page; the page changed with the setting off.
+  test('with the setting on, words after a reply give way to the rule on the page', () => {
+    session('ls-own'); on(); as('chat')
+    const after = { id: 'a', at, from: { who: 'session' as const }, text: 'more', files: [], latest: true as const }
+    const read = (onlyShown: boolean) => chatOf('ls-own-thread', [record('ls-own')], () => ({ chat: () => ({ messages: [after], edits: [], deletes: [] }), closingTurn: () => null, turnEndedAt: () => undefined }), undefined, new Map(), () => null, onlyShown).messages.length
+    expect([read(false), read(true)]).toEqual([1, 0])
+  })
+
   // Guards: a status on the page with the setting off, or a visitor's words as the chat's; an engine with no chat to read showing none.
   test('the page: a Status entry, none when off or for a visitor, and from an engine with no chat too', () => {
     session('ls-own'); on(); as('chat')
     const turn = { id: 't', at, text: 'done' }
     expect(page('ls-own', turn)).toEqual([{ id: 't', at, from: { who: 'session' }, text: 'done', files: [], latest: true }])
     expect(page('ls-own', turn, true)).toEqual([])
-    const bare = chatOf('ls-own-thread', [record('ls-own')], () => ({ closingTurn: () => turn, turnEndedAt: () => undefined }), undefined, new Map(), (t, r) => decideClosingStatus(t, closingOpts('ls-own-thread', r.sessionId)))
+    const bare = chatOf('ls-own-thread', [record('ls-own')], () => ({ closingTurn: () => turn, turnEndedAt: () => undefined }), undefined, new Map(), (read, r) => shownClosing('ls-own-thread', r.sessionId, undefined, read))
     expect(bare.messages.map(m => m.text)).toEqual(['done'])
     _setHydraConfigForTesting(undefined)
     expect(page('ls-own', turn)).toEqual([])

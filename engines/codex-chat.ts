@@ -51,7 +51,7 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
   const work = activityOf(chat, true)
   const said: SaidProgress[] = []
   // The turn so far.
-  let person = false, unanswered = false, replied = false, posted = false, acked = false
+  let person = false, unanswered = false, replied = false, posted = false
   /** Something said to this chat, or to none by name, started or joined the turn. */
   let woken = false
   let answer: ChatMessage | undefined, latest: ChatMessage | undefined
@@ -64,7 +64,7 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
     const at = line?.timestamp
     if (line?.type !== 'event_msg' || !at) continue
     const event = line.payload?.type
-    if (event === 'task_started') { work.start(at, undefined); person = unanswered = replied = posted = acked = woken = false; answer = undefined; continue }
+    if (event === 'task_started') { work.start(at, undefined); person = unanswered = replied = posted = woken = false; answer = undefined; continue }
     if (event === 'turn_aborted') {
       if (woken && work.here()) closing = closingAfter(closing, { id: `aborted-${at}`, at, text: '', interrupted: true })
       work.end(); continue
@@ -72,7 +72,7 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
     if (event === 'task_complete') {
       work.line(at)
       // A kickoff nobody is owed an answer to has no chat message to mark it.
-      if (answer && woken && work.here()) closing = closingAfter(closing, { id: answer.id, at: answer.at, text: answer.text, ...((posted || (person && unanswered && !acked)) && { posted: true }) })
+      if (answer && woken && work.here()) closing = closingAfter(closing, { id: answer.id, at: answer.at, text: answer.text, ...(posted && { posted: true }) })
       work.end()
       latest = answer && person && replied ? { ...answer, latest: true } : undefined
       if (answer && unanswered) { work.cut(answer.at); out.messages.push({ ...answer, unsent: true }) }
@@ -104,7 +104,6 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
       }
       if (item.type !== 'McpToolCall' || item.server !== 'hydra' || item.status === 'failed' || item.result?.isError) continue
       const tool = item.tool ?? '', input = (item.arguments ?? {}) as ToolInput
-      if (tool === 'react' && input.chat_id === chat) acked = true
       if (POSTS.has(tool) || tool === 'reply') posted = true
       if (POSTS.has(tool) && work.here()) closing = undefined
       if (hydraCall({ out, said, chat, work }, tool, input, textOf(item.result?.content), at)) {

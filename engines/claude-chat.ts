@@ -19,7 +19,7 @@ export type ToolInput = Record<string, unknown> & { chat_id?: string; text?: str
 type Call = { tool: string; input: ToolInput }
 /** The channel hydra delivers on. Only its own mark on a delivery makes a message the operator's. */
 const CHANNEL = BRIDGE_MCP_SERVER_KEY
-const TOOL = new RegExp(`^mcp__${BRIDGE_MCP_SERVER_KEY.replaceAll(':', '_')}__(reply|react|edit_message|delete_message|set_progress|decision|act_and_report|advance)$`)
+const TOOL = new RegExp(`^mcp__${BRIDGE_MCP_SERVER_KEY.replaceAll(':', '_')}__(reply|edit_message|delete_message|set_progress|decision|act_and_report|advance)$`)
 /** A slash command's own lines, `/compact`'s too: nobody wrote to the session. A skill's starts `<command-message>` and is typed. */
 const COMMAND = /^<(command-name|local-command-)/
 /** Tools that post as a reply does. */
@@ -119,16 +119,16 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
   const pending: Record<string, Call> = {}
   const said: SaidProgress[] = []
   // The turn so far, as this chat sees it.
-  let person = false, unanswered = false, replied = false, ended = false, posted = false, acked = false
+  let person = false, unanswered = false, replied = false, ended = false, posted = false
   /** A timer started the turn, or the one a task's notice or a nudge goes on with. */
   let timer = false
   let latest: ChatMessage | undefined
   let closing: ClosingTurn | undefined
   /** Where the turn under way begins in the messages: a fork can be cut after the session's ones once it ends. */
   let turn = 0
-  const newTurn = () => { person = unanswered = replied = ended = posted = acked = false; turn = out.messages.length }
+  const newTurn = () => { person = unanswered = replied = ended = posted = false; turn = out.messages.length }
   const endTurn = (id: string, at: string, text: string, how?: { interrupted: true }) => {
-    closing = closingAfter(closing, { id, at, text, ...((posted || (unanswered && !acked)) && { posted: true }), ...(timer && { timer: true }), ...how })
+    closing = closingAfter(closing, { id, at, text, ...(posted && { posted: true }), ...(timer && { timer: true }), ...how })
   }
   for (const raw of lines) {
     let line: Line
@@ -212,7 +212,6 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
         if (!call) continue
         delete pending[block.tool_use_id]
         if (block.is_error) continue
-        if (call.tool === 'react' && call.input.chat_id === chat) acked = true
         if (POSTS.has(call.tool) || call.tool === 'reply') posted = true
         if (POSTS.has(call.tool) && work.here()) closing = undefined
         if (hydraCall({ out, said, chat, work }, call.tool, call.input, textOf(block.content), line.timestamp ?? '')) {

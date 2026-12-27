@@ -12,6 +12,9 @@ const BRIDGE = 'plugin:discord:discord'
 const unanswered = new Set<string>()
 // Two chats were waiting at once (byte): which one an answer is for is unknown, so the daemon's guard handles them.
 let ambiguous = false
+// Whether classic.Stop ran during this turn. When it is bypassed (managed settings), turn.complete clears unanswered, so a later
+// turn's answer is never relayed to an old chat.
+let stopRan = false
 // Rate-limit windows moved (or none reported yet) and the daemon has not been told.
 let usageUnsent = true
 // Per-session state for the experimental legibility gate (cleared on session.end).
@@ -71,6 +74,7 @@ export function register(on: On) {
     legibility.reset()
     unanswered.clear()
     ambiguous = false
+    stopRan = false
     return next(e)
   })
 
@@ -128,6 +132,7 @@ export function register(on: On) {
   // Stop is the main loop ending a turn (an API error raises StopFailure, a subagent SubagentStop). A session that is
   // still waiting on background work or a scheduled wakeup has not given its answer yet.
   on('classic.Stop', async ($, e, next) => {
+    stopRan = true
     if ((e.background_tasks?.length ?? 0) + (e.session_crons?.length ?? 0) > 0) return next(e)
     if (ambiguous) {
       unanswered.clear()
@@ -140,8 +145,12 @@ export function register(on: On) {
     return next(e)
   })
   // An interrupted turn raises no Stop; its message is left to the daemon's guard, so a later turn's answer isn't sent for it.
+  on('turn.start', async ($, e, next) => {
+    if (!e.agentId) stopRan = false
+    return next(e)
+  })
   on('turn.complete', async ($, e, next) => {
-    if (!e.agentId && e.isAborted) {
+    if (!e.agentId && (e.isAborted || !stopRan)) {
       unanswered.clear()
       ambiguous = false
     }

@@ -13,8 +13,10 @@ import { operatorAloneIn } from '../sessions/access.js'
 import { confinedToWorkdir } from '../sessions/tool-surface.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import { safeSend } from '../infra/util.js'
+import { owesChatReply } from './reply-guard.js'
+import { wordsSentAt } from './words-sent.js'
 import { defuseAt } from '../shared/text.js'
-import { decideClosingStatus, mayShowClosing, type ClosingOpts, type ClosingTurn } from '../shared/closing-turn.js'
+import { decideClosingStatus, mayShowClosing, type ClosingTurn } from '../shared/closing-turn.js'
 
 /** Room for the header under the shortest message limit a gateway takes. */
 const MAX_CHARS = 1500
@@ -37,14 +39,19 @@ const chains = new Map<string, Promise<unknown>>()
 /** The turn end and log size last read, by session: a log is parsed once for each. */
 const seen = new Map<string, string>()
 
-export function closingOpts(thread: string, sessionId: string, visitor?: true): ClosingOpts {
+/** The turn whose words to show in `thread` for this session, or null. `read` (the engine's log) is asked only where they could show. */
+export function shownClosing(thread: string, sessionId: string, visitor: true | undefined, read: () => ClosingTurn | null | undefined): ClosingTurn | null {
   const info = registry.get(sessionId)
-  return {
+  // A page hydra draws is opened by the operator alone, and draws no relay: its chat is the logs.
+  const page = gateway.closingStatus === 'chat'
+  const opts = {
     enabled: latestStatusEnabled(),
-    // A page only the operator opens; a posted message is read by whoever the thread hears.
-    operatorOnly: gateway.closingStatus === 'chat' || operatorAloneIn(threadRegistry.get(thread)),
-    ownSession: !visitor && info?.sessionType !== 'thread_guest' && !(info && confinedToWorkdir(info)),
+    operatorOnly: page || operatorAloneIn(threadRegistry.get(thread)),
+    ownSession: !visitor && sessionId !== 'main' && !(info && (info.sessionType !== 'thread_owner' || confinedToWorkdir(info))),
+    // For ever while a reply is owed: the guard relays those words.
+    sentUntil: page ? 0 : owesChatReply(sessionId) ? Infinity : wordsSentAt(sessionId),
   }
+  return mayShowClosing(opts) ? decideClosingStatus(read(), opts) : null
 }
 
 /** Queued, never awaited: a slow platform holds nothing up. */
@@ -85,19 +92,18 @@ export function pollClosingStatus(since: number): void {
   const how = gateway.closingStatus
   if ((how !== 'repost' && how !== 'edit') || !latestStatusEnabled()) return
   for (const info of registry.values()) {
-    if (info.sessionType !== 'thread_owner') continue
     try {
-      const opts = closingOpts(info.threadId, info.sessionId)
-      if (!mayShowClosing(opts)) continue
       const engine = info.adapter ?? resolveEngine(info.engine)
-      const ended = engine.turnEndedAt(info)
-      if (ended === undefined || ended < since) continue
-      // The log can be written after the engine says the turn ended: a change in either is another look.
-      const mark = `${ended}:${engine.logBytes?.(info)}`
-      if (seen.get(info.sessionId) === mark) continue
-      seen.set(info.sessionId, mark)
-      // ponytail: the whole log is parsed, once a turn; read its tail if a long one stalls the daemon.
-      const turn = decideClosingStatus(engine.closingTurn({ ...info, claudeSessionId: engine.conversationNow?.(info) ?? info.claudeSessionId }, info.threadId), opts)
+      const turn = shownClosing(info.threadId, info.sessionId, undefined, () => {
+        const ended = engine.turnEndedAt(info)
+        if (ended === undefined || ended < since) return null
+        // The log can be written after the engine says the turn ended: a change in either is another look.
+        const mark = `${ended}:${engine.logBytes?.(info)}`
+        if (seen.get(info.sessionId) === mark) return null
+        seen.set(info.sessionId, mark)
+        // ponytail: the whole log is parsed, once a turn; read its tail if a long one stalls the daemon.
+        return engine.closingTurn({ ...info, claudeSessionId: engine.conversationNow?.(info) ?? info.claudeSessionId }, info.threadId)
+      })
       if (turn && Date.parse(turn.at) >= since) post(info, turn)
     } catch (err) { process.stderr.write(`daemon: latest status: ${info.tmuxName}: ${err}\n`) }
   }

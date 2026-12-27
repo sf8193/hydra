@@ -70,29 +70,28 @@ function hydraTool({ name, arguments: args = {} }: Block): { tool: string; input
 export function ompClosingFrom(lines: readonly string[], chat: string): ClosingTurn | null {
   let closing: ClosingTurn | undefined
   const calls = new Map<string, { tool: string; input: ToolInput }>()
-  let open = false, here = true, unanswered = false, acked = false, posted = false
+  let open = false, here = true, posted = false
   for (const raw of lines) {
     let e: Entry
     try { e = JSON.parse(raw) as Entry } catch { continue }
     // omp's own news of a finished background job: it goes on with the turn before, in its chat.
-    if (e?.type === 'custom_message' && !open) { open = true; unanswered = acked = posted = false; continue }
+    if (e?.type === 'custom_message' && !open) { open = true; posted = false; continue }
     const m = e?.type === 'message' ? e.message : undefined
     if (!m || !e.id || !e.timestamp) continue
     if (m.role === 'user') {
       const got = pasted(textOf(m.content), e.id, e.timestamp)
       const mine = (got?.chat ?? chat) === chat
-      if (!open) { here = mine; unanswered = acked = posted = false }
+      if (!open) { here = mine; posted = false }
       else here ||= mine
       open = true
-      if (got?.chat === chat) { closing = undefined; if (got.person) unanswered = true }
+      if (got?.chat === chat) closing = undefined
     } else if (m.role === 'toolResult') {
       const call = calls.get(m.toolCallId ?? '')
       if (!call || m.isError || m.details?.isError) continue
       const elsewhere = call.input.chat_id !== undefined && call.input.chat_id !== chat
-      if (call.tool === 'react' && !elsewhere) acked = true
       if (call.tool !== 'reply' && !POSTS.has(call.tool)) continue
       posted = true
-      if (!elsewhere) { closing = undefined; if (call.tool === 'reply') unanswered = false }
+      if (!elsewhere) closing = undefined
     } else if (m.role === 'assistant') {
       const blocks = Array.isArray(m.content) ? m.content as Block[] : []
       for (const b of blocks) { const call = b.type === 'toolCall' && b.id ? hydraTool(b) : null; if (call) calls.set(b.id!, call) }
@@ -100,7 +99,7 @@ export function ompClosingFrom(lines: readonly string[], chat: string): ClosingT
       open = false
       const text = textOf(blocks.filter(b => b.type === 'text')).trim()
       const cut = m.stopReason !== 'stop'
-      if (here && (text || cut)) closing = closingAfter(closing, { id: e.id, at: e.timestamp, text, ...((posted || (unanswered && !acked)) && { posted: true }), ...(cut && { interrupted: true }) })
+      if (here && (text || cut)) closing = closingAfter(closing, { id: e.id, at: e.timestamp, text, ...(posted && { posted: true }), ...(cut && { interrupted: true }) })
     }
   }
   return closing ?? null

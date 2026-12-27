@@ -7,7 +7,7 @@ export type ClosingTurn = {
   /** ISO, when they were said. */
   at: string
   text: string
-  /** The chat gets this turn's words another way: the turn posted (reply, a decision card, a report, advance), or a person's message is unanswered and the reply guard relays them. */
+  /** The turn posted (reply, a decision card, a report, advance). */
   posted?: true
   /** The session's own timer started the turn (Claude: CronCreate, ScheduleWakeup, /loop; agy: schedule). */
   timer?: true
@@ -20,8 +20,10 @@ export type ClosingOpts = {
   enabled: boolean
   /** Nobody but the operator is heard where the words would show. */
   operatorOnly: boolean
-  /** The thread's own unconfined session, not a visitor or a guest. */
+  /** The thread's own unconfined session, not main, a visitor or a guest. */
   ownSession: boolean
+  /** ms: words said up to then have gone to the chat, or will, by the reply guard (app/reply-guard.ts). */
+  sentUntil: number
 }
 
 /** Whether anything of this session's may show here; asked before a log is read for it. */
@@ -29,7 +31,7 @@ export const mayShowClosing = (o: ClosingOpts): boolean => o.enabled && o.operat
 
 /** The turn whose words to show, or null. */
 export function decideClosingStatus(turn: ClosingTurn | null | undefined, opts: ClosingOpts): ClosingTurn | null {
-  return turn && mayShowClosing(opts) && !turn.posted && !turn.timer && !turn.interrupted && turn.text.trim() ? turn : null
+  return turn && mayShowClosing(opts) && !turn.posted && !turn.timer && !turn.interrupted && Date.parse(turn.at) > opts.sentUntil && turn.text.trim() ? turn : null
 }
 
 /** For a reader of a log: the closing turn once `turn` has ended. A timer's check never takes the place of the words before it. */
