@@ -1,6 +1,6 @@
 // The model main (the byte) starts with: hydra.toml's `[main] model`, else the spawn default. Every start reads it here.
 import { test, expect, beforeEach, afterEach } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { byteModel, type HydraConfig } from '../helpers.js'
@@ -67,12 +67,6 @@ test('startByte\'s launch command carries that model', () => {
   expect(model.model).toBe('claude-opus-5-6[1m]')
   expect(command).toContain("caffeinate -i claude --model 'claude-opus-5-6[1m]' --channels")
   expect(byteLaunch(cfg, 'hello', '', 'linux').command).toBe(command.replace('caffeinate -i ', ''))
-})
-
-test('start-byte.sh holds no model of its own: it starts main through the CLI\'s startByte', () => {
-  const script = readFileSync(join(import.meta.dir, '..', '..', 'start-byte.sh'), 'utf8')
-  expect(script).not.toContain('--model')
-  expect(script).toContain('startByte')
 })
 
 test('a spawn default of another engine is none main can run: main starts on the default and says why', () => {

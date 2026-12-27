@@ -16,7 +16,7 @@
 #
 # The daemon picks the sidecar up automatically — no daemon restart needed.
 #
-# --auto (used by hydra up / watchdog / start-daemon.sh): start only when the
+# --auto (used by hydra up / hydra watchdog): start only when the
 # sidecar can actually run — quiet no-op otherwise. See the gate below.
 export PATH="$HOME/.npm-global/bin:$HOME/.asdf/shims:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 

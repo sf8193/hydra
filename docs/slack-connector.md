@@ -140,7 +140,7 @@ A reply may attach files: at most 10, each an absolute path to a plain file of a
 
 ### Posts with an idempotency key
 
-A `reply` with `idempotency_key`, and the operator's `hydra deliver --to slack:[<app>:]<channel>:<thread root ts> --idempotency-key <key>` (and `hydra post`, its deprecated wrapper), send one message into a thread, once per key: the key rides in the message's metadata (`hydra_idem`), and before posting, hydra reads the thread once, as the bot, for this app's message carrying it. A retry with the same key finds that message and posts nothing. Nothing is stored in hydra (a held post, below, is). The rules:
+A `reply` with `idempotency_key`, and the operator's `hydra deliver --to slack:[<app>:]<channel>:<thread root ts> --idempotency-key <key>`, send one message into a thread, once per key: the key rides in the message's metadata (`hydra_idem`), and before posting, hydra reads the thread once, as the bot, for this app's message carrying it. A retry with the same key finds that message and posts nothing. Nothing is stored in hydra (a held post, below, is). The rules:
 
 - **A thread's root.** The ts given must be the thread's first message: a reply's ts is refused, naming the root. A top-level post (a `home_place` post, a DM without `reply_to`, `--to` a channel) is refused, as finding it again would mean scanning a channel.
 - **Files.** At most 10. Pictures (png, jpg, jpeg, gif) are uploaded shared nowhere and shown in image blocks in the message. Any other file (a csv, an xlsx) is uploaded into the thread first, one at a time, since Slack has no block that shows it in a message (`connectors/slack/post-once.ts`).

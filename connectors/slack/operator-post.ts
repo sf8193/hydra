@@ -1,7 +1,7 @@
 // `hydra deliver --to slack:[<app>:]<channel>:<thread root ts>`: the operator's keyed post into a Slack thread (and, with `--at`, a held post: below), as the app the conversation names
 // (`default` when it names none): one message, posted once per key and thread (post-once.ts), the same path as a `reply` with `idempotency_key`.
 // Who may post or hold here, app/cli-handler.ts decides first (a keyed post: the operator; a held post: the operator, or a session into a
-// conversation it answers). What is held here is what this door adds: a declared app, and a thread, not a channel's top level. `hydra post` is a wrapper over it (cli/post.ts).
+// conversation it answers). What is held here is what this door adds: a declared app, and a thread, not a channel's top level.
 import { currentHydraConfig } from '../../infra/hydra-config.js'
 import { TOP_LEVEL, parseConversation, appOfEntry } from '../../shared/slack-conversation.js'
 import { KEYED_TOP_LEVEL, onceSlack, postOnce, type Posted } from './post-once.js'

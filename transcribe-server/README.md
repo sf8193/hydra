@@ -37,7 +37,7 @@ So the only setup is getting the sidecar running:
 ```
 
 From then on the sidecar is **supervised with the daemon**: `hydra up`,
-`start-daemon.sh`, and every watchdog tick call `start-transcribe.sh --auto`,
+`hydra up`, and every watchdog tick call `start-transcribe.sh --auto`,
 which starts it if (and only if) setup has been done, and never restarts a
 running model server. `hydra down` stops it. To start it immediately without
 touching the daemon, run `./start-transcribe.sh` yourself.

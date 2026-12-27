@@ -28,7 +28,6 @@ import { slackCommand } from './slack.js'
 import { attachArgv } from '../infra/host/ssh-argv.js'
 import { eventsCommand } from './events.js'
 import { progressLogCommand } from './progress-log.js'
-import { postCommand } from './post.js'
 import { deliverCommand } from './deliver.js'
 import { readBootRefusal } from './boot-refusal.js'
 import { bootRefusal } from '../infra/migrate.js'
@@ -204,11 +203,6 @@ Routing (hydra.toml):
                                        To thread:<id>, the notice (session, its link, the reason, the conversation's permalink) goes to that
                                        session's own thread; nothing is posted in the Slack thread
   hydra conversations unbind <conversation>
-  hydra post --as app:<id> --to slack:<channel id>:<thread root ts> --key <key> --text-file <path> [--file <image>]... [--json]
-                                       Deprecated: hydra deliver --to slack:<app>:<channel id>:<thread root ts> --idempotency-key <key>
-                                       --message-file <path> does the same. Kept for one release with its flags, output and exit codes:
-                                       0 the message is in the thread, posted now or found by its key (--json prints
-                                       {"ts","permalink","reused"}); 1 nothing was posted; 75 not confirmed
   hydra [--state-dir <dir>] events [--kind route|bind|unbind|reply] [--since <dur>] [--conversation <id>] [--by <actor>] [--to <place>] [--limit <n>] [--json]
                                        What the daemon decided, from its event stream (<state dir>/events/<day>.jsonl): where messages were
                                        delivered (or that a tag found no one), binds, unbinds and replies. Slack routing only for now.
@@ -728,10 +722,6 @@ async function main(): Promise<void> {
       }, action === 'bind' ? BIND_REQUEST_TIMEOUT_MS : undefined)
       printResponse(response, json)
       break
-    }
-
-    case 'post': {
-      process.exit(await postCommand(filtered.slice(1), socketPath(), json))
     }
 
     case 'web': {

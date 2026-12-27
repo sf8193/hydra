@@ -2,14 +2,14 @@
 %% A Slack post with an idempotency key is one message, posted once per key and thread. Two doors, each with its own guards first:
 %% a session's reply with idempotency_key (runtime.ts replyInConversation: assertOwnConversation, reply_to, a thread or refused) and the
 %% operator's hydra deliver --to a Slack conversation (app/cli-handler.ts deliverToConversation: cliCaller, a cooperative gate, and --bind's
-%% checkBind; operator-post.ts: a declared app, a thread). hydra post (cli/post.ts) is a deprecated wrapper over it. Both doors then call
+%% checkBind; operator-post.ts: a declared app, a thread). Both doors then call
 %% postOnce in connectors/slack/post-once.ts, through onceSlack (one app's reads, uploads and post). Nothing is stored: the key rides in the
 %% message's metadata, and one read of the thread finds it. "refused" = nothing was posted; "text not posted" = a refusal after a file went into
 %% the thread, naming those files; "not confirmed" = Slack may have posted it.
 
 sequenceDiagram
     participant s as session (reply tool)
-    participant cli as cli/deliver.ts (cli/post.ts wraps it)
+    participant cli as cli/deliver.ts
     participant disp as app/bridge-dispatch.ts
     participant ch as app/cli-handler.ts
     participant door as runtime.ts (reply) or operator-post.ts (hydra deliver)
@@ -65,4 +65,3 @@ sequenceDiagram
         ch->>ch: operatorBind(conversation, target)
     end
     Note over cli: deliver: exit 0 = posted now, 2 = already delivered (found by its key), with the link either way. 1 = refused. 75 (EX_TEMPFAIL) = not confirmed, nothing bound
-    Note over cli: hydra post: 2 reads as 0 with reused: true, and --json prints {ts, permalink, reused}
