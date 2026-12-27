@@ -4,7 +4,7 @@
 import { createContext } from 'preact'
 import { useContext } from 'preact/hooks'
 import { HOME_NAME } from '../shared/constants.js'
-import { keptAs, hashOf } from '../shared/web-hydras.js'
+import { keptAs, hashOf, chatScreen } from '../shared/web-hydras.js'
 import { request, type Url } from './call.js'
 import type { Key } from './stored.js'
 
@@ -25,7 +25,7 @@ export type Hydra = {
 export const chatPath = (thread: string, rest = '') => `/api/chats/${encodeURIComponent(thread)}${rest}`
 /** A file a message carries. */
 export const filePath = (thread: string, message: string, index: number) => chatPath(thread, `/files/${encodeURIComponent(message)}/${index}`)
-export const chatScreen = (thread: string) => `/s/${encodeURIComponent(thread)}`
+export { chatScreen }
 
 /** `origin`: undefined for the page's own. */
 export function hydraAt(name: string, origin?: string): Hydra {
