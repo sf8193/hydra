@@ -50,7 +50,9 @@ export function usePreview(thread: string, entries: readonly Entry[], row: RefOb
   const all = previewsIn(entries), files = newestOf(all), newest = files[0]
   const pick = picked?.thread === thread ? picked : undefined
   const shown = (pick && all.find(f => pick.key ? f.key === pick.key : f.name === pick.name)) ?? newest
-  const open = !!(newest || cited) && on === thread && phone?.open !== false
+  /** It is what the panel shows, whether or not the panel is out. */
+  const there = !!(newest || cited) && on === thread
+  const open = there && phone?.open !== false
   // Opened by a file, never by the window growing: that would take the panel from under the reader.
   useLayoutEffect(() => {
     if (newest && on !== thread && !phone && !kept[thread]?.shut && row.current!.clientWidth >= ROOM_PX && !busy()) setOn(thread)
@@ -75,7 +77,7 @@ export function usePreview(thread: string, entries: readonly Entry[], row: RefOb
   const show = () => { note({ shut: false }); setOn(thread); phone?.show() }
   const showNamed = (message: string, n: number) => { setNamed({ thread, message, n }); show() }
   return {
-    files, shown, choose, open, show, cited, showNamed,
+    files, shown, choose, there, open, show, cited, showNamed,
     /** Back to the chat's own files, or shut where it has none. */
     closeNamed: () => { setNamed(undefined); if (!newest) { setOn(undefined); phone?.hide() } },
     /** Shut, or left for another view: in this chat it opens by itself no more. */

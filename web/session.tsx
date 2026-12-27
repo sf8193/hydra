@@ -51,6 +51,19 @@ export function usePanel(thread: string | undefined, { choice, setChoice, width,
   }, [])
   const open = !!thread && (covers ? over === thread : !choice.shut)
   const uncover = () => setOver(undefined)
+  /** Over the chat, the chat whose panel is in the page though shut: under a finger, or sliding away. */
+  const [lingers, setLingers] = useState<string>()
+  const [dragged, setDragged] = useState(false)
+  const box = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    if (!covers) return setLingers(undefined)
+    if (open) return setLingers(thread)
+    if (dragged) return
+    let back = false
+    // None where motion is reduced: it goes at once.
+    void Promise.allSettled(box.current?.getAnimations().map(a => a.finished) ?? []).then(() => { if (!back) setLingers(undefined) })
+    return () => { back = true }
+  }, [covers, open, dragged, thread])
   // Before the next click can land, or it would be undone by this.
   useLayoutEffect(uncover, [thread])
   // Listening as soon as it shows: a key pressed right after opening it counts.
@@ -61,7 +74,9 @@ export function usePanel(thread: string | undefined, { choice, setChoice, width,
     return () => document.removeEventListener('keydown', escape)
   }, [covers, over])
   return {
-    covers, open, width, setWidth, ofPreview: { width: previewWidth, setWidth: setPreviewWidth }, view: choice.view,
+    covers, open, box, dragged, drawn: covers && !!thread && lingers === thread,
+    drag: (on: boolean) => { setDragged(on); if (on) setLingers(thread) },
+    width, setWidth, ofPreview: { width: previewWidth, setWidth: setPreviewWidth }, view: choice.view,
     setView: (view: View) => setChoice(p => ({ ...p, view })),
     toggle: () => covers ? setOver(open ? undefined : thread) : setChoice(p => ({ ...p, shut: open })),
     show: () => covers ? setOver(thread) : setChoice(p => ({ ...p, shut: false })),
@@ -142,6 +157,10 @@ export function Session({ place, thread, reader, other, live, outbox, send, pane
   // Beside the chat, Preview opens the panel over the choice to keep it shut, which stands for every other chat.
   const beside = panel.open || preview.open, sizes = preview.open ? panel.ofPreview : panel
   const shut = () => { preview.leave(); if (panel.open) panel.toggle() }
+  // Sliding away it keeps the tab it had; brought by a finger it shows the one it will open on.
+  const onPreview = useRef(false)
+  if (beside) onPreview.current = preview.open
+  else if (panel.dragged) onPreview.current = preview.there
   useGlide(cols, thread, beside ? preview.open ? 'preview' : panel.view : '')
   return <Cited.Provider value={cites}><OpenPreview.Provider value={preview.showFile}><div class={beside ? 'sess paneled' : 'sess'}>
     <SessionHeader key={ofSession} place={place} name={name} emoji={main ? MAIN_EMOJI : row?.s.emoji} title={row?.s.description ?? gone?.description ?? name} cur={row} kin={row ? kinOf(board!, row) : []}
@@ -160,11 +179,11 @@ export function Session({ place, thread, reader, other, live, outbox, send, pane
         </>}
         draft={draft} setDraft={setDraft} send={(text, files) => send(text, { asks: asks.length ? needs.flatMap(w => w.answers) : undefined, files })} retry={outbox.retry} dismiss={outbox.dismiss} />
       {beside && !panel.covers && <Divider width={sizes.width} setWidth={sizes.setWidth} chatMin={preview.open ? CHAT_BESIDE_PREVIEW_PX : undefined} close={shut} />}
-      {beside && <Panel key={ofSession} phone={panel.covers} thread={thread} name={name} mark={row?.mark}
+      {(beside || panel.drawn) && <Panel key={ofSession} box={panel.box} inert={!beside} phone={panel.covers} thread={thread} name={name} mark={row?.mark}
         view={panel.view}
         // Asks for the panel, as its own button does, so it stays open in the next chat too.
         setView={view => { preview.leave(); panel.setView(view); panel.show() }}
-        preview={hasPreview ? { on: preview.open, fresh: preview.fresh, pick: preview.show, body: <Preview key={thread} thread={thread} preview={preview} /> } : undefined}
+        preview={hasPreview ? { on: onPreview.current, fresh: preview.fresh, pick: preview.show, body: <Preview key={thread} thread={thread} preview={preview} /> } : undefined}
         board={data} kids={row ? board!.kidsOf(row) : []} open={open} handOff={command && (() => command('handoff'))} />}
     </div>
   </div></OpenPreview.Provider></Cited.Provider>

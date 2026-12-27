@@ -262,6 +262,8 @@ describeBrowser('the page in a browser: phone', (h) => {
         const short = document.createElement('div')
         short.style.cssText = 'overflow-y:auto;height:100px'
         short.innerHTML = '<div style="height:40px">short</div>'
+        // A leftward drag is the chat panel's swipe, which cancels moves of its own: kept from the app, the keyboard's still hears it.
+        short.addEventListener('touchstart', e => e.stopPropagation())
         host.append(short)
         const tall = document.createElement('div')
         tall.style.cssText = 'overflow-y:auto;height:100px'
@@ -271,7 +273,7 @@ describeBrowser('the page in a browser: phone', (h) => {
         ta.value = 'abc'; ta.selectionStart = 0; ta.selectionEnd = 3
         const res = [
           drag(short.firstChild, 101, [[50, 50], [50, 30]]),                        // non-scrollable down -> prevented
-          drag(short.firstChild, 102, [[65, 50], [65, 51], [50, 51], [50, 70]]),     // early wobble then horizontal lock (leftward so #1397 drawer swipe ignores it) -> stays allowed
+          drag(short.firstChild, 102, [[65, 50], [65, 51], [50, 51], [50, 70]]),     // early wobble then horizontal lock -> stays allowed
           drag(tall.firstChild, 103, [[50, 50], [50, 30]]),                          // scrollable down from top -> allowed
           drag(tall.firstChild, 104, [[50, 20], [50, 40], [50, 21], [51, 21]]),      // upward at top prevented, reversal down allowed, pure-X jitter keeps lastDir (-1)
           drag(ta, 106, [[50, 50], [50, 30]]),                                       // textarea selection -> allowed
@@ -420,10 +422,10 @@ describeBrowser('the page in a browser: phone', (h) => {
       // Left bezel stays with iOS Back; right outside it opens the drawer.
       await swipe([10, 300], [250, 310], 'stay')
       await swipe([24, 300], [250, 310], 'stay')
-      // Leftward swipe when closed must not take the gesture even mid-drag.
+      // A leftward swipe when closed is the chat panel's, never the sessions'; let go short, the panel goes back.
       const touches = (type: string, ...points: [number, number][]) => cdp('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
       await touches('touchStart', [200, 300])
-      await touches('touchMove', [40, 300])
+      await touches('touchMove', [150, 300])
       expect(await js(`[${shown}, document.querySelector('.side').style.transform]`)).toEqual([false, ''])
       await touches('touchEnd')
       await settled('stay')
@@ -538,6 +540,83 @@ describeBrowser('the page in a browser: phone', (h) => {
     }
     expect(thrown).toEqual([])
   }, 40_000)
+
+  // Guards: a phone's chat panel that a swipe does not bring or send away, that takes the sessions' swipe or iOS Back, takes a scroll from
+  // wide code, shows or takes taps while shut, or is left half way by a second finger, Escape, another chat or another width.
+  test('slides a chat\'s panel in from the right under a finger, and back', async () => {
+    const at = (width: number) => cdp('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false })
+    // Made in the page, and heard at once: what a move did is there to read on the next line. `on` is what the first finger landed on.
+    const touch = (type: string, ...x: number[]) => js(`(() => { const all = ${JSON.stringify(x)}.map((x, i) => new Touch({ identifier: i, target: window.on, clientX: x, clientY: 300 }));
+      window.on.dispatchEvent(new TouchEvent('${type}', { bubbles: true, cancelable: true, touches: all })) })()`)
+    const press = (selector: string) => js(`window.on = document.querySelector('${selector}'); 1`)
+    const swipe = async (selector: string, from: number, to: number) => { await press(selector); await touch('touchstart', from); await touch('touchmove', to); await touch('touchend') }
+    const state = () => js(`[!!document.querySelector('.paneled'), !!document.querySelector('.sessions-open'), document.querySelector('.work')?.style.transform ?? null]`)
+    const open = () => until(`!!document.querySelector('.paneled .work') && getComputedStyle(document.querySelector('.work')).transform === 'none'`)
+    const gone = () => until(`!document.querySelector('.paneled') && !document.querySelector('.work')`)
+    try {
+      await at(390)
+      await fresh('#/s/web-otter')
+      await until(`!!document.querySelector('.msgs') && !document.querySelector('.work')`)
+      // Under the finger it is drawn, over a chat still to be seen.
+      await press('.msgs')
+      await touch('touchstart', 300)
+      await touch('touchmove', 100)
+      expect(await js(`[document.querySelector('.work').style.transform, getComputedStyle(document.querySelector('.chat')).visibility]`)).toEqual(['translateX(190px)', 'visible'])
+      await touch('touchend')
+      await open()
+      expect(await state()).toEqual([true, false, ''])
+      // The bezel is iOS Back's.
+      await swipe('.work', 24, 300)
+      expect(await state()).toEqual([true, false, ''])
+      // Code scrolled sideways keeps the finger.
+      await js(`(() => { const w = document.createElement('div'); w.id = 'wide'; w.style.cssText = 'width:200px;overflow-x:auto;flex:none'; w.innerHTML = '<div style="width:900px;height:20px"></div>'; document.querySelector('.work').append(w); w.scrollLeft = 300 })()`)
+      await swipe('#wide > div', 100, 320)
+      expect(await state()).toEqual([true, false, ''])
+      await js(`document.querySelector('#wide').remove()`)
+      // Too short puts it back; far enough shuts it, and does not bring the sessions.
+      await swipe('.work', 100, 180)
+      expect(await state()).toEqual([true, false, ''])
+      await swipe('.work', 100, 320)
+      expect(await js(`document.querySelector('.work')?.inert`)).toBe(true)
+      await gone()
+      expect(await state()).toEqual([false, false, null])
+      await swipe('.msgs', 300, 250)
+      await gone()
+      await js(`(() => { const w = document.createElement('div'); w.id = 'wide'; w.style.cssText = 'width:200px;overflow-x:auto;flex:none'; w.innerHTML = '<div style="width:900px;height:20px"></div>'; document.querySelector('.msgs').append(w) })()`)
+      await swipe('#wide > div', 300, 80)
+      expect(await state()).toEqual([false, false, null])
+      // Scrolled to its end, the same code gives the finger up.
+      await js(`document.querySelector('#wide').scrollLeft = 900`)
+      await swipe('#wide > div', 300, 80)
+      await open()
+      await click('.ico.flip')
+      await gone()
+      await js(`document.querySelector('#wide').remove()`)
+      for (const [stop, back] of [
+        [() => touch('touchstart', 100, 200), async () => {}],
+        [() => h.press('Escape', 27), async () => {}],
+        [() => js(`location.hash = '#/s/web-pixel'`), () => js(`location.hash = '#/s/web-otter'`)],
+        [() => at(1100), () => at(390)],
+      ] as const) {
+        await until(`document.querySelector('.msgs')?.getAttribute('aria-label') === 'Messages with otter' && !document.querySelector('.work')`)
+        await press('.msgs')
+        await touch('touchstart', 300)
+        await touch('touchmove', 100)
+        await stop()
+        // A desk has its panel beside the chat: only where the finger left it must be gone.
+        await until(`!document.querySelector('.paneled .chat + .work[style*=transform]') && !document.querySelector('.work')?.style.transform`)
+        await touch('touchmove', 50)
+        await touch('touchend')
+        expect(await js(`[document.querySelector('.work')?.style.transform ?? '', !!document.querySelector('.sessions-open')]`)).toEqual(['', false])
+        await back()
+      }
+    } finally {
+      await js(`sessionStorage.clear()`)
+      await at(1100)
+      await cdp('Page.navigate', { url: 'about:blank' })
+    }
+    expect(thrown).toEqual([])
+  }, 20_000)
 
   // Guards: every button on a phone's chat dead until the app is restarted. iOS leaves the page scrolled once its keyboard is gone, and
   // judges taps by that. Chrome has no such keyboard, so the page is made tall and scrolled by hand.
