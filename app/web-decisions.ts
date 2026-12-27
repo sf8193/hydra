@@ -28,7 +28,7 @@ export async function decisionsFrom(entries: readonly ProgressEntry[], cards: En
   const rules = new Map<string, DecisionsResponse['rules'][number]>()
   /** The messages a card already shows, with more. */
   const carded = new Set<string>()
-  /** A tap ends no turn, so the next message would look like a second answer. */
+  /** A tap can leave the turn standing, so the next message would look like a second answer. */
   const taps: { thread: string; at: number }[] = []
   for (const d of cards) {
     if (d.event !== 'asked' && d.event !== 'acted') continue

@@ -153,8 +153,9 @@ export function Session({ place, thread, reader, other, live, outbox, send, pane
         live={!lost && live.fresh} interrupt={!lost && live.fresh && chat?.working && <Interrupt key={chat.working} thread={thread} session={chat.working} name={name} reread={() => live.reread(thread)} />}
         question={<>
           <div class="tapped"><Held thread={thread} outbox={outbox.all} undo={outbox.dismiss} chat /></div>
-          {(asks.length > 0 || data?.cards?.[thread]) && <Question key={asks.join('\n')} asks={asks} stuck={needs.some(w => w.mark === 'stuck')} later={!!board?.quietIn(thread)} fix={needs.filter(w => w.id === 'main').map(restart)[0]}>
-            {cards(asks)}
+          {(asks.length > 0 || data?.cards?.[thread]) && <Question key={asks.join('\n')} asks={asks} call={!!board?.callIn(thread)} stuck={needs.some(w => w.mark === 'stuck')} later={!!board?.quietIn(thread)} fix={needs.filter(w => w.id === 'main').map(restart)[0]}>
+            {/* Without the guests' names: a card knows its question as asked. */}
+            {cards(needs.flatMap(w => w.asks))}
           </Question>}
         </>}
         draft={draft} setDraft={setDraft} send={(text, files) => send(text, { asks: asks.length ? needs.flatMap(w => w.answers) : undefined, files })} retry={outbox.retry} dismiss={outbox.dismiss} />

@@ -66,6 +66,28 @@ describeBrowser('the page in a browser: phone', (h) => {
     }
   }, 20_000)
 
+  // Guards: a thing to do called a call, a card's question said again under the heading, and a "Show less" as wide as the screen.
+  test('calls a task an action and a card a call, says the question once, and keeps Show less small', async () => {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
+    const ask = (text: string, card = '') => make(`ask?id=pixel&text=${encodeURIComponent(text)}${card}`)
+    const task = 'Run `hydra --daemon web slack connect` on the box, then paste the token it prints into the thread here'
+    try {
+      await make('answered?id=pixel')
+      await ask(task)
+      await fresh('#/s/web-pixel')
+      await until(`!!document.querySelector('.pin.long .unfold')`)
+      expect(await js(`document.querySelector('.pin .eyebrow').textContent`)).toBe('Action needed')
+      await click('.pin .unfold')
+      expect(await js(`document.querySelector('.pin .unfold').offsetWidth < document.querySelector('.pin').clientWidth / 2`)).toBe(true)
+      await ask('Merge or hold?', '&card')
+      await until(`!!document.querySelector('.pin .card')`)
+      expect(await js(`[document.querySelector('.pin .eyebrow').textContent, document.querySelector('.pin').textContent.split('Merge or hold?').length - 1]`)).toEqual(['Needs your call', 1])
+    } finally {
+      await make('answered?id=pixel')
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    }
+  }, 20_000)
+
   // Guards: a phone's header saying "Idle", which says nothing there.
   test('shows no state in a phone\'s header for an idle session', async () => {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })

@@ -68,6 +68,8 @@ export function boardOf(res: BoardResponse) {
     starredFirst: (chats: readonly string[], folded: ReadonlySet<string>): Row[] =>
       hoist(res.board.sessions, new Set(chats.flatMap(t => ownerOf(t) ?? []))).flatMap(sessions => rows({ ...res.board, sessions }, folded, starting).map(quieted)),
     laterIn,
+    /** Whether the chat has a decision card or a merge to choose. */
+    callIn: (thread: string): boolean => !!res.cards?.[thread]?.length || !!res.merges?.some(m => m.thread === thread),
     /** Everything waiting in the chat is put off, so its block may read as quiet. */
     quietIn: (thread: string): boolean => {
       // A chat whose card is listed under another's line has no need of its own, and nothing put off.

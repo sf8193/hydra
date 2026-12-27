@@ -24,6 +24,8 @@ export type ActVia = ActRow['via']
 /** An item's act as sent and kept: one of ACTS' pairs. */
 export type Act = { verb: ActVerb; via: ActVia }
 
+/** The move a decision card is: a turn with this act is the card's own. */
+export const isCardAct = (a: Act): boolean => a.verb === 'decide' && a.via === 'card'
 export const ACT_VERBS: readonly ActVerb[] = [...new Set(ACTS.map(a => a.verb))]
 export const ACT_VIAS: readonly ActVia[] = [...new Set(ACTS.map(a => a.via))]
 /** The pairs as a session writes them, for the schema and a refusal: "send/slack, send/email, …". */

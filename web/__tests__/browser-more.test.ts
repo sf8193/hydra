@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: files, finder and layout', (h) => {
-  const { cdp, js, until, waitFor, settledRect, log, click, press, make, open, type, fresh, hide, panel, chat, clickIn, arrived, terminal } = h
+  const { cdp, js, until, waitFor, settledRect, log, click, press, make, open, type, fresh, hide, panel, chat, size, clickIn, arrived, terminal } = h
   // Guards: main's chat looking fine while it is down, with no way there to bring it back.
   test('says in main\'s chat and on Home that main is down, and restarts it from there', async () => {
     await fresh('#/s/web-main')
@@ -33,6 +33,12 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await click('.send .btn', 'Send')
     await until(`[...document.querySelectorAll('.m.mine .pic img')].at(-1)?.naturalWidth === 900`)
     await until(end)
+    // A wide picture narrower than its own width keeps its shape: no empty bands above and below it.
+    try {
+      await size(390, true)
+      expect(await js(`(i => [i.offsetWidth < 540, Math.abs(i.offsetHeight * 3 - i.offsetWidth) < 4])([...document.querySelectorAll('.m.mine .pic img')].at(-1))`)).toEqual([true, true])
+    } finally { await size(1100) }
+    await js(`${log}.scrollTop = ${log}.scrollHeight`)
     // The scroll that following it made can land once the message has grown.
     await js(`[...document.querySelectorAll('.m')].at(-1).style.paddingBottom = '80px'; ${log}.dispatchEvent(new Event('scroll'))`)
     await make('reply')

@@ -11,6 +11,8 @@ import { STATE_DIR, gateway } from '../../infra/config.js'
 import { safeSend } from '../../infra/util.js'
 import { gatewayProfile, utcClock } from '../../shared/gateways/index.js'
 import { registry } from '../../sessions/registry.js'
+import { on } from '../../infra/event-bus.js'
+import { openNeed } from '../../infra/home-status.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import type { HydraConfig } from '../../config/types.js'
 import type { ButtonClick } from '../../gateways/gateway.js'
@@ -453,4 +455,37 @@ test('a card opening or closing refreshes the published boards', async () => {
   const id = (readLog(dir).at(-1) as { id: string }).id
   voidDecision('s1', { id, reason: 'no longer needed' }, dir)
   expect(refresh).toHaveBeenCalledTimes(2)
+})
+
+// Regression: a tap closed the card but the `needs_you` line sent beside it stayed on the board until the session's turn ended.
+test('a tap on the last open card ends the asking session\'s turn of "you"; with a card left, it stands', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'decisions-'))
+  const open = { ...asked, expiresAt: '2099-01-01T00:00:00Z' }
+  writeFileSync(join(dir, DECISIONS_LOG), [open, { ...open, id: 'bbbbbbbbbb' }].map(e => JSON.stringify(e) + '\n').join(''))
+  const info = { sessionId: 's1', tmuxName: 'sloth', threadId: 't1', progress: { inFlight: '', next: 'Decide', needsYou: ['Decide where to start.'], holder: 'you', at: 1 } } as any
+  registry.set('s1', info)
+  registry.setThread('t1', 's1')
+  operatorConfig()
+  ;(gateway as any).isThreadId = () => true
+  spyOn(targets, 'toThread').mockImplementation(async () => ({ ok: true, status: 'delivered', sessionId: 's1', sessionName: 'sloth', threadId: 't1', revived: false }))
+  const answered: unknown[] = [], cleared: string[] = []
+  const offs = [on('session:operator-answered', e => { answered.push(e.message) }, 'test'), on('session:need-answered', e => { cleared.push(e.sessionId) }, 'test')]
+  const tap = (id: string, now = NOW) => decisionClick({ userId: '100', customId: `decision:${id}:a`, messageContent: 'card', edited: async () => false, respond: async () => {}, clearButtons: async () => {} } as unknown as ButtonClick, dir, now)
+  try {
+    await tap('0123456789')
+    expect([openNeed(info), cleared]).toEqual([true, []])
+    await tap('bbbbbbbbbb')
+    // No message id on the answered turn: the Decisions page lists the tap from its card, never a second time from the progress log.
+    expect([openNeed(info), cleared, answered]).toEqual([false, ['s1'], [undefined]])
+    // Regression: the tap also ended a merge ask it did not answer, and took its Merge button with it.
+    appendFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify({ ...open, id: 'cccccccccc' }) + '\n')
+    info.progress = { ...info.progress, at: NOW + 1, act: { verb: 'merge', via: 'pr' } }
+    await tap('cccccccccc', NOW + 2)
+    expect([openDecisions(readLog(dir), NOW + 2), openNeed(info)]).toEqual([[], true])
+    // The act of the session's own next step is no reason to keep the card's line.
+    appendFileSync(join(dir, DECISIONS_LOG), '\n' + JSON.stringify({ ...open, id: 'dddddddddd' }) + '\n')
+    info.progress = { ...info.progress, holder: 'me', act: { verb: 'run', via: 'task' } }
+    await tap('dddddddddd', NOW + 3)
+    expect(openNeed(info)).toBe(false)
+  } finally { for (const off of offs) off() }
 })
