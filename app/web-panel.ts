@@ -157,7 +157,7 @@ function terminalsOf(thread: string): TerminalRef[] | undefined {
  * A terminal as it is now: `session`'s, or else the chat's own, or a guest's while the chat has none of its own. `unread` when its pane cannot
  * be read; undefined when it does not run.
  */
-export async function screenOf(thread: string, session?: string): Promise<ScreenResponse | { unread: string } | undefined> {
+export async function screenOf(thread: string, session?: string): Promise<ScreenResponse | { unread: string; terminals?: TerminalRef[] } | undefined> {
   const at = running(thread, session) ?? (session === undefined ? running(thread, guestsOf(thread)[0]?.sessionId) : undefined)
   if (!at) return undefined
   if (at.id === undefined) return { unread: NO_MAIN_TIME }
@@ -167,8 +167,7 @@ export async function screenOf(thread: string, session?: string): Promise<Screen
     // Not the engine's surface(): that one may start a terminal, and this is read once a second.
     return { text: await at.host.screen(at.pane, { ansi: true }), session: at.id, terminals }
   } catch (err) {
-    const unread = `the terminal could not be read: ${err instanceof Error ? err.message : err}`
-    // Answered all the same where there is a guest to choose: a refusal carries no list.
-    return terminals ? { text: '', session: at.id, terminals, unreadable: unread } : { unread }
+    // With the list, so a guest can still be chosen.
+    return { unread: `the terminal could not be read: ${err instanceof Error ? err.message : err}`, terminals }
   }
 }

@@ -2,8 +2,8 @@
 
 /** Hydra answered that it will not. Any other failure says nothing about whether it did. */
 export class Refused extends Error {
-  /** `off`: it will not have this device at all. */
-  constructor(message: string, readonly status: number, readonly off = false) { super(message) }
+  /** `off`: it will not have this device at all. `body`: the whole answer, where a refusal says more than why. */
+  constructor(message: string, readonly status: number, readonly off = false, readonly body?: Record<string, unknown>) { super(message) }
 }
 
 /** The request never got an answer: no signal, or hydra is not up. */
@@ -26,7 +26,7 @@ export async function request<T>(url: Url, body?: object, signal?: AbortSignal):
   const out = await res.json().catch(() => undefined)
   // A body past the limit is turned away before anything reads it, so it has no words of its own.
   if (res.status === 413) throw new Refused('it is too long', res.status)
-  if (!res.ok && out?.error) throw new Refused(out.error, res.status, !!out.off)
+  if (!res.ok && out?.error) throw new Refused(out.error, res.status, !!out.off, out)
   // What stands in front of a hydra that is down answers for it, in no words of hydra's.
   if (res.status >= 502 && res.status <= 504) throw new Unreachable(res.status)
   if (!res.ok || out === undefined) throw new Error(`hydra answered ${res.status}`)

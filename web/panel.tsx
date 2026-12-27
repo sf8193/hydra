@@ -6,7 +6,7 @@ import { parsePrUrl } from '../shared/pr-url.js'
 import type { KeyName, KeysRequest, PanelResponse, ScreenResponse, TerminalRef } from '../shared/web-api.js'
 import { since } from './age.js'
 import { ansiRuns } from './ansi.js'
-import { noSession, request, type Url } from './call.js'
+import { noSession, Refused, request, type Url } from './call.js'
 import { AT_END_PX } from './chat.js'
 import { Copy } from './copy.js'
 import { chatPath, useHydra } from './hydra.js'
@@ -172,18 +172,22 @@ function Terminal({ screenAt, keysAt, name, phone }: { screenAt: Url; keysAt: Ur
       // Not AbortSignal.any: an iPhone before iOS 17.4 has none.
       const ctl = asked = new AbortController()
       const late = setTimeout(() => ctl.abort(), SCREEN_TIMEOUT_MS)
+      /** Takes the chat's terminals from an answer; true when it opens on a held guest in place of the one answered (`shown`). */
+      const listed = (list: TerminalRef[], shown?: string): boolean => {
+        setTerminals(list)
+        // A choice made among one run's guests does not carry to the next run's.
+        if (!list.some(t => t.role === 'guest')) chosen.delete(screenAt)
+        const held = opening.current && !list.some(t => t.role === 'owner' && t.blocked) ? list.find(t => t.blocked) : undefined
+        opening.current = false
+        if (!held || held.id === shown) return false
+        show(held.id)
+        return true
+      }
       request<ScreenResponse>(pick ? `${screenAt}?session=${encodeURIComponent(pick)}` as Url : screenAt, undefined, ctl.signal)
         .then(
           res => {
             if (closed) return
-            const list = res.terminals ?? []
-            setTerminals(list)
-            // A choice made among one run's guests does not carry to the next run's.
-            if (!list.some(t => t.role === 'guest')) chosen.delete(screenAt)
-            const held = opening.current && !list.some(t => t.role === 'owner' && t.blocked) ? list.find(t => t.blocked) : undefined
-            opening.current = false
-            if (held && held.id !== res.session) return show(held.id)
-            if (res.unreadable) return setProblem(`Not updating: ${res.unreadable}`)
+            if (listed(res.terminals ?? [], res.session)) return
             setScreen(res); setProblem(undefined)
           },
           // A session handed off has none for a moment, so it is asked for still. Any other failure keeps the last screen.
@@ -192,6 +196,8 @@ function Terminal({ screenAt, keysAt, name, phone }: { screenAt: Url; keysAt: Ur
             // A guest that ended gives way to the chat's own session.
             if (noSession(err) && pick) { chosen.delete(screenAt); return show('') }
             if (noSession(err)) { setScreen(undefined); setTerminals([]); setFocused(false); atEnd.current = true }
+            // A terminal that cannot be read still says which others there are.
+            if (err instanceof Refused && err.status === 503 && listed(err.body?.terminals as TerminalRef[] | undefined ?? [])) return
             setProblem(noSession(err) ? GONE : `Not updating: ${err.message}`)
           })
         .finally(() => {

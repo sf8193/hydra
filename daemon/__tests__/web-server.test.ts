@@ -707,7 +707,8 @@ test('shows and types into a chat\'s own terminals only', async () => {
     expect(interact.mock.calls.map(c => c[0].tmuxName)).toEqual(['t-critic'])
     // A screen that cannot be read still leaves the others to choose.
     screen.mockImplementationOnce(async () => { throw new Error('tmux is busy') })
-    expect(await (await read()).json()).toMatchObject({ text: '', unreadable: 'the terminal could not be read: tmux is busy', terminals: [{ id: 't-owner' }, { id: 't-critic' }] })
+    const unread = await read()
+    expect([unread.status, await unread.json()]).toMatchObject([503, { error: 'the terminal could not be read: tmux is busy', terminals: [{ id: 't-owner' }, { id: 't-critic' }] }])
     // With the chat's own gone, its guest is still shown; with no guest either, nothing is.
     registry.delete('t-owner')
     expect(await (await read()).json()).toMatchObject({ session: 't-critic', terminals: [{ id: 't-critic' }] })

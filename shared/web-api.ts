@@ -131,12 +131,12 @@ export type PanelResponse = {
   /** What the running session said comes next, and whose turn that is; no holder once the operator has answered it. */
   next?: { text: string; holder?: OverviewHolder }
 }
-/** GET /api/chats/:thread/screen: the terminal as it is now, ANSI colour codes included. 404 { error } with no running session, 503 { error } when its terminal cannot be read. */
+/** GET /api/chats/:thread/screen: the terminal as it is now, ANSI colour codes included. 404 { error } with no running session, 503 { error, terminals? } when its terminal cannot be read. */
 /**
  * `session`: the one whose terminal this is: the chat's own (a guest's while the chat has none), or with `?session=` that of one in `terminals`; 404 once it has ended.
  * `terminals`: the chat's own session and its guests, such as a review's critic; absent with no guest, and from a hydra on an older build.
  */
-export type ScreenResponse = { text: string; session: string; terminals?: TerminalRef[]; /** Why `text` is empty: with `terminals`, this is said here and not by a 503. */ unreadable?: string }
+export type ScreenResponse = { text: string; session: string; terminals?: TerminalRef[] }
 /** `blocked`: a dialog or a permission prompt holds it. */
 export type TerminalRef = { id: string; name: string; emoji: string; role: 'owner' | 'guest'; blocked?: true }
 /** POST /api/chats/:thread/keys: text typed as is, or one named key, into the session whose screen the page showed. 200 {} or 409 { error }. */

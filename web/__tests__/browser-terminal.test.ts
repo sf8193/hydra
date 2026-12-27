@@ -156,7 +156,8 @@ describeBrowser('the page in a browser: terminal and keys', (h) => {
 
   // Guards: a critic held at a prompt with no way to reach it, keys going to a session other than the one shown, and a panel stuck on a gone one.
   test('opens on a held guest, types into the one shown, and drops back when it ends', async () => {
-    await make('critic?thread=web-otter&held')
+    // Its own screen failing does not hide the critic.
+    await make('critic?thread=web-otter&held&unread')
     const reopen = async () => { await click('.ptabs button', 'Summary'); await click('.ptabs button', 'Terminal') }
     const shows = (words: string) => until(`${term}?.textContent.includes(${JSON.stringify(words)})`)
     const typedTo = async (session: string) => {
@@ -169,6 +170,7 @@ describeBrowser('the page in a browser: terminal and keys', (h) => {
     await terminal('otter')
     await reopen()
     await shows('Do you want to proceed?')
+    await make('critic?thread=web-otter&held')
     await typedTo('g-web-otter')
     await click('.terms button', 'otter')
     await shows('web-otter')
