@@ -34,6 +34,7 @@ export function watchKeyboard(): void {
   const root = document.documentElement, tallest: Record<number, number> = {}
   const active = new Map<number, { ctrl: AbortController; x: number; y: number; lastY: number; lastDir?: 1 | -1; axis?: 'x' | 'y' }>()
   let holdTimer: ReturnType<typeof setTimeout> | undefined
+  let caretTimer: ReturnType<typeof setTimeout> | undefined
   let following = false
   const isTyping = () => isField(document.activeElement)
   const sessionEl = () => document.querySelector('.app.insession')
@@ -42,10 +43,11 @@ export function watchKeyboard(): void {
   const clearHold = () => {
     if (holdTimer !== undefined) { clearTimeout(holdTimer); holdTimer = undefined }
   }
-  const clearTouches = () => {
+  const clearPending = () => {
     for (const t of active.values()) t.ctrl.abort()
     active.clear()
     clearHold()
+    clearTimeout(caretTimer)
   }
   const resetActive = (touches: TouchList) => {
     for (const t of touches) {
@@ -56,12 +58,11 @@ export function watchKeyboard(): void {
   // iOS can leave its caret where the field was before the keyboard moved it. Moving the field a pixel, painted once and taken back, has
   // the caret drawn again without touching the words or the selection, and without changing what fit() measures.
   const onIos = ios()
-  let caretTimer: ReturnType<typeof setTimeout> | undefined
   let laid = ''
   const repaintCaret = () => {
-    // Asked as it fires: the field may have been left since.
     const el = document.activeElement
-    if (!isField(el)) return
+    // A file picker is a field too, placed over its button: moving it would take it out of place.
+    if (!isField(el) || el.type === 'file') return
     el.style.position = 'relative'
     el.style.top = '1px'
     // Two frames: the first one's callbacks run before anything is painted.
@@ -76,7 +77,7 @@ export function watchKeyboard(): void {
     }
     if (!inSession()) {
       following = false
-      clearTouches()
+      clearPending()
       root.style.setProperty('--_top', '0px')
       root.removeAttribute('data-keyboard')
       return
@@ -163,10 +164,10 @@ export function watchKeyboard(): void {
   addEventListener('hashchange', changed)
   addEventListener('touchstart', onTouchStart, { passive: true, capture: true })
   if (onIos) addEventListener('touchmove', onTouchMove, { passive: false, capture: true })
-  addEventListener('pagehide', clearTouches)
+  addEventListener('pagehide', clearPending)
   addEventListener('pageshow', changed)
-  document.addEventListener('visibilitychange', () => { if (document.hidden) clearTouches(); else changed() })
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clearPending(); else changed() })
   // iOS says nothing more after the field is left, and settles a little later.
-  addEventListener('focusout', () => { setTimeout(changed, 50); setTimeout(changed, 400) })
+  addEventListener('focusout', () => { clearTimeout(caretTimer); setTimeout(changed, 50); setTimeout(changed, 400) })
   set()
 }

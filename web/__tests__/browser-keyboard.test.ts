@@ -155,8 +155,8 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
   // fires for every step of the keyboard's way or after the box is left, or reaches a browser that has no such fault.
   test('an iPhone has the caret drawn again, once, after the keyboard has settled', async () => {
     // Every offset the box is given from here on, and whether it was painted before being taken back.
-    const watch = () => js(`(() => { const el = ${box}; window.__moves = []; let frames = 0; const tick = () => { frames++; requestAnimationFrame(tick) }; tick()
-      let kicked; new MutationObserver(() => { const p = el.style.top; if (p !== (window.__moves.at(-1)?.[0] ?? '')) { window.__moves.push([p, p ? 0 : frames - kicked]); kicked = frames } }).observe(el, { attributeFilter: ['style'] }) })()`)
+    const watch = () => js(`(() => { const el = ${box}; window.__moves = []; window.__watch?.disconnect(); let frames = 0; const tick = () => { frames++; requestAnimationFrame(tick) }; tick()
+      let kicked; (window.__watch = new MutationObserver(() => { const p = el.style.position + el.style.top; if (p !== (window.__moves.at(-1)?.[0] ?? '')) { window.__moves.push([p, p ? 0 : frames - kicked]); kicked = frames } })).observe(el, { attributeFilter: ['style'] }) })()`)
     const moves = () => js(`window.__moves`)
     const later = () => Bun.sleep(600)
     const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', {
@@ -172,16 +172,18 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       for (const height of [470, 450, 420]) { await screen(height); await frames() }
       await later()
       const seen = await moves()
-      expect(seen.map((p: [string, number]) => p[0])).toEqual(['1px', ''])
+      expect(seen.map((p: [string, number]) => p[0])).toEqual(['relative1px', ''])
       expect(seen[1][1]).toBeGreaterThanOrEqual(2)
       expect(await js(`[${typing}, ${box}.value, ${box}.selectionStart, ${box}.selectionEnd]`)).toEqual([true, words, 2, 6])
-      // Left before it settles.
-      await watch()
-      await screen(440)
-      await frames()
-      await js(`${box}.blur()`)
-      await later()
-      expect(await moves()).toEqual([])
+      // Before it settles: the box left and taken up again, or the app put away. Nothing is drawn for a keyboard step that is past.
+      for (const [height, then] of [[440, `${box}.blur(); ${box}.focus()`], [425, `dispatchEvent(new Event('pagehide'))`]] as const) {
+        await watch()
+        await screen(height)
+        await frames()
+        await js(then)
+        await later()
+        expect(await moves()).toEqual([])
+      }
     } finally {
       await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
       await desk()
