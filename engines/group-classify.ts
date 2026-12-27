@@ -15,7 +15,6 @@ import { claudeSignIn, signInEnv } from '../infra/claude-signin.js'
 import { CLAUDE_CONFIG } from '../infra/config.js'
 
 const TOPIC_CHARS = 500
-const KILL_GRACE_MS = 3_000
 /** A reply past this is no group id: what follows is dropped. */
 const OUTPUT_CHARS = 4_000
 
@@ -79,6 +78,7 @@ const SPECS: Record<EngineName, SpecBuilder> = {
 export const groupClassifyProcess = {
   spawn: (spec: ClassifySpec, cwd: string) => spawn(spec.bin, spec.args, { cwd, env: spec.env, stdio: ['ignore', 'pipe', 'pipe'], detached: true }),
   timeoutMs: 15_000,
+  killGraceMs: 3_000,
 }
 
 /** The CLI's reply, or undefined (logged) when it gave none. */
@@ -95,19 +95,26 @@ export async function runSpec(engine: EngineName, prompt: string): Promise<strin
       child.stdout?.setEncoding('utf8'); child.stderr?.setEncoding('utf8')
       child.stdout?.on('data', (d: string) => { if (out.length < OUTPUT_CHARS) out += d })
       child.stderr?.on('data', (d: string) => { if (err.length < OUTPUT_CHARS) err += d })
-      // A timeout settles on 'close', so the folder is removed only once the run is gone.
+      // A timeout settles on 'close', so the folder is removed only once the run is gone; after SIGKILL it settles without one.
       let late: ReturnType<typeof setTimeout> | undefined
+      const timedOut = () => reject(new Error(`no answer within ${groupClassifyProcess.timeoutMs}ms`))
       const timer = setTimeout(() => {
         killFork(child, 'SIGTERM')
-        late = setTimeout(() => killFork(child, 'SIGKILL'), KILL_GRACE_MS)
+        late = setTimeout(() => {
+          late = undefined   // a later 'close' signals nothing: the group's id may be another's by then
+          killFork(child, 'SIGKILL')
+          // A process that left the group can hold the pipes open for good.
+          child.stdout?.destroy(); child.stderr?.destroy()
+          timedOut()
+        }, groupClassifyProcess.killGraceMs)
       }, groupClassifyProcess.timeoutMs)
-      child.on('error', e => { clearTimeout(timer); reject(e) })
+      child.on('error', e => { clearTimeout(timer); clearTimeout(late); reject(e) })
       child.on('close', (code, signal) => {
         clearTimeout(timer)
         if (late) {
           clearTimeout(late)
           killFork(child, 'SIGKILL')   // what is left of the group
-          reject(new Error(`no answer within ${groupClassifyProcess.timeoutMs}ms`))
+          timedOut()
         } else if (code === 0) resolve(out)
         else reject(new Error(`exited ${code ?? signal}: ${err.trim().slice(0, 400)}`))
       })

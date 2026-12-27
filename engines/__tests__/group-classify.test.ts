@@ -12,13 +12,13 @@ let spec: ClassifySpec | undefined
 let dir = ''
 let dirAtExit = false
 /** Records what would have run, and answers in its place: prints `out` and exits `code`, or never does (null). */
-function stub(out: string, code: number | null = 0) {
+function stub(out: string, code: number | null = 0, diesOnKill = true) {
   groupClassifyProcess.spawn = (s, cwd) => {
     spec = s; dir = cwd
     const child = Object.assign(new EventEmitter(), {
       stdout: new PassThrough(), stderr: new PassThrough(),
       kill: (sig: NodeJS.Signals) => {
-        if (sig === 'SIGTERM') setImmediate(() => { dirAtExit = existsSync(cwd); child.emit('close', null, sig) })
+        if (sig === 'SIGTERM' && diesOnKill) setImmediate(() => { dirAtExit = existsSync(cwd); child.emit('close', null, sig) })
         return true
       },
     })
@@ -101,7 +101,10 @@ test('a non-zero exit and a timeout give no guess and clean up', async () => {
     expect(await runSpec('codex', 'p')).toBeUndefined()
     expect(dirAtExit).toBe(true)
     expect(existsSync(dir)).toBe(false)
-    expect(log).toHaveBeenCalledTimes(2)
+    stub('', null, false); groupClassifyProcess.killGraceMs = 20   // never closes
+    expect(await runSpec('codex', 'p')).toBeUndefined()
+    expect(existsSync(dir)).toBe(false)
+    expect(log).toHaveBeenCalledTimes(3)
   } finally { log.mockRestore() }
 })
 
