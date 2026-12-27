@@ -15,8 +15,8 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
   let browser: Bun.Subprocess<'ignore', 'ignore', 'pipe'>
   let socket: WebSocket
   let calls = 0
-  const waiting = new Map<number, (result: any) => void>()
-  const cdp = (method: string, params: object = {}) => new Promise<any>(done => { waiting.set(++calls, done); socket.send(JSON.stringify({ id: calls, method, params })) })
+  const waiting = new Map<number, { done: (result: any) => void; fail: (err: Error) => void }>()
+  const cdp = (method: string, params: object = {}) => new Promise<any>((done, fail) => { waiting.set(++calls, { done, fail }); socket.send(JSON.stringify({ id: calls, method, params })) })
   const js = async (expression: string) => (await cdp('Runtime.evaluate', { expression, returnByValue: true })).result?.value
   const until = async (expression: string) => {
     for (let waited = 0; waited < 12_000; waited += 15) { if (await js(expression)) return; await Bun.sleep(15) }
@@ -24,8 +24,9 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
   }
   const button = (text: string) => `[...document.querySelectorAll('button')].find(b => b.textContent.includes('${text}'))`
   const ask = async () => {
-    // Navigate away first so the previous test's page (and its useStored effect) stops before clearing localStorage and acts.
+    // Navigate to about:blank and wait until it commits so the previous page (and its pagehide / useStored effects) is gone before clearing storage and acts.
     await cdp('Page.navigate', { url: 'about:blank' })
+    await until(`location.href === 'about:blank'`)
     await cdp('Storage.clearDataForOrigin', { origin: new URL(fake.url).origin, storageTypes: 'local_storage' })
     fake.acts.length = 0
     await fetch(`${fake.url}/_fake/card?thread=web-otter`, { method: 'POST' })
@@ -41,7 +42,14 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     const pages = await (await fetch(`http://127.0.0.1:${/127\.0\.0\.1:(\d+)/.exec(said)![1]}/json/list`)).json() as { type: string; webSocketDebuggerUrl: string }[]
     socket = new WebSocket(pages.find(p => p.type === 'page')!.webSocketDebuggerUrl)
     await new Promise(done => { socket.onopen = done })
-    socket.onmessage = ({ data }) => { const m = JSON.parse(data as string); waiting.get(m.id)?.(m.result) }
+    socket.onmessage = ({ data }) => {
+      const m = JSON.parse(data as string)
+      const w = waiting.get(m.id)
+      if (!w) return
+      waiting.delete(m.id)
+      if (m.error) w.fail(new Error(m.error.message ?? JSON.stringify(m.error)))
+      else w.done(m.result)
+    }
     // Hold the page's 3 s Undo timers and 5 s waiting-retry intervals instead of racing real time; clearTimeout cancels them and __flushHeld / __fireRetry invoke the page's own callbacks.
     await cdp('Page.enable')
     await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
@@ -101,8 +109,9 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     for (let i = 0; i < 200 && fake.acts.length < 1; i++) await Bun.sleep(15)
     await js(`window.__fireRetry()`)
     for (let i = 0; i < 200 && fake.acts.length < 2; i++) await Bun.sleep(15)
-    expect(fake.acts[0]?.split(' ')[1]).toBe('a')
-    expect(fake.acts, `outbox=${await js(`localStorage.getItem('hydra.outbox')`)} hidden=${await js(`document.hidden`)}`).toEqual([fake.acts[0]!, fake.acts[0]!])
+    const why = `acts=${JSON.stringify(fake.acts)} outbox=${await js(`localStorage.getItem('hydra.outbox')`)} hidden=${await js(`document.hidden`)}`
+    expect(fake.acts, why).toEqual([fake.acts[0]!, fake.acts[0]!])
+    expect(fake.acts[0]?.split(' ')[1], why).toBe('a')
   })
   // Guards against a letter typed in the message box, or a second press, answering a question.
   test('a letter answers the card on screen, never while typing', async () => {
