@@ -4,7 +4,7 @@
  */
 
 import type { Phase } from './phases.js'; import { boardHoldsForItem, type BoardHold } from './holds.js'
-import type { Act } from './acts.js'
+import { isCardAct, type Act } from './acts.js'
 import type { BoardWho } from './home-who.js'
 import { cutAtWord } from './text.js'
 import type { HolderGroup, HomeModule, ItemField, LineModule } from './home-layout.js'
@@ -134,7 +134,7 @@ export function waitStatusText(waitUntil: number | undefined, wokenAt: number | 
   return `⏰ checks again ${waitClock(waitUntil, now, timeZone)}${wokenAt !== undefined ? ` · woken ${waitClock(wokenAt, now, timeZone)}` : ''}`
 }
 /** A decision card waiting on the operator (infra/decision-log.ts openDecisions): its id, its question, and when it was asked, ms. */
-export type BoardDecision = { id: string; question: string; since: number; /** The card's message, where its buttons are: the act that answers it. */ url?: string; /** The matter it belongs to (decision-log `case`): when an item held by "you" has this as its key, the item is the line and the card folds into it (onYouOf). */ case?: string }
+export type BoardDecision = { id: string; /** A guest asked it: a host's row holds its guests' cards too. */ guest?: true; question: string; since: number; /** The card's message, where its buttons are: the act that answers it. */ url?: string; /** The matter it belongs to (decision-log `case`): when an item held by "you" has this as its key, the item is the line and the card folds into it (onYouOf). */ case?: string }
 /** The most lines the board-wide On you lists. */
 export const ON_YOU_LINES = 10
 /** Whether a gateway has room to draw a group with these `needs` listed and `more` counted past them, `pastDay` of those past a day. */
@@ -303,7 +303,8 @@ export function needsOf(r: OnYouRow, now?: number): Omit<BoardNeed, 'session'>[]
     if (i.derived) return { text: i.move, ...(i.decision ? { decision: i.decision } : ownPhase), ...(i.case ? { case: i.case } : {}), ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}), since: i.since ?? i.seen }
     return keyedNeed(r, i, now)
   })
-  const turn = holderNeed(r.progress)
+  // A turn that says "decide by card" beside an open card is that card, said twice.
+  const turn = r.progress?.act && isCardAct(r.progress.act) && r.decisions?.some(d => !d.guest) ? undefined : holderNeed(r.progress)
   const turnWait = turn ? waitStatusText(r.progress!.waitUntil, r.progress!.wokenAt, now) : undefined
   const unkeyed = (r.ownHolds ?? []).filter(h => !h.key)
   const asked: Omit<BoardNeed, 'session'>[] = turn ? [{ text: turn, ...ownPhase, ...(r.progress!.act ? { act: r.progress!.act } : {}), ...(turnWait ? { waitLine: turnWait } : {}), ...(r.progress!.meanwhile ? { meanwhile: r.progress!.meanwhile } : {}), ...(unkeyed.length ? { holds: unkeyed } : {}), moveUrl: r.progress!.nextUrl ?? r.progress!.askUrls?.[lineAskKey(turn)] ?? r.url, since: r.progress!.needsSeen?.[turn.toLowerCase()] ?? r.progress!.at }] : []

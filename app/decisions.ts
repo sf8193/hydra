@@ -19,11 +19,13 @@ import type { ButtonClick, ButtonDef } from '../gateways/gateway.js'
 import { deliverAllHeld, notTold, tellThread } from './decision-notices.js'
 import { toThread } from './targets.js'
 import { on } from '../infra/event-bus.js'
+import { cardsOf, decisionsByThread, markOperatorWrote } from '../infra/home-status.js'
 import { refreshDashboard } from './dashboard.js'
 import { KINDS, LETTERS, NONE, appendLog, answerOf, closedLine, decisionOf, expiredBy, isAnswer, openDecisions, readLog, isLesson, offersWhy, whyOf, whyCloseOf, whyOffer, whyRow, WHYS, WHY_LABELS, type Acted, type Answer, type Asked, type Closed, type Decision, type Entry, type Kind, type Letter, type Lesson, type Override, type TapAnswer, type WhyKind } from '../infra/decision-log.js'
 import { OUTCOME_ROOM, parseDuration } from '../shared/constants.js'
 import { clean } from '../shared/untrusted-text.js'
 import type { ParsedToolCall, ToolArgsMap } from '../shared/tool-args.js'
+import { isCardAct } from '../shared/acts.js'
 import { gatewayProfile, utcClock } from '../shared/gateways/index.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { deliberateEnd } from './lifecycle/kill.js'
@@ -629,6 +631,19 @@ async function whyClick(click: ButtonClick, stateDir: string, now: number): Prom
   return true
 }
 
+/** A tap that leaves the asking session no open card answers it as a typed message does: the `needs_you` it sent beside the card goes now,
+ *  not at its turn's end. A turn of "you" whose act is another move (a merge, a task) is not the card's, and stands. No message id goes with it,
+ *  so the progress log's answered line is not listed as a second Decisions answer. */
+function markAskerAnswered(asked: Asked, stateDir: string, now: number): void {
+  const cards = decisionsByThread(readLog(stateDir), now)
+  for (const s of registry.values()) {
+    const act = s.progress?.holder === 'you' ? s.progress.act : undefined
+    if (s.tmuxName !== asked.session || s.threadId !== asked.thread || cardsOf(cards, s).length || (act && !isCardAct(act))) continue
+    markOperatorWrote(s, now)
+    registry.debouncedPersist()
+  }
+}
+
 export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, now = nowMs()): Promise<void> {
   try {
     if (await whyClick(click, stateDir, now)) return
@@ -667,6 +682,7 @@ export async function decisionClick(click: ButtonClick, stateDir = STATE_DIR, no
     // The notice is held at once (tellThread writes it before its first await), so a restart during the card edit loses nothing; the card
     // is then awaited first: the platform gives a click's update a few seconds, and telling the session can take longer. A miss keeps a why row.
     const told = tellThread(d.asked.thread, `The operator chose (${d.choice}) on decision ${d.asked.id} ("${d.asked.question}") at ${at}: ${option}${tokenNote(d.asked)}`, stateDir)
+    markAskerAnswered(d.asked, stateDir, now)
     const card = closedWithRow(d.asked, line)
     await (card.buttons ? click.respond(card.text, card.buttons, { card: true }) : click.clearButtons(card.text, { card: true }))
       .catch(e => process.stderr.write(`daemon: decision ${d.asked.id}: card not updated: ${(e as Error).message}\n`))

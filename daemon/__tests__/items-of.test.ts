@@ -80,3 +80,14 @@ test('holder "you" with an empty needs_you is one need, the next step, linked to
 test('a declared turn with no next draws the row as before, not the work in flight as the holder\'s turn', () => {
   expect(of(progress({ needsYou: [], next: '', holder: 'you' })).self).toEqual({ key: 'worker-b', move: 'porting the parser', holder: 'me', seen: NOW, derived: true })
 })
+
+// Regression: a turn of "decide by card" was listed as a second line beside the card it names. A turn of any other act stays.
+test('a turn that says decide by card is not listed beside the open card', () => {
+  const row = { sessionId: 's', name: 'worker-b', url: 'u', openLines: true, decisions: [{ id: 'c1', question: 'Merge or hold?', since: NOW }] }
+  const turn = (verb: string, via: string) => needsOf({ ...row, progress: progress({ needsYou: [], holder: 'you', next: 'Decide on the PR', act: { verb, via } }) }).map(n => n.text)
+  expect(turn('decide', 'card')).toEqual(['Merge or hold?'])
+  expect(turn('run', 'task')).toEqual(['Merge or hold?', 'Decide on the PR'])
+  // A guest's card in the host's thread is not the host's turn.
+  const guests = { ...row, decisions: [{ ...row.decisions[0]!, guest: true as const }], progress: progress({ needsYou: [], holder: 'you', next: 'Decide on the PR', act: { verb: 'decide', via: 'card' } }) }
+  expect(needsOf(guests).map(n => n.text)).toEqual(['Merge or hold?', 'Decide on the PR'])
+})
