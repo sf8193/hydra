@@ -7,3 +7,6 @@ export const COPIES = /^hydra(@.*)?\.off\./
 
 /** A screen of another hydra, by the name the page calls it. */
 export const hashOf = (name: string | undefined, path: string): string => `#${name ? `/at/${encodeURIComponent(name)}` : ''}${path}`
+
+/** The screen that shows a chat. */
+export const chatScreen = (thread: string) => `/s/${encodeURIComponent(thread)}`

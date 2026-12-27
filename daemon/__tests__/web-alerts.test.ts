@@ -292,3 +292,59 @@ test('a question put off when the phone joins is alerted when it comes back, wit
     rmSync(dir, { recursive: true })
   } finally { jest.useRealTimers() }
 })
+
+// Guards: a plain reminder sounding as urgent as a decision, or a card, merge or stuck session losing its urgency.
+test('a plain reminder is a low-urgency alert that opens its chat; a card, a merge and a stuck session stay urgent', () => {
+  const act = { verb: 'review', via: 'pr' } as const
+  const w: Waiting = { ...waits('PR #1', 'look'), lines: [{ text: 'PR #1', since: 0, act }] }
+  const alert = (of: Waiting, call: boolean, thread?: string) => {
+    const { keys, id, ...said } = decide([of], decide([of], {}, 0).told, 10_000, undefined, () => ({ thread, call })).send[0]!
+    return said
+  }
+  expect(alert(w, false, 'web/1')).toEqual({ title: 'acorn · Reminder', body: 'Review PR: PR #1 · look', urgency: 'low', screen: '/s/web%2F1' })
+  expect(alert(w, false)).toMatchObject({ urgency: 'low', screen: '/turn' })
+  const urgent = { title: 'acorn', body: 'PR #1 · look', urgency: 'high' as const, screen: '/turn' }
+  expect(alert(w, true, 'web/1')).toEqual(urgent)
+  expect(alert({ ...w, mark: 'stuck' }, false, 'web/1')).toEqual(urgent)
+  // Another chat's card filed under this session's item: its own chat has none.
+  expect(alert({ ...w, lines: [{ text: 'PR #1', since: 0, act, cards: ['d1'] }] }, false, 'web/1')).toEqual(urgent)
+  // A filed card already told does not make the next reminder urgent.
+  const filed = { ...w, asks: ['PR #1'], lines: [{ text: 'PR #1', since: 0, act, cards: ['d1'] }, { text: 'look', since: 0 }] }
+  const told = decide([filed], decide([filed], {}, 0).told, 10_000).told
+  for (const seen of Object.values(told)) seen.told = true
+  const both = { ...filed, asks: ['PR #1', 'look'] }
+  expect(decide([both], decide([both], told, 20_000).told, 30_000).send).toMatchObject([{ body: 'look', urgency: 'low' }])
+  // Worded alike, each keeps its own act.
+  const twice = { ...waits('go', 'go'), lines: [{ text: 'go', since: 0, act }, { text: 'go', since: 0, act: { verb: 'send', via: 'slack' } as const }] }
+  expect(alert(twice, false)).toMatchObject({ body: 'Review PR: go · Send Slack: go' })
+})
+
+// Guards: the sender dropping what was decided (header, chat address for another hydra's page), a silent reminder, or a card or merge
+// on the board not being seen; and new dedup keys telling everything again after an upgrade.
+test('a reminder is sent low and opens its chat, also on another page; with a card or a merge it is urgent', async () => {
+  for (const over of [{}, { cards: { 'web-1': [{}] } }, { merges: [{ thread: 'web-1' }] }]) {
+    const dir = mkdtempSync(join(tmpdir(), 'alerts-'))
+    const ecdh = createECDH('prime256v1')
+    ecdh.generateKeys()
+    let clock = 0, asked = false, got: { urgency: string; said: string } | undefined
+    const board = async () => ({ starting: [], crashed: [], own: ['s1'], threads: { s1: 'web-1' }, ...over,
+      board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: { needs: asked ? [{ text: 'q', since: 0, session: { sessionId: 's1', name: 'acorn', url: '' } }] : [] } } }) as unknown as BoardResponse
+    const file = join(dir, 'push.json')
+    const alerts = startAlerts({ file, board, devices: () => ['100.0.0.1'], machine: async () => 'box.ts.net', pages: () => ['https://home.ts.net'], onScreen: () => false, lastHeard: () => 0, now: () => clock,
+      fetch: (async (_: string, init: RequestInit) => { got = { urgency: (init.headers as Record<string, string>).Urgency!, said: read(init.body as Uint8Array, ecdh) }; return new Response('', { status: 201 }) }) as unknown as typeof fetch })
+    alerts.subscribe({ as: 'Work', endpoint: 'https://web.push.apple.com/a', keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: Buffer.alloc(16).toString('base64url') } }, '100.0.0.1', 'https://home.ts.net')
+    // What already waits when a phone joins stays quiet.
+    await alerts.look()
+    asked = true
+    await alerts.look()
+    clock = 10_000
+    await alerts.look()
+    const { title, navigate, silent } = JSON.parse(got!.said).notification
+    expect([got!.urgency, title, navigate, silent]).toEqual('cards' in over || 'merges' in over
+      ? ['high', 'Work: acorn', 'https://home.ts.net/#/at/Work/turn', undefined]
+      : ['low', 'Work: acorn · Reminder', 'https://home.ts.net/#/at/Work/s/web-1', undefined])
+    expect(Object.keys(JSON.parse(readFileSync(file, 'utf8')).told)).toEqual(['s1\nq\n0'])
+    alerts.stop()
+    rmSync(dir, { recursive: true })
+  }
+})

@@ -4,11 +4,12 @@ import { createECDH, createHash, randomBytes } from 'crypto'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { atomicWriteFileSync } from '../infra/atomic-write.js'
+import { actFace } from '../shared/acts.js'
 import { nowMs } from '../shared/clock.js'
 import { firstChars } from '../shared/text.js'
 import { HEARD_MS, HYDRA_NAME_RE } from '../shared/constants.js'
 import type { BoardResponse } from '../shared/web-api.js'
-import { hashOf } from '../shared/web-hydras.js'
+import { chatScreen, hashOf } from '../shared/web-hydras.js'
 import { authorization, encrypt, newVapidKeys, type Phone, type VapidKeys } from '../shared/web-push.js'
 import { boardOf } from '../web/board.js'
 import type { Waiting } from '../web/tree.js'
@@ -28,8 +29,8 @@ const CONTENT_TYPE = 'application/notification+json'
 const GOOGLE = 'fcm.googleapis.com'
 /** Google calls a new subscription expired for its first seconds (up to 15 seen). */
 const SETTLES_MS = 60_000
-/** Where a tap on the alert goes: the question screen, on the page the phone turned alerts on from. */
-const navigateTo = (machine: string, { page, as }: Listed) => page && as ? `${page}/${hashOf(as, '/turn')}` : `https://${machine}/${hashOf(undefined, '/turn')}`
+/** Where a tap on the alert goes: that screen of the page the phone turned alerts on from. */
+const navigateTo = (machine: string, { page, as }: Listed, screen: string) => page && as ? `${page}/${hashOf(as, screen)}` : `https://${machine}/${hashOf(undefined, screen)}`
 /** What marks a message iOS shows by itself (declarative Web Push). On Android web/sw.js shows it. */
 const DECLARATIVE = 8030
 /** The most characters a push service takes in a Topic. */
@@ -43,25 +44,36 @@ const ELSEWHERE_MAX = 999
 /** `skipped`: when it was kept from a phone that showed the app. `failed`: a send of it did not arrive. */
 type Seen = { since: number; gone?: number; told?: true; retryAt?: number; skipped?: number; failed?: true }
 export type Told = Record<string, Seen>
-export type Alert = { id: string; title: string; body: string; keys: string[] }
+/** `urgency`: the push header. `screen`: what a tap opens. */
+export type Alert = { id: string; title: string; body: string; keys: string[]; urgency: 'high' | 'low'; screen: string }
+/** A waiting session's chat, where the board names it, and whether that has a card or a merge to choose. */
+export type Chat = { thread?: string; call: boolean }
 
 /** Pure: what to say now, what is known afterwards, and when to look again if nothing else calls for it. A muted one waits. */
-export function decide(list: readonly Waiting[], was: Told, now: number, muted: (w: Waiting) => boolean = () => false): { send: Alert[]; told: Told; wakeAt?: number } {
+export function decide(list: readonly Waiting[], was: Told, now: number, muted: (w: Waiting) => boolean = () => false, chat: (w: Waiting) => Chat = () => ({ call: false })): { send: Alert[]; told: Told; wakeAt?: number } {
   const told: Told = {}, send: Alert[] = [], wake: number[] = []
   for (const w of list) {
-    const due: { key: string; ask: string }[] = []
+    const due: { key: string; ask: string; line: Waiting['lines'][number] | undefined }[] = []
     for (const [i, ask] of w.asks.entries()) {
       // Two items worded alike are two questions, told apart by which of them this is.
-      const key = `${w.id}\n${ask}\n${w.asks.slice(0, i).filter(a => a === ask).length}`, old = was[key]
+      const nth = w.asks.slice(0, i).filter(a => a === ask).length, key = `${w.id}\n${ask}\n${nth}`, old = was[key]
       const { gone, ...seen }: Seen = old && !(old.gone !== undefined && now - old.gone >= FORGET_MS) ? old : { since: now }
       told[key] = seen
       if (seen.told) continue
       if (muted(w)) continue
       const at = seen.retryAt ?? seen.since + STANDS_MS
-      if (now >= at) due.push({ key, ask })
+      // Its line is found by its words: a put-off question leaves `asks` but not `lines`.
+      if (now >= at) due.push({ key, ask, line: w.lines.filter(n => n.text === ask)[nth] })
       else wake.push(at)
     }
-    if (due.length) send.push({ id: w.id, title: w.name, body: due.map(d => d.ask).join(' · '), keys: due.map(d => d.key) })
+    if (!due.length) continue
+    const { thread, call } = chat(w), keys = due.map(d => d.key)
+    // A card filed under an item here may be another chat's, which `call` does not see.
+    if (w.mark === 'stuck' || call || due.some(d => d.line?.cards?.length)) send.push({ id: w.id, title: w.name, body: due.map(d => d.ask).join(' · '), keys, urgency: 'high', screen: '/turn' })
+    else {
+      const body = due.map(({ ask, line }) => { const act = actFace(line?.act, ''); return act ? `${act.label}: ${ask}` : ask }).join(' · ')
+      send.push({ id: w.id, title: `${w.name} · Reminder`, body, keys, urgency: 'low', screen: thread ? chatScreen(thread) : '/turn' })
+    }
   }
   // One that was never told and has gone is nothing to remember.
   for (const [key, s] of Object.entries(was)) {
@@ -143,13 +155,13 @@ export function startAlerts({ file, board, devices, machine, pages, onScreen, la
   const log = (line: string) => process.stderr.write(`daemon: web alerts: ${line}\n`)
 
   /** `again`: a failure that may pass, so worth one more try. */
-  async function push(phone: Listed, message: string, topic: string): Promise<'sent' | 'again' | 'dropped'> {
+  async function push(phone: Listed, message: string, topic: string, urgency: Alert['urgency']): Promise<'sent' | 'again' | 'dropped'> {
     try {
       const sender = createECDH('prime256v1')
       sender.generateKeys()
       const res = await post(phone.endpoint, {
         method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
-        headers: { TTL: String(TTL_S), Urgency: 'high', Topic: topic, 'Content-Type': CONTENT_TYPE, 'Content-Encoding': 'aes128gcm', Authorization: token(new URL(phone.endpoint).origin) },
+        headers: { TTL: String(TTL_S), Urgency: urgency, Topic: topic, 'Content-Type': CONTENT_TYPE, 'Content-Encoding': 'aes128gcm', Authorization: token(new URL(phone.endpoint).origin) },
         body: new Uint8Array(encrypt(message, phone, sender, randomBytes(16))),
       })
       if (res.ok) return 'sent'
@@ -169,8 +181,11 @@ export function startAlerts({ file, board, devices, machine, pages, onScreen, la
 
   /** `quiet`: only note what waits now, for a phone that just joined hears of what comes after. */
   async function read(quiet: boolean): Promise<number | undefined> {
-    const { waiting: list, wake, threadOf, mutedIn } = boardOf(await board())
-    const decided = decide(list, state.told, now(), w => mutedIn(threadOf(w.id)!) !== undefined)
+    const { waiting: list, wake, threadOf, mutedIn, callIn } = boardOf(await board())
+    const decided = decide(list, state.told, now(), w => mutedIn(threadOf(w.id)!) !== undefined, w => {
+      const thread = threadOf(w.id)
+      return { thread, call: !!thread && callIn(thread) }
+    })
     const { send, told } = decided
     const wakeAt = wake === undefined ? decided.wakeAt : Math.min(wake, decided.wakeAt ?? wake)
     state.told = told
@@ -187,9 +202,9 @@ export function startAlerts({ file, board, devices, machine, pages, onScreen, la
         return
       }
       const results = name ? await Promise.all(phones.filter(p => !onScreen(p.device)).map(p => {
-        const message = JSON.stringify({ web_push: DECLARATIVE, notification: { title: firstChars(p.as ? `${p.as}: ${alert.title}` : alert.title, TITLE_MAX), body: firstChars(alert.body, BODY_MAX), navigate: navigateTo(name, p), app_badge: String(list.length + (p.elsewhere ?? 0)) } })
+        const message = JSON.stringify({ web_push: DECLARATIVE, notification: { title: firstChars(p.as ? `${p.as}: ${alert.title}` : alert.title, TITLE_MAX), body: firstChars(alert.body, BODY_MAX), navigate: navigateTo(name, p, alert.screen), app_badge: String(list.length + (p.elsewhere ?? 0)) } })
         // The push service replaces an undelivered message of the same topic, so only the same questions of the same hydra share one: each has a main.
-        return push(p, message, createHash('sha256').update([...p.as ? [p.as] : [], ...alert.keys].join('\n')).digest('base64url').slice(0, TOPIC_MAX))
+        return push(p, message, createHash('sha256').update([...p.as ? [p.as] : [], ...alert.keys].join('\n')).digest('base64url').slice(0, TOPIC_MAX), alert.urgency)
       })) : ['again' as const]
       // Once any phone has it, a second try would alert that one twice.
       const retry = !results.includes('sent') && results.includes('again')
@@ -255,7 +270,7 @@ export function startAlerts({ file, board, devices, machine, pages, onScreen, la
     async test(device: string): Promise<string | undefined> {
       const phone = listed().find(p => p.device === device), name = await machine()
       if (!phone || !name) return phone ? 'tailscale has not said what this machine is called' : 'alerts are not on for this phone'
-      const sent = await push(phone, JSON.stringify({ web_push: DECLARATIVE, notification: { title: 'hydra', body: 'A test alert. Alerts reach this phone.', navigate: navigateTo(name, phone) } }), 'test')
+      const sent = await push(phone, JSON.stringify({ web_push: DECLARATIVE, notification: { title: 'hydra', body: 'A test alert. Alerts reach this phone.', navigate: navigateTo(name, phone, '/turn') } }), 'test', 'high')
       save()
       if (sent === 'again') return "the phone's push service is not ready: try again in a minute"
       return sent === 'sent' ? undefined : "the phone's push service did not take it: turn alerts off and on again"
