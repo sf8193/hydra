@@ -73,8 +73,10 @@ export function usePanel(thread: string | undefined, { choice, setChoice, width,
     document.addEventListener('keydown', escape)
     return () => document.removeEventListener('keydown', escape)
   }, [covers, over])
+  /** Its own button's way of shutting it, which the session screen knows: a Preview shown in it is left too. */
+  const shut = useRef(uncover)
   return {
-    covers, open, box, dragged, drawn: covers && !!thread && lingers === thread,
+    covers, open, box, dragged, drawn: covers && !!thread && lingers === thread, shut, close: () => shut.current(),
     drag: (on: boolean) => { setDragged(on); if (on) setLingers(thread) },
     width, setWidth, ofPreview: { width: previewWidth, setWidth: setPreviewWidth }, view: choice.view,
     setView: (view: View) => setChoice(p => ({ ...p, view })),
@@ -157,10 +159,11 @@ export function Session({ place, thread, reader, other, live, outbox, send, pane
   // Beside the chat, Preview opens the panel over the choice to keep it shut, which stands for every other chat.
   const beside = panel.open || preview.open, sizes = preview.open ? panel.ofPreview : panel
   const shut = () => { preview.leave(); if (panel.open) panel.toggle() }
-  // Sliding away it keeps the tab it had; brought by a finger it shows the one it will open on.
-  const onPreview = useRef(false)
-  if (beside) onPreview.current = preview.open
-  else if (panel.dragged) onPreview.current = preview.there
+  panel.shut.current = shut
+  const tab = hasPreview ? { on: preview.there, fresh: preview.fresh, pick: preview.show, body: <Preview key={thread} thread={thread} preview={preview} /> } : undefined
+  // Sliding away it keeps what it showed: shutting has already left the Preview, and nothing else is to be read for a panel going.
+  const showed = useRef(tab)
+  if (beside || panel.dragged) showed.current = tab
   useGlide(cols, thread, beside ? preview.open ? 'preview' : panel.view : '')
   return <Cited.Provider value={cites}><OpenPreview.Provider value={preview.showFile}><div class={beside ? 'sess paneled' : 'sess'}>
     <SessionHeader key={ofSession} place={place} name={name} emoji={main ? MAIN_EMOJI : row?.s.emoji} title={row?.s.description ?? gone?.description ?? name} cur={row} kin={row ? kinOf(board!, row) : []}
@@ -183,7 +186,7 @@ export function Session({ place, thread, reader, other, live, outbox, send, pane
         view={panel.view}
         // Asks for the panel, as its own button does, so it stays open in the next chat too.
         setView={view => { preview.leave(); panel.setView(view); panel.show() }}
-        preview={hasPreview ? { on: onPreview.current, fresh: preview.fresh, pick: preview.show, body: <Preview key={thread} thread={thread} preview={preview} /> } : undefined}
+        preview={showed.current}
         board={data} kids={row ? board!.kidsOf(row) : []} open={open} handOff={command && (() => command('handoff'))} />}
     </div>
   </div></OpenPreview.Provider></Cited.Provider>

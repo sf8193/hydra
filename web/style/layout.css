@@ -224,7 +224,7 @@ html:has(.app.insession),body:has(.app.insession){overscroll-behavior-y:none}
 .paneled .work{transform:none;visibility:visible}
 .paneled .chat{visibility:hidden}
 /* Under a finger, the chat shows beside it. */
-.paneled .cols:has(>.work[style*=transform]) .chat{visibility:visible}
+.paneled .cols:has(>.work[data-dragged]) .chat{visibility:visible}
 /* Where it starts from as it is opened by a tap; page.css moves it. */
 @starting-style{.paneled .work{transform:translateX(100%)}}
 /* Over the panel there is room for the state's word and the session's relatives, each on a line of its own. */

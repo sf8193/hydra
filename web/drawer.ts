@@ -38,8 +38,10 @@ const free = (target: Element | null): target is Element =>
 
 /** A chat's panel, as it lies over the chat on a phone. */
 type Over = {
-  open: boolean; show: () => void; uncover: () => void
-  /** Puts it in the page for a finger to move, or lets it go. */
+  open: boolean; show: () => void
+  /** As its own button shuts it. */
+  close: () => void
+  /** Puts a shut one in the page for a finger to bring, or lets it go. */
   drag: (on: boolean) => void
   box: RefObject<HTMLElement | null>
 }
@@ -68,7 +70,7 @@ export function useDrawer(phone: boolean, where: string, over: Over | undefined)
   }, [open])
 
   /** `el`: what it moves, once the finger has shown its way. */
-  const swipe = useRef<{ x: number; y: number; dx: number; right: boolean; left: boolean; el?: HTMLElement } | undefined>(undefined)
+  const swipe = useRef<{ x: number; y: number; dx: number; right: boolean; left: boolean; el?: HTMLElement; sessions?: boolean } | undefined>(undefined)
   const heard = useRef<AbortController | undefined>(undefined)
   /** Ends the swipe under way, if any, and puts what it moved back where it was. */
   const stop = () => {
@@ -76,7 +78,11 @@ export function useDrawer(phone: boolean, where: string, over: Over | undefined)
     heard.current = undefined
     // Another hydra takes the panel off the page before the swipe on it is stopped.
     const el = swipe.current?.el
-    if (el) { el.style.transform = el.style.visibility = el.style.transition = ''; over?.drag(false) }
+    if (el) {
+      el.style.transform = el.style.visibility = el.style.transition = ''
+      delete el.dataset.dragged
+      if (!swipe.current!.sessions) over?.drag(false)
+    }
     swipe.current = undefined
   }
   // Shut by a new screen, and by leaving a phone's width: it does not come back by itself.
@@ -91,26 +97,28 @@ export function useDrawer(phone: boolean, where: string, over: Over | undefined)
       if (Math.max(Math.abs(dx), Math.abs(dy)) < SLOP_PX) return
       // Anything not clearly sideways is a scroll, and stays one; so is a way with nothing to move.
       if (Math.abs(dx) < 2 * Math.abs(dy) || !(dx > 0 ? s.right : s.left)) return stop()
-      const sessions = open || (dx > 0 && !over?.open)
-      // Drawn at once: it has to be there for this very move.
-      if (!sessions) flushSync(() => over!.drag(true))
-      s.el = (sessions ? nav : over!.box).current!
+      s.sessions = open || (dx > 0 && !over?.open)
+      // A shut one is drawn at once: it has to be there for this very move.
+      if (!s.sessions && !over!.open) flushSync(() => over!.drag(true))
+      s.el = (s.sessions ? nav : over!.box).current!
+      s.el.dataset.dragged = ''
     }
     e.preventDefault()
     s.dx = dx
     const width = s.el.offsetWidth
     // The sessions come from the left, a chat's panel from the right.
-    const [from, to] = s.el === nav.current ? [-width, 0] : [0, width]
-    const rest = (s.el === nav.current ? open : over!.open) ? 0 : from || to
+    const [from, to] = s.sessions ? [-width, 0] : [0, width]
+    const rest = (s.sessions ? open : over!.open) ? 0 : from || to
     Object.assign(s.el.style, { visibility: 'visible', transition: 'none', transform: `translateX(${Math.max(from, Math.min(to, rest + dx))}px)` })
   }
   const end = (e: Event) => {
     const s = swipe.current
-    if (!s?.el || e.type !== 'touchend') return stop()
-    const sessions = s.el === nav.current, far = s.el.offsetWidth * ACROSS
+    // A chat handed to another session draws its panel anew: what the finger moved is gone, and its swipe with it.
+    if (!s?.el?.isConnected || e.type !== 'touchend') return stop()
+    const far = s.el.offsetWidth * ACROSS
     stop()
-    if (sessions) setOn((open ? s.dx > -far : s.dx > far) ? where : undefined)
-    else if (over!.open) { if (s.dx > far) over!.uncover() }
+    if (s.sessions) setOn((open ? s.dx > -far : s.dx > far) ? where : undefined)
+    else if (over!.open) { if (s.dx > far) over!.close() }
     else if (s.dx < -far) over!.show()
   }
   const onTouchStart = (e: TouchEvent) => {

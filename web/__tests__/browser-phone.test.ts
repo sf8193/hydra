@@ -604,7 +604,7 @@ describeBrowser('the page in a browser: phone', (h) => {
         await touch('touchmove', 100)
         await stop()
         // A desk has its panel beside the chat: only where the finger left it must be gone.
-        await until(`!document.querySelector('.paneled .chat + .work[style*=transform]') && !document.querySelector('.work')?.style.transform`)
+        await until(`!document.querySelector('.work[data-dragged]') && !document.querySelector('.work')?.style.transform`)
         await touch('touchmove', 50)
         await touch('touchend')
         expect(await js(`[document.querySelector('.work')?.style.transform ?? '', !!document.querySelector('.sessions-open')]`)).toEqual(['', false])
