@@ -36,7 +36,7 @@ export function Reply({ thread, name, draft, setDraft, other, send, last }: {
     <div class="go" data-draft={thread}><input class="reply" enterkeyhint="send" aria-label={`Reply to ${name}`} placeholder={`Reply to ${name}`} value={draft} onInput={e => setDraft(e.currentTarget.value)}
       onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) submit() }} /><Go label="Send" ready={!!draft.trim()} run={submit} /></div>
     {other}
-    {(last?.state === 'sending' || last?.state === 'sent' || (last?.state === 'waiting' && !last.error)) && <p class="sm mute sent" role="status">{last.state === 'sent' ? `Sent: ${last.text}` : 'Sending…'}</p>}
+    {(last?.state === 'sending' || last?.state === 'sent') && <p class="sm mute sent" role="status">{last.state === 'sent' ? `Sent: ${last.text}` : 'Sending…'}</p>}
   </>
 }
 
@@ -49,7 +49,8 @@ export function wordsFor(o: Outgoing): ComponentChildren {
     // A refused merge says itself what did not happen.
     case 'failed': return merge ? o.error : `Not sent: ${o.error}`
     case 'unsure': return merge ? <Outcome thread={o.thread} url={merge.url} /> : "Couldn't confirm it was sent."
-    case 'waiting': return o.error ? 'Waiting for signal' : 'Sending…'
+    // With no error and a time, another tab is sending it: stored as waiting.
+    case 'waiting': return o.error ? 'Waiting for signal' : o.at ? 'Sending…' : 'Waiting to send'
     case 'sending': return 'Sending…'
   }
 }
@@ -57,12 +58,15 @@ export function wordsFor(o: Outgoing): ComponentChildren {
 /** A message's words and the names of its files. */
 const said = (o: Outgoing) => [o.text, ...o.files?.map(f => f.name) ?? []].filter(Boolean).join(', ')
 
-/** Every send that was refused or got no answer, wherever it was typed: it stays until it is tried again or dismissed. */
+/** It waits, and is not on its way: one tried with no error may be in another tab's hands. */
+export const cancellable = (o: Outgoing) => o.state === 'waiting' && (!!o.error || !o.at)
+
+/** Every send that waits, was refused or got no answer, wherever it was typed: it stays until it goes, or is cancelled or dismissed. */
 export function Unsent({ outbox, nameOf, retry, dismiss }: {
   outbox: Outgoing[]; nameOf: (thread: string) => string
   retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void
 }) {
-  return <>{outbox.filter(o => o.state === 'waiting' && o.error).map(o => <div key={o.key} class="unsent sm mute" role="status">
+  return <>{outbox.filter(cancellable).map(o => <div key={o.key} class="unsent sm mute" role="status">
     <span class="sent">To {nameOf(o.thread)}: {said(o)}</span><span>{wordsFor(o)}</span><button class="btn" onClick={() => dismiss(o)}>Cancel</button>
   </div>)}{outbox.filter(o => o.state === 'failed' || o.state === 'unsure').map(o => <div key={o.key} class="unsent sm failed" role="alert">
     <span class="sent">To {nameOf(o.thread)}: {said(o)}</span>

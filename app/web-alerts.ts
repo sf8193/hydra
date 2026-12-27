@@ -171,7 +171,7 @@ export function startAlerts({ file, board, devices, machine, pages, onScreen, la
     state.told = told
     if (quiet) for (const s of Object.values(told)) s.told = true
     save()
-    if (quiet || !send.length) return quiet ? undefined : wakeAt
+    if (quiet || !send.length) return wakeAt
     const name = await machine()
     const wakes = [wakeAt]
     await Promise.all(send.map(async alert => {

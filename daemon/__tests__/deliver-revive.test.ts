@@ -151,6 +151,21 @@ describe('deliver --thread <id> --revive', () => {
     } finally { removeSpecialist(name) }
   })
 
+  // Guards: a session started fresh told to keep the old conversation's checklist; an ordinary respawn losing it.
+  test('a checklist survives a respawn, but not a restart that drops the conversation', async () => {
+    const left = async (born: Record<string, unknown>, kickoff?: string) => {
+      const { threadId } = seedThread()
+      const thread = threadRegistry.get(threadId)!
+      Object.assign(thread.sessionHistory[0]!, born)
+      thread.plan = { steps: [{ step: 'a', state: 'now' }], at: 1 }
+      const name = `drplan${++n}`
+      if (kickoff) setSpecialist(name, { threadId, kickoff })
+      try { expect(await deliver(threadId)).toMatchObject({ ok: true }) } finally { if (kickoff) removeSpecialist(name) }
+      return thread.plan !== undefined
+    }
+    expect([await left({}), await left({ restartedFresh: true }), await left({ kickoffHash: 'an older one' }, 'the new kickoff')]).toEqual([true, false, false])
+  })
+
   test('L3: while a thread backs off, a delivery never asks the platform about it', async () => {
     const { threadId } = seedThread()
     _setRecoveryDeps({ tryResume: async () => null, tryRespawn: async () => { throw new Error('boom') } })

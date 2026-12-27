@@ -224,6 +224,7 @@ test('the last of Claude\'s readings survives a restart, and does not show once 
   expect(currentUsage()).toEqual([{ label: 'Claude, weekly', left: 15, resets: RESET_B, at: T0 + H }])
 })
 
+// Guards: a hand-edited or half-written file putting a nonsense line on the page.
 test('a broken kept reading is no reading', () => {
   for (const read of [{ percentUsed: '85', at: T0, resetsAt: RESET_A }, { percentUsed: 85, resetsAt: RESET_A }, { percentUsed: 85, at: T0, resetsAt: {} }, { percentUsed: 85, at: T0 }]) {
     stored = { seven_day: { alerted: 80, windows: {}, read } }
@@ -238,4 +239,28 @@ test('a kept reading does not hold back the pane', () => {
   install()
   reportUsage(pane(91))
   expect(pcts()).toEqual(['91 weekly'])
+})
+
+// Guards: the page showing Claude's figure while the alert posts the footer's newer one.
+test('the page takes Claude\'s figure over a newer footer one only if read since this start, and for an hour', () => {
+  const left = () => currentUsage().map(l => l.left)
+  reportUsage(claude('seven_day', 60, RESET_B))
+  install()
+  now += H / 6
+  reportUsage(pane(91))
+  expect(left()).toEqual([9])
+  reportUsage(claude('seven_day', 85, RESET_B))
+  now += H / 6
+  reportUsage(pane(96))
+  expect(left()).toEqual([15])
+  now += H
+  expect(left()).toEqual([4])
+})
+
+test('an older footer figure does not replace a newer Claude one', () => {
+  reportUsage(pane(50))
+  now += 1
+  reportUsage(claude('seven_day', 85, RESET_B))
+  now += 2 * H
+  expect(currentUsage().map(l => l.left)).toEqual([15])
 })

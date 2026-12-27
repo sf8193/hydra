@@ -1,7 +1,6 @@
 import { hasOwnPlan } from '../shared/plan.js'
 import { chmodSync } from 'fs'
-import { homedir } from 'os'
-import { basename, join } from 'path'
+import { join } from 'path'
 
 import type { ChatGateway } from '../gateways/gateway.js'
 import { GATEWAY_SETUP } from '../gateways/setup.js'
@@ -9,8 +8,7 @@ import { sourceEnvFiles, sourceFallbackToken } from './env-files.js'
 import { captureSpawnVars, capturedSpawnVars } from '../shared/spawn-env.js'
 import { scrubTokenVarsInFile } from './token-vars-file.js'
 import { claudeConfigDir, platformStateDir } from '../shared/constants.js'
-import { STATE_DIR } from './state-dir.js'
-import { isUnder } from './path-containment.js'
+import { STATE_DIR, STATE_WRITABLE } from './state-dir.js'
 import { GATEWAY_PLATFORMS, gatewayProfile, isChatPlatform } from '../shared/gateways/index.js'
 import type { ChatPlatform } from '../config/types.js'
 
@@ -18,18 +16,11 @@ import type { ChatPlatform } from '../config/types.js'
 // Paths & env
 // ---------------------------------------------------------------------------
 
-export { STATE_DIR }
+export { STATE_DIR, STATE_WRITABLE }
 /** Where each launch's stderr and spawn logs go. */
 export const SPAWN_LOGS_DIR = join(STATE_DIR, 'spawn-logs')
 /** A session this young may still be in its engine's startup (Claude Code's, or agy's boot, login and folder-trust screens). */
 export const FRESH_START_MS = 120_000
-/**
- * Whether this process may write the daemon's state. The daemon may (its entry file is daemon.ts), and so may
- * anything pointed at a state dir that isn't a live one: a test's temp dir, or a scratch dir. Anything else only
- * reads. A one-off `bun -e "import './daemon/…'"` run from a hydra session inherits the live HYDRA_STATE_DIR, and
- * importing must never write live state: it once stamped every live session dead.
- */
-export const STATE_WRITABLE = ['daemon.ts', 'daemon.js'].includes(basename(Bun.main)) || ![join(homedir(), '.claude', 'channels'), ...GATEWAY_PLATFORMS.map(platformStateDir)].some(live => isUnder(STATE_DIR, live, { realpath: true }))
 
 export const ENV_FILE = join(STATE_DIR, '.env')
 export const SOCK_PATH = join(STATE_DIR, 'daemon.sock')

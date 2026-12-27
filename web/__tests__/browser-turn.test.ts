@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the question screen in a browser', (h) => {
-  const { cdp, js, until, make, click, press, hit, fresh, type } = h
+  const { cdp, js, until, settledRect, make, click, press, hit, fresh, type } = h
   const who = `document.querySelector('.qa .who span:nth-child(2)')?.textContent`
   const asks = `[...document.querySelectorAll('.qa .ask h2')].map(e => e.textContent).join('|')`
   const ready = `!!document.querySelector('.picks') && !document.querySelector('.picks').inert`
@@ -11,8 +11,8 @@ describeBrowser('the question screen in a browser', (h) => {
   const skipTo = async (name: string) => {
     for (let was; (was = await js(who)) !== name;) { if (was) await hit('s'); else await click('.clear .btn'); await until(`${who} !== ${JSON.stringify(was)}`) }
   }
-  const jump = async () => {
-    const k = { key: 'j', code: 'KeyJ', modifiers: process.platform === 'darwin' ? 4 : 2, windowsVirtualKeyCode: 74 }
+  const jump = async (key: 'b' | 'j' = 'j') => {
+    const k = { key, code: `Key${key.toUpperCase()}`, modifiers: process.platform === 'darwin' ? 4 : 2, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) }
     await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...k })
     await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
   }
@@ -50,7 +50,7 @@ describeBrowser('the question screen in a browser', (h) => {
     expect(await js(`[${who}, document.activeElement.value]`)).toEqual(['pixel', 's'])
     await press('Escape', 27)
     expect(await js(`[location.hash, document.activeElement.tagName]`)).toEqual(['#/turn', 'BODY'])
-    await jump()
+    await jump('b')
     await until(`${who} === 'lead' && ${ready}`)
     // A typed answer brings the next as a tap does.
     await type('.turn input.reply', 'heron')
@@ -134,6 +134,81 @@ describeBrowser('the question screen in a browser', (h) => {
     await until(`${tall} > ${few} && document.querySelector('.reason > button').getAttribute('aria-expanded') === 'true'`)
   }, 20_000)
 
+  // Guards: files a session sent that can't be seen from here, a page shown running or outside its shut frame, and a key, a swipe or an
+  // Escape in an open viewer acting on the question behind it.
+  test('shows the files that came with a question, over it, and keeps the keys there', async () => {
+    await make('answered?id=lead')
+    await fetch(`${h.fake.url}/_fake/ask?id=lead&text=Which+look%3F&since=-300&card&said=Two+tries&files=chart.png,page.html,numbers.csv`, { method: 'POST', body: '<p>look</p><script>1</script>' })
+    await fresh('#/turn')
+    await skipTo('lead')
+    await until(`document.querySelector('.reason .pic img')?.naturalWidth > 0 && ${ready}`)
+    expect(await js(`[document.querySelector('.reason .pic img').offsetHeight, document.querySelector('.reason a.file').getAttribute('download')]`)).toEqual([96, 'numbers.csv'])
+    const before = h.fake.acts.length
+    const open = `!!document.querySelector('dialog.large[open]')`
+    /** Every key of the screen behind, then Escape: only the viewer goes. */
+    const holds = async () => {
+      for (const k of ['a', 's', 'l', 'o']) await hit(k)
+      await jump('b')
+      expect(await js(`[${open}, location.hash, ${who}, !!document.querySelector('.later .btn + .btn')]`)).toEqual([true, '#/turn', 'lead', false])
+      await press('Escape', 27)
+      await until(`!document.querySelector('dialog.large')`)
+      expect(await js(`[location.hash, ${who}]`)).toEqual(['#/turn', 'lead'])
+    }
+    await click('.reason .pic')
+    await until(open)
+    await holds()
+    // Closed by a tap: the next tap of a double one must not answer.
+    await until(ready)
+    await click('.reason .pic')
+    await until(open)
+    await click('dialog.large img')
+    await until(`!document.querySelector('dialog.large') && document.querySelector('.picks').inert`)
+    await click('.reason button.file', 'page.html')
+    await until(`!!document.querySelector('dialog.pv iframe') && !!document.querySelector('.pvn button')`)
+    expect(await js(`[document.querySelector('dialog.pv iframe').getAttribute('sandbox'), new URL(document.querySelector('dialog.pv iframe').src).pathname.startsWith('/preview/web-lead/'), document.querySelector('dialog.pv a').getAttribute('download')]`)).toEqual(['', true, 'page.html'])
+    await holds()
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
+    await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
+    try {
+      for (const [opener, on] of [['.reason .pic', 'dialog.large img'], ['.reason button.file', 'dialog.pv .pvh b']] as const) {
+        await click(opener)
+        await until(`!!document.querySelector('${on}')`)
+        const y = await js(`(r => r.y + r.height / 2)(document.querySelector('${on}').getBoundingClientRect())`)
+        await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 300, y }] })
+        for (const x of [240, 160, 80, 30]) await cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] })
+        await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+        expect(await js(`[${open}, ${who}, document.querySelector('.deck').style.transform]`)).toEqual([true, 'lead', ''])
+        await press('Escape', 27)
+        await until(`!document.querySelector('dialog.large')`)
+      }
+    } finally {
+      await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    }
+    expect(h.fake.acts.length).toBe(before)
+    // A message nearer the card takes over as what was said: what was let run must not pass to its file.
+    await make('answered?id=lead')
+    const send = (name: string) => fetch(`${h.fake.url}/_fake/file?thread=web-lead&name=${name}`, { method: 'POST', body: '<script>1</script>' })
+    await send('one.html')
+    const said = (await (await fetch(`${h.fake.url}/api/chats/web-lead`)).json()).messages.at(-1)
+    await ask('lead', 'Which one?', `&card&since=${Date.parse(said.at) + 60_000}`)
+    await fresh('#/turn')
+    await skipTo('lead')
+    await until(`!!document.querySelector('.reason button.file') && ${ready}`)
+    await click('.reason button.file', 'one.html')
+    await until(`!!document.querySelector('.pvn button')`)
+    await click('.pvn button', 'Run them')
+    await until(`document.querySelector('dialog.pv iframe').getAttribute('sandbox') === 'allow-scripts'`)
+    await send('two.html')
+    await until(`document.querySelector('.reason button.file b')?.textContent === 'two.html'`)
+    // Nor a tap aimed at the viewer that went with it.
+    expect(await js(`[document.querySelectorAll('dialog.large, iframe').length, document.querySelector('.picks').inert]`)).toEqual([0, true])
+    await press('Escape', 27)
+    await until(`location.hash !== '#/turn'`)
+    // The next test counts on its own questions coming first.
+    await make('answered?id=lead')
+  }, 20_000)
+
   // Guards: a swipe that answers, one that takes the sessions list's edge or a scroll, and a skipped question that can't be gone back to.
   test('skips and goes back by a swipe on a phone', async () => {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
@@ -156,7 +231,8 @@ describeBrowser('the question screen in a browser', (h) => {
       expect(await js(`document.querySelector('.deck').getBoundingClientRect().bottom <= document.querySelector('.undo').getBoundingClientRect().top`)).toBe(true)
       await until(`!document.querySelector('.undo .unsent')`)
       expect(await place()).toBe(during)
-      const [x, y] = await js(`(r => [r.right - 10, r.y + 20])(document.querySelector('.ans .card .btn').getBoundingClientRect())`)
+      const r = await settledRect('.ans .card .btn')
+      const [x, y] = [r.right - 10, r.y + 20]
       const before = h.fake.acts.length
       await swipe([200, 200], [180, 420])
       await swipe([200, 200], [160, 200])

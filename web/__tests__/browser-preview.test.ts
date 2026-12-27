@@ -21,6 +21,22 @@ describeBrowser('Preview in a browser', (h) => {
     await click('.pvn button', 'Run them')
   }
 
+  // Guards: a name that opens nothing looking like a link, and a named file drawn as markup or without its line.
+  test('opens a file a session names, at its line, as plain words', async () => {
+    await width(1920)
+    await fresh('#/s/web-otter')
+    await until(`!!document.querySelector('.msgs .m')`)
+    await h.make('reply?text=' + encodeURIComponent('See `web/chat.tsx:2` and `gone.ts`.'))
+    await until(`!!document.querySelector('.filelink')`)
+    expect(await js(`[...document.querySelectorAll('.filelink')].map(b => b.textContent)`)).toEqual(['web/chat.tsx:2'])
+    await click('.filelink')
+    await until(`!!document.querySelector('.pvc .at')`)
+    expect(await js(`[document.querySelector('.pvh b').textContent, document.querySelector('.pvc .at').textContent, !!document.querySelector('.pvc b'), document.querySelector('.pvh a').getAttribute('href')]`))
+      .toEqual(['hydra/web/chat.tsx', '2<b>two</b>\n', false, 'cursor://file/x/web/chat.tsx:2'])
+    await click('.pvh .btn', 'Close')
+    await until(`!document.querySelector('.pvc')`)
+  }, 20_000)
+
   // Guards: a page a session sent, which can hold text from anywhere, reading or pressing anything in hydra or reaching any server.
   // Not among them: WebRTC, which no policy stops. That is why scripts are off until asked for.
   test('shuts a hostile page off from hydra and the network', async () => {

@@ -9,7 +9,8 @@ import { occupied } from '../sessions/occupancy.js'
 import { heldFor } from '../sessions/relaunch-hold.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { operatorIds } from '../sessions/access.js'
-import { nowMs } from '../shared/clock.js'
+import { hosts } from '../infra/host/pool.js'
+import { LOCAL_HOST } from '../shared/host-protocol.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import { mainTmux } from '../sessions/main.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
@@ -74,6 +75,15 @@ const ownRunning = () => [...registry.values()].filter(s => registry.getByThread
 /** Who can be told something or asked by name: main, and the running sessions whose chat is their own. */
 export const runningChats = () => [{ name: 'main', thread: DEFAULT_SESSION_CHANNEL }, ...ownRunning().map(s => ({ name: s.tmuxName, thread: s.threadId }))]
 
+/** The folders of the sessions of a chat that are on this computer: the worktrees they made, and where they were launched. */
+export function foldersOf(thread: string): { worktrees: string[]; launches: string[] } {
+  const mine = [...registry.values()].filter(s => (routeThreadId(s) ?? s.threadId) === thread && hosts.nameOf(s) === LOCAL_HOST)
+  return {
+    worktrees: mine.flatMap(s => [...(s.worktree ? [s.worktree.path] : []), ...(s.adoptedWorktrees ?? []).map(w => w.path)]),
+    launches: mine.flatMap(s => s.launchCwd ?? s.sessionMetadata?.cwd ?? []),
+  }
+}
+
 /** The crashed sessions Home still asks about, the only ones with no row that can be restarted. */
 export const crashedSessions = (): string[] => threadRegistry.unseenCrashes().map(c => c.last.sessionId)
 
@@ -89,21 +99,17 @@ const running = () => [
   ...[...registry.values()].map(s => ({ key: s.sessionId, engine: s.engine, tmuxName: s.tmuxName, thread: routeThreadId(s) ?? s.threadId, claudeSessionId: s.claudeSessionId, codexThreadId: s.codexThreadId, codexHomeName: s.codexHomeName })),
 ]
 
-/** A chat is told of its log's growth at most this often. */
-export const GROWN_EVERY_MS = 5_000
-
 /**
- * The chats whose session's log has grown since they were last told, so a page reads again and shows the step it is on. The first sight of a
- * session only notes the size.
+ * The chats whose session's log has grown since the last call with this `seen`, so a page reads again and shows the step it is on. Every
+ * growth is told: holding one back shows a step late. The first sight of a session only notes the size.
  */
-export function grownLogs(seen: Map<string, { bytes: number; told: number }>): string[] {
-  const now = nowMs()
+export function grownLogs(seen: Map<string, number>): string[] {
   return running().flatMap(({ key, engine, thread, ...record }) => {
     const bytes = resolveEngine(engine).logBytes?.({ sessionId: key, ...record })
-    const was = seen.get(key)
-    if (bytes === undefined || bytes === was?.bytes || (was && now - was.told < GROWN_EVERY_MS)) return []
-    seen.set(key, { bytes, told: was ? now : 0 })
-    return was ? [thread] : []
+    const before = seen.get(key)
+    if (bytes === undefined) return []
+    seen.set(key, bytes)
+    return before === undefined || before === bytes ? [] : [thread]
   })
 }
 

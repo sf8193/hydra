@@ -32,7 +32,9 @@ function inline(text: string, refs: ChatRefs): ComponentChildren[] {
     // `main` is the git branch far more often than the session.
     const chat = code === undefined || code === 'main' ? undefined : refs.chats.get(code)
     const prAt = (u: string) => refs.prs.find(p => p.url === u)
-    if (chat !== undefined) out.push(<a class="who-link" href={chat}><code>{code}</code></a>)
+    const file = code === undefined ? undefined : refs.files?.get(code)
+    if (file) out.push(<button class="filelink" onClick={e => { e.stopPropagation(); file() }}><code>{code}</code></button>)
+    else if (chat !== undefined) out.push(<a class="who-link" href={chat}><code>{code}</code></a>)
     else if (code !== undefined) out.push(<code>{code}</code>)
     else if (bold !== undefined) out.push(<b>{inline(bold, refs)}</b>)
     else if (star ?? under) out.push(<i>{inline((star ?? under)!, refs)}</i>)

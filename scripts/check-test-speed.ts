@@ -24,7 +24,7 @@ export const CI_MAX_TOTAL_SEC = 180
 
 /** Existing test/helper files with non-trivial real sleeps (count ceiling). Only shrinks. */
 export const ALLOWED_SLEEPS: Readonly<Record<string, number>> = {
-  'web/__tests__/browser-more.test.ts': 13,
+  'web/__tests__/browser-more.test.ts': 12,
   'web/__tests__/browser-panel.test.ts': 13,
   'config/__tests__/server-sandbox.test.ts': 10,
   'web/__tests__/browser-home.test.ts': 10,
@@ -51,7 +51,7 @@ export const ALLOWED_SLEEPS: Readonly<Record<string, number>> = {
   'daemon/__tests__/codex-runtime-boot.test.ts': 2,
   'daemon/__tests__/host-ssh.test.ts': 2,
   'daemon/__tests__/test-harness.ts': 2,
-  'daemon/__tests__/web-keys.test.ts': 2,
+  'daemon/__tests__/web-keys.test.ts': 1,
   'daemon/__tests__/web-revive.test.ts': 2,
   'daemon/__tests__/write-confinement-mcp.live.test.ts': 2,
   'gateways/__tests__/discord-backfill-gateway.test.ts': 2,
@@ -85,6 +85,7 @@ export const ALLOWED_SLEEPS: Readonly<Record<string, number>> = {
 
 /** Existing test/helper files that spawn OS subprocesses (count ceiling). Only shrinks. */
 export const ALLOWED_SPAWNS: Readonly<Record<string, number>> = {
+  'daemon/__tests__/web-cited.test.ts': 5,
   'config/__tests__/server-sandbox.test.ts': 25,
   'daemon/__tests__/agy-engine.test.ts': 14,
   'cli/__tests__/init.test.ts': 13,

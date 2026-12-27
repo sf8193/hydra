@@ -32,6 +32,11 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
   const now = useRef(all)
   now.current = all
 
+  /** What followed one that will not go now follows what that one followed: hydra forgives a closed question only for one that went. */
+  const unchain = (list: Outgoing[], gone: Outgoing) => gone.after ? list.map(o => o.after === gone.key ? { ...o, after: gone.after } : o) : list
+  /** Kept at once too, for the send loop's next message. */
+  const change = (make: (list: Outgoing[]) => Outgoing[]) => setAll(list => now.current = make(list))
+
   /** False: hydra could not be reached, and it waits. */
   const post = (out: Outgoing): Promise<boolean> => {
     const set = (next: Partial<Outgoing>) => setAll(all => all.map(o => o.key === out.key ? { ...o, ...next } : o))
@@ -58,10 +63,9 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
       (err: Error) => {
         // One from the menu never goes by itself later: by then the chat may hold another session.
         const later = err instanceof Unreachable && !out.command
-        // A 502 or 503 says it did not go; a lost or timed-out answer says nothing.
-        const refused = err instanceof Refused || (out.command && err instanceof Unreachable && (err.status === 502 || err.status === 503))
+        const refused = err instanceof Refused || (out.command && err instanceof Unreachable && err.unsent)
         // Not over an echo that already said it arrived.
-        setAll(all => all.map(o => o.key === key && o.state !== 'sent' ? { ...o, state: refused ? 'failed' : later ? 'waiting' : 'unsure', error: err.message } : o))
+        change(all => (refused ? unchain(all, out) : all).map(o => o.key === key && o.state !== 'sent' ? { ...o, state: refused ? 'failed' : later ? 'waiting' : 'unsure', error: err.message } : o))
         return !later
       })
   }
@@ -75,7 +79,10 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
       pumping.current.add(thread)
       void (async () => {
         // One cancelled meanwhile is not sent.
-        for (const out of waiting().filter(o => o.thread === thread)) if (waiting().some(o => o.key === out.key) && !await post(out)) break
+        for (const { key } of waiting().filter(o => o.thread === thread)) {
+          const out = waiting().find(o => o.key === key)
+          if (out && !await post(out)) break
+        }
         pumping.current.delete(thread)
       })()
     }
@@ -129,7 +136,7 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
     sentIn: (thread: string) => new Set(now.current.filter(o => o.thread === thread && o.state === 'sent').map(o => o.key)),
     /** Takes it off the list: an Undo, a Cancel or a Dismiss. */
     dismiss(o: Outgoing) {
-      setAll(all => all.filter(x => x.key !== o.key))
+      change(all => unchain(all, o).filter(x => x.key !== o.key))
       // Hydra may hold a tap whose answer was lost, so the page reads what stands.
       if (o.act && o.state !== 'held') reread()
     },

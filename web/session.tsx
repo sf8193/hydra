@@ -1,12 +1,13 @@
 // One session's screen: its header, its chat with the open question over the box, and the panel beside it or, on a phone, over it.
 
 import type { ComponentChildren } from 'preact'
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState, useMemo } from 'preact/hooks'
 import type { QuietRequest } from '../shared/web-api.js'
 import type { Fix } from './act.js'
 import type { Board } from './board.js'
 import { ChatView } from './chat.js'
 import { chatRefs } from './chatrefs.js'
+import { Cited, useCited } from './cited.js'
 import { Divider } from './divider.js'
 import { MAIN_EMOJI, SessionHeader } from './frame.js'
 import { useGlide } from './glide.js'
@@ -131,15 +132,21 @@ export function Session({ place, thread, reader, other, live, outbox, send, pane
   /** Every session's name and the address of its chat, for the names a message puts in code. */
   const chats = new Map(board?.every.flatMap(r => { const to = board.threadOf(r.s.sessionId); return to ? [[r.s.name, hydra.hash(chatScreen(to))]] : [] }))
   const cols = useRef<HTMLDivElement>(null)
-  const preview = usePreview(thread, chat?.entries ?? [], cols, panel.covers ? { open: panel.open, show: panel.show } : undefined)
+  const preview = usePreview(thread, chat?.entries ?? [], cols, panel.covers ? { open: panel.open, show: panel.show, hide: panel.uncover } : undefined)
+  const named = useCited(thread, chat?.entries ?? [])
+  const show = useRef(preview.showNamed)
+  show.current = preview.showNamed
+  // One function for as long as the session is drawn: a message's words keep what they were given.
+  const cites = useMemo(() => ({ open: named, show: (message: string, n: number) => show.current(message, n) }), [named])
+  const hasPreview = preview.files.length > 0 || !!preview.cited
   // Beside the chat, Preview opens the panel over the choice to keep it shut, which stands for every other chat.
   const beside = panel.open || preview.open, sizes = preview.open ? panel.ofPreview : panel
   const shut = () => { preview.leave(); if (panel.open) panel.toggle() }
   useGlide(cols, thread, beside ? preview.open ? 'preview' : panel.view : '')
-  return <OpenPreview.Provider value={preview.showFile}><div class={beside ? 'sess paneled' : 'sess'}>
+  return <Cited.Provider value={cites}><OpenPreview.Provider value={preview.showFile}><div class={beside ? 'sess paneled' : 'sess'}>
     <SessionHeader key={ofSession} place={place} name={name} emoji={main ? MAIN_EMOJI : row?.s.emoji} title={row?.s.description ?? gone?.description ?? name} cur={row} kin={row ? kinOf(board!, row) : []}
       star={row && star} others={board?.waiting.filter(w => board.threadOf(w.id) !== thread).length ?? 0} open={open} show={sessions.show} questions={questions} panel={{ open: beside, covers: panel.covers, toggle: beside ? shut : panel.toggle }}
-      preview={preview.files.length ? { open: preview.open, fresh: preview.fresh, toggle: preview.open ? preview.leave : preview.show } : undefined}
+      preview={hasPreview ? { open: preview.open, fresh: preview.fresh, toggle: preview.open ? preview.leave : preview.show } : undefined}
       mute={mute} command={command} />
     <div ref={cols} class={sizes.width ? 'cols sized' : 'cols'} style={{ '--_work': `${sizes.width}px` }}>
       <ChatView key={thread} reader={reader} other={other} refs={chatRefs(row?.s, chats)} covered={sessions.open || (panel.open && panel.covers)} name={name} names={board?.every.map(r => r.s.name) ?? []} thread={thread} chat={chat} outbox={outbox.all} failed={live.failedChat === thread && !lost} reload={() => live.loadChat(thread)}
@@ -156,10 +163,10 @@ export function Session({ place, thread, reader, other, live, outbox, send, pane
         view={panel.view}
         // Asks for the panel, as its own button does, so it stays open in the next chat too.
         setView={view => { preview.leave(); panel.setView(view); panel.show() }}
-        preview={preview.files.length ? { on: preview.open, fresh: preview.fresh, pick: preview.show, body: <Preview key={thread} thread={thread} preview={preview} /> } : undefined}
+        preview={hasPreview ? { on: preview.open, fresh: preview.fresh, pick: preview.show, body: <Preview key={thread} thread={thread} preview={preview} /> } : undefined}
         board={data} kids={row ? board!.kidsOf(row) : []} open={open} handOff={command && (() => command('handoff'))} />}
     </div>
-  </div></OpenPreview.Provider>
+  </div></OpenPreview.Provider></Cited.Provider>
 }
 
 /** Its parent and its children, each with the word before it. */

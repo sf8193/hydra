@@ -402,7 +402,7 @@ export function tellOnce(key: string, line: string): boolean {
  */
 export async function safeSend(
   channelId: string, text: string,
-  opts?: { replyTo?: string; unfurl?: boolean; files?: string[]; buttons?: ButtonDef[]; subtext?: boolean; oneMessage?: boolean; card?: boolean; silent?: boolean; author?: SendOptions['author'] },
+  opts?: { replyTo?: string; unfurl?: boolean; files?: string[]; buttons?: ButtonDef[]; subtext?: boolean; keep?: boolean; oneMessage?: boolean; card?: boolean; silent?: boolean; author?: SendOptions['author'] },
 ): Promise<string[]> {
   // A thread the gateway cannot address (a record that stored a session id as its thread) fails every post forever: dropped, and told once.
   if (!gateway.isThreadId(channelId)) {
@@ -429,6 +429,7 @@ export async function safeSend(
             ...(i === chunks.length - 1 && opts?.buttons?.length ? { buttons: opts.buttons } : {}),
             ...(opts?.unfurl !== undefined ? { unfurl: opts.unfurl } : {}),
             ...(opts?.subtext ? { subtext: opts.subtext } : {}),
+            ...(opts?.keep && gateway.page ? { keep: true } : {}),
             ...(opts?.card ? { card: true } : {}),
             ...(opts?.silent ? { silent: true } : {}),
             ...(opts?.author ? { author: opts.author } : {}),

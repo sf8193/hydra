@@ -12,6 +12,8 @@ import type { BoardResponse, ChatResponse, EndedResponse, PageEvent } from '../s
 import { CHAT_KEPT_DAYS, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import { areWaiting, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
 import { throughDoor, type RemoteDoor, type Visitor } from './web-door.js'
+import { nowMs } from '../shared/clock.js'
+import { citedReader, fromThisComputer } from './web-cited.js'
 import { fileResponse, postRequest, previewResponse, uploadTo, isFileIds } from './web-files.js'
 import { homeBoardFor } from './dashboard.js'
 import { homeStatusAction } from '../infra/home-status.js'
@@ -49,7 +51,7 @@ import { panelOf, screenOf } from './web-panel.js'
 import { interruptTurn, workingIn } from './web-interrupt.js'
 import { keysRequest, typeKeys } from './session-keys.js'
 import { forkFrom } from './web-fork.js'
-import { boardThreads, chatState, crashedSessions, endedTurns, grownLogs, noteConversations, ownThreads, runningChats, sessionsOf, startingSessions, taskOf, withInFlight } from './web-sessions.js'
+import { boardThreads, chatState, crashedSessions, endedTurns, foldersOf, grownLogs, noteConversations, ownThreads, runningChats, sessionsOf, startingSessions, taskOf, withInFlight } from './web-sessions.js'
 
 /** The most sessions the board reads; the rest are counted. */
 const BOARD_SESSIONS = 60
@@ -93,6 +95,7 @@ export const liveDeps = {
   }); return { ...res, merges: mergeAsks(res.board, res.threads), askedIn: Object.fromEntries([...registry.values()].flatMap(s => s.progress?.askIds ? [[s.sessionId, s.progress.askIds]] : [])) } },
   starting: startingSessions,
   running: runningChats,
+  folders: foldersOf,
   spawn: runHomeSpawnAction,
   fix: (id: string, shown: string, user: string) => id === 'main' ? restartMain() : fixSession(id, shown, user),
   ended: (q: string): EndedResponse => ({
@@ -172,7 +175,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const settings = webSettings(remote?.hydras, remote?.machine ?? (async () => undefined))
   pruneWebFiles()
   const noting = setInterval(noteConversations, NOTE_CONVERSATIONS_MS)
-  const turns = new Map<string, number>(), logs = new Map<string, { bytes: number; told: number }>()
+  const turns = new Map<string, number>(), logs = new Map<string, number>()
   let starting = '', mainDown = false
   const watching = setInterval(() => {
     // Main going changes no board. Before the check for an open page: the phone's alert needs none.
@@ -192,6 +195,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   /** The one way a chat is put together: for the page, a session's `fetch_messages` and Decisions. */
   const chatIn = (thread: string): ChatResponse => { const read = deps.chat(thread, sends.pending(thread)); return { ...read, messages: named(thread, read.messages) } }
   page.setChatReader(chatIn)
+  const cited = citedReader({ messages: thread => chatIn(thread).messages, folders: deps.folders })
   const starts = oncePerKey<Awaited<ReturnType<typeof deps.spawn>>>(started => 'error' in started)
   // A press keeps its key until it is answered, so one repeated after a lost connection gets the fork already made.
   const forks = oncePerKey<Awaited<ReturnType<typeof deps.forkFrom>>>(forked => 'error' in forked)
@@ -294,6 +298,13 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (file) return deps.isThreadId(file[1]!) && fileResponse(file[1]!, file[2]!, Number(file[3])) || refuse(404, 'no such file')
     const shown = req.method === 'GET' ? previewAt(url?.pathname ?? '') : undefined
     if (shown) return deps.isThreadId(shown[0]) && previewResponse(req, shown, device === undefined ? [] : remote?.pages() ?? []) || refuse(404, 'no such page')
+    const names = /^GET \/api\/chats\/([^/]+)\/cited(?:\/([^/]+)\/(\d+))?$/.exec(route)
+    if (names) {
+      if (!deps.isThreadId(names[1]!)) return refuse(404, `${names[1]} is not a chat`)
+      if (names[2] === undefined) return Response.json(await cited.list(names[1]!, nowMs()))
+      const file = await cited.file(names[1]!, decodeURIComponent(names[2]), Number(names[3]), fromThisComputer(device))
+      return 'refused' in file ? refuse(409, file.refused) : Response.json(file)
+    }
     const to = uploadTo(req)
     if (to) {
       if (to !== NEW_CHAT && !deps.isThreadId(to)) return refuse(404, `${to} is not a chat`)

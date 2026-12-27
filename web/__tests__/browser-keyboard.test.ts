@@ -3,14 +3,14 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
-  const { cdp, js, until, log, click, make, fresh } = h
+  const { cdp, js, until, settledRect, log, click, make, fresh } = h
   const box = `document.querySelector('.send textarea')`
   const typing = `document.activeElement === ${box}`
   const screen = (height: number) => cdp('Emulation.setDeviceMetricsOverride', { width: 390, height, deviceScaleFactor: 1, mobile: true })
   const frames = () => js(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(1))))`)
   const touch = (type: string, ...at: [number, number][]) => cdp('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y]) => ({ x, y })) })
   const tap = async (x: number, y: number) => { await touch('touchStart', [x, y]); await touch('touchEnd'); await Bun.sleep(100) }
-  const middle = (selector: string): Promise<[number, number]> => js(`(r => [r.x + r.width / 2, r.y + r.height / 2])(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect())`)
+  const middle = async (selector: string): Promise<[number, number]> => { const r = await settledRect(selector); return [r.x + r.width / 2, r.y + r.height / 2] }
   const tapOn = async (selector: string) => tap(...await middle(selector))
 
   /** A phone on `thread`, the box being written in and the keyboard up. */
@@ -39,13 +39,16 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
   test('a tap or a drag down on the messages puts the keyboard away, and nothing else there does', async () => {
     try {
       await writing('otter', 'half a thought')
+      // Taller than the other specs' screen, still with the keyboard up: a shorter one can show no message clear of the question and the box.
+      await screen(600)
+      await frames()
       // Words of a message in the upper part of the chat, and nothing there to press. Asked just before each use: the drags here scroll the
       // chat, by more on one machine than another, and a button or a fold can then be where the words were.
       const find = async (): Promise<[number, number]> => {
         // Until the chat has stopped moving: a drag's scroll can land late, and the words are then not where they were measured.
         await js(`new Promise(done => { const quiet = () => { clearTimeout(timer); timer = setTimeout(() => { ${log}.removeEventListener('scroll', quiet); done(1) }, 300) }; let timer; ${log}.addEventListener('scroll', quiet); quiet() })`)
-        // A paragraph that is what a finger would hit, whatever floats over the chat; failing that, say what was there instead.
-        const at = await js(`(() => { const view = ${log}.getBoundingClientRect(); const all = [...${log}.querySelectorAll('.m.session .tx p')].map(p => { const r = p.getBoundingClientRect(); return { p, x: r.x + 10, y: r.y + r.height / 2 } }).filter(a => a.y > view.top && a.y < view.bottom); const hit = all.find(a => document.elementFromPoint(a.x, a.y) === a.p); return hit ? [hit.x, hit.y] : all.map(a => Math.round(a.y) + ' ' + document.elementFromPoint(a.x, a.y)?.className).join(', ') })()`)
+        // A session's message with nothing to press on it: only there would a tap that leaks through open its time. If none is in view, say so.
+        const at = await js(`(() => { const view = ${log}.getBoundingClientRect(), x = 30; for (let y = view.top + 8; y < view.bottom; y += 8) { const e = document.elementFromPoint(x, y); if (e?.closest('.m.session') && !e.closest('a, button, summary, img, video, input, label')) return [x, y] } return 'no session message under ' + document.elementFromPoint(x, view.top + 8)?.className })()`)
         expect(at).toBeArray()
         return at
       }
@@ -83,6 +86,22 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       await tapOn('.pin h2')
       expect(await js(`[${typing}, document.querySelector('.pin').classList.contains('full')]`)).toEqual([false, true])
       expect(h.fake.keys.length).toBe(sent)
+      // Its own button folds it with the keyboard up, and opens it the same way.
+      const card = () => js(`[${typing}, document.querySelector('.pin').classList.contains('full')]`)
+      await screen(780)
+      await js(`${box}.focus()`)
+      await screen(430)
+      await until(`document.documentElement.hasAttribute('data-keyboard')`)
+      // The open card scrolls inside itself on a short screen.
+      const unfold = async () => { await js(`document.querySelector('.pin .unfold').scrollIntoView({ block: 'nearest' })`); await frames(); await tapOn('.pin .unfold') }
+      await unfold()
+      expect((await card())[1]).toBe(false)
+      await js(`${box}.focus()`)
+      await frames()
+      // As on an iPhone, where a tapped button takes no focus: only the button itself can put the keyboard away.
+      await js(`document.querySelector('.pin .unfold').addEventListener('mousedown', e => e.preventDefault())`)
+      await unfold()
+      expect(await card()).toEqual([false, true])
     } finally { await desk() }
   }, 30_000)
 

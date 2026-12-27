@@ -6,15 +6,18 @@ import { Fragment, type ComponentChildren } from 'preact'
 import { nowMs } from '../shared/clock.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { Text } from './chat.js'
-import { commandOf } from './finder.js'
+import { Files } from './files.js'
+import { asksQuestions, commandOf } from './finder.js'
 import { Held } from './held.js'
 import { elsewhere } from './letters.js'
 import { PrLinks } from './links.js'
 import type { useLive } from './live.js'
 import type { useOutbox } from './outbox.js'
+import { Over } from './preview.js'
 import { Eyebrow } from './question.js'
 import { askedBy, nextLapse, unanswered } from './store.js'
 import { useSwipe } from './swipe.js'
+import { OpenPreview } from './to-preview.js'
 import type { Waiting } from './tree.js'
 
 /** A press this soon after a question came was meant for the one before it. */
@@ -23,10 +26,12 @@ const SETTLE_MS = 500
 /** A session with the questions it has now: a new one makes it another, so a skipped session comes back with it. */
 const questionsKey = (w: Waiting) => `${w.id} ${w.asks.join(' ')}`
 
-/** The words a question came with, cut to a few lines until asked for. */
-function Said({ message }: { message: ChatMessage }) {
+/** The words a question came with, cut to a few lines until asked for, and its files. */
+function Said({ thread, message }: { thread: string; message: ChatMessage }) {
   const [full, setFull] = useState(false), [long, setLong] = useState(false)
   const words = useRef<HTMLDivElement>(null)
+  /** The file open in Preview, by its place in the message. */
+  const [over, setOver] = useState<number>()
   useLayoutEffect(() => {
     if (full) return
     const seen = new ResizeObserver(() => setLong(words.current!.scrollHeight > words.current!.clientHeight + 1))
@@ -37,6 +42,8 @@ function Said({ message }: { message: ChatMessage }) {
     <span class="sm mute">What it said when it asked</span>
     <div ref={words} class={full ? 'words' : long ? 'words few cut' : 'words few'}><Text text={message.text} /></div>
     {(long || full) && <button aria-expanded={full} onClick={() => setFull(!full)}>{full ? 'Show less' : 'Show all of it'}</button>}
+    <OpenPreview.Provider value={(_, i) => setOver(i)}><Files thread={thread} message={message} /></OpenPreview.Provider>
+    {over !== undefined && <Over thread={thread} message={message} index={over} close={() => setOver(undefined)} />}
   </section>
 }
 
@@ -89,6 +96,8 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   if (waiting) had.current = new Map(waiting.map(w => [w.id, [...new Set([...had.current.get(w.id) ?? [], ...w.asks.filter(a => w.answers.includes(a))])]]))
   const all = (q && had.current.get(q.id)) ?? []
 
+  const said = q && askedBy(live.board!.askedWith(q), live.chats[chatOf!])
+
   // A second press of a letter or a tap must not answer the question that has just come.
   const cards = q && live.data?.cards?.[chatOf!]?.filter(c => !outbox.all.some(o => o.act?.kind === 'answer' && o.act.id === c.id && o.state !== 'failed')).map(c => c.id).join()
   const [early, setEarly] = useState(false), [moved, setMoved] = useState(0), opened = useRef(false)
@@ -97,7 +106,7 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
     setEarly(true)
     const wait = setTimeout(() => setEarly(false), SETTLE_MS)
     return () => clearTimeout(wait)
-  }, [key, cards, moved])
+  }, [key, cards, said?.id, moved])
   // Nor one that lands where a button was: a merge's facts and the reason come later than their question, and move the buttons.
   useEffect(() => {
     if (!deck.current) return
@@ -116,7 +125,6 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   }, [lapse])
 
   // The chat on screen and the next one's are read, once a question, and no other.
-  const said = q && askedBy(live.board!.askedWith(q), live.chats[chatOf!])
   const read = useRef(new Set<string>())
   useEffect(() => {
     for (const w of [q, after]) {
@@ -144,7 +152,12 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   const press = useRef((_: KeyboardEvent) => {})
   press.current = e => {
     // Heard while typing too: the draft stays with its chat.
-    if (commandOf(e) === 'j' && !document.querySelector('dialog[open]')) { e.preventDefault(); return q ? skip() : again() }
+    if (asksQuestions(commandOf(e)) && !document.querySelector('dialog[open]')) {
+      e.preventDefault()
+      // A key held down skips one question, not every one.
+      if (!e.repeat) void (q ? skip() : again())
+      return
+    }
     // Still typing what was meant for the one before.
     if (early) setMoved(n => n + 1)
     const typing = elsewhere(e.target) || !!box.current!.closest('[inert]')
@@ -184,10 +197,12 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
     {unsent}
     {!waiting || (stale && !q) ? <div class="clear"><p class="mute" role="status">{stale ? "Couldn't read the sessions." : 'Reading the sessions…'}</p></div> : q ? <>
       <div class="deck" ref={deck} key={q.id}>
-        <div class="qa" key={key}>
+        {/* Nor the second tap of one that closed a viewer. */}
+        <div class="qa" key={key} onCloseCapture={() => setMoved(n => n + 1)}>
           <div class="who"><span class="em" aria-hidden="true">{q.row?.s.emoji}</span><span>{q.name}</span><span class="on sm mute">{q.work}</span><span class="mute sm">{q.row?.s.age}</span></div>
           <section class="ask" data-s={q.mark}><Eyebrow mark={q.mark} />{q.asks.map(a => <>{all.length > 1 && all.includes(a) && <span class="nth sm mute">{all.indexOf(a) + 1} of {all.length}</span>}<h2>{a}</h2></>)}</section>
-          {said && <Said message={said} />}
+          {/* By the message: a viewer left open, or scripts let run, must not pass to another's file. */}
+          {said && <Said key={said.id} thread={chatOf!} message={said} />}
           {q.row && <dl class="ctx"><PrLinks s={q.row.s} but={merges} /></dl>}
         </div>
         {/* Not by its questions: a new one must not take the box from under the typing. */}

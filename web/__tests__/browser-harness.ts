@@ -71,9 +71,31 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
     }
     const size = (width: number, mobile = false) => cdp('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile })
     const wide = (selector: string) => js(`Math.round(document.querySelector('${selector}').getBoundingClientRect().width)`) as Promise<number>
+    /** Waits until `selector` is rendered with non-zero size and holds the same position across two animation frames. */
+    const settledRect = async (selector: string): Promise<{ x: number; y: number; width: number; height: number; right: number; bottom: number }> => {
+      const rect = await js(`new Promise(done => {
+        const deadline = performance.now() + 8000
+        let prev = ''
+        const step = () => {
+          const el = document.querySelector(${JSON.stringify(selector)})
+          if (el) {
+            const r = el.getBoundingClientRect()
+            const key = r.width > 0 && r.height > 0 ? [r.x, r.y, r.width, r.height].map(Math.round).join(',') : ''
+            if (key && key === prev) return done({ x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom })
+            prev = key
+          } else prev = ''
+          if (performance.now() > deadline) return done(null)
+          requestAnimationFrame(step)
+        }
+        requestAnimationFrame(step)
+      })`)
+      if (!rect) throw new Error(`never settled: ${selector}`)
+      return rect
+    }
     /** Presses on the line and lets go at `x`, which may be off the window. */
     const dragTo = async (x: number) => {
-      const at = await js(`(r => ({ x: r.x, y: r.y + r.height / 2 }))(document.querySelector('.divide').getBoundingClientRect())`)
+      const r = await settledRect('.divide')
+      const at = { x: r.x, y: r.y + r.height / 2 }
       const mouse = (type: string, to: number) => cdp('Input.dispatchMouseEvent', { type, x: to, y: at.y, button: 'left', buttons: 1, clickCount: 1 })
       await mouse('mousePressed', at.x)
       // In steps, as a hand moves: one jump selects nothing even where a drag would.
@@ -92,7 +114,8 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
     }
     const clickIn = async (selector: string) => {
-      const [x, y] = await js(`(r => [r.x + 20, r.y + 20])(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect())`)
+      const r = await settledRect(selector)
+      const [x, y] = [r.x + 20, r.y + 20]
       for (const t of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type: t, x, y, button: 'left', clickCount: 1 })
     }
     const focused = `document.activeElement === ${term}`
@@ -146,7 +169,7 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
     })
 
-    register({ get fake() { return fake }, thrown, cdp, js, until, waitFor, log, mine, send, click, press, say, make, open, show, type, fresh, hide, asked, panel, term, chat, size, wide, dragTo, reopen, hit, clickIn, focused, arrived, waitTyped, terminal })
+    register({ get fake() { return fake }, thrown, cdp, js, until, waitFor, settledRect, log, mine, send, click, press, say, make, open, show, type, fresh, hide, asked, panel, term, chat, size, wide, dragTo, reopen, hit, clickIn, focused, arrived, waitTyped, terminal })
   })
 }
 
@@ -157,6 +180,7 @@ export type BrowserHarness = {
   js: (expression: string) => Promise<any>
   until: (expression: string) => Promise<void>
   waitFor: (ready: () => boolean, what: string, timeoutMs?: number) => Promise<void>
+  settledRect: (selector: string) => Promise<{ x: number; y: number; width: number; height: number; right: number; bottom: number }>
   log: string
   mine: (text: string) => string
   send: (text: string) => Promise<void>

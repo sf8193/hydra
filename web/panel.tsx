@@ -61,7 +61,7 @@ function Summary({ path, name, handOff, board, kids, open }: { path: string; nam
   return <div class="wgrid">
     {error && <p class="sum mute" role="status">{noSession(error) ? GONE : `Not updating: ${error.message}`}</p>}
     {panel && <>
-      <section class="sum">{panel.plan ? <Checklist plan={panel.plan} past={panel.steps} next={panel.next} /> : <Steps panel={panel} />}<dl>
+      <section class="sum">{panel.plan ? <Checklist plan={panel.plan} past={panel.steps} next={panel.next} /> : <Steps steps={panel.steps} next={panel.next} />}<dl>
         <div><dt>Started</dt><dd>{since(panel.startedAt)}</dd></div>
         {panel.memory !== undefined && <Memory percent={panel.memory} name={name} handOff={handOff} />}
       </dl></section>
@@ -107,14 +107,18 @@ function Checklist({ plan: { steps, count, at }, past, next }: { plan: NonNullab
       {steps.map(s => <li class={s.state === 'left' ? 'later' : s.state} aria-current={s.state === 'now' ? 'step' : undefined}><span>{s.step}</span><span class="vh">{s.state}</span></li>)}
     </ol>
     {/* Apart from the list, or it reads as one more step; under a finished list only a wait on the operator says anything. */}
-    {next && (next.holder === 'you' || steps.some(s => s.state !== 'done')) && <p class="sm">{next.holder === 'you' ? 'Waiting for you' : typeof next.holder === 'object' ? `Waiting for ${next.holder.external}` : 'Next'}: {next.text}</p>}
+    {next && (next.holder === 'you' || steps.some(s => s.state !== 'done')) && <p class="sm">{upper(whose(next.holder))}: {next.text}</p>}
     {/* Under a finished list what it is on now is new work, so it is not folded away. */}
-    {past.length > 0 && <details open={steps.every(s => s.state === 'done')}><summary class="sm mute">Earlier</summary><Steps panel={{ steps: past }} /></details>}
+    {past.length > 0 && <details open={steps.every(s => s.state === 'done')}><summary class="sm mute">Earlier</summary><Steps steps={past} /></details>}
   </>
 }
 
+/** Who the next step waits on, in words. */
+const whose = (holder: NonNullable<PanelResponse['next']>['holder']): string => holder === 'you' ? 'waiting for you' : typeof holder === 'object' ? `waiting for ${holder.external}` : 'next'
+const upper = (words: string): string => `${words[0]!.toUpperCase()}${words.slice(1)}`
+
 /** What it has worked on, and what it said comes next. */
-function Steps({ panel: { steps, next } }: { panel: Pick<PanelResponse, 'steps' | 'next'> }) {
+function Steps({ steps, next }: Pick<PanelResponse, 'steps' | 'next'>) {
   const [all, setAll] = useState(false)
   const earlier = steps.length - STEPS
   const waits = next?.holder === 'you'
@@ -127,7 +131,7 @@ function Steps({ panel: { steps, next } }: { panel: Pick<PanelResponse, 'steps' 
         const now = s.now && !waits
         return <li key={`${s.at} ${s.text}`} class={now ? 'now' : 'done'} aria-current={now ? 'step' : undefined}><span>{s.text}</span><span class="mute sm">{since(s.at)}</span></li>
       })}
-      {next && <li class={waits ? 'wait' : 'later'}><span>{next.text}</span><span class="mute sm">{waits ? 'waiting for you' : typeof next.holder === 'object' ? `waiting for ${next.holder.external}` : 'next'}</span></li>}
+      {next && <li class={waits ? 'wait' : 'later'}><span>{next.text}</span><span class="mute sm">{whose(next.holder)}</span></li>}
     </ol>
   </>
 }

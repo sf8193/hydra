@@ -25,15 +25,18 @@ export function Question({ asks, stuck, later, fix, children }: { /** Every ques
   const mark = stuck ? 'stuck' : later ? 'later' : 'you'
   // With a phone's keyboard up this is one line: a tap on it puts the keyboard away and opens the whole. Its answers are hidden until then,
   // so the same tap cannot choose one.
-  const openUp = () => {
-    if (full || !document.documentElement.hasAttribute('data-keyboard')) return
-    ;(document.activeElement as HTMLElement).blur()
+  const keyboardUp = () => document.documentElement.hasAttribute('data-keyboard')
+  const putAway = () => (document.activeElement as HTMLElement).blur()
+  const openUp = (e: MouseEvent) => {
+    // A button does its own thing: the click reaches here after it, when "Show less" has already folded the card.
+    if (full || !keyboardUp() || (e.target as Element).closest('button')) return
+    putAway()
     setFull(true)
   }
   return <section ref={box} class={`ask pin${long ? ' long' : ''}${full ? ' full' : ''}`} data-s={mark} aria-label={CALLED[mark]} onClick={openUp}>
     <div><Eyebrow mark={mark} />{asks.map(a => <h2>{a}</h2>)}</div>
     {fix && <Restart fix={fix} />}
     {children}
-    <div class="acts"><button class="btn unfold" aria-expanded={full} onClick={() => setFull(!full)}>{full ? 'Show less' : 'Read and answer'}</button></div>
+    <div class="acts"><button class="btn unfold" aria-expanded={full} onClick={() => { if (!full && keyboardUp()) putAway(); setFull(!full) }}>{full ? 'Show less' : 'Read and answer'}</button></div>
   </section>
 }
