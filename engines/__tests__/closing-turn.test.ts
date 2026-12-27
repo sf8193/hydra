@@ -145,6 +145,8 @@ describe('a turn that failed or was canceled', () => {
     const planner = (status: string) => step('PLANNER_RESPONSE', { status, content: 'half' })
     expect(shown(agy.read, agy.wake(peer), ...agy.call('reply'), planner('CANCELED'), agy.wake(peer), ...agy.say('done'))).toBe('done')
     expect(shown(agy.read, agy.wake(peer), planner('ERROR'))).toBeNull()
+    // agy gave up after the error: what that turn posted is not the next one's.
+    expect(shown(agy.read, agy.wake(peer), ...agy.call('reply'), planner('ERROR'), agy.wake(peer), ...agy.say('again'))).toBe('again')
   })
 })
 

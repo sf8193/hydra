@@ -62,9 +62,11 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
       // A pasted input starts with an envelope; one that only quotes one (a kickoff's task) is not a message.
       const delivered = !!line.content?.startsWith('<USER_REQUEST>\n<channel source="hydra"')
       const all = (delivered ? line.content!.match(ENVELOPES) ?? [] : []).flatMap((raw, i) => pasted(raw, `${id}-${i}`, at) ?? [])
+      // Not running with the turn open: agy gave up on it (an ERROR line), so this input starts one.
+      const stale = !work.running()
       // Queued onto a turn under way, only a message of this chat moves the work.
-      if (!work.running()) { work.start(at, (all.find(g => g.chat === chat) ?? all[0])?.chat); person = unanswered = replied = false }
-      if (!open) posted = timer = false
+      if (stale) { work.start(at, (all.find(g => g.chat === chat) ?? all[0])?.chat); person = unanswered = replied = false }
+      if (!open || stale) posted = timer = false
       else if (all.some(g => g.chat === chat)) timer = false
       open = true
       // Typed at the terminal: the words before are old news.

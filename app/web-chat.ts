@@ -119,7 +119,7 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
   for (const r of records.filter(r => !r.visitor && here(r))) {
     const engine = engineOf(r.engine)
     // Main's record is named `main`; its terminal is not.
-    const ms = engine.turnEndedAt?.(r.main ? { ...r, tmuxName: mainTmux() } : r)
+    const ms = engine.turnEndedAt(r.main ? { ...r, tmuxName: mainTmux() } : r)
     const ended = ms === undefined ? '' : new Date(ms).toISOString()
     otherModel = engine.otherModel?.(r) ?? otherModel
     const why = ended ? engine.stopError?.(r) : undefined

@@ -15,7 +15,7 @@ import { type SessionLiveness } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
 import { hasSession } from '../infra/host/session-presence.js'
 import type {
-  EngineAdapter, LaunchInput, LaunchResult,
+  EngineAdapter, LogRecord, LaunchInput, LaunchResult,
   DeliveryMode, DeliveryResult, Notification,
   StopResult,
   ContextUsage, RecoverySource, RecoveryPlan, Turn,
@@ -115,7 +115,7 @@ export class CodexEngineAdapter implements EngineAdapter {
     return path ? readCodexChat(path, chatId) : null
   }
 
-  closingTurn(record: Parameters<NonNullable<EngineAdapter['chat']>>[0], chatId: string) {
+  closingTurn(record: LogRecord, chatId: string) {
     return this.chat(record, chatId)?.closing ?? null
   }
 

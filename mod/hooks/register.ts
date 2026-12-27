@@ -144,11 +144,11 @@ export function register(on: On) {
     }
     return next(e)
   })
-  // An interrupted turn raises no Stop; its message is left to the daemon's guard, so a later turn's answer isn't sent for it.
   on('turn.start', async ($, e, next) => {
     if (!e.agentId) stopRan = false
     return next(e)
   })
+  // An interrupted turn raises no Stop; its message is left to the daemon's guard, so a later turn's answer isn't sent for it.
   on('turn.complete', async ($, e, next) => {
     if (!e.agentId && (e.isAborted || !stopRan)) {
       unanswered.clear()

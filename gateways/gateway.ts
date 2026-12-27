@@ -272,7 +272,7 @@ export interface ChatGateway {
   readonly maxMessageLength: number
   /** Files one message may carry. */
   readonly maxAttachments: number
-  /** How `[threads] latest_status` shows here (its profile says, shared/gateways/profile.ts). 'repost': `silent` sends notify nobody. */
+  /** How `[threads] latest_status` shows here (its profile says, shared/gateways/profile.ts). */
   readonly closingStatus: GatewayProfile['closingStatus']
 
   // Lifecycle

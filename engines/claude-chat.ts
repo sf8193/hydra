@@ -22,7 +22,7 @@ const CHANNEL = BRIDGE_MCP_SERVER_KEY
 const TOOL = new RegExp(`^mcp__${BRIDGE_MCP_SERVER_KEY.replaceAll(':', '_')}__(reply|edit_message|delete_message|set_progress|decision|act_and_report|advance)$`)
 /** A slash command's own lines, `/compact`'s too: nobody wrote to the session. A skill's starts `<command-message>` and is typed. */
 const COMMAND = /^<(command-name|local-command-)/
-/** Tools that post as a reply does. */
+/** Tools besides `reply` that post to the thread. */
 export const POSTS: ReadonlySet<string> = new Set(['decision', 'act_and_report', 'advance'])
 const HEADER = /^<channel ((?:[\w-]+="[^"]*"\s*)*)>\n/
 

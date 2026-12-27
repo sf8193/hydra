@@ -162,7 +162,7 @@ export function notePendingReply(sessionId: string, meta: Record<string, string>
   silenceFirstSeenAt.delete(key)
 }
 
-/** A chat reply still owed, whoever asked: the guard relays the turn's text for it. */
+/** A chat reply still owed, whoever asked: the guard relays the turn's text. */
 export const owesChatReply = (sessionId: string): boolean => [...pending.values()].some(p => p.sessionId === sessionId)
 /** A successful reply to this chat settles the expectation. */
 export function clearPendingReply(sessionId: string, chatId: string): void {

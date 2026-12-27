@@ -120,7 +120,7 @@ export function grownLogs(seen: Map<string, number>): string[] {
  */
 export function endedTurns(seen: Map<string, number>): string[] {
   return running().flatMap(({ key, engine, tmuxName, thread }) => {
-    const at = resolveEngine(engine).turnEndedAt?.({ tmuxName, sessionId: key })
+    const at = resolveEngine(engine).turnEndedAt({ tmuxName, sessionId: key })
     const before = seen.get(key)
     if (at === undefined) {
       if (before === undefined) seen.set(key, 0)

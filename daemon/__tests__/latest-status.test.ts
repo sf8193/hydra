@@ -123,6 +123,14 @@ describe('[threads] latest_status, posted as a message', () => {
     expect(calls).toEqual([])
   })
 
+  // Guards: Slack's <!channel> in a session's words pinging the channel.
+  test('a channel-wide ping is broken', async () => {
+    session('ls-own'); on()
+    const calls = sends()
+    said('ls-own', 'see <!channel>'); await poll()
+    expect(calls).toEqual([['send', 'see <\u200b!channel>', true]])
+  })
+
   // Guards: a failed send recorded as shown.
   test('a failed send is tried again at the next turn end', async () => {
     session('ls-own'); on()

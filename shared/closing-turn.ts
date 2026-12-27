@@ -15,7 +15,7 @@ export type ClosingTurn = {
   interrupted?: true
 }
 
-export type ClosingOpts = {
+type ClosingOpts = {
   /** `[threads] latest_status`. */
   enabled: boolean
   /** Nobody but the operator is heard where the words would show. */
