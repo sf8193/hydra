@@ -237,6 +237,23 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     expect(h.fake.writtenTo.at(-1)).toEqual({ session: { crashed: 'birch' }, asks: [] })
   }, 20_000)
 
+  /** Home's tree, read off the screen: how far the worst tick and fold arrow sit from their row's name, and where a long name ends
+      against what is beside it. One row is made tall and one name long, and put back. */
+  const tree = (beside: string) => js(`(() => {
+    const box = e => e.getBoundingClientRect(), mid = r => (r.top + r.bottom) / 2
+    const row = document.querySelector('.list .g.tee').closest('.item'), need = row.querySelector('.need'), name = row.querySelector('.nm b')
+    const was = [[...need.childNodes], [...name.childNodes]]
+    need.textContent = 'a question long enough to wrap '.repeat(8); name.textContent = 'n'.repeat(40)
+    const off = [...document.querySelectorAll('.list>.item')].flatMap(item => {
+      const at = mid(box(item.querySelector('.nm'))), tick = item.querySelector('.g.tee,.g.last')
+      return [...[tick && box(tick).top + parseFloat(getComputedStyle(tick, '::after').top) + .75], ...[...item.querySelectorAll('.tog button, button.chev')].map(b => mid(box(b)))]
+        .filter(y => y != null).map(y => Math.abs(y - at))
+    })
+    const got = [Math.max(...off) <= 2, box(name).right <= box(row.querySelector('${beside}')).left, box(row).height > 90]
+    need.replaceChildren(...was[0]); name.replaceChildren(...was[1])
+    return got
+  })()`)
+
   // Guards: a row's question that cannot be read in full or answered where it is, and a restart that says nothing.
   test('answers and restarts from a row\'s fold-out', async () => {
     await click('.views .row', 'Home')
@@ -244,6 +261,8 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     // An earlier test folded it.
     await js(`document.querySelector('[aria-label="Show sessions under lead"]')?.click()`)
     await until(`!!document.querySelector('[aria-label="Show details for otter"]')`)
+    // Guards: ticks drifting off their rows when a question wraps, and a long name printing over the next column.
+    expect(await tree('.job')).toEqual([true, true, true])
     await js(`document.querySelector('[aria-label="Show details for otter"]').click()`)
     await until(`document.querySelector('.peek')?.textContent.includes('Merge PR 212?')`)
     await js(`document.querySelector('.peek input').focus()`)
@@ -290,6 +309,17 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await until(`!!document.querySelector('.views .toturn') && getComputedStyle(document.querySelector('.views .toturn')).display === 'none'`)
     await until(`!!document.querySelector('.lead .toturn') && getComputedStyle(document.querySelector('.lead .toturn')).display !== 'none'`)
     const badge = await js(`document.querySelector('.lead .toturn').textContent`)
+    expect(await tree('.age')).toEqual([true, true, true])
+    // Guards: the tree's lines running through an open row's reply box, and a fold button too small for a finger.
+    await js(`document.querySelector('[aria-label="Show sessions under lead"]')?.click(); document.querySelector('[aria-label="Show details for otter"]').click()`)
+    await until(`!!document.querySelector('.peek input')`)
+    expect(await js(`(() => {
+      const peek = document.querySelector('.peek'), item = peek.closest('.item'), box = e => e.getBoundingClientRect()
+      const lines = [...item.querySelectorAll('.g')].map(g => box(g).left)
+      return [lines.length > 0, lines.every(x => [...peek.querySelectorAll('p,dt,dd,input,button')].every(e => x < box(e).left)),
+        Math.abs(box(peek.querySelector('.pk')).left - box(item.querySelector('.nm .em')).left) <= 2,
+        [...document.querySelectorAll('.tog button')].every(b => box(b).width >= 44 && box(b).height >= 44)]
+    })()`)).toEqual([true, true, true, true])
     await js(`document.querySelector('.lead .toturn').click()`)
     await until(`document.querySelector('.turn h1')?.textContent === '${badge} need you'`)
     const seen: string[] = []

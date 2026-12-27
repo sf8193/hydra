@@ -23,20 +23,24 @@
 .head{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justify-content:space-between;margin-bottom:22px}
 
 /* Home. --_depth is how many parents a session has; --_col is which parent line a guide draws */
-.item{position:relative}
+/* --_mid: how far down a row its name, tick and fold arrows are centred. --_pad: the room above its first line. */
+.item{position:relative;--_mid:31px;--_pad:6px}
 .g{position:absolute;top:0;bottom:0;left:calc(var(--_col)*28px + 16px);width:0;z-index:1}
-.g.last{bottom:auto;height:32px}
-.g.tee::after,.g.last::after{left:0;top:31px;width:15px}
-.tog{flex:0 0 32px;height:62px;display:block;margin-left:calc(var(--_depth,0)*28px)}
-.line{display:flex;align-items:center}
-.app .open{flex:1;display:grid;grid-template-columns:minmax(0,calc(226px - var(--_depth,0)*28px)) minmax(0,1.15fr) minmax(0,1fr) 52px;gap:18px;align-items:center;min-height:62px;padding:6px 0}
+.g.last{bottom:auto;height:calc(var(--_mid) + .75px)}
+.g.tee::after,.g.last::after{left:0;top:calc(var(--_mid) - .75px);width:15px}
+.tog{flex:0 0 32px;height:calc(var(--_mid)*2);display:block;margin-left:calc(var(--_depth,0)*28px)}
+.line{display:flex;align-items:flex-start}
+.app .open{flex:1;display:grid;grid-template-columns:minmax(0,calc(226px - var(--_depth,0)*28px)) minmax(0,1.15fr) minmax(0,1fr) 52px;gap:18px;align-items:start;min-height:62px;padding:var(--_pad) 0}
+/* The first line of each cell is centred on --_mid, however tall the row grows. */
+.open>.nm,.open>.job,.open>.need{min-height:calc((var(--_mid) - var(--_pad))*2)}.open>.job{justify-content:center}.open>.age{line-height:calc((var(--_mid) - var(--_pad))*2)}
+.open>.need[data-s]{min-height:0;margin-top:calc(var(--_mid) - var(--_pad) - 6px - .5lh)}
 .away{display:flex;gap:16px 40px;align-items:flex-start;justify-content:space-between;padding:10px 0 24px 32px}
 .heads{display:grid;grid-template-columns:226px minmax(0,1.15fr) minmax(0,1fr) 52px;gap:18px;padding:0 44px 8px 32px}
 .heads span:first-child{padding-left:31px}
 .job{display:flex;flex-direction:column}
 .nm{display:flex;gap:9px;align-items:center}
 .now{overflow:hidden}
-.app .chev{width:44px;height:62px;display:grid}
+.app .tog button,.app .chev{height:calc(var(--_mid)*2);display:grid}.app .chev{width:44px}
 .peek{display:flex;flex-wrap:wrap;gap:16px 28px;margin-left:calc(var(--_depth,0)*28px + 64px);padding:4px 44px 22px 0}
 .pk{flex:1.2 1 280px;display:flex;flex-direction:column;gap:12px}
 .app .reply{height:44px}
@@ -156,7 +160,7 @@ html,body{overscroll-behavior-x:none}
 .page{padding:20px 16px}
 .app .call{grid-template-columns:22px minmax(0,1fr) auto}
 .call .age{display:none!important}
-.app .open{grid-template-columns:minmax(0,1fr) auto;gap:0 12px;padding-block:8px}
+.app .open{grid-template-columns:minmax(0,1fr) auto;gap:0 12px;padding-block:var(--_pad)}
 .now{grid-column:1/-1;grid-row:2;white-space:normal}
 .heads,.need:empty{display:none}
 .away{padding-left:0;flex-direction:column;align-items:flex-start}
@@ -164,14 +168,22 @@ html,body{overscroll-behavior-x:none}
 .job span{white-space:normal}
 .nm{grid-column:1}
 .age{grid-column:2;grid-row:1}
-.peek{margin-left:6px;padding-right:6px}
+/* Under the name, clear of the tree's lines. */
+.peek{margin-left:calc(var(--_depth,0)*28px + 32px);padding-right:6px}
+/* A row is several lines here, so only its name line is centred on --_mid. */
+.item{--_mid:20px;--_pad:8px}
+.open{align-content:start}
+.open>.job,.open>.need{min-height:0}.open>.nm{height:calc((var(--_mid) - var(--_pad))*2)}
+.tog,.app .tog button,.app .chev{height:44px}.tog,.app .chev{margin-top:calc(var(--_mid) - 22px)}
+.app .tog button{position:relative;z-index:1;width:44px;margin-left:-6px}
 .cols{flex-direction:column}
 .msgs,.held,.tapped,.else,.ptabs,.wgrid{padding-inline:16px}
 .app .mate{grid-template-columns:22px 1fr auto}
 .mate .now{grid-column:2/-1;grid-row:2}
 .lane{grid-template-columns:76px minmax(0,1fr)}
 .lane .tot{display:none}
-.need[data-s]{margin-block:6px 2px}
+.app .lane .who{min-height:44px}
+.open>.need[data-s]{margin-block:6px 2px}
 
 /* iOS blurs the top of an installed app unless a pinned, opaque bar as wide as the screen is there (its background: page.css). */
 .top,.bar{position:sticky;top:0;z-index:5}

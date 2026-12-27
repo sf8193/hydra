@@ -60,6 +60,20 @@ describeBrowser('the page in a browser: phone', (h) => {
       await until(`document.querySelector('.send').hasAttribute('data-tall')`)
       expect(await js(`document.querySelector('.bar .now-at .dot').checkVisibility() && document.querySelector('.bar .now-at .dot').offsetWidth > 8`)).toBe(true)
       expect(await js(`document.querySelector('.bar .now-at').innerText`)).toMatch(/^(Needs you|Working)$/)
+      // Guards: a column off a wide table's side squeezed to a word a line, so its header row fills the screen.
+      await make(`reply?text=${encodeURIComponent('| Run | Passed | Failed | Took | Machine | Commit | Notes about the run |\n|---|---|---|---|---|---|---|\n| before | 46 | 4 | 212 s | mac-mini | 1a2b3c4d | flaky on the slow runner |')}`)
+      await until(`!!document.querySelector('.msgs .scrolls th')`)
+      expect(await js(`document.querySelector('.msgs .scrolls thead tr').getBoundingClientRect().height`)).toBeLessThan(50)
+      // Guards: a row staying lit after a finger taps it, as a touch screen's hover does.
+      expect(await js(`(() => { const all = (rules, hover) => [...rules].flatMap(r => r.selectorText ? (r.selectorText.split(',').some(s => s.trim() === '.line:hover') ? [hover] : []) : r.cssRules ? all(r.cssRules, hover || !!r.media?.mediaText.includes('(hover: hover)')) : [])
+        return [...document.styleSheets].flatMap(s => all(s.cssRules, false)) })()`)).toEqual([true])
+      // Guards: the panel's tabs, the relatives' names and a folded line too small for a finger.
+      await make('work?thread=web-otter')
+      await until(`!!document.querySelector('.msgs summary')`)
+      await click('.ico.flip')
+      await until(`!!document.querySelector('.paneled .kin button') && !!document.querySelector('.ptabs button')`)
+      expect(await js(`['.ptabs button', '.kin button', 'summary:not(.ico)'].map(s => { const all = [...document.querySelectorAll(s)].filter(e => e.checkVisibility()); return all.length ? Math.min(...all.map(e => e.getBoundingClientRect().height)) >= 44 : s })`)).toEqual([true, true, true])
+      await click('.ico.flip')
     } finally {
       await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
