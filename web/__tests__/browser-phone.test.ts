@@ -574,7 +574,11 @@ describeBrowser('the page in a browser: phone', (h) => {
       expect(await state()).toEqual([true, false, ''])
       await js(`document.querySelector('#wide').remove()`)
       // Too short puts it back; far enough shuts it, and does not bring the sessions.
-      await swipe('.work', 100, 180)
+      await press('.work')
+      await touch('touchstart', 100)
+      await touch('touchmove', 180)
+      expect(await js(`getComputedStyle(document.querySelector('.chat')).visibility`)).toBe('visible')
+      await touch('touchend')
       expect(await state()).toEqual([true, false, ''])
       await swipe('.work', 100, 320)
       expect(await js(`document.querySelector('.work')?.inert`)).toBe(true)
