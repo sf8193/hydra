@@ -153,4 +153,47 @@ describeBrowser('the page in a browser: terminal and keys', (h) => {
     expect(await waitTyped('<Down>', 400)).toBe('<Down>')
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
   }, 30_000)
+
+  // Guards: a critic held at a prompt with no way to reach it, keys going to a session other than the one shown, and a panel stuck on a gone one.
+  test('opens on a held guest, types into the one shown, and drops back when it ends', async () => {
+    // Its own screen failing does not hide the critic.
+    await make('critic?thread=web-otter&held&unread')
+    const reopen = async () => { await click('.ptabs button', 'Summary'); await click('.ptabs button', 'Terminal') }
+    const shows = (words: string) => until(`${term}?.textContent.includes(${JSON.stringify(words)})`)
+    const typedTo = async (session: string) => {
+      h.fake.typedKeys.length = 0
+      await clickIn('.term pre')
+      await hit('y')
+      await waitTyped('y', 0)
+      expect(h.fake.typedKeys.map(k => k.session)).toEqual([session])
+    }
+    await terminal('otter')
+    await reopen()
+    await shows('Do you want to proceed?')
+    await make('critic?thread=web-otter&held')
+    await typedTo('g-web-otter')
+    await click('.terms button', 'otter')
+    await shows('web-otter')
+    await typedTo('s-web-otter')
+    // Chosen, so a held guest does not take it back.
+    await reopen()
+    await shows('web-otter')
+    // A phone, loaded afresh: it opens on the held guest and its buttons answer there.
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 700, deviceScaleFactor: 1, mobile: false })
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+    await terminal('otter')
+    await shows('Do you want to proceed?')
+    expect(await js(`[...document.querySelectorAll('.terms button')].every(b => b.getBoundingClientRect().height >= 44)`)).toBe(true)
+    await until(`${panel}.textContent.includes("Live view of quartz's screen")`)
+    h.fake.typedKeys.length = 0
+    await click('.keys button[aria-label="Enter"]')
+    await waitTyped('<Enter>', 0)
+    expect(h.fake.typedKeys.map(k => k.session)).toEqual(['g-web-otter'])
+    await make('critic?thread=web-otter&gone')
+    await shows('web-otter')
+    await until(`!${panel}.querySelector('.terms')`)
+    expect(await js(`${panel}.textContent.includes('No running session')`)).toBe(false)
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+  }, 30_000)
 })

@@ -3,10 +3,10 @@
 import type { ComponentChildren, RefObject } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { parsePrUrl } from '../shared/pr-url.js'
-import type { KeyName, KeysRequest, PanelResponse, ScreenResponse } from '../shared/web-api.js'
+import type { KeyName, KeysRequest, PanelResponse, ScreenResponse, TerminalRef } from '../shared/web-api.js'
 import { since } from './age.js'
 import { ansiRuns } from './ansi.js'
-import { noSession, request, type Url } from './call.js'
+import { noSession, Refused, request, type Url } from './call.js'
 import { AT_END_PX } from './chat.js'
 import { Copy } from './copy.js'
 import { chatPath, useHydra } from './hydra.js'
@@ -139,12 +139,21 @@ function Steps({ steps, next }: Pick<PanelResponse, 'steps' | 'next'>) {
   </>
 }
 
+/** The terminal the operator chose in each chat, by its screen's address, while the page is open; '' is the chat's own session. */
+const chosen = new Map<Url, string>()
+
 /**
  * The screen, asked for only while it is on screen and the page is visible, and never again before the last answer. What is typed while it
  * has focus, or tapped under it on a phone, goes to the session it shows.
  */
 function Terminal({ screenAt, keysAt, name, phone }: { screenAt: Url; keysAt: Url; name: string; phone: boolean }) {
   const [screen, setScreen] = useState<ScreenResponse>()
+  const [terminals, setTerminals] = useState<TerminalRef[]>([])
+  /** The one shown where it is not the chat's own session. */
+  const [pick, setPick] = useState(() => chosen.get(screenAt) ?? '')
+  /** Until the first answer, with nothing chosen: a held guest is shown in place of a session that is not. */
+  const opening = useRef(!chosen.has(screenAt))
+  const show = (id: string) => { setPick(id); setScreen(undefined); setProblem(undefined); setFocused(false); atEnd.current = true }
   const [problem, setProblem] = useState<string>()
   const [focused, setFocused] = useState(false)
   const keys = terminalKeys(keysAt)
@@ -163,11 +172,34 @@ function Terminal({ screenAt, keysAt, name, phone }: { screenAt: Url; keysAt: Ur
       // Not AbortSignal.any: an iPhone before iOS 17.4 has none.
       const ctl = asked = new AbortController()
       const late = setTimeout(() => ctl.abort(), SCREEN_TIMEOUT_MS)
-      request<ScreenResponse>(screenAt, undefined, ctl.signal)
+      /** Takes the chat's terminals from an answer; true when it opens on a held guest in place of the one answered (`shown`). */
+      const listed = (list: TerminalRef[], shown?: string): boolean => {
+        setTerminals(list)
+        // A choice made among one run's guests does not carry to the next run's.
+        if (!list.some(t => t.role === 'guest')) chosen.delete(screenAt)
+        const held = opening.current && !list.some(t => t.role === 'owner' && t.blocked) ? list.find(t => t.blocked) : undefined
+        opening.current = false
+        if (!held || held.id === shown) return false
+        show(held.id)
+        return true
+      }
+      request<ScreenResponse>(pick ? `${screenAt}?session=${encodeURIComponent(pick)}` as Url : screenAt, undefined, ctl.signal)
         .then(
-          res => { if (!closed) { setScreen(res); setProblem(undefined) } },
+          res => {
+            if (closed) return
+            if (listed(res.terminals ?? [], res.session)) return
+            setScreen(res); setProblem(undefined)
+          },
           // A session handed off has none for a moment, so it is asked for still. Any other failure keeps the last screen.
-          (err: Error) => { if (closed) return; if (noSession(err)) { setScreen(undefined); setFocused(false); atEnd.current = true }; setProblem(noSession(err) ? GONE : `Not updating: ${err.message}`) })
+          (err: Error) => {
+            if (closed) return
+            // A guest that ended gives way to the chat's own session.
+            if (noSession(err) && pick) { chosen.delete(screenAt); return show('') }
+            if (noSession(err)) { setScreen(undefined); setTerminals([]); setFocused(false); atEnd.current = true }
+            // A terminal that cannot be read still says which others there are.
+            if (err instanceof Refused && err.status === 503 && listed(err.body?.terminals as TerminalRef[] | undefined ?? [])) return
+            setProblem(noSession(err) ? GONE : `Not updating: ${err.message}`)
+          })
         .finally(() => {
           clearTimeout(late)
           asking = false
@@ -180,7 +212,7 @@ function Terminal({ screenAt, keysAt, name, phone }: { screenAt: Url; keysAt: Ur
     document.addEventListener('visibilitychange', ask)
     ask()
     return () => { closed = true; asked?.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', ask) }
-  }, [screenAt])
+  }, [screenAt, pick])
 
   useEffect(() => {
     const told = () => { setLost(keys.lost); soon.current() }
@@ -206,13 +238,24 @@ function Terminal({ screenAt, keysAt, name, phone }: { screenAt: Url; keysAt: Ur
   /** The widest line, in characters: page.css sizes the text by it. */
   const cols = useMemo(() => Math.max(1, ...runs.map(r => r.text).join('').split('\n').map(l => l.trimEnd().length)), [runs])
   const typing = focused && !phone
+  const on = (t: TerminalRef) => pick ? t.id === pick : screen ? t.id === screen.session : t.role === 'owner'
+  // Whose screen it is, which is who the keys go to.
+  const shownName = terminals.find(on)?.name ?? name
   return <>
+    {terminals.length > 1 && <div class="terms" role="group" aria-label="Terminals">
+      {terminals.map(t => <button key={t.id} class="btn" aria-pressed={on(t)} onClick={() => {
+        const id = t.role === 'owner' ? '' : t.id
+        chosen.set(screenAt, id)
+        // The one already shown is only pinned, its screen kept.
+        if (on(t)) setPick(id); else show(id)
+      }}>{t.emoji} {t.name}{t.blocked && ' '}{t.blocked && <span class="sm mute"><i class="dot" data-s="stuck" />blocked</span>}</button>)}
+    </div>}
     <div class="term" ref={box}>
       {screen && <Copy what="the screen's text" text={() => runs.map(r => r.text).join('').split('\n').map(l => l.trimEnd()).join('\n')} />}
-      {(shown || !problem) && <div class="sm" role="status">{typing ? `Typing into ${name}'s terminal. Shift+Tab leaves.` : `Live view of ${name}'s screen.${phone ? '' : ' Click it to type.'}`}</div>}
+      {(shown || !problem) && <div class="sm" role="status">{typing ? `Typing into ${shownName}'s terminal. Shift+Tab leaves.` : `Live view of ${shownName}'s screen.${phone ? '' : ' Click it to type.'}`}</div>}
       {problem && <div class="sm" role="status">{problem}</div>}
       {lost && <div class="sm failed" role="alert">{lost}</div>}
-      {screen && <pre class="mono" ref={pre} style={{ '--_cols': cols }} tabIndex={0} aria-label={`${name}'s screen`}
+      {screen && <pre class="mono" ref={pre} style={{ '--_cols': cols }} tabIndex={0} aria-label={`${shownName}'s screen`}
         onScroll={e => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX }}
         onFocus={e => {
           setFocused(true)
@@ -247,7 +290,7 @@ function Terminal({ screenAt, keysAt, name, phone }: { screenAt: Url; keysAt: Ur
         {runs.map(r => <span style={r.look}>{r.text}</span>)}
       </pre>}
     </div>
-    {phone && screen && <div class="keys" role="group" aria-label={`Keys for ${name}'s terminal`}>
+    {phone && screen && <div class="keys" role="group" aria-label={`Keys for ${shownName}'s terminal`}>
       {BUTTONS.map(([key, label]) => <button key={key} class="btn" aria-label={key} onClick={() => keys.press({ session: screen.session, key }, false, true)}>{label}</button>)}
     </div>}
   </>

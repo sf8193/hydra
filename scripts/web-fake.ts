@@ -85,6 +85,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   let turnOver = false
   let reader: Reader = { seen: {}, drafts: {} }, deaf = false, mute = false, stalled = false
   const sessionOf = new Map<string, string>()
+  /** Chats with a review's critic in them: whether a prompt holds it, and whether the chat's own screen cannot be read. */
+  const guests = new Map<string, { held: boolean; unread: boolean }>()
   /** While set, a chat's read waits for it. */
   let gate: PromiseWithResolvers<void> | undefined
   const work = new Map<string, Activity[]>()
@@ -234,6 +236,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /_fake/plain') { screens.delete(thread); sessionOf.delete(thread); return Response.json({}) }
       // A hand off: a new session in the same chat.
       if (route === 'POST /_fake/handoff') { screens.set(thread, { text: 'a fresh session', memory: 3 }); sessionOf.set(thread, `fresh-${thread}`); emit({ type: 'board' }); return Response.json({}) }
+      // A critic joins the chat, held at a prompt with `held`, the chat's own screen failing with `unread`; with `gone` it leaves.
+      if (route === 'POST /_fake/critic') { if (url.searchParams.has('gone')) guests.delete(thread); else guests.set(thread, { held: url.searchParams.has('held'), unread: url.searchParams.has('unread') }); return Response.json({}) }
       // The terminal can't be read for now: slow, or its machine down.
       if (route === 'POST /_fake/busy') { busy = !busy; return Response.json({}) }
       if (route === 'POST /_fake/hold') { holdNext = true; return Response.json({}) }
@@ -363,7 +367,17 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         if (thread === 'web-cedar') return Response.json({ error: 'no running session' }, { status: 404 })
         if (busy) return Response.json({ error: 'the other machine is down' }, { status: 503 })
         if (what === 'panel') await Bun.sleep(panelDelayMs)
-        if (what === 'screen') return Response.json({ text: running(thread).text, session: sessionOf.get(thread) ?? `s-${thread}` })
+        if (what === 'screen') {
+          const owner = sessionOf.get(thread) ?? `s-${thread}`, critic = guests.get(thread), picked = url.searchParams.get('session')
+          const terminals = critic && [
+            { id: owner, name: thread.slice(4), emoji: '🦦', role: 'owner' },
+            { id: `g-${thread}`, name: 'quartz', emoji: '🐺', role: 'guest', ...(critic.held && { blocked: true }) },
+          ]
+          if (picked === null && critic?.unread) return Response.json({ error: 'the terminal could not be read: tmux is busy', terminals }, { status: 503 })
+          if (picked === null || picked === owner) return Response.json({ text: running(thread).text, session: owner, terminals })
+          if (!critic || picked !== `g-${thread}`) return Response.json({ error: 'no running session' }, { status: 404 })
+          return Response.json({ text: '\x1b[1mBash command\x1b[0m\n\n  bun run test\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No, and tell the critic what to do (esc)', session: picked, terminals })
+        }
         return Response.json({ startedAt: Date.now() - 3 * 3_600_000, memory: running(thread).memory, ...stepsIn(thread), links: thread === 'web-otter'
           ? [{ title: 'Fix the relaunch test', url: relaunch, repo: 'r', state: 'checks passed' }, { title: 'Notes', url: 'javascript:alert(1)' }]
           : [], ...(thread === 'web-pixel' && {

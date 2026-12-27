@@ -285,9 +285,9 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     }
     const beside = /^GET \/api\/chats\/([^/]+)\/(panel|screen)$/.exec(route)
     if (beside) {
-      const read = beside[2] === 'panel' ? panelOf(beside[1]!) : await screenOf(beside[1]!)
+      const read = beside[2] === 'panel' ? panelOf(beside[1]!) : await screenOf(beside[1]!, url?.searchParams.get('session') ?? undefined)
       if (!read) return refuse(404, 'no running session')
-      return 'unread' in read ? refuse(503, read.unread) : Response.json(read)
+      return 'unread' in read ? Response.json({ error: read.unread, ...('terminals' in read && { terminals: read.terminals }) }, { status: 503 }) : Response.json(read)
     }
     const typing = /^POST \/api\/chats\/([^/]+)\/keys$/.exec(route)
     if (typing) {

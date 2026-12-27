@@ -25,6 +25,7 @@ import { projectsRoot } from '../../infra/usage.js'
 import { emit } from '../../infra/event-bus.js'
 import * as access from '../../sessions/access.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
+import { hosts } from '../../infra/host/pool.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
 import type { ChatMessage } from '../../shared/chat-entry.js'
 import { progressDayFile } from '../../shared/progress-log.js'
@@ -676,4 +677,47 @@ test('only the page and JSON answers are compressed, for a browser that takes it
     [takes, new Response(big, { headers: { 'content-type': 'text/event-stream' } })],
     [takes, new Response(big, { headers: { 'content-type': 'application/json', 'content-disposition': 'attachment' } })],
   ] as const) expect((await compressed(req, res)).headers.get('content-encoding')).toBeNull()
+})
+
+// Guards: one chat reading or typing into another's terminal, or into an ended one; a held guest not named; `session` ignored.
+test('shows and types into a chat\'s own terminals only', async () => {
+  const mine = 'web-00000000-0000-4000-8000-0000000000e1', other = 'web-00000000-0000-4000-8000-0000000000e2'
+  const add = (sessionId: string, threadId: string, sessionType: string, live: string, dead = false) => registry.set(sessionId, { sessionId, tmuxName: sessionId, engine: 'claude', threadId, sessionType, createdAt: Date.now(),
+    adapter: { liveness: () => dead ? 'dead' : 'alive', isConnected: () => false, turn: () => ({ live }) } } as never)
+  add('t-owner', mine, 'thread_owner', 'idle')
+  add('t-critic', mine, 'thread_guest', 'blocked')
+  add('t-ended', mine, 'thread_guest', 'idle', true)
+  add('t-foreign', other, 'thread_guest', 'idle')
+  registry.setThread(mine, 't-owner')
+  const screen = spyOn(hosts.local, 'screen').mockImplementation(async pane => `screen of ${pane.tmuxName}`)
+  const interact = spyOn(hosts.local, 'interact').mockImplementation(async () => {})
+  try {
+    const { base, post } = serve()
+    const read = (query = '') => fetch(`${base}/api/chats/${mine}/screen${query}`)
+    expect(await (await read()).json()).toMatchObject({ session: 't-owner', text: 'screen of t-owner', terminals: [{ id: 't-owner', role: 'owner' }, { id: 't-critic', role: 'guest', blocked: true }] })
+    const listed = (await (await read()).json() as { terminals: { blocked?: true }[] }).terminals
+    expect([listed.length, listed[0]!.blocked]).toEqual([2, undefined])
+    expect(await (await read('?session=t-critic')).json()).toMatchObject({ session: 't-critic', text: 'screen of t-critic' })
+    for (const session of ['t-foreign', 't-ended', 'nobody']) {
+      expect((await read(`?session=${session}`)).status).toBe(404)
+      expect((await post(`/api/chats/${mine}/keys`, { session, text: 'y' })).status).toBe(409)
+    }
+    expect(interact).not.toHaveBeenCalled()
+    expect((await post(`/api/chats/${mine}/keys`, { session: 't-critic', key: 'Enter' })).status).toBe(200)
+    expect(interact.mock.calls.map(c => c[0].tmuxName)).toEqual(['t-critic'])
+    // A screen that cannot be read still leaves the others to choose.
+    screen.mockImplementationOnce(async () => { throw new Error('tmux is busy') })
+    const unread = await read()
+    expect([unread.status, await unread.json()]).toMatchObject([503, { error: 'the terminal could not be read: tmux is busy', terminals: [{ id: 't-owner' }, { id: 't-critic' }] }])
+    // With the chat's own gone, its guest is still shown; with no guest either, nothing is.
+    registry.delete('t-owner')
+    expect(await (await read()).json()).toMatchObject({ session: 't-critic', terminals: [{ id: 't-critic' }] })
+    registry.delete('t-critic')
+    expect((await read()).status).toBe(404)
+  } finally {
+    screen.mockRestore()
+    interact.mockRestore()
+    for (const id of ['t-owner', 't-critic', 't-ended', 't-foreign']) registry.delete(id)
+    registry.deleteThread(mine)
+  }
 })

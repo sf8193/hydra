@@ -43,3 +43,8 @@
 @media(max-width:800px){.app .forkhere{min-height:44px;padding:0 6px}}
 /* On a phone lines part the question screen's header and its last buttons from what scrolls between them. */
 @media(max-width:800px){.turn .bar{border-bottom:1px solid var(--border)}.rest{border-top:1px solid var(--border)}}
+/* Which of a chat's terminals is shown. */
+.terms{display:flex;flex-wrap:wrap;gap:6px;padding:10px 16px 0;flex:none}
+.app .terms .btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;margin:0;border-radius:99px}.app .terms .btn[aria-pressed=true]{background:var(--surface-sunken);border-color:var(--text-muted);font-weight:var(--weight-strong)}
+.terms span{display:inline-flex;align-items:center;gap:4px}
+@media(max-width:800px){.app .terms .btn{height:44px}}
