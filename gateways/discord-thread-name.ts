@@ -6,7 +6,7 @@ import { SUPERSCRIPT, type SessionVisualOpts } from './gateway.js'
 // Position 1 (leftmost):  presence indicator — identity, protocol, or state override
 // Position 2 (middle):    focus — what the session is working on
 // Position 3 (after · ):  identity tag — tmux name (used in commands)
-// Position 4 (suffix):    lineage — respawn count as superscript
+// Position 4 (suffix):    lineage — respawn count as superscript, then · and the model alias
 //
 // Precedence for position 1 (highest wins):
 //   1. Dead:         › ✅ ended on purpose, thread archived / › ☠️ ended, thread goes on / › 💥 crashed (may need the operator)
@@ -40,13 +40,15 @@ export function formatThreadName(opts: SessionVisualOpts): { name: string; prior
 
   // Position 2 — focus (description > topic > session name)
   const title = (opts.description || opts.topic || opts.sessionName)
-    .replace(/\*\*/g, '').replace(/\*/g, '').replace(/[\[\]<>]/g, '').replace(/\s+/g, ' ').trim()
+    .replace(/\*\*/g, '').replace(/\*/g, '').replace(/[\[\]<>]/g, '').replace(/\s+/g, ' ').trim() || opts.sessionName
 
   // Position 4 — lineage suffix
   const countSuffix = opts.respawnCount && opts.respawnCount >= 2
     ? (opts.respawnCount <= 9 ? SUPERSCRIPT[opts.respawnCount] : '⁹⁺')
     : ''
 
-  const name = `${position1} ${title} · ${opts.sessionName}${countSuffix}`.slice(0, 100)
+  const modelTag = opts.model ? ` · ${opts.model}` : ''
+  const suffix = ` · ${opts.sessionName}${countSuffix}${modelTag}`
+  const name = (`${position1} ${title}`.slice(0, Math.max(0, 100 - suffix.length)) + suffix).slice(0, 100)
   return { name, priority: isStateOverride ? 'high' : 'normal' }
 }

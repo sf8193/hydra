@@ -110,3 +110,34 @@ describe('formatThreadName', () => {
     expect(name).toBe('› ☠️ fixing auth middleware · glyph²')
   })
 })
+
+describe('formatThreadName model tag', () => {
+  test('the model follows the session name and its respawn count', () => {
+    const { name } = formatThreadName({ ...base, model: 'opus', respawnCount: 2 })
+    expect(name).toBe('🔣 fixing auth middleware · glyph² · opus')
+  })
+
+  test('a dead session keeps its model', () => {
+    expect(formatThreadName({ ...base, state: 'done', model: 'sonnet' }).name).toBe('› ✅ fixing auth middleware · glyph · sonnet')
+  })
+})
+
+describe('formatThreadName at the cap', () => {
+  test('a long description is cut, never the session name or the model', () => {
+    for (const length of [60, 80, 82, 85, 120]) {
+      const { name } = formatThreadName({ ...base, description: 'a'.repeat(length), respawnCount: 2, model: 'opus-5-5' })
+      expect(name.length).toBeLessThanOrEqual(100)
+      expect(name.endsWith(' · glyph² · opus-5-5')).toBe(true)
+    }
+  })
+
+  test('a title that fits is not cut', () => {
+    expect(formatThreadName({ ...base, model: 'opus' }).name).toBe('🔣 fixing auth middleware · glyph · opus')
+  })
+})
+
+describe('formatThreadName with a topic that cleans to nothing', () => {
+  test('falls back to the session name', () => {
+    expect(formatThreadName({ ...base, description: undefined, topic: '**[]<>**' }).name).toBe('🔣 glyph · glyph')
+  })
+})
