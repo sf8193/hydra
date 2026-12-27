@@ -85,17 +85,24 @@ export function useReader(hydra: Hydra) {
     settle()
     draw()
   }
-  /** What a send or a clear elsewhere does to a box here (above): after it, the box writes on hydra's empty draft. */
+  /**
+   * After a read, each box against hydra's draft. Words hydra already holds are not written again. A box whose words were sent or cleared
+   * since it started empties (above), and writes on the empty draft, or on its old base where a newer draft is there.
+   */
   const settle = () => {
     for (const thread of Object.keys(s.edits)) {
       const held = s.held.drafts[thread]
       if (!held) continue
-      const own = s.edits[thread]!
-      // Hydra has these words as a draft of its own, though its answer never came: they are never written again.
-      if (own.dirty && held.ids.includes(own.id!) && !held.others.includes(own.text)) edit(thread, writing() === thread ? { ...own, dirty: false } : undefined)
-      const e = s.edits[thread]
+      let e = s.edits[thread]!
+      // Hydra has these words as a draft of its own, though its answer never came.
+      if (e.dirty && held.ids.includes(e.id!) && !held.others.includes(e.text)) {
+        // Where they are still its draft, the box is up to it: an earlier sending of the same words is not this box's.
+        edit(thread, writing() === thread ? { ...e, dirty: false, base: held.text === e.text ? held.rev : e.base } : undefined)
+        if (!s.edits[thread]) continue
+        e = s.edits[thread]!
+      }
       // An emptied box is itself on its way, and would be settled again at every answer.
-      if (!e?.text) continue
+      if (!e.text) continue
       if (!e.dirty) {
         // Sent or cleared since the box started. Where hydra has a newer draft, what is typed here next still does not replace it unseen.
         if (e.text === held.was && held.wasAt! > e.base) edit(thread, { text: '', base: held.text ? e.base : held.rev, dirty: false })
