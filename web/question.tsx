@@ -13,7 +13,7 @@ export function Reminder({ items, later, children }: { items: { text: string; /*
       // Where it is done, ahead of the message that says it. Only a web address is ever a link.
       const url = [line?.direct?.url, line?.moveUrl].find(u => u && /^https?:\/\//i.test(u))
       return <li><b>{actFace(line?.act, '')?.label ?? (later ? CALLED.later : 'Reminder')}</b>
-        {url ? <a href={url} target="_blank" rel="noreferrer noopener"><span>{text}</span> ↗</a> : <span>{text}</span>}</li>
+        {url ? <a href={url} target="_blank" rel="noreferrer noopener"><span>{text}</span> <span aria-hidden="true">↗</span></a> : <span>{text}</span>}</li>
     })}</ul>
     {children}
   </section>

@@ -423,10 +423,18 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await js(`(() => { const tall = document.createElement('div'); tall.style.cssText = 'height:600px;flex:none'; document.querySelector('.dock>.remind ul').append(tall) })()`)
     await Bun.sleep(200)
     const fits = await js(`(() => { const chat = document.querySelector('.chat').getBoundingClientRect(); return [document.querySelector('.dock').getBoundingClientRect().top >= chat.top - 1, document.querySelector('.send').getBoundingClientRect().bottom <= chat.bottom + 1] })()`)
+    // The framed card gives way the same.
+    await make('ask?id=pixel&text=Ship+it%3F&card')
+    await js(`location.hash = '#/s/web-pixel'`)
+    await until(`!!document.querySelector('.dock>.pin')`)
+    await js(`(() => { const tall = document.createElement('div'); tall.style.cssText = 'height:600px;flex:none'; document.querySelector('.dock>.pin').append(tall) })()`)
+    await Bun.sleep(200)
+    const card = await js(`(() => { const chat = document.querySelector('.chat').getBoundingClientRect(); return [document.querySelector('.dock').getBoundingClientRect().top >= chat.top - 1, document.querySelector('.send').getBoundingClientRect().bottom <= chat.bottom + 1] })()`)
+    await make('answered?id=pixel')
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
-    expect(fits).toEqual([true, true])
+    expect([fits, card]).toEqual([[true, true], [true, true]])
   }, 20_000)
 
   // Guards: a chat that opens short and then fills keeping its new scrollbar under the box, which did not change size.

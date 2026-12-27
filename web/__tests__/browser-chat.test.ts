@@ -438,6 +438,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       const fits = () => js(`[${line}.querySelector('a').offsetHeight >= 44, [...${line}.querySelectorAll('.btn')].every(b => b.offsetHeight >= 44), ${line}.scrollWidth <= ${line}.clientWidth, ${line}.querySelector('a span').offsetWidth > 60]`)
       expect(await fits()).toEqual([true, true, true, true])
       await click('.remind .btn', 'Later')
+      await until(`${line}.textContent.includes('In 2 hours')`)
       expect(await fits()).toEqual([true, true, true, true])
       await click('.remind .btn', 'In 2 hours')
       await until(`${line}?.dataset.s === 'later' && ${line}.textContent.includes('Later, back')`)
