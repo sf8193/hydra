@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: home, turn and screen', (h) => {
-  const { thrown, cdp, js, until, click, press, make, open, show, type, fresh, hide, asked, panel, term, chat } = h
+  const { thrown, cdp, js, until, click, press, make, open, show, type, fresh, hide, asked, panel, term, chat, size } = h
   // Guards: an answer to one question shown under the next, or under another session; a failed one disappearing; drafts shared.
   test('keeps each answer with its chat and its question, and every failure until dismissed', async () => {
     await fresh('#/home')
@@ -274,5 +274,110 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
     expect(await js(`!!${term} || !!document.querySelector('[aria-label="Session menu"]')`)).toBe(false)
     await click('.ptabs button', 'Summary')
     await until(`${panel}.textContent.includes('No running session')`)
+  }, 30_000)
+
+  // Guards: groups drawn with none configured; a folded group hiding who needs the operator or what a search hits; Home and the sidebar
+  // folding apart; a starred tree split across groups; a phone's header too small to tap or wider than the screen.
+  test('groups the sessions, folds them in both lists, and keeps hits and stars in view', async () => {
+    const side = `[...document.querySelectorAll('.side .sessions > *')].map(e => e.matches('.grp-head') ? '# ' + e.querySelector('.sid').textContent : e.querySelector('.sid').textContent).filter(n => n !== 'wasp' && n !== 'moth').join()`
+    const home = `[...document.querySelectorAll('.home .list > *')].map(e => e.matches('.hgrp-head') ? '# ' + e.querySelector('.hgrp-name').textContent : e.querySelector('b').textContent).filter(n => n !== 'wasp' && n !== 'moth').join()`
+    const trading = `[...document.querySelectorAll('.hgrp-head')].find(e => e.textContent.includes('Trading'))`
+    await fresh('#/home')
+    await until(`document.querySelectorAll('.home .item').length > 2`)
+    expect(await js(`document.querySelectorAll('.grp-head, .hgrp-head, .grp-line').length`)).toBe(0)
+    try {
+      await make('groups')
+      await until(`!!${trading}`)
+      expect(await js(home)).toBe('# Trading,lead,otter,maple,sparrow,# Hydra,pixel,# Other,notes')
+
+      // A fold in the tree leaves the group's count whole.
+      await click('.home .tog button[aria-label="Hide sessions under lead"]')
+      await click('.hgrp-head', 'Trading')
+      await until(`${trading}.getAttribute('aria-expanded') === 'false'`)
+      expect(await js(home)).toBe('# Trading,# Hydra,pixel,# Other,notes')
+      expect(await js(`${trading}.textContent`)).toContain('4 sessions2 need you')
+      expect(await js(side)).toBe('main,# Trading,# Hydra,pixel,# Other,notes,New task')
+      expect(await js(`document.querySelector('.grp-head .grp-need').textContent`)).toBe('2 need you')
+
+      // It stays folded over a reload, and a search and a filter look inside it.
+      await fresh('#/home')
+      await until(`!!${trading}`)
+      expect(await js(`${trading}.getAttribute('aria-expanded')`)).toBe('false')
+      await type('input.box', 'otter')
+      await until(`[...document.querySelectorAll('.home .item b')].some(e => e.textContent === 'otter')`)
+      await type('input.box', '')
+      await click('.filters button', 'Needs you')
+      await until(`[...document.querySelectorAll('.home .item b')].some(e => e.textContent === 'sparrow')`)
+      await click('.filters button', 'All')
+
+      // A starred tree stays whole above the groups, and is not counted in one.
+      await click('.hgrp-head', 'Trading')
+      await click('.side [aria-label="Star lead: keep at the top"]')
+      await until(`${side} === 'main,lead,otter,maple,sparrow,# Hydra,pixel,# Other,notes,New task' && document.activeElement?.getAttribute('aria-pressed') === 'true'`)
+      await click('.side [aria-label="Star lead: keep at the top"]')
+      await until(`!!document.querySelector('.side .grp-head')`)
+
+      // A folded sidebar has lines, not labels, and hides no session.
+      await click('.hgrp-head', 'Trading')
+      await click('.brand button')
+      await until(`!!document.querySelector('.side.slim .grp-line')`)
+      expect(await js(`[document.querySelectorAll('.grp-head').length, document.querySelectorAll('.grp-line').length, document.querySelectorAll('.side .srow').length > 3]`)).toEqual([0, 3, true])
+      await click('.brand button')
+
+      await size(390, true)
+      // The page hears of its new width with the next frame, and only then lies the panel over it.
+      await h.frames(3)
+      await until(`!!document.querySelector('.menubtn')?.offsetParent`)
+      await click('.menubtn')
+      await until(`!!document.querySelector('.sessions-open')`)
+      expect(await js(`[...document.querySelectorAll('.grp-head, .hgrp-head')].every(e => e.getBoundingClientRect().height >= 44)`)).toBe(true)
+      expect(await js(`document.documentElement.scrollWidth <= 390 && document.querySelector('.side').scrollWidth <= document.querySelector('.side').clientWidth`)).toBe(true)
+    } finally {
+      await size(1100)
+      await js(`localStorage.removeItem('hydra.foldedGroups'); localStorage.removeItem('hydra.stars')`)
+      await make('groups?off')
+    }
+  }, 30_000)
+
+  // Guards: a child offered a move that would split its tree, and a move that doesn't reach the server or redraw.
+  test('moves a root session between groups from its menu, and no child', async () => {
+    const menu = `[...document.querySelectorAll('.more > div button')].map(b => b.textContent)`
+    try {
+      await make('groups')
+      await fresh('#/s/web-pixel')
+      await until(`!!document.querySelector('.side .grp-head') && !!document.querySelector('[aria-label="Session menu"]')`)
+      await click('[aria-label="Session menu"]')
+      await click('.more button', 'Move to group')
+      await until(`${menu}.join() === 'Trading,Hydra,Other,Back'`)
+      expect(await js(`document.querySelector('.more [aria-current=true]').textContent`)).toBe('Hydra')
+      await click('.more > div button', 'Trading')
+      await until(`[...document.querySelectorAll('.side .sessions > *')].map(e => e.textContent).join().indexOf('pixel') < [...document.querySelectorAll('.side .sessions > *')].map(e => e.textContent).join().indexOf('Other') && !document.querySelector('.side').textContent.includes('Hydra')`)
+      await chat('otter')
+      await until(`!!document.querySelector('[aria-label="Session menu"]')`)
+      await click('[aria-label="Session menu"]')
+      await until(`${menu}.includes('Stop')`)
+      expect(await js(`${menu}.includes('Move to group')`)).toBe(false)
+      // ⌘K offers the same: nothing for the child, and for the root where it isn't.
+      const found = async (who: string) => {
+        await h.hit('k', process.platform === 'darwin' ? 4 : 2)
+        await until(`!!document.querySelector('.finder[open] input')`)
+        await type('.finder input', `Move ${who} to`)
+        const names = await js(`[...document.querySelectorAll('.finder li.do')].map(li => li.textContent).join()`)
+        await press('Escape', 27)
+        await until(`!document.querySelector('.finder[open]')`)
+        return names as string
+      }
+      await press('Escape', 27)
+      expect(await found('otter')).toBe('')
+      await chat('pixel')
+      await until(`!!document.querySelector('[aria-label="Session menu"]')`)
+      const moves = await found('pixel')
+      expect(moves).toContain('Move pixel to Hydra')
+      expect(moves).toContain('Move pixel to Other')
+      expect(moves).not.toContain('Move pixel to Trading')
+    } finally {
+      await press('Escape', 27)
+      await make('groups?off')
+    }
   }, 30_000)
 })

@@ -88,7 +88,7 @@ router = "main"                       # optional: where a tag of this app goes i
 bot_token_env = "SALES_SLACK_BOT_TOKEN"
 socket_token_env = "SALES_SLACK_APP_TOKEN"
 
-# --- groups: sections of the web app's session list, [groups.<id>], drawn in the order written. Not drawn yet: this release only reads them. ---
+# --- groups: sections of the web app's session list, [groups.<id>], drawn in the order written; with none, the list is flat. ---
 # A chat goes to the group its specialist is in, else its Slack app's, else the one with the longest matching path. With two or more Slack apps, each app no group names gets a group of its own.
 [groups.trading]
 label = "Trading"                     # required, at most 32 characters

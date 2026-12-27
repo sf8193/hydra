@@ -3,6 +3,7 @@
 import { useState } from 'preact/hooks'
 import type { ComponentChildren } from 'preact'
 import type { HomeBoard } from '../shared/home-board.js'
+import type { BoardGroup } from '../shared/session-group.js'
 import type { EndedResponse } from '../shared/web-api.js'
 import { Go } from './act.js'
 import { SinceYouLeft, type useAway } from './away.js'
@@ -12,20 +13,23 @@ import { KEYS_HINT } from './finder.js'
 import { PrLinks } from './links.js'
 import { useIntent } from './peek.js'
 import { useSearch, type Ended } from './search.js'
-import { planLabel, doing, FILTERS, passes, waitingOf, withParents, type Filter, type Row, type Waiting } from './tree.js'
+import { planLabel, doing, FILTERS, grouped, passes, waitingOf, withParents, type Filter, type Row, type Waiting } from './tree.js'
 import { ago } from './age.js'
 import { clock, Muted } from './quiet.js'
 
 const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }
 
-export function Home({ away, alerts, unsent, rows, every, rowless, waiting, unread, open, ahead, fold, folded, start, openThread, controls, search, openEnded }: {
+export function Home({ away, alerts, unsent, rows, every, groups, shut, toggleGroup, rowless, waiting, unread, open, ahead, fold, folded, start, openThread, controls, search, openEnded }: {
   away: ReturnType<typeof useAway>
   alerts: { line?: ComponentChildren; link?: ComponentChildren }
   unsent: ComponentChildren
   rows: Row[]; folded: ReadonlySet<string>
   /** Folded or not: what the box searches. */
   every: Row[]
+  groups: readonly BoardGroup[] | undefined
+  /** The groups folded here, by id. */
+  shut: readonly string[]; toggleGroup: (id: string) => void
   /** Needs no row holds. */
   rowless: Waiting[]
   /** What needs the operator now: not what was put off. */
@@ -65,6 +69,41 @@ export function Home({ away, alerts, unsent, rows, every, rowless, waiting, unre
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" class={peek === id ? 'up' : ''}>{FOLD}</svg>
   </button>
 
+  const item = (r: Row) => {
+    const { s } = r
+    const under = r.hiddenNeeds ? `${r.hiddenNeeds} under it need${r.hiddenNeeds === 1 ? 's' : ''} you` : ''
+    const need = [r.need, r.later && `Later, back ${clock(r.later)}`, under].filter(Boolean).join(' · ')
+    /** Unset where nothing waits, or what does is put off: the cell is then quiet. */
+    const tone = need && !r.later ? (r.mark === 'stuck' ? 'stuck' : 'you') : undefined
+    return <div class="item" key={s.sessionId} style={`--_depth:${query && !filtered ? 0 : r.depth}`}>
+      {!listed && r.guides.map(g => <i class={GUIDE[g.kind]} style={`--_col:${g.col}`} />)}
+      <div class="line">
+        <span class="tog">
+          {!listed && r.kids > 0 && <button aria-expanded={!folded.has(s.sessionId)} aria-label={`${folded.has(s.sessionId) ? 'Show' : 'Hide'} sessions under ${s.name}`} onClick={() => fold(r)}>
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" class={folded.has(s.sessionId) ? 'shut' : ''}>{FOLD}</svg>
+          </button>}
+        </span>
+        <button class="open" {...intent(() => ahead(r))} onClick={() => open(r)}>
+          <span class="nm">
+            <span class="em" aria-hidden="true">{s.emoji}</span><b>{s.name}</b>{r.muted !== undefined && <Muted />}
+            <i class={r.mark === 'you' ? 'live none' : 'live'} data-s={r.mark} role="img" aria-label={r.status} />
+          </span>
+          <span class="job"><span>{s.description}</span><span class="mute sm">{[s.plan && planLabel(s.plan), doing(s) !== r.need && doing(s)].filter(Boolean).join(' · ')}</span></span>
+          <span class="need" data-s={tone}>
+            {tone ? <><i class="dot" data-s={tone} /><span><span class="vh">Needs you: </span>{need}</span></> : need && <span class="mute">{need}</span>}
+          </span>
+          <span class="mute age sm">{s.age.replace(/ ago$/, '')}</span>
+        </button>
+        {chevron(s.sessionId, s.name)}
+      </div>
+      {peek === s.sessionId && <div class="peek"><div class="pk">
+        {r.asks.map(a => <p>{a}</p>)}
+        <dl><PrLinks s={s} /></dl>
+        {controls(waitingOf(r))}
+      </div></div>}
+    </div>
+  }
+
   const { held, unready, add, drop } = useHeld(NEW_CHAT)
   const dropped = useDrop(add)
 
@@ -94,39 +133,14 @@ export function Home({ away, alerts, unsent, rows, every, rowless, waiting, unre
     {(every.length > 0 || filtered) && <div class="filters sm" role="group" aria-label="Show">{FILTERS.map(([id, label]) => <button key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}</div>}
     <div class="heads sm mute" aria-hidden="true"><span>Session</span><span>Working on</span><span>Needs you</span></div>
     <div class="list">
-      {shown.map(r => {
-        const { s } = r
-        const under = r.hiddenNeeds ? `${r.hiddenNeeds} under it need${r.hiddenNeeds === 1 ? 's' : ''} you` : ''
-        const need = [r.need, r.later && `Later, back ${clock(r.later)}`, under].filter(Boolean).join(' · ')
-        /** Unset where nothing waits, or what does is put off: the cell is then quiet. */
-        const tone = need && !r.later ? (r.mark === 'stuck' ? 'stuck' : 'you') : undefined
-        return <div class="item" key={s.sessionId} style={`--_depth:${query && !filtered ? 0 : r.depth}`}>
-          {!listed && r.guides.map(g => <i class={GUIDE[g.kind]} style={`--_col:${g.col}`} />)}
-          <div class="line">
-            <span class="tog">
-              {!listed && r.kids > 0 && <button aria-expanded={!folded.has(s.sessionId)} aria-label={`${folded.has(s.sessionId) ? 'Show' : 'Hide'} sessions under ${s.name}`} onClick={() => fold(r)}>
-                <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" class={folded.has(s.sessionId) ? 'shut' : ''}>{FOLD}</svg>
-              </button>}
-            </span>
-            <button class="open" {...intent(() => ahead(r))} onClick={() => open(r)}>
-              <span class="nm">
-                <span class="em" aria-hidden="true">{s.emoji}</span><b>{s.name}</b>{r.muted !== undefined && <Muted />}
-                <i class={r.mark === 'you' ? 'live none' : 'live'} data-s={r.mark} role="img" aria-label={r.status} />
-              </span>
-              <span class="job"><span>{s.description}</span><span class="mute sm">{[s.plan && planLabel(s.plan), doing(s) !== r.need && doing(s)].filter(Boolean).join(' · ')}</span></span>
-              <span class="need" data-s={tone}>
-                {tone ? <><i class="dot" data-s={tone} /><span><span class="vh">Needs you: </span>{need}</span></> : need && <span class="mute">{need}</span>}
-              </span>
-              <span class="mute age sm">{s.age.replace(/ ago$/, '')}</span>
-            </button>
-            {chevron(s.sessionId, s.name)}
-          </div>
-          {peek === s.sessionId && <div class="peek"><div class="pk">
-            {r.asks.map(a => <p>{a}</p>)}
-            <dl><PrLinks s={s} /></dl>
-            {controls(waitingOf(r))}
-          </div></div>}
-        </div>
+      {/* What was searched or picked is one list: a folded group would hide a hit. */}
+      {listed || !groups?.length ? shown.map(item) : grouped(groups, shown, every).flatMap(g => {
+        const closed = shut.includes(g.id)
+        return [<button key={`group ${g.id}`} class="hgrp-head" aria-expanded={!closed} onClick={() => toggleGroup(g.id)}>
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" class={closed ? 'shut' : ''}>{FOLD}</svg>
+          <span class="hgrp-name">{g.label}</span><span>{g.count}<span class="vh"> sessions</span></span>
+          {closed && g.needs > 0 && <span class="grp-need"><i class="dot" data-s="you" />{g.needs} need{g.needs === 1 ? 's' : ''} you</span>}
+        </button>, ...(closed ? [] : g.rows.map(item))]
       })}
     </div>
     {owedRows.map(w => {

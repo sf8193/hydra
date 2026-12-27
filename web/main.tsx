@@ -18,7 +18,7 @@ import { recall, useStored } from './stored.js'
 import { useDrawer } from './drawer.js'
 import type { Ended } from './search.js'
 import { Finder } from './finder.js'
-import { MenuButton, Sidebar, TABS } from './frame.js'
+import { MenuButton, Sidebar, TABS, type Move } from './frame.js'
 import { chatScreen, HOME, HYDRAS, HydraProvider, placeOf, type Hydra } from './hydra.js'
 import { useLive } from './live.js'
 import { Home } from './home.js'
@@ -35,7 +35,7 @@ import { Settings } from './settings.js'
 import { unanswered } from './store.js'
 import { Switch, type Facts } from './switch.js'
 import { Turn } from './turn.js'
-import type { Row, Waiting } from './tree.js'
+import { moveChoices, type Row, type Waiting } from './tree.js'
 
 /** Every hydra at once, one of them drawn: the rest go on listening and sending, so their counts are true and what waited goes. */
 function Page() {
@@ -108,8 +108,15 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
   /** The starred chats, by thread, kept on this device. */
   const [stars, setStars] = useStored<string[]>(hydra.key('stars'), [], undefined, () => localStorage)
-  // Over what is stored now, so a star set in another tab stays.
-  const star = (id: string) => ({ on: stars.includes(id), toggle: () => { const was = recall<string[]>(hydra.key('stars'), () => localStorage) ?? []; setStars(stars.includes(id) ? was.filter(t => t !== id) : [...was, id]) } })
+  /** The groups folded on Home and in the sidebar, by id. Each hydra has its own. */
+  const [foldedGroups, setFoldedGroups] = useStored<string[]>(hydra.key('foldedGroups'), [], undefined, () => localStorage)
+  // Over what is stored now, so what was set in another tab stays.
+  const flip = (name: string, shown: string[], set: (next: string[]) => void, id: string) => {
+    const was = recall<string[]>(hydra.key(name), () => localStorage) ?? []
+    set(shown.includes(id) ? was.filter(t => t !== id) : [...was, id])
+  }
+  const star = (id: string) => ({ on: stars.includes(id), toggle: () => flip('stars', stars, setStars, id) })
+  const toggleGroup = (id: string) => flip('foldedGroups', foldedGroups, setFoldedGroups, id)
   /** The ended sessions opened from a search, by thread: no board row says who they were. */
   const found = useRef<Record<string, { name: string; description: string }>>({})
   const panel = usePanel(thread, panelChoice)
@@ -158,6 +165,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const chatFor = (w: Waiting) => { const id = threadOf(w.id); return id ? () => openThread(id) : undefined }
 
   /** The buttons under a chat's question: its decision cards, and the PRs it asks to merge. */
+  const moveGroup = (to: string, group: string | null) => void hydra.call(`/api/chats/${encodeURIComponent(to)}/group`, { group }).then(loadBoard, (err: Error) => alert(`Not saved: ${err.message}`))
   const later = (to: string) => board && <Later board={board} thread={to} set={live.hush} letter={inTurn ? 'l' : undefined} />
   const tapIn = (to: string) => (label: string, act: Act) => outbox.tap(to, label, act, board?.answeredBy(to, act) ?? [])
   /** Its question was answered in words, which closes no card. */
@@ -200,11 +208,18 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const here = thread ? sessionActions(thread, live, panel, (text, about) => send(thread, text, about), live.hush) : undefined
   const who = thread ? nameOf(thread) : ''
   const command = here?.command
+  const groups = data?.board.groups, row = thread ? board?.rowOf(thread) : undefined
+  // A command is offered only for a live session that is read now and is not main; a child follows its parent's group.
+  const move: Move | undefined = thread && command && groups?.length && row?.depth === 0
+    ? { to: moveChoices(groups, row.group), set: group => moveGroup(thread, group) }
+    : undefined
+  const [starred, rest] = board?.starredSplit(stars, folded) ?? [[], []]
   const actions = [
     ...(command ? [{ name: `Hand off ${who}`, go: () => command('handoff') }] : []),
     ...(command && here.mute.until === undefined ? [{ name: `Mute ${who} until tomorrow`, go: () => here.mute.set(morning()) }, { name: `Mute ${who}`, go: () => here.mute.set(null) }] : []),
     // Wherever the header offers Turn on: an ended chat can still be muted.
     ...(here && here.mute.until !== undefined ? [{ name: `Unmute ${who}`, go: () => here.mute.set(undefined) }] : []),
+    ...(move?.to.filter(g => !g.current).map(g => ({ name: `Move ${who} to ${g.label}`, go: () => move.set(g.id) })) ?? []),
     ...(asks ? [{ name: 'Go through what needs you', go: toTurn }] : []),
     { name: 'Fleet', go: () => openTab('fleet') },
     { name: 'Decisions', go: () => openTab('decisions') },
@@ -214,7 +229,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   ]
   return <div class={[thread || inTurn ? 'app insession' : 'app', drawer.open ? 'sessions-open' : ''].join(' ').trim()} onTouchStart={drawer.onTouchStart}>
     {/* Picking the hydra already shown changes no screen, which is what shuts the panel. Opening the list of them picks none. */}
-    <Sidebar hydras={<div onClick={e => { if ((e.target as Element).closest('[aria-pressed]')) drawer.hide() }}>{choice}</div>} rows={board?.starredFirst(stars, folded) ?? []} star={rowStar} folded={folded} fold={fold} slim={slim && !panel.covers} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : board?.rowOf(thread)?.s.sessionId}
+    <Sidebar hydras={<div onClick={e => { if ((e.target as Element).closest('[aria-pressed]')) drawer.hide() }}>{choice}</div>} starred={starred} rest={rest} every={board?.starredSplit(stars, new Set())[1] ?? []} groups={groups} shut={foldedGroups} toggleGroup={toggleGroup} star={rowStar} folded={folded} fold={fold} slim={slim && !panel.covers} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : board?.rowOf(thread)?.s.sessionId}
       main={!!main} openMain={() => openThread(main!)} open={openRow} ahead={ahead} aheadMain={() => live.prefetch(main!)}
       views={{ current: tab, asks, open: openTab, questions: toTurn }} newTask={newTask} nav={drawer.nav} />
     {drawer.open && <button class="scrim" aria-label="Close sessions" onClick={drawer.hide} />}
@@ -225,11 +240,11 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       {inTurn ? <Turn place={place} queue={data && owed} stale={live.failed} unsent={unsent} home={() => go('/home')} leave={() => go(before.current)} open={chatFor}
         live={live} outbox={outbox} nameOf={nameOf} reader={reader} controls={controls} later={w => { const to = threadOf(w.id); return to && board!.owns(w.id) ? later(to) : null }} done={doneFor} />
       : thread ? <Session place={place} thread={thread} reader={reader} live={live} outbox={outbox} send={(text, about) => send(thread, text, about)} panel={panel} sessions={drawer} known={found.current[thread]}
-        restart={restart} hush={live.hush} done={doneIn(thread)} star={star(thread)} cards={asks => cardsOf(thread, asks, true)} open={openRow} questions={toTurn} />
+        restart={restart} hush={live.hush} done={doneIn(thread)} star={star(thread)} cards={asks => cardsOf(thread, asks, true)} open={openRow} questions={toTurn} move={move} />
       : tab === 'settings' ? <Settings alerts={alerts.phone} on={!!alerts.subscribed} working={all.filter(r => r.mark === 'working').length} asked={restartAsked} setAsked={setRestartAsked} />
       : tab === 'fleet' ? <Fleet />
       : tab === 'decisions' ? <Decisions changed={owed.flatMap(w => w.asks).join('\n')} open={c => { found.current[c.thread] ??= { name: c.session, description: c.session }; openThread(c.thread) }} />
-      : <Home away={away} alerts={{ ...alerts, line: <>{alerts.line}{otherKey}</> }} unsent={unsent} rows={tree} every={all} rowless={board?.rowless ?? []} waiting={owed} unread={data?.board} folded={folded} open={openRow} ahead={ahead} fold={fold} start={start}
+      : <Home away={away} alerts={{ ...alerts, line: <>{alerts.line}{otherKey}</> }} unsent={unsent} rows={tree} every={all} groups={groups} shut={foldedGroups} toggleGroup={toggleGroup} rowless={board?.rowless ?? []} waiting={owed} unread={data?.board} folded={folded} open={openRow} ahead={ahead} fold={fold} start={start}
         openThread={chatFor} controls={controls} search={searchEnded} openEnded={openEnded} />}
     </main>
     <Finder openings={reader.openings} current={thread} main={main} every={all} rowless={board?.rowless ?? []} search={searchEnded} questions={inTurn ? undefined : toTurn} threadOf={threadOf} openThread={openThread} openEnded={openEnded} actions={actions} />

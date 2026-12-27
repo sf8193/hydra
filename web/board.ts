@@ -74,9 +74,12 @@ export function boardOf(res: BoardResponse) {
     /** Everything that needs the operator, and of it what no row holds. */
     waiting: owed, rowless: all.filter(w => !w.row),
     rows: (folded: ReadonlySet<string>) => rows(res.board, folded, starting).map(quieted),
-    /** The sidebar's: the sessions of the starred chats first, so a handoff keeps its star. */
-    starredFirst: (chats: readonly string[], folded: ReadonlySet<string>): Row[] =>
-      hoist(res.board.sessions, new Set(chats.flatMap(t => ownerOf(t) ?? []))).flatMap(sessions => rows({ ...res.board, sessions }, folded, starting).map(quieted)),
+    /** The sidebar's: the sessions of the starred chats, so a handoff keeps its star, and apart from them the rest. */
+    starredSplit: (chats: readonly string[], folded: ReadonlySet<string>): [starred: Row[], rest: Row[]] => {
+      const [starred, rest] = hoist(res.board.sessions, new Set(chats.flatMap(t => ownerOf(t) ?? [])))
+      const drawn = (sessions: typeof starred) => rows({ ...res.board, sessions }, folded, starting).map(quieted)
+      return [drawn(starred), drawn(rest)]
+    },
     laterIn,
     callIn, plainIn,
     /** Whether Done clears all that waits there. */
