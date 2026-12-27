@@ -182,7 +182,7 @@ For alerts from all of them, each must sign with the same key. Stop the other we
 
 ### Alerts on the phone
 
-On an iPhone (iOS 18.4 or later), add the web app to the Home Screen and tap **Turn on** at the top of Home. When a session starts needing you, the phone shows its name and question; a tap opens the question screen. Apple carries the message and cannot read it. Only a device still in `tailscale_devices` is sent to.
+On an iPhone (iOS 18.4 or later) or in Chrome on Android, add the web app to the Home Screen (on Android choose **Install**, not a shortcut) and tap **Turn on** at the top of Home. When a session starts needing you, the phone shows its name and question; a tap opens the question screen. Apple, or Google on Android, carries the message and cannot read it. Only a device still in `tailscale_devices` is sent to.
 
 **Later** on a question takes it off the count and the alerts for 2 hours or until 8:00. **Mute alerts**, in a session's ⋯ menu, stops its alerts only. On a keyboard, `a` to `d` tap the open card's answers.
 

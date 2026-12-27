@@ -20,15 +20,19 @@ const FORGET_MS = 10 * 60_000
 const RETRY_MS = 60_000
 const SEND_TIMEOUT_MS = 10_000
 const TOKEN_REUSE_MS = 3600_000
-/** How long Apple holds an alert for a phone it cannot reach. */
+/** How long the push service holds an alert for a phone it cannot reach. */
 const TTL_S = 24 * 3600
 /** Proposed for declarative messages, not settled: only a real iPhone says. */
 const CONTENT_TYPE = 'application/notification+json'
+/** Chrome's push service, on Android. */
+const GOOGLE = 'fcm.googleapis.com'
+/** Google calls a new subscription expired for its first seconds (up to 15 seen). */
+const SETTLES_MS = 60_000
 /** Where a tap on the alert goes: the question screen, on the page the phone turned alerts on from. */
 const navigateTo = (machine: string, { page, as }: Listed) => page && as ? `${page}/${hashOf(as, '/turn')}` : `https://${machine}/${hashOf(undefined, '/turn')}`
-/** What marks a message iOS shows by itself (declarative Web Push). */
+/** What marks a message iOS shows by itself (declarative Web Push). On Android web/sw.js shows it. */
 const DECLARATIVE = 8030
-/** The most characters Apple takes in a Topic. */
+/** The most characters a push service takes in a Topic. */
 const TOPIC_MAX = 32
 /** In characters; with these the message stays well under Apple's 4 KB. */
 const TITLE_MAX = 80, BODY_MAX = 300
@@ -68,19 +72,19 @@ export function decide(list: readonly Waiting[], was: Told, now: number, muted: 
   return { send, told, ...(wake.length && { wakeAt: Math.min(...wake) }) }
 }
 
-/** `device`: the Tailscale address it subscribed from. */
-type Listed = Phone & { device: string } & About & { /** Another hydra's page it subscribed from. */ page?: string }
+/** `device`: the Tailscale address it subscribed from. `since`: when that subscription first came. */
+type Listed = Phone & { device: string; since?: number } & About & { /** Another hydra's page it subscribed from. */ page?: string }
 /** What a page that shows several hydras says: what it calls this one, and how many sessions needed the operator on the others when it last looked. */
 type About = { as?: string; elsewhere?: number }
 type State = { vapid: VapidKeys; phones: Listed[]; told: Told }
 
-/** The subscription a page posted, or why it is refused. Outside input: hydra posts to this address, so only Apple's push service passes. */
+/** The subscription a page posted, or why it is refused. Outside input: hydra posts to this address, so only Apple's push service and Google's pass. */
 export function phoneFrom(body: unknown): Phone | string {
   const b = body as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null | undefined
   const endpoint = b?.endpoint, p256dh = b?.keys?.p256dh, auth = b?.keys?.auth
   if (typeof endpoint !== 'string' || typeof p256dh !== 'string' || typeof auth !== 'string') return 'send the subscription as the browser gives it'
   const url = URL.parse(endpoint)
-  if (!url || url.protocol !== 'https:' || !url.hostname.endsWith('.push.apple.com') || url.port || url.username || url.password) return 'only Apple\'s push service is taken'
+  if (!url || url.protocol !== 'https:' || !(url.hostname.endsWith('.push.apple.com') || url.hostname === GOOGLE) || url.port || url.username || url.password) return 'only Apple\'s push service and Google\'s are taken'
   try {
     const key = createECDH('prime256v1')
     key.generateKeys()
@@ -149,13 +153,14 @@ export function startAlerts({ file, board, devices, machine, pages, onScreen, la
         body: new Uint8Array(encrypt(message, phone, sender, randomBytes(16))),
       })
       if (res.ok) return 'sent'
-      if (res.status === 404 || res.status === 410) {
+      const gone = res.status === 404 || res.status === 410, settling = gone && now() - (phone.since ?? -Infinity) < SETTLES_MS
+      if (gone && !settling) {
         log(`forgot the phone at ${phone.device}: the push service answered ${res.status}`)
         state.phones = state.phones.filter(p => p.endpoint !== phone.endpoint)
         return 'dropped'
       }
       log(`the push service answered ${res.status}: ${firstChars(await res.text(), 200)}`)
-      return res.status === 429 || res.status >= 500 ? 'again' : 'dropped'
+      return settling || res.status === 429 || res.status >= 500 ? 'again' : 'dropped'
     } catch (err) {
       log(`a send failed: ${err instanceof Error ? err.message : err}`)
       return 'again'
@@ -183,7 +188,7 @@ export function startAlerts({ file, board, devices, machine, pages, onScreen, la
       }
       const results = name ? await Promise.all(phones.filter(p => !onScreen(p.device)).map(p => {
         const message = JSON.stringify({ web_push: DECLARATIVE, notification: { title: firstChars(p.as ? `${p.as}: ${alert.title}` : alert.title, TITLE_MAX), body: firstChars(alert.body, BODY_MAX), navigate: navigateTo(name, p), app_badge: String(list.length + (p.elsewhere ?? 0)) } })
-        // Apple replaces an undelivered message of the same topic, so only the same questions of the same hydra share one: each has a main.
+        // The push service replaces an undelivered message of the same topic, so only the same questions of the same hydra share one: each has a main.
         return push(p, message, createHash('sha256').update([...p.as ? [p.as] : [], ...alert.keys].join('\n')).digest('base64url').slice(0, TOPIC_MAX))
       })) : ['again' as const]
       // Once any phone has it, a second try would alert that one twice.
@@ -239,7 +244,9 @@ export function startAlerts({ file, board, devices, machine, pages, onScreen, la
       const phone = phoneFrom(body)
       if (typeof phone === 'string') return phone
       if (!listed().length) quietNext = true
-      state.phones = [...state.phones.filter(p => p.endpoint !== phone.endpoint && p.device !== device), { ...phone, ...aboutFrom(body), device, ...(page && { page }) }]
+      const was = state.phones.find(p => p.endpoint === phone.endpoint)
+      const since = was ? was.since : now()
+      state.phones = [...state.phones.filter(p => p.endpoint !== phone.endpoint && p.device !== device), { ...phone, since, ...aboutFrom(body), device, ...(page && { page }) }]
       save()
       void look()
       return undefined
@@ -250,6 +257,7 @@ export function startAlerts({ file, board, devices, machine, pages, onScreen, la
       if (!phone || !name) return phone ? 'tailscale has not said what this machine is called' : 'alerts are not on for this phone'
       const sent = await push(phone, JSON.stringify({ web_push: DECLARATIVE, notification: { title: 'hydra', body: 'A test alert. Alerts reach this phone.', navigate: navigateTo(name, phone) } }), 'test')
       save()
+      if (sent === 'again') return "the phone's push service is not ready: try again in a minute"
       return sent === 'sent' ? undefined : "the phone's push service did not take it: turn alerts off and on again"
     },
     stop() { stopped = true; clearTimeout(timer) },

@@ -1,8 +1,8 @@
-// Web Push as Apple takes it: the message encrypted for one phone (RFC 8291) and signed as this server (VAPID). Pure.
+// Web Push as Apple and Google take it: the message encrypted for one phone (RFC 8291) and signed as this server (VAPID). Pure.
 
 import { createCipheriv, createECDH, createPrivateKey, hkdfSync, sign, type ECDH } from 'crypto'
 
-/** What the service is told of who sends: an address that names nobody, since Apple asks only for a URL. */
+/** What the service is told of who sends: an address that names nobody, since they ask only for a URL. */
 const SUBJECT = 'https://example.com'
 const TOKEN_LIFE_S = 12 * 3600
 

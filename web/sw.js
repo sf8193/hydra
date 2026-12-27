@@ -11,7 +11,19 @@ self.addEventListener('install', e => {
 })
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()))
 
-// No push listener: hydra's alerts are declarative, which iOS shows by itself.
+// For Android. iOS 18.4 and later shows hydra's alerts by itself, as they are declarative, and does not ask this.
+self.addEventListener('push', e => {
+  const { title, body, navigate } = e.data.json().notification
+  e.waitUntil(self.registration.showNotification(title, { body, data: navigate }))
+})
+self.addEventListener('notificationclick', e => {
+  e.notification.close()
+  e.waitUntil(self.clients.matchAll({ type: 'window' }).then(async ([app]) => {
+    if (!app) return self.clients.openWindow(e.notification.data)
+    await app.focus()
+    return app.navigate(e.notification.data)
+  }))
+})
 self.addEventListener('fetch', e => {
   const { pathname } = new URL(e.request.url)
   if (e.request.method !== 'GET' || pathname !== '/') return

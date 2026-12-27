@@ -38,6 +38,6 @@ export async function webPhone({ login, devices = [], problem }: Allowed, say: (
   const theirs = self?.devices.filter(d => login && d.login.toLowerCase() === login.toLowerCase()) ?? []
   if (theirs.length) say(`Devices signed in as ${login} (✓ listed):`)
   for (const d of theirs) say(`  ${d.addresses.some(a => devices.includes(a)) ? '✓' : ' '} ${d.name} (${d.os}): ${d.addresses.map(a => `"${a}"${devices.includes(a) ? ' ✓' : ''}`).join(', ')}`)
-  if (!missing.length) say(`Ready: on the phone open https://${self!.name}, then Share, Add to Home Screen.`)
+  if (!missing.length) say(`Ready: on the phone open https://${self!.name}, then add it to the Home Screen (iPhone: Share; Android: Chrome's ⋮ menu, then Install).`)
   return !missing.length
 }

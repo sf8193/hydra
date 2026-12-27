@@ -1,6 +1,6 @@
 // Files in a chat: the ones a message carries, and the ones waiting to go with the next.
 
-import { touch } from './keyboard.js'
+import { ios, touch } from './keyboard.js'
 import { useContext, useEffect, useRef, useState } from 'preact/hooks'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { UploadResponse } from '../shared/web-api.js'
@@ -159,7 +159,7 @@ export function HeldFiles({ held, drop }: { held: Held[]; drop: (h: Held) => voi
  * only Safari shows. The last type is any file at all there. A desk's chooser would grey out most files by this list, so it gets none.
  */
 const IPHONE = 'image/jpeg,image/png,image/gif,image/webp,video/mp4,video/quicktime,application/octet-stream'
-const accept = globalThis.CSS?.supports('-webkit-touch-callout', 'none') ? IPHONE : undefined
+const accept = ios() ? IPHONE : undefined
 
 export function Attach({ add }: { add: (files: Iterable<File>) => void }) {
   // A phone's keyboard steps between fields with its arrows: the hidden file field is left out of them, and the paperclip itself takes the

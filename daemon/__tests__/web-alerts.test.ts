@@ -40,13 +40,13 @@ test('the same words are new after ten minutes away, not sooner', () => {
   expect([back(120_000), again(120_000), again(599_000), again(600_000)]).toEqual([[], [], [], ['Plan mode']])
 })
 
-test('only Apple\'s push service is taken as an address', () => {
+test('only Apple\'s push service and Google\'s are taken as an address', () => {
   const ecdh = createECDH('prime256v1')
   ecdh.generateKeys()
   const keys = { p256dh: ecdh.getPublicKey().toString('base64url'), auth: Buffer.alloc(16).toString('base64url') }
   const taken = (endpoint: string) => typeof phoneFrom({ endpoint, keys }) !== 'string'
-  expect(taken('https://web.push.apple.com/abc')).toBe(true)
-  for (const bad of ['http://web.push.apple.com/a', 'https://push.apple.com.evil.example/a', 'https://evilpush.apple.com/a', 'https://127.0.0.1/a', 'https://web.push.apple.com:8443/a', 'https://me@web.push.apple.com/a']) expect([bad, taken(bad)]).toEqual([bad, false])
+  for (const good of ['https://web.push.apple.com/abc', 'https://fcm.googleapis.com/fcm/send/abc']) expect([good, taken(good)]).toEqual([good, true])
+  for (const bad of ['http://web.push.apple.com/a', 'https://push.apple.com.evil.example/a', 'https://evilpush.apple.com/a', 'https://127.0.0.1/a', 'https://web.push.apple.com:8443/a', 'https://me@web.push.apple.com/a', 'https://fcm.googleapis.com.evil.example/a', 'https://storage.googleapis.com/a', 'http://fcm.googleapis.com/a']) expect([bad, taken(bad)]).toEqual([bad, false])
 })
 
 /** What the phone reads of a push: `encrypt` undone. */
@@ -82,6 +82,7 @@ async function rig(answers: number[], ...waitingAlready: string[]) {
     wait: async (ms: number) => { clock += ms; jest.advanceTimersByTime(ms); await new Promise(done => setImmediate(done)) },
     ask: async (...texts: string[]) => { asks = texts; await alerts.look() },
     later: async (ms: number) => { clock += ms; await alerts.look() },
+    sendTest: (device: string) => alerts.test(device),
     unlist: () => { devices = [] },
     unlistPage: () => { pages = [] },
     watch: (device: string) => { watching = device },
@@ -134,14 +135,48 @@ test('a phone taken to be showing the app and never heard from again is alerted'
   done()
 })
 
-test('a 410 forgets the phone', async () => {
-  const { posts, ask, later, done } = await rig([410])
+test('a 404 or a 410 forgets the phone', async () => {
+  for (const status of [404, 410]) {
+    const { posts, ask, later, done } = await rig([status])
+    await later(60_000)
+    await ask('q')
+    await later(10_000)
+    await ask('another')
+    await later(10_000)
+    expect([status, posts.length]).toEqual([status, 1])
+    done()
+  }
+})
+
+// Guards: Google calling a subscription expired for its first seconds, and the phone just turned on being forgotten for it.
+test('a 410 in the first minute is tried again, and opening the app does not start that minute over', async () => {
+  const { posts, ask, later, sendTest, done } = await rig([410, 410])
+  expect(await sendTest('100.0.0.1')).toContain('try again in a minute')
   await ask('q')
   await later(10_000)
-  await ask('another')
-  await later(10_000)
-  expect(posts).toHaveLength(1)
+  expect(posts).toHaveLength(2)
+  await later(60_000)
+  expect(posts).toHaveLength(3)
   done()
+  // Off and on again is a new subscription, with a minute of its own.
+  const renewed = await rig([410])
+  await renewed.later(60_000)
+  renewed.join('b', '100.0.0.1')
+  expect(await renewed.sendTest('100.0.0.1')).toContain('try again in a minute')
+  renewed.done()
+  const old = await rig([410])
+  await old.later(60_000)
+  old.join('a', '100.0.0.1')
+  expect(await old.sendTest('100.0.0.1')).toContain('turn alerts off')
+  expect(await old.sendTest('100.0.0.1')).toContain('not on for this phone')
+  old.done()
+  // One kept by a hydra from before this was noted is no new one.
+  const kept = await rig([410])
+  writeFileSync(kept.file, JSON.stringify(JSON.parse(readFileSync(kept.file, 'utf8')), (key, value) => key === 'since' ? undefined : value))
+  await kept.restart()
+  kept.join('a', '100.0.0.1')
+  expect(await kept.sendTest('100.0.0.1')).toContain('turn alerts off')
+  kept.done()
 })
 
 test('a send that may pass is tried once more a minute later, and a refusal of ours is not', async () => {
