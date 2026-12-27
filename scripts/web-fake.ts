@@ -69,7 +69,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   let failNext = false, loseNext = false, tooLong = false, downUntil = 0, boardDelayMs = 0, panelDelayMs = 0
   /** The key of every send that arrived, in order. */
   const keys: string[] = []
-  /** Questions added by hand: POST /_fake/ask?id=&text=&since=. `said`: what its session says as it asks. `card`: with a card to answer it. */
+  /** Questions added by hand: POST /_fake/ask?id=&text=&since=. `said`: what its session says as it asks, with `files`. `card`: with a card to answer it. */
   const asked: { session: { sessionId: string; name: string; url: string }; text: string; since: number; decision?: string }[] = []
   /** Every screen and summary asked for, by path. */
   const reads: string[] = []
@@ -131,7 +131,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       // A file its session sends, with the request's body in it.
       if (route === 'POST /_fake/file') { const name = url.searchParams.get('name')!, m = { ...message({ who: 'session' }, url.searchParams.get('text') ?? 'Here it is.'), files: [name] }; made.set(m.id, await req.text()); say(thread, m); return Response.json({}) }
       const shown = req.method === 'GET' ? previewAt(url.pathname) : undefined
-      if (shown) { const headers = previewHeaders(req, chats.get(shown[0])?.find(m => m.id === shown[1])?.files[0] ?? '', pages()); return headers ? new Response(made.get(shown[1]), { headers }) : new Response('no such page', { status: 404 }) }
+      if (shown) { const headers = previewHeaders(req, chats.get(shown[0])?.find(m => m.id === shown[1])?.files[shown[2]] ?? '', pages()); return headers ? new Response(made.get(shown[1]), { headers }) : new Response('no such page', { status: 404 }) }
       // The operator's answer is in: the session asks nothing and works on.
       if (route === 'POST /_fake/answered') {
         const s = flat(sessions).find(s => s.sessionId === url.searchParams.get('id'))!
@@ -160,7 +160,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /_fake/ask') {
         const id = url.searchParams.get('id')!, text = url.searchParams.get('text')!, words = url.searchParams.get('said'), decision = url.searchParams.has('card') ? `c${++asks}` : undefined
         const m = words ? message({ who: 'session' }, words) : undefined
-        if (m) { say(`web-${id}`, m); (askedIn[id] ??= {})[text.toLowerCase()] = m.id }
+        // `files`: names its message carries, comma between; the request's body is what the ones that are no picture hold.
+        if (m) { m.files = url.searchParams.get('files')?.split(',') ?? []; made.set(m.id, await req.text()); say(`web-${id}`, m); (askedIn[id] ??= {})[text.toLowerCase()] = m.id }
         if (decision) (cards[`web-${id}`] ??= []).push({ id: decision, question: text, options: [{ choice: 'a', label: 'Today', pick: true }, { choice: 'b', label: 'Monday' }] })
         asked.push({ session: { sessionId: id, name: id, url: '' }, text, since: Number(url.searchParams.get('since') ?? (m ? Date.parse(m.at) : 10)), ...(decision && { decision }) })
         emit({ type: 'board' })
@@ -366,7 +367,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       const file = /^\/api\/chats\/([^/]+)\/files\/([^/]+)\/(\d+)$/.exec(url.pathname)
       if (file) {
         const path = chats.get(file[1]!)?.find(m => m.id === file[2])?.files[Number(file[3])] ?? ''
-        const data = path === 'gone.png' ? undefined : made.get(file[2]!) ?? [...uploads.values()].find(u => u.name === path)?.data ?? Bun.file(new URL('../web/icon.png', import.meta.url))
+        const data = path === 'gone.png' ? undefined : (path.endsWith('.png') ? undefined : made.get(file[2]!)) ?? [...uploads.values()].find(u => u.name === path)?.data ?? Bun.file(new URL('../web/icon.png', import.meta.url))
         return data ? new Response(data) : new Response('no such file', { status: 404 })
       }
       if (req.method === 'POST' && url.pathname.endsWith('/fork')) { forks.push((await req.json() as { message: string }).message); await Bun.sleep(400); return Response.json({ threadId: 'web-pixel' }) }

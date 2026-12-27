@@ -23,6 +23,8 @@ export type Hydra = {
 
 /** Where hydra answers for a chat, and the screen that shows it. */
 export const chatPath = (thread: string, rest = '') => `/api/chats/${encodeURIComponent(thread)}${rest}`
+/** A file a message carries. */
+export const filePath = (thread: string, message: string, index: number) => chatPath(thread, `/files/${encodeURIComponent(message)}/${index}`)
 export const chatScreen = (thread: string) => `/s/${encodeURIComponent(thread)}`
 
 /** `origin`: undefined for the page's own. */

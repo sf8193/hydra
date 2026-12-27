@@ -1,13 +1,14 @@
 // Preview: the pages, plans and drawings a chat's messages carry, shown in the panel beside it. What a page holds can come from
 // anywhere, so it is shown shut off (shared/web-files.ts).
 
-import type { RefObject } from 'preact'
+import type { ComponentChildren, RefObject } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import type { ChatMessage } from '../shared/chat-entry.js'
 import { PREVIEW_PATH, type PreviewKind } from '../shared/web-files.js'
 import { ago } from './age.js'
 import { CitedFile } from './cited.js'
 import { Text } from './chat.js'
-import { chatPath, useHydra } from './hydra.js'
+import { filePath, useHydra } from './hydra.js'
 import type { Entry } from './store.js'
 import { useStored } from './stored.js'
 import { icon, kindIn } from './to-preview.js'
@@ -93,11 +94,10 @@ export function Preview({ thread, preview }: { thread: string; preview: ReturnTy
   /** The version whose scripts were asked for, until another is shown. */
   const [ran, setRan] = useState<string>()
   useLayoutEffect(() => setRan(undefined), [shown?.key])
-  const box = useRef<HTMLDialogElement>(null), hydra = useHydra()
-  useLayoutEffect(() => { if (full) box.current!.showModal() }, [full])
+  const hydra = useHydra()
   if (cited) return <CitedFile key={`${cited.message}/${cited.n}`} thread={thread} message={cited.message} n={cited.n} close={closeNamed} />
   if (!shown) return null
-  const at = hydra.url(chatPath(thread, `/files/${encodeURIComponent(shown.message)}/${shown.index}`))
+  const at = hydra.url(filePath(thread, shown.message, shown.index))
   const listed = files.includes(shown) ? files : [shown, ...files]
   const body = <Body key={shown.key} thread={thread} file={shown} at={at} running={ran === shown.key} run={() => setRan(shown.key)} />
   return <section class="pv" aria-label="Preview">
@@ -105,19 +105,39 @@ export function Preview({ thread, preview }: { thread: string; preview: ReturnTy
       <select aria-label="File shown" value={shown.key} onChange={e => choose(listed.find(f => f.key === e.currentTarget.value)!)}>{listed.map(f =>
         <option key={f.key} value={f.key}>{f.name} · {ago(f.at)}{files.includes(f) ? '' : ', older'}</option>)}</select>
       <button class="ico" aria-label="Full screen" title="Full screen" onClick={() => setFull(true)}>{FULL}</button>
-      <a class="ico" href={at} download={shown.name} target={hydra.home ? undefined : '_blank'} aria-label={`Download ${shown.name}`} title="Download">{SAVE}</a>
+      <Save at={at} name={shown.name} />
     </header>
     {/* One of it at a time: a page would run twice. */}
-    {full ? <dialog ref={box} class="large pv" aria-label={shown.name} onClose={() => setFull(false)} onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation() }} onTouchStart={e => e.stopPropagation()}>
-      <header class="pvh"><b>{shown.name}</b><button class="btn" autofocus onClick={() => box.current!.close()}>Close</button></header>{body}
-    </dialog> : body}
+    {full ? <Full name={shown.name} close={() => setFull(false)}>{body}</Full> : body}
   </section>
+}
+
+function Save({ at, name }: { at: string; name: string }) {
+  return <a class="ico" href={at} download={name} target={useHydra().home ? undefined : '_blank'} aria-label={`Download ${name}`} title="Download">{SAVE}</a>
+}
+
+/** A file over the whole screen. Its Escape and its touches stay here, or what is behind takes them. */
+function Full({ name, close, actions, children }: { name: string; close: () => void; actions?: ComponentChildren; children: ComponentChildren }) {
+  const box = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => box.current!.showModal(), [])
+  return <dialog ref={box} class="large pv" aria-label={name} onClose={close} onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation() }} onTouchStart={e => e.stopPropagation()}>
+    <header class="pvh"><b>{name}</b>{actions}<button class="btn" autofocus onClick={() => box.current!.close()}>Close</button></header>{children}
+  </dialog>
+}
+
+/** One file of a message, where there is no panel to show it in. Only for a file Preview can show (kindIn). */
+export function Over({ thread, message, index, close }: { thread: string; message: ChatMessage; index: number; close: () => void }) {
+  const [running, setRunning] = useState(false)
+  const name = message.files[index]!, at = useHydra().url(filePath(thread, message.id, index))
+  return <Full name={name} close={close} actions={<Save at={at} name={name} />}>
+    <Body thread={thread} file={{ message: message.id, index, name, kind: kindIn(message, name)! }} at={at} running={running} run={() => setRunning(true)} />
+  </Full>
 }
 
 /** Past this a file is not drawn as words, in characters: the page would stall. */
 const MAX_WORDS = 400_000
 
-function Body({ thread, file, at, running, run }: { thread: string; file: Shown; at: string; running: boolean; run: () => void }) {
+function Body({ thread, file, at, running, run }: { thread: string; file: Pick<Shown, 'message' | 'index' | 'name' | 'kind'>; at: string; running: boolean; run: () => void }) {
   const hydra = useHydra()
   const [text, setText] = useState<string>(), [gone, setGone] = useState(false)
   useEffect(() => {

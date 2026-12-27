@@ -13,5 +13,5 @@ export const kindIn = (m: ChatMessage, name: string): PreviewKind | undefined =>
 /** On what leads there, while a file has not been looked at. */
 export const NewMark = () => <span class="newmark" role="img" aria-label=", something new" />
 
-/** Opens a file of the chat on screen. */
+/** Opens a message's file in Preview. */
 export const OpenPreview = createContext<((message: string, index: number) => void) | undefined>(undefined)
