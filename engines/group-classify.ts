@@ -2,13 +2,13 @@
 // Every failure is "no guess": the chat stays where the deterministic rules left it.
 
 import { spawn } from 'child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'fs'
+import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { basename, join } from 'path'
 import type { GroupDef } from '../config/types.js'
 import { AGY_MODEL_ALIASES, CODEX_MODEL_ALIASES, MODEL_ALIASES } from '../shared/constants.js'
 import type { EngineName } from '../shared/engines/index.js'
-import { AGY_API_KEY_FILE, agySettings } from './agy-engine.js'
+import { AGY_API_KEY_FILE, agyApiKeyMode, agySettings } from './agy-engine.js'
 import { engineCommand } from './engine-program.js'
 import { askForkEnv } from '../infra/claude-fork.js'
 import { claudeSignIn, signInEnv } from '../infra/claude-signin.js'
@@ -37,14 +37,14 @@ export function parseClassifiedGroup(raw: string, validIds: ReadonlySet<string>)
 export type ClassifySpec = { bin: string; args: string[]; env: NodeJS.ProcessEnv }
 type SpecBuilder = (prompt: string, dir: string) => Promise<ClassifySpec | undefined>
 
-/** The fork environment without Claude's config folder, for the engines that are not Claude. */
+/** The fork environment for the engines that are not Claude: no Claude config folder, no agy session's state file. */
 function neutralEnv(): NodeJS.ProcessEnv {
-  const { CLAUDE_CONFIG_DIR: _, ...env } = askForkEnv()
+  const { CLAUDE_CONFIG_DIR: _, HYDRA_AGY_STATE: __, ...env } = askForkEnv()
   return env
 }
 
 const claudeSpec: SpecBuilder = async prompt => ({
-  bin: engineCommand('claude') ?? 'claude',
+  bin: 'claude',
   args: ['--no-session-persistence', '--strict-mcp-config', '--tools', '', '--settings', '{"disableAllHooks":true}', '--model', MODEL_ALIASES.haiku!, '-p', '--', prompt],
   env: signInEnv(await claudeSignIn(CLAUDE_CONFIG), askForkEnv()),
 })
@@ -52,15 +52,14 @@ const claudeSpec: SpecBuilder = async prompt => ({
 const SPECS: Record<EngineName, SpecBuilder> = {
   claude: claudeSpec,
   omp: claudeSpec,
+  // agy has no flag to drop its global MCP servers or hooks: plan mode, with no permissions skipped, is what holds it. --no-server: the timeout's kill reaches the turn.
   agy: async (prompt, dir) => {
     const bin = engineCommand('agy')
     if (!bin) return undefined
-    const apiKeyMode = existsSync(AGY_API_KEY_FILE)
-    // As a session's launch: a key file others can read is refused, not swapped for the login.
-    if (apiKeyMode && statSync(AGY_API_KEY_FILE).mode & 0o077) throw new Error(`${AGY_API_KEY_FILE} is readable by other users: chmod 600 it`)
+    const apiKeyMode = agyApiKeyMode()
     return {
       bin,
-      args: ['--model', AGY_MODEL_ALIASES.flash!, '--settings', agySettings(dir, apiKeyMode), '--mode', 'plan', '--disable-slash-commands', '--output-format', 'text', '-p', prompt],
+      args: ['--model', AGY_MODEL_ALIASES.flash!, '--settings', agySettings(dir, apiKeyMode), '--mode', 'plan', '--no-server', '--disable-slash-commands', '--output-format', 'text', '-p', prompt],
       env: { ...neutralEnv(), AGY_CLI_DISABLE_AUTO_UPDATE: '1', ...(apiKeyMode ? { GEMINI_API_KEY: readFileSync(AGY_API_KEY_FILE, 'utf8').trim() } : {}) },
     }
   },
@@ -103,10 +102,10 @@ export async function runSpec(engine: EngineName, prompt: string): Promise<strin
         reject(new Error(`no answer within ${groupClassifyProcess.timeoutMs}ms`))
       }, groupClassifyProcess.timeoutMs)
       child.on('error', e => { clearTimeout(timer); reject(e) })
-      child.on('close', code => {
+      child.on('close', (code, signal) => {
         clearTimeout(timer)
         if (code === 0) resolve(out)
-        else reject(new Error(`exited ${code}: ${err.trim().slice(0, 400)}`))
+        else reject(new Error(`exited ${code ?? signal}: ${err.trim().slice(0, 400)}`))
       })
     })
   } catch (err) {

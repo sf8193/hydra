@@ -91,9 +91,10 @@ test.each([['moved', 'mine'], ['moved to Other', ''], ['group removed', undefine
   s.end()
 })
 
-// Guards: a model call for a chat that is a child, throwaway, hidden, a guest, already placed, or with nothing to sort into.
+// Guards: a model call for a chat that is a child, restarted, throwaway, hidden, a guest, already placed, or with nothing to sort into.
 test.each<[string, SpawnOpts, boolean?]>([
   ['child', { parentId: 'parent' }],
+  ['fresh restart in its thread', { existingThreadId: '123456789012345678' }],
   ['ephemeral', { ephemeral: true }],
   ['quiet', { quiet: true }],
   ['guest', { sessionType: 'thread_guest' }],

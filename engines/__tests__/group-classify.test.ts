@@ -59,6 +59,7 @@ describe('what each engine runs', () => {
     writeFileSync(AGY_API_KEY_FILE, 'k-1\n'); chmodSync(AGY_API_KEY_FILE, 0o600)
     const s = await run('agy')
     expect(s.args).toContain('--disable-slash-commands')
+    expect(s.args).toContain('--no-server')
     expect(s.args.join(' ')).toContain('--model gemini-')
     expect(JSON.parse(s.args[s.args.indexOf('--settings') + 1]!)).toEqual({ trustedWorkspaces: [dir], modelProvider: 'gemini' })
     expect(s.env.GEMINI_API_KEY).toBe('k-1')
