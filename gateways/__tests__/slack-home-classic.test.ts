@@ -94,7 +94,7 @@ test('the fullest tab stays within 100 blocks and 3000 characters a text', () =>
     links: [],
   })
   const recent = Array.from({ length: 5 }, (_, i) => ({ name: `r${i}`, description: long.slice(0, 60), duration: '1h', model: 'opus-5-5', url: 'https://r' }))
-  const blocks = slackClassicHomeBlocks({ title: 'Active Sessions', sessions: Array.from({ length: 25 }, (_, i) => session(i)), more: 3, recent, at: NOW })
+  const blocks = slackClassicHomeBlocks({ title: 'Active Sessions', sessions: Array.from({ length: 25 }, (_, i) => session(i)), more: 3, recent, specialists: [], moreSpecialists: 0, at: NOW })
   expect(blocks.length).toBeLessThanOrEqual(100)
   const texts = blocks.flatMap(b => b.type === 'section' ? [b.text.text] : b.type === 'context' ? b.elements.map(e => e.text) : [])
   for (const t of texts) expect(t.length).toBeLessThanOrEqual(3000)

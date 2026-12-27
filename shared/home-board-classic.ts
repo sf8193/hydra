@@ -19,6 +19,10 @@ export type ClassicBoard = {
   /** Live sessions past the rows shown: counted, not read. */
   more: number
   recent: ClassicRecent[]
+  /** Every specialist hydra.toml declares, drawn under the sessions, which leave theirs out. Empty: no section. */
+  specialists: ClassicSpecialist[]
+  /** Specialists past the ones shown. */
+  moreSpecialists: number
   /** When it was built, ms. */
   at: number
 }
@@ -37,6 +41,23 @@ export type ClassicSession = {
   /** Shown when there is no progress. */
   links: ClassicLink[]
 }
+
+/** A specialist's permanent row: it stands whether or not a session of it runs. Times are ms. */
+export type ClassicSpecialist = {
+  name: string
+  emoji: string
+  /** Its schedules' next run, or that every one of them is paused; absent with no schedule. */
+  next?: number | 'paused'
+  /** `run`: when its newest conversation began. `active`: when its one standing thread last moved. Absent: it never ran. */
+  last?: { kind: 'run' | 'active'; at: number; url: string }
+  /** Its live sessions, the ones that want the operator first. */
+  sessions: ClassicSession[]
+  /** Its live sessions past the ones shown. */
+  more: number
+}
+
+/** The blocks a specialist takes: one, its only session's button on it; with more sessions, one more for each. */
+export const classicSpecialistBlocks = (s: Pick<ClassicSpecialist, 'sessions'>): number => s.sessions.length > 1 ? 1 + s.sessions.length : 1
 
 export type ClassicProgress = {
   fields: { label: ClassicProgressLabel; text: string }[]

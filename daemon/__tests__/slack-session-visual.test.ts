@@ -216,7 +216,7 @@ describe('publishHomeTab', () => {
     const gw = new SlackGateway('xapp-dummy')
     const calls: any[] = []
     ;(gw as any).visualApi = { views: { publish: async (a: unknown) => { calls.push(a) } } }
-    await gw.publishHomeTab('U1', { title: 'Active Sessions', sessions: [], more: 0, recent: [], at: 0 })
+    await gw.publishHomeTab('U1', { title: 'Active Sessions', sessions: [], more: 0, recent: [], specialists: [], moreSpecialists: 0, at: 0 })
     expect(calls).toHaveLength(1)
     expect(calls[0]).toMatchObject({ user_id: 'U1', view: { type: 'home' } })
     expect(calls[0].view.blocks.length).toBeGreaterThan(0)
