@@ -19,6 +19,8 @@
 .app .tx .cardhead .copy{position:static;opacity:1;width:32px;height:28px;margin:0 0 0 auto;align-self:center;display:grid;place-items:center}
 .tx .card-code pre{margin:0;overflow-x:auto;max-width:100%;padding:12px 14px;line-height:1.55;font-size:calc(var(--text-size)*.9)}
 .tx .card-code pre code{background:none;color:inherit;padding:0;font-size:1em}
+/* Folded in Triage, a code block leads with its code, not its label. Its height stays, which is what says whether there is more. */
+.reason .few .card-code{display:flex;flex-direction:column}.reason .few .cardhead{order:1;border-bottom:0}
 .tx .chip{padding:1px 8px;box-decoration-break:clone;-webkit-box-decoration-break:clone;border:1px solid var(--border);border-radius:calc(var(--radius)*.85);text-decoration:none;font-weight:var(--weight-strong);font-size:.92em}
 .tx .chip:hover{border-color:var(--border-control)}
 .tx .chip .state{margin-left:7px;white-space:nowrap;color:var(--text-muted);font-weight:var(--weight-regular)}.tx .chip .state.bad{color:var(--status-stuck-text);background:var(--status-stuck-fill);border-radius:calc(var(--radius)*.5);padding:0 5px}
@@ -108,4 +110,4 @@
 @media(pointer:coarse){.send:has(textarea:focus) .quick{display:flex;margin-bottom:2px}}
 .app .send .qk{position:relative;width:28px;height:32px;padding:0;border:0;background:none;color:var(--text-muted);font:inherit;font-size:18px}
 .app .send .qk::after{content:'';position:absolute;inset:-6px 0}
-@media(max-width:800px){.app .send .qk{width:44px}}
+@media(pointer:coarse){.app .send .qk{width:44px}}

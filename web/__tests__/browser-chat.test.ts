@@ -242,15 +242,15 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
   const tree = (beside: string) => js(`(() => {
     const box = e => e.getBoundingClientRect(), mid = r => (r.top + r.bottom) / 2
     const row = document.querySelector('.list .g.tee').closest('.item'), need = row.querySelector('.need'), name = row.querySelector('.nm b')
-    const was = [need.textContent, name.textContent]
+    const was = [[...need.childNodes], [...name.childNodes]]
     need.textContent = 'a question long enough to wrap '.repeat(8); name.textContent = 'n'.repeat(40)
     const off = [...document.querySelectorAll('.list>.item')].flatMap(item => {
       const at = mid(box(item.querySelector('.nm'))), tick = item.querySelector('.g.tee,.g.last')
       return [...[tick && box(tick).top + parseFloat(getComputedStyle(tick, '::after').top) + .75], ...[...item.querySelectorAll('.tog button, button.chev')].map(b => mid(box(b)))]
-        .filter(Boolean).map(y => Math.abs(y - at))
+        .filter(y => y != null).map(y => Math.abs(y - at))
     })
     const got = [Math.max(...off) <= 2, box(name).right <= box(row.querySelector('${beside}')).left, box(row).height > 90]
-    ;[need.textContent, name.textContent] = was
+    need.replaceChildren(...was[0]); name.replaceChildren(...was[1])
     return got
   })()`)
 

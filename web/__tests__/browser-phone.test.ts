@@ -65,7 +65,7 @@ describeBrowser('the page in a browser: phone', (h) => {
       await until(`!!document.querySelector('.msgs .scrolls th')`)
       expect(await js(`document.querySelector('.msgs .scrolls thead tr').getBoundingClientRect().height`)).toBeLessThan(50)
       // Guards: a row staying lit after a finger taps it, as a touch screen's hover does.
-      expect(await js(`(() => { const all = (rules, hover) => [...rules].flatMap(r => r.selectorText ? (r.selectorText === '.line:hover' ? [hover] : []) : r.cssRules ? all(r.cssRules, hover || r.media?.mediaText === '(hover: hover)') : [])
+      expect(await js(`(() => { const all = (rules, hover) => [...rules].flatMap(r => r.selectorText ? (r.selectorText.split(',').some(s => s.trim() === '.line:hover') ? [hover] : []) : r.cssRules ? all(r.cssRules, hover || !!r.media?.mediaText.includes('(hover: hover)')) : [])
         return [...document.styleSheets].flatMap(s => all(s.cssRules, false)) })()`)).toEqual([true])
       // Guards: the panel's tabs, the relatives' names and a folded line too small for a finger.
       await make('work?thread=web-otter')

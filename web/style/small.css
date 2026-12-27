@@ -11,7 +11,7 @@
 @media(max-width:800px){.app .filters button,.app .by button{min-height:44px}}
 /* What a finger taps is 44px. */
 @media(max-width:800px){.app .kin button,.app .ptabs button{min-height:44px}.app summary:not(.ico){min-height:44px;padding-block:10px}
-.app .away li button{display:inline-block;min-width:44px;line-height:44px;border:0;text-decoration:underline;text-underline-offset:3px}}
+.app .away li button{display:inline-flex;align-items:center;min-width:44px;min-height:44px;border:0;text-decoration:underline;text-underline-offset:3px}}
 /* A sidebar row's star and fold, in columns at its end. */
 .srow{position:relative;display:flex;flex:none;align-items:center}.srow>.row{flex:1;min-width:0}.app .srow>.row{padding-right:66px}
 .srow .sid{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

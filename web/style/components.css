@@ -29,7 +29,7 @@ a{color:var(--link)}a:hover{color:var(--text)}
 .item{border-bottom:1px solid var(--border)}.item.on{background:color-mix(in oklab,var(--surface-sunken) 50%,var(--surface-page))}
 .g{border-left:1.5px solid color-mix(in oklab,var(--border-control) 60%,var(--surface-page));pointer-events:none}
 .g.tee::after,.g.last::after{content:'';position:absolute;border-top:1.5px solid color-mix(in oklab,var(--border-control) 60%,var(--surface-page))}
-.app .tog button{width:32px;height:62px;display:grid;place-items:center;color:var(--text-muted)}
+.app .tog button{width:32px;place-items:center;color:var(--text-muted)}
 @media(hover:hover){.line:hover{background:var(--surface-sunken)}}
 .away h2{font-size:var(--text-size);font-weight:var(--weight-strong);margin-bottom:4px!important}
 .away ul{margin:0;padding-left:18px;line-height:1.75}.away li::marker{color:var(--border-control)}.app .away li button{font-weight:var(--weight-strong);border-bottom:1.5px solid color-mix(in oklab,var(--border-control) 70%,var(--surface-page))}.app .away li button:hover{border-color:var(--text)}
