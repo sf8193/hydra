@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
-  const { say, hide, thrown, cdp, js, until, waitFor, log, click, press, make, open, fresh, panel, chat, size, wide, dragTo, reopen } = h
+  const { say, hide, thrown, cdp, js, until, waitFor, log, click, press, make, open, fresh, panel, chat, size, wide, dragTo, reopen, frames, hurry } = h
   // Guards: hydra's notices showing their Markdown as written.
   test('draws a notice as Markdown', async () => {
     await open()
@@ -19,7 +19,8 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     await click('.more button', 'Cancel')
     await click('.more button', 'Stop')
     await press('Escape', 27)
-    await Bun.sleep(500)
+    // A Stop sent late would also fail the exact count at the end.
+    await frames()
     expect(h.fake.keys.length).toBe(sends)
     await menu()
     await click('.more button', 'Stop')
@@ -52,10 +53,10 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     expect(await js(`!!${panel}`)).toBe(false)
     // Scrolled in the frame the question is first drawn, the log takes it for its own resizing.
     await until(`!!document.querySelector('.pin')`)
-    await Bun.sleep(200)
+    await frames()
     await js(`${log}.scrollTop = 0`)
     // The page hears of a scroll a frame later.
-    await Bun.sleep(200)
+    await frames()
     await click('.ico.flip')
     await until(`!!${panel}`)
     await press('Escape', 27)
@@ -171,7 +172,8 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     await open()
     await until(`${log}.getAttribute('aria-busy') === 'false'`)
     await make('reply')
-    await Bun.sleep(300)
+    await until(`${log}.textContent.includes('A reply that arrives while you read.')`)
+    await frames()
     expect(await js(`!!document.querySelector('.m.new')`)).toBe(false)
     await js(`location.hash = '#/home'`)
     await until(`!!document.querySelector('.home')`)
@@ -208,7 +210,7 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     await until(`document.querySelector('.flip').ariaLabel === 'Close panel'`)
     await click('.flip')
     await until(`document.querySelector('.flip').ariaLabel === 'Open panel'`)
-    await Bun.sleep(150)
+    await frames()
     expect(await js(after)).toContain('Behind the panel')
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
     // Opened in a background tab, it has not been seen.
@@ -222,7 +224,7 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     expect(await js('document.hidden')).toBe(true)
     await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
     await hide(false)
-    await Bun.sleep(300)
+    await frames()
     await until(`${after}?.includes('Before the tab was looked at')`)
   }, 20_000)
 
@@ -244,27 +246,26 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
   // Guards: a working session's line appearing only when its turn ends, and a hidden or idle page reading for ever.
   test('reads a working chat again while it is seen, and no other', async () => {
     const read = (name: string) => h.fake.reads.filter(p => p === `/api/chats/web-${name}`).length
-    // The page's 15 s between reads, as 1.5 s.
-    await cdp('Page.enable')
-    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = setInterval; window.setInterval = (fn, ms) => real(fn, ms === 15000 ? 1500 : ms) }` })
+    // The page's 15 s between reads, as 600 ms.
+    const unhurry = await hurry({ 15000: 600 })
     await make('ask?id=otter&text=Which+one&since=5')
     await fresh('#/home')
     await until(`!!document.querySelector('.item')`)
-    await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+    await unhurry()
     await chat('pixel')
     await Bun.sleep(300)
     let n = read('pixel')
-    await Bun.sleep(1700)
+    await Bun.sleep(800)
     expect(read('pixel')).toBe(n + 1)
     await hide(true)
     n = read('pixel')
-    await Bun.sleep(1700)
+    await Bun.sleep(800)
     expect(read('pixel')).toBe(n)
     await hide(false)
     await chat('birch')   // crashed
     await Bun.sleep(300)
     n = read('birch')
-    await Bun.sleep(1700)
+    await Bun.sleep(800)
     expect(read('birch')).toBe(n)
   }, 20_000)
 

@@ -1,9 +1,9 @@
 // Two devices on one hydra. The same page at 127.0.0.1 and at localhost keeps two separate stores, so one tab is the desk or the phone by turns.
-import { expect, test } from 'bun:test'
+import { beforeAll, expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: two devices', (h) => {
-  const { cdp, js, until, make } = h
+  const { cdp, js, until, make, hurry } = h
   const box = `document.querySelector('.send textarea')`
   const other = `(document.querySelector('.other span')?.textContent ?? '')`
   const line = `document.querySelector('.m.new')`
@@ -14,6 +14,8 @@ describeBrowser('the page in a browser: two devices', (h) => {
     await until(`!!${box} && document.querySelector('.msgs').getAttribute('aria-busy') === 'false'`)
   }
   const desk = () => on('127.0.0.1'), phone = () => on('localhost')
+  // The page's 1.5 s pause after typing, as 150 ms. A spec that needs no pause to end drops the timer itself.
+  beforeAll(async () => { await hurry({ 1500: 150 }) })
   const write = async (text: string) => {
     await js(`${box}.focus(), ${box}.select()`)
     await cdp('Input.insertText', { text })

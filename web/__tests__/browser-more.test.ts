@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: files, finder and layout', (h) => {
-  const { cdp, js, until, waitFor, settledRect, log, click, press, make, open, type, fresh, hide, panel, chat, size, clickIn, arrived, terminal } = h
+  const { cdp, js, until, waitFor, settledRect, log, click, press, make, open, type, fresh, hide, panel, chat, size, clickIn, arrived, terminal, asked, frames, hurry } = h
   // Guards: main's chat looking fine while it is down, with no way there to bring it back.
   test('says in main\'s chat and on Home that main is down, and restarts it from there', async () => {
     await fresh('#/s/web-main')
@@ -279,51 +279,54 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
   // Guards: ⌘K, Enter not going back to the chat before; a chat stepped past counting; and a peek that stays up or never shows.
   test('⌘K goes back to the chat open before, and a row rested on says what it is doing', async () => {
     await make('forget')
-    await fresh('#/s/web-pixel')
-    const opened = async () => Object.keys(((await (await fetch(`${h.fake.url}/api/reader`)).json()) as { opened?: object }).opened ?? {})
-    const counted = async (thread: string) => { for (let i = 0; i < 200 && !(await opened()).includes(thread); i++) await Bun.sleep(25) }
-    await counted('web-pixel')
-    await chat('lead')
-    await chat('otter')
-    await counted('web-otter')
-    expect(await opened()).toEqual(['web-pixel', 'web-otter'])
-    const k = `dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true }))`
-    await js(k)
-    await until(`document.querySelector('.finder').open`)
-    await js(`document.querySelector('.finder input').focus()`)
-    await press('Enter', 13)
-    await until(`document.querySelector('.msgs')?.getAttribute('aria-label') === 'Messages with pixel'`)
-
-    const row = `[...document.querySelectorAll('.side .srow .row')].find(e => e.getAttribute('aria-description'))`
-    await until(`!!${row}`)
-    const over = async (at: { x: number; y: number }) => cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at })
-    const box = await js(`(r => ({ x: r.x + 20, y: r.y + r.height / 2 }))(${row}.getBoundingClientRect())`) as { x: number; y: number }
-    await over(box)
-    await until(`!!document.querySelector('.glance')`)
-    expect(await js(`document.querySelector('.glance').getBoundingClientRect().left - document.querySelector('.side').getBoundingClientRect().right`)).toBe(4)
-    await over({ x: 700, y: 300 })
-    await until(`!document.querySelector('.glance')`)
-    await over(box)
-    await until(`!!document.querySelector('.glance')`)
-    await press('Escape', 27)
-    await until(`!document.querySelector('.glance')`)
-    // A chat following its replies scrolls, and that is no reason to drop the card; the sidebar's own scroll is.
-    await over({ x: 700, y: 300 })
-    await over(box)
-    await until(`!!document.querySelector('.glance')`)
-    const scroll = (of: string) => js(`new Promise(done => { document.querySelector('${of}').dispatchEvent(new Event('scroll')); requestAnimationFrame(() => requestAnimationFrame(() => done(!!document.querySelector('.glance')))) })`)
-    expect(await scroll('.msgs')).toBe(true)
-    expect(await scroll('.side .sessions')).toBe(false)
-    // The keyboard's focus shows it too.
-    await over({ x: 700, y: 300 })
-    await js(`(rows => rows[rows.indexOf(${row}) - 1].focus())([...document.querySelectorAll('.side button')].filter(b => b.tabIndex >= 0))`)
-    await press('Tab', 9)
-    await until(`!!document.querySelector('.glance')`)
-    // From here the page's two waits are short, and its own clock says when both are over.
-    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = setTimeout; window.setTimeout = (fn, ms, ...a) => real(fn, ms === 2000 || ms === 500 ? 20 : ms, ...a) }` }) as { identifier: string }
-    const waited = () => js(`new Promise(done => setTimeout(done, 100))`)
+    // The page counts a chat after 2 s on screen: as 300 ms.
+    let unhurry = await hurry({ 2000: 300 })
     // The page is shared with the specs after this one: put back what is changed, passing or not.
     try {
+      await fresh('#/s/web-pixel')
+      const opened = async () => Object.keys(((await (await fetch(`${h.fake.url}/api/reader`)).json()) as { opened?: object }).opened ?? {})
+      const counted = async (thread: string) => { for (let i = 0; i < 200 && !(await opened()).includes(thread); i++) await Bun.sleep(25) }
+      await counted('web-pixel')
+      // Stepped past: left as soon as it is drawn, well inside the wait that would count it.
+      await js(`new Promise(done => { location.hash = '#/s/web-lead'; const step = () => document.querySelector('.msgs')?.getAttribute('aria-label') === 'Messages with lead' ? done(location.hash = '#/s/web-otter') : requestAnimationFrame(step); step() })`)
+      await counted('web-otter')
+      expect(await opened()).toEqual(['web-pixel', 'web-otter'])
+      const k = `dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true }))`
+      await js(k)
+      await until(`document.querySelector('.finder').open`)
+      await js(`document.querySelector('.finder input').focus()`)
+      await press('Enter', 13)
+      await until(`document.querySelector('.msgs')?.getAttribute('aria-label') === 'Messages with pixel'`)
+
+      const row = `[...document.querySelectorAll('.side .srow .row')].find(e => e.getAttribute('aria-description'))`
+      await until(`!!${row}`)
+      const over = async (at: { x: number; y: number }) => cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at })
+      const box = await js(`(r => ({ x: r.x + 20, y: r.y + r.height / 2 }))(${row}.getBoundingClientRect())`) as { x: number; y: number }
+      await over(box)
+      await until(`!!document.querySelector('.glance')`)
+      expect(await js(`document.querySelector('.glance').getBoundingClientRect().left - document.querySelector('.side').getBoundingClientRect().right`)).toBe(4)
+      await over({ x: 700, y: 300 })
+      await until(`!document.querySelector('.glance')`)
+      await over(box)
+      await until(`!!document.querySelector('.glance')`)
+      await press('Escape', 27)
+      await until(`!document.querySelector('.glance')`)
+      // A chat following its replies scrolls, and that is no reason to drop the card; the sidebar's own scroll is.
+      await over({ x: 700, y: 300 })
+      await over(box)
+      await until(`!!document.querySelector('.glance')`)
+      const scroll = (of: string) => js(`new Promise(done => { document.querySelector('${of}').dispatchEvent(new Event('scroll')); requestAnimationFrame(() => requestAnimationFrame(() => done(!!document.querySelector('.glance')))) })`)
+      expect(await scroll('.msgs')).toBe(true)
+      expect(await scroll('.side .sessions')).toBe(false)
+      // The keyboard's focus shows it too.
+      await over({ x: 700, y: 300 })
+      await js(`(rows => rows[rows.indexOf(${row}) - 1].focus())([...document.querySelectorAll('.side button')].filter(b => b.tabIndex >= 0))`)
+      await press('Tab', 9)
+      await until(`!!document.querySelector('.glance')`)
+      // From here the page's two waits are shorter still, and its own clock says when both are over.
+      await unhurry()
+      unhurry = await hurry({ 2000: 20, 500: 20 })
+      const waited = () => js(`new Promise(done => setTimeout(done, 100))`)
       // A finger has nothing to rest.
       await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
       await fresh('#/s/web-pixel')
@@ -341,7 +344,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     } finally {
       await hide(false)
       await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
-      await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+      await unhurry()
     }
   }, 30_000)
 
@@ -466,7 +469,10 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
   // Guards: a press that looks like nothing happened, and a button left on a turn that ended with no word to the page.
   test('says Stopping until the chat shows no turn, and offers Interrupt again if it still does', async () => {
     await cdp('Page.navigate', { url: 'about:blank' })
+    // The page's 5 s before it offers Interrupt again, as 2 s, and its 1 s between reads meanwhile, as 200 ms.
+    const unhurry = await hurry({ 5000: 2000, 1000: 200 })
     await open()
+    await unhurry()
     await js(`location.hash = '#/s/web-pixel'`)
     const button = `document.querySelector('.interrupt button')`
     await until(`!!${button}`)
@@ -475,7 +481,9 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await until(`${button}.textContent.includes('Interrupt') && !${button}.disabled`)
     await click('.interrupt button')
     await until(`${button}.disabled`)
-    await Bun.sleep(1_500)   // the turn outlasts the first reads
+    const reads = asked('/api/chats/web-pixel')
+    await waitFor(() => asked('/api/chats/web-pixel') >= reads + 3, 'reads of a turn still working')   // the turn outlasts the first reads
+    await frames()
     expect(await js(`[${button}.textContent.includes('Stopping'), ${button}.getAttribute('aria-label').startsWith('Stopping')]`)).toEqual([true, true])
     await make('turnover')
     await until(`!${button}`)

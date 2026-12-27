@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the question screen in a browser', (h) => {
-  const { cdp, js, until, settledRect, make, click, press, hit, fresh, type } = h
+  const { cdp, js, until, settledRect, make, click, press, hit, fresh, type, flick: swipe } = h
   const who = `document.querySelector('.qa .who span:nth-child(2)')?.textContent`
   const asks = `[...document.querySelectorAll('.qa .ask h2')].map(e => e.textContent).join('|')`
   const ready = `!!document.querySelector('.picks') && !document.querySelector('.picks').inert`
@@ -174,9 +174,7 @@ describeBrowser('the question screen in a browser', (h) => {
         await click(opener)
         await until(`!!document.querySelector('${on}')`)
         const y = await js(`(r => r.y + r.height / 2)(document.querySelector('${on}').getBoundingClientRect())`)
-        await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 300, y }] })
-        for (const x of [240, 160, 80, 30]) await cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] })
-        await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+        await swipe([300, y], [30, y])
         expect(await js(`[${open}, ${who}, document.querySelector('.deck').style.transform]`)).toEqual([true, 'lead', ''])
         await press('Escape', 27)
         await until(`!document.querySelector('dialog.large')`)
@@ -213,11 +211,6 @@ describeBrowser('the question screen in a browser', (h) => {
   test('skips and goes back by a swipe on a phone', async () => {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
     await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
-    const swipe = async (from: [number, number], to: [number, number]) => {
-      await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from[0], y: from[1] }] })
-      for (let i = 1; i <= 5; i++) await cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from[0] + (to[0] - from[0]) * i / 5, y: from[1] + (to[1] - from[1]) * i / 5 }] })
-      await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-    }
     try {
       await ask('pixel', 'Swipe me?', '&since=-50&card')
       await ask('pixel', 'And first?', '&since=-51&card')

@@ -3,7 +3,7 @@ import { startFake } from '../../scripts/web-fake.js'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: phone', (h) => {
-  const { thrown, cdp, js, until, waitFor, log, click, press, make, open, type, fresh } = h
+  const { thrown, cdp, js, until, waitFor, log, click, press, make, open, type, fresh, frames, flick } = h
   // Guards: a phone with no way to send, or one whose Return sends half a message.
   test('sends from a phone with a button, and Return there is a new line', async () => {
     await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
@@ -119,7 +119,6 @@ describeBrowser('the page in a browser: phone', (h) => {
   }, 20_000)
 
   // Guards: iOS rubber-band bounces shifting a fixed chat or fighting a finger drag, while keeping --_top tracking and unshift for the keyboard.
-  // Before the drawer swipe test below: its multi-touch CDP sequence leaves Chrome dropping later touchStart events.
   test('contains chat overscroll, aligns --_top with keyboard/typing state, and holds unshift through post-touch settle', async () => {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
     await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
@@ -377,19 +376,16 @@ describeBrowser('the page in a browser: phone', (h) => {
     await at(390)
     await cdp('Page.navigate', { url: 'about:blank' })
     // A chat opened is read twice, once more as the event stream comes up; a scroll made before that lands is taken back to the end.
-    const reads = () => h.fake.reads.filter(p => p === '/api/chats/web-otter').length
-    const before = reads()
     await open()
-    await waitFor(() => reads() >= before + 2, 'two chat reads on open')
-    await until(`${log}.getAttribute('aria-busy') === 'false'`)
-    await Bun.sleep(100)
+    await until(`performance.getEntriesByType('resource').filter(e => e.name.endsWith('/api/chats/web-otter') && e.responseEnd).length >= 2 && ${log}.getAttribute('aria-busy') === 'false'`)
+    await frames()
     expect(await js(shown)).toBe(false)
     await type('.send textarea', 'half a thought')
     await js(`${log}.scrollTop = 0`)
-    await Bun.sleep(200)
+    await frames()
     // The keyboard is up: the screen is short until the panel takes the focus.
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 420, deviceScaleFactor: 1, mobile: false })
-    await Bun.sleep(200)
+    await frames()
     await click('.menubtn')
     await until(shown)
     await at(390)
@@ -407,17 +403,17 @@ describeBrowser('the page in a browser: phone', (h) => {
     await click('.side .row', 'pixel')
     await until(`!(${shown}) && ${log}.getAttribute('aria-label') === 'Messages with pixel'`)
     // A rightward swipe past the left bezel opens it, a leftward one shuts it, and bezel/vertical/leftward-when-closed swipes stay put.
+    // With motion reduced (below) the panel has no transition, so a stray open or shut is on the page as soon as it is drawn.
     const settled = (want: 'open' | 'closed' | 'stay') => want === 'stay'
-      ? Bun.sleep(400) // past the 200 ms CSS transition on a busy runner so a stray open would show
+      ? frames()
       : until(`${want === 'open' ? '' : '!'}(${shown}) && document.querySelector('.side').style.transform === ''`)
     const swipe = async (from: [number, number], to: [number, number], want: 'open' | 'closed' | 'stay') => {
-      await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from[0], y: from[1] }] })
-      for (let i = 1; i <= 5; i++) await cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from[0] + (to[0] - from[0]) * i / 5, y: from[1] + (to[1] - from[1]) * i / 5 }] })
-      await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await flick(from, to)
       await settled(want)
     }
     await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
     try {
+      await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
       await swipe([120, 300], [140, 500], 'stay')
       // Left bezel stays with iOS Back; right outside it opens the drawer.
       await swipe([10, 300], [250, 310], 'stay')
@@ -532,7 +528,11 @@ describeBrowser('the page in a browser: phone', (h) => {
       await swipe([250, 150], [20, 150], 'closed')
       expect(await js(`[${shown}, scrollY]`)).toEqual([false, down])
     } finally {
+      // After two fingers at once, Chrome drops every touch of the next page navigated to. A reload, with touch still on, clears that.
+      await cdp('Page.reload')
+      await until(`document.readyState === 'complete'`)
       await cdp('Emulation.setPageScaleFactor', { pageScaleFactor: 1 })
+      await cdp('Emulation.setEmulatedMedia', { features: [] })
       await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
       await js(`sessionStorage.clear()`)
       await at(1100)
