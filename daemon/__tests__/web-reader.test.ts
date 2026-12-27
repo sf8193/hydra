@@ -22,6 +22,17 @@ test('the later of two drafts is the draft, and the replaced one is kept', () =>
   expect(at(run(...Array.from({ length: OTHERS_KEPT + 2 }, (_, i) => draft(`p${i}`, `text ${i}`, 0))))[1]).toEqual(['text 1', 'text 2', 'text 3', 'text 4', 'text 5'])
 })
 
+// Guards: a write on its way while another text was swapped in, replacing it unkept; and a page's words offered again and again until
+// they push another device's out.
+test('a swapped-in text is kept from a late write, and a page offers one text, its last', () => {
+  const two = run(draft('mac', 'mine', 0), draft('phone', 'theirs', 0))
+  const used = apply(two, { kind: 'swap', thread: T, other: 'mine', text: 'theirs' }, NOW + 5)
+  expect(at(apply(used, draft('phone', 'theirs, late', two.drafts[T]!.rev), NOW + 6))).toEqual(['theirs, late', ['theirs', 'mine']])
+  const sent = run(draft('phone', 'a', 0), draft('phone', '', NOW, 'a'))
+  const once = apply(sent, draft('mac', 'one', 0), NOW + 5)
+  expect(at(apply(once, draft('mac', 'one two', 0), NOW + 6))).toEqual(['', ['one two']])
+})
+
 // Guards: a write whose answer was lost, sent again, taking the place of what another device wrote since.
 test('a write sent again changes nothing', () => {
   const first = draft('phone', 'old', 0), one = run(first), newer = apply(one, draft('mac', 'new', one.drafts[T]!.rev), NOW + 5)
@@ -42,7 +53,7 @@ test('a sent draft stays gone; a longer copy of it is only offered', () => {
 
 test('use and discard take from the kept texts, and lose none by using one', () => {
   const two = run(draft('mac', 'mine', 0), draft('phone', 'theirs', 0))
-  const used = apply(two, { kind: 'swap', thread: T, other: 'mine', text: 'theirs', by: 'mac' }, NOW + 5)
+  const used = apply(two, { kind: 'swap', thread: T, other: 'mine', text: 'theirs' }, NOW + 5)
   expect(at(used)).toEqual(['mine', ['theirs']])
   expect(at(apply(used, { kind: 'discard', thread: T, other: 'theirs' }, NOW + 6))).toEqual(['mine', []])
 })

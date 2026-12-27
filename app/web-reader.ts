@@ -23,8 +23,9 @@ export function readerWrite(body: unknown, isChat: (id: string) => boolean = isW
     return text(id) && text(at) && !Number.isNaN(Date.parse(at)) ? { kind: 'seen', thread, seen: { id, at } } : undefined
   }
   if (w.kind === 'discard') return text(w.other) ? { kind: 'discard', thread, other: w.other } : undefined
-  if (typeof by !== 'string' || !by || !text(w.text)) return undefined
-  if (w.kind === 'swap') return text(w.other) ? { kind: 'swap', thread, other: w.other, text: w.text, by } : undefined
+  if (!text(w.text)) return undefined
+  if (w.kind === 'swap') return text(w.other) ? { kind: 'swap', thread, other: w.other, text: w.text } : undefined
+  if (typeof by !== 'string' || !by) return undefined
   return w.kind === 'draft' && time(w.base) && text(w.id) ? { kind: 'draft', thread, text: w.text, base: w.base, by, id: w.id, ...(text(w.was) && { was: w.was }) } : undefined
 }
 

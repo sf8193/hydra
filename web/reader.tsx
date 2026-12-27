@@ -48,7 +48,8 @@ export function useReader(hydra: Hydra) {
       had: was?.away,
       // Each load writes under its own name. Kept longer, a duplicated tab would share it and write over the first with no copy kept.
       by: random(),
-      sending: new Set<string>(),
+      /** The write under way for a chat. */
+      sending: new Map<string, Promise<void>>(),
       timers: {} as Record<string, ReturnType<typeof setTimeout>>,
     }
   })
@@ -91,15 +92,14 @@ export function useReader(hydra: Hydra) {
     clearTimeout(s.timers[thread])
     const sent = s.edits[thread]
     if (!sent?.dirty || s.sending.has(thread)) return
-    s.sending.add(thread)
-    write({ kind: 'draft', thread, text: sent.text, base: sent.base, by: s.by, id: sent.id!, was: sent.was }).then(res => {
+    s.sending.set(thread, write({ kind: 'draft', thread, text: sent.text, base: sent.base, by: s.by, id: sent.id!, was: sent.was }).then(res => {
       s.sending.delete(thread)
       const now = s.edits[thread]
       // Hydra may have kept another device's text: then what is typed next is still not written on top of it, which was never seen.
       const base = (res.drafts[thread]?.text ?? '') === sent.text ? res.drafts[thread]?.rev ?? 0 : sent.base
       if (now === sent) edit(thread, writing() === thread ? { text: sent.text, base, dirty: false } : undefined)
       else if (now) { edit(thread, { ...now, base }); send(thread) }
-    }, () => { s.sending.delete(thread) })
+    }, () => { s.sending.delete(thread) }))
   }
   const sendSeen = (thread: string) => {
     const seen = s.seen[thread]
@@ -142,7 +142,11 @@ export function useReader(hydra: Hydra) {
     draft: textOf,
     setDraft: (thread: string, text: string) => {
       const was = textOf(thread)
-      edit(thread, { text, base: s.edits[thread]?.base ?? revOf(thread), dirty: true, id: random(), ...(!text && { was }) })
+      const from = s.edits[thread], held = s.held.drafts[thread]?.text ?? ''
+      // Typing into a box not yet typed in is written on what this page knows hydra holds, if that is nothing or the box's own words:
+      // only another device's unseen words hold it to where it started.
+      const base = !from || (!from.dirty && (!held || held === from.text)) ? revOf(thread) : from.base
+      edit(thread, { text, base, dirty: true, id: random(), ...(!text && { was }) })
       clearTimeout(s.timers[thread])
       // Emptied is sent, or meant to be gone: it goes at once.
       if (!text) send(thread)
@@ -150,11 +154,14 @@ export function useReader(hydra: Hydra) {
     },
     /** The newest text another device's write replaced. */
     other: (thread: string) => s.held.drafts[thread]?.others.at(-1),
-    use: (thread: string, other: string) => {
+    use: async (thread: string, other: string) => {
+      await s.sending.get(thread)
+      clearTimeout(s.timers[thread])
       const was = s.edits[thread]
-      void write({ kind: 'swap', thread, other, text: textOf(thread), by: s.by }).then(() => {
+      await write({ kind: 'swap', thread, other, text: textOf(thread) }).then(() => {
         if (s.edits[thread] === was) edit(thread, writing() === thread ? { text: other, base: revOf(thread), dirty: false } : undefined)
-      }, () => {})
+        else send(thread)
+      }, () => send(thread))
     },
     discard: (thread: string, other: string) => void write({ kind: 'discard', thread, other }).catch(() => {}),
     seen: (thread: string): Seen | null => {

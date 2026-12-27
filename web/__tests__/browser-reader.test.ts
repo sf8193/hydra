@@ -20,7 +20,7 @@ describeBrowser('the page in a browser: two devices', (h) => {
   }
   const leave = () => js(`${box}.blur()`)
   /** What another device sends, without a page of its own. */
-  const elsewhere = (body: object) => fetch(`${h.fake.url}/api/reader`, { method: 'POST', body: JSON.stringify(body) }).then(r => r.json() as Promise<{ drafts: Record<string, { rev: number }> }>)
+  const elsewhere = (body: object) => fetch(`${h.fake.url}/api/reader`, { method: 'POST', body: JSON.stringify(body) }).then(r => r.json() as Promise<{ drafts: Record<string, { text: string; rev: number }> }>)
 
   const hydraHas = async (text: string) => {
     for (let i = 0; i < 200; i++) { if (JSON.stringify(await (await fetch(`${h.fake.url}/api/reader`)).json()).includes(JSON.stringify(text))) return; await Bun.sleep(25) }
@@ -90,6 +90,29 @@ describeBrowser('the page in a browser: two devices', (h) => {
     await write('é'.repeat(40_000))
     await leave()
     await hydraHas('é'.repeat(40_000))
+  }, 40_000)
+
+  // Guards: words typed at an open box after the phone sent leaving it, taken for a device that was offline.
+  test('words typed where the phone sent from under stay the draft', async () => {
+    const typed = async (text: string) => { await js(`${box}.select()`); await cdp('Input.insertText', { text }); await hydraHas(text) }
+    for (const before of ['', 'hello']) {
+      await make('forget')
+      await desk()
+      await write(before || 'x')
+      await write(before)
+      await hydraHas(before)
+      await leave()
+      await js(`${box}.focus()`)
+      const { rev } = ((await (await fetch(`${h.fake.url}/api/reader`)).json()) as { drafts: Record<string, { rev: number }> }).drafts['web-otter']!
+      const sent = (await elsewhere({ kind: 'draft', thread: 'web-otter', text: before || 'from the phone', base: rev, by: 'elsewhere', id: `a${before}` })).drafts['web-otter']!
+      await elsewhere({ kind: 'draft', thread: 'web-otter', text: '', base: sent.rev, by: 'elsewhere', id: `b${before}`, was: sent.text })
+      await until(`localStorage.getItem('hydra.reader').includes(${JSON.stringify(`"was":"${sent.text}"`)})`)
+      await typed(`${before} more`)
+      await typed(`${before} more words`)
+      await leave()
+      await hydraHas(`${before} more words`)
+      expect(await js(`[${box}.value, !!document.querySelector('.other')]`)).toEqual([`${before} more words`, false])
+    }
   }, 40_000)
 
   // Guards: a draft or a read mark this browser held before hydra did, gone after the update.

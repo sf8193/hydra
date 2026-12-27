@@ -17,9 +17,11 @@ export type Draft = {
   text: string
   /** When it last changed, by hydra's clock. A write names the one it was made on. */
   rev: number
-  /** The page that wrote it: its own earlier write is no other device. */
+  /** The page that wrote it, whose earlier write is no other device; empty after a swap. */
   by: string
   others: string[]
+  /** What each page's words are in `others`, offered with the draft gone: its next such words take their place. */
+  offered?: Record<string, string>
   ids: string[]
   /** What an empty draft held when it was sent or cleared: an old copy of it stays gone. */
   was?: string
@@ -33,7 +35,7 @@ export type ReaderWrite =
   /** `base`: the `rev` the box started from, 0 for none. `id`: these words', the same when sent again. `was`: what an emptied box held. */
   | { kind: 'draft'; thread: string; text: string; base: number; by: string; id: string; was?: string }
   /** Takes `other` as the draft and keeps `text`, what the box held, in its place. */
-  | { kind: 'swap'; thread: string; other: string; text: string; by: string }
+  | { kind: 'swap'; thread: string; other: string; text: string }
   | { kind: 'discard'; thread: string; other: string }
   /** A page is visible. `had`: a stretch the device kept before hydra did. */
   | { kind: 'here'; had?: Away }
@@ -48,12 +50,12 @@ const kept = (others: readonly string[], add: string, without = add): string[] =
 function written(draft: Draft | undefined, w: Extract<ReaderWrite, { kind: 'draft' }>, now: number): Draft | undefined {
   if (draft?.ids.includes(w.id)) return draft
   const rev = Math.max(now, (draft?.rev ?? 0) + 1), others = draft?.others ?? [], ids = [...draft?.ids ?? [], w.id].slice(-IDS_KEPT)
-  const taken: Draft = { text: w.text, rev, by: w.by, others, ids, ...(!w.text && { was: w.was ?? draft?.text }) }
+  const taken: Draft = { text: w.text, rev, by: w.by, others, offered: draft?.offered, ids, ...(!w.text && { was: w.was ?? draft?.text }) }
   if (!draft || w.base === draft.rev || w.by === draft.by) return taken
   if (w.text === draft.text) return draft
   // Sent or cleared from an older draft than hydra's: the newer one stays, unless it is the very text that went.
   if (!w.text) return w.was === draft.text ? taken : draft
-  if (!draft.text) return w.text === draft.was ? draft : { ...draft, ids, others: kept(others, w.text) }
+  if (!draft.text) return w.text === draft.was ? draft : { ...draft, ids, others: kept(others, w.text, draft.offered?.[w.by]), offered: { ...draft.offered, [w.by]: w.text } }
   return { ...taken, others: kept(others, draft.text, w.text) }
 }
 
@@ -74,7 +76,7 @@ export function apply(reader: Reader, w: ReaderWrite, now: number): Reader {
     const draft = drafts[w.thread]
     if (draft?.others.includes(w.other)) drafts[w.thread] = w.kind === 'discard'
       ? { ...draft, others: draft.others.filter(o => o !== w.other) }
-      : { ...draft, text: w.other, rev: Math.max(now, draft.rev + 1), by: w.by, others: kept(draft.others, w.text, w.other) }
+      : { ...draft, text: w.other, rev: Math.max(now, draft.rev + 1), by: '', others: kept(draft.others, w.text, w.other) }
   } else if (w.kind === 'here') away = arrived(away ?? w.had ?? null, now)
   else if (away) away = w.kind === 'left' ? { ...away, seen: now } : { seen: away.seen }
   return { seen, drafts, ...(away && { away }) }
