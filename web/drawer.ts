@@ -44,8 +44,6 @@ export function useDrawer(phone: boolean, where: string) {
   const [on, setOn] = useState<string>()
   const open = phone && on === where
   const nav = useRef<HTMLElement>(null)
-  // Shut by a new screen, and by leaving a phone's width: it does not come back by itself.
-  useLayoutEffect(() => setOn(undefined), [where, phone])
   useEffect(() => {
     if (!open) return
     // Also closes a phone's keyboard without scrolling the page behind the drawer.
@@ -62,7 +60,8 @@ export function useDrawer(phone: boolean, where: string) {
 
   const swipe = useRef<{ x: number; y: number; dx: number; taken: boolean } | undefined>(undefined)
   const heard = useRef<AbortController | undefined>(undefined)
-  const settle = () => { const s = nav.current!.style; s.transform = s.visibility = s.transition = '' }
+  // Another hydra takes the panel off the page before the swipe on it is stopped.
+  const settle = () => { const s = nav.current?.style; if (s) s.transform = s.visibility = s.transition = '' }
   const stop = (putBack = false) => {
     heard.current?.abort()
     heard.current = undefined
@@ -70,10 +69,15 @@ export function useDrawer(phone: boolean, where: string) {
     swipe.current = undefined
   }
   useEffect(() => () => stop(), [])
+  // Shut by a new screen, and by leaving a phone's width: it does not come back by itself. A swipe under way ends with it.
+  useLayoutEffect(() => { setOn(undefined); stop(true) }, [where, phone])
   const move = (e: Event) => {
     const s = swipe.current
     if (!s) return
-    const t = (e as TouchEvent).touches[0]!, dx = t.clientX - s.x, dy = t.clientY - s.y
+    // A second finger ends a swipe, even one that lands on what keeps its touch from the app.
+    const { touches } = e as TouchEvent
+    if (touches.length !== 1) return stop(true)
+    const t = touches[0]!, dx = t.clientX - s.x, dy = t.clientY - s.y
     if (!s.taken) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) < SLOP_PX) return
       // Anything not clearly sideways is a scroll, and stays one.
@@ -92,7 +96,8 @@ export function useDrawer(phone: boolean, where: string) {
     if (!s?.taken) return
     const far = nav.current!.offsetWidth * ACROSS
     settle()
-    if (e.type === 'touchend') setOn((open ? s.dx > -far : s.dx > far) ? where : undefined)
+    // A finger still down means there were two, and this one did not move after the other landed.
+    if (e.type === 'touchend' && !(e as TouchEvent).touches.length) setOn((open ? s.dx > -far : s.dx > far) ? where : undefined)
   }
   const onTouchStart = (e: TouchEvent) => {
     const t = e.touches[0]!

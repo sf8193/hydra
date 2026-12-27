@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { startFake } from '../../scripts/web-fake.js'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: phone', (h) => {
@@ -552,4 +553,70 @@ describeBrowser('the page in a browser: phone', (h) => {
     await until('scrollY === 0')
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
   }, 20_000)
+
+  // Guards: a swipe under way that outlives its screen (it throws with another hydra shown, drags the desk's sidebar, or opens what the new
+  // screen shut), and a second finger on what keeps its touch from the app (a row's star) left dragging, or counted as a lift of one.
+  test('ends a swipe on the sessions when the screen under it goes, or a second finger lands on a star', async () => {
+    const at = (width: number) => cdp('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false })
+    // Made in the page: Chrome's own touches do not reach a page loaded from another address. Fingers are [element, x]; the first one named moved.
+    const touch = (type: string, target: string, ...down: [string, number][]) => js(`(() => { const of = (name, x, i) => new Touch({ identifier: i, target: window[name], clientX: x, clientY: 300 })
+      window['${target}'].dispatchEvent(new TouchEvent('${type}', { bubbles: true, cancelable: true, touches: ${JSON.stringify(down)}.map(([n, x], i) => of(n, x, i)) })) })()`)
+    const drawn = () => js(`[getComputedStyle(document.querySelector('.side')).visibility, document.querySelector('.side').style.transform]`)
+    const openPanel = async () => {
+      await until(`!!document.querySelector('.menubtn')`)
+      await click('.menubtn')
+      await until(`document.querySelector('.side').getBoundingClientRect().left === 0 && !!document.querySelector('.side .starbtn')`)
+    }
+    /** A finger on a row, dragged far enough to shut the panel. */
+    const drag = async () => {
+      await js(`window.row = document.querySelector('.side .srow .row'); window.star = document.querySelector('.side .starbtn'); 1`)
+      await touch('touchstart', 'row', ['row', 200])
+      await touch('touchmove', 'row', ['row', 80])
+      expect((await drawn())[1]).toStartWith('translateX(')
+    }
+    let home: Awaited<ReturnType<typeof startFake>> | undefined, work: typeof home
+    try {
+      work = await startFake(0, { pages: () => [home!.url] })
+      home = await startFake(0, { hydras: { Work: work.url } })
+      await at(390)
+      await cdp('Page.navigate', { url: `${home.url}/#/s/web-otter` })
+      for (const moves of [true, false]) {
+        await openPanel()
+        await drag()
+        await touch('touchstart', 'star', ['row', 80], ['star', 250])
+        if (moves) {
+          await touch('touchmove', 'row', ['row', 60], ['star', 250])
+          expect(await drawn()).toEqual(['visible', ''])
+        }
+        // The first finger lifts and the second stays.
+        await touch('touchend', 'row', ['star', 250])
+        // By its class: a panel on its way out is still visible.
+        expect(await js(`[!!document.querySelector('.sessions-open'), document.querySelector('.side').style.transform]`)).toEqual([true, ''])
+        await press('Escape', 27)
+      }
+      for (const [gone, back] of [
+        [() => js(`location.hash = '#/home'`), async () => {}],
+        // Two frames: the page hears of its new width with the next one, and would shut a panel opened before.
+        [() => at(1100), async () => { await at(390); await js(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`) }],
+        // And back: a throw as the panel left would have taken the first hydra's screens down.
+        [() => js(`location.hash = '#/at/Work/s/web-main'`), async () => { await js(`location.hash = '#/s/web-otter'`); await until(`!!document.querySelector('.app .menubtn') && !document.querySelector('.lost[role=alert]')`) }],
+      ] as const) {
+        await openPanel()
+        await drag()
+        await gone()
+        await until(`!document.querySelector('.sessions-open') && !document.querySelector('.side')?.style.transform`)
+        await touch('touchmove', 'row', ['row', 60])
+        expect(await js(`document.querySelector('.side')?.style.transform ?? ''`)).toBe('')
+        await touch('touchend', 'row')
+        await back()
+      }
+    } finally {
+      await js(`sessionStorage.clear()`)
+      await at(1100)
+      await cdp('Page.navigate', { url: 'about:blank' })
+      home?.stop()
+      work?.stop()
+    }
+    expect(thrown).toEqual([])
+  }, 30_000)
 })
