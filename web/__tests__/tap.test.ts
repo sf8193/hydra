@@ -24,9 +24,11 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
   }
   const button = (text: string) => `[...document.querySelectorAll('button')].find(b => b.textContent.includes('${text}'))`
   const ask = async () => {
-    await js(`try { localStorage.removeItem('hydra.outbox') } catch {}`)
-    await fetch(`${fake.url}/_fake/card?thread=web-otter`, { method: 'POST' })
+    // Navigate away first so the previous test's page (and its useStored effect) stops before clearing localStorage and acts.
     await cdp('Page.navigate', { url: 'about:blank' })
+    await cdp('Storage.clearDataForOrigin', { origin: new URL(fake.url).origin, storageTypes: 'local_storage' })
+    fake.acts.length = 0
+    await fetch(`${fake.url}/_fake/card?thread=web-otter`, { method: 'POST' })
     await cdp('Page.navigate', { url: `${fake.url}/#/s/web-otter` })
     await until(button('Wait until Monday'))
   }
@@ -89,7 +91,6 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
   }, 20_000)
   // Guards against a lost answer leaving the tap unsent, or sending it under a new key.
   test('a lost answer is tried again under the same key', async () => {
-    fake.acts.length = 0
     await ask()
     await fetch(`${fake.url}/_fake/lose`, { method: 'POST' })
     await js(`${button('Merge today')}.click()`)
@@ -100,11 +101,11 @@ describe.skipIf(!chrome)('a tapped answer in a browser', () => {
     for (let i = 0; i < 200 && fake.acts.length < 1; i++) await Bun.sleep(15)
     await js(`window.__fireRetry()`)
     for (let i = 0; i < 200 && fake.acts.length < 2; i++) await Bun.sleep(15)
+    expect(fake.acts[0]?.split(' ')[1]).toBe('a')
     expect(fake.acts, `outbox=${await js(`localStorage.getItem('hydra.outbox')`)} hidden=${await js(`document.hidden`)}`).toEqual([fake.acts[0]!, fake.acts[0]!])
   })
   // Guards against a letter typed in the message box, or a second press, answering a question.
   test('a letter answers the card on screen, never while typing', async () => {
-    fake.acts.length = 0
     await ask()
     const press = async (key: string) => { for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key, code: `Key${key.toUpperCase()}`, ...(type === 'keyDown' && { text: key }) }) }
     await js(`document.querySelector('textarea').focus()`)
