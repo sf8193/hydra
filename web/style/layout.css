@@ -214,14 +214,19 @@ html:has(.app.insession),body:has(.app.insession){overscroll-behavior-y:none}
 .hr>.next,.kin{display:none}
 .star{grid-area:star}.flip{grid-area:panel}.more{grid-area:more}
 
-/* The chat fills the rest. The panel lies over it, so closing it finds the chat where it was. */
+/* The chat fills the rest. The panel slides over it from the right, so closing it finds the chat where it was. */
 .cols{position:relative}
 .chat{flex:1;width:100%;min-height:0;margin:0}
 .msgs{padding-block:14px}
 .insession :where(.msgs,.deck,.wgrid,.pin,.reason .files,.dock>.suggest,.dock>.held,.pvw,.pvc,.term pre,.send textarea,.finder ul,#hydras){overscroll-behavior-y:contain}
 .app .send{margin:6px 12px calc(8px + env(safe-area-inset-bottom,0px))}
-.work{position:absolute;inset:0;z-index:4}
+.work{position:absolute;inset:0;z-index:4;transform:translateX(100%);visibility:hidden}
+.paneled .work{transform:none;visibility:visible}
 .paneled .chat{visibility:hidden}
+/* Under a finger, the chat shows beside it. */
+.paneled .cols:has(>.work[data-dragged]) .chat{visibility:visible}
+/* Where it starts from as it is opened by a tap; page.css moves it. */
+@starting-style{.paneled .work{transform:translateX(100%)}}
 /* Over the panel there is room for the state's word and the session's relatives, each on a line of its own. */
 .paneled .bar{height:auto;padding-block:calc(4px + env(safe-area-inset-top,0px)) 4px;grid-template:"back title star panel more" auto "state state state state state" auto "kin kin kin kin kin" auto/auto minmax(0,1fr) auto auto auto}
 .paneled .ttl{display:contents}.paneled .bar h1{grid-area:title;align-self:center}.paneled .now-at{grid-area:state;padding-inline:10px}.paneled .kin{display:flex;grid-area:kin;padding-inline:10px}

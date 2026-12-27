@@ -186,7 +186,10 @@ describeBrowser('Preview in a browser', (h) => {
     await until(`!document.querySelector('.work')`)
     await click('.ico.flip')
     await until(`!!document.querySelector('.work')`)
-    for (const shut of [() => click('.ico.flip'), () => press('Escape', 27)]) {
+    // A finger's way of shutting it: it leaves the Preview as the button does.
+    const swipe = () => js(`(() => { const on = document.querySelector('.ptabs'), at = x => [new Touch({ identifier: 0, target: on, clientX: x, clientY: 100 })]
+      for (const [type, x] of [['touchstart', 100], ['touchmove', 600], ['touchend', 600]]) on.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : at(x) })) })()`)
+    for (const shut of [() => click('.ico.flip'), () => press('Escape', 27), swipe]) {
       await until(`!!document.querySelector('.ptabs')`)
       if (!await js(`!!document.querySelector('.pv')`)) await click('.ptabs button', 'Preview')
       await until(`!!document.querySelector('.pv')`)

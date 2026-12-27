@@ -1,5 +1,7 @@
-// The phone's sessions panel: whether it is open, and the swipe that opens and shuts it.
+// The phone's sessions panel: whether it is open. And the one swipe that moves it, or a chat's panel.
 
+import type { RefObject } from 'preact'
+import { flushSync } from 'preact/compat'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 
 /** Left bezel reserved for iOS WebKit's native Back gesture. */
@@ -22,24 +24,33 @@ export function scrollableX(el: Element): boolean {
   return ox === 'auto' || ox === 'scroll'
 }
 
-/** True when a finger going right can still scroll an ancestor back toward the left. */
-function scrolledLeft(target: Element): boolean {
+/** True when `target` or an ancestor scrolls sideways and `left` says the finger's way has room. */
+function scrolls(target: Element, left: (el: Element) => boolean): boolean {
   for (let el: Element | null = target; el; el = el.parentElement) {
-    if (el.scrollLeft > 0 && scrollableX(el)) return true
+    if (left(el) && scrollableX(el)) return true
   }
   return false
 }
 
-/** Whether a closed panel may open from a touch that starts at `target` and `clientX`. */
-function mayOpen(target: Element | null, clientX: number): boolean {
-  if (!target || clientX <= BEZEL_PX || target.closest(CONTROLS)) return false
-  if ((visualViewport?.scale ?? 1) > 1.01) return false
-  if (getSelection()?.isCollapsed === false) return false
-  return !scrolledLeft(target)
+/** Whether a sideways swipe from `target` is free to move a panel: not typing, zoomed or selecting. */
+const free = (target: Element | null): target is Element =>
+  !!target && !target.closest(CONTROLS) && (visualViewport?.scale ?? 1) <= 1.01 && getSelection()?.isCollapsed !== false
+
+/** A chat's panel, as it lies over the chat on a phone. */
+type Over = {
+  open: boolean; show: () => void
+  /** As its own button shuts it. */
+  close: () => void
+  /** Puts a shut one in the page for a finger to bring, or lets it go. */
+  drag: (on: boolean) => void
+  box: RefObject<HTMLElement | null>
 }
 
-/** `phone`: the panel is one only there; a desk has its sidebar. `where`: the screen shown, which shuts it on changing. */
-export function useDrawer(phone: boolean, where: string) {
+/**
+ * `phone`: the panels lie over the screen only there. `where`: the screen shown, which shuts the sessions on changing. `over`: that screen's
+ * chat panel, absent where it has none. A rightward swipe shuts it while it is open, and opens the sessions otherwise.
+ */
+export function useDrawer(phone: boolean, where: string, over: Over | undefined) {
   /** The screen it was opened on: on any other it is shut from the first draw, so the chat arrived at is never taken for covered. */
   const [on, setOn] = useState<string>()
   const open = phone && on === where
@@ -58,53 +69,74 @@ export function useDrawer(phone: boolean, where: string) {
     }
   }, [open])
 
-  const swipe = useRef<{ x: number; y: number; dx: number; taken: boolean } | undefined>(undefined)
+  /** `el`: what it moves, once the finger has shown its way. */
+  const swipe = useRef<{ x: number; y: number; dx: number; right: boolean; left: boolean; el?: HTMLElement; sessions?: boolean } | undefined>(undefined)
   const heard = useRef<AbortController | undefined>(undefined)
-  /** Ends the swipe under way, if any, and puts the panel back where it was. */
+  /** Ends the swipe under way, if any, and puts what it moved back where it was. */
   const stop = () => {
     heard.current?.abort()
     heard.current = undefined
     // Another hydra takes the panel off the page before the swipe on it is stopped.
-    const style = nav.current?.style
-    if (swipe.current?.taken && style) style.transform = style.visibility = style.transition = ''
+    const el = swipe.current?.el
+    if (el) {
+      el.style.transform = el.style.visibility = el.style.transition = ''
+      delete el.dataset.dragged
+      if (!swipe.current!.sessions) over?.drag(false)
+    }
     swipe.current = undefined
   }
   // Shut by a new screen, and by leaving a phone's width: it does not come back by itself.
   useLayoutEffect(() => setOn(undefined), [where, phone])
-  // A swipe does not outlive what it began on: however the panel opened or shut, or the screen under it.
-  useLayoutEffect(() => stop, [open, where, phone])
+  // A swipe does not outlive what it began on: however a panel opened or shut, or the screen under it.
+  useLayoutEffect(() => stop, [open, over?.open, where, phone])
   const move = (e: Event) => {
     const s = swipe.current
     if (!s) return
     const t = (e as TouchEvent).touches[0]!, dx = t.clientX - s.x, dy = t.clientY - s.y
-    if (!s.taken) {
+    if (!s.el) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) < SLOP_PX) return
-      // Anything not clearly sideways is a scroll, and stays one.
-      // When closed, only a rightward swipe opens the panel; leftward stays with the page.
-      if (Math.abs(dx) < 2 * Math.abs(dy) || (!open && dx <= 0)) return stop()
-      s.taken = true
+      // Anything not clearly sideways is a scroll, and stays one; so is a way with nothing to move.
+      if (Math.abs(dx) < 2 * Math.abs(dy) || !(dx > 0 ? s.right : s.left)) return stop()
+      s.sessions = open || (dx > 0 && !over?.open)
+      // A shut one is drawn at once: it has to be there for this very move.
+      if (!s.sessions && !over!.open) flushSync(() => over!.drag(true))
+      s.el = (s.sessions ? nav : over!.box).current!
+      s.el.dataset.dragged = ''
     }
     e.preventDefault()
     s.dx = dx
-    const width = nav.current!.offsetWidth
-    Object.assign(nav.current!.style, { visibility: 'visible', transition: 'none', transform: `translateX(${Math.max(-width, Math.min(0, (open ? 0 : -width) + dx))}px)` })
+    const width = s.el.offsetWidth
+    // The sessions come from the left, a chat's panel from the right.
+    const [from, to] = s.sessions ? [-width, 0] : [0, width]
+    const rest = (s.sessions ? open : over!.open) ? 0 : from || to
+    Object.assign(s.el.style, { visibility: 'visible', transition: 'none', transform: `translateX(${Math.max(from, Math.min(to, rest + dx))}px)` })
   }
   const end = (e: Event) => {
     const s = swipe.current
+    // A chat handed to another session draws its panel anew: what the finger moved is gone, and its swipe with it.
+    if (!s?.el?.isConnected || e.type !== 'touchend') return stop()
+    const far = s.el.offsetWidth * ACROSS
     stop()
-    if (!s?.taken || e.type !== 'touchend') return
-    const far = nav.current!.offsetWidth * ACROSS
-    setOn((open ? s.dx > -far : s.dx > far) ? where : undefined)
+    if (s.sessions) setOn((open ? s.dx > -far : s.dx > far) ? where : undefined)
+    else if (over!.open) { if (s.dx > far) over!.close() }
+    else if (s.dx < -far) over!.show()
   }
   const onTouchStart = (e: TouchEvent) => {
     const t = e.touches[0]!
     const target = touchElement(e.target)
-    swipe.current = phone && e.touches.length === 1 && (open || mayOpen(target, t.clientX)) ? { x: t.clientX, y: t.clientY, dx: 0, taken: false } : undefined
-    if (!swipe.current) return
+    swipe.current = undefined
+    if (!phone || e.touches.length !== 1) return
+    // From the left bezel a rightward swipe is iOS Back.
+    const rightward = free(target) && t.clientX > BEZEL_PX && !scrolls(target, el => el.scrollLeft > 0)
+    const right = open || rightward
+    const left = open || (!!over && !over.open && free(target) && !scrolls(target, el => el.scrollLeft + el.clientWidth < el.scrollWidth - 1))
+    if (!right && !left) return
+    swipe.current = { x: t.clientX, y: t.clientY, dx: 0, right, left }
     // Heard on what was touched: taken out of the page mid-swipe, it still gets the rest, and the screen around it would not.
     const at = e.target!, ac = heard.current = new AbortController()
-    // A second finger ends it. Heard on the way down: some of what it can land on keeps its touch from the app.
+    // A second finger ends it, and so does Escape. Heard on the way down: some of what a finger can land on keeps its touch from the app.
     document.addEventListener('touchstart', stop, { capture: true, signal: ac.signal })
+    document.addEventListener('keydown', k => { if (k.key === 'Escape') stop() }, { capture: true, signal: ac.signal })
     at.addEventListener('touchmove', move, { passive: false, signal: ac.signal })
     at.addEventListener('touchend', end, { signal: ac.signal })
     at.addEventListener('touchcancel', end, { signal: ac.signal })

@@ -1,6 +1,6 @@
 // The panel beside a chat: what the session is (Summary) and what its screen shows (Terminal).
 
-import type { ComponentChildren } from 'preact'
+import type { ComponentChildren, RefObject } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { parsePrUrl } from '../shared/pr-url.js'
 import type { KeyName, KeysRequest, PanelResponse, ScreenResponse } from '../shared/web-api.js'
@@ -32,7 +32,10 @@ const VIEWS = [['sum', 'Summary'], ['term', 'Terminal']] as const
 export type View = typeof VIEWS[number][0]
 
 /** Its caller keys it by thread, so nothing read for one chat is ever drawn in another. */
-export function Panel({ thread, name, mark, view, setView, board, kids, open, phone, handOff, preview }: {
+export function Panel({ thread, name, mark, view, setView, board, kids, open, phone, handOff, preview, box, inert }: {
+  box: RefObject<HTMLElement | null>
+  /** Shut, and only in the page while it moves. */
+  inert: boolean
   /** Where the chat has something for it: its tab, and what it shows. */
   preview: { on: boolean; fresh: boolean; pick: () => void; body: ComponentChildren } | undefined
   /** Absent where a command would reach no session. */
@@ -47,7 +50,7 @@ export function Panel({ thread, name, mark, view, setView, board, kids, open, ph
   kids: Row[]; open: (row: Row) => void
 }) {
   const hydra = useHydra()
-  return <aside class="work" data-s={mark} aria-label="Panel">
+  return <aside ref={box} class="work" inert={inert} data-s={mark} aria-label="Panel">
     <div class="ptabs">{VIEWS.map(([id, label]) => <button key={id} class={view === id && !preview?.on ? 'on' : ''} aria-pressed={view === id && !preview?.on} onClick={() => setView(id)}>{label}</button>)}
       {preview && <button class={preview.on ? 'on' : ''} aria-pressed={preview.on} onClick={preview.pick}>Preview{preview.fresh && <NewMark />}</button>}</div>
     {preview?.on ? preview.body : view === 'term'

@@ -133,7 +133,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const main = data?.mainThread
   /** A guest's row shares its chat with the owner, whose row carries the star. */
   const rowStar = (r: Row) => { const id = board?.threadOf(r.s.sessionId); return id && board!.ownerOf(id) === r.s.sessionId ? star(id) : undefined }
-  const drawer = useDrawer(shown && panel.covers, ('tab' in route ? route.tab : thread) ?? '')
+  const drawer = useDrawer(shown && panel.covers, ('tab' in route ? route.tab : thread) ?? '', thread ? panel : undefined)
   const inTurn = 'turn' in route
   const toTurn = () => go('/turn')
   /** Where the question screen was opened from. */

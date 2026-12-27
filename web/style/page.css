@@ -47,4 +47,6 @@
 .top,.bar{background:var(--surface-page)}.top{border-bottom:1px solid var(--border)}.top>span{font-size:calc(var(--text-size)*1.07);font-weight:var(--weight-strong)}
 /* Visible at once on the way in, so it can take focus; hidden only when the way out is over. */
 @media(prefers-reduced-motion:no-preference){.side{transition:transform .2s ease-out,visibility 0s .2s}.sessions-open .side{transition:transform .2s ease-out}}
+/* A chat's panel slides on a phone, over a chat hidden once it is there. */
+@media(max-width:800px) and (prefers-reduced-motion:no-preference){.work{transition:transform .2s ease-out,visibility .2s}.paneled .chat{transition:visibility 0s .2s}.paneled .cols:has(>.work[data-dragged]) .chat{transition:none}}
 .m.folded{display:block;cursor:default}.m.folded>summary{cursor:pointer;font-size:calc(var(--text-size)*.934);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.m.folded[open]>summary .gist{display:none}.m.folded[open]>summary{margin-bottom:8px}
