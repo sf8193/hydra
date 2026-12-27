@@ -103,6 +103,248 @@ describeBrowser('the page in a browser: phone', (h) => {
     }
   }, 20_000)
 
+  // Guards: iOS rubber-band bounces shifting a fixed chat or fighting a finger drag, while keeping --_top tracking and unshift for the keyboard.
+  // Before the drawer swipe test below: its multi-touch CDP sequence leaves Chrome dropping later touchStart events.
+  test('contains chat overscroll, aligns --_top with keyboard/typing state, and holds unshift through post-touch settle', async () => {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
+    await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
+    await cdp('Emulation.setFocusEmulationEnabled', { enabled: true })
+    // Simulate iOS CSS capability before watchKeyboard() runs so its iOS-only touchmove guard attaches.
+    const { identifier: iosScript } = await cdp('Page.addScriptToEvaluateOnNewDocument', {
+      source: `{ const orig = CSS.supports.bind(CSS); CSS.supports = (...a) => a[0] === '-webkit-touch-callout' && a[1] === 'none' ? true : orig(...a) }`,
+    })
+    const frame = () => js(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(1))))`)
+    try {
+      await fresh('#/s/web-otter')
+      await until(`!!document.querySelector('.msgs')`)
+      expect(await js(`[getComputedStyle(document.querySelector('.msgs')).overscrollBehaviorY, getComputedStyle(document.querySelector('.send textarea')).overscrollBehaviorY, getComputedStyle(document.documentElement).overscrollBehaviorY, getComputedStyle(document.body).overscrollBehaviorY]`)).toEqual(['contain', 'contain', 'none', 'none'])
+      // Probe the layout.css containment rule on overlay/panel/turn scrollers inside .insession without altering rendered layout.
+      expect(await js(`(() => {
+        const host = document.querySelector('.app.insession')
+        const probe = (html) => { const d = document.createElement('div'); d.innerHTML = html; const el = d.firstElementChild; host.append(el); const v = getComputedStyle(el.matches('.term,.finder,.reason,.dock') ? el.firstElementChild : el).overscrollBehaviorY; el.remove(); return v }
+        return [
+          '<div class="term"><pre></pre></div>', '<dialog class="finder"><ul></ul></dialog>', '<div id="hydras"></div>',
+          '<div class="pvw"></div>', '<div class="pvc"></div>', '<div class="deck"></div>', '<div class="wgrid"></div>',
+          '<div class="pin"></div>', '<div class="reason"><div class="files"></div></div>',
+          '<div class="dock"><div class="suggest"></div></div>', '<div class="dock"><div class="held"></div></div>',
+        ].map(probe)
+      })()`)).toEqual(Array(11).fill('contain'))
+      await js(`(() => {
+        window.__vv = { top: 0, h: 780, scale: 1 }
+        Object.defineProperty(visualViewport, 'offsetTop', { configurable: true, get: () => window.__vv.top })
+        Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => window.__vv.h })
+        Object.defineProperty(visualViewport, 'scale', { configurable: true, get: () => window.__vv.scale })
+      })()`)
+      // Idle (keyboard closed, not typing): rubber-band offsetTop bounce leaves --_top at 0px.
+      await js(`window.__vv.top = 60; visualViewport.dispatchEvent(new Event('scroll'))`)
+      await frame()
+      expect(await js(`document.documentElement.style.getPropertyValue('--_top')`)).toBe('0px')
+      // Typing with keyboard closed (hardware/floating keyboard): focusin alone tracks offsetTop, and stays aligned on blur while a touch holds unshift.
+      await js(`document.body.style.minHeight = '2000px'; document.querySelector('.send textarea').focus({ preventScroll: true })`)
+      await frame()
+      expect(await js(`[document.documentElement.hasAttribute('data-keyboard'), document.documentElement.style.getPropertyValue('--_top')]`)).toEqual([false, '60px'])
+      await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 200, y: 300 }] })
+      await js(`scrollTo(0, 80); document.querySelector('.send textarea').blur(); document.querySelector('.send textarea').dispatchEvent(new FocusEvent('focusout', { bubbles: true })); visualViewport.dispatchEvent(new Event('scroll'))`)
+      expect(await js(`new Promise(done => setTimeout(() => done([document.documentElement.style.getPropertyValue('--_top'), scrollY]), 80))`)).toEqual(['60px', 80])
+      // Post-touchEnd hold survives a concurrent focusout past 50 ms; --_top tracks offsetTop until offsetTop itself settles to 0.
+      await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await js(`document.querySelector('.send textarea').dispatchEvent(new FocusEvent('focusout', { bubbles: true })); window.dispatchEvent(new Event('scroll'))`)
+      expect(await js(`new Promise(done => setTimeout(() => done(scrollY), 80))`)).toBe(80)
+      await until('scrollY === 0')
+      expect(await js(`document.documentElement.style.getPropertyValue('--_top')`)).toBe('60px')
+      await js(`window.__vv.top = 0; visualViewport.dispatchEvent(new Event('scroll'))`)
+      await frame()
+      expect(await js(`document.documentElement.style.getPropertyValue('--_top')`)).toBe('0px')
+      // Touch starting inside a stopPropagation() subtree is still tracked via capture; visibilitychange(hidden -> visible) clears and unshifts.
+      await js(`(() => {
+        const stop = document.createElement('div')
+        stop.id = 'stop-touch'
+        stop.addEventListener('touchstart', e => e.stopPropagation())
+        document.querySelector('.msgs').append(stop)
+        window.__vv.top = 0
+        const t = new Touch({ identifier: 77, target: stop, clientX: 50, clientY: 50 })
+        stop.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [t], changedTouches: [t] }))
+        scrollTo(0, 80)
+        window.dispatchEvent(new Event('scroll'))
+      })()`)
+      await frame()
+      expect(await js('scrollY')).toBe(80)
+      await js(`(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+        document.dispatchEvent(new Event('visibilitychange'))
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+        document.dispatchEvent(new Event('visibilitychange'))
+        document.querySelector('#stop-touch')?.remove()
+      })()`)
+      await until('scrollY === 0')
+      // pagehide clears a wedged touch so unshift works again.
+      await js(`(() => {
+        const el = document.querySelector('.msgs')
+        const t = new Touch({ identifier: 66, target: el, clientX: 50, clientY: 50 })
+        el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [t], changedTouches: [t] }))
+        scrollTo(0, 80)
+        window.dispatchEvent(new Event('scroll'))
+      })()`)
+      await frame()
+      expect(await js('scrollY')).toBe(80)
+      await js(`window.dispatchEvent(new Event('pagehide')); window.dispatchEvent(new Event('scroll'))`)
+      await until('scrollY === 0')
+      // Reconciles a dropped touchcancel on the next touchstart, and a detached target ending via touchcancel still clears active state.
+      await js(`(() => {
+        const el = document.createElement('div')
+        document.querySelector('.msgs').append(el)
+        const dropped = new Touch({ identifier: 88, target: el, clientX: 40, clientY: 40 })
+        el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [dropped], changedTouches: [dropped] }))
+        const t = new Touch({ identifier: 99, target: el, clientX: 50, clientY: 50 })
+        el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [t], changedTouches: [t] }))
+        scrollTo(0, 80)
+        el.remove()
+        el.dispatchEvent(new TouchEvent('touchcancel', { bubbles: true, touches: [], changedTouches: [t] }))
+      })()`)
+      await frame()
+      expect(await js('scrollY')).toBe(80)
+      await until('scrollY === 0')
+      // Keyboard open without focus (closing animation): --_top keeps tracking offsetTop while unshift runs.
+      await js(`document.body.style.minHeight = '2000px'; scrollTo(0, 80); window.__vv.h = 430; window.__vv.top = 60; visualViewport.dispatchEvent(new Event('resize'))`)
+      await frame()
+      expect(await js(`[document.documentElement.hasAttribute('data-keyboard'), document.documentElement.style.getPropertyValue('--_top'), scrollY]`)).toEqual([true, '60px', 0])
+      // Keyboard closed and offsetTop cleared: data-keyboard drops and --_top returns to 0px.
+      await js(`window.__vv.h = 780; window.__vv.top = 0; visualViewport.dispatchEvent(new Event('resize'))`)
+      await frame()
+      expect(await js(`[document.documentElement.hasAttribute('data-keyboard'), document.documentElement.style.getPropertyValue('--_top')]`)).toEqual([false, '0px'])
+      // Leaving a session clears any wedged touch so returning to a session unshifts normally.
+      await js(`(() => {
+        const el = document.querySelector('.msgs')
+        const t = new Touch({ identifier: 55, target: el, clientX: 50, clientY: 50 })
+        el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [t], changedTouches: [t] }))
+        location.hash = '#/home'
+      })()`)
+      await until(`!!document.querySelector('.home .box')`)
+      await frame()
+      await js(`location.hash = '#/s/web-otter'`)
+      await until(`!!document.querySelector('.app.insession')`)
+      await js(`document.body.style.minHeight = '2000px'; scrollTo(0, 80); window.dispatchEvent(new Event('scroll'))`)
+      await until('scrollY === 0')
+      // Non-scrollable vertical drags (even with keyboard open) cancel touchmove after SLOP_PX so iOS WebKit cannot bounce visualViewport;
+      // horizontal drags with early vertical wobble, overflowing vertical scrolls, mid-drag reversals, and textarea selections pass through.
+      await js(`window.__vv.h = 430; window.__vv.top = 0; visualViewport.dispatchEvent(new Event('resize'))`)
+      await frame()
+      expect(await js(`(() => {
+        const host = document.querySelector('.app.insession')
+        const drag = (el, id, pts) => {
+          const t0 = new Touch({ identifier: id, target: el, clientX: pts[0][0], clientY: pts[0][1] })
+          el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [t0], changedTouches: [t0] }))
+          const prevented = pts.slice(1).map(([x, y]) => {
+            const t = new Touch({ identifier: id, target: el, clientX: x, clientY: y })
+            const mv = new TouchEvent('touchmove', { bubbles: true, cancelable: true, touches: [t], changedTouches: [t] })
+            el.dispatchEvent(mv)
+            return mv.defaultPrevented
+          })
+          const end = new Touch({ identifier: id, target: el, clientX: pts.at(-1)[0], clientY: pts.at(-1)[1] })
+          el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], changedTouches: [end] }))
+          return prevented
+        }
+        const short = document.createElement('div')
+        short.style.cssText = 'overflow-y:auto;height:100px'
+        short.innerHTML = '<div style="height:40px">short</div>'
+        host.append(short)
+        const tall = document.createElement('div')
+        tall.style.cssText = 'overflow-y:auto;height:100px'
+        tall.innerHTML = '<div style="height:300px">tall</div>'
+        host.append(tall)
+        const ta = document.querySelector('.send textarea')
+        ta.value = 'abc'; ta.selectionStart = 0; ta.selectionEnd = 3
+        const res = [
+          drag(short.firstChild, 101, [[50, 50], [50, 30]]),                        // non-scrollable down -> prevented
+          drag(short.firstChild, 102, [[65, 50], [65, 51], [50, 51], [50, 70]]),     // early wobble then horizontal lock (leftward so #1397 drawer swipe ignores it) -> stays allowed
+          drag(tall.firstChild, 103, [[50, 50], [50, 30]]),                          // scrollable down from top -> allowed
+          drag(tall.firstChild, 104, [[50, 20], [50, 40], [50, 21], [51, 21]]),      // upward at top prevented, reversal down allowed, pure-X jitter keeps lastDir (-1)
+          drag(ta, 106, [[50, 50], [50, 30]]),                                       // textarea selection -> allowed
+        ]
+        tall.scrollTop = 200
+        res.push(drag(tall.firstChild, 105, [[50, 50], [50, 30]]))                   // scrollable down at bottom -> prevented
+        // Multi-touch tap (no 2-finger touchmove) resets origin/axis/lastDir so lifting f2 can lock horizontally.
+        const s = short.firstChild
+        const f1a = new Touch({ identifier: 107, target: s, clientX: 50, clientY: 50 })
+        const f1b = new Touch({ identifier: 107, target: s, clientX: 50, clientY: 10 })
+        const f2 = new Touch({ identifier: 108, target: s, clientX: 80, clientY: 80 })
+        const f1c = new Touch({ identifier: 107, target: s, clientX: 80, clientY: 10 })
+        s.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [f1a], changedTouches: [f1a] }))
+        const mv1 = new TouchEvent('touchmove', { bubbles: true, cancelable: true, touches: [f1b], changedTouches: [f1b] })
+        s.dispatchEvent(mv1)
+        s.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [f1b, f2], changedTouches: [f2] }))
+        s.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [f1b], changedTouches: [f2] }))
+        const mv2 = new TouchEvent('touchmove', { bubbles: true, cancelable: true, touches: [f1c], changedTouches: [f1c] })
+        s.dispatchEvent(mv2)
+        s.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], changedTouches: [f1c] }))
+        res.push([mv1.defaultPrevented, mv2.defaultPrevented])
+        ta.value = ''
+        short.remove(); tall.remove()
+        return res
+      })()`)).toEqual([[true], [false, false, false], [false], [true, false, false], [false], [true], [true, false]])
+      // Leaving a session while data-keyboard is set clears data-keyboard on Home.
+      expect(await js(`document.documentElement.hasAttribute('data-keyboard')`)).toBe(true)
+      await js(`location.hash = '#/home'`)
+      await until(`!!document.querySelector('.home .box')`)
+      await frame()
+      expect(await js(`document.documentElement.hasAttribute('data-keyboard')`)).toBe(false)
+      await js(`location.hash = '#/s/web-otter'`)
+      await until(`!!document.querySelector('.app.insession')`)
+      await js(`window.__vv.h = 780; visualViewport.dispatchEvent(new Event('resize'))`)
+      await frame()
+      // Leaving a session while pinch-zoomed still clears following and any active touch.
+      await js(`(() => {
+        window.__vv.scale = 1; window.__vv.top = 60
+        document.querySelector('.send textarea').focus({ preventScroll: true })
+      })()`)
+      await frame()
+      expect(await js(`document.documentElement.style.getPropertyValue('--_top')`)).toBe('60px')
+      await js(`(() => {
+        const el = document.querySelector('.msgs')
+        const t = new Touch({ identifier: 44, target: el, clientX: 50, clientY: 50 })
+        el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [t], changedTouches: [t] }))
+        window.__vv.scale = 2
+        document.querySelector('.send textarea').blur()
+        location.hash = '#/home'
+      })()`)
+      await until(`!!document.querySelector('.home .box')`)
+      await frame()
+      await js(`location.hash = '#/s/web-otter'`)
+      await until(`!!document.querySelector('.app.insession')`)
+      await js(`window.__vv.scale = 1; window.__vv.top = 60; document.body.style.minHeight = '2000px'; scrollTo(0, 80); visualViewport.dispatchEvent(new Event('resize'))`)
+      await frame()
+      await until('scrollY === 0')
+      expect(await js(`document.documentElement.style.getPropertyValue('--_top')`)).toBe('0px')
+      // Home scrolls normally without the session overscroll lock, and focusing Home's box does not leak following into a session.
+      await js(`location.hash = '#/home'`)
+      await until(`!!document.querySelector('.home .box')`)
+      expect(await js(`[getComputedStyle(document.documentElement).overscrollBehaviorY, getComputedStyle(document.body).overscrollBehaviorY]`)).toEqual(['auto', 'auto'])
+      await js(`window.__vv.top = 60; document.querySelector('.home .box').focus({ preventScroll: true })`)
+      await frame()
+      expect(await js(`document.documentElement.style.getPropertyValue('--_top')`)).toBe('0px')
+      await js(`location.hash = '#/s/web-otter'`)
+      await until(`!!document.querySelector('.app.insession')`)
+      await frame()
+      expect(await js(`document.documentElement.style.getPropertyValue('--_top')`)).toBe('0px')
+    } finally {
+      await js(`(() => {
+        if (window.__vv) {
+          delete visualViewport.offsetTop
+          delete visualViewport.height
+          delete visualViewport.scale
+          delete window.__vv
+        }
+        delete document.hidden
+        document.body.style.minHeight = ''
+      })()`)
+      await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: iosScript })
+      await cdp('Page.navigate', { url: 'about:blank' })
+      await cdp('Emulation.setFocusEmulationEnabled', { enabled: false })
+      await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    }
+  }, 20_000)
+
   // Guards: a phone's panel listing something other than the desk's sidebar, staying over the chat picked from it, or costing the chat its
   // draft and place; focus lost on Escape; New task not opening the keyboard; and a swipe that blocks a scroll, takes a sideways one, leaves
   // the panel half open, or moves the page behind.
