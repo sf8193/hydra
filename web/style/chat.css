@@ -24,7 +24,9 @@
 .tx .chip .state{margin-left:7px;white-space:nowrap;color:var(--text-muted);font-weight:var(--weight-regular)}.tx .chip .state.bad{color:var(--status-stuck-text);background:var(--status-stuck-fill);border-radius:calc(var(--radius)*.5);padding:0 5px}
 /* Code has the links' colour, so a session's name, which leads to its chat, is underlined too. */
 .tx a.who-link code{color:var(--link);font-weight:var(--weight-strong);text-decoration:underline;text-underline-offset:2px}
-@media(max-width:800px){.app .tx .cardhead .copy{width:44px;height:44px}}
+@media(max-width:800px){.app .tx .cardhead .copy{width:44px;height:44px}
+/* A wide table scrolls; squeezed into the screen, a column off its side is a word a line and its header row fills the page. */
+.scrolls>table{width:max-content}.scrolls>table :is(th,td){max-width:260px}}
 
 /* Closer within a turn, wider where it passes from the operator to the sessions and back. */
 .msgs>.m.mine+:not(.mine),.msgs>:not(.mine)+.m.mine{margin-top:14px}
@@ -106,3 +108,4 @@
 @media(pointer:coarse){.send:has(textarea:focus) .quick{display:flex;margin-bottom:2px}}
 .app .send .qk{position:relative;width:28px;height:32px;padding:0;border:0;background:none;color:var(--text-muted);font:inherit;font-size:18px}
 .app .send .qk::after{content:'';position:absolute;inset:-6px 0}
+@media(max-width:800px){.app .send .qk{width:44px}}

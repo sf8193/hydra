@@ -30,7 +30,7 @@ a{color:var(--link)}a:hover{color:var(--text)}
 .g{border-left:1.5px solid color-mix(in oklab,var(--border-control) 60%,var(--surface-page));pointer-events:none}
 .g.tee::after,.g.last::after{content:'';position:absolute;border-top:1.5px solid color-mix(in oklab,var(--border-control) 60%,var(--surface-page))}
 .app .tog button{width:32px;height:62px;display:grid;place-items:center;color:var(--text-muted)}
-.line:hover{background:var(--surface-sunken)}
+@media(hover:hover){.line:hover{background:var(--surface-sunken)}}
 .away h2{font-size:var(--text-size);font-weight:var(--weight-strong);margin-bottom:4px!important}
 .away ul{margin:0;padding-left:18px;line-height:1.75}.away li::marker{color:var(--border-control)}.app .away li button{font-weight:var(--weight-strong);border-bottom:1.5px solid color-mix(in oklab,var(--border-control) 70%,var(--surface-page))}.app .away li button:hover{border-color:var(--text)}
 .heads{border-bottom:1px solid var(--border)}
@@ -126,6 +126,7 @@ a{color:var(--link)}a:hover{color:var(--text)}
 .app .row:has([data-s=you]),.app .row:has([data-s=stuck]){font-weight:var(--weight-strong)}
 .st:has([data-s=you]),.st:has([data-s=stuck]){font-weight:calc((var(--weight-regular) + var(--weight-strong))/2);color:var(--status-needs-you-text);background:var(--status-needs-you);padding:2px 8px;border-radius:calc(var(--radius)*.85)}.st:has([data-s=stuck]){color:var(--status-stuck-text);background:var(--status-stuck-fill)}
 .sum li>span:first-child{font-weight:var(--weight-regular)}.sum li.now>span:first-child,.sum li.wait>span:first-child{font-weight:var(--weight-strong)}
+.nm{overflow:hidden}.nm>*{flex:none}.nm>b{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}
 .nm b{font-weight:calc((var(--weight-regular) + var(--weight-strong))/2)}.line:has(.need[data-s]) .nm b{font-weight:var(--weight-strong)}
 .app ::selection{background:color-mix(in oklab,var(--link) 25%,var(--surface-page))}
 /* Fleet bars: full height is "waiting on you", half height is working, hatched is waiting on others. */

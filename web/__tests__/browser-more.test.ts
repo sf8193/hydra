@@ -488,6 +488,8 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await open()
     await js(`location.hash = '#/fleet'`)
     await until(`document.querySelectorAll('.lim').length === 4`)
+    // Guards: a watched PR's chat buttons drawn over its link.
+    expect(await js(`(() => { const by = document.querySelector('.watched .by'); return by.getBoundingClientRect().top >= by.previousElementSibling.getBoundingClientRect().bottom })()`)).toBe(true)
     expect(await js(`[...document.querySelectorAll('.lim')].map(l => [!!l.querySelector('.failed'), l.querySelector('[data-s]').dataset.s])`)).toEqual([[false, 'working'], [false, 'working'], [true, 'stuck'], [false, 'working']])
     // A spent limit's bar is full, and the one nothing here draws on says why.
     expect(await js(`[document.querySelectorAll('.lim [data-s]')[2].style.width, document.querySelectorAll('.lim')[3].textContent.includes('sessions here use the API key')]`)).toEqual(['100%', true])
