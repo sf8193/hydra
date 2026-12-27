@@ -182,7 +182,8 @@ function Terminal({ screenAt, keysAt, name, phone }: { screenAt: Url; keysAt: Ur
             if (!list.some(t => t.role === 'guest')) chosen.delete(screenAt)
             const held = opening.current && !list.some(t => t.role === 'owner' && t.blocked) ? list.find(t => t.blocked) : undefined
             opening.current = false
-            if (held) return show(held.id)
+            if (held && held.id !== res.session) return show(held.id)
+            if (res.unreadable) return setProblem(`Not updating: ${res.unreadable}`)
             setScreen(res); setProblem(undefined)
           },
           // A session handed off has none for a moment, so it is asked for still. Any other failure keeps the last screen.
@@ -239,7 +240,8 @@ function Terminal({ screenAt, keysAt, name, phone }: { screenAt: Url; keysAt: Ur
       {terminals.map(t => <button key={t.id} class="btn" aria-pressed={on(t)} onClick={() => {
         const id = t.role === 'owner' ? '' : t.id
         chosen.set(screenAt, id)
-        if (!on(t)) show(id)
+        // The one already shown is only pinned, its screen kept.
+        if (on(t)) setPick(id); else show(id)
       }}>{t.emoji} {t.name}{t.blocked && ' '}{t.blocked && <span class="sm mute"><i class="dot" data-s="stuck" />blocked</span>}</button>)}
     </div>}
     <div class="term" ref={box}>

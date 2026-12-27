@@ -13,7 +13,6 @@ import { claudeEngine, resolveEngine } from '../sessions/engine-instances.js'
 import { mainAlive, mainCreatedAt, mainSubject, mainTmux } from '../sessions/main.js'
 import { occupied, paneProbe } from '../sessions/occupancy.js'
 import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
-import { sessionLiveAsync } from '../sessions/session-activity.js'
 import { liveOccupant, occupancy } from '../sessions/session-reachability.js'
 import { type Host, type PaneTarget } from '../shared/host-protocol.js'
 import { CHECK_WORDS } from '../shared/board-links.js'
@@ -168,6 +167,8 @@ export async function screenOf(thread: string, session?: string): Promise<Screen
     // Not the engine's surface(): that one may start a terminal, and this is read once a second.
     return { text: await at.host.screen(at.pane, { ansi: true }), session: at.id, terminals }
   } catch (err) {
-    return { unread: `the terminal could not be read: ${err instanceof Error ? err.message : err}` }
+    const unread = `the terminal could not be read: ${err instanceof Error ? err.message : err}`
+    // Answered all the same where there is a guest to choose: a refusal carries no list.
+    return terminals ? { text: '', session: at.id, terminals, unreadable: unread } : { unread }
   }
 }
