@@ -10,7 +10,11 @@ const chrome = [process.env.CHROME, '/usr/bin/google-chrome', '/Applications/Goo
 // CI's runner has Chrome, so there its absence is a failure; a machine without it skips.
 if (!chrome && process.env.CI) throw new Error('no Chrome found: set CHROME')
 
-export function describeBrowser(name: string, register: (h: BrowserHarness) => void): void {
+/**
+ * `unpaced`: frames drawn as soon as asked for, not at a screen's rate, so every touch Chrome answers is that much sooner. Opt-in: specs
+ * written for a screen's pace fail under it.
+ */
+export function describeBrowser(name: string, register: (h: BrowserHarness) => void, { unpaced = false } = {}): void {
   describe.skipIf(!chrome)(name, () => {
     const profile = mkdtempSync(join(tmpdir(), 'hydra-page-'))
     let fake: Awaited<ReturnType<typeof startFake>>
@@ -30,6 +34,22 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
     const waitFor = async (ready: () => boolean, what: string, timeoutMs = 8000) => {
       for (let waited = 0; waited < timeoutMs; waited += 20) { if (ready()) return; await Bun.sleep(20) }
       throw new Error(`never true: ${what}`)
+    }
+    /** Waits out `n` drawn frames: what an event already handled changes (state, layout, a new width) is on the page by then. */
+    const frames = (n = 2) => js(`new Promise(done => { let n = ${n}; const step = () => n-- ? requestAnimationFrame(step) : done(1); step() })`)
+    /**
+     * One finger from `from` to `to`, by Chrome's own touch input. Sent without waiting on each other, which would cost a frame or more
+     * apiece: Chrome keeps their order, and may join the moves into the last one, as it does for a quick finger.
+     */
+    const flick = (from: readonly [number, number], to: readonly [number, number]) => Promise.all([
+      cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from[0], y: from[1] }] }),
+      ...[1, 2].map(i => cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from[0] + (to[0] - from[0]) * i / 2, y: from[1] + (to[1] - from[1]) * i / 2 }] })),
+      cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }),
+    ])
+    /** From the next page load, the page's timeouts and intervals of exactly these lengths (ms) run sooner: `{ 2000: 300 }`. Returns the undo. */
+    const hurry = async (timeouts: Record<number, number>, intervals: Record<number, number> = {}) => {
+      const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `for (const [name, waits] of ${JSON.stringify([['setTimeout', timeouts], ['setInterval', intervals]])}) { const real = window[name].bind(window); window[name] = (f, ms, ...rest) => real(f, waits[ms] ?? ms, ...rest) }` })
+      return () => cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
     }
     const log = `document.querySelector('.msgs')`
     const mine = (text: string) => `[...document.querySelectorAll('.m.mine')].filter(e => e.textContent.includes(${JSON.stringify(text)})).length`
@@ -139,7 +159,7 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       fake = await startFake(0)
       // A mouse on every machine: a CI runner has none, and Chrome would tell the page so (a hover card is then never shown).
       const mouse = '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'
-      browser = Bun.spawn([chrome!, '--headless=new', mouse, '--remote-debugging-port=0', `--user-data-dir=${profile}`, ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : []), 'about:blank'], { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' })
+      browser = Bun.spawn([chrome!, '--headless=new', mouse, ...(unpaced ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : []), '--remote-debugging-port=0', `--user-data-dir=${profile}`, ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : []), 'about:blank'], { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' })
       // Chrome prints the port it took.
       let said = ''
       for await (const chunk of browser.stderr) { said += new TextDecoder().decode(chunk); if (/DevTools listening on \S+/.test(said)) break }
@@ -171,7 +191,7 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
     })
 
-    register({ get fake() { return fake }, thrown, cdp, js, until, waitFor, settledRect, log, mine, send, click, press, say, make, open, show, type, fresh, hide, asked, panel, term, chat, size, wide, dragTo, reopen, hit, clickIn, focused, arrived, waitTyped, terminal })
+    register({ get fake() { return fake }, thrown, cdp, js, until, waitFor, settledRect, log, mine, send, click, press, say, make, open, show, type, fresh, hide, asked, panel, term, chat, size, wide, dragTo, reopen, hit, clickIn, focused, arrived, waitTyped, terminal, frames, flick, hurry })
   })
 }
 
@@ -209,4 +229,7 @@ export type BrowserHarness = {
   arrived: (ms?: number) => Promise<string>
   waitTyped: (want: string, quietMs?: number) => Promise<string>
   terminal: (name: string) => Promise<void>
+  frames: (n?: number) => Promise<any>
+  flick: (from: readonly [number, number], to: readonly [number, number]) => Promise<any>
+  hurry: (timeouts: Record<number, number>, intervals?: Record<number, number>) => Promise<() => Promise<any>>
 }

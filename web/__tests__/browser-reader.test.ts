@@ -1,9 +1,9 @@
 // Two devices on one hydra. The same page at 127.0.0.1 and at localhost keeps two separate stores, so one tab is the desk or the phone by turns.
-import { expect, test } from 'bun:test'
+import { beforeAll, expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: two devices', (h) => {
-  const { cdp, js, until, make } = h
+  const { cdp, js, until, make, hurry } = h
   const box = `document.querySelector('.send textarea')`
   const other = `(document.querySelector('.other span')?.textContent ?? '')`
   const line = `document.querySelector('.m.new')`
@@ -14,6 +14,8 @@ describeBrowser('the page in a browser: two devices', (h) => {
     await until(`!!${box} && document.querySelector('.msgs').getAttribute('aria-busy') === 'false'`)
   }
   const desk = () => on('127.0.0.1'), phone = () => on('localhost')
+  // The page's 1.5 s pause after typing, as 150 ms. A spec that needs no pause to end drops the timer itself.
+  beforeAll(async () => { await hurry({ 1500: 150 }) })
   const write = async (text: string) => {
     await js(`${box}.focus(), ${box}.select()`)
     await cdp('Input.insertText', { text })
@@ -136,14 +138,20 @@ describeBrowser('the page in a browser: two devices', (h) => {
   // Guards: an emptied box that keeps the cursor posting at every answer, and words hydra took with the answer lost coming back once sent.
   test('a sent box writes once, and words sent elsewhere stay gone though their answer was lost', async () => {
     const draft = async () => ((await (await fetch(`${h.fake.url}/api/reader`)).json()) as { drafts: Record<string, { text: string; rev: number }> }).drafts['web-otter']!
-    const writes = () => js(`performance.getEntriesByType('resource').filter(e => e.name.endsWith('/api/reader')).length`)
+    // Counted as the page makes them: a count of answers would take in late ones of what was written before.
+    const writes = () => js(`window.__writes`)
     await make('forget')
     await desk()
     await write('hello')
     await hydraHas('hello')
+    await js(`(() => { window.__writes = 0; const real = window.fetch; window.fetch = (url, init) => { if (String(url).endsWith('/api/reader') && init?.method === 'POST') window.__writes++; return real(url, init) } })()`)
     await h.press('Enter', 13)
     await until(`${box}.value === '' && localStorage.getItem('hydra.reader').includes('"was":"hello"')`)
+    // The read mark of what was just sent has its own write, not one of the box's.
+    await newestRead()
     const before = await writes()
+    // The box emptying is one.
+    expect(before).toBeGreaterThan(0)
     for (let i = 0; i < 20; i++) await Bun.sleep(25)
     expect(await writes() - before).toBeLessThan(3)
     await make('mute')
