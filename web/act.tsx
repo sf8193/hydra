@@ -33,7 +33,7 @@ export function Reply({ thread, name, draft, setDraft, other, send, last }: {
 }) {
   const submit = () => { if (draft.trim()) { send(draft.trim()); setDraft('') } }
   return <>
-    <div class="go"><input class="reply" data-draft={thread} enterkeyhint="send" aria-label={`Reply to ${name}`} placeholder={`Reply to ${name}`} value={draft} onInput={e => setDraft(e.currentTarget.value)}
+    <div class="go" data-draft={thread}><input class="reply" enterkeyhint="send" aria-label={`Reply to ${name}`} placeholder={`Reply to ${name}`} value={draft} onInput={e => setDraft(e.currentTarget.value)}
       onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) submit() }} /><Go label="Send" ready={!!draft.trim()} run={submit} /></div>
     {other}
     {(last?.state === 'sending' || last?.state === 'sent' || (last?.state === 'waiting' && !last.error)) && <p class="sm mute sent" role="status">{last.state === 'sent' ? `Sent: ${last.text}` : 'Sending…'}</p>}

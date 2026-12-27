@@ -58,7 +58,7 @@ export function Finder({ every, rowless, search, questions, threadOf, openThread
     e.preventDefault()
     e.stopPropagation()
     if (key === 'j') { if (open) shut(); questions!() }
-    else if (open) shut()
+    else if (box.current!.open) shut()
     else { setTyped(''); setChosen(undefined); setOpen(true); box.current!.showModal() }
   }
   useEffect(() => {
@@ -70,7 +70,8 @@ export function Finder({ every, rowless, search, questions, threadOf, openThread
 
   // The browser's own dialog: Escape shuts it, and the focus goes back where it was.
   // Its Escape is its own: the panel behind hears none of it.
-  return <dialog class="finder" ref={box} aria-label="Find a session" onClose={() => setOpen(false)} onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation() }} onClick={e => { if (e.target === box.current) shut() }}>
+  // Its close event comes a frame late, by when it can be open again, so both ask the dialog itself.
+  return <dialog class="finder" ref={box} aria-label="Find a session" onClose={() => setOpen(box.current!.open)} onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation() }} onClick={e => { if (e.target === box.current) shut() }}>
     {/* The dialog itself has no padding, so a click on it is a click outside. */}
     <div>
       <input class="box" aria-label="Find a session" placeholder="Find a session · ⌘J: what needs you" value={typed} autofocus

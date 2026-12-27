@@ -300,10 +300,10 @@ export function ChatView({ reader, other, live, interrupt, refs = NO_REFS, cover
     {question}
     <HeldFiles held={held} drop={drop} />
     {suggest.list}
-    <div class="send">
+    <div class="send" data-draft={thread}>
       <Attach add={add} />
       <Quick draft={draft} setDraft={setDraft} box={box} />
-      <textarea ref={box} data-draft={thread} rows={1} enterkeyhint="enter" autocapitalize="sentences" onFocus={fit} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
+      <textarea ref={box} rows={1} enterkeyhint="enter" autocapitalize="sentences" onFocus={fit} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
         onInput={e => setDraft(e.currentTarget.value)}
         onPaste={e => takePasted(e, add)}
         // On a phone Return is a new line and the button sends: iOS holds Shift by itself where a sentence starts, so Return would do either.

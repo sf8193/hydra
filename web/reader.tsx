@@ -46,13 +46,12 @@ export function useReader(hydra: Hydra) {
       /** Read marks hydra has not taken. */
       seen: recall<Record<string, Seen>>(hydra.key('reader.seen'), store) ?? {},
       had: was?.away,
-      // Each tab writes under its own name, which a reload keeps.
-      by: recall<string>(hydra.key('reader.by'), () => sessionStorage) ?? random(),
+      // Each load writes under its own name. Kept longer, a duplicated tab would share it and write over the first with no copy kept.
+      by: random(),
       sending: new Set<string>(),
       timers: {} as Record<string, ReturnType<typeof setTimeout>>,
     }
   })
-  useState(() => keep(hydra.key('reader.by'), s.by, () => sessionStorage))
   const [, set] = useState(0)
   const draw = () => set(n => n + 1)
   /** Read since the page was last shown, or tried to: until then a read mark here may be behind. */
@@ -66,9 +65,12 @@ export function useReader(hydra: Hydra) {
     keep(hydra.key(name), all, store)
   }
   const edit = (thread: string, next: Edit | undefined) => {
+    const was = s.edits[thread]
     if (next) s.edits[thread] = next
     else delete s.edits[thread]
-    keepOf('reader.edits', thread, next?.dirty ? next : undefined)
+    // Only what this tab itself stored is taken out: another may hold words for the same chat.
+    if (next?.dirty) keepOf('reader.edits', thread, next)
+    else if (was?.dirty && recall<Record<string, Edit>>(hydra.key('reader.edits'), store)?.[thread]?.id === was.id) keepOf('reader.edits', thread, undefined)
     draw()
   }
   const take = (res: ReaderResponse) => {
@@ -78,7 +80,9 @@ export function useReader(hydra: Hydra) {
     draw()
   }
   const write = (w: ReaderWrite) => hydra.call<ReaderResponse>('/api/reader', w).then(res => { take(res); return res })
-  const writing = () => (document.activeElement as HTMLElement | null)?.dataset.draft
+  /** The box, its buttons too, that an element is part of. */
+  const boxOf = (el: EventTarget | null) => (el as Element | null)?.closest?.<HTMLElement>('[data-draft]') ?? null
+  const writing = () => boxOf(document.activeElement)?.dataset.draft
   const revOf = (thread: string) => s.held.drafts[thread]?.rev ?? 0
   const textOf = (thread: string) => s.edits[thread]?.text ?? s.held.drafts[thread]?.text ?? ''
 
@@ -88,11 +92,13 @@ export function useReader(hydra: Hydra) {
     const sent = s.edits[thread]
     if (!sent?.dirty || s.sending.has(thread)) return
     s.sending.add(thread)
-    write({ kind: 'draft', thread, text: sent.text, base: sent.base, by: s.by, id: sent.id!, was: sent.was }).then(() => {
+    write({ kind: 'draft', thread, text: sent.text, base: sent.base, by: s.by, id: sent.id!, was: sent.was }).then(res => {
       s.sending.delete(thread)
       const now = s.edits[thread]
-      if (now === sent) edit(thread, writing() === thread ? { text: sent.text, base: revOf(thread), dirty: false } : undefined)
-      else if (now) { edit(thread, { ...now, base: revOf(thread) }); send(thread) }
+      // Hydra may have kept another device's text: then what is typed next is still not written on top of it, which was never seen.
+      const base = (res.drafts[thread]?.text ?? '') === sent.text ? res.drafts[thread]?.rev ?? 0 : sent.base
+      if (now === sent) edit(thread, writing() === thread ? { text: sent.text, base, dirty: false } : undefined)
+      else if (now) { edit(thread, { ...now, base }); send(thread) }
     }, () => { s.sending.delete(thread) })
   }
   const sendSeen = (thread: string) => {
@@ -110,15 +116,17 @@ export function useReader(hydra: Hydra) {
     sync()
     const turned = () => { if (document.hidden) { setReady(false); flush() } else sync() }
     const focus = (e: FocusEvent) => {
-      const thread = (e.target as HTMLElement).dataset?.draft
+      const thread = boxOf(e.target)?.dataset.draft
       for (const [other, was] of Object.entries(s.edits)) if (!was.dirty && other !== thread) edit(other, undefined)
       if (thread && !s.edits[thread]) edit(thread, { text: textOf(thread), base: revOf(thread), dirty: false })
     }
     const blur = (e: FocusEvent) => {
-      const thread = (e.target as HTMLElement).dataset?.draft
+      const box = boxOf(e.target), thread = box?.dataset.draft
       if (!thread) return
-      if (s.edits[thread]?.dirty) send(thread)
-      else edit(thread, undefined)
+      if (s.edits[thread]?.dirty) return send(thread)
+      // Not left: the focus went to the box's own button, or to another app with the caret still there.
+      if (box!.contains(e.relatedTarget as Node | null) || (!e.relatedTarget && document.activeElement === e.target)) return
+      edit(thread, undefined)
     }
     document.addEventListener('visibilitychange', turned)
     addEventListener('online', sync)

@@ -27,14 +27,15 @@ describeBrowser('the page in a browser: two devices', (h) => {
     throw new Error(`hydra never held ${text}`)
   }
 
-  /** The entry hydra holds as last read, once it is not `before`. */
-  const marked = async (before = '') => {
+  /** Waits until hydra holds the chat's newest entry as read, and says how the page's store would name it. */
+  const newestRead = async () => {
     for (let i = 0; i < 300; i++) {
-      const id = ((await (await fetch(`${h.fake.url}/api/reader`)).json()) as { seen: Record<string, { id: string }> }).seen['web-otter']?.id
-      if (id && `"id":"${id}"` !== before) return `"id":"${id}"`
+      const { messages } = await (await fetch(`${h.fake.url}/api/chats/web-otter`)).json() as { messages: { id: string }[] }
+      const { seen } = await (await fetch(`${h.fake.url}/api/reader`)).json() as { seen: Record<string, { id: string }> }
+      if (seen['web-otter']?.id === messages.at(-1)!.id) return `"id":"${messages.at(-1)!.id}"`
       await Bun.sleep(25)
     }
-    throw new Error('hydra was told of nothing newly read')
+    throw new Error('hydra was never told the newest entry was read')
   }
 
   // Guards: a draft that stays on its own device, one changed under the cursor, and words lost when two devices wrote.
@@ -62,6 +63,48 @@ describeBrowser('the page in a browser: two devices', (h) => {
     await until(`!document.querySelector('.other')`)
   }, 40_000)
 
+  // Guards: what another device wrote lost to a send from here; a box changed under a cursor that typed nothing; another tab's unsent words
+  // taken out of storage; and a long draft that never leaves the browser.
+  test('keeps the other device\'s words through a send, and every unsent or long one', async () => {
+    await make('forget')
+    await desk()
+    await write('A')
+    await hydraHas('A')
+    const read = async () => (await (await fetch(`${h.fake.url}/api/reader`)).json()) as { drafts: Record<string, { text: string; rev: number; others: string[] }> }
+    await leave()
+    await js(`${box}.focus()`)
+    await elsewhere({ kind: 'draft', thread: 'web-otter', text: 'phone words', base: (await read()).drafts['web-otter']!.rev, by: 'elsewhere', id: 'e2' })
+    await until(`localStorage.getItem('hydra.reader').includes('phone words')`)
+    expect(await js(`${box}.value`)).toBe('A')
+    await h.press('Enter', 13)
+    await cdp('Input.insertText', { text: 'C' })
+    await hydraHas('C')
+    const { text, others } = (await read()).drafts['web-otter']!
+    expect([text, others.includes('phone words')]).toEqual(['C', true])
+    await leave()
+    const stored = `localStorage.getItem('hydra.reader.edits')`
+    await js(`localStorage.setItem('hydra.reader.edits', JSON.stringify({ 'web-otter': { text: 'of another tab', base: 0, dirty: true, id: 'tab2' } }))`)
+    await js(`${box}.focus()`)
+    await leave()
+    expect(await js(`${stored}.includes('of another tab')`)).toBe(true)
+    await write('é'.repeat(40_000))
+    await leave()
+    await hydraHas('é'.repeat(40_000))
+  }, 40_000)
+
+  // Guards: a draft or a read mark this browser held before hydra did, gone after the update.
+  test('gives hydra what the browser held before', async () => {
+    await make('forget')
+    // A file of the same origin that runs no page, so nothing writes the store back.
+    await cdp('Page.navigate', { url: `${h.fake.url}/icon.png` })
+    await until(`location.pathname === '/icon.png' && document.readyState === 'complete'`)
+    await js(`Object.keys(localStorage).filter(k => k.startsWith('hydra.reader')).forEach(k => localStorage.removeItem(k)), localStorage.setItem('hydra.drafts', JSON.stringify({ 'web-otter': { text: 'from before', at: Date.now() } }))`)
+    await desk()
+    await until(`${box}.value === 'from before'`)
+    await hydraHas('from before')
+    await js(`localStorage.removeItem('hydra.drafts')`)
+  }, 40_000)
+
   // Guards: a sent draft brought back by a device that was offline, or what it added meanwhile thrown away.
   test('a sent draft stays gone, and what was added to it with no signal is offered', async () => {
     await make('forget')
@@ -87,14 +130,13 @@ describeBrowser('the page in a browser: two devices', (h) => {
   test('what one device has read is not new on the other', async () => {
     await make('forget')
     await phone()
-    const first = await marked()
+    await newestRead()
     await cdp('Page.navigate', { url: 'about:blank' })
     await make('reply?text=news%20from%20the%20session')
     await desk()
-    await until(`document.body.textContent.includes('news from the session')`)
-    await marked(first)
+    const news = await newestRead()
     await phone()
-    await until(`localStorage.getItem('hydra.reader').includes(${JSON.stringify(await marked())}) && document.body.textContent.includes('news from the session')`)
+    await until(`localStorage.getItem('hydra.reader').includes(${JSON.stringify(news)}) && document.body.textContent.includes('news from the session')`)
     expect(await js(`!!${line}`)).toBe(false)
   }, 40_000)
 })
