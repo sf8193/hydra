@@ -144,6 +144,27 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await drawn()
     expect(left).toBeLessThan(2)
   }, 20_000)
+  // Guards: a phone composer on the glass's bottom edge where iOS reports no safe area or far above the keyboard, and `/` `@` spread wide beside `+`.
+  test('keeps the composer off a phone\'s bottom edge, and / and @ narrow', async () => {
+    const gap = `getComputedStyle(document.querySelector('.app .send')).marginBottom`
+    try {
+      await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
+      await cdp('Emulation.setFocusEmulationEnabled', { enabled: true })
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+      await until(`innerWidth === 390`)
+      expect(await js(gap)).toBe('24px')
+      await js(`document.querySelector('.send textarea').focus()`)
+      expect(await js(`[...document.querySelectorAll('.qk')].map(b => b.checkVisibility() && b.getBoundingClientRect().width)`)).toEqual([28, 28])
+      // As keyboard.ts marks the page while the keyboard is up.
+      expect(await js(`(document.documentElement.toggleAttribute('data-keyboard', true), ${gap})`)).toBe('8px')
+    } finally {
+      await js(`document.documentElement.removeAttribute('data-keyboard'); document.activeElement?.blur()`)
+      await cdp('Emulation.setFocusEmulationEnabled', { enabled: false })
+      await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
+      await size(1100)
+    }
+  }, 20_000)
+
   test('keeps a reader at the end when something above goes as a message comes', async () => {
     const block = (id: string, height: number) => `const ${id} = document.createElement('div'); ${id}.id = '${id}'; ${id}.style.cssText = 'flex:none;height:${height}px';`
     await js(`(() => { ${block('above', 100)} ${block('long', 2000)} ${log}.prepend(above, long); ${log}.scrollTop = ${log}.scrollHeight })()`)
