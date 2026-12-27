@@ -62,25 +62,29 @@ function post(info: SessionInfo, turn: ClosingTurn): void {
   const show = async () => {
     const prev = kept().get(info.threadId)
     if (prev?.body === body) return
-    if (gateway.closingStatus === 'edit' && prev?.ids.length === 1) {
+    const old = prev?.ids ?? []
+    // A message that cannot be deleted is kept, and tried again at the next one.
+    const remove = async (ids: string[]): Promise<string[]> => {
+      const left: string[] = []
+      for (const id of ids) await gateway.delete(info.threadId, id).catch(err => {
+        if (gateway.messageLost?.(err) === 'gone') return
+        left.push(id); process.stderr.write(`daemon: latest status: could not delete ${id}: ${err}\n`)
+      })
+      return left
+    }
+    const last = old.at(-1)
+    if (gateway.closingStatus === 'edit' && last) {
       // Refused for any reason (deleted, too old to edit): posted anew below, and the old one deleted.
-      const edited = await gateway.edit(info.threadId, prev.ids[0]!, body).then(() => true, err => {
-        process.stderr.write(`daemon: latest status: could not edit ${prev.ids[0]}: ${err}\n`)
+      const edited = await gateway.edit(info.threadId, last, body).then(() => true, err => {
+        process.stderr.write(`daemon: latest status: could not edit ${last}: ${err}\n`)
         return false
       })
-      if (edited) return keep(info.threadId, { ids: prev.ids, body })
+      if (edited) return keep(info.threadId, { ids: [...await remove(old.slice(0, -1)), last], body })
     }
     // Posted again, silently, so it is always the bottom message; the older one goes only once the new one is up.
-    const old = prev?.ids ?? []
-    // Formatting can split it: every part is tracked, and one that cannot be deleted is tried again at the next post.
+    // Formatting can split it: every part is tracked.
     const ids = await safeSend(info.threadId, body, { silent: true, unfurl: false, author: 'in-log' })
-    if (!ids.length) return
-    const left: string[] = []
-    for (const id of old) await gateway.delete(info.threadId, id).catch(err => {
-      if (gateway.messageLost?.(err) === 'gone') return
-      left.push(id); process.stderr.write(`daemon: latest status: could not delete ${id}: ${err}\n`)
-    })
-    keep(info.threadId, { ids: [...left, ...ids], body })
+    if (ids.length) keep(info.threadId, { ids: [...await remove(old), ...ids], body })
   }
   chains.set(info.threadId, (chains.get(info.threadId) ?? Promise.resolve()).then(show).catch(err => process.stderr.write(`daemon: latest status: ${err}\n`)))
 }
@@ -107,7 +111,8 @@ export function pollClosingStatus(since: number): void {
         // ponytail: the whole log is parsed, once a turn; read its tail if a long one stalls the daemon.
         return engine.closingTurn({ ...info, claudeSessionId: engine.conversationNow?.(info) ?? info.claudeSessionId }, info.threadId)
       })
-      if (turn && Date.parse(turn.at) >= from) post(info, turn)
+      // agy writes times to the whole second.
+      if (turn && Date.parse(turn.at) >= from - from % 1000) post(info, turn)
     } catch (err) { process.stderr.write(`daemon: latest status: ${info.tmuxName}: ${err}\n`) }
   }
 }

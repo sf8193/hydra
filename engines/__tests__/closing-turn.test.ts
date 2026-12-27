@@ -154,6 +154,33 @@ describe('a turn that failed or was canceled', () => {
   })
 })
 
+describe('turns cut mid-way', () => {
+  const read = (e: typeof claude, ...lines: string[]) => decideClosingStatus(e.read(lines), open)?.text ?? null
+  const elsewhere = { ...peer, chat_id: 'other' }
+  const scheduled = () => [step('PLANNER_RESPONSE', { tool_calls: [{ name: 'schedule', args: {} }] }), step('GENERIC', { status: 'RUNNING', content: 'background task with task id: c/task-1' })]
+  const tick = () => step('SYSTEM_MESSAGE', { content: '<SYSTEM_MESSAGE>\n[Message] sender=c/task-1 content=x\n</SYSTEM_MESSAGE>' })
+
+  // Guards: a canceled agy turn left running, so another chat's words are read as this chat's.
+  test('agy: a canceled turn is over, and the next one is its own chat\'s', () => {
+    for (const cut of [agy.cut(), [step('PLANNER_RESPONSE', { status: 'CANCELED', tool_calls: [{ name: 'run_command', args: {} }] })]]) {
+      expect(read(agy, agy.wake(peer), ...cut, agy.wake(elsewhere), ...agy.say('theirs'))).toBeNull()
+    }
+  })
+
+  // Guards: a new message, delivered or typed at the terminal, taken for a timer's check.
+  test('agy: what is said to it is never a timer\'s turn', () => {
+    expect(read(agy, agy.wake(peer), ...scheduled(), step('PLANNER_RESPONSE', { status: 'ERROR', content: 'x' }), agy.wake(peer), tick(), ...agy.say('reply'))).toBe('reply')
+    expect(read(agy, agy.wake(peer), ...scheduled(), ...agy.say('built'), tick(), step('USER_INPUT', { content: 'hi' }), ...agy.say('typed answer'))).toBe('typed answer')
+  })
+
+  // Guards: an earlier reply hiding the words of a turn that a queued message started after an API error.
+  test('claude: a message queued after an API error starts a turn of its own', () => {
+    const failed = row({ type: 'assistant', uuid: `e${++n}`, timestamp: at(), isApiErrorMessage: true, message: { content: [{ type: 'text', text: 'API Error' }] } })
+    const queued = row({ type: 'attachment', uuid: `q${++n}`, timestamp: at(), attachment: { type: 'queued_command', origin: claudeOrigin, prompt: channel(peer) } })
+    expect(read(claude, claude.wake(peer), ...claude.call('reply'), failed, queued, ...claude.say('after'))).toBe('after')
+  })
+})
+
 describe('the one rule', () => {
   const turn: ClosingTurn = { id: 'a', at: '2026-01-01T00:00:00.000Z', text: 'done' }
   // Guards: any one condition dropped, which shows words to the wrong people or shows noise.

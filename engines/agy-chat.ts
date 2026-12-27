@@ -65,10 +65,11 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
       const delivered = !!line.content?.startsWith('<USER_REQUEST>\n<channel source="hydra"')
       const all = (delivered ? line.content!.match(ENVELOPES) ?? [] : []).flatMap((raw, i) => pasted(raw, `${id}-${i}`, at) ?? [])
       // Queued onto a turn under way, only a message of this chat moves the work.
-      if (!work.running()) { work.start(at, (all.find(g => g.chat === chat) ?? all[0])?.chat); person = unanswered = replied = false }
+      if (!work.running() || errored) { work.start(at, (all.find(g => g.chat === chat) ?? all[0])?.chat); person = unanswered = replied = false }
       if (!open || errored) posted = timer = false
-      else if (all.some(g => g.chat === chat)) timer = false
+      else if (!delivered || all.some(g => g.chat === chat)) timer = false
       open = true
+      errored = false
       // Typed at the terminal: the words before are old news.
       if (!delivered) closing = undefined
       for (const got of all) {
@@ -92,6 +93,7 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
       }
       calls = (line.tool_calls ?? []).map((c, i) => call(`${id}-${i}`, c.name ?? '', c.args ?? {}))
       for (const c of calls) if (c.step) work.step(c.id, c.step, at)
+      if (line.status === 'CANCELED') work.end()
       const text = line.content?.trim()
       if (calls.length || !text) continue
       // An ERROR line's words are no answer.
@@ -109,6 +111,7 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
       if (line.status === 'CANCELED') {
         if (work.here()) endTurn(id, at, '', { interrupted: true })
         open = false
+        work.end()
       }
       const scheduled = c?.timer && /task id: (\S+)/.exec(line.content ?? '')?.[1]
       if (scheduled) timers.add(scheduled)

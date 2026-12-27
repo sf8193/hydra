@@ -167,7 +167,7 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
       if (work.here()) delete out.stopped
     } else if (chatId !== undefined) {
       // Arrived while queued: between turns it starts one; within one only a message, not a reaction or a notice, moves the work.
-      if (!work.running()) { work.start(at, chatId); turn = out.messages.length }
+      if (!work.running()) { work.start(at, chatId); turn = out.messages.length; posted = false }
       else if (got?.chat) work.moved(at, got.chat)
     }
     if (got) {

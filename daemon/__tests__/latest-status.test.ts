@@ -80,6 +80,19 @@ describe('[threads] latest_status, posted as a message', () => {
     expect(calls).toEqual([['send', 'one', true], ['send', 'two', true], ['delete', 'm1']])
   })
 
+  // Guards: one failed delete turning every later status into a new, pinging message.
+  test('an old message that cannot be deleted does not stop the edits', async () => {
+    session('ls-own'); on(); as('edit')
+    const calls = sends()
+    said('ls-own', 'one'); await poll()
+    const edit = gateway.edit
+    ;(gateway as any).edit = async () => { ;(gateway as any).edit = edit; throw new Error('cant_update_message') }
+    ;(gateway as any).delete = async () => { throw new Error('ratelimited') }
+    said('ls-own', 'two'); await poll()
+    said('ls-own', 'three'); await poll()
+    expect(calls).toEqual([['send', 'one', true], ['send', 'two', true], ['edit', 'm2', 'three']])
+  })
+
   // Guards: terminal text reaching a thread other people read on the session's behalf.
   test('only a thread\'s own unconfined session, where the operator alone is heard', async () => {
     session('ls-own'); session('ls-guest', { sessionType: 'thread_guest' }); session('ls-shut', { policy: { restricted: true } as never }); session('ls-open', {}, 'shared')
