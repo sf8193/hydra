@@ -5,7 +5,6 @@ import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { PICTURE_WAITS_TOTAL_MS, SLACK_UPLOAD_BACKSTOP_MS } from '../../shared/constants.js'
 import { deliverCommand, deliverFlags, deliverRequest, postTimeoutMs, sendDeliver } from '../deliver.js'
-import { postCommand, postConversation } from '../post.js'
 import { SPAWNING_REQUEST_TIMEOUT_MS } from '../helpers.js'
 import { EX_TEMPFAIL } from '../../shared/exit-codes.js'
 
@@ -184,35 +183,5 @@ describe('hydra deliver to a conversation: an unanswered request', () => {
   })
   test('to a session, an unanswered request still throws (the CLI\'s fatal, exit 1)', async () => {
     await expect(sendDeliver('/nonexistent/hydra.sock', { command: 'deliver', params: { to: 'main', message: 'x' }, toConversation: false })).rejects.toThrow()
-  })
-})
-
-describe('hydra post: a wrapper over hydra deliver to a conversation', () => {
-  test('--as names the conversation\'s app (default is left out); a --to through another app is refused', () => {
-    expect(postConversation('app:default', 'slack:C1:1.000001')).toBe('slack:C1:1.000001')
-    expect(postConversation('app:sales', 'slack:C1:1.000001')).toBe('slack:sales:C1:1.000001')
-    expect(postConversation('app:sales', 'slack:sales:C1:1.000001')).toBe('slack:sales:C1:1.000001')
-    expect(postConversation('app:sales', 'slack:C1')).toBe('slack:sales:C1')   // the daemon refuses the top level
-    expect(postConversation('app:alpha', 'slack:sales:C1:1.000001')).toEqual({ error: expect.stringContaining('--to names app sales, but --as is app:alpha') })
-    expect(postConversation('sales', 'slack:C1:1.000001')).toEqual({ error: expect.stringContaining('--as must be app:<id>') })
-  })
-
-  const post = (answer: Parameters<typeof daemon>[0], json = true) => daemon(answer, async sock => {
-    const text = join(tmpdir(), `post-wrapper-${process.pid}.md`)
-    writeFileSync(text, 'the text')
-    try { return await captured(() => postCommand(['--as', 'app:sales', '--to', 'slack:C1:1.000001', '--key', 'job:v1', '--text-file', text, '--file', '/a.png'], sock, json)) } finally { rmSync(text, { force: true }) }
-  })
-  const d = { ts: '5.000001', permalink: 'https://x.slack.com/archives/C1/p5000001?thread_ts=1.000001' }
-
-  test('it sends one deliver request: the conversation, the key, the file\'s text, the pictures', async () => {
-    const r = await post(() => ({ ok: true, data: { ...d, reused: false } }))
-    expect(r.sent).toEqual([{ command: 'deliver', params: { to: 'slack:sales:C1:1.000001', message: 'the text', idempotencyKey: 'job:v1', files: ['/a.png'], initiator: expect.any(String) } }])
-    expect(r.result).toMatchObject({ value: 0, out: JSON.stringify({ ...d, reused: false }), err: '' })
-  })
-  test("deliver's exit 2 (found by its key) is post's exit 0 with reused; 75 stays 75; any other refusal is 1", async () => {
-    expect((await post(() => ({ ok: false, exitCode: 2, error: 'already delivered', data: { ...d, reused: true } }))).result).toMatchObject({ value: 0, out: JSON.stringify({ ...d, reused: true }), err: '' })
-    expect((await post(() => ({ ok: false, exitCode: 2, error: 'already delivered', data: { ...d, reused: true } }), false)).result).toMatchObject({ value: 0, out: `already posted (found by its key, nothing posted again): ${d.permalink}` })
-    expect((await post(() => ({ ok: false, exitCode: EX_TEMPFAIL, error: 'not confirmed: y' }))).result).toMatchObject({ value: EX_TEMPFAIL, out: '', err: 'error: not confirmed: y' })
-    expect((await post(() => ({ ok: false, exitCode: 8, error: 'z' }))).result).toMatchObject({ value: 1, out: '', err: 'error: z' })
   })
 })

@@ -138,7 +138,7 @@ export type CLIConversationsParams = {
 }
 
 /**
- * What `hydra deliver --to <conversation>` answers in `data` (connectors/slack/post-once.ts), and `hydra post --json` prints: the message in the
+ * What `hydra deliver --to <conversation>` answers in `data` (connectors/slack/post-once.ts): the message in the
  * thread, its link, and whether it was found by its key (posted earlier) rather than posted now. `bound`: what `--bind` did.
  */
 /** `broadcast`: the post is also in the channel (the CLI prints "also sent to the channel"); a CLI that asked for --broadcast and gets none fails. */

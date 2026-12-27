@@ -188,38 +188,38 @@ describe('SessionRegistry', () => {
     expect(reg.getByThread('thread-42')).toBeUndefined()
   })
 
-  test('resolveThreadSession finds session by channelId', () => {
+  test('resolveThreadSessionFromMsg finds session by channelId', () => {
     const reg = new SessionRegistry()
     const info = makeInfo({ sessionId: 'sid-resolve-1', threadId: 'thread-99' })
     reg.set('sid-resolve-1', info)
     reg.setThread('thread-99', 'sid-resolve-1')
 
-    const found = reg.resolveThreadSession('thread-99')
+    const found = reg.resolveThreadSessionFromMsg({ channelId: 'thread-99', effectiveThreadId: null, isThread: true })
     expect(found).toBe(info)
   })
 
-  test('resolveThreadSession finds session by existingThreadId', () => {
+  test('resolveThreadSessionFromMsg finds session by effectiveThreadId', () => {
     const reg = new SessionRegistry()
     const info = makeInfo({ sessionId: 'sid-resolve-2', threadId: 'thread-100' })
     reg.set('sid-resolve-2', info)
     reg.setThread('thread-100', 'sid-resolve-2')
 
-    const found = reg.resolveThreadSession('unknown-channel', 'thread-100')
+    const found = reg.resolveThreadSessionFromMsg({ channelId: 'unknown-channel', effectiveThreadId: 'thread-100', isThread: true })
     expect(found).toBe(info)
   })
 
-  test('resolveThreadSession returns null when isThread=false', () => {
+  test('resolveThreadSessionFromMsg returns null when isThread=false', () => {
     const reg = new SessionRegistry()
     const id = 'sid-resolve-3'
     reg.set(id, makeInfo({ sessionId: id, threadId: 'thread-101' }))
     reg.setThread('thread-101', id)
 
-    expect(reg.resolveThreadSession('thread-101', undefined, false)).toBeNull()
+    expect(reg.resolveThreadSessionFromMsg({ channelId: 'thread-101', effectiveThreadId: null, isThread: false })).toBeNull()
   })
 
-  test('resolveThreadSession returns null when not found', () => {
+  test('resolveThreadSessionFromMsg returns null when not found', () => {
     const reg = new SessionRegistry()
-    expect(reg.resolveThreadSession('nonexistent-thread-xyz')).toBeNull()
+    expect(reg.resolveThreadSessionFromMsg({ channelId: 'nonexistent-thread-xyz', effectiveThreadId: null, isThread: true })).toBeNull()
   })
 })
 

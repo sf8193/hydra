@@ -514,15 +514,6 @@ export class SessionRegistry {
     return this.sessions.get(mappedSession) ?? null
   }
 
-  /** @deprecated Use resolveThreadSessionFromMsg instead */
-  resolveThreadSession(channelId: string, existingThreadId?: string | null, isThread?: boolean): SessionInfo | null {
-    if (isThread === false) return null
-    const mappedSession = this.threadToSession.get(channelId)
-      ?? (existingThreadId ? this.threadToSession.get(existingThreadId) : undefined)
-    if (!mappedSession) return null
-    return this.sessions.get(mappedSession) ?? null
-  }
-
   private loadPersisted(): void {
     try {
       const raw = readFileSync(this.sessionsFile, 'utf8')
