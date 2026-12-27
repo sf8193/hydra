@@ -263,3 +263,37 @@ test('a phone\'s page may frame previews at the address it came from, and anothe
   expect(await policy(`/preview/${thread}/m1/0`)).toContain(`frame-ancestors 'self' ${OTHER}`)
   expect(await ask('remote', '/api/sessions', { ...theirs, origin: 'null' }, true)).toBe(403)
 })
+
+test('every message says whether a phone or a computer sent it', async () => {
+  const thread = 'web-00000000-0000-4000-8000-000000000001', dir = mkdtempSync(join(tmpdir(), 'web-from-'))
+  const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
+  const heard: unknown[] = []
+  web.onMessage(async msg => { heard.push([msg.content.split('\n').at(-1), msg.sentFrom]) })
+  let threads: Record<string, string> = {}
+  const server = startWebServer(web.page, 0, '<p>app</p>', {
+    ...liveDeps, sentFile: join(dir, 'sent.json'), takes: () => true, isThreadId: () => true, revive: async () => undefined, settled: () => false,
+    running: () => [{ name: 'main', thread }],
+    board: async () => ({ board: { sessions: [], recent: [] }, threads, own: ['s1'], crashed: [], starting: [], mainThread: thread }) as unknown as BoardResponse,
+    act: async (to, act, _user, { say }) => { if (act.kind === 'merge') await say(to, `merge ${act.need}`, act.need); return undefined },
+  })
+  stops.push(server.stop, () => rmSync(dir, { recursive: true }))
+  const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1'
+  const chrome = (on: string, mobile = '') => `Mozilla/5.0 (${on}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0${mobile} Safari/537.36`
+  const mac = chrome('Macintosh; Intel Mac OS X 10_15_7')
+  const post = async (agent: string, path: string, body: object) =>
+    (await fetch(`http://127.0.0.1:${server.port}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': agent }, body: JSON.stringify(body) })).status
+  const send = (agent: string, text: string, session?: string) => post(agent, `/api/chats/${thread}/messages`, { key: text, text, session })
+  await send(mac, 'mac')
+  await send(iphone.replace('iPhone; CPU iPhone OS', 'iPad; CPU OS'), 'ipad')
+  await send(iphone, 'iphone')
+  await send(chrome('Linux; Android 10; K', ' Mobile'), 'android')
+  await send(chrome('Linux; Android 10; K'), 'tablet')
+  expect(await send(iphone, 'waited', 's1')).toBe(503)
+  threads = { s1: thread }
+  expect(await send(iphone, 'waited', 's1')).toBe(200)
+  const merge = (agent: string, need: string) => post(agent, `/api/chats/${thread}/act`, { key: need, act: { kind: 'merge', need, sha: 'a'.repeat(40), base: 'main', url: 'https://github.com/o/r/pull/1', failed: false, open: 0 } })
+  await merge(iphone, 'merged on the phone')
+  await merge(mac, 'merged on the mac')
+  await post('BackgroundShortcutRunner/3607.0.2 CFNetwork/3826.500.131 Darwin/24.5.0', '/api/brief/tell', { name: 'main', text: 'spoken', key: 'v' })
+  expect(heard).toEqual([['mac', 'computer'], ['ipad', 'computer'], ['iphone', 'phone'], ['android', 'phone'], ['tablet', 'computer'], ['waited', 'phone'], ['merged on the phone', 'phone'], ['merged on the mac', 'computer'], ['spoken', 'phone']])
+})

@@ -91,6 +91,7 @@ export type UploadResponse = { id: string }
 export type PostRequest = { key: string; text: string; files?: string[]; session?: WrittenTo; asks?: string[]; after?: string }
 export type WrittenTo = string | { crashed: string }
 export type PostResponse = { id: string }
+export type SentFrom = 'phone' | 'computer'
 /** POST /api/sessions/:sessionId/fix. `shown`: the status the page showed, so a session that has moved on is left alone. 200 {} when started. */
 export type FixRequest = { shown: string }
 /** GET /api/ended?q=...: ended sessions of the last 30 days whose name or description holds `q`, newest first, at most 50. */

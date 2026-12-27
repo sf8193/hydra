@@ -13,7 +13,7 @@ import type { ClassicBoard } from '../shared/home-board-classic.js'
 import type { ChatPlatform } from '../config/types.js'
 import type { GatewayProfile } from '../shared/gateways/profile.js'
 import type { ChatAuthor } from '../shared/chat-entry.js'
-import type { ChatResponse, PageEvent } from '../shared/web-api.js'
+import type { ChatResponse, PageEvent, SentFrom } from '../shared/web-api.js'
 
 /** How a platform draws the Home board (ChatGateway.homeDrawing). */
 export type HomeDrawing = { fits: OnYouFits; surface: string; /** The layout it draws when `[home.<surface>]` sets none; absent when the surface draws a board only when one is set (the Slack gateway's Home tab). */ layout?: HomeLayout; nests: boolean; /** The platform draws every item a group holds, however many (as many messages as it takes), not the first few and a count. */ uncut?: true; /** Every crashed session is its own need, a host's crash too, since each is restarted from its line; else a host's are one. */ eachCrash?: true; /** One line of a feed (`[feeds.<id>]`) as text `send` takes: the item's fields in the order `line` gives, what changed as old → new, the session's own words inert. */ change: (c: FeedChange, line: readonly ItemField[]) => string; /** One case of a hand-off feed (`style = "handoffs"`) as text `send` takes: the tree shared/feed.ts handoffTree lays out, at the feed's `size` (`small` in the platform's small text where it has one), in the gateway's own markup; the session's own words inert. */ handoff: (h: Handoff, emoji: string, style: HandoffStyle) => string }
@@ -44,6 +44,7 @@ export type InboundMessage = {
   createdAt: Date
   /** True when the gateway fetched this message after a gap in its connection: it was sent at `createdAt`, and arrives now. */
   late?: true
+  sentFrom?: SentFrom
 }
 
 /** What a gateway fetched again after an outage: messages handed on late, the older ones left past its per-conversation cap, and whether the gap was too long to fill. */
@@ -249,7 +250,7 @@ export type PageLink = {
   /** The operator's user id. */
   operator(): string
   /** The operator writes `text` in `thread`: it goes the way any inbound message does. Returns its id. `key` goes out on the event; `files` are waiting ones, by id (infra/web-files.ts). */
-  post(thread: string, text: string, key: string, files?: readonly string[], command?: true): string
+  post(thread: string, text: string, key: string, sentFrom: SentFrom, files?: readonly string[], command?: true): string
   /** The server hands over how it puts a chat together, so the gateway's history reads answer with the chat the page shows. */
   setChatReader(chat: (thread: string) => ChatResponse): void
   /** The board changed in a way only the page reads: it asks for it again. */

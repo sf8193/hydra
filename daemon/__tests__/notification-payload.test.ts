@@ -128,6 +128,11 @@ describe('buildNotificationPayload reply context', () => {
   })
 })
 
+test('the web app\'s device goes on the message, and no other platform\'s message has one', async () => {
+  for (const sentFrom of ['phone', 'computer'] as const) expect((await buildNotificationPayload(inbound({ sentFrom, attachments: [] }), CHANNEL)).meta.sent_from).toBe(sentFrom)
+  expect((await buildNotificationPayload(inbound({ attachments: [] }), CHANNEL)).meta).not.toHaveProperty('sent_from')
+})
+
 describe('buildNotificationPayload operator stamp', () => {
   afterEach(() => _setHydraConfigForTesting(undefined))
   const configure = (operator?: string) => _setHydraConfigForTesting({

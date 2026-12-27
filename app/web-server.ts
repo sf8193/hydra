@@ -10,7 +10,7 @@ import { gateway, DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
 import { heardIn } from '../sessions/access.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
-import type { BoardResponse, ChatResponse, EndedResponse, PageEvent } from '../shared/web-api.js'
+import type { BoardResponse, ChatResponse, EndedResponse, PageEvent, SentFrom } from '../shared/web-api.js'
 import { CHAT_KEPT_DAYS, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import { areWaiting, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
 import { throughDoor, type RemoteDoor, type Visitor } from './web-door.js'
@@ -146,6 +146,8 @@ export async function compressed(req: Request, res: Response): Promise<Response>
   return new Response(Bun.gzipSync(body), { status: res.status, headers })
 }
 
+const sentFrom = (req: Request): SentFrom => /iPhone|Android.+Mobile/.test(req.headers.get('user-agent') ?? '') ? 'phone' : 'computer'
+
 const refuse = (status: number, error: string): Response => Response.json({ error }, { status })
 
 /** The strings at `names` in a JSON body, each non-blank; undefined when the body is anything else. */
@@ -236,7 +238,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       const why = await alerts.test(device)
       return why === undefined ? Response.json({}) : refuse(409, why)
     }
-    const spoken = await webBrief(route, req, { board: deps.board, isThreadId: deps.isThreadId, went: sends.went, send: sends.send, running: deps.running, chat: thread => chatIn(thread).messages, working: workingIn })
+    const spoken = await webBrief(route, req, { board: deps.board, isThreadId: deps.isThreadId, went: sends.went, send: (to, message) => sends.send(to, message, 'phone'), running: deps.running, chat: thread => chatIn(thread).messages, working: workingIn })
     if (spoken) return spoken
     const setting = await settings(route, req, from)
     if (setting) return setting
@@ -319,7 +321,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (act) {
       const body = actRequest(await req.json().catch(() => undefined))
       if (!body) return refuse(400, 'send {"key": "...", "act": {...}}')
-      const why = await sends.act(act[1]!, body.key, body.act)
+      const why = await sends.act(act[1]!, body.key, body.act, sentFrom(req))
       return why === undefined ? Response.json({}) : refuse(409, why)
     }
     const chat = /^(GET|POST) \/api\/chats\/([^/]+)(\/messages)?$/.exec(route)
@@ -334,7 +336,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     }
     const body = await postRequest(req)
     if (!body) return refuse(400, 'send {"key": "...", "text": "..."}, and "files" for any')
-    const outcome = await sends.send(thread, body)
+    const outcome = await sends.send(thread, body, sentFrom(req))
     if (outcome === 'later') return new Response('sessions are still coming back', { status: 503 })
     return 'id' in outcome ? Response.json(outcome) : refuse(409, outcome.refused)
   }

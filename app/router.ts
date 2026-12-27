@@ -132,7 +132,7 @@ export async function buildNotificationPayload(
     message_id: msg.id,
     user: msg.authorUsername,
     user_id: msg.authorId,
-    ...(fromOperator(msg) && { operator: 'true' }),
+    ...(fromOperator(msg) && { operator: 'true' }), ...(msg.sentFrom && { sent_from: msg.sentFrom }),
     ts: msg.createdAt.toISOString(),
     ...(msg.late && { late: `arrived late, sent at ${msg.createdAt.toISOString()}` }),
     ...(atts.length > 0 ? { attachment_count: String(atts.length), attachments: atts.join('; ') } : {}),
