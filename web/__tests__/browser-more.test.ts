@@ -428,7 +428,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await js(`location.hash = '#/s/web-pixel'`)
     await until(`!!document.querySelector('.dock>.pin')`)
     await js(`(() => { const tall = document.createElement('div'); tall.style.cssText = 'height:600px;flex:none'; document.querySelector('.dock>.pin').append(tall) })()`)
-    await Bun.sleep(200)
+    await frames()
     const card = await js(`(() => { const chat = document.querySelector('.chat').getBoundingClientRect(); return [document.querySelector('.dock').getBoundingClientRect().top >= chat.top - 1, document.querySelector('.send').getBoundingClientRect().bottom <= chat.bottom + 1] })()`)
     await make('answered?id=pixel')
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
