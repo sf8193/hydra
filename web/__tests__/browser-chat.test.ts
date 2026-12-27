@@ -404,7 +404,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
   test('offers Cancel on every message that waits', async () => {
     await make('ask?id=otter&text=Ship+it%3F')
     await h.fresh('#/s/web-otter')
-    await until(`!!document.querySelector('.send textarea') && !!document.querySelector('.pin')`)
+    await until(`!!document.querySelector('.send textarea') && !!document.querySelector('.remind')`)
     await js(`window.real = fetch; window.fetch = (u, o) => String(u).endsWith('/messages') ? Promise.reject(new TypeError('no signal')) : real(u, o)`)
     await send('merge it')
     await send('wait, do not')
@@ -416,5 +416,42 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     // What followed the cancelled one now follows what it followed, or hydra would refuse it once the question closes.
     await until(`(() => { const [a, b, c] = JSON.parse(localStorage.getItem('hydra.outbox')).filter(o => o.state === 'waiting'); return !!b && !c && b.after === a.key })()`)
     await js(`[...document.querySelectorAll('.msgs .btn')].filter(b => b.textContent === 'Cancel').forEach(b => b.click()); window.fetch = real`)
+  }, 20_000)
+
+  // Guards: a plain reminder drawn as a decision card with its buttons missing, its act or link dropped, a script address made a link,
+  // a card losing its frame to the reminder line, or the line too small for a finger or wider than a phone.
+  test('draws a plain reminder as one line with its link and Later, and keeps the card for a choice', async () => {
+    const ask = (text: string, more = '') => make(`ask?id=pixel&text=${encodeURIComponent(text)}${more}`)
+    const line = `document.querySelector('.remind')`
+    try {
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+      await make('answered?id=pixel')
+      await ask('PR #1414 (a diagram cleanup with a title far too long for one line of a phone)', '&act=review/pr&move=https://example.com/message&direct=https://example.com/pr/1414')
+      await ask('Look at the logs', `&move=${encodeURIComponent('javascript:alert(1)')}`)
+      await h.fresh('#/s/web-pixel')
+      // The same words twice, each with its own link.
+      await ask('Look at the logs', '&move=https://example.com/logs')
+      await until(`${line}?.querySelectorAll('li').length === 3`)
+      expect(await js(`[!!document.querySelector('.pin'), [...${line}.querySelectorAll('b')].map(b => b.textContent), [...${line}.querySelectorAll('a')].map(a => [a.href, a.target, a.rel])]`))
+        .toEqual([false, ['Review PR', 'Reminder', 'Reminder'], ['https://example.com/pr/1414', 'https://example.com/logs'].map(url => [url, '_blank', 'noreferrer noopener'])])
+      // With Later shut, open and taken: a finger's size, nothing past the edge, and the words still there.
+      const fits = () => js(`[${line}.querySelector('a').offsetHeight >= 44, [...${line}.querySelectorAll('.btn')].every(b => b.offsetHeight >= 44), ${line}.scrollWidth <= ${line}.clientWidth, ${line}.querySelector('a span').offsetWidth > 60]`)
+      expect(await fits()).toEqual([true, true, true, true])
+      await click('.remind .btn', 'Later')
+      await until(`${line}.textContent.includes('In 2 hours')`)
+      expect(await fits()).toEqual([true, true, true, true])
+      await click('.remind .btn', 'In 2 hours')
+      await until(`${line}?.dataset.s === 'later' && ${line}.textContent.includes('Later, back')`)
+      expect(await fits()).toEqual([true, true, true, true])
+      // With the keyboard up, one line.
+      expect(await js(`(() => { document.documentElement.dataset.keyboard = ''; const shown = [...${line}.querySelectorAll('li')].filter(li => li.offsetHeight).length; delete document.documentElement.dataset.keyboard; return shown })()`)).toBe(1)
+      await click('.remind .btn', 'Bring back')
+      await until(`${line}?.dataset.s === 'you'`)
+      await ask('Merge or hold?', '&card')
+      await until(`!!document.querySelector('.pin .card') && !${line}`)
+    } finally {
+      await make('answered?id=pixel')
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    }
   }, 20_000)
 })

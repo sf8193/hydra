@@ -54,7 +54,7 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     await open()
     expect(await js(`!!${panel}`)).toBe(false)
     // Scrolled in the frame the question is first drawn, the log takes it for its own resizing.
-    await until(`!!document.querySelector('.pin')`)
+    await until(`!!document.querySelector('.remind')`)
     await frames()
     await js(`${log}.scrollTop = 0`)
     // The page hears of a scroll a frame later.
@@ -144,7 +144,7 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
 
   // Guards: a question on Home missing from its chat or outliving it there, a guest's passing for the session's own, or the block pushing the newest message out of sight.
   test('shows above the box what Home says needs the operator, until it is answered', async () => {
-    const pin = `[...document.querySelectorAll('.pin h2')].map(h => h.textContent).join('|')`
+    const pin = `[...document.querySelectorAll('.remind li span')].map(h => h.textContent).join('|')`
     const home = async (name: string) => { await js(`location.hash = '#/home'`); await until(`!!document.querySelector('.home')`); return await js(`[...document.querySelectorAll('.item')].find(e => e.querySelector('.nm b')?.textContent === '${name}').querySelector('.need').textContent`) }
     await fresh('#/home')
     await until(`!!document.querySelector('.item')`)
@@ -153,7 +153,7 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     await chat('otter')
     await until(`${pin}.split('|')[0] === ${JSON.stringify(first)}`)
     await make(`ask?id=otter&text=${'a+long+question+'.repeat(20)}&since=5`)
-    await until(`document.querySelector('.pin h2:last-child')?.textContent.startsWith('a long')`)
+    await until(`document.querySelector('.remind li:last-child span')?.textContent.startsWith('a long')`)
     // The block shrinks the messages, and a scroll already on its way can land before the page hears of the new size.
     await js(`${log}.style.maxHeight = '200px'; ${log}.dispatchEvent(new Event('scroll'))`)
     await Bun.sleep(300)
@@ -163,7 +163,7 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     await until(`${pin}.includes('moth: May I?')`)
     await make('answered?id=otter')
     await chat('otter')
-    await until(`!document.querySelector('.pin')`)
+    await until(`!document.querySelector('.remind')`)
     expect(await home('otter')).toBe('')
     await make('ask?id=otter&text=Merge+PR+212?&since=5')   // as the other tests know it
   }, 20_000)

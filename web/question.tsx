@@ -2,7 +2,22 @@
 
 import type { ComponentChildren } from 'preact'
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { actFace } from '../shared/acts.js'
+import type { BoardNeed } from '../shared/home-board.js'
 import { Restart, type Fix } from './act.js'
+
+/** Plain reminders, with no card or merge to choose: a slim line each, so it is not taken for a decision with its buttons missing. */
+export function Reminder({ items, later, children }: { items: { text: string; /** The board's line for it, where it lists one. */ line: BoardNeed | undefined }[]; /** Every one is put off. */ later: boolean; children: ComponentChildren }) {
+  return <section class="remind" data-s={later ? 'later' : 'you'} aria-label={later ? CALLED.later : 'Reminder'}>
+    <ul>{items.map(({ text, line }) => {
+      // Where it is done, ahead of the message that says it. Only a web address is ever a link.
+      const url = [line?.direct?.url, line?.moveUrl].find(u => u && /^https?:\/\//i.test(u))
+      return <li><b>{actFace(line?.act, '')?.label ?? (later ? CALLED.later : 'Reminder')}</b>
+        {url ? <a href={url} target="_blank" rel="noreferrer noopener"><span>{text}</span> <span aria-hidden="true">↗</span></a> : <span>{text}</span>}</li>
+    })}</ul>
+    {children}
+  </section>
+}
 
 /** What a question's card is, over its words. */
 const CALLED = { you: 'Needs your call', stuck: 'Stuck', later: 'Put off' }
