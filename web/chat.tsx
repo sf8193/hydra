@@ -315,7 +315,12 @@ export function ChatView({ reader, other, live, interrupt, refs = NO_REFS, cover
         onInput={e => setDraft(e.currentTarget.value)}
         onPaste={e => takePasted(e, add)}
         // On a phone Return is a new line and the button sends: iOS holds Shift by itself where a sentence starts, so Return would do either.
-        onKeyDown={e => { if (!suggest.key(e) && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch()) { e.preventDefault(); submit() } }} />
+        onKeyDown={e => {
+          if (suggest.key(e) || e.isComposing) return
+          // With nothing to delete, iOS still scrolls the page to show the caret, and the whole screen jumps.
+          if (e.key === 'Backspace' && !e.currentTarget.value) e.preventDefault()
+          else if (e.key === 'Enter' && !e.shiftKey && !touch()) { e.preventDefault(); submit() }
+        }} />
       <Go arrow label="Send" ready={!!draft.trim() || held.length > 0} busy={unready} run={submit} />
     </div>
     {other}
