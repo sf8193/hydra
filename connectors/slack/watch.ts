@@ -253,6 +253,7 @@ export class ConversationTable {
     }
     const entry: ConversationEntry = { ...(appOfEntry({ app }) !== DEFAULT_SLACK_APP && { app }), channel, threadTs, specialist, ...(mentionedBy && { mentionedBy }), createdAt: now, lastEventAt: now }
     this.entries.set(keyOf(entry), entry)
+    this.deps.onChange?.()
     this.persist()
     this.tellSessionsTaken(entry)
     return entry
@@ -298,6 +299,7 @@ export class ConversationTable {
     if (hand) entry.boundBy = hand; else delete entry.boundBy
     delete entry.vacantSince   // a vacancy belongs to the thread the conversation was bound to; the next reconcile starts the new one's
     if (event && from !== to) this.recordBinding(entry, from, event)
+    if (from !== to) this.deps.onChange?.()
     this.tellSessionsTaken(entry)
   }
 
@@ -309,6 +311,7 @@ export class ConversationTable {
   /** A conversation leaves the table: the one place an `unbind` event is written, by whoever let it go or by hydra with a reason. */
   private remove(entry: ConversationEntry, who: Removal): void {
     this.entries.delete(keyOf(entry))
+    this.deps.onChange?.()
     recordEvent({ kind: 'unbind', conversation: conversationId(entry), ...(entry.specialist && { from: entry.specialist }), by: who.by, ...(who.reason && { reason: who.reason }) })
   }
 

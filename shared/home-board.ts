@@ -3,6 +3,8 @@
  * embeds (gateways/discord-home.ts), escaping the text for its markup. Slack's Home tab does not use it (shared/home-board-classic.ts).
  */
 
+import type { BoardGroup } from './session-group.js'
+export type { BoardGroup } from './session-group.js'
 import type { Phase } from './phases.js'; import { boardHoldsForItem, type BoardHold } from './holds.js'
 import { isCardAct, type Act } from './acts.js'
 import type { BoardWho } from './home-who.js'
@@ -39,6 +41,8 @@ export type HomeBoard = {
   /** The agent the board belongs to (the bot's name on the platform), named in On me so that "me" is never read as the operator. */
   agent?: string
   sessions: BoardSession[]
+  /** The web app's groups, in the order drawn. Absent: nothing is grouped. */
+  groups?: BoardGroup[]
   /** Live sessions past the rows read: counted, not read. */
   more: number
   /** Sessions idle past LONG_IDLE_MS with nothing asked: named, without a row. */
@@ -511,6 +515,8 @@ export type BoardSession = {
   activeAt: number
   /** The sessions it spawned that are live, nested under it and each drawn once, when the board nests (a layout with a tree, on a gateway that nests). */
   children?: BoardSession[]
+  /** Its group's id (`HomeBoard.groups`): a root session's only, as the ones under it follow it. */
+  group?: string
 }
 
 /** The longest short name an item may carry. */
