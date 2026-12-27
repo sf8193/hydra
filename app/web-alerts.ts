@@ -7,7 +7,7 @@ import { atomicWriteFileSync } from '../infra/atomic-write.js'
 import { actFace } from '../shared/acts.js'
 import { nowMs } from '../shared/clock.js'
 import { firstChars } from '../shared/text.js'
-import { DEFAULT_WEB_NAME, HEARD_MS, HYDRA_NAME_RE } from '../shared/constants.js'
+import { HEARD_MS, HYDRA_NAME_RE } from '../shared/constants.js'
 import type { BoardResponse } from '../shared/web-api.js'
 import { chatScreen, hashOf } from '../shared/web-hydras.js'
 import { authorization, encrypt, newVapidKeys, type Phone, type VapidKeys } from '../shared/web-push.js'
@@ -137,12 +137,12 @@ export type AlertDeps = {
   /** When the device last made an `/api/` request with this hydra on its screen, ms. */
   lastHeard: (device: string) => number
   /** What this hydra is called: the title of a test alert. */
-  label?: () => string
+  label: () => string
   fetch?: typeof fetch
   now?: () => number
 }
 
-export function startAlerts({ file, board, devices, machine, pages, onScreen, lastHeard, label = () => DEFAULT_WEB_NAME, fetch: post = fetch, now = nowMs }: AlertDeps) {
+export function startAlerts({ file, board, devices, machine, pages, onScreen, lastHeard, label, fetch: post = fetch, now = nowMs }: AlertDeps) {
   const state: State = readState(file) ?? { vapid: newVapidKeys(), phones: [], told: {} }
   const save = () => atomicWriteFileSync(file, JSON.stringify(state), 0o600)
   save()
