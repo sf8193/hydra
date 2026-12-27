@@ -19,7 +19,7 @@ import type { RecordedEvent } from '../shared/events.js'
 import { RESERVED_SESSION_NAMES } from '../shared/session-catalog.js'
 import { parseConversation } from '../shared/slack-conversation.js'
 import { readEvents } from './events.js'
-import { readEnvFileValue, resolveConfig, sendRequest, statePlatform } from './helpers.js'
+import { resolveConfig, sendRequest, statePlatform } from './helpers.js'
 import type { FetchLike } from './init-http.js'
 import { acquireSlackTokens, redactSlackSecrets, verifySlackTokens, type OAuthListener } from './init-slack.js'
 import { InputClosedError, defaultIO } from './init.js'
@@ -115,13 +115,16 @@ export function upsertEnvVars(envText: string, updates: Readonly<Record<string, 
   return out.join('\n') + '\n'
 }
 
+const envForLoad = (stateDir: string, platform: string, configDir: string): LoadEnv =>
+  systemEnv(RESERVED_SESSION_NAMES, stateDir, statePlatform(stateDir, platform), configDir)
+
 /** Add `address` to a single-line `addresses = [...]` inside `[people.<operatorId>]` (the form `hydra init` writes). */
 export function addOperatorSlackAddress(tomlText: string, operatorId: string, address: string): string | { error: string } {
   const lines = tomlText.split('\n')
-  const start = lines.findIndex(l => new RegExp(`^\\s*\\[people\\.(?:"${operatorId}"|${operatorId})\\]\\s*(?:#.*)?$`).test(l))
+  const start = lines.findIndex(l => new RegExp(`^\\s*\\[people\\.(?:"${operatorId}"|${operatorId})\\]\\s*(?:#.*)?\\r?$`).test(l))
   if (start >= 0) {
     for (let i = start + 1; i < lines.length && !/^\s*\[/.test(lines[i]); i++) {
-      const m = /^(\s*addresses\s*=\s*\[)([^\[\]]*)\](.*)$/.exec(lines[i])
+      const m = /^(\s*addresses\s*=\s*\[)([^\[\]]*)\]([^\r\n]*\r?)$/.exec(lines[i])
       if (!m) continue
       const inner = m[2].trim()
       lines[i] = `${m[1]}${inner}${!inner ? '' : inner.endsWith(',') ? ' ' : ', '}${JSON.stringify(address)}]${m[3]}`
@@ -131,8 +134,16 @@ export function addOperatorSlackAddress(tomlText: string, operatorId: string, ad
   return { error: `could not update [people.${operatorId}].addresses automatically; add ${JSON.stringify(address)} to it in hydra.toml` }
 }
 
-const envForLoad = (stateDir: string, platform: string, configDir: string): LoadEnv =>
-  systemEnv(RESERVED_SESSION_NAMES, stateDir, statePlatform(stateDir, platform), configDir)
+/** Read the last value for `key` from a `.env` file (matching `sourceEnvText`'s last-line-wins rule). */
+function readLastEnvValue(path: string, key: string): string | undefined {
+  if (!existsSync(path)) return undefined
+  let found: string | undefined
+  for (const line of readFileSync(path, 'utf8').split('\n')) {
+    const kv = parseEnvLine(line)
+    if (kv?.[0] === key) found = kv[1]
+  }
+  return found?.trim() || undefined
+}
 
 /** Write `content` atomically with `mode`, backing up once per run unless `keepExistingBak` preserves a prior backup; returns true iff this run wrote `.bak`. */
 function writeBackup(path: string, content: string, mode: number, backedUp: Set<string>, keepExistingBak = false): boolean {
@@ -262,7 +273,7 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
     warn(`error: ${msg}`)
     if (createdApp) {
       warn(wroteEnv
-        ? `Your Slack app ${createdApp.appId} is at ${createdApp.appUrl}. Run ${checkCmd} slack connect again; it resumes from the saved tokens.`
+        ? `Your Slack app ${createdApp.appId} is at ${createdApp.appUrl}. Run ${checkCmd} slack connect again; it resumes from the saved tokens (if it asks, install the app and paste its xoxb-).`
         : `Your Slack app ${createdApp.appId} is at ${createdApp.appUrl}. To reuse it, run ${checkCmd} slack connect again, press Enter at the configuration token prompt, skip the creation link, and paste its xapp- and xoxb- tokens.`)
     }
     return 1
@@ -287,8 +298,8 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
     if (typeof dryAddr !== 'string') return fail(`${dryAddr.error}; nothing changed`)
   }
 
-  const existingBot = readEnvFileValue(envPath, CONNECTOR_BOT_VAR)?.trim() || undefined
-  const existingApp = readEnvFileValue(envPath, CONNECTOR_APP_VAR)?.trim() || undefined
+  const existingBot = readLastEnvValue(envPath, CONNECTOR_BOT_VAR)
+  const existingApp = readLastEnvValue(envPath, CONNECTOR_APP_VAR)
   if (existingBot) secrets.push(existingBot)
   if (existingApp) secrets.push(existingApp)
   const resumingEnv = Boolean(existingBot || existingApp)
@@ -301,6 +312,7 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
   let botToken = existingBot
   let userId = existingOpSlack ?? ''
   let appName = existingDefault?.displayName || opts.name || SLACK_APP_DEFAULTS.name
+  let promptedName = false
   let verified: { ok: true; botName: string; teamName: string } | undefined
   const nameTaken = (name: string) => Object.values(baseLoad.config.slackApps).find(a => a.id !== DEFAULT_SLACK_APP && a.displayName.toLowerCase() === name.toLowerCase())
   if (opts.name) {
@@ -335,7 +347,7 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
           saveEnv({ [CONNECTOR_APP_VAR]: appToken, [CONNECTOR_BOT_VAR]: botToken })
           wroteEnv = true
         } else if (!check.rejected) return fail(`${check.error}; kept existing tokens untouched`)
-        else { warn(`Saved/entered token pair was rejected (${redactSlackSecrets(check.error, secrets)}); starting over.`); appToken = undefined; botToken = undefined }
+        else return fail(`${check.error}; kept existing tokens untouched (press Enter at the token prompt on the next run to start over)`)
       }
     }
 
@@ -345,6 +357,7 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
       const taken = nameTaken(chosen)
       if (taken) return fail(`display_name "${chosen}" is already used by [slack.apps.${taken.id}]; nothing changed`)
       appName = chosen
+      promptedName = true
       const manifestYaml = slackManifest({ id: DEFAULT_SLACK_APP, botTokenEnv: CONNECTOR_BOT_VAR, socketTokenEnv: CONNECTOR_APP_VAR, displayName: appName, description: SLACK_APP_DEFAULTS.description }, { several: Object.keys(baseLoad.config.slackApps).length > 0 })
       const acquired = await acquireSlackTokens(manifestYaml, {
         installWaitMs: io.installWaitMs,
@@ -397,6 +410,9 @@ export async function slackConnect(opts: SlackConnectOptions = {}, io: SlackConn
     const otherOwner = Object.entries(baseLoad.config.people).find(([id, p]) => id !== opId && p.addresses.includes(addr))
     if (otherOwner) return fail(`${addr} already belongs to people.${otherOwner[0]}; ${tomlPath} was not changed`)
 
+    if (!isOurDefault && !opts.name && !promptedName && verified!.botName && verified!.botName !== 'your bot') {
+      appName = verified!.botName
+    }
     if (!isOurDefault && nameTaken(appName)) {
       const chosen = await io.ask(`App name "${appName}" is already used by another Slack app; choose a unique display name: `)
       if (!chosen || [...chosen].length > 35 || nameTaken(chosen)) return fail(`need a unique app name of at most 35 characters; ${tomlPath} was not changed`)

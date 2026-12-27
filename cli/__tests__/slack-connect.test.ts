@@ -102,10 +102,10 @@ describe('hydra slack connect helpers', () => {
     expect(out).toBe(`# comment\nSPAWN_CWD='/work'\n${CONNECTOR_BOT_VAR}=new-bot\nexport ${CONNECTOR_BOT_VAR}=new-bot\n${CONNECTOR_APP_VAR}=new-app\n`)
   })
 
-  // Guards: silently corrupting multi-line `[people.<op>].addresses` arrays.
-  test('addOperatorSlackAddress edits single-line addresses arrays and refuses multi-line forms', () => {
+  // Guards: silently corrupting multi-line `[people.<op>].addresses` arrays or refusing CRLF `hydra.toml`.
+  test('addOperatorSlackAddress edits single-line addresses arrays (including CRLF) and refuses multi-line forms', () => {
     expect(addOperatorSlackAddress(WEB_TOML, 'operator', 'slack:U0123ABCDEF')).toContain('addresses = ["web:sam", "slack:U0123ABCDEF"]')
-    expect(addOperatorSlackAddress('operator = "op"\n[people.op]\naddresses = ["web:sam",]\n', 'op', 'slack:U0123ABCDEF')).toContain('addresses = ["web:sam", "slack:U0123ABCDEF"]')
+    expect(addOperatorSlackAddress('operator = "op"\r\n[people.op]\r\naddresses = ["web:sam",]\r\n', 'op', 'slack:U0123ABCDEF')).toContain('addresses = ["web:sam", "slack:U0123ABCDEF"]\r\n')
     expect(addOperatorSlackAddress('operator = "op"\n[people.op]\naddresses = [\n  "web:sam",\n]\n', 'op', 'slack:U0123ABCDEF')).toMatchObject({ error: expect.stringContaining('add "slack:U0123ABCDEF"') })
   })
 
@@ -191,12 +191,16 @@ describe('hydra slack connect', () => {
     expect(h1.allText()).not.toContain(APP_TOKEN)
 
     let createCalls = 0
-    const h2 = makeIO(dir, [BOT_TOKEN, 'U0123ABCDEF', 'n'], slackFetch({ create: () => { createCalls++; return new Response('', { status: 500 }) } }))
+    const h2 = makeIO(dir, [BOT_TOKEN, 'U0123ABCDEF', 'n'], slackFetch({
+      create: () => { createCalls++; return new Response('', { status: 500 }) },
+      authTest: () => new Response(JSON.stringify({ ok: true, user: 'mybot', team: 'Acme' })),
+    }))
     expect(await slackConnect({ daemonName: 'web' }, h2.io)).toBe(0)
     expect(createCalls).toBe(0)
     expect(readFileSync(join(dir, '.env'), 'utf8')).toContain(`${CONNECTOR_BOT_VAR}=${BOT_TOKEN}`)
     expect(readFileSync(join(dir, '.env.bak'), 'utf8')).toBe("SPAWN_CWD='/orig'\n")
     expect(h2.allText()).not.toContain('undo: mv ' + join(dir, '.env.bak'))
+    expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toContain('display_name = "mybot"')
     expect(readFileSync(join(dir, 'hydra.toml'), 'utf8')).toContain('router = "main"')
     expect(h2.allText()).not.toContain(BOT_TOKEN)
   })
@@ -231,6 +235,23 @@ describe('hydra slack connect', () => {
     const h3 = makeIO(d3, ['', '', CONFIG_TOKEN, 'n'], slackFetch())
     expect(await slackConnect({ daemonName: 'web' }, h3.io)).toBe(0)
     expect(readFileSync(join(d3, '.env'), 'utf8')).toContain(`${CONNECTOR_BOT_VAR}=${BOT_TOKEN}`)
+
+    const d3b = makeStateDir(WEB_TOML, `${CONNECTOR_APP_VAR}=${APP_TOKEN}\n`)
+    let createdOnTypo = 0
+    const h3b = makeIO(d3b, ['xoxb-typo'], slackFetch({
+      create: () => { createdOnTypo++; return new Response('', { status: 500 }) },
+      authTest: auth => new Response(JSON.stringify(auth === 'Bearer xoxb-typo' ? { ok: false, error: 'invalid_auth' } : { ok: true, user: 'hydra', team: 'Acme' })),
+    }))
+    expect(await slackConnect({ daemonName: 'web' }, h3b.io)).toBe(1)
+    expect(createdOnTypo).toBe(0)
+    expect(readFileSync(join(d3b, '.env'), 'utf8')).toBe(`${CONNECTOR_APP_VAR}=${APP_TOKEN}\n`)
+
+    const d3c = makeStateDir(`${WEB_TOML.replace('["web:sam"]', '["web:sam", "slack:U0123ABCDEF"]')}\n[slack.apps.default]\nbot_token_env = "${CONNECTOR_BOT_VAR}"\nsocket_token_env = "${CONNECTOR_APP_VAR}"\ndisplay_name = "hydra"\nrouter = "main"\n`, `${CONNECTOR_BOT_VAR}=xoxb-stale\n${CONNECTOR_BOT_VAR}=${BOT_TOKEN}\n${CONNECTOR_APP_VAR}=${APP_TOKEN}\n`)
+    const h3c = makeIO(d3c, [], slackFetch({
+      authTest: auth => new Response(JSON.stringify(auth === 'Bearer xoxb-stale' ? { ok: false, error: 'token_revoked' } : { ok: true, user: 'hydra', team: 'Acme' })),
+    }))
+    expect(await slackConnect({ daemonName: 'web' }, h3c.io)).toBe(0)
+    expect(h3c.allText()).toContain('✓ Already connected')
 
     const d4 = makeStateDir(`${WEB_TOML}\n[slack.apps.sales]\nbot_token_env = "SALES_BOT"\nsocket_token_env = "SALES_APP"\ndisplay_name = "Sales"\n`, '')
     let created = 0
