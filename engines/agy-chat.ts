@@ -83,12 +83,19 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
       timer = timers.has(/ sender=(\S+)/.exec(line.content ?? '')?.[1] ?? '')
     } else if (line.type === 'PLANNER_RESPONSE') {
       work.line(at)
+      if (line.status === 'CANCELED') {
+        if (work.here()) endTurn(id, at, '', { interrupted: true })
+        open = false
+      }
       calls = (line.tool_calls ?? []).map((c, i) => call(`${id}-${i}`, c.name ?? '', c.args ?? {}))
       for (const c of calls) if (c.step) work.step(c.id, c.step, at)
       const text = line.content?.trim()
       if (calls.length || !text) continue
-      open = false
-      if (work.here()) endTurn(id, at, text)
+      // An ERROR line's words are no answer: the turn goes on.
+      if (line.status === 'DONE') {
+        open = false
+        if (work.here()) endTurn(id, at, text)
+      }
       work.end()
       const answer: ChatMessage = { id, at, from: { who: 'session' }, text, files: [] }
       latest = person && replied ? { ...answer, latest: true } : undefined

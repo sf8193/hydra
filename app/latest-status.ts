@@ -57,17 +57,18 @@ export function shownClosing(thread: string, sessionId: string, visitor: true | 
 /** Queued, never awaited: a slow platform holds nothing up. */
 function post(info: SessionInfo, turn: ClosingTurn): void {
   // The text was never written for a chat: a mention in it must not ping.
-  const safe = defuseAt(turn.text.trim())
+  const safe = defuseAt(turn.text.trim()).replaceAll('<!', '<\u200b!')
   const body = `Latest from ${info.tmuxName}:\n${safe.length > MAX_CHARS ? `${safe.slice(0, MAX_CHARS)}…` : safe}`
   const show = async () => {
     const prev = kept().get(info.threadId)
     if (prev?.body === body) return
     if (gateway.closingStatus === 'edit' && prev?.ids.length === 1) {
-      const gone = await gateway.edit(info.threadId, prev.ids[0]!, body).then(() => false, err => {
-        if (gateway.messageLost?.(err) !== 'gone') throw err
-        return true
+      // Refused for any reason (deleted, too old to edit): posted anew below, and the old one deleted.
+      const edited = await gateway.edit(info.threadId, prev.ids[0]!, body).then(() => true, err => {
+        process.stderr.write(`daemon: latest status: could not edit ${prev.ids[0]}: ${err}\n`)
+        return false
       })
-      if (!gone) return keep(info.threadId, { ids: prev.ids, body })
+      if (edited) return keep(info.threadId, { ids: prev.ids, body })
     }
     // Posted again, silently, so it is always the bottom message; the older one goes only once the new one is up.
     const old = prev?.ids ?? []
@@ -94,9 +95,11 @@ export function pollClosingStatus(since: number): void {
   for (const info of registry.values()) {
     try {
       const engine = info.adapter ?? resolveEngine(info.engine)
+      // A relaunched session is a new record on the old log: words said before it were the last record's to post.
+      const from = Math.max(since, info.createdAt)
       const turn = shownClosing(info.threadId, info.sessionId, undefined, () => {
         const ended = engine.turnEndedAt(info)
-        if (ended === undefined || ended < since) return null
+        if (ended === undefined || ended < from) return null
         // The log can be written after the engine says the turn ended: a change in either is another look.
         const mark = `${ended}:${engine.logBytes?.(info)}`
         if (seen.get(info.sessionId) === mark) return null
@@ -104,7 +107,7 @@ export function pollClosingStatus(since: number): void {
         // ponytail: the whole log is parsed, once a turn; read its tail if a long one stalls the daemon.
         return engine.closingTurn({ ...info, claudeSessionId: engine.conversationNow?.(info) ?? info.claudeSessionId }, info.threadId)
       })
-      if (turn && Date.parse(turn.at) >= since) post(info, turn)
+      if (turn && Date.parse(turn.at) >= from) post(info, turn)
     } catch (err) { process.stderr.write(`daemon: latest status: ${info.tmuxName}: ${err}\n`) }
   }
 }

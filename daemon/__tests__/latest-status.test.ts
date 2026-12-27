@@ -21,7 +21,7 @@ const engine = {
 const ids: string[] = []
 const session = (id: string, over: Partial<SessionInfo> = {}, parent = 'mine') => {
   ids.push(id)
-  registry.set(id, { sessionId: id, tmuxName: id, threadId: `${id}-thread`, engine: 'claude', sessionType: 'thread_owner', adapter: engine, ...over } as SessionInfo)
+  registry.set(id, { sessionId: id, tmuxName: id, threadId: `${id}-thread`, engine: 'claude', sessionType: 'thread_owner', createdAt: 0, adapter: engine, ...over } as SessionInfo)
   threadRegistry.set(`${id}-thread`, { threadId: `${id}-thread`, parentChannelId: parent, sessionHistory: [] } as never)
 }
 const said = (id: string, text: string, over: Partial<ClosingTurn> = {}) => turns.set(id, { id: `${id}-${text}`, at: new Date(SINCE + 1000).toISOString(), text, ...over })
@@ -70,16 +70,14 @@ describe('[threads] latest_status, posted as a message', () => {
     expect(calls).toEqual([['send', 'one', true], ['edit', 'm1', 'two'], ['edit', 'm1', 'three']])
   })
 
-  // Guards: a status someone deleted never coming back.
-  test('a deleted message is posted anew', async () => {
+  // Guards: a status deleted or too old to edit standing stale for good.
+  test('a message that cannot be edited is posted anew, and the old one deleted', async () => {
     session('ls-own'); on(); as('edit')
     const calls = sends()
     said('ls-own', 'one'); await poll()
-    const lost = gateway.messageLost
-    ;(gateway as any).edit = async () => { throw new Error('gone') }
-    ;(gateway as any).messageLost = () => 'gone'
-    try { said('ls-own', 'two'); await poll() } finally { (gateway as any).messageLost = lost }
-    expect(calls.filter(c => c[0] === 'send').map(c => c[1])).toEqual(['one', 'two'])
+    ;(gateway as any).edit = async () => { throw new Error('edit_window_closed') }
+    said('ls-own', 'two'); await poll()
+    expect(calls).toEqual([['send', 'one', true], ['send', 'two', true], ['delete', 'm1']])
   })
 
   // Guards: terminal text reaching a thread other people read on the session's behalf.
@@ -114,6 +112,14 @@ describe('[threads] latest_status, posted as a message', () => {
     said('ls-old', 'old news', { at: new Date(SINCE - 1000).toISOString() }); await poll()
     _setHydraConfigForTesting({ ...currentHydraConfig(), latestStatus: undefined })
     said('ls-old', 'off'); await poll()
+    expect(calls).toEqual([])
+  })
+
+  // Guards: a relaunch (a new record on the same log) posting words the last record already dealt with.
+  test('words said before the session\'s record was made are not posted', async () => {
+    session('ls-own', { createdAt: SINCE + 2000 }); on()
+    const calls = sends()
+    said('ls-own', 'relayed before the relaunch'); await poll()
     expect(calls).toEqual([])
   })
 

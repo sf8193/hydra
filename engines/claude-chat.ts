@@ -156,6 +156,8 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
     else if (!sent && (isQueuedPrompt(line) || line.origin?.kind === 'task-notification')) timer = false
     // The words before are old news once the chat is written to.
     if (got?.chat === chat || wrote) closing = undefined
+    // After an API error no turn is running and none ended: what the last one posted is not this one's.
+    if (prompt && !work.running()) posted = false
     // A turn still open here failed or was killed: a later turn's end is not its own.
     if (prompt && (chatId !== undefined || typed)) turn = out.messages.length
     if (prompt && at) {

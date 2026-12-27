@@ -131,6 +131,23 @@ describe('a timer\'s check', () => {
   })
 })
 
+describe('a turn that failed or was canceled', () => {
+  const shown = (read: typeof claude.read, ...lines: string[]) => decideClosingStatus(read(lines), open)?.text ?? null
+
+  // Guards: an earlier reply hiding the words of the turn after an API error.
+  test('claude: the next turn after an API error is its own', () => {
+    const failed = row({ type: 'assistant', uuid: `e${++n}`, timestamp: at(), isApiErrorMessage: true, message: { content: [{ type: 'text', text: 'API Error' }] } })
+    expect(shown(claude.read, claude.wake(peer), ...claude.call('reply'), failed, claude.wake(peer), ...claude.say('done'))).toBe('done')
+  })
+
+  // Guards: a canceled planner line leaving the turn open, so its reply hides the next one; an ERROR line's words taken for the answer.
+  test('agy: a canceled planner line ends the turn, and an errored one is no answer', () => {
+    const planner = (status: string) => step('PLANNER_RESPONSE', { status, content: 'half' })
+    expect(shown(agy.read, agy.wake(peer), ...agy.call('reply'), planner('CANCELED'), agy.wake(peer), ...agy.say('done'))).toBe('done')
+    expect(shown(agy.read, agy.wake(peer), planner('ERROR'))).toBeNull()
+  })
+})
+
 describe('the one rule', () => {
   const turn: ClosingTurn = { id: 'a', at: '2026-01-01T00:00:00.000Z', text: 'done' }
   // Guards: any one condition dropped, which shows words to the wrong people or shows noise.
