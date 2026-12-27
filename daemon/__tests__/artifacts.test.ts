@@ -357,10 +357,13 @@ describe('slackLinkLines', () => {
     expect(lines.filter(l => l.includes('🔗'))).toHaveLength(1)
   })
 
-  // Guards: a session with more PRs than fit showing its oldest, with the newest left without a title.
-  test('keeps the newest artifacts when they pass max', () => {
-    const artifacts = [1, 2, 3].map(n => `https://github.com/o/r/pull/${n}`)
-    expect(boardLinks({ watches: [], artifacts, contextLinks: [], max: 2 }).map(l => 'url' in l && l.url)).toEqual([artifacts[2], artifacts[1]])
+  // Guards: a session with more PRs than fit showing its oldest, or a title hydra knows not reaching the page.
+  test('keeps the newest artifacts when they pass max, with the titles it knows', () => {
+    const artifacts = [1, 2, 3].map(n => `https://github.com/o/newest/pull/${n}`)
+    cachePrTitle(artifacts[2]!, 'The third')
+    expect(boardLinks({ watches: [], artifacts, contextLinks: [], max: 2 })).toEqual([
+      { kind: 'artifact', url: artifacts[2]!, label: 'The third', title: 'The third' }, { kind: 'artifact', url: artifacts[1]!, label: 'newest#2' },
+    ])
   })
 
   test('respects a custom max', () => {

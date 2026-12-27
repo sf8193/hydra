@@ -8,19 +8,19 @@ import { parsePrUrl } from '../shared/pr-url.js'
 export type Pr = { url: string; number: string; repo?: string; title?: string; check?: CheckStatusType }
 
 /**
- * Watched ones first, then the newest: the order of the session's links, then what its progress names beyond their cap (oldest first there).
+ * Watched ones first, then the newest: the order of the session's links, then what its progress names beyond their cap, in the same order.
  * Not a link someone only sent it: that PR is not its own.
  */
 export const prsOf = (s: BoardSession): Pr[] => {
   const prs = new Map<string, Pr>()
-  for (const url of [...s.links.flatMap(l => l.kind !== 'context' && 'url' in l && l.url ? [l.url] : []), ...(s.progress?.prs ?? []).toReversed()]) {
+  for (const url of [...s.links.flatMap(l => l.kind !== 'context' && 'url' in l && l.url ? [l.url] : []), ...s.progress?.prs ?? []]) {
     if (!/^https?:/i.test(url) || !url.includes('/pull/')) continue
     // One PR under two addresses (a watch on its /files page, say) is listed once, as the first.
     const at = parsePrUrl(url), key = at ? `${at.owner}/${at.repo}#${at.prNumber}` : url
     if (prs.has(key)) continue
     const link = s.links.find(l => (l.kind === 'watch' || l.kind === 'artifact') && l.url === url)
     const number = String(at?.prNumber ?? url.slice(url.lastIndexOf('/') + 1)), repo = at?.repo
-    const title = link && 'label' in link && link.label !== `#${number}` && link.label !== `${repo}#${number}` ? link.label : undefined
+    const title = link && 'title' in link ? link.title : undefined
     const check = link?.kind === 'watch' ? link.check : undefined
     prs.set(key, { url, number, ...(repo && { repo }), ...(title && { title }), ...(check && { check }) })
   }

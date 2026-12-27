@@ -60,10 +60,10 @@ describe('page', () => {
   it('lists a session\'s PRs by title, watched then newest, three of them', () => {
     const at = (n: number) => `https://github.com/o/hydra/pull/${n}`
     const s = { links: [
-      { kind: 'watch', url: `${at(1)}/files`, label: 'Watched one', check: 'success' },
-      { kind: 'artifact', url: at(5), label: 'Newest one' },
+      { kind: 'watch', url: `${at(1)}/files`, label: 'Watched one', title: 'Watched one', check: 'success' },
+      { kind: 'artifact', url: at(5), label: 'Newest one', title: 'Newest one' },
       { kind: 'artifact', url: at(4), label: 'hydra#4' },
-    ], progress: { prs: [at(1), at(2), at(3), at(4), at(5)] } } as unknown as BoardSession
+    ], progress: { prs: [at(1), at(5), at(4), at(3), at(2)] } } as unknown as BoardSession
     expect(prsOf(s).map(p => [p.number, p.title, p.repo, p.check])).toEqual([
       ['1', 'Watched one', 'hydra', 'success'], ['5', 'Newest one', 'hydra', undefined], ['4', undefined, 'hydra', undefined], ['3', undefined, 'hydra', undefined], ['2', undefined, 'hydra', undefined],
     ])
