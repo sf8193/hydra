@@ -116,7 +116,6 @@ A bold name in these pictures is one of the [core abstractions](../docs/concepts
 ### Structural
 | Diagram | What it shows |
 |---------|--------------|
-| `command-topology` | Two-channel routing (chat + CLI) converging on shared daemon primitives |
 | `health-topology` | Runtime components, state files, and health check connections |
 
 ### Missing (candidates for future PRs)
