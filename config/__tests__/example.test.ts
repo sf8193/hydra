@@ -21,6 +21,7 @@ describe('hydra.example.toml', () => {
     expect(Object.keys(r.config.slackApps)).toEqual(['default', 'sales'])
     expect(r.config.hosts).toEqual({ mini2: { name: 'mini2' as HostName, ssh: 'mini2.local', maxSessions: 12, command: '/usr/local/bin/hydra' } } as typeof r.config.hosts)
     expect(r.config.specialists.crm.sessions).toBe('per-conversation')
+    expect(r.config.groups?.map(g => g.id)).toEqual(['trading'])
     expect(r.config.schedules['disk-watch'].check).toBeDefined()
     expect(r.config.schedules['backup-watch']).toMatchObject({ runner: 'daemon', needs: ['internet'] })
     expect(r.config.rules).toHaveLength(8)
