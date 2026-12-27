@@ -2,10 +2,11 @@
 // from the mark the adapter put on it (codex-mark.ts). Only the finished items are read (`item_completed`): the model-facing lines
 // also hold what Codex itself injects.
 
+import { latestStatusEnabled } from '../infra/hydra-config.js'
 import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
-import { closed, hydraCall, messageOf, textOf, wholeLines, type ToolInput } from './claude-chat.js'
+import { closed, hydraCall, messageOf, POSTS, statusAfter, textOf, wholeLines, type ToolInput } from './claude-chat.js'
 import { readMark } from './codex-mark.js'
 import type { SaidProgress, SessionChat } from './engine-adapter.js'
 
@@ -45,12 +46,12 @@ function calls(item: Item): { id: string; step: Step; failed: boolean; result: s
 }
 
 /** Pure. Only the messages of `chat` come out, as for a Claude log: a session that visits another chat brings only what it said there. */
-export function codexChatFrom(lines: readonly string[], chat: string): SessionChat {
+export function codexChatFrom(lines: readonly string[], chat: string, wakes = false): SessionChat {
   const out: SessionChat = { messages: [], edits: [], deletes: [] }
   const work = activityOf(chat, true)
   const said: SaidProgress[] = []
   // The turn so far.
-  let person = false, unanswered = false, replied = false
+  let person = false, unanswered = false, replied = false, woken = false, posted = false
   let answer: ChatMessage | undefined, latest: ChatMessage | undefined
   for (const raw of lines) {
     // Most of a rollout is reasoning and token counts, none of it read.
@@ -60,12 +61,13 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
     const at = line?.timestamp
     if (line?.type !== 'event_msg' || !at) continue
     const event = line.payload?.type
-    if (event === 'task_started') { work.start(at, undefined); person = unanswered = replied = false; answer = undefined; continue }
+    if (event === 'task_started') { work.start(at, undefined); person = unanswered = replied = woken = posted = false; answer = undefined; continue }
     if (event === 'turn_aborted') { work.end(); continue }
     if (event === 'task_complete') {
       work.line(at)
       work.end()
-      latest = answer && person && replied ? { ...answer, latest: true } : undefined
+      // With the setting, a turn with no words leaves the line, as in the other logs.
+      if (answer || !wakes) latest = statusAfter(latest, answer, { person, replied, posted, woken: woken && work.here(), wakes })
       if (answer && unanswered) { work.cut(answer.at); out.messages.push({ ...answer, unsent: true }) }
       continue
     }
@@ -76,8 +78,9 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
       const text = textOf(item.content)
       // A kickoff with a task in it was asked by someone: an answer that was never sent is shown, in the chat the kickoff names.
       if (text.startsWith(KICKOFF)) { unanswered = text.includes('<request>') && text.includes(`chat_id="${chat}"`); continue }
-      // Bare text is hydra's own, or older than the mark: whose words it is can't be told.
+      // Bare text is hydra's own, or older than the mark: whose words it is can't be told, but it woke the session.
       const mark = readMark(text)
+      if ((mark?.meta.chat_id ?? chat) === chat) woken = true
       const got = mark && messageOf(mark.meta, mark.text, item.id, at)
       if (got?.chat !== chat) continue
       work.cut(at)
@@ -93,6 +96,8 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
         work.step(call.id, call.step, at)
       }
       if (item.type !== 'McpToolCall' || item.server !== 'hydra' || item.status === 'failed' || item.result?.isError) continue
+      if (wakes && (item.tool === 'reply' || POSTS.has(item.tool ?? ''))) posted = true
+      if (wakes && POSTS.has(item.tool ?? '') && work.here()) latest = undefined
       if (hydraCall({ out, said, chat, work }, item.tool ?? '', (item.arguments ?? {}) as ToolInput, textOf(item.result?.content), at)) {
         unanswered = false
         replied = true
@@ -102,7 +107,7 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
   return closed({ out, said, work }, latest)
 }
 
-export function readCodexChat(path: string, chat: string): SessionChat | null {
+export function readCodexChat(path: string, chat: string, visitor?: true): SessionChat | null {
   const lines = wholeLines(path)
-  return lines && codexChatFrom(lines, chat)
+  return lines && codexChatFrom(lines, chat, !visitor && latestStatusEnabled())
 }

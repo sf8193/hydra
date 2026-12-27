@@ -57,3 +57,27 @@ describe('a Codex rollout as a chat', () => {
     expect(chat.said!.map(s => s.doing)).toEqual(['fixing'])
   })
 })
+
+describe('a Codex turn woken by a delivery, with [threads] latest_status', () => {
+  const peer = () => sent('p', markForCodex('[progress from acorn] built', { user: 'acorn', user_id: 'session', chat_id: 'web-1' }))
+  const says = (id: string) => item('AgentMessage', id, { content: [{ text: id }] })
+  const latest = (lines: string[], wakes = true) => codexChatFrom(lines, 'web-1', wakes).messages.filter(m => m.latest).map(m => m.text)
+
+  // Guards: what a turn did on a session's or an event's news shown only as "Worked for", or shown with the setting off.
+  test('keeps the closing words of a turn that posted nothing, only with the setting on', () => {
+    // A PR watch or a cli-deliver reaches Codex bare.
+    for (const woke of [peer(), sent('b', '[PR Watch] merged')]) {
+      expect(latest(turn(woke, says('noted')))).toEqual(['noted'])
+      expect(latest(turn(woke, says('noted')), false)).toEqual([])
+    }
+    expect(latest([...turn(peer(), says('one')), ...turn(peer(), says('two'))])).toEqual(['two'])
+  })
+
+  // Guards: a line for an aborted, posted or other chat's turn.
+  test('no line after an abort or a reply, or for another chat', () => {
+    expect(latest([event({ type: 'task_started' }), peer(), says('half'), event({ type: 'turn_aborted' })])).toEqual([])
+    expect(latest(turn(peer(), hydra('r', 'reply', { chat_id: 'web-1', text: 'x' }, 'sent (id: web-9)'), says('after')))).toEqual([])
+    expect(latest(turn(peer(), hydra('d', 'decision', {}), says('asked')))).toEqual([])
+    expect(latest(turn(sent('o', markForCodex('hi', { user: 'moss', user_id: 'session', chat_id: 'web-9' })), says('theirs')))).toEqual([])
+  })
+})

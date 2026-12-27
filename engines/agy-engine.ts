@@ -67,7 +67,7 @@ export class AgyEngine implements EngineAdapter {
 
   chat(record: Parameters<NonNullable<EngineAdapter['chat']>>[0], chatId: string) {
     const state = agyState(record.sessionId)
-    return state ? readAgyChat(state.transcriptPath, state.conversationId, chatId) : null
+    return state ? readAgyChat(state.transcriptPath, state.conversationId, chatId, record.visitor) : null
   }
 
   logBytes(record: { sessionId: string }): number | undefined {

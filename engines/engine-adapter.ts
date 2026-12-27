@@ -333,7 +333,7 @@ export interface EngineAdapter {
   /** Whether the session's last turn was started by its own timer (Claude: CronCreate, ScheduleWakeup, /loop, read from its transcript) with no later non-timer prompt, or 'unknown' when that cannot be read. Absent when the engine cannot say. */
   lastTurnWasTimer?(info: SessionInfo): boolean | 'unknown'
   /** What a session said and was told in the chat `chatId`, from wherever this engine keeps it; null when it is gone. Absent when hydra cannot read this engine's chats. */
-  chat?(record: Pick<SessionInfo, 'sessionId' | 'claudeSessionId' | 'codexThreadId' | 'codexHomeName' | 'tmuxName'> & { main?: true }, chatId: string): SessionChat | null
+  chat?(record: Pick<SessionInfo, 'sessionId' | 'claudeSessionId' | 'codexThreadId' | 'codexHomeName' | 'tmuxName'> & { main?: true; visitor?: true }, chatId: string): SessionChat | null
   /** How big the log `chat` reads is now, so an open page hears that it grew. Undefined when there is none. */
   logBytes?(record: Parameters<NonNullable<EngineAdapter['chat']>>[0]): number | undefined
   /** The record's field that names a conversation, for an engine whose is not `claudeSessionId`. */

@@ -58,3 +58,45 @@ describe('an agy transcript as a chat', () => {
     expect(chat.messages.map(m => [m.id, m.text])).toEqual([['m1', 'Ideas?'], ['web-2', 'Answer']])
   })
 })
+
+describe('an agy turn woken by a delivery, with [threads] latest_status', () => {
+  const peer = (text = '[progress from acorn] built') => asked(text, { chat_id: 'web-1', message_id: '', user: 'acorn', user_id: 'session', ts: '2026-01-01T00:00:00.000Z' })
+  const deliver = () => asked('From wolf: ready', { source: 'cli-deliver', initiator: 'sam' })
+  const say = (content: string) => line('PLANNER_RESPONSE', { content })
+  const system = (sender: string, content: string) => line('SYSTEM_MESSAGE', { content: `<SYSTEM_MESSAGE>\n[Message] sender=${sender} priority=MESSAGE_PRIORITY_HIGH content=${content}\n</SYSTEM_MESSAGE>` })
+  const scheduled = [line('PLANNER_RESPONSE', { tool_calls: [{ name: 'schedule', args: {} }] }), line('GENERIC', { status: 'RUNNING', content: 'Tool is running as a background task with task id: c/task-1\nTask Description: Timer: 10m' })]
+  const timer = () => system('c/task-1', 'check in')
+  const tool = (ToolName: string, result = 'ok', status = 'DONE') => [line('PLANNER_RESPONSE', { tool_calls: [{ name: 'call_mcp_tool', args: { ServerName: 'hydra', ToolName, Arguments: { chat_id: 'web-1', text: 'x' } } }] }), line('GENERIC', { status, content: result })]
+  const latest = (lines: string[], wakes = true) => agyChatFrom(lines, 'c', 'web-1', wakes).messages.filter(m => m.latest).map(m => m.text)
+
+  // Guards: what a session did on another session's or an event's news shown only as "Worked for", or shown with the setting off.
+  test('keeps the closing words of a turn that posted nothing, only with the setting on', () => {
+    for (const woke of [peer(), deliver()]) {
+      const lines = [woke, ...tool('set_progress'), say('Noted.')]
+      expect(latest(lines)).toEqual(['Noted.'])
+      expect(latest(lines, false)).toEqual([])
+    }
+    expect(latest([peer(), say('one'), peer(), say('two')])).toEqual(['two'])
+  })
+
+  // Guards: a timer's check getting a line, or taking away the one before it.
+  test('a timer check adds no line and keeps the last one', () => {
+    expect(latest([...scheduled, timer(), say('checked')])).toEqual([])
+    expect(latest([peer(), ...scheduled, say('built'), timer(), say('checked')])).toEqual(['built'])
+    const reaction = asked('reacted', { chat_id: 'web-1', message_id: 'r', user: 'ann', user_id: '7', reaction: 'x' })
+    expect(latest([peer(), ...scheduled, say('built'), timer(), ...tool('set_progress'), reaction, say('checked')])).toEqual(['built'])
+    expect(latest([peer(), say('waiting'), system('c/task-2', 'Task id "c/task-2" finished with result'), say('green')])).toEqual(['green'])
+    expect(latest([asked('q', { chat_id: 'web-1', message_id: 'm', operator: 'true' }), ...tool('reply', 'sent (id: web-2)'), ...scheduled, say('after'), timer(), say('checked')])).toEqual(['after'])
+  })
+
+  // Guards: a line for a turn that was cancelled, that posted, or that a reply has since answered.
+  test('no line after a cancel or a reply', () => {
+    expect(latest([peer(), ...tool('set_progress', 'Step was canceled', 'CANCELED')])).toEqual([])
+    expect(latest([peer(), ...tool('reply', 'sent (id: web-2)')])).toEqual([])
+    expect(latest([peer(), ...tool('advance'), say('posted')])).toEqual([])
+    expect(latest([peer(), line('PLANNER_RESPONSE', { tool_calls: [{ name: 'call_mcp_tool', args: { ServerName: 'hydra', ToolName: 'reply', Arguments: { chat_id: 'web-9', text: 'x' } } }] }), line('GENERIC', { content: 'sent (id: web-4)' }), say('posted there')])).toEqual([])
+    expect(latest([peer(), ...tool('advance'), ...tool('set_progress', 'Step was canceled', 'CANCELED'), deliver(), say('B')])).toEqual(['B'])
+    expect(latest([peer(), ...tool('reply', 'sent (id: web-2)'), say('posted')])).toEqual([])
+    expect(latest([peer(), say('old'), peer(), ...tool('reply', 'sent (id: web-3)')])).toEqual([])
+  })
+})

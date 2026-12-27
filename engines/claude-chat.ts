@@ -1,22 +1,29 @@
 // The chat, read from a Claude session's own log: hydra stores no copy of a message.
 // In comes each channel delivery hydra made; out goes each reply, edit_message and delete_message that succeeded, and the last words
 // of a turn a person started: one that sent no reply is the answer (`unsent`), and more said after a reply is the `latest` status.
+// With `[threads] latest_status`, so are the last words of a turn a delivery started that posted nothing, a background task's notice included.
 
 import { errorWords } from '../shared/stop-error.js'
 import { readFileSync } from 'fs'
+import { latestStatusEnabled } from '../infra/hydra-config.js'
 import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
 import { progressField } from '../shared/text.js'
 import { PROGRESS_IGNORED } from '../shared/tool-args.js'
 import type { ChatAuthor, ChatMessage } from '../shared/chat-entry.js'
 import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
+import { TIMER_WAKEUP_SOURCES } from './claude-transcript.js'
 import { endsTurn } from './conversation-forensics.js'
 import type { SaidProgress, SessionChat } from './engine-adapter.js'
 
 export type ToolInput = Record<string, unknown> & { chat_id?: string; text?: string; files?: string[]; message_id?: string; progress?: { in_flight?: unknown } | null }
-type Call = { tool: 'reply' | 'edit_message' | 'delete_message' | 'set_progress'; input: ToolInput }
+type Call = { tool: string; input: ToolInput }
 /** The channel hydra delivers on. Only its own mark on a delivery makes a message the operator's. */
 const CHANNEL = BRIDGE_MCP_SERVER_KEY
-const TOOL = new RegExp(`^mcp__${BRIDGE_MCP_SERVER_KEY.replaceAll(':', '_')}__(reply|edit_message|delete_message|set_progress)$`)
+/** A slash command's own lines, `/compact`'s too: nobody wrote to the session. A skill's starts `<command-message>` and is typed. */
+const COMMAND = /^<(command-name|local-command-)/
+const TOOL = new RegExp(`^mcp__${BRIDGE_MCP_SERVER_KEY.replaceAll(':', '_')}__(reply|edit_message|delete_message|set_progress|decision|act_and_report|advance)$`)
+/** Tools that post as a reply does, so the turn's closing words are no news. */
+export const POSTS: ReadonlySet<string> = new Set(['decision', 'act_and_report', 'advance'])
 const HEADER = /^<channel ((?:[\w-]+="[^"]*"\s*)*)>\n/
 
 type Block = { type?: string; id?: string; name?: string; input?: ToolInput; tool_use_id?: string; is_error?: boolean; content?: unknown; text?: string }
@@ -26,6 +33,7 @@ type Line = {
   attachment?: { type?: string; prompt?: unknown; origin?: { kind?: string; server?: string } }
   message?: { content?: unknown; stop_reason?: unknown }
   isApiErrorMessage?: boolean
+  wakeupSource?: string
 }
 
 const ENTITIES: Record<string, string> = { quot: '"', apos: "'", lt: '<', gt: '>', amp: '&' }
@@ -104,18 +112,20 @@ export function hydraCall({ out, said, chat, work }: Sorting, tool: string, inpu
  * delivery or a reply names. A delivery that names none of them (the Home spawn note to main names `home`) is in no chat. Edits and
  * deletes are not sorted: an id names one message. `own`: the log is of a session whose own chat this is, not main's (claude-activity.ts).
  */
-export function chatFrom(lines: readonly string[], chat: string, own = true): SessionChat {
+export function chatFrom(lines: readonly string[], chat: string, own = true, wakes = false): SessionChat {
   const out: SessionChat = { messages: [], edits: [], deletes: [] }
   const work = activityOf(chat, own)
   const steps = new Map<string, Step>()
   const pending: Record<string, Call> = {}
   const said: SaidProgress[] = []
   // The turn so far, as this chat sees it.
-  let person = false, unanswered = false, replied = false, ended = false
+  let person = false, unanswered = false, replied = false, ended = false, posted = false
+  /** A delivery started the turn, or the one a task's notice or a nudge goes on with. */
+  let woken = false
   let latest: ChatMessage | undefined
   /** Where the turn under way begins in the messages: a fork can be cut after the session's ones once it ends. */
   let turn = 0
-  const newTurn = () => { person = unanswered = replied = ended = false; turn = out.messages.length }
+  const newTurn = () => { person = unanswered = replied = ended = posted = false; turn = out.messages.length }
   for (const raw of lines) {
     let line: Line
     try { line = JSON.parse(raw) as Line } catch { continue }
@@ -129,12 +139,19 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
     if (got?.chat === chat) { work.cut(at); delete out.stopped }
     if (line.type === 'user' && textOf(line.message?.content).startsWith('[Request interrupted')) {
       if (work.here()) delete out.stopped
-      work.end(); newTurn(); continue
+      work.end(); newTurn(); woken = false; continue
     }
     // A delivery or a typed prompt starts a turn. Every other prompt line (a wake-up, a nudge, a task's notice, a compaction) goes on
     // with the turn before it, in its chat. Either way the wait before the line is not work, though the log never ended a turn.
     const chatId = sent?.meta.chat_id
     const typed = !line.isMeta && !line.isCompactSummary && (line.origin?.kind ?? 'human') === 'human'
+    const wrote = prompt && typed && !COMMAND.test(textOf(line.message?.content))
+    if (prompt && !work.running()) posted = false
+    // Mid-turn, only a message of this chat makes it a woken turn: a reaction does not wake a timer's.
+    if (sent && (got?.chat === chat || !work.running())) woken = true
+    else if (!sent && (wrote || (prompt && TIMER_WAKEUP_SOURCES.has(line.wakeupSource ?? '')))) woken = false
+    // The line before is old news once the chat is written to.
+    if (wakes && (got?.chat === chat || wrote)) latest = undefined
     // A turn still open here failed or was killed: a later turn's end is not its own.
     if (prompt && (chatId !== undefined || typed)) turn = out.messages.length
     if (prompt && at) {
@@ -168,7 +185,7 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
       const text = textOf(blocks.filter(b => b?.type === 'text')).trim()
       if (text && line.uuid && line.timestamp) {
         const said: ChatMessage = { id: line.uuid, at: line.timestamp, from: { who: 'session' }, text, files: [] }
-        latest = person && replied ? { ...said, latest: true } : undefined
+        latest = statusAfter(latest, said, { person, replied, posted, woken: woken && work.here(), wakes })
         if (unanswered) { work.cut(at); const unsent: ChatMessage = { ...said, unsent: true }; out.messages.push(unsent); unanswered = false }
       }
       // The line with the turn's words, not its thinking, which a tool call can still follow. Main's log talks in other chats too.
@@ -176,7 +193,7 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
     }
     for (const block of blocks) {
       if (line.type === 'assistant' && block?.type === 'tool_use' && block.id) {
-        const tool = TOOL.exec(block.name ?? '')?.[1] as Call['tool'] | undefined
+        const tool = TOOL.exec(block.name ?? '')?.[1]
         if (tool && block.input) pending[block.id] = { tool, input: block.input }
         const step = stepOf(block.name ?? '', block.input ?? {})
         if (step && !steps.has(block.id)) { steps.set(block.id, step); work.step(block.id, step, at) }
@@ -189,6 +206,8 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
         if (!call) continue
         delete pending[block.tool_use_id]
         if (block.is_error) continue
+        if (wakes && (call.tool === 'reply' || POSTS.has(call.tool))) posted = true
+        if (wakes && POSTS.has(call.tool) && work.here()) latest = undefined
         if (hydraCall({ out, said, chat, work }, call.tool, call.input, textOf(block.content), line.timestamp ?? '')) {
           unanswered = false
           replied = true
@@ -198,6 +217,15 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
     }
   }
   return closed({ out, said, work }, latest)
+}
+
+/**
+ * The `latest` status once a turn has said its last words. `wakes` is `[threads] latest_status`: with it, a turn a delivery woke counts too,
+ * and one that nothing was delivered to (a timer's check) leaves the line before it.
+ */
+export function statusAfter(before: ChatMessage | undefined, said: ChatMessage | undefined, { person, replied, posted, woken, wakes }: { person: boolean; replied: boolean; posted: boolean; woken: boolean; wakes: boolean }): ChatMessage | undefined {
+  if (said && (replied ? person : wakes && woken && !person && !posted)) return { ...said, latest: true }
+  return wakes && !person && !woken ? before : undefined
 }
 
 /** The chat once the whole log is read: the status said after the last reply, the work and the progress. */
@@ -216,8 +244,8 @@ export function wholeLines(path: string): string[] | null {
   return text.slice(0, text.lastIndexOf('\n') + 1).split('\n')
 }
 
-/** Null when the log is gone: Claude deletes old ones. */
-export function readChat(path: string, chat: string, own = true): SessionChat | null {
+/** Null when the log is gone: Claude deletes old ones. A visitor's own turns are no status of the chat it visits. */
+export function readChat(path: string, chat: string, own = true, visitor?: true): SessionChat | null {
   const lines = wholeLines(path)
-  return lines && chatFrom(lines, chat, own)
+  return lines && chatFrom(lines, chat, own, !visitor && latestStatusEnabled())
 }

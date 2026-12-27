@@ -147,3 +147,40 @@ it('a wake-up drops the error before it', () => {
   const woken = JSON.stringify({ type: 'user', uuid: 'w', timestamp: AT, isMeta: true, message: { content: 'A task finished.' } })
   expect(read(idle(operator, 'go'), failed, woken).stopped).toBeUndefined()
 })
+
+// Guards: what a turn did on another session's or an event's news shown only as "Worked for"; a line for a timer's check, an interrupted or
+// posted turn, or with the setting off; a timer's check taking away the line before it.
+it('with [threads] latest_status, a woken turn that posted nothing leaves its closing words', () => {
+  const peer = idle('message_id="" user="acorn" user_id="session"', '[progress from acorn] built')
+  const event = JSON.stringify({ type: 'user', uuid: 'e1', isMeta: true, origin, message: { content: '<channel source="plugin:discord:discord" source="cli-deliver" initiator="sam">\nready\n</channel>' } })
+  const say = (uuid: string) => JSON.stringify({ type: 'assistant', uuid, timestamp: AT, message: { stop_reason: 'end_turn', content: [{ type: 'text', text: uuid }] } })
+  const timer = JSON.stringify({ type: 'user', uuid: 't', timestamp: AT, isMeta: true, wakeupSource: 'schedule_wakeup', message: { content: 'check' } })
+  const task = JSON.stringify({ type: 'user', uuid: 'k', timestamp: AT, origin: { kind: 'task-notification' }, message: { content: '<task-notification>done</task-notification>' } })
+  const typed = JSON.stringify({ type: 'user', uuid: 'h', timestamp: AT, origin: { kind: 'human' }, message: { content: 'typed' } })
+  const stop = JSON.stringify({ type: 'user', message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } })
+  const posted = [call('a', 'reply', { text: 'x' }), result('a', 'sent (id: 5)')]
+  const latest = (lines: string[], wakes = true, own = true) => chatFrom(lines, '9', own, wakes).messages.filter(m => m.latest).map(m => m.text)
+  for (const woke of [peer, event]) {
+    expect(latest([woke, say('noted')])).toEqual(['noted'])
+    expect(latest([woke, say('noted')], false)).toEqual([])
+  }
+  expect(latest([peer, say('one'), peer, say('two')])).toEqual(['two'])
+  // Main talks in several chats: a delivery that names none is in no chat.
+  expect(latest([event, say('noted')], true, false)).toEqual([])
+  expect(latest([timer, say('checked')])).toEqual([])
+  expect(latest([peer, say('built'), timer, say('checked')])).toEqual(['built'])
+  expect(latest([peer, say('waiting'), task, say('green')])).toEqual(['green'])
+  expect(latest([peer, say('built'), timer, say('checked'), task, say('still')])).toEqual(['built'])
+  expect(latest([peer, say('built'), typed])).toEqual([])
+  expect(latest([peer, call('v', 'advance', { content: 'x' }), result('v', 'advanced'), say('posted')])).toEqual([])
+  expect(latest([peer, call('o', 'reply', { chat_id: '8', text: 'x' }), result('o', 'sent (id: 6)'), say('posted there')])).toEqual([])
+  const reaction = midTurn('message_id="7" user="ann" user_id="77" reaction="x"', 'reacted')
+  expect(latest([peer, say('built'), timer, reaction, say('checked')])).toEqual(['built'])
+  const compact = JSON.stringify({ type: 'user', uuid: 'c', timestamp: AT, message: { content: '<command-name>/compact</command-name>' } })
+  expect(latest([peer, say('built'), compact, task, say('green')])).toEqual(['green'])
+  const failed = JSON.stringify({ ...JSON.parse(say('err')), isApiErrorMessage: true })
+  expect(latest([peer, call('w', 'decision', {}), result('w', 'ok'), failed, peer, say('B')])).toEqual(['B'])
+  expect(latest([peer, stop])).toEqual([])
+  expect(latest([peer, ...posted, say('after')])).toEqual([])
+  expect(latest([peer, say('old'), peer, ...posted])).toEqual([])
+})

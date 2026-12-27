@@ -217,7 +217,7 @@ export function scanWakeup(lines: readonly string[]): number | 'none' | undefine
   return fires
 }
 
-const TIMER_WAKEUP_SOURCES = new Set(['schedule_wakeup', 'loop_wakeup'])
+export const TIMER_WAKEUP_SOURCES = new Set(['schedule_wakeup', 'loop_wakeup'])
 const TIMER_TAIL_BYTES = 64 * 1024
 const TIMER_TAIL_MAX_BYTES = 4 * 1024 * 1024
 
