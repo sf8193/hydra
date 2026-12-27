@@ -13,10 +13,10 @@ describe('the table', () => {
     expect([...GATEWAY_PLATFORMS].sort()).toEqual(['discord', 'slack', 'web'])
   })
   test.each([
-    ['discord', { label: 'Discord', channelNames: false, perAppDms: false, previewsWrappedLinks: false, postsReactions: true, reactionsInThreads: true, accessSkill: '/hydra:access', maxButtonLabel: 80 }],
-    ['slack', { label: 'Slack', channelNames: true, perAppDms: true, previewsWrappedLinks: true, postsReactions: false, reactionsInThreads: false, maxButtonLabel: 75 }],
+    ['discord', { label: 'Discord', channelNames: false, perAppDms: false, previewsWrappedLinks: false, postsReactions: true, reactionsInThreads: true, accessSkill: '/hydra:access', maxButtonLabel: 80, closingStatus: 'repost' }],
+    ['slack', { label: 'Slack', channelNames: true, perAppDms: true, previewsWrappedLinks: true, postsReactions: false, reactionsInThreads: false, maxButtonLabel: 75, closingStatus: 'edit' }],
     // Guards: a merge dropping one of web's own flags, which takes its senders, tickets, Slack words and past questions with it and fails nothing else.
-    ['web', { label: 'Web', channelNames: false, perAppDms: false, previewsWrappedLinks: false, postsReactions: false, reactionsInThreads: false, maxButtonLabel: 80, stateDir: '.hydra-web', besideAnother: true, drawsChats: true }],
+    ['web', { label: 'Web', channelNames: false, perAppDms: false, previewsWrappedLinks: false, postsReactions: false, reactionsInThreads: false, maxButtonLabel: 80, stateDir: '.hydra-web', besideAnother: true, drawsChats: true, closingStatus: 'chat' }],
   ] as const)('%s flags', (platform, flags) => {
     const { isDmId: _i, clockTime: _c, relativeTime: _r, ...rest } = gatewayProfile(platform)
     expect(rest).toEqual(flags)

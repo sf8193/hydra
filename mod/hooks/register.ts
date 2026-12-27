@@ -10,13 +10,10 @@ import { checkSkipRules, createLegibilityState, evaluateLegibility, hasActiveDen
 const BRIDGE = 'plugin:discord:discord'
 // Chats with a Discord message this session hasn't answered (reply) or acknowledged (react) yet.
 const unanswered = new Set<string>()
-// Whether this turn already put text in a chat (or left an ambiguous/relayed reply handled at Stop), so latest_status skips it.
-// Cleared as a turn starts: a prompt that arrives mid-turn must not reset it.
-let posted = false
 // Two chats were waiting at once (byte): which one an answer is for is unknown, so the daemon's guard handles them.
 let ambiguous = false
-// Whether classic.Stop ran during this turn. When Stop is bypassed (e.g. managed settings), turn.complete clears unanswered
-// so a single owed turn does not permanently silence latest_status on later turns.
+// Whether classic.Stop ran during this turn. When it is bypassed (managed settings), turn.complete clears unanswered, so a later
+// turn's answer is never relayed to an old chat.
 let stopRan = false
 // Rate-limit windows moved (or none reported yet) and the daemon has not been told.
 let usageUnsent = true
@@ -77,7 +74,6 @@ export function register(on: On) {
     legibility.reset()
     unanswered.clear()
     ambiguous = false
-    posted = false
     stopRan = false
     return next(e)
   })
@@ -127,7 +123,6 @@ export function register(on: On) {
     if (post) await $.mcp.call(BRIDGE, 'report_github_post', { since, urls: post.prs, pr_numbers: post.numbers, unlinked: post.unlinked }).catch(() => undefined)
     const r = await next(e)
     if ((e.tool === 'mcp__plugin_discord_discord__reply' || e.tool === 'mcp__plugin_discord_discord__react') && !r.deny && !r.isError) unanswered.delete(String(e.chat_id))
-    if (/^mcp__plugin_discord_discord__(reply|decision|act_and_report|advance)$/.test(e.tool) && !r.deny && !r.isError) posted = true
     if (post) await $.mcp.call(BRIDGE, 'report_github_post', { since, done: true, urls: [...post.prs, ...postedLinks(r.text ?? '')], pr_numbers: post.numbers, unlinked: post.unlinked }).catch(() => undefined)
     const ticket = r.deny || r.isError ? undefined : linearTicket(e.tool, r.text ?? '')
     if (ticket) await $.mcp.call(BRIDGE, 'report_linear_ticket', ticket).catch(() => undefined)
@@ -140,43 +135,25 @@ export function register(on: On) {
     stopRan = true
     if ((e.background_tasks?.length ?? 0) + (e.session_crons?.length ?? 0) > 0) return next(e)
     if (ambiguous) {
-      if (unanswered.size > 0) posted = true
       unanswered.clear()
       ambiguous = false
     } else if (e.last_assistant_message && unanswered.size === 1) {
       const [chat_id] = unanswered
       const r = await $.mcp.call(BRIDGE, 'reply', { chat_id, text: e.last_assistant_message, progress: null })
-      if (!r.isError) {
-        unanswered.clear()
-        posted = true
-      }
+      if (!r.isError) unanswered.clear()
     }
     return next(e)
   })
   on('turn.start', async ($, e, next) => {
-    if (!e.agentId) {
-      posted = false
-      stopRan = false
-    }
+    if (!e.agentId) stopRan = false
     return next(e)
   })
   // An interrupted turn raises no Stop; its message is left to the daemon's guard, so a later turn's answer isn't sent for it.
-  // `[threads] latest_status` reports on turn.complete rather than classic.Stop: on machines with managed settings,
-  // cc-plugin-sec-default bypasses user-tier classic.* hooks, while turn.complete still runs. When classic.Stop does run,
-  // it fires before turn.complete and sets `posted` when it relays or defers an owed reply so turn.complete does not also report it.
-  // When classic.Stop did not run (bypassed, aborted, error or refusal), turn.complete clears unanswered/ambiguous after the check
-  // so an owed turn handled by the daemon guard does not silence later turns.
   on('turn.complete', async ($, e, next) => {
-    const r = await next(e)
-    if (!e.agentId) {
-      if (!e.isAborted && e.reason === 'answer' && !posted && unanswered.size === 0 && e.answer.trim() && (await $.tool.list().catch(() => [])).some(t => t.name.endsWith('__report_unposted'))) {
-        await $.mcp.call(BRIDGE, 'report_unposted', { text: e.answer }).catch(() => undefined)
-      }
-      if (e.isAborted || !stopRan) {
-        unanswered.clear()
-        ambiguous = false
-      }
+    if (!e.agentId && (e.isAborted || !stopRan)) {
+      unanswered.clear()
+      ambiguous = false
     }
-    return r
+    return next(e)
   })
 }

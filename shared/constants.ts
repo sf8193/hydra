@@ -508,8 +508,6 @@ export const DECISION_TOOL_NAMES: ReadonlySet<string> = new Set(['decision', 'an
 /** The tools that exist only while `[experiments] legibility_gate` is on: the tool surface adds them to every session while on and leaves them out otherwise (sessions/tool-surface.ts). */
 export const LEGIBILITY_TOOL_NAMES: ReadonlySet<string> = new Set(['report_legibility_gate'])
 
-/** The tool that exists only while `[threads] latest_status` is on, for a thread's own unrestricted session on an engine that runs hydra's mod. */
-export const LATEST_STATUS_TOOL = 'report_unposted'
 /** Advertised only where the page lists tickets (sessions/tool-surface.ts reportsTickets). */
 export const LINEAR_TICKET_TOOL = 'report_linear_ticket'
 

@@ -30,6 +30,9 @@ import type { ChatMessage } from '../../shared/chat-entry.js'
 import { progressDayFile } from '../../shared/progress-log.js'
 import type { PageEvent } from '../../shared/web-api.js'
 
+/** An engine stub that says no closing words and no turn end. */
+const quiet = { closingTurn: () => null, turnEndedAt: () => undefined }
+
 const thread = 'web-00000000-0000-4000-8000-000000000001'
 const stops: (() => void)[] = []
 afterEach(() => { for (const stop of stops.splice(0)) stop() })
@@ -113,7 +116,7 @@ test('a chat merges its sessions: each message once, oldest first, with later ed
     first: { messages: [said('2', 2), said('3', 3)], edits: [], deletes: [] },
     second: { messages: [said('2', 2, 'repeated'), said('1', 1)], edits: [{ id: '2', text: 'fixed' }], deletes: ['3'] },
   }
-  const chat = chatOf(thread, [record('first'), record('second')], () => ({ chat: (r: { claudeSessionId?: string }) => chats[r.claudeSessionId!]! }))
+  const chat = chatOf(thread, [record('first'), record('second')], () => ({ ...quiet, chat: (r: { claudeSessionId?: string }) => chats[r.claudeSessionId!]! }))
   expect(chat.messages.map(x => [x.id, x.text, x.edited])).toEqual([['1', '1', undefined], ['2', 'fixed', true]])
 })
 
@@ -190,28 +193,28 @@ test('main answers in more than one chat, and each chat shows only its own', () 
 
 
 test('a chat says which history it cannot show, and how its sessions ended', () => {
-  const chat = chatOf(thread, [{ ...record('acorn'), endedAt: at(2), endedAs: 'handed off' }, record('new'), record('birch', 'codex'), { ...record('main'), visitor: true }], engine => engine === 'codex' ? {} : { chat: () => null })
+  const chat = chatOf(thread, [{ ...record('acorn'), endedAt: at(2), endedAs: 'handed off' }, record('new'), record('birch', 'codex'), { ...record('main'), visitor: true }], engine => engine === 'codex' ? quiet : { ...quiet, chat: () => null })
   expect(chat.notices.map(n => n.text)).toEqual(['the history of acorn is gone', 'acorn handed off', "the history of birch can't be shown: hydra can't read codex chats"])
   // Guards: an ended session whose log was read called gone.
-  const read = chatOf(thread, [{ ...record('acorn'), endedAt: at(2), endedAs: 'handed off' }, record('new')], () => ({ chat: () => ({ messages: [], edits: [], deletes: [] }) }))
+  const read = chatOf(thread, [{ ...record('acorn'), endedAt: at(2), endedAs: 'handed off' }, record('new')], () => ({ ...quiet, chat: () => ({ messages: [], edits: [], deletes: [] }) }))
   expect(read.notices.map(n => n.text)).toEqual(['acorn handed off'])
   // Guards: "killed by hydra" shown to a person, or a session that was only restarted said to have ended.
   const hydras = { ...record('acorn'), endedAt: at(2), endedAs: 'killed by hydra' as const }
-  const ends = (...after: Parameters<typeof chatOf>[1][number][]) => chatOf(thread, [hydras, ...after], () => ({ chat: () => ({ messages: [], edits: [], deletes: [] }) })).notices.map(n => n.text)
+  const ends = (...after: Parameters<typeof chatOf>[1][number][]) => chatOf(thread, [hydras, ...after], () => ({ ...quiet, chat: () => ({ messages: [], edits: [], deletes: [] }) })).notices.map(n => n.text)
   expect(ends({ ...record('acorn'), sessionId: 'again', startedAt: at(2) })).toEqual(['acorn restarted'])
   expect(ends({ ...record('acorn'), sessionId: 'days later', startedAt: at(2) + 86_400_000 })).toEqual(['hydra ended acorn'])
   expect(ends()).toEqual(['hydra ended acorn'])
   // A new launch that never connected, and was recorded as a crash.
   expect(ends({ ...record('acorn'), sessionId: 'dud', startedAt: at(2), endedAt: at(2) + 1000, endedAs: 'died from crash' as const })[0]).toBe('hydra ended acorn')
   // Guards: an interrupted or unanswered turn left saying it works, because only its engine knows it ended.
-  const ended = chatOf(thread, [record('a', 'codex')], () => ({ chat: () => null, turnEndedAt: () => at(5) }))
+  const ended = chatOf(thread, [record('a', 'codex')], () => ({ ...quiet, chat: () => null, turnEndedAt: () => at(5) }))
   expect(ended.stopped).toEqual({ at: new Date(at(5)).toISOString() })
   // Guards: main's chat asked about a terminal session named `main`, which does not exist.
   let asked = ''
-  chatOf(thread, [{ ...record('main'), main: true }], () => ({ chat: () => null, turnEndedAt: s => { asked = s.tmuxName; return undefined } }))
+  chatOf(thread, [{ ...record('main'), main: true }], () => ({ ...quiet, chat: () => null, turnEndedAt: s => { asked = s.tmuxName; return undefined } }))
   expect(asked).toBe(mainTmux())
   // Guards: a resumed session never asked, its conversation already read under the record that ended.
-  const resumed = chatOf(thread, [{ ...record('a'), claudeSessionId: 'c', endedAt: at(1), endedAs: 'handed off' }, { ...record('b'), claudeSessionId: 'c' }], () => ({ chat: () => ({ messages: [], edits: [], deletes: [], stopped: { at: new Date(at(3)).toISOString(), error: { words: 'x' } } }), turnEndedAt: () => at(5) }))
+  const resumed = chatOf(thread, [{ ...record('a'), claudeSessionId: 'c', endedAt: at(1), endedAs: 'handed off' }, { ...record('b'), claudeSessionId: 'c' }], () => ({ ...quiet, chat: () => ({ messages: [], edits: [], deletes: [], stopped: { at: new Date(at(3)).toISOString(), error: { words: 'x' } } }), turnEndedAt: () => at(5) }))
   expect(resumed.stopped).toEqual({ at: new Date(at(5)).toISOString(), error: { words: 'x' }, errorAt: new Date(at(3)).toISOString() })
 })
 
@@ -283,7 +286,7 @@ test('a sent message is in the chat before any log holds it', async () => {
   expect(chat.messages.map(m => [m.text, m.key])).toEqual([['waiting for a session', 'k']])
   // Once a log holds it, the kept copy goes.
   const pending = new Map([['1', said('1', 1)], ['2', said('2', 2)]])
-  const logged = () => ({ chat: () => ({ messages: [said('1', 1)], edits: [], deletes: [] }) })
+  const logged = () => ({ ...quiet, chat: () => ({ messages: [said('1', 1)], edits: [], deletes: [] }) })
   expect(chatOf(thread, [record('a')], logged, undefined, pending).messages.map(m => m.id)).toEqual(['1', '2'])
   expect([...pending.keys()]).toEqual(['2'])
 })
@@ -301,10 +304,10 @@ test('a session replying in another chat is named, live and in that chat\'s hist
     expect(replyAuthor('visitor-1', mine, undefined)).toEqual({ author: { who: 'session' } })
     expect(sessionsOf(theirs).at(-1)).toMatchObject({ sessionId: 'visitor-1', claudeSessionId: 'visitor-conversation', visitor: true })
     expect(sessionsOf(mine).filter(r => r.visitor).map(r => r.sessionId)).toEqual(['main'])
-    const chat = chatOf(theirs, sessionsOf(theirs).slice(-1), () => ({ chat: () => ({ messages: [said('9', 1)], edits: [], deletes: [] }) }))
+    const chat = chatOf(theirs, sessionsOf(theirs).slice(-1), () => ({ ...quiet, chat: () => ({ messages: [said('9', 1)], edits: [], deletes: [] }) }))
     expect(chat.messages[0]!.from).toEqual({ who: 'other', name: 'birch' })
     // An id the thread's own session already holds stays its own.
-    const forked = chatOf(theirs, [record('own'), { ...record('birch'), visitor: true }], () => ({ chat: () => ({ messages: [said('9', 1)], edits: [], deletes: [] }) }))
+    const forked = chatOf(theirs, [record('own'), { ...record('birch'), visitor: true }], () => ({ ...quiet, chat: () => ({ messages: [said('9', 1)], edits: [], deletes: [] }) }))
     expect(forked.messages[0]!.from).toEqual({ who: 'session' })
   } finally {
     Object.assign(gateway, { page: undefined })
@@ -314,7 +317,7 @@ test('a session replying in another chat is named, live and in that chat\'s hist
 
 test('nobody rewrites the operator\'s words, live or in history', async () => {
   const mine = { ...said('1', 1), from: { who: 'operator' as const } }
-  const chat = chatOf(thread, [record('a')], () => ({ chat: () => ({ messages: [mine, said('2', 2)], edits: [{ id: '1', text: 'forged' }], deletes: ['1'] }) }))
+  const chat = chatOf(thread, [record('a')], () => ({ ...quiet, chat: () => ({ messages: [mine, said('2', 2)], edits: [{ id: '1', text: 'forged' }], deletes: ['1'] }) }))
   expect(chat.messages.map(m => m.text)).toEqual(['1', '2'])
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
   web.onMessage(async () => {})
@@ -346,7 +349,7 @@ test('a chat is told to read again when its session ends a turn', () => {
 })
 
 test('a left conversation whose log is gone is said, though the session still runs', () => {
-  const chat = chatOf(thread, [{ ...record('acorn'), past: true }, record('acorn')], () => ({ chat: () => null }))
+  const chat = chatOf(thread, [{ ...record('acorn'), past: true }, record('acorn')], () => ({ ...quiet, chat: () => null }))
   expect(chat.notices.map(n => n.text)).toEqual(['part of the history of acorn is gone'])
 })
 
@@ -629,7 +632,7 @@ test('a start with a file puts it in the first prompt and under the topic, once 
 // Guards: a resumed session's model never asked about, its conversation read under the record that ended.
 test('a resumed session is asked which model it runs, with the one it was launched with', () => {
   const asked: (string | undefined)[] = []
-  const chat = chatOf(thread, [{ ...record('a'), claudeSessionId: 'c', endedAt: at(1) }, { ...record('b'), claudeSessionId: 'c', model: 'm' }], () => ({ chat: () => null, otherModel: r => { asked.push(r.model); return { asked: 'm', running: 'n' } } }))
+  const chat = chatOf(thread, [{ ...record('a'), claudeSessionId: 'c', endedAt: at(1) }, { ...record('b'), claudeSessionId: 'c', model: 'm' }], () => ({ ...quiet, chat: () => null, otherModel: r => { asked.push(r.model); return { asked: 'm', running: 'n' } } }))
   expect([asked, chat.otherModel]).toEqual([['m'], { asked: 'm', running: 'n' }])
 })
 

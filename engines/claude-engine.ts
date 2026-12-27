@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import type { SessionInfo, SessionMetadata } from '../sessions/registry.js'
 import { CLAUDE_LOGIN, detectBlockingState as detectBlockingStateFn } from './claude-blocking.js'
-import type { BlockingState, LoginFallback, SessionChat } from './engine-adapter.js'
+import type { BlockingState, LoginFallback, SessionChat, LogRecord } from './engine-adapter.js'
 import { notKnownDead, type SessionLiveness } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
 import type {
@@ -23,7 +23,7 @@ import { tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
 import { claudeConfigDir, contextWindowOf, isKnownModel } from '../shared/constants.js'
 import { claudeSignIn, describeSignIn, fallbackToken, noteLoginLapsed, signInSteps as signInStepsFor } from '../infra/claude-signin.js'
 import { projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor, transcriptsModifiedSince, bytesOf } from '../infra/usage.js'
-import { answeredSince, claudeTurnOutcome, readLastTurnWasTimer, readLoginFailedTurn, readPendingWakeup, type LoginFailedTurn } from './claude-transcript.js'
+import { answeredSince, claudeTurnOutcome, readLoginFailedTurn, readPendingWakeup, type LoginFailedTurn } from './claude-transcript.js'
 import { readClaudeStatus } from './claude-status.js'
 import { readChat } from './claude-chat.js'
 import { defaultTurnSources } from './codex-observation.js'
@@ -635,9 +635,8 @@ export class ClaudeEngine implements EngineAdapter {
     return readClaudeStatus(info.tmuxName)?.sessionId
   }
 
-  lastTurnWasTimer(info: ClaudeSubject): boolean | 'unknown' {
-    const path = this.transcriptOf(info)
-    return path ? readLastTurnWasTimer(path, readTail) : 'unknown'
+  closingTurn(record: LogRecord, chatId: string) {
+    return this.chat(record, chatId)?.closing ?? null
   }
 
   loginFailedTurn(info: ClaudeSubject): LoginFailedTurn | null {

@@ -33,6 +33,7 @@ export class WebGateway implements ChatGateway {
   readonly canThreadInDM = true
   readonly dmThreadsAreExclusive = true
   readonly postsReactions = gatewayProfile('web').postsReactions
+  readonly closingStatus = gatewayProfile('web').closingStatus
   readonly maxMessageLength = 100_000
   readonly maxAttachments = MAX_FILES
   /** What the daemon registered, for the web app to call. */

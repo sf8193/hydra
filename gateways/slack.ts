@@ -125,6 +125,7 @@ const NEW_MESSAGE_SUBTYPES: Array<string | undefined> = [undefined, 'bot_message
 
 export class SlackGateway implements ChatGateway {
   readonly platform = 'slack' as const
+  readonly closingStatus = gatewayProfile('slack').closingStatus
   readonly canThreadInDM = true
   readonly dmThreadsAreExclusive = true
   readonly postsReactions = gatewayProfile('slack').postsReactions // a bot's reaction pushes a notification; reactions people post are heard regardless

@@ -20,7 +20,7 @@ import { SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR } from '../infra/config.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
 import { removeTokenFiles, removeSpawnPrompt, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
 import { tmuxWindowActivity } from '../infra/tmux.js'
-import { ompContextTokens, ompSessionDir, ompTurn } from './omp-session.js'
+import { ompClosingTurn, ompContextTokens, ompSessionDir, ompTurn, ompTurnEndedAt } from './omp-session.js'
 import { contextWindowOf, ompProvider } from '../shared/constants.js'
 import { withRaisedFdLimit } from '../shared/spawn-env.js'
 
@@ -97,6 +97,9 @@ export class OmpEngine implements EngineAdapter {
       get activityAt() { try { return tmuxWindowActivity(info.tmuxName) } catch { return null } },
     }
   }
+
+  closingTurn(record: Pick<SessionInfo, 'sessionId'>, chatId: string) { return ompClosingTurn(record.sessionId, chatId) }
+  turnEndedAt(info: Pick<SessionInfo, 'sessionId'>): number | undefined { return ompTurnEndedAt(info.sessionId) }
 
   // Context tokens of the last request over the window hydra recorded at launch (as for Claude).
   usage(info: SessionInfo): ContextUsage | null {

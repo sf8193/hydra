@@ -4,6 +4,8 @@
 import { MAX_FILES, NEW_CHAT, previewAt } from '../shared/web-files.js'
 import { runPosts } from './protocol/run-posts.js'
 import type { PageLink } from '../gateways/gateway.js'
+import { latestStatusEnabled } from '../infra/hydra-config.js'
+import { shownClosing } from './latest-status.js'
 import { gateway, DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
 import { heardIn } from '../sessions/access.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
@@ -108,7 +110,7 @@ export const liveDeps = {
   decisions: (chat: (thread: string) => ChatResponse) => decisionsOf(thread => chat(thread).messages),
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
   chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => {
-    const read = withRunPosts(chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending), runPosts(thread))
+    const read = withRunPosts(chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending, (read, r) => shownClosing(thread, r.sessionId, r.visitor, read), latestStatusEnabled()), runPosts(thread))
     const record = threadRegistry.get(thread), from = record?.forkedFrom, name = record?.sessionHistory[0]?.originFrom
     const origin = from && name ? [{ id: 'forked', at: new Date(0).toISOString(), text: `Forked from ${name}`, fork: { ...from, name } }] : []
     return { ...read, notices: [...origin, ...read.notices, ...cardLines(thread)], ...(chatState(thread) === 'ended' && { ended: true as const }) }

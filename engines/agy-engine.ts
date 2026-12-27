@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, rmSync, statSync } from 'fs'
 import { join } from 'path'
 import type { SessionInfo } from '../sessions/registry.js'
 import type {
-  EngineAdapter, LaunchInput, LaunchResult, DeliveryResult, Notification, StopResult,
+  EngineAdapter, LogRecord, LaunchInput, LaunchResult, DeliveryResult, Notification, StopResult,
   ContextUsage, RecoveryPlan, RecoverySource, Turn,
 } from './engine-adapter.js'
 import { withoutIntents } from './engine-adapter.js'
@@ -68,6 +68,10 @@ export class AgyEngine implements EngineAdapter {
   chat(record: Parameters<NonNullable<EngineAdapter['chat']>>[0], chatId: string) {
     const state = agyState(record.sessionId)
     return state ? readAgyChat(state.transcriptPath, state.conversationId, chatId) : null
+  }
+
+  closingTurn(record: LogRecord, chatId: string) {
+    return this.chat(record, chatId)?.closing ?? null
   }
 
   logBytes(record: { sessionId: string }): number | undefined {

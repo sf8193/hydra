@@ -87,7 +87,7 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
   const allowThreadDestroy = bool(threadsTable, 'allow_destroy', 'threads') ?? false
   // `session_notes`: what a thread shows of the sends between sessions (shared/rolling-notes.ts). Absent: "lines".
   const sessionNotes = oneOf(threadsTable, 'session_notes', 'threads', SESSION_NOTES)
-  // `latest_status`: a turn's unposted text shown in its thread (app/latest-status.ts). Absent: off.
+  // `latest_status`: a turn's unposted closing words are shown (shared/closing-turn.ts). Absent: off.
   const latestStatusOn = bool(threadsTable, 'latest_status', 'threads') === true
   // [decisions]: `enabled` turns on the decision cards (docs/decisions.md). Absent or false: nothing of them is offered, drawn, swept or written.
   const decisionsTable = table(doc.decisions, 'decisions') ?? {}

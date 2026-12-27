@@ -215,9 +215,6 @@ export type ToolArgsMap = {
     /** Observer payload: malformed entries are dropped by parseRateLimits, never rejected. */
     rate_limits?: unknown
   }
-  report_unposted: {
-    text: string
-  }
   report_legibility_gate: {
     tool: string
     audience: string
@@ -457,9 +454,6 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
   },
   report_usage: {
     rate_limits: 'unknown',
-  },
-  report_unposted: {
-    text: { kind: 'string', required: true },
   },
   report_legibility_gate: {
     tool: { kind: 'string', required: true },

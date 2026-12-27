@@ -4,6 +4,8 @@ import { utcClock, type GatewayProfile } from './profile.js'
 export const slack: GatewayProfile = {
   label: 'Slack', channelNames: true, perAppDms: true, previewsWrappedLinks: true,
   postsReactions: false,
+  // Slack has no silent post: every new message in a thread notifies its followers, an edit notifies nobody.
+  closingStatus: 'edit',
   reactionsInThreads: false,
   maxButtonLabel: 75, // a button's plain_text limit
   isDmId: id => id.startsWith('D'),

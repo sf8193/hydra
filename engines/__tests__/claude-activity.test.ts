@@ -111,14 +111,14 @@ describe('claude activity', () => {
   it('keeps the longer of two copies of a stretch', () => {
     const record = { tmuxName: 's', engine: 'claude' as const, startedAt: 0, endedAt: 5 }
     const short = [said(0), bash(1, 'a', 'x', 'Ran a')], long = [...short, bash(2, 'b', 'y', 'Ran b')]
-    const chat = chatOf('9', [{ ...record, sessionId: 'p', claudeSessionId: 'p' }, { ...record, sessionId: 'f', claudeSessionId: 'f' }], () => ({ chat: r => chatFrom(r.claudeSessionId === 'p' ? short : long, '9') }))
+    const chat = chatOf('9', [{ ...record, sessionId: 'p', claudeSessionId: 'p' }, { ...record, sessionId: 'f', claudeSessionId: 'f' }], () => ({ closingTurn: () => null, turnEndedAt: () => undefined, chat: r => chatFrom(r.claudeSessionId === 'p' ? short : long, '9') }))
     expect(chat.activity.map(a => a.did)).toEqual([['Ran a', 'Ran b']])
   })
 
   // Guards: a crashed or left conversation shown as still working for good, or a visitor's work read as the session's.
   it('lets only a conversation a session is in now be running, and leaves visitors\' work out', () => {
     const record = { sessionId: 's', tmuxName: 's', engine: 'claude' as const, claudeSessionId: 'c', startedAt: 0 }
-    const engine = () => ({ chat: () => chatFrom([said(0), bash(1, 'a', 'x', 'Ran a')], '9') })
+    const engine = () => ({ closingTurn: () => null, turnEndedAt: () => undefined, chat: () => chatFrom([said(0), bash(1, 'a', 'x', 'Ran a')], '9') })
     const running = (over: object) => chatOf('9', [{ ...record, ...over }], engine).activity.map(a => a.running)
     expect([running({}), running({ endedAt: 5 }), running({ past: true }), running({ visitor: true })]).toEqual([[true], [undefined], [undefined], []])
   })
