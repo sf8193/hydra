@@ -322,7 +322,8 @@ function boardSession(r: SessionRow, shown: ReadonlySet<string>, listed: Readonl
     status: { state: r.status, actionable: r.actionable, url: r.oauthUrl ?? r.url },
     ...(p || overview ? {
       progress: {
-        prs: [...r.watches.map(w => w.prUrl), ...r.artifacts],
+        // Newest artifacts first, as `links` has them.
+        prs: [...r.watches.map(w => w.prUrl), ...r.artifacts.toReversed()],
         // The PRs a folded session watches are the row's too: no item holding one leaves it in this line, since that session has no row.
         ci: [...new Map([...r.watches, ...kids.flatMap(k => k.watches)].map(w => [w.prUrl, w] as const)).values()].slice(0, CI_WATCHES_MAX).map(w => ({ url: w.prUrl, number: w.prNumber, check: w.lastCheckStatus })),
         ...(p && r.status === 'working' && r.lastActive - p.at > PROGRESS_STALE_MS ? { stale: ago(p.at, r.now) } : {}),

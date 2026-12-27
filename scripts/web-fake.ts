@@ -25,7 +25,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   // Nested as the server sends it: a child is in its parent's `children`.
   const sessions = [
     session('lead', '🦁', 'Ship the relaunch fixes', 'working', { children: [
-      session('otter', '🦦', 'Fix the flaky relaunch test', 'needs_you', { ...need('Merge PR 212?'), links: [{ kind: 'watch', url: relaunch, label: 'Fix the relaunch test', check: 'success' }], children: [session('maple', '🍁', 'Write the upgrade notes', 'idle')] }),
+      session('otter', '🦦', 'Fix the flaky relaunch test', 'needs_you', { ...need('Merge PR 212?'), links: [{ kind: 'watch', url: relaunch, label: 'Fix the relaunch test', title: 'Fix the relaunch test', check: 'success' }], children: [session('maple', '🍁', 'Write the upgrade notes', 'idle')] }),
       session('sparrow', '🐦', 'Audit the login flow', 'login_required', { status: { state: 'login_required', actionable: true, url: '' } }),
     ] }),
     session('pixel', '🟪', 'Group the board by holder', 'working', { progress: { prs: [], ci: [], inFlight: 'Writing the tests for the grouped view', inFlightSeen: Date.now() - 12 * 60_000, self: { key: 'x', move: 'Ask for a review', holder: 'me', seen: 0 } } }),

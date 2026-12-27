@@ -318,8 +318,11 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       const lines = [...item.querySelectorAll('.g')].map(g => box(g).left)
       return [lines.length > 0, lines.every(x => [...peek.querySelectorAll('p,dt,dd,input,button')].every(e => x < box(e).left)),
         Math.abs(box(peek.querySelector('.pk')).left - box(item.querySelector('.nm .em')).left) <= 2,
-        [...document.querySelectorAll('.tog button')].every(b => box(b).width >= 44 && box(b).height >= 44)]
-    })()`)).toEqual([true, true, true, true])
+        [...document.querySelectorAll('.tog button')].every(b => box(b).width >= 44 && box(b).height >= 44),
+        // Guards: the PR list squeezed into the 44 px column of its own label, or naming a PR by its number alone.
+        box(peek.querySelector('dd')).width > 200 && box(peek.querySelector('dd')).right <= innerWidth,
+        peek.querySelector('dd a').textContent]
+    })()`)).toEqual([true, true, true, true, true, 'Fix the relaunch test'])
     await js(`document.querySelector('.lead .toturn').click()`)
     await until(`document.querySelector('.turn h1')?.textContent === '${badge} need you'`)
     const seen: string[] = []

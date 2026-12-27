@@ -117,7 +117,10 @@ export function mergeArtifacts(
 /** One artifact URL as a board link: a PR by its title (or repo#N), an Arti doc by its slug, a Claude artifact, else its host. */
 export function artifactLink(link: string): BoardLink {
   const pr = link.match(/github\.com\/[^/]+\/([^/]+)\/pull\/(\d+)/)
-  if (pr) return { kind: 'artifact', url: link, label: prTitleCache.get(link) || `${pr[1]}#${pr[2]}` }
+  if (pr) {
+    const title = prTitleCache.get(link)
+    return { kind: 'artifact', url: link, label: title || `${pr[1]}#${pr[2]}`, ...(title && { title }) }
+  }
   const arti = link.match(/arti\.(?:internal\.)?angellist\.com\/s\/([^/\s]+)/)
   if (arti) return { kind: 'artifact', url: link, label: `Arti: ${arti[1]}` }
   if (/claude\.ai\/public\/artifacts/.test(link)) return { kind: 'artifact', url: link, label: 'Claude artifact' }
@@ -156,7 +159,7 @@ export function contextLink(link: string): BoardLink {
 export type WatchLine = { prUrl: string; title?: string; prNumber: number; lastCheckStatus: CheckStatusType }
 
 /**
- * A session's three link sources as one list, in priority order (watches → artifacts → context links), deduped
+ * A session's three link sources as one list, in priority order (watches → artifacts, newest first → context links), deduped
  * across sources and capped at `max`. Dedup is by exact URL *and* by PR identity (owner/repo/#), so a PR that is
  * both watched and captured as an artifact shows once — as the watch (with its title + CI status).
  */
@@ -183,10 +186,11 @@ export function boardLinks(input: {
   for (const w of input.watches) {
     if (links.length >= max) break
     if (!claim(w.prUrl)) continue
-    links.push({ kind: 'watch', url: w.prUrl, label: w.title || `#${w.prNumber}`, check: w.lastCheckStatus })
+    links.push({ kind: 'watch', url: w.prUrl, label: w.title || `#${w.prNumber}`, ...(w.title && { title: w.title }), check: w.lastCheckStatus })
   }
 
-  for (const link of input.artifacts) {
+  // Stored oldest first: the cap keeps the newest.
+  for (const link of input.artifacts.toReversed()) {
     if (links.length >= max) break
     if (!claim(link)) continue
     links.push(artifactLink(link))

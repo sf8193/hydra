@@ -790,8 +790,8 @@ export type BoardProgress = {
 
 /** A watched PR (with its CI), a deliverable the session made, a link it was sent, or a Slack channel it was sent. */
 export type BoardLink =
-  | { kind: 'watch'; url: string; label: string; check: CheckStatusType }
-  | { kind: 'artifact' | 'context'; url: string; label: string }
+  | { kind: 'watch'; url: string; label: string; /** The PR's own title, when hydra knows it: `label` then. */ title?: string; check: CheckStatusType }
+  | { kind: 'artifact' | 'context'; url: string; label: string; /** As a watch's. */ title?: string }
   | { kind: 'channel'; channelId: string; name: string }
 
 /** A finished session: how long its last run lasted, when that is known. */
