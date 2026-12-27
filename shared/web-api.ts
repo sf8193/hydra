@@ -132,8 +132,13 @@ export type PanelResponse = {
   next?: { text: string; holder?: OverviewHolder }
 }
 /** GET /api/chats/:thread/screen: the terminal as it is now, ANSI colour codes included. 404 { error } with no running session, 503 { error } when its terminal cannot be read. */
-/** `session`: the one whose terminal this is. */
-export type ScreenResponse = { text: string; session: string }
+/**
+ * `session`: the one whose terminal this is: the chat's own, or with `?session=` that of one in `terminals`; 404 once it has ended.
+ * `terminals`: the chat's own session and its guests, such as a review's critic; absent with no guest, and from a hydra on an older build.
+ */
+export type ScreenResponse = { text: string; session: string; terminals?: TerminalRef[] }
+/** `blocked`: a dialog or a permission prompt holds it. */
+export type TerminalRef = { id: string; name: string; emoji: string; role: 'owner' | 'guest'; blocked?: true }
 /** POST /api/chats/:thread/keys: text typed as is, or one named key, into the session whose screen the page showed. 200 {} or 409 { error }. */
 export type KeyName = 'Up' | 'Down' | 'Left' | 'Right' | 'Enter' | 'Escape' | 'Tab' | 'Backspace'
 /** `times`: the named key pressed that many times at once, 1 to MAX_PRESSES (a held key). */

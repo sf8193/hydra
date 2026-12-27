@@ -285,7 +285,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     }
     const beside = /^GET \/api\/chats\/([^/]+)\/(panel|screen)$/.exec(route)
     if (beside) {
-      const read = beside[2] === 'panel' ? panelOf(beside[1]!) : await screenOf(beside[1]!)
+      const read = beside[2] === 'panel' ? panelOf(beside[1]!) : await screenOf(beside[1]!, url?.searchParams.get('session') ?? undefined)
       if (!read) return refuse(404, 'no running session')
       return 'unread' in read ? refuse(503, read.unread) : Response.json(read)
     }

@@ -4,18 +4,22 @@ import { isCompletePhase } from '../shared/phases.js'
 import { getWatchesBySession } from '../connectors/github/pr-watch.js'
 import { talksOf } from '../connectors/slack/talk.js'
 import { ticketsOf } from '../infra/linear-tickets.js'
-import { standingProgress } from '../infra/home-status.js'
+import { homeStatus, standingProgress } from '../infra/home-status.js'
 import { boardLinks, linearIssue } from '../infra/artifacts.js'
 import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
+import { emojiOf } from '../sessions/anchor-state.js'
 import { claudeEngine, resolveEngine } from '../sessions/engine-instances.js'
 import { mainAlive, mainCreatedAt, mainSubject, mainTmux } from '../sessions/main.js'
-import { threadRegistry, type SessionProgress } from '../sessions/registry.js'
-import { liveOccupant } from '../sessions/session-reachability.js'
+import { occupied, paneProbe } from '../sessions/occupancy.js'
+import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
+import { sessionLiveAsync } from '../sessions/session-activity.js'
+import { liveOccupant, occupancy } from '../sessions/session-reachability.js'
 import { type Host, type PaneTarget } from '../shared/host-protocol.js'
 import { CHECK_WORDS } from '../shared/board-links.js'
 import { parsePrUrl } from '../shared/pr-url.js'
-import type { PanelResponse, ScreenResponse } from '../shared/web-api.js'
+import { MAIN_EMOJI } from '../shared/web-fleet.js'
+import type { PanelResponse, ScreenResponse, TerminalRef } from '../shared/web-api.js'
 import { stepsOf } from './web-chat.js'
 import { atRest, planCount } from '../shared/plan.js'
 import { sessionsOf } from './web-sessions.js'
@@ -35,8 +39,24 @@ type Running = {
   facts(): { talks: ReturnType<typeof talksOf>; watcher: string; startedAt?: number; memory?: number; artifacts?: string[]; contextLinks?: string[]; progress?: SessionProgress }
 }
 
+/**
+ * A terminal of this chat: its own session's, or with `session` that one's, if it runs here: the chat's own, or a guest of it (a review's
+ * critic). Never another chat's.
+ */
+export function running(thread: string, session?: string): Running | undefined {
+  if (session === undefined) return ownerOf(thread)
+  const guest = guestsOf(thread).find(s => s.sessionId === session)
+  if (guest) return runningOf(guest, thread)
+  const owner = ownerOf(thread)
+  // Without main's start time its id is unknown, and the caller says so.
+  return owner && (owner.id === undefined || owner.id === session) ? owner : undefined
+}
+
+const guestsOf = (thread: string): SessionInfo[] =>
+  [...registry.values()].filter(s => s.sessionType === 'thread_guest' && s.threadId === thread && occupied(occupancy(s)))
+
 /** Main, which has no record, or the session the thread is bound to while anything of it runs: one starting or not connected included, when its terminal says why. */
-export function running(thread: string): Running | undefined {
+function ownerOf(thread: string): Running | undefined {
   if (thread === DEFAULT_SESSION_CHANNEL) {
     if (!mainAlive()) return undefined
     const created = mainCreatedAt()
@@ -48,7 +68,10 @@ export function running(thread: string): Running | undefined {
     }
   }
   const s = liveOccupant(thread)
-  if (!s) return undefined
+  return s && runningOf(s, thread)
+}
+
+function runningOf(s: SessionInfo, thread: string): Running {
   const engine = resolveEngine(s.engine)
   return {
     id: s.sessionId,
@@ -109,14 +132,34 @@ function keptFacts(thread: string): ReturnType<Running['facts']> | undefined {
   return meta && (meta.links || meta.plan) ? { talks: [], watcher: '', startedAt: meta.sessionHistory[0]?.startedAt ?? meta.createdAt } : undefined
 }
 
-/** The terminal as it is now; `unread` when a session runs and its pane cannot be read; undefined when nothing runs. */
-export async function screenOf(thread: string): Promise<ScreenResponse | { unread: string } | undefined> {
-  const at = running(thread)
+/** A dialog on its screen or a permission prompt holds it. Asked as connected: one held at a start-up dialog has no bridge yet. */
+async function held(tmuxName: string, s?: SessionInfo): Promise<boolean> {
+  const live = s ? (await sessionLiveAsync(s)).live : null
+  return homeStatus({ connected: true, live, working: false, stuck: paneProbe.stuckState(tmuxName)?.kind ?? null, waitsOnOperator: false }) !== 'idle'
+}
+
+/** The chat's terminals to choose between, its own session's first; nothing to choose with no guest. */
+async function terminalsOf(thread: string): Promise<TerminalRef[] | undefined> {
+  const guests = guestsOf(thread)
+  if (!guests.length) return undefined
+  const owner = ownerOf(thread)
+  const record = thread === DEFAULT_SESSION_CHANNEL ? undefined : liveOccupant(thread)
+  const one = async (id: string, name: string, emoji: string, role: TerminalRef['role'], tmux: string, s?: SessionInfo): Promise<TerminalRef> =>
+    ({ id, name, emoji, role, ...(await held(tmux, s) && { blocked: true }) })
+  return Promise.all([
+    ...(owner?.id === undefined ? [] : [one(owner.id, record?.tmuxName ?? 'main', record ? emojiOf(record) : MAIN_EMOJI, 'owner', owner.pane.tmuxName, record)]),
+    ...guests.map(s => one(s.sessionId, s.tmuxName, emojiOf(s), 'guest', s.tmuxName, s)),
+  ])
+}
+
+/** A terminal as it is now, the chat's own unless `session` names another of it; `unread` when its pane cannot be read; undefined when it does not run. */
+export async function screenOf(thread: string, session?: string): Promise<ScreenResponse | { unread: string } | undefined> {
+  const at = running(thread, session)
   if (!at) return undefined
   if (at.id === undefined) return { unread: NO_MAIN_TIME }
   try {
     // Not the engine's surface(): that one may start a terminal, and this is read once a second.
-    return { text: await at.host.screen(at.pane, { ansi: true }), session: at.id }
+    return { text: await at.host.screen(at.pane, { ansi: true }), session: at.id, terminals: await terminalsOf(thread) }
   } catch (err) {
     return { unread: `the terminal could not be read: ${err instanceof Error ? err.message : err}` }
   }
