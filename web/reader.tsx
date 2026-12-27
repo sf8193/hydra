@@ -89,8 +89,11 @@ export function useReader(hydra: Hydra) {
   const settle = () => {
     for (const [thread, e] of Object.entries(s.edits)) {
       const held = s.held.drafts[thread]
-      if (!held || held.text || e.base === held.rev) continue
-      if (!e.dirty) { if (e.text === held.was) edit(thread, { text: '', base: held.rev, dirty: false }) }
+      // An emptied box is itself on its way, and would be settled again at every answer.
+      if (!held || held.text || !e.text || e.base === held.rev) continue
+      // Hydra took these very words, though its answer never came, and they have been sent since.
+      if (e.dirty && e.text === held.was && held.ids.includes(e.id!)) edit(thread, writing() === thread ? { text: '', base: held.rev, dirty: false } : undefined)
+      else if (!e.dirty) { if (e.text === held.was) edit(thread, { text: '', base: held.rev, dirty: false }) }
       else if (writing() === thread && !document.hidden) {
         // Under a new id: hydra may have set these words aside already, and would ignore the same write again.
         edit(thread, { ...e, base: held.rev, id: random() })
@@ -118,8 +121,8 @@ export function useReader(hydra: Hydra) {
       if (now === sent) edit(thread, writing() === thread ? { text: sent.text, base: took ? rev : sent.base, dirty: false } : undefined)
       else if (now) {
         edit(thread, { ...now, base: took ? rev : now.base })
-        // Typed meanwhile: after a pause, as any typing. Emptied meanwhile: at once.
-        if (now.text) later(thread)
+        // Typed meanwhile: after a pause, as any typing. Emptied meanwhile, or the page hidden: at once.
+        if (now.text && !document.hidden) later(thread)
         else send(thread)
       }
     }, () => { s.sending.delete(thread) }))

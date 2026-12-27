@@ -133,6 +133,29 @@ describeBrowser('the page in a browser: two devices', (h) => {
     expect(await js(`[${box}.value, !!document.querySelector('.other')]`)).toEqual(['do X and Y', false])
   }, 40_000)
 
+  // Guards: an emptied box that keeps the cursor posting at every answer, and words hydra took with the answer lost coming back once sent.
+  test('a sent box writes once, and words sent elsewhere stay gone though their answer was lost', async () => {
+    const draft = async () => ((await (await fetch(`${h.fake.url}/api/reader`)).json()) as { drafts: Record<string, { text: string; rev: number }> }).drafts['web-otter']!
+    const writes = () => js(`performance.getEntriesByType('resource').filter(e => e.name.endsWith('/api/reader')).length`)
+    await make('forget')
+    await desk()
+    await write('hello')
+    await hydraHas('hello')
+    await h.press('Enter', 13)
+    await until(`${box}.value === '' && localStorage.getItem('hydra.reader').includes('"was":"hello"')`)
+    const before = await writes()
+    for (let i = 0; i < 20; i++) await Bun.sleep(25)
+    expect(await writes() - before).toBeLessThan(3)
+    await make('mute')
+    await write('do X')
+    await hydraHas('do X')
+    await elsewhere({ kind: 'draft', thread: 'web-otter', text: '', base: (await draft()).rev, by: 'elsewhere', id: 'x', was: 'do X' })
+    await until(`${box}.value === ''`)
+    await make('mute')
+    await leave()
+    expect((await draft()).text).toBe('')
+  }, 40_000)
+
   // Guards: words typed just before a phone is locked staying on it, and another device's news sending what is still being typed.
   test('sends what is typed when the page is hidden, and not before a pause for anything else', async () => {
     await make('forget')

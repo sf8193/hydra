@@ -27,7 +27,10 @@ test('a swap keeps hydra\'s own draft, and sent words stay gone after newer ones
   const two = run(draft('mac', 'old', 0), draft('phone', 'box', 0), draft('tab', 'typed on phone', NOW + 1))
   expect(at(apply(two, { kind: 'swap', thread: T, other: 'old', text: 'box' }, NOW + 9))[1]).toEqual(['typed on phone', 'box'])
   const sent = run(draft('mac', 'ship it', 0), draft('mac', '', NOW, 'ship it'), draft('mac', 'next', NOW + 1))
-  expect(at(apply(sent, draft('phone', 'ship it', 0), NOW + 9))).toEqual(['next', []])
+  expect(at(apply(sent, draft('phone', 'ship it', 0), NOW + 9))).toEqual(['next', ['ship it']])
+  // A send whose words go beyond what hydra took, the last answer lost, leaves nothing behind.
+  const part = run(draft('mac', 'hel', 0))
+  expect(at(apply(part, draft('mac-reloaded', '', 0, 'hello'), NOW + 9))).toEqual(['', []])
 })
 
 // Guards: a write on its way while another text was swapped in, replacing it unkept; and a page's words offered again and again until

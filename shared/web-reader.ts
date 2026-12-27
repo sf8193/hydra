@@ -50,12 +50,13 @@ const kept = (others: readonly string[], add: string, without = add): string[] =
 function written(draft: Draft | undefined, w: Extract<ReaderWrite, { kind: 'draft' }>, now: number): Draft | undefined {
   if (draft?.ids.includes(w.id)) return draft
   const rev = Math.max(now, (draft?.rev ?? 0) + 1), others = draft?.others ?? [], ids = [...draft?.ids ?? [], w.id].slice(-IDS_KEPT)
-  const taken: Draft = { text: w.text, rev, by: w.by, others: kept(others, '', w.text), offered: draft?.offered, ids, was: w.text ? draft?.was : w.was ?? draft?.text }
+  const taken: Draft = { text: w.text, rev, by: w.by, others: kept(others, '', w.text), ids, was: w.text ? draft?.was : w.was ?? draft?.text }
   if (!draft || w.base === draft.rev || w.by === draft.by) return taken
-  // The same words, or a late copy of ones already sent.
-  if (w.text === draft.text || w.text === draft.was) return draft
-  // Sent or cleared from an older draft than hydra's: the newer one stays, unless it is the very text that went.
-  if (!w.text) return w.was === draft.text ? taken : draft
+  if (w.text === draft.text) return draft
+  // Sent or cleared from an older draft than hydra's: the newer one stays, unless what went holds it from its start.
+  if (!w.text) return draft.text && w.was?.startsWith(draft.text) ? taken : draft
+  // A late copy of words already sent: never the draft again, but offered where another has taken their place, since it may be meant.
+  if (w.text === draft.was) return draft.text ? { ...draft, ids, others: kept(others, w.text) } : draft
   if (!draft.text) return { ...draft, ids, others: kept(others, w.text, draft.offered?.[w.by]), offered: { ...draft.offered, [w.by]: w.text } }
   return { ...taken, others: kept(others, draft.text, w.text) }
 }
