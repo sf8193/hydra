@@ -188,7 +188,7 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   const tapped = going.findLast(o => o.act!.kind === 'merge') ?? going.at(-1)
   // Not a guest's: no merge is drawn under it, so its links stay.
   const merges = q && live.board!.owns(q.id) ? live.data?.merges?.filter(m => m.thread === chatOf).map(m => m.url) : undefined
-  return <div class="turn" ref={box} onTouchStart={onTouchStart}>
+  return <div class="turn" ref={box} onTouchStart={e => { e.stopPropagation(); onTouchStart(e) }}>
     <header class="bar">
       <button class="back" aria-label="All sessions" onClick={home}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 3.5L5.5 9l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
       <div class="ttl"><h1>{place}{waiting?.length ? `${waiting.length} need${waiting.length === 1 ? 's' : ''} you` : 'All sessions'}</h1></div>

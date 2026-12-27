@@ -244,7 +244,11 @@ describeBrowser('the question screen in a browser', (h) => {
       await until(`${who} === 'pixel'`)
       expect(await js(`[!!document.querySelector('.undo .unsent'), document.querySelector('.turn').dataset.swiped ?? '', getComputedStyle(document.querySelector('.side')).visibility]`)).toEqual([false, '', 'hidden'])
       expect(h.fake.acts.length).toBe(before)
-      await swipe([10, 300], [250, 300])
+      // From the left bezel neither Triage nor the sessions list takes the gesture.
+      await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 10, y: 300 }] })
+      await cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 250, y: 300 }] })
+      expect(await js(`[document.querySelector('.deck').style.transform, getComputedStyle(document.querySelector('.side')).visibility, document.querySelector('.side').style.transform]`)).toEqual(['', 'hidden', ''])
+      await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
       await js(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`)
       expect(await js(`[${who}, getComputedStyle(document.querySelector('.side')).visibility, document.querySelector('.side').style.transform]`)).toEqual(['pixel', 'hidden', ''])
     } finally {

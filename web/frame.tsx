@@ -102,7 +102,7 @@ function Menu({ name, command, mute }: { name: string; command: (text: string) =
     return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', escape) }
   }, [state])
   const run = (text: string) => { setState('shut'); command(text) }
-  return <div class="more" ref={box}>
+  return <div class="more" ref={box} onTouchStart={e => { if (state !== 'shut') e.stopPropagation() }}>
     <button class="ico" aria-label="Session menu" aria-expanded={state !== 'shut'} onClick={() => setState(state === 'shut' ? 'open' : 'shut')}>
       <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 9h.01M9 9h.01M14 9h.01" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" /></svg>
     </button>

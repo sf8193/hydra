@@ -160,19 +160,28 @@ describeBrowser('the page in a browser: phone', (h) => {
     await cdp('Emulation.setTouchEmulationEnabled', { enabled: true })
     try {
       await swipe([120, 300], [140, 500], 'stay')
-      // Left bezel stays with iOS Back.
+      // Left bezel stays with iOS Back; right outside it opens the drawer.
       await swipe([10, 300], [250, 310], 'stay')
       await swipe([24, 300], [250, 310], 'stay')
-      // Leftward swipe when closed does not take the gesture.
-      await swipe([200, 300], [40, 300], 'stay')
+      // Leftward swipe when closed must not take the gesture even mid-drag.
+      const touches = (type: string, ...points: [number, number][]) => cdp('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
+      await touches('touchStart', [200, 300])
+      await touches('touchMove', [40, 300])
       expect(await js(`[${shown}, document.querySelector('.side').style.transform]`)).toEqual([false, ''])
-      // Rightward swipe anywhere past the bezel opens it.
+      await touches('touchEnd')
+      await settled('stay')
+      expect(await js(`[${shown}, document.querySelector('.side').style.transform]`)).toEqual([false, ''])
+      // Rightward swipe just past the bezel opens it.
+      await swipe([25, 300], [250, 310], 'open')
+      expect(await js(shown)).toBe(true)
+      await swipe([250, 300], [20, 310], 'closed')
+      expect(await js(shown)).toBe(false)
+      // Rightward swipe from the middle of chat also opens it.
       await swipe([120, 300], [320, 310], 'open')
       expect(await js(shown)).toBe(true)
       await swipe([250, 300], [20, 310], 'closed')
       expect(await js(shown)).toBe(false)
       // A second finger mid-swipe puts it back.
-      const touches = (type: string, ...points: [number, number][]) => cdp('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
       await touches('touchStart', [120, 300])
       await touches('touchMove', [240, 300])
       await touches('touchStart', [240, 300], [300, 400])
@@ -194,32 +203,64 @@ describeBrowser('the page in a browser: phone', (h) => {
       await until(`[...document.querySelectorAll('.side .row')].some(e => e.textContent.includes('wasp'))`)
       await click('.side .row', 'wasp')
       await until(`!(${shown})`)
-      // Something scrolled sideways keeps a rightward swipe; an un-scrolled wide block still opens the panel.
+      // Something scrolled sideways (auto or scroll) keeps a rightward swipe; un-scrolled or overflow-x:hidden still opens it.
       await js(`const tx = document.querySelector('.msgs'); const wide = document.createElement('div'); wide.id = 'wide'; wide.style.cssText = 'position:fixed;left:0;top:200px;width:240px;height:200px;overflow-x:auto;z-index:2'; wide.innerHTML = '<div style="width:900px;height:200px"></div>'; tx.append(wide); wide.scrollLeft = 300`)
       await swipe([100, 300], [320, 300], 'stay')
       expect(await js(shown)).toBe(false)
-      await js(`document.querySelector('#wide').scrollLeft = 0`)
+      await js(`(() => { const w = document.querySelector('#wide'); w.style.overflowX = 'scroll'; w.scrollLeft = 300 })()`)
+      await swipe([100, 300], [320, 300], 'stay')
+      expect(await js(shown)).toBe(false)
+      await js(`(() => { const w = document.querySelector('#wide'); w.style.overflowX = 'hidden'; w.scrollLeft = 300 })()`)
+      await swipe([100, 300], [320, 300], 'open')
+      expect(await js(shown)).toBe(true)
+      await swipe([250, 300], [20, 300], 'closed')
+      await js(`(() => { const w = document.querySelector('#wide'); w.style.overflowX = 'auto'; w.scrollLeft = 0 })()`)
       await swipe([100, 300], [320, 300], 'open')
       expect(await js(shown)).toBe(true)
       await swipe([250, 300], [20, 300], 'closed')
       await js(`document.querySelector('#wide').remove()`)
-      // A dialog, a zoom canvas, and selected text keep rightward swipes.
-      await js(`const dlg = document.createElement('dialog'); dlg.id = 'tmp-dlg'; dlg.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:30'; document.body.append(dlg); dlg.showModal()`)
+      // Real Finder dialog keeps rightward swipes when closed and leftward swipes when open.
+      const k = `dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', [/Mac/.test(navigator.platform) ? 'metaKey' : 'ctrlKey']: true }))`
+      await js(k)
+      await until(`document.querySelector('.finder').open`)
       await swipe([100, 300], [320, 300], 'stay')
       expect(await js(shown)).toBe(false)
-      await js(`document.querySelector('#tmp-dlg').close(); document.querySelector('#tmp-dlg').remove()`)
-      await js(`const zm = document.createElement('div'); zm.className = 'zoom'; zm.style.cssText = 'position:fixed;left:0;top:200px;width:300px;height:200px;z-index:2'; document.querySelector('.msgs').append(zm)`)
-      await swipe([100, 300], [320, 300], 'stay')
-      expect(await js(shown)).toBe(false)
-      await js(`document.querySelector('.zoom').remove()`)
+      await js(`document.querySelector('.finder').close()`)
+      await until(`!document.querySelector('.finder').open`)
+      await click('.menubtn')
+      await until(shown)
+      await js(k)
+      await until(`document.querySelector('.finder').open`)
+      await swipe([250, 300], [20, 300], 'stay')
+      expect(await js(shown)).toBe(true)
+      await js(`document.querySelector('.finder').close()`)
+      await until(`!document.querySelector('.finder').open`)
+      await swipe([250, 300], [20, 300], 'closed')
+      // Selected text, message box, input, and open session menu keep rightward swipes.
       await js(`const p = document.createElement('p'); p.id = 'sel'; p.textContent = 'selectable text here'; p.style.cssText = 'position:fixed;left:60px;top:260px;z-index:2'; document.querySelector('.msgs').append(p); const r = document.createRange(); r.selectNodeContents(p); const s = getSelection(); s.removeAllRanges(); s.addRange(r)`)
       await swipe([100, 270], [320, 270], 'stay')
       expect(await js(shown)).toBe(false)
       await js(`getSelection().removeAllRanges(); document.querySelector('#sel').remove()`)
-      // The message box keeps rightward swipes.
       const ta = await js(`(() => { const r = document.querySelector('.send textarea').getBoundingClientRect(); return [r.left + 40, r.top + r.height / 2] })()`)
       await swipe([ta[0], ta[1]], [ta[0] + 200, ta[1]], 'stay')
       expect(await js(shown)).toBe(false)
+      await js(`const inp = document.createElement('input'); inp.id = 'tmp-inp'; inp.style.cssText = 'position:fixed;left:40px;top:260px;width:240px;height:40px;z-index:2'; document.querySelector('.msgs').append(inp)`)
+      await swipe([100, 280], [320, 280], 'stay')
+      expect(await js(shown)).toBe(false)
+      await js(`document.querySelector('#tmp-inp').remove()`)
+      // Open session menu keeps rightward swipes.
+      await click('.more button')
+      await until(`!!document.querySelector('.more > div')`)
+      const menu = await js(`(() => { const r = document.querySelector('.more > div').getBoundingClientRect(); return [r.left + 30, r.top + 30] })()`)
+      await swipe([menu[0], menu[1]], [menu[0] + 180, menu[1]], 'stay')
+      expect(await js(shown)).toBe(false)
+      await press('Escape', 27)
+      // Pinch-zoomed page keeps rightward pans for itself.
+      await cdp('Emulation.setPageScaleFactor', { pageScaleFactor: 2 })
+      expect(await js(`visualViewport.scale`)).toBeGreaterThan(1.5)
+      await swipe([100, 300], [320, 300], 'stay')
+      expect(await js(shown)).toBe(false)
+      await cdp('Emulation.setPageScaleFactor', { pageScaleFactor: 1 })
       // A Home scrolled down stays there through a swipe open and shut.
       await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 300, deviceScaleFactor: 1, mobile: false })
       await js(`location.hash = '#/home'`)
@@ -232,6 +273,7 @@ describeBrowser('the page in a browser: phone', (h) => {
       await swipe([250, 150], [20, 150], 'closed')
       expect(await js(`[${shown}, scrollY]`)).toEqual([false, down])
     } finally {
+      await cdp('Emulation.setPageScaleFactor', { pageScaleFactor: 1 })
       await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
       await js(`sessionStorage.clear()`)
       await at(1100)
