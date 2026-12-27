@@ -156,7 +156,7 @@ export function contextLink(link: string): BoardLink {
 export type WatchLine = { prUrl: string; title?: string; prNumber: number; lastCheckStatus: CheckStatusType }
 
 /**
- * A session's three link sources as one list, in priority order (watches → artifacts → context links), deduped
+ * A session's three link sources as one list, in priority order (watches → artifacts, newest first → context links), deduped
  * across sources and capped at `max`. Dedup is by exact URL *and* by PR identity (owner/repo/#), so a PR that is
  * both watched and captured as an artifact shows once — as the watch (with its title + CI status).
  */
@@ -186,7 +186,8 @@ export function boardLinks(input: {
     links.push({ kind: 'watch', url: w.prUrl, label: w.title || `#${w.prNumber}`, check: w.lastCheckStatus })
   }
 
-  for (const link of input.artifacts) {
+  // Stored oldest first: the cap keeps the newest.
+  for (const link of input.artifacts.toReversed()) {
     if (links.length >= max) break
     if (!claim(link)) continue
     links.push(artifactLink(link))

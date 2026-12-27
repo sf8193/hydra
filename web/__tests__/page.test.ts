@@ -13,7 +13,7 @@ import { join } from 'path'
 import type { VNode } from 'preact'
 import type { BoardSession, HomeBoard, HomeStatus } from '../../shared/home-board.js'
 import { buildPage } from '../build.js'
-import { PrLinks } from '../links.js'
+import { PrLinks, prsOf } from '../links.js'
 import { chatRefs } from '../chatrefs.js'
 import { markdown } from '../markdown.js'
 import { newestOf, previewsIn } from '../preview.js'
@@ -36,6 +36,11 @@ const elements = (node: unknown): string[] => {
   expect(props.dangerouslySetInnerHTML).toBeUndefined()
   return [props.href ? `${String(type)} ${props.href}` : String(type), ...elements(props.children)]
 }
+/** Every word drawn, in order. */
+const textOf = (node: unknown): string => Array.isArray(node) ? node.map(textOf).join('')
+  : node && typeof node === 'object' ? textOf((node as VNode<{ children?: unknown }>).props.children)
+  : typeof node === 'string' || typeof node === 'number' ? String(node) : ''
+
 const msg = (id: string, at: string, text = id) => ({ id, at, from: { who: 'session' as const }, text, files: [] })
 
 describe('page', () => {
@@ -49,6 +54,21 @@ describe('page', () => {
   it('links only a session\'s own pull requests, on the web', () => {
     const links = ['javascript:alert(1)//pull/1', 'https://x.test/a/pull/2'].map(url => ({ kind: 'watch', url })).concat({ kind: 'context', url: 'https://x.test/a/pull/100' })
     expect(elements(PrLinks({ s: { links } as unknown as BoardSession })).filter(e => e.startsWith('a '))).toEqual(['a https://x.test/a/pull/2'])
+  })
+
+  // Guards: a fold-out of bare numbers, the oldest of them, a PR listed twice, or a long list with no word that there is more.
+  it('lists a session\'s PRs by title, watched then newest, three of them', () => {
+    const at = (n: number) => `https://github.com/o/hydra/pull/${n}`
+    const s = { links: [
+      { kind: 'watch', url: `${at(1)}/files`, label: 'Watched one', check: 'success' },
+      { kind: 'artifact', url: at(5), label: 'Newest one' },
+      { kind: 'artifact', url: at(4), label: 'hydra#4' },
+    ], progress: { prs: [at(1), at(2), at(3), at(4), at(5)] } } as unknown as BoardSession
+    expect(prsOf(s).map(p => [p.number, p.title, p.repo, p.check])).toEqual([
+      ['1', 'Watched one', 'hydra', 'success'], ['5', 'Newest one', 'hydra', undefined], ['4', undefined, 'hydra', undefined], ['3', undefined, 'hydra', undefined], ['2', undefined, 'hydra', undefined],
+    ])
+    expect(textOf(PrLinks({ s }))).toBe('PRWatched one (hydra #1) · checks passedNewest one (hydra #5)hydra #4+2 more')
+    expect(PrLinks({ s, but: prsOf(s).map(p => p.url) })).toBeNull()
   })
 
   // Guards: one pasted message freezing the box a reader types in.

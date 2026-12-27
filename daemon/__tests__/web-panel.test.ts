@@ -48,7 +48,8 @@ test('the panel lists every link with an address, and a state only where hydra h
   expect(panel.startedAt).toBe(5)
   expect(panel.links).toHaveLength(6)
   expect(panel.links[0]).toEqual({ title: 'Fix it', url: artifacts[0]!, repo: 'repo', state: 'checks passed' })
-  expect(panel.links[1]).toEqual({ title: 'repo#2', url: artifacts[1]!, repo: 'repo' })
+  // The newest artifact first.
+  expect(panel.links[1]).toEqual({ title: 'repo#6', url: artifacts[5]!, repo: 'repo' })
 })
 
 // Guards: the page said a session had ended when only its terminal could not be read; an ended one showed a screen.
