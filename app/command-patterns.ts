@@ -2,7 +2,7 @@ import { resolveAnyEngineAlias, engineAliasPattern, resolveEngineAlias, MODEL_AL
 import { ENGINES, type EngineName } from '../shared/engines/index.js'
 
 // Global command prefixes — gated on the operator (operatorIds). Thread-scoped
-// commands (fork, watch, build, respawn, resume) are excluded: those are
+// commands (fork, watch, respawn, resume) are excluded: those are
 // gated on session ownership, not on the operator, so other users
 // can never trigger them.
 export const COMMAND_PREFIXES = [
@@ -86,18 +86,17 @@ export const KILL_REVIEW_RE = /^(?:kill review|kill review_v2)\s*$/i
  * end (`review`, `review 3`, `review +op: x`, `review opus: x`).
  */
 export function isProtocolProse(content: string): boolean {
-  return /^\/?(?:review|build|delegate|spike)/i.test(content)
-    && !/^\/?(?:review|build|delegate!?|spike)(?:_v2)?(?:\s+(?:\d+|\+[\w-]+!?|[^\s:+]+(?=:)))*\s*(?::|$)/i.test(content)
+  return /^\/?(?:review|spike)/i.test(content)
+    && !/^\/?(?:review|spike)(?:_v2)?(?:\s+(?:\d+|\+[\w-]+!?|[^\s:+]+(?=:)))*\s*(?::|$)/i.test(content)
 }
 export const USAGE_RE = /^(?:\/usage|usage)\s*$/i
 export const FORK_RE = /^(?:fork|\/fork)(?::\s*([\s\S]+))?$/i
 export const FORKS_RE = /^(?:forks|\/forks)\s*$/i
 // A model alias never starts with `+`: `review +op: topic` is a modifier, then the topic.
 export const REVIEW_RE = /^(?:\/review_v2|review_v2|\/review|review)\s*(?:([^\s+]\S*?):\s+)?(\d+)?\s*(?:([^\s+]\S*?):\s+)?([\s\S]+)?$/i
-export const BUILD_RE = /^(?:\/build_v2|build_v2|\/build|build)\s*(?:(\S+?):\s+)?(\d+)?\s*(?:(\S+?):\s+)?([\s\S]+)?$/i
 
 /** A model the sender put in the topic instead of before the colon, so the command would run the default model with the alias as part of the topic. Returns the hint to send, or undefined for a topic that merely starts with a word that is also an alias ("opus is slow"). Refused: an alias then a count (`fable 3 topic`), an alias then a spaced dash (`fable - topic`), or a versioned alias such as `fable-5-2` (the form that is easy to type in place of `fable-5-2:`; a task that opens by naming a versioned model is refused too, and is retyped). The separator is a space or tab, so a list or number on the alias's next line is not read as one. */
-export function misplacedModelHint(command: 'review' | 'build', topic: string, isSessionName: (word: string) => boolean = () => false): string | undefined {
+export function misplacedModelHint(command: 'review', topic: string, isSessionName: (word: string) => boolean = () => false): string | undefined {
   const counted = topic.match(/^(\S+)[ \t]+(\d+)(?=\s|$)/)
   const known = (w: string) => resolveAnyEngineAlias(w)
   if (counted && known(counted[1])) {
@@ -196,10 +195,6 @@ export const RECOVER_RE = /^(?:recover|\/recover)(?:\s+(.+))?$/i
 export const RESUME_RE = /^(?:resume|\/resume)(?:\s+([\w-]+))?\s*$/i
 export const PEEK_RE = /^(?:peek|\/peek|screenshot|\/screenshot)(?:\s+(\S+))?\s*$/i
 export const FORK_EPH_RE = /^(?:fork-e|\/fork-e)(?::\s*([\s\S]+))?$/i
-export const DELEGATE_QUICK_RE = /^(?:\/delegate!|delegate!)\s*(?:(\S+?):\s+)?(\d+)?\s*(?:(\S+?):\s+)?([\s\S]+)?$/i
-export const DELEGATE_RE = /^(?:\/delegate|delegate)\s*(?:(\S+?):\s+)?(\d+)?\s*(?:(\S+?):\s+)?([\s\S]+)?$/i
-export const KILL_DELEGATE_RE = /^(?:kill delegate|kill delegated-build)\s*$/i
-export const KILL_BUILD_RE = /^(?:kill build|kill build_v2)\s*$/i
 export const SPIKE_RE = /^(?:\/spike_v2|spike_v2|\/spike|spike)\s*(?:(\S+?):\s+)?([\s\S]+)?$/i
 export const KILL_SPIKE_RE = /^(?:kill spike|kill spike_v2)\s*$/i
 export const UNWATCH_RE = /^(?:\/unwatch|unwatch)\s+<?(?:(https:\/\/[^\s|>]+)(?:\|[^>]*)?)>?\s*$/i

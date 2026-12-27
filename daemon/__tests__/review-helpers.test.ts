@@ -8,7 +8,6 @@ import { registry } from '../../sessions/registry.js'
 import { _resetForTesting as resetProtocolRegistry, finishPrivateProtocolChildLaunch, markPrivateProtocolChildLaunching, protocolChildRequiresPrivate, protocolSpawnRequiresPrivate, registerProtocolChild } from '../../sessions/protocol-registry.js'
 import { computeToolsForSession } from '../../engines/bridge-tools.js'
 import reviewProto from '../../protocols/review.js'
-import delegatedBuildProto from '../../protocols/delegated-build.js'
 
 const { runs, threadToRun, sessionToRun } = __test!
 
@@ -379,30 +378,5 @@ describe('staged review gate', () => {
       run.params.modifiers = [seedMod('security')]
       expect([form, (await onRunAdvance('rh-owner', `Summary.\n${form}`)).ok]).toEqual([form, ok])
     }
-  })
-})
-
-describe('delegated-build reviewer gate via private results', () => {
-  test('private result counts only from the PM\'s own current-phase child; step_passed still needs proof', async () => {
-    const run: any = {
-      id: 'db-run', protocol: delegatedBuildProto, threadId: 'db-thread', ownerSessionId: 'rh-owner', phase: 'verifying',
-      currentRound: 1, rounds: 5, startedAt: Date.now(), _extensions: 0, _phaseStartedAt: Date.now(), params: {},
-      participants: new Map([['pm', 'rh-owner'], ['builder', 'rh-critic']]),
-      sessionToRole: new Map([['rh-owner', 'pm'], ['rh-critic', 'builder']]),
-      protocolChildren: new Map(), disconnectTimers: new Map(), decisions: [], messageIds: [], statusHistory: [], strike: false, ext: {},
-    }
-    runs.set(run.id, run); threadToRun.set(run.threadId, run.id)
-    sessionToRun.set('rh-owner', run.id); sessionToRun.set('rh-critic', run.id)
-    sess('rh-helper', { initiator: 'rh-owner' })
-    // not registered as a child → result is not recorded, gate stays closed
-    await executeTool('send_to_thread', { target: 'rh-owner', type: 'result', text: 'Verdict: PASS\nEvidence: x', visibility: 'private' }, 'rh-helper')
-    const proof = 'Mechanical checks: ok\nReviewer: r\nEvidence: e'
-    const denied = await onRunAdvance('rh-owner', proof, 'step_passed')
-    expect(denied.ok).toBe(false)
-    // qualified child, delivered privately → gate opens (same rules as a public result)
-    __test!.registerChild(run, 'rh-owner', 'rh-helper', { readThread: true, phaseBudgetMs: 1000 })
-    await executeTool('send_to_thread', { target: 'rh-owner', type: 'result', text: 'Verdict: PASS\nEvidence: x', visibility: 'private' }, 'rh-helper')
-    expect(run.protocolChildren.get('rh-helper').result).toContain('PASS')
-    expect((await onRunAdvance('rh-owner', proof, 'step_passed')).ok).toBe(true)
   })
 })

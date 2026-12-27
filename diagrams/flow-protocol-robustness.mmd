@@ -16,14 +16,6 @@ flowchart LR
         r_fb --> r_done
     end
 
-    subgraph build_phases["Build Phases"]
-
-        b_impl["implementing"] --> b_rev["reviewing"]
-        b_rev -- "critic_feedback<br/>(loop)" --> b_impl
-        b_rev -- "approved" --> b_close["closing"]
-        b_close --> b_done["complete"]
-    end
-
     subgraph design_phases["Design Phases"]
 
         d_spawn["spawning"] --> d_q["questioning"]

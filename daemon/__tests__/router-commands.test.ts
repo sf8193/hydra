@@ -6,7 +6,7 @@ const slackContextLine = (url: string) => slackLinkLine(contextLink(url))
 import { extractModifiers, modifiersLast } from '../../protocols/modifiers.js'
 import {
   SPAWN_RE, SPAWN_WT_RE, KILL_RE, LIST_RE, RESTART_RE, HEALTH_RE, RECONNECT_RE, COMMANDS_RE,
-  THREAD_KILL_RE, DESTROY_RE, USAGE_RE, LISTEN_RE, PAUSE_RE, FORK_RE, FORKS_RE, REVIEW_RE, BUILD_RE, misplacedModelHint, nearAlias,
+  THREAD_KILL_RE, DESTROY_RE, USAGE_RE, LISTEN_RE, PAUSE_RE, FORK_RE, FORKS_RE, REVIEW_RE, misplacedModelHint, nearAlias,
   KEYS_RE, resolveTmuxKey, ENGINE_ALIAS_FORMS, isProtocolProse,
 } from '../../app/command-patterns.js'
 import { fetchSlackThreadSummary, warmContextLink, extractContextLinks } from '../../app/context-links.js'
@@ -399,21 +399,6 @@ describe('review modifier extraction', () => {
   })
 })
 
-describe('build command', () => {
-  test('defaults (no args)', () => {
-    const m = '/build'.match(BUILD_RE)
-    expect(m).not.toBeNull()
-    expect(m![2]).toBeUndefined()
-  })
-
-  test('with rounds and topic', () => {
-    const m = 'build 2 add tests'.match(BUILD_RE)
-    expect(m).not.toBeNull()
-    expect(m![2]).toBe('2')
-    expect(m![4]).toBe('add tests')
-  })
-})
-
 // ---------------------------------------------------------------------------
 // Permission reply regex
 // ---------------------------------------------------------------------------
@@ -552,15 +537,15 @@ describe('/keys command', () => {
 describe('misplacedModelHint', () => {
   test('refuses a known alias followed by a spaced dash, with the same hint', () => {
     expect(misplacedModelHint('review', 'fable-5-2 - fix the thing')).toBe('_Model syntax: `review fable-5-2: topic`_')
-    expect(misplacedModelHint('build', 'opus - add x')).toBe('_Model syntax: `build opus: topic`_')
+    expect(misplacedModelHint('review', 'opus - add x')).toBe('_Model syntax: `review opus: topic`_')
     expect(misplacedModelHint('review', 'sol \u2014 look at y')).toBe('_Model syntax: `review sol: topic`_')
     expect(misplacedModelHint('review', 'neon - look at y')).toBe('_Model syntax: `review neon: topic`_')
-    expect(misplacedModelHint('build', 'omp-sonnet add x')).toBe('_Model syntax: `build omp-sonnet: topic`_')
+    expect(misplacedModelHint('review', 'omp-sonnet add x')).toBe('_Model syntax: `review omp-sonnet: topic`_')
   })
   test('refuses a versioned alias with plain words, and an alias then a count', () => {
     expect(misplacedModelHint('review', 'fable-5-2 fix the thing')).toBe('_Model syntax: `review fable-5-2: topic`_')
     expect(misplacedModelHint('review', 'opus 3 topic')).toBe('_Model syntax: `/review 3 opus: topic` or `/review opus: 3 topic`_')
-    expect(misplacedModelHint('build', 'Opus - x')).toBe('_Model syntax: `build opus: topic`_')
+    expect(misplacedModelHint('review', 'Opus - x')).toBe('_Model syntax: `review opus: topic`_')
   })
   test('lets a topic that merely starts with an alias word through', () => {
     for (const t of ['opus is slow here', 'fable of the two reefs', 'sonnet-like output', 'opus -x flag', 'sol', 'fix the opus - sonnet mixup', 'claude-opus-4-6 pinned', 'unknown-5 - x', 'opus 4.7 support', 'opus\n- item\n- item2', 'opus\n3 things']) {
@@ -576,8 +561,8 @@ describe('misplacedModelHint: a model name one slip off', () => {
   test('hints a near-miss in a model-name position, with the exact corrected command and how to go on', () => {
     expect(misplacedModelHint('review', 'neom +op - help critique this')).toBe(
       '_Did you mean `review neon: +op help critique this`? Nothing started. To review it as typed, put another word before `neom`._')
-    expect(misplacedModelHint('build', 'sonet 3 add the retry')).toBe(
-      '_Did you mean `build sonnet: 3 add the retry`? Nothing started. To build it as typed, put another word before `sonet`._')
+    expect(misplacedModelHint('review', 'sonet 3 add the retry')).toBe(
+      '_Did you mean `review sonnet: 3 add the retry`? Nothing started. To review it as typed, put another word before `sonet`._')
     expect(misplacedModelHint('review', 'neom - help critique this')).toContain('`review neon: help critique this`')
     expect(misplacedModelHint('review', 'neom \u2014 help critique this')).toContain('`review neon: help critique this`')
     expect(misplacedModelHint('review', 'neom +a +b - help')).toContain('`review neon: +a +b help`')

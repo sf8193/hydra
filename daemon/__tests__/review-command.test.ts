@@ -11,7 +11,6 @@ import { describe, test, expect, beforeEach, afterEach, beforeAll, afterAll } fr
 import { handleReviewIntercept } from '../../app/commands/review.js'
 import reviewProtoForTest from '../../protocols/review.js'
 import { resolveModifier, listLensNames, READABILITY_INSTRUCTIONS, PONYTAIL_INSTRUCTIONS } from '../../protocols/modifiers.js'
-import { handleDelegatedBuildIntercept } from '../../app/commands/delegated-build.js'
 import { __test as runnerTest, getRunByThread, cancelRun } from '../../app/protocol-runner.js'
 import { registry } from '../../sessions/registry.js'
 import type { SessionInfo } from '../../sessions/registry.js'
@@ -299,36 +298,6 @@ describe('review command → run params', () => {
     // the refusal teaches the syntax and names the available lenses
     expect(sent.some(s => s.text.includes('Lenses are automatic') && s.text.includes('+readability') && s.text.includes('+security') && s.text.includes('+ponytail') && s.text.includes('+no-ponytail') && s.text.includes('+no-lenses'))).toBe(true)
     expect(getRunByThread(threadId)).toBeUndefined()
-  })
-})
-
-describe('delegate command → selected protocol', () => {
-  test('ordinary delegate starts rigorous planning', async () => {
-    const { threadId, msg } = mkOwner()
-    await handleDelegatedBuildIntercept(msg, 3, 'ship safely')
-    const run = getRunByThread(threadId)!
-    expect(run.protocol.name).toBe('delegated-build')
-    expect(run.phase).toBe('planning')
-  })
-
-  test('rigorous delegate allows up to 20 builder turns', async () => {
-    const { threadId, msg } = mkOwner()
-    await handleDelegatedBuildIntercept(msg, 50, 'large safe change')
-    expect(getRunByThread(threadId)!.rounds).toBe(20)
-  })
-
-  test('delegate! intercept selects the preserved quick protocol', async () => {
-    const { threadId, msg } = mkOwner()
-    await handleDelegatedBuildIntercept(msg, 1, 'ship quickly', undefined, undefined, { skipClarify: true })
-    const run = getRunByThread(threadId)!
-    expect(run.protocol.name).toBe('delegated-build-quick')
-    expect(run.phase).toBe('building')
-  })
-
-  test('delegate! keeps the legacy five-turn cap', async () => {
-    const { threadId, msg } = mkOwner()
-    await handleDelegatedBuildIntercept(msg, 50, 'quick change', undefined, undefined, { skipClarify: true })
-    expect(getRunByThread(threadId)!.rounds).toBe(5)
   })
 })
 

@@ -81,7 +81,6 @@ const NODES: Record<string, string> = {
   'app/auto-handoff.ts':             'Automatic handoff of idle high-context sessions (cache and full-context rules)',
   'infra/usage.ts':                  'Transcript location + incremental token-counter cursor',
   'app/usage-alerts.ts':             'Account rate-limit alerts: report_usage + pane fallback, one dedupe per window',
-  'protocols/build.ts':              'Build — implement/review iteration',
   'app/commands/global.ts':          'spawn, kill, restart, recover',
   'app/commands/status.ts':          'sessions list, status display',
   'app/commands/thread.ts':          'listen, pause, resume, join, handoff',

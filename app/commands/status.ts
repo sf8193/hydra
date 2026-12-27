@@ -355,7 +355,7 @@ export async function handleHealthIntercept(msg: InboundMessage): Promise<void> 
 }
 
 // ---------------------------------------------------------------------------
-// Protocols — show active review/build/design sessions
+// Protocols — show active review/design sessions
 // ---------------------------------------------------------------------------
 
 export async function handleHistoryIntercept(msg: InboundMessage): Promise<void> {
