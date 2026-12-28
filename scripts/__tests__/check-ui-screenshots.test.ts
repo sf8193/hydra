@@ -22,6 +22,7 @@ describe('checkUiScreenshots', () => {
       '<!--\n![shot](https://example.com/shot.png)\n<img src="https://example.com/shot.png">\n-->',
       '<!--\n![unclosed](https://example.com/shot.png)',
       '```md\n![fenced](https://example.com/shot.png)\n```',
+      '```md\n![fenced](https://example.com/shot.png)\n````',
       '~~~md\n![tilde](https://example.com/shot.png)\n~~~',
       '`![inline](https://example.com/shot.png)`',
       '\\![escaped](https://example.com/shot.png)',
@@ -29,6 +30,7 @@ describe('checkUiScreenshots', () => {
       '![local](./shots/home.png)',
       '<img src="./shots/home.png">',
       '<img data-src="https://example.com/shot.png">',
+      '<img data-note="use src=\'https://example.com/shot.png\'">',
       '<img src="https://example.com/shot.png"',
     ]
     for (const body of rejected) {
@@ -36,7 +38,7 @@ describe('checkUiScreenshots', () => {
     }
   })
 
-  // Guards: valid hosted markdown (including titled and double-escaped) and HTML screenshots, or abrupt/fenced comments before them, being rejected.
+  // Guards: valid hosted markdown and HTML screenshots being rejected due to titles, escapes, stray backticks, or comment/fence interactions.
   test('passes UI changes with a hosted markdown image or img tag', () => {
     const accepted = [
       '![Settings dark](https://raw.githubusercontent.com/org/repo/pr-assets/slug/settings.png)',
@@ -47,15 +49,22 @@ describe('checkUiScreenshots', () => {
       '<!--> ![real](https://example.com/r.png) <!-- -->',
       '<!---> ![real](https://example.com/r.png) <!-- -->',
       '```html\n<!-- ex\n```\n![real](https://example.com/r.png)\n<!-- done -->',
+      '<!--\n```md\n-->\n![real](https://example.com/r.png)',
+      '```not`afence\n![real](https://example.com/r.png)',
+      '## Summary\nChanged `foo to bar\n\n## UI Screenshots\n![real](https://example.com/a.png)\n\n## Verification\nRan `bun test`',
+      '<!--\n`\n-->\n![real](https://example.com/a.png)\n<!--\n`\n-->',
+      '` ![real](https://example.com/a.png) ``',
+      '\\`![real](https://example.com/a.png)\\`',
     ]
     for (const body of accepted) {
       expect(checkUiScreenshots(['web/settings.tsx'], body)).toEqual({ ok: true })
     }
   })
 
-  // Guards: an unedited PR template accidentally satisfying the screenshot check.
-  test('unedited PR template fails the check', () => {
+  // Guards: an unedited PR template (even with a stray backtick in Summary) accidentally satisfying the screenshot check.
+  test('unedited PR template fails the check even with a stray backtick', () => {
     const template = readFileSync(join(import.meta.dir, '../../.github/PULL_REQUEST_TEMPLATE.md'), 'utf8')
     expect(checkUiScreenshots(['web/settings.tsx'], template).ok).toBe(false)
+    expect(checkUiScreenshots(['web/settings.tsx'], template.replace('<!-- What changed and why. -->', 'Tweaked `foo')).ok).toBe(false)
   })
 })
