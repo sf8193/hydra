@@ -249,6 +249,21 @@ test('since does not report Needs you for an already-answered live session', () 
   } finally { rmSync(dir, { recursive: true, force: true }); registry.delete('sage-1') }
 })
 
+// Guards: unread reply dropping its gist or failing to fall back to bare "replied" when absent.
+test('since shows lastReplyGist when present and falls back to replied when absent', () => {
+  const now = Date.now(), min = 60_000
+  seedRoot('gist-1', now, { tmuxName: 'gist', lastReplyAt: now - 2 * min, lastReplyGist: 'PR #1452 merged' })
+  seedRoot('nogist-1', now, { tmuxName: 'nogist', lastReplyAt: now - 3 * min })
+  seedRoot('emptygist-1', now, { tmuxName: 'emptygist', lastReplyAt: now - 4 * min, lastReplyGist: '' })
+  try {
+    expect(changesSince(now - 10 * min, now, {}).changes.map(c => [c.name, c.text])).toEqual([
+      ['gist', 'PR #1452 merged'],
+      ['nogist', 'replied'],
+      ['emptygist', 'replied'],
+    ])
+  } finally { for (const id of ['gist-1', 'nogist-1', 'emptygist-1']) registry.delete(id) }
+})
+
 // Guards: a browser's garbled time throwing, or reading days without end.
 test('since takes any number', () => {
   for (const from of [NaN, -Infinity, 9e15]) expect(changesSince(from, undefined, {}).changes).toEqual([])

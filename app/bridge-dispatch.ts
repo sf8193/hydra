@@ -56,7 +56,7 @@ import { isRestrictedSession, isToolAllowed, isWriteConfinedSession, predecessor
 import { deliveryRefusal } from './restricted.js'
 import { operatorQuoteMeta } from './operator-quote.js'
 import { reportRateLimits } from './usage-alerts.js'
-import { markReplied } from '../infra/home-status.js'
+import { markReplied, replyGist, setReplyGist } from '../infra/home-status.js'
 import { noteHeard } from './recover-idle.js'
 import { assertPostable } from './postable.js'
 import { bindHearing } from './hears.js'
@@ -352,7 +352,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             noteReply(info, chat_id)
             { const r = recordProgress(info, progress, ownConversation(info, chat_id) ? { askUrl: gateway.getMessageUrl(chat_id, sentIds[0]!) || undefined, askId: sentIds[0] } : {}); said.note = r.note; said.lead = r.lead }   // the refresh below shows new progress; a line it asks is linked to this reply's first message, when the reply is in the session's own conversation
             info.lastReplyId = sentIds[sentIds.length - 1]
-            if (markReplied(info, chat_id)) registry.debouncedPersist()
+            if (markReplied(info, chat_id, undefined, replyGist(text))) registry.debouncedPersist()
             // lastReplyId drives the session's dashboard/list link — refresh (debounced) so it tracks the latest reply.
             refreshDashboard()
             // A live reply means the session is working: clear a stale suppressAutoRecover so a
@@ -430,9 +430,11 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         decisionCardRefusal(message_id)
         // An edit cannot add files: the gateway shapes the text with no room for any. It replaces the whole message, so the byline goes
         // again, when it fits: an edit is not chunked, and one that fit before must not be refused for its byline.
-        const byline = await bylineFor(callerSessionId ? registry.get(callerSessionId) : undefined, chat_id, id => gateway.getThreadUrl(id))
+        const info = callerSessionId ? registry.get(callerSessionId) : undefined
+        const byline = await bylineFor(info, chat_id, id => gateway.getThreadUrl(id))
         const edited = await withOutbound(text, 0, out => retrySend(() => gateway.edit(chat_id, message_id, out.text,
           byline && out.text.length + bylineRoom(byline) <= maxChunkLimit() ? { byline } : undefined)))
+        if (info && info.lastReplyId === message_id && setReplyGist(info, chat_id, replyGist(text))) registry.debouncedPersist()
         return { content: [{ type: 'text', text: `edited (id: ${edited})` }] }
       }
 

@@ -7,6 +7,7 @@ import { holderNeed, linesAreNeeds, youKeys, type HomeStatus, type OverviewHolde
 import { openDecisions, type Asked, type Entry } from './decision-log.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import { nowMs } from '../shared/clock.js'
+import { oneLine } from '../shared/untrusted-text.js'
 import { emit } from './event-bus.js'
 
 export type HomeStatusInputs = {
@@ -37,9 +38,11 @@ const BUTTONS = {
   idle: { glyph: '○', label: 'Idle' },
 } as const satisfies Record<HomeStatus, { glyph: string; label: string; tone?: 'danger' | 'primary' }>
 
-/** When a session last replied and was written to, and was said to need the operator: on its record (SessionInfo), set by the marks below (a deleted reply also clears lastReplyAt: app/router.ts). */
+/** When a session last replied and was written to, and was said to need the operator: on its record (SessionInfo), set by the marks below (a deleted reply also clears lastReplyAt and lastReplyGist: app/router.ts). */
 export type ReplyMarks = {
   lastReplyAt?: number
+  /** Plain-text first line of the latest reply in the session's own thread, shown in Home's "Since you left" (absent for empty/file-only or pre-upgrade replies). */
+  lastReplyGist?: string
   lastUserMessageAt?: number
   /** The operator's latest message delivered to it: it answers what waits on them (needsOperator). */
   lastOperatorMessageAt?: number
@@ -48,12 +51,38 @@ export type ReplyMarks = {
 }
 type ReplyFields = ReplyMarks & { threadId: string }
 
+const REPLY_GIST_MAX = 120
+
+/** First non-empty line of a reply as plain text, capped for Home's "Since you left"; undefined when empty (e.g. file-only reply). */
+export function replyGist(text: string): string | undefined {
+  for (const raw of text.split(/\r?\n/)) {
+    const plain = oneLine(
+      raw
+        .replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1')
+        .replace(/^\s*(?:>\s*|#+\s*)+/, '')
+        .replace(/[*`]|(?<!\w)_+|_+(?!\w)/g, ''),
+      raw.length,
+    )
+    if (!plain) continue
+    const chars = Array.from(plain)
+    return chars.length > REPLY_GIST_MAX ? `${chars.slice(0, REPLY_GIST_MAX - 1).join('').trimEnd()}…` : plain
+  }
+  return undefined
+}
+
+/** Replaces or clears the stored reply gist when `chatId` is the session's own thread (e.g. reply or edit of the latest reply). */
+export function setReplyGist(info: ReplyFields, chatId: string, gist?: string): boolean {
+  if (chatId !== info.threadId) return false
+  if (gist) info.lastReplyGist = gist; else delete info.lastReplyGist
+  return true
+}
+
 /**
  * A reply posted in `chatId`: in the session's own thread it is the session's latest reply (`awaitingReply` reads it), and one after
  * hydra's call for attention ends that call for good: deleting the reply (which clears lastReplyAt) does not bring it back.
  */
-export function markReplied(info: ReplyFields, chatId: string, now = nowMs()): boolean {
-  if (chatId !== info.threadId) return false
+export function markReplied(info: ReplyFields, chatId: string, now = nowMs(), gist?: string): boolean {
+  if (!setReplyGist(info, chatId, gist)) return false
   info.lastReplyAt = now
   if (info.attentionAt !== undefined && now > info.attentionAt) delete info.attentionAt
   return true

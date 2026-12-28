@@ -231,6 +231,7 @@ export function bindRouter(): void {
       if (info.lastReplyId === messageId) {
         info.lastReplyId = undefined
         info.lastReplyAt = undefined
+        info.lastReplyGist = undefined
         registry.persist()
       }
     }

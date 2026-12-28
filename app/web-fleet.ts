@@ -135,7 +135,7 @@ export function changesSince(from: number, to: number | undefined, seen: Readonl
       for (const n of needsOf({ sessionId: s.sessionId, name: s.tmuxName, url: '', openLines: openLines(s), ...(p ? { progress: p } : {}), decisions: toBoardDecisions(cardsOf(cards, s), s.tmuxName), turns: turnsUnder(s.sessionId, lenders), names })) {
         if (n.text) note(s.tmuxName, thread, n.since, RANK.needsYou, `Needs you: ${n.text}`)
       }
-      if (s.lastReplyAt && s.lastReplyAt > answeredAt(s)) note(s.tmuxName, thread, s.lastReplyAt, RANK.outcome, 'replied')
+      if (s.lastReplyAt && s.lastReplyAt > answeredAt(s)) note(s.tmuxName, thread, s.lastReplyAt, RANK.outcome, s.lastReplyGist || 'replied')
     }
     for (const t of threadRegistry.values()) for (const h of t.sessionHistory) {
       if (!h.endedAt || !isRootSession(h.sessionId, t.threadId)) continue

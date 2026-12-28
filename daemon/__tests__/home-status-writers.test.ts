@@ -17,6 +17,7 @@ beforeEach(() => {
   } as any)
   spies = [
     spyOn(gateway, 'send').mockImplementation((async () => ({ id: 'm1' })) as any),
+    spyOn(gateway, 'edit').mockImplementation((async (_chatId: string, id: string) => id) as any),
     spyOn(gateway, 'fetchChannel').mockImplementation((async (id: string) => ({ id, isThread: true, parentId: 'hsw-parent' })) as any),
     setHydra({ operators: ['u1'], channels: { 'hsw-parent': {} } }),
   ]
@@ -28,10 +29,11 @@ afterEach(() => {
 })
 
 describe('latest-reply writers', () => {
-  test('a reply into the session’s own thread is its latest reply', async () => {
-    const res = await executeTool('reply', { chat_id: 'hsw-thread', text: 'done' }, SID)
+  test('a reply into the session’s own thread is its latest reply and stores its gist', async () => {
+    const res = await executeTool('reply', { chat_id: 'hsw-thread', text: '**Done** — see [PR #1452](https://example.com)' }, SID)
     expect(res.isError).toBeUndefined()
     expect(registry.get(SID)!.lastReplyAt).toBeGreaterThan(0)
+    expect(registry.get(SID)!.lastReplyGist).toBe('Done — see PR #1452')
   })
 
   test('a reply into another thread does not', async () => {
@@ -39,5 +41,20 @@ describe('latest-reply writers', () => {
     expect(res.isError).toBeUndefined()
     expect(registry.get(SID)!.lastReplyId).toBe('m1')
     expect(registry.get(SID)!.lastReplyAt).toBeUndefined()
+    expect(registry.get(SID)!.lastReplyGist).toBeUndefined()
+  })
+
+  // Guards: editing the latest reply in place leaving a stale gist or bumping lastReplyAt.
+  test('editing the latest reply in the session thread updates lastReplyGist without moving lastReplyAt', async () => {
+    await executeTool('reply', { chat_id: 'hsw-thread', text: 'Working...' }, SID)
+    const at = registry.get(SID)!.lastReplyAt!
+    const res = await executeTool('edit_message', { chat_id: 'hsw-thread', message_id: 'm1', text: 'Done!' }, SID)
+    expect(res.isError).toBeUndefined()
+    expect(registry.get(SID)!.lastReplyGist).toBe('Done!')
+    expect(registry.get(SID)!.lastReplyAt).toBe(at)
+    await executeTool('edit_message', { chat_id: 'hsw-thread', message_id: 'm-older', text: 'Old edit' }, SID)
+    expect(registry.get(SID)!.lastReplyGist).toBe('Done!')
+    await executeTool('edit_message', { chat_id: 'hsw-thread', message_id: 'm1', text: '   ' }, SID)
+    expect(registry.get(SID)!.lastReplyGist).toBeUndefined()
   })
 })

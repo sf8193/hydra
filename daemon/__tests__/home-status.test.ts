@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { decisionsByThread, homeStatus, homeStatusRank, needsOperator, parseHomeStatusClick, markAttention, markUserMessaged, markReplied, standingProgress, type HomeStatusInputs } from '../../infra/home-status.js'
+import { decisionsByThread, homeStatus, homeStatusRank, needsOperator, parseHomeStatusClick, markAttention, markUserMessaged, markReplied, replyGist, setReplyGist, standingProgress, type HomeStatusInputs } from '../../infra/home-status.js'
 import type { Asked, Entry } from '../../infra/decision-log.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { gateway } from '../../infra/config.js'
@@ -169,11 +169,48 @@ describe('sessionUrl', () => {
 
 describe('reply marker', () => {
   test("a reply in the session's thread is its latest reply; one elsewhere is not", () => {
-    const info: { threadId: string; lastReplyAt?: number } = { threadId: 't1' }
-    expect(markReplied(info, 'other', 100)).toBe(false)
+    const info: { threadId: string; lastReplyAt?: number; lastReplyGist?: string } = { threadId: 't1' }
+    expect(markReplied(info, 'other', 100, 'nope')).toBe(false)
     expect(info.lastReplyAt).toBeUndefined()
-    expect(markReplied(info, 't1', 200)).toBe(true)
+    expect(info.lastReplyGist).toBeUndefined()
+    expect(markReplied(info, 't1', 200, 'Shipped fix')).toBe(true)
     expect(info.lastReplyAt).toBe(200)
+    expect(info.lastReplyGist).toBe('Shipped fix')
+    // A file-only reply or markAttention clears any stale older gist.
+    expect(markReplied(info, 't1', 300)).toBe(true)
+    expect(info.lastReplyGist).toBeUndefined()
+    markReplied(info, 't1', 400, 'Another reply')
+    expect(markAttention(info, 't1', 500)).toBe(true)
+    expect(info.lastReplyGist).toBeUndefined()
+  })
+
+  // Guards: stale gist surviving an edit of the latest reply or leaking from another chat.
+  test('setReplyGist updates or clears only in the session thread', () => {
+    const info: { threadId: string; lastReplyGist?: string } = { threadId: 't1' }
+    expect(setReplyGist(info, 'other', 'nope')).toBe(false)
+    expect(info.lastReplyGist).toBeUndefined()
+    expect(setReplyGist(info, 't1', 'Updated')).toBe(true)
+    expect(info.lastReplyGist).toBe('Updated')
+    expect(setReplyGist(info, 't1', undefined)).toBe(true)
+    expect(info.lastReplyGist).toBeUndefined()
+  })
+})
+
+describe('replyGist', () => {
+  test('extracts a clean first non-empty line, strips markdown, caps length, and returns undefined when empty', () => {
+    expect(replyGist('Plain reply')).toBe('Plain reply')
+    expect(replyGist('\n\n  First line\nSecond line')).toBe('First line')
+    expect(replyGist('See [PR #1452](https://github.com/org/repo/pull/1452) — **merged** with `bun test` and _docs_')).toBe('See PR #1452 — merged with bun test and docs')
+    expect(replyGist('## Heading\nBody')).toBe('Heading')
+    expect(replyGist('> Quoted `snake_case`\nBody')).toBe('Quoted snake_case')
+    expect(replyGist('> \nReal line')).toBe('Real line')
+    expect(replyGist('a'.repeat(120))).toBe('a'.repeat(120))
+    const capped = replyGist('a'.repeat(125))!
+    expect(capped.length).toBe(120)
+    expect(capped.endsWith('…')).toBe(true)
+    expect(replyGist('word '.repeat(30))!.endsWith(' …')).toBe(false)
+    expect(replyGist('')).toBeUndefined()
+    expect(replyGist('   \n\t\n  ')).toBeUndefined()
   })
 })
 
