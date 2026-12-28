@@ -14,6 +14,8 @@ const KEYBOARD_PX = 120
 const ZOOM_SCALE = 1.01
 /** How long the screen holds still before the keyboard counts as settled. */
 const SETTLE_MS = 250
+/** The longest a left field's screen is held shut, should iOS never say the keyboard has gone. */
+const DISMISS_MS = 1000
 const SCROLL_Y = new Set(['auto', 'scroll', 'overlay'])
 const isField = (el: EventTarget | null): el is HTMLInputElement | HTMLTextAreaElement =>
   el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
@@ -39,6 +41,8 @@ export function watchKeyboard(): void {
   // An iPhone's field was left with the keyboard up: iOS says late that it has gone, and stale things on the way, so its word waits.
   // 'left' until no finger is down, then 'shut', which a new touch does not undo.
   let dismissing: false | 'left' | 'shut' = false
+  let shutTimer: ReturnType<typeof setTimeout> | undefined
+  const listen = () => { clearTimeout(shutTimer); dismissing = false }
   const isTyping = () => isField(document.activeElement)
   const sessionEl = () => document.querySelector('.app.insession')
   const inSession = () => !!sessionEl()
@@ -51,7 +55,7 @@ export function watchKeyboard(): void {
     active.clear()
     clearHold()
     clearTimeout(caretTimer)
-    dismissing = false
+    listen()
   }
   const resetActive = (touches: TouchList) => {
     for (const t of touches) {
@@ -89,16 +93,20 @@ export function watchKeyboard(): void {
     if (zoomed) return
     const full = tallest[Math.round(view.width)]!
     const keyboard = full - view.height > KEYBOARD_PX
-    if (dismissing && !keyboard && !view.offsetTop && !scrollY) dismissing = false
+    if (dismissing && !keyboard && !view.offsetTop && !scrollY) listen()
     // Shut once no finger is down, and kept shut under later ones.
     if (dismissing === 'shut' || (dismissing && !active.size)) {
       // Only the hold of the tap that left the field: a later touch keeps its own.
-      if (dismissing === 'left') clearHold()
+      if (dismissing === 'left') {
+        clearHold()
+        shutTimer = setTimeout(() => { dismissing = false; changed() }, DISMISS_MS)
+      }
       dismissing = 'shut'
       following = false
       root.style.setProperty('--_top', '0px')
       root.style.setProperty('--_view', `${full}px`)
       root.removeAttribute('data-keyboard')
+      laid = `${full} 0`
       return
     }
     root.style.setProperty('--_view', `${view.height}px`)
@@ -178,7 +186,7 @@ export function watchKeyboard(): void {
   view.addEventListener('resize', changed)
   view.addEventListener('scroll', changed)
   addEventListener('scroll', changed)
-  addEventListener('focusin', e => { if (isField(e.target)) dismissing = false; changed() })
+  addEventListener('focusin', e => { if (isField(e.target)) listen(); changed() })
   addEventListener('hashchange', changed)
   addEventListener('touchstart', onTouchStart, { passive: true, capture: true })
   if (onIos) addEventListener('touchmove', onTouchMove, { passive: false, capture: true })

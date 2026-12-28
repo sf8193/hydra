@@ -122,13 +122,17 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       expect(await js(state)).toEqual(open)
     }
     // The page's own waits put out of reach: what passes here did not wait for one.
-    const unhurry = await hurry({ 50: 20_000, 400: 20_000 })
+    const unhurry = await hurry({ 50: 20_000, 400: 20_000, 1000: 20_000 })
+    let soon: () => Promise<unknown> = async () => {}
     const identifier = await asIos()
     try {
-      await writing('otter')
-      await screen(780)
-      await js(`window.__vv = { top: 0, h: 780 }; for (const [k, v] of [['offsetTop', 'top'], ['height', 'h']]) Object.defineProperty(visualViewport, k, { configurable: true, get: () => window.__vv[v] })`)
-      await up()
+      const faked = async () => {
+        await writing('otter')
+        await screen(780)
+        await js(`window.__vv = { top: 0, h: 780 }; for (const [k, v] of [['offsetTop', 'top'], ['height', 'h']]) Object.defineProperty(visualViewport, k, { configurable: true, get: () => window.__vv[v] })`)
+        await up()
+      }
+      await faked()
       await js(`${box}.blur()`)
       await frames()
       expect(await js(state)).toEqual(shut)
@@ -171,13 +175,21 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       await js(`window.__vv = { top: 0, h: 700 }; visualViewport.dispatchEvent(new Event('resize'))`)
       await frames()
       expect((await js(state))[1]).toBe('700px')
+      // iOS never says it has gone: the screen is not held shut for good.
+      soon = await hurry({ 1000: 25 })
+      await faked()
+      await js(`${box}.blur()`)
+      // Past the frame that shuts it, so the height read next is not the one from before.
+      await frames()
+      await until(`document.documentElement.style.getPropertyValue('--_view') === '460px'`)
+      await soon()
       // Not an iPhone: the viewport is believed, so a screen that stayed short keeps the box on it.
       await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
       await writing('otter')
       await js(`${box}.blur()`)
       await frames()
       expect(await js(`document.documentElement.style.getPropertyValue('--_view')`)).toBe('430px')
-    } finally { await unhurry(); await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier }); await desk() }
+    } finally { await soon(); await unhurry(); await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier }); await desk() }
   }, 30_000)
 
   // Guards: a screen laid out again for every word iOS has about its keyboard, and the newest reply left under it.
@@ -261,6 +273,12 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       unhurry = await hurry({ 250: 25 })
       await writing('otter')
       await Bun.sleep(50)
+      // Left and taken up again at the height it had: the screen was laid out shut between, so the caret is drawn again.
+      await js(`${box}.blur()`)
+      await frames()
+      await watch()
+      await js(`${box}.focus()`)
+      await drawnAgain()
       // Before it settles: the box left and taken up again, or the app put away. Nothing is drawn for a keyboard step that is past.
       for (const [height, act] of [[440, `${box}.blur(); ${box}.focus()`], [425, `dispatchEvent(new Event('pagehide'))`]] as const) {
         await watch()
@@ -269,6 +287,8 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       }
       // The keyboard starts its way a moment before the box has the focus, which the messages then give up.
       await js(`${box}.blur(); ${log}.focus()`)
+      await screen(780)
+      await frames()
       await watch()
       await stepThen(410, `${box}.focus()`)
       await drawnAgain()
