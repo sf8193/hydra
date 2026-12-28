@@ -3,7 +3,7 @@
 // A box with the cursor in it is not changed from here, with one exception: it has no words hydra hasn't taken, and hydra says its very
 // words were sent or cleared elsewhere. Then it empties. Words typed and not yet taken stay, and stay the draft.
 
-import { useEffect, useLayoutEffect, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { DAY_MS, KEEP_DAYS_DEFAULT } from '../shared/day-files.js'
 import { nowMs } from '../shared/clock.js'
 import type { Away } from '../shared/web-fleet.js'
@@ -47,6 +47,13 @@ export function useReader(hydra: Hydra) {
       keep(hydra.key('reader'), { seen: {}, drafts: {}, now: 0 } satisfies Held, store)
     }
     const edits = recall<Record<string, Edit>>(hydra.key('reader.edits'), store) ?? {}
+    const draftListeners = new Map<string, Set<() => void>>()
+    const watchDraft = (thread: string, fn: () => void) => {
+      let set = draftListeners.get(thread)
+      if (!set) draftListeners.set(thread, set = new Set())
+      set.add(fn)
+      return () => { set!.delete(fn); if (!set!.size) draftListeners.delete(thread) }
+    }
     return {
       held: held ?? { seen: {}, drafts: {}, now: 0 },
       edits,
@@ -55,9 +62,9 @@ export function useReader(hydra: Hydra) {
       /** Threads whose latest dirty edit has not yet been written to storage. */
       pendingEdits: new Set<string>(),
       saveTimer: undefined as ReturnType<typeof setTimeout> | undefined,
-      /** Subscribers for one thread's draft text (inputs only, so typing never redraws App). */
-      draftListeners: new Map<string, Set<() => void>>(),
-      watchDraft: undefined as unknown as (thread: string, fn: () => void) => () => void,
+      /** Subscribers for one thread's draft text (inputs and Turn's closed-question hold, never App). */
+      draftListeners,
+      watchDraft,
       /** Read marks hydra has not taken. */
       unsent: recall<Record<string, Seen>>(hydra.key('reader.seen'), store) ?? {},
       had: was?.away,
@@ -80,20 +87,16 @@ export function useReader(hydra: Hydra) {
     else all[thread] = value
     keep(hydra.key(name), all, store)
   }
-  s.watchDraft ??= (thread, fn) => {
-    let set = s.draftListeners.get(thread)
-    if (!set) s.draftListeners.set(thread, set = new Set())
-    set.add(fn)
-    return () => { set!.delete(fn); if (!set!.size) s.draftListeners.delete(thread) }
-  }
   const notifyDraft = (thread: string) => { for (const fn of s.draftListeners.get(thread) ?? []) fn() }
-  const dropPending = (thread: string) => {
-    if (s.pendingEdits.delete(thread) && !s.pendingEdits.size) { clearTimeout(s.saveTimer); s.saveTimer = undefined }
+  const dropPending = (thread?: string) => {
+    if (thread === undefined) s.pendingEdits.clear()
+    else if (!s.pendingEdits.delete(thread) || s.pendingEdits.size) return
+    clearTimeout(s.saveTimer)
+    s.saveTimer = undefined
   }
   const flushEdits = (thread?: string) => {
-    const list = (thread !== undefined ? (s.pendingEdits.has(thread) ? [thread] : []) : [...s.pendingEdits]).filter(t => s.edits[t]?.dirty)
-    if (thread !== undefined) dropPending(thread)
-    else { s.pendingEdits.clear(); clearTimeout(s.saveTimer); s.saveTimer = undefined }
+    const list = thread !== undefined ? (s.pendingEdits.has(thread) ? [thread] : []) : [...s.pendingEdits]
+    dropPending(thread)
     if (!list.length) return
     const all = recall<Record<string, Edit>>(hydra.key('reader.edits'), store) ?? {}
     for (const t of list) { all[t] = s.edits[t]!; s.storedIds.set(t, all[t].id!) }
@@ -118,11 +121,9 @@ export function useReader(hydra: Hydra) {
   }
   const take = (res: ReaderResponse) => {
     if (res.now < s.held.now) return
-    const watched = [...s.draftListeners.keys()].map(t => [t, textOf(t)] as const)
     s.held = res
     keep(hydra.key('reader'), res, store)
     settle()
-    for (const [t, was] of watched) if (textOf(t) !== was) notifyDraft(t)
     draw()
   }
   /**
@@ -283,34 +284,30 @@ export function useReader(hydra: Hydra) {
 export type ReaderHandle = ReturnType<typeof useReader>
 const draftWatchers = new WeakMap<ReaderHandle, (thread: string, fn: () => void) => () => void>()
 
-/** Subscribes to one thread's draft so local keystrokes never re-render App; the third value reads the live draft before commit. */
-export function useDraft(reader: ReaderHandle, thread: string): readonly [string, (text: string) => void, () => string] {
-  const draft = reader.draft(thread)
+function useDraftValue<T>(reader: ReaderHandle, thread: string | undefined, pick: (text: string) => T): T {
+  const value = pick(thread ? reader.draft(thread) : '')
+  const shown = useRef(value)
+  shown.current = value
   const [, bump] = useState(0)
   const watch = draftWatchers.get(reader)!
   // Subscribe before paint so typing right after mount never drops an update.
   useLayoutEffect(() => {
-    const off = watch(thread, () => bump(n => n + 1))
-    if (reader.draft(thread) !== draft) bump(n => n + 1)
-    return off
-  }, [watch, thread])
-  return [draft, (text: string) => reader.setDraft(thread, text), () => reader.draft(thread)]
-}
-
-/** True while a thread has non-empty draft text; notifies only on empty ↔ non-empty flips. */
-export function useHasDraft(reader: ReaderHandle, thread: string | undefined): boolean {
-  const has = !!thread && !!reader.draft(thread)
-  const [, bump] = useState(0)
-  const watch = draftWatchers.get(reader)!
-  useLayoutEffect(() => {
     if (!thread) return
-    const check = () => { if (!!reader.draft(thread) !== has) bump(n => n + 1) }
+    const check = () => { if (pick(reader.draft(thread)) !== shown.current) bump(n => n + 1) }
     const off = watch(thread, check)
     check()
     return off
-  }, [watch, thread, has])
-  return has
+  }, [watch, thread])
+  return value
 }
+
+/** Subscribes to one thread's draft so local keystrokes never re-render App; the third value reads the live draft before commit. */
+export const useDraft = (reader: ReaderHandle, thread: string): readonly [string, (text: string) => void, () => string] =>
+  [useDraftValue(reader, thread, t => t), text => reader.setDraft(thread, text), () => reader.draft(thread)]
+
+/** True while a thread has non-empty draft text; notifies only on empty ↔ non-empty flips. */
+export const useHasDraft = (reader: ReaderHandle, thread: string | undefined): boolean =>
+  useDraftValue(reader, thread, Boolean)
 
 /** Under a box: what another device had typed there, which this one's words or a send replaced. */
 export function OtherDraft({ reader, thread }: { reader: ReaderHandle; thread: string }) {

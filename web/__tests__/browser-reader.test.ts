@@ -256,6 +256,20 @@ describeBrowser('the page in a browser: two devices', (h) => {
   test('isolates keystrokes from messages and storage while flushing drafts on pause and leave', async () => {
     // Defer unrelated boot timers (MARK_MS=1000, OPENED_AFTER_MS=2000) so only keystroke renders can fire during the burst.
     const undo = await hurry({ 1000: 600_000, 2000: 600_000 })
+    const holdTimersAndCountWrites = `
+      const realST = window.setTimeout.bind(window), realCT = window.clearTimeout.bind(window)
+      const held = new Set()
+      window.__editTimers = []
+      window.setTimeout = (f, ms, ...rest) => {
+        if (ms === 1500) { const id = 900_000 + Math.random(); held.add(id); return id }
+        if (ms === 250) { window.__editTimers.push(f); const id = 800_000 + window.__editTimers.length; held.add(id); return id }
+        return realST(f, ms, ...rest)
+      }
+      window.clearTimeout = id => { if (!held.has(id)) realCT(id) }
+      window.__editWrites = 0
+      const realSet = Storage.prototype.setItem
+      Storage.prototype.setItem = function (k, v) { if (k === 'hydra.reader.edits') window.__editWrites++; return realSet.call(this, k, v) }
+    `
     try {
       await make('forget')
       await desk()
@@ -264,22 +278,10 @@ describeBrowser('the page in a browser: two devices', (h) => {
       await h.frames(4)
       await js(`${box}.focus(), ${box}.select()`)
       await h.frames(2)
-      await js(`(() => {
-        const realST = window.setTimeout.bind(window), realCT = window.clearTimeout.bind(window)
-        const held = new Set()
-        window.__editTimers = []
-        window.setTimeout = (f, ms, ...rest) => {
-          if (ms === 1500) { const id = 900_000 + Math.random(); held.add(id); return id }
-          if (ms === 250) { window.__editTimers.push(f); const id = 800_000 + window.__editTimers.length; held.add(id); return id }
-          return realST(f, ms, ...rest)
-        }
-        window.clearTimeout = id => { if (!held.has(id)) realCT(id) }
+      await js(`(() => {${holdTimersAndCountWrites}
         window.__whenCalls = 0
         const realLocale = Date.prototype.toLocaleString
         Date.prototype.toLocaleString = function (...a) { window.__whenCalls++; return realLocale.apply(this, a) }
-        window.__editWrites = 0
-        const realSet = Storage.prototype.setItem
-        Storage.prototype.setItem = function (k, v) { if (k === 'hydra.reader.edits') window.__editWrites++; return realSet.call(this, k, v) }
         window.__tallToggles = 0
         const realToggle = Element.prototype.toggleAttribute
         Element.prototype.toggleAttribute = function (name, force) { if (name === 'data-tall' && this.matches?.('.send')) window.__tallToggles++; return realToggle.call(this, name, force) }
@@ -320,23 +322,12 @@ describeBrowser('the page in a browser: two devices', (h) => {
       // Clear/send flushes immediately even while debounce and pause timers are blocked.
       await js(`${box}.focus()`)
       await h.frames(2)
-      await js(`(() => {
-        const realST = window.setTimeout.bind(window), realCT = window.clearTimeout.bind(window)
-        const held = new Set()
-        window.setTimeout = (f, ms, ...rest) => {
-          if (ms === 1500 || ms === 250) { const id = 900_000 + Math.random(); held.add(id); return id }
-          return realST(f, ms, ...rest)
-        }
-        window.clearTimeout = id => { if (!held.has(id)) realCT(id) }
-        window.__editWrites = 0
-        const realSet = Storage.prototype.setItem
-        Storage.prototype.setItem = function (k, v) { if (k === 'hydra.reader.edits') window.__editWrites++; return realSet.call(this, k, v) }
-      })()`)
+      await js(`(() => {${holdTimersAndCountWrites}})()`)
       await cdp('Input.insertText', { text: '!' })
       expect(await js(`window.__editWrites`)).toBe(0)
       await h.press('Enter', 13)
       await until(`${box}.value === ''`)
-      expect(await js(`window.__editWrites > 0`)).toBe(true)
+      expect(await js(`[window.__editWrites > 0, JSON.parse(localStorage.getItem('hydra.reader.edits'))['web-otter']?.text ?? '']`)).toEqual([true, ''])
     } finally { await undo() }
   }, 40_000)
 })

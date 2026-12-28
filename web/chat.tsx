@@ -90,16 +90,16 @@ function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry
 }
 
 /** Isolated so typing only re-renders the input bar, never the chat log or App. */
-function Composer({ reader, thread, name, names, box, held, unready, add, drop, clear, onSend }: {
+function Composer({ reader, thread, name, names, box, attached, onSend }: {
   reader: ReaderHandle; thread: string; name: string; names: readonly string[]; box: { current: HTMLTextAreaElement | null }
-  held: ReturnType<typeof useHeld>['held']; unready: boolean
-  add: ReturnType<typeof useHeld>['add']; drop: ReturnType<typeof useHeld>['drop']; clear: () => void
+  attached: ReturnType<typeof useHeld>
   onSend: (text: string, files?: Outgoing['files']) => void
 }) {
+  const { held, unready, add, drop, clear } = attached
   const [draft, setDraft, getDraft] = useDraft(reader, thread)
   const suggest = useSuggest(draft, setDraft, names)
   // The box grows with what is typed, smoothly where motion is wanted: from the height it had to the height its words need.
-  // Skip resetting height and forcing reflow while settled on a single line with no newline and unchanged width.
+  // Skip resetting height and forcing reflow while settled on a single line with no newline (ResizeObserver handles width changes via fit(true)).
   const lineH = useRef(0)
   const fit = (force = false) => {
     const el = box.current!, shape = el.parentElement!
@@ -108,9 +108,10 @@ function Composer({ reader, thread, name, names, box, held, unready, add, drop, 
     el.style.height = 'auto'
     // Judged beside the buttons each time: judged at the full width it could go back and forth between the two.
     shape.toggleAttribute('data-tall', false)
-    shape.toggleAttribute('data-tall', el.scrollHeight > el.clientHeight + 1)
+    const tall = el.scrollHeight > el.clientHeight + 1
+    shape.toggleAttribute('data-tall', tall)
     const to = el.scrollHeight
-    lineH.current = shape.hasAttribute('data-tall') ? 0 : to
+    lineH.current = tall ? 0 : to
     el.style.height = was
     void el.offsetHeight
     el.style.height = `${to + el.offsetHeight - el.clientHeight}px`
@@ -355,8 +356,8 @@ export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, nam
     },
   }
 
-  const { held, unready, add, drop, clear } = useHeld(thread)
-  const dropped = useDrop(add)
+  const attached = useHeld(thread)
+  const dropped = useDrop(attached.add)
 
   return <div class={`chat${dropped.over ? ' dropping' : ''}`} {...dropped.on}>
     <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0} {...putAway}
@@ -399,7 +400,7 @@ export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, nam
       {interrupt}
     </div>
     {question}
-    <Composer reader={reader} thread={thread} name={name} names={names} box={box} held={held} unready={unready} add={add} drop={drop} clear={clear}
+    <Composer reader={reader} thread={thread} name={name} names={names} box={box} attached={attached}
       onSend={(text, files) => { toEnd(); send(text, files) }} />
     </div>
   </div>
