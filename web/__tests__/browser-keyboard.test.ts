@@ -30,6 +30,10 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
     await until(`document.documentElement.hasAttribute('data-keyboard')`)
     await frames()
   }
+  /** The next page loaded takes itself to be on an iPhone. Returns what to remove it by. */
+  const asIos = async (): Promise<string> => (await cdp('Page.addScriptToEvaluateOnNewDocument', {
+    source: `{ const orig = CSS.supports.bind(CSS); CSS.supports = (...a) => a[0] === '-webkit-touch-callout' && a[1] === 'none' ? true : orig(...a) }`,
+  })).identifier
   const desk = async () => {
     await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
@@ -119,10 +123,11 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
     }
     // The page's own waits put out of reach: what passes here did not wait for one.
     const unhurry = await hurry({ 50: 20_000, 400: 20_000 })
+    const identifier = await asIos()
     try {
       await writing('otter')
       await screen(780)
-      await js(`for (const [k, v] of [['offsetTop', 'top'], ['height', 'h']]) Object.defineProperty(visualViewport, k, { configurable: true, get: () => window.__vv[v] })`)
+      await js(`window.__vv = { top: 0, h: 780 }; for (const [k, v] of [['offsetTop', 'top'], ['height', 'h']]) Object.defineProperty(visualViewport, k, { configurable: true, get: () => window.__vv[v] })`)
       await up()
       await js(`${box}.blur()`)
       await frames()
@@ -130,6 +135,11 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       await stale()
       await frames()
       expect(await js(state)).toEqual(shut)
+      await touch('touchStart', [200, 200])
+      await stale()
+      await frames()
+      expect(await js(state)).toEqual(shut)
+      await touch('touchEnd')
       // Taken up again at once: followed, not held shut.
       await up()
       await js(`${box}.blur(); ${box}.focus({ preventScroll: true })`)
@@ -156,7 +166,7 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       await js(`window.__vv = { top: 0, h: 700 }; visualViewport.dispatchEvent(new Event('resize'))`)
       await frames()
       expect((await js(state))[1]).toBe('700px')
-    } finally { await unhurry(); await desk() }
+    } finally { await unhurry(); await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier }); await desk() }
   }, 30_000)
 
   // Guards: a screen laid out again for every word iOS has about its keyboard, and the newest reply left under it.
@@ -220,9 +230,7 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       await frames()
       await Bun.sleep(50)
     }
-    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', {
-      source: `{ const orig = CSS.supports.bind(CSS); CSS.supports = (...a) => a[0] === '-webkit-touch-callout' && a[1] === 'none' ? true : orig(...a) }`,
-    })
+    const identifier = await asIos()
     let unhurry = async () => {}
     try {
       await writing('otter', 'half a thought')

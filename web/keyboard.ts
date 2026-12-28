@@ -36,8 +36,9 @@ export function watchKeyboard(): void {
   let holdTimer: ReturnType<typeof setTimeout> | undefined
   let caretTimer: ReturnType<typeof setTimeout> | undefined
   let following = false
-  // The field was left with the keyboard up. iOS says late that it has gone, and stale things on the way, so its word waits.
-  let dismissing = false
+  // An iPhone's field was left with the keyboard up: iOS says late that it has gone, and stale things on the way, so its word waits.
+  // 'left' until no finger is down, then 'shut', which a new touch does not undo.
+  let dismissing: false | 'left' | 'shut' = false
   const isTyping = () => isField(document.activeElement)
   const sessionEl = () => document.querySelector('.app.insession')
   const inSession = () => !!sessionEl()
@@ -89,7 +90,8 @@ export function watchKeyboard(): void {
     const keyboard = tallest[Math.round(view.width)]! - view.height > KEYBOARD_PX
     if (dismissing && !keyboard && !view.offsetTop && !scrollY) dismissing = false
     // A finger still down keeps the screen where it is until it lifts.
-    if (dismissing && !active.size) {
+    if (dismissing === 'shut' || (dismissing && !active.size)) {
+      dismissing = 'shut'
       clearHold()
       following = false
       root.style.setProperty('--_top', '0px')
@@ -186,7 +188,7 @@ export function watchKeyboard(): void {
     if (isField(e.target)) {
       clearTimeout(caretTimer)
       // Looked at a frame on, when a tap's click has landed and focus going to another field has arrived.
-      if (root.hasAttribute('data-keyboard')) { dismissing = true; changed() }
+      if (onIos && root.hasAttribute('data-keyboard')) { dismissing = 'left'; changed() }
     }
     setTimeout(changed, 50)
     setTimeout(changed, 400)
