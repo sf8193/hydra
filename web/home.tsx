@@ -10,6 +10,7 @@ import { NEW_CHAT } from '../shared/web-files.js'
 import { Attach, HeldFiles, takePasted, useDrop, useHeld } from './files.js'
 import { KEYS_HINT } from './finder.js'
 import { PrLinks } from './links.js'
+import { useIntent } from './peek.js'
 import { useSearch, type Ended } from './search.js'
 import { planLabel, doing, FILTERS, passes, waitingOf, withParents, type Filter, type Row, type Waiting } from './tree.js'
 import { ago } from './age.js'
@@ -18,7 +19,7 @@ import { clock, Muted } from './quiet.js'
 const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }
 
-export function Home({ away, alerts, unsent, rows, every, rowless, waiting, unread, open, fold, folded, start, openThread, controls, search, openEnded }: {
+export function Home({ away, alerts, unsent, rows, every, rowless, waiting, unread, open, ahead, fold, folded, start, openThread, controls, search, openEnded }: {
   away: ReturnType<typeof useAway>
   alerts: { line?: ComponentChildren; link?: ComponentChildren }
   unsent: ComponentChildren
@@ -37,9 +38,12 @@ export function Home({ away, alerts, unsent, rows, every, rowless, waiting, unre
   /** The board's sessions that got no row: idle over a day, and past its limit. */
   unread: Pick<HomeBoard, 'longIdle' | 'more'> | undefined
   open: (row: Row) => void; fold: (row: Row) => void
+  /** A row looks likely to be opened. */
+  ahead: (row: Row) => void
   /** Resolves to why the session did not start, or nothing. */
   start: (topic: string, files: string[]) => Promise<string | undefined>
 }) {
+  const intent = useIntent()
   const [task, setTask] = useState('')
   const [peek, setPeek] = useState<string>()
   const [starting, setStarting] = useState(false)
@@ -104,7 +108,7 @@ export function Home({ away, alerts, unsent, rows, every, rowless, waiting, unre
                 <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" class={folded.has(s.sessionId) ? 'shut' : ''}>{FOLD}</svg>
               </button>}
             </span>
-            <button class="open" onClick={() => open(r)}>
+            <button class="open" {...intent(() => ahead(r))} onClick={() => open(r)}>
               <span class="nm">
                 <span class="em" aria-hidden="true">{s.emoji}</span><b>{s.name}</b>{r.muted !== undefined && <Muted />}
                 <i class={r.mark === 'you' ? 'live none' : 'live'} data-s={r.mark} role="img" aria-label={r.status} />
