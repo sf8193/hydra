@@ -551,6 +551,17 @@ export type MainOptions = { model: string }
 /** `[hosts.<name>]`: another machine that runs sessions, reached over SSH. `maxSessions`: how many sessions placement puts there; absent, no cap. `command`: the far side's `hydra` (a path, since ssh's PATH is short); absent, `hydra`. */
 export type HostConfig = { name: HostName; ssh: string; maxSessions?: number; command?: string }
 
+/** `[groups.<id>]`: a section of the web app, and what puts a chat in it. */
+export type GroupDef = {
+  id: string
+  label: string
+  description?: string
+  specialists?: readonly string[]
+  slackApps?: readonly string[]
+  /** Absolute folders with no trailing slash except "/": a chat working in one, or below it, is in this group. */
+  paths?: readonly string[]
+}
+
 export type HydraConfig = {
   /** The one person whose DMs reach `main` and who may reach every specialist. Required once anything else is declared. */
   operator?: string
@@ -576,6 +587,8 @@ export type HydraConfig = {
   slackDeliverEdits?: false
   people: Record<string, Person>
   specialists: Record<string, Specialist>
+  /** `[groups.<id>]`, in file order. Absent when none is declared. */
+  groups?: readonly GroupDef[]
   /** The channels the daemon admits, by `placeKey`: an exact key, never a wildcard. Absent when none. Not `places`: a channel that only has access is not named for the connectors. */
   channels?: Record<string, ChannelGate>
   /** Per-place options, keyed by `placeKey`: read through `optionsOf` / `optionsAt`, which put a specific entry before a wildcard one. */

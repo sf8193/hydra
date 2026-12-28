@@ -8,6 +8,7 @@ import { engineOfModel, modelRefusal } from '../shared/constants.js'
 import { ALLOW_UNPROVEN_MACOS, unquotablePath } from './server-sandbox.js'
 import { RESTRICTION_KEYS, readSpecialists } from './load-specialists.js'
 import { readSlack } from './load-slack.js'
+import { readGroups } from './load-groups.js'
 import { readMcpServers } from './load-mcp.js'
 import { normalizeAddress, readPeople } from './load-people.js'
 import { makeTargetOf, makeValues } from './load-values.js'
@@ -26,9 +27,9 @@ export { RESTRICTION_KEYS, VITALS_DEFAULTS, normalizeAddress }
 
 export const EMPTY_CONFIG: HydraConfig = Object.freeze({ connectors: {}, gateways: {}, slackApps: {}, people: {}, specialists: {}, places: {}, schedules: {}, rules: [] }) as HydraConfig
 
-const TOP_KEYS = ['operator', 'main', 'gateways', 'connectors', 'slack', 'people', 'specialists', 'defaults', 'places', 'schedules', 'rules', 'guard', 'vitals', 'events', 'mcp_servers', 'restricted', 'threads', 'agy', 'home', 'tickets', 'decisions', 'experiments', 'operator_rules', 'hosts', 'feeds']
+const TOP_KEYS = ['operator', 'main', 'gateways', 'connectors', 'slack', 'people', 'specialists', 'defaults', 'places', 'schedules', 'rules', 'guard', 'vitals', 'events', 'mcp_servers', 'restricted', 'threads', 'agy', 'home', 'tickets', 'decisions', 'experiments', 'operator_rules', 'hosts', 'feeds', 'groups']
 /** Keys a file may set without an operator: the operator itself, `[main]`, which says how main runs, `[threads]`, which says what the operator's CLI may do to a thread, not who reaches what, and `[agy]`, which says what an agy launch may write. */
-const OPERATOR_FREE_KEYS = ['operator', 'main', 'threads', 'agy', 'home', 'tickets', 'decisions', 'experiments']
+const OPERATOR_FREE_KEYS = ['operator', 'main', 'threads', 'agy', 'home', 'tickets', 'decisions', 'experiments', 'groups']
 /** `[main]`: the operator's harness, as `[specialists.<id>]` is a specialist. */
 const MAIN_KEYS = ['model']
 
@@ -134,6 +135,7 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
   }
 
   const specialists = readSpecialists(doc, r, env, v, mcpServers, slackApps, offLimits, allowUnprovenMacos)
+  const groups = readGroups(doc, r, specialists, slackApps)
   const targetOf = makeTargetOf(r, specialists)
   const { places, channels } = readPlaces(doc, r, v, people)
   const schedules = readSchedules(doc, r, targetOf, specialists)
@@ -148,5 +150,5 @@ export function loadHydraConfig(text: string, env: LoadEnv): LoadResult {
   wholeFileChecks({ operator, people, specialists, slackApps, mcpServers, rules, schedules, places, connectors, gateways }, r, env)
 
   if (errors.length) return { ok: false, errors, warnings }
-  return { ok: true, config: { ...(operator && { operator }), ...(main && { main }), connectors, gateways, ...(Object.keys(gateSettings).length && { gateSettings }), ...(tailscaleLogin && { tailscaleLogin }), ...(tailscaleDevices && { tailscaleDevices }), ...(hydras && { hydras }), ...(pages && { pages }), ...(Object.keys(channels).length && { channels }), slackApps, ...(slackLineEmoji && { slackLineEmoji }), ...(slackDeliverEdits === false && { slackDeliverEdits: false as const }), people, specialists, places, schedules, rules, ...(Object.keys(mcpServers).length && { mcpServers }), ...(offLimits.length && { offLimits }), ...(operatorRules.length && { operatorRules }), ...(Object.keys(operatorRuleCeilings).length && { operatorRuleCeilings }), ...(allowUnprovenMacos && { allowUnprovenMacos }), ...(Object.keys(home).length && { home }), ...(linkIcons && { linkIcons }), ...(tickets && { tickets }), ...(Object.keys(hosts).length && { hosts }), ...(Object.keys(feeds).length && { feeds }), ...(allowThreadDestroy && { allowThreadDestroy }), ...(sessionNotes && sessionNotes !== DEFAULT_SESSION_NOTES && { sessionNotes }), ...(decisionsOn && { decisions: { enabled: true } }), ...(legibilityGateOn && { experiments: { legibilityGate: true } }), ...(latestStatusOn && { latestStatus: true as const }), ...(agyLinkClaude && { agyLinkClaude }), ...(guard && { guard }), ...(vitals && { vitals }), ...(events && { events }) }, warnings }
+  return { ok: true, config: { ...(operator && { operator }), ...(main && { main }), connectors, gateways, ...(Object.keys(gateSettings).length && { gateSettings }), ...(tailscaleLogin && { tailscaleLogin }), ...(tailscaleDevices && { tailscaleDevices }), ...(hydras && { hydras }), ...(pages && { pages }), ...(Object.keys(channels).length && { channels }), slackApps, ...(slackLineEmoji && { slackLineEmoji }), ...(slackDeliverEdits === false && { slackDeliverEdits: false as const }), people, specialists, ...(groups.length && { groups }), places, schedules, rules, ...(Object.keys(mcpServers).length && { mcpServers }), ...(offLimits.length && { offLimits }), ...(operatorRules.length && { operatorRules }), ...(Object.keys(operatorRuleCeilings).length && { operatorRuleCeilings }), ...(allowUnprovenMacos && { allowUnprovenMacos }), ...(Object.keys(home).length && { home }), ...(linkIcons && { linkIcons }), ...(tickets && { tickets }), ...(Object.keys(hosts).length && { hosts }), ...(Object.keys(feeds).length && { feeds }), ...(allowThreadDestroy && { allowThreadDestroy }), ...(sessionNotes && sessionNotes !== DEFAULT_SESSION_NOTES && { sessionNotes }), ...(decisionsOn && { decisions: { enabled: true } }), ...(legibilityGateOn && { experiments: { legibilityGate: true } }), ...(latestStatusOn && { latestStatus: true as const }), ...(agyLinkClaude && { agyLinkClaude }), ...(guard && { guard }), ...(vitals && { vitals }), ...(events && { events }) }, warnings }
 }

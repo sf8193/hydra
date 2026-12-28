@@ -88,6 +88,15 @@ router = "main"                       # optional: where a tag of this app goes i
 bot_token_env = "SALES_SLACK_BOT_TOKEN"
 socket_token_env = "SALES_SLACK_APP_TOKEN"
 
+# --- groups: sections of the web app's session list, [groups.<id>], drawn in the order written. Not drawn yet: this release only reads them. ---
+# A chat goes to the group its specialist is in, else its Slack app's, else the one with the longest matching path. With two or more Slack apps, each app no group names gets a group of its own.
+[groups.trading]
+label = "Trading"                     # required, at most 32 characters
+description = "Markets and the bots." # optional, at most 200
+specialists = ["ops"]                 # each specialist and Slack app in one group at most
+slack_apps = ["sales"]
+paths = ["~/trading"]                 # absolute or ~: a chat working there or below
+
 # --- hosts: other machines that run sessions, [hosts.<name>]. `local`, the machine the daemon runs on, is always there and is not declared. Read at boot: an edit takes a restart. ---
 # Placement is local-only until remote launch lands: every new session starts on this machine, and a host here is polled and kept linked but not yet chosen. Once it is, a new Claude session goes to the machine with the most free memory that answers and is under its max_sessions; Codex, agy and omp stay on `local`. A session stays on its machine when it is revived or handed off.
 # The daemon drives each host over SSH (key login, no password): `hydra` must run there. Remote launch is not end to end yet (docs/concepts.md, Host).
