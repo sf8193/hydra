@@ -4,11 +4,11 @@
  */
 
 import type { BoardGroup } from './session-group.js'
-export type { BoardGroup } from './session-group.js'
 import type { Phase } from './phases.js'; import { boardHoldsForItem, type BoardHold } from './holds.js'
 import { isCardAct, type Act } from './acts.js'
 import type { BoardWho } from './home-who.js'
 import { cutAtWord } from './text.js'
+import { waitStatusText } from './wait-text.js'
 import type { HolderGroup, HomeModule, ItemField, LineModule } from './home-layout.js'
 import { ticketUrl, type TicketLinks } from './tickets.js'
 import { type CheckStatusType, ciMark, dropRepeats, linkKey, linkLabel, sameLink } from './board-links.js'
@@ -101,42 +101,6 @@ export const isLongWait = (since: number, now: number): boolean => now - since >
  */
 export const waitMark = (since: number, now: number): string | undefined => isLongWait(since, now) ? `⚠ ${Math.floor((now - since) / OLD_NEED_MS)}d` : undefined
 
-type WaitFormatters = { day: Intl.DateTimeFormat; time: Intl.DateTimeFormat; weekday: Intl.DateTimeFormat; weekdayDate: Intl.DateTimeFormat }
-const waitFormatters = new Map<string, WaitFormatters>()
-function formattersFor(timeZone?: string): WaitFormatters {
-  const key = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
-  let f = waitFormatters.get(key)
-  if (!f) {
-    const tz = { timeZone: key }
-    f = {
-      day: new Intl.DateTimeFormat('en-US', { ...tz, year: 'numeric', month: '2-digit', day: '2-digit' }),
-      time: new Intl.DateTimeFormat('en-US', { ...tz, hour: 'numeric', minute: '2-digit', hour12: true }),
-      weekday: new Intl.DateTimeFormat('en-US', { ...tz, weekday: 'short' }),
-      weekdayDate: new Intl.DateTimeFormat('en-US', { ...tz, weekday: 'short', month: 'short', day: 'numeric' }),
-    }
-    waitFormatters.set(key, f)
-  }
-  return f
-}
-
-/** At or past this horizon (7 days), a bare weekday is ambiguous so the calendar date is included. */
-const FAR_WAIT_MS = 7 * 24 * 60 * 60 * 1000
-
-/** A clock time in the daemon's timezone: "5:23 PM" on the same calendar day as `now`, "Fri 9:45 AM" within 7 days, else "Fri Jan 15 9:45 AM". Pure. */
-export function waitClock(at: number, now: number, timeZone?: string): string {
-  const f = formattersFor(timeZone)
-  const d = new Date(at)
-  const time = f.time.format(d).replace(/[\u202f\u00a0]/g, ' ')
-  if (f.day.format(d) === f.day.format(new Date(now))) return time
-  if (Math.abs(at - now) >= FAR_WAIT_MS) return `${f.weekdayDate.format(d).replace(/,\s*/g, ' ')} ${time}`
-  return `${f.weekday.format(d)} ${time}`
-}
-
-/** The wait status line while `waitUntil` has not passed: "⏰ checks again 5:23 PM", with " · woken 4:46 PM" beside it when known. Undefined once passed or absent. */
-export function waitStatusText(waitUntil: number | undefined, wokenAt: number | undefined, now: number | undefined, timeZone?: string): string | undefined {
-  if (waitUntil === undefined || now === undefined || waitUntil <= now) return undefined
-  return `⏰ checks again ${waitClock(waitUntil, now, timeZone)}${wokenAt !== undefined ? ` · woken ${waitClock(wokenAt, now, timeZone)}` : ''}`
-}
 /** A decision card waiting on the operator (infra/decision-log.ts openDecisions): its id, its question, and when it was asked, ms. */
 export type BoardDecision = { id: string; /** A guest asked it: a host's row holds its guests' cards too. */ guest?: true; question: string; since: number; /** The card's message, where its buttons are: the act that answers it. */ url?: string; /** The matter it belongs to (decision-log `case`): when an item held by "you" has this as its key, the item is the line and the card folds into it (onYouOf). */ case?: string }
 /** The most lines the board-wide On you lists. */

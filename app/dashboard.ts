@@ -4,7 +4,8 @@
 
 import { stillOut } from '../shared/stop-error.js'
 import { STATE_DIR, drawsChats, gateway, PLATFORM } from '../infra/config.js'
-import { boardOverview, type BuilderTurn, carriedText, itemMark, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, needMark, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, waitStatusText, type BoardDecision, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type OwnItem, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
+import { boardOverview, type BuilderTurn, carriedText, itemMark, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, needMark, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, type BoardDecision, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type OwnItem, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
+import { waitStatusText } from '../shared/wait-text.js'
 import { filterBoardWho, holdersOf } from '../shared/home-who.js'
 import { authorityId, ownerHoldsOf, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { actsFor } from '../sessions/specialists.js'
