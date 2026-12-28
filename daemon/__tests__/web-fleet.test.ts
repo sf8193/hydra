@@ -75,23 +75,24 @@ test('since stops at `to`', () => {
   mkdirSync(dir, { recursive: true })
   // Noon: every line lands in one day file.
   const now = at(12), min = 60_000
-  setSystemTime(now)
   const entry = (session: string, when: number) => JSON.stringify({ ts: new Date(when).toISOString(), session, session_id: session, thread_id: '1', key: 'PR 1', move: { to: 'Merge it' } })
   writeFileSync(progressDayFile(STATE_DIR, now), [entry('before', now - 30 * min), entry('away', now - 10 * min), entry('back', now - min)].join('\n'))
   const names = (to?: number) => changesSince(now - 20 * min, to).changes.map(c => c.name)
   try {
+    setSystemTime(now)
     expect(names(now - 10 * min)).toEqual(['away'])
     expect(names()).toEqual(['back', 'away'])
   } finally { setSystemTime(); rmSync(dir, { recursive: true, force: true }) }
 })
 
-// Guards: a running session's words from after the operator came back listed as missed, or its start during the stretch lost with them.
-test('since keeps a start before `to` and drops words said after it', () => {
+// Guards: a running session's words from before or after the stretch listed as missed, or its start during the stretch lost with them.
+test('since keeps a start before `to` and drops words said outside the stretch', () => {
   const now = Date.now(), min = 60_000
   registry.set('late-1', { sessionId: 'late-1', tmuxName: 'late', threadId: 't-late', createdAt: now - 10 * min, progress: { at: now - min, inFlight: 'after you came back' } } as never)
+  registry.set('resumed-1', { sessionId: 'resumed-1', tmuxName: 'resumed', threadId: 't-resumed', createdAt: now - 15 * min, progress: { at: now - 30 * min, inFlight: 'before you left' } } as never)
   try {
-    expect(changesSince(now - 20 * min, now - 5 * min).changes.map(c => [c.name, c.text])).toEqual([['late', 'started']])
-  } finally { registry.delete('late-1') }
+    expect(changesSince(now - 20 * min, now - 5 * min).changes.map(c => [c.name, c.text])).toEqual([['late', 'started'], ['resumed', 'started']])
+  } finally { registry.delete('late-1'); registry.delete('resumed-1') }
 })
 
 // Guards: a browser's garbled time throwing, or reading days without end.

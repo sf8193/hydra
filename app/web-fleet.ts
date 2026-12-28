@@ -115,8 +115,8 @@ export function changesSince(from: number, to?: number): SinceResponse {
     for (const e of progressSince(start, end)) note(e.session, threadOf(e.session_id, e.thread_id), Date.parse(e.ts), e.move?.to, e.answered ? 'answered' : '')
     // A start, an end and a new "in flight" line alone write nothing to the log.
     for (const s of registry.values()) {
-      // Words said after `end` are not of this stretch; a start inside it still is.
-      const p = s.progress && s.progress.at <= end ? s.progress : undefined
+      // Words said outside the stretch (a resume carries older ones) are not of it; a start inside it still is.
+      const p = s.progress && s.progress.at > start && s.progress.at <= end ? s.progress : undefined
       note(s.tmuxName, threadOf(s.sessionId, s.threadId), Math.max(s.createdAt, p?.at ?? 0), p?.inFlight || p?.next, s.createdAt > start ? 'started' : '')
     }
     for (const t of threadRegistry.values()) for (const h of t.sessionHistory) if (h.endedAt) note(h.tmuxName, threadOf(h.sessionId, t.threadId), h.endedAt, '', h.endedAs === 'died from crash' ? 'crashed' : endWords(t.sessionHistory, { ...h, endedAt: h.endedAt }))
