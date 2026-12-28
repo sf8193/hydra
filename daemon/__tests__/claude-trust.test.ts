@@ -40,6 +40,18 @@ test('a resume trusts the folder it launches in', async () => {
   expect(trusted()).toContain(root)
 })
 
+// Guards: a moved fork, launched outside its worktree, losing hold of it, so a later kill left or destroyed the wrong one.
+test('a resume keeps the worktree it was handed, wherever it launches', async () => {
+  const reuseWorktree = { repo: root, path: join(root, 'wt'), branch: 'wt/x' }
+  mkdirSync(reuseWorktree.path)
+  const was = process.env.SPAWN_CWD
+  process.env.SPAWN_CWD = root
+  try {
+    const made = await prepareSpawnWorkspace({ threadId: 't', tmuxName: 'r', sessionName: 'r', continuing: true, initialLaunchCwd: root, reuseWorktree, opts: { resumeFrom: 'uuid' } })
+    expect(made).toMatchObject({ worktree: reuseWorktree, effectiveCwd: root })
+  } finally { if (was === undefined) delete process.env.SPAWN_CWD; else process.env.SPAWN_CWD = was }
+})
+
 describe('the keys a folder is trusted under', () => {
   test.skipIf(!caseInsensitive)('a workdir spelled in another case than the disk gets a key in the on-disk case (on this volume)', () => {
     mkdirSync(join(root, 'Projects', 'proj'), { recursive: true })

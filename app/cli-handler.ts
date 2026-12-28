@@ -31,9 +31,11 @@ import { spawnSpecialist, specialistStatus, SpecialistError } from './specialist
 import { actsFor, boundAs, declaredInToml, getSpecialist, listSpecialists, specialistForThread, removeSpecialist, setSpecialist, setSpecialistThread, withTargetLock, type Specialist } from '../sessions/specialists.js'
 import { getConversationTable, slackConversationHealth, formatConversations, conversationRows, operatorBind, operatorUnbind, placeAliases, ownConversationRefusal } from '../connectors/slack/runtime.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
-import { gateway } from '../infra/config.js'
+import { effectiveGroups } from '../shared/session-group.js'
+import { CLAUDE_CONFIG, gateway } from '../infra/config.js'
 import { routeFor } from '../routing/route-request.js'
 import { disown, type Disowner } from './disown.js'
+import { handleImport } from './import-session.js'
 import { deliverToTarget, deliverVia, sessionByName, toSession, toThread, type DeliverOutcome } from './targets.js'
 import { readTarget, spelled } from '../shared/target-kind.js'
 import { deliverWord, EX_TEMPFAIL } from '../shared/exit-codes.js'
@@ -241,8 +243,9 @@ function endedThreadsOf(name: string): string[] {
 const waitsOnDecisions = (caller: CLICaller): boolean => caller.kind !== 'operator' || caller.main === true
 
 async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
-  const { name, destroy, dropDecisions } = req.params
+  const { name, destroy, dropDecisions, keepWorktree } = req.params
   if (!name) return respond(req, false, 'name is required')
+  if (destroy === true && keepWorktree === true) return respond(req, false, 'keepWorktree goes with a kill, not a destroy. Nothing was killed.')
   // A kill or a destroy acts on the caller's authority: the operator's shell may end any, a session what the kill_session tool allows,
   // and a caller that cannot show which session it is, none (it could otherwise read a thread's questions and drop them).
   const caller = cliCaller(req)
@@ -278,7 +281,7 @@ async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
     if (refusal) return respond(req, false, refusal)
   }
   // A session's destroy then waits on the thread's open decisions, unless it drops them; its plain kill leaves them open, and only a shell with no session identity (main's has one) never waits.
-  const kill = await killWithDecisions(info, destroy === true && waitsOnDecisions(caller), dropDecisions === true, () => destroy === true ? killThenDestroy(info, reason, by) : killSession(info, reason, { ended: 'killed' }).then(() => undefined))
+  const kill = await killWithDecisions(info, destroy === true && waitsOnDecisions(caller), dropDecisions === true, () => destroy === true ? killThenDestroy(info, reason, by) : killSession(info, reason, { ended: 'killed', ...(keepWorktree === true && { skipWorktreeDestroy: true }) }).then(() => undefined))
   if ('refusal' in kill) return respond(req, false, kill.refusal)
   const res = kill.result
 
@@ -290,7 +293,7 @@ async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
   // The kill happened and withdrew the thread's decisions even where the destroy was declined: the reply says so.
   const holdsNote = !res || (res && !res.out.ok && res.killed) ? activeHoldsKillNote(info.threadId) : undefined
   if (res && !res.out.ok) return respond(req, false, `${kill.reply(destroyDeclinedText(info.tmuxName, res))}${holdsNote ? ` (${holdsNote})` : ''}`)
-  return respond(req, true, { killed: info.tmuxName, ...(res && { destroyed: info.threadId }), ...(kill.withdrew && { withdrew: kill.withdrew }), ...(holdsNote && { active_holds: holdsNote }) })
+  return respond(req, true, { killed: info.tmuxName, ...(res && { destroyed: info.threadId }), ...(keepWorktree === true && { keptWorktree: true }), ...(kill.withdrew && { withdrew: kill.withdrew }), ...(holdsNote && { active_holds: holdsNote }) })
 }
 
 /**
@@ -339,7 +342,10 @@ function handleHealth(req: CLIRequestFor<'health'>): CLIResponse {
   const runs = runsInProgress()
   const permissionGaps = gateway.permissionGaps?.() ?? []
   const defaultModelIssues = defaultModelProblems()
+  const cfg = currentHydraConfig()
   return respond(req, true, {
+    // What `hydra move` reads: where this daemon's transcripts live, that its `kill` can keep a worktree, and which groups `--group` may name.
+    claudeConfigDir: CLAUDE_CONFIG, keepWorktree: true, groups: effectiveGroups(cfg.groups, cfg.slackApps).map(g => g.id),
     sessions: { total: sessions.length, connected, disconnected },
     tmux: tmuxServerState(),
     // Keys still guarding a spawn or a delivery.
@@ -760,6 +766,7 @@ export async function handleCLIRequest(raw: unknown): Promise<CLIResponse> {
       case 'kill': response = await handleKill(req); break
       case 'disown': response = await handleDisown(req); break
       case 'relaunch': response = await handleRelaunch(req); break
+      case 'import': response = await handleImport(req); break
       case 'health': response = handleHealth(req); break
       case 'clear-key': response = handleClearKey(req); break
       case 'check-key': response = handleCheckKey(req); break

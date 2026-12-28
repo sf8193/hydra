@@ -2,6 +2,8 @@
 // Pure Tier-0 module: types and runtime parsers only, no I/O.
 
 import { DELIVER_WORD, type DeliverWord } from './exit-codes.js'
+import type { Hold } from './holds.js'
+import type { AdoptedWorktree, SessionWorktree } from './host-protocol.js'
 
 // ---------------------------------------------------------------------------
 // Per-command parameter types
@@ -39,7 +41,31 @@ export type CLIKillParams = {
   destroy?: boolean
   /** Destroy even while the thread has decisions waiting on the operator: each is withdrawn and named. */
   dropDecisions?: boolean
+  /** End the session and leave its worktrees on disk (`hydra move` hands them to the target). */
+  keepWorktree?: boolean
   /** Legacy self-reported caller id from older CLIs; preserved so cliCaller fails closed as unverified. */
+  callerSessionId?: unknown
+}
+
+/** `hydra move`, on the target daemon: resume a Claude conversation copied from another one (app/import-session.ts). */
+export type CLIImportParams = {
+  idempotencyKey?: string
+  claudeSessionId?: string
+  cwd?: string
+  name?: string
+  description?: string
+  topic?: string
+  model?: string
+  /** A group id, null for none; absent: guessed. */
+  group?: string | null
+  fromPlatform?: string
+  /** The chat ids it has had, the one it is moving from first. */
+  formerThreadIds?: string[]
+  /** Active thread holds carried over from the source thread (shared/holds.ts). */
+  holds?: Hold[]
+  worktree?: SessionWorktree
+  adoptedWorktrees?: AdoptedWorktree[]
+  /** Legacy self-reported caller id; preserved so cliCaller fails closed as unverified. */
   callerSessionId?: unknown
 }
 
@@ -194,6 +220,7 @@ export type CLICommandMap = {
   status: CLIStatusParams
   kill: CLIKillParams
   disown: CLIDisownParams
+  import: CLIImportParams
   relaunch: CLIRelaunchParams
   health: CLIHealthParams
   'clear-key': CLIClearKeyParams
@@ -313,6 +340,23 @@ const COMMAND_SPECS: CommandSpecs = {
     name: 'string',
     destroy: 'boolean',
     dropDecisions: 'boolean',
+    keepWorktree: 'boolean',
+    callerSessionId: 'unknown',
+  },
+  import: {
+    idempotencyKey: 'string',
+    claudeSessionId: 'string',
+    cwd: 'string',
+    name: 'string',
+    description: 'string',
+    topic: 'string',
+    model: 'string',
+    group: 'unknown',
+    fromPlatform: 'string',
+    formerThreadIds: 'unknown',
+    holds: 'unknown',
+    worktree: 'unknown',
+    adoptedWorktrees: 'unknown',
     callerSessionId: 'unknown',
   },
   disown: {
@@ -385,6 +429,17 @@ const COMMAND_SPECS: CommandSpecs = {
   progress: { sessionId: 'string', progress: 'unknown' },
 }
 
+const isWorktree = (v: unknown): boolean => isRecord(v) && [v.repo, v.path, v.branch].every(f => typeof f === 'string' && f !== '')
+
+/** `import`'s params that are neither strings nor booleans. */
+function importShapeError({ group, formerThreadIds, worktree, adoptedWorktrees }: Record<string, unknown>): string | undefined {
+  if (group !== undefined && group !== null && typeof group !== 'string') return 'invalid param "group": expected string or null'
+  if (formerThreadIds !== undefined && !(Array.isArray(formerThreadIds) && formerThreadIds.every(id => typeof id === 'string'))) return 'invalid param "formerThreadIds": expected a list of strings'
+  if (worktree !== undefined && !isWorktree(worktree)) return 'invalid param "worktree": expected { repo, path, branch }'
+  if (adoptedWorktrees !== undefined && !(Array.isArray(adoptedWorktrees) && adoptedWorktrees.every(w => isWorktree(w) && Number.isFinite((w as Record<string, unknown>).birthtimeMs)))) return 'invalid param "adoptedWorktrees": expected a list of { repo, path, branch, birthtimeMs }'
+  return undefined
+}
+
 export type ParseCLIRequestResult =
   | { ok: true; request: CLIRequest }
   | { ok: false; command: string; id: string; error: string }
@@ -413,6 +468,8 @@ export function parseCLIRequest(raw: unknown): ParseCLIRequestResult {
   if (!parsed.ok) {
     return { ok: false, command: cmd, id, error: parsed.error }
   }
+  const shape = cmd === 'import' ? importShapeError(parsed.params) : undefined
+  if (shape) return { ok: false, command: cmd, id, error: shape }
   const request = {
     type: 'cli',
     command: cmd,

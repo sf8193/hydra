@@ -222,3 +222,21 @@ describe('a held post against a daemon that predates the held command', () => {
     expect(old.ok && old.request.params).not.toHaveProperty('at')
   })
 })
+
+describe('parseCLIRequest: hydra move', () => {
+  const parse = (command: string, params: Record<string, unknown>) => parseCLIRequest({ type: 'cli', command, id: '1', params })
+  const worktree = { repo: '/r', path: '/w', branch: 'b' }
+
+  // A param missing from the spec is silently dropped on the wire.
+  test('keeps every import param, and kill\'s keepWorktree', () => {
+    const params = { idempotencyKey: 'k', claudeSessionId: 'c', cwd: '/w', name: 'n', description: 'd', topic: 't', model: 'opus', group: null, fromPlatform: 'discord', formerThreadIds: ['9'], worktree, adoptedWorktrees: [{ ...worktree, birthtimeMs: 1 }], callerSessionId: 's' }
+    expect(parse('import', params)).toMatchObject({ ok: true, request: { params } })
+    expect(parse('kill', { name: 'a', keepWorktree: true })).toMatchObject({ ok: true, request: { params: { name: 'a', keepWorktree: true } } })
+  })
+
+  test('refuses a group or worktree of the wrong shape', () => {
+    for (const bad of [{ group: 1 }, { formerThreadIds: '9' }, { formerThreadIds: [9] }, { worktree: { repo: '/r', path: '/w' } }, { adoptedWorktrees: worktree }, { adoptedWorktrees: [null] }, { adoptedWorktrees: [worktree] }]) {
+      expect(parse('import', bad), JSON.stringify(bad)).toMatchObject({ ok: false })
+    }
+  })
+})
