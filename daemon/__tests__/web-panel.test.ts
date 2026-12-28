@@ -8,10 +8,11 @@ import { doing } from '../../web/tree.js'
 import { liveDeps, startWebServer } from '../../app/web-server.js'
 import { _setWatchForTesting, unwatchBySession } from '../../connectors/github/pr-watch.js'
 import { WebGateway } from '../../gateways/web.js'
-import { DEFAULT_SESSION_CHANNEL } from '../../infra/config.js'
+import { DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../../infra/config.js'
+import { clearMainRecord, writeMainRecord } from '../../infra/main-record.js'
 import { LocalHost } from '../../infra/host/local-host.js'
 import { hosts } from '../../infra/host/pool.js'
-import { claudeEngine } from '../../sessions/engine-instances.js'
+import { claudeEngine, resolveEngine } from '../../sessions/engine-instances.js'
 import { mainTmux } from '../../sessions/main.js'
 import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
@@ -35,7 +36,7 @@ function seed(liveness: 'alive' | 'dead', over: Record<string, unknown> = {}) {
 afterEach(() => {
   const s = registry.get('wp')
   if (s) unwatchBySession(s)
-  registry.delete('wp'); registry.deleteThread(THREAD); _setDaemonStartedAtForTesting(undefined); screen.mockReset()
+  registry.delete('wp'); registry.deleteThread(THREAD); threadRegistry.delete(THREAD); clearMainRecord(STATE_DIR); _setDaemonStartedAtForTesting(undefined); screen.mockReset()
 })
 
 // Guards: a link past the board's 5 vanished from the panel; a state hydra does not know was made up.
@@ -150,4 +151,44 @@ test('the checklist shows no step under way once the turn is the operator\'s or 
     return (panelOf(THREAD) as PanelResponse).plan!.steps[0]!.state
   }
   expect([state({ holder: 'me' }), state({ holder: 'you' }), state({ holder: 'me', phase: ['complete'] })]).toEqual(['now', 'left', 'left'])
+})
+
+// Guards: the summary omitting or inventing a model, ignoring agy's running model override, or leaking codex-default.
+test('the panel shows the running model alias or raw id for live sessions, main, and ended threads, omitting unknowns', () => {
+  const live = (engine: string, model?: string) => {
+    seed('alive', { engine, ...(model !== undefined ? { sessionMetadata: { model } } : {}) })
+    return (panelOf(THREAD) as PanelResponse).model
+  }
+  expect([
+    live('claude', 'claude-sonnet-5-6[1m]'),
+    live('codex', 'gpt-6-astra'),
+    live('omp', 'claude-opus-5-6[1m]'),
+    live('codex', 'gpt-9-custom'),
+    live('codex', 'codex-default'),
+    live('claude', '   '),
+    live('claude'),
+  ]).toEqual(['sonnet', 'astra', 'opus', 'gpt-9-custom', undefined, undefined, undefined])
+
+  const override = spyOn(resolveEngine('agy'), 'otherModel').mockReturnValue({ asked: 'gemini-4-hydrogen-high', running: 'gemini-4-neon-high' })
+  try {
+    expect(live('agy', 'gemini-4-hydrogen-high')).toBe('neon')
+    expect(override).toHaveBeenCalledWith({ sessionId: 'wp', model: 'gemini-4-hydrogen-high' })
+  } finally { override.mockRestore() }
+
+  const alive = spyOn(claudeEngine, 'liveness').mockReturnValue('alive'), tmux = withFakeTmux()
+  tmux.activity('-t', 7)
+  try {
+    expect((panelOf(DEFAULT_SESSION_CHANNEL) as PanelResponse).model).toBeUndefined()
+    writeMainRecord(STATE_DIR, { model: 'claude-opus-5-5[1m]' })
+    expect((panelOf(DEFAULT_SESSION_CHANNEL) as PanelResponse).model).toBe('opus-5-5')
+  } finally { alive.mockRestore(); tmux.restore() }
+
+  registry.delete('wp'); registry.deleteThread(THREAD)
+  const ended = (model?: string) => {
+    threadRegistry.delete(THREAD)
+    threadRegistry.recordSpawn(THREAD, { topic: 't', respawnCount: 0, sessionId: 'wp', tmuxName: 'wp', originType: 'spawn', continuesThread: true, ...(model !== undefined ? { model } : {}) } as any)
+    threadRegistry.get(THREAD)!.plan = { steps: [{ step: 'a', state: 'done' }], at: 1 }
+    return (panelOf(THREAD) as PanelResponse).model
+  }
+  expect([ended('gemini-helium-high'), ended('codex-default'), ended()]).toEqual(['helium', undefined, undefined])
 })

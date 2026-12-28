@@ -135,6 +135,8 @@ export type PanelResponse = {
   plan?: { steps: PlanStep[]; count: string; at: number }
   /** When this chat's first session started; ms. */
   startedAt: number
+  /** The model it runs on (alias, or raw id when none matches); absent when unknown. */
+  model?: string
   /** Percent of its memory used; absent when hydra can't tell. */
   memory?: number
   /** `state` is hydra's last known one, such as "checks passed". Absent when hydra has none: never guess. */

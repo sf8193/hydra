@@ -8,14 +8,16 @@ import { homeStatus, standingProgress } from '../infra/home-status.js'
 import { boardLinks, linearIssue } from '../infra/artifacts.js'
 import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
+import { recoveryModel } from '../infra/recovery-selection.js'
 import { emojiOf } from '../sessions/anchor-state.js'
 import { claudeEngine, resolveEngine } from '../sessions/engine-instances.js'
-import { mainAlive, mainCreatedAt, mainSubject, mainTmux } from '../sessions/main.js'
+import { mainAlive, mainCreatedAt, mainLaunchModel, mainSubject, mainTmux } from '../sessions/main.js'
 import { occupied, paneProbe } from '../sessions/occupancy.js'
 import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { liveOccupant, occupancy } from '../sessions/session-reachability.js'
 import { type Host, type PaneTarget } from '../shared/host-protocol.js'
 import { CHECK_WORDS } from '../shared/board-links.js'
+import { modelAliasOf } from '../shared/constants.js'
 import { parsePrUrl } from '../shared/pr-url.js'
 import { MAIN_EMOJI } from '../shared/web-fleet.js'
 import type { PanelResponse, ScreenResponse, TerminalRef } from '../shared/web-api.js'
@@ -35,7 +37,7 @@ type Running = {
   paused?: boolean
   host: Host
   pane: PaneTarget
-  facts(): { talks: ReturnType<typeof talksOf>; watcher: string; startedAt?: number; memory?: number; artifacts?: string[]; contextLinks?: string[]; progress?: SessionProgress }
+  facts(): { talks: ReturnType<typeof talksOf>; watcher: string; startedAt?: number; memory?: number; model?: string; artifacts?: string[]; contextLinks?: string[]; progress?: SessionProgress }
 }
 
 /**
@@ -63,7 +65,7 @@ function ownerOf(thread: string): Running | undefined {
       id: created === undefined ? undefined : `main-${created}`,
       host: hosts.local,
       pane: { tmuxName: mainTmux(), exact: true },
-      facts: () => ({ talks: talksOf(undefined), watcher: 'main', startedAt: created, memory: claudeEngine.usage(mainSubject())?.percent }),
+      facts: () => ({ talks: talksOf(undefined), watcher: 'main', startedAt: created, memory: claudeEngine.usage(mainSubject())?.percent, model: mainLaunchModel() }),
     }
   }
   const s = liveOccupant(thread)
@@ -83,6 +85,7 @@ function runningOf(s: SessionInfo, thread: string): Running {
       startedAt: threadRegistry.get(thread)?.sessionHistory[0]?.startedAt ?? s.createdAt,
       // usage() reads this machine's tmux, synchronously: not asked of a session on another one.
       memory: hosts.of(s) === hosts.local ? engine.usage(s)?.percent : undefined,
+      model: engine.otherModel?.({ sessionId: s.sessionId, model: s.sessionMetadata?.model })?.running ?? s.sessionMetadata?.model,
       artifacts: s.artifacts,
       contextLinks: s.contextLinks,
       progress: standingProgress(s),
@@ -104,8 +107,10 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
   // A watched PR whose title names another ticket of a listed team is worth a look.
   const teams = new Set(tickets.map(t => t.key.split('-')[0]))
   const other = (title: string): string | undefined => (title.toUpperCase().match(/\b[A-Z][A-Z0-9]*-\d+\b/g) ?? []).find(k => teams.has(k.split('-')[0]) && !tickets.some(t => t.key === k))
+  const model = modelLabel(facts.model)
   return {
     startedAt,
+    ...(model && { model }),
     // Nothing is under way with nothing running, a finished case, or a turn that is the operator's.
     ...(plan && { plan: { steps: atRest(plan.steps, !running(thread) || progress?.holder === 'you' || isCompletePhase(progress?.phase)), count: planCount(plan.steps), at: plan.at } }),
     ...(tickets.length && { tickets: tickets.slice(0, TICKETS) }),
@@ -128,7 +133,12 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
 /** What a chat with no session still has: its ended sessions' links. */
 function keptFacts(thread: string): ReturnType<Running['facts']> | undefined {
   const meta = threadRegistry.get(thread)
-  return meta && (meta.links || meta.plan) ? { talks: [], watcher: '', startedAt: meta.sessionHistory[0]?.startedAt ?? meta.createdAt } : undefined
+  return meta && (meta.links || meta.plan) ? { talks: [], watcher: '', startedAt: meta.sessionHistory[0]?.startedAt ?? meta.createdAt, model: meta.sessionHistory.at(-1)?.model } : undefined
+}
+
+const modelLabel = (raw: string | undefined): string | undefined => {
+  const id = recoveryModel(raw?.trim())
+  return id ? modelAliasOf(id) ?? id : undefined
 }
 
 /** A dialog on its screen or a permission prompt holds it. Asked as connected: one held at a start-up dialog has no bridge yet. */

@@ -9,6 +9,17 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     expect(await js(`document.querySelector('.msgs .m.quiet .tx b')?.textContent`)).toBe('otter')
   })
 
+  // Guards: the Model field missing from Summary when known, or rendering a blank row when omitted.
+  test('shows Model in Summary when known and omits it when absent', async () => {
+    const modelText = `[...document.querySelectorAll('.sum dl > div')].find(d => d.querySelector('dt')?.textContent === 'Model')?.querySelector('dd')?.textContent ?? null`
+    await open()
+    await until(`!!document.querySelector('.sum dl')`)
+    expect(await js(modelText)).toBe('sonnet')
+    await chat('lead')
+    await until(`!!document.querySelector('.sum dl')`)
+    expect(await js(modelText)).toBeNull()
+  })
+
   // Guards: a session stopped by one stray click.
   test('sends a command from the menu, and Stop only once confirmed', async () => {
     await chat('pixel')

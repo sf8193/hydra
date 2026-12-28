@@ -66,6 +66,7 @@ function Summary({ path, name, handOff, board, kids, open }: { path: string; nam
     {panel && <>
       <section class="sum">{panel.plan ? <Checklist plan={panel.plan} past={panel.steps} next={panel.next} /> : <Steps steps={panel.steps} next={panel.next} />}<dl>
         <div><dt>Started</dt><dd>{since(panel.startedAt)}</dd></div>
+        {panel.model && <div><dt>Model</dt><dd>{panel.model}</dd></div>}
         {panel.memory !== undefined && <Memory percent={panel.memory} name={name} handOff={handOff} />}
       </dl></section>
       <section class="links"><h2>Links</h2>
