@@ -55,6 +55,7 @@ for f in diagrams/*.mmd; do [ -f "${f%.mmd}.png" ] || { echo "unrendered: $f"; e
 | `flow-spawn` | Chat spawn: gateway → router → doSpawnSession → tmux + bridge |
 | `flow-cli-spawn` | CLI spawn: unix socket → cli-handler → idempotency → doSpawnSession |
 | `flow-fork` | Fork: thread command → resolve claudeSessionId → doSpawnSession with forkFrom |
+| `flow-move` | `hydra move`: source preflight → transcript copy → target import (spawn, bridge, rollback) → source stopped keeping its worktrees |
 | `flow-list-sessions` | List sessions: registry query → format → gateway send |
 | `flow-respawn` | Respawn: thread command → read thread history → doSpawnSession with resurrectFrom |
 | `flow-recovery-cascade` | Resume/respawn tiers: --resume → fork-transcript → respawn + death detection |

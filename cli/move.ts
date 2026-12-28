@@ -6,11 +6,15 @@ import { randomUUID } from 'crypto'
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'fs'
 import { homedir } from 'os'
 import { join, resolve } from 'path'
+import { expandHome } from './init.js'
 import { readEnvFileValue, resolveConfig, sendRequest, shq, SPAWNING_REQUEST_TIMEOUT_MS } from './helpers.js'
 import { liveClaudeStatuses } from '../engines/claude-status.js'
+import { OWES_REPLY_NEXT } from '../infra/home-status.js'
 import { copyTranscript, findTranscript } from '../infra/move-transcript.js'
 import { sessionScratchpads, worktreesIn } from '../infra/worktree-manager.js'
 import { platformStateDir, SPECIALIST_THREADS } from '../shared/constants.js'
+import { engineProfile } from '../shared/engines/index.js'
+import { NO_GROUP_ID, OTHER_GROUP_ID } from '../shared/session-group.js'
 import { LOCAL_HOST } from '../shared/host-protocol.js'
 import { isChatPlatform } from '../shared/gateways/index.js'
 import type { CLICommandMap, CLIRequest, CLIResponse } from '../shared/cli-protocol.js'
@@ -47,14 +51,14 @@ export function parseMoveArgs(args: string[]): Omit<MoveOpts, 'dstStateDir' | 'j
     srcStateDir: dir ? resolve(dir) : platformStateDir(from!),
     ...(from && { fromPlatform: from }),
     ...(claudeDir && { fromClaudeDir: resolve(claudeDir) }),
-    ...(group && { group: group === 'none' || group === 'other' ? null : group }),
+    ...(group && { group: group === NO_GROUP_ID || group === OTHER_GROUP_ID ? null : group }),
   }
 }
 
 /** A daemon's Claude config dir as its .env says. Never this process's CLAUDE_CONFIG_DIR, which belongs to whoever runs the command. */
 export function envClaudeDir(stateDir: string): string {
   const set = readEnvFileValue(join(stateDir, '.env'), 'CLAUDE_CONFIG_DIR')
-  return set ? set.replace(/^~(?=\/|$)/, homedir()) : join(homedir(), '.claude')
+  return set ? expandHome(set) : join(homedir(), '.claude')
 }
 
 /** A daemon's state file, or `missing` when there is none. */
@@ -76,7 +80,8 @@ async function ask<K extends keyof CLICommandMap>(stateDir: string, command: K, 
 async function move(o: MoveOpts): Promise<void> {
   const { name, srcStateDir: src, dstStateDir: dst } = o
   for (const dir of [src, dst]) if (!existsSync(dir)) stop(`no state dir ${dir}`)
-  if (realpathSync(src) === realpathSync(dst)) stop(`source and target are the same daemon (${src})`)
+  const srcReal = realpathSync(src)
+  if (srcReal === realpathSync(dst)) stop(`source and target are the same daemon (${src})`)
 
   // Preflight: everything up to the dry-run exit only reads.
   const named = records<SessionInfo>(join(src, 'sessions.json')).filter(s => s.tmuxName === name)
@@ -84,7 +89,7 @@ async function move(o: MoveOpts): Promise<void> {
   if (!session) stop(`no session "${name}" in ${src}`)
   if (session.deadAt) stop('session is dead; revive it first')
   const cid = session.claudeSessionId
-  if (session.engine && session.engine !== 'claude') stop(`only Claude sessions can be moved, and ${name} runs on ${session.engine}`)
+  if (!engineProfile(session.engine).recordsClaudeSessionId) stop(`only Claude sessions can be moved, and ${name} runs on ${session.engine}`)
   if (session.host && session.host !== LOCAL_HOST) stop(`${name} runs on host ${session.host}; only sessions on this machine can be moved`)
   if (session.sessionType === 'thread_guest') stop('a guest session cannot be moved')
   // specialists.json: where a source not yet migrated keeps them.
@@ -94,54 +99,65 @@ async function move(o: MoveOpts): Promise<void> {
 
   const list = await ask(src, 'list', {})
   if (!list.ok) stop(`cannot ask the source daemon what ${name} is doing: ${list.error}`)
-  const row = (list.data as { sessionId?: string; status?: string; holder?: unknown; next?: string }[]).find(r => r.sessionId === session.sessionId)
-  if (!row || (row.status !== 'idle' && row.status !== 'needs_you') || row.holder === 'me' || row.next === 'answer the operator') {
+  const row = (list.data as { sessionId?: string; status?: string; next?: string }[]).find(r => r.sessionId === session.sessionId)
+  if (!row || (row.status !== 'idle' && row.status !== 'needs_you') || row.next === OWES_REPLY_NEXT) {
     stop(`${name} is busy or not connected (status ${row?.status ?? 'unknown'}${row?.next ? `, next: ${row.next}` : ''}); wait until it is idle`)
   }
   const srcClaude = o.fromClaudeDir ?? envClaudeDir(src)
   // Any of them: with two under one name there is no telling which is the session.
-  const live = liveClaudeStatuses(name, join(srcClaude, 'sessions')).find(s => s.status !== 'idle')
+  const statuses = liveClaudeStatuses(name, join(srcClaude, 'sessions'))
+  const live = statuses.find(s => s.status !== 'idle')
   if (live) stop(`Claude is currently ${live.status} (wait for idle or background shell to finish)`)
+  if (statuses.length > 1) stop(`${statuses.length} Claudes run under ${name}, so there is no telling which to move: close the extra one`)
+  // After /clear the record names the old conversation until the session reconnects: moving it would stop the new one.
+  if (statuses[0] && statuses[0].sessionId !== cid) stop(`${name} is in another conversation than the one hydra recorded (after /clear?): relaunch it, then move`)
   const transcript = findTranscript(srcClaude, cid)
   if (!transcript) stop(`no transcript for Claude session ${cid} under ${srcClaude}; pass --from-claude-dir`)
 
   // An older source's kill also cleans the scratchpads of the thread's handoff predecessors.
   const thread = records<ThreadMetadata>(join(src, 'threads.json')).find(t => t.threadId === session.threadId)
   const scratchIds = new Set([cid, ...(thread?.sessionHistory ?? []).flatMap(h => h.claudeSessionId ?? [])])
-  const scratchTrees = [...scratchIds].flatMap(id => moveDeps.scratchpads(id)).flatMap(worktreesIn)
-  const worktrees = [...(session.worktree ? [session.worktree.path] : []), ...(session.adoptedWorktrees ?? []).map(w => w.path), ...scratchTrees]
+  const treesOf = (ids: string[]) => ids.flatMap(id => moveDeps.scratchpads(id)).flatMap(worktreesIn)
+  // The target's record names only the moved conversation, so it never cleans an earlier one's scratchpad.
+  const orphaned = treesOf([...scratchIds].filter(id => id !== cid))
+  const recorded = [...(session.worktree ? [session.worktree.path] : []), ...(session.adoptedWorktrees ?? []).map(w => w.path)]
+  const worktrees = [...recorded, ...treesOf([cid]), ...orphaned]
   const srcHealth = await ask(src, 'health', {})
   if (!srcHealth.ok) stop(`cannot check the source daemon's health: ${srcHealth.error}`)
   const canKeep = !!(srcHealth.data as { keepWorktree?: boolean } | undefined)?.keepWorktree
   if (worktrees.length && !canKeep) stop(`source daemon does not support --keep-worktree yet; refusing to risk deleting worktree(s): ${worktrees.join(', ')}`)
   const dstHealth = await ask(dst, 'health', {})
   if (!dstHealth.ok) stop(`target daemon is not reachable: ${dstHealth.error}`)
-  const dstClaude = (dstHealth.data as { claudeConfigDir?: string } | undefined)?.claudeConfigDir
+  const { claudeConfigDir: dstClaude, groups: dstGroups = [] } = (dstHealth.data ?? {}) as { claudeConfigDir?: string; groups?: string[] }
   if (!dstClaude) stop('the target daemon is too old to import a session; update and restart it')
+  if (o.group && !dstGroups.includes(o.group)) stop(`the target has no group ${o.group}`)
 
   const prWatches = records<{ prUrl: string; threadId?: string; sessionId?: string }>(join(src, 'pr-watches.json'))
     .filter(w => w.threadId === session.threadId || w.sessionId === session.sessionId).map(w => w.prUrl)
-  const warnWatches = prWatches.map(url => `warning: PR watch is not moved, add it again on the target: ${url}`)
+  const warnings = [
+    ...prWatches.map(url => `warning: PR watch is not moved, add it again on the target: ${url}`),
+    ...orphaned.map(path => `warning: a worktree from before a handoff stays on disk, and the target will not remove it: ${path}`),
+  ]
 
   const topic = thread?.topic ?? session.topic
   const description = thread?.description ?? session.description
   const model = session.sessionMetadata?.model
   const cwd = session.launchCwd ?? session.sessionMetadata?.cwd
-  const gone = [cwd, session.worktree?.path, ...(session.adoptedWorktrees ?? []).map(w => w.path)].find(p => p !== undefined && !existsSync(p))
+  const gone = [cwd, ...recorded].find(p => p !== undefined && !existsSync(p))
   if (!cwd || gone) stop(gone ? `${gone} does not exist` : `${name} has no recorded working directory`)
 
   if (o.dryRun) {
     const plan = {
       session: name, model, cwd, transcript: transcript.jsonlPath, bytes: statSync(transcript.jsonlPath).size,
       siblingFiles: transcript.siblingDir ? readdirSync(transcript.siblingDir, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).length : 0,
-      from: src, to: dst, group: o.group === undefined ? 'auto' : o.group ?? 'none', worktrees, prWatches,
+      from: src, to: dst, group: o.group === undefined ? 'auto' : o.group ?? NO_GROUP_ID, worktrees, prWatches, warnings,
     }
     console.log(o.json ? JSON.stringify(plan) : [
       `dry run: would move ${name} (${model ?? 'default model'}, ${cwd})`,
       `  from ${src}`, `  to   ${dst} (group: ${plan.group})`,
       `  transcript: ${plan.bytes} bytes + ${plan.siblingFiles} files`,
       `  worktrees: ${worktrees.length ? `${worktrees.join(', ')} (kept)` : 'none'}`,
-      ...warnWatches,
+      ...warnings,
     ].join('\n'))
     return
   }
@@ -151,33 +167,35 @@ async function move(o: MoveOpts): Promise<void> {
   const sizeAtCopy = statSync(transcript.jsonlPath).size
   const copied = running ? undefined : moveDeps.copy(srcClaude, dstClaude, cid)
   const imp = await ask(dst, 'import', {
-    idempotencyKey: `import:${realpathSync(src)}:${session.sessionId}`,
+    idempotencyKey: `import:${srcReal}:${session.sessionId}`,
     claudeSessionId: cid, cwd, name: session.tmuxName, description, topic, model,
     ...(o.group !== undefined && { group: o.group }),
     ...(o.fromPlatform && { fromPlatform: o.fromPlatform }),
-    ...(session.threadId && { fromThreadId: session.threadId }),
+    ...(session.threadId && { formerThreadIds: [session.threadId, ...(thread?.formerThreadIds ?? [])] }),
     ...(session.worktree && { worktree: session.worktree }),
     ...(session.adoptedWorktrees?.length && { adoptedWorktrees: session.adoptedWorktrees }),
   }, SPAWNING_REQUEST_TIMEOUT_MS)
   if (!imp.ok) stop(`import failed or did not answer: ${imp.error}\n${name} was left running on the source; re-running the same command is safe.`)
   const to = imp.data as { name: string; threadId: string; url?: string; renamedFrom?: string }
 
-  // The source takes messages until it is stopped, and an older daemon has no way to hold them.
-  const late = statSync(transcript.jsonlPath).size !== sizeAtCopy
-    ? [`warning: ${name} wrote to its conversation during the move; the moved copy may lack that. See ${transcript.jsonlPath}`] : []
   const kill = await ask(src, 'kill', { name: session.tmuxName, ...(canKeep && { keepWorktree: true }) }, SPAWNING_REQUEST_TIMEOUT_MS)
   if (!kill.ok) {
     stop(`${name} IS now live on the target as ${to.name} (thread ${to.threadId}), but stopping the source failed: ${kill.error}\n`
       + `Two copies must not run at once: re-run the same move command, or \`hydra --state-dir ${shq(src)} kill ${shq(name)}\`.`)
   }
 
+  // The source took messages until it was stopped, and an older daemon has no way to hold them.
+  // With one Claude dir for both daemons it is one file, and the target's own session is writing it now.
+  const oneFile = existsSync(dstClaude) && realpathSync(srcClaude) === realpathSync(dstClaude)
+  const late = !oneFile && statSync(transcript.jsonlPath).size !== sizeAtCopy
+    ? [`warning: ${name} wrote to its conversation during the move; the moved copy may lack that. See ${transcript.jsonlPath}`] : []
   const back = `hydra --state-dir ${shq(src)} move ${shq(to.name)} --from-state-dir ${shq(dst)} --from-claude-dir ${shq(dstClaude)}`
-  console.log(o.json ? JSON.stringify({ ...to, transcript: copied, keptWorktree: canKeep, prWatches, warnings: late, moveBack: back }) : [
+  console.log(o.json ? JSON.stringify({ ...to, transcript: copied, keptWorktree: canKeep, prWatches, warnings: [...late, ...warnings], moveBack: back }) : [
     `moved ${name} to ${to.name}${to.renamedFrom ? ` (renamed from ${to.renamedFrom})` : ''}, thread ${to.threadId}${to.url ? ` ${to.url}` : ''}`,
     `  transcript: ${copied ? `${copied.bytes} bytes + ${copied.siblingFiles} files` : 'already there'}`,
     `  source stopped${worktrees.length ? `; kept ${worktrees.join(', ')}` : ''}`,
     ...late,
-    ...warnWatches,
+    ...warnings,
     `  to move back: ${back}`,
   ].join('\n'))
 }

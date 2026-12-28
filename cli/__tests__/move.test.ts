@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { homedir, tmpdir } from 'os'
 import { join } from 'path'
 import { envClaudeDir, moveDeps, parseMoveArgs, runMove, type MoveOpts } from '../move.js'
+import { OWES_REPLY_NEXT } from '../../infra/home-status.js'
 import { SPAWNING_REQUEST_TIMEOUT_MS } from '../helpers.js'
 import { platformStateDir, SPECIALIST_THREADS } from '../../shared/constants.js'
 
@@ -41,7 +42,7 @@ beforeEach(() => {
   replies = {
     'src:list': { ok: true, data: [{ sessionId: 's1', status: 'idle' }] },
     'src:health': { ok: true, data: { keepWorktree: true } },
-    'dst:health': { ok: true, data: { claudeConfigDir: dstClaude } },
+    'dst:health': { ok: true, data: { claudeConfigDir: dstClaude, groups: ['ops'] } },
     'dst:import': { ok: true, data: { name: 'haze', threadId: 'w1' } },
     'src:kill': { ok: true, data: {} },
   }
@@ -96,9 +97,11 @@ describe('hydra move preflight', () => {
     ['a specialist by thread', () => json(join(src, SPECIALIST_THREADS), { ops: { threadId: 't1' } }), /specialist/],
     ['no conversation id', () => record({ claudeSessionId: undefined }), /no Claude session id/],
     ['a turn in progress', () => { replies['src:list'] = { ok: true, data: [{ sessionId: 's1', status: 'working' }] } }, /busy/],
-    ['an owed reply', () => { replies['src:list'] = { ok: true, data: [{ sessionId: 's1', status: 'idle', holder: 'me' }] } }, /busy/],
+    ['an owed reply', () => { replies['src:list'] = { ok: true, data: [{ sessionId: 's1', status: 'idle', holder: 'me', next: OWES_REPLY_NEXT }] } }, /busy/],
     ['an unanswered operator', () => { replies['src:list'] = { ok: true, data: [{ sessionId: 's1', status: 'needs_you', next: 'answer the operator' }] } }, /busy/],
     ['Claude mid-turn', () => claudeStatus('busy'), /currently busy/],
+    ['a conversation cleared since hydra recorded it', () => json(join(srcClaude, 'sessions', '1.json'), { tmux: 'haze:@1.%1', sessionId: 'cid-2', status: 'idle', pid: process.pid }), /another conversation/],
+    ['two Claudes under one name', () => { claudeStatus('idle'); json(join(srcClaude, 'sessions', '2.json'), { tmux: 'haze:@1.%2', sessionId: 'cid-1', status: 'idle', pid: process.pid }) }, /2 Claudes/],
     ['a background shell', () => claudeStatus('shell'), /currently shell/],
     ['no transcript', () => rmSync(join(srcClaude, 'projects'), { recursive: true }), /no transcript/],
     ['a worktree on an older source', () => { record({ worktree: { ...tree, path: root } }); replies['src:health'] = { ok: true, data: {} } }, /keep-worktree/],
@@ -137,6 +140,22 @@ describe('hydra move preflight', () => {
     })
   }
 
+  test('refuses a group the target lacks, before anything is copied', async () => {
+    expect(await run({ group: 'typo' })).toBe(1)
+    expect(out.join('\n')).toContain('the target has no group typo')
+    expect(copied()).toBe(false)
+  })
+
+  // Guards: a worktree left behind by an earlier handoff going unmentioned, when nothing will ever remove it.
+  test('warns of a worktree from before a handoff, which the target will not track', async () => {
+    mkdirSync(join(root, 'old', 'wt'), { recursive: true })
+    writeFileSync(join(root, 'old', 'wt', '.git'), 'gitdir: /x\n')
+    json(join(src, 'threads.json'), [{ threadId: 't1', topic: 'x', sessionHistory: [{ claudeSessionId: 'cid-0' }] }])
+    moveDeps.scratchpads = id => id === 'cid-0' ? [join(root, 'old')] : []
+    expect(await run()).toBe(0)
+    expect(out.join('\n')).toContain('the target will not remove it')
+  })
+
   test('refuses one daemon as both source and target', async () => {
     expect(await run({ dstStateDir: src })).toBe(1)
     expect(calls).toEqual([])
@@ -159,13 +178,26 @@ describe('hydra move order', () => {
     expect(acted()).toEqual(['dst:import'])
   })
 
+  // Guards: an idle session refused because it is the one to act next, on something it has put off.
+  test('an idle session whose own next step is later work is moved', async () => {
+    replies['src:list'] = { ok: true, data: [{ sessionId: 's1', status: 'idle', holder: 'me', next: 'run the monthly job on the 1st' }] }
+    expect(await run()).toBe(0)
+    expect(acted()).toEqual(['dst:import', 'src:kill'])
+  })
+
+  test('a chat moved before sends every id it has had, the one it leaves first', async () => {
+    json(join(src, 'threads.json'), [{ threadId: 't1', topic: 'x', formerThreadIds: ['d9'] }])
+    expect(await run()).toBe(0)
+    expect(calls.find(c => c.command === 'import')!.params.formerThreadIds).toEqual(['t1', 'd9'])
+  })
+
   test('imports with the worktrees as recorded, waits for the spawn, then stops the source keeping them', async () => {
     record({ adoptedWorktrees: [{ ...tree, path: root }] })
     expect(await run({ group: null })).toBe(0)
     expect(acted()).toEqual(['dst:import', 'src:kill'])
     const imp = calls.find(c => c.command === 'import')!
     expect(imp.timeout).toBe(SPAWNING_REQUEST_TIMEOUT_MS)
-    expect(imp.params).toMatchObject({ claudeSessionId: 'cid-1', cwd: tmpdir(), name: 'haze', topic: 'the topic', description: 'the description', model: 'opus', group: null, fromPlatform: 'discord', fromThreadId: 't1', adoptedWorktrees: [{ ...tree, path: root }] })
+    expect(imp.params).toMatchObject({ claudeSessionId: 'cid-1', cwd: tmpdir(), name: 'haze', topic: 'the topic', description: 'the description', model: 'opus', group: null, fromPlatform: 'discord', formerThreadIds: ['t1'], adoptedWorktrees: [{ ...tree, path: root }] })
     expect(calls.find(c => c.command === 'kill')!.params).toEqual({ name: 'haze', keepWorktree: true })
   })
 
@@ -190,6 +222,17 @@ describe('hydra move order', () => {
     }
     expect(await run()).toBe(0)
     expect(out.join('\n')).toContain('wrote to its conversation')
+  })
+
+  test('one Claude dir for both daemons: the target writing on is not reported as the source\'s', async () => {
+    replies['dst:health'] = { ok: true, data: { claudeConfigDir: srcClaude, groups: [] } }
+    const send = moveDeps.send
+    moveDeps.send = async (sock, req, timeout) => {
+      if (req.command === 'kill') writeFileSync(join(srcClaude, 'projects', '-work', 'cid-1.jsonl'), '{}\n{}\n')
+      return send(sock, req, timeout)
+    }
+    expect(await run()).toBe(0)
+    expect(out.join('\n')).not.toContain('wrote to its conversation')
   })
 
   test('a failed stop says the session runs twice, and a retry that finds it imported stops the source', async () => {

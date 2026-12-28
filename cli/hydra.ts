@@ -95,7 +95,8 @@ Session management:
   hydra attach <name>                  Attach to a running session's tmux surface
                                        <name>: a session's name or id, a specialist's name, or a thread id
   hydra health                         Daemon diagnostics
-  hydra move <name> --from <discord|slack|web> [--dry-run]  Move a Claude session from that daemon on this machine to this one
+  hydra move <name> --from <discord|slack|web>|--from-state-dir <dir> [--from-claude-dir <dir>] [--group <id>|none] [--dry-run]
+                                       Move a Claude session from that daemon on this machine to this one
   hydra clear-key <key>                Clear a stuck idempotency key
   hydra check-key <key>                Check if an idempotency key exists
 
