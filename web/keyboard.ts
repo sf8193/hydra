@@ -99,7 +99,7 @@ export function watchKeyboard(): void {
       // Only the hold of the tap that left the field: a later touch keeps its own.
       if (dismissing === 'left') {
         clearHold()
-        shutTimer = setTimeout(() => { dismissing = false; changed() }, DISMISS_MS)
+        shutTimer = setTimeout(() => { listen(); changed() }, DISMISS_MS)
       }
       dismissing = 'shut'
       following = false
