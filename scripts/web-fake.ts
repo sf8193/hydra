@@ -254,6 +254,12 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /api/quiet') {
         const { kind, thread: at, asks: put, until } = await req.json() as { kind: string; thread: string; asks: string[]; until: number }
         if (kind === 'later') later[at] = until ? Object.fromEntries(put.map(a => [a, until])) : {}
+        if (kind === 'done') {
+          const mine = flat(sessions).filter(s => threads.get(s.sessionId) === at)
+          for (const s of mine) Object.assign(s, { holds: false, progress: undefined })
+          for (let i = asked.length; i--;) if (threads.get(asked[i]!.session.sessionId) === at) asked.splice(i, 1)
+          delete later[at]
+        }
         emit({ type: 'board' })
         return Response.json({})
       }

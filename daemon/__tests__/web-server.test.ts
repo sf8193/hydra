@@ -10,6 +10,8 @@ import type { SessionChat } from '../../engines/engine-adapter.js'
 import { runHomeSpawnAction, runHomeStatusAction } from '../../app/home-actions.js'
 import * as lifecycle from '../../app/session-lifecycle.js'
 import { filesOf } from '../../infra/web-files.js'
+import { needsOperator } from '../../infra/home-status.js'
+import { changeQuiet, readQuiet } from '../../infra/web-quiet.js'
 import { webSends } from '../../app/web-sends.js'
 import { buildPage } from '../../web/build.js'
 import { compressed, liveDeps, startWebServer, TURN_END_MS, withRealButtons } from '../../app/web-server.js'
@@ -544,6 +546,27 @@ test('offers a reply only to the session its chat reaches', () => {
     expect(ownThreads()).toContain('host-1')
     expect(ownThreads()).not.toContain('guest-1')
   } finally { registry.delete('guest-1'); registry.delete('host-1'); registry.deleteThread(shared) }
+})
+
+// Guards: Done leaving the reminder up, or waking the session it was only to quiet.
+test('Done clears what waits on the operator in a chat and sends the session nothing', async () => {
+  const mine = 'web-00000000-0000-4000-8000-000000000078'
+  const info = { sessionId: 'done-1', tmuxName: 'done', engine: 'claude', threadId: mine, sessionType: 'thread_owner', attentionAt: 5, progress: { needsYou: ['Look at the logs'], holder: 'you' as const, next: 'Look', at: 5 } }
+  registry.set('done-1', info as never)
+  const persist = spyOn(registry, 'persist').mockImplementation(() => {})
+  try {
+    const { heard, base, post } = serve()
+    const reader = (await fetch(`${base}/api/events`)).body!.pipeThrough(new TextDecoderStream()).getReader()
+    changeQuiet({ kind: 'later', thread: mine, asks: ['Look at the logs'], until: Date.now() + 60_000 })
+    expect((await post('/api/quiet', { kind: 'done', thread: 'D123' })).status).toBe(400)
+    expect((await post('/api/quiet', { kind: 'done', thread: mine })).status).toBe(200)
+    expect(needsOperator(info, [])).toBe(false)
+    expect(readQuiet().later[mine]).toBeUndefined()
+    expect(persist).toHaveBeenCalled()
+    expect(heard).toHaveLength(0)
+    for (let text = ''; !text.includes('"type":"board"');) text += (await reader.read()).value
+    await reader.cancel()
+  } finally { persist.mockRestore(); registry.delete('done-1') }
 })
 
 // Guards: a button on a Blocked row, which has no action and can only answer with a refusal.
