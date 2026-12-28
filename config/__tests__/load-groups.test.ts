@@ -44,6 +44,10 @@ describe('[groups.<id>]', () => {
     expect(errorsOf(G('a', `description = "${'x'.repeat(201)}"\n`))).toEqual(['groups.a.description: must be at most 200 characters'])
   })
 
+  test('"none" is not a group: it is how no group is written', () => {
+    expect(errorsOf(G('none'))[0]).toContain('"none" means no group')
+  })
+
   test('a specialist or Slack app is declared and belongs to one group, once', () => {
     expect(errorsOf(G('a', 'specialists = ["nobody"]\n'))[0]).toContain('no [specialists.nobody]')
     expect(errorsOf(G('a', 'specialists = ["toString"]\n'))[0]).toContain('no [specialists.toString]')

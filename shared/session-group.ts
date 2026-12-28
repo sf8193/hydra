@@ -6,6 +6,10 @@ export type BoardGroup = { id: string; label: string }
 /** The id of the group hydra makes for a Slack app. No declared id can start with it (config/load-groups.ts). */
 export const SYNTHETIC_SLACK_PREFIX = 'slack:'
 
+/** Where chats in no group go on the page, and what "no group" is written as to a model or `--group`. Neither can be declared. */
+export const OTHER_GROUP_ID = 'other'
+export const NO_GROUP_ID = 'none'
+
 type Apps = Readonly<Record<string, Pick<SlackApp, 'id' | 'displayName'>>>
 
 /** The declared groups in file order, then, with two or more Slack apps, one for each app no declared group claims. Empty: no grouping. */
