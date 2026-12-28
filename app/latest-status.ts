@@ -42,12 +42,15 @@ const seen = new Map<string, string>()
 /** The turn whose words to show in `thread` for this session, or null. `read` (the engine's log) is asked only where they could show. */
 export function shownClosing(thread: string, sessionId: string, visitor: true | undefined, read: () => ClosingTurn | null | undefined): ClosingTurn | null {
   const info = registry.get(sessionId)
+  const meta = threadRegistry.get(thread)
+  // An ended session is judged by what its thread kept of it; one the thread never had shows nothing.
+  const record = info ?? meta?.sessionHistory.findLast(h => h.sessionId === sessionId)
   // A page hydra draws is opened by the operator alone, and draws no relay: its chat is the logs.
   const page = gateway.closingStatus === 'chat'
   const opts = {
     enabled: latestStatusEnabled(),
-    operatorOnly: page || operatorAloneIn(threadRegistry.get(thread)),
-    ownSession: !visitor && sessionId !== 'main' && !(info && (info.sessionType !== 'thread_owner' || confinedToWorkdir(info))),
+    operatorOnly: page || operatorAloneIn(meta),
+    ownSession: !visitor && sessionId !== 'main' && !!record && (!info || info.sessionType === 'thread_owner') && !confinedToWorkdir(record),
     // For ever while a reply is owed: the guard relays those words.
     sentUntil: page ? 0 : owesChatReply(sessionId) ? Infinity : wordsSentAt(sessionId),
   }
@@ -57,7 +60,8 @@ export function shownClosing(thread: string, sessionId: string, visitor: true | 
 /** Queued, never awaited: a slow platform holds nothing up. */
 function post(info: SessionInfo, turn: ClosingTurn): void {
   // The text was never written for a chat: a mention in it must not ping.
-  const safe = defuseAt(turn.text.trim()).replaceAll('<!', '<\u200b!')
+  const defused = defuseAt(turn.text.trim())
+  const safe = gateway.defuseMentions?.(defused) ?? defused
   const body = `Latest from ${info.tmuxName}:\n${safe.length > MAX_CHARS ? `${safe.slice(0, MAX_CHARS)}…` : safe}`
   const show = async () => {
     const prev = kept().get(info.threadId)
@@ -111,8 +115,7 @@ export function pollClosingStatus(since: number): void {
         // ponytail: the whole log is parsed, once a turn; read its tail if a long one stalls the daemon.
         return engine.closingTurn({ ...info, claudeSessionId: engine.conversationNow?.(info) ?? info.claudeSessionId }, info.threadId)
       })
-      // agy writes times to the whole second.
-      if (turn && Date.parse(turn.at) >= from - from % 1000) post(info, turn)
+      if (turn && Date.parse(turn.at) >= from - from % (engine.closingTimePrecisionMs ?? 1)) post(info, turn)
     } catch (err) { process.stderr.write(`daemon: latest status: ${info.tmuxName}: ${err}\n`) }
   }
 }
