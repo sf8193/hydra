@@ -5,21 +5,23 @@ import { catchUp, retryOwedEdits, toEvent, BIND_SKEW_S, type CatchUpResult, type
 import { downloadSlackFile, uploadSlackFiles, SLACK_UPLOAD_TIMEOUT_MS, type Upload, type UploadResult } from './files.js'
 import type { OneMessage } from './post-once.js'
 import { boltHeldCalls, type HeldCalls } from './held.js'
-import type { ToldScopes } from './told-scopes.js'
+import { implicitScopeOptions, scopesNeeded } from './scopes.js'
+import { ConnectionCount } from './connection-count.js'
+import { extraConnectionAlert, missedMessagesAlert, nothingLiveAlert } from './live-alerts.js'
+import { extraConnectionKey, type ToldScopes } from './told-scopes.js'
 import { POST_TIMEOUT_MS } from './outcome.js'
 import { linkPreviewsOff } from '../../shared/link-previews.js'
-import { routedChannels, hearsDms, dmsDeclared, namedChannels, unresolvedPlaces, isDm, mentionedApps } from './places.js'
+import { routedChannels, hearsDms, unresolvedPlaces, isDm, mentionedApps } from './places.js'
 import { type SlackReactionEvent, NO_DIRECTORY, SLACK_LIMITS, type DmOtherParty, type SlackDirectory, type ConversationConfig } from './conversation-types.js'
 import type { AppConversations, ConversationTable } from './watch.js'
-import { DEFAULT_SLACK_APP, mustParsePlace, placeCovers, placeKey, isChannelName, placeOf, placesAnsweredBy, samePlace, type HydraConfig, type SlackApp } from '../../config/types.js'
-import { reachableBy } from '../../routing/route.js'
+import { DEFAULT_SLACK_APP, placeKey, type HydraConfig, type SlackApp } from '../../config/types.js'
 import { SLACK_APP_NEEDS, NO_SLACK_APP, appKey, appName, appSuffix, type Apps, type ScopeNeed } from './app.js'
 import { ConnectedApps } from './apps.js'
 import { timed } from '../../shared/loop-watch.js'
 import { awakeSince, suspendedSince, describeCause, type ResumeDetector } from '../../shared/resume.js'
-import { buildSocketApp, explainSlackError, messageBody, parseAuth, setReaction, unfurlFields } from '../../shared/slack-client.js'
+import { buildSocketApp, explainSlackError, messageBody, onConnectionNotices, parseAuth, setReaction, unfurlFields, type ConnectionNotices } from '../../shared/slack-client.js'
 import { nowMs } from '../../shared/clock.js'
-import { SLACK_HEALTH_URL } from '../../shared/constants.js'
+import { SLACK_HEALTH_URL, UNSURE_COUNT } from '../../shared/constants.js'
 
 /**
  * The Slack connector for one app: one Socket Mode connection that feeds `message` events to the watcher, and the catch-up pass
@@ -100,6 +102,8 @@ export type SlackAppLike = {
   onMessage(handler: (event: RawEvent) => void): void
   /** Every message event the socket delivers, before Bolt's own filters (`ignoreSelf` among them) see it. Absent: not offered. */
   onWire?(handler: (event: RawEvent, via: WireVia) => void): void
+  /** Slack's count of the app's open connections as each opens, and its word that it is closing one. Absent: not offered. */
+  onConnectionNotices?(to: ConnectionNotices): void
   start(): Promise<void>
   stop(): Promise<void>
   emitter(): SocketEmitter | null
@@ -132,51 +136,6 @@ export type SlackAppLike = {
   /** A held post's Slack calls (held.ts). Absent: not offered. */
   held?: HeldCalls
   api: SlackApi
-}
-
-/**
- * The scopes the options of one app need (from `SLACK_APP_NEEDS`), so a missing one is a read at startup rather than a guess later.
- * Each app is asked only for what it does (`reachableBy`): channel history when it reads a named channel, serves a rule for any
- * place, or serves a specialist that hears no place (it answers only threads bound to it); DMs when something it serves names
- * `slack:app-dm:<app>` or `slack:app-dm:*`, or the operator has a Slack address; files when a place it reaches has them; reply attachments always (never alerted); the private-channel read only when one of
- * its places is private. One app's missing scope is never another's.
- */
-export function scopesNeeded(h: HydraConfig, app: string = DEFAULT_SLACK_APP): ScopeNeed[] {
-  const several = Object.keys(h.slackApps).length > 1
-  const r = reachableBy(h, app)
-  const places = namedChannels(h, app)
-  const dms = hearsDms({ hydra: h, app })
-  const everyPlace = r.rules.some(x => x.place === undefined)
-  const channels = places.length > 0 || everyPlace || r.specialists.some(sp => placesAnsweredBy(h, sp.id).length === 0)
-  const groupDms = r.rules.some(x => x.place?.kind === 'group-dm')
-  const mine = placeOf('slack', 'app-dm', app)
-  const slackOpts = Object.entries(h.places).flatMap(([key, o]) => {
-    const p = mustParsePlace(key)
-    return p.platform === 'slack' && (everyPlace || places.some(q => samePlace(q, p)) || (p.kind === 'app-dm' && dms && placeCovers(p, mine)) || (p.kind === 'group-dm' && groupDms)) ? [o] : []
-  })
-  const s = SLACK_APP_NEEDS.botScopes
-  return [
-    ...(channels ? [s.channels] : []),
-    ...(places.some(isChannelName) ? [s.channelNames] : []),
-    s.senderNames,
-    ...(dms ? [s.dms, s.dmCatchUp] : []),
-    ...(groupDms ? [s.groupDms] : []),
-    ...(slackOpts.some(o => o.files) ? [s.files] : []),
-    s.reactions,
-    ...(slackOpts.some(o => o.reactions !== 'off') ? [s.reactionsRead] : []),
-    s.replies, s.replyFiles,
-    ...(several && channels ? [SLACK_APP_NEEDS.membership.public, ...(places.some(p => p.ref.startsWith('G')) ? [SLACK_APP_NEEDS.membership.private] : [])] : []),
-  ]
-}
-
-/**
- * The options of `scopesNeeded` nothing in hydra.toml declares: the operator's own Slack address (their DMs to `main`) when nothing declares a DM with the bot
- * (`slack:app-dm:…`), and the files a reply attaches. A token without them still runs everything that was declared, so they are shown in health, never alerted:
- * a hydra.toml that ran before must not start paging for an option nobody asked for.
- */
-export function implicitScopeOptions(h: HydraConfig, app: string = DEFAULT_SLACK_APP): string[] {
-  const view = { hydra: h, app }
-  return [...(hearsDms(view) && !dmsDeclared(view) ? [SLACK_APP_NEEDS.botScopes.dms.option, SLACK_APP_NEEDS.botScopes.dmCatchUp.option] : []), SLACK_APP_NEEDS.botScopes.replyFiles.option]
 }
 
 /** Channel names by id and back, from conversations.list. Replaced whole on each refresh; a rename updates one. */
@@ -213,6 +172,8 @@ export type ListenerHealth = {
   lastOkCatchUpAgeMin: number | null
   /** Slack has probably switched this app's events off: said once, until a live event arrives. */
   eventsOff: boolean
+  /** How many connections Slack last counted to this app, told as this daemon connected; not `sure` when one may be this daemon's last. Null until it has. */
+  connectionCount: { count: number; ageMin: number; sure: boolean } | null
   /** The scopes this app's bot token lacks for what hydra.toml has it do, by option; empty when it has them all. Null when Slack did not say what the token holds (or it has not connected yet). */
   missingScopes: { option: string; any: string[] }[] | null
 }
@@ -317,6 +278,8 @@ export class SlackListener {
   private readonly told: ToldScopes
   private missingScopes: { option: string; any: string[] }[] | null = null
   private lastMissedLiveAlertAt = 0
+  /** Slack's count of this app's connections, and which sockets were this daemon's. */
+  private readonly counted: ConnectionCount
   /** When the socket last delivered an event (a message, a reaction, a rename or a membership change). */
   private lastLiveAt = 0
   /** Passes since the last live event that found messages the socket never delivered while it held: the evidence that Slack switched this app's events off. */
@@ -346,6 +309,7 @@ export class SlackListener {
     this.id = d.app ?? DEFAULT_SLACK_APP
     this.apps = d.apps ?? new ConnectedApps({ now: this.now, log: d.log, alert: t => d.alert(t) })
     this.w = d.watcher.forApp(this.id)
+    this.counted = new ConnectionCount(this.now)
     const absorb = (list: { channel: string; user?: string }[]) => {
       const bot = this.identity?.botUserId
       for (const x of list) if (x.user) { if (x.user === bot) this.botDms.add(x.channel); else this.otherParties.set(x.channel, x.user) }
@@ -602,6 +566,9 @@ export class SlackListener {
     app.onMembership?.(channel => { if (gen === this.generation) this.heardLive(); this.apps.changed(channel, this.id); this.w.reactionsMayWork(channel) })
     this.app = app
     this.sup!.attach() // before start, so the first `connected` is seen
+    app.emitter()?.on('connecting', () => this.counted.opened(app))
+    app.emitter()?.on('close', () => this.counted.closed(app))
+    app.onConnectionNotices?.({ counted: n => { if (gen === this.generation) this.heardCount(app, n) }, closing: () => this.counted.closingBySlack(app) })
     app.emitter()?.on('connected', () => {
       if (gen !== this.generation) return
       const was = this.everConnected
@@ -836,6 +803,18 @@ export class SlackListener {
     return result
   }
 
+  /** Slack's count, told as a connection opened: logged each time; an extra connection is said once, until the count has been one. */
+  private heardCount(app: SlackAppLike, count: number): void {
+    const name = appName(this.declaredApps(), this.id)
+    const r = this.counted.read(app, count)
+    this.d.log(`daemon: slack connector: Slack counts ${count} connection(s) to ${name} at ${new Date(r.at).toISOString()}${r.sure ? '' : ` ${UNSURE_COUNT}`}\n`)
+    const key = extraConnectionKey(this.id)
+    if (count <= 1 && this.told.get(key)) this.told.set(key, null)
+    if (count <= 1 || !r.sure || this.told.get(key)) return
+    this.told.set(key, String(count))
+    this.d.alert(extraConnectionAlert(name, count, CATCH_UP_INTERVAL_MS / 60_000))
+  }
+
   /**
    * A pass found `accepted` messages the socket never delivered, though it held since `windowStart`. With live events in that
    * window the stream is split: another process holds a connection on this app, and Slack shares the events between them.
@@ -843,15 +822,17 @@ export class SlackListener {
    * with the socket down fails some), and says so only by email. Said once, after EVENTS_OFF_AFTER_PASSES such passes.
    */
   private missedLive(windowStart: number, accepted: number): void {
+    const r = this.counted.latest
+    const facts = { late: CATCH_UP_INTERVAL_MS / 60_000, now: this.now(), reading: r?.sure ? r : null }
     if (this.lastLiveAt >= windowStart) {
       if (this.now() - this.lastMissedLiveAlertAt <= MISSED_LIVE_ALERT_EVERY_MS) return
       this.lastMissedLiveAlertAt = this.now()
-      this.d.alert(`⚠️ The Slack catch-up pass${this.appSuffix()} found ${accepted} message(s) the live stream never delivered, though the connection stayed up since the previous complete pass began. Another process is probably connected to this Slack app (another Bolt server, for instance): stop it, since Slack splits events across connections. Nothing is lost, but it arrives up to ${CATCH_UP_INTERVAL_MS / 60_000} minutes late.`)
+      this.d.alert(missedMessagesAlert(this.appSuffix(), accepted, facts))
       return
     }
     if (++this.silentPasses < EVENTS_OFF_AFTER_PASSES || this.alerted.eventsOff) return
     this.alerted.eventsOff = true
-    this.d.alert(`⚠️ Slack has probably switched off live events for ${appName(this.declaredApps(), this.id)}: ${this.silentPasses} catch-up passes found messages the socket never delivered while it stayed connected, and nothing has arrived live since before the first. Slack does this after too many failed deliveries. Fix: in the app's settings at api.slack.com/apps, open Event Subscriptions and turn **Enable Events** back on (Socket Mode needs no Request URL). Until then nothing is lost, but every message arrives through catch-up, up to ${CATCH_UP_INTERVAL_MS / 60_000} minutes late. If it is already on, another process is probably connected to this app and taking its events.`)
+    this.d.alert(nothingLiveAlert(appName(this.declaredApps(), this.id), this.silentPasses, facts))
   }
 
   /**
@@ -902,6 +883,7 @@ export class SlackListener {
       catchUp: this.lastCatchUp ? { ageMin: min(now - this.lastCatchUp.at), ok: this.lastCatchUp.result.complete, accepted: this.lastCatchUp.result.accepted, ...(this.lastCatchUp.result.reason && { reason: this.lastCatchUp.result.reason }) } : null,
       lastOkCatchUpAgeMin: this.lastOkCatchUpAt === null ? null : min(now - this.lastOkCatchUpAt),
       eventsOff: this.alerted.eventsOff,
+      connectionCount: this.counted.latest && { count: this.counted.latest.count, ageMin: min(now - this.counted.latest.at), sure: this.counted.latest.sure },
       missingScopes: this.missingScopes,
     }
   }
@@ -941,8 +923,9 @@ export function boltApp(tokens: { app: string; bot: string; user?: string }): Sl
   // Bolt 4.7.3 registers its `ignoreSelf` in the App constructor, so it runs before any `app.use` we could add (and drops an event whose
   // `user` is the bot). The receiver is ahead of it: the Socket Mode client says every event it gets, so it is listened to there.
   let wire: (event: RawEvent, via: WireVia) => void = () => {}
-  const socket = (app as unknown as { receiver?: { client?: { on(event: string, fn: (args: { body?: { type?: string; event?: RawEvent; authorizations?: { is_bot?: boolean }[] } }) => void): unknown } } }).receiver?.client
-  socket?.on('slack_event', ({ body }) => {
+  const socket = (app as unknown as { receiver?: { client?: { on(event: string, fn: (...args: unknown[]) => void): unknown } } }).receiver?.client
+  socket?.on('slack_event', args => {
+    const { body } = args as { body?: { type?: string; event?: RawEvent; authorizations?: { is_bot?: boolean }[] } }
     const event = body?.event
     if (body?.type !== 'event_callback' || event?.type !== 'message') return
     const bot = body.authorizations?.[0]?.is_bot
@@ -973,6 +956,7 @@ export function boltApp(tokens: { app: string; bot: string; user?: string }): Sl
   return {
     onMessage: h => { handler = h },
     onWire: h => { wire = h },
+    onConnectionNotices: to => { if (socket) onConnectionNotices(socket, to) },
     onReaction: h => { reacted = h },
     onRename: h => { renamed = h },
     onMembership: h => { membership = h },

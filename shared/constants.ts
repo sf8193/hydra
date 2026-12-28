@@ -52,6 +52,9 @@ export const SPECIALIST_THREADS = 'specialist-threads.json'
 export const SLACK_CLIENT_PING_TIMEOUT_MS = 15_000
 export const SLACK_SOCKET_SAFE_BLOCK_MS = SLACK_CLIENT_PING_TIMEOUT_MS - SLACK_CLIENT_PING_TIMEOUT_MS / 3
 
+/** Said after Slack's count of an app's connections when it is not sure, in the daemon log and `hydra health`. */
+export const UNSURE_COUNT = '(one may be a socket this daemon had just lost)'
+
 // Spinning, for every process Hydra watches. A process is hot when the CPU it used since the
 // previous sample, over the wall time since then, is at least SPIN_CPU_PERCENT of one core; it
 // is spinning when hot for SPIN_CONSECUTIVE_SAMPLES samples in a row. The daemon's vitals tick

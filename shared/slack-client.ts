@@ -13,8 +13,42 @@ import { SLACK_CLIENT_PING_TIMEOUT_MS } from './constants.js'
  */
 export function buildSocketApp(tokens: { appToken: string; botToken: string }): { app: App } {
   const receiver = new SocketModeReceiver({ appToken: tokens.appToken, clientPingTimeout: SLACK_CLIENT_PING_TIMEOUT_MS, logLevel: LogLevel.ERROR })
+  neverConnectOnceStopped(receiver.client)
   const app = new App({ token: tokens.botToken, receiver, socketMode: true, logLevel: LogLevel.ERROR })
   return { app }
+}
+
+/** The slice of the SDK's Socket Mode client that says what happens to it. */
+type SocketClient = { on(event: string, listener: (...args: unknown[]) => void): unknown }
+
+/**
+ * A client stopped while it is connecting ends with no socket. The SDK's `disconnect()` closes only the socket it has: a client stopped while it was asking Slack for a new
+ * URL (its own reconnect) went on to connect, and that second connection took and acknowledged events nothing handled. `disconnecting` comes only
+ * from `disconnect()`, and `authenticated` when the URL has come, before a socket is made on it. Throwing there sends the SDK down its own
+ * failed-URL path (it logs one error), which ends there while the client stays stopped: a stopped client is replaced, never started again. A stop
+ * landing between `authenticated` and the socket being made is past that throw, so a stopped client that still connects is disconnected at once.
+ */
+export function neverConnectOnceStopped(client: SocketClient & { disconnect(): Promise<void> }): void {
+  let stopped = false
+  client.on('disconnecting', () => { stopped = true })
+  client.on('authenticated', () => { if (stopped) throw new Error('this connection was stopped while it was being opened, so it is not opened') })
+  client.on('connected', () => { if (stopped) void client.disconnect() })
+}
+
+/** What Slack says of a connection itself: `counted`, how many the app has open, in the `hello` that opens each one; `closing`, that Slack is about to close this one. */
+export type ConnectionNotices = { counted(count: number): void; closing(): void }
+
+/** Hands over Slack's connection notices, read from the raw frames: the SDK drops the count, and keeps the `disconnect` to itself. */
+export function onConnectionNotices(client: SocketClient, to: ConnectionNotices): void {
+  client.on('ws_message', (data, isBinary) => {
+    if (isBinary) return
+    const text = String(data)
+    if (!text.includes('num_connections') && !text.includes('"disconnect"')) return
+    let frame: { type?: string; num_connections?: unknown }
+    try { frame = JSON.parse(text) } catch { return } // the SDK ignores a frame it cannot parse, and logs it
+    if (frame.type === 'hello' && typeof frame.num_connections === 'number') to.counted(frame.num_connections)
+    if (frame.type === 'disconnect') to.closing()
+  })
 }
 
 /** The chat.postMessage fields that turn link previews off, or none when previews stay as Slack's own default. */

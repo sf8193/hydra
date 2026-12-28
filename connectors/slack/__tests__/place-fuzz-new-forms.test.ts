@@ -8,7 +8,7 @@
 import { describe, expect, test } from 'bun:test'
 import { DEFAULT_SLACK_APP, mustParsePlace, placeKey, type HydraConfig, type Place } from '../../../config/types.js'
 import { SLACK_APP_NEEDS } from '../app.js'
-import { scopesNeeded } from '../listener.js'
+import { scopesNeeded } from '../scopes.js'
 import * as before from './fixtures/places-before-typed-place.js'
 import * as routeBefore from '../../../routing/__tests__/fixtures/route-before-typed-place.js'
 import * as routeNow from '../../../routing/route.js'

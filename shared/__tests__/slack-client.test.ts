@@ -17,6 +17,12 @@ describe('buildSocketApp', () => {
     expect(app).toBeInstanceOf(FakeApp)
     expect(built).toEqual([{ token: 'xoxb-1', receiver, socketMode: true, logLevel: bolt.LogLevel.ERROR }])
   })
+  test('its client opens no connection once stopped', () => {
+    const { client } = (buildSocketApp({ appToken: 'xapp-1', botToken: 'xoxb-1' }).app as unknown as { receiver: bolt.SocketModeReceiver }).receiver
+    client.emit('authenticated')
+    client.emit('disconnecting')
+    expect(() => client.emit('authenticated')).toThrow('stopped while it was being opened')
+  })
 })
 
 describe('unfurlFields', () => {
