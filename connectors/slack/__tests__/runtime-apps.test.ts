@@ -1,8 +1,9 @@
-import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
+import { describe, test, expect, beforeEach, afterEach, setSystemTime } from 'bun:test'
 import { rmSync } from 'fs'
 import { join } from 'path'
-import { STATE_DIR, gateway } from '../../../infra/config.js'
+import { STATE_DIR, gateway, DEFAULT_SESSION_CHANNEL, resolveDefaultChannel } from '../../../infra/config.js'
 import { registry } from '../../../sessions/registry.js'
+import { noteMainChannel } from '../../../sessions/main.js'
 import { setSpecialistThread, _reloadSpecialists } from '../../../sessions/specialists.js'
 import { _setHydraConfigForTesting } from '../../../infra/hydra-config.js'
 import {
@@ -247,12 +248,13 @@ describe('an alert about one app goes to the specialists that app can reach', ()
 })
 
 describe('where a watcher alert lands, by app', () => {
-  const sendTo = async (app: string, text: string, say: () => void = () => getConversationTable().operatorTokenRefused(text, app)): Promise<{ channels: string[]; logged: string }> => {
+  /** `gone`: threads whose posts fail, each with the error its post fails with. */
+  const sendTo = async (app: string, text: string, say: () => void = () => getConversationTable().operatorTokenRefused(text, app), gone: Record<string, string> = {}): Promise<{ channels: string[]; logged: string }> => {
     const told: string[] = []
     const realSend = gateway.send
     const realWrite = process.stderr.write
     let logged = ''
-    ;(gateway as any).send = async (c: string) => { told.push(c); return 'id' }
+    ;(gateway as any).send = async (c: string) => { if (gone[c]) throw new Error(gone[c]); told.push(c); return { id: 'id' } }
     process.stderr.write = ((s: string) => { logged += s; return true }) as any
     try {
       say()
@@ -278,5 +280,70 @@ describe('where a watcher alert lands, by app', () => {
     const r = await sendTo('sales', 'a gap', () => getConversationTable().catchUpGap('C0NOWHERE', '1000.000001', '1900.000001', 200, 'sales'))
     expect(r.channels).not.toContain(CRM_THREAD)
     expect(r.channels.length > 0 || r.logged.includes('slack connector alert, logged only')).toBe(true)
+  })
+
+  describe('when its thread cannot be posted in', () => {
+    const MAIN_CHANNEL = 'main-channel-1'
+    const GONE = 'DiscordAPIError[10003]: Unknown Channel'
+    // The table alerts once an hour for one kind of trouble: each test has an hour of its own.
+    let hour = Date.now()
+    beforeEach(() => { noteMainChannel(MAIN_CHANNEL); setSystemTime(hour += 2 * 60 * 60_000) })
+    afterEach(() => { noteMainChannel(''); setSystemTime() })
+
+    test.each([['a deleted thread', GONE], ['any other failed post', 'Missing Access']])('%s sends the alert to main', async (_, error) => {
+      expect((await sendTo('sales', 'a refusal', undefined, { [DEALS_THREAD]: error })).channels).toEqual([MAIN_CHANNEL])
+    })
+
+    test('an alert addressed to one specialist falls back too', async () => {
+      const drop = () => getConversationTable().catchUpGap('C1', '1000.000002', '1900.000002', 200, 'sales')
+      expect((await sendTo('sales', '', drop, { [DEALS_THREAD]: GONE })).channels).toEqual([MAIN_CHANNEL])
+    })
+
+    test('one of two threads takes it: main gets no copy', async () => {
+      const both = TOML.replace(`workdir = "/w/crm"\n`, `workdir = "/w/crm"\npinned_to = ["app:sales"]\n`).replace(`place = "slack:C1"\ntarget = "specialist:${CRM}"`, `place = "slack:C2"\ntarget = "specialist:${CRM}"`)
+      configure(both)
+      expect(slackSpecialistsOf(hydra(both), 'sales').sort()).toEqual([CRM, DEALS])
+      expect((await sendTo('sales', 'one of two', undefined, { [DEALS_THREAD]: GONE })).channels).toEqual([CRM_THREAD])
+    })
+
+    test('no one has written to main since the daemon started: the default channel gets it', async () => {
+      noteMainChannel('')
+      const real = gateway.openDMChannel
+      ;(gateway as any).openDMChannel = async () => 'operator-dm-1'
+      try { await resolveDefaultChannel(['UOP']) } finally { (gateway as any).openDMChannel = real }
+      expect(DEFAULT_SESSION_CHANNEL).not.toBe('')
+      expect((await sendTo('sales', 'a refusal at boot', undefined, { [DEALS_THREAD]: GONE })).channels).toEqual([DEFAULT_SESSION_CHANNEL])
+    })
+
+    test("an alert that is main's own is tried there once", async () => {
+      const w = getConversationTable()
+      w.bind('C1', '8.000001', 'main', 'tool')
+      const r = await sendTo('default', '', () => w.threadGone('C1', '8.000001', 'channel_not_found'), { [MAIN_CHANNEL]: GONE })
+      expect(r.logged.split(`safeSend failed on chunk 1/1 for ${MAIN_CHANNEL}`)).toHaveLength(2)
+      expect(r.logged).toContain('slack connector alert, logged only')
+    })
+
+    test('main cannot be posted in either: logged only, with the text', async () => {
+      const r = await sendTo('sales', 'nowhere at all', undefined, { [DEALS_THREAD]: GONE, [MAIN_CHANNEL]: GONE })
+      expect(r.channels).toEqual([])
+      expect(r.logged).toMatch(/slack connector alert, logged only: .*Nowhere at all/)
+    })
+
+    test('an error on the way to the post is logged, never thrown at the listener', async () => {
+      const real = gateway.isThreadId
+      const broken = () => { (gateway as any).isThreadId = () => { throw new Error('gateway not ready') }; getConversationTable().operatorTokenRefused('a refusal', 'sales') }
+      try {
+        expect((await sendTo('sales', '', broken)).logged).toContain('an alert failed: Error: gateway not ready: ⚠️ A refusal')
+      } finally { (gateway as any).isThreadId = real }
+    })
+
+    test("a notice in a deleted session thread is that session's own: main does not get it", async () => {
+      const THREAD = '1500000000000000001'
+      const w = getConversationTable()
+      w.bind('C1', '7.000001', THREAD, 'tool')
+      const r = await sendTo('default', '', () => w.threadGone('C1', '7.000001', 'thread_not_found'), { [THREAD]: GONE })
+      expect(r.logged).toContain(`safeSend failed on chunk 1/1 for ${THREAD}`)
+      expect(r.channels).toEqual([])
+    })
   })
 })
