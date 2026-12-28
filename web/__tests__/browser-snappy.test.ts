@@ -54,6 +54,8 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
         await away()
         expect(await js(kept(text))).toBe(true)
         await hide(false)
+        // What is said before hydra has the new stream is not pushed to it.
+        await h.waitFor(() => h.fake.listeners() === 1, 'the stream taken again')
       }
       await say('never kept')
       await until(drawn('never kept'))
@@ -91,6 +93,18 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
       const open = () => js(`streams.at(-1).onopen()`)
       const release = (ok: boolean) => js(`held.splice(0).forEach(go => go(${ok}))`)
       await read()
+      // The first open reads each once: the stream opening adds nothing while they are unanswered.
+      await js(`window.hold = true`)
+      await cdp('Page.addScriptToEvaluateOnNewDocument', { source: 'window.hold = true' }).then(async held => {
+        await cdp('Page.navigate', { url: 'about:blank' })
+        await fresh('#/s/web-otter')
+        await until(`streams.length === 1 && reads.length === 2`)
+        await cdp('Page.removeScriptToEvaluateOnNewDocument', held)
+      })
+      await read()
+      await open()
+      expect(await read()).toBe('')
+      await release(true)
       await js(`window.hold = true`)
       await hide(true)
       await js(`dispatchEvent(new Event('online'))`)

@@ -39,8 +39,9 @@ const early = (ok: Promise<boolean>): Early => {
   void ok.then(() => { read.done = true })
   return read
 }
-/** What a stream that opens reads. One still unanswered covers it, unless it fails.
- * ponytail: a change hydra makes between answering that read and opening the stream waits for the next event or reread. */
+/** What a stream that opens reads. One still unanswered covers it, unless it fails or another read takes its place.
+ * ponytail: hydra may answer that read before it takes the stream, however long the answer then travels; a change between the two waits
+ * for the next event or reread. A sequence number on both would close it. */
 const onOpen = (before: Early | undefined, read: () => Promise<boolean>) => {
   if (!before || before.done) void read()
   else void before.ok.then(ok => { if (!ok) void read() })
@@ -119,20 +120,20 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     const read = ++boardReads.current
     return call<BoardResponse>(markBehind('/api/board')).then(
       res => {
-        if (boardReads.current !== read) return true
+        if (boardReads.current !== read) return false
         if (hydra.home) void loadNewer(res.page)
         setData(res)
         setOps(all => all.some(o => o.taken) ? all.filter(o => !o.taken) : all)
         setFresh(true)
         const at = nowMs()
         setReadAt(at)
-        saveBoard(hydra, res, at)
+        if (!revoked.current) saveBoard(hydra, res, at)
         setFailed(false)
         heard({ board: boardOf(res) })
         return true
       },
       err => {
-        if (boardReads.current !== read) return true
+        if (boardReads.current !== read) return false
         noteOff(err)
         setFailed(true)
         return false
@@ -148,7 +149,11 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
         setOps(all => all.map(o => o === sent ? { op, taken: true as const } : o))
         void loadBoard()
       },
-      (err: Error) => { setOps(all => all.filter(o => o !== sent)); alert(`Not saved: ${err.message}`) })
+      (err: Error) => {
+        setOps(all => all.filter(o => o !== sent))
+        noteOff(err)
+        if (!(err instanceof Refused && err.off)) alert(`Not saved: ${err.message}`)
+      })
   }
   const loadChat = (id: string) => {
     setFailedChat(undefined)
@@ -159,19 +164,21 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     again.current.delete(id)
     return call<ChatResponse>(chatPath(id), undefined, AbortSignal.timeout(CHAT_LATE_MS)).then(
       res => {
-        if (chatReads.current[id] !== read) return true
+        if (chatReads.current[id] !== read) return false
         setChats(all => ({ ...all, [id]: finishLoad(all[id]!, res) }))
         heard({ messages: res.messages, sent })
         return true
       },
-      () => { if (chatReads.current[id] !== read) return true; setFailedChat(id); return false })
+      () => { if (chatReads.current[id] === read) setFailedChat(id); return false })
       .finally(() => { if (!--reading.current[id]! && again.current.has(id) && open.current === id) loadChat(id) })
   }
   /** Hydra's word that a chat has more. A busy one says so every few seconds, so a slow read is waited for: a newer one would throw its
    * answer away, and on a weak signal every answer. */
   const rereadChat = (id: string) => { if (reading.current[id]) again.current.add(id); else loadChat(id) }
 
-  useEffect(() => { if (thread) void loadChat(thread) }, [thread])
+  /** The last chat opened, and its read: at mount, the one the stream's opening may rely on. */
+  const opened = useRef<{ id: string; read: Early } | undefined>(undefined)
+  useEffect(() => { if (thread) opened.current = { id: thread, read: early(loadChat(thread)) } }, [thread])
   // Main has no row to say whether it is working, so its chat is read either way.
   const working = !!thread && (thread === data?.mainThread || board?.rowOf(thread)?.mark === 'working' || board?.rowOf(thread)?.s.status.state === 'working' || !!chats[thread]?.working
     // A turn that dies at once never shows as working on the board, and the chat must still be read until it says it stopped.
@@ -239,7 +246,7 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     }
     document.addEventListener('visibilitychange', turned)
     addEventListener('online', turned)
-    woke = { at: nowMs(), board: early(loadBoard()) }
+    woke = { at: nowMs(), board: early(loadBoard()), chat: opened.current }
     if (!document.hidden) connect()
     return () => { document.removeEventListener('visibilitychange', turned); removeEventListener('online', turned); clearInterval(ping); disconnect() }
   }, [])

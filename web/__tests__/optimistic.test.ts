@@ -33,4 +33,7 @@ test('Done clears only that chat\'s plain reminders', () => {
   const kept = [need('s1', 'item', { key: 'k' }), need('s1', 'card', { decision: '1' }), need('s1', 'log in', { state: true }), need('s1', 'folded', { cards: ['1'] })]
   const after = withOptimistic(board([need('s1', 'ship it?'), ...kept]), [{ kind: 'done', thread: 'web-1' }], 1)
   expect(rowOf(after, 'web-1').asks).toEqual(['item', 'card', 'log in', 'folded'])
+  // A session whose own item is listed under another's line is still held.
+  const under = withOptimistic(board([need('s2', 'item', { key: 'k', folded: [need('s1', 'its step', { key: 'k' })] }), need('s1', 'ship it?')]), [{ kind: 'done', thread: 'web-1' }], 1)
+  expect(under.board.sessions[0]!.holds).toBe(true)
 })
