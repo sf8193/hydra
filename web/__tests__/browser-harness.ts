@@ -37,10 +37,11 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       ...[1, 2].map(i => cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from[0] + (to[0] - from[0]) * i / 2, y: from[1] + (to[1] - from[1]) * i / 2 }] })),
       cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }),
     ])
-    /** From the next page load, the page's timeouts and intervals of exactly these lengths (ms) run sooner: `{ 2000: 300 }`. Returns the undo. */
+    /** From the next page load, the page's timeouts and intervals of exactly these lengths (ms) run sooner: `{ 2000: 300 }`. Returns an idempotent undo. */
     const hurry = async (timeouts: Record<number, number>, intervals: Record<number, number> = {}) => {
       const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `for (const [name, waits] of ${JSON.stringify([['setTimeout', timeouts], ['setInterval', intervals]])}) { const real = window[name].bind(window); window[name] = (f, ms, ...rest) => real(f, waits[ms] ?? ms, ...rest) }` })
-      return () => cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+      let undone = false
+      return async () => { if (undone) return; undone = true; await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier }) }
     }
     const log = `document.querySelector('.msgs')`
     const mine = (text: string) => `[...document.querySelectorAll('.m.mine')].filter(e => e.textContent.includes(${JSON.stringify(text)})).length`

@@ -30,10 +30,14 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
     await until(`document.documentElement.hasAttribute('data-keyboard')`)
     await frames()
   }
-  /** The next page loaded takes itself to be on an iPhone. Returns what to remove it by. */
-  const asIos = async (): Promise<string> => (await cdp('Page.addScriptToEvaluateOnNewDocument', {
-    source: `{ const orig = CSS.supports.bind(CSS); CSS.supports = (...a) => a[0] === '-webkit-touch-callout' && a[1] === 'none' ? true : orig(...a) }`,
-  })).identifier
+  /** The next page loaded takes itself to be on an iPhone. Returns an idempotent undo. */
+  const asIos = async () => {
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', {
+      source: `{ const orig = CSS.supports.bind(CSS); CSS.supports = (...a) => a[0] === '-webkit-touch-callout' && a[1] === 'none' ? true : orig(...a) }`,
+    })
+    let undone = false
+    return async () => { if (undone) return; undone = true; await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier }) }
+  }
   const desk = async () => {
     await cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
@@ -124,7 +128,7 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
     // The page's own waits put out of reach: what passes here did not wait for one.
     const unhurry = await hurry({ 50: 20_000, 400: 20_000, 1000: 20_000 })
     let soon: () => Promise<unknown> = async () => {}
-    const identifier = await asIos()
+    const notIos = await asIos()
     try {
       const faked = async () => {
         await writing('otter')
@@ -194,12 +198,12 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       await until(`document.documentElement.style.getPropertyValue('--_view') === '460px'`)
       await soon()
       // Not an iPhone: the viewport is believed, so a screen that stayed short keeps the box on it.
-      await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+      await notIos()
       await writing('otter')
       await js(`${box}.blur()`)
       await frames()
       expect(await js(`document.documentElement.style.getPropertyValue('--_view')`)).toBe('430px')
-    } finally { await soon(); await unhurry(); await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier }); await desk() }
+    } finally { await soon(); await unhurry(); await notIos(); await desk() }
   }, 30_000)
 
   // Guards: a screen laid out again for every word iOS has about its keyboard, and the newest reply left under it.
@@ -263,7 +267,7 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       await frames()
       await Bun.sleep(50)
     }
-    const identifier = await asIos()
+    const notIos = await asIos()
     let unhurry = async () => {}
     try {
       await writing('otter', 'half a thought')
@@ -305,7 +309,7 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       expect((await moves()).map((m: [string, number]) => m[0])).toEqual(['relative1px', ''])
     } finally {
       await unhurry()
-      await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+      await notIos()
       await desk()
     }
     const undo = await hurry({ 250: 25 })
