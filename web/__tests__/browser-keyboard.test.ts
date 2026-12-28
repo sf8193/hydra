@@ -154,6 +154,16 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       await js(`${box}.blur(); ${box}.focus({ preventScroll: true })`)
       await frames()
       expect(await js(state)).toEqual(open)
+      // The messages take the focus and are not a field: still shut.
+      await js(`${box}.blur(); ${log}.focus({ preventScroll: true })`)
+      await frames()
+      expect(await js(state)).toEqual(shut)
+      // The app put away ends the hold: iOS is believed again.
+      await js(`dispatchEvent(new Event('pagehide'))`)
+      await stale()
+      await frames()
+      expect((await js(state)).slice(0, 3)).toEqual(open.slice(0, 3))
+      await up()
       // A tap: the finger's lift has begun its hold before the click leaves the box.
       await touch('touchStart', [200, 200])
       await touch('touchEnd')
@@ -269,8 +279,8 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
       expect(seen.map((p: [string, number]) => p[0])).toEqual(['relative1px', ''])
       expect(seen[1][1]).toBeGreaterThanOrEqual(2)
       expect(await js(`[${typing}, ${box}.value, ${box}.selectionStart, ${box}.selectionEnd]`)).toEqual([true, words, 2, 6])
-      // From here the wait is short enough to see out.
-      unhurry = await hurry({ 250: 25 })
+      // From here the wait is short enough to see out, and a shut screen is held however slow the machine is.
+      unhurry = await hurry({ 250: 25, 1000: 20_000 })
       await writing('otter')
       await Bun.sleep(50)
       // Left and taken up again at the height it had: the screen was laid out shut between, so the caret is drawn again.
