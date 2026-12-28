@@ -19,7 +19,9 @@ export type Opened = Record<string, { score: number; at: number }>
 /** The last entry of a chat that was on a screen. */
 export type Seen = { id: string; at: string }
 /** `marked`: when hydra was told, by its own clock; the entry itself may be far older. */
-type Mark = Seen & { marked: number }
+export type Mark = Seen & { marked: number }
+/** The latest moment a thread's mark covers (entry time or when hydra recorded it). */
+export const readAt = (m?: Mark): number => m ? Math.max(Date.parse(m.at) || 0, m.marked) : 0
 export type Draft = {
   text: string
   /** When it last changed, by hydra's clock. A write names the one it was made on. */
