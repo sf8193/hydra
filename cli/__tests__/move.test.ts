@@ -119,6 +119,12 @@ describe('hydra move preflight', () => {
     ['a working directory that is gone', () => record({ sessionMetadata: { cwd: join(root, 'gone') } }), /does not exist/],
     ['a source that does not answer health', () => { replies['src:health'] = { ok: false, error: 'connection timed out' } }, /health/],
     ['an older target', () => { replies['dst:health'] = { ok: true, data: {} } }, /too old/],
+    ['a session on another host', () => record({ host: 'box' }), /runs on host/],
+    ['a second, busy Claude under the same name', () => {
+      claudeStatus('idle')
+      json(join(srcClaude, 'sessions', '2.json'), { tmux: 'haze:@1.%2', sessionId: 'other', status: 'busy', pid: process.pid })
+    }, /currently busy/],
+    ['an adopted worktree on an older source', () => { record({ adoptedWorktrees: [{ ...tree, path: root }] }); replies['src:health'] = { ok: true, data: {} } }, /keep-worktree/],
     ['an unreachable target', () => { replies['dst:health'] = { ok: false, error: 'socket error' } }, /not reachable/],
   ]
   for (const [what, arrange, message] of refusals) {
@@ -161,6 +167,29 @@ describe('hydra move order', () => {
     expect(imp.timeout).toBe(SPAWNING_REQUEST_TIMEOUT_MS)
     expect(imp.params).toMatchObject({ claudeSessionId: 'cid-1', cwd: tmpdir(), name: 'haze', topic: 'the topic', description: 'the description', model: 'opus', group: null, fromPlatform: 'discord', fromThreadId: 't1', adoptedWorktrees: [{ ...tree, path: root }] })
     expect(calls.find(c => c.command === 'kill')!.params).toEqual({ name: 'haze', keepWorktree: true })
+  })
+
+  test('a copy that fails leaves the source running, with nothing imported', async () => {
+    moveDeps.copy = () => { throw new Error('disk full') }
+    expect(await run()).toBe(1)
+    expect(acted()).toEqual([])
+  })
+
+  test('a dead record neither hides the live session nor counts as a copy running on the target', async () => {
+    json(join(src, 'sessions.json'), [{ ...session, sessionId: 'old', deadAt: 1 }, session])
+    json(join(dst, 'sessions.json'), [{ claudeSessionId: 'cid-1', deadAt: 1 }])
+    expect(await run()).toBe(0)
+    expect(copied()).toBe(true)
+  })
+
+  test('warns when the source wrote on during the move', async () => {
+    const send = moveDeps.send
+    moveDeps.send = async (sock, req, timeout) => {
+      if (req.command === 'import') writeFileSync(join(srcClaude, 'projects', '-work', 'cid-1.jsonl'), '{}\n{}\n')
+      return send(sock, req, timeout)
+    }
+    expect(await run()).toBe(0)
+    expect(out.join('\n')).toContain('wrote to its conversation')
   })
 
   test('a failed stop says the session runs twice, and a retry that finds it imported stops the source', async () => {

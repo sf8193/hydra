@@ -7,10 +7,11 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'f
 import { homedir } from 'os'
 import { join, resolve } from 'path'
 import { readEnvFileValue, resolveConfig, sendRequest, shq, SPAWNING_REQUEST_TIMEOUT_MS } from './helpers.js'
-import { readClaudeStatus } from '../engines/claude-status.js'
+import { liveClaudeStatuses } from '../engines/claude-status.js'
 import { copyTranscript, findTranscript } from '../infra/move-transcript.js'
 import { sessionScratchpads, worktreesIn } from '../infra/worktree-manager.js'
 import { platformStateDir, SPECIALIST_THREADS } from '../shared/constants.js'
+import { LOCAL_HOST } from '../shared/host-protocol.js'
 import { isChatPlatform } from '../shared/gateways/index.js'
 import type { CLICommandMap, CLIRequest, CLIResponse } from '../shared/cli-protocol.js'
 import type { SessionInfo, ThreadMetadata } from '../sessions/registry.js'
@@ -84,6 +85,7 @@ async function move(o: MoveOpts): Promise<void> {
   if (session.deadAt) stop('session is dead; revive it first')
   const cid = session.claudeSessionId
   if (session.engine && session.engine !== 'claude') stop(`only Claude sessions can be moved, and ${name} runs on ${session.engine}`)
+  if (session.host && session.host !== LOCAL_HOST) stop(`${name} runs on host ${session.host}; only sessions on this machine can be moved`)
   if (session.sessionType === 'thread_guest') stop('a guest session cannot be moved')
   // specialists.json: where a source not yet migrated keeps them.
   const specialists = [SPECIALIST_THREADS, 'specialists.json'].flatMap(f => records<{ threadId?: string }>(join(src, f)))
@@ -97,8 +99,9 @@ async function move(o: MoveOpts): Promise<void> {
     stop(`${name} is busy or not connected (status ${row?.status ?? 'unknown'}${row?.next ? `, next: ${row.next}` : ''}); wait until it is idle`)
   }
   const srcClaude = o.fromClaudeDir ?? envClaudeDir(src)
-  const live = readClaudeStatus(name, join(srcClaude, 'sessions'))
-  if (live && live.status !== 'idle') stop(`Claude is currently ${live.status} (wait for idle or background shell to finish)`)
+  // Any of them: with two under one name there is no telling which is the session.
+  const live = liveClaudeStatuses(name, join(srcClaude, 'sessions')).find(s => s.status !== 'idle')
+  if (live) stop(`Claude is currently ${live.status} (wait for idle or background shell to finish)`)
   const transcript = findTranscript(srcClaude, cid)
   if (!transcript) stop(`no transcript for Claude session ${cid} under ${srcClaude}; pass --from-claude-dir`)
 
@@ -145,6 +148,7 @@ async function move(o: MoveOpts): Promise<void> {
 
   // Already running there (a retry after a failed stop): that copy is live, and must not be written over.
   const running = records<SessionInfo>(join(dst, 'sessions.json')).some(s => s.claudeSessionId === cid && !s.deadAt)
+  const sizeAtCopy = statSync(transcript.jsonlPath).size
   const copied = running ? undefined : moveDeps.copy(srcClaude, dstClaude, cid)
   const imp = await ask(dst, 'import', {
     idempotencyKey: `import:${realpathSync(src)}:${session.sessionId}`,
@@ -158,17 +162,21 @@ async function move(o: MoveOpts): Promise<void> {
   if (!imp.ok) stop(`import failed or did not answer: ${imp.error}\n${name} was left running on the source; re-running the same command is safe.`)
   const to = imp.data as { name: string; threadId: string; url?: string; renamedFrom?: string }
 
+  // The source takes messages until it is stopped, and an older daemon has no way to hold them.
+  const late = statSync(transcript.jsonlPath).size !== sizeAtCopy
+    ? [`warning: ${name} wrote to its conversation during the move; the moved copy may lack that. See ${transcript.jsonlPath}`] : []
   const kill = await ask(src, 'kill', { name: session.tmuxName, ...(canKeep && { keepWorktree: true }) }, SPAWNING_REQUEST_TIMEOUT_MS)
   if (!kill.ok) {
     stop(`${name} IS now live on the target as ${to.name} (thread ${to.threadId}), but stopping the source failed: ${kill.error}\n`
-      + `Two copies must not run at once: re-run the same move command, or \`hydra --state-dir ${src} kill ${name}\`.`)
+      + `Two copies must not run at once: re-run the same move command, or \`hydra --state-dir ${shq(src)} kill ${shq(name)}\`.`)
   }
 
-  const back = `hydra --state-dir ${shq(src)} move ${to.name} --from-state-dir ${shq(dst)} --from-claude-dir ${shq(dstClaude)}`
-  console.log(o.json ? JSON.stringify({ ...to, transcript: copied, keptWorktree: canKeep, prWatches, moveBack: back }) : [
+  const back = `hydra --state-dir ${shq(src)} move ${shq(to.name)} --from-state-dir ${shq(dst)} --from-claude-dir ${shq(dstClaude)}`
+  console.log(o.json ? JSON.stringify({ ...to, transcript: copied, keptWorktree: canKeep, prWatches, warnings: late, moveBack: back }) : [
     `moved ${name} to ${to.name}${to.renamedFrom ? ` (renamed from ${to.renamedFrom})` : ''}, thread ${to.threadId}${to.url ? ` ${to.url}` : ''}`,
     `  transcript: ${copied ? `${copied.bytes} bytes + ${copied.siblingFiles} files` : 'already there'}`,
     `  source stopped${worktrees.length ? `; kept ${worktrees.join(', ')}` : ''}`,
+    ...late,
     ...warnWatches,
     `  to move back: ${back}`,
   ].join('\n'))
