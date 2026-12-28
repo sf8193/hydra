@@ -1,10 +1,10 @@
-import { existsSync } from 'fs'
 import { isAbsolute, join } from 'path'
 import { gateway, STATE_DIR } from '../infra/config.js'
-import { isParentOf, parentSessionOf, registry, threadRegistry, type Predecessor, type SessionInfo, type ThreadSessionEntry } from '../sessions/registry.js'
+import { isParentOf, parentSessionOf, registry, type SessionInfo } from '../sessions/registry.js'
 import { oweReport, reportSent } from './reply-guard.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { disownByTool } from './disown.js'
+import { resolveForkSource } from './fork-source.js'
 import { maxChunkLimit } from '../sessions/access.js'
 import { linesNote, quietSend, threadHolds, type Note } from '../infra/quiet-send.js'
 import { postNote } from './rolling-notes.js'
@@ -16,7 +16,7 @@ import { getSpecialist } from '../sessions/specialists.js'
 import { ensureSpecialist } from './specialist-deliver.js'
 import { envelopeFor, sendToThread, sendsToRefusal } from './sends-to.js'
 import { countsOf, noteReply, noteSent } from '../sessions/message-tally.js'
-import { READ_ONLY_DISALLOWED_TOOLS, beginWorkerHandoff, claudeLaunchCwd, doSpawnSession, handOff, onHandoffRefused, reportHandoffFailure, killSession, predecessorOf, hookSubjectOf, type PreHandoffAnswer } from './session-lifecycle.js'
+import { READ_ONLY_DISALLOWED_TOOLS, beginWorkerHandoff, doSpawnSession, handOff, onHandoffRefused, reportHandoffFailure, killSession, hookSubjectOf, type PreHandoffAnswer } from './session-lifecycle.js'
 import { fallbackDescription, formatDuration, chunk, checkSendable, parseDuration, safeSend, withOutbound, retrySend } from '../infra/util.js'
 import { hosts } from '../infra/host/pool.js'
 import { hasSession } from '../infra/host/session-presence.js'
@@ -25,7 +25,6 @@ import { heldFor } from '../sessions/relaunch-hold.js'
 import { occupied, senderRefusal } from '../sessions/occupancy.js'
 import { endedSessions, endedWithinDays } from '../sessions/ended-sessions.js'
 import { formatContextPercent, type DeliveryResult } from '../engines/engine-adapter.js'
-import { resolveEngine } from '../sessions/engine-instances.js'
 import { dispatchAdvance, finishPrivateProtocolChildLaunch, markPrivateProtocolChildLaunching, protocolChildRequiresPrivate, protocolSpawnRequiresPrivate, registerProtocolChild, registerProtocolChildResult } from '../sessions/protocol-registry.js'
 import { watchPr, unwatchPr, reportGithubPost, listWatches, getWatchesBySession, formatWatchEntry, fetchPrTitle } from '../connectors/github/pr-watch.js'
 import { reportLinearTicket } from './ticket-report.js'
@@ -51,7 +50,7 @@ import { SEND_TYPES, type SendType } from '../shared/tool-definitions.js'
 import { currentArgNames, parseToolCall } from '../shared/tool-args.js'
 import { onRunExtend } from './protocol-runner.js'
 import { ASK_PREDECESSOR_TIMEOUT_MS, normalizeReviewRounds, boundReport, engineOfModel, modelRefusal, readOnlyRefusal } from '../shared/constants.js'
-import { ENGINE_PROFILES, type EngineName } from '../shared/engines/index.js'
+import { ENGINE_PROFILES } from '../shared/engines/index.js'
 import { isRestrictedSession, isToolAllowed, isWriteConfinedSession, predecessorAsker, refusalText } from '../sessions/tool-surface.js'
 import { deliveryRefusal } from './restricted.js'
 import { operatorQuoteMeta } from './operator-quote.js'
@@ -92,68 +91,6 @@ function resolveParentTarget(caller: SessionInfo | undefined): { session: Sessio
   if (!parent) throw new Error(`${caller.tmuxName} has no parent session to send to`)
   if (occupancy(parent) === 'dead') throw new Error(`${caller.tmuxName}'s parent ${parent.tmuxName} has ended`)
   return { session: parent }
-}
-
-/**
- * The session that ran under this name: the live record, else the latest dead record,
- * else the latest thread-history entry. Never its successor — that is a different conversation.
- */
-function findSessionByName(name: string): { record: SessionInfo } | { history: ThreadSessionEntry } | undefined {
-  const records = [...registry.values()].filter(s => s.tmuxName === name)
-  const record = records.find(s => occupancy(s) !== 'dead') ?? records.sort((a, b) => (b.deadAt ?? 0) - (a.deadAt ?? 0))[0]
-  if (record) return { record }
-  let latest: ThreadSessionEntry | undefined
-  for (const thread of threadRegistry.threads.values()) {
-    for (const h of thread.sessionHistory) {
-      if (h.tmuxName === name && (h.endedAt ?? h.startedAt) >= (latest ? latest.endedAt ?? latest.startedAt : -Infinity)) latest = h
-    }
-  }
-  return latest && { history: latest }
-}
-
-/** A fork source rebuilt from a history entry, whose record is gone. History keeps no cwd: a Claude transcript names it. */
-function forkSourceOfHistory(h: ThreadSessionEntry): Predecessor | undefined {
-  const { engine } = h
-  const fork = resolveEngine(engine).recoveryPlan({ tmuxName: h.tmuxName, claudeSessionId: h.claudeSessionId, codexThreadId: h.codexThreadId, codexHomeName: h.codexHomeName }).fork
-  if (!fork) return undefined
-  // An engine that cannot fork is refused before this, so its missing cwd never matters.
-  const cwd = fork.claudeSessionId ? claudeLaunchCwd(fork.claudeSessionId) : process.env.SPAWN_CWD
-  if (!cwd) throw new Error(`fork_from: no transcript found for ${h.tmuxName} — its conversation is gone; spawn fresh with read_thread instead`)
-  return { engine, fork, cwd, ...(h.model ? { model: h.model } : {}) }
-}
-
-/** Throws when the engine's profile says its sessions cannot be forked. */
-function refuseUnforkable(engine: EngineName, name: string): void {
-  const { forkable, label } = ENGINE_PROFILES[engine]
-  if (!forkable) throw new Error(`fork_from: ${name} runs on the ${label} engine, and ${label} sessions cannot be forked — spawn fresh with read_thread instead`)
-}
-
-/**
- * spawn_session fork_from: a session name, or "predecessor" for the caller's own.
- *
- * Reads are universal, authority is the spawner's. Any session can fork any other by name:
- * every session runs as the same user and can already read any transcript on disk, so a
- * fork grants no new information access. Control of the fork (kill, peek, death notice)
- * belongs to the spawner — see isParentOf.
- */
-function resolveForkSource(name: string, callerSessionId: string | undefined): Predecessor {
-  let source: Predecessor | undefined
-  if (name === 'predecessor') {
-    const caller = callerSessionId ? registry.get(callerSessionId) : undefined
-    source = caller?.predecessor
-    if (!source) throw new Error(`fork_from="predecessor": ${caller?.tmuxName ?? 'this session'} has no predecessor — only a session that took over by handoff has one`)
-  } else {
-    const found = findSessionByName(name)
-    if (!found) throw new Error(`fork_from: no session named "${name}" — call list_sessions for live names`)
-    // Asked of the source's engine before its fork plan: an engine that cannot fork has no plan, and "no conversation id" would blame the wrong thing.
-    refuseUnforkable('record' in found ? found.record.engine : found.history.engine, name)
-    source = 'record' in found ? predecessorOf(found.record) : forkSourceOfHistory(found.history)
-    if (!source) throw new Error(`fork_from: ${name} has no conversation id to fork — spawn fresh with read_thread instead`)
-  }
-  refuseUnforkable(source.engine, source.fork.parentName)
-  // Checked here, before doSpawnSession creates a thread; its own check is the backstop for resumes.
-  if (!existsSync(source.cwd)) throw new Error(`cannot fork: the source's launch directory ${source.cwd} no longer exists`)
-  return source
 }
 
 /** How long a send_to_thread waits to learn what became of its delivery: a Codex session's takes a request to its app-server, which can run for 30 s. Replaced in tests. */

@@ -548,3 +548,6 @@ export const DEFAULT_WEB_NAME = 'hydra'
 /** What it may call another. */
 export const HYDRA_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 -]{0,19}$/
 export const isHydraName = (name: string): boolean => HYDRA_NAME_RE.test(name) && name.toLowerCase() !== HOME_NAME.toLowerCase()
+
+/** A UUID as regex source, for a pattern to embed: the form of hydra's session ids and Claude's. */
+export const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'

@@ -39,7 +39,7 @@ afterEach(() => { for (const l of listeners.splice(0)) l.stop(); for (const d of
 
 type Lister = { channel: string; user?: string }[] | Error | (() => Promise<{ channel: string; user?: string }[]>)
 const lister = (name: string, calls: string[], l: Lister | undefined) => l && (async () => { calls.push(name); if (l instanceof Error) throw l; return typeof l === 'function' ? l() : l })
-function setup(over: { tokens?: { app?: string; bot?: string }; toml?: string | null; failStart?: boolean; firstRetryBaseMs?: number; scopes?: string[]; historyError?: string; history?: RawMessage[]; threads?: Record<string, RawMessage[]>; duringStart?: (deliverLive: (e: RawEvent) => void) => void; channels?: { id: string; name: string }[]; channelsError?: string; told?: ToldScopes; otherParties?: Lister; dms?: Lister; operatorId?: string; repliesPage?: number; upload?: boolean; afterCatchUp?: () => Promise<void> } = {}) {
+function setup(over: { tokens?: { app?: string; bot?: string }; toml?: string | null; failStart?: boolean; firstRetryBaseMs?: number; scopes?: string[]; historyError?: string; history?: RawMessage[]; threads?: Record<string, RawMessage[]>; duringStart?: (deliverLive: (e: RawEvent) => void) => void; channels?: { id: string; name: string }[]; channelsError?: string; told?: ToldScopes; otherParties?: Lister; dms?: Lister; operatorId?: string; repliesPage?: number; upload?: boolean; afterCatchUp?: () => Promise<void>; alert?: (text: string) => Promise<boolean> } = {}) {
   const toml = over.toml === undefined ? TOML : over.toml
   const h: HydraConfig = toml === null ? EMPTY_CONFIG : load(toml)
   const dir = mkdtempSync(join(tmpdir(), 'slack-listener-'))
@@ -67,7 +67,7 @@ function setup(over: { tokens?: { app?: string; bot?: string }; toml?: string | 
     tokens: () => over.tokens ?? TOKENS,
     now: () => now,
     log: l => logs.push(l),
-    alert: t => alerts.push(t),
+    alert: over.alert ?? (async t => { alerts.push(t); return true }),
     resumes,
     fetch: async () => ({ ok: state.network }),
     ...(over.firstRetryBaseMs !== undefined && { firstRetryBaseMs: over.firstRetryBaseMs }),
@@ -676,6 +676,68 @@ describe('catch-up', () => {
     expect([await run(), await run()]).toEqual([1, 0])
   })
 
+  describe('an extra connection is told only once its alert is posted', () => {
+    /** Posts that wait to be answered: `answer` settles the oldest with whether it was posted. */
+    const held = () => {
+      const kept = new Map<string, string>()
+      const told: ToldScopes = { get: a => kept.get(a), set: (a, k) => { if (k === null) kept.delete(a); else kept.set(a, k) } }
+      const waiting: ((posted: boolean) => void)[] = []
+      const said: string[] = []
+      const t = setup({ told, alert: text => { said.push(text); return new Promise(res => waiting.push(res)) } })
+      return { t, kept, said, answer: async (posted: boolean) => { waiting.shift()!(posted); await Bun.sleep(0) } }
+    }
+    const started = async () => { const h = held(); await h.t.listener.start(); h.t.tick(HOUR); return h }
+
+    test('marked once posted, not before', async () => {
+      const h = await started()
+      reconnected(h.t, 2)
+      expect([h.said.length, h.kept.size]).toEqual([1, 0])
+      await h.answer(true)
+      expect([...h.kept]).toEqual([['default connections', '2']])
+      reconnected(h.t, 2)
+      expect(h.said).toHaveLength(1)
+    })
+
+    test('posted nowhere: no mark, and the next reading says it again', async () => {
+      const h = await started()
+      reconnected(h.t, 2)
+      await h.answer(false)
+      expect(h.kept.size).toBe(0)
+      reconnected(h.t, 2)
+      expect(h.said).toHaveLength(2)
+      await h.answer(true)
+      expect(h.kept.size).toBe(1)
+    })
+
+    test('two readings while the post is under way post once', async () => {
+      const h = await started()
+      reconnected(h.t, 2)
+      reconnected(h.t, 3)
+      expect(h.said).toHaveLength(1)
+    })
+
+    test('a count of one while the post is under way leaves no mark, and the next extra connection is told', async () => {
+      const h = await started()
+      reconnected(h.t, 2)
+      reconnected(h.t, 1)
+      await h.answer(true)
+      expect(h.kept.size).toBe(0)
+      reconnected(h.t, 2)
+      expect(h.said).toHaveLength(2)
+    })
+
+    test('an older post that ends after a newer episode began does not mark it', async () => {
+      const h = await started()
+      reconnected(h.t, 2)
+      reconnected(h.t, 1)
+      reconnected(h.t, 3)
+      await h.answer(true)
+      expect(h.kept.size).toBe(0)
+      await h.answer(true)
+      expect([...h.kept]).toEqual([['default connections', '3']])
+    })
+  })
+
   test('the lost-message alert says what a sure count showed instead of guessing', async () => {
     const lost = async (count: number, ended?: 'dropped') => {
       const t = setup()
@@ -992,6 +1054,18 @@ describe('the scope check alerts for what was declared, once per episode', () =>
     expect((await boot(without('channels:history'))).alerts).toEqual([])   // the next boot: the same episode
     expect((await boot(FULL)).alerts).toEqual([])                          // complete again: the episode ends
     expect((await boot(without('channels:history'))).alerts).toHaveLength(1)
+  })
+
+  test('a missing-scope alert posted nowhere is not marked as said: the next boot says it, and only then is it marked', async () => {
+    const told = memory()
+    const said: string[] = []
+    const boot = async (posted: boolean) => { const t = setup({ scopes: without('channels:history'), told, alert: async text => { said.push(text); return posted } }); await t.listener.start(); await Bun.sleep(0) }
+    await boot(false)
+    expect([said.length, told.get('default')]).toEqual([1, undefined])
+    await boot(true)
+    expect([said.length, told.get('default')]).toEqual([2, 'channels'])
+    await boot(true)
+    expect(said).toHaveLength(2)
   })
 
   test('within one run, a reconnect that finds the same scope missing says nothing more', async () => {

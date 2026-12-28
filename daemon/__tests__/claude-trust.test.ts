@@ -7,6 +7,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { CLAUDE_CONFIG } from '../../infra/config.js'
 import { claudeTrustKeys, preApproveClaudeTrust } from '../../app/lifecycle/channel.js'
+import { claudeTrusts } from '../../infra/claude-trust.js'
 import { prepareSpawnWorkspace } from '../../app/lifecycle/spawn-stages.js'
 
 process.stderr.write = (() => true) as any
@@ -97,5 +98,58 @@ describe('the keys a folder is trusted under', () => {
     writeFileSync(configFile, JSON.stringify({ projects: { [join(root, 'w')]: { allowedTools: ['Read'], mcpServers: { y: {} } } } }))
     preApproveClaudeTrust([join(root, 'w')], 'workdir')
     expect(JSON.parse(readFileSync(configFile, 'utf8')).projects[join(root, 'w')]).toMatchObject({ allowedTools: ['Read'], mcpServers: { y: {} }, hasTrustDialogAccepted: true })
+  })
+})
+
+// What the CLI did in each layout (Claude Code 2.1.358, run in throwaway config folders): no trust dialog where this says true.
+// Deliberately stricter in one: Claude honours a recorded home folder or `/`, and hydra does not.
+describe('whether Claude already trusts a folder', () => {
+  const trust = (...folders: string[]) => writeFileSync(configFile, JSON.stringify({ projects: Object.fromEntries(folders.map(f => [f, { hasTrustDialogAccepted: true }])) }))
+  const folder = (...parts: string[]) => { const d = join(root, ...parts); mkdirSync(d, { recursive: true }); return d }
+  const trusts = (path: string, home?: string) => claudeTrusts(path, CLAUDE_CONFIG, home)
+
+  test('its own entry, or outside a repository any folder above it', () => {
+    const deep = folder('top', 'a', 'b')
+    expect(trusts(deep)).toBe(false)
+    trust(deep); expect(trusts(deep)).toBe(true)
+    trust(join(root, 'top')); expect(trusts(deep)).toBe(true)
+    trust(folder('top', 'a', 'other')); expect(trusts(deep)).toBe(false)
+  })
+
+  test('inside a repository, up to its root and no further', () => {
+    folder('top', 'repo', '.git')
+    const sub = folder('top', 'repo', 'sub')
+    trust(join(root, 'top', 'repo')); expect(trusts(sub)).toBe(true)
+    trust(join(root, 'top')); expect([trusts(sub), trusts(join(root, 'top', 'repo'))]).toEqual([false, false])
+  })
+
+  test('in a git worktree, its main repository\'s entry counts, but only when that repository lists the worktree', () => {
+    const evil = folder('evil')
+    const repo = folder('repo'), entry = folder('repo', '.git', 'worktrees', 'wt'), wt = folder('wt')
+    writeFileSync(join(wt, '.git'), `gitdir: ${entry}\n`)
+    trust(repo)
+    expect(trusts(wt)).toBe(false)   // a `.git` file that names a trusted repository is only a claim
+    writeFileSync(join(entry, 'gitdir'), `${join(wt, '.git')}\n`)
+    expect(trusts(wt)).toBe(false)   // no commondir: the entry does not say whose worktree it is
+    writeFileSync(join(entry, 'commondir'), `${folder('other', '.git')}\n`)
+    expect(trusts(wt)).toBe(false)
+    writeFileSync(join(entry, 'commondir'), '../..\n')
+    expect(trusts(wt)).toBe(true)
+    symlinkSync(join(wt, '.git'), join(evil, '.git'))
+    expect(trusts(evil)).toBe(false)   // another folder, linked to the worktree's `.git`: the repository lists `wt`, not it
+    writeFileSync(join(wt, '.git'), `x\ngitdir: ${entry}\n`)
+    expect(trusts(wt)).toBe(false)   // `gitdir:` counts only as the first line
+  })
+
+  test('a folder reached through a link is judged by where it leads', () => {
+    const real = folder('real'); symlinkSync(real, join(root, 'link'))
+    trust(join(root, 'link')); expect(trusts(join(root, 'link'))).toBe(false)
+    trust(real); expect(trusts(join(root, 'link'))).toBe(true)
+  })
+
+  test('never through the home folder or the disk, and not at all when the config cannot be read', () => {
+    const home = folder('home'), work = folder('home', 'work')
+    trust(home, '/'); expect(trusts(work, home)).toBe(false)
+    writeFileSync(configFile, 'not json'); expect(trusts(work, home)).toBe(false)
   })
 })
