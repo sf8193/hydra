@@ -103,8 +103,8 @@ function Identity({ shown, hydra, identity }: { shown: ReturnType<typeof useSett
   }
   return <section><h2>Name and icon{!hydra.home && `, on ${hydra.name}`}</h2>
     <div class="line2 icon-row">
-      {hydra.home && <button type="button" class="icon-btn" tabIndex={-1} aria-hidden="true" onClick={() => fileRef.current?.click()}><img class="app-icon" src={versioned('/icon.png', iconVersion)} alt="" width="48" height="48" /></button>}
-      <button type="button" class="btn pick" onClick={() => fileRef.current?.click()}>Choose icon</button>
+      {hydra.home && <button type="button" class="icon-btn" tabIndex={-1} aria-hidden="true" onMouseDown={e => e.preventDefault()} onClick={() => fileRef.current?.click()}><img class="app-icon" src={versioned('/icon.png', iconVersion)} alt="" width="48" height="48" /></button>}
+      <button type="button" class="btn" onClick={() => fileRef.current?.click()}>Choose icon</button>
       {(name !== DEFAULT_WEB_NAME || iconVersion) && <button class="btn" onClick={() => void change({ name: null, icon: null })}>Use the default</button>}
     </div>
     <div class="line2 name-row">
