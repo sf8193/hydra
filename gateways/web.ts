@@ -111,6 +111,7 @@ export class WebGateway implements ChatGateway {
     drop(channelId, messageId)
     changeLine(channelId, messageId)
     this.hear({ type: 'delete', thread: channelId, id: messageId })
+    this.handlers.messageDelete?.(messageId, channelId)
   }
   async react(): Promise<void> {}
   async unreact(): Promise<void> {}

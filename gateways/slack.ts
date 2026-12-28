@@ -516,8 +516,8 @@ export class SlackGateway implements ChatGateway {
 
   async delete(channelId: string, messageId: string): Promise<void> {
     if (!this.app) throw new Error('not connected')
-    const { channel } = this.parseChannelId(channelId)
-    await this.app.client.chat.delete({ channel, ts: messageId })
+    await this.app.client.chat.delete({ channel: this.parseChannelId(channelId).channel, ts: messageId })
+    this.messageDeleteHandler?.(messageId, channelId)
   }
 
   async react(_channelId: string, _messageId: string, _emoji: string): Promise<void> {

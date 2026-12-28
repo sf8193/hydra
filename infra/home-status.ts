@@ -80,11 +80,11 @@ const applyGist = (info: ReplyMarks, gist: string | undefined): void => {
  * A reply posted in `chatId`: in the session's own thread it is the session's latest reply (`awaitingReply` reads it), and one after
  * hydra's call for attention ends that call for good: deleting the reply (which clears lastReplyAt) does not bring it back.
  */
-export function markReplied(info: ReplyFields, chatId: string, now = nowMs(), reply?: { headId?: string; text?: string }): boolean {
+export function markReplied(info: ReplyFields, chatId: string, now = nowMs(), reply?: { headId: string; text?: string }): boolean {
   if (chatId !== info.threadId) return false
   info.lastReplyAt = now
   applyGist(info, reply?.text !== undefined ? replyGist(reply.text) : undefined)
-  if (reply?.headId) info.lastReplyHeadId = reply.headId; else delete info.lastReplyHeadId
+  if (reply) info.lastReplyHeadId = reply.headId; else delete info.lastReplyHeadId
   if (info.attentionAt !== undefined && now > info.attentionAt) delete info.attentionAt
   return true
 }
@@ -97,12 +97,14 @@ export function updateReplyGist(info: ReplyFields, chatId: string, messageId: st
 }
 
 /** Clears reply marks matching a deleted message in the session's own thread; true when anything changed. */
-export function clearReplied(info: ReplyMarks & { lastReplyId?: string }, messageId: string): boolean {
+export function clearReplied(info: ReplyFields & { lastReplyId?: string }, chatId: string, messageId: string): boolean {
+  if (chatId !== info.threadId) return false
   const hitId = info.lastReplyId === messageId
   const hitHead = info.lastReplyHeadId === messageId
   if (!hitId && !hitHead) return false
   if (hitId) delete info.lastReplyId
-  if (hitHead || (!info.lastReplyHeadId && hitId)) {
+  // Legacy fallback skips a `lastReplyAt` stamped by `markAttention` (which clears headId but keeps the prior reply's lastReplyId).
+  if (hitHead || (!info.lastReplyHeadId && hitId && (info.attentionAt === undefined || info.lastReplyAt !== info.attentionAt))) {
     delete info.lastReplyAt
     delete info.lastReplyGist
     delete info.lastReplyHeadId

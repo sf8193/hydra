@@ -202,22 +202,30 @@ describe('reply marker', () => {
     expect(info.lastReplyGist).toBeUndefined()
   })
 
-  // Guards: deleting a head reply after a cross-post leaving stale reply marks, or deleting a tail chunk clearing a live head gist.
-  test('clearReplied clears marks matching the deleted message id', () => {
-    type Rec = { lastReplyId?: string; lastReplyHeadId?: string; lastReplyAt?: number; lastReplyGist?: string }
-    const single: Rec = { lastReplyId: 'm1', lastReplyHeadId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' }
-    expect(clearReplied(single, 'm0')).toBe(false)
-    expect(clearReplied(single, 'm1')).toBe(true)
-    expect(single).toEqual({})
-    const cross: Rec = { lastReplyId: 'm2', lastReplyHeadId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' }
-    expect(clearReplied(cross, 'm1')).toBe(true)
-    expect(cross).toEqual({ lastReplyId: 'm2' })
-    const multi: Rec = { lastReplyId: 'm2', lastReplyHeadId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' }
-    expect(clearReplied(multi, 'm2')).toBe(true)
-    expect(multi).toEqual({ lastReplyHeadId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' })
-    const legacy: Rec = { lastReplyId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' }
-    expect(clearReplied(legacy, 'm1')).toBe(true)
-    expect(legacy).toEqual({})
+  // Guards: deleting a head reply after a cross-post leaving stale reply marks, deleting a tail chunk clearing a live head gist,
+  // deleting a prior lastReplyId after markAttention wiping attention's lastReplyAt, or another chat clearing own-thread marks.
+  test('clearReplied clears marks matching the deleted message id in the session thread', () => {
+    type Rec = { threadId: string; lastReplyId?: string; lastReplyHeadId?: string; lastReplyAt?: number; lastReplyGist?: string; attentionAt?: number }
+    const single: Rec = { threadId: 't1', lastReplyId: 'm1', lastReplyHeadId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' }
+    expect(clearReplied(single, 'other', 'm1')).toBe(false)
+    expect(clearReplied(single, 't1', 'm0')).toBe(false)
+    expect(clearReplied(single, 't1', 'm1')).toBe(true)
+    expect(single).toEqual({ threadId: 't1' })
+    const cross: Rec = { threadId: 't1', lastReplyId: 'm2', lastReplyHeadId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' }
+    expect(clearReplied(cross, 't1', 'm1')).toBe(true)
+    expect(cross).toEqual({ threadId: 't1', lastReplyId: 'm2' })
+    const multi: Rec = { threadId: 't1', lastReplyId: 'm2', lastReplyHeadId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' }
+    expect(clearReplied(multi, 't1', 'm2')).toBe(true)
+    expect(multi).toEqual({ threadId: 't1', lastReplyHeadId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' })
+    const legacy: Rec = { threadId: 't1', lastReplyId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' }
+    expect(clearReplied(legacy, 't1', 'm1')).toBe(true)
+    expect(legacy).toEqual({ threadId: 't1' })
+    // Deleting the pre-attention reply after markAttention clears lastReplyId without wiping attention's lastReplyAt.
+    const attn: Rec = { threadId: 't1', lastReplyId: 'm1' }
+    markReplied(attn, 't1', 100, { headId: 'm1', text: 'old' })
+    markAttention(attn, 't1', 200)
+    expect(clearReplied(attn, 't1', 'm1')).toBe(true)
+    expect(attn).toEqual({ threadId: 't1', lastReplyAt: 200, attentionAt: 200 })
   })
 })
 

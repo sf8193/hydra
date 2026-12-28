@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { executeTool } from '../../app/bridge-dispatch.js'
 import * as access from '../../sessions/access.js'
 import { gateway } from '../../infra/config.js'
+import { WebGateway } from '../../gateways/web.js'
+import { SlackGateway } from '../../gateways/slack.js'
 import { registry } from '../../sessions/registry.js'
 import { setHydra } from './test-hydra.js'
 
@@ -15,6 +17,7 @@ beforeEach(() => {
     createdAt: Date.now(), lastActive: Date.now(), listening: false,
     engine: 'claude', sessionType: 'thread_owner',
   } as any)
+  registry.setThread('hsw-thread', SID)
   spies = [
     spyOn(gateway, 'send').mockImplementation((async () => ({ id: 'm1' })) as any),
     spyOn(gateway, 'edit').mockImplementation((async (_chatId: string, id: string) => id) as any),
@@ -25,6 +28,7 @@ beforeEach(() => {
 
 afterEach(() => {
   registry.delete(SID)
+  registry.deleteThread('hsw-thread')
   for (const s of spies) s.mockRestore()
 })
 
@@ -67,7 +71,23 @@ describe('latest-reply writers', () => {
     expect(res.isError).toBeUndefined()
     expect(registry.get(SID)!.lastReplyGist).toBe('Done!')
     expect(registry.get(SID)!.lastReplyAt).toBe(at)
+    // Main editing the thread owner's head reply still updates the owner's gist.
+    await executeTool('edit_message', { chat_id: 'hsw-thread', message_id: 'm1', text: 'Edited by main' }, 'main')
+    expect(registry.get(SID)!.lastReplyGist).toBe('Edited by main')
     await executeTool('edit_message', { chat_id: 'hsw-thread', message_id: 'm1', text: '   ' }, SID)
     expect(registry.get(SID)!.lastReplyGist).toBeUndefined()
+  })
+
+  // Guards: delete_message on Web or Slack never emitting messageDelete, leaving deleted replies in "Since you left".
+  test('Web and Slack gateways emit onMessageDelete when deleting a message', async () => {
+    const seen: Array<[string, string | null]> = []
+    const web = new WebGateway('/tmp/hsw-unused-hb')
+    web.onMessageDelete((id, tid) => seen.push([id, tid]))
+    await web.delete('web-thread-1', 'wm1')
+    const slack = new SlackGateway('xapp-test')
+    ;(slack as any).app = { client: { chat: { delete: async () => ({}) } } }
+    slack.onMessageDelete((id, tid) => seen.push([id, tid]))
+    await slack.delete('C0ABC:123.456', '123.789')
+    expect(seen).toEqual([['wm1', 'web-thread-1'], ['123.789', 'C0ABC:123.456']])
   })
 })
