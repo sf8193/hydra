@@ -3,7 +3,7 @@
 import { render, type ComponentChildren } from 'preact'
 import { flushSync } from 'preact/compat'
 import { useEffect, useErrorBoundary, useRef, useState } from 'preact/hooks'
-import type { Act, Card, QuietRequest, EndedResponse } from '../shared/web-api.js'
+import type { Act, Card, EndedResponse } from '../shared/web-api.js'
 import { Reply, Restart, Unsent } from './act.js'
 import { useAlerts, useAlertsFrom } from './alerts.js'
 import { useAway } from './away.js'
@@ -150,14 +150,13 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const asks = owed.length
   const otherKey = useAlertsFrom(hydra, alerts.subscribed, alerts.key, elsewhere, fresh && !lost)
   const away = useAway(reader, shown)
-  useEffect(() => report({ asks, lost, known: !!data || live.failed || lost, fresh, ...(live.refused && { refused: true }) }), [data, lost, live.failed, live.refused])
+  useEffect(() => report({ asks, lost, known: !!data || live.failed || lost, fresh, ...(live.refused && { refused: true }) }), [data, asks, lost, live.failed, live.refused])
   const searchEnded = (q: string) => call<EndedResponse>(`/api/ended?q=${encodeURIComponent(q)}`)
   const openEnded = (e: Ended) => { found.current[e.thread] = e; openThread(e.thread) }
   const chatFor = (w: Waiting) => { const id = threadOf(w.id); return id ? () => openThread(id) : undefined }
 
   /** The buttons under a chat's question: its decision cards, and the PRs it asks to merge. */
-  const hush = (change: QuietRequest) => void hydra.call('/api/quiet', change).then(loadBoard, (err: Error) => alert(`Not saved: ${err.message}`))
-  const later = (to: string) => board && <Later board={board} thread={to} set={hush} letter={inTurn ? 'l' : undefined} />
+  const later = (to: string) => board && <Later board={board} thread={to} set={live.hush} letter={inTurn ? 'l' : undefined} />
   const tapIn = (to: string) => (label: string, act: Act) => outbox.tap(to, label, act, board?.answeredBy(to, act) ?? [])
   /** Its question was answered in words, which closes no card. */
   const answered = (to: string, c: Card) => { const asks = board?.askedByCard(to, c.id) ?? []; return asks.length > 0 && !unanswered(outbox.all, to, asks).length }
@@ -189,7 +188,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
 
   const openTab = (id: string) => { if (id === tab) drawer.hide(); go(`/${id}`) }
   if (!shown) return null
-  const here = thread ? sessionActions(thread, live, panel, (text, about) => send(thread, text, about), hush) : undefined
+  const here = thread ? sessionActions(thread, live, panel, (text, about) => send(thread, text, about), live.hush) : undefined
   const who = thread ? nameOf(thread) : ''
   const command = here?.command
   const actions = [
@@ -217,7 +216,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       {inTurn ? <Turn place={place} queue={data && owed} stale={live.failed} unsent={unsent} home={() => go('/home')} leave={() => go(before.current)} open={chatFor}
         live={live} outbox={outbox} nameOf={nameOf} draftOf={id => draftOf(id).draft} controls={controls} later={w => { const to = threadOf(w.id); return to && board!.owns(w.id) ? later(to) : null }} />
       : thread ? <Session place={place} thread={thread} reader={reader} live={live} outbox={outbox} send={(text, about) => send(thread, text, about)} panel={panel} sessions={drawer} known={found.current[thread]}
-        restart={restart} hush={hush} star={star(thread)} cards={asks => cardsOf(thread, asks, true)} {...draftOf(thread)} open={openRow} questions={toTurn} />
+        restart={restart} hush={live.hush} star={star(thread)} cards={asks => cardsOf(thread, asks, true)} {...draftOf(thread)} open={openRow} questions={toTurn} />
       : tab === 'settings' ? <Settings alerts={alerts.phone} on={!!alerts.subscribed} working={all.filter(r => r.mark === 'working').length} asked={restartAsked} setAsked={setRestartAsked} />
       : tab === 'fleet' ? <Fleet />
       : tab === 'decisions' ? <Decisions changed={owed.flatMap(w => w.asks).join('\n')} open={c => { found.current[c.thread] ??= { name: c.session, description: c.session }; openThread(c.thread) }} />
