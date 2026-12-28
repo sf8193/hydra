@@ -15,7 +15,7 @@ import type { useLive } from './live.js'
 import type { useOutbox } from './outbox.js'
 import { Over } from './preview.js'
 import { Eyebrow } from './question.js'
-import { useDraft, type ReaderHandle } from './reader.js'
+import { useHasDraft, type ReaderHandle } from './reader.js'
 import { askedBy, nextLapse, unanswered } from './store.js'
 import { useSwipe } from './swipe.js'
 import { OpenPreview } from './to-preview.js'
@@ -85,8 +85,8 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   const [, redraw] = useState(0)
   const writing = !!document.activeElement?.matches('.turn input.reply')
   const was = shown.current
-  const closed = writing && was?.thread && reader.draft(was.thread) && waiting?.every(w => w.id !== was.w.id) ? was.thread : undefined
-  useDraft(reader, closed)
+  const holding = writing && !!was?.thread && !!waiting?.every(w => w.id !== was.w.id)
+  const closed = useHasDraft(reader, holding ? was!.thread : undefined) ? was!.thread : undefined
   const q = closed ? was!.w : left?.find(w => w.id === held) ?? left?.[0]
   /** Its chat; as it was, for one that closed: the board may no longer say. */
   const chatOf = closed ?? (q && threadOf(q))
