@@ -94,7 +94,13 @@ export async function openBrowserPage({ chrome, unpaced = false, onException }: 
       return (res.result as { value?: unknown } | undefined)?.value
     }
     const until = async (expression: string, timeoutMs = 8000): Promise<void> => {
-      for (let waited = 0; waited < timeoutMs; waited += 50) { if (await js(expression)) return; await Bun.sleep(50) }
+      for (let waited = 0; waited < timeoutMs; waited += 50) {
+        try { if (await js(expression)) return } catch (err) {
+          // A poll landing mid-reload rejects transiently; retry until the new document settles or the socket actually closes.
+          if (closedErr || !/Inspected target navigated|Execution context was destroyed/.test(String(err))) throw err
+        }
+        await Bun.sleep(50)
+      }
       throw new Error(`never true: ${expression}`)
     }
     const frames = (n = 2): Promise<unknown> =>
