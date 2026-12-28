@@ -36,6 +36,13 @@ describe('hydra health, Slack lines', () => {
       .toBe('  Sales desk: up · last event 1 min ago · catch-up ok 3 min ago · live events probably off: turn Enable Events back on · scopes ok')
   })
 
+  test('Slack\'s count of an app\'s connections is on its line', () => {
+    expect(slackHealthLines({ listener: { ...up, connectionCount: { count: 1, ageMin: 12 } }, apps: {}, ...totals }))
+      .toEqual(['slack connector: up · catch-up ok 3 min ago · Slack counts 1 connection, 12 min ago · 14 conversations · 0 owed'])
+    expect(slackHealthLines({ apps: { sales: { ...up, name: 'Sales desk', connectionCount: { count: 2, ageMin: 0 } } }, ...totals }).at(-1))
+      .toBe('  Sales desk: up · last event 1 min ago · catch-up ok 3 min ago · Slack counts 2 connections, 0 min ago · scopes ok')
+  })
+
   test('a lone app that is not `default` is still named', () => {
     expect(slackHealthLines({ apps: { sales: { ...up, name: 'Sales desk' } }, ...totals })).toEqual(['slack connector: 1 app · 14 conversations · 0 owed', '  Sales desk: up · last event 1 min ago · catch-up ok 3 min ago · scopes ok'])
   })

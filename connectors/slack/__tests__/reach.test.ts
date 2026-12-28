@@ -3,7 +3,7 @@ import { mustParsePlace as P, placeKey } from '../../../config/types.js'
 import { hydra, TWO_APPS } from './slack-config.js'
 import { reachableBy, slackSpecialistsOf, reachesAnyone } from '../../../routing/route.js'
 import { namedChannels, hearsDms, dmsDeclared } from '../places.js'
-import { scopesNeeded } from '../listener.js'
+import { scopesNeeded } from '../scopes.js'
 import { SLACK_APP_NEEDS } from '../app.js'
 
 // One fixture, every consumer of "what can this app reach": the same answer, read four ways.
