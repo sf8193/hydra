@@ -24,7 +24,7 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
     const waiting = new Map<number, (result: any) => void>()
     const thrown: string[] = []
     const cdp = (method: string, params: object = {}) => new Promise<any>(done => { waiting.set(++calls, done); socket.send(JSON.stringify({ id: calls, method, params })) })
-    const js = async (expression: string) => (await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value
+    const js = async (expression: string) => (await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }))?.result?.value
     /** Waits for the page to reach a state; the failure names it. */
     const until = async (expression: string) => {
       for (let waited = 0; waited < 8000; waited += 50) { if (await js(expression)) return; await Bun.sleep(50) }
