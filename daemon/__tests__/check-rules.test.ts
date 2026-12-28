@@ -151,6 +151,7 @@ describe('check-rules', () => {
         'const d = p!.needsYou',
         'const e = p\n  ?.needsYou',
         'const f = `${p.needsYou}`',
+        'const g = $p.needsYou + $.needsYou',
       )).toEqual([
         'x.ts: p.needsYou',
         'x.ts: progress?.needsYou',
@@ -158,12 +159,15 @@ describe('check-rules', () => {
         'x.ts: .needsYou',
         'x.ts: p ?.needsYou',
         'x.ts: p.needsYou',
+        'x.ts: $p.needsYou',
+        'x.ts: $.needsYou',
       ])
       expect(needs('app/x.ts',
         'type T = { needsYou: string[] }',
         'const obj = { needsYou: [] }',
         'const spread = [...needsYou]',
         'const count = p.needsYouCount',
+        'const dollar = p.needsYou$',
         "// p.needsYou",
         '/* p?.needsYou */',
         "const s = 'p.needsYou'",
@@ -212,19 +216,23 @@ describe('check-rules', () => {
       }
     })
 
-    // Guards: JSX closing tags (`</`) and apostrophes blanking live reads in `.tsx` under `codeOnly` rules.
-    test('codeOnly rules do not blank live reads after JSX closing tags or apostrophes in .tsx', () => {
+    // Guards: JSX closing tags (`</`), apostrophes, `accept="image/*"`, and `//` in strings blanking live reads in `.tsx` under `codeOnly` rules.
+    test('codeOnly rules scan raw .tsx so JSX tags, apostrophes, and globs cannot blank live reads', () => {
       expect(needs('web/x.tsx',
         'const A = () => <div>a</div>; const x = p.needsYou',
         "const B = () => <p>can't</p>",
         'const y = p.needsYou',
-      )).toEqual(['x.tsx: p.needsYou', 'x.tsx: p.needsYou'])
+        'const C = () => <input accept="image/*" />',
+        'const z = p.needsYou',
+        '/** end */',
+        'const s = "a // b"; const w = p.needsYou',
+      )).toEqual(['x.tsx: p.needsYou', 'x.tsx: p.needsYou', 'x.tsx: p.needsYou', 'x.tsx: p.needsYou'])
     })
   })
 
   test('the repo today matches the allowlist exactly', () => {
     const root = join(import.meta.dir, '..', '..')
-    const paths = execFileSync('git', ['ls-files', '*.ts'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean)
+    const paths = execFileSync('git', ['ls-files', '*.ts', '*.tsx'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean)
     expect(violations(paths.map(path => ({ path, text: readFileSync(join(root, path), 'utf8') })))).toEqual([])
   })
 })

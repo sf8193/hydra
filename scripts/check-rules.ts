@@ -24,7 +24,7 @@ export type Rule = {
   pattern: RegExp
   /** Folders (ending in `/`) or exact file paths where matching is the job, so never a hit. */
   owners: string[]
-  /** Match comment-, string-, and regex-stripped code (preserving `${...}`) in `.ts`; `.tsx` falls back to `uncomment` (JSX tags/apostrophes break string/regex stripping). */
+  /** Match comment-, string-, and regex-stripped code (preserving `${...}`) in `.ts`; `.tsx` scans raw text (JSX tags, apostrophes, and globs like `accept="image/*"` break stripping/uncommenting). */
   codeOnly?: boolean
   /** The files the rule checks, when not all of them. */
   scope?: (path: string) => boolean
@@ -49,8 +49,9 @@ const ONE_OWNER_PER_FACT = 'one owner per fact'
 /**
  * Property access `<receiver>.<field>` or `?.<field>` (skipping spreads `...<field>` and declarations/object keys).
  * Optional receiver keeps `foo()?.<field>` and `x!.<field>` matched while naming `RANK.needsYou` distinctly from `p.needsYou`.
+ * Not seen: destructuring (`{ field }`), bracket access (`x['field']`).
  */
-const ownerField = (field: string) => new RegExp(String.raw`(?:\b[\w$]+\s*)?(?<!\.)(?:\?\.|\.)\s*${field}\b`, 'g')
+const ownerField = (field: string) => new RegExp(String.raw`(?:(?<![\w$])[\w$]+\s*)?(?<!\.)(?:\?\.|\.)\s*${field}(?![\w$])`, 'g')
 
 const IO_MODULES = String.raw`['"](?:node:)?(?:fs|fs/promises|child_process|net)['"]`
 
@@ -126,7 +127,7 @@ export const RULES: readonly Rule[] = [
       // recordSpawn writes spawnerThreadId onto the new history entry (guard + value).
       'registry.ts: opts.spawnerThreadId',
       'registry.ts: opts.spawnerThreadId',
-      // Continuation inheritance on handoff/resurrect when the spawner record is gone (predicate + read).
+      // Continuation inheritance on handoff/resurrect when the spawner record is gone (read + predicate).
       'spawn-stages.ts: ?.spawnerThreadId',
       'spawn-stages.ts: h.spawnerThreadId',
     ],
@@ -152,7 +153,7 @@ export function hits(files: Array<{ path: string; text: string }>, rules: readon
     let stripped: string | undefined
     for (const rule of rules) {
       if (rule.owners.some(o => isOwner(o, path)) || (rule.scope && !rule.scope(path))) continue
-      const src = rule.codeOnly && !path.endsWith('.tsx') ? (stripped ??= stripCommentsAndStrings(text)) : code
+      const src = rule.codeOnly ? (path.endsWith('.tsx') ? text : (stripped ??= stripCommentsAndStrings(text))) : code
       for (const m of src.matchAll(rule.pattern)) {
         out.push({ rule, path, line: src.slice(0, m.index).split('\n').length, entry: `${basename(path)}: ${m[0].replace(/\s+/g, ' ')}` })
       }
