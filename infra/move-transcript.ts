@@ -1,6 +1,6 @@
 // A Claude conversation copied from one config dir to another, so `--resume` under the other finds it. The source is only read.
 
-import { copyFileSync, mkdirSync, readdirSync, renameSync, statSync } from 'fs'
+import { copyFileSync, lstatSync, mkdirSync, readdirSync, renameSync, statSync } from 'fs'
 import { basename, dirname, join } from 'path'
 import { isUnder } from './path-containment.js'
 import { transcriptPathFor } from './usage.js'
@@ -12,7 +12,7 @@ export function findTranscript(claudeConfigDir: string, claudeSessionId: string)
   const jsonlPath = transcriptPathFor(claudeSessionId, root)
   if (!jsonlPath) return undefined
   const sibling = join(dirname(jsonlPath), claudeSessionId)
-  const siblingDir = statSync(sibling, { throwIfNoEntry: false })?.isDirectory() && isUnder(sibling, root, { realpath: true }) ? sibling : undefined
+  const siblingDir = lstatSync(sibling, { throwIfNoEntry: false })?.isDirectory() && isUnder(sibling, root, { realpath: true }) ? sibling : undefined
   return { projectDir: basename(dirname(jsonlPath)), jsonlPath, ...(siblingDir && { siblingDir }) }
 }
 
@@ -21,8 +21,10 @@ export function findTranscript(claudeConfigDir: string, claudeSessionId: string)
  * gone on at the destination, which an older copy must not replace.
  */
 function copyNewer(from: string, to: string): boolean {
+  // The source's time first: when both names are one live file, a write in between must not make the copy look newer.
+  const { mtimeMs } = statSync(from)
   const at = statSync(to, { throwIfNoEntry: false })
-  if (at && at.mtimeMs >= statSync(from).mtimeMs) return false
+  if (at && at.mtimeMs >= mtimeMs) return false
   const tmp = `${to}.tmp.${process.pid}`
   copyFileSync(from, tmp)
   renameSync(tmp, to)

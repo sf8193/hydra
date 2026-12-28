@@ -173,6 +173,7 @@ describe('a thread with former chat ids', () => {
   it('takes the work of a turn a former id\'s message reaches', () => {
     const queued = line(2, { type: 'attachment', attachment: { type: 'queued_command', origin, prompt: `<channel source="plugin:discord:discord" chat_id="100" message_id="m" ${operator.slice(15)} ts="2026-01-02T03:04:02.000Z">\nand this\n</channel>` } })
     const moved = chatFrom([asked(1, '200'), queued, ...does(3, '100')], new Set(['web-1', '100']))
-    expect(moved.activity!.flatMap(a => a.did)).toEqual(['work 100'])
+    // Said before the reply, so only the moved message can have made the turn this chat's.
+    expect(moved.said!.map(s => s.doing)).toEqual(['on 100'])
   })
 })

@@ -66,10 +66,10 @@ describe('copyTranscript', () => {
     expect(existsSync(at(dst, 'c1', 'leak.txt'))).toBe(false)
   })
 
-  test('a folder linked from outside the source is not its folder', () => {
-    mkdirSync(join(root, 'elsewhere'))
+  // Guards: another session's transcripts copied as this one's folder.
+  test('a link in the folder\'s place, even one staying in projects, is not its folder', () => {
     rmSync(at(src, 'c1'), { recursive: true })
-    symlinkSync(join(root, 'elsewhere'), at(src, 'c1'))
+    symlinkSync(at(src), at(src, 'c1'))
     expect(findTranscript(src, 'c1')!.siblingDir).toBeUndefined()
   })
 })
