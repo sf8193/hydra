@@ -407,7 +407,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
           if (!critic || picked !== `g-${thread}`) return Response.json({ error: 'no running session' }, { status: 404 })
           return Response.json({ text: '\x1b[1mBash command\x1b[0m\n\n  bun run test\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No, and tell the critic what to do (esc)', session: picked, terminals })
         }
-        return Response.json({ startedAt: Date.now() - 3 * 3_600_000, memory: running(thread).memory, ...stepsIn(thread), links: thread === 'web-otter'
+        return Response.json({ startedAt: Date.now() - 3 * 3_600_000, ...(thread === 'web-otter' && { model: 'sonnet' }), memory: running(thread).memory, ...stepsIn(thread), links: thread === 'web-otter'
           ? [{ title: 'Fix the relaunch test', url: relaunch, repo: 'r', state: 'checks passed' }, { title: 'Notes', url: 'javascript:alert(1)' }]
           : [], ...(thread === 'web-pixel' && {
           tickets: [{ key: 'ENG-7', title: 'Stop the relaunch test from flaking on slow machines', url: 'https://linear.app/acme/issue/ENG-7/x', status: 'In Progress', at: Date.now() - 20 * 60_000 }],

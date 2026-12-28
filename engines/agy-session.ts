@@ -32,6 +32,11 @@ export function agyState(sessionId: string): AgyState | null {
   } catch { return null }
 }
 
+/** The model agy's hook file last reported (`modelName`), without reading the transcript. */
+export function agyModel(sessionId: string): string | undefined {
+  try { return (JSON.parse(readFileSync(agyStateFile(sessionId), 'utf8')) as AgyState).model } catch { return undefined }
+}
+
 /** Escape ends a turn and agy runs no hook for it: only its transcript says so, ending in a CANCELED step written after the last hook. */
 function interruptedAt(path: string, saidAt: number): number | undefined {
   // A background task can report after the Escape, so its messages are looked past.
