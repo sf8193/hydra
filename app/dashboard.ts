@@ -161,7 +161,7 @@ export const listedStatuses = (sessions: SessionInfo[]): Promise<HomeStatus[]> =
 /** The decision cards open now, by thread: the decision log's open-cards index (infra/decision-log.ts: it reads no file unless the log changed). A log that cannot be read (readLog
  *  throws on anything but a missing file) leaves the board, `hydra list` and `list_sessions` working, with no card shown: said once. */
 let cardsUnreadable = false
-function readCards(now: number): CardsByThread {
+export function readCards(now: number): CardsByThread {
   if (!decisionsEnabled()) return new Map()   // off: no card is drawn, no log is read
   try {
     const cards = cardsByThread(openCards(STATE_DIR, now))

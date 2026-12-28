@@ -49,8 +49,8 @@ export function parentsOf(): Map<string, string | null> {
 
 /** Whether `sessionId` in `threadId` is a root session (not a guest, child, or spawner-created thread); unknown records return false. */
 export function isRootSession(sessionId: string, threadId: string): boolean {
-  const hist = threadRegistry.get(threadId)?.sessionHistory.findLast(h => h.sessionId === sessionId)
   const live = registry.get(sessionId)
+  const hist = threadRegistry.get(live ? live.threadId : threadId)?.sessionHistory.findLast(h => h.sessionId === sessionId)
   if (live) return live.sessionType !== 'thread_guest' && !authorityId(live) && !hist?.spawnerThreadId
   return !!hist && !hist.parentId && !hist.spawnerThreadId
 }

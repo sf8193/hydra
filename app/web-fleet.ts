@@ -5,7 +5,7 @@ import { endWords } from './web-chat.js'
 import { readFileSync } from 'fs'
 import { listWatches, watchedBy, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
-import { openLines, standingProgress, turnSeenOf } from '../infra/home-status.js'
+import { answeredAt, cardsOf, openLines, standingProgress, turnSeenOf } from '../infra/home-status.js'
 import { readDaemonState } from '../infra/job-files.js'
 import { schedulesAreSource } from '../infra/schedule-source.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
@@ -27,6 +27,7 @@ import { oneLine } from '../shared/untrusted-text.js'
 import { lanesOf, MAIN_EMOJI, type FleetResponse, type SinceResponse, type Watching } from '../shared/web-fleet.js'
 import { readAt, type Mark } from '../shared/web-reader.js'
 import { engineLimits } from '../sessions/engine-instances.js'
+import { readCards } from './dashboard.js'
 import { lendersOf, liveNamesOf } from './turn.js'
 import { currentUsage } from './usage-alerts.js'
 
@@ -123,14 +124,16 @@ export function changesSince(from: number, to: number | undefined, seen: Readonl
       if (e.answered) note(e.session, thread, at, 1, 'answered')
       else if (isCompletePhase(e.phase?.to)) note(e.session, thread, at, 1, 'finished')
     }
-    const live = [...registry.values()], lenders = lendersOf(live, [], now), names = liveNamesOf(live)
+    const live = [...registry.values()].filter(s => !s.deadAt && occupied(occupancy(s)))
+    const lenders = lendersOf(live, [], now), names = liveNamesOf(live), cards = readCards(now)
     for (const s of live) {
       if (!isRootSession(s.sessionId, s.threadId)) continue
       const thread = threadOf(s.sessionId, s.threadId), p = standingProgress(s)
-      if (p) for (const n of needsOf({ sessionId: s.sessionId, name: s.tmuxName, url: '', openLines: openLines(s), progress: p, turns: turnsUnder(s.sessionId, lenders), names })) {
+      const decisions = cardsOf(cards, s).map(a => ({ id: a.id, ...(a.session !== s.tmuxName && { guest: true as const }), question: a.question, since: Date.parse(a.at), ...(a.case ? { case: a.case } : {}) }))
+      for (const n of needsOf({ sessionId: s.sessionId, name: s.tmuxName, url: '', openLines: openLines(s), ...(p ? { progress: p } : {}), decisions, turns: turnsUnder(s.sessionId, lenders), names })) {
         if (n.text) note(s.tmuxName, thread, n.since, 3, `Needs you: ${n.text}`)
       }
-      if (s.lastReplyAt) note(s.tmuxName, thread, s.lastReplyAt, 1, 'replied')
+      if (s.lastReplyAt && s.lastReplyAt > answeredAt(s)) note(s.tmuxName, thread, s.lastReplyAt, 1, 'replied')
     }
     for (const t of threadRegistry.values()) for (const h of t.sessionHistory) {
       if (!h.endedAt || !isRootSession(h.sessionId, t.threadId)) continue
