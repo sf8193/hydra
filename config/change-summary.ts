@@ -101,6 +101,8 @@ export const TOP: Record<keyof HydraConfig, Class> = {
   decisions: 'loud',
   // Opt-in experiments that change how sessions interact with the operator.
   experiments: 'loud',
+  // Whose words stop a session's call, and which calls.
+  standards: 'loud',
   // Which machines run sessions, and how many each takes.
   hosts: 'loud',
   // Who can read what sessions say of their work.

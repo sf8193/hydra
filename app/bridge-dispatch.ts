@@ -65,11 +65,11 @@ import { pinOrUnpin } from './pin-message.js'
 import { decisionCardRefusal, isDecisionTool, runDecisionTool } from './decisions.js'
 import { killSessionTool } from './kill-session-tool.js'
 import { recordLegibilityGate, withDaemonLegibilityGate } from './legibility-gate.js'
-import { takeWritingRules } from '../infra/writing-rules.js'
+import { takeStandards } from '../infra/standards.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 const PRIVATE_HELPER_ALLOWED_TOOLS = new Set([
   'fetch_messages', 'list_sessions', 'peek_session', 'download_attachment',
-  'set_description', 'set_progress', 'send_to_thread', 'report_legibility_gate', 'take_writing_rules',
+  'set_description', 'set_progress', 'send_to_thread', 'report_legibility_gate', 'take_standards',
 ])
 
 /** Whether a reply into `chatId` is in the session's own conversation: its thread, or a chat it is bound to (bind_session). A reply into another session's thread is that session's, and no ask of this one is made there. */
@@ -824,12 +824,8 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       }
       case 'report_usage': return { content: [{ type: 'text', text: reportRateLimits(call.args) }] }
       case 'report_legibility_gate': return { content: [{ type: 'text', text: recordLegibilityGate(callerSessionId, call.args) }] }
-      case 'take_writing_rules': return { content: [{ type: 'text', text: takeWritingRules(call.args.claude_session_id) }] }
-      default: {
-        const _exhaustive: never = call
-        void _exhaustive
-        throw new Error('unreachable')
-      }
+      case 'take_standards': return { content: [{ type: 'text', text: takeStandards(call.args.claude_session_id, call.args.tool_name) }] }
+      default: call satisfies never; throw new Error('unreachable')
     }
     })
   } catch (err) {

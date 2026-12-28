@@ -5,6 +5,8 @@
 //   for engines without mod hooks (`runsHydraMod: false`).
 // The file lives inside `mod/` because `claude plugin validate mod` refuses symlinks escaping the plugin root.
 
+import { namesTool } from './standards.ts'
+
 export type GatedTool =
   | 'reply'
   | 'edit_message'
@@ -130,7 +132,7 @@ export const LEGIBILITY_RULES = {
 // suffix across Slack MCP plugins and Runlayer (`__<hex>` suffix) forms. Session-to-session sends
 // (`send_to_thread`) are intentionally excluded.
 const HYDRA_GATED_TOOL_RE = /^(?:mcp__(?:plugin_discord_discord|hydra)__)?(reply|edit_message|decision)$/
-const SLACK_GATED_TOOL_RE = /(?:^|__)(slack_send_message|slack_send_message_draft|slack_schedule_message)(?:__[0-9a-f]{4,})?$/
+const SLACK_GATED_TOOLS = ['slack_send_message', 'slack_send_message_draft', 'slack_schedule_message'] as const
 
 export const LEGIBILITY_REPORTER_RE = /(?:^|__)report_legibility_gate$/
 
@@ -141,8 +143,7 @@ export function isLegibilityReporterTool(toolName: string): boolean {
 export function matchGatedTool(toolName: string): GatedTool | undefined {
   const h = HYDRA_GATED_TOOL_RE.exec(toolName)
   if (h) return h[1] as GatedTool
-  const s = SLACK_GATED_TOOL_RE.exec(toolName)
-  return s ? (s[1] as GatedTool) : undefined
+  return SLACK_GATED_TOOLS.find(name => namesTool(name, toolName))
 }
 
 const SLACK_ARCHIVE_RE = /^https?:\/\/[^/]*\.slack\.com\//i
@@ -212,14 +213,9 @@ export function hasActiveDeny(state: LegibilityState, targetKey: string, now: nu
   return pending !== undefined && now - pending.at <= LEGIBILITY_RULES.passWindowMs
 }
 
-/**
- * Whether this call is the resend of one stopped to show the writing rules, however long ago. The pass is used up, and its text counts as
- * passed: when Slack refuses the call, the same text sent again is not stopped either.
- */
-export function takeRulesResend(state: LegibilityState, targetKey: string, text: string): boolean {
-  if (!state.rulesShown.delete(targetKey)) return false
-  state.passedHashes.add(hashText(text))
-  return true
+/** Lets this call's text through unchecked and counts it as passed, so the same text sent again (the tool failed) is not stopped either. */
+export function passUnchecked(state: LegibilityState, tool: GatedTool, args: Record<string, unknown>): void {
+  state.passedHashes.add(hashText(extractGatedText(tool, args)))
 }
 
 /** Named skip rules applied before any check or daemon call. While a hard deny is pending for the same (tool, target), short resends are NOT skipped so the rewrite is logged and clears the pending deny. */
@@ -549,8 +545,6 @@ export type LegibilityState = {
   deniedHashes: Map<string, number>
   passedHashes: Set<string>
   layer2PassedTargets: Map<string, number>
-  /** Targets whose last call was stopped only to show the writing rules: the resend is not checked, so one draft is stopped once. */
-  rulesShown: Set<string>
   reset: () => void
 }
 
@@ -560,13 +554,11 @@ export function createLegibilityState(): LegibilityState {
     deniedHashes: new Map(),
     passedHashes: new Set(),
     layer2PassedTargets: new Map(),
-    rulesShown: new Set(),
     reset() {
       state.pendingDenies.clear()
       state.deniedHashes.clear()
       state.passedHashes.clear()
       state.layer2PassedTargets.clear()
-      state.rulesShown.clear()
     },
   }
   return state

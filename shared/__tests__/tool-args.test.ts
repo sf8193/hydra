@@ -41,7 +41,7 @@ describe('parseToolCall', () => {
       disown_session: { name: 'cedar' },
       extend_phase: { reason: 'more time', minutes: 10 },
       report_usage: { rate_limits: [{ kind: 'five_hour', percent_used: 50 }] },
-      take_writing_rules: { claude_session_id: 'c1' },
+      take_standards: { claude_session_id: 'c1', tool_name: 'mcp__chat__reply' },
       report_legibility_gate: {
         tool: 'reply',
         audience: 'operator',

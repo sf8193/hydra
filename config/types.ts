@@ -551,6 +551,9 @@ export type MainOptions = { model: string }
 /** `[hosts.<name>]`: another machine that runs sessions, reached over SSH. `maxSessions`: how many sessions placement puts there; absent, no cap. `command`: the far side's `hydra` (a path, since ssh's PATH is short); absent, `hydra`. */
 export type HostConfig = { name: HostName; ssh: string; maxSessions?: number; command?: string }
 
+/** `[standards.<name>]`: a file of the operator's (an absolute path) that a Claude session is shown before its first use, each day, of a tool it applies to. */
+export type Standard = { name: string; file: string; appliesTo: readonly string[] }
+
 /** `[groups.<id>]`: a section of the web app, and what puts a chat in it. */
 export type GroupDef = {
   id: string
@@ -587,6 +590,8 @@ export type HydraConfig = {
   slackDeliverEdits?: false
   people: Record<string, Person>
   specialists: Record<string, Specialist>
+  /** `[standards.<name>]`, in file order: the order their files are shown in. Absent when none is declared: no session is shown one. */
+  standards?: readonly Standard[]
   /** `[groups.<id>]`, in file order. Absent when none is declared. */
   groups?: readonly GroupDef[]
   /** The channels the daemon admits, by `placeKey`: an exact key, never a wildcard. Absent when none. Not `places`: a channel that only has access is not named for the connectors. */
@@ -612,8 +617,8 @@ export type HydraConfig = {
   sessionNotes?: SessionNotes
   /** `[decisions] enabled = true`: sessions may put a choice to the operator as a card (`decision`), and everything that serves one is on. Absent: off, and hydra is as it was without decisions. */
   decisions?: { enabled: boolean }
-  /** `[experiments]`: opt-in experimental switches, each off by default. `legibilityGate`: runs the hydra mod's two-layer legibility gate on outgoing chat messages. `writingRulesPage`: the absolute path of the page shown to a Claude session before its first Slack draft of the day. */
-  experiments?: { legibilityGate?: true; writingRulesPage?: string }
+  /** `[experiments]`: opt-in experimental switches, each off by default. `legibilityGate`: runs the hydra mod's two-layer legibility gate on outgoing chat messages. */
+  experiments?: { legibilityGate: true }
   /** `[threads] latest_status`: stored only when true; absent is off. */
   latestStatus?: true
   /** `[home.<surface>]`: the layout a surface draws Home in, by surface (`discord`, `slack`). Absent: each surface draws its default (shared/home-layout.ts). */

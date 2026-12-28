@@ -231,8 +231,9 @@ export type ToolArgsMap = {
     text_after?: string
     changed?: boolean
   }
-  take_writing_rules: {
+  take_standards: {
     claude_session_id: string
+    tool_name: string
   }
 }
 
@@ -474,8 +475,9 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     text_after: 'string',
     changed: 'boolean',
   },
-  take_writing_rules: {
+  take_standards: {
     claude_session_id: { kind: 'string', required: true },
+    tool_name: { kind: 'string', required: true },
   },
 }
 

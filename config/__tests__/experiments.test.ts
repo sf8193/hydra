@@ -1,5 +1,4 @@
-// `[experiments]`: `legibility_gate`, the opt-in two-layer legibility gate on outgoing chat messages (off unless true), and
-// `writing_rules_page`, the page a session is shown before its first Slack draft of the day (off unless set).
+// `[experiments] legibility_gate`: opt-in two-layer legibility gate on outgoing chat messages. Off unless true.
 import { describe, test, expect } from 'bun:test'
 import { loadHydraConfig } from '../load.js'
 import { summarizeChange } from '../change-summary.js'
@@ -47,30 +46,5 @@ describe('[experiments] legibility_gate', () => {
     const s = summarizeChange(before, after)
     expect(s.loud).toEqual(['`experiments.legibilityGate`: `none` → `true`'])
     expect(s.plain).toEqual([])
-  })
-})
-
-describe('[experiments] writing_rules_page', () => {
-  const experimentsOf = (text: string) => {
-    const r = load(text)
-    if (!r.ok) throw new Error(r.errors.map(e => `${e.path}: ${e.message}`).join('\n'))
-    return r.config.experiments
-  }
-
-  test('a path turns it on, by itself or beside the legibility gate; ~ is the home folder', () => {
-    expect(experimentsOf('[experiments]\nwriting_rules_page = "/v/plain-words.md"\n')).toEqual({ writingRulesPage: '/v/plain-words.md' })
-    expect(experimentsOf('[experiments]\nlegibility_gate = true\nwriting_rules_page = "~/plain-words.md"\n')).toEqual({ legibilityGate: true, writingRulesPage: `${env.home}/plain-words.md` })
-  })
-
-  test('a value that is no absolute path is an error that names the key', () => {
-    for (const v of ['true', '""', '"rules/plain-words.md"']) {
-      expect(errorsOf(`[experiments]\nwriting_rules_page = ${v}\n`)).toEqual([expect.stringContaining('experiments.writing_rules_page')])
-    }
-  })
-
-  test('setting it is loud in change summaries', () => {
-    const before = load(''), after = load('[experiments]\nwriting_rules_page = "/v/plain-words.md"\n')
-    if (!before.ok || !after.ok) throw new Error('expected both configs to load')
-    expect(summarizeChange(before, after).loud.join()).toContain('experiments.writingRulesPage')
   })
 })

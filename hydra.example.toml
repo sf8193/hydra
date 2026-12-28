@@ -39,8 +39,13 @@ enabled = false                       # true: sessions get the decision tool, ea
 
 [experiments]
 legibility_gate = false               # true: runs the two-layer legibility gate on outgoing human-facing Discord/Slack messages of 200+ chars — in-session via the hydra mod for Claude sessions, and daemon-side for agy/Codex/omp sessions on Hydra tools (skips session-to-session send_to_thread; audience-aware: hard blocks on filler, bare URLs, leading ids, and Layer 2 over 1,200 chars; soft nudges on bold first line / 25-word lead for the operator; never blocks twice; fails open) and logs each check (with full text_before/text_after on blocked messages and their resends only) to <state dir>/legibility-gate.jsonl (docs/reference.md)
-# writing_rules_page = "~/rules/slack-writing.md"  # your page of writing rules, an absolute path or starting with ~: a Claude session's first Slack draft of the day is
-#                                      # stopped once to show it the page, and its next draft to that channel passes (docs/reference.md). Absent: off
+
+# --- standards: a file of yours that a Claude session is shown before its first use, each day, of a tool it applies to: the call is stopped
+# once with the file's text, and the next call to that tool passes. Any number, shown in this order; none, and nothing is stopped (docs/reference.md). ---
+
+[standards.writing-as-me]
+file = "~/rules/writing.md"           # an absolute path, or starting with ~; read at each showing
+applies_to = ["slack_send_message_draft"] # any tools, hydra's own (reply) or a connector's: a tool's whole name, or its end after a "__"
 
 # --- agy: what an agy launch may write. Read at each launch, so an edit applies at the next one. ---
 

@@ -5,7 +5,8 @@ import type { Engine, On } from 'claude-code'
 import { channelChats } from './reply.ts'
 import { addedWorktrees, githubMcpPost, githubPost, linearTicket, postedLinks, submittedPrUrls } from './watch.ts'
 import { usageReport } from './usage.ts'
-import { checkSkipRules, createLegibilityState, evaluateLegibility, extractGatedText, hasActiveDeny, isLegibilityReporterTool, matchGatedTool, takeRulesResend, targetKeyOf } from './legibility.ts'
+import { checkSkipRules, createLegibilityState, evaluateLegibility, hasActiveDeny, isLegibilityReporterTool, matchGatedTool, passUnchecked, targetKeyOf } from './legibility.ts'
+import { STANDARDS_TOOL, mayApply, namesTool } from './standards.ts'
 
 const BRIDGE = 'plugin:discord:discord'
 // Chats with a Discord message this session hasn't answered (reply) or acknowledged (react) yet.
@@ -20,19 +21,24 @@ let usageUnsent = true
 // Per-session state for the experimental legibility gate (cleared on session.end).
 const legibility = createLegibilityState()
 
+// Tools whose last call was stopped to show a standard: the next call to one passes, whatever it says and wherever it goes.
+const stoppedForStandard = new Set<string>()
+
 /**
- * The operator's writing rules, when this Claude session has not been shown them today. The daemon decides and records it
- * (infra/writing-rules.ts), and offers the tool only while `[experiments] writing_rules_page` is set and to a session that may read the page.
+ * The operator's standards that apply to this tool and that this Claude session has not seen today. The daemon decides and records it
+ * (infra/standards.ts), and offers its tool only while hydra.toml has a standard and to a session that may read them. It is asked
+ * only about a tool a standard may apply to, and told nothing of the call but the tool's name.
  */
-async function writingRules($: Engine): Promise<string | undefined> {
+async function unseenStandards($: Engine, tool: string): Promise<string | undefined> {
   try {
-    if (!(await $.tool.list()).some(t => t.name.endsWith('__take_writing_rules'))) return undefined
-    const r = await $.mcp.call(BRIDGE, 'take_writing_rules', { claude_session_id: await $.session.id() })
+    const server = (await $.tool.list()).find(t => namesTool(STANDARDS_TOOL, t.name))
+    if (!server || !mayApply(server.description, tool)) return undefined
+    const r = await $.mcp.call(BRIDGE, STANDARDS_TOOL, { claude_session_id: await $.session.id(), tool_name: tool })
     const said = r.content.map(c => c.type === 'text' ? c.text : '').join('')
     if (!r.isError) return said || undefined
-    $.ui.log(`writing rules not shown: ${said}`)
+    $.ui.log(`standards not shown: ${said}`)
   } catch (err) {
-    $.ui.log(`writing rules not shown: ${err instanceof Error ? err.message : String(err)}`)
+    $.ui.log(`standards not shown: ${err instanceof Error ? err.message : String(err)}`)
   }
   return undefined
 }
@@ -89,6 +95,7 @@ export function register(on: On) {
   on('session.end', ($, e, next) => {
     $.ui.status(undefined)
     legibility.reset()
+    stoppedForStandard.clear()
     unanswered.clear()
     ambiguous = false
     stopRan = false
@@ -104,29 +111,33 @@ export function register(on: On) {
   // Every tool call's observers and pre-call gates (an event takes one hook without a matcher):
   // - the experimental legibility gate: while `[experiments] legibility_gate` is on, checks outgoing chat messages
   //   before sending, logs to <state dir>/legibility-gate.jsonl through the daemon, and fails open on any error.
-  // - the writing rules: a session's first Slack draft of the day is stopped once to show the operator's page, in the same stop as
-  //   the legibility gate's when both would stop it. A subagent's draft is let through: its stop would use up the session's showing.
+  // - the standards: a session's first call of the day to a tool one applies to is stopped once to show the operator's file, in the same
+  //   stop as the legibility gate's when both would stop it. A subagent's call is let through: its stop would use up the session's showing.
   // - the reply guard: a reply or react answers its chat.
   // - a call that posts on GitHub is reported as it starts and as it ends, with what its output says it posted, so the
   //   daemon's watch that delivers to this session skips it (connectors/github/own-posts.ts). A failed report only
   //   means the post may come back, as before.
   on('tool.call', async ($, e, next) => {
+    if (namesTool(STANDARDS_TOOL, e.tool)) return { deny: 'hydra shows the standards itself, before the tools they apply to.' }
     const gated = matchGatedTool(e.tool)
-    let softNote: string | undefined
     const now = Date.now()
     const args = e as Record<string, unknown>
-    const targetKey = gated && targetKeyOf(gated, args)
-    if (gated && targetKey && (e.agentId || !takeRulesResend(legibility, targetKey, extractGatedText(gated, args)))) {
-      const firstDraft = gated === 'slack_send_message_draft' && !e.agentId && !hasActiveDeny(legibility, targetKey, now)
-      const rules = firstDraft ? await writingRules($) : undefined
-      let gateStop: string | undefined
+    const targetKey = gated ? targetKeyOf(gated, args) : ''
+    // The resend of a call the gate stopped is that call: it is not stopped again for a standard.
+    const gateResend = !!gated && hasActiveDeny(legibility, targetKey, now)
+    const resend = !e.agentId && stoppedForStandard.delete(e.tool)
+    const standards = e.agentId || resend || gateResend ? undefined : await unseenStandards($, e.tool)
+    let gateStop: string | undefined
+    let softNote: string | undefined
+    if (gated && resend && !gateResend) passUnchecked(legibility, gated, args)
+    else if (gated) {
       try {
-        const target = checkSkipRules(gated, args, { hasPendingDeny: hasActiveDeny(legibility, targetKey, now) })
+        const target = checkSkipRules(gated, args, { hasPendingDeny: gateResend })
         // The daemon advertises `report_legibility_gate` only while `[experiments] legibility_gate = true` in hydra.toml.
         if (!target.skip && (await $.tool.list()).some(t => isLegibilityReporterTool(t.name))) {
           const decision = evaluateLegibility(legibility, gated, target.audience, target.targetKey, target.text, now)
-          // A draft the gate passes but the rules stop is not reported as passed: it was not sent.
-          const reported = decision.action === 'deny' || !rules ? await $.mcp.call(BRIDGE, 'report_legibility_gate', decision.logEntry) : undefined
+          // A call the gate passes but a standard stops is not reported as passed: it was not made.
+          const reported = decision.action === 'deny' || !standards ? await $.mcp.call(BRIDGE, 'report_legibility_gate', decision.logEntry) : undefined
           // Only enforce and update per-session state when the daemon accepted the report (gate is on in hydra.toml).
           if (reported && !reported.isError) {
             decision.commit()
@@ -138,12 +149,11 @@ export function register(on: On) {
         // Fail open: a message must never be lost to a hook error.
         $.ui.log(`legibility-gate error (allowed): ${err instanceof Error ? err.message : String(err)}`)
       }
-      if (rules && !gateStop) legibility.rulesShown.add(targetKey)
-      if (rules || gateStop) return { deny: [gateStop, rules].filter(Boolean).join('\n\n') }
     }
+    if (standards) stoppedForStandard.add(e.tool)
+    if (standards || gateStop) return { deny: [standards, gateStop].filter(Boolean).join('\n\n') }
     // Only the mod reports a ticket ($.mcp.call, which no tool.call hook sees): the model's own words are not Linear's.
     if (e.tool.endsWith('__report_linear_ticket')) return { deny: 'hydra reports tickets itself, from what your Linear tool returns.' }
-    if (e.tool.endsWith('__take_writing_rules')) return { deny: 'hydra shows the writing rules itself, before your first Slack draft of the day.' }
     const post = e.tool === 'Bash' ? githubPost(e.command) : githubMcpPost(e.tool, e)
     const since = new Date().toISOString()
     if (post) await $.mcp.call(BRIDGE, 'report_github_post', { since, urls: post.prs, pr_numbers: post.numbers, unlinked: post.unlinked }).catch(() => undefined)

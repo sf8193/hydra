@@ -13,7 +13,7 @@ import { registerPreviewConfig } from '../shared/link-previews.js'
 import { registerLinkIcons } from '../shared/link-icons.js'
 import { DEFAULT_SESSION_NOTES, type SessionNotes } from '../shared/rolling-notes.js'
 import { watchHydraConfig, type HydraConfigWatch } from './hydra-config-watch.js'
-import type { HydraConfig, LoadEnv, LoadResult } from '../config/types.js'
+import type { HydraConfig, LoadEnv, LoadResult, Standard } from '../config/types.js'
 
 export const HYDRA_CONFIG_FILE = 'hydra.toml'
 export const hydraConfigPath = () => join(STATE_DIR, HYDRA_CONFIG_FILE)
@@ -163,8 +163,8 @@ export const decisionsEnabled = (): boolean => currentHydraConfig().decisions?.e
 /** `[experiments] legibility_gate`: whether the mod's outgoing-message legibility gate is on. Read at each use; off when absent. */
 export const legibilityGateEnabled = (): boolean => currentHydraConfig().experiments?.legibilityGate === true
 
-/** `[experiments] writing_rules_page`: the path of the page a session is shown before its first Slack draft of the day (infra/writing-rules.ts). Read at each use; off when absent. */
-export const writingRulesPage = (): string | undefined => currentHydraConfig().experiments?.writingRulesPage
+/** `[standards.<name>]`, in file order: the files a session is shown before the tools they apply to (infra/standards.ts). Read at each use; none when absent. */
+export const currentStandards = (): readonly Standard[] => currentHydraConfig().standards ?? []
 
 /** `[threads] latest_status`: whether a turn's unposted closing words are shown (shared/closing-turn.ts). Read at each use; off when absent. */
 export const latestStatusEnabled = (): boolean => currentHydraConfig().latestStatus === true
