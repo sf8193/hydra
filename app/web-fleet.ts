@@ -6,7 +6,6 @@ import { readFileSync } from 'fs'
 import { listWatches, watchedBy, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
 import { openLines, standingProgress, turnSeenOf } from '../infra/home-status.js'
-import { readReader } from '../infra/web-reader.js'
 import { readDaemonState } from '../infra/job-files.js'
 import { schedulesAreSource } from '../infra/schedule-source.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
@@ -19,7 +18,8 @@ import { nowDate, nowMs } from '../shared/clock.js'
 import { nextSlot } from '../shared/cron-local.js'
 import { jobsToml, parseJobs, type Job } from '../shared/jobs.js'
 import { DAY_MS, dayOf, KEEP_DAYS_DEFAULT } from '../shared/day-files.js'
-import type { Phase } from '../shared/phases.js'
+import { holderNeed, linesAreNeeds } from '../shared/home-board.js'
+import { isCompletePhase } from '../shared/phases.js'
 import { parseProgressEntry, progressDayFile, type ProgressEntry } from '../shared/progress-log.js'
 import { jobsFromSchedules } from '../shared/schedules.js'
 import { oneLine } from '../shared/untrusted-text.js'
@@ -102,15 +102,19 @@ export function fleetNow(): FleetResponse {
   return { from, to: now, lanes: lanes.map(l => ({ ...l, emoji: emojiOfName(l.name), thread: threadOf(l.sessionId, l.thread) })), prs: [...prs.values()], limits: [...currentUsage(), ...engineLimits()], coming }
 }
 
-const isFinishedPhase = (phase?: readonly Phase[]): boolean =>
-  !!phase?.length && phase.every(p => p === 'complete' || p === 'fixed')
+type SeenCursor = Pick<Seen, 'at'> & { marked?: number }
+
+const readAt = (s?: SeenCursor): number => s ? Math.max(Date.parse(s.at) || 0, s.marked ?? 0) : 0
 
 const needText = (ask?: string): string => ask ? `Needs you: ${ask}` : 'Needs you'
 
 function sessionNeed(s: SessionInfo): string | undefined {
   const p = standingProgress(s)
-  if (p && (p.holder === 'you' || openLines(s))) return needText(p.needsYou[0] || p.next)
-  return undefined
+  if (!p) return undefined
+  const ask = (linesAreNeeds(p) && openLines(s) ? p.needsYou[0] : undefined)
+    ?? holderNeed(p)
+    ?? p.overview?.items.find(i => i.holder === 'you')?.move
+  return ask ? needText(ask) : p.holder === 'you' && linesAreNeeds(p) ? 'Needs you' : undefined
 }
 
 const historyOf = (sessionId: string, threadId: string) =>
@@ -122,11 +126,11 @@ function isRootSession(sessionId: string, threadId: string): boolean {
   const live = registry.get(sessionId)
   if (live) return isRootLive(live)
   const hist = historyOf(sessionId, threadId)
-  return !hist?.parentId && !hist?.spawnerThreadId
+  return !!hist && !hist.parentId && !hist.spawnerThreadId
 }
 
 /** `from` and `to` are the browser's, so they are held to the days kept and to now. */
-export function changesSince(from: number, to?: number, seen: Readonly<Record<string, Pick<Seen, 'at'>>> = readReader().seen): SinceResponse {
+export function changesSince(from: number, to: number | undefined, seen: Readonly<Record<string, SeenCursor>>): SinceResponse {
   const now = nowMs()
   const end = to !== undefined && Number.isFinite(to) ? Math.min(to, now) : now
   const start = Math.max(Number.isFinite(from) ? from : now, now - KEEP_DAYS_DEFAULT * DAY_MS)
@@ -140,12 +144,12 @@ export function changesSince(from: number, to?: number, seen: Readonly<Record<st
   }
   if (start < end) {
     for (const e of progressSince(start, end)) {
-      if (!isRootSession(e.session_id, e.thread_id)) continue
+      if (!e.turn || !isRootSession(e.session_id, e.thread_id)) continue
       const live = registry.get(e.session_id), thread = threadOf(e.session_id, e.thread_id), at = Date.parse(e.ts)
       const liveNeed = live ? sessionNeed(live) : undefined
       if (e.holder?.to === 'you' && (live ? !!liveNeed : !historyOf(e.session_id, e.thread_id)?.endedAt)) note(e.session, thread, at, 3, liveNeed ?? needText(e.move?.to))
       else if (e.answered) note(e.session, thread, at, 1, 'answered')
-      else if (isFinishedPhase(e.phase?.to)) note(e.session, thread, at, 1, 'finished')
+      else if (isCompletePhase(e.phase?.to)) note(e.session, thread, at, 1, 'finished')
     }
     for (const s of registry.values()) {
       if (!isRootLive(s)) continue
@@ -153,7 +157,6 @@ export function changesSince(from: number, to?: number, seen: Readonly<Record<st
       const need = p && p.at > start && p.at <= end ? sessionNeed(s) : undefined
       if (need) note(s.tmuxName, thread, p!.at, 3, need)
       if (s.lastReplyAt) note(s.tmuxName, thread, s.lastReplyAt, 1, 'replied')
-      if (p && p.at > start && p.at <= end && isFinishedPhase(p.phase)) note(s.tmuxName, thread, p.at, 1, 'finished')
     }
     for (const t of threadRegistry.values()) for (const h of t.sessionHistory) {
       if (!h.endedAt || !isRootSession(h.sessionId, t.threadId)) continue
@@ -161,7 +164,7 @@ export function changesSince(from: number, to?: number, seen: Readonly<Record<st
     }
   }
   const all = [...changed.values()]
-    .filter(c => !(Date.parse(seen[c.thread]?.at ?? '') >= c.at))
+    .filter(c => !(readAt(seen[c.thread]) >= c.at))
     .sort((a, b) => b.at - a.at)
     .map(({ name, thread, at, text }) => ({ name, thread, at, text: oneLine(text, 160) }))
   return { changes: all.slice(0, BULLETS), more: Math.max(0, all.length - BULLETS) }

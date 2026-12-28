@@ -56,17 +56,25 @@ describe('arrived', () => {
   })
 })
 
-// Guards: one session listed once per line, raw internal moves dropped, and operator-meaningful outcomes kept.
-test('since lists each root session once with meaningful outcomes only', () => {
+const seedRoot = (name: string, now: number, progress?: Record<string, unknown>) => {
+  registry.set(name, { sessionId: name, tmuxName: name, threadId: `t-${name}`, sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * 60_000, ...(progress ? { progress } : {}) } as never)
+}
+
+// Guards: one session listed once per line, raw internal moves/items/'fixed' dropped, and operator-meaningful turn outcomes kept.
+test('since lists each root session once with meaningful turn outcomes only', () => {
   const dir = join(STATE_DIR, 'progress')
   mkdirSync(dir, { recursive: true })
   const now = Date.now()
-  const entry = (session: string, extra: Partial<ProgressEntry>) => JSON.stringify({ ts: new Date(now).toISOString(), session, session_id: session, thread_id: `t-${session}`, key: 'PR 1', ...extra })
+  const names = ['ash', 'elm', 'birch', 'oak', 'pine', 'item', 'verifying']
+  for (const n of names) seedRoot(n, now, n === 'ash' ? { at: now, holder: 'you', inFlight: '', next: 'Merge it', needsYou: [] } : undefined)
+  const entry = (session: string, extra: Partial<ProgressEntry>) => JSON.stringify({ ts: new Date(now).toISOString(), session, session_id: session, thread_id: `t-${session}`, key: 'PR 1', turn: true, ...extra })
   writeFileSync(progressDayFile(STATE_DIR, now), [
     entry('ash', { holder: { to: 'you' }, move: { to: 'Merge it' } }),
     entry('ash', { holder: { to: 'me' }, move: { to: 'internal next TODO' } }),
     entry('elm', { holder: { to: 'me' }, move: { to: 'Review, merge, and deploy both web fixes' } }),
     entry('birch', { phase: { to: ['complete'] } }),
+    entry('item', { turn: undefined, phase: { to: ['complete'] } }),
+    entry('verifying', { phase: { to: ['fixed'] } }),
     entry('oak', { answered: true }),
     entry('pine', {}),
   ].join('\n'))
@@ -76,7 +84,7 @@ test('since lists each root session once with meaningful outcomes only', () => {
       ['birch', 'finished'],
       ['oak', 'answered'],
     ])
-  } finally { rmSync(dir, { recursive: true, force: true }) }
+  } finally { rmSync(dir, { recursive: true, force: true }); for (const n of names) registry.delete(n) }
 })
 
 // Guards: changes made after the operator came back listed as missed.
@@ -85,41 +93,46 @@ test('since stops at `to`', () => {
   mkdirSync(dir, { recursive: true })
   // Noon: every line lands in one day file.
   const now = at(12), min = 60_000
-  const entry = (session: string, when: number) => JSON.stringify({ ts: new Date(when).toISOString(), session, session_id: session, thread_id: `t-${session}`, key: 'PR 1', holder: { to: 'you' }, move: { to: 'Merge it' } })
+  for (const [n, off] of [['before', 30], ['away', 10], ['back', 1]] as const) seedRoot(n, now, { at: now - off * min, holder: 'you', inFlight: '', next: 'Merge it', needsYou: [] })
+  const entry = (session: string, when: number) => JSON.stringify({ ts: new Date(when).toISOString(), session, session_id: session, thread_id: `t-${session}`, key: 'PR 1', turn: true, holder: { to: 'you' }, move: { to: 'Merge it' } })
   writeFileSync(progressDayFile(STATE_DIR, now), [entry('before', now - 30 * min), entry('away', now - 10 * min), entry('back', now - min)].join('\n'))
   const names = (to?: number) => changesSince(now - 20 * min, to, {}).changes.map(c => c.name)
   try {
     setSystemTime(now)
     expect(names(now - 10 * min)).toEqual(['away'])
     expect(names()).toEqual(['back', 'away'])
-  } finally { setSystemTime(); rmSync(dir, { recursive: true, force: true }) }
+  } finally { setSystemTime(); rmSync(dir, { recursive: true, force: true }); for (const n of ['before', 'away', 'back']) registry.delete(n) }
 })
 
-// Guards: internal holder:'me' churn or bare starts leaking into "Since you left", or words from outside the stretch appearing.
-test('since drops starts and internal progress updates, and keeps needs/replies/outcomes in the stretch', () => {
+// Guards: internal holder:'me' churn, stale needsYou under a newer overview, bare starts, and re-emitted 'complete' leaking into "Since you left".
+test('since drops starts and internal updates, and keeps needs/replies/overview-needs in the stretch', () => {
   const now = Date.now(), min = 60_000
   registry.set('churn-1', { sessionId: 'churn-1', tmuxName: 'churn', threadId: 't-churn', sessionType: 'thread_owner', parentId: null, createdAt: now - 10 * min, progress: { at: now - 6 * min, holder: 'me', inFlight: 'editing', next: 'Review, merge, and deploy', needsYou: [] } } as never)
   registry.set('old-need-1', { sessionId: 'old-need-1', tmuxName: 'old-need', threadId: 't-old-need', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, progress: { at: now - 25 * min, holder: 'you', inFlight: '', next: 'before you left', needsYou: ['before you left'] } } as never)
   registry.set('need-1', { sessionId: 'need-1', tmuxName: 'need', threadId: 't-need', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, progress: { at: now - 8 * min, holder: 'you', inFlight: '', next: 'fallback', needsYou: ['Approve deploy'] } } as never)
-  registry.set('done-1', { sessionId: 'done-1', tmuxName: 'done', threadId: 't-done', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, lastReplyAt: now - 7 * min, progress: { at: now - 7 * min, holder: 'me', phase: ['fixed'], inFlight: '', next: 'internal note', needsYou: [] } } as never)
+  registry.set('ov-stale-1', { sessionId: 'ov-stale-1', tmuxName: 'ov-stale', threadId: 't-ov-stale', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, progress: { at: now - 8 * min, holder: 'me', inFlight: '', next: '', needsYou: ['stale line'], overview: { at: now - 7 * min, items: [{ key: 'k', move: 'working', holder: 'me', seen: now - 7 * min }] } } } as never)
+  registry.set('ov-need-1', { sessionId: 'ov-need-1', tmuxName: 'ov-need', threadId: 't-ov-need', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, progress: { at: now - 6 * min, holder: 'me', inFlight: '', next: '', needsYou: [], overview: { at: now - 6 * min, items: [{ key: 'k', move: 'Approve PR', holder: 'you', seen: now - 6 * min }] } } } as never)
+  registry.set('already-done-1', { sessionId: 'already-done-1', tmuxName: 'already-done', threadId: 't-already-done', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, progress: { at: now - 7 * min, holder: 'me', phase: ['complete'], inFlight: 'tweaked', next: 'internal', needsYou: [] } } as never)
   registry.set('replied-1', { sessionId: 'replied-1', tmuxName: 'replied', threadId: 't-replied', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, lastReplyAt: now - 9 * min } as never)
+  const ids = ['churn-1', 'old-need-1', 'need-1', 'ov-stale-1', 'ov-need-1', 'already-done-1', 'replied-1']
   try {
     expect(changesSince(now - 20 * min, now - 5 * min, {}).changes.map(c => [c.name, c.text])).toEqual([
-      ['done', 'finished'],
+      ['ov-need', 'Needs you: Approve PR'],
       ['need', 'Needs you: Approve deploy'],
       ['replied', 'replied'],
     ])
-  } finally { for (const id of ['churn-1', 'old-need-1', 'need-1', 'done-1', 'replied-1']) registry.delete(id) }
+  } finally { for (const id of ids) registry.delete(id) }
 })
 
-// Guards: child builders (live or ended) and thread guests cluttering "Since you left".
-test('since excludes child builders and thread guests, live or dead', () => {
+// Guards: child builders (live or ended), thread guests, and unrecorded/destroyed sessions cluttering "Since you left".
+test('since excludes child builders, thread guests, and unrecorded sessions', () => {
   const dir = join(STATE_DIR, 'progress')
   mkdirSync(dir, { recursive: true })
   const now = Date.now(), min = 60_000
   const entry = (session: string, sessionId: string, threadId: string, when: number, extra: Partial<ProgressEntry>) =>
-    JSON.stringify({ ts: new Date(when).toISOString(), session, session_id: sessionId, thread_id: threadId, key: session, ...extra })
+    JSON.stringify({ ts: new Date(when).toISOString(), session, session_id: sessionId, thread_id: threadId, key: session, turn: true, ...extra })
   writeFileSync(progressDayFile(STATE_DIR, now), [
+    entry('ghost', 'ghost-1', 't-ghost', now - 5 * min, { holder: { to: 'you' }, move: { to: 'destroyed child or pruned guest' } }),
     entry('lava', 'lava-1', 't-lava', now - 4 * min, { holder: { to: 'you' }, move: { to: 'fix or explain it, then report to sage' } }),
     entry('guest', 'guest-1', 't-root', now - 3 * min, { holder: { to: 'you' }, move: { to: 'review comment' } }),
     entry('root', 'root-1', 't-root', now - 2 * min, { holder: { to: 'you' }, move: { to: 'Ship it?' } }),
@@ -142,14 +155,16 @@ test('since excludes child builders and thread guests, live or dead', () => {
   }
 })
 
-// Guards: chats the operator already opened and read re-appearing in "Since you left", or a later unread event being hidden by an older read mark.
+// Guards: chats the operator already opened and read re-appearing in "Since you left" (including when lastReplyAt is slightly after the chat entry cursor), or a later unread event being hidden by an older read mark.
 test('since omits chats already read at or after the change, and keeps unread ones', () => {
   const now = Date.now(), min = 60_000
   registry.set('read-1', { sessionId: 'read-1', tmuxName: 'sage', threadId: 't-read', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, lastReplyAt: now - 10 * min } as never)
+  registry.set('marked-1', { sessionId: 'marked-1', tmuxName: 'marked', threadId: 't-marked', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, lastReplyAt: now - 10 * min + 500 } as never)
   registry.set('exact-1', { sessionId: 'exact-1', tmuxName: 'exact', threadId: 't-exact', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, lastReplyAt: now - 10 * min } as never)
   registry.set('unread-1', { sessionId: 'unread-1', tmuxName: 'unread', threadId: 't-unread', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, lastReplyAt: now - 5 * min, progress: { at: now - 2 * min, holder: 'me', inFlight: 'still going', next: 'internal', needsYou: [] } } as never)
   const seen = {
     't-read': { at: new Date(now - 4 * min).toISOString() },
+    't-marked': { at: new Date(now - 10 * min).toISOString(), marked: now - 9 * min },
     't-exact': { at: new Date(now - 10 * min).toISOString() },
     't-unread': { at: new Date(now - 8 * min).toISOString() },
   }
@@ -157,7 +172,7 @@ test('since omits chats already read at or after the change, and keeps unread on
     expect(changesSince(now - 20 * min, now, seen).changes.map(c => [c.name, c.text])).toEqual([['unread', 'replied']])
     // Internal churn at -2m must not push unread's change past a read mark at -4m.
     expect(changesSince(now - 20 * min, now, { ...seen, 't-unread': { at: new Date(now - 4 * min).toISOString() } }).changes).toEqual([])
-  } finally { for (const id of ['read-1', 'exact-1', 'unread-1']) registry.delete(id) }
+  } finally { for (const id of ['read-1', 'marked-1', 'exact-1', 'unread-1']) registry.delete(id) }
 })
 
 // Guards: an already-answered progress log "you" turn re-appearing as "Needs you".
@@ -165,7 +180,7 @@ test('since does not report Needs you for an already-answered live session', () 
   const dir = join(STATE_DIR, 'progress')
   mkdirSync(dir, { recursive: true })
   const now = Date.now(), min = 60_000
-  writeFileSync(progressDayFile(STATE_DIR, now), JSON.stringify({ ts: new Date(now - 5 * min).toISOString(), session: 'sage', session_id: 'sage-1', thread_id: 't-sage', key: 'sage', holder: { to: 'you' }, move: { to: 'Old ask' } }) + '\n')
+  writeFileSync(progressDayFile(STATE_DIR, now), JSON.stringify({ ts: new Date(now - 5 * min).toISOString(), session: 'sage', session_id: 'sage-1', thread_id: 't-sage', key: 'sage', turn: true, holder: { to: 'you' }, move: { to: 'Old ask' } }) + '\n')
   registry.set('sage-1', { sessionId: 'sage-1', tmuxName: 'sage', threadId: 't-sage', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, lastOperatorMessageAt: now - 3 * min, progress: { at: now - 5 * min, holder: 'you', inFlight: '', next: 'Old ask', needsYou: ['Old ask'] } } as never)
   try {
     expect(changesSince(now - 20 * min, now, {}).changes).toEqual([])
