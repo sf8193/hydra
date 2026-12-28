@@ -5,7 +5,7 @@ import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { executeTool } from '../../app/bridge-dispatch.js'
 import { replyAuthor } from '../../app/party.js'
-import { chatOf, sliceChat } from '../../app/web-chat.js'
+import { chatOf, pageChatBefore, sliceChat } from '../../app/web-chat.js'
 import type { SessionChat } from '../../engines/engine-adapter.js'
 import { runHomeSpawnAction, runHomeStatusAction } from '../../app/home-actions.js'
 import * as lifecycle from '../../app/session-lifecycle.js'
@@ -332,6 +332,87 @@ test('a delta is sent only while everything before its cursor is as it was', () 
     const whole = read(changed)!
     expect([whole.incremental, whole.messages, whole.activity]).toEqual([undefined, changed.messages, changed.activity])
   }
+})
+
+// Guards: cold open downloading whole long chats; gaps/duplicates/split timestamp ties across `?before=` pages;
+// losing windowing or corrupting deltas on `?from=` polls; crashing when `from` is deleted; breaking callers omitting `limit`.
+test('sliceChat windows tails, partitions older pages cleanly across timestamp ties, and keeps cursors/304', () => {
+  const mk = (id: string, sec: number) => ({ id, at: new Date(Date.UTC(2026, 0, 1) + sec * 1000).toISOString(), text: id, from: { who: 'session' as const }, files: [] })
+  const act = (id: string, sec: number) => ({ id, from: mk(id, sec).at, to: mk(id, sec).at, ms: 1, did: [id] })
+  const note = (id: string, sec: number) => ({ id, at: mk(id, sec).at, text: id })
+  // Deliberately include a 3-way timestamp tie around the tail cut (sec=10) and another tie inside an older page (sec=5).
+  const full: ChatResponse = {
+    messages: [
+      mk('m1', 1), mk('m2', 2), mk('m3', 3),
+      mk('m4', 5), mk('m5', 5), mk('m6', 5),
+      mk('m7', 7), mk('m8', 8), mk('m9', 9),
+      mk('m10', 10), mk('m11', 10), mk('m12', 10),
+      mk('m13', 11),
+    ],
+    activity: [act('a0', 0), act('a1', 5), act('a2', 9), act('a3', 10), act('a4', 12)],
+    notices: [note('n0', 0), note('n1', 5), note('n2', 10), note('n3', 13)],
+  }
+  const totalItems = full.messages.length + full.activity.length + full.notices.length
+
+  // Omitting limit returns the full chat with no `from` or `more`.
+  const whole = sliceChat(full, new URLSearchParams())!
+  expect([whole.messages.length, whole.more, whole.cursor?.from]).toEqual([full.messages.length, undefined, undefined])
+
+  // Tail window of 2 walks back past the tie at sec=10 -> m10..m13 (4 messages).
+  const tail = sliceChat(full, new URLSearchParams({ limit: '2' }))!
+  expect(tail.messages.map(m => m.id)).toEqual(['m10', 'm11', 'm12', 'm13'])
+  expect(tail.activity.map(a => a.id)).toEqual(['a3', 'a4'])
+  expect(tail.notices.map(n => n.id)).toEqual(['n2', 'n3'])
+  expect(tail.cursor?.from).toBe('m10')
+  expect(tail.more).toBe(totalItems - (tail.messages.length + tail.activity.length + tail.notices.length))
+
+  // Repeated `?before=` pages with limit=2 partition all messages, activity, and notices with zero gaps and zero duplicates.
+  const gotMsg = [...tail.messages.map(m => m.id)]
+  const gotAct = [...tail.activity.map(a => a.id)]
+  const gotNote = [...tail.notices.map(n => n.id)]
+  let before = tail.cursor!.from!
+  let prevMore = tail.more!
+  for (let i = 0; i < 10 && prevMore > 0; i++) {
+    const page = pageChatBefore(full, before, '2')!
+    expect(page.messages.length).toBeGreaterThan(0)
+    gotMsg.unshift(...page.messages.map(m => m.id))
+    gotAct.unshift(...page.activity.map(a => a.id))
+    gotNote.unshift(...page.notices.map(n => n.id))
+    expect(page.more).toBe(prevMore - (page.messages.length + page.activity.length + page.notices.length))
+    prevMore = page.more
+    before = page.messages[0]!.id
+  }
+  expect(prevMore).toBe(0)
+  expect(gotMsg).toEqual(full.messages.map(m => m.id))
+  expect(gotAct).toEqual(full.activity.map(a => a.id))
+  expect(gotNote).toEqual(full.notices.map(n => n.id))
+  // Start of chat returns empty page with more: 0; missing anchor returns undefined (HTTP 410).
+  expect(pageChatBefore(full, 'm1', '2')).toEqual({ messages: [], notices: [], activity: [], more: 0 })
+  expect(pageChatBefore(full, 'missing', '2')).toBeUndefined()
+
+  // Incremental / 304 poll using `cursor` (with `from`) stays windowed.
+  const pollParams = new URLSearchParams({ ...tail.cursor!, limit: '2' })
+  expect(sliceChat(full, pollParams)).toBeUndefined()
+  const grown: ChatResponse = { ...full, messages: [...full.messages, mk('m14', 14)] }
+  const delta = sliceChat(grown, pollParams)!
+  expect([delta.incremental, delta.messages.map(m => m.id), delta.cursor?.from, delta.more]).toEqual([true, ['m14'], 'm10', tail.more])
+
+  // Deleted `from` degrades safely to a fresh tail slice (not a corrupt delta).
+  const withoutFrom: ChatResponse = { ...full, messages: full.messages.filter(m => m.id !== 'm10') }
+  const recovered = sliceChat(withoutFrom, pollParams)!
+  expect([recovered.incremental, recovered.cursor?.from]).toEqual([undefined, 'm11'])
+
+  // Poll on an unwindowed chat (no `from`, `prefix` set) never shrinks even if `limit` is passed.
+  const unwindowedPoll = new URLSearchParams({ ...whole.cursor!, limit: '2' })
+  expect(sliceChat(full, unwindowedPoll)).toBeUndefined()
+  const unwindowedDelta = sliceChat(grown, unwindowedPoll)!
+  expect([unwindowedDelta.incremental, unwindowedDelta.cursor?.from]).toEqual([true, undefined])
+
+  // Limit clamping: non-positive/invalid falls back to default (60), huge clamps to 500.
+  const tiny = sliceChat(full, new URLSearchParams({ limit: '0' }))!
+  expect(tiny.messages.length).toBe(full.messages.length)
+  const huge: ChatResponse = { messages: Array.from({ length: 510 }, (_, i) => mk(`h${i}`, i)), activity: [], notices: [] }
+  expect(sliceChat(huge, new URLSearchParams({ limit: '9999' }))!.messages.length).toBe(500)
 })
 
 test('a session replying in another chat is named, live and in that chat\'s history', async () => {

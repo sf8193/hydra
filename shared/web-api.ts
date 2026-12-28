@@ -36,6 +36,8 @@ export type SpawnRequest = { topic: string; key: string; /** Ids of uploads sent
 export type SpawnResponse = { threadId: string }
 /** Why a turn ended on an error: out of `usageOf`'s usage until `resetsAt` where the engine says, or else its own words, cut short. */
 export type StopError = { usageOf: string; resetsAt?: string } | { words: string }
+/** How many messages a windowed chat read asks for on cold open and per earlier-history page. */
+export const CHAT_PAGE_LIMIT = 60
 /**
  * GET /api/chats/:thread, oldest first. Live only, or different in history: a reply cut off by a crash; a reply past the gateway's message
  * limit (several ids live, one here); files sent with send_to_thread; and a message typed delivery pasted (HYDRA_TYPED_DELIVERY_MODE).
@@ -63,15 +65,19 @@ export type ChatResponse = {
    * the reason. A `reread` says when a session comes or goes, not when a wait after failed starts begins or ends.
    */
   ended?: true
+  /** Older timeline items (messages + activity + notices) before `cursor.from` not yet sent; absent/0 when all history is loaded. */
+  more?: number
   /** What to ask the next read with (query parameters of the same names), so it brings only what changed. */
   cursor?: ChatCursor
   incremental?: never
 }
+/** Answer to `GET /api/chats/:thread?before=<id>&limit=<n>`: an older history slice strictly before `<id>`. */
+export type ChatPageResponse = Pick<ChatResponse, 'messages' | 'notices' | 'activity'> & { more: number }
 /** The answer to a read with a cursor whose `prefix` still holds: `messages` and `activity` are only what follows it, everything else is whole. */
 export type ChatDelta = Omit<ChatResponse, 'incremental'> & { cursor: ChatCursor; incremental: true }
 /** `after` and `afterAct`: the last message and stretch of work a delta may leave out ('' for none). `prefix`: a hash of all up to them.
- *  `rev`: a hash of the whole answer, which answers 304 while it holds. */
-export type ChatCursor = { after: string; afterAct: string; prefix: string; rev: string }
+ *  `rev`: a hash of the whole answer, which answers 304 while it holds. `from`: oldest message ID of a windowed chat; absent from index 0. */
+export type ChatCursor = { after: string; afterAct: string; prefix: string; rev: string; from?: string }
 /** How many of a list reach the one a cursor names: none for ''. Both sides of a delta count with it. */
 export const through = (list: readonly { id: string }[], id: string): number => list.findIndex(e => e.id === id) + 1
 /** A stretch of work between two messages of the chat. */

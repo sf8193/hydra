@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { nowMs } from '../shared/clock.js'
 import { HERE_MS } from '../shared/constants.js'
-import type { BoardResponse, ChatDelta, ChatResponse, PageEvent, QuietRequest } from '../shared/web-api.js'
+import { CHAT_PAGE_LIMIT, type BoardResponse, type ChatDelta, type ChatPageResponse, type ChatResponse, type PageEvent, type QuietRequest } from '../shared/web-api.js'
 import { boardOf } from './board.js'
 import { Refused, requestIfChanged, Unreachable } from './call.js'
 import { chatPath, HYDRAS, type Hydra } from './hydra.js'
@@ -12,7 +12,7 @@ import { loadNewer } from './newer.js'
 import { withOptimistic } from './optimistic.js'
 import { forget, saveBoard, saveChats, savedBoard, savedChats } from './offline.js'
 import type { Heard } from './outbox.js'
-import { atWork, isAtWork, apply, finishLoad, finishUnchanged, startLoad, wholeChat, type Chats } from './store.js'
+import { atWork, isAtWork, apply, finishLoad, finishUnchanged, prependChat, startLoad, wholeChat, type Chats } from './store.js'
 
 /** How long before asking again after the event stream is refused (the browser retries a dropped one itself). */
 const RECONNECT_MS = 2000
@@ -120,6 +120,16 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
   const changed = (id: string) => { changes.current[id] = (changes.current[id] ?? 0) + 1 }
   /** Chats whose newest read is still unanswered, and the chats hydra said to read again meanwhile. */
   const reading = useRef(new Set<string>()), again = useRef(new Set<string>())
+  /** Chats with an older-page (`?before=`) fetch in flight: single-flight per thread. */
+  const earlierInFlight = useRef(new Set<string>())
+  /** Per-thread paging state kept separate from `answered` so live polls stay strictly scoped to the tail cursor. */
+  const older = useRef<Record<string, { before?: string; more?: number; tailFrom: string; tailAt: number }>>({})
+  const anchorOf = (id: string) => older.current[id] ? older.current[id]!.before : answered.current[id]?.chat.cursor?.from
+  const [loadingEarlier, setLoadingEarlier] = useState<ReadonlySet<string>>(() => new Set())
+  const setEarlierBusy = (id: string, busy: boolean) => {
+    if (busy) earlierInFlight.current.add(id); else earlierInFlight.current.delete(id)
+    setLoadingEarlier(new Set(earlierInFlight.current))
+  }
   const applyBoard = (res: BoardResponse) => {
     setData(res)
     setFresh(true)
@@ -194,7 +204,9 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     again.current.delete(id)
     const held = answered.current[id], cursor = held?.chat.cursor, stamp = `${changes.current['']} ${changes.current[id]}`
     // Parameters, not request headers, which would cost a preflight on another computer's hydra; one on an older build ignores them.
-    const query = cursor ? `?${new URLSearchParams({ ...cursor, ...(held.stamp !== stamp && { rev: '' }) })}` : ''
+    const query = cursor
+      ? `?${new URLSearchParams({ ...cursor, ...(cursor.from && { limit: String(CHAT_PAGE_LIMIT) }), ...(held.stamp !== stamp && { rev: '' }) })}`
+      : `?limit=${CHAT_PAGE_LIMIT}`
     requestIfChanged<ChatResponse | ChatDelta>(hydra.url(chatPath(id, query)), AbortSignal.timeout(READ_LATE_MS)).then(
       got => {
         if (chatReads.current[id] !== read) return
@@ -204,12 +216,15 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
         if (!got) return setChats(all => ({ ...all, [id]: finishUnchanged(all[id]!) }))
         const res = wholeChat(held?.chat, got)
         answered.current[id] = { chat: res, stamp }
+        const prevOlder = older.current[id]
+        const keepOlder = prevOlder && prevOlder.tailFrom === res.cursor?.from ? { beforeAt: prevOlder.tailAt, more: prevOlder.more } : undefined
+        if (!keepOlder) delete older.current[id]
         // A read ahead began no record of events: what is pending is left over from a read that failed, and is not put back.
         setChats(all => {
           const was = all[id] ?? startLoad(undefined)
-          return { ...all, [id]: finishLoad(background ? { ...was, pending: null } : was, res) }
+          return { ...all, [id]: finishLoad(background ? { ...was, pending: null } : was, res, keepOlder) }
         })
-        heard({ messages: res.messages, sent })
+        heard({ messages: res.messages, sent, windowed: !!res.more })
       },
       () => {
         if (chatReads.current[id] !== read) return
@@ -224,6 +239,35 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
         // Left before it could be read again: what is held is behind.
         delete fetchedAt.current[id]
       })
+  }
+  /** Fetches one older page strictly before the chat's current anchor without touching the live-tail cursor or read state. */
+  const loadEarlier = (id: string, beforePrepend?: () => void) => {
+    const before = anchorOf(id), tail = answered.current[id]?.chat, tailFrom = tail?.cursor?.from
+    if (!before || !tailFrom || earlierInFlight.current.has(id)) return
+    setEarlierBusy(id, true)
+    const query = `?${new URLSearchParams({ before, limit: String(CHAT_PAGE_LIMIT) })}`
+    void call<ChatPageResponse>(chatPath(id, query), undefined, AbortSignal.timeout(READ_LATE_MS)).then(
+      page => {
+        if (anchorOf(id) !== before || answered.current[id]?.chat.cursor?.from !== tailFrom) return
+        const nextBefore = page.more && page.messages.length ? page.messages[0]!.id : undefined
+        const tailAt = older.current[id]?.tailAt ?? (tail.messages[0] ? Date.parse(tail.messages[0].at) : 0)
+        older.current[id] = { before: nextBefore, more: page.more || undefined, tailFrom, tailAt }
+        if (page.messages.length || page.notices.length || page.activity.length) beforePrepend?.()
+        setChats(all => all[id] ? { ...all, [id]: prependChat(all[id]!, page) } : all)
+      },
+      err => {
+        if (anchorOf(id) !== before) return
+        // Anchor was deleted or compacted: drop the stale window and re-sync from the server's tail.
+        if (err instanceof Refused && err.status === 410) {
+          delete older.current[id]
+          delete answered.current[id]
+          setChats(all => all[id]?.more ? { ...all, [id]: { ...all[id]!, more: undefined } } : all)
+          if (open.current === id) loadChat(id)
+          return
+        }
+        console.warn('web: failed to load earlier chat page:', err)
+      })
+      .finally(() => setEarlierBusy(id, false))
   }
   /** Hydra's word that a chat has more. A busy one says so every few seconds, so a slow read is waited for: a newer one would throw its
    * answer away, and on a weak signal every answer. */
@@ -340,6 +384,8 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     loadBoard,
     /** A read someone asked to see: only `prefetch` reads in the background. */
     loadChat: (id: string) => loadChat(id),
+    loadEarlier,
+    loadingEarlier,
     prefetch,
     hush,
     /** Reads the board again, and this chat if it is on screen. */
