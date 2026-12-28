@@ -36,7 +36,7 @@ type ForkResult = HostTaskAnswer['ask_fork']
 const FORK_KILL_GRACE_MS = 5_000
 const FORK_OUTPUT_CHARS = 400
 
-function killFork(child: { pid?: number; kill: (sig: NodeJS.Signals) => boolean }, sig: NodeJS.Signals): void {
+export function killFork(child: { pid?: number; kill: (sig: NodeJS.Signals) => boolean }, sig: NodeJS.Signals): void {
   try { if (child.pid) { process.kill(-child.pid, sig); return } } catch { /* group already gone: fall through to the pid */ }
   try { child.kill(sig) } catch { /* already exited */ }
 }
