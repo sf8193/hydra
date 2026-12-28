@@ -10,7 +10,7 @@ import { statSync } from 'fs'
 import { COUNT_EMOJI } from './gateway.js'
 import { GatewayHealth } from '../infra/gateway-health.js'
 import { GapFill } from './discord-gap.js'
-import { normalizeDiscordMessage, placesOf } from './discord-inbound.js'
+import { deletedMessageThreadId, normalizeDiscordMessage, placesOf } from './discord-inbound.js'
 import { planReactionReconciliation } from '../shared/reaction-reconcile.js'
 import { linkPreviewsOff } from '../shared/link-previews.js'
 import { DISCORD_DM_ID } from '../shared/gateways/discord.js'
@@ -119,7 +119,7 @@ export class DiscordGateway implements ChatGateway {
   }
   private messageHandler: ((msg: InboundMessage) => Promise<InboundOutcome>) | null = null
   private threadDeleteHandler: ((threadId: string) => void) | null = null
-  private messageDeleteHandler: ((messageId: string, threadId: string | null) => void) | null = null
+  private messageDeleteHandler: ((messageId: string, threadId: string) => void) | null = null
   private buttonClickHandler: ((click: ButtonClick) => void) | null = null
   private reactionHandler: ((event: ReactionEvent) => Promise<void>) | null = null
   private home: { operators: () => string[]; handler: (req: HomeRequest) => Promise<void>; autocomplete?: (req: HomeAutocompleteRequest) => Promise<string[]> } | null = null
@@ -178,8 +178,7 @@ export class DiscordGateway implements ChatGateway {
     })
 
     this.client.on('messageDelete', msg => {
-      if (!msg.hasThread) return
-      const threadId = msg.thread?.id ?? null
+      const threadId = deletedMessageThreadId(msg)
       if (threadId) this.messageDeleteHandler?.(msg.id, threadId)
     })
 
@@ -318,7 +317,7 @@ export class DiscordGateway implements ChatGateway {
     this.threadDeleteHandler = handler
   }
 
-  onMessageDelete(handler: (messageId: string, threadId: string | null) => void): void {
+  onMessageDelete(handler: (messageId: string, threadId: string) => void): void {
     this.messageDeleteHandler = handler
   }
 
@@ -394,6 +393,8 @@ export class DiscordGateway implements ChatGateway {
   async delete(channelId: string, messageId: string): Promise<void> {
     const msg = await this.fetchMessage(channelId, messageId)
     await msg.delete()
+    const threadId = deletedMessageThreadId(msg)
+    if (threadId) this.messageDeleteHandler?.(messageId, threadId)
   }
 
   async pin(channelId: string, messageId: string): Promise<void> {

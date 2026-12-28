@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { decisionsByThread, homeStatus, homeStatusRank, needsOperator, parseHomeStatusClick, markAttention, markUserMessaged, markReplied, standingProgress, type HomeStatusInputs } from '../../infra/home-status.js'
+import { clearReplied, decisionsByThread, homeStatus, homeStatusRank, needsOperator, parseHomeStatusClick, markAttention, markUserMessaged, markReplied, replyGist, updateReplyGist, standingProgress, type HomeStatusInputs } from '../../infra/home-status.js'
 import type { Asked, Entry } from '../../infra/decision-log.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { gateway } from '../../infra/config.js'
@@ -73,17 +73,18 @@ describe('needsOperator', () => {
   })
   // Guards: a session that recovered by itself still showing Needs you until the operator wrote.
   test('a call for attention ends when the session replies, with no need named', () => {
-    const info: Info & { lastReplyAt?: number } = { threadId: 't1' }
+    const info: Info & { lastReplyAt?: number; lastReplyHeadId?: string } = { threadId: 't1' }
     markAttention(info, 't1', 500)
-    markReplied(info, 't1', 700)
+    markReplied(info, 't1', { headId: 'm1' }, 700)
     expect(needsOperator(info, [])).toBe(false)
   })
   // Guards: a Needs you the session already replied past coming back when that reply is deleted (app/router.ts clears lastReplyAt).
   test('a call for attention the session replied past stays ended when the reply is deleted', () => {
-    const info: Info & { lastReplyAt?: number } = { threadId: 't1' }
+    const info: Info & { lastReplyAt?: number; lastReplyHeadId?: string } = { threadId: 't1' }
     markAttention(info, 't1', 500)
-    markReplied(info, 't1', 700)
-    info.lastReplyAt = undefined
+    markReplied(info, 't1', { headId: 'm1' }, 700)
+    clearReplied(info, 't1', 'm1')
+    expect(info.lastReplyAt).toBeUndefined()
     expect(info.attentionAt).toBeUndefined()
     expect(needsOperator(info, [])).toBe(false)
     // A reply in the same moment is the call itself (markAttention stamps both): it stands.
@@ -169,11 +170,86 @@ describe('sessionUrl', () => {
 
 describe('reply marker', () => {
   test("a reply in the session's thread is its latest reply; one elsewhere is not", () => {
-    const info: { threadId: string; lastReplyAt?: number } = { threadId: 't1' }
-    expect(markReplied(info, 'other', 100)).toBe(false)
+    const info: { threadId: string; lastReplyAt?: number; lastReplyHeadId?: string; lastReplyGist?: string } = { threadId: 't1' }
+    expect(markReplied(info, 'other', { headId: 'm0', text: 'nope' }, 100)).toBe(false)
     expect(info.lastReplyAt).toBeUndefined()
-    expect(markReplied(info, 't1', 200)).toBe(true)
+    expect(info.lastReplyHeadId).toBeUndefined()
+    expect(info.lastReplyGist).toBeUndefined()
+    expect(markReplied(info, 't1', { headId: 'm1', text: '**Shipped** fix' }, 200)).toBe(true)
     expect(info.lastReplyAt).toBe(200)
+    expect(info.lastReplyHeadId).toBe('m1')
+    expect(info.lastReplyGist).toBe('Shipped fix')
+    // A file-only reply keeps headId for a later edit and clears any stale older gist.
+    expect(markReplied(info, 't1', { headId: 'm2' }, 300)).toBe(true)
+    expect(info.lastReplyHeadId).toBe('m2')
+    expect(info.lastReplyGist).toBeUndefined()
+    markReplied(info, 't1', { headId: 'm3', text: 'Another reply' }, 400)
+    expect(markAttention(info, 't1', 500)).toBe(true)
+    expect(info.lastReplyHeadId).toBeUndefined()
+    expect(info.lastReplyGist).toBeUndefined()
+  })
+
+  // Guards: stale gist surviving an edit of the head chunk, a tail chunk overwriting the gist, or edits leaking from another chat.
+  test('updateReplyGist updates or clears only when editing the head message in the session thread', () => {
+    const info: { threadId: string; lastReplyHeadId?: string; lastReplyGist?: string } = { threadId: 't1' }
+    expect(updateReplyGist(info, 't1', 'm1', 'pre-upgrade')).toBe(false)
+    markReplied(info, 't1', { headId: 'm1', text: 'Original' }, 100)
+    expect(updateReplyGist(info, 'other', 'm1', 'nope')).toBe(false)
+    expect(updateReplyGist(info, 't1', 'm2', 'tail edit')).toBe(false)
+    expect(info.lastReplyGist).toBe('Original')
+    expect(updateReplyGist(info, 't1', 'm1', '**Updated**')).toBe(true)
+    expect(info.lastReplyGist).toBe('Updated')
+    expect(updateReplyGist(info, 't1', 'm1', '   ')).toBe(true)
+    expect(info.lastReplyGist).toBeUndefined()
+  })
+
+  // Guards: deleting the head message failing to clear ReplyMarks, or deleting a non-head, wrong-chat, pre-upgrade, or pre-attention message wiping live reply marks.
+  test('clearReplied clears ReplyMarks only when deleting the head message in the session thread', () => {
+    type Rec = { threadId: string; lastReplyHeadId?: string; lastReplyAt?: number; lastReplyGist?: string; attentionAt?: number }
+    const single: Rec = { threadId: 't1', lastReplyHeadId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' }
+    expect(clearReplied(single, 'other', 'm1')).toBe(false)
+    expect(clearReplied(single, 't1', 'm0')).toBe(false)
+    expect(clearReplied(single, 't1', 'm1')).toBe(true)
+    expect(single).toEqual({ threadId: 't1' })
+    // Multi-chunk tail delete leaves live head reply marks intact.
+    const multi: Rec = { threadId: 't1', lastReplyHeadId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' }
+    expect(clearReplied(multi, 't1', 'm2')).toBe(false)
+    expect(multi).toEqual({ threadId: 't1', lastReplyHeadId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' })
+    // Pre-upgrade record with no lastReplyHeadId leaves lastReplyAt intact.
+    const legacy: Rec = { threadId: 't1', lastReplyAt: 1 }
+    expect(clearReplied(legacy, 't1', 'm1')).toBe(false)
+    expect(legacy).toEqual({ threadId: 't1', lastReplyAt: 1 })
+    // Deleting the pre-attention reply after markAttention leaves attention's lastReplyAt intact.
+    const attn: Rec = { threadId: 't1' }
+    markReplied(attn, 't1', { headId: 'm1', text: 'old' }, 100)
+    markAttention(attn, 't1', 200)
+    expect(clearReplied(attn, 't1', 'm1')).toBe(false)
+    expect(attn).toEqual({ threadId: 't1', lastReplyAt: 200, attentionAt: 200 })
+  })
+})
+
+// Guards: unread reply gists leaking raw Markdown, blank lead lines, or overlong text onto Home.
+describe('replyGist', () => {
+  test('extracts a clean first non-empty line, strips markdown, caps length, and returns undefined when empty', () => {
+    expect(replyGist('Plain reply')).toBe('Plain reply')
+    expect(replyGist('\n\n  First line\nSecond line')).toBe('First line')
+    expect(replyGist('See [PR #1452](https://github.com/org/repo/pull/1452) — **merged** with `bun test` and _docs_')).toBe('See PR #1452 — merged with bun test and docs')
+    expect(replyGist('See [Wiki](https://en.wikipedia.org/wiki/Foo_(bar))')).toBe('See Wiki')
+    expect(replyGist('See [doc](<https://example.com/a b>)')).toBe('See doc')
+    expect(replyGist('![diagram](https://example.com/a.png)')).toBe('diagram')
+    expect(replyGist('```ts\nconst x = 1\n```')).toBe('const x = 1')
+    expect(replyGist('~~old~~ new')).toBe('old new')
+    expect(replyGist('⚠️'.repeat(65))!.endsWith('⚠️…')).toBe(true)
+    expect(replyGist('## Heading\nBody')).toBe('Heading')
+    expect(replyGist('> Quoted `snake_case`\nBody')).toBe('Quoted snake_case')
+    expect(replyGist('> \nReal line')).toBe('Real line')
+    expect(replyGist('a'.repeat(120))).toBe('a'.repeat(120))
+    const capped = replyGist('a'.repeat(125))!
+    expect(capped.length).toBe(120)
+    expect(capped.endsWith('…')).toBe(true)
+    expect(replyGist('word '.repeat(30))!.endsWith(' …')).toBe(false)
+    expect(replyGist('')).toBeUndefined()
+    expect(replyGist('   \n\t\n  ')).toBeUndefined()
   })
 })
 

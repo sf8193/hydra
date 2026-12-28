@@ -20,6 +20,7 @@ import { linkPreviewsOff } from '../shared/link-previews.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
 import { archiveUrl } from '../shared/slack-conversation.js'
 import { SlackEventDedupe } from './slack-event-dedupe.js'
+import { deleteSlackMessage, handleSlackMessageDeleted } from './slack-delete.js'
 import { readSlackLink } from './slack-link.js'
 import { fetchedFromSlack, readSlackMessage, slackMessagePage } from './slack-history.js'
 import type {
@@ -138,7 +139,7 @@ export class SlackGateway implements ChatGateway {
   private _teamDomain: string | null = null
   private messageHandler: ((msg: InboundMessage) => Promise<void>) | null = null
   private threadDeleteHandler: ((threadId: string) => void) | null = null
-  private messageDeleteHandler: ((messageId: string, threadId: string | null) => void) | null = null
+  private messageDeleteHandler: ((messageId: string, threadId: string) => void) | null = null
   private buttonClickHandler: ((click: ButtonClick) => void) | null = null
   private reactionHandler: ((event: ReactionEvent) => Promise<void>) | null = null
   private recentSentIds = new Set<string>()
@@ -216,6 +217,7 @@ export class SlackGateway implements ChatGateway {
     this.app.message(async ({ message, client }) => {
       this.touchHeartbeat()
       // Any new message in a thread moves its tail, another app's too, before the filters below; an edit or a delete is not one.
+      if (handleSlackMessageDeleted(message, this.messageDeleteHandler)) return
       const ev = message as { channel?: string; ts?: string; thread_ts?: string; subtype?: string; user?: string }
       if (ev.channel && ev.ts && NEW_MESSAGE_SUBTYPES.includes(ev.subtype)) this.saw(ev.thread_ts ? `${ev.channel}:${ev.thread_ts}` : ev.channel, ev.ts, ev.user)
       if (!this.messageHandler) return
@@ -390,7 +392,7 @@ export class SlackGateway implements ChatGateway {
     this.threadDeleteHandler = handler
   }
 
-  onMessageDelete(handler: (messageId: string, threadId: string | null) => void): void {
+  onMessageDelete(handler: (messageId: string, threadId: string) => void): void {
     this.messageDeleteHandler = handler
   }
 
@@ -516,8 +518,7 @@ export class SlackGateway implements ChatGateway {
 
   async delete(channelId: string, messageId: string): Promise<void> {
     if (!this.app) throw new Error('not connected')
-    const { channel } = this.parseChannelId(channelId)
-    await this.app.client.chat.delete({ channel, ts: messageId })
+    await deleteSlackMessage(this.app, this.parseChannelId(channelId), messageId, this.messageDeleteHandler)
   }
 
   async react(_channelId: string, _messageId: string, _emoji: string): Promise<void> {
@@ -531,7 +532,6 @@ export class SlackGateway implements ChatGateway {
 
   async typing(channelId: string): Promise<void> {
     // Slack doesn't have a typing indicator API for bots.
-    // No-op.
   }
 
   async fetchChannel(id: string): Promise<ChannelInfo> {

@@ -40,7 +40,7 @@ export class WebGateway implements ChatGateway {
   readonly handlers: {
     message?: (msg: InboundMessage) => Promise<InboundOutcome>
     threadDelete?: (threadId: string) => void
-    messageDelete?: (messageId: string, threadId: string | null) => void
+    messageDelete?: (messageId: string, threadId: string) => void
     buttonClick?: (click: ButtonClick) => void
   } = {}
   private heartbeat: ReturnType<typeof setInterval> | undefined
@@ -74,7 +74,7 @@ export class WebGateway implements ChatGateway {
 
   onMessage(handler: (msg: InboundMessage) => Promise<InboundOutcome>): void { this.handlers.message = handler }
   onThreadDelete(handler: (threadId: string) => void): void { this.handlers.threadDelete = handler }
-  onMessageDelete(handler: (messageId: string, threadId: string | null) => void): void { this.handlers.messageDelete = handler }
+  onMessageDelete(handler: (messageId: string, threadId: string) => void): void { this.handlers.messageDelete = handler }
   onButtonClick(handler: (click: ButtonClick) => void): void { this.handlers.buttonClick = handler }
 
   private mint(channelId: string): SentMessage {
@@ -111,6 +111,7 @@ export class WebGateway implements ChatGateway {
     drop(channelId, messageId)
     changeLine(channelId, messageId)
     this.hear({ type: 'delete', thread: channelId, id: messageId })
+    this.handlers.messageDelete?.(messageId, channelId)
   }
   async react(): Promise<void> {}
   async unreact(): Promise<void> {}

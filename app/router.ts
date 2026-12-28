@@ -4,6 +4,7 @@ import { attachmentStore, tellsSaveFailure } from './attachment-target.js'
 import { reserveUserIngress } from './user-ingress.js'
 import { extractContextLinks, warmContextLink, MAX_CONTEXT_LINKS } from './context-links.js'
 import { refreshDashboard } from './dashboard.js'
+import { clearReplied } from '../infra/home-status.js'
 import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { heldFor } from '../sessions/relaunch-hold.js'
 import { flagStranger, notePrompt, decide } from './stranger.js'
@@ -219,7 +220,6 @@ export function bindRouter(): void {
   gateway.onThreadDelete(onThreadDeleted)
 
   gateway.onMessageDelete((messageId, threadId) => {
-    if (!threadId) return
     const sessionId = registry.getByThread(threadId)
     if (!sessionId) return
     const info = registry.get(sessionId)
@@ -228,11 +228,9 @@ export function bindRouter(): void {
       process.stderr.write(`daemon: anchor message deleted, killing session ${info.tmuxName}\n`)
       void killSession(info, 'anchor message deleted', { ended: 'killed' })
     } else {
-      if (info.lastReplyId === messageId) {
-        info.lastReplyId = undefined
-        info.lastReplyAt = undefined
-        registry.persist()
-      }
+      let changed = clearReplied(info, threadId, messageId)
+      if (info.lastReplyId === messageId) { delete info.lastReplyId; changed = true }
+      if (changed) registry.persist()
     }
   })
 
