@@ -12,11 +12,10 @@ import { join } from 'path'
 import { STATE_DIR, STATE_WRITABLE } from './config.js'
 import { removeRestrictedFiles } from './restricted-files.js'
 import { SESSION_TOKEN_VAR } from '../shared/caller.js'
-import { CLAUDE_OAUTH_TOKEN_VAR } from '../shared/constants.js'
+import { CLAUDE_OAUTH_TOKEN_VAR, UUID } from '../shared/constants.js'
 import { shq, writeExported } from './exported-file.js'
 
 export { shq }
-const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 export const spawnPromptDir = () => join(STATE_DIR, 'spawn-prompts')

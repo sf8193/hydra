@@ -64,7 +64,7 @@ export function resolveSendTarget(
   // Only that newest seat is a handoff. If nobody lives there now, the name is gone: older
   // occupancies of a recycled name say nothing about who the sender means, and walking on to
   // them would deliver the message (instructions, authority) to an unrelated session.
-  // Ranked by last-seen time; a tie resolves to registry order (the same ranking findSessionByName uses).
+  // Ranked by last-seen time; a tie resolves to registry order (the same ranking findSession in app/fork-source.ts uses).
   const newest = [...lastSeen.entries()].sort((a, b) => b[1] - a[1])[0]
   if (newest) {
     const successorId = reg.getByThread(newest[0])

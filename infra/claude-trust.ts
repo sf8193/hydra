@@ -1,7 +1,7 @@
 // Claude's per-folder trust, in <config dir>/.claude.json. Shared by the daemon (spawn) and `hydra init`, so it imports nothing of the daemon.
-import { readFileSync, realpathSync } from 'fs'
+import { existsSync, readFileSync, realpathSync } from 'fs'
 import { homedir } from 'os'
-import { join, resolve } from 'path'
+import { basename, dirname, join, resolve } from 'path'
 import { atomicWriteFileSync } from './atomic-write.js'
 
 /** The `<config dir>/.claude.json` flag `hydra preflight` checks; Claude 2.1.291 moves the bypass flag out of `.claude.json` (BYPASS_ACCEPTED_SETTING is checked on its own). */
@@ -39,6 +39,40 @@ export function claudeTrustKeys(path: string, home = homedir(), onDisk: (p: stri
 /** The path as the disk spells it (case and links resolved), or the path itself when it cannot be read. */
 function onDiskSpelling(p: string): string {
   try { return realpathSync.native(p) } catch { return p }
+}
+
+/** The main repository of the git worktree at `root`, or undefined. The repository must list this very folder back, in an entry of its own: a `.git` file alone, or a link to another worktree's, is only a claim. */
+function mainRepository(root: string): string | undefined {
+  try {
+    const entry = /^gitdir: (.+)\n?$/.exec(readFileSync(join(root, '.git'), 'utf8'))?.[1]
+    if (!entry) return undefined
+    const at = resolve(root, entry)
+    const listed = resolve(at, readFileSync(join(at, 'gitdir'), 'utf8').trim())
+    const git = dirname(dirname(at))
+    const common = resolve(at, readFileSync(join(at, 'commondir'), 'utf8').trim())
+    if (basename(dirname(at)) !== 'worktrees' || basename(git) !== '.git' || onDiskSpelling(common) !== onDiskSpelling(git)) return undefined
+    if (onDiskSpelling(dirname(listed)) !== root) return undefined   // the folder, not its `.git`: following a linked `.git` would let another folder pass as this worktree
+    return onDiskSpelling(dirname(git))
+  } catch { return undefined }
+}
+
+/**
+ * Whether Claude would start in this folder with no trust dialog, read the way Claude Code 2.1.358 does: the folder or any above it is
+ * trusted, up to its git repository's root (to the disk's when it is in none), or its main repository is when it is in a git worktree.
+ * Deliberately stricter than Claude in one case: a recorded home folder or `/` is honoured there and never here, since it would cover everything. A config that cannot be read trusts nothing.
+ */
+export function claudeTrusts(path: string, configDir: string, home = homedir()): boolean {
+  let projects: Record<string, { hasTrustDialogAccepted?: unknown } | undefined>
+  try { projects = JSON.parse(readFileSync(join(configDir, '.claude.json'), 'utf8')).projects ?? {} } catch { return false }
+  const trusted = (folder: string) => claudeTrustKeys(folder, home).length > 0 && projects[folder]?.hasTrustDialogAccepted === true
+  for (let folder = onDiskSpelling(resolve(path)); ; folder = dirname(folder)) {
+    if (trusted(folder)) return true
+    if (existsSync(join(folder, '.git'))) {
+      const main = mainRepository(folder)
+      return main !== undefined && trusted(main)
+    }
+    if (folder === dirname(folder)) return false
+  }
 }
 
 /**

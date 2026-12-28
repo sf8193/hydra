@@ -643,7 +643,7 @@ describe('coalescing, in-window exception, 24h expiry, listener, and revert walk
     })
     listener = new SlackListener({
       watcher, hydra: () => cfg.hydra, tokens: () => ({ app: 'xapp-1', bot: 'xoxb-1' }),
-      createApp: () => fakeApp, alert: () => {}, log: () => {}, now: () => NOW,
+      createApp: () => fakeApp, alert: async () => true, log: () => {}, now: () => NOW,
     })
     await listener.start()
     watcher.bind(CH, ROOT, SESSION, 'tool')
@@ -705,7 +705,7 @@ describe('round-3 review probes', () => {
     })
     listener = new SlackListener({
       watcher: w, hydra: () => cfg.hydra, tokens: () => ({ app: 'xapp-1', bot: 'xoxb-1' }),
-      createApp: () => fakeApp, alert: () => {}, log: () => {}, now: () => NOW,
+      createApp: () => fakeApp, alert: async () => true, log: () => {}, now: () => NOW,
     })
     await listener.start()
     w.bind(CH, ROOT, SESSION, 'tool')

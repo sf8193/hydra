@@ -14,12 +14,6 @@ const ALLOWED: Record<string, { why: string; lines: string[] }> = {
       "if (!info || info.deadAt) { deathCheckLogged.delete(sessionId); return }",
     ],
   },
-  'app/bridge-dispatch.ts': {
-    why: 'of a name\'s dead records, the latest death',
-    lines: [
-      "const record = records.find(s => occupancy(s) !== 'dead') ?? records.sort((a, b) => (b.deadAt ?? 0) - (a.deadAt ?? 0))[0]",
-    ],
-  },
   'engines/boot.ts': {
     why: 'a persisted Codex record\'s verdict at boot',
     lines: [
@@ -71,6 +65,12 @@ const ALLOWED: Record<string, { why: string; lines: string[] }> = {
     why: 'a crash is announced once: not again once written',
     lines: [
       "if (occ === 'dead' && !info.deadAt && !killsInProgress.has(info.sessionId) && !engineProfile(info.engine).judgesOwnDeath && !crashAlerted.has(info.sessionId)) {",
+    ],
+  },
+  'app/fork-source.ts': {
+    why: 'of the dead records a name or an id matches, the latest death',
+    lines: [
+      "const record = records.find(s => occupancy(s) !== 'dead') ?? records.sort((a, b) => (b.deadAt ?? 0) - (a.deadAt ?? 0))[0]",
     ],
   },
   'app/lifecycle/channel.ts': {

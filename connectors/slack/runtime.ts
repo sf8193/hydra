@@ -16,7 +16,7 @@ export function bindSlackDelivery(d: Delivery): void { delivery = d }
 import { on } from '../../infra/event-bus.js'
 import { SlackListener, boltApp, OWED_LATE_AFTER_MS, type MessageAuthor, type Writer, type ReadMessage } from './listener.js'
 import { SlackConnections, slackTokens, type AppHealth } from './connections.js'
-import { STATE_DIR, gateway } from '../../infra/config.js'
+import { STATE_DIR, gateway, DEFAULT_SESSION_CHANNEL } from '../../infra/config.js'
 import { join } from 'path'
 import { existsSync, readFileSync } from 'fs'
 import { safeSend, atomicWriteFileSync, chunk } from '../../infra/util.js'
@@ -131,24 +131,31 @@ const SWEEP_INTERVAL_MS = 60 * 60_000
  * A plain message (not a session turn) to the thread of the specialist it concerns. With none named, it goes to the specialists
  * the app it concerns serves and that hear Slack (`slackSpecialistsOf`); for an app hydra.toml no longer declares, or one no
  * specialist uses, to main's channel; for trouble that concerns no app (no `app`), to every specialist that hears Slack. Main's
- * channel also hears it when none of those has a thread to post in yet.
+ * channel hears it when it could be posted in none of those: no thread yet, or a post that failed (a deleted thread). A notice addressed
+ * to a session thread is about that session's own binding, so it never goes to main.
+ *
+ * Whether it was posted anywhere: logged only is false. Never rejects, so a caller need not wait for it.
  */
-function alert(text: string, to?: string, app?: string): void {
+function alert(text: string, to?: string, app?: string): Promise<boolean> {
+  return postAlert(text, to, app).catch(err => { log(`daemon: slack connector: an alert failed: ${err}: ${text}\n`); return false })
+}
+
+async function postAlert(text: string, to?: string, app?: string): Promise<boolean> {
   const h = hydraConfig()
   const audience = app === undefined ? slackSpecialistsOf(h) : Object.hasOwn(h.slackApps, app) ? slackSpecialistsOf(h, app) : []
   const targets = to && alertChannel(to) ? [to] : audience
-  const post = (ts: string[]): boolean => {
-    let sent = false
-    for (const t of ts) {
-      const where = alertChannel(t)
-      if (where) { void safeSend(where, text); sent = true }
-    }
-    return sent
+  const post = async (ts: string[]): Promise<boolean> => {
+    const channels = ts.map(alertChannel).filter(c => c !== undefined)
+    return (await Promise.all(channels.map(c => safeSend(c, text)))).some(ids => ids.length > 0)
   }
   // A notice addressed to a session thread tells that session something about its own bindings: the post is the record, the input is the telling.
-  if (to && isSessionThread(to)) tellSession(to, text)
-  if (post(targets) || post([MAIN])) return
-  log(`daemon: slack connector alert, logged only: there is no Slack thread to post it in (a specialist has one once it has started; main has one once its channel is set), so nothing in Slack shows it. Start the specialist or main, and alerts are posted from then on: ${text}\n`)
+  if (to && isSessionThread(to)) {
+    tellSession(to, text)
+    return post([to])
+  }
+  if (await post(targets) || (!targets.includes(MAIN) && await post([MAIN]))) return true
+  log(`daemon: slack connector alert, logged only: it could be posted in no thread, main's included (a specialist has a thread once it has started; main has one once its channel is set; a post that failed is logged above), so the operator has not seen it: ${text}\n`)
+  return false
 }
 
 /**
@@ -162,9 +169,9 @@ function tellSession(threadId: string, text: string): void {
     .catch(err => log(`daemon: slack connector: telling the session in thread ${threadId} failed: ${err}\n`))
 }
 
-/** Where a binding's alerts are posted: main's channel for `main`, a session's own thread, else the specialist's thread. */
+/** Where a binding's alerts are posted: for `main`, its channel, or the default channel until someone has written to main since the start; a session's own thread; else the specialist's thread. */
 function alertChannel(to: string): string | undefined {
-  return to === MAIN ? mainChannel() || undefined : isSessionThread(to) ? to : getSpecialist(to)?.threadId
+  return to === MAIN ? mainChannel() || DEFAULT_SESSION_CHANNEL || undefined : isSessionThread(to) ? to : getSpecialist(to)?.threadId
 }
 
 let watcher: ConversationTable | undefined

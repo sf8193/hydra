@@ -75,8 +75,8 @@ describe('arrived', () => {
   })
 })
 
-// Guards: one session listed once per line, raw internal moves/items/'fixed'/two-track/corrupt phase.to dropped, and operator-meaningful turn outcomes kept.
-test('since lists each root session once with meaningful turn outcomes only', () => {
+// Guards: bare progress-log answered/finished, internal moves, non-turn items, and 'fixed'/two-track/corrupt phase.to leaking into Since you left; live Needs you stays.
+test('since drops bare progress-log answered/finished lines and keeps live Needs you', () => {
   const dir = join(STATE_DIR, 'progress')
   mkdirSync(dir, { recursive: true })
   const now = Date.now()
@@ -98,8 +98,6 @@ test('since lists each root session once with meaningful turn outcomes only', ()
   try {
     expect(changesSince(now - 1000, undefined, {}).changes.map(c => [c.name, c.text])).toEqual([
       ['ash', 'Needs you: Merge it'],
-      ['birch', 'finished'],
-      ['oak', 'answered'],
     ])
     expect(changesSince(now, undefined, {}).changes).toEqual([])
     expect(changesSince(now, now - 1000, {}).changes).toEqual([])
@@ -108,19 +106,14 @@ test('since lists each root session once with meaningful turn outcomes only', ()
 
 // Guards: changes made after the operator came back listed as missed.
 test('since stops at `to`', () => {
-  const dir = join(STATE_DIR, 'progress')
-  mkdirSync(dir, { recursive: true })
-  // Noon: every line lands in one day file.
   const now = at(12), min = 60_000
   for (const [n, off] of [['before', 30], ['away', 10], ['back', 1]] as const) seedRoot(n, now, { progress: { at: now - off * min, holder: 'you', inFlight: '', next: 'Merge it', needsYou: [] } })
-  const entry = (session: string, when: number) => JSON.stringify({ ts: new Date(when).toISOString(), session, session_id: session, thread_id: `t-${session}`, key: 'PR 1', turn: true, holder: { to: 'you' }, move: { to: 'Merge it' } })
-  writeFileSync(progressDayFile(STATE_DIR, now), [entry('before', now - 30 * min), entry('away', now - 10 * min), entry('back', now - min)].join('\n'))
   const names = (to?: number) => changesSince(now - 20 * min, to, {}).changes.map(c => c.name)
   try {
     setSystemTime(now)
     expect(names(now - 10 * min)).toEqual(['away'])
     expect(names()).toEqual(['back', 'away'])
-  } finally { setSystemTime(); rmSync(dir, { recursive: true, force: true }); for (const n of ['before', 'away', 'back']) registry.delete(n) }
+  } finally { setSystemTime(); for (const n of ['before', 'away', 'back']) registry.delete(n) }
 })
 
 // Guards: internal holder:'me' churn, bare holder:'you', stale needsYou under a newer overview, bare starts, already-answered replies, and re-emitted 'complete' leaking; delegated child-builder needs and open decision cards surface on the root.
@@ -129,7 +122,7 @@ test('since drops starts and internal updates, and keeps needs/replies/overview-
   registry.set('churn-1', { sessionId: 'churn-1', tmuxName: 'churn', threadId: 't-churn', sessionType: 'thread_owner', parentId: null, createdAt: now - 10 * min, adapter: alive, progress: { at: now - 6 * min, holder: 'me', inFlight: 'editing', next: 'Review, merge, and deploy', needsYou: [] } } as never)
   registry.set('bare-1', { sessionId: 'bare-1', tmuxName: 'bare', threadId: 't-bare', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, progress: { at: now - 6 * min, holder: 'you', inFlight: '', next: '', needsYou: [] } } as never)
   registry.set('old-need-1', { sessionId: 'old-need-1', tmuxName: 'old-need', threadId: 't-old-need', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, progress: { at: now - 25 * min, holder: 'you', inFlight: '', next: 'before you left', needsYou: ['before you left'] } } as never)
-  registry.set('need-1', { sessionId: 'need-1', tmuxName: 'need', threadId: 't-need', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, progress: { at: now - 8 * min, holder: 'you', inFlight: '', next: 'fallback', needsYou: ['Approve deploy'] } } as never)
+  registry.set('need-1', { sessionId: 'need-1', tmuxName: 'need', threadId: 't-need', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, attentionAt: now - 6 * min, progress: { at: now - 8 * min, holder: 'you', inFlight: '', next: 'fallback', needsYou: ['Approve deploy'] } } as never)
   registry.set('ov-stale-1', { sessionId: 'ov-stale-1', tmuxName: 'ov-stale', threadId: 't-ov-stale', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, progress: { at: now - 8 * min, holder: 'me', inFlight: '', next: '', needsYou: ['stale line'], overview: { at: now - 7 * min, items: [{ key: 'k', move: 'working', holder: 'me', seen: now - 7 * min }] } } } as never)
   registry.set('ov-need-1', { sessionId: 'ov-need-1', tmuxName: 'ov-need', threadId: 't-ov-need', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, progress: { at: now - 6 * min, holder: 'me', inFlight: '', next: '', needsYou: [], overview: { at: now - 6 * min, items: [{ key: 'k', move: 'Approve PR', holder: 'you', seen: now - 6 * min }] } } } as never)
   registry.set('coord-1', { sessionId: 'coord-1', tmuxName: 'coord', threadId: 't-coord', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, progress: { at: now - 24 * min, holder: 'me', inFlight: '', next: '', needsYou: ['old ask'], overview: { at: now - 25 * min, items: [{ key: 'lava', move: 'waiting', builder: 'lava', seen: now - 25 * min }, { key: 'deadkid', move: 'waiting', builder: 'deadkid', seen: now - 25 * min }] } } } as never)
@@ -137,20 +130,29 @@ test('since drops starts and internal updates, and keeps needs/replies/overview-
   seedRoot('deadkid-1', now, { tmuxName: 'deadkid', parentId: 'coord-1', deadAt: now - 7 * min, progress: { at: now - 8 * min, holder: 'you', inFlight: '', next: 'stale dead child ask', needsYou: [] } })
   seedHistory('t-deadkid-1', now, [{ sessionId: 'deadkid-1', tmuxName: 'deadkid', endedAt: now - 7 * min, endedAs: 'died from crash', parentId: 'coord-1' }])
   registry.set('already-done-1', { sessionId: 'already-done-1', tmuxName: 'already-done', threadId: 't-already-done', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, progress: { at: now - 7 * min, holder: 'me', phase: ['complete'], inFlight: 'tweaked', next: 'internal', needsYou: [] } } as never)
-  registry.set('replied-1', { sessionId: 'replied-1', tmuxName: 'replied', threadId: 't-replied', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 9 * min } as never)
-  registry.set('answered-reply-1', { sessionId: 'answered-reply-1', tmuxName: 'answered-reply', threadId: 't-answered-reply', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 9 * min, lastOperatorMessageAt: now - 8 * min } as never)
+  registry.set('replied-1', { sessionId: 'replied-1', tmuxName: 'replied', threadId: 't-replied', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 9 * min, lastReplyGist: 'Shipped fix' } as never)
+  registry.set('replied-bare-1', { sessionId: 'replied-bare-1', tmuxName: 'replied-bare', threadId: 't-replied-bare', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 9 * min } as never)
+  registry.set('silent-1', { sessionId: 'silent-1', tmuxName: 'silent', threadId: 't-silent', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 25 * min, attentionAt: now - 6 * min - 200 } as never)
+  registry.set('silent-old-ov-1', { sessionId: 'silent-old-ov-1', tmuxName: 'silent-old-ov', threadId: 't-silent-old-ov', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastOperatorMessageAt: now - 24 * min, attentionAt: now - 6 * min - 100, progress: { at: now - 25 * min, holder: 'me', inFlight: '', next: '', needsYou: [], overview: { at: now - 25 * min, items: [{ key: 'k', move: 'Old overview ask', holder: 'you', seen: now - 25 * min }] } } } as never)
+  registry.set('silent-answered-1', { sessionId: 'silent-answered-1', tmuxName: 'silent-answered', threadId: 't-silent-answered', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 9 * min, attentionAt: now - 9 * min, lastOperatorMessageAt: now - 9 * min } as never)
+  registry.set('inv-need-1', { sessionId: 'inv-need-1', tmuxName: 'inv-need', threadId: 't-inv-need', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, progress: { at: now - 7 * min, holder: 'you', inFlight: '', next: '   \u200b   ', needsYou: ['\u200b'] } } as never)
+  registry.set('answered-reply-1', { sessionId: 'answered-reply-1', tmuxName: 'answered-reply', threadId: 't-answered-reply', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 9 * min, lastReplyGist: 'Old answer', lastOperatorMessageAt: now - 8 * min } as never)
   registry.set('card-1', { sessionId: 'card-1', tmuxName: 'card', threadId: 't-card', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive } as never)
   _setHydraConfigForTesting({ ...EMPTY_CONFIG, decisions: { enabled: true } })
   appendLog(STATE_DIR, { event: 'asked', id: 'c1', thread: 't-card', messageId: 'm1', session: 'card', question: 'Ship v2?', options: ['Yes', 'No'], pick: 'a', at: new Date(now - 7 * min - 500).toISOString(), expiresAt: new Date(now + 60 * min).toISOString() })
-  const ids = ['churn-1', 'bare-1', 'old-need-1', 'need-1', 'ov-stale-1', 'ov-need-1', 'coord-1', 'lava-kid-1', 'deadkid-1', 'already-done-1', 'replied-1', 'answered-reply-1', 'card-1']
+  const ids = ['churn-1', 'bare-1', 'old-need-1', 'need-1', 'ov-stale-1', 'ov-need-1', 'coord-1', 'lava-kid-1', 'deadkid-1', 'already-done-1', 'replied-1', 'replied-bare-1', 'silent-1', 'silent-old-ov-1', 'silent-answered-1', 'inv-need-1', 'answered-reply-1', 'card-1']
   try {
-    expect(changesSince(now - 20 * min, now - 5 * min, {}).changes.map(c => [c.name, c.text])).toEqual([
+    const got = changesSince(now - 20 * min, now - 5 * min, {}).changes
+    expect(got.map(c => [c.name, c.text])).toEqual([
       ['ov-need', 'Needs you: Approve PR'],
+      ['silent-old-ov', 'Needs you'],
+      ['silent', 'Needs you'],
       ['coord', 'Needs you: Approve PR from child'],
       ['card', 'Needs you: Ship v2?'],
       ['need', 'Needs you: Approve deploy'],
-      ['replied', 'replied'],
+      ['replied', 'Shipped fix'],
     ])
+    expect(got.find(c => c.name === 'silent')!.at).toBe(now - 6 * min - 200)
   } finally {
     _setHydraConfigForTesting(undefined)
     rmSync(join(STATE_DIR, DECISIONS_LOG), { force: true })
@@ -159,8 +161,8 @@ test('since drops starts and internal updates, and keeps needs/replies/overview-
   }
 })
 
-// Guards: child builders (live, dead, or stale log thread), thread guests, and unrecorded sessions cluttering "Since you left"; dead root keeps crashed over pre-crash ask; disowned/ended/restarted roots show.
-test('since excludes child builders, thread guests, and unrecorded sessions, and keeps root endings', () => {
+// Guards: child builders, thread guests, unrecorded sessions, and normal ended/restarted/handed-off/finished roots cluttering "Since you left"; crashed roots keep description over pre-crash ask.
+test('since excludes child builders, guests, unrecorded, and normal endings; keeps crashed roots with description', () => {
   const dir = join(STATE_DIR, 'progress')
   mkdirSync(dir, { recursive: true })
   const now = Date.now(), min = 60_000
@@ -178,39 +180,47 @@ test('since excludes child builders, thread guests, and unrecorded sessions, and
   registry.set('child-live-1', { sessionId: 'child-live-1', tmuxName: 'child-live', threadId: 't-child-live', sessionType: 'thread_owner', parentId: 'root-1', createdAt: now - 30 * min, adapter: alive, progress: { at: now - min, holder: 'you', inFlight: '', next: 'internal', needsYou: ['ask parent'] } } as never)
   registry.set('legacy-child-1', { sessionId: 'legacy-child-1', tmuxName: 'legacy-child', threadId: 't-legacy-child', sessionType: 'thread_owner', createdAt: now - 30 * min, adapter: alive, progress: { at: now - min, holder: 'you', inFlight: '', next: 'legacy ask', needsYou: [] } } as never)
   registry.set('dead-root-1', { sessionId: 'dead-root-1', tmuxName: 'dead-root', threadId: 't-dead-root', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, deadAt: now - 5 * min, adapter: alive, progress: { at: now - 6 * min, holder: 'you', inFlight: '', next: 'pre-crash ask', needsYou: [] } } as never)
-  registry.set('disowned-1', { sessionId: 'disowned-1', tmuxName: 'disowned', threadId: 't-disowned', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 4 * min } as never)
+  registry.set('disowned-1', { sessionId: 'disowned-1', tmuxName: 'disowned', threadId: 't-disowned', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 4 * min, lastReplyGist: 'Disowned update' } as never)
   threadRegistry.threads.set('t-disowned', { threadId: 't-disowned', topic: 'disowned', respawnCount: 0, createdAt: now - 30 * min, lastActive: now - 4 * min, totalMessages: 0, sessionHistory: [{ sessionId: 'disowned-1', tmuxName: 'disowned', originType: 'spawn', startedAt: now - 30 * min, messageCount: 0, engine: 'claude', parentId: null, formerSpawnerThreadId: 't-root' }] })
   threadRegistry.threads.set('t-legacy-child', { threadId: 't-legacy-child', topic: 'legacy', respawnCount: 0, createdAt: now - 30 * min, lastActive: now - min, totalMessages: 0, sessionHistory: [{ sessionId: 'legacy-child-1', tmuxName: 'legacy-child', originType: 'spawn', startedAt: now - 30 * min, messageCount: 0, engine: 'claude', spawnerThreadId: 't-dead-parent' }] })
   threadRegistry.threads.set('t-lava', { threadId: 't-lava', topic: 'child', respawnCount: 0, createdAt: now - 30 * min, lastActive: now - min, totalMessages: 0, sessionHistory: [{ sessionId: 'lava-1', tmuxName: 'lava', originType: 'spawn', startedAt: now - 30 * min, endedAt: now - min, endedAs: 'died from crash', messageCount: 0, engine: 'claude', parentId: 'root-1' }] })
   threadRegistry.threads.set('t-tower', { threadId: 't-tower', topic: 'child', respawnCount: 0, createdAt: now - 30 * min, lastActive: now - min, totalMessages: 0, sessionHistory: [{ sessionId: 'tower-1', tmuxName: 'tower', originType: 'spawn', startedAt: now - 30 * min, endedAt: now - min, messageCount: 0, engine: 'claude', spawnerThreadId: 't-root' }] })
-  threadRegistry.threads.set('t-dead-root', { threadId: 't-dead-root', topic: 'root', respawnCount: 0, createdAt: now - 30 * min, lastActive: now - 5 * min, totalMessages: 0, sessionHistory: [{ sessionId: 'dead-root-1', tmuxName: 'dead-root', originType: 'spawn', startedAt: now - 30 * min, endedAt: now - 5 * min, endedAs: 'died from crash', messageCount: 0, engine: 'claude', parentId: null }] })
+  const longDesc = 'Fix flaky login '.repeat(12).trim()
+  const expectedCrash = `crashed: ${longDesc}`.slice(0, 160)
+  threadRegistry.threads.set('t-dead-root', { threadId: 't-dead-root', topic: 'root', description: longDesc, respawnCount: 0, createdAt: now - 30 * min, lastActive: now - 2 * min, totalMessages: 0, sessionHistory: [{ sessionId: 'dead-root-1', tmuxName: 'dead-root', originType: 'spawn', startedAt: now - 30 * min, endedAt: now - 5 * min, endedAs: 'died from crash', messageCount: 0, engine: 'claude', parentId: null }] })
+  threadRegistry.threads.set('t-dead-blank', { threadId: 't-dead-blank', topic: 'root', description: '  \u200b  ', respawnCount: 0, createdAt: now - 30 * min, lastActive: now - 5 * min - 1000, totalMessages: 0, sessionHistory: [{ sessionId: 'dead-blank-1', tmuxName: 'dead-blank', originType: 'spawn', startedAt: now - 30 * min, endedAt: now - 5 * min - 1000, endedAs: 'died from crash', messageCount: 0, engine: 'claude', parentId: null }] })
+  threadRegistry.threads.set('t-recovered-crash', { threadId: 't-recovered-crash', topic: 'root', description: 'Task B', respawnCount: 0, createdAt: now - 30 * min, lastActive: now - 5 * min, totalMessages: 0, sessionHistory: [{ sessionId: 'rc1', tmuxName: 'rec-crash', originType: 'spawn', startedAt: now - 30 * min, endedAt: now - 6 * min, endedAs: 'died from crash', messageCount: 0, engine: 'claude', parentId: null }, { sessionId: 'rc2', tmuxName: 'rec-crash', originType: 'resurrect', startedAt: now - 5 * min, messageCount: 0, engine: 'claude', parentId: null }] })
+  threadRegistry.threads.set('t-seen-crash', { threadId: 't-seen-crash', topic: 'root', description: 'Seen task', respawnCount: 0, createdAt: now - 30 * min, lastActive: now - 6 * min, totalMessages: 0, sessionHistory: [{ sessionId: 'sc1', tmuxName: 'seen-crash', originType: 'spawn', startedAt: now - 30 * min, endedAt: now - 6 * min, endedAs: 'died from crash', endSeen: true, messageCount: 0, engine: 'claude', parentId: null }] })
   threadRegistry.threads.set('t-restarted', { threadId: 't-restarted', topic: 'root', respawnCount: 0, createdAt: now - 30 * min, lastActive: now - 6 * min, totalMessages: 0, sessionHistory: [{ sessionId: 'r1', tmuxName: 'restarted', originType: 'spawn', startedAt: now - 30 * min, endedAt: now - 6 * min, endedAs: 'killed by hydra', messageCount: 0, engine: 'claude', parentId: null }, { sessionId: 'r2', tmuxName: 'restarted', originType: 'resurrect', startedAt: now - 5 * min - 30_000, messageCount: 0, engine: 'claude', parentId: null }] })
   threadRegistry.threads.set('t-ended', { threadId: 't-ended', topic: 'root', respawnCount: 0, createdAt: now - 30 * min, lastActive: now - 7 * min, totalMessages: 0, sessionHistory: [{ sessionId: 'e1', tmuxName: 'ended-root', originType: 'spawn', startedAt: now - 30 * min, endedAt: now - 7 * min, messageCount: 0, engine: 'claude', parentId: null }] })
+  threadRegistry.threads.set('t-finished', { threadId: 't-finished', topic: 'cron', respawnCount: 0, createdAt: now - 30 * min, lastActive: now - 8 * min, totalMessages: 0, sessionHistory: [{ sessionId: 'f1', tmuxName: 'cron-rev', originType: 'spawn', startedAt: now - 30 * min, endedAt: now - 8 * min, endedAs: 'finished', messageCount: 0, engine: 'claude', parentId: null }] })
+  threadRegistry.threads.set('t-handoff', { threadId: 't-handoff', topic: 'root', respawnCount: 0, createdAt: now - 30 * min, lastActive: now - 9 * min, totalMessages: 0, sessionHistory: [{ sessionId: 'h1', tmuxName: 'handed-root', originType: 'spawn', startedAt: now - 30 * min, endedAt: now - 9 * min, endedAs: 'handed off', messageCount: 0, engine: 'claude', parentId: null }] })
   try {
-    expect(changesSince(now - 20 * min, now, {}).changes.map(c => [c.name, c.text])).toEqual([
+    const got = changesSince(now - 20 * min, now, {}).changes
+    expect(got.map(c => [c.name, c.text])).toEqual([
       ['root', 'Needs you: Ship it?'],
-      ['dead-root', 'crashed'],
-      ['restarted', 'restarted'],
-      ['ended-root', 'ended'],
-      ['disowned', 'replied'],
+      ['dead-root', expectedCrash],
+      ['dead-blank', 'crashed'],
+      ['disowned', 'Disowned update'],
     ])
+    expect(got.find(c => c.name === 'dead-root')!.at).toBe(now - 5 * min)
   } finally {
     rmSync(dir, { recursive: true, force: true })
     for (const id of ['root-1', 'guest-1', 'child-live-1', 'legacy-child-1', 'dead-root-1', 'disowned-1']) registry.delete(id)
-    for (const tid of ['t-disowned', 't-legacy-child', 't-lava', 't-tower', 't-dead-root', 't-restarted', 't-ended']) threadRegistry.threads.delete(tid)
+    for (const tid of ['t-disowned', 't-legacy-child', 't-lava', 't-tower', 't-dead-root', 't-dead-blank', 't-recovered-crash', 't-seen-crash', 't-restarted', 't-ended', 't-finished', 't-handoff']) threadRegistry.threads.delete(tid)
   }
 })
 
 // Guards: chats already read at or after the change re-appearing (including lastReplyAt slightly after entry cursor, corrupt marked: NaN, or an unchanged ask whose progress.at bumped), or an already-read ask hiding a newer unread outcome.
 test('since omits chats already read at or after the change, keeps unread outcomes, and uses needsSeen', () => {
   const now = Date.now(), min = 60_000
-  registry.set('read-1', { sessionId: 'read-1', tmuxName: 'sage', threadId: 't-read', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 10 * min } as never)
-  registry.set('marked-1', { sessionId: 'marked-1', tmuxName: 'marked', threadId: 't-marked', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 10 * min + 500 } as never)
-  registry.set('nan-1', { sessionId: 'nan-1', tmuxName: 'nan', threadId: 't-nan', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 10 * min } as never)
-  registry.set('exact-1', { sessionId: 'exact-1', tmuxName: 'exact', threadId: 't-exact', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 10 * min } as never)
+  registry.set('read-1', { sessionId: 'read-1', tmuxName: 'sage', threadId: 't-read', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 10 * min, lastReplyGist: 'Read reply' } as never)
+  registry.set('marked-1', { sessionId: 'marked-1', tmuxName: 'marked', threadId: 't-marked', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 10 * min + 500, lastReplyGist: 'Marked reply' } as never)
+  registry.set('nan-1', { sessionId: 'nan-1', tmuxName: 'nan', threadId: 't-nan', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 10 * min, lastReplyGist: 'Nan reply' } as never)
+  registry.set('exact-1', { sessionId: 'exact-1', tmuxName: 'exact', threadId: 't-exact', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 10 * min, lastReplyGist: 'Exact reply' } as never)
   registry.set('seen-ask-1', { sessionId: 'seen-ask-1', tmuxName: 'seen-ask', threadId: 't-seen-ask', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, progress: { at: now - 2 * min, holder: 'you', inFlight: 'still waiting', next: 'Old ask', needsYou: [], needsSeen: { 'old ask': now - 10 * min } } } as never)
-  registry.set('coupled-1', { sessionId: 'coupled-1', tmuxName: 'coupled', threadId: 't-coupled', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 5 * min, progress: { at: now - 10 * min, holder: 'you', inFlight: '', next: 'Old ask', needsYou: [] } } as never)
-  registry.set('unread-1', { sessionId: 'unread-1', tmuxName: 'unread', threadId: 't-unread', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 5 * min, progress: { at: now - 2 * min, holder: 'me', inFlight: 'still going', next: 'internal', needsYou: [] } } as never)
+  registry.set('coupled-1', { sessionId: 'coupled-1', tmuxName: 'coupled', threadId: 't-coupled', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 5 * min, lastReplyGist: 'Coupled reply', progress: { at: now - 10 * min, holder: 'you', inFlight: '', next: 'Old ask', needsYou: [] } } as never)
+  registry.set('unread-1', { sessionId: 'unread-1', tmuxName: 'unread', threadId: 't-unread', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 5 * min, lastReplyGist: 'Unread reply', progress: { at: now - 2 * min, holder: 'me', inFlight: 'still going', next: 'internal', needsYou: [] } } as never)
   const seen = {
     't-read': mark(now - 4 * min),
     't-marked': mark(now - 10 * min, now - 9 * min),
@@ -222,11 +232,11 @@ test('since omits chats already read at or after the change, keeps unread outcom
   }
   try {
     expect(changesSince(now - 20 * min, now, seen).changes.map(c => [c.name, c.text])).toEqual([
-      ['coupled', 'replied'],
-      ['unread', 'replied'],
+      ['coupled', 'Coupled reply'],
+      ['unread', 'Unread reply'],
     ])
     // Internal churn at -2m must not push unread's change past a read mark at -4m.
-    expect(changesSince(now - 20 * min, now, { ...seen, 't-unread': mark(now - 4 * min) }).changes.map(c => [c.name, c.text])).toEqual([['coupled', 'replied']])
+    expect(changesSince(now - 20 * min, now, { ...seen, 't-unread': mark(now - 4 * min) }).changes.map(c => [c.name, c.text])).toEqual([['coupled', 'Coupled reply']])
   } finally { for (const id of ['read-1', 'marked-1', 'nan-1', 'exact-1', 'seen-ask-1', 'coupled-1', 'unread-1']) registry.delete(id) }
 })
 
@@ -234,7 +244,7 @@ test('since omits chats already read at or after the change, keeps unread outcom
 test('since caps changes at 12 and counts the rest in more', () => {
   const now = Date.now(), min = 60_000
   const ids = Array.from({ length: 14 }, (_, i) => `cap-${i}`)
-  for (let i = 0; i < ids.length; i++) registry.set(ids[i]!, { sessionId: ids[i], tmuxName: ids[i], threadId: `t-${ids[i]}`, sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - (i + 1) * min } as never)
+  for (let i = 0; i < ids.length; i++) registry.set(ids[i]!, { sessionId: ids[i], tmuxName: ids[i], threadId: `t-${ids[i]}`, sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - (i + 1) * min, lastReplyGist: `Reply ${i}` } as never)
   try {
     const res = changesSince(now - 20 * min, now, {})
     expect(res.changes.length).toBe(12)
@@ -254,20 +264,20 @@ test('since does not report Needs you for an already-answered live session', () 
   } finally { rmSync(dir, { recursive: true, force: true }); registry.delete('sage-1') }
 })
 
-// Guards: unread reply dropping its gist, splitting emoji gists at UTF-16 code units, or failing to fall back to bare "replied" when absent.
-test('since shows lastReplyGist when present and falls back to replied when absent', () => {
+// Guards: unread reply dropping its gist, splitting emoji gists at UTF-16 code units, or emitting bare "replied"/blank bullets when gist is absent or invisible.
+test('since shows lastReplyGist when present and omits replies without a real gist', () => {
   const now = Date.now(), min = 60_000
   const emoji = '🎉'.repeat(120)
   seedRoot('gist-1', now, { tmuxName: 'gist', lastReplyAt: now - 2 * min, lastReplyGist: 'PR #1452 merged' })
   seedRoot('emoji-1', now, { tmuxName: 'emoji', lastReplyAt: now - 2 * min - 1000, lastReplyGist: emoji })
   seedRoot('nogist-1', now, { tmuxName: 'nogist', lastReplyAt: now - 3 * min })
+  seedRoot('blankgist-1', now, { tmuxName: 'blankgist', lastReplyAt: now - 3 * min - 1000, lastReplyGist: '   \u200b  ' })
   try {
     expect(changesSince(now - 10 * min, now, {}).changes.map(c => [c.name, c.text])).toEqual([
       ['gist', 'PR #1452 merged'],
       ['emoji', emoji],
-      ['nogist', 'replied'],
     ])
-  } finally { for (const id of ['gist-1', 'emoji-1', 'nogist-1']) registry.delete(id) }
+  } finally { for (const id of ['gist-1', 'emoji-1', 'nogist-1', 'blankgist-1']) registry.delete(id) }
 })
 
 // Guards: a newer casual reply burying Needs you, crashed/ended, or merged PRs; non-canonical PR URL dupes; one read thread hiding an unread watcher; restart wiping merged PRs; or retention/cap drifting.

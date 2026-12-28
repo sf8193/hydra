@@ -66,7 +66,7 @@ function setup(appName: string, userToken: boolean, extra = '', lists: { dms: { 
   listener = new SlackListener({
     watcher, hydra: () => h, app: appName, apps: shared,
     tokens: () => ({ app: 'xapp-S', bot: 'xoxb-S', ...(userToken && { user: 'xoxp-S' }) }),
-    now: () => now, log: l => logs.push(l), alert: () => {},
+    now: () => now, log: l => logs.push(l), alert: async () => true,
     resumes: createResumeDetector({ now: () => now, lastSleep: async () => null, log: () => {} }),
     fetch: async () => ({ ok: true }), membershipWaitMs: 20,
     createApp: () => ({
