@@ -173,7 +173,8 @@ export type QuietRequest = { thread: string } & ({ kind: 'later'; asks: string[]
  * GET /api/here, and the stream: the app is on screen. `?behind`, on these and the board: it shows another hydra, so alerts from this one are still wanted.
  */
 export type PageEvent =
-  | { type: 'board' }
+  /** `data`: the board itself, without `page`. Absent (an older hydra, or a read that failed): ask for it. */
+  | { type: 'board'; data?: BoardResponse }
   /** What is read or unsent changed: read it again (/api/reader). */
   | { type: 'reader' }
   /** Read this chat again: it has text that only its log holds. */

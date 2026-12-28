@@ -25,8 +25,8 @@ const REREAD_MS = 15_000
 
 /** How often a time that has come is looked for. */
 const RECHECK_MS = 15_000
-/** A chat read unanswered this long is given up: hydra's word that the chat has more waits behind it (rereadChat). */
-const CHAT_LATE_MS = 60_000
+/** A read unanswered this long is given up: hydra's word that there is more waits behind it (rereadChat, pushedBoard). */
+const READ_LATE_MS = 60_000
 /** Chats are written to storage once they have been still this long: each write serializes all that is kept. */
 const SAVE_CHATS_MS = 400
 /** A chat read this lately, with nothing heard of it since, is not read ahead again. */
@@ -120,26 +120,46 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
   const changed = (id: string) => { changes.current[id] = (changes.current[id] ?? 0) + 1 }
   /** Chats whose newest read is still unanswered, and the chats hydra said to read again meanwhile. */
   const reading = useRef(new Set<string>()), again = useRef(new Set<string>())
+  const applyBoard = (res: BoardResponse) => {
+    setData(res)
+    setFresh(true)
+    const at = nowMs()
+    setReadAt(at)
+    if (!revoked.current) saveBoard(hydra, res, at)
+    setFailed(false)
+    heard({ board: boardOf(res) })
+  }
+  /** Whether the newest board read is unanswered, and whether hydra pushed a board meanwhile. An older read, hung, holds nothing back. */
+  const boardAsked = useRef(false), boardAgain = useRef(false)
   const loadBoard = () => {
     const read = ++boardReads.current
-    void call<BoardResponse>(markBehind('/api/board')).then(
+    boardAsked.current = true
+    boardAgain.current = false
+    // Given up in the end: a read that never answers would hold back every pushed board.
+    void call<BoardResponse>(markBehind('/api/board'), undefined, AbortSignal.timeout(READ_LATE_MS)).then(
       res => {
         if (boardReads.current !== read) return
         if (hydra.home) void loadNewer(res.page)
-        setData(res)
         setOps(all => all.some(o => o.taken) ? all.filter(o => !o.taken) : all)
-        setFresh(true)
-        const at = nowMs()
-        setReadAt(at)
-        if (!revoked.current) saveBoard(hydra, res, at)
-        setFailed(false)
-        heard({ board: boardOf(res) })
+        applyBoard(res)
       },
       err => {
         if (boardReads.current !== read) return
         noteOff(err)
         setFailed(true)
       })
+      .finally(() => {
+        if (boardReads.current !== read) return
+        boardAsked.current = false
+        if (boardAgain.current && !revoked.current) loadBoard()
+      })
+  }
+  /** A pushed board may be older than what a read under way will answer, so that read is waited for and one more follows. It settles
+   * no optimistic change: only the read asked after hydra took one does. */
+  const pushedBoard = (res: BoardResponse | undefined) => {
+    if (!res) loadBoard()
+    else if (boardAsked.current) boardAgain.current = true
+    else applyBoard(res)
   }
   /** One change at a time, so hydra takes them in the order they were pressed. */
   const sending = useRef<Promise<unknown>>(Promise.resolve())
@@ -175,7 +195,7 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     const held = answered.current[id], cursor = held?.chat.cursor, stamp = `${changes.current['']} ${changes.current[id]}`
     // Parameters, not request headers, which would cost a preflight on another computer's hydra; one on an older build ignores them.
     const query = cursor ? `?${new URLSearchParams({ ...cursor, ...(held.stamp !== stamp && { rev: '' }) })}` : ''
-    requestIfChanged<ChatResponse | ChatDelta>(hydra.url(chatPath(id, query)), AbortSignal.timeout(CHAT_LATE_MS)).then(
+    requestIfChanged<ChatResponse | ChatDelta>(hydra.url(chatPath(id, query)), AbortSignal.timeout(READ_LATE_MS)).then(
       got => {
         if (chatReads.current[id] !== read) return
         // Nothing holds what came while a read ahead was out, so one the chat has moved past is dropped.
@@ -271,7 +291,7 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
       source.onmessage = ({ data }) => {
         const event = JSON.parse(data) as PageEvent
         if ('thread' in event) delete fetchedAt.current[event.thread]
-        if (event.type === 'board') return loadBoard()
+        if (event.type === 'board') return pushedBoard(event.data)
         if (event.type === 'reader') return reader.read()
         // A chat not on screen is read again when it is opened.
         if (event.type === 'reread') return void (event.thread === open.current && rereadChat(event.thread))

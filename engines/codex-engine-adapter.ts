@@ -30,7 +30,6 @@ import { decisionsEnabled } from '../infra/hydra-config.js'
 import { codexTurnOutcome, defaultTurnSources, isCodexWorking } from './codex-observation.js'
 import type { CodexPiggyback } from '../sessions/codex-piggyback.js'
 import { codexReconnecting } from './codex-reconnecting.js'
-import { bytesOf } from '../infra/usage.js'
 import { readCodexChat } from './codex-chat.js'
 import { escape, markForCodex } from './codex-mark.js'
 import { codexLastTurn, findRollout } from './codex-rollout.js'
@@ -111,7 +110,7 @@ export class CodexEngineAdapter implements EngineAdapter {
   }
 
   chat(record: Parameters<NonNullable<EngineAdapter['chat']>>[0], chatId: string) {
-    const path = record.codexThreadId && findRollout(codexHomeDirFn(record.codexHomeName ?? record.tmuxName), record.codexThreadId)
+    const path = this.logPath(record)
     return path ? readCodexChat(path, chatId) : null
   }
 
@@ -119,8 +118,8 @@ export class CodexEngineAdapter implements EngineAdapter {
     return this.chat(record, chatId)?.closing ?? null
   }
 
-  logBytes(record: Pick<SessionInfo, 'codexThreadId' | 'codexHomeName' | 'tmuxName'>): number | undefined {
-    return bytesOf(record.codexThreadId && findRollout(codexHomeDirFn(record.codexHomeName ?? record.tmuxName), record.codexThreadId) || undefined)
+  logPath(record: Pick<SessionInfo, 'codexThreadId' | 'codexHomeName' | 'tmuxName'>): string | undefined {
+    return record.codexThreadId ? findRollout(codexHomeDirFn(record.codexHomeName ?? record.tmuxName), record.codexThreadId) : undefined
   }
 
   conversationNow(info: Pick<SessionInfo, 'tmuxName'>): string | undefined {

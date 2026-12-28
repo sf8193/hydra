@@ -5,6 +5,7 @@ import { hasOwnPlan, planCount } from '../shared/plan.js'
 import { getActiveProtocolBadge } from '../sessions/anchor-state.js'
 import { conversationsOf, visitorsOf } from '../infra/conversations.js'
 import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
+import { bytesOf } from '../infra/usage.js'
 import { occupied } from '../sessions/occupancy.js'
 import { heldFor } from '../sessions/relaunch-hold.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -99,13 +100,21 @@ const running = () => [
   ...[...registry.values()].map(s => ({ key: s.sessionId, engine: s.engine, tmuxName: s.tmuxName, thread: routeThreadId(s) ?? s.threadId, claudeSessionId: s.claudeSessionId, codexThreadId: s.codexThreadId, codexHomeName: s.codexHomeName })),
 ]
 
+export interface LogTarget { key: string; thread: string; path: string }
+
+/** The log of each running session that has one on this computer, with the chat it talks in. */
+export const logTargets = (): LogTarget[] => running().flatMap(({ key, engine, thread, ...record }) => {
+  const path = resolveEngine(engine).logPath?.({ sessionId: key, ...record })
+  return path ? [{ key, thread, path }] : []
+})
+
 /**
  * The chats whose session's log has grown since the last call with this `seen`, so a page reads again and shows the step it is on. Every
  * growth is told: holding one back shows a step late. The first sight of a session only notes the size.
  */
-export function grownLogs(seen: Map<string, number>): string[] {
-  return running().flatMap(({ key, engine, thread, ...record }) => {
-    const bytes = resolveEngine(engine).logBytes?.({ sessionId: key, ...record })
+export function grownLogs(seen: Map<string, number>, targets = logTargets()): string[] {
+  return targets.flatMap(({ key, thread, path }) => {
+    const bytes = bytesOf(path)
     const before = seen.get(key)
     if (bytes === undefined) return []
     seen.set(key, bytes)
