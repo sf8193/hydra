@@ -100,9 +100,14 @@ test('Slack closing a connection is told before the connection closes', async ()
 
 test('a client that was not stopped still reconnects by itself', async () => {
   const { s, client } = fakeSlack()
-  await client('old').start()
+  const c = client('old')
+  await c.start()
+  // Waits for the client, not the server's second socket: stopped before the hello, the SDK's own reconnect rejects with nobody to catch it.
+  const again = Promise.withResolvers<void>()
+  c.on('connected', () => again.resolve())
   s.socks[0].close()
-  await until(() => s.opened.length === 2)
+  await again.promise
+  expect(s.opened).toEqual(['old', 'old'])
   expect(s.socks).toHaveLength(1)
 })
 

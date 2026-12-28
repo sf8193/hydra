@@ -70,7 +70,7 @@ function setup(toml: string, over: { members?: Record<string, string[]>; probeEr
     const f: Fake = { handler: () => {}, stopped: false, calls: [], history: [], threads: {}, members: new Set(over.members?.[id] ?? []), probes: [], ...(over.probeError?.[id] && { probeError: over.probeError[id] }), ...(over.scopes?.[id] && { scopes: over.scopes[id] }), ...(over.historyError?.[id] && { historyError: over.historyError[id] }) }
     fakes[id] = f
     const l = new SlackListener({
-      app: id, apps: shared, watcher, hydra: () => h, now: () => now, resumes, log: x => logs.push(x), alert: t => alerts.push(t),
+      app: id, apps: shared, watcher, hydra: () => h, now: () => now, resumes, log: x => logs.push(x), alert: async t => { alerts.push(t); return true },
       fetch: async () => ({ ok: true }), ...(over.membershipWaitMs !== undefined && { membershipWaitMs: over.membershipWaitMs }), firstRetryBaseMs: over.firstRetryBaseMs ?? 3_600_000,
       tokens: () => ({ app: `xapp-${id}`, bot: `xoxb-${id}` }),
       createApp: () => {

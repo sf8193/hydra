@@ -1,7 +1,7 @@
 %%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryBorderColor":"#6b7280","primaryTextColor":"#1f2937","lineColor":"#374151","clusterBkg":"#ffffff","clusterBorder":"#d1d5db"},"flowchart":{"wrappingWidth":420,"useMaxWidth":false}}}%%
 %% When the Slack connector drops a message or a connection goes wrong, who is told, where, and how often?
-%% Drops: Notices.drop, connectors/slack/notices.ts:117; alertOnce, :136. Health: SlackListener.checkAlerts, connectors/slack/listener.ts:921.
-%% Where it posts: alert, connectors/slack/runtime.ts:132.
+%% Drops: Notices.drop, connectors/slack/notices.ts:117; alertOnce, :136. Health: SlackListener.checkAlerts, connectors/slack/listener.ts:890.
+%% Where it posts: alert, connectors/slack/runtime.ts:139. Remembered once posted: PostedOnce, connectors/slack/told-scopes.ts.
 flowchart TD
   drop(["a <b>Drop</b>"])
   g1{"1. this message<br/>dropped before?"}
@@ -16,17 +16,18 @@ flowchart TD
 
   health["an <b>App</b>'s connection trouble"]
   nh["checked every 60 s:<br/>down 5 min: once; back up: once<br/>no complete catch-up for 25 min: once"]
-  ne["as it happens:<br/>a catch-up read refused for good: once each<br/>live events missed: at most hourly<br/>scopes missing: once per set, across restarts<br/>names or membership unreadable: once<br/>tokens missing: once per reason<br/>an old slack-watch.json with no app: each load"]
+  ne["as it happens:<br/>a catch-up read refused for good: once each<br/>live events missed: at most hourly<br/>scopes missing: once per set, across restarts<br/>an extra connection: once until the count is 1<br/>names or membership unreadable: once<br/>tokens missing: once per reason<br/>an old slack-watch.json with no app: each load"]
 
-  alert["an <b>Alert</b>: the text,<br/>the specialist it concerns, the app"]
-  g4{"4. that specialist<br/>has a thread?"}
+  alert["an <b>Alert</b>: the text,<br/>the specialist or session thread it concerns, the app"]
+  g4{"4. the one it concerns<br/>has a thread?"}
   g5{"5. specialists that hear Slack<br/>through the app have threads?"}
-  g6{"6. main has a channel?"}
+  g6{"6. main's channel, or the default<br/>channel, is known?"}
   thread(["posted in that thread"])
   each(["posted in each of their threads"])
   mainch(["posted in main's channel"])
   stderr(["the daemon log"])
-  nfail["a post that fails is not retried"]
+  nsess["a session's own thread: the session is told too;<br/>if the post fails, main does not hear it"]
+  nfail["scopes missing and an extra connection count as said<br/>only once posted, so a later check says them again;<br/>every other alert counts as said when raised"]
 
   drop --> g1
   g1 -->|yes| nothing
@@ -42,12 +43,16 @@ flowchart TD
   health --> alert
   alert --> g4
   g4 -->|yes| thread
+  thread -.- nsess
+  thread -->|the post failed| g6
   g4 -->|"no, or none named"| g5
   g5 -->|yes| each
+  each -->|every post failed| g6
   g5 -->|no| g6
   g6 -->|yes| mainch
+  mainch -->|the post failed| stderr
   g6 -->|no| stderr
-  alert -.- nfail
+  stderr -.- nfail
 
   classDef gate fill:#fff7ed,stroke:#f97316,color:#1f2937
   classDef stop fill:#fef2f2,stroke:#ef4444,color:#1f2937
@@ -56,4 +61,4 @@ flowchart TD
   classDef note fill:#f9fafb,stroke:#d1d5db,color:#4b5563
   class g1,g2,g3,g4,g5,g6 gate
   class thread,each,mainch done
-  class n2,n3,nh,ne,nfail note
+  class n2,n3,nh,ne,nsess,nfail note
