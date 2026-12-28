@@ -42,9 +42,10 @@ const early = (ok: Promise<boolean>): Early => {
 /** What a stream that opens reads. One still unanswered covers it, unless it fails or another read takes its place.
  * ponytail: hydra may answer that read before it takes the stream, however long the answer then travels; a change between the two waits
  * for the next event or reread. A sequence number on both would close it. */
-const onOpen = (before: Early | undefined, read: () => Promise<boolean>) => {
-  if (!before || before.done) void read()
-  else void before.ok.then(ok => { if (!ok) void read() })
+const onOpen = (stream: EventSource, before: Early | undefined, read: () => unknown) => {
+  if (!before || before.done) read()
+  // A stream given up meanwhile reads nothing: the next one does its own.
+  else void before.ok.then(ok => { if (!ok && stream.readyState !== EventSource.CLOSED) read() })
 }
 
 /** `shown`: this hydra is the one on screen. `thread`: the chat on screen. `heard`: told all that hydra says. `sentIn`: see useOutbox. */
@@ -139,11 +140,15 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
         return false
       })
   }
+  /** One change at a time, so hydra takes them in the order they were pressed. */
+  const sending = useRef<Promise<unknown>>(Promise.resolve())
   /** Later, Mute and Done: the board shows the change at once, and takes it back if hydra does not. */
   const hush = (op: QuietRequest) => {
     const sent = { op }
     setOps(all => [...all, sent])
-    void call('/api/quiet', op).then(
+    const posted = sending.current.then(() => call('/api/quiet', op, AbortSignal.timeout(HERE_LATE_MS)))
+    sending.current = posted.catch(() => {})
+    void posted.then(
       // The read starts here, so it outranks every read that may have been answered before hydra took the change.
       () => {
         setOps(all => all.map(o => o === sent ? { op, taken: true as const } : o))
@@ -214,9 +219,9 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
         setLost(false); heard({ up: true }); reader.sync()
         const beside = woke && nowMs() - woke.at < WAKE_DEDUP_MS ? woke : undefined
         woke = undefined
-        onOpen(beside?.board, loadBoard)
+        onOpen(stream, beside?.board, loadBoard)
         const id = open.current
-        if (id) onOpen(beside?.chat?.id === id ? beside.chat.read : undefined, () => loadChat(id))
+        if (id) onOpen(stream, beside?.chat?.id === id ? beside.chat.read : undefined, () => { if (open.current === id) void loadChat(id) })
       }
       source.onerror = () => {
         woke = undefined
@@ -234,7 +239,7 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
         setChats(all => all[event.thread] ? { ...all, [event.thread]: apply(all[event.thread]!, event) } : all)
       }
     }
-    const disconnect = () => { clearTimeout(retry); source?.close() }
+    const disconnect = () => { woke = undefined; clearTimeout(retry); source?.close() }
     // A browser holds only a few connections to one address, so a hidden tab gives its stream up; showing it again reads anew.
     const turned = () => {
       disconnect()

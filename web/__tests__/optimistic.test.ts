@@ -25,6 +25,19 @@ test('Later, Mute and Unmute show on a board that had nothing put off, and leave
   expect(res).toEqual(was)
 })
 
+// Guards: Done missing a session under another, rewriting hydra's own state lines or a working status, or leaving the chat put off.
+test('Done reaches a session under another and leaves what hydra decides', () => {
+  const res = board([need('s1', 'ship it?')])
+  const [s1, s2] = res.board.sessions
+  s1!.status.state = 'working'
+  s1!.progress!.self!.state = true
+  res.board.sessions = [{ ...s2!, children: [s1!] }]
+  res.quiet = { later: { 'web-1': { 'ship it?': 10 } }, muted: {} }
+  const done = withOptimistic(res, [{ kind: 'done', thread: 'web-1' }], 1)
+  const child = done.board.sessions[0]!.children![0]!
+  expect([child.holds, child.status.state, child.progress!.self!.holder, done.quiet!.later]).toEqual([false, 'working', 'you', {}])
+})
+
 // Guards: Done leaving the row's dot lit, or clearing what hydra keeps (items, cards, states) or another chat's reminder.
 test('Done clears only that chat\'s plain reminders', () => {
   const done = withOptimistic(board([need('s1', 'ship it?'), need('s2', 'other?')]), [{ kind: 'done', thread: 'web-1' }], 1)

@@ -14,9 +14,9 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
     await fresh('#/s/web-pixel')
     await until(`!!${remind}`)
     await js(`(() => { const real = fetch; window.alert = m => { window.alerted = m }
-      window.boards = 0
+      window.boards = 0; window.posts = 0
       window.fetch = (u, o) => !String(u).includes('/api/quiet') ? real(u, o).then(r => { if (String(u).includes('/api/board')) boards++; return r })
-        : new Promise(done => { window.answer = ok => done(ok ? real(u, o) : new Response('{"error":"disk full"}', { status: 500 })) }) })()`)
+        : new Promise(done => { posts++; window.answer = ok => done(ok ? real(u, o) : new Response('{"error":"disk full"}', { status: 500 })) }) })()`)
     const later = async () => { await click('.remind .btn', 'Later'); await click('.remind .btn', 'In 2 hours') }
     await later()
     await until(`${remind}?.dataset.s === 'later'`)
@@ -24,13 +24,23 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
     await until(`boards > 0`)
     await frames(3)
     expect(await js(`${remind}.dataset.s`)).toBe('later')
+    // Pressed again before hydra answered: shown at once, sent after, so hydra takes them in that order.
+    await click('.remind .btn', 'Bring back')
+    await until(`${remind}?.dataset.s === 'you'`)
+    expect(await js(`posts`)).toBe(1)
     await js(`answer(false)`)
-    await until(`${remind}?.dataset.s === 'you' && window.alerted === 'Not saved: disk full'`)
+    await until(`posts === 2 && window.alerted === 'Not saved: disk full'`)
+    await js(`boards = 0; answer(true)`)
+    await until(`boards > 0 && ${remind}?.dataset.s === 'you'`)
     const title = await js(`document.title`)
     await click('.remind .btn', 'Done')
     await until(`!${remind} && document.title !== ${JSON.stringify(title)}`)
-    await js(`answer(true)`)
-    await until(`!${remind}`)
+    await js(`boards = 0; answer(true)`)
+    await until(`boards > 0 && !${remind}`)
+    // Taken, the change is hydra's to show: what is asked afterwards is not hidden by it.
+    await make('ask?id=pixel&text=And+the+traces')
+    await until(`!!${remind}`)
+    await make('answered?id=pixel')
   }, 20_000)
 
   // Guards: every event writing all kept chats; what came just before the page was put away being lost; a revoked device's chats written back.
@@ -38,15 +48,22 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
     await fresh('#/s/web-otter')
     await until(drawn(''))
     await until(kept('web-otter'))
-    await js(`(() => { window.writes = 0; const real = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'hydra.off.chats') writes++; real.call(this, k, v) } })()`)
-    for (const text of ['burst one', 'burst two', 'burst three']) await say(text)
-    await until(kept('burst three'))
-    expect(await js(`writes`)).toBeLessThan(3)
+    await say('still now')
+    await until(kept('still now'))
     const undo = await hurry({ 400: 600_000 })
     try {
       await cdp('Page.navigate', { url: 'about:blank' })
       await fresh('#/s/web-otter')
+      await until(drawn('still now'))
+      await js(`(() => { window.writes = 0; const real = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'hydra.off.chats') writes++; real.call(this, k, v) } })()`)
+      for (const text of ['burst one', 'burst two', 'burst three']) await say(text)
       await until(drawn('burst three'))
+      // Shown again is not put away.
+      await hide(false)
+      expect(await js(`writes`)).toBe(0)
+      await js(`dispatchEvent(new Event('pagehide'))`)
+      expect(await js(`writes`)).toBe(1)
+      await h.waitFor(() => h.fake.listeners() === 1, 'the stream taken again')
       for (const [text, away] of [['put away hidden', () => hide(true)], ['put away closing', () => js(`dispatchEvent(new Event('pagehide'))`)]] as const) {
         await say(text)
         await until(drawn(text))
@@ -121,6 +138,15 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
       await release(false)
       expect(await read()).toBe('board,chat')
       await release(true)
+      // Nor made again for a stream since given up.
+      await wake()
+      await open()
+      await read()
+      await hide(true)
+      await release(false)
+      expect(await read()).toBe('')
+      await hide(false)
+      await release(true)
       // One that answered before the stream opened may have missed what came between.
       await js(`window.hold = false`)
       await wake()
@@ -132,6 +158,13 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
       await wake()
       await read()
       await js(`streams.at(-1).onerror(); streams.at(-1).onopen()`)
+      expect(await read()).toBe('board,chat')
+      await release(true)
+      // A read unanswered for long is not waited on.
+      await wake()
+      await read()
+      await js(`{ const now = Date.now; Date.now = () => now() + 5000 }`)
+      await open()
       expect(await read()).toBe('board,chat')
       await release(true)
     } finally {
