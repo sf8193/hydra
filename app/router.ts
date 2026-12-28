@@ -220,7 +220,6 @@ export function bindRouter(): void {
   gateway.onThreadDelete(onThreadDeleted)
 
   gateway.onMessageDelete((messageId, threadId) => {
-    if (!threadId) return
     const sessionId = registry.getByThread(threadId)
     if (!sessionId) return
     const info = registry.get(sessionId)

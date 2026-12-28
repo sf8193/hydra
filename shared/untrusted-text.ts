@@ -24,7 +24,7 @@ export const clean = (s: string): string => Array.from(s).filter(ch => !hidden(c
 /** The longest sender text one message carries into a session, in characters. */
 export const UNTRUSTED_TEXT_MAX_CHARS = 1500
 
-export const oneLine = (s: string | undefined, max: number): string => s ? clean(s).replace(/\s+/g, ' ').trim().slice(0, max) : ''
+export const oneLine = (s: string | undefined, max: number): string => s ? Array.from(clean(s).replace(/\s+/g, ' ').trim()).slice(0, max).join('') : ''
 
 /** An attribute value: one clean line, quoted, so no value can end its attribute or its line. */
 // Quotes, backslashes, `=` and brackets go: a sender's own display name cannot spell out another attribute.

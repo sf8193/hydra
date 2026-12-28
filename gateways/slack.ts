@@ -139,7 +139,7 @@ export class SlackGateway implements ChatGateway {
   private _teamDomain: string | null = null
   private messageHandler: ((msg: InboundMessage) => Promise<void>) | null = null
   private threadDeleteHandler: ((threadId: string) => void) | null = null
-  private messageDeleteHandler: ((messageId: string, threadId: string | null) => void) | null = null
+  private messageDeleteHandler: ((messageId: string, threadId: string) => void) | null = null
   private buttonClickHandler: ((click: ButtonClick) => void) | null = null
   private reactionHandler: ((event: ReactionEvent) => Promise<void>) | null = null
   private recentSentIds = new Set<string>()
@@ -392,7 +392,7 @@ export class SlackGateway implements ChatGateway {
     this.threadDeleteHandler = handler
   }
 
-  onMessageDelete(handler: (messageId: string, threadId: string | null) => void): void {
+  onMessageDelete(handler: (messageId: string, threadId: string) => void): void {
     this.messageDeleteHandler = handler
   }
 
@@ -518,7 +518,7 @@ export class SlackGateway implements ChatGateway {
 
   async delete(channelId: string, messageId: string): Promise<void> {
     if (!this.app) throw new Error('not connected')
-    await deleteSlackMessage(this.app, this.parseChannelId(channelId), channelId, messageId, this.messageDeleteHandler)
+    await deleteSlackMessage(this.app, this.parseChannelId(channelId), messageId, this.messageDeleteHandler)
   }
 
   async react(_channelId: string, _messageId: string, _emoji: string): Promise<void> {

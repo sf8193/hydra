@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { executeTool } from '../../app/bridge-dispatch.js'
-import * as access from '../../sessions/access.js'
+import { bindRouter } from '../../app/router.js'
 import { gateway } from '../../infra/config.js'
 import { WebGateway } from '../../gateways/web.js'
 import { SlackGateway } from '../../gateways/slack.js'
@@ -80,9 +80,32 @@ describe('latest-reply writers', () => {
     expect(registry.get(SID)!.lastReplyGist).toBeUndefined()
   })
 
-  // Guards: delete_message or platform deletes on Discord, Web, or Slack never emitting messageDelete, leaving deleted replies in "Since you left".
-  test('Web, Slack, and Discord gateways emit onMessageDelete for in-thread deletes', async () => {
-    const seen: Array<[string, string | null]> = []
+  // Guards: delete_message not clearing ReplyMarks/lastReplyId via bindRouter's onMessageDelete handler.
+  test('delete_message through bindRouter onMessageDelete clears ReplyMarks and lastReplyId', async () => {
+    let onDelete: ((id: string, tid: string) => void) | undefined
+    const routerSpies = [
+      spyOn(gateway, 'onThreadDelete').mockImplementation(() => {}),
+      spyOn(gateway, 'onMessageDelete').mockImplementation(fn => { onDelete = fn }),
+      spyOn(gateway, 'onMessage').mockImplementation(() => {}),
+      ...(gateway.onReaction ? [spyOn(gateway, 'onReaction').mockImplementation(() => {})] : []),
+      spyOn(gateway, 'delete').mockImplementation(async (chatId: string, msgId: string) => { onDelete?.(msgId, chatId) }),
+    ]
+    try {
+      bindRouter()
+      await executeTool('reply', { chat_id: 'hsw-thread', text: 'To delete' }, SID)
+      expect(registry.get(SID)!.lastReplyGist).toBe('To delete')
+      const res = await executeTool('delete_message', { chat_id: 'hsw-thread', message_id: 'm1' }, SID)
+      expect(res.isError).toBeUndefined()
+      expect(registry.get(SID)!.lastReplyId).toBeUndefined()
+      expect(registry.get(SID)!.lastReplyHeadId).toBeUndefined()
+      expect(registry.get(SID)!.lastReplyAt).toBeUndefined()
+      expect(registry.get(SID)!.lastReplyGist).toBeUndefined()
+    } finally { for (const s of routerSpies) s.mockRestore() }
+  })
+
+  // Guards: Web/Slack/Discord delete() or handleSlackMessageDeleted emitting wrong or missing thread ids.
+  test('Web, Slack, and Discord delete paths emit non-null thread ids matching the onMessageDelete contract', async () => {
+    const seen: Array<[string, string]> = []
     const web = new WebGateway('/tmp/hsw-unused-hb')
     web.onMessageDelete((id, tid) => seen.push([id, tid]))
     await web.delete('web-thread-1', 'wm1')

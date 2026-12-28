@@ -203,8 +203,7 @@ describe('reply marker', () => {
     expect(info.lastReplyGist).toBeUndefined()
   })
 
-  // Guards: deleting a head reply after a cross-post leaving stale reply marks, deleting a non-head or wrong-chat message clearing head marks,
-  // or deleting a pre-upgrade/pre-attention message without lastReplyHeadId wiping a newer lastReplyAt.
+  // Guards: deleting the head message failing to clear ReplyMarks, or deleting a non-head, wrong-chat, pre-upgrade, or pre-attention message wiping live reply marks.
   test('clearReplied clears ReplyMarks only when deleting the head message in the session thread', () => {
     type Rec = { threadId: string; lastReplyHeadId?: string; lastReplyAt?: number; lastReplyGist?: string; attentionAt?: number }
     const single: Rec = { threadId: 't1', lastReplyHeadId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' }
@@ -235,6 +234,12 @@ describe('replyGist', () => {
     expect(replyGist('Plain reply')).toBe('Plain reply')
     expect(replyGist('\n\n  First line\nSecond line')).toBe('First line')
     expect(replyGist('See [PR #1452](https://github.com/org/repo/pull/1452) — **merged** with `bun test` and _docs_')).toBe('See PR #1452 — merged with bun test and docs')
+    expect(replyGist('See [Wiki](https://en.wikipedia.org/wiki/Foo_(bar))')).toBe('See Wiki')
+    expect(replyGist('See [doc](<https://example.com/a b>)')).toBe('See doc')
+    expect(replyGist('![diagram](https://example.com/a.png)')).toBe('diagram')
+    expect(replyGist('```ts\nconst x = 1\n```')).toBe('const x = 1')
+    expect(replyGist('~~old~~ new')).toBe('old new')
+    expect(replyGist('⚠️'.repeat(65))!.endsWith('⚠️…')).toBe(true)
     expect(replyGist('## Heading\nBody')).toBe('Heading')
     expect(replyGist('> Quoted `snake_case`\nBody')).toBe('Quoted snake_case')
     expect(replyGist('> \nReal line')).toBe('Real line')

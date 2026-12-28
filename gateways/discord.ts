@@ -119,7 +119,7 @@ export class DiscordGateway implements ChatGateway {
   }
   private messageHandler: ((msg: InboundMessage) => Promise<InboundOutcome>) | null = null
   private threadDeleteHandler: ((threadId: string) => void) | null = null
-  private messageDeleteHandler: ((messageId: string, threadId: string | null) => void) | null = null
+  private messageDeleteHandler: ((messageId: string, threadId: string) => void) | null = null
   private buttonClickHandler: ((click: ButtonClick) => void) | null = null
   private reactionHandler: ((event: ReactionEvent) => Promise<void>) | null = null
   private home: { operators: () => string[]; handler: (req: HomeRequest) => Promise<void>; autocomplete?: (req: HomeAutocompleteRequest) => Promise<string[]> } | null = null
@@ -317,7 +317,7 @@ export class DiscordGateway implements ChatGateway {
     this.threadDeleteHandler = handler
   }
 
-  onMessageDelete(handler: (messageId: string, threadId: string | null) => void): void {
+  onMessageDelete(handler: (messageId: string, threadId: string) => void): void {
     this.messageDeleteHandler = handler
   }
 

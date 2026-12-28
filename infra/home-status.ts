@@ -58,16 +58,20 @@ const REPLY_GIST_MAX = 120
 /** First non-empty line of a reply as plain text, capped for Home's "Since you left"; undefined when empty (e.g. file-only reply). */
 export function replyGist(text: string): string | undefined {
   for (const raw of text.split(/\r?\n/)) {
+    if (/^\s*```/.test(raw)) continue
     const plain = oneLine(
       raw
-        .replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1')
+        .replace(/!?\[([^\]]+)\]\((?:<[^>]+>|(?:[^()\s]|\([^()\s]*\))+)\)/g, '$1')
         .replace(/^\s*(?:>\s*|#+\s*)+/, '')
-        .replace(/[*`]|(?<!\w)_+|_+(?!\w)/g, ''),
+        .replace(/~~|[*`]|(?<!\w)_+|_+(?!\w)/g, ''),
       raw.length,
     )
     if (!plain) continue
     const chars = Array.from(plain)
-    return chars.length > REPLY_GIST_MAX ? `${chars.slice(0, REPLY_GIST_MAX - 1).join('').trimEnd()}…` : plain
+    if (chars.length <= REPLY_GIST_MAX) return plain
+    let end = REPLY_GIST_MAX - 1
+    while (end > 0 && /[\p{M}\uFE0E\uFE0F]/u.test(chars[end]!)) end--
+    return `${chars.slice(0, end).join('').trimEnd()}…`
   }
   return undefined
 }

@@ -249,17 +249,20 @@ test('since does not report Needs you for an already-answered live session', () 
   } finally { rmSync(dir, { recursive: true, force: true }); registry.delete('sage-1') }
 })
 
-// Guards: unread reply dropping its gist or failing to fall back to bare "replied" when absent.
+// Guards: unread reply dropping its gist, splitting emoji gists at UTF-16 code units, or failing to fall back to bare "replied" when absent.
 test('since shows lastReplyGist when present and falls back to replied when absent', () => {
   const now = Date.now(), min = 60_000
+  const emoji = '🎉'.repeat(120)
   seedRoot('gist-1', now, { tmuxName: 'gist', lastReplyAt: now - 2 * min, lastReplyGist: 'PR #1452 merged' })
+  seedRoot('emoji-1', now, { tmuxName: 'emoji', lastReplyAt: now - 2 * min - 1000, lastReplyGist: emoji })
   seedRoot('nogist-1', now, { tmuxName: 'nogist', lastReplyAt: now - 3 * min })
   try {
     expect(changesSince(now - 10 * min, now, {}).changes.map(c => [c.name, c.text])).toEqual([
       ['gist', 'PR #1452 merged'],
+      ['emoji', emoji],
       ['nogist', 'replied'],
     ])
-  } finally { for (const id of ['gist-1', 'nogist-1']) registry.delete(id) }
+  } finally { for (const id of ['gist-1', 'emoji-1', 'nogist-1']) registry.delete(id) }
 })
 
 // Guards: a browser's garbled time throwing, or reading days without end.
