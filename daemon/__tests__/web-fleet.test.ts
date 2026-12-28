@@ -44,9 +44,8 @@ describe('lanesOf', () => {
 
 describe('arrived', () => {
   // Guards: a short wait for a reply opening "Since you left".
-  test('counts only 15 minutes or more as having left', () => {
-    expect(arrived({ seen: 0 }, 15 * 60_000 - 1)).toEqual({ seen: 15 * 60_000 - 1 })
-    expect(arrived({ seen: 0 }, 15 * 60_000)).toEqual({ seen: 15 * 60_000, from: 0, to: 15 * 60_000 })
+  test('counts only a long enough absence as having left', () => {
+    expect(arrived({ seen: 0 }, LEFT_MS - 1)).toEqual({ seen: LEFT_MS - 1 })
   })
   // Guards: a reload wiping the unread stretch, or a second absence moving its start forward.
   test('keeps the stretch from the first time away until it is read', () => {

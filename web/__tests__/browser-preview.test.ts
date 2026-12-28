@@ -243,4 +243,21 @@ describeBrowser('Preview in a browser', (h) => {
     expect(await js(`[!!document.querySelector('.term'), !!document.querySelector('.pv')]`)).toEqual([true, false])
     await width(1100)
   }, 20_000)
+
+  // Guards: a command closing the panel over the chat and leaving Preview shown, to take the panel again beside a wider one.
+  test('leaves Preview as a command closes the panel over the chat', async () => {
+    await width(700)
+    await send('last.md', 'last', 'web-otter')
+    await fresh('#/s/web-otter')
+    await until(`!!document.querySelector('.pvbtn')`)
+    await click('.pvbtn')
+    await until(`!!document.querySelector('.pv')`)
+    await click('[aria-label="Session menu"]')
+    await click('.more button', 'Fork')
+    await until(`!document.querySelector('.work')`)
+    await width(1400)
+    await until(`!!document.querySelector('.ptabs')`)
+    expect(await js(`!!document.querySelector('.pv')`)).toBe(false)
+    await width(1100)
+  }, 20_000)
 })

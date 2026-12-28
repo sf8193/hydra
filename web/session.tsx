@@ -66,17 +66,25 @@ export function usePanel(thread: string | undefined, { choice, setChoice, width,
   }, [covers, open, dragged, thread])
   // Before the next click can land, or it would be undone by this.
   useLayoutEffect(uncover, [thread])
+  /** What the session screen leaves as its panel shuts: its Preview. */
+  const leaving = useRef<() => void>(undefined)
+  const close = () => {
+    leaving.current?.()
+    if (!open) return
+    if (covers) uncover(); else setChoice(p => ({ ...p, shut: true }))
+  }
   // Listening as soon as it shows: a key pressed right after opening it counts.
   useLayoutEffect(() => {
     if (!covers || !over) return
-    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') uncover() }
+    // A dialog's Escape is its own.
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) close() }
     document.addEventListener('keydown', escape)
     return () => document.removeEventListener('keydown', escape)
   }, [covers, over])
-  /** Its own button's way of shutting it, which the session screen knows: a Preview shown in it is left too. */
-  const shut = useRef(uncover)
   return {
-    covers, open, box, dragged, drawn: covers && !!thread && lingers === thread, shut, close: () => shut.current(),
+    covers, open, box, dragged, drawn: covers && !!thread && lingers === thread, close,
+    /** `leave` runs at every close, until the returned function is called. */
+    onClose: (leave: () => void) => { leaving.current = leave; return () => { leaving.current = undefined } },
     drag: (on: boolean) => { setDragged(on); if (on) setLingers(thread) },
     width, setWidth, ofPreview: { width: previewWidth, setWidth: setPreviewWidth }, view: choice.view,
     setView: (view: View) => setChoice(p => ({ ...p, view })),
@@ -92,7 +100,7 @@ export function sessionActions(thread: string, live: ReturnType<typeof useLive>,
   const { data, board, lost } = live, chat = live.chats[thread], owner = board?.ownerOf(thread)
   // Where the panel lies over the chat, it closes to show what became of the command.
   // Not while the page may be behind: a command to an ended session would bring it back.
-  const command = owner && !lost && live.fresh && !board?.crashed(owner) && thread !== data?.mainThread && chat?.loaded && !chat.ended ? (text: string) => { panel.uncover(); send(text, { command: true }) } : undefined
+  const command = owner && !lost && live.fresh && !board?.crashed(owner) && thread !== data?.mainThread && chat?.loaded && !chat.ended ? (text: string) => { if (panel.covers) panel.close(); send(text, { command: true }) } : undefined
   return { command, mute: { until: board?.mutedIn(thread), set: (until: number | null | undefined) => hush(until === undefined ? { kind: 'unmute', thread } : { kind: 'mute', thread, until }) } }
 }
 
@@ -168,8 +176,7 @@ export function Session({ place, thread, reader, other, live, outbox, send, pane
   const hasPreview = preview.files.length > 0 || !!preview.cited
   // Beside the chat, Preview opens the panel over the choice to keep it shut, which stands for every other chat.
   const beside = panel.open || preview.open, sizes = preview.open ? panel.ofPreview : panel
-  const shut = () => { preview.leave(); if (panel.open) panel.toggle() }
-  panel.shut.current = shut
+  useLayoutEffect(() => panel.onClose(preview.leave))
   const tab = hasPreview ? { on: preview.there, fresh: preview.fresh, pick: preview.show, body: <Preview key={thread} thread={thread} preview={preview} /> } : undefined
   // Sliding away it keeps what it showed: shutting has already left the Preview, and nothing else is to be read for a panel going.
   const showed = useRef(tab)
@@ -177,7 +184,7 @@ export function Session({ place, thread, reader, other, live, outbox, send, pane
   useGlide(cols, thread, beside ? preview.open ? 'preview' : panel.view : '')
   return <Cited.Provider value={cites}><OpenPreview.Provider value={preview.showFile}><div class={beside ? 'sess paneled' : 'sess'}>
     <SessionHeader key={ofSession} place={place} name={name} emoji={main ? MAIN_EMOJI : row?.s.emoji} title={row?.s.description ?? gone?.description ?? name} cur={row} kin={row ? kinOf(board!, row) : []}
-      star={row && star} others={board?.waiting.filter(w => board.threadOf(w.id) !== thread).length ?? 0} open={open} show={sessions.show} questions={questions} panel={{ open: beside, covers: panel.covers, toggle: beside ? shut : panel.toggle }}
+      star={row && star} others={board?.waiting.filter(w => board.threadOf(w.id) !== thread).length ?? 0} open={open} show={sessions.show} questions={questions} panel={{ open: beside, covers: panel.covers, toggle: beside ? panel.close : panel.toggle }}
       preview={hasPreview ? { open: preview.open, fresh: preview.fresh, toggle: preview.open ? preview.leave : preview.show } : undefined}
       mute={mute} command={command} />
     <div ref={cols} class={sizes.width ? 'cols sized' : 'cols'} style={{ '--_work': `${sizes.width}px` }}>
@@ -189,7 +196,7 @@ export function Session({ place, thread, reader, other, live, outbox, send, pane
             : (asks.length > 0 || data?.cards?.[thread]) && <Question key={asks.join('\n')} asks={asks} call={call} stuck={stuck} later={later} fix={fix}>{buttons()}</Question>}
         </>}
         draft={draft} setDraft={setDraft} send={(text, files) => send(text, { asks: asks.length ? needs.flatMap(w => w.answers) : undefined, files })} retry={outbox.retry} dismiss={outbox.dismiss} />
-      {beside && !panel.covers && <Divider width={sizes.width} setWidth={sizes.setWidth} chatMin={preview.open ? CHAT_BESIDE_PREVIEW_PX : undefined} close={shut} />}
+      {beside && !panel.covers && <Divider width={sizes.width} setWidth={sizes.setWidth} chatMin={preview.open ? CHAT_BESIDE_PREVIEW_PX : undefined} close={panel.close} />}
       {(beside || panel.drawn) && <Panel key={ofSession} box={panel.box} inert={!beside} phone={panel.covers} thread={thread} name={name} mark={row?.mark}
         view={panel.view}
         // Asks for the panel, as its own button does, so it stays open in the next chat too.

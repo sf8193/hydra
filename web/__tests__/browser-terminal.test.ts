@@ -190,6 +190,17 @@ describeBrowser('the page in a browser: terminal and keys', (h) => {
     await click('.keys button[aria-label="Enter"]')
     await waitTyped('<Enter>', 0)
     expect(h.fake.typedKeys.map(k => k.session)).toEqual(['g-web-otter'])
+    // An answer that lists no terminals leaves the ones shown to choose from.
+    await make('busy')
+    await until(`${panel}.textContent.includes('Not updating')`)
+    expect(await js(`${panel}.querySelectorAll('.terms button').length`)).toBe(2)
+    await make('busy')
+    // A guest that is all there is, as beside a main tmux can't date, is offered though nothing is on screen.
+    await make('critic?thread=web-otter&unread&alone')
+    await reopen()
+    await until(`${panel}.querySelectorAll('.terms button').length === 1`)
+    await click('.terms button', 'quartz')
+    await shows('Do you want to proceed?')
     await make('critic?thread=web-otter&gone')
     await shows('web-otter')
     await until(`!${panel}.querySelector('.terms')`)

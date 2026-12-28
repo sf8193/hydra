@@ -1,7 +1,7 @@
 // The part of the screen a phone's keyboard leaves free. iOS slides the page under the keyboard instead of shrinking it, so
 // layout.css takes the session screen's height and top edge from here.
 
-import { SLOP_PX } from './drawer.js'
+import { scrollable, SLOP_PX, touchElement, ZOOM_SCALE } from './drawer.js'
 
 /** A finger is what types: on a phone or a tablet. */
 export const touch = () => matchMedia('(pointer: coarse)').matches
@@ -11,20 +11,17 @@ export const ios = () => !!globalThis.CSS?.supports('-webkit-touch-callout', 'no
 
 /** How much height must go for it to be a keyboard and not the browser's own bars. */
 const KEYBOARD_PX = 120
-const ZOOM_SCALE = 1.01
 /** How long the screen holds still before the keyboard counts as settled. */
 const SETTLE_MS = 250
 /** The longest a left field's screen is held shut, should iOS never say the keyboard has gone. */
 const DISMISS_MS = 1000
-const SCROLL_Y = new Set(['auto', 'scroll', 'overlay'])
 const isField = (el: EventTarget | null): el is HTMLInputElement | HTMLTextAreaElement =>
   el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
 
 /** Whether any vertical scroll container between `target` and `stop` can scroll in the drag direction (`dy > 0` drags down = scrolls up). */
 function canScrollY(target: EventTarget | null, dy: number, stop: Element): boolean {
-  for (let el = target instanceof Element ? target : target instanceof Node ? target.parentElement : null; el && el !== stop; el = el.parentElement) {
-    if (el.scrollHeight <= el.clientHeight + 1) continue
-    if (!SCROLL_Y.has(getComputedStyle(el).overflowY)) continue
+  for (let el = touchElement(target); el && el !== stop; el = el.parentElement) {
+    if (!scrollable(el, 'y')) continue
     if (dy > 0 ? el.scrollTop > 0 : el.scrollTop + el.clientHeight < el.scrollHeight - 1) return true
   }
   return false

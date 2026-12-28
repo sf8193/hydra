@@ -295,6 +295,8 @@ function keyedNeed(r: Pick<OnYouRow, 'kids' | 'names'>, i: OverviewItem, now?: n
   return { text: i.move, ...(i.state ? { state: true as const } : {}), ...(i.act ? { act: i.act } : {}), ...(i.moveUrl ? { moveUrl: i.moveUrl } : {}), ...(i.directUrl ? { direct: directLink(i.directUrl) } : {}), key: i.key, ...(i.url ? { url: i.url } : {}), ...(i.name ? { name: i.name } : {}), ...(i.label ? { label: i.label } : {}), ...(i.phase ? { phase: i.phase } : {}), ...(wl ? { waitLine: wl } : {}), ...(i.meanwhile ? { meanwhile: i.meanwhile } : {}), ...(i.holds?.length ? { holds: i.holds } : {}), ...(i.notStarted ? { notStarted: true as const } : {}), ...(holderChip ?? (i.builder ? { chip: kid || !r.names ? chipOf(i.builder, kid) : { name: i.builder, ...(r.names.get(i.builder.toLowerCase()) ? { url: r.names.get(i.builder.toLowerCase())! } : {}) } } : {})), since: i.since ?? i.seen }
 }
 
+/** Hydra's call for a session with no line to say what it needs, told apart by its label: the one state line Done clears (a trouble's stays). */
+export const ATTENTION_NEED = { text: 'needs you', state: true as const, label: '⚠ Needs you' }
 /** What one session puts on the operator: its items held by "you" (itemsOf), a derived one keyless (it is the session's line or card, not a keyed case). */
 export function needsOf(r: OnYouRow, now?: number): Omit<BoardNeed, 'session'>[] {
   const ownPhase = r.progress?.phase ? { phase: r.progress.phase } : {}
@@ -308,7 +310,7 @@ export function needsOf(r: OnYouRow, now?: number): Omit<BoardNeed, 'session'>[]
   const turnWait = turn ? waitStatusText(r.progress!.waitUntil, r.progress!.wokenAt, now) : undefined
   const unkeyed = (r.ownHolds ?? []).filter(h => !h.key)
   const asked: Omit<BoardNeed, 'session'>[] = turn ? [{ text: turn, ...ownPhase, ...(r.progress!.act ? { act: r.progress!.act } : {}), ...(turnWait ? { waitLine: turnWait } : {}), ...(r.progress!.meanwhile ? { meanwhile: r.progress!.meanwhile } : {}), ...(unkeyed.length ? { holds: unkeyed } : {}), moveUrl: r.progress!.nextUrl ?? r.progress!.askUrls?.[lineAskKey(turn)] ?? r.url, since: r.progress!.needsSeen?.[turn.toLowerCase()] ?? r.progress!.at }] : []
-  return [...items, ...asked, ...status, ...(r.silentSince !== undefined && !items.length && !asked.length && !status.length ? [{ text: 'needs you', state: true as const, label: '⚠ Needs you', since: r.silentSince }] : [])]
+  return [...items, ...asked, ...status, ...(r.silentSince !== undefined && !items.length && !asked.length && !status.length ? [{ ...ATTENTION_NEED, since: r.silentSince }] : [])]
 }
 
 /** How a row names one of its needs in `shown` and `listed`: an item by its key (with `not_started:` prefix for not_started items so they never collide with held items of the same key), a card by its id, a line by its text. */

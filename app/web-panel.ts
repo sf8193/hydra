@@ -160,7 +160,8 @@ function terminalsOf(thread: string): TerminalRef[] | undefined {
 export async function screenOf(thread: string, session?: string): Promise<ScreenResponse | { unread: string; terminals?: TerminalRef[] } | undefined> {
   const at = running(thread, session) ?? (session === undefined ? running(thread, guestsOf(thread)[0]?.sessionId) : undefined)
   if (!at) return undefined
-  if (at.id === undefined) return { unread: NO_MAIN_TIME }
+  // An empty list says there is no guest; only an answer with no list leaves the page's as it was.
+  if (at.id === undefined) return { unread: NO_MAIN_TIME, terminals: terminalsOf(thread) ?? [] }
   // Listed before the screen is waited for, so a session that ends meanwhile is still named beside its own screen.
   const terminals = terminalsOf(thread)
   try {
@@ -168,6 +169,6 @@ export async function screenOf(thread: string, session?: string): Promise<Screen
     return { text: await at.host.screen(at.pane, { ansi: true }), session: at.id, terminals }
   } catch (err) {
     // With the list, so a guest can still be chosen.
-    return { unread: `the terminal could not be read: ${err instanceof Error ? err.message : err}`, terminals }
+    return { unread: `the terminal could not be read: ${err instanceof Error ? err.message : err}`, terminals: terminals ?? [] }
   }
 }

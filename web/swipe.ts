@@ -2,7 +2,7 @@
 
 import { useRef } from 'preact/hooks'
 import type { RefObject } from 'preact'
-import { BEZEL_PX, CONTROLS, scrollableX, SLOP_PX, touchElement } from './drawer.js'
+import { BEZEL_PX, CONTROLS, scrollable, SLOP_PX, touchElement } from './drawer.js'
 
 /** How much of its width a swipe crosses to count. */
 const ACROSS = 1 / 4
@@ -20,7 +20,7 @@ export function useSwipe(box: RefObject<HTMLElement | null>, ways: { left?: () =
     const el = box.current, t = e.touches[0]!, target = touchElement(e.target), at = e.target!
     // From the left bezel it is iOS Back. A box being typed in, and code scrolled sideways, keep the finger.
     if (!el || !target || e.touches.length !== 1 || t.clientX <= BEZEL_PX || target.closest(CONTROLS)) return
-    for (let node: Element | null = target; node && node !== el; node = node.parentElement) if (scrollableX(node)) return
+    for (let node: Element | null = target; node && node !== el; node = node.parentElement) if (scrollable(node, 'x')) return
     const around = el.parentElement!, x = t.clientX, y = t.clientY, heard = new AbortController()
     let dx = 0, taken = false
     const way = () => dx < 0 ? go.current.left : go.current.right

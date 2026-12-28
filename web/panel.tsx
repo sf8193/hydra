@@ -197,7 +197,7 @@ function Terminal({ screenAt, keysAt, name, phone }: { screenAt: Url; keysAt: Ur
             if (noSession(err) && pick) { chosen.delete(screenAt); return show('') }
             if (noSession(err)) { setScreen(undefined); setTerminals([]); setFocused(false); atEnd.current = true }
             // A terminal that cannot be read still says which others there are.
-            if (err instanceof Refused && err.status === 503 && listed(err.body?.terminals as TerminalRef[] | undefined ?? [])) return
+            if (err instanceof Refused && err.status === 503 && Array.isArray(err.body?.terminals) && listed(err.body.terminals as TerminalRef[])) return
             setProblem(noSession(err) ? GONE : `Not updating: ${err.message}`)
           })
         .finally(() => {
@@ -242,7 +242,8 @@ function Terminal({ screenAt, keysAt, name, phone }: { screenAt: Url; keysAt: Ur
   // Whose screen it is, which is who the keys go to.
   const shownName = terminals.find(on)?.name ?? name
   return <>
-    {terminals.length > 1 && <div class="terms" role="group" aria-label="Terminals">
+    {/* One not on screen is offered too: main with no terminal of its own still has its guests. */}
+    {(terminals.length > 1 || terminals.some(t => !on(t))) && <div class="terms" role="group" aria-label="Terminals">
       {terminals.map(t => <button key={t.id} class="btn" aria-pressed={on(t)} onClick={() => {
         const id = t.role === 'owner' ? '' : t.id
         chosen.set(screenAt, id)

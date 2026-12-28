@@ -65,7 +65,7 @@ test('the screen is the running session\'s pane with its colours: 404 with none 
     expect(await get('screen')).toEqual([200, { text: '\x1b[31mred', session: 'wp' }])
     expect(screen.mock.calls[0]).toEqual([{ tmuxName: 'wp', window: undefined, exact: true }, { ansi: true }])
     screen.mockRejectedValue(new Error('tmux timed out'))
-    expect(await get('screen')).toEqual([503, { error: 'the terminal could not be read: tmux timed out' }])
+    expect(await get('screen')).toEqual([503, { error: 'the terminal could not be read: tmux timed out', terminals: [] }])
   } finally { server.stop() }
   expect(await screenOf('web-nobody')).toBeUndefined()
 })
@@ -90,7 +90,10 @@ test('while tmux won\'t say when main started, its screen is unread and its keys
   const alive = spyOn(claudeEngine, 'liveness').mockReturnValue('alive'), tmux = withFakeTmux()
   tmux.fail('display-message')
   try {
-    expect(await screenOf(DEFAULT_SESSION_CHANNEL)).toEqual({ unread: 'tmux did not say when main started' })
+    expect(await screenOf(DEFAULT_SESSION_CHANNEL)).toEqual({ unread: 'tmux did not say when main started', terminals: [] })
+    // A guest of main stays listed, to be chosen.
+    seed('alive', { sessionType: 'thread_guest', threadId: DEFAULT_SESSION_CHANNEL })
+    expect(await screenOf(DEFAULT_SESSION_CHANNEL)).toMatchObject({ terminals: [{ id: 'wp', role: 'guest' }] })
     expect(await typeKeys(DEFAULT_SESSION_CHANNEL, { session: 'main-undefined', text: 'y' })).toBe('tmux did not say when main started, so nothing was typed')
   } finally { alive.mockRestore(); tmux.restore() }
 })

@@ -1,8 +1,12 @@
-// What Later, Mute and Unmute leave put off and muted: hydra stores it, and the page shows it before hydra answers. Pure.
+// What Later, Mute, Unmute and Done leave put off and muted: hydra stores it, and the page shows it before hydra answers. Pure.
 
 import type { Quiet, QuietRequest } from './web-api.js'
 
-export function quietAfter(quiet: Quiet, change: Exclude<QuietRequest, { kind: 'done' }>, now: number): Quiet {
+export function quietAfter(quiet: Quiet, change: QuietRequest, now: number): Quiet {
+  if (change.kind === 'done') {
+    const { [change.thread]: _answered, ...later } = quiet.later
+    return { ...quiet, later }
+  }
   if (change.kind === 'later') {
     const asks = { ...quiet.later[change.thread] }
     for (const ask of change.asks) if (change.until > now) asks[ask] = change.until; else delete asks[ask]

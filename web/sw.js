@@ -14,7 +14,7 @@ self.addEventListener('activate', e => e.waitUntil(self.clients.claim()))
 // For Android. iOS 18.4 and later shows hydra's alerts by itself, as they are declarative, and does not ask this.
 self.addEventListener('push', e => {
   const { title, body, tag, navigate } = e.data.json().notification
-  e.waitUntil(self.registration.showNotification(title, { body, tag, data: navigate }))
+  e.waitUntil(self.registration.showNotification(title, { body, ...(tag && { tag, renotify: true }), data: navigate }))
 })
 self.addEventListener('notificationclick', e => {
   e.notification.close()
