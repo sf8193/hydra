@@ -13,13 +13,13 @@ import { emojiOfName } from '../sessions/anchor-state.js'
 import { occupied } from '../sessions/occupancy.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { isRootSession } from '../sessions/lineage.js'
-import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
+import { registry, threadRegistry } from '../sessions/registry.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { nextSlot } from '../shared/cron-local.js'
 import { jobsToml, parseJobs, type Job } from '../shared/jobs.js'
 import { DAY_MS, dayOf, KEEP_DAYS_DEFAULT } from '../shared/day-files.js'
-import { holderNeed, linesAreNeeds, type TurnLender } from '../shared/home-board.js'
+import { needsOf, turnsUnder } from '../shared/home-board.js'
 import { isCompletePhase } from '../shared/phases.js'
 import { parseProgressEntry, progressDayFile, type ProgressEntry } from '../shared/progress-log.js'
 import { jobsFromSchedules } from '../shared/schedules.js'
@@ -27,7 +27,7 @@ import { oneLine } from '../shared/untrusted-text.js'
 import { lanesOf, MAIN_EMOJI, type FleetResponse, type SinceResponse, type Watching } from '../shared/web-fleet.js'
 import { readAt, type Mark } from '../shared/web-reader.js'
 import { engineLimits } from '../sessions/engine-instances.js'
-import { itemsListed, lendersOf, liveNamesOf } from './turn.js'
+import { lendersOf, liveNamesOf } from './turn.js'
 import { currentUsage } from './usage-alerts.js'
 
 /** How far back a turn still held today is looked for. */
@@ -104,26 +104,15 @@ export function fleetNow(): FleetResponse {
   return { from, to: now, lanes: lanes.map(l => ({ ...l, emoji: emojiOfName(l.name), thread: threadOf(l.sessionId, l.thread) })), prs: [...prs.values()], limits: [...currentUsage(), ...engineLimits()], coming }
 }
 
-const needText = (ask?: string): string => ask ? `Needs you: ${ask}` : 'Needs you'
-
-function sessionNeed(s: SessionInfo, lenders: readonly TurnLender[], names: ReadonlyMap<string, string>): { text: string; at: number } | undefined {
-  const p = standingProgress(s)
-  if (!p) return undefined
-  const ownAsk = (linesAreNeeds(p) && openLines(s) ? p.needsYou[0] : undefined) ?? holderNeed(p)
-  if (ownAsk) return { text: needText(ownAsk), at: p.at }
-  const item = itemsListed(s, lenders, names).items?.find(i => i.holder === 'you')
-  return item ? { text: needText(item.move), at: item.since } : undefined
-}
-
 /** `from` and `to` are the browser's, so they are held to the days kept and to now. */
 export function changesSince(from: number, to: number | undefined, seen: Readonly<Record<string, Mark>>): SinceResponse {
   const now = nowMs()
   const end = to !== undefined && Number.isFinite(to) ? Math.min(to, now) : now
   const start = Math.max(Number.isFinite(from) ? from : now, now - KEEP_DAYS_DEFAULT * DAY_MS)
-  // One per root session in a chat: highest-priority outcome in (start, end] (3: needs you, 2: crashed/ended, 1: finished/replied/answered).
+  // One per root session in a chat: highest-priority unread outcome in (start, end] (3: needs you, 2: crashed/ended, 1: finished/replied/answered).
   const changed = new Map<string, { name: string; thread: string; at: number; rank: number; text: string }>()
   const note = (name: string, thread: string, at: number, rank: number, text: string): void => {
-    if (!(at > start && at <= end) || !text) return
+    if (!(at > start && at <= end) || !text || at <= readAt(seen[thread])) return
     const key = `${thread} ${name}`, was = changed.get(key)
     if (!was || rank > was.rank || (rank === was.rank && at >= was.at)) changed.set(key, { name, thread, at, rank, text })
   }
@@ -137,8 +126,10 @@ export function changesSince(from: number, to: number | undefined, seen: Readonl
     const live = [...registry.values()], lenders = lendersOf(live, [], now), names = liveNamesOf(live)
     for (const s of live) {
       if (!isRootSession(s.sessionId, s.threadId)) continue
-      const thread = threadOf(s.sessionId, s.threadId), need = sessionNeed(s, lenders, names)
-      if (need) note(s.tmuxName, thread, need.at, 3, need.text)
+      const thread = threadOf(s.sessionId, s.threadId), p = standingProgress(s)
+      if (p) for (const n of needsOf({ sessionId: s.sessionId, name: s.tmuxName, url: '', openLines: openLines(s), progress: p, turns: turnsUnder(s.sessionId, lenders), names })) {
+        if (n.text) note(s.tmuxName, thread, n.since, 3, `Needs you: ${n.text}`)
+      }
       if (s.lastReplyAt) note(s.tmuxName, thread, s.lastReplyAt, 1, 'replied')
     }
     for (const t of threadRegistry.values()) for (const h of t.sessionHistory) {
@@ -147,7 +138,6 @@ export function changesSince(from: number, to: number | undefined, seen: Readonl
     }
   }
   const all = [...changed.values()]
-    .filter(c => !(readAt(seen[c.thread]) >= c.at))
     .sort((a, b) => b.at - a.at || b.rank - a.rank)
     .map(({ name, thread, at, text }) => ({ name, thread, at, text: oneLine(text, 160) }))
   return { changes: all.slice(0, BULLETS), more: Math.max(0, all.length - BULLETS) }

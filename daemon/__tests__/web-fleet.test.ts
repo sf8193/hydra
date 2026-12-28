@@ -116,7 +116,7 @@ test('since drops starts and internal updates, and keeps needs/replies/overview-
   registry.set('need-1', { sessionId: 'need-1', tmuxName: 'need', threadId: 't-need', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, progress: { at: now - 8 * min, holder: 'you', inFlight: '', next: 'fallback', needsYou: ['Approve deploy'] } } as never)
   registry.set('ov-stale-1', { sessionId: 'ov-stale-1', tmuxName: 'ov-stale', threadId: 't-ov-stale', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, progress: { at: now - 8 * min, holder: 'me', inFlight: '', next: '', needsYou: ['stale line'], overview: { at: now - 7 * min, items: [{ key: 'k', move: 'working', holder: 'me', seen: now - 7 * min }] } } } as never)
   registry.set('ov-need-1', { sessionId: 'ov-need-1', tmuxName: 'ov-need', threadId: 't-ov-need', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, progress: { at: now - 6 * min, holder: 'me', inFlight: '', next: '', needsYou: [], overview: { at: now - 6 * min, items: [{ key: 'k', move: 'Approve PR', holder: 'you', seen: now - 6 * min }] } } } as never)
-  registry.set('coord-1', { sessionId: 'coord-1', tmuxName: 'coord', threadId: 't-coord', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, progress: { at: now - 25 * min, holder: 'me', inFlight: '', next: '', needsYou: [], overview: { at: now - 25 * min, items: [{ key: 'lava', move: 'waiting', builder: 'lava', seen: now - 25 * min }] } } } as never)
+  registry.set('coord-1', { sessionId: 'coord-1', tmuxName: 'coord', threadId: 't-coord', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, progress: { at: now - 24 * min, holder: 'me', inFlight: '', next: '', needsYou: ['old ask'], overview: { at: now - 25 * min, items: [{ key: 'lava', move: 'waiting', builder: 'lava', seen: now - 25 * min }] } } } as never)
   registry.set('lava-kid-1', { sessionId: 'lava-kid-1', tmuxName: 'lava', threadId: 't-lava-kid', sessionType: 'thread_owner', parentId: 'coord-1', createdAt: now - 30 * min, progress: { at: now - 6 * min - 500, holder: 'you', inFlight: '', next: 'Approve PR from child', needsYou: [] } } as never)
   registry.set('already-done-1', { sessionId: 'already-done-1', tmuxName: 'already-done', threadId: 't-already-done', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, progress: { at: now - 7 * min, holder: 'me', phase: ['complete'], inFlight: 'tweaked', next: 'internal', needsYou: [] } } as never)
   registry.set('replied-1', { sessionId: 'replied-1', tmuxName: 'replied', threadId: 't-replied', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, lastReplyAt: now - 9 * min } as never)
@@ -164,26 +164,31 @@ test('since excludes child builders, thread guests, and unrecorded sessions', ()
   }
 })
 
-// Guards: chats already read at or after the change re-appearing (including lastReplyAt slightly after entry cursor), or a newer lower-ranked event shifting an older winning ask's timestamp.
-test('since omits chats already read at or after the change, keeps unread ones, and couples at to winning text', () => {
+// Guards: chats already read at or after the change re-appearing (including lastReplyAt slightly after entry cursor, or an unchanged ask whose progress.at bumped), or an already-read ask hiding a newer unread outcome.
+test('since omits chats already read at or after the change, keeps unread outcomes, and uses needsSeen', () => {
   const now = Date.now(), min = 60_000
   registry.set('read-1', { sessionId: 'read-1', tmuxName: 'sage', threadId: 't-read', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, lastReplyAt: now - 10 * min } as never)
   registry.set('marked-1', { sessionId: 'marked-1', tmuxName: 'marked', threadId: 't-marked', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, lastReplyAt: now - 10 * min + 500 } as never)
   registry.set('exact-1', { sessionId: 'exact-1', tmuxName: 'exact', threadId: 't-exact', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, lastReplyAt: now - 10 * min } as never)
+  registry.set('seen-ask-1', { sessionId: 'seen-ask-1', tmuxName: 'seen-ask', threadId: 't-seen-ask', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, progress: { at: now - 2 * min, holder: 'you', inFlight: 'still waiting', next: 'Old ask', needsYou: [], needsSeen: { 'old ask': now - 10 * min } } } as never)
   registry.set('coupled-1', { sessionId: 'coupled-1', tmuxName: 'coupled', threadId: 't-coupled', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, lastReplyAt: now - 5 * min, progress: { at: now - 10 * min, holder: 'you', inFlight: '', next: 'Old ask', needsYou: [] } } as never)
   registry.set('unread-1', { sessionId: 'unread-1', tmuxName: 'unread', threadId: 't-unread', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, lastReplyAt: now - 5 * min, progress: { at: now - 2 * min, holder: 'me', inFlight: 'still going', next: 'internal', needsYou: [] } } as never)
   const seen = {
     't-read': mark(now - 4 * min),
     't-marked': mark(now - 10 * min, now - 9 * min),
     't-exact': mark(now - 10 * min),
+    't-seen-ask': mark(now - 9 * min),
     't-coupled': mark(now - 9 * min),
     't-unread': mark(now - 8 * min),
   }
   try {
-    expect(changesSince(now - 20 * min, now, seen).changes.map(c => [c.name, c.text])).toEqual([['unread', 'replied']])
+    expect(changesSince(now - 20 * min, now, seen).changes.map(c => [c.name, c.text])).toEqual([
+      ['coupled', 'replied'],
+      ['unread', 'replied'],
+    ])
     // Internal churn at -2m must not push unread's change past a read mark at -4m.
-    expect(changesSince(now - 20 * min, now, { ...seen, 't-unread': mark(now - 4 * min) }).changes).toEqual([])
-  } finally { for (const id of ['read-1', 'marked-1', 'exact-1', 'coupled-1', 'unread-1']) registry.delete(id) }
+    expect(changesSince(now - 20 * min, now, { ...seen, 't-unread': mark(now - 4 * min) }).changes.map(c => [c.name, c.text])).toEqual([['coupled', 'replied']])
+  } finally { for (const id of ['read-1', 'marked-1', 'exact-1', 'seen-ask-1', 'coupled-1', 'unread-1']) registry.delete(id) }
 })
 
 // Guards: an already-answered progress log "you" turn re-appearing as "Needs you".
