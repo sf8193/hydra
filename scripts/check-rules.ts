@@ -101,7 +101,7 @@ export const RULES: readonly Rule[] = [
       'auto-handoff.ts: p.needsYou',
       // Classic Home tab lists raw needs_you lines directly.
       'home-classic.ts: p.needsYou',
-      // Local priority rank constant (const RANK = { ..., needsYou: 3 }), not progress.needsYou.
+      // Local priority rank constant (const RANK = { ..., needsYou: 4 }), not progress.needsYou.
       'web-fleet.ts: RANK.needsYou',
       // Reads p.needsYou when needs_you lines replaced a turn whose act/nextUrl the board did not draw.
       'web-merge.ts: p.needsYou',

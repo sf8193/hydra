@@ -10,7 +10,8 @@ import { STATE_DIR } from '../../infra/config.js'
 import { appendLog, DECISIONS_LOG } from '../../infra/decision-log.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { progressDayFile, type ProgressEntry } from '../../shared/progress-log.js'
-import { _resetMergedPrsForTesting, recordMergedPr } from '../../connectors/github/pr-watch.js'
+import { _resetMergedPrsForTesting, listRecentMergedPrs, loadMergedPrs, recordMergedPr } from '../../connectors/github/merged-prs.js'
+import { DAY_MS, KEEP_DAYS_DEFAULT } from '../../shared/day-files.js'
 import { arrived, lanesOf, LEFT_MS } from '../../shared/web-fleet.js'
 import type { Mark } from '../../shared/web-reader.js'
 
@@ -60,7 +61,8 @@ describe('lanesOf', () => {
 describe('arrived', () => {
   // Guards: a short wait for a reply opening "Since you left" (threshold is 1 hour).
   test('counts only a long enough absence as having left', () => {
-    expect(LEFT_MS).toBe(60 * 60_000)
+    expect(arrived({ seen: 0 }, 59 * 60_000)).toEqual({ seen: 59 * 60_000 })
+    expect(arrived({ seen: 0 }, 60 * 60_000)).toEqual({ seen: 60 * 60_000, from: 0, to: 60 * 60_000 })
     expect(arrived({ seen: 0 }, LEFT_MS - 1)).toEqual({ seen: LEFT_MS - 1 })
   })
   // Guards: a reload wiping the unread stretch, or a second absence moving its start forward.
@@ -267,30 +269,46 @@ test('since shows lastReplyGist when present and falls back to replied when abse
   } finally { for (const id of ['gist-1', 'emoji-1', 'nogist-1']) registry.delete(id) }
 })
 
-// Guards: a newer casual reply burying Needs you, crashed/ended, or merged PRs; duplicate PR URLs; or read merged PRs re-appearing.
-test('since sorts by priority rank before timestamp and includes deduped unread merged PRs', () => {
+// Guards: a newer casual reply burying Needs you, crashed/ended, or merged PRs; non-canonical PR URL dupes; one read thread hiding an unread watcher; restart wiping merged PRs; or retention/cap drifting.
+test('since sorts by priority rank before timestamp and includes persisted canonical merged PRs', () => {
   const now = Date.now(), min = 60_000
+  setSystemTime(now)
   _resetMergedPrsForTesting()
   seedRoot('need-p', now, { tmuxName: 'need-p', progress: { at: now - 10 * min, holder: 'you', inFlight: '', next: 'Approve', needsYou: [] } })
   threadRegistry.threads.set('t-crash-p', { threadId: 't-crash-p', topic: 'c', respawnCount: 0, createdAt: now - 30 * min, lastActive: now - 8 * min, totalMessages: 0, sessionHistory: [{ sessionId: 'crash-p', tmuxName: 'crash-p', originType: 'spawn', startedAt: now - 30 * min, endedAt: now - 8 * min, endedAs: 'died from crash', messageCount: 0, engine: 'claude', parentId: null }] })
   seedRoot('reply-p', now, { tmuxName: 'reply-p', lastReplyAt: now - min, lastReplyGist: 'Newest casual reply' })
   const prUrl = 'https://github.com/o/r/pull/1452'
-  recordMergedPr({ prNumber: 1452, repo: 'r', prUrl, threadId: 't-pr-unread', at: now - 5 * min })
-  // Second record for same PR URL is idempotent: keeps earliest timestamp and fills missing title.
-  recordMergedPr({ prNumber: 1452, repo: 'r', title: 'Web: page long chats', prUrl, at: now - 2 * min })
-  recordMergedPr({ prNumber: 1453, repo: 'r', title: 'Already read PR', prUrl: 'https://github.com/o/r/pull/1453', threadId: 't-pr-read', at: now - 6 * min })
-  // Older than 24h is pruned and cap is 50 entries.
-  recordMergedPr({ prNumber: 99, repo: 'r', title: 'Stale PR', prUrl: 'https://github.com/o/r/pull/99', at: now - 25 * 60 * min })
+  recordMergedPr({ prUrl: 'http://github.com/O/R/pull/1452/?x=1#top', threadId: 't-pr-a', at: now - 5 * min })
+  // Second record with canonical URL is idempotent: keeps earliest timestamp, fills missing title, unions threadIds.
+  recordMergedPr({ prUrl, title: 'Web: page long chats', threadId: 't-pr-b', at: now - 2 * min })
+  // Non-GitHub URL is rejected.
+  recordMergedPr({ prUrl: 'https://evil.example/github.com/o/r/pull/999', title: 'Evil', at: now - 3 * min })
+  recordMergedPr({ prUrl: 'https://github.com/o/r/pull/1453', title: 'Already read PR', threadId: 't-pr-read', at: now - 6 * min })
   try {
-    const res = changesSince(now - 20 * min, now, { 't-pr-read': mark(now - 5 * min) })
-    expect(res.changes.map(c => [c.name, c.text, c.url])).toEqual([
-      ['need-p', 'Needs you: Approve', undefined],
-      ['crash-p', 'crashed', undefined],
-      ['#1452', 'merged: Web: page long chats', prUrl],
-      ['reply-p', 'Newest casual reply', undefined],
+    // Reload from disk to prove restart durability.
+    loadMergedPrs()
+    // Reading only one of two watching threads keeps the PR visible.
+    const partial = changesSince(now - 20 * min, now, { 't-pr-a': mark(now - 4 * min), 't-pr-read': mark(now - 5 * min) })
+    expect(partial.changes.map(c => [c.kind, c.name, c.text, c.kind === 'pr' ? c.url : undefined])).toEqual([
+      ['session', 'need-p', 'Needs you: Approve', undefined],
+      ['session', 'crash-p', 'crashed', undefined],
+      ['pr', '#1452', 'merged: Web: page long chats', prUrl],
+      ['session', 'reply-p', 'Newest casual reply', undefined],
     ])
-    expect(res.changes[2]!.at).toBe(now - 5 * min)
+    expect(partial.changes[2]!.at).toBe(now - 5 * min)
+    // Reading both watching threads suppresses the PR.
+    const allRead = changesSince(now - 20 * min, now, { 't-pr-a': mark(now - 4 * min), 't-pr-b': mark(now - 4 * min), 't-pr-read': mark(now - 5 * min) })
+    expect(allRead.changes.some(c => c.kind === 'pr')).toBe(false)
+    // Retention matches KEEP_DAYS_DEFAULT * DAY_MS and caps at 50 newest entries.
+    recordMergedPr({ prUrl: 'https://github.com/o/r/pull/99', title: 'Too old', at: now - KEEP_DAYS_DEFAULT * DAY_MS - 1 })
+    expect(listRecentMergedPrs(0, now).some(m => m.prNumber === 99)).toBe(false)
+    for (let i = 1; i <= 55; i++) recordMergedPr({ prUrl: `https://github.com/o/r/pull/${2000 + i}`, at: now - (60 - i) * 1000 })
+    const capped = listRecentMergedPrs(0, now)
+    expect(capped.length).toBe(50)
+    expect(capped.some(m => m.prNumber === 2001)).toBe(false)
+    expect(capped.some(m => m.prNumber === 2055)).toBe(true)
   } finally {
+    setSystemTime()
     _resetMergedPrsForTesting()
     registry.delete('need-p')
     registry.delete('reply-p')

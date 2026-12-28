@@ -26,8 +26,11 @@ export type FleetResponse = {
   coming: { name: string; at: number }[]
 }
 
-/** GET /api/since?from=&to= (ms; no `to` is now): root sessions with unread needs, endings or outcomes after `from` and up to `to`, newest first. */
-export type SinceResponse = { changes: { name: string; thread: string; text: string; at: number; url?: string }[]; more: number }
+/** GET /api/since?from=&to= (ms; no `to` is now): unread root-session changes and merged PRs after `from` and up to `to`, priority first then newest. */
+export type SinceChange =
+  | { kind: 'session'; name: string; thread: string; text: string; at: number }
+  | { kind: 'pr'; name: string; url: string; text: string; at: number }
+export type SinceResponse = { changes: SinceChange[]; more: number }
 
 const turnOf = (h: HolderSide | undefined): Turn | undefined => h === 'me' ? 'working' : h === 'you' ? 'you' : typeof h === 'object' ? 'others' : undefined
 

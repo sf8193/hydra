@@ -3,7 +3,8 @@
 
 import { endWords } from './web-chat.js'
 import { readFileSync } from 'fs'
-import { listRecentMergedPrs, listWatches, watchedBy, type WatchEntry } from '../connectors/github/pr-watch.js'
+import { listRecentMergedPrs } from '../connectors/github/merged-prs.js'
+import { listWatches, watchedBy, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
 import { answeredAt, cardsOf, openLines, standingProgress, turnSeenOf } from '../infra/home-status.js'
 import { readDaemonState } from '../infra/job-files.js'
@@ -24,7 +25,7 @@ import { isCompletePhase } from '../shared/phases.js'
 import { parseProgressEntry, progressDayFile, type ProgressEntry } from '../shared/progress-log.js'
 import { jobsFromSchedules } from '../shared/schedules.js'
 import { oneLine } from '../shared/untrusted-text.js'
-import { lanesOf, MAIN_EMOJI, type FleetResponse, type SinceResponse, type Watching } from '../shared/web-fleet.js'
+import { lanesOf, MAIN_EMOJI, type FleetResponse, type SinceChange, type SinceResponse, type Watching } from '../shared/web-fleet.js'
 import { readAt, type Mark } from '../shared/web-reader.js'
 import { engineLimits } from '../sessions/engine-instances.js'
 import { readCards, toBoardDecisions } from './dashboard.js'
@@ -112,12 +113,17 @@ export function changesSince(from: number, to: number | undefined, seen: Readonl
   const now = nowMs()
   const end = to !== undefined && Number.isFinite(to) ? Math.min(to, now) : now
   const start = Math.max(Number.isFinite(from) ? from : now, now - KEEP_DAYS_DEFAULT * DAY_MS)
-  // One per root session in a chat (or merged PR URL): highest-priority unread outcome in (start, end].
-  const changed = new Map<string, { name: string; thread: string; at: number; rank: number; text: string; url?: string }>()
+  // One per root session in a chat (or canonical merged PR URL): highest-priority unread outcome in (start, end].
+  const changed = new Map<string, SinceChange & { rank: number }>()
   const note = (name: string, thread: string, at: number, rank: number, text: string): void => {
     if (!(at > start && at <= end) || !text || at <= readAt(seen[thread])) return
     const key = `${thread} ${name}`, was = changed.get(key)
-    if (!was || rank > was.rank || (rank === was.rank && at >= was.at)) changed.set(key, { name, thread, at, rank, text })
+    if (!was || rank > was.rank || (rank === was.rank && at >= was.at)) changed.set(key, { kind: 'session', name, thread, at, rank, text })
+  }
+  const resolveThread = (tid: string): string => {
+    const liveId = registry.getByThread(tid)
+    const live = liveId ? registry.get(liveId) : undefined
+    return (live && routeThreadId(live)) ?? tid
   }
   if (start < end) {
     for (const e of progressSince(start, end)) {
@@ -142,13 +148,14 @@ export function changesSince(from: number, to: number | undefined, seen: Readonl
       note(h.tmuxName, threadOf(h.sessionId, t.threadId), h.endedAt, RANK.ended, h.endedAs === 'died from crash' ? 'crashed' : endWords(t.sessionHistory, { ...h, endedAt: h.endedAt }))
     }
     for (const m of listRecentMergedPrs(start, end)) {
-      if (m.threadId && m.at <= readAt(seen[m.threadId])) continue
-      const key = `pr ${m.prUrl}`, was = changed.get(key)
-      if (!was || m.at >= was.at) changed.set(key, { name: `#${m.prNumber}`, thread: m.threadId ?? '', at: m.at, rank: RANK.pr, text: m.title ? `merged: ${m.title}` : 'merged', url: m.prUrl })
+      if (m.threadIds.length > 0 && m.threadIds.every(tid => m.at <= readAt(seen[resolveThread(tid)]))) continue
+      changed.set(`pr ${m.prUrl}`, { kind: 'pr', name: `#${m.prNumber}`, url: m.prUrl, at: m.at, rank: RANK.pr, text: m.title ? `merged: ${m.title}` : 'merged' })
     }
   }
-  const all = [...changed.values()]
+  const all: SinceChange[] = [...changed.values()]
     .sort((a, b) => b.rank - a.rank || b.at - a.at)
-    .map(({ name, thread, at, text, url }) => ({ name, thread, at, text: oneLine(text, 160), ...(url ? { url } : {}) }))
+    .map(c => c.kind === 'pr'
+      ? { kind: 'pr', name: c.name, url: c.url, at: c.at, text: oneLine(c.text, 160) }
+      : { kind: 'session', name: c.name, thread: c.thread, at: c.at, text: oneLine(c.text, 160) })
   return { changes: all.slice(0, BULLETS), more: Math.max(0, all.length - BULLETS) }
 }

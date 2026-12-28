@@ -52,11 +52,9 @@ export function SinceYouLeft({ away: { from, to, done } }: { away: ReturnType<ty
       <button class="btn" onClick={done}>Got it</button>
     </div>
     <ul>
-      {got.changes.map(c => <li key={c.url ?? `${c.thread} ${c.name}`}>
-        {c.url && /^https?:/i.test(c.url)
-          ? <a href={c.url} target="_blank" rel="noreferrer noopener">{c.name}</a>
-          : <button onClick={() => hydra.go(chatScreen(c.thread))}>{c.name}</button>} {c.text}
-      </li>)}
+      {got.changes.map(c => c.kind === 'pr'
+        ? <li key={c.url}><a href={c.url} target="_blank" rel="noreferrer noopener">{c.name}</a> {c.text}</li>
+        : <li key={`${c.thread} ${c.name}`}><button onClick={() => hydra.go(chatScreen(c.thread))}>{c.name}</button> {c.text}</li>)}
     </ul>
     {got.more > 0 && <p class="mute sm">{got.more} more changed.</p>}
   </section>

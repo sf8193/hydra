@@ -96,7 +96,7 @@ async function merge(thread: string, act: Tapped, deps: MergeDeps): Promise<stri
       }
     }
     // The title is its author's words sent in the operator's name: quoted so it cannot end its own quote.
-    recordMergedPr({ prNumber: pr.facts.number, repo: pr.facts.repo.split('/').at(-1) || pr.facts.repo, ...(pr.facts.title && { title: pr.facts.title }), prUrl: pr.facts.url, threadId: thread, at: nowMs() })
+    recordMergedPr({ prUrl: pr.facts.url, ...(pr.facts.title && { title: pr.facts.title }), threadId: thread, at: nowMs() })
     try { await deps.say(thread, `merge ${asked.url} ${act.sha}`, `Merged: ${attr(pr.facts.title)} (${pr.facts.repo}#${pr.facts.number})`) }
     catch (err) { return `Merged, but the session was not told: ${why(err)}` }
     return undefined

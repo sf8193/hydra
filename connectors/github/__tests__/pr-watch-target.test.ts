@@ -2,9 +2,10 @@
 // instead of stranding the watch. Nothing counts as seen until the update lands: an update that does not land is
 // owed, and the next poll sends it again from the same read position.
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test'
+import { _resetMergedPrsForTesting, listRecentMergedPrs } from '../merged-prs.js'
 import {
-  prWatchDeps, listRecentMergedPrs, listWatches, unwatchPr, unwatchBySession, retargetWatches, getWatchesBySession, parsePersistedWatches,
-  _pollForTesting, _pollAllForTesting, _resetMergedPrsForTesting, _setPortsForTesting, _setWatchForTesting, type WatchEntry,
+  prWatchDeps, listWatches, unwatchPr, unwatchBySession, retargetWatches, getWatchesBySession, parsePersistedWatches,
+  _pollForTesting, _pollAllForTesting, _setPortsForTesting, _setWatchForTesting, type WatchEntry,
 } from '../pr-watch.js'
 import { deliverToSession, outcomeOf, type DeliverOutcome } from '../../../app/targets.js'
 import { paneProbe } from '../../../sessions/occupancy.js'
@@ -98,7 +99,7 @@ describe('a watch that ends by itself', () => {
       expect(told.at(-1)!.t).not.toHaveProperty('revive')
       expect(removed).toEqual([URL])
       expect(entry()).toBeUndefined()
-      expect(listRecentMergedPrs(0, Date.now() + 1000).map(m => [m.prNumber, m.prUrl])).toEqual([[11, URL]])
+      expect(listRecentMergedPrs(0, Date.now() + 1000).map(m => [m.prNumber, m.prUrl, m.threadIds])).toEqual([[11, URL, ['thread-moved']]])
       expect(owner.artifacts).toEqual([URL])   // the registry's to change (daemon.ts's port), not the connector's
     } finally { _resetMergedPrsForTesting(); prWatchDeps.api = api }
   })

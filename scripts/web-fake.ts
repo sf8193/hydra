@@ -338,7 +338,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /api/settings/look') { looks.push(await req.json()); return Response.json({}) }
       if (route.startsWith('POST /api/settings/')) return route.endsWith('restart') ? Response.json({ error: 'a review is running' }, { status: 409 }) : Response.json({})
       if (route === 'GET /api/fleet') return Response.json(fleet())
-      if (route === 'GET /api/since') return Response.json({ changes: [{ name: 'otter', thread: 'web-otter', text: 'Needs you: Merge PR 212?', at: Date.now() - 8 * 60_000 }, { name: '#1452', thread: 'web-lead', text: 'merged: Web: page long chats with tail loads', at: Date.now() - 5 * 60_000, url: 'https://github.com/o/r/pull/1452' }, { name: 'pixel', thread: 'web-pixel', text: 'Checks passed, ready for review', at: Date.now() - 2 * 60_000 }], more: 0 })
+      if (route === 'GET /api/since') return Response.json({ changes: [{ kind: 'session', name: 'otter', thread: 'web-otter', text: 'Needs you: Merge PR 212?', at: Date.now() - 8 * 60_000 }, { kind: 'pr', name: '#1452', text: 'merged: Web: page long chats with tail loads', at: Date.now() - 5 * 60_000, url: 'https://github.com/o/r/pull/1452' }, { kind: 'session', name: 'pixel', thread: 'web-pixel', text: 'Checks passed, ready for review', at: Date.now() - 2 * 60_000 }], more: 0 })
       if (route === 'GET /api/decisions') return Response.json({
         calls: [
           { id: '1', thread: 'web-pixel', session: 'pixel', emoji: '🟪', question: 'Group the board by turn or by age?', answer: 'By turn', at: new Date(Date.now() - HOUR / 3).toISOString(), hit: true },
