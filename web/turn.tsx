@@ -47,7 +47,7 @@ function Said({ thread, message }: { thread: string; message: ChatMessage }) {
   </section>
 }
 
-export function Turn({ place, queue, stale, unsent, home, leave, open, live, outbox, nameOf, draftOf, controls, later }: {
+export function Turn({ place, queue, stale, unsent, home, leave, open, live, outbox, nameOf, draftOf, controls, later, done }: {
   /** Whose questions, where the page shows another hydra. */
   place: string
   /** Undefined until the board has been read. */
@@ -69,6 +69,8 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   controls: (w: Waiting, early: boolean, closed: string | undefined) => ComponentChildren
   /** The button that puts it off. */
   later: (w: Waiting) => ComponentChildren
+  /** Clears its plain reminders; absent where it would clear nothing. */
+  done: (w: Waiting) => (() => void) | undefined
 }) {
   const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set())
   // The session on screen stays until it is skipped or needs nothing: one that has waited longer must not replace it under the typing.
@@ -135,7 +137,7 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
     }
   }, [key, after && questionsKey(after)])
 
-  const chat = q && open(q)
+  const chat = q && open(q), clear = !closed && q && done(q)
   const again = () => setSkipped(new Set())
   /** Out of the reply box, where it has the focus. */
   const leaveBox = () => { if (document.activeElement?.matches('.turn input.reply')) (document.activeElement as HTMLElement).blur() }
@@ -174,7 +176,7 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
       e.preventDefault()
       return box.current!.querySelector<HTMLElement>('input.reply')?.focus()
     }
-    if (/^[slo]$/i.test(e.key)) box.current!.querySelector<HTMLElement>(`.rest [aria-keyshortcuts=${e.key.toLowerCase()}]`)?.click()
+    if (/^[slod]$/i.test(e.key)) box.current!.querySelector<HTMLElement>(`.rest [aria-keyshortcuts=${e.key.toLowerCase()}]`)?.click()
   }
   // Off with the screen itself: a key right after it left finds nothing here.
   useLayoutEffect(() => {
@@ -215,6 +217,8 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
       </div>
       <div class="rest" key={`rest ${q.id}`}>
         <button aria-keyshortcuts="s" onClick={skip}><kbd aria-hidden="true">s</kbd>Skip for now</button>
+        {/* Not while early: the second of a double press must not clear the next one's. */}
+        {clear && <button aria-keyshortcuts="d" onClick={() => { if (early) return; leaveBox(); clear() }}><kbd aria-hidden="true">d</kbd>Done</button>}
         <Fragment key={key}>{later(q)}</Fragment>
         {chat && <button class="tochat" aria-keyshortcuts="o" onClick={chat}><kbd aria-hidden="true">o</kbd>Open chat</button>}
       </div>

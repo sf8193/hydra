@@ -184,7 +184,7 @@ For alerts from all of them, each must sign with the same key. Stop the other we
 
 On an iPhone (iOS 18.4 or later) or in Chrome on Android, add the web app to the Home Screen (on Android choose **Install**, not a shortcut) and tap **Turn on** at the top of Home. When a session starts needing you, the phone shows its name and question; a tap opens the question screen. Apple, or Google on Android, carries the message and cannot read it. Only a device still in `tailscale_devices` is sent to. A chat's newer alert is sent to take the place of its older banner, and opening the app clears the banners of chats that no longer wait, where the phone's browser supports either.
 
-**Later** on a question takes it off the count and the alerts for 2 hours or until 8:00. **Done** on a one-line reminder clears it without sending the session anything. **Mute alerts**, in a session's ⋯ menu, stops its alerts only. On a keyboard, `a` to `d` tap the open card's answers.
+**Later** on a question takes it off the count and the alerts for 2 hours or until 8:00. **Done** on a one-line reminder (in its chat, on its Home row, or `d` on the Needs you screen) clears it without sending the session anything. **Mute alerts**, in a session's ⋯ menu, stops its alerts only. On a keyboard, `a` to `d` tap the open card's answers.
 
 ### Hands-free
 

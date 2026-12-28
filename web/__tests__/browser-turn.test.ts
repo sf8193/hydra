@@ -251,4 +251,71 @@ describeBrowser('the question screen in a browser', (h) => {
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
     }
   }, 20_000)
+
+  // Guards: a plain reminder with no way off the question screen or Home but words that wake its session, Done offered where it clears
+  // nothing, a double press clearing the next one too, a second Done in the chat, and the buttons past a phone's edge.
+  test('clears a plain reminder by Done, without a word to its session, and offers it on nothing else', async () => {
+    const done = `document.querySelectorAll('.turn .rest [aria-keyshortcuts=d]').length`
+    const record = () => js(`(() => { window.posts = []; const real = fetch; window.fetch = (u, o) => { if (o?.method === 'POST') posts.push([String(u).replace(location.origin, ''), o.body]); return real(u, o) } })()`)
+    const quieted = (...names: string[]) => names.map(n => ['/api/quiet', JSON.stringify({ kind: 'done', thread: `web-${n}` })])
+    for (const id of ['lead', 'pixel', 'otter']) await make(`answered?id=${id}`)
+    await ask('pixel', 'Check the logs', '&since=-999')
+    await ask('lead', 'Check the traces', '&since=-998')
+    // Its line is as plain as the others: the merge to choose is what makes it no reminder.
+    await ask('otter', 'Merge it?', '&since=-997')
+    await make('merge')
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 1, mobile: true })
+    try {
+      await fresh('#/turn')
+      await until(`${who} === 'pixel' && ${ready}`)
+      await record()
+      expect(await js(`[${done}, ...['.turn .rest', 'html'].map(s => (e => e.scrollWidth - e.clientWidth)(document.querySelector(s)))]`)).toEqual([1, 0, 0])
+      await hit('d')
+      await hit('d')
+      await until(`${who} === 'lead' && ${ready}`)
+      expect(await js(`posts`)).toEqual(quieted('pixel'))
+      await click('.turn .rest button', 'Done')
+      await until(`${who} === 'otter' && ${ready}`)
+      expect(await js(`[${done}, posts]`)).toEqual([0, quieted('pixel', 'lead')])
+    } finally {
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    }
+    await ask('lead', 'Move the case', '&since=-996&key=c1')
+    for (const name of ['lead', 'sparrow']) {
+      await skipTo(name)
+      expect(await js(done)).toBe(0)
+    }
+    await make('answered?id=lead')
+    // Gone first, or the skip lands on what it asked before.
+    await until(`${who} !== 'lead'`)
+    await ask('lead', 'Which day?', '&since=-996&card')
+    await skipTo('lead')
+    expect(await js(done)).toBe(0)
+    await make('answered?id=lead')
+    // Its ask may be the item that names it as builder, listed under another's line.
+    await ask('pixel', 'Check the logs', '&since=-999')
+    await ask('lead', 'Review the case', '&since=-995&key=c2&builder=pixel')
+    await skipTo('pixel')
+    expect(await js(done)).toBe(0)
+    await make('answered?id=lead')
+    await until(`${done} === 1`)
+    await fresh('#/home')
+    const row = `[aria-label$="details for pixel"]`
+    await until(`!!document.querySelector('${row}')`)
+    await click(row)
+    await until(`!!document.querySelector('.peek .done')`)
+    expect(await js(`[...document.querySelectorAll('.peek .picks button')].map(b => b.textContent)`)).toEqual(['Later', 'Done'])
+    await js(`location.hash = '#/s/web-pixel'`)
+    await until(`!!document.querySelector('.remind')`)
+    expect(await js(`[...document.querySelectorAll('.sess button')].filter(b => b.textContent === 'Done').length`)).toBe(1)
+    await js(`location.hash = '#/home'`)
+    await until(`!!document.querySelector('${row}')`)
+    await click(row)
+    await until(`!!document.querySelector('.peek .done')`)
+    await record()
+    await click('.peek .done')
+    await until(`!document.querySelector('.peek .done')`)
+    expect(await js(`posts`)).toEqual(quieted('pixel'))
+    for (const id of ['lead', 'pixel', 'otter']) await make(`answered?id=${id}`)
+  }, 20_000)
 })

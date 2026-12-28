@@ -115,6 +115,8 @@
 .ctx{margin:0}
 .ans{flex:none;padding:4px 16px 12px;display:flex;flex-direction:column;gap:8px}
 .picks{display:contents}.ans .acts{margin:0;padding:0}
+/* Bottoms aligned: Later's row is padded at the top. */
+.pk .picks:has(>.done){display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px}
 .ans .btn{flex:1 1 auto;height:auto;min-height:48px;padding:11px 14px;white-space:normal}.ans .card .acts .btn{min-height:48px}
 .rest{flex:none;display:flex;flex-wrap:wrap;gap:0 14px;align-items:center;padding:4px 6px}.rest .acts{margin:0;padding:0}
 .turn kbd{margin-right:8px}

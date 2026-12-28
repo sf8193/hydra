@@ -3,6 +3,7 @@
 
 import type { Act, BoardResponse, WrittenTo } from '../shared/web-api.js'
 import { itemAskKey, lineAskKey } from '../shared/home-board.js'
+import { doneClears } from '../shared/quiet.js'
 import { everyRow, hoist, rows, waiting, type Row, type Waiting } from './tree.js'
 
 /** The sessions running in a chat: a crashed one is not. */
@@ -37,6 +38,15 @@ export function boardOf(res: BoardResponse) {
     const mine = needsIn(thread), off = mine.flatMap(held)
     return off.length && off.length === mine.flatMap(puttable).length ? Math.min(...off.map(a => later[thread]![a]!)) : undefined
   }
+  /** Whether the chat has a decision card or a merge to choose. */
+  const callIn = (thread: string): boolean => !!res.cards?.[thread]?.length || !!res.merges?.some(m => m.thread === thread)
+  /** What waits there is only reminders: nothing to choose, and nothing stuck to restart. */
+  const plainIn = (thread: string): boolean => {
+    const mine = needsIn(thread)
+    return mine.some(w => w.asks.length > 0) && !callIn(thread) && !mine.some(w => w.mark === 'stuck')
+  }
+  /** An overview's item names it as builder: its ask may be that item, listed under it and not among its own lines. */
+  const carried = (w: Waiting) => !!res.board.onYou?.needs.some(n => [n, ...(n.folded ?? [])].some(m => m.chip?.name.toLowerCase() === w.name.toLowerCase()))
   const waits = new Set(owed.map(w => w.id))
   const under = (s: Row['s']): string[] => (s.children ?? []).flatMap(k => [k.sessionId, ...under(k)])
   /** A row all of whose lines, and all that is folded under it, are put-off questions reads as its session does, not as waiting on the operator. */
@@ -68,8 +78,9 @@ export function boardOf(res: BoardResponse) {
     starredFirst: (chats: readonly string[], folded: ReadonlySet<string>): Row[] =>
       hoist(res.board.sessions, new Set(chats.flatMap(t => ownerOf(t) ?? []))).flatMap(sessions => rows({ ...res.board, sessions }, folded, starting).map(quieted)),
     laterIn,
-    /** Whether the chat has a decision card or a merge to choose. */
-    callIn: (thread: string): boolean => !!res.cards?.[thread]?.length || !!res.merges?.some(m => m.thread === thread),
+    callIn, plainIn,
+    /** Whether Done clears all that waits there. */
+    canDoneIn: (thread: string): boolean => plainIn(thread) && needsIn(thread).every(w => !carried(w) && w.lines.every(doneClears)),
     /** Everything waiting in the chat is put off, so its block may read as quiet. */
     quietIn: (thread: string): boolean => {
       // A chat whose card is listed under another's line has no need of its own, and nothing put off.

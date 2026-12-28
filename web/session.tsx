@@ -117,7 +117,7 @@ function useSessionKey(thread: string, board: Board | undefined): string {
   return drawn && (!drawn.owner || drawn.owner.id === owner) ? thread : `${thread} ${owner}`
 }
 
-export function Session({ place, thread, reader, other, live, outbox, send, panel, sessions, known, restart, star, hush, cards, draft, setDraft, open, questions }: {
+export function Session({ place, thread, reader, other, live, outbox, send, panel, sessions, known, restart, star, hush, done, cards, draft, setDraft, open, questions }: {
   /** Whose session, where the page shows another hydra. */
   place: string
   thread: string
@@ -132,6 +132,8 @@ export function Session({ place, thread, reader, other, live, outbox, send, pane
   restart: (w: Waiting) => Fix | undefined
   star: { on: boolean; toggle: () => void }
   hush: (change: QuietRequest) => void
+  /** Clears its plain reminders; absent where it would clear nothing. */
+  done: (() => void) | undefined
   /** The buttons under these questions. */
   cards: (asks: string[]) => ComponentChildren
   draft: string; setDraft: (text: string) => void
@@ -159,11 +161,9 @@ export function Session({ place, thread, reader, other, live, outbox, send, pane
   const call = !!board?.callIn(thread), stuck = needs.some(w => w.mark === 'stuck'), later = !!board?.quietIn(thread)
   const fix = needs.filter(w => w.id === 'main').map(restart)[0]
   // The framed card is for something to press: a choice, a merge, a restart.
-  const plain = asks.length > 0 && !call && !stuck && !fix
+  const plain = !!board?.plainIn(thread)
   // Without the guests' names: a card knows its question as asked.
   const buttons = () => cards(needs.flatMap(w => w.asks))
-  // An overview's item stays until its session drops it, so Done would do nothing to one.
-  const done = !lost && live.fresh && !lines.some(l => l?.key) ? () => hush({ kind: 'done', thread }) : undefined
   /** Every session's name and the address of its chat, for the names a message puts in code. */
   const chats = new Map(board?.every.flatMap(r => { const to = board.threadOf(r.s.sessionId); return to ? [[r.s.name, hydra.hash(chatScreen(to))]] : [] }))
   const cols = useRef<HTMLDivElement>(null)
