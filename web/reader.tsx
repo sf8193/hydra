@@ -3,7 +3,7 @@
 // A box with the cursor in it is not changed from here, with one exception: it has no words hydra hasn't taken, and hydra says its very
 // words were sent or cleared elsewhere. Then it empties. Words typed and not yet taken stay, and stay the draft.
 
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { DAY_MS, KEEP_DAYS_DEFAULT } from '../shared/day-files.js'
 import { nowMs } from '../shared/clock.js'
 import type { Away } from '../shared/web-fleet.js'
@@ -13,6 +13,8 @@ import { keep, recall } from './stored.js'
 
 /** A pause this long after a key, or a new read mark, and hydra is told. */
 const PAUSE_MS = 1500
+/** Local storage is updated after a short typing pause, or at once on leave/send. */
+const SAVE_EDITS_MS = 250
 /** A request left unanswered this long is given up, so that what waits behind it is sent. */
 const LATE_MS = 10_000
 const store = () => localStorage
@@ -44,9 +46,25 @@ export function useReader(hydra: Hydra) {
       keep(hydra.key('reader.seen'), was.seen, store)
       keep(hydra.key('reader'), { seen: {}, drafts: {}, now: 0 } satisfies Held, store)
     }
+    const edits = recall<Record<string, Edit>>(hydra.key('reader.edits'), store) ?? {}
+    const draftListeners = new Map<string, Set<() => void>>()
+    const watchDraft = (thread: string, fn: () => void) => {
+      let set = draftListeners.get(thread)
+      if (!set) draftListeners.set(thread, set = new Set())
+      set.add(fn)
+      return () => { set!.delete(fn); if (!set!.size) draftListeners.delete(thread) }
+    }
     return {
       held: held ?? { seen: {}, drafts: {}, now: 0 },
-      edits: recall<Record<string, Edit>>(hydra.key('reader.edits'), store) ?? {},
+      edits,
+      /** Last edit id this tab wrote to storage per thread, so settling never deletes another tab's draft. */
+      storedIds: new Map(Object.entries(edits).flatMap(([t, e]) => e.dirty && e.id ? [[t, e.id] as const] : [])),
+      /** Threads whose latest dirty edit has not yet been written to storage. */
+      pendingEdits: new Set<string>(),
+      saveTimer: undefined as ReturnType<typeof setTimeout> | undefined,
+      /** Subscribers for one thread's draft text (inputs and Turn's closed-question hold, never App). */
+      draftListeners,
+      watchDraft,
       /** Read marks hydra has not taken. */
       unsent: recall<Record<string, Seen>>(hydra.key('reader.seen'), store) ?? {},
       had: was?.away,
@@ -69,14 +87,37 @@ export function useReader(hydra: Hydra) {
     else all[thread] = value
     keep(hydra.key(name), all, store)
   }
+  const notifyDraft = (thread: string) => { for (const fn of s.draftListeners.get(thread) ?? []) fn() }
+  const dropPending = (thread?: string) => {
+    if (thread === undefined) s.pendingEdits.clear()
+    else if (!s.pendingEdits.delete(thread) || s.pendingEdits.size) return
+    clearTimeout(s.saveTimer)
+    s.saveTimer = undefined
+  }
+  const flushEdits = (thread?: string) => {
+    const list = thread !== undefined ? (s.pendingEdits.has(thread) ? [thread] : []) : [...s.pendingEdits]
+    dropPending(thread)
+    if (!list.length) return
+    const all = recall<Record<string, Edit>>(hydra.key('reader.edits'), store) ?? {}
+    for (const t of list) { all[t] = s.edits[t]!; s.storedIds.set(t, all[t].id!) }
+    keep(hydra.key('reader.edits'), all, store)
+  }
   const edit = (thread: string, next: Edit | undefined) => {
-    const was = s.edits[thread]
+    const was = s.edits[thread], wasText = textOf(thread)
     if (next) s.edits[thread] = next
     else delete s.edits[thread]
-    // Only what this tab itself stored is taken out: another may hold words for the same chat.
-    if (next?.dirty) keepOf('reader.edits', thread, next)
-    else if (was?.dirty && recall<Record<string, Edit>>(hydra.key('reader.edits'), store)?.[thread]?.id === was.id) keepOf('reader.edits', thread, undefined)
-    draw()
+    if (next?.dirty) {
+      s.pendingEdits.add(thread)
+      clearTimeout(s.saveTimer)
+      s.saveTimer = setTimeout(() => flushEdits(), SAVE_EDITS_MS)
+    } else {
+      dropPending(thread)
+      // Only what this tab itself stored is taken out: another may hold words for the same chat.
+      const id = was?.dirty ? s.storedIds.get(thread) : undefined
+      if (was?.dirty) s.storedIds.delete(thread)
+      if (id && recall<Record<string, Edit>>(hydra.key('reader.edits'), store)?.[thread]?.id === id) keepOf('reader.edits', thread, undefined)
+    }
+    if (textOf(thread) !== wasText) notifyDraft(thread)
   }
   const take = (res: ReaderResponse) => {
     if (res.now < s.held.now) return
@@ -123,6 +164,7 @@ export function useReader(hydra: Hydra) {
   /** One at a time for a chat; what is typed meanwhile goes after it. Nothing is lost to a failure: it stays and goes later. */
   const send = (thread: string) => {
     clearTimeout(s.timers[thread])
+    flushEdits(thread)
     const sent = s.edits[thread]
     if (!sent?.dirty || s.sending.has(thread)) return
     s.sending.set(thread, write({ kind: 'draft', thread, text: sent.text, base: sent.base, by: s.by, id: sent.id!, was: sent.was }).then(res => {
@@ -147,7 +189,7 @@ export function useReader(hydra: Hydra) {
     const seen = s.unsent[thread]
     if (seen) void write({ kind: 'seen', thread, seen }).then(() => { if (s.unsent[thread] === seen) { delete s.unsent[thread]; keepOf('reader.seen', thread, undefined) } }, () => {})
   }
-  const flush = () => { Object.keys(s.edits).forEach(send); Object.keys(s.unsent).forEach(sendSeen) }
+  const flush = () => { flushEdits(); Object.keys(s.edits).forEach(send); Object.keys(s.unsent).forEach(sendSeen) }
   const read = () => void hydra.call<ReaderResponse>('/api/reader', undefined, AbortSignal.timeout(LATE_MS)).then(take, () => {}).then(() => setReady(true))
   /** Gives hydra what it has not taken, and reads what it holds. */
   const sync = () => { flush(); read() }
@@ -155,6 +197,7 @@ export function useReader(hydra: Hydra) {
   useEffect(() => {
     sync()
     const turned = () => { if (document.hidden) { setReady(false); flush() } else sync() }
+    const leave = () => flushEdits()
     const focus = (e: FocusEvent) => {
       const thread = boxOf(e.target)?.dataset.draft
       for (const [other, was] of Object.entries(s.edits)) if (!was.dirty && other !== thread) edit(other, undefined)
@@ -169,13 +212,14 @@ export function useReader(hydra: Hydra) {
       edit(thread, undefined)
     }
     document.addEventListener('visibilitychange', turned)
+    addEventListener('pagehide', leave)
     addEventListener('online', sync)
     document.addEventListener('focusin', focus)
     document.addEventListener('focusout', blur)
-    return () => { document.removeEventListener('visibilitychange', turned); removeEventListener('online', sync); document.removeEventListener('focusin', focus); document.removeEventListener('focusout', blur) }
+    return () => { flushEdits(); document.removeEventListener('visibilitychange', turned); removeEventListener('pagehide', leave); removeEventListener('online', sync); document.removeEventListener('focusin', focus); document.removeEventListener('focusout', blur) }
   }, [])
 
-  return {
+  const handle = {
     ready, sync, read, away: s.held.away,
     /** What the page says of itself for "Since you left". */
     said: (kind: 'here' | 'left' | 'got') => {
@@ -202,7 +246,7 @@ export function useReader(hydra: Hydra) {
       // only another device's unseen words hold it to where it started.
       const base = !from || (!from.dirty && (!held || held === from.text)) ? revOf(thread) : from.base
       edit(thread, { text, base, dirty: true, id: random(), ...(!text && { was }) })
-      // Emptied is sent, or meant to be gone: it goes at once.
+      // Emptied is sent, or meant to be gone: it goes at once (send flushes storage first).
       if (!text) send(thread)
       else later(thread)
     },
@@ -232,9 +276,37 @@ export function useReader(hydra: Hydra) {
       s.timers[`seen ${thread}`] = setTimeout(() => sendSeen(thread), PAUSE_MS)
     },
   }
+  draftWatchers.set(handle, s.watchDraft)
+  return handle
 }
 
 export type ReaderHandle = ReturnType<typeof useReader>
+const draftWatchers = new WeakMap<ReaderHandle, (thread: string, fn: () => void) => () => void>()
+
+function useDraftValue<T>(reader: ReaderHandle, thread: string | undefined, pick: (text: string) => T): T {
+  const value = pick(thread ? reader.draft(thread) : '')
+  const shown = useRef(value)
+  shown.current = value
+  const [, bump] = useState(0)
+  const watch = draftWatchers.get(reader)!
+  // Subscribe before paint so typing right after mount never drops an update.
+  useLayoutEffect(() => {
+    if (!thread) return
+    const check = () => { if (pick(reader.draft(thread)) !== shown.current) bump(n => n + 1) }
+    const off = watch(thread, check)
+    check()
+    return off
+  }, [watch, thread])
+  return value
+}
+
+/** Subscribes to one thread's draft so local keystrokes never re-render App; the third value reads the live draft before commit. */
+export const useDraft = (reader: ReaderHandle, thread: string): readonly [string, (text: string) => void, () => string] =>
+  [useDraftValue(reader, thread, t => t), text => reader.setDraft(thread, text), () => reader.draft(thread)]
+
+/** True while a thread has non-empty draft text; notifies only on empty ↔ non-empty flips. */
+export const useHasDraft = (reader: ReaderHandle, thread: string | undefined): boolean =>
+  useDraftValue(reader, thread, Boolean)
 
 /** Under a box: what another device had typed there, which this one's words or a send replaced. */
 export function OtherDraft({ reader, thread }: { reader: ReaderHandle; thread: string }) {
