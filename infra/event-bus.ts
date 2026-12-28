@@ -24,8 +24,11 @@ export interface EventMap {
   // session ended on; absent when there is neither. `items`: those that session left, on the report where this one first speaks of its items (sessions/ended-progress.ts).
   // `wasAnswered`: set when `was` was the session's own "you" turn and the operator had already answered it (`standingProgress`).
   'session:progress-set': { info: SessionInfo; was?: FeedState; items?: FeedState['overview']; wasAnswered?: true; /** When the turn this one replaces began, ms. */ heldSince?: number }
-  // The operator's message reached a session whose standing turn was "you", ending that turn (infra/home-status.ts markOperatorWrote, its one writer).
-  'session:operator-answered': { sessionId: string; tmuxName: string; threadId: string; at: number; /** What was asked. */ asks: string[]; /** The answering message's id, where the path has one. */ message?: string; /** The turn was cleared with nothing sent: not an answer. */ dismissed?: true }
+  // The operator's message reached a session whose standing turn was "you", or they dismissed it, ending that turn (infra/home-status.ts markAnswered, its one writer).
+  'session:operator-answered': { sessionId: string; tmuxName: string; threadId: string; at: number } & (
+    | { /** What was asked. */ asks: string[]; /** The answering message's id, where the path has one. */ message?: string; dismissed?: never }
+    /** The turn was cleared with nothing sent (Done): not an answer. */
+    | { dismissed: true; asks?: never; message?: never })
   // The operator's message closed something that waited on them: that turn, a `needs_you` line or hydra's own call (markOperatorWrote, its one writer).
   'session:need-answered': { sessionId: string }
   // One or more thread holds were set, updated, or lifted via progress (app/holds.ts).

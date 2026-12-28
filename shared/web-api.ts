@@ -155,7 +155,7 @@ export type Act = { kind: 'answer'; id: string; choice: string } | { kind: 'merg
 
 /** What the operator put off or muted, by chat. `later`: a question's words, and until when (ms). `muted`: until when, null until turned on. */
 export type Quiet = { later: Record<string, Record<string, number>>; muted: Record<string, number | null> }
-/** POST /api/quiet. A `later` time not ahead brings the questions back. */
+/** POST /api/quiet. A `later` time not ahead brings the questions back; `done` clears what waits there, sending nothing. */
 export type QuietRequest = { thread: string } & ({ kind: 'later'; asks: string[]; until: number } | { kind: 'mute'; until: number | null } | { kind: 'unmute' } | { kind: 'done' })
 
 /**

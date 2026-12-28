@@ -1,6 +1,6 @@
 // POST /api/quiet: Later, Mute and Done.
 
-import { markOperatorWrote } from '../infra/home-status.js'
+import { markOperatorDismissed } from '../infra/home-status.js'
 import { answeredLater, changeQuiet } from '../infra/web-quiet.js'
 import { nowMs } from '../shared/clock.js'
 import { isWebThread } from '../shared/specialist-name.js'
@@ -23,10 +23,10 @@ export function quietRequest(body: unknown, now = nowMs()): QuietRequest | undef
   return undefined
 }
 
-/** What waits on the operator in a chat is taken as answered, and no session is sent anything. */
+/** What waits on the operator in a chat is cleared, and no session is sent anything. */
 function done(thread: string): void {
   const sessions = [...registry.values()].filter(s => (routeThreadId(s) ?? s.threadId) === thread)
-  for (const s of sessions) markOperatorWrote(s, nowMs(), undefined, true)
+  for (const s of sessions) markOperatorDismissed(s, nowMs())
   if (sessions.length) registry.persist()
   answeredLater(thread)
 }
