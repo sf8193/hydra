@@ -183,7 +183,8 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
         if (!got) return setChats(all => ({ ...all, [id]: finishUnchanged(all[id]!) }))
         const res = wholeChat(held?.chat, got)
         answered.current[id] = { chat: res, stamp }
-        setChats(all => ({ ...all, [id]: finishLoad(all[id] ?? startLoad(undefined), res) }))
+        // A read ahead began no record of events: what is pending is left over from a read that failed, and is not put back.
+        setChats(all => ({ ...all, [id]: finishLoad({ ...all[id] ?? startLoad(undefined), ...(background && { pending: null }) }, res) }))
         heard({ messages: res.messages, sent })
       },
       () => {
