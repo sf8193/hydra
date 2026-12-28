@@ -21,7 +21,7 @@ import { firstNew } from '../seen.js'
 import { apply, askedBy, atWork, whyStopped, finishLoad, kept, prependChat, settle, startLoad, timeline, unanswered, unshown, wholeChat, finishUnchanged } from '../store.js'
 import { boardOf } from '../board.js'
 import type { Act, BoardResponse } from '../../shared/web-api.js'
-import { rows, waiting } from '../tree.js'
+import { grouped, rows, waiting } from '../tree.js'
 import { zoomed } from '../zoom.js'
 // @ts-expect-error the two checks are plain scripts that also run under node
 import { check } from '../style/check-theme.mjs'
@@ -477,4 +477,17 @@ test('⌘K puts the chat before this one first, then what needs the operator, th
   expect(names('', 'never')[0]).toBe('here')
   // Typed: a name that starts with it, then one holding it, then the rest; the more used breaks a tie.
   expect(names('a', 'here').slice(0, 2)).toEqual(['asks', 'today'])
+})
+
+// Guards: a child listed apart from its root's group (starred out of it too), a put-off question counted as needing the operator in a
+// folded group, or a folded parent hiding rows from its group's count.
+test('groups a tree by its root, and counts what a folded group holds', () => {
+  const s = (name: string, extra: Partial<BoardSession> = {}): BoardSession => ({ sessionId: name, name, emoji: '', description: '', url: '', age: '', status: { state: 'idle', actionable: false, url: '' }, links: [], holds: false, activeAt: 0, ...extra })
+  const sessions = [s('lead', { group: 'a', children: [s('kid', { group: 'b', holds: true })] }), s('free')]
+  const b = boardOf({ board: { sessions, recent: [], onYou: null }, threads: { lead: 'tl', kid: 'tk', free: 'tf' }, own: ['lead', 'kid', 'free'], starting: [], crashed: [], mainThread: 'm', quiet: { later: {}, muted: {} } } as unknown as BoardResponse)
+  const of = (shown: ReturnType<typeof b.rows>, every = b.every) => grouped([{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], shown, every).map(g => [g.id, g.rows.map(r => r.s.name), g.count, g.needs])
+  expect(of(b.rows(new Set(['lead'])))).toEqual([['a', ['lead'], 2, 1], ['other', ['free'], 1, 0]])
+  expect(of(b.every, b.every.map(r => ({ ...r, later: 1 })))).toEqual([['a', ['lead', 'kid'], 2, 0], ['other', ['free'], 1, 0]])
+  const [starred, rest] = b.starredSplit(['tk'], new Set())
+  expect([starred.map(r => r.s.name), of(rest, rest)]).toEqual([['kid'], [['a', ['lead'], 1, 0], ['other', ['free'], 1, 0]]])
 })

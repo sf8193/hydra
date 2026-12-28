@@ -9,7 +9,7 @@ import { ChatView } from './chat.js'
 import { chatRefs } from './chatrefs.js'
 import { Cited, useCited } from './cited.js'
 import { Divider } from './divider.js'
-import { MAIN_EMOJI, SessionHeader } from './frame.js'
+import { MAIN_EMOJI, SessionHeader, type Move } from './frame.js'
 import { useGlide } from './glide.js'
 import { Held } from './held.js'
 import { Interrupt } from './interrupt.js'
@@ -117,7 +117,7 @@ function useSessionKey(thread: string, board: Board | undefined): string {
   return drawn && (!drawn.owner || drawn.owner.id === owner) ? thread : `${thread} ${owner}`
 }
 
-export function Session({ place, thread, reader, live, outbox, send, panel, sessions, known, restart, star, hush, done, cards, open, questions }: {
+export function Session({ place, thread, reader, live, outbox, send, panel, sessions, known, restart, star, hush, done, cards, open, questions, move }: {
   /** Whose session, where the page shows another hydra. */
   place: string
   thread: string
@@ -140,6 +140,7 @@ export function Session({ place, thread, reader, live, outbox, send, panel, sess
   open: (row: Row) => void
   /** Goes to the question screen. */
   questions: () => void
+  move: Move | undefined
 }) {
   const hydra = useHydra()
   const { data, board, lost } = live, chat = live.chats[thread]
@@ -184,7 +185,7 @@ export function Session({ place, thread, reader, live, outbox, send, panel, sess
     <SessionHeader key={ofSession} place={place} name={name} emoji={main ? MAIN_EMOJI : row?.s.emoji} title={row?.s.description ?? gone?.description ?? name} cur={row} kin={row ? kinOf(board!, row) : []}
       star={row && star} others={board?.waiting.filter(w => board.threadOf(w.id) !== thread).length ?? 0} open={open} show={sessions.show} questions={questions} panel={{ open: beside, covers: panel.covers, toggle: beside ? panel.close : panel.toggle }}
       preview={hasPreview ? { open: preview.open, fresh: preview.fresh, toggle: preview.open ? preview.leave : preview.show } : undefined}
-      mute={mute} command={command} />
+      mute={mute} command={command} move={move} />
     <div ref={cols} class={sizes.width ? 'cols sized' : 'cols'} style={{ '--_work': `${sizes.width}px` }}>
       <ChatView key={thread} reader={reader} refs={chatRefs(row?.s, chats)} covered={sessions.open || (panel.open && panel.covers)} name={name} names={board?.every.map(r => r.s.name) ?? []} thread={thread} chat={chat} outbox={outbox.all} failed={live.failedChat === thread && !lost} reload={() => live.loadChat(thread)} loadEarlier={beforePrepend => live.loadEarlier(thread, beforePrepend)} loadingEarlier={live.loadingEarlier.has(thread)}
         live={!lost && live.fresh} interrupt={!lost && live.fresh && chat?.working && <Interrupt key={chat.working} thread={thread} session={chat.working} name={name} reread={() => live.reread(thread)} />}

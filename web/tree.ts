@@ -1,12 +1,16 @@
 // The board's sessions as the rows of the tree. Pure.
 
+import type { BoardGroup } from '../shared/session-group.js'
 import type { BoardNeed, BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
+import { OTHER_GROUP_ID } from '../shared/session-group.js'
 import { nowMs } from '../shared/clock.js'
 import { since } from './age.js'
 
 export type Mark = 'working' | 'you' | 'stuck' | 'others'
 export type Row = {
   s: BoardSession; depth: number; parent?: BoardSession
+  /** Its root session's group, so a tree is never split across two. */
+  group?: string
   /** The lines from parents: the column of each, and whether it stops here, joins here or passes by. */
   guides: { col: number; kind: 'pass' | 'tee' | 'last' }[]
   mark: Mark; status: string
@@ -64,29 +68,50 @@ export function rows(board: HomeBoard, folded: ReadonlySet<string>, starting = N
   const waits = (s: BoardSession): boolean => ['you', 'stuck'].includes(markOf(stateOf(s), summary(textsOf(linesOf(board, s)))))
   const needs = (s: BoardSession): number => (waits(s) ? 1 : 0) + (s.children ?? []).reduce((n, k) => n + needs(k), 0)
 
-  const walk = (sessions: readonly BoardSession[], trail: boolean[], parent?: BoardSession): Row[] => [...sessions]
+  const walk = (sessions: readonly BoardSession[], trail: boolean[], parent?: BoardSession, under?: string): Row[] => [...sessions]
     .sort((a, b) => Number(needs(b) > 0) - Number(needs(a) > 0))
     .flatMap((s, i, siblings) => {
       const depth = trail.length, last = i === siblings.length - 1, shut = folded.has(s.sessionId)
       const lines = linesOf(board, s), asks = textsOf(lines), need = summary(asks)
       const hiddenNeeds = shut ? needs(s) - (waits(s) ? 1 : 0) : 0
       const state = stateOf(s), own = markOf(state, need)
+      const group = parent ? under : s.group
       const guides: Row['guides'] = depth ? [
         ...trail.slice(1).flatMap((more, col) => more ? [{ col, kind: 'pass' as const }] : []),
         { col: depth - 1, kind: last ? 'last' : 'tee' },
       ] : []
       const row: Row = {
-        s, depth, parent, guides, status: WORDS[state],
+        s, depth, parent, guides, status: WORDS[state], ...(group !== undefined && { group }),
         mark: hiddenNeeds && own !== 'stuck' ? 'you' : own,
         // A stuck session that also asks says both: the question can't be answered until it is unstuck.
         need: own === 'stuck' ? [WORDS[state], need].filter(Boolean).join(' · ') : need,
         asks: own === 'stuck' ? [WORDS[state], ...asks] : asks, answers: answersOf(lines),
         kids: s.children?.length ?? 0, hiddenNeeds,
       }
-      return [row, ...(shut ? [] : walk(s.children ?? [], [...trail, !last], s))]
+      return [row, ...(shut ? [] : walk(s.children ?? [], [...trail, !last], s, group))]
     })
 
   return walk(board.sessions, [])
+}
+
+const OTHER: BoardGroup = { id: OTHER_GROUP_ID, label: 'Other' }
+
+/** The groups a chat can be in, the one for none last. */
+const withOther = (groups: readonly BoardGroup[]): BoardGroup[] => [...groups, OTHER]
+
+/** What the move call takes: null for no group. */
+export const moveChoices = (groups: readonly BoardGroup[], at: string | undefined) =>
+  withOther(groups).map(g => ({ id: g === OTHER ? null : g.id, label: g.label, current: g.id === (at ?? OTHER.id) }))
+
+/** `shown` by group, in the groups' order, those with no row left out. `count` and `needs` are of `every`, so a folded parent hides neither. */
+export function grouped(groups: readonly BoardGroup[], shown: readonly Row[], every: readonly Row[]) {
+  return withOther(groups).flatMap(({ id, label }) => {
+    const mine = (r: Row) => (r.group ?? OTHER.id) === id
+    const rows = shown.filter(mine)
+    if (!rows.length) return []
+    const all = every.filter(mine)
+    return [{ id, label, rows, count: all.length, needs: all.filter(r => r.need && !r.later).length }]
+  })
 }
 
 export const FILTERS = [['all', 'All'], ['you', 'Needs you'], ['working', 'Working'], ['stuck', 'Stuck']] as const
