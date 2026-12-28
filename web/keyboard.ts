@@ -87,15 +87,17 @@ export function watchKeyboard(): void {
       return
     }
     if (zoomed) return
-    const keyboard = tallest[Math.round(view.width)]! - view.height > KEYBOARD_PX
+    const full = tallest[Math.round(view.width)]!
+    const keyboard = full - view.height > KEYBOARD_PX
     if (dismissing && !keyboard && !view.offsetTop && !scrollY) dismissing = false
-    // A finger still down keeps the screen where it is until it lifts.
+    // Shut once no finger is down, and kept shut under later ones.
     if (dismissing === 'shut' || (dismissing && !active.size)) {
+      // Only the hold of the tap that left the field: a later touch keeps its own.
+      if (dismissing === 'left') clearHold()
       dismissing = 'shut'
-      clearHold()
       following = false
       root.style.setProperty('--_top', '0px')
-      root.style.setProperty('--_view', `${tallest[Math.round(view.width)]}px`)
+      root.style.setProperty('--_view', `${full}px`)
       root.removeAttribute('data-keyboard')
       return
     }
@@ -142,7 +144,7 @@ export function watchKeyboard(): void {
         if (![...(ev as TouchEvent).changedTouches].some(c => c.identifier === t.identifier)) return
         ctrl.abort()
         active.delete(t.identifier)
-        if (!active.size && dismissing) changed()
+        if (!active.size && dismissing === 'left') changed()
         else if (!active.size && needsUnshift()) {
           holdTimer = setTimeout(() => { holdTimer = undefined; changed() }, 400)
         }
