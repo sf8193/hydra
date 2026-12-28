@@ -6,7 +6,7 @@
 
 <!-- Commands run and results. -->
 
-## UI Screenshots (required when changing web/**/*.tsx except web/__tests__/, web/style/**/*.css, or web/build.ts)
+## UI Screenshots (required for web UI changes — see scripts/check-ui-screenshots.ts)
 
 <!--
 Capture dark and light phone (390×844) and desktop (1440×900) PNGs of the

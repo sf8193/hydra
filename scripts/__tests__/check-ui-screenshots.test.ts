@@ -11,28 +11,46 @@ describe('checkUiScreenshots', () => {
     ).toEqual({ ok: true, skipped: true })
   })
 
-  // Guards: UI edits (components, stylesheets/themes, HTML shell) slipping through with empty, commented, or relative images.
+  // Guards: UI edits slipping through with empty, commented, unclosed-comment, code-quoted, escaped, relative, or malformed images.
   test('fails UI changes without a hosted visible screenshot', () => {
     for (const file of ['web/settings.tsx', 'web/style/settings.css', 'web/style/themes/warm.css', 'web/build.ts']) {
       const empty = checkUiScreenshots([file], '')
       expect(empty.ok).toBe(false)
       if (!empty.ok) expect(empty.uiFiles).toEqual([file])
-      expect(
-        checkUiScreenshots([file], '<!--\n![shot](https://example.com/shot.png)\n<img src="https://example.com/shot.png">\n-->').ok,
-      ).toBe(false)
-      expect(checkUiScreenshots([file], '![local](./shots/home.png)').ok).toBe(false)
-      expect(checkUiScreenshots([file], '<img src="./shots/home.png">').ok).toBe(false)
+    }
+    const rejected = [
+      '<!--\n![shot](https://example.com/shot.png)\n<img src="https://example.com/shot.png">\n-->',
+      '<!--\n![unclosed](https://example.com/shot.png)',
+      '```md\n![fenced](https://example.com/shot.png)\n```',
+      '~~~md\n![tilde](https://example.com/shot.png)\n~~~',
+      '`![inline](https://example.com/shot.png)`',
+      '\\![escaped](https://example.com/shot.png)',
+      '\\\\\\![triple-escaped](https://example.com/shot.png)',
+      '![local](./shots/home.png)',
+      '<img src="./shots/home.png">',
+      '<img data-src="https://example.com/shot.png">',
+      '<img src="https://example.com/shot.png"',
+    ]
+    for (const body of rejected) {
+      expect(checkUiScreenshots(['web/settings.tsx'], body).ok).toBe(false)
     }
   })
 
-  // Guards: valid GitHub-hosted markdown and HTML screenshots being rejected.
+  // Guards: valid hosted markdown (including titled and double-escaped) and HTML screenshots, or abrupt/fenced comments before them, being rejected.
   test('passes UI changes with a hosted markdown image or img tag', () => {
-    expect(
-      checkUiScreenshots(['web/settings.tsx'], '![Settings dark](https://raw.githubusercontent.com/org/repo/pr-assets/slug/settings.png)'),
-    ).toEqual({ ok: true })
-    expect(
-      checkUiScreenshots(['web/style/settings.css'], '<img width="390" alt="Settings" src="https://github.com/user-attachments/assets/abc">'),
-    ).toEqual({ ok: true })
+    const accepted = [
+      '![Settings dark](https://raw.githubusercontent.com/org/repo/pr-assets/slug/settings.png)',
+      '![Settings](https://example.com/a.png "dark")',
+      '![Settings](https://example.com/a.png \'light\')',
+      '\\\\![even-escaped](https://example.com/a.png)',
+      '<img width="390" alt="Settings" src="https://github.com/user-attachments/assets/abc">',
+      '<!--> ![real](https://example.com/r.png) <!-- -->',
+      '<!---> ![real](https://example.com/r.png) <!-- -->',
+      '```html\n<!-- ex\n```\n![real](https://example.com/r.png)\n<!-- done -->',
+    ]
+    for (const body of accepted) {
+      expect(checkUiScreenshots(['web/settings.tsx'], body)).toEqual({ ok: true })
+    }
   })
 
   // Guards: an unedited PR template accidentally satisfying the screenshot check.
