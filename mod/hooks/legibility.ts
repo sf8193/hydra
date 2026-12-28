@@ -212,11 +212,14 @@ export function hasActiveDeny(state: LegibilityState, targetKey: string, now: nu
   return pending !== undefined && now - pending.at <= LEGIBILITY_RULES.passWindowMs
 }
 
-/** Whether this call is the resend of one stopped to show the writing rules. Asking uses it up: the call after it is checked as usual. */
-export function takeRulesResend(state: LegibilityState, targetKey: string, now: number): boolean {
-  const at = state.rulesShown.get(targetKey)
-  state.rulesShown.delete(targetKey)
-  return at !== undefined && now - at <= LEGIBILITY_RULES.passWindowMs
+/**
+ * Whether this call is the resend of one stopped to show the writing rules, however long ago. The pass is used up, and its text counts as
+ * passed: when Slack refuses the call, the same text sent again is not stopped either.
+ */
+export function takeRulesResend(state: LegibilityState, targetKey: string, text: string): boolean {
+  if (!state.rulesShown.delete(targetKey)) return false
+  state.passedHashes.add(hashText(text))
+  return true
 }
 
 /** Named skip rules applied before any check or daemon call. While a hard deny is pending for the same (tool, target), short resends are NOT skipped so the rewrite is logged and clears the pending deny. */
@@ -546,8 +549,8 @@ export type LegibilityState = {
   deniedHashes: Map<string, number>
   passedHashes: Set<string>
   layer2PassedTargets: Map<string, number>
-  /** Targets whose last call was stopped only to show the writing rules, by when: the resend is not checked, so one draft is stopped once. */
-  rulesShown: Map<string, number>
+  /** Targets whose last call was stopped only to show the writing rules: the resend is not checked, so one draft is stopped once. */
+  rulesShown: Set<string>
   reset: () => void
 }
 
@@ -557,7 +560,7 @@ export function createLegibilityState(): LegibilityState {
     deniedHashes: new Map(),
     passedHashes: new Set(),
     layer2PassedTargets: new Map(),
-    rulesShown: new Map(),
+    rulesShown: new Set(),
     reset() {
       state.pendingDenies.clear()
       state.deniedHashes.clear()

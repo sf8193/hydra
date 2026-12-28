@@ -89,6 +89,21 @@ test('writing rules with the legibility gate: a rewrite the gate would stop stil
   expect((await draft($, long(`${URL} Again.`))).deny).toContain('mask bare URL')
 })
 
+// Guards: one draft stopped twice, when Slack refuses the resend and the session sends the same text again.
+test('writing rules with the legibility gate: a resend Slack refuses is not stopped when it is sent again', async ($, on) => {
+  wire(on, { gate: true })
+  expect((await draft($, 'hi')).deny).toBe(PAGE)
+  for (let i = 0; i < 3; i++) expect((await draft($, long(URL))).deny).toBeUndefined()
+})
+
+test('writing rules: a pass left from before a /clear does not hide the page from the new session', async ($, on) => {
+  const s = wire(on)
+  expect((await draft($, 'hi')).deny).toBe(PAGE)
+  await $.session.end({ reason: 'clear' } as any)
+  s.id = 'c2'
+  expect((await draft($, 'hi')).deny).toBe(PAGE)
+})
+
 // Guards: the resend of a draft the gate stopped just before midnight being stopped again for the new day's page.
 test('writing rules: the resend of a draft the gate stopped is not stopped for the page', async ($, on) => {
   const s = wire(on, { gate: true })

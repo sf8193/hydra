@@ -5,7 +5,7 @@ import type { Engine, On } from 'claude-code'
 import { channelChats } from './reply.ts'
 import { addedWorktrees, githubMcpPost, githubPost, linearTicket, postedLinks, submittedPrUrls } from './watch.ts'
 import { usageReport } from './usage.ts'
-import { checkSkipRules, createLegibilityState, evaluateLegibility, hasActiveDeny, isLegibilityReporterTool, matchGatedTool, takeRulesResend, targetKeyOf } from './legibility.ts'
+import { checkSkipRules, createLegibilityState, evaluateLegibility, extractGatedText, hasActiveDeny, isLegibilityReporterTool, matchGatedTool, takeRulesResend, targetKeyOf } from './legibility.ts'
 
 const BRIDGE = 'plugin:discord:discord'
 // Chats with a Discord message this session hasn't answered (reply) or acknowledged (react) yet.
@@ -116,7 +116,7 @@ export function register(on: On) {
     const now = Date.now()
     const args = e as Record<string, unknown>
     const targetKey = gated && targetKeyOf(gated, args)
-    if (gated && targetKey && (e.agentId || !takeRulesResend(legibility, targetKey, now))) {
+    if (gated && targetKey && (e.agentId || !takeRulesResend(legibility, targetKey, extractGatedText(gated, args)))) {
       const firstDraft = gated === 'slack_send_message_draft' && !e.agentId && !hasActiveDeny(legibility, targetKey, now)
       const rules = firstDraft ? await writingRules($) : undefined
       let gateStop: string | undefined
@@ -138,7 +138,7 @@ export function register(on: On) {
         // Fail open: a message must never be lost to a hook error.
         $.ui.log(`legibility-gate error (allowed): ${err instanceof Error ? err.message : String(err)}`)
       }
-      if (rules && !gateStop) legibility.rulesShown.set(targetKey, now)
+      if (rules && !gateStop) legibility.rulesShown.add(targetKey)
       if (rules || gateStop) return { deny: [gateStop, rules].filter(Boolean).join('\n\n') }
     }
     // Only the mod reports a ticket ($.mcp.call, which no tool.call hook sees): the model's own words are not Linear's.

@@ -118,6 +118,27 @@ test('a record that cannot be saved, or read, shows nothing: the session may hav
   expect(await take()).toMatchObject(nothing)
 })
 
+// Guards: a file cut short by a power loss turning the page off until someone deletes it.
+test('a damaged record counts as empty: the page is shown, and the record is whole again', async () => {
+  setSystemTime(new Date(2026, 11, 28, 12))
+  for (const damaged of ['', '{"day":"2026-12-28","sess', 'null', '7', '{"day":"2026-12-28"}']) {
+    writeFileSync(writingRulesShownPath, damaged)
+    expect((await take()).text, damaged).toContain('[plain-words page]')
+    expect((await take()).text, damaged).toBe('')
+    expect(JSON.parse(readFileSync(writingRulesShownPath, 'utf8'))).toEqual({ day: '2026-12-28', sessions: ['c1'] })
+  }
+})
+
+test('a page that cannot be read is said once in the daemon log, by its path', async () => {
+  const wrong = join(dir, 'typo.md')
+  turnOn(wrong)
+  for (const claude of ['c1', 'c2', 'c1']) await take(claude)
+  const lines = said.filter(l => l.includes('writing_rules_page'))
+  expect(lines).toHaveLength(1)
+  expect(lines[0]).toContain(wrong)
+  expect(lines[0]).toContain('ENOENT')
+})
+
 test('no page text reaches the log or the record', async () => {
   await take()
   expect(said.join('')).not.toContain('put the question first')
