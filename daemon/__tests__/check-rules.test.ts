@@ -10,12 +10,16 @@ const rule = (id: string) => RULES.find(r => r.id === id)!
 const withAllowed = (id: string, allowed: string[]): Rule[] => [{ ...rule(id), allowed }]
 
 describe('check-rules', () => {
-  test('the rules, and each name rule has a fix that names where the capability goes', () => {
-    expect(RULES.map(r => r.id)).toEqual(['platform-name-branch', 'engine-name-branch', 'io-in-core'])
-    for (const r of RULES.filter(r => r.id !== 'io-in-core')) {
-      expect(r.principle).toBe('capabilities, not names')
+  test('the rules, and each name or owner rule points at where the fact lives', () => {
+    expect(RULES.map(r => r.id)).toEqual(['platform-name-branch', 'engine-name-branch', 'io-in-core', 'raw-needs-you', 'raw-spawner-thread-id'])
+    for (const r of RULES.filter(r => r.principle === 'capabilities, not names')) {
       expect(r.fix).toMatch(/give the (gateway|engine) a capability .*(gateways\/gateway\.ts.*shared\/gateways\/profile\.ts|engines\/engine-adapter\.ts)/)
     }
+    expect(rule('raw-needs-you').principle).toBe('one owner per fact')
+    expect(rule('raw-needs-you').fix).toContain('shared/home-board.ts')
+    expect(rule('raw-needs-you').fix).toContain('infra/home-status.ts')
+    expect(rule('raw-spawner-thread-id').principle).toBe('one owner per fact')
+    expect(rule('raw-spawner-thread-id').fix).toContain('sessions/lineage.ts')
   })
 
   test('a new hit fails, and the error names the file, line, rule, principle and fix', () => {
@@ -117,6 +121,95 @@ describe('check-rules', () => {
         "import { x } from './fs-names.js'",
         'const r = await this.o.fetch(url); doFetch(url)',
       )).toEqual([])
+    })
+  })
+
+  // Guards: file-level owners accidentally acting as prefix globs and silencing sibling or nested files.
+  test('folder owners match by prefix; file owners match only the exact path', () => {
+    const lineage = withAllowed('raw-spawner-thread-id', [])
+    const read = 'const t = hist?.spawnerThreadId'
+    expect(violations([file('sessions/lineage.ts', read)], lineage)).toEqual([])
+    expect(violations([file('sessions/lineage-extra.ts', read)], lineage)).toHaveLength(1)
+    expect(violations([file('sessions/lineage.ts.bak.ts', read)], lineage)).toHaveLength(1)
+    expect(violations([file('app/sessions/lineage.ts', read)], lineage)).toHaveLength(1)
+
+    const platform = withAllowed('platform-name-branch', [])
+    expect(violations([file('gateways/nested/slack.ts', "if (platform === 'slack') {}")], platform)).toEqual([])
+    expect(violations([file('gateways-alt/slack.ts', "if (platform === 'slack') {}")], platform)).toHaveLength(1)
+  })
+
+  describe('owner-field rules', () => {
+    const needs = (path: string, ...lines: string[]) => hits([file(path, ...lines)], withAllowed('raw-needs-you', [])).map(h => h.entry)
+    const spawner = (path: string, ...lines: string[]) => hits([file(path, ...lines)], withAllowed('raw-spawner-thread-id', [])).map(h => h.entry)
+
+    // Guards: raw .needsYou / ?.needsYou bypassing home-board/home-status helpers, including optional-chain, wrapped, non-null, and template forms.
+    test('raw-needs-you flags property reads outside owners and skips non-reads and owner files', () => {
+      expect(needs('app/x.ts',
+        'const a = p.needsYou.length',
+        'const b = info.progress?.needsYou',
+        'const c = get()?.needsYou',
+        'const d = p!.needsYou',
+        'const e = p\n  ?.needsYou',
+        'const f = `${p.needsYou}`',
+      )).toEqual([
+        'x.ts: p.needsYou',
+        'x.ts: progress?.needsYou',
+        'x.ts: ?.needsYou',
+        'x.ts: .needsYou',
+        'x.ts: p ?.needsYou',
+        'x.ts: p.needsYou',
+      ])
+      expect(needs('app/x.ts',
+        'type T = { needsYou: string[] }',
+        'const obj = { needsYou: [] }',
+        'const spread = [...needsYou]',
+        'const count = p.needsYouCount',
+        "// p.needsYou",
+        '/* p?.needsYou */',
+        "const s = 'p.needsYou'",
+        'const t = `literal p.needsYou`',
+        'const r = /p\\.needsYou/',
+      )).toEqual([])
+      for (const owner of ['shared/home-board.ts', 'infra/home-status.ts', 'app/progress.ts']) {
+        expect(needs(owner, 'const a = p.needsYou')).toEqual([])
+      }
+      expect(needs('shared/home-board-copy.ts', 'const a = p.needsYou')).toEqual(['home-board-copy.ts: p.needsYou'])
+    })
+
+    // Guards: replacing a false-positive constant (RANK.needsYou) with a real progress.needsYou read slipping past ALLOWED.
+    test('raw-needs-you distinguishes receiver names in ALLOWED', () => {
+      const allowed = withAllowed('raw-needs-you', ['x.ts: RANK.needsYou'])
+      expect(violations([file('app/x.ts', 'note(RANK.needsYou)')], allowed)).toEqual([])
+      const swapped = violations([file('app/x.ts', 'note(p.needsYou)')], allowed)
+      expect(swapped).toHaveLength(2)
+      expect(swapped[0]).toContain('p.needsYou')
+      expect(swapped[1]).toContain('RANK.needsYou')
+    })
+
+    // Guards: raw .spawnerThreadId / ?.spawnerThreadId bypassing sessions/lineage.ts outside its writer/reader owners.
+    test('raw-spawner-thread-id flags property reads outside owners and skips non-reads and owner files', () => {
+      expect(spawner('app/x.ts',
+        'const a = hist.spawnerThreadId',
+        'const b = history.at(-1)?.spawnerThreadId',
+        'const c = entry\n  .spawnerThreadId',
+        'const d = `${e.spawnerThreadId}`',
+      )).toEqual([
+        'x.ts: hist.spawnerThreadId',
+        'x.ts: ?.spawnerThreadId',
+        'x.ts: entry .spawnerThreadId',
+        'x.ts: e.spawnerThreadId',
+      ])
+      expect(spawner('app/x.ts',
+        'type T = { spawnerThreadId?: string }',
+        'const obj = { spawnerThreadId }',
+        'const s = "hist.spawnerThreadId"',
+        '// hist.spawnerThreadId',
+        'const r = /hist\\.spawnerThreadId/',
+      )).toEqual([])
+      for (const owner of ['sessions/lineage.ts', 'sessions/registry.ts', 'app/disown.ts', 'app/lifecycle/spawn-stages.ts']) {
+        expect(spawner(owner, 'const a = hist?.spawnerThreadId')).toEqual([])
+      }
+      expect(spawner('sessions/other.ts', 'const a = hist?.spawnerThreadId')).toEqual(['other.ts: hist?.spawnerThreadId'])
     })
   })
 
