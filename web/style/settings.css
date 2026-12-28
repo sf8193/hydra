@@ -4,11 +4,13 @@
 .settings section:first-child{border-top:0;padding-top:0}
 .settings h2{font-size:var(--text-size);font-weight:var(--weight-strong)}
 .settings .line2{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.settings .line2>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.settings .icon-row{gap:12px}
+.settings .icon-btn{display:flex;flex:none;border-radius:calc(var(--radius)*1.2)}
+.settings .icon-btn:hover .app-icon{border-color:var(--border-control)}
 .settings .name-row{flex-wrap:nowrap}
 .settings .app-icon{width:48px;height:48px;flex:none;border-radius:calc(var(--radius)*1.2);object-fit:cover;border:1px solid var(--border);background:var(--surface-raised)}
 .settings input,.app .settings select{width:auto;min-width:0;flex:1 1 200px}
-.settings .name-row input{flex:1 1 120px}
+.settings .name-row input{flex:1;min-width:0}
 .app .settings select{font:inherit;color:inherit;height:44px;border:1px solid var(--border-control);border-radius:var(--radius);background:var(--surface-raised);padding:0 10px}
-.settings .pick{position:relative;overflow:hidden}.settings .pick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;padding:0}.settings .pick:focus-within{outline:2px solid var(--link);outline-offset:2px}
-.app .settings .btn:disabled{background:var(--surface-sunken);border-color:var(--border);color:var(--text-muted);cursor:default}
+.app .settings .btn:disabled,.app .settings .btn:disabled:hover{background:transparent;border-color:var(--border);color:var(--text-muted);opacity:.65;cursor:default}
 .settings pre{background:var(--surface-sunken);border-radius:var(--radius);padding:10px 12px;margin:0;overflow-x:auto;font-family:var(--font-mono)}

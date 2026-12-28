@@ -1,6 +1,6 @@
 // Settings: the computers in the switch and this phone's alerts (the page's own hydra), and the name and icon, model and restart of the one on screen.
 
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { nowMs } from '../shared/clock.js'
 import { DEFAULT_WEB_NAME } from '../shared/constants.js'
 import type { ComputersRequest, SettingsResponse } from '../shared/web-settings.js'
@@ -88,6 +88,7 @@ function Identity({ shown, hydra, identity }: { shown: ReturnType<typeof useSett
   const [typed, setTyped] = useState(name)
   const [failed, setFailed] = useState<string>()
   const [saved, setSaved] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
   useEffect(() => setTyped(name), [name])
   const clear = () => { setFailed(undefined); setSaved(false) }
   const change = async (body: object) => {
@@ -101,15 +102,16 @@ function Identity({ shown, hydra, identity }: { shown: ReturnType<typeof useSett
     if (file) try { await change({ icon: await squareIcon(file) }) } catch (e) { setFailed((e as Error).message) }
   }
   return <section><h2>Name and icon{!hydra.home && `, on ${hydra.name}`}</h2>
+    <div class="line2 icon-row">
+      {hydra.home && <button type="button" class="icon-btn" tabIndex={-1} aria-hidden="true" onClick={() => fileRef.current?.click()}><img class="app-icon" src={versioned('/icon.png', iconVersion)} alt="" width="48" height="48" /></button>}
+      <button type="button" class="btn pick" onClick={() => fileRef.current?.click()}>Choose icon</button>
+      {(name !== DEFAULT_WEB_NAME || iconVersion) && <button class="btn" onClick={() => void change({ name: null, icon: null })}>Use the default</button>}
+    </div>
     <div class="line2 name-row">
-      {hydra.home && <img class="app-icon" src={versioned('/icon.png', iconVersion)} alt="" width="48" height="48" />}
       <input aria-label="Name" value={typed} onInput={e => { const cut = [...e.currentTarget.value].slice(0, NAME_MAX).join(''); e.currentTarget.value = cut; setTyped(cut); clear() }} />
       <button class="btn pri" disabled={!typed.trim() || typed.trim() === name} onClick={() => void change({ name: typed.trim() })}>Save</button>
     </div>
-    <div class="line2">
-      <label class="btn pick">Choose icon<input type="file" accept="image/*" onChange={e => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void pick(file) }} /></label>
-      {(name !== DEFAULT_WEB_NAME || iconVersion) && <button class="btn" onClick={() => void change({ name: null, icon: null })}>Use the default</button>}
-    </div>
+    <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void pick(file) }} />
     {failed && <p class="failed sm" role="alert">{failed}</p>}
     {saved && <p class="sm" role="status">Saved.</p>}
     <p class="mute sm">The icon is also the browser tab's. An app already on a Home Screen may keep its old name and icon until it is added again.{!hydra.home && ` A name set here shows on ${hydra.name}'s own page.`}</p>
