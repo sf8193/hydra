@@ -2,7 +2,9 @@
 
 `spawn_session` can start from a copy of another Claude session's conversation instead of from scratch:
 
-- `fork_from="<name>"` forks the session that ran under that name, alive or ended — never a later session that took over its thread. `fork_from="predecessor"` forks the session the caller took over from by handoff. The fork launches in the directory its source launched from, on its source's model unless `model` is given. The source is not touched.
+- `fork_from="<name>"` forks the session that ran under that name, alive or ended — never a later session that took over its thread. `fork_from="predecessor"` forks the session the caller took over from by handoff.
+- `fork_from="<sessionId>"` forks exactly one Claude conversation. A handoff reuses the name, so a name can point at a newer conversation than the one you mean. The id is the name of the conversation's transcript file (`<sessionId>.jsonl`), not hydra's own session id. It also works for a conversation hydra has no record of, while its transcript is on disk; that fork runs on the default Claude model unless `model` is given. An id that matches nothing is an error, never tried as a name.
+- However it is named, the fork launches in the directory its source launched from, on its source's model unless `model` is given. The source is not touched.
 - `read_only=true` blocks Edit, Write and NotebookEdit. Bash stays available, so it is a guard, not a sandbox. A resume keeps it; a handoff successor starts without it.
 - In the web app, "Fork from here" beside a Claude session's message starts a fork that knows the conversation up to the end of that turn. One `-p` run with `--resume-session-at` writes the shorter log, at the cost of one full-context turn.
 - Codex sessions can't be forked yet: a fork would need the source's `CODEX_HOME`, and launching there restarts the source's app-server.

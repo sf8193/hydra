@@ -7,6 +7,7 @@ import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } f
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { STATE_DIR, STATE_WRITABLE } from './config.js'
+import { UUID } from '../shared/constants.js'
 
 export const restrictedDir = () => join(STATE_DIR, 'restricted')
 
@@ -35,7 +36,6 @@ export function makeServerTmpDirs(tmuxName: string, sessionId: string, servers: 
 
 const KINDS = ['settings', 'mcp'] as const
 type Kind = typeof KINDS[number]
-const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 const pathIn = (dir: string, tmuxName: string, sessionId: string, kind: Kind) => join(dir, `${tmuxName}-${sessionId}.${kind}.json`)
