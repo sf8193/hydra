@@ -202,6 +202,13 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
   test('the service worker shows an alert, and a tap opens its screen', async () => {
     await open('#/home')
     await js(`navigator.serviceWorker.ready.then(() => 0)`)
+    // An open app asks once a hydra which banners to take down, and Chrome forgets one it draws meanwhile: waited out.
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
+      const list = ServiceWorkerRegistration.prototype.getNotifications
+      ServiceWorkerRegistration.prototype.getNotifications = async function (...all) { const got = await list.apply(this, all); window.asked = (window.asked ?? 0) + 1; return got }` })
+    await open('#/home')
+    await until(`window.asked >= 2`)
+    await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
     await cdp('Browser.grantPermissions', { origin: home.url, permissions: ['notifications'] })
     const registered = new Promise<string>(done => socket.addEventListener('message', ({ data }) => {
       const { method, params } = JSON.parse(data as string)

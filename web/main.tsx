@@ -5,7 +5,7 @@ import { flushSync } from 'preact/compat'
 import { useEffect, useErrorBoundary, useRef, useState } from 'preact/hooks'
 import type { Act, Card, EndedResponse } from '../shared/web-api.js'
 import { Reply, Restart, Unsent } from './act.js'
-import { useAlerts, useAlertsFrom } from './alerts.js'
+import { useAlerts, useAlertsFrom, useClearResolvedAlerts } from './alerts.js'
 import { useAway } from './away.js'
 import { Cards } from './cards.js'
 import { Later, morning } from './quiet.js'
@@ -149,6 +149,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const owed = board?.waiting ?? []
   const asks = owed.length
   const otherKey = useAlertsFrom(hydra, alerts.subscribed, alerts.key, elsewhere, fresh && !lost)
+  useClearResolvedAlerts(hydra, data, fresh && !lost && !live.failed)
   const away = useAway(reader, shown)
   useEffect(() => report({ asks, lost, known: !!data || live.failed || lost, fresh, ...(live.refused && { refused: true }) }), [data, asks, lost, live.failed, live.refused])
   const searchEnded = (q: string) => call<EndedResponse>(`/api/ended?q=${encodeURIComponent(q)}`)

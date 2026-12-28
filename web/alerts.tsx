@@ -1,7 +1,9 @@
 // The one line on the phone's Home that turns alerts on, and keeping hydra told where to send them.
 
-import { useEffect, useState } from 'preact/hooks'
-import type { PushRequest } from '../shared/web-api.js'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import type { BoardResponse, PushRequest } from '../shared/web-api.js'
+import { alertChat, alertTag, alertTagPrefix } from '../shared/web-hydras.js'
+import { boardOf } from './board.js'
 import { Refused, Unreachable } from './call.js'
 import { HOME, HYDRAS, type Hydra } from './hydra.js'
 import { ios } from './keyboard.js'
@@ -23,13 +25,51 @@ const WORDS = {
   failed: "Couldn't turn alerts on. Try again.",
 }
 
+/** Takes down this hydra's banners for chats that wait no longer. Best effort: not every browser lists what it showed. */
+export async function clearResolvedAlerts(as: string | undefined, chats: readonly string[], latest: () => boolean): Promise<void> {
+  const waiting = new Set(chats.map(chat => alertTag(as, chat)))
+  try {
+    // Not `ready`, which never settles without a service worker.
+    const shown = await (await navigator.serviceWorker?.getRegistration())?.getNotifications?.()
+    // Overtaken while asking, by a later board or the app being put away: an alert listed now may be one to keep.
+    if (!latest()) return
+    const prefix = alertTagPrefix(as)
+    for (const n of shown ?? []) if (n.tag.startsWith(prefix) && !waiting.has(n.tag)) n.close()
+  } catch {}
+}
+
 /** One subscription is made under one key, so a hydra with another can never send to it. A browser that does not say which is taken at its word. */
 const bytesOf = (key: string) => Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
 const madeUnder = (sub: PushSubscription, key: Uint8Array) => { const its = sub.options?.applicationServerKey; return !its || new Uint8Array(its).join() === key.join() }
 
+/** Clears a hydra's answered banners by each board read while `current`: on screen, and no older than the connection. By what hydra
+ * said, never the board as drawn: a Later or Done it then refuses leaves no banner to bring back. */
+export function useClearResolvedAlerts(hydra: Hydra, data: BoardResponse | undefined, current: boolean) {
+  // Chrome forgets an alert it is still drawing when asked for the list meanwhile, so it is asked once an open and when what waits changes.
+  const cleared = useRef<string>(undefined), asked = useRef(0)
+  useEffect(() => {
+    const again = () => { cleared.current = undefined; asked.current++ }
+    document.addEventListener('visibilitychange', again)
+    return () => document.removeEventListener('visibilitychange', again)
+  }, [])
+  useEffect(() => {
+    if (!data || !current || document.hidden) return
+    const board = boardOf(data)
+    const chats = board.waiting.map(w => alertChat(board.threadOf(w.id), w.id)).sort(), said = JSON.stringify(chats)
+    if (cleared.current === said) return
+    cleared.current = said
+    const mine = ++asked.current
+    void clearResolvedAlerts(calledAs(hydra), chats, () => asked.current === mine)
+    // A new board alone: a reconnect is `current` again before it has read one.
+  }, [data])
+}
+
+/** What this page calls a hydra in its alerts: nothing where it shows only one. */
+const calledAs = (hydra: Hydra) => HYDRAS.length > 1 ? hydra.name : undefined
+
 /** `elsewhere`: how many sessions need the operator on the other hydras. Said only where there are others. */
 const tell = (hydra: Hydra, sub: PushSubscription, elsewhere: number) =>
-  hydra.call('/api/push', { ...sub.toJSON(), ...(HYDRAS.length > 1 && { as: hydra.name, elsewhere }) } satisfies PushRequest)
+  hydra.call('/api/push', { ...sub.toJSON(), ...(HYDRAS.length > 1 && { as: calledAs(hydra), elsewhere }) } satisfies PushRequest)
 
 /** Keeps a hydra other than the page's own told where to send its alerts, and gives a line where they can't arrive. `up`: it answers now. */
 export function useAlertsFrom(hydra: Hydra, sub: Subscribed | undefined, homeKey: Uint8Array | undefined, elsewhere: number, up: boolean) {
