@@ -15,6 +15,7 @@ import { EventEmitter } from 'events'
 import { join } from 'path'
 import { codexHomeDir } from './codex-process.js'
 import type { DeliveryResult } from './engine-adapter.js'
+import { activeTurnId, findUncertainDelivery, reconciledTurn, type CodexTurn } from './codex-turns.js'
 import { nowMs } from '../shared/clock.js'
 class CodexRpcError extends Error {
   constructor(message: string, readonly code: number) { super(`${message} (code ${code})`) }
@@ -34,19 +35,6 @@ export function turnMovedOn(err: CodexRpcError): boolean {
 // Types
 // ---------------------------------------------------------------------------
 
-type CodexTurnItemPart = { type?: unknown; text?: unknown }
-type CodexTurnItem = {
-  type?: unknown
-  role?: unknown
-  text?: unknown
-  content?: unknown
-}
-type CodexTurn = {
-  id?: unknown
-  status?: unknown
-  completedAt?: unknown
-  items?: unknown
-}
 type CodexThreadResult = { thread?: { id?: string; turns?: CodexTurn[]; status?: { type?: string } }; model?: string }
 type CodexTurnStartResult = { turn?: { id?: string } }
 type CodexTurnSteerResult = { turnId?: string }
@@ -65,15 +53,6 @@ type CodexWireMessage = {
   params?: CodexNotificationParams
   result?: unknown
   error?: { message: string; code: number }
-}
-
-function turnStatusOf(turn: CodexTurn | null | undefined): string | undefined {
-  const s = turn?.status
-  if (typeof s === 'string') return s
-  if (s && typeof s === 'object' && typeof (s as { type?: unknown }).type === 'string') {
-    return (s as { type: string }).type
-  }
-  return undefined
 }
 
 export type CodexConn = {
@@ -121,33 +100,6 @@ export function parseCodexContextUsage(params: unknown): { usedTokens: number; c
   const usedTokens = tokenUsage?.last?.totalTokens
   if (typeof contextWindow !== 'number' || contextWindow <= 0 || typeof usedTokens !== 'number') return null
   return { usedTokens, contextWindow, percent: Math.min(100, Math.max(0, Math.round(usedTokens * 100 / contextWindow))) }
-}
-
-/** ID of the newest in-progress turn in a thread/resume history, if any. */
-export function activeTurnId(turns: readonly unknown[]): string | null {
-  const found = turns.findLast(raw => {
-    const status = turnStatusOf(raw as CodexTurn | null | undefined)
-    return status === 'inProgress' || status === 'active'
-  }) as CodexTurn | undefined
-  return typeof found?.id === 'string' ? found.id : null
-}
-
-export type ReconciledTurn = { turnId: string; status: string; completedAt: number | null; lastAgentText: string | null }
-const TERMINAL_TURN = new Set(['completed', 'interrupted', 'failed'])
-
-/** The last turn of a thread/resume history when it is terminal and nothing is
- *  in progress, else null. Text comes from its last agentMessage item; resume
- *  returns items with itemsView "full" (live-checked on codex-cli 0.157.1), and a
- *  "notLoaded" turn has none, so its text is null. completedAt is epoch seconds. */
-export function reconciledTurn(turns: readonly unknown[]): ReconciledTurn | null {
-  if (activeTurnId(turns)) return null
-  const last = turns.at(-1) as CodexTurn | null | undefined
-  const status = turnStatusOf(last)
-  if (typeof last?.id !== 'string' || !status || !TERMINAL_TURN.has(status)) return null
-  const items = Array.isArray(last.items) ? (last.items as CodexTurnItem[]) : []
-  const msg = items.findLast(i => i?.type === 'agentMessage' && typeof i.text === 'string' && i.text.trim())
-  const text = typeof msg?.text === 'string' ? msg.text : null
-  return { turnId: last.id, status, completedAt: typeof last.completedAt === 'number' ? last.completedAt : null, lastAgentText: text }
 }
 
 // ---------------------------------------------------------------------------
@@ -317,13 +269,19 @@ export class CodexEngine extends EventEmitter {
     }
   }
 
-  async steer(sessionId: string, text: string): Promise<DeliveryResult> {
+  /** `neverQueue`: the sender keeps the message, so it steers the turn, starts one now, or is refused; nothing of it waits here. */
+  async steer(sessionId: string, text: string, neverQueue = false): Promise<DeliveryResult> {
     const conn = this.connections.get(sessionId)
     const scheduling = this.getScheduling(sessionId, conn)
     if (scheduling.fenced) return { status: 'rejected', retryable: false, reason: 'session is retiring' }
     // A pending/absent turn has no stable steering target. Transfer ownership to
     // the existing FIFO instead of a second fire-and-forget start/steer queue.
     if (!conn?.threadId || !conn.currentTurnId || conn.turnPending || scheduling.startState !== 'idle') {
+      if (neverQueue) {
+        const startsNow = conn?.threadId && !conn.currentTurnId && !conn.turnPending && scheduling.startState === 'idle' && !scheduling.reconciling && !scheduling.deferredTurnQueue.length
+        if (!startsNow) return { status: 'rejected', retryable: true, reason: conn?.threadId ? 'Codex is still settling an earlier turn' : 'Codex is reconnecting' }
+        return new Promise(resolve => this.startDeferredTurn(conn, text, 0, resolve))
+      }
       return this.queueTurn(sessionId, text)
         ? { status: 'accepted', via: 'queued-turn' }
         : { status: 'rejected', retryable: false, reason: 'session is retiring' }
@@ -406,42 +364,12 @@ export class CodexEngine extends EventEmitter {
       })
   }
 
-  /**
-   * Determine whether an uncertain start appears in authoritative history.
-   * Only exact user-input text on turns newer than the pre-send boundary counts.
-   * null means the supplied history cannot establish that boundary.
-   */
-  private findUncertainDelivery(turns: readonly CodexTurn[], afterTurnId: string | null, text: string): boolean | null {
-    let candidates: readonly CodexTurn[] = turns
-    if (afterTurnId) {
-      const boundary = turns.findIndex(turn => turn?.id === afterTurnId)
-      if (boundary < 0) return null
-      candidates = turns.slice(boundary + 1)
-    }
-    const found = candidates.some(turn => {
-      const items = Array.isArray(turn?.items) ? (turn.items as CodexTurnItem[]) : []
-      return items.some(item => {
-        const isUser = item?.type === 'userMessage' || item?.type === 'user_message' ||
-          (item?.type === 'message' && item?.role === 'user')
-        if (!isUser) return false
-        if (typeof item.text === 'string' && item.text === text) return true
-        if (typeof item.content === 'string') return item.content === text
-        if (!Array.isArray(item.content)) return false
-        return (item.content as CodexTurnItemPart[]).some(part => {
-          const isText = part?.type === 'inputText' || part?.type === 'input_text' || part?.type === 'text'
-          return isText && part?.text === text
-        })
-      })
-    })
-    return found ? true : candidates.some(turn => !Array.isArray(turn?.items)) ? null : false
-  }
-
   /** An unrelated active TUI turn is not evidence that our input arrived. */
   private resolveUncertainStart(conn: CodexConn, turns: readonly CodexTurn[]): boolean {
     const scheduling = this.getScheduling(conn.sessionId, conn)
     const text = scheduling.uncertainDeferredText
     if (text === null) return false
-    const committed = this.findUncertainDelivery(turns, scheduling.uncertainStartAfterTurnId, text)
+    const committed = findUncertainDelivery(turns, scheduling.uncertainStartAfterTurnId, text)
     if (committed === null || (committed === false && conn.currentTurnId)) return false
     if (!committed) scheduling.deferredTurnQueue.unshift(text)
     scheduling.uncertainDeferredText = null
@@ -451,29 +379,39 @@ export class CodexEngine extends EventEmitter {
     return true
   }
 
-  private startDeferredTurn(conn: CodexConn, text: string, attempt = 0): void {
+  /** `keeper`: the sender keeps the message and is told what became of the start, so one Codex refuses is neither retried nor put back on the queue here. */
+  private startDeferredTurn(conn: CodexConn, text: string, attempt = 0, keeper?: (result: DeliveryResult) => void): void {
     const scheduling = this.getScheduling(conn.sessionId, conn)
     if (scheduling.fenced) return
     scheduling.startState = 'starting'
     scheduling.retryingDeferred = null
     scheduling.uncertainStartAfterTurnId = conn.lastKnownTurnId ?? null
     void this.startTurn(conn.sessionId, text).then(() => {
+      keeper?.({ status: 'accepted', via: 'turn-start' })
       if (this.connections.get(conn.sessionId) !== conn || scheduling.fenced) return
       scheduling.retryingDeferred = null; scheduling.startState = 'idle'
       this.emit('deferredTurnStarted', conn.sessionId, text)
       this.drainDeferredTurns(conn)
     }).catch(err => {
-      if (scheduling.fenced) return // retired or dead: nothing may reclaim this input
-      const current = this.connections.get(conn.sessionId)
       // JSON-RPC error responses carry "(code N)"; timeouts/closed sockets don't,
       // so their outcome is unknown and must be reconciled, not replayed.
       const definitelyRejected = /\(code\s+-?\d+\)/.test(String(err))
+      const reason = err instanceof Error ? err.message : String(err)
+      keeper?.(definitelyRejected ? { status: 'rejected', retryable: true, reason } : { status: 'unknown', reason })
+      if (scheduling.fenced) return // retired or dead: nothing may reclaim this input
+      const current = this.connections.get(conn.sessionId)
       if (!definitelyRejected) {
         scheduling.startState = 'uncertain'
         scheduling.uncertainDeferredText = text
         this.emit('turnDeliveryUnknown', conn.sessionId, text, err)
         // The socket may have dropped and been replaced; reconcile on the live conn.
         this.reconcileUnknownDeferredStart(this.connections.get(conn.sessionId) ?? conn)
+        return
+      }
+      if (keeper) {
+        scheduling.completedWhileStartingTurnIds.clear()
+        scheduling.startState = 'idle'
+        if (current) this.drainDeferredTurns(current)
         return
       }
       if (!current) return

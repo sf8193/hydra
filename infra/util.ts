@@ -42,16 +42,7 @@ export function fallbackDescription(topic: string): string {
   return firstLine.length > 100 ? firstLine.slice(0, 97) + '...' : firstLine
 }
 
-export function formatDuration(ms: number): string {
-  const mins = Math.floor(ms / 60000)
-  if (mins < 60) return `${mins}m`
-  const hrs = Math.floor(mins / 60)
-  const remMins = mins % 60
-  if (hrs < 24) return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`
-  const days = Math.floor(hrs / 24)
-  const remHrs = hrs % 24
-  return remHrs > 0 ? `${days}d ${remHrs}h` : `${days}d`
-}
+export { formatDuration } from '../shared/duration.js'
 
 // The statusLine renders below the input box's bottom rule, so only the lines
 // after the LAST full-width rule are the footer; anything above is conversation

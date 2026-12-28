@@ -76,3 +76,17 @@ test('a failed mention lookup still delivers the message, counted as tagged', as
   mentionLookupFails = false
   expect(delivered.map(d => [d.to, d.bot_tagged])).toEqual([['acorn-id', 'yes']])
 })
+
+// Guards: `waits` or `cancel wait <id>` typed in a session's thread reaching the session as a message.
+test('`waits` and `cancel wait <id>` in a session\'s thread are answered by hydra, not handed to the session', async () => {
+  const sent: string[] = []
+  const send = spyOn(gateway, 'send').mockImplementation((async (_: string, text: string) => { sent.push(text); return { id: 'x' } }) as any)
+  const before = delivered.length
+  for (const content of ['waits', 'cancel wait w-12']) {
+    await onMessage({ id: `${Date.now()}`, channelId: HOME, authorId: OP, authorUsername: 'u', content, isBot: false, isDM: false, isThread: true, parentChannelId: CHAN, effectiveThreadId: HOME, hasExistingThread: false, existingThreadId: null, attachments: [], createdAt: new Date() })
+    for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r))
+  }
+  send.mockRestore()
+  expect(delivered.length).toBe(before)
+  expect(sent).toEqual([expect.stringContaining('acorn has no waits set'), expect.stringContaining('Nothing cancelled')])
+})

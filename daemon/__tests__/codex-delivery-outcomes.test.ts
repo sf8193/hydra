@@ -109,6 +109,51 @@ describe('acknowledged Codex steering', () => {
       expect(await result).toMatchObject({ status: 'rejected', retryable })
     }
   })
+  const wake = (engine: any) => codexAdapter(engine).deliver({ sessionId: 's' } as any, { type: 'notification', content: 'wake', neverQueue: true })
+  test('a message its sender keeps starts a turn on an idle session, and is accepted once the turn has started', async () => {
+    const { engine, sent, reply } = setup(null)
+    let settled = false
+    const result = wake(engine).finally(() => { settled = true })
+    await tick()
+    expect(settled).toBe(false); expect(sent).toMatchObject([{ method: 'turn/start', params: { input: [{ text: 'wake' }] } }])
+    reply({ id: sent[0].id, result: { turn: { id: 'T1' } } })
+    expect(await result).toEqual({ status: 'accepted', via: 'turn-start' })
+    expect(engine.getScheduling('s')).toMatchObject({ deferredTurnQueue: [], startState: 'idle' })
+  })
+  test.each<[string, (conn: any, scheduling: any) => void]>([
+    ['it has no thread yet (reconnecting)', conn => { conn.threadId = null }],
+    ['a turn is being started', conn => { conn.turnPending = true }],
+    ['a start is unresolved', (_c, s) => { s.startState = 'uncertain' }],
+    ['a turn runs that it cannot steer', (conn, s) => { conn.currentTurnId = 'T'; s.startState = 'starting' }],
+    ['it is reconciling', (_c, s) => { s.reconciling = true }],
+    ['others are queued before it', (_c, s) => { s.deferredTurnQueue.push('earlier') }],
+  ])('a message its sender keeps is refused, to be sent again, where it would only be queued: %s', async (_name, state) => {
+    const { engine, sent, conn } = setup(null)
+    const scheduling = engine.getScheduling('s'); state(conn, scheduling)
+    expect(await wake(engine)).toMatchObject({ status: 'rejected', retryable: true })
+    expect(sent).toEqual([]); expect(scheduling.deferredTurnQueue).not.toContain('wake')
+  })
+  test('a message its sender keeps whose start Codex refuses is neither retried nor queued, and what came meanwhile goes next', async () => {
+    const { engine, sent, reply, conn } = setup(null)
+    const result = wake(engine)
+    await tick(); engine.queueTurn('s', 'meanwhile')
+    reply({ id: sent[0].id, error: { code: -32000, message: 'overloaded' } })
+    expect(await result).toMatchObject({ status: 'rejected', retryable: true, reason: 'overloaded (code -32000)' })
+    await tick(); expect(conn.retryTimers.size).toBe(0)
+    expect(sent.map(m => m.params.input[0].text)).toEqual(['wake', 'meanwhile'])
+  })
+  test('a message its sender keeps whose start is never answered may have landed', async () => {
+    const { engine, ws } = setup(null)
+    const result = wake(engine); await tick(); ws.emit('close')
+    expect(await result).toMatchObject({ status: 'unknown' })
+  })
+  test('the waits still pending reach Codex beside the holds', async () => {
+    const { engine, sent, reply } = setup()
+    const result = codexAdapter(engine).deliver({ sessionId: 's' } as any, { type: 'notification', content: 'go on', meta: { active_holds: 'h1', pending_waits: 'w-1 5:20 PM: CI' } })
+    await tick()
+    expect(sent[0].params.input[0].text).toBe('go on\n\n[system — active holds on this thread: h1]\n\n[system — waits pending on this thread: w-1 5:20 PM: CI]')
+    reply({ id: sent[0].id, result: { turnId: 'T' } }); await result
+  })
   test('disconnect after write is unknown and never retried', async () => {
     const { engine, sent, ws } = setup()
     const result = engine.steer('s', 'A')

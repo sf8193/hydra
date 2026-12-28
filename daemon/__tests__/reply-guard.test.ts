@@ -11,20 +11,16 @@ import {
   _resetReplyGuardForTesting,
   _pendingForTesting,
   _ACTIVITY_BACKSTOP_MS,
-  _ESCALATION_GRACE_MS,
   _setDeps,
   _resetDeps,
   pollActivityOnce,
   sessionsWithPendingReplies,
-  noteReportOwed,
+  noteReportOwed, noteWaitsEnded,
   clearReportOwed,
   rearmReportsOwed,
-  decideReport,
-  type ReportTurn,
   _reportsForTesting,
-  _PARENT_GONE_HOLD_MS,
-  _BACKGROUND_HOLD_MS,
 } from '../../app/reply-guard.js'
+import { BACKGROUND_HOLD_MS, decideReport, ESCALATION_GRACE_MS, PARENT_GONE_HOLD_MS, type ReportTurn } from '../../app/report-step.js'
 import { probeByteTmuxName } from '../../app/pane-probe.js'
 import { noteDeclaredRestrictions } from '../../sessions/tool-surface.js'
 import { fakeAdapter } from './test-harness.js'
@@ -87,7 +83,7 @@ const settle = () => new Promise<void>(r => setTimeout(r, 0))
 
 function armThenAdvance(tmuxName: string, armAt: number): number {
   handleSilenceEvent(tmuxName, armAt)
-  return handleSilenceEvent(tmuxName, armAt + _ESCALATION_GRACE_MS)
+  return handleSilenceEvent(tmuxName, armAt + ESCALATION_GRACE_MS)
 }
 
 // 'main' has no registry entry (info undefined) — same as a Claude session:
@@ -298,8 +294,8 @@ describe('handleSilenceEvent — no nudge message, but a real grace window befor
     notePendingReply('s1', meta({ chat_id: 'thread-1' }), T0)
     noteActivityForSession('cedar', T0 + 1000)
     expect(armThenAdvance('cedar', T0 + 60_000)).toBe(1)
-    expect(info.lastReplyAt).toBe(T0 + 60_000 + _ESCALATION_GRACE_MS)
-    expect(info.attentionAt).toBe(T0 + 60_000 + _ESCALATION_GRACE_MS)
+    expect(info.lastReplyAt).toBe(T0 + 60_000 + ESCALATION_GRACE_MS)
+    expect(info.attentionAt).toBe(T0 + 60_000 + ESCALATION_GRACE_MS)
     expect(persists).toBe(1)
   })
 
@@ -329,7 +325,7 @@ describe('handleSilenceEvent — no nudge message, but a real grace window befor
     notePendingReply('main', meta(), T0)
     noteActivityForSession('main', T0 + 1000)
     handleSilenceEvent('main', T0 + 60_000) // arms at T0+60s
-    expect(handleSilenceEvent('main', T0 + 60_000 + _ESCALATION_GRACE_MS - 1)).toBe(0)
+    expect(handleSilenceEvent('main', T0 + 60_000 + ESCALATION_GRACE_MS - 1)).toBe(0)
     await settle()
     expect(escalations.length).toBe(0)
   })
@@ -491,7 +487,7 @@ describe('activity gate', () => {
     fakeBridge('main')
     notePendingReply('main', meta(), T0)
     // Second call lands 1ms short of the backstop.
-    expect(armThenAdvance('main', T0 + _ACTIVITY_BACKSTOP_MS - 1 - _ESCALATION_GRACE_MS)).toBe(0)
+    expect(armThenAdvance('main', T0 + _ACTIVITY_BACKSTOP_MS - 1 - ESCALATION_GRACE_MS)).toBe(0)
     await settle()
     expect(escalations.length).toBe(0)
   })
@@ -836,7 +832,7 @@ describe('pollActivityOnce', () => {
   const windowActivity = (target: string) => { targets.push(target); return activity(target) }
   const findByName = (name: string) => [...testSessions.values()].find(i => i.tmuxName === name)
   const poll = (nowSec: number) => pollActivityOnce(nowSec, { windowActivity, findByName })
-  const escalatesAfterGrace = (name: string) => handleSilenceEvent(name, Date.now() + _ESCALATION_GRACE_MS)
+  const escalatesAfterGrace = (name: string) => handleSilenceEvent(name, Date.now() + ESCALATION_GRACE_MS)
   // Registry records carry an adapter; its turn().activityAt is backed by the same stub.
   const adapter = (provider: string) => fakeAdapter({
     provider,
@@ -915,7 +911,7 @@ describe('pollActivityOnce', () => {
       expect(escalations).toHaveLength(0)
       expect(_pendingForTesting().size).toBe(1)
       // first real silence sighting must still START the grace, not finish it
-      expect(handleSilenceEvent('cedar', Date.now() + _ESCALATION_GRACE_MS)).toBe(0)
+      expect(handleSilenceEvent('cedar', Date.now() + ESCALATION_GRACE_MS)).toBe(0)
     })
 
     test('codex, confirmed flag, pane active: no early relay (its flag can be stale between turns)', async () => {
@@ -1024,6 +1020,100 @@ describe('adapter activityAt', () => {
 
 // #1065: a spawned session owes its parent a report (send_to_thread result or question). Ending the turn without one relays the
 // session's last message to the parent session and posts one line in the session's thread, once per unreported turn.
+/** A wait ends as sessions/waits.ts says it: `woke` when it was delivered, else cancelled. */
+const waitEnds = (threadId: string, setAt: number, at: number, woke: boolean) => noteWaitsEnded({ threadId, ended: [{ setAt }], at, woke })
+
+// "I'll check back at 5" is not the answer: hydra wakes the session then (shared/waits.ts), and it goes on.
+describe('a session that set a wait since the message', () => {
+  let waitSetAt: number | undefined
+  let completedAt: number | undefined
+  let blocked: string | null
+  beforeEach(() => {
+    waitSetAt = undefined; completedAt = T0 + 30_000; blocked = null
+    liveSession('w', { threadId: 'chat-1' }); fakeBridge('w')
+    _setDeps({
+      registryGet: id => testSessions.get(id), registryValues: () => testSessions.values(), transportHas: () => true, occupancy: occupancyOf, transportSendOrQueue: () => {},
+      gatewaySend: async (channelId, text) => { escalations.push({ channelId, text }); return { id: 'm' } }, safeSend: async (channelId, text) => { escalations.push({ channelId, text }); return ['m'] },
+      capturePaneScreenshot: async () => null, capturePaneText: async () => 'pane',
+      turnOutcome: (_i, since) => ({ confirmedComplete: completedAt !== undefined && completedAt >= since, answer: () => completedAt !== undefined && completedAt >= since ? 'I will check back at 5' : null }),
+      waitsSince: (_i, since) => waitSetAt !== undefined && waitSetAt >= since, blockedReason: () => blocked,
+    })
+    notePendingReply('w', meta(), T0); noteActivityForSession('cedar', T0 + 20_000)
+  })
+
+  const ends = (at: number, woke = true) => { waitEnds('chat-1', waitSetAt!, at, woke); waitSetAt = undefined }
+
+  test('is not escalated while it waits, nor in the moment before the wake starts its turn; that turn ending unanswered is', () => {
+    waitSetAt = T0 + 20_000
+    for (const at of [T0 + 40_000, T0 + 600_000]) expect(handleSilenceEvent('cedar', at)).toBe(0)
+    expect(owesReply('w')).toBe(false); expect(_pendingForTesting().size).toBe(1)
+    ends(T0 + 600_500)
+    expect(handleSilenceEvent('cedar', T0 + 601_000)).toBe(0)
+    completedAt = T0 + 700_000
+    expect(handleSilenceEvent('cedar', T0 + 700_000, true)).toBe(1)
+  })
+
+  test('a wait days away holds it for BACKGROUND_HOLD_MS from the first look, then it is escalated, once', () => {
+    waitSetAt = T0 + 20_000   // it stands for the whole test, as one set for 59 days does
+    expect(handleSilenceEvent('cedar', T0 + 40_000)).toBe(0)
+    expect(handleSilenceEvent('cedar', T0 + 40_000 + BACKGROUND_HOLD_MS - 1)).toBe(0)
+    expect(handleSilenceEvent('cedar', T0 + 40_000 + BACKGROUND_HOLD_MS)).toBe(1)
+    expect(handleSilenceEvent('cedar', T0 + 90_000_000)).toBe(0)
+  })
+
+  test('a wait set again each time one is over does not start the hold again', () => {
+    let acted = 0
+    for (let at = T0 + 40_000; at < T0 + 40_000 + BACKGROUND_HOLD_MS; at += 300_000) {   // every 5 minutes: woken, turn over, next one set
+      waitSetAt = at - 5000; completedAt = at - 1000
+      acted += handleSilenceEvent('cedar', at)
+      ends(at + 1000); acted += handleSilenceEvent('cedar', at + 295_000)   // over, and the turn it starts has not ended
+    }
+    expect(acted).toBe(0)
+    waitSetAt = T0 + 40_000 + BACKGROUND_HOLD_MS - 5000; completedAt = waitSetAt + 1000
+    expect(handleSilenceEvent('cedar', T0 + 40_000 + BACKGROUND_HOLD_MS)).toBe(1)
+  })
+
+  test('stopped at a dialog it is escalated at once, wait or no wait', () => {
+    waitSetAt = T0 + 20_000; blocked = 'permission prompt'
+    expect(handleSilenceEvent('cedar', T0 + 40_000)).toBe(1)
+  })
+
+  test('a wait cancelled leaves the message owed: it is escalated after the usual grace', () => {
+    waitSetAt = T0 + 20_000
+    handleSilenceEvent('cedar', T0 + 40_000); ends(T0 + 50_000, false)
+    expect(armThenAdvance('cedar', T0 + 60_000)).toBe(1)
+  })
+
+  test('a turn that ends between the last look and the wake is from before it; the words said then are not relayed as the answer', async () => {
+    waitSetAt = T0 + 20_000; completedAt = T0 + 85_000
+    expect(handleSilenceEvent('cedar', T0 + 80_000)).toBe(0)
+    ends(T0 + 100_000)
+    expect(handleSilenceEvent('cedar', T0 + 100_500, true)).toBe(0)
+    // The turn it starts says nothing for the whole grace: the chat is told, without the old words.
+    expect(armThenAdvance('cedar', T0 + 110_000)).toBe(1)
+    await settle()
+    expect(escalations).toHaveLength(1); expect(escalations[0].text).not.toContain('I will check back')
+  })
+
+  test('a silence that began before the wait is not the wait\'s: the grace starts anew when it ends', () => {
+    completedAt = undefined
+    expect(handleSilenceEvent('cedar', T0 + 40_000)).toBe(0)
+    waitSetAt = T0 + 50_000; ends(T0 + 110_000)   // set and over between two looks
+    expect(handleSilenceEvent('cedar', T0 + 40_000 + ESCALATION_GRACE_MS)).toBe(0)
+    expect(handleSilenceEvent('cedar', T0 + 40_000 + 2 * ESCALATION_GRACE_MS)).toBe(1)
+  })
+
+  test('a wait from before the message, or another thread\'s, ends without a word on it', () => {
+    waitEnds('chat-1', T0 - 1, T0 + 35_000, true); waitEnds('chat-2', T0 + 20_000, T0 + 35_000, true)
+    expect(handleSilenceEvent('cedar', T0 + 40_000)).toBe(1)
+  })
+
+  test('without one, or with one from before the message, it is escalated as ever', () => {
+    waitSetAt = T0 - 1
+    expect(handleSilenceEvent('cedar', T0 + 40_000)).toBe(1)
+  })
+})
+
 describe('report owed to the parent', () => {
   // working: isSessionWorking's answer; activityAt: the screen's last change (epoch seconds); background: work it started still runs.
   type T = { complete: boolean; idle?: boolean; working?: boolean; background?: boolean; activityAt?: number; text: string | null }
@@ -1056,8 +1146,12 @@ describe('report owed to the parent', () => {
       persist: () => { persists++ },
       parentOf: (i) => parentOf(i),
       threadOf: (i) => i.threadId,
+      waitsSince: (_i, since) => waitSetAt !== undefined && waitSetAt >= since,
     })
+    waitSetAt = undefined
   })
+  let waitSetAt: number | undefined
+  const ends = (at: number, woke = true) => { waitEnds('w-thread', waitSetAt!, at, woke); waitSetAt = undefined }
   const owe = (at = T0) => { noteReportOwed(worker, at); noteActivityForSession('worker', at + 1000) }
 
   test('a turn that ends without a report relays its last message to the parent, once, with one line in the worker\'s thread', async () => {
@@ -1144,7 +1238,7 @@ describe('report owed to the parent', () => {
     turn = { complete: false, text: null, activityAt: (T0 + 1000) / 1000 }
     owe()
     expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
-    expect(handleSilenceEvent('worker', T0 + 60_000 + _ESCALATION_GRACE_MS)).toBe(1)
+    expect(handleSilenceEvent('worker', T0 + 60_000 + ESCALATION_GRACE_MS)).toBe(1)
     expect(relayed.map(r => r.content)).toEqual(['[hydra] worker has not reported to you, and its screen has not changed for ~3m mid-turn: no finished message and no dialog. It may be hung. peek_session(name="worker") shows it. Its last message at turn end will still reach you if it does not report.'])
     await settle()
     expect(escalations).toEqual([{ channelId: 'w-thread', text: '↪ worker has gone still mid-turn without reporting to its spawner pmname; hydra told pmname.' }])
@@ -1160,7 +1254,7 @@ describe('report owed to the parent', () => {
     parentOf = () => undefined
     owe()
     expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
-    expect(handleSilenceEvent('worker', T0 + 60_000 + _ESCALATION_GRACE_MS)).toBe(1)
+    expect(handleSilenceEvent('worker', T0 + 60_000 + ESCALATION_GRACE_MS)).toBe(1)
     expect(relayed).toEqual([])
     await settle()
     expect(escalations).toEqual([{ channelId: 'w-thread', text: '↪ worker has gone still mid-turn (no message, no dialog) without reporting, and its spawner has no live session to tell.' }])
@@ -1174,8 +1268,8 @@ describe('report owed to the parent', () => {
     noteActivityForSession('worker', T0 + 200_000, T0 + 190_000) // the screen moved after it
     turn = { complete: false, text: null, activityAt: (T0 + 190_000) / 1000 }
     expect(handleSilenceEvent('worker', T0 + 400_000)).toBe(0) // a new silence: its grace starts now
-    expect(handleSilenceEvent('worker', T0 + 400_000 + _ESCALATION_GRACE_MS - 1)).toBe(0)
-    expect(handleSilenceEvent('worker', T0 + 400_000 + _ESCALATION_GRACE_MS)).toBe(1)
+    expect(handleSilenceEvent('worker', T0 + 400_000 + ESCALATION_GRACE_MS - 1)).toBe(0)
+    expect(handleSilenceEvent('worker', T0 + 400_000 + ESCALATION_GRACE_MS)).toBe(1)
     expect(relayed[0].content).toContain('its screen has not changed for ~6m mid-turn') // 330s since the last change
   })
 
@@ -1205,8 +1299,8 @@ describe('report owed to the parent', () => {
     turn = { complete: true, text: 'waiting on CI', background: true }
     owe()
     expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0) // the hold starts
-    expect(handleSilenceEvent('worker', T0 + 60_000 + _BACKGROUND_HOLD_MS - 1)).toBe(0)
-    expect(handleSilenceEvent('worker', T0 + 60_000 + _BACKGROUND_HOLD_MS)).toBe(1)
+    expect(handleSilenceEvent('worker', T0 + 60_000 + BACKGROUND_HOLD_MS - 1)).toBe(0)
+    expect(handleSilenceEvent('worker', T0 + 60_000 + BACKGROUND_HOLD_MS)).toBe(1)
     expect(relayed.map(r => r.content)).toEqual([
       '[last message from worker, relayed by hydra: it ended its turn ~20 min ago without send_to_thread to you and is still waiting on its own background work, so it may not be finished] waiting on CI\n\nTo answer it: send_to_thread(target="worker").',
     ])
@@ -1219,17 +1313,141 @@ describe('report owed to the parent', () => {
     expect(relayed.map(r => r.content.includes('CI green: done'))).toEqual([false, true])
   })
 
+  test('a wait it set since the ask holds its report as background work does, and the parent is told once', () => {
+    turn = { complete: true, idle: true, text: 'I will check back at 5' }
+    owe(); waitSetAt = T0 + 1000
+    expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
+    expect(handleSilenceEvent('worker', T0 + 60_000 + BACKGROUND_HOLD_MS)).toBe(1)
+    expect(relayed[0].content).toContain('has set a wait and will be woken for it, so it may not be finished')
+    waitSetAt = T0 - 1   // the control: one from before the ask holds nothing
+    turn = { complete: true, text: 'done' }
+    expect(handleSilenceEvent('worker', T0 + 9_000_000)).toBe(1)
+    expect(relayed[1].content).toContain('ended its turn without send_to_thread')
+  })
+
+  test('a wait set again each time one is over is one hold: the parent is told once', () => {
+    turn = { complete: true, idle: true, text: 'I will check back' }
+    owe()
+    let told = 0
+    for (let at = T0 + 60_000; at <= T0 + 60_000 + 3 * BACKGROUND_HOLD_MS; at += 300_000) {
+      waitSetAt = at - 5000; turn = { complete: true, idle: true, text: 'I will check back' }
+      told += handleSilenceEvent('worker', at)
+      if (at < T0 + 60_000 + BACKGROUND_HOLD_MS) expect(told).toBe(0)
+      ends(at + 1000); turn = { complete: false, text: null, working: true }   // woken for it: a new turn runs
+      told += handleSilenceEvent('worker', at + 290_000)
+    }
+    expect(told).toBe(1); expect(worker.reportOwedSince).toBe(T0)
+  })
+
+  test('the turn that set the wait is not the last word once the wait is over: the turn it starts is', () => {
+    const turnEnd = { at: T0 + 30_000 }
+    const outcome = { live: null, activityAt: null, backgroundWork: false, answer: () => turnEnd.at > T0 + 60_000 ? 'done' : 'I will check back at 5' }
+    _setDeps({
+      registryGet: id => testSessions.get(id), registryValues: () => testSessions.values(), transportHas: () => true, occupancy: occupancyOf,
+      transportSendOrQueue: (id, msg) => { relayed.push({ to: id, content: msg.content as string, meta: {} }) },
+      gatewaySend: async () => ({ id: 'm' }), safeSend: async () => ['m'], capturePaneScreenshot: async () => null, capturePaneText: async () => '',
+      turnOutcome: (_i, since) => ({ ...outcome, confirmedComplete: turnEnd.at >= since }), parentOf: i => parentOf(i),
+      waitsSince: (_i, since) => waitSetAt !== undefined && waitSetAt >= since,
+    })
+    owe(); waitSetAt = T0 + 1000
+    expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
+    ends(T0 + 60_500)
+    expect(handleSilenceEvent('worker', T0 + 61_000)).toBe(0)
+    turnEnd.at = T0 + 90_000
+    expect(handleSilenceEvent('worker', T0 + 91_000)).toBe(1); expect(relayed[0].content).toContain('done')
+  })
+
+  test('idle left over from before the wait ended is not the end of the turn it starts; idle after that turn\'s own activity is', () => {
+    turn = { complete: false, idle: true, text: 'I will check back in a minute' }
+    owe(); waitSetAt = T0 + 1000
+    expect(handleSilenceEvent('worker', T0 + 60_000, true)).toBe(0)
+    ends(T0 + 70_000)   // woken, and its status not yet caught up
+    for (const at of [T0 + 80_000, T0 + 100_000]) expect(handleSilenceEvent('worker', at, true)).toBe(0)
+    noteActivityForSession('worker', T0 + 105_000)
+    expect(handleSilenceEvent('worker', T0 + 110_000, true)).toBe(0)
+    turn = { complete: false, idle: true, text: 'done' }
+    expect(handleSilenceEvent('worker', T0 + 125_000, true)).toBe(1)
+    expect(relayed.map(r => r.content.includes('done'))).toEqual([true])
+  })
+
+  test('a wait cancelled after a turn that left no text starts no turn: the parent is told once the idle has held for the grace', () => {
+    turn = { complete: false, idle: true, text: null }
+    owe(); waitSetAt = T0 + 1000
+    expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
+    ends(T0 + 70_000, false)
+    expect(handleSilenceEvent('worker', T0 + 80_000)).toBe(0)
+    expect(handleSilenceEvent('worker', T0 + 80_000 + ESCALATION_GRACE_MS - 1)).toBe(0)
+    expect(handleSilenceEvent('worker', T0 + 80_000 + ESCALATION_GRACE_MS)).toBe(1)
+    expect(relayed[0].content).toContain('left no text')
+  })
+
+  /** The worker's turn as an engine tells it: what it said at `said.at`, asked from `since`. `anyTime`: complete whatever is asked, as Codex's is. */
+  const saying = (said: { at: number; text: string }, over: { live?: 'idle' | 'working'; anyTime?: boolean } = {}) => _setDeps({
+    registryGet: id => testSessions.get(id), registryValues: () => testSessions.values(), transportHas: () => true, occupancy: occupancyOf,
+    transportSendOrQueue: (id, msg) => { relayed.push({ to: id, content: msg.content as string, meta: {} }) },
+    gatewaySend: async () => ({ id: 'm' }), safeSend: async () => ['m'], capturePaneScreenshot: async () => null, capturePaneText: async () => '', isWorking: () => over.live === 'working',
+    turnOutcome: (_i, since) => ({ confirmedComplete: !!over.anyTime || said.at >= since, live: over.live ?? 'idle', activityAt: null, backgroundWork: false, answer: () => said.at >= since ? said.text : null }),
+    parentOf: i => parentOf(i), waitsSince: (_i, since) => waitSetAt !== undefined && waitSetAt >= since,
+  })
+
+  test.each([['asks from a time', false], ['has a flag for the last turn only', true]])('seen waiting at 80s, turn over at 85s, woken at 100s: the 85s words are not the report; the woken turn\'s are (an engine that %s)', (_name, anyTime) => {
+    const said = { at: T0 + 85_000, text: 'I will check back' }
+    saying(said, { anyTime }); owe(); waitSetAt = T0 + 2000
+    expect(handleSilenceEvent('worker', T0 + 80_000, true)).toBe(0)
+    noteActivityForSession('worker', T0 + 85_200, T0 + 86_000)
+    ends(T0 + 100_000)
+    for (const at of [100_500, 116_000, 135_000]) expect(handleSilenceEvent('worker', T0 + at, true)).toBe(0)
+    said.at = T0 + 140_000; said.text = 'done'
+    expect(handleSilenceEvent('worker', T0 + 141_000, true)).toBe(1)
+    expect(relayed.map(r => r.content.includes('done'))).toEqual([true])
+  })
+
+  test('activity in the same second as the wait\'s end, rounded up past it, is not activity after it', () => {
+    turn = { complete: false, idle: true, text: null }
+    owe(); waitSetAt = T0 + 1000
+    noteActivityForSession('worker', T0 + 100_200, T0 + 101_000)   // the poller's rounding of activity at 100s
+    expect(handleSilenceEvent('worker', T0 + 100_200, true)).toBe(0)
+    ends(T0 + 100_200, false)
+    for (const at of [102_000, 120_000, 221_999]) expect(handleSilenceEvent('worker', T0 + at, true)).toBe(0)
+    expect(handleSilenceEvent('worker', T0 + 222_000, true)).toBe(1)
+  })
+
+  test('a woken turn silent past the grace does not have the words from before the wake relayed for it', () => {
+    saying({ at: T0 + 30_000, text: 'I will check back' }, { live: 'working' }); owe(); waitSetAt = T0 + 2000
+    expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
+    ends(T0 + 70_000)
+    for (const at of [80_000, 80_000 + ESCALATION_GRACE_MS, 80_000 + 3 * ESCALATION_GRACE_MS]) expect(handleSilenceEvent('worker', T0 + at)).toBe(0)
+    expect(relayed).toEqual([]); expect(worker.reportOwedSince).toBe(T0)
+  })
+
+  test.each([['silence', null], ['idle', 'idle' as const]])('%s that began before the wait is not counted once it ends', (_name, live) => {
+    turn = { complete: false, idle: live === 'idle', text: live ? null : 'on it' }
+    owe(); expect(handleSilenceEvent('worker', T0 + 10_000)).toBe(0)
+    waitSetAt = T0 + 11_000; ends(T0 + 100_000, false)   // set and over between two looks
+    expect(handleSilenceEvent('worker', T0 + 10_000 + ESCALATION_GRACE_MS)).toBe(0)
+    expect(handleSilenceEvent('worker', T0 + 10_000 + 2 * ESCALATION_GRACE_MS)).toBe(1)
+  })
+
+  test('a cancelled wait leaves the earlier answer standing: it is relayed once the grace is over, counted from the cancel', () => {
+    saying({ at: T0 + 30_000, text: 'all three pass' }); owe(); waitSetAt = T0 + 2000
+    for (const at of [40_000, 200_000]) expect(handleSilenceEvent('worker', T0 + at)).toBe(0)
+    ends(T0 + 210_000, false)
+    expect(handleSilenceEvent('worker', T0 + 211_000)).toBe(0)
+    expect(handleSilenceEvent('worker', T0 + 211_000 + ESCALATION_GRACE_MS)).toBe(1)
+    expect(relayed[0].content).toContain('all three pass')
+  })
+
   test('a hold ends with its work or a new turn: the next hold gets its own notice', () => {
     turn = { complete: true, text: 'waiting on CI', background: true }
     owe()
     expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
-    expect(handleSilenceEvent('worker', T0 + 60_000 + _BACKGROUND_HOLD_MS)).toBe(1)
+    expect(handleSilenceEvent('worker', T0 + 60_000 + BACKGROUND_HOLD_MS)).toBe(1)
     turn = { complete: false, text: null, working: true } // a new turn
     expect(handleSilenceEvent('worker', T0 + 1_400_000)).toBe(0)
     turn = { complete: true, text: 'waiting on a reviewer', background: true }
     expect(handleSilenceEvent('worker', T0 + 1_500_000)).toBe(0) // a new hold starts
-    expect(handleSilenceEvent('worker', T0 + 1_500_000 + _BACKGROUND_HOLD_MS - 1)).toBe(0)
-    expect(handleSilenceEvent('worker', T0 + 1_500_000 + _BACKGROUND_HOLD_MS)).toBe(1)
+    expect(handleSilenceEvent('worker', T0 + 1_500_000 + BACKGROUND_HOLD_MS - 1)).toBe(0)
+    expect(handleSilenceEvent('worker', T0 + 1_500_000 + BACKGROUND_HOLD_MS)).toBe(1)
     expect(relayed.map(r => r.content.includes('waiting on a reviewer'))).toEqual([false, true])
   })
 
@@ -1249,7 +1467,7 @@ describe('report owed to the parent', () => {
     turn = { complete: false, text: 'a finished-looking message' }
     owe()
     expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
-    expect(handleSilenceEvent('worker', T0 + 60_000 + _ESCALATION_GRACE_MS)).toBe(1)
+    expect(handleSilenceEvent('worker', T0 + 60_000 + ESCALATION_GRACE_MS)).toBe(1)
   })
 
   test('a parent with no live session (mid-handoff) holds the relay; its successor gets it', () => {
@@ -1267,7 +1485,7 @@ describe('report owed to the parent', () => {
     occupancies.set('pm', 'dead')
     owe()
     expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
-    expect(handleSilenceEvent('worker', T0 + 60_000 + _PARENT_GONE_HOLD_MS)).toBe(1)
+    expect(handleSilenceEvent('worker', T0 + 60_000 + PARENT_GONE_HOLD_MS)).toBe(1)
     expect(relayed).toEqual([])
     await settle()
     expect(escalations).toEqual([{ channelId: 'w-thread', text: '↪ worker ended its turn without reporting to its spawner, which has no live session; nothing was relayed.' }])
@@ -1373,39 +1591,39 @@ describe('decideReport', () => {
     expect(decideReport(r(), t({ over: true, text: 'x' }), p, 0, false)).toEqual({ act: 'relay', relay: { kind: 'last message', text: 'x' }, to: p })
     expect(decideReport(r(), t({ over: true }), p, 0, false)).toEqual({ act: 'relay', relay: { kind: 'no text' }, to: p })
     expect(decideReport(r(), t(), p, 0, false)).toEqual({ act: 'wait', start: 'silence' })
-    expect(decideReport(r({ silentSince: 0 }), t(), p, _ESCALATION_GRACE_MS - 1, false)).toEqual({ act: 'wait' })
-    expect(decideReport(r({ silentSince: 0 }), t({ text: 'x' }), p, _ESCALATION_GRACE_MS, false)).toEqual({ act: 'relay', relay: { kind: 'last message', text: 'x' }, to: p })
+    expect(decideReport(r({ silentSince: 0 }), t(), p, ESCALATION_GRACE_MS - 1, false)).toEqual({ act: 'wait' })
+    expect(decideReport(r({ silentSince: 0 }), t({ text: 'x' }), p, ESCALATION_GRACE_MS, false)).toEqual({ act: 'relay', relay: { kind: 'last message', text: 'x' }, to: p })
     expect(decideReport(r(), t({ text: 'x' }), p, 0, true)).toEqual({ act: 'wait' })
   })
   // #1067: the report guard alone holds a spawned worker, so a hang (no dialog, no turn end, no message) is its to tell.
   test('hung past the grace, with no message: tell the parent once (with no live parent, its thread); not hung: wait', () => {
     const hung = t({ hung: true, stillMs: 170_000 })
-    expect(decideReport(r({ silentSince: 0 }), hung, p, _ESCALATION_GRACE_MS - 1, false)).toEqual({ act: 'wait' })
-    expect(decideReport(r({ silentSince: 0 }), hung, p, _ESCALATION_GRACE_MS, false)).toEqual({ act: 'tell still', stillMs: 170_000, to: p })
-    expect(decideReport(r({ silentSince: 0, waitNoticeSent: true }), hung, p, _ESCALATION_GRACE_MS, false)).toEqual({ act: 'wait' })
-    expect(decideReport(r({ silentSince: 0 }), hung, undefined, _ESCALATION_GRACE_MS, false)).toEqual({ act: 'tell still', stillMs: 170_000 })
-    expect(decideReport(r({ silentSince: 0 }), hung, p, _ESCALATION_GRACE_MS, true)).toEqual({ act: 'wait' })
-    expect(decideReport(r({ silentSince: 0 }), t(), p, _ESCALATION_GRACE_MS, false)).toEqual({ act: 'wait' })
+    expect(decideReport(r({ silentSince: 0 }), hung, p, ESCALATION_GRACE_MS - 1, false)).toEqual({ act: 'wait' })
+    expect(decideReport(r({ silentSince: 0 }), hung, p, ESCALATION_GRACE_MS, false)).toEqual({ act: 'tell still', stillMs: 170_000, to: p })
+    expect(decideReport(r({ silentSince: 0, waitNoticeSent: true }), hung, p, ESCALATION_GRACE_MS, false)).toEqual({ act: 'wait' })
+    expect(decideReport(r({ silentSince: 0 }), hung, undefined, ESCALATION_GRACE_MS, false)).toEqual({ act: 'tell still', stillMs: 170_000 })
+    expect(decideReport(r({ silentSince: 0 }), hung, p, ESCALATION_GRACE_MS, true)).toEqual({ act: 'wait' })
+    expect(decideReport(r({ silentSince: 0 }), t(), p, ESCALATION_GRACE_MS, false)).toEqual({ act: 'wait' })
   })
   test('background work holds a turn end; a dialog still beats it', () => {
     expect(decideReport(r(), t({ over: true, text: 'x', background: true }), p, 0, false)).toEqual({ act: 'wait' })
     expect(decideReport(r(), t({ over: true, background: true }), p, 0, false)).toEqual({ act: 'wait' })
-    expect(decideReport(r({ silentSince: 0 }), t({ text: 'x', background: true }), p, _ESCALATION_GRACE_MS, false)).toEqual({ act: 'wait' })
+    expect(decideReport(r({ silentSince: 0 }), t({ text: 'x', background: true }), p, ESCALATION_GRACE_MS, false)).toEqual({ act: 'wait' })
     expect(decideReport(r(), t({ over: true, background: true, waitingOn: 'dialog' }), p, 0, false)).toEqual({ act: 'tell waiting', waitingOn: 'dialog', to: p })
   })
   test('a hold past BACKGROUND_HOLD_MS tells the parent once, in the relay\'s shape; with no live parent, its thread', () => {
     const held = t({ over: true, text: 'x', background: true })
-    expect(decideReport(r({ heldSince: 0 }), held, p, _BACKGROUND_HOLD_MS - 1, false)).toEqual({ act: 'wait' })
-    expect(decideReport(r({ heldSince: 0 }), held, p, _BACKGROUND_HOLD_MS, false)).toEqual({ act: 'tell held', relay: { kind: 'last message', text: 'x' }, heldMs: _BACKGROUND_HOLD_MS, to: p })
-    expect(decideReport(r({ heldSince: 0, holdNoticeSent: true }), held, p, _BACKGROUND_HOLD_MS * 3, false)).toEqual({ act: 'wait' })
-    expect(decideReport(r({ heldSince: 0 }), held, undefined, _BACKGROUND_HOLD_MS, false)).toEqual({ act: 'tell held', relay: { kind: 'last message', text: 'x' }, heldMs: _BACKGROUND_HOLD_MS })
+    expect(decideReport(r({ heldSince: 0 }), held, p, BACKGROUND_HOLD_MS - 1, false)).toEqual({ act: 'wait' })
+    expect(decideReport(r({ heldSince: 0 }), held, p, BACKGROUND_HOLD_MS, false)).toEqual({ act: 'tell held', relay: { kind: 'last message', text: 'x' }, heldMs: BACKGROUND_HOLD_MS, to: p })
+    expect(decideReport(r({ heldSince: 0, holdNoticeSent: true }), held, p, BACKGROUND_HOLD_MS * 3, false)).toEqual({ act: 'wait' })
+    expect(decideReport(r({ heldSince: 0 }), held, undefined, BACKGROUND_HOLD_MS, false)).toEqual({ act: 'tell held', relay: { kind: 'last message', text: 'x' }, heldMs: BACKGROUND_HOLD_MS })
     // Background work is between turns: a turn with no message left none.
-    expect(decideReport(r({ heldSince: 0, silentSince: 0 }), t({ background: true }), p, _BACKGROUND_HOLD_MS, false)).toEqual({ act: 'tell held', relay: { kind: 'no text' }, heldMs: _BACKGROUND_HOLD_MS, to: p })
+    expect(decideReport(r({ heldSince: 0, silentSince: 0 }), t({ background: true }), p, BACKGROUND_HOLD_MS, false)).toEqual({ act: 'tell held', relay: { kind: 'no text' }, heldMs: BACKGROUND_HOLD_MS, to: p })
   })
   test('no parent: hold, then drop', () => {
     expect(decideReport(r(), t({ over: true }), undefined, 0, false)).toEqual({ act: 'wait', start: 'parent gone' })
-    expect(decideReport(r({ parentGoneSince: 0 }), t({ over: true }), undefined, _PARENT_GONE_HOLD_MS - 1, false)).toEqual({ act: 'wait' })
-    expect(decideReport(r({ parentGoneSince: 0 }), t({ over: true }), undefined, _PARENT_GONE_HOLD_MS, false)).toEqual({ act: 'drop' })
+    expect(decideReport(r({ parentGoneSince: 0 }), t({ over: true }), undefined, PARENT_GONE_HOLD_MS - 1, false)).toEqual({ act: 'wait' })
+    expect(decideReport(r({ parentGoneSince: 0 }), t({ over: true }), undefined, PARENT_GONE_HOLD_MS, false)).toEqual({ act: 'drop' })
   })
 })
 

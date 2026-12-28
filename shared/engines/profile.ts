@@ -33,6 +33,8 @@ export type EngineProfile = {
   waitsOutLongTools: boolean
   /** The engine frames a channel message that lands mid-turn as "not from your user": a trusted sender's message is typed into the pane instead. */
   distrustsMidTurnChannel: boolean
+  /** The engine has timers of its own, and hydra starts its sessions without the tools that create them: hydra cannot list, keep or cancel such a timer, and a handoff loses it. The session is told to set a wait instead (shared/waits.ts). */
+  ownTimersBlocked: boolean
   /** A session can run on another machine (`[hosts.*]`): its launch and panes cross the host wire. Absent from none: false pins the engine to `local`. */
   runsOnOtherHost: boolean
   /** The engine loads hydra's Claude Code mod (`mod/`), which runs in-session tool hooks (like the legibility gate) itself. False: the daemon runs the legibility gate at tool dispatch instead. */

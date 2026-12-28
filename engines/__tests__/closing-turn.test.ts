@@ -9,6 +9,7 @@ import { ompClosingFrom } from '../omp-session.js'
 import { formatNotification } from '../../shared/constants.js'
 import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
 import { decideClosingStatus, type ClosingTurn } from '../../shared/closing-turn.js'
+import { WAIT_SOURCE, wakeText } from '../../shared/waits.js'
 
 // With the setting on, Codex's prompts carry who sent them, on any platform.
 _setHydraConfigForTesting({ ...currentHydraConfig(), latestStatus: true })
@@ -23,14 +24,14 @@ const person = { user: 'ann', user_id: '7', operator: 'true', chat_id: '9', mess
 
 type Tool = 'reply' | 'decision' | 'act_and_report' | 'advance' | 'set_progress'
 /** One engine's lines: what woke the session, a tool call of hydra's, its closing words, a cut turn. */
-type Engine = { read: (lines: string[]) => ClosingTurn | null; turn: (lines: string[]) => string[]; wake: (meta: Record<string, string>) => string; call: (tool: Tool) => string[]; say: (text: string) => string[]; cut: () => string[] }
+type Engine = { read: (lines: string[]) => ClosingTurn | null; turn: (lines: string[]) => string[]; wake: (meta: Record<string, string>, body?: string) => string; call: (tool: Tool) => string[]; say: (text: string) => string[]; cut: () => string[] }
 
 const claudeOrigin = { kind: 'channel', server: 'plugin:discord:discord' }
-const channel = (meta: Record<string, string>) => `<channel source="plugin:discord:discord" ${Object.entries(meta).map(([k, v]) => `${k}="${v}"`).join(' ')}>\nnews\n</channel>`
+const channel = (meta: Record<string, string>, body = 'news') => `<channel source="plugin:discord:discord" ${Object.entries(meta).map(([k, v]) => `${k}="${v}"`).join(' ')}>\n${body}\n</channel>`
 const claude: Engine = {
   read: lines => chatFrom(lines, '9').closing ?? null,
   turn: lines => lines,
-  wake: meta => row({ type: 'user', uuid: `u${n}`, timestamp: at(), isMeta: true, origin: claudeOrigin, message: { content: channel(meta) } }),
+  wake: (meta, body) => row({ type: 'user', uuid: `u${n}`, timestamp: at(), isMeta: true, origin: claudeOrigin, message: { content: channel(meta, body) } }),
   call: tool => { const id = `t${++n}`; return [
     row({ type: 'assistant', timestamp: at(), message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id, name: `mcp__plugin_discord_discord__${tool}`, input: { chat_id: '9', text: 'x' } }] } }),
     row({ type: 'user', timestamp: at(), message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'sent (id: 5)' }] } })] },
@@ -43,7 +44,7 @@ const item = (type: string, rest: object) => codexEvent({ type: 'item_completed'
 const codex: Engine = {
   read: lines => codexChatFrom(lines, '9').closing ?? null,
   turn: lines => [codexEvent({ type: 'task_started' }), ...lines, ...(lines.at(-1)!.includes('turn_aborted') ? [] : [codexEvent({ type: 'task_complete' })])],
-  wake: meta => item('UserMessage', { content: [{ type: 'text', text: markForCodex('news', meta) }] }),
+  wake: (meta, body = 'news') => item('UserMessage', { content: [{ type: 'text', text: markForCodex(body, meta) }] }),
   call: tool => [item('McpToolCall', { server: 'hydra', tool, arguments: { chat_id: '9', text: 'x' }, status: 'completed', result: { content: [{ type: 'text', text: 'sent (id: 5)' }] } })],
   say: text => [item('AgentMessage', { content: [{ text }] })],
   cut: () => [codexEvent({ type: 'turn_aborted' })],
@@ -53,7 +54,7 @@ const step = (type: string, rest: object) => row({ step_index: ++n, type, status
 const agy: Engine = {
   read: lines => agyChatFrom(lines, 'c', '9').closing ?? null,
   turn: lines => lines,
-  wake: meta => step('USER_INPUT', { content: `<USER_REQUEST>\n${formatNotification('news', meta)}\n</USER_REQUEST>` }),
+  wake: (meta, body = 'news') => step('USER_INPUT', { content: `<USER_REQUEST>\n${formatNotification(body, meta)}\n</USER_REQUEST>` }),
   call: tool => [step('PLANNER_RESPONSE', { tool_calls: [{ name: 'call_mcp_tool', args: { ServerName: 'hydra', ToolName: tool, Arguments: { chat_id: '9', text: 'x' } } }] }), step('GENERIC', { content: 'sent (id: 5)' })],
   say: text => [step('PLANNER_RESPONSE', { content: text })],
   cut: () => [step('PLANNER_RESPONSE', { tool_calls: [{ name: 'run_command', args: {} }] }), step('GENERIC', { status: 'CANCELED', content: 'Step was canceled' })],
@@ -63,7 +64,7 @@ const ompRow = (message: object) => row({ type: 'message', id: `o${++n}`, timest
 const omp: Engine = {
   read: lines => ompClosingFrom(lines, '9'),
   turn: lines => lines,
-  wake: meta => ompRow({ role: 'user', content: [{ type: 'text', text: formatNotification('news', meta) }] }),
+  wake: (meta, body = 'news') => ompRow({ role: 'user', content: [{ type: 'text', text: formatNotification(body, meta) }] }),
   // omp reaches hydra's tools by writing to xd://<tool>.
   call: tool => { const id = `t${++n}`; return [
     ompRow({ role: 'assistant', stopReason: 'toolUse', content: [{ type: 'toolCall', id, name: 'write', arguments: { path: `xd://${tool}`, content: '{"chat_id":"9","text":"x"}' } }] }),
@@ -91,6 +92,21 @@ describe.each(Object.entries({ claude, codex, agy, omp }))('%s: a turn\'s closin
     const cut = e.turn([e.wake(peer), ...e.cut()])
     expect(e.read([...turn(peer, e.say('old')), ...cut])?.interrupted).toBe(true)
     expect(shown(turn(peer, e.say('old')), cut)).toBeNull()
+  })
+
+  // Guards: a "nothing changed" status from every wait, or a wait's turn taking away the words before it.
+  test('a turn a wait started shows nothing and keeps the words before it; one a session started with the same words shows', () => {
+    const wait = (i: number) => ({ id: `w-${i}`, at: 0, why: 'the build', setAt: 0, setBy: 'elm' })
+    const system = { source: WAIT_SOURCE, initiator: 'wait' }
+    for (const waits of [[wait(1)], [wait(1), wait(2)]]) {
+      const woken = e.turn([e.wake(system, wakeText(waits, 0)), ...e.say('checked')])
+      expect(shown(woken)).toBeNull()
+      expect(e.read(woken)?.timer).toBe(true)
+      expect(shown(turn(peer, e.say('built')), woken)).toBe('built')
+      expect(shown(woken, turn(peer, e.say('news')))).toBe('news')
+    }
+    expect(shown(e.turn([e.wake(peer, wakeText([wait(1)], 0)), ...e.say('quoted')]))).toBe('quoted')
+    expect(shown(e.turn([e.wake({ source: 'cli-deliver' }, '[hydra] A wait is not this'), ...e.say('other notice')]))).toBe('other notice')
   })
 })
 

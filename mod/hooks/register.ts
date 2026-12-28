@@ -10,6 +10,8 @@ import { checkSkipRules, createLegibilityState, evaluateLegibility, hasActiveDen
 const BRIDGE = 'plugin:discord:discord'
 // Chats with a Discord message this session hasn't answered (reply) or acknowledged (react) yet.
 const unanswered = new Set<string>()
+// The waits set since the last message from a chat.
+const waitsSince = new Set<string>()
 // Two chats were waiting at once (byte): which one an answer is for is unknown, so the daemon's guard handles them.
 let ambiguous = false
 // Whether classic.Stop ran during this turn. When it is bypassed (managed settings), turn.complete clears unanswered, so a later
@@ -19,6 +21,17 @@ let stopRan = false
 let usageUnsent = true
 // Per-session state for the experimental legibility gate (cleared on session.end).
 const legibility = createLegibilityState()
+
+// A session that set a wait (hydra's `wait_for`) since the message will be woken to finish: "I'll check back at 5" is not its answer. A wait from before
+// the message says nothing of it. The tool's answer to a set names the wait, and called with nothing it lists those still to come (shared/waits.ts). A daemon
+// that cannot say is not holding one. The daemon's guard tells the chat when this lasts (app/reply-guard.ts BACKGROUND_HOLD_MS).
+const waitSet = (text: string): string | undefined => /^Wait (w-[0-9a-f]+) set:/.exec(text)?.[1]
+async function waiting(since: ReadonlySet<string>, $: { mcp: { call(server: string, tool: string, args: object): Promise<{ isError?: boolean; content?: unknown }> } }): Promise<boolean> {
+  if (!since.size) return false
+  const r = await $.mcp.call(BRIDGE, 'wait_for', {}).catch(() => undefined)
+  const text = Array.isArray(r?.content) ? (r.content[0] as { text?: string } | undefined)?.text : undefined
+  return !!text && !r?.isError && [...since].some(id => text.includes(id))
+}
 
 export function register(on: On) {
   // A PR this session opened or pushed gets watched, so review comments reach its thread.
@@ -73,6 +86,7 @@ export function register(on: On) {
     $.ui.status(undefined)
     legibility.reset()
     unanswered.clear()
+    waitsSince.clear()
     ambiguous = false
     stopRan = false
     return next(e)
@@ -80,7 +94,9 @@ export function register(on: On) {
 
   // Reply guard: a turn that answered a Discord message in the transcript only gets its answer sent to the chat.
   on('prompt.submit', async ($, e, next) => {
-    for (const chat of channelChats(e.text)) unanswered.add(chat)
+    const chats = channelChats(e.text)
+    if (chats.length) waitsSince.clear()
+    for (const chat of chats) unanswered.add(chat)
     if (unanswered.size > 1) ambiguous = true
     return next(e)
   })
@@ -124,6 +140,8 @@ export function register(on: On) {
     const r = await next(e)
     if ((e.tool === 'mcp__plugin_discord_discord__reply' || e.tool === 'mcp__plugin_discord_discord__react') && !r.deny && !r.isError) unanswered.delete(String(e.chat_id))
     if (post) await $.mcp.call(BRIDGE, 'report_github_post', { since, done: true, urls: [...post.prs, ...postedLinks(r.text ?? '')], pr_numbers: post.numbers, unlinked: post.unlinked }).catch(() => undefined)
+    const wait = e.tool === 'mcp__plugin_discord_discord__wait_for' && !r.deny && !r.isError ? waitSet(r.text ?? '') : undefined
+    if (wait) waitsSince.add(wait)
     const ticket = r.deny || r.isError ? undefined : linearTicket(e.tool, r.text ?? '')
     if (ticket) await $.mcp.call(BRIDGE, 'report_linear_ticket', ticket).catch(() => undefined)
     if (softNote && !r.deny && !r.isError) return { ...r, context: [...(r.context ?? []), softNote] } as typeof r
@@ -137,7 +155,7 @@ export function register(on: On) {
     if (ambiguous) {
       unanswered.clear()
       ambiguous = false
-    } else if (e.last_assistant_message && unanswered.size === 1) {
+    } else if (e.last_assistant_message && unanswered.size === 1 && !(await waiting(waitsSince, $))) {
       const [chat_id] = unanswered
       const r = await $.mcp.call(BRIDGE, 'reply', { chat_id, text: e.last_assistant_message, progress: null })
       if (!r.isError) unanswered.clear()

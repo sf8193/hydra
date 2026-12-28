@@ -191,7 +191,7 @@ export function senderRefusal(info: { tmuxName: string }, o: Occupancy): { exit:
 }
 
 /** What a stuck session waits on, in words. */
-const WAITING_ON: Record<BlockingKind, string> = {
+export const WAITING_ON: Record<BlockingKind, string> = {
   unknown_dialog: 'a dialog',
   login_required: 'a login screen',
   plan_mode: 'plan approval',

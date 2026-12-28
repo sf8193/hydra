@@ -13,6 +13,7 @@ function steps(over: Partial<AfterGatewayDeps> = {}) {
     resumeRuns: async () => { order.push('runs') },
     drainRestored: () => { order.push('held') },
     startDecisions: () => { order.push('expiry') },
+    startWaits: () => { order.push('waits') },
     releaseBootBackfill: () => { order.push('boot-fill') },
     log: line => { order.push(`log: ${line.trim()}`) },
     ...over,
@@ -29,7 +30,7 @@ test('the answers held at the last stop are read back before Slack connects, and
   expect(order).toEqual(['held', 'runs', 'slack', 'backfills', 'recover started'])
   finishRecovery()
   await done
-  expect(order).toEqual(['held', 'runs', 'slack', 'backfills', 'recover started', 'recover done', 'expiry', 'boot-fill'])
+  expect(order).toEqual(['held', 'runs', 'slack', 'backfills', 'recover started', 'recover done', 'expiry', 'waits', 'boot-fill'])
 })
 
 test('a run that cannot be taken up is logged and blocks nothing', async () => {
@@ -63,7 +64,10 @@ test('the decision expiry sweeps after recovery has revived the sessions, and st
   const failed = steps({ recover: async () => { throw new Error('tmux gone') } })
   failed.finishRecovery()
   await afterGatewayUp(failed.deps)
-  expect(failed.order.slice(-2)).toEqual(['expiry', 'boot-fill'])
+  expect(failed.order.slice(-3)).toEqual(['expiry', 'waits', 'boot-fill'])
+  const threw = steps({ backfills: async () => { throw new Error('platform down') } })
+  await afterGatewayUp(threw.deps).catch(() => {})
+  expect(threw.order.slice(-3)).toEqual(['expiry', 'waits', 'boot-fill'])
 })
 
 // Guards: a message fetched again after the daemon's downtime goes to the session in its thread; before recovery that session is not there, and main takes it.

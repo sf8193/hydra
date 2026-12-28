@@ -93,6 +93,7 @@ export type Notification = Record<string, unknown> & {
   handoff?: boolean      // a protocol handoff: Codex queues it for the next turn
   lowPriority?: boolean  // may wait for a carrier: Codex buffers it for piggyback unless deadAt
   optional?: boolean     // droppable: Codex rejects it
+  neverQueue?: boolean   // its sender keeps it and sends it again: an engine that cannot hand it over now refuses it (retryable) and keeps no copy in a queue
   // For the message tally (sessions/message-tally.ts), never sent on: the session that sent the message, and a second handing-over of one already counted.
   sender?: string        // that session's id
   again?: boolean
@@ -101,15 +102,16 @@ export type Notification = Record<string, unknown> & {
 
 /** The message minus the adapter-only intents — what goes on a bridge. Never mutates msg. */
 export function withoutIntents<T extends Record<string, unknown>>(msg: T): T {
-  if (!('handoff' in msg || 'lowPriority' in msg || 'optional' in msg || 'sender' in msg || 'again' in msg || 'heardFrom' in msg)) return msg
-  const { handoff: _h, lowPriority: _l, optional: _o, sender: _s, again: _a, heardFrom: _f, ...wire } = msg
+  if (!('handoff' in msg || 'lowPriority' in msg || 'optional' in msg || 'neverQueue' in msg || 'sender' in msg || 'again' in msg || 'heardFrom' in msg)) return msg
+  const { handoff: _h, lowPriority: _l, optional: _o, neverQueue: _n, sender: _s, again: _a, heardFrom: _f, ...wire } = msg
   return wire as T
 }
 
 export type DeliveryResult =
   | { readonly status: 'accepted'; readonly via?: string }
-  /** `standing`: the refusal holds until something changes (an orphaned session stays one), so a thread is told once per window, not once per message. */
-  | { readonly status: 'rejected'; readonly retryable: boolean; readonly reason: string; readonly standing?: true }
+  /** `mayHaveLanded`: part of the send went through, so sending it again could deliver it twice.
+   *  `standing`: the refusal holds until something changes (an orphaned session stays one), so a thread is told once per window, not once per message. */
+  | { readonly status: 'rejected'; readonly retryable: boolean; readonly reason: string; readonly standing?: true; readonly mayHaveLanded?: true }
   | { readonly status: 'unknown'; readonly reason: string }
 
 // ---------------------------------------------------------------------------
@@ -223,6 +225,7 @@ export type LaunchInput = {
   readonly continuation?: LaunchContinuation
   readonly threadId?: string                                     // the chat thread this session serves; exported to its env
   readonly sessionType?: SessionInfo['sessionType']              // and its role there; exported to its env
+  readonly ownTimers?: true                                      // it has no waits (shared/waits.ts), so an engine that blocks its own timers (`ownTimersBlocked`) leaves them on
   readonly sessionToken?: string                                 // the token this launch's session presents to the CLI (cli-caller.ts): handed over by file or process env, never on a command line
   readonly policy?: LaunchPolicy                                 // what a specialist's session may reach, decided at its birth (restricted.ts). In launch() alone, restricted = true decides the folder, argv, env and files (it runs in policy.workdir); absent or operator: as ever
 }

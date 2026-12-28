@@ -326,8 +326,8 @@ describe('a relaunch for the tools', () => {
   })
   // Guards: the replies a session owed, cleared by the kill before they could move to the new launch (the review of db22327d, ran).
   test('the replies it owes right before the kill are owed by the new launch', async () => {
-    const { bindReplyGuardCleanup, notePendingReply, sessionsWithPendingReplies, _resetReplyGuardForTesting } = await import('../../app/reply-guard.js')
-    _resetReplyGuardForTesting(); bindReplyGuardCleanup()
+    const { bindReplyGuard, notePendingReply, sessionsWithPendingReplies, _resetReplyGuardForTesting } = await import('../../app/reply-guard.js')
+    _resetReplyGuardForTesting(); bindReplyGuard()
     const s = mk('rl-owed'); inThread(s)
     // Armed after the last check read it (its third read: the pass, the start, before the kill), as a message that just landed is.
     let reads = 0
