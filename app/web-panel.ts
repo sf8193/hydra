@@ -8,7 +8,7 @@ import { homeStatus, standingProgress } from '../infra/home-status.js'
 import { boardLinks, linearIssue } from '../infra/artifacts.js'
 import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
-import { recoveryModel } from '../infra/recovery-selection.js'
+import { recoveryEntry, recoveryModel } from '../infra/recovery-selection.js'
 import { emojiOf } from '../sessions/anchor-state.js'
 import { claudeEngine, resolveEngine } from '../sessions/engine-instances.js'
 import { mainAlive, mainCreatedAt, mainLaunchModel, mainSubject, mainTmux } from '../sessions/main.js'
@@ -17,7 +17,7 @@ import { registry, threadRegistry, type SessionInfo, type SessionProgress } from
 import { liveOccupant, occupancy } from '../sessions/session-reachability.js'
 import { type Host, type PaneTarget } from '../shared/host-protocol.js'
 import { CHECK_WORDS } from '../shared/board-links.js'
-import { modelAliasOf } from '../shared/constants.js'
+import { modelAliasOf, MODEL_ID_PREFIXES } from '../shared/constants.js'
 import { parsePrUrl } from '../shared/pr-url.js'
 import { MAIN_EMOJI } from '../shared/web-fleet.js'
 import type { PanelResponse, ScreenResponse, TerminalRef } from '../shared/web-api.js'
@@ -85,7 +85,7 @@ function runningOf(s: SessionInfo, thread: string): Running {
       startedAt: threadRegistry.get(thread)?.sessionHistory[0]?.startedAt ?? s.createdAt,
       // usage() reads this machine's tmux, synchronously: not asked of a session on another one.
       memory: hosts.of(s) === hosts.local ? engine.usage(s)?.percent : undefined,
-      model: engine.otherModel?.({ sessionId: s.sessionId, model: s.sessionMetadata?.model })?.running ?? s.sessionMetadata?.model,
+      model: runningModelOf(s.engine, s.sessionId, s.sessionMetadata?.model),
       artifacts: s.artifacts,
       contextLinks: s.contextLinks,
       progress: standingProgress(s),
@@ -133,12 +133,17 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
 /** What a chat with no session still has: its ended sessions' links. */
 function keptFacts(thread: string): ReturnType<Running['facts']> | undefined {
   const meta = threadRegistry.get(thread)
-  return meta && (meta.links || meta.plan) ? { talks: [], watcher: '', startedAt: meta.sessionHistory[0]?.startedAt ?? meta.createdAt, model: meta.sessionHistory.at(-1)?.model } : undefined
+  if (!meta || (!meta.links && !meta.plan)) return undefined
+  const last = recoveryEntry(meta.sessionHistory)
+  return { talks: [], watcher: '', startedAt: meta.sessionHistory[0]?.startedAt ?? meta.createdAt, model: last && runningModelOf(last.engine, last.sessionId, last.model) }
 }
+
+const runningModelOf = (engine: SessionInfo['engine'], sessionId: string, model: string | undefined): string | undefined =>
+  resolveEngine(engine).otherModel?.({ sessionId, model })?.running ?? model
 
 const modelLabel = (raw: string | undefined): string | undefined => {
   const id = recoveryModel(raw?.trim())
-  return id ? modelAliasOf(id) ?? id : undefined
+  return id ? modelAliasOf(id) ?? (MODEL_ID_PREFIXES.some(p => id.toLowerCase().startsWith(p)) ? id : undefined) : undefined
 }
 
 /** A dialog on its screen or a permission prompt holds it. Asked as connected: one held at a start-up dialog has no bridge yet. */

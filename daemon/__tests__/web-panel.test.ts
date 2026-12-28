@@ -153,8 +153,8 @@ test('the checklist shows no step under way once the turn is the operator\'s or 
   expect([state({ holder: 'me' }), state({ holder: 'you' }), state({ holder: 'me', phase: ['complete'] })]).toEqual(['now', 'left', 'left'])
 })
 
-// Guards: the summary omitting or inventing a model, ignoring agy's running model override, or leaking codex-default.
-test('the panel shows the running model alias or raw id for live sessions, main, and ended threads, omitting unknowns', () => {
+// Guards: the summary omitting or inventing a model, leaking Bedrock ARNs or codex-default, ignoring agy's running model override (live or ended), or dropping model on a trailing foreign placeholder.
+test('the panel shows the running model alias or known-prefix raw id for live sessions, main, and ended threads, omitting unknowns', () => {
   const live = (engine: string, model?: string) => {
     seed('alive', { engine, ...(model !== undefined ? { sessionMetadata: { model } } : {}) })
     return (panelOf(THREAD) as PanelResponse).model
@@ -164,15 +164,23 @@ test('the panel shows the running model alias or raw id for live sessions, main,
     live('codex', 'gpt-6-astra'),
     live('omp', 'claude-opus-5-6[1m]'),
     live('codex', 'gpt-9-custom'),
+    live('claude', 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123'),
+    live('claude', 'us.anthropic.claude-sonnet-5'),
     live('codex', 'codex-default'),
     live('claude', '   '),
     live('claude'),
-  ]).toEqual(['sonnet', 'astra', 'opus', 'gpt-9-custom', undefined, undefined, undefined])
+  ]).toEqual(['sonnet', 'astra', 'opus', 'gpt-9-custom', undefined, undefined, undefined, undefined, undefined])
 
   const override = spyOn(resolveEngine('agy'), 'otherModel').mockReturnValue({ asked: 'gemini-4-hydrogen-high', running: 'gemini-4-neon-high' })
   try {
     expect(live('agy', 'gemini-4-hydrogen-high')).toBe('neon')
     expect(override).toHaveBeenCalledWith({ sessionId: 'wp', model: 'gemini-4-hydrogen-high' })
+
+    registry.delete('wp'); registry.deleteThread(THREAD)
+    threadRegistry.delete(THREAD)
+    threadRegistry.recordSpawn(THREAD, { topic: 't', respawnCount: 0, sessionId: 'wp', tmuxName: 'wp', originType: 'spawn', continuesThread: true, engine: 'agy', model: 'gemini-4-hydrogen-high' } as any)
+    threadRegistry.get(THREAD)!.plan = { steps: [{ step: 'a', state: 'done' }], at: 1 }
+    expect((panelOf(THREAD) as PanelResponse).model).toBe('neon')
   } finally { override.mockRestore() }
 
   const alive = spyOn(claudeEngine, 'liveness').mockReturnValue('alive'), tmux = withFakeTmux()
@@ -191,4 +199,7 @@ test('the panel shows the running model alias or raw id for live sessions, main,
     return (panelOf(THREAD) as PanelResponse).model
   }
   expect([ended('gemini-helium-high'), ended('codex-default'), ended()]).toEqual(['helium', undefined, undefined])
+  ended('gemini-helium-high')
+  threadRegistry.get(THREAD)!.sessionHistory.push({ sessionId: 'ph', tmuxName: 'ph', originType: 'resurrect', startedAt: 2, engine: 'claude', model: 'codex-default', messageCount: 0 })
+  expect((panelOf(THREAD) as PanelResponse).model).toBe('helium')
 })
