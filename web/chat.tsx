@@ -14,7 +14,7 @@ import { ForkHere } from './fork.js'
 import { chatScreen, useHydra } from './hydra.js'
 import { touch } from './keyboard.js'
 import { markdown } from './markdown.js'
-import type { ReaderHandle } from './reader.js'
+import { OtherDraft, useDraft, type ReaderHandle } from './reader.js'
 import { useNewLine } from './seen.js'
 import { atWork, DEFAULT_WINDOW, isAtWork, timeline, unshown, whyStopped, WINDOW_STEP, windowItems, type Chat, type Entry, type Outgoing } from './store.js'
 import { Work } from './work.js'
@@ -89,14 +89,75 @@ function Message({ thread, e, toggled, refs, fresh }: { thread: string; e: Entry
   </div>
 }
 
-export function ChatView({ reader, other, live, interrupt, refs = NO_REFS, covered, name, names, thread, chat, outbox, failed, reload, question, draft, setDraft, send, retry, dismiss }: {
+/** Isolated so typing only re-renders the input bar, never the chat log or App. */
+function Composer({ reader, thread, name, names, box, held, unready, add, drop, clear, onSend }: {
+  reader: ReaderHandle; thread: string; name: string; names: readonly string[]; box: { current: HTMLTextAreaElement | null }
+  held: ReturnType<typeof useHeld>['held']; unready: boolean
+  add: ReturnType<typeof useHeld>['add']; drop: ReturnType<typeof useHeld>['drop']; clear: () => void
+  onSend: (text: string, files?: Outgoing['files']) => void
+}) {
+  const [draft, setDraft] = useDraft(reader, thread)
+  const suggest = useSuggest(draft, setDraft, names)
+  // The box grows with what is typed, smoothly where motion is wanted: from the height it had to the height its words need.
+  // Skip resetting height and forcing reflow while settled on a single line with no newline and unchanged width.
+  const lineH = useRef(0)
+  const fit = (force = false) => {
+    const el = box.current!, shape = el.parentElement!
+    if (!force && !shape.hasAttribute('data-tall') && lineH.current > 0 && Math.abs(el.clientHeight - lineH.current) <= 1 && !el.value.includes('\n') && el.scrollHeight <= el.clientHeight + 1) return
+    const was = el.style.height
+    el.style.height = 'auto'
+    // Judged beside the buttons each time: judged at the full width it could go back and forth between the two.
+    shape.toggleAttribute('data-tall', false)
+    shape.toggleAttribute('data-tall', el.scrollHeight > el.clientHeight + 1)
+    const to = el.scrollHeight
+    lineH.current = shape.hasAttribute('data-tall') ? 0 : to
+    el.style.height = was
+    void el.offsetHeight
+    el.style.height = `${to + el.offsetHeight - el.clientHeight}px`
+  }
+  useLayoutEffect(() => fit(), [draft])
+  // A new width wraps the same words anew: a phone turned, a panel opened. It can still be told of one as the chat goes, with no box left.
+  useEffect(() => {
+    let width = 0
+    const resized = new ResizeObserver(([e]) => { if (box.current && e!.contentRect.width !== width) { width = e!.contentRect.width; fit(true) } })
+    resized.observe(box.current!.parentElement!)
+    return () => resized.disconnect()
+  }, [])
+  const submit = () => {
+    const text = reader.draft(thread).trim()
+    if (unready || (!text && !held.length)) return
+    onSend(text, held.length ? held.map(h => ({ id: h.id!, name: h.name })) : undefined)
+    setDraft('')
+    clear()
+  }
+  return <>
+    <HeldFiles held={held} drop={drop} />
+    {suggest.list}
+    <div class="send" data-draft={thread}>
+      <Attach add={add} />
+      <Quick draft={draft} setDraft={setDraft} box={box} />
+      <textarea ref={box} rows={1} enterkeyhint="enter" autocapitalize="sentences" onFocus={() => fit(true)} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
+        onInput={e => setDraft(e.currentTarget.value)}
+        onPaste={e => takePasted(e, add)}
+        // On a phone Return is a new line and the button sends: iOS holds Shift by itself where a sentence starts, so Return would do either.
+        onKeyDown={e => {
+          if (suggest.key(e) || e.isComposing) return
+          // With nothing to delete, iOS still scrolls the page to show the caret, and the whole screen jumps.
+          if (e.key === 'Backspace' && !e.currentTarget.value) e.preventDefault()
+          else if (e.key === 'Enter' && !e.shiftKey && !touch()) { e.preventDefault(); submit() }
+        }} />
+      <Go arrow label="Send" ready={!!draft.trim() || held.length > 0} busy={unready} run={submit} />
+    </div>
+    <OtherDraft reader={reader} thread={thread} />
+  </>
+}
+
+export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, name, names, thread, chat, outbox, failed, reload, question, send, retry, dismiss }: {
   /** What the page shows is current: hydra is reached, and the board has been read since it was. */
   live: boolean
   /** Ends what the session is doing, while it is doing something. */
   interrupt?: ComponentChildren
   reader: ReaderHandle
-  /** Another device's draft, under the box. */
-  other: ComponentChildren
   /** What messages can link to. */
   refs?: ChatRefs
   /** The panel lies over it. */
@@ -106,11 +167,9 @@ export function ChatView({ reader, other, live, interrupt, refs = NO_REFS, cover
   failed: boolean; reload: () => void
   /** What the session needs of the operator, over the box. */
   question: ComponentChildren
-  draft: string; setDraft: (text: string) => void
   send: (text: string, files?: Outgoing['files']) => void; retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void
 }) {
   const entries = chat?.entries ?? []
-  const suggest = useSuggest(draft, setDraft, names)
   const line = useNewLine(reader, thread, chat, covered)
   const sending = unshown(outbox, thread, entries)
   const { running, waits } = atWork(chat, sending)
@@ -251,28 +310,7 @@ export function ChatView({ reader, other, live, interrupt, refs = NO_REFS, cover
   // Whatever opened the chat (a row, a new session) is gone or behind it: the keyboard starts at the messages.
   useLayoutEffect(focus, [])
 
-  // The box grows with what is typed, smoothly where motion is wanted: from the height it had to the height its words need.
   const box = useRef<HTMLTextAreaElement>(null)
-  const fit = () => {
-    const el = box.current!, was = el.style.height
-    el.style.height = 'auto'
-    // Judged beside the buttons each time: judged at the full width it could go back and forth between the two.
-    const shape = el.parentElement!
-    shape.toggleAttribute('data-tall', false)
-    shape.toggleAttribute('data-tall', el.scrollHeight > el.clientHeight + 1)
-    const to = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`
-    el.style.height = was
-    void el.offsetHeight
-    el.style.height = to
-  }
-  useLayoutEffect(fit, [draft])
-  // A new width wraps the same words anew: a phone turned, a panel opened. It can still be told of one as the chat goes, with no box left.
-  useEffect(() => {
-    let width = 0
-    const resized = new ResizeObserver(([e]) => { if (box.current && e!.contentRect.width !== width) { width = e!.contentRect.width; fit() } })
-    resized.observe(box.current!.parentElement!)
-    return () => resized.disconnect()
-  }, [])
 
   // What floats over the foot of the chat: the log ends above it. A reader at the end stays there as either changes size: the box growing,
   // a phone's keyboard shrinking the log, a scrollbar appearing.
@@ -319,13 +357,6 @@ export function ChatView({ reader, other, live, interrupt, refs = NO_REFS, cover
 
   const { held, unready, add, drop, clear } = useHeld(thread)
   const dropped = useDrop(add)
-  const submit = () => {
-    if (unready || (!draft.trim() && !held.length)) return
-    toEnd()
-    send(draft.trim(), held.length ? held.map(h => ({ id: h.id!, name: h.name })) : undefined)
-    setDraft('')
-    clear()
-  }
 
   return <div class={`chat${dropped.over ? ' dropping' : ''}`} {...dropped.on}>
     <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0} {...putAway}
@@ -368,24 +399,8 @@ export function ChatView({ reader, other, live, interrupt, refs = NO_REFS, cover
       {interrupt}
     </div>
     {question}
-    <HeldFiles held={held} drop={drop} />
-    {suggest.list}
-    <div class="send" data-draft={thread}>
-      <Attach add={add} />
-      <Quick draft={draft} setDraft={setDraft} box={box} />
-      <textarea ref={box} rows={1} enterkeyhint="enter" autocapitalize="sentences" onFocus={fit} aria-label={`Message ${name}`} placeholder={`Message ${name}`} value={draft}
-        onInput={e => setDraft(e.currentTarget.value)}
-        onPaste={e => takePasted(e, add)}
-        // On a phone Return is a new line and the button sends: iOS holds Shift by itself where a sentence starts, so Return would do either.
-        onKeyDown={e => {
-          if (suggest.key(e) || e.isComposing) return
-          // With nothing to delete, iOS still scrolls the page to show the caret, and the whole screen jumps.
-          if (e.key === 'Backspace' && !e.currentTarget.value) e.preventDefault()
-          else if (e.key === 'Enter' && !e.shiftKey && !touch()) { e.preventDefault(); submit() }
-        }} />
-      <Go arrow label="Send" ready={!!draft.trim() || held.length > 0} busy={unready} run={submit} />
-    </div>
-    {other}
+    <Composer reader={reader} thread={thread} name={name} names={names} box={box} held={held} unready={unready} add={add} drop={drop} clear={clear}
+      onSend={(text, files) => { toEnd(); send(text, files) }} />
     </div>
   </div>
 }

@@ -2,6 +2,7 @@
 
 import type { ComponentChildren } from 'preact'
 import { Outcome } from './merge.js'
+import { OtherDraft, useDraft, type ReaderHandle } from './reader.js'
 import type { Outgoing } from './store.js'
 
 /** A session's restart: whether one can be asked for, and how the last one went. */
@@ -26,16 +27,17 @@ export function Go({ label, ready, run, busy = false, arrow }: { label: string; 
 }
 
 /** A box that writes to the session's chat. The draft is the chat's own, so it is the same there. */
-export function Reply({ thread, name, draft, setDraft, other, send, last }: {
-  thread: string; other: ComponentChildren; name: string; draft: string; setDraft: (text: string) => void; send: (text: string) => void
+export function Reply({ reader, thread, name, send, last }: {
+  reader: ReaderHandle; thread: string; name: string; send: (text: string) => void
   /** The newest answer to the questions shown; one that did not arrive is in Unsent. */
   last: Outgoing | undefined
 }) {
-  const submit = () => { if (draft.trim()) { send(draft.trim()); setDraft('') } }
+  const [draft, setDraft] = useDraft(reader, thread)
+  const submit = () => { const text = reader.draft(thread).trim(); if (text) { send(text); setDraft('') } }
   return <>
     <div class="go" data-draft={thread}><input class="reply" enterkeyhint="send" aria-label={`Reply to ${name}`} placeholder={`Reply to ${name}`} value={draft} onInput={e => setDraft(e.currentTarget.value)}
       onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) submit() }} /><Go label="Send" ready={!!draft.trim()} run={submit} /></div>
-    {other}
+    <OtherDraft reader={reader} thread={thread} />
     {(last?.state === 'sending' || last?.state === 'sent') && <p class="sm mute sent" role="status">{last.state === 'sent' ? `Sent: ${last.text}` : 'Sending…'}</p>}
   </>
 }

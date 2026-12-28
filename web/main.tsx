@@ -13,7 +13,7 @@ import { Merges } from './merge.js'
 import { Held } from './held.js'
 import { Decisions } from './decisions.js'
 import { OPENED_AFTER_MS } from '../shared/web-reader.js'
-import { OtherDraft, useReader } from './reader.js'
+import { useReader } from './reader.js'
 import { recall, useStored } from './stored.js'
 import { useDrawer } from './drawer.js'
 import type { Ended } from './search.js'
@@ -105,7 +105,6 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
     document.addEventListener('visibilitychange', start)
     return () => { clearTimeout(wait); document.removeEventListener('visibilitychange', start) }
   }, [thread, shown])
-  const draftOf = (id: string) => ({ draft: reader.draft(id), setDraft: (text: string) => reader.setDraft(id, text), other: <OtherDraft reader={reader} thread={id} /> })
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
   /** The starred chats, by thread, kept on this device. */
   const [stars, setStars] = useStored<string[]>(hydra.key('stars'), [], undefined, () => localStorage)
@@ -186,7 +185,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       </div>
       {to && ours && <>
         {!inTurn && <Held thread={to} outbox={outbox.all} undo={outbox.dismiss} />}
-        <Reply key={to} thread={to} name={w.name} {...draftOf(to)}
+        <Reply key={to} reader={reader} thread={to} name={w.name}
           send={text => send(to, text, { asks: w.answers })} last={outbox.lastFor(to, w.answers)} />
       </>}
     </>
@@ -224,9 +223,9 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       <p class="lost" role="status">{asOf ? `${lost ? 'Offline, as' : 'As'} of ${new Date(asOf).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : lost ? 'Connection lost. Reconnecting…' : ''}</p>
       {live.failed && !lost && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={loadBoard}>Try again</button></p>}
       {inTurn ? <Turn place={place} queue={data && owed} stale={live.failed} unsent={unsent} home={() => go('/home')} leave={() => go(before.current)} open={chatFor}
-        live={live} outbox={outbox} nameOf={nameOf} draftOf={id => draftOf(id).draft} controls={controls} later={w => { const to = threadOf(w.id); return to && board!.owns(w.id) ? later(to) : null }} done={doneFor} />
+        live={live} outbox={outbox} nameOf={nameOf} draftOf={reader.draft} controls={controls} later={w => { const to = threadOf(w.id); return to && board!.owns(w.id) ? later(to) : null }} done={doneFor} />
       : thread ? <Session place={place} thread={thread} reader={reader} live={live} outbox={outbox} send={(text, about) => send(thread, text, about)} panel={panel} sessions={drawer} known={found.current[thread]}
-        restart={restart} hush={live.hush} done={doneIn(thread)} star={star(thread)} cards={asks => cardsOf(thread, asks, true)} {...draftOf(thread)} open={openRow} questions={toTurn} />
+        restart={restart} hush={live.hush} done={doneIn(thread)} star={star(thread)} cards={asks => cardsOf(thread, asks, true)} open={openRow} questions={toTurn} />
       : tab === 'settings' ? <Settings alerts={alerts.phone} on={!!alerts.subscribed} working={all.filter(r => r.mark === 'working').length} asked={restartAsked} setAsked={setRestartAsked} />
       : tab === 'fleet' ? <Fleet />
       : tab === 'decisions' ? <Decisions changed={owed.flatMap(w => w.asks).join('\n')} open={c => { found.current[c.thread] ??= { name: c.session, description: c.session }; openThread(c.thread) }} />

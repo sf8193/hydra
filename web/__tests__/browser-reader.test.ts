@@ -250,4 +250,93 @@ describeBrowser('the page in a browser: two devices', (h) => {
     await until(`localStorage.getItem('hydra.reader').includes(${JSON.stringify(news)}) && document.body.textContent.includes('news from the session')`)
     expect(await js(`!!${line}`)).toBe(false)
   }, 40_000)
+
+  // Guards: typing into the chat box re-rendering Message items, writing localStorage on every key, or forcing fit() reflow on line 1;
+  // and an unsent debounced draft lost on pause, pagehide, beforeunload, blur, or immediate send/clear.
+  test('isolates keystrokes from messages and storage while flushing drafts on pause and leave', async () => {
+    // Defer unrelated boot timers (MARK_MS=1000, OPENED_AFTER_MS=2000) so only keystroke renders can fire during the burst.
+    const undo = await hurry({ 1000: 600_000, 2000: 600_000 })
+    try {
+      await make('forget')
+      await desk()
+      // Wait for initial SSE-open re-reads and staggered background prefetches so boot renders aren't counted as keystrokes.
+      await until(`['/api/chats/web-otter', '/api/board', '/api/reader'].every(p => performance.getEntriesByType('resource').filter(e => e.name.split('?')[0].endsWith(p) && e.responseEnd).length >= 2) && ['/api/chats/web-birch', '/api/chats/web-sparrow', '/api/chats/web-lead'].every(p => performance.getEntriesByType('resource').some(e => e.name.split('?')[0].endsWith(p) && e.responseEnd))`)
+      await h.frames(4)
+      await js(`${box}.focus(), ${box}.select()`)
+      await h.frames(2)
+      await js(`(() => {
+        const realST = window.setTimeout.bind(window), realCT = window.clearTimeout.bind(window)
+        const held = new Set()
+        window.__editTimers = []
+        window.setTimeout = (f, ms, ...rest) => {
+          if (ms === 1500) { const id = 900_000 + Math.random(); held.add(id); return id }
+          if (ms === 250) { window.__editTimers.push(f); const id = 800_000 + window.__editTimers.length; held.add(id); return id }
+          return realST(f, ms, ...rest)
+        }
+        window.clearTimeout = id => { if (!held.has(id)) realCT(id) }
+        window.__whenCalls = 0
+        const realLocale = Date.prototype.toLocaleString
+        Date.prototype.toLocaleString = function (...a) { window.__whenCalls++; return realLocale.apply(this, a) }
+        window.__editWrites = 0
+        const realSet = Storage.prototype.setItem
+        Storage.prototype.setItem = function (k, v) { if (k === 'hydra.reader.edits') window.__editWrites++; return realSet.call(this, k, v) }
+        window.__tallToggles = 0
+        const realToggle = Element.prototype.toggleAttribute
+        Element.prototype.toggleAttribute = function (name, force) { if (name === 'data-tall' && this.matches?.('.send')) window.__tallToggles++; return realToggle.call(this, name, force) }
+        window.__offsetReads = 0
+        const desc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+          configurable: true,
+          get() { if (this.matches?.('.send textarea')) window.__offsetReads++; return desc.get.call(this) },
+        })
+      })()`)
+      for (const ch of ['h', 'e', 'l', 'l', 'o']) {
+        await cdp('Input.insertText', { text: ch })
+        await h.frames(1)
+      }
+      expect(await js(`[${box}.value, window.__whenCalls, window.__editWrites, window.__tallToggles, window.__offsetReads]`)).toEqual(['hello', 0, 0, 0, 0])
+      // Pause flush (250ms debounce fires) persists to localStorage without blur or network send.
+      await js(`window.__editTimers.at(-1)()`)
+      expect(await js(`[window.__editWrites, JSON.parse(localStorage.getItem('hydra.reader.edits'))['web-otter'].text]`)).toEqual([1, 'hello'])
+      // pagehide flush
+      await cdp('Input.insertText', { text: '1' })
+      expect(await js(`window.__editWrites`)).toBe(1)
+      await js(`dispatchEvent(new Event('pagehide'))`)
+      expect(await js(`[window.__editWrites, JSON.parse(localStorage.getItem('hydra.reader.edits'))['web-otter'].text]`)).toEqual([2, 'hello1'])
+      // beforeunload flush
+      await cdp('Input.insertText', { text: '2' })
+      expect(await js(`window.__editWrites`)).toBe(2)
+      await js(`dispatchEvent(new Event('beforeunload'))`)
+      expect(await js(`[window.__editWrites, JSON.parse(localStorage.getItem('hydra.reader.edits'))['web-otter'].text]`)).toEqual([3, 'hello12'])
+      // blur flush
+      await cdp('Input.insertText', { text: '3' })
+      expect(await js(`window.__editWrites`)).toBe(3)
+      await leave()
+      expect(await js(`[window.__editWrites, JSON.parse(localStorage.getItem('hydra.reader.edits'))['web-otter'].text]`)).toEqual([4, 'hello123'])
+      // Reload preserves flushed draft.
+      await hydraHas('hello123')
+      await desk()
+      await until(`${box}.value === 'hello123'`)
+      // Clear/send flushes immediately even while debounce and pause timers are blocked.
+      await js(`${box}.focus()`)
+      await h.frames(2)
+      await js(`(() => {
+        const realST = window.setTimeout.bind(window), realCT = window.clearTimeout.bind(window)
+        const held = new Set()
+        window.setTimeout = (f, ms, ...rest) => {
+          if (ms === 1500 || ms === 250) { const id = 900_000 + Math.random(); held.add(id); return id }
+          return realST(f, ms, ...rest)
+        }
+        window.clearTimeout = id => { if (!held.has(id)) realCT(id) }
+        window.__editWrites = 0
+        const realSet = Storage.prototype.setItem
+        Storage.prototype.setItem = function (k, v) { if (k === 'hydra.reader.edits') window.__editWrites++; return realSet.call(this, k, v) }
+      })()`)
+      await cdp('Input.insertText', { text: '!' })
+      expect(await js(`window.__editWrites`)).toBe(0)
+      await h.press('Enter', 13)
+      await until(`${box}.value === ''`)
+      expect(await js(`window.__editWrites > 0`)).toBe(true)
+    } finally { await undo() }
+  }, 40_000)
 })
