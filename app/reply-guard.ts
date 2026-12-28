@@ -58,7 +58,7 @@ import { REACTION_META } from './reactions.js'
 import { isSessionWorking } from '../sessions/session-activity.js'
 import { nowMs } from '../shared/clock.js'
 import { noteWordsSent } from './words-sent.js'
-import { decideReport, ESCALATION_GRACE_MS, type Relay, type ReportOwed } from './report-step.js'
+import { BACKGROUND_HOLD_MS, decideReport, ESCALATION_GRACE_MS, type Relay, type ReportOwed } from './report-step.js'
 
 export type ReplyGuardDeps = {
   registryGet: (sessionId: string) => SessionInfo | undefined
@@ -126,6 +126,7 @@ type PendingReply = {
   ts: string // sender-side ISO timestamp — orders interleaved deliveries
   deliveredAt: number
   activitySeenAfterDelivery: boolean
+  heldSince?: number // the first look that found the session waiting (waitsSince): the hold lasts BACKGROUND_HOLD_MS from it, whatever it sets next
   waitedAt?: number // the last look that found the session waiting (waitsSince): a turn that ended before it is not this message's last word
   operatorMessageId?: string // the operator's message still unanswered in this chat, which a later message from someone else leaves open
   fromOperator: boolean // the operator wrote it (the router marks meta.operator): only then does the session owe the operator an answer (owesReply)
@@ -280,7 +281,10 @@ export function handleSilenceEvent(tmuxName: string, now: number = nowMs(), only
     const blocked = info ? deps.blockedReason?.(info.tmuxName) : null
     // It set a wait since the message ("I'll check back at 5"): hydra wakes it then, so it has not given its answer yet. A wait
     // from before the message says nothing of it.
-    if (info && !blocked && deps.waitsSince?.(info, p.deliveredAt)) {
+    // Held no longer than background work holds a report: a wait can be days away, or set again each time it is over.
+    const waits = !!info && !!deps.waitsSince?.(info, p.deliveredAt)
+    if (waits) p.heldSince ??= now
+    if (waits && !blocked && now - p.heldSince! < BACKGROUND_HOLD_MS) {
       p.waitedAt = now
       silenceFirstSeenAt.delete(key)
       continue
@@ -303,7 +307,7 @@ export function handleSilenceEvent(tmuxName: string, now: number = nowMs(), only
     // Early call (turn just ended, pane not yet silent): act only on a
     // confirmed turn; don't start the grace clock for an unconfirmed one.
     // Once a wait is over, the turn that set it is no longer the last: the one it starts may not have begun yet.
-    const over = info && p.waitedAt !== undefined ? deps.turnOutcome(info, p.waitedAt).confirmedComplete : outcome?.confirmedComplete
+    const over = info && !waits && p.waitedAt !== undefined ? deps.turnOutcome(info, p.waitedAt).confirmedComplete : outcome?.confirmedComplete
     const certain = over || !!blocked
     if (onlyConfirmed && !certain) continue
     if (!certain) {
@@ -572,8 +576,9 @@ function handleReportSilence(r: ReportOwed, now: number, onlyConfirmed: boolean)
   // A wait it set since the ask is work still to come, as a background task is.
   const background = !!outcome.backgroundWork || waits
   // The hold's clock: from the first look that found background work; it and its notice end when the work does (or a new turn starts).
-  if (!background) { delete r.heldSince; delete r.holdNoticeSent }
-  else r.heldSince ??= now
+  // Once it has set a wait since the ask, the hold is one: the next wait does not start it again.
+  if (!background && r.waitedAt === undefined) { delete r.heldSince; delete r.holdNoticeSent }
+  else if (background) r.heldSince ??= now
   // Hung: not working by isSessionWorking (a busy Claude holds until its pane has been still past its engine's limit), and not at
   // its prompt, on a dialog or waiting on its own work. Idle that cannot end the turn (a carried debt) is not a hang either.
   const hung = !background && outcome.live !== 'idle' && outcome.live !== 'blocked' && !waitingOn && !(deps.isWorking?.(info) ?? false)
@@ -610,15 +615,15 @@ function handleReportSilence(r: ReportOwed, now: number, onlyConfirmed: boolean)
     case 'tell held': {
       r.holdNoticeSent = true
       const mins = Math.max(1, Math.round(step.heldMs / 60_000))
-      const on = outcome.backgroundWork ? 'its own background work' : 'a wait it set'
+      const why = outcome.backgroundWork ? 'is still waiting on its own background work' : 'has set a wait and will be woken for it'
       if (!step.to) {
-        process.stderr.write(`daemon: report guard: ${name} has waited on ${on} ~${mins}m without reporting, and its spawner has no live session; telling its thread\n`)
-        threadLine(info, `↪ ${name} ended its turn ~${mins}m ago without reporting and is still waiting on ${on}; its spawner has no live session to tell.`)
+        process.stderr.write(`daemon: report guard: ${name} ended its turn ~${mins}m ago without reporting (it ${why}), and its spawner has no live session; telling its thread\n`)
+        threadLine(info, `↪ ${name} ended its turn ~${mins}m ago without reporting and ${why}; its spawner has no live session to tell.`)
         return 1
       }
-      process.stderr.write(`daemon: report guard: ${name} has waited on ${on} ~${mins}m without reporting to ${step.to.tmuxName}; telling it\n`)
-      tellParent(info, step.to, parentNotice(name, step.relay, { mins, on }), now)
-      threadLine(info, `↪ ${name} ended its turn ~${mins}m ago without reporting to its spawner ${step.to.tmuxName} and is still waiting on ${on}; hydra told ${step.to.tmuxName}.`)
+      process.stderr.write(`daemon: report guard: ${name} ended its turn ~${mins}m ago without reporting (it ${why}) to ${step.to.tmuxName}; telling it\n`)
+      tellParent(info, step.to, parentNotice(name, step.relay, { mins, why }), now)
+      threadLine(info, `↪ ${name} ended its turn ~${mins}m ago without reporting to its spawner ${step.to.tmuxName} and ${why}; hydra told ${step.to.tmuxName}.`)
       return 1
     }
     case 'relay':
@@ -638,10 +643,10 @@ function handleReportSilence(r: ReportOwed, now: number, onlyConfirmed: boolean)
 }
 
 /** The parent's notification for a relay at turn end; with `held`, for a turn held that many minutes, and by what. */
-export function parentNotice(worker: string, relay: Relay, held?: { mins: number; on: string }): string {
+export function parentNotice(worker: string, relay: Relay, held?: { mins: number; why: string }): string {
   const ended = held === undefined
     ? 'ended its turn without send_to_thread to you'
-    : `ended its turn ~${held.mins} min ago without send_to_thread to you and is still waiting on ${held.on}`
+    : `ended its turn ~${held.mins} min ago without send_to_thread to you and ${held.why}`
   if (relay.kind === 'no text') return `[hydra] ${worker} ${ended}, and left no text. peek_session(name="${worker}") shows it.`
   return relayed(worker, ended, boundReport(relay.text, 'relayed message'))
 }

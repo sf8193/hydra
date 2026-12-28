@@ -894,6 +894,10 @@
     ],
     [
       "app_lifecycle_spawn",
+      "sessions_protocol-registry"
+    ],
+    [
+      "app_lifecycle_spawn",
       "sessions_phase-budget"
     ],
     [

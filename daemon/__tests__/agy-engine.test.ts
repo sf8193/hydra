@@ -268,7 +268,7 @@ test('an Enter that fails after the paste is a non-retryable rejection (the text
   _setTmuxForTesting({ exec: ((_cmd: string, args: string[]) => { calls.push(args[0]); if (args[0] === 'send-keys') throw new Error('no server'); return '' }) as any })
   try {
     const r = await engine.deliver({ sessionId: 'deliver-5', tmuxName: 'x' } as any, { type: 'notification', content: 'hi' })
-    expect(r).toMatchObject({ status: 'rejected', retryable: false })
+    expect(r).toMatchObject({ status: 'rejected', retryable: false, mayHaveLanded: true })
     expect(calls).toEqual(['load-buffer', 'paste-buffer', 'send-keys'])
   } finally { _setTmuxForTesting() }
 })

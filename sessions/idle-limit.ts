@@ -18,6 +18,7 @@
 // Like phase-budget, the reaper is injected at boot: this module must never import
 // session-lifecycle (which imports us).
 import { ownerWaitsOf, registry, parentSessionOf, type SessionInfo } from './registry.js'
+import { on } from '../infra/event-bus.js'
 import { nextWait } from '../shared/waits.js'
 import { isPlainWorker } from '../shared/policy-record.js'
 import { occupancy } from './session-reachability.js'
@@ -113,6 +114,15 @@ async function stillInUse(info: SessionInfo, now: number, sinceNudge = false): P
   const ttl = idleTtlMs(info)
   if (awaitingReply(info) || hasLiveChild(info) || await isBusy(info).catch(() => false)) return { until: now + ttl, why: 'in-use' }
   return !sinceNudge && info.lastActive + ttl > now ? { until: info.lastActive + ttl, why: 'in-use' } : undefined
+}
+
+/** A wait ended: a deadline set for it (stillInUse) comes back to what the waits left, or a full window from now, allow. */
+function waitsChanged(threadId: string): void {
+  const info = registry.get(registry.getByThread(threadId) ?? '')
+  if (!info || info.idleDeadline === undefined || held.has(info.sessionId)) return
+  const now = nowMs()
+  const latest = Math.max(now, nextWait(ownerWaitsOf(info))?.at ?? now) + idleTtlMs(info)
+  if (info.idleDeadline > latest) rearm(info.sessionId, latest)
 }
 
 /** Re-arm `sessionId` at `deadline`, if the session still has an idle limit. */
@@ -218,6 +228,7 @@ export function holdIdleLimit(sessionId: string): void {
  */
 export function initIdleLimits(reap: Reaper): void {
   reaper = reap
+  on('waits:changed', ({ threadId }) => waitsChanged(threadId), 'idle-limit: a cancelled wait no longer holds the deadline')
   for (const info of registry.values()) {
     if (!info.ephemeral && kindOf(info) === undefined && info.idleDeadline !== undefined) {
       info.idleDeadline = undefined

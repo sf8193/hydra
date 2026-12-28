@@ -38,7 +38,7 @@ test('fresh, resume and fork launches are pinned byte for byte', async () => {
   expect(await launched({ tools: ['Read', 'Grep'], disallowedTools: ['Bash'] })).toMatchSnapshot('tools-and-disallowed')
 })
 
-// The tools that create Claude's own timers are off on every shape, added to what a caller denied, and the ones that list and cancel an old cron are not.
+// The tools that create Claude's own timers are off on every shape of a session that has waits, added to what a caller denied, and the ones that list and cancel an old cron are not.
 // Only a continued conversation, which may have such a cron, is told of it (HYDRA_CONTINUED, read by bridge.ts).
 test('every launch blocks the tools that create Claude\'s own timers, and only a continued one says so to the bridge', async () => {
   const resume = { continuation: { kind: 'resume-claude', claudeSessionId: 'C-old' } }
@@ -50,4 +50,12 @@ test('every launch blocks the tools that create Claude\'s own timers, and only a
     expect(line.includes('export HYDRA_CONTINUED=1'), shape).toBe(continued)
   }
   expect(denied(await launched({ disallowedTools: ['Bash', 'CronCreate'] }))).toEqual(['CronCreate', 'ScheduleWakeup', 'Bash'])
+})
+
+// Main is not launched here; a guest and a protocol's private helper are, and have no waits (spawn.ts ownTimers).
+test('a session with no waits keeps Claude\'s own timers, less what a caller denied, and its bridge is told', async () => {
+  const line = await launched({ ownTimers: true })
+  expect(line).not.toContain('--disallowedTools'); expect(line).toContain('export HYDRA_OWN_TIMERS=1')
+  expect(await launched({ ownTimers: true, disallowedTools: ['Bash'] })).toContain("--disallowedTools 'Bash'")
+  expect(await launched({})).not.toContain('HYDRA_OWN_TIMERS')
 })

@@ -6,7 +6,7 @@ import { WAIT_TOOL } from './waits.js'
 /** For an engine whose own timers hydra blocks (`ownTimersBlocked`): what to use instead. Tested on models as written. */
 const WAITS_NOT_TIMERS = `Claude's own timers are off in this session. To be woken later, or on a repeat, call the hydra tool ${WAIT_TOOL}; hydra keeps the wait and wakes you. Never build a timer from sleep, a background command or Monitor: hydra cannot see it and it dies with the session.`
 /** Transition: goes with the code that reads Claude's own timers (`readPendingWakeup`, `TIMER_WAKEUP_SOURCES`), once no running session has a cron from before the block. */
-const OLD_TIMERS = `This conversation may still have a cron from before: it keeps firing. When one fires, or if you made one, find it with CronList, set a ${WAIT_TOOL} for the same purpose, then cancel the cron with CronDelete.`
+const OLD_TIMERS = `This conversation may still have a cron from an earlier launch, which keeps firing. When one fires, or if you made one, find it with CronList, set a wait with ${WAIT_TOOL} for the same purpose, then cancel the cron with CronDelete.`
 
 export type SessionInstructionsOptions = {
   /** Tool names available to this session. Tool guidance is emitted only for tools in this set. */
@@ -35,9 +35,10 @@ export function initialToolsForBridgeEnv(env: {
   writeConfined?: boolean
   /** `[decisions] enabled`, as the launch says it (HYDRA_DECISIONS=1, or the daemon's own switch for a launcher in the daemon). Off, the decision tools are not in the set, so the instructions name none. */
   decisions?: boolean
+  /** It has no waits, and so keeps its engine's timers (HYDRA_OWN_TIMERS=1). */
+  ownTimers?: boolean
 }): ReadonlySet<ToolName> {
-  const base = baseToolsForBridgeEnv(env)
-  return env.decisions ? base : new Set([...base].filter(t => !DECISION_TOOL_NAMES.has(t)))
+  return new Set([...baseToolsForBridgeEnv(env)].filter(t => (env.decisions || !DECISION_TOOL_NAMES.has(t)) && !(env.ownTimers && t === WAIT_TOOL)))
 }
 
 function baseToolsForBridgeEnv(env: { isMain?: boolean; sessionType?: string; restricted?: boolean; writeConfined?: boolean }): ReadonlySet<ToolName> {

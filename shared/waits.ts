@@ -20,7 +20,7 @@ export const WAIT_NOTE_MAX = 1000
 /** A wait delivered later than this says how late: the clock's own step is under it. */
 const LATE_AFTER_MS = 2 * 60_000
 
-/** One wait on `ThreadMetadata.waits`. It is there until its delivery is accepted, it is cancelled, or its session is ended on purpose. */
+/** One wait on `ThreadMetadata.waits`. It is there until its delivery is accepted, it is cancelled, or its session is ended on purpose or its thread deleted. */
 export type Wait = {
   id: string
   /** When it is due (epoch ms). */
@@ -82,15 +82,18 @@ export function sanitizeStoredWaits(raw: unknown): { waits?: Wait[]; dropped: st
 export const nextWait = (waits: readonly Wait[] | undefined): Wait | undefined =>
   waits?.reduce<Wait | undefined>((a, b) => a && a.at <= b.at ? a : b, undefined)
 
-/** The tool's answer to a set. */
+/** What to do after setting a wait: said in the tool's description and in its answer. */
+export const WAIT_THEN = 'Finish what you can do now, answer anyone waiting on you, then end your turn: it arrives once you are idle.'
+
+/** The tool's answer to a set. The mod reads its first words (mod/hooks/register.ts waitSet). */
 export const waitSetText = (w: Wait, now: number): string =>
-  `Wait ${w.id} set: hydra wakes you ${waitClock(w.at, now)} (in ${formatDuration(w.at - now)}). End your turn: the wait survives a restart and a handoff. It fires once; to go on repeating, set the next one when it wakes you.`
+  `Wait ${w.id} set: hydra wakes you in ${formatDuration(w.at - now)} (${waitClock(w.at, now)}). ${WAIT_THEN} It survives a restart and a handoff, and fires once; to go on repeating, set the next one when it wakes you.`
 
 /** The waits a session no longer remembers (after `/clear`), in one line of a message's `pending_waits`. */
 export const formatWaitsMeta = (waits: readonly Wait[], now: number): string =>
   `${bySoonest(waits).map(w => `${w.id} ${waitClock(w.at, now)}: ${w.why}`).join('; ')} (hydra wakes you at each; cancel with ${WAIT_TOOL})`
 
-/** How the list begins when there is none. The mod's Stop hook reads it (mod/hooks/register.ts), so a change here is a change there. */
+/** The list when there is none. */
 export const NO_WAITS = 'No waits set.'
 
 const listed = (w: Wait, now: number): string => `- \`${w.id}\` ${w.at <= now ? `due since ${waitClock(w.at, now)}` : waitClock(w.at, now)}: ${w.why}`
@@ -123,12 +126,16 @@ export const isWakeText = (text: string): boolean => /^\[hydra\] (?:A wait of th
 /** Told once in the thread when a due wait cannot reach its session. */
 export const waitStuckForOperator = (name: string, waits: readonly Wait[], reason: string, now: number): string =>
   waits.length === 1
-    ? `⚠️ **Can't wake ${name}** for its ${waitClock(waits[0]!.at, now)} wait (${waits[0]!.why}): ${reason}. Hydra keeps the wait and keeps trying.`
-    : `⚠️ **Can't wake ${name}** for ${waits.length} waits: ${reason}. Hydra keeps them and keeps trying.\n${bySoonest(waits).map(w => listed(w, now)).join('\n')}`
+    ? `⚠️ **Can't wake ${name}** for its ${waitClock(waits[0]!.at, now)} wait (${waits[0]!.why}): ${reason}. Hydra keeps trying. To stop it, type \`${CANCEL_WAIT_COMMAND} ${waits[0]!.id}\`.`
+    : `⚠️ **Can't wake ${name}** for ${waits.length} waits: ${reason}. Hydra keeps trying.\n${bySoonest(waits).map(w => listed(w, now)).join('\n')}\nTo stop one, type \`${CANCEL_WAIT_COMMAND} ${bySoonest(waits)[0]!.id}\`.`
 
-/** A session's start notice: the waits its thread already has, so a successor knows of them. */
+/** Told in the thread when a wait's delivery may have landed: it is not sent again. */
+export const waitsUncertainForOperator = (name: string, waits: readonly Wait[], reason: string, now: number): string =>
+  `⚠️ **${name} may have missed ${waits.length === 1 ? `its ${waitClock(waits[0]!.at, now)} wait** (${waits[0]!.why})` : `${waits.length} waits** (${bySoonest(waits).map(w => w.why).join('; ')})`}: ${reason}. Hydra won't send it again, because it may have arrived.`
+
+/** A session's start notice: the waits still to come, so a successor knows of them. A due one comes to it as its own message. */
 export const formatWaitsNotice = (waits: readonly Wait[], now: number): string =>
-  `[system] Waits already set on this thread (hydra wakes you at each; cancel with ${WAIT_TOOL}):\n${bySoonest(waits).map(w => `${listed(w, now)}${w.note ? ` (note: ${w.note.replace(/\s+/g, ' ')})` : ''}`).join('\n')}`
+  `[system] Waits already set on this thread (hydra wakes you at each; cancel with ${WAIT_TOOL}):\n${bySoonest(waits.filter(w => w.at > now)).map(w => `${listed(w, now)}${w.note ? ` (note: ${w.note.replace(/\s+/g, ' ')})` : ''}`).join('\n')}`
 
 export const withWaitsNotice = (prompt: string, waits: readonly Wait[] | undefined, now: number): string =>
-  waits?.length ? `${prompt}\n\n${formatWaitsNotice(waits, now)}` : prompt
+  waits?.some(w => w.at > now) ? `${prompt}\n\n${formatWaitsNotice(waits, now)}` : prompt

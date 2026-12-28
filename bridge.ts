@@ -395,6 +395,7 @@ const INITIAL_INSTRUCTIONS = buildSessionInstructions({
     restricted: process.env.HYDRA_RESTRICTED === '1',
     writeConfined: process.env.HYDRA_WRITE_CONFINED === '1',
     decisions: process.env.HYDRA_DECISIONS === '1',
+    ownTimers: process.env.HYDRA_OWN_TIMERS === '1',
   }),
   platform: parseChatPlatform(process.env.CHAT_PLATFORM),
   // Write-confined sessions can attach files (checked via snapshotConfinedFiles); only restricted sessions are refused.

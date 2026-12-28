@@ -172,6 +172,7 @@ function buildSpawnEnv(input: LaunchInput): string[] {
     ...(forkedFromClaudeSessionId ? [`export HYDRA_FORKED_FROM_CLAUDE_SESSION_ID=${shq(forkedFromClaudeSessionId)}`] : []),
     // Transition, with OLD_TIMERS in shared/session-instructions.ts: a continued conversation may still have a cron from before its timers were blocked.
     ...(input.continuation ? ['export HYDRA_CONTINUED=1'] : []),
+    ...(input.ownTimers ? ['export HYDRA_OWN_TIMERS=1'] : []),
     `export DAEMON_SOCK=${shq(hosts.of(input).bridgeEndpoint)}`,   // the machine's own endpoint: on a mini, the end of the SSH forward
     `export CLAUDE_CONFIG_DIR=${shq(CLAUDE_CONFIG)}`,
     `export CHAT_PLATFORM=${shq(PLATFORM)}`,
@@ -183,7 +184,7 @@ function buildSpawnEnv(input: LaunchInput): string[] {
 }
 
 /**
- * Claude's own timers, off in every session hydra starts (`ownTimersBlocked`): a session waits through hydra instead (shared/waits.ts). A constant of the
+ * Claude's own timers, off in every session that has `wait_for`, and only there (`ownTimersBlocked`): it waits through hydra instead (shared/waits.ts). A constant of the
  * launch, never on the record: `SessionInfo.disallowedTools` is what this session was denied, and its successors inherit it.
  * `CronList` and `CronDelete` stay: a resume restores a cron made before the block, which goes on firing, and these are how the session ends it.
  */
@@ -391,7 +392,8 @@ export class ClaudeEngine implements EngineAdapter {
     const channelFlag = BRIDGE_CHANNEL_FLAG
     let claudeArgs: string
     let assignedClaudeSessionId: string | undefined
-    const disallowed = ` --disallowedTools ${shq([...new Set([...TIMER_CREATING_TOOLS, ...input.disallowedTools ?? []])].join(','))}`
+    const denied = [...new Set([...(input.ownTimers ? [] : TIMER_CREATING_TOOLS), ...input.disallowedTools ?? []])]
+    const disallowed = denied.length ? ` --disallowedTools ${shq(denied.join(','))}` : ''
     // A write-confined session's built-in tools are its policy's `tools`, narrowed (never widened) by a caller's own list; absent from the policy, the caller's list rules as it always has.
     const effectiveTools = writes?.tools ? (input.tools?.length ? writes.tools.filter(t => input.tools!.includes(t)) : writes.tools) : input.tools
     if (writes?.tools && effectiveTools!.length === 0) throw new PolicyRefusal(`specialist ${input.policy!.specialist}: the tools asked for (${input.tools!.join(', ')}) leave none of the tools its policy lists (${writes.tools.join(', ')}), so no session starts. ${remedy(tmuxName)}`)

@@ -24,7 +24,7 @@ import { gateway, STATE_DIR } from '../../infra/config.js'
 import { clearIdempotency, listIdempotencyEntries } from '../../infra/idempotency.js'
 import { _resetWaitLogForTesting, WAITS_LOG_DIR } from '../../infra/wait-log.js'
 import { deliverToAdapter, setDeliveryGate, transport } from '../../sessions/bridge-transport.js'
-import { _resetIdleLimitsForTesting, clearIdleLimit, IDLE_GRACE_MS, touchIdleLimit } from '../../sessions/idle-limit.js'
+import { _resetIdleLimitsForTesting, clearIdleLimit, IDLE_GRACE_MS, initIdleLimits, touchIdleLimit } from '../../sessions/idle-limit.js'
 import { isWorkMessage } from '../../sessions/message-tally.js'
 import { _setDaemonStartedAtForTesting, paneProbe } from '../../sessions/occupancy.js'
 import { registry, threadRegistry, ThreadRegistry, type SessionInfo } from '../../sessions/registry.js'
@@ -33,7 +33,7 @@ import { addThreadHolder } from '../../sessions/thread-holders.js'
 import { storeWaits, threadWaits } from '../../sessions/waits.js'
 import { getToolsForSession, isToolAllowed } from '../../sessions/tool-surface.js'
 import { ENGINES } from '../../shared/engines/index.js'
-import { NO_WAITS, readWaitCall, waitStuckForOperator, WAIT_SOURCE, WAIT_TOOL, wakeText, type Wait } from '../../shared/waits.js'
+import { NO_WAITS, readWaitCall, waitSetText, waitStuckForOperator, waitsText, WAIT_SOURCE, WAIT_TOOL, wakeText, type Wait } from '../../shared/waits.js'
 import { Glob } from 'bun'
 
 const NOW = Date.UTC(2026, 11, 25, 19, 0, 0)
@@ -216,10 +216,35 @@ describe('waking', () => {
     paneProbe.stuckState = () => ({ kind: 'plan_mode' }) as never
     for (const m of [5, 6, 7]) await at(NOW + m * MIN)
     expect(got('a')).toEqual([]); expect(waits('a')).toHaveLength(1)
-    expect(posts.map(p => p.chat)).toEqual([tid('a')]); expect(posts[0]!.text).toContain('Can\'t wake a'); expect(posts[0]!.text).toContain('the build'); expect(posts[0]!.text).toContain('it is waiting on plan approval. Hydra keeps')
+    expect(posts.map(p => p.chat)).toEqual([tid('a')]); expect(posts[0]!.text).toContain('Can\'t wake a'); expect(posts[0]!.text).toContain('the build'); expect(posts[0]!.text).toContain('it is waiting on plan approval. Hydra keeps trying. To stop it, type `cancel wait w-')
     paneProbe.stuckState = () => undefined as never
     await at(NOW + 8 * MIN)
     expect(got('a')).toHaveLength(1); expect(waits('a')).toEqual([])
+  })
+
+  test.each([
+    ['its host cannot be reached', (a: SessionInfo) => { (a.adapter as any).isConnected = () => false; (a.adapter as any).liveness = () => 'unreachable' }, 'its host is not answering'],
+    ['it runs but lost its bridge', (a: SessionInfo) => { (a.adapter as any).isConnected = () => false; a.createdAt = 0; _setDaemonStartedAtForTesting(0) }, 'it runs but is not connected to hydra (type `resume` here to reconnect it)'],
+    ['the delivery is refused', () => { fakes.get('a')!.result = { status: 'rejected', retryable: false, reason: 'its folder is gone' } }, 'its folder is gone'],
+  ])('the notice is for the operator, not a script that retries: %s', async (_name, stop, why) => {
+    const a = session('a'); await ask('a', { in_minutes: 5, why: 'the build' }); const id = waits('a')[0]!.id
+    stop(a)
+    try { await at(NOW + 5 * MIN) } finally { _setDaemonStartedAtForTesting(undefined); _resetBackoff() }
+    expect(posts.map(p => p.text)).toEqual([expect.stringMatching(/^⚠️ \*\*Can't wake a\*\* for its .* wait \(the build\): /)])
+    expect(posts[0]!.text).toEndWith(`(the build): ${why}. Hydra keeps trying. To stop it, type \`cancel wait ${id}\`.`)
+    expect(waits('a')).toHaveLength(1)
+  })
+
+  test.each([
+    ['the engine cannot say', { status: 'unknown', reason: 'the write timed out' }, 'the write timed out'],
+    ['part of the send went through', { status: 'rejected', retryable: false, mayHaveLanded: true, reason: 'pasted but Enter failed' }, 'pasted but Enter failed'],
+  ])('a delivery that may have landed is not repeated: the thread is told once and the wait is gone (%s)', async (_name, result, why) => {
+    session('a'); await ask('a', { in_minutes: 5, why: 'the build' }); await ask('a', { in_minutes: 50, why: 'later' })
+    fakes.get('a')!.result = result
+    for (const m of [5, 6, 7]) await at(NOW + m * MIN)
+    expect(got('a')).toHaveLength(1); expect(waits('a').map(w => w.why)).toEqual(['later'])
+    expect(posts).toHaveLength(1); expect(posts[0]!.text).toStartWith('⚠️ **a may have missed its '); expect(posts[0]!.text).toEndWith(`(the build): ${why}. Hydra won't send it again, because it may have arrived.`)
+    expect(logged()).toEqual([])
   })
 
   test('a thread deleted while hydra was down ends its waits; one the platform still has keeps them', async () => {
@@ -410,8 +435,8 @@ describe('the wait\'s life', () => {
     expect([waits('b').length, waits('live').length]).toEqual([0, 1]); expect(live.deadAt).toBeUndefined()
   })
 
-  test('the daemon starts the clock once boot recovery is over', () => {
-    expect(readFileSync(join(import.meta.dir, '../../daemon.ts'), 'utf8')).toMatch(/afterGatewayUp\([\s\S]*?\)\.then\(\(\) => \{[^\n]*\bstartWaitsClock\(\)/)
+  test('the daemon starts the clock once boot recovery is over (when is boot-after-gateway.test.ts\'s)', () => {
+    expect(readFileSync(join(import.meta.dir, '../../daemon.ts'), 'utf8')).toMatch(/afterGatewayUp\(\{[\s\S]*?\n    startWaits: startWaitsClock,\n[\s\S]*?\}\)/)
   })
 
   test('an idle limit does not end a session that waits, at the nudge or at the reap; without the wait it does', async () => {
@@ -428,6 +453,25 @@ describe('the wait\'s life', () => {
     expect(reaped).toEqual(['n'])
   })
 
+  test('a cancelled wait no longer holds the idle deadline: the session ends a full window later', async () => {
+    jest.useFakeTimers({ now: NOW })
+    const reaped: string[] = []
+    _resetIdleLimitsForTesting(async i => { reaped.push(i.sessionId) })
+    initIdleLimits(async i => { reaped.push(i.sessionId) })
+    const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
+    const a = session('w', { ephemeral: true, idleTtlMs: 30 * MIN })
+    await ask('w', { in_minutes: 20 * 24 * 60, why: 'x' }); await ask('w', { in_minutes: 300, why: 'sooner' })
+    touchIdleLimit('w')
+    jest.advanceTimersByTime(30 * MIN); await settle()
+    expect(a.idleDeadline).toBe(NOW + 330 * MIN)   // the look at the window's end found the soonest wait
+    await ask('w', { cancel: waits('w')[1]!.id })
+    expect(a.idleDeadline).toBe(NOW + 330 * MIN)   // never put off by a change: the next look does that
+    await ask('w', { cancel: waits('w')[0]!.id })
+    expect(a.idleDeadline).toBe(NOW + 60 * MIN)
+    jest.advanceTimersByTime(30 * MIN); await settle(); jest.advanceTimersByTime(IDLE_GRACE_MS); await settle()
+    expect(reaped).toEqual(['w'])
+  })
+
   test('a successor is told of the waits at its start, and a guest is not', async () => {
     session('a'); await ask('a', { in_minutes: 5, why: 'the build', note: 'read the log' })
     const start = (sessionType: 'thread_owner' | 'thread_guest') => buildInitialPrompt({
@@ -436,6 +480,10 @@ describe('the wait\'s life', () => {
     } as never).prompt
     expect(start('thread_owner')).toContain('the build'); expect(start('thread_owner')).toContain('read the log')
     expect(start('thread_guest')).not.toContain('the build')
+    // One already due comes to it as its own message, so the start does not say it too.
+    await ask('a', { in_minutes: 50, why: 'the deploy' }); setSystemTime(NOW + 6 * MIN)
+    expect(start('thread_owner')).toContain('the deploy'); expect(start('thread_owner')).not.toContain('the build')
+    setSystemTime(NOW + 60 * MIN); expect(start('thread_owner')).not.toContain('Waits already set')
   })
 
   test('after /clear the next message carries the pending waits', async () => {
@@ -536,7 +584,7 @@ describe('what the operator sees', () => {
     const say = (content: string) => takesWaitsCommand({ id: 'm1', content, channelId: tid('a'), effectiveThreadId: tid('a'), isThread: true } as never)
     expect(say('waits are bad')).toBe(false); expect(say('cancel wait for me please')).toBe(false)
     expect(say('cancel wait 12')).toBe(true); await Bun.sleep(1)   // a mistyped id is answered, never handed to the session as prose
-    expect(posts.at(-1)!.text).toContain('Nothing cancelled: a has no wait `12`')
+    expect(posts.at(-1)!.text).toMatch(/^⏰ \*\*Nothing cancelled: a has no wait `12`\.\*\*\n- `w-[0-9a-f]{8}` .*: the build$/)   // one headline, then the list
     expect(say('waits')).toBe(true); await Bun.sleep(1)
     expect(posts.at(-1)!.text).toBe(operatorWaits(tid('a'))); expect(posts.at(-1)!.text).toContain(id)
     expect(say(`cancel wait \`${id}\``)).toBe(true); await Bun.sleep(1)
@@ -546,10 +594,13 @@ describe('what the operator sees', () => {
   })
 })
 
-test('the mod asks the tool by its name and reads its words for none', () => {
+test('the mod asks the tool by its name, and reads the id out of the tool\'s real answers', () => {
   const read = (f: string) => readFileSync(join(import.meta.dir, '../../mod/hooks', f), 'utf8')
-  expect(read('register.ts')).toContain(`$.mcp.call(BRIDGE, '${WAIT_TOOL}', {})`); expect(read('register.ts')).toContain(`startsWith('${NO_WAITS}')`)
-  expect(read('reply.test.ts')).toContain(`text: '${NO_WAITS}'`)
+  expect(read('register.ts')).toContain(`$.mcp.call(BRIDGE, '${WAIT_TOOL}', {})`); expect(read('register.ts')).toContain(`e.tool === 'mcp__plugin_discord_discord__${WAIT_TOOL}'`)
+  const source = read('register.ts').match(/const waitSet = .*?=> \/(.+?)\/\.exec/)![1]!
+  const w: Wait = { id: 'w-3fa9c21e', at: NOW + 5 * MIN, why: 'x', setAt: NOW, setBy: 'a' }
+  expect(new RegExp(source).exec(waitSetText(w, NOW))![1]).toBe(w.id)
+  expect(waitsText([w], NOW)).toContain(w.id)
 })
 
 test('boot prunes the wait log, and the bridge tells a continued session of its old timers', () => {
@@ -566,7 +617,8 @@ test('a field sent empty is a field not sent', () => {
 test('several stuck waits are each named', () => {
   const w = (id: string, why: string): Wait => ({ id, at: NOW, why, setAt: NOW, setBy: 'a' })
   const said = waitStuckForOperator('a', [w('w-1', 'the build'), w('w-2', 'the deploy')], 'it is waiting on a login screen', NOW)
-  expect(said).toStartWith("⚠️ **Can't wake a** for 2 waits: it is waiting on a login screen. Hydra keeps them and keeps trying.\n- `w-1` ")
+  expect(said).toStartWith("⚠️ **Can't wake a** for 2 waits: it is waiting on a login screen. Hydra keeps trying.\n- `w-1` ")
+  expect(said).toEndWith('\nTo stop one, type `cancel wait w-1`.')
   expect(said).toContain('the build'); expect(said).toContain('the deploy')
 })
 

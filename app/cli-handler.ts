@@ -514,7 +514,7 @@ async function handleDeliver(req: CLIRequestFor<'deliver'>): Promise<CLIResponse
   }
   // A refusal's flags reach the caller as they are: `permanent` (drop it, never retry), `wait` (its turn comes), `malformed`.
   if (!r.ok) {
-    const { ok: _ok, exit, reason, ...flags } = r
+    const { ok: _ok, exit, reason, cause: _cause, ...flags } = r
     return respond(req, false, reason, Object.keys(flags).length ? flags : undefined, exit)
   }
   return respond(req, true, {

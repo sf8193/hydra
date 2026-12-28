@@ -346,9 +346,10 @@ export async function boot(): Promise<void> {
     resumeRuns,
     drainRestored,
     startDecisions: bootDecisions,
+    startWaits: startWaitsClock,
     releaseBootBackfill: () => gateway.bootBackfill?.release(),
     log: line => process.stderr.write(line),
-  })).then(() => { startGoneCrashSweep({ exists: id => gateway.threadExists(id), isThreadId: id => gateway.isThreadId(id), log: line => process.stderr.write(line), every: intervalClock }); startWaitsClock(); step('running') })
+  })).then(() => { startGoneCrashSweep({ exists: id => gateway.threadExists(id), isThreadId: id => gateway.isThreadId(id), log: line => process.stderr.write(line), every: intervalClock }); step('running') })
 
   // ---------------------------------------------------------------------------
   // Background watchers, timers, and schedules

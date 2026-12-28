@@ -1024,27 +1024,53 @@ describe('adapter activityAt', () => {
 describe('a session that set a wait since the message', () => {
   let waitSetAt: number | undefined
   let completedAt: number | undefined
+  let blocked: string | null
   beforeEach(() => {
-    waitSetAt = undefined; completedAt = T0 + 30_000
+    waitSetAt = undefined; completedAt = T0 + 30_000; blocked = null
     liveSession('w', { threadId: 'chat-1' }); fakeBridge('w')
     _setDeps({
       registryGet: id => testSessions.get(id), registryValues: () => testSessions.values(), transportHas: () => true, occupancy: occupancyOf, transportSendOrQueue: () => {},
       gatewaySend: async (channelId, text) => { escalations.push({ channelId, text }); return { id: 'm' } }, safeSend: async (channelId, text) => { escalations.push({ channelId, text }); return ['m'] },
       capturePaneScreenshot: async () => null, capturePaneText: async () => 'pane',
       turnOutcome: (_i, since) => ({ confirmedComplete: completedAt !== undefined && completedAt >= since, answer: () => 'I will check back at 5' }),
-      waitsSince: (_i, since) => waitSetAt !== undefined && waitSetAt >= since,
+      waitsSince: (_i, since) => waitSetAt !== undefined && waitSetAt >= since, blockedReason: () => blocked,
     })
     notePendingReply('w', meta(), T0); noteActivityForSession('cedar', T0 + 20_000)
   })
 
   test('is not escalated while it waits, nor in the moment before the wake starts its turn; that turn ending unanswered is', () => {
     waitSetAt = T0 + 20_000
-    for (const at of [T0 + 40_000, T0 + 3_600_000]) expect(handleSilenceEvent('cedar', at)).toBe(0)
+    for (const at of [T0 + 40_000, T0 + 600_000]) expect(handleSilenceEvent('cedar', at)).toBe(0)
     expect(owesReply('w')).toBe(false); expect(_pendingForTesting().size).toBe(1)
     waitSetAt = undefined
-    expect(handleSilenceEvent('cedar', T0 + 3_601_000)).toBe(0)
-    completedAt = T0 + 3_700_000
-    expect(handleSilenceEvent('cedar', T0 + 3_700_000, true)).toBe(1)
+    expect(handleSilenceEvent('cedar', T0 + 601_000)).toBe(0)
+    completedAt = T0 + 700_000
+    expect(handleSilenceEvent('cedar', T0 + 700_000, true)).toBe(1)
+  })
+
+  test('a wait days away holds it for BACKGROUND_HOLD_MS from the first look, then it is escalated, once', () => {
+    waitSetAt = T0 + 20_000   // it stands for the whole test, as one set for 59 days does
+    expect(handleSilenceEvent('cedar', T0 + 40_000)).toBe(0)
+    expect(handleSilenceEvent('cedar', T0 + 40_000 + BACKGROUND_HOLD_MS - 1)).toBe(0)
+    expect(handleSilenceEvent('cedar', T0 + 40_000 + BACKGROUND_HOLD_MS)).toBe(1)
+    expect(handleSilenceEvent('cedar', T0 + 90_000_000)).toBe(0)
+  })
+
+  test('a wait set again each time one is over does not start the hold again', () => {
+    let acted = 0
+    for (let at = T0 + 40_000; at < T0 + 40_000 + BACKGROUND_HOLD_MS; at += 300_000) {   // every 5 minutes: woken, turn over, next one set
+      waitSetAt = at - 5000; completedAt = at - 1000
+      acted += handleSilenceEvent('cedar', at)
+      waitSetAt = undefined; acted += handleSilenceEvent('cedar', at + 295_000)   // over, and the turn it starts has not ended
+    }
+    expect(acted).toBe(0)
+    waitSetAt = T0 + 40_000 + BACKGROUND_HOLD_MS - 5000
+    expect(handleSilenceEvent('cedar', T0 + 40_000 + BACKGROUND_HOLD_MS)).toBe(1)
+  })
+
+  test('stopped at a dialog it is escalated at once, wait or no wait', () => {
+    waitSetAt = T0 + 20_000; blocked = 'permission prompt'
+    expect(handleSilenceEvent('cedar', T0 + 40_000)).toBe(1)
   })
 
   test('a wait cancelled leaves the message owed: it is escalated after the usual grace', () => {
@@ -1262,11 +1288,25 @@ describe('report owed to the parent', () => {
     owe(); waitSetAt = T0 + 1000
     expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
     expect(handleSilenceEvent('worker', T0 + 60_000 + BACKGROUND_HOLD_MS)).toBe(1)
-    expect(relayed[0].content).toContain('is still waiting on a wait it set, so it may not be finished')
+    expect(relayed[0].content).toContain('has set a wait and will be woken for it, so it may not be finished')
     waitSetAt = T0 - 1   // the control: one from before the ask holds nothing
     turn = { complete: true, text: 'done' }
     expect(handleSilenceEvent('worker', T0 + 9_000_000)).toBe(1)
     expect(relayed[1].content).toContain('ended its turn without send_to_thread')
+  })
+
+  test('a wait set again each time one is over is one hold: the parent is told once', () => {
+    turn = { complete: true, idle: true, text: 'I will check back' }
+    owe()
+    let told = 0
+    for (let at = T0 + 60_000; at <= T0 + 60_000 + 3 * BACKGROUND_HOLD_MS; at += 300_000) {
+      waitSetAt = at - 5000; turn = { complete: true, idle: true, text: 'I will check back' }
+      told += handleSilenceEvent('worker', at)
+      if (at < T0 + 60_000 + BACKGROUND_HOLD_MS) expect(told).toBe(0)
+      waitSetAt = undefined; turn = { complete: false, text: null, working: true }   // woken for it: a new turn runs
+      told += handleSilenceEvent('worker', at + 290_000)
+    }
+    expect(told).toBe(1); expect(worker.reportOwedSince).toBe(T0)
   })
 
   test('the turn that set the wait is not the last word once the wait is over: the turn it starts is', () => {

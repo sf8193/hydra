@@ -22,11 +22,10 @@ export function removeWaits(threadId: string, gone: readonly Wait[]): void {
   storeWaits(threadId, waitsOn(threadId).filter(w => !gone.some(g => g.id === w.id)))
 }
 
-/** Ends the thread's waits undelivered. `why`: for the daemon log. */
-export function dropWaits(threadId: string, why: string): void {
-  const waits = waitsOn(threadId)
+/** Ends the thread's waits (or only `waits`) undelivered. `why`: for the daemon log. */
+export function dropWaits(threadId: string, why: string, waits = waitsOn(threadId)): void {
   if (!waits.length) return
-  storeWaits(threadId, [])
+  removeWaits(threadId, waits)
   process.stderr.write(`daemon: waits: dropped ${waits.length} of thread ${threadId}, ${why} (${waits.map(w => w.id).join(', ')})\n`)
 }
 

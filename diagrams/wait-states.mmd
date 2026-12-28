@@ -10,8 +10,9 @@ stateDiagram-v2
   stuck --> delivered: accepted
   kept --> cancelled: wait_for with cancel, or the operator's cancel wait
   kept --> dropped: the session killed on purpose, or its thread deleted
+  due --> dropped: it may have landed, so it is not repeated
   delivered --> [*]
   cancelled --> [*]
   dropped --> [*]
-  note right of kept: a restart, crash, relaunch, idle end or handoff changes nothing
+  note right of kept: a restart, crash, relaunch, idle end or handoff changes nothing, and work that moves to another thread takes its waits along
   note right of delivered: its key is kept before the record forgets it, so a crash in between is not a second delivery

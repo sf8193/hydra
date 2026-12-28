@@ -108,8 +108,9 @@ export function withoutIntents<T extends Record<string, unknown>>(msg: T): T {
 
 export type DeliveryResult =
   | { readonly status: 'accepted'; readonly via?: string }
-  /** `standing`: the refusal holds until something changes (an orphaned session stays one), so a thread is told once per window, not once per message. */
-  | { readonly status: 'rejected'; readonly retryable: boolean; readonly reason: string; readonly standing?: true }
+  /** `mayHaveLanded`: part of the send went through, so sending it again could deliver it twice.
+   *  `standing`: the refusal holds until something changes (an orphaned session stays one), so a thread is told once per window, not once per message. */
+  | { readonly status: 'rejected'; readonly retryable: boolean; readonly reason: string; readonly standing?: true; readonly mayHaveLanded?: true }
   | { readonly status: 'unknown'; readonly reason: string }
 
 // ---------------------------------------------------------------------------
@@ -223,6 +224,7 @@ export type LaunchInput = {
   readonly continuation?: LaunchContinuation
   readonly threadId?: string                                     // the chat thread this session serves; exported to its env
   readonly sessionType?: SessionInfo['sessionType']              // and its role there; exported to its env
+  readonly ownTimers?: true                                      // it has no waits (shared/waits.ts), so an engine that blocks its own timers (`ownTimersBlocked`) leaves them on
   readonly sessionToken?: string                                 // the token this launch's session presents to the CLI (cli-caller.ts): handed over by file or process env, never on a command line
   readonly policy?: LaunchPolicy                                 // what a specialist's session may reach, decided at its birth (restricted.ts). In launch() alone, restricted = true decides the folder, argv, env and files (it runs in policy.workdir); absent or operator: as ever
 }

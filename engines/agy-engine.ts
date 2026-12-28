@@ -177,7 +177,7 @@ export class AgyEngine implements EngineAdapter {
       await Bun.sleep(150)   // the pane takes the paste before the Enter that sends it
       await host.interact(target, { kind: 'keys', keys: ['Enter'] })
     } catch (err) {
-      return { status: 'rejected', retryable: false, reason: `the message was pasted into ${info.tmuxName} but Enter failed: ${err instanceof Error ? err.message : err}` }
+      return { status: 'rejected', retryable: false, mayHaveLanded: true, reason: `the message was pasted into ${info.tmuxName} but Enter failed: ${err instanceof Error ? err.message : err}` }
     }
     return { status: 'accepted', via: 'tmux-paste' }
   }

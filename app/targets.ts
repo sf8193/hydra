@@ -53,8 +53,9 @@ export type DeliverOutcome =
    *  is still in flight, 8 no such specialist, or a target hydra cannot read (`malformed`). `permanent`: this message can never be delivered (too large); drop it,
    *  alert, never retry. */
   /** `wait`: places are short for a per-conversation specialist (it runs `max_sessions` sessions, or the free ones go to older
-   *  waiters); this conversation waits its turn (exit 5). */
-  | { ok: false; exit: 3 | 4 | 5 | 6 | 7 | 8; reason: string; permanent?: true; wait?: true; malformed?: true }
+   *  waiters); this conversation waits its turn (exit 5). `uncertain`: it may have landed all the same, so a sender that must not deliver twice stops here.
+   *  `cause`: why, in the engine's or the gate's own words, for a person; `reason` adds what a sender should do. */
+  | { ok: false; exit: 3 | 4 | 5 | 6 | 7 | 8; reason: string; permanent?: true; wait?: true; malformed?: true; uncertain?: true; cause?: string }
 
 /** `lowPriority`: an engine where every delivery is a priced turn (Codex) may hold it for the next turn. `wanted`: a sender
  *  that can withdraw (a PR watch ended by a kill, a wait cancelled), asked under the thread's lock just before a revive or a specialist's
@@ -111,13 +112,13 @@ export function parseTarget(raw: unknown, where: string): Target {
  */
 export function outcomeOf(result: DeliveryResult, queued: boolean):
   | { ok: true; status: 'delivered' | 'queued'; proof: 'socket_write' | 'persisted' | 'adapter' }
-  | { ok: false; exit: 3 | 5 | 6; reason: string } {
+  | { ok: false; exit: 3 | 5 | 6; reason: string; cause?: string; uncertain?: true } {
   const via = result.status === 'accepted' ? result.via : undefined
   // A rejection the engine says may clear is exit 5, `deferred` ("busy, try again later"); one that cannot is exit 3.
   if (result.status === 'rejected') return result.retryable
-    ? { ok: false, exit: 5, reason: `delivery rejected: ${result.reason} — transient, retry` }
-    : { ok: false, exit: 3, reason: `delivery rejected: ${result.reason}` }
-  if (result.status === 'unknown') return { ok: false, exit: 6, reason: `delivery outcome unknown: ${result.reason} — transient, retry` }
+    ? { ok: false, exit: 5, reason: `delivery rejected: ${result.reason} — transient, retry`, cause: result.reason }
+    : { ok: false, exit: 3, reason: `delivery rejected: ${result.reason}`, cause: result.reason, ...(result.mayHaveLanded && { uncertain: true as const }) }
+  if (result.status === 'unknown') return { ok: false, exit: 6, reason: `delivery outcome unknown: ${result.reason} — transient, retry`, cause: result.reason, uncertain: true }
   if (via === 'requeued' && !queued) return { ok: false, exit: 6, reason: 'bridge write failed (socket destroyed) — transient, retry' }
   if (via === 'requeued') return { ok: true, status: 'queued', proof: 'persisted' }
   if (via === 'queued' && !queued) return { ok: false, exit: 6, reason: 'bridge unexpectedly absent after reachability check' }

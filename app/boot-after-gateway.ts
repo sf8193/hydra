@@ -18,6 +18,8 @@ export type AfterGatewayDeps = {
   drainRestored(): void
   /** Starts the decisions' expiry sweep, if they are on (app/decisions.ts): it closes the decisions past their expiry. An expiry edits its card, which needs the gateway, and tells the thread's session, which recovery may have just revived. */
   startDecisions(): void
+  /** Starts the clock that wakes sessions for their waits (app/waits.ts). After recovery, so a due wait does not race it for the same session. */
+  startWaits(): void
   /** The gateway may now fetch what the daemon's downtime lost: the sessions recovery revives are there to take their threads' messages. */
   releaseBootBackfill(): void
   log(line: string): void
@@ -30,7 +32,7 @@ export async function afterGatewayUp(d: AfterGatewayDeps): Promise<void> {
   void d.resumeRuns().catch(err => d.log(`daemon: resuming runs failed: ${err instanceof Error ? err.message : err}\n`))
   // Never throws, never blocks the boot.
   void d.startSlack().catch(err => d.log(`daemon: slack connector failed to start: ${err instanceof Error ? err.message : err}\n`))
-  // The expiry sweep starts whether or not a backfill throws: a decision that ran out must not wait for the next restart.
+  // The expiry sweep and the waits clock start whether or not a backfill throws: a decision that ran out, or a wait that is due, must not wait for the next restart.
   try {
     await d.backfills()
     // Opt-in (HYDRA_AUTO_RECOVER=1): revive dead workers after a reboot. Runs after the gateway is up (respawns post to their threads).
@@ -39,6 +41,7 @@ export async function afterGatewayUp(d: AfterGatewayDeps): Promise<void> {
     // After recovery: an expiry is told to the thread's session, held for the next one if none can hear it, so a decision that ran out during the downtime, in a thread recovery
     // just revived, reaches the session that must apply its default.
     d.startDecisions()
+    d.startWaits()
     d.releaseBootBackfill()
   }
 }

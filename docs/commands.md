@@ -38,14 +38,14 @@ Say "check again in 20 minutes" or "look at this every hour until it's done" in 
 - **It outlives the session's process.** A restart, a crash, a relaunch and a handoff keep it, and whoever is in the thread then is woken. An idle limit does not end a session with a wait, and a dead one is brought back for it, when the wait is due at the latest.
 - **What ends it:** its delivery, a cancel, its thread's deletion, or the session's end on purpose: `kill`, `destroy`, a phase budget (`--phase-budget`) that runs out, or an ephemeral session's `[done]`.
 - **When it fires:** once, at its time (hydra looks every 20 seconds). A session in the middle of a turn gets it when the turn is over, several due together come as one message, and one that came due while the Mac slept comes when it wakes, saying how late. To repeat, the session sets the next one each time.
-- **If the session can't be woken** (a login, a dialog on its screen), its thread is told once, and hydra keeps trying.
+- **If the session can't be woken** (a login, a dialog on its screen), its thread is told once, and hydra keeps trying until you cancel the wait. If the message may have arrived but hydra can't tell, it is not sent again, and the thread is told.
 - **Limits:** 1 minute to 60 days ahead, 20 a thread.
 
 `waits` in the thread lists them, and `cancel wait <id>` cancels one. The session is not told of your cancel, since telling it would wake it. The board draws the soonest as `⏰ checks again 5:23 PM` on the row of a session that has reported its progress.
 
 A wait is the session's own reminder and carries none of your authority. For something that should run on a clock whether or not a session remembers it, use a [schedule](schedules.md).
 
-**Claude's own timers** (`/loop`'s wakeups, `CronCreate`) can't be set in a Claude session hydra starts, because hydra can't list, keep or cancel them and a handoff loses them; `/loop` still works, through waits. `main` keeps Claude's timers and has no `wait_for`. A guest in another session's thread has neither. Codex, agy and omp sessions have `wait_for` too, and keep any timers of their own. A Claude session resumed from before this change may still have an old cron, which goes on firing until the session cancels it, as it is told to.
+**Claude's own timers** (`/loop`'s wakeups, `CronCreate`) can't be set in a Claude session that has `wait_for`, because hydra can't list, keep or cancel them and a handoff loses them; `/loop` still works, through waits. `main`, a guest in another session's thread and a protocol's private helper have no `wait_for`, and keep Claude's timers. Codex, agy and omp sessions have `wait_for` too, and keep any timers of their own. A Claude session resumed from before this change may still have an old cron, which goes on firing until the session cancels it, as it is told to.
 
 ## Take over a session another session started
 

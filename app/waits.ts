@@ -1,5 +1,6 @@
 // Waits: a thread's session asks to be woken at a time; hydra keeps the wait on the thread's record (sessions/waits.ts) and wakes whoever is in the
-// thread then. A wait leaves the record when its delivery is accepted, when it is cancelled, or when the session is ended on purpose.
+// thread then. A wait leaves the record when its delivery is accepted, when it may have landed (it is not repeated), when it is cancelled, or when its
+// session is ended on purpose or its thread deleted.
 // Not a schedule: a schedule is the operator's word and carries that authority; a wait is a session's own reminder and carries none.
 // States: diagrams/wait-states.mmd.
 
@@ -13,13 +14,13 @@ import { paneProbe, WAITING_ON } from '../sessions/occupancy.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
-import { registry, threadRegistry } from '../sessions/registry.js'
+import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { DELIVER_MAX_MESSAGE_BYTES } from '../shared/constants.js'
 import { nowMs } from '../shared/clock.js'
 import type { ToolArgsMap } from '../shared/tool-args.js'
-import { readWaitCall, waitCancelledForOperator, waitsForOperator, waitSetText, waitStuckForOperator, waitsText, wakeText, WAIT_SOURCE, type Wait, type WAIT_TOOL } from '../shared/waits.js'
+import { readWaitCall, waitCancelledForOperator, waitsForOperator, waitSetText, waitStuckForOperator, waitsText, waitsUncertainForOperator, wakeText, WAIT_SOURCE, type Wait, type WAIT_TOOL } from '../shared/waits.js'
 import { dropWaits, removeWaits, storeWaits, waitsOn } from '../sessions/waits.js'
-import { deliverToTarget } from './targets.js'
+import { deliverToTarget, type DeliverOutcome } from './targets.js'
 
 /** How long a delivered wait's key is kept: past any retry of a delivery that landed while the record still held the wait (a crash between the two). */
 const KEY_TTL_MS = 7 * 86_400_000
@@ -56,7 +57,7 @@ export const operatorWaits = (threadId: string): string => waitsForOperator(name
 export function operatorCancelsWait(threadId: string, id: string): string {
   const name = nameIn(threadId)
   const wait = waitsOn(threadId).find(w => w.id === id.toLowerCase())
-  if (!wait) return `⏰ **Nothing cancelled: ${name} has no wait \`${id}\`.**\n${operatorWaits(threadId)}`
+  if (!wait) return `⏰ **Nothing cancelled: ${name} has no wait \`${id}\`.**\n${waitsText(waitsOn(threadId), nowMs())}`
   removeWaits(threadId, [wait])
   return waitCancelledForOperator(name, wait, nowMs())
 }
@@ -81,6 +82,17 @@ function tellStuck(threadId: string, batch: readonly Wait[], reason: string, now
   process.stderr.write(`daemon: waits: ${untold.map(w => w.id).join(', ')} not delivered to thread ${threadId} (${reason}); kept, tried again\n`)
   storeWaits(threadId, waitsOn(threadId).map(w => untold.some(u => u.id === w.id) ? { ...w, toldAt: now } : w))
   void safeSend(threadId, waitStuckForOperator(nameIn(threadId), untold, reason, now))
+}
+
+/** Why a due wait did not reach its session, for the operator: a delivery's own `reason` speaks to a script that sends again. */
+function whyStuck(info: SessionInfo | undefined, r: Extract<DeliverOutcome, { ok: false }>): string {
+  const stuck = info && paneProbe.stuckState(info.tmuxName)
+  if (stuck) return `it is waiting on ${WAITING_ON[stuck.kind]}`
+  switch (info && occupancy(info)) {
+    case 'unreachable': return 'its host is not answering'
+    case 'orphaned': return 'it runs but is not connected to hydra (type `resume` here to reconnect it)'
+  }
+  return r.cause ?? (r.exit === 5 ? 'it is busy starting or ending' : r.reason)
 }
 
 /** Threads with a delivery in flight: a revive can outlast the clock's step. */
@@ -121,13 +133,18 @@ async function wake(threadId: string): Promise<void> {
   })
   if (!r.ok) {
     if (!wanted()) return
+    if (r.uncertain) {
+      const text = waitsUncertainForOperator(nameIn(threadId), batch, r.cause ?? r.reason, now)
+      dropWaits(threadId, 'its delivery may have landed, so it is not repeated', batch)
+      void safeSend(threadId, text)
+      return
+    }
     const there = registry.get(registry.getByThread(threadId) ?? '')
     // Brought back for it, or starting anyway: the wait lands once it is connected.
     if (there && (occupancy(there) === 'starting' || transport.isSettling(there.sessionId))) { starting.set(threadId, nowMs()); return }
     // Deleted while hydra was not there to hear of it: its waits end, as they do when it is (onThreadDeleted).
     if (r.exit === 3 && gateway.isThreadId(threadId) && !(await gateway.threadExists(threadId))) return dropWaits(threadId, 'the thread was deleted')
-    const stuck = there && paneProbe.stuckState(there.tmuxName)
-    return tellStuck(threadId, batch, stuck ? `it is waiting on ${WAITING_ON[stuck.kind]}` : r.reason, now)
+    return tellStuck(threadId, batch, whyStuck(there, r), now)
   }
   starting.delete(threadId)
   clearBackoff(backoffKey)

@@ -21,6 +21,7 @@ import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import { DEFAULT_MODEL, engineOfModel, resolveLaunchSelection, reviewDefault, defaultModelProblems } from '../../shared/constants.js'
 import { buildResumedNotice } from '../../shared/prompts/session.js'
 import { withWaitsNotice, type Wait } from '../../shared/waits.js'
+import { registerProtocol } from '../../sessions/protocol-registry.js'
 
 process.stderr.write = (() => true) as any
 
@@ -90,6 +91,16 @@ afterEach(() => {
   fake.restore()
   _setHydraConfigForTesting(undefined)
   _resetRecoveryDeps()
+})
+
+// The launch blocks an engine's own timers exactly where the session is given `wait_for`.
+test('a guest and a protocol\'s private helper keep their engine\'s own timers; a thread\'s owner does not', async () => {
+  await doSpawnSession('owner'); expect(lastLaunch().ownTimers).toBeUndefined()
+  await doSpawnSession('guest', undefined, undefined, { sessionType: 'thread_guest' }); expect(lastLaunch().ownTimers).toBe(true)
+  let helper = ''
+  registerProtocol('launch-engine-test', { isParticipant: () => false, isThreadOccupied: () => false, childRequiresPrivate: (id: string) => id === helper } as never)
+  await doSpawnSession('helper', undefined, undefined, { beforeInitialTurn: id => { helper = id } })   // the hook a private helper is marked in, before its launch
+  expect(lastLaunch().ownTimers).toBe(true)
 })
 
 // The spawn default (HYDRA_MODEL) starts the engine its model belongs to, through doSpawnSession: one place resolves it (resolveSpawnTarget).

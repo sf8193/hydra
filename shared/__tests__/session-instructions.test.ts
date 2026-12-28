@@ -8,6 +8,7 @@ import { GATEWAY_PLATFORMS, gatewayProfile } from '../gateways/index.js'
 import { ENGINES, engineProfile, type EngineName } from '../engines/index.js'
 import { UNIVERSAL_TOOLS } from '../tool-definitions.js'
 import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform } from '../session-instructions.js'
+import { WAIT_TOOL } from '../waits.js'
 
 const ALL_TOOL_NAMES = UNIVERSAL_TOOLS.map(t => t.name)
 
@@ -145,12 +146,15 @@ describe('buildSessionInstructions (#908)', () => {
   })
 
   test('initialToolsForBridgeEnv & parseChatPlatform map env flags to the exact base tool sets', () => {
-    expect(initialToolsForBridgeEnv({ isMain: true, decisions: true })).toBe(BASE_TOOLS.master_orchestrator)
-    expect(initialToolsForBridgeEnv({ writeConfined: true, decisions: true })).toBe(CONFINED_TOOLS)
-    expect(initialToolsForBridgeEnv({ restricted: true, decisions: true })).toBe(BASE_TOOLS.restricted)
-    expect(initialToolsForBridgeEnv({ sessionType: 'thread_guest', decisions: true })).toBe(BASE_TOOLS.thread_guest)
-    expect(initialToolsForBridgeEnv({ sessionType: 'thread_owner', decisions: true })).toBe(BASE_TOOLS.thread_owner)
-    expect(initialToolsForBridgeEnv({ decisions: true })).toBe(BASE_TOOLS.thread_owner)
+    expect(initialToolsForBridgeEnv({ isMain: true, decisions: true })).toEqual(BASE_TOOLS.master_orchestrator)
+    expect(initialToolsForBridgeEnv({ writeConfined: true, decisions: true })).toEqual(CONFINED_TOOLS)
+    expect(initialToolsForBridgeEnv({ restricted: true, decisions: true })).toEqual(BASE_TOOLS.restricted)
+    expect(initialToolsForBridgeEnv({ sessionType: 'thread_guest', decisions: true })).toEqual(BASE_TOOLS.thread_guest)
+    expect(initialToolsForBridgeEnv({ sessionType: 'thread_owner', decisions: true })).toEqual(BASE_TOOLS.thread_owner)
+    expect(initialToolsForBridgeEnv({ decisions: true })).toEqual(BASE_TOOLS.thread_owner)
+
+    // A session that keeps its engine's own timers has no waits, and everything else.
+    expect(initialToolsForBridgeEnv({ decisions: true, ownTimers: true })).toEqual(new Set([...BASE_TOOLS.thread_owner].filter(t => t !== WAIT_TOOL)))
 
     // Off, no decision tool is in any set, and so the instructions name none.
     for (const env of [{ isMain: true }, { writeConfined: true }, { restricted: true }, { sessionType: 'thread_guest' }, { sessionType: 'thread_owner' }, {}]) {
@@ -200,7 +204,7 @@ describe('buildSessionInstructions (#908)', () => {
 
 describe('waits in the instructions', () => {
   const OFF = "Claude's own timers are off in this session"
-  const OLD = 'This conversation may still have a cron from before'
+  const OLD = 'This conversation may still have a cron from an earlier launch'
   /** Claude Code cuts a server's instructions here (measured on 2.1.358). */
   const CLAUDE_READS = 4096
   const text = (tools: ReadonlySet<string>, engine: EngineName, continued = false) => buildSessionInstructions({ tools: tools as never, platform: 'discord', engine, continued })
@@ -208,6 +212,8 @@ describe('waits in the instructions', () => {
   test('Claude sessions that have the tool are told; main and a guest, who do not, and every other engine are not', () => {
     for (const tools of [BASE_TOOLS.thread_owner, BASE_TOOLS.restricted, CONFINED_TOOLS]) expect(text(tools, 'claude')).toContain(OFF)
     for (const tools of [BASE_TOOLS.master_orchestrator, BASE_TOOLS.thread_guest]) expect(text(tools, 'claude')).not.toContain(OFF)
+    expect(text(initialToolsForBridgeEnv({ sessionType: 'thread_owner', ownTimers: true }), 'claude')).not.toContain(OFF)
+    expect(readFileSync(join(import.meta.dir, '../../bridge.ts'), 'utf8')).toMatch(/^\s*ownTimers: process\.env\.HYDRA_OWN_TIMERS === '1',/m)
     for (const engine of ENGINES.filter(e => e !== 'claude')) expect(text(BASE_TOOLS.thread_owner, engine)).not.toContain(OFF)
   })
 
