@@ -14,6 +14,7 @@ import { copyTranscript, findTranscript } from '../infra/move-transcript.js'
 import { sessionScratchpads, worktreesIn } from '../infra/worktree-manager.js'
 import { platformStateDir, SPECIALIST_THREADS } from '../shared/constants.js'
 import { engineProfile } from '../shared/engines/index.js'
+import { sanitizeStoredHolds } from '../shared/holds.js'
 import { NO_GROUP_ID, OTHER_GROUP_ID } from '../shared/session-group.js'
 import { LOCAL_HOST } from '../shared/host-protocol.js'
 import { isChatPlatform } from '../shared/gateways/index.js'
@@ -134,8 +135,10 @@ async function move(o: MoveOpts): Promise<void> {
 
   const prWatches = records<{ prUrl: string; threadId?: string; sessionId?: string }>(join(src, 'pr-watches.json'))
     .filter(w => w.threadId === session.threadId || w.sessionId === session.sessionId).map(w => w.prUrl)
+  const { holds = [], dropped: droppedHolds } = sanitizeStoredHolds(thread?.holds)
   const warnings = [
     ...prWatches.map(url => `warning: PR watch is not moved, add it again on the target: ${url}`),
+    ...droppedHolds.map(bad => `warning: malformed hold on source thread was not moved (${bad})`),
     ...orphaned.map(path => `warning: a worktree from before a handoff stays on disk, and the target will not remove it: ${path}`),
   ]
 
@@ -150,13 +153,14 @@ async function move(o: MoveOpts): Promise<void> {
     const plan = {
       session: name, model, cwd, transcript: transcript.jsonlPath, bytes: statSync(transcript.jsonlPath).size,
       siblingFiles: transcript.siblingDir ? readdirSync(transcript.siblingDir, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).length : 0,
-      from: src, to: dst, group: o.group === undefined ? 'auto' : o.group ?? NO_GROUP_ID, worktrees, prWatches, warnings,
+      from: src, to: dst, group: o.group === undefined ? 'auto' : o.group ?? NO_GROUP_ID, worktrees, holds, prWatches, warnings,
     }
     console.log(o.json ? JSON.stringify(plan) : [
       `dry run: would move ${name} (${model ?? 'default model'}, ${cwd})`,
       `  from ${src}`, `  to   ${dst} (group: ${plan.group})`,
       `  transcript: ${plan.bytes} bytes + ${plan.siblingFiles} files`,
       `  worktrees: ${worktrees.length ? `${worktrees.join(', ')} (kept)` : 'none'}`,
+      ...(holds.length ? [`  holds: ${holds.length} active (carried over)`] : []),
       ...warnings,
     ].join('\n'))
     return
@@ -172,6 +176,7 @@ async function move(o: MoveOpts): Promise<void> {
     ...(o.group !== undefined && { group: o.group }),
     ...(o.fromPlatform && { fromPlatform: o.fromPlatform }),
     ...(session.threadId && { formerThreadIds: [session.threadId, ...(thread?.formerThreadIds ?? [])] }),
+    ...(holds.length && { holds }),
     ...(session.worktree && { worktree: session.worktree }),
     ...(session.adoptedWorktrees?.length && { adoptedWorktrees: session.adoptedWorktrees }),
   }, SPAWNING_REQUEST_TIMEOUT_MS)

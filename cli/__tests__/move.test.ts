@@ -191,6 +191,16 @@ describe('hydra move order', () => {
     expect(calls.find(c => c.command === 'import')!.params.formerThreadIds).toEqual(['t1', 'd9'])
   })
 
+  test('carries active holds in --dry-run and forwards them to import', async () => {
+    const hold = { id: 'h-1', dont: 'merge yet', until: 'operator approves', by: 'you' as const, setAt: 100, setBy: 'haze' }
+    json(join(src, 'threads.json'), [{ threadId: 't1', topic: 'the topic', description: 'the description', holds: [hold], sessionHistory: [] }])
+    expect(await run({ dryRun: true })).toBe(0)
+    expect(out.join('\n')).toContain('holds: 1 active (carried over)')
+    out = []
+    expect(await run()).toBe(0)
+    expect(calls.find(c => c.command === 'import')!.params.holds).toEqual([hold])
+  })
+
   test('imports with the worktrees as recorded, waits for the spawn, then stops the source keeping them', async () => {
     record({ adoptedWorktrees: [{ ...tree, path: root }] })
     expect(await run({ group: null })).toBe(0)

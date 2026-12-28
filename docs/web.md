@@ -127,7 +127,7 @@ When no key places a new chat, hydra asks a small model of the chat's own engine
 
 ## Move a chat here
 
-`hydra --daemon web move <name> --from discord` brings an idle Claude session from your Discord hydra into the web app, with its conversation and worktrees, then stops it on Discord. Add `--dry-run` to see the plan first. PR watches are not moved; the command lists them.
+`hydra --daemon web move <name> --from discord` brings an idle Claude session from your Discord hydra into the web app, with its conversation, active holds and worktrees, then stops it on Discord. Add `--dry-run` to see the plan first. PR watches are not moved; the command lists them.
 
 ## Who can reach it
 
