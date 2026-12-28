@@ -98,7 +98,7 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
   if (!facts) return undefined
   const { talks, watcher, startedAt, memory, progress } = facts
   // With the ended sessions' of the thread, so a resumed chat does not lose them.
-  const { links: kept, plan } = threadRegistry.get(thread) ?? {}
+  const { links: kept, plan, formerThreadIds } = threadRegistry.get(thread) ?? {}
   const artifacts = [...kept?.artifacts ?? [], ...facts.artifacts ?? []], contextLinks = [...kept?.contextLinks ?? [], ...facts.contextLinks ?? []]
   // Every link: one left out without a word looks like it does not exist.
   if (startedAt === undefined) return { unread: NO_MAIN_TIME }
@@ -115,7 +115,7 @@ export function panelOf(thread: string): PanelResponse | { unread: string } | un
     ...(plan && { plan: { steps: atRest(plan.steps, !running(thread) || progress?.holder === 'you' || isCompletePhase(progress?.phase)), count: planCount(plan.steps), at: plan.at } }),
     ...(tickets.length && { tickets: tickets.slice(0, TICKETS) }),
     ...(talks.length && { threads: talks }),
-    steps: stepsOf(thread, sessionsOf(thread), resolveEngine, progress?.inFlight ? { at: progress.at, doing: progress.inFlight } : undefined),
+    steps: stepsOf(thread, sessionsOf(thread), resolveEngine, progress?.inFlight ? { at: progress.at, doing: progress.inFlight } : undefined, formerThreadIds),
     ...(progress?.next && { next: { text: progress.next, holder: progress.holder } }),
     ...(memory !== undefined && { memory }),
     links: links.flatMap(link => {

@@ -10,7 +10,7 @@ import { progressField } from '../shared/text.js'
 import { PROGRESS_IGNORED } from '../shared/tool-args.js'
 import type { ChatAuthor, ChatMessage } from '../shared/chat-entry.js'
 import { closingAfter, type ClosingTurn } from '../shared/closing-turn.js'
-import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
+import { activityOf, finished, inChat, stepOf, type ChatIds, type Step } from './claude-activity.js'
 import { isQueuedPrompt, TIMER_WAKEUP_SOURCES } from './claude-transcript.js'
 import { endsTurn } from './conversation-forensics.js'
 import type { SaidProgress, SessionChat } from './engine-adapter.js'
@@ -88,15 +88,15 @@ export function pasted(raw: string, id: string, at: string): ReturnType<typeof r
 export const textOf = (content: unknown): string =>
   typeof content === 'string' ? content : Array.isArray(content) ? content.map((b: Block) => b?.text ?? '').join('') : ''
 
-type Sorting = { out: SessionChat; said: SaidProgress[]; chat: string; work: ReturnType<typeof activityOf> }
+type Sorting = { out: SessionChat; said: SaidProgress[]; chat: ChatIds; work: ReturnType<typeof activityOf> }
 
 /** What one of hydra's own calls that succeeded did to `chat`. `id`: the reply's, when its result names none. True: it was a reply here. */
 export function hydraCall({ out, said, chat, work }: Sorting, tool: string, input: ToolInput, result: string, at: string, id?: string): boolean {
   const doing = progressField(input.progress?.in_flight)
-  if (doing && (tool === 'set_progress' ? work.here() : tool === 'reply' && input.chat_id === chat) && !result.includes(PROGRESS_IGNORED)) said.push({ at: Date.parse(at), doing })
+  if (doing && (tool === 'set_progress' ? work.here() : tool === 'reply' && inChat(chat, input.chat_id)) && !result.includes(PROGRESS_IGNORED)) said.push({ at: Date.parse(at), doing })
   if (tool === 'reply') {
     if (input.chat_id) work.replied(input.chat_id)
-    if (input.chat_id !== chat) return false
+    if (!inChat(chat, input.chat_id)) return false
     work.cut(at)
     // "sent (id: 1)" or "sent 2 parts (ids: 1, 2)": one message, under its first part's id.
     const sent = /\(ids?: ([^,)\s]+)/.exec(result)?.[1] ?? id
@@ -113,7 +113,7 @@ export function hydraCall({ out, said, chat, work }: Sorting, tool: string, inpu
  * delivery or a reply names. A delivery that names none of them (the Home spawn note to main names `home`) is in no chat. Edits and
  * deletes are not sorted: an id names one message. `own`: the log is of a session whose own chat this is, not main's (claude-activity.ts).
  */
-export function chatFrom(lines: readonly string[], chat: string, own = true): SessionChat {
+export function chatFrom(lines: readonly string[], chat: ChatIds, own = true): SessionChat {
   const out: SessionChat = { messages: [], edits: [], deletes: [] }
   const work = activityOf(chat, own)
   const steps = new Map<string, Step>()
@@ -141,7 +141,7 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
     const sent = delivery(line)
     const got = received(line, sent)
     const at = line.timestamp ?? ''
-    if (got?.chat === chat) { work.cut(at); delete out.stopped }
+    if (inChat(chat, got?.chat)) { work.cut(at); delete out.stopped }
     if (line.type === 'user' && textOf(line.message?.content).startsWith('[Request interrupted')) {
       if (work.here()) { delete out.stopped; endTurn(line.uuid ?? at, at, '', { interrupted: true }) }
       work.end(); newTurn(); continue
@@ -152,11 +152,11 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
     const typed = !line.isMeta && !line.isCompactSummary && (line.origin?.kind ?? 'human') === 'human'
     const wrote = prompt && typed && !COMMAND.test(textOf(line.message?.content))
     // Who the turn's words answer matters only as timer or not. A reaction mid-turn does not wake a timer's.
-    if (wrote || (sent && (got?.chat === chat || !work.running()))) timer = false
+    if (wrote || (sent && (inChat(chat, got?.chat) || !work.running()))) timer = false
     else if (!sent && prompt && TIMER_WAKEUP_SOURCES.has(line.wakeupSource ?? '')) timer = true
     else if (!sent && (isQueuedPrompt(line) || line.origin?.kind === 'task-notification')) timer = false
     // The words before are old news once the chat is written to.
-    if (got?.chat === chat || wrote) closing = undefined
+    if (inChat(chat, got?.chat) || wrote) closing = undefined
     // After an API error no turn is running and none ended: what the last one posted is not this one's.
     if (prompt && !work.running()) posted = false
     // A turn still open here failed or was killed: a later turn's end is not its own.
@@ -172,7 +172,7 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
       else if (got?.chat) work.moved(at, got.chat)
     }
     if (got) {
-      if (got.chat === chat) { out.messages.push(got.message); if (got.person) person = unanswered = true }
+      if (inChat(chat, got.chat)) { out.messages.push(got.message); if (got.person) person = unanswered = true }
       continue
     }
     // Only these two types: an api-request-blob line repeats the calls of the turns before it.
@@ -247,8 +247,8 @@ export function wholeLines(path: string): string[] | null {
 }
 
 /** Null when the log is gone: Claude deletes old ones. */
-export function readChat(path: string, chat: string, own = true): SessionChat | null {
-  return cachedLogRead(path, `${own}\0${chat}`, () => {
+export function readChat(path: string, chat: ChatIds, own = true): SessionChat | null {
+  return cachedLogRead(path, `${own}\0${typeof chat === 'string' ? chat : [...chat].join('\0')}`, () => {
     const lines = wholeLines(path)
     return lines && chatFrom(lines, chat, own)
   })
