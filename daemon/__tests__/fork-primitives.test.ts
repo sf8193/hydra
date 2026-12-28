@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { homedir, tmpdir } from 'os'
 import { join } from 'path'
 import { gateway, STATE_DIR, CLAUDE_CONFIG } from '../../infra/config.js'
@@ -927,12 +927,19 @@ describe('spawn_session fork_from and read_only', () => {
       mkdirSync(projectDir, { recursive: true })
       writeFileSync(join(projectDir, `${id}.jsonl`), JSON.stringify({ type: 'user', cwd: dir }) + '\n')
     }
+    // Claude's own trust, as `<config dir>/.claude.json` holds it.
+    const configFile = join(CLAUDE_CONFIG, '.claude.json')
+    let savedConfig: string | undefined
+    const trust = (...folders: string[]) => writeFileSync(configFile, JSON.stringify({ projects: Object.fromEntries(folders.map(f => [f, { hasTrustDialogAccepted: true }])) }))
+    beforeEach(() => { mkdirSync(CLAUDE_CONFIG, { recursive: true }); savedConfig = existsSync(configFile) ? readFileSync(configFile, 'utf8') : undefined; trust() })
+    afterEach(() => { if (savedConfig === undefined) rmSync(configFile, { force: true }); else writeFileSync(configFile, savedConfig) })
     afterEach(() => { for (const id of [...threadRegistry.threads.keys()]) if (id.startsWith('fs-id-')) threadRegistry.threads.delete(id) })
 
     test('two conversations shared one name: each id forks its own, while the name forks the live one', async () => {
       mk('fs-caller', 'fscaller')
       historyOnly('fsshared', OLDER, 'fs-id-shared')
       mk('fs-live', 'fsshared', { claudeSessionId: NEWER, worktree: { repo: '/repo', path: dir, branch: 'wt/x' } })
+      transcriptOnly(NEWER)
       for (const from of [OLDER, NEWER, 'fsshared']) expect((await spawn({ fork_from: from })).isError).toBeFalsy()
       expect(launches.map(l => l.continuation)).toEqual([OLDER, NEWER, NEWER].map(claudeSessionId => ({ kind: 'fork-claude', claudeSessionId })))
       expect(registry.get(launches[0].sessionId)?.originFrom).toBe('fsshared')
@@ -951,12 +958,61 @@ describe('spawn_session fork_from and read_only', () => {
       try {
         mk('fs-caller', 'fscaller')
         transcriptOnly(OLDER)
+        trust(realpathSync.native(dir))
         expect((await spawn({ fork_from: OLDER, read_only: true })).isError).toBeFalsy()
         expect(launches[0]).toMatchObject({ continuation: { kind: 'fork-claude', claudeSessionId: OLDER }, cwd: dir, disallowedTools: ['Edit', 'Write', 'NotebookEdit'] })
         expect(registry.get(launches[0].sessionId)).toMatchObject({ originFrom: 'conversation 11111111', disallowedTools: ['Edit', 'Write', 'NotebookEdit'] })
       } finally {
         if (saved === undefined) delete process.env.HYDRA_MODEL; else process.env.HYDRA_MODEL = saved
       }
+    })
+
+    test.each([['live', {}], ['ended', { deadAt: 1 }]])('an id whose transcript is gone is refused before a thread is made, though a %s record has it', async (_kind, over) => {
+      const threads = threadCounter
+      mk('fs-caller', 'fscaller')
+      mk('fs-lost', 'fslost', { claudeSessionId: OLDER, worktree: { repo: '/repo', path: dir, branch: 'wt/x' }, ...over })
+      expect(await errorOf({ fork_from: OLDER })).toContain('no transcript found for fslost — its conversation is gone')
+      expect([launches.length, threadCounter]).toEqual([0, threads])
+    })
+
+    test('a conversation hydra has no record of is refused, before a thread is made, in a folder Claude does not trust; the folder stays untrusted', async () => {
+      const threads = threadCounter
+      mk('fs-caller', 'fscaller')
+      transcriptOnly(OLDER)
+      const before = readFileSync(configFile, 'utf8')
+      const why = await errorOf({ fork_from: OLDER })
+      expect(why).toContain(dir)
+      expect(why).toContain('Claude does not trust')
+      expect([launches.length, threadCounter, readFileSync(configFile, 'utf8')]).toEqual([0, threads, before])
+    })
+
+    test('a conversation hydra has a record of is forked whether or not Claude trusts its folder', async () => {
+      mk('fs-caller', 'fscaller')
+      historyOnly('fsuntrusted', OLDER, 'fs-id-untrusted')
+      expect((await spawn({ fork_from: OLDER })).isError).toBeFalsy()
+    })
+
+    test('after /clear, a live session\'s new conversation is its own before its record catches up: its name and model', async () => {
+      const fakeEngine = engines.claude as any
+      fakeEngine.conversationNow = (s: { tmuxName: string }) => s.tmuxName === 'fscleared' ? NEWER : undefined
+      try {
+        mk('fs-caller', 'fscaller')
+        mk('fs-cleared', 'fscleared', { claudeSessionId: OLDER, sessionMetadata: { model: 'claude-src-model', cwd: dir } as any })
+        transcriptOnly(NEWER)
+        expect((await spawn({ fork_from: NEWER })).isError).toBeFalsy()
+        expect(launches[0]).toMatchObject({ continuation: { kind: 'fork-claude', claudeSessionId: NEWER }, cwd: dir, model: 'claude-src-model' })
+        expect(registry.get(launches[0].sessionId)?.originFrom).toBe('fscleared')
+        expect(registry.get('fs-cleared')?.claudeSessionId).toBe(OLDER)
+      } finally { delete fakeEngine.conversationNow }
+    })
+
+    test('an id is matched in any case; a name that contains an id is a name', async () => {
+      const ID = 'abcdefab-1111-4111-8111-abcdefabcdef'
+      mk('fs-caller', 'fscaller')
+      historyOnly('fsupper', ID, 'fs-id-upper')
+      expect((await spawn({ fork_from: ID.toUpperCase() })).isError).toBeFalsy()
+      expect(launches[0].continuation).toEqual({ kind: 'fork-claude', claudeSessionId: ID })
+      for (const name of [`x${ID}`, `${ID}x`]) expect(await errorOf({ fork_from: name })).toContain(`no session named "${name}"`)
     })
 
     test('an id nothing has is an error, even when a session is named that', async () => {
@@ -996,6 +1052,7 @@ describe('spawn_session fork_from and read_only', () => {
     test.each(POLICIES)('a %s source, live or ended: its id starts the same session its name does', async (_kind, policy) => {
       mk('fs-caller', 'fscaller')
       mk('fs-lim', 'fslimited', { claudeSessionId: NEWER, policy, worktree: { repo: '/repo', path: dir, branch: 'wt/x' } })
+      transcriptOnly(NEWER)
       historyOnly('fslimhist', OLDER, 'fs-id-lim')
       threadRegistry.threads.get('fs-id-lim')!.sessionHistory[0].policy = policy
       for (const from of ['fslimited', NEWER, 'fslimhist', OLDER]) expect((await spawn({ fork_from: from })).isError).toBeFalsy()

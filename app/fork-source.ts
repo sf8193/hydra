@@ -2,6 +2,9 @@
 
 import { existsSync } from 'fs'
 import { registry, threadRegistry, type Predecessor, type SessionInfo, type ThreadSessionEntry } from '../sessions/registry.js'
+import { CLAUDE_CONFIG } from '../infra/config.js'
+import { claudeTrusts } from '../infra/claude-trust.js'
+import { transcriptPathFor } from '../infra/usage.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { UUID } from '../shared/constants.js'
@@ -28,6 +31,8 @@ function findSession(matches: (s: SessionKeys) => boolean): { record: SessionInf
   return latest && { history: latest }
 }
 
+const goneError = (name: string) => new Error(`fork_from: no transcript found for ${name} — its conversation is gone; spawn fresh with read_thread instead`)
+
 /** A fork source rebuilt from a history entry, whose record is gone. History keeps no cwd: a Claude transcript names it. */
 function forkSourceOfHistory(h: ThreadSessionEntry): Predecessor | undefined {
   const { engine } = h
@@ -35,7 +40,7 @@ function forkSourceOfHistory(h: ThreadSessionEntry): Predecessor | undefined {
   if (!fork) return undefined
   // An engine that cannot fork is refused before this, so its missing cwd never matters.
   const cwd = fork.claudeSessionId ? claudeLaunchCwd(fork.claudeSessionId) : process.env.SPAWN_CWD
-  if (!cwd) throw new Error(`fork_from: no transcript found for ${h.tmuxName} — its conversation is gone; spawn fresh with read_thread instead`)
+  if (!cwd) throw goneError(h.tmuxName)
   return { engine, fork, cwd, ...(h.model ? { model: h.model } : {}) }
 }
 
@@ -55,14 +60,31 @@ function forkSourceOf(found: NonNullable<ReturnType<typeof findSession>>): Prede
 }
 
 /** The exact form of a Claude conversation's sessionId: fork_from reads a value in it as an id, never as a name. */
-const CONVERSATION_ID = new RegExp(`^${UUID}$`)
+const CONVERSATION_ID = new RegExp(`^${UUID}$`, 'i')
+
+/** The live session that is in this conversation now, as a record of it: after a `/clear` the stored id is the old one until the bridge reconnects. */
+function sessionNowIn(id: string): { record: SessionInfo } | undefined {
+  const live = [...registry.values()].find(s => occupancy(s) !== 'dead' && resolveEngine(s.engine).conversationNow?.(s) === id)
+  return live && { record: { ...live, claudeSessionId: id } }
+}
 
 /** The fork source of one Claude conversation: hydra's own record of it, else its transcript, which names the folder but no session or model. */
 function forkSourceOfConversation(id: string): Predecessor {
-  const found = findSession(s => s.claudeSessionId === id)
-  if (found) return forkSourceOf(found)
+  const found = findSession(s => s.claudeSessionId === id) ?? sessionNowIn(id)
+  if (found) {
+    const source = forkSourceOf(found)
+    // A record outlives its transcript, and the launch would resume a file that is not there.
+    if (!transcriptPathFor(id)) throw goneError(source.fork.parentName)
+    return source
+  }
   const cwd = claudeLaunchCwd(id)
-  if (cwd) return { engine: 'claude', fork: { claudeSessionId: id, parentName: `conversation ${id.slice(0, 8)}` }, cwd }
+  if (cwd) {
+    // A launch marks its folder as trusted for good, which lets the folder's own Claude settings and hooks run: a copy must not be what grants that.
+    if (existsSync(cwd) && !claudeTrusts(cwd, CLAUDE_CONFIG)) {
+      throw new Error(`fork_from: hydra has no record of conversation ${id}, and Claude does not trust the folder it ran in, ${cwd} — a fork would trust it for good. If it should be trusted, the operator runs claude there once and accepts the trust question`)
+    }
+    return { engine: 'claude', fork: { claudeSessionId: id, parentName: `conversation ${id.slice(0, 8)}` }, cwd }
+  }
   const other = findSession(s => s.sessionId === id || s.codexThreadId === id)
   if (other) {
     const { engine, tmuxName } = 'record' in other ? other.record : other.history
@@ -88,7 +110,7 @@ export function resolveForkSource(from: string, callerSessionId: string | undefi
     if (!source) throw new Error(`fork_from="predecessor": ${caller?.tmuxName ?? 'this session'} has no predecessor — only a session that took over by handoff has one`)
     refuseUnforkable(source.engine, source.fork.parentName)
   } else if (CONVERSATION_ID.test(from)) {
-    source = forkSourceOfConversation(from)
+    source = forkSourceOfConversation(from.toLowerCase())
   } else {
     const found = findSession(s => s.tmuxName === from)
     if (!found) throw new Error(`fork_from: no session named "${from}" — call list_sessions for live names`)
