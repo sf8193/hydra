@@ -100,7 +100,7 @@ export function checkUiScreenshots(files: readonly string[], body: string): Chec
   return {
     ok: false,
     uiFiles,
-    message: `UI screenshot check failed: PR changes web UI file(s) with no hosted screenshot in the PR body.\n${list}\n\nEmbed dark and light phone (390×844) and desktop (1440×900) PNGs in the PR description (drag-and-drop on GitHub or an orphan pr-assets/<slug> branch).`,
+    message: `UI screenshot check failed: PR changes web UI file(s) with no hosted screenshot in the PR body.\n${list}\n\nGenerate dark and light phone (390×844) and desktop (1440×900) PNGs with \`bun scripts/capture-ui.ts /tmp/shots [routes...]\` and embed them in the PR description (drag-and-drop on GitHub or an orphan pr-assets/<slug> branch).`,
   }
 }
 
