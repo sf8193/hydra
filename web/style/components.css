@@ -10,7 +10,7 @@ a{color:var(--link)}a:hover{color:var(--text)}
 .app input{font:inherit;font-size:16px;color:inherit;border:1px solid var(--border-control);border-radius:var(--radius);height:46px;padding:0 14px;width:100%;background:var(--surface-raised)}
 .app input::placeholder{color:var(--text-muted)}
 .mute{color:var(--text-muted)}.sm{font-size:calc(var(--text-size)*.867)}.mono{font-family:var(--font-mono)}
-.app .btn{flex:none;height:44px;padding:0 18px;border-radius:var(--radius);border:1px solid color-mix(in oklab,var(--border-control) 70%,var(--surface-page));background:var(--surface-raised);font-weight:calc((var(--weight-regular) + var(--weight-strong))/2);white-space:nowrap;text-align:center}
+.app .btn{display:inline-flex;align-items:center;justify-content:center;flex:none;height:44px;padding:0 18px;border-radius:var(--radius);border:1px solid color-mix(in oklab,var(--border-control) 70%,var(--surface-page));background:var(--surface-raised);font-weight:calc((var(--weight-regular) + var(--weight-strong))/2);white-space:nowrap;text-align:center}
 .app .btn:hover{border-color:var(--text)}
 .app .btn.pri{background:var(--action);border-color:var(--action);color:var(--action-text)}.app .btn.pri:hover{background:color-mix(in oklab,var(--action) 82%,var(--action-text));border-color:color-mix(in oklab,var(--action) 82%,var(--action-text))}
 .side{background:var(--surface-frame);color:var(--frame-text)}

@@ -32,6 +32,6 @@
 .pvc i{display:inline-block;width:5ch;margin-right:12px;text-align:right;font-style:normal;color:var(--text-muted);user-select:none;-webkit-user-select:none}
 .pvh>.btn:not(:first-child){flex:none;margin-left:6px}
 .app .filelink{display:inline;padding:0;border:0;background:none;cursor:pointer;font:inherit}.filelink code{color:var(--link);text-decoration:underline;text-underline-offset:2px}
-.app .pvh a.btn{display:inline-flex;align-items:center;text-decoration:none}
+.app .pvh a.btn{text-decoration:none}
 /* Code's colours, in a cited file and an attached one (highlight.tsx). */
 .sx-k{color:var(--syntax-keyword)}.sx-s{color:var(--syntax-string)}.sx-c{color:var(--syntax-comment)}.sx-n{color:var(--syntax-number)}.sx-t{color:var(--syntax-type)}

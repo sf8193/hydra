@@ -101,10 +101,10 @@ function Identity({ shown, hydra, identity }: { shown: ReturnType<typeof useSett
     if (file) try { await change({ icon: await squareIcon(file) }) } catch (e) { setFailed((e as Error).message) }
   }
   return <section><h2>Name and icon{!hydra.home && `, on ${hydra.name}`}</h2>
-    <div class="line2">
-      {hydra.home && <img src={versioned('/icon.png', iconVersion)} alt="" width="48" height="48" />}
+    <div class="line2 name-row">
+      {hydra.home && <img class="app-icon" src={versioned('/icon.png', iconVersion)} alt="" width="48" height="48" />}
       <input aria-label="Name" value={typed} onInput={e => { const cut = [...e.currentTarget.value].slice(0, NAME_MAX).join(''); e.currentTarget.value = cut; setTyped(cut); clear() }} />
-      <button class="btn pri" disabled={!typed.trim() || typed.trim() === name} onClick={() => void change({ name: typed.trim() })}>Save name</button>
+      <button class="btn pri" disabled={!typed.trim() || typed.trim() === name} onClick={() => void change({ name: typed.trim() })}>Save</button>
     </div>
     <div class="line2">
       <label class="btn pick">Choose icon<input type="file" accept="image/*" onChange={e => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void pick(file) }} /></label>

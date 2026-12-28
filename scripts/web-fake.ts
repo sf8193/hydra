@@ -17,6 +17,16 @@ import { apply, differs, type Reader } from '../shared/web-reader.js'
 /** What makes one of several: the others its page shows, the pages it answers, that it lets no device in, or the key it signs alerts with. */
 type Among = { hydras?: Record<string, string>; pages?: () => string[]; refuses?: boolean; alertKey?: string }
 
+/** Routes served by the fake server and the DOM selector proving each screen has loaded. */
+export const UI_SCREENS = [
+  { name: 'home', hash: '#/home', ready: `!!document.querySelector('.item')` },
+  { name: 'chat', hash: '#/s/web-otter', ready: `document.querySelectorAll('.msgs .m').length > 10` },
+  { name: 'turn', hash: '#/turn', ready: `!!document.querySelector('.turn .rest')` },
+  { name: 'fleet', hash: '#/fleet', ready: `document.querySelectorAll('.lim').length > 0` },
+  { name: 'decisions', hash: '#/decisions', ready: `document.querySelectorAll('.call').length > 0` },
+  { name: 'settings', hash: '#/settings', ready: `!!document.querySelector('.settings .name-row')` },
+] as const
+
 /** A fresh fake hydra on `port` (0: any free one). */
 export async function startFake(port: number, { hydras = {}, pages = () => [], refuses, alertKey }: Among = {}) {
   const session = (name: string, emoji: string, description: string, state: HomeStatus, extra: Partial<BoardSession> = {}): BoardSession => ({
