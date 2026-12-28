@@ -87,7 +87,7 @@ export const ALLOWED_SLEEPS: Readonly<Record<string, number>> = {
 export const ALLOWED_SPAWNS: Readonly<Record<string, number>> = {
   'daemon/__tests__/web-cited.test.ts': 5,
   'config/__tests__/server-sandbox.test.ts': 25,
-  'daemon/__tests__/agy-engine.test.ts': 14,
+  'daemon/__tests__/agy-engine.test.ts': 9,
   'cli/__tests__/init.test.ts': 13,
   'cli/__tests__/jobs.test.ts': 10,
   'daemon/__tests__/write-confinement-keychain.live.test.ts': 9,
