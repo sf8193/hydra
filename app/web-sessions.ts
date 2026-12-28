@@ -18,13 +18,10 @@ import { parentSessionOf, registry, threadRegistry, type SessionInfo } from '../
 import { routeThreadId } from '../sessions/thread-route.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardSession, HomeBoard } from '../shared/home-board.js'
-import { effectiveGroups, resolveRootGroup } from '../shared/session-group.js'
-import { appOfEntry, namesConversation, parseConversation } from '../shared/slack-conversation.js'
-import { slackConfigured, type HydraConfig } from '../config/types.js'
+import { effectiveGroups } from '../shared/session-group.js'
+import type { HydraConfig } from '../config/types.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
-import { actsFor } from '../sessions/specialists.js'
-import { getConversationTable } from '../connectors/slack/runtime.js'
-import { currentId } from '../routing/route.js'
+import { boundTable, sessionGroup, type Bound } from './chat-group.js'
 import { backoffRefusal } from './recovery.js'
 import { whoseThread } from './specialist-thread.js'
 import type { ChatRecord } from './web-chat.js'
@@ -180,38 +177,13 @@ export function taskOf(thread: string): ChatMessage | undefined {
   return { id: taskId(first.sessionId), at: new Date(first.startedAt).toISOString(), from, text: meta!.topic, files: [] }
 }
 
-type Bound = readonly { app?: string; specialist?: string }[]
-
-/** The Slack app of the conversation a session was born in. A stored id that no longer reads names none. */
-function appOfConversation(id: string | undefined): string | undefined {
-  if (id === undefined || !namesConversation(id)) return undefined
-  try { return appOfEntry(parseConversation(id)) } catch { return undefined }
-}
-
-/** The Slack apps a chat is bound to: its own conversation's, its specialist's, and those of the conversations bound to either. */
-function boundApps(info: SessionInfo | undefined, thread: string | undefined, specialist: string | undefined, cfg: HydraConfig, table: Bound): string[] {
-  const declared = specialist === undefined ? undefined : cfg.specialists[specialist]
-  const mine = table.filter(e => e.specialist !== undefined && (e.specialist === thread || currentId(cfg, e.specialist) === specialist))
-  return [...new Set([appOfConversation(info?.conversation?.id), ...(declared?.pinnedTo ?? []), declared?.speaksAs, ...mine.map(appOfEntry)].filter((a): a is string => !!a))]
-}
-
 /** The board with its groups, each root session in one or none. The web page's alone: Slack's Home would be published again for it. */
-export function withGroups(board: HomeBoard, cfg: HydraConfig = currentHydraConfig(), slackTable: () => Bound = () => getConversationTable().list()): HomeBoard {
+export function withGroups(board: HomeBoard, cfg: HydraConfig = currentHydraConfig(), slackTable?: () => Bound): HomeBoard {
   const groups = effectiveGroups(cfg.groups, cfg.slackApps)
   if (!groups.length) return board
-  const table = slackConfigured(cfg) ? slackTable() : []
+  const table = boundTable(cfg, slackTable)
   const sessions = board.sessions.map(s => {
-    const info = registry.get(s.sessionId)
-    const thread = info && (routeThreadId(info) ?? info.threadId)
-    const meta = thread ? threadRegistry.get(thread) : undefined
-    const specialist = actsFor(info, cfg)
-    const group = resolveRootGroup({
-      manualGroup: meta?.group,
-      inferredGroup: meta?.inferredGroup,
-      specialist,
-      slackApps: boundApps(info, thread, specialist, cfg, table),
-      paths: [info?.worktree?.repo, ...(info?.adoptedWorktrees ?? []).map(w => w.repo), info?.sessionMetadata?.cwd],
-    }, cfg.groups, cfg.slackApps)
+    const group = sessionGroup(s.sessionId, cfg, table)
     return group ? { ...s, group } : s
   })
   return { ...board, groups, sessions }

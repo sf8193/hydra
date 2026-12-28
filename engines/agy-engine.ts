@@ -6,7 +6,7 @@
 // delivery, observation and recovery differ. Observation is agy's own files (agy-session.ts); a resume continues the conversation its record names.
 
 import { engineCommand } from './engine-program.js'
-import { existsSync, mkdirSync, rmSync, statSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'fs'
 import { join } from 'path'
 import type { SessionInfo } from '../sessions/registry.js'
 import type {
@@ -23,7 +23,7 @@ import { drawsChats, FRESH_START_MS, SOCK_PATH, PLATFORM, SPAWN_LOGS_DIR, STATE_
 import { removeTokenFiles, removeSpawnPrompt, shq, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
 import { tmuxWindowActivity } from '../infra/tmux.js'
 import { currentHydraConfig, decisionsEnabled, hydraConfigLoadedOk } from '../infra/hydra-config.js'
-import { AGY_API_KEY_NAME, claudeConfigDir, contextWindowOf, formatNotification } from '../shared/constants.js'
+import { AGY_API_KEY_NAME, AGY_MODEL_ALIASES, claudeConfigDir, contextWindowOf, formatNotification } from '../shared/constants.js'
 import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform } from '../shared/session-instructions.js'
 import { withRaisedFdLimit } from '../shared/spawn-env.js'
 import { AGY_CONFIG, copyClaudeMcpServers, hooksConfigIn, linkClaudeCustomizations, mcpConfigIn, registerHydraHooks, registerHydraTools } from './agy-config.js'
@@ -36,6 +36,12 @@ import { nowMs } from '../shared/clock.js'
 /** A Gemini API key, if the operator keeps one: agy then runs in its API-key mode, else on its own login. Only this file's path is on a command line. */
 export const AGY_API_KEY_FILE = join(STATE_DIR, AGY_API_KEY_NAME)
 const usesApiKey = () => existsSync(AGY_API_KEY_FILE)
+/** Whether a launch runs on the key. The key reaches the launch's environment, which agy's own commands can print: it must not also be readable by other users. */
+function agyApiKeyMode(): boolean {
+  if (!usesApiKey()) return false
+  if (statSync(AGY_API_KEY_FILE).mode & 0o077) throw new Error(`${AGY_API_KEY_FILE} is readable by other users: chmod 600 it`)
+  return true
+}
 // A session still in FRESH_START_MS may be on agy's boot, login or folder-trust screen: its first hook event (turn().live is null until then) says agy takes input.
 const READY_WAIT_MS = 60_000
 
@@ -46,6 +52,16 @@ const modelFlags = (model: string, apiKeyMode: boolean): string[] =>
 /** The `--settings` JSON for one launch (never saved by agy): the folder is trusted, so agy does not stop to ask, and a key file means API-key mode. */
 export function agySettings(cwd: string, apiKeyMode: boolean): string {
   return JSON.stringify({ trustedWorkspaces: [cwd], ...(apiKeyMode ? { modelProvider: 'gemini' } : {}) })
+}
+
+/** What one short classify run adds to agy's command line and environment (group-classify.ts). --no-server: a timeout's kill reaches the turn. */
+export function agyClassifyRun(dir: string, prompt: string): { args: string[]; env: Record<string, string> } {
+  const apiKeyMode = agyApiKeyMode()
+  return {
+    // Plan mode, with no permissions skipped, is what holds it: agy has no flag to drop its global MCP servers or hooks.
+    args: ['--model', AGY_MODEL_ALIASES.flash!, '--settings', agySettings(dir, apiKeyMode), '--mode', 'plan', '--no-server', '--disable-slash-commands', '--output-format', 'text', '-p', prompt],
+    env: { AGY_CLI_DISABLE_AUTO_UPDATE: '1', ...(apiKeyMode ? { GEMINI_API_KEY: readFileSync(AGY_API_KEY_FILE, 'utf8').trim() } : {}) },
+  }
 }
 
 export class AgyEngine implements EngineAdapter {
@@ -110,9 +126,7 @@ export class AgyEngine implements EngineAdapter {
     }
     mkdirSync(agyStateDir(), { recursive: true, mode: 0o700 })
     rmSync(agyStateFile(sessionId), { force: true })   // a relaunch of this session id starts with no word from agy
-    const apiKeyMode = usesApiKey()
-    // The key reaches the pane's environment, which agy's own commands can print: it must not also be readable by other users.
-    if (apiKeyMode && statSync(AGY_API_KEY_FILE).mode & 0o077) throw new Error(`${AGY_API_KEY_FILE} is readable by other users: chmod 600 it`)
+    const apiKeyMode = agyApiKeyMode()
     const stderrLog = join(SPAWN_LOGS_DIR, `stderr-${tmuxName}-${sessionId}.log`)
     const agy = engineCommand('agy')!
     // The reply rules go first in the first prompt: agy has no instructions channel of its own. The prompt is handed to the pane by file (launch-files.ts).
