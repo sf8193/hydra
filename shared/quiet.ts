@@ -1,6 +1,10 @@
 // What Later, Mute, Unmute and Done leave put off and muted: hydra stores it, and the page shows it before hydra answers. Pure.
 
+import { ATTENTION_NEED, type BoardNeed } from './home-board.js'
 import type { Quiet, QuietRequest } from './web-api.js'
+
+/** Whether Done clears this line: a plain reminder or hydra's bare call, never an item, a card or another state. */
+export const doneClears = (n: BoardNeed): boolean => !n.key && (!n.state || n.label === ATTENTION_NEED.label) && !n.decision && !n.cards?.length
 
 export function quietAfter(quiet: Quiet, change: QuietRequest, now: number): Quiet {
   if (change.kind === 'done') {

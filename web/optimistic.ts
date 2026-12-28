@@ -1,13 +1,13 @@
 // The board as it will read once hydra has taken changes still on their way (POST /api/quiet). Pure.
 
-import { ATTENTION_NEED, type BoardSession } from '../shared/home-board.js'
-import { quietAfter } from '../shared/quiet.js'
+import type { BoardSession } from '../shared/home-board.js'
+import { doneClears, quietAfter } from '../shared/quiet.js'
 import type { BoardResponse, QuietRequest } from '../shared/web-api.js'
 
-/** Done, as app/web-quiet.ts leaves the board: the chat's plain reminders and hydra's bare call go; items, cards and other states stay. */
+/** Done, as app/web-quiet.ts leaves the board. */
 function done(res: BoardResponse, thread: string): BoardResponse {
   const inThread = (id: string) => res.threads[id] === thread
-  const needs = res.board.onYou?.needs.filter(n => !(n.session && inThread(n.session.sessionId) && !n.key && (!n.state || n.label === ATTENTION_NEED.label) && !n.decision && !n.cards?.length))
+  const needs = res.board.onYou?.needs.filter(n => !(n.session && inThread(n.session.sessionId) && doneClears(n)))
   const held = new Set(needs?.flatMap(n => [n, ...(n.folded ?? [])]).map(n => n.session?.sessionId))
   // With no line listed, a row still reads its own turn and status (tree.ts linesOf).
   const clear = (s: BoardSession): BoardSession => {

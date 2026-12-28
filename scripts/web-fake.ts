@@ -77,8 +77,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   let failNext = false, loseNext = false, tooLong = false, downUntil = 0, boardDelayMs = 0, panelDelayMs = 0
   /** The key of every send that arrived, in order. */
   const keys: string[] = []
-  /** Questions added by hand: POST /_fake/ask?id=&text=&since=. `said`: what its session says as it asks, with `files`. `card`: with a card to answer it. */
-  const asked: { session: { sessionId: string; name: string; url: string }; text: string; since: number; decision?: string; act?: Act; moveUrl?: string; direct?: { url: string; label: string } }[] = []
+  /** Questions added by hand: POST /_fake/ask?id=&text=&since=. `key`: an overview's item, `builder`: who it names. `said`: what its session says as it asks, with `files`. `card`: with a card to answer it. */
+  const asked: { session: { sessionId: string; name: string; url: string }; text: string; since: number; state?: true; key?: string; chip?: { name: string }; decision?: string; act?: Act; moveUrl?: string; direct?: { url: string; label: string } }[] = []
   /** Every screen and summary asked for, by path. */
   const reads: string[] = []
   /** What the running session shows and uses, by thread; `hold` leaves the next screen ask unanswered until /_fake/let. */
@@ -154,7 +154,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       }
       if (route === 'POST /_fake/maindown') {
         threads.set('main', 'web-main')
-        asked.push({ session: { sessionId: 'main', name: 'main', url: '' }, text: "main isn't running. Messages wait until it's back.", since: 1 })
+        asked.push({ session: { sessionId: 'main', name: 'main', url: '' }, text: "main isn't running. Messages wait until it's back.", state: true, since: 1 })
         emit({ type: 'board' })
         return Response.json({})
       }
@@ -191,8 +191,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         // `files`: names its message carries, comma between; the request's body is what the ones that are no picture hold.
         if (m) { m.files = url.searchParams.get('files')?.split(',') ?? []; made.set(m.id, await req.text()); say(`web-${id}`, m); (askedIn[id] ??= {})[text.toLowerCase()] = m.id }
         if (decision) (cards[`web-${id}`] ??= []).push({ id: decision, question: text, options: [{ choice: 'a', label: 'Today', pick: true }, { choice: 'b', label: 'Monday' }] })
-        const [verb, via] = url.searchParams.get('act')?.split('/') ?? [], moveUrl = url.searchParams.get('move'), direct = url.searchParams.get('direct')
-        asked.push({ session: { sessionId: id, name: id, url: '' }, text, ...(verb && { act: { verb, via } as Act }), ...(moveUrl && { moveUrl }), ...(direct && { direct: { url: direct, label: 'PR' } }), since: Number(url.searchParams.get('since') ?? (m ? Date.parse(m.at) : 10)), ...(decision && { decision }) })
+        const [verb, via] = url.searchParams.get('act')?.split('/') ?? [], moveUrl = url.searchParams.get('move'), direct = url.searchParams.get('direct'), key = url.searchParams.get('key'), builder = url.searchParams.get('builder')
+        asked.push({ session: { sessionId: id, name: id, url: '' }, text, ...(verb && { act: { verb, via } as Act }), ...(moveUrl && { moveUrl }), ...(direct && { direct: { url: direct, label: 'PR' } }), ...(key && { key }), ...(builder && { chip: { name: builder } }), since: Number(url.searchParams.get('since') ?? (m ? Date.parse(m.at) : 10)), ...(decision && { decision }) })
         emit({ type: 'board' })
         return Response.json({})
       }

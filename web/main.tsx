@@ -169,13 +169,20 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
     <Merges thread={to} board={data} outbox={outbox.all} tap={tapIn(to)} />
     {!inTurn && later(to)}
   </>
+  /** Done for a chat's plain reminders: absent where it would clear nothing, and while the page may be behind. */
+  const doneIn = (thread: string) => !lost && live.fresh && board?.canDoneIn(thread) ? () => live.hush({ kind: 'done', thread }) : undefined
+  /** The same under what waits, but not under a guest's. */
+  const doneFor = (w: Waiting) => { const to = threadOf(w.id); return to && board!.owns(w.id) ? doneIn(to) : undefined }
   /** `early`: too soon after they came for a press to be meant for them. The box takes words at any time. `closed`: its chat, once nothing waits there. */
   const controls = (w: Waiting, early = false, closed?: string) => {
     const to = closed ?? threadOf(w.id), fix = closed ? undefined : restart(w), ours = !!closed || board!.owns(w.id)
+    // The question screen has its own, and the chat's is in its reminder.
+    const done = inTurn ? undefined : doneFor(w)
     return <>
       <div class="picks" inert={early}>
         {fix && <Restart fix={fix} />}
         {to && ours && !closed && cardsOf(to, w.asks, inTurn)}
+        {done && <button class="btn done" onClick={done}>Done</button>}
       </div>
       {to && ours && <>
         {!inTurn && <Held thread={to} outbox={outbox.all} undo={outbox.dismiss} />}
@@ -217,9 +224,9 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       <p class="lost" role="status">{asOf ? `${lost ? 'Offline, as' : 'As'} of ${new Date(asOf).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : lost ? 'Connection lost. Reconnecting…' : ''}</p>
       {live.failed && !lost && <p class="lost" role="alert">Couldn't read the sessions, so this may be out of date. <button class="btn" onClick={loadBoard}>Try again</button></p>}
       {inTurn ? <Turn place={place} queue={data && owed} stale={live.failed} unsent={unsent} home={() => go('/home')} leave={() => go(before.current)} open={chatFor}
-        live={live} outbox={outbox} nameOf={nameOf} draftOf={id => draftOf(id).draft} controls={controls} later={w => { const to = threadOf(w.id); return to && board!.owns(w.id) ? later(to) : null }} />
+        live={live} outbox={outbox} nameOf={nameOf} draftOf={id => draftOf(id).draft} controls={controls} later={w => { const to = threadOf(w.id); return to && board!.owns(w.id) ? later(to) : null }} done={doneFor} />
       : thread ? <Session place={place} thread={thread} reader={reader} live={live} outbox={outbox} send={(text, about) => send(thread, text, about)} panel={panel} sessions={drawer} known={found.current[thread]}
-        restart={restart} hush={live.hush} star={star(thread)} cards={asks => cardsOf(thread, asks, true)} {...draftOf(thread)} open={openRow} questions={toTurn} />
+        restart={restart} hush={live.hush} done={doneIn(thread)} star={star(thread)} cards={asks => cardsOf(thread, asks, true)} {...draftOf(thread)} open={openRow} questions={toTurn} />
       : tab === 'settings' ? <Settings alerts={alerts.phone} on={!!alerts.subscribed} working={all.filter(r => r.mark === 'working').length} asked={restartAsked} setAsked={setRestartAsked} />
       : tab === 'fleet' ? <Fleet />
       : tab === 'decisions' ? <Decisions changed={owed.flatMap(w => w.asks).join('\n')} open={c => { found.current[c.thread] ??= { name: c.session, description: c.session }; openThread(c.thread) }} />
