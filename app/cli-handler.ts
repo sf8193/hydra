@@ -31,6 +31,7 @@ import { spawnSpecialist, specialistStatus, SpecialistError } from './specialist
 import { actsFor, boundAs, declaredInToml, getSpecialist, listSpecialists, specialistForThread, removeSpecialist, setSpecialist, setSpecialistThread, withTargetLock, type Specialist } from '../sessions/specialists.js'
 import { getConversationTable, slackConversationHealth, formatConversations, conversationRows, operatorBind, operatorUnbind, placeAliases, ownConversationRefusal } from '../connectors/slack/runtime.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
+import { effectiveGroups } from '../shared/session-group.js'
 import { CLAUDE_CONFIG, gateway } from '../infra/config.js'
 import { routeFor } from '../routing/route-request.js'
 import { disown, type Disowner } from './disown.js'
@@ -280,7 +281,7 @@ async function handleKill(req: CLIRequestFor<'kill'>): Promise<CLIResponse> {
     if (refusal) return respond(req, false, refusal)
   }
   // A session's destroy then waits on the thread's open decisions, unless it drops them; its plain kill leaves them open, and only a shell with no session identity (main's has one) never waits.
-  const kill = await killWithDecisions(info, destroy === true && waitsOnDecisions(caller), dropDecisions === true, () => destroy === true ? killThenDestroy(info, reason, by) : killSession(info, reason, { ended: 'killed', ...(keepWorktree === true && { skipWorktreeDestroy: true, keepScratch: true, keepMade: true }) }).then(() => undefined))
+  const kill = await killWithDecisions(info, destroy === true && waitsOnDecisions(caller), dropDecisions === true, () => destroy === true ? killThenDestroy(info, reason, by) : killSession(info, reason, { ended: 'killed', ...(keepWorktree === true && { skipWorktreeDestroy: true }) }).then(() => undefined))
   if ('refusal' in kill) return respond(req, false, kill.refusal)
   const res = kill.result
 
@@ -341,9 +342,10 @@ function handleHealth(req: CLIRequestFor<'health'>): CLIResponse {
   const runs = runsInProgress()
   const permissionGaps = gateway.permissionGaps?.() ?? []
   const defaultModelIssues = defaultModelProblems()
+  const cfg = currentHydraConfig()
   return respond(req, true, {
-    // What `hydra move` reads: where this daemon's transcripts live, and that its `kill` can keep a worktree.
-    claudeConfigDir: CLAUDE_CONFIG, keepWorktree: true,
+    // What `hydra move` reads: where this daemon's transcripts live, that its `kill` can keep a worktree, and which groups `--group` may name.
+    claudeConfigDir: CLAUDE_CONFIG, keepWorktree: true, groups: effectiveGroups(cfg.groups, cfg.slackApps).map(g => g.id),
     sessions: { total: sessions.length, connected, disconnected },
     tmux: tmuxServerState(),
     // Keys still guarding a spawn or a delivery.

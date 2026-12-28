@@ -58,7 +58,8 @@ export type CLIImportParams = {
   /** A group id, null for none; absent: guessed. */
   group?: string | null
   fromPlatform?: string
-  fromThreadId?: string
+  /** The chat ids it has had, the one it is moving from first. */
+  formerThreadIds?: string[]
   worktree?: SessionWorktree
   adoptedWorktrees?: AdoptedWorktree[]
   /** Legacy self-reported caller id; preserved so cliCaller fails closed as unverified. */
@@ -349,7 +350,7 @@ const COMMAND_SPECS: CommandSpecs = {
     model: 'string',
     group: 'unknown',
     fromPlatform: 'string',
-    fromThreadId: 'string',
+    formerThreadIds: 'unknown',
     worktree: 'unknown',
     adoptedWorktrees: 'unknown',
     callerSessionId: 'unknown',
@@ -427,8 +428,9 @@ const COMMAND_SPECS: CommandSpecs = {
 const isWorktree = (v: unknown): boolean => isRecord(v) && [v.repo, v.path, v.branch].every(f => typeof f === 'string' && f !== '')
 
 /** `import`'s params that are neither strings nor booleans. */
-function importShapeError({ group, worktree, adoptedWorktrees }: Record<string, unknown>): string | undefined {
+function importShapeError({ group, formerThreadIds, worktree, adoptedWorktrees }: Record<string, unknown>): string | undefined {
   if (group !== undefined && group !== null && typeof group !== 'string') return 'invalid param "group": expected string or null'
+  if (formerThreadIds !== undefined && !(Array.isArray(formerThreadIds) && formerThreadIds.every(id => typeof id === 'string'))) return 'invalid param "formerThreadIds": expected a list of strings'
   if (worktree !== undefined && !isWorktree(worktree)) return 'invalid param "worktree": expected { repo, path, branch }'
   if (adoptedWorktrees !== undefined && !(Array.isArray(adoptedWorktrees) && adoptedWorktrees.every(w => isWorktree(w) && Number.isFinite((w as Record<string, unknown>).birthtimeMs)))) return 'invalid param "adoptedWorktrees": expected a list of { repo, path, branch, birthtimeMs }'
   return undefined

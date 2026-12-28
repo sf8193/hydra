@@ -229,13 +229,13 @@ describe('parseCLIRequest: hydra move', () => {
 
   // A param missing from the spec is silently dropped on the wire.
   test('keeps every import param, and kill\'s keepWorktree', () => {
-    const params = { idempotencyKey: 'k', claudeSessionId: 'c', cwd: '/w', name: 'n', description: 'd', topic: 't', model: 'opus', group: null, fromPlatform: 'discord', fromThreadId: '9', worktree, adoptedWorktrees: [{ ...worktree, birthtimeMs: 1 }], callerSessionId: 's' }
+    const params = { idempotencyKey: 'k', claudeSessionId: 'c', cwd: '/w', name: 'n', description: 'd', topic: 't', model: 'opus', group: null, fromPlatform: 'discord', formerThreadIds: ['9'], worktree, adoptedWorktrees: [{ ...worktree, birthtimeMs: 1 }], callerSessionId: 's' }
     expect(parse('import', params)).toMatchObject({ ok: true, request: { params } })
     expect(parse('kill', { name: 'a', keepWorktree: true })).toMatchObject({ ok: true, request: { params: { name: 'a', keepWorktree: true } } })
   })
 
   test('refuses a group or worktree of the wrong shape', () => {
-    for (const bad of [{ group: 1 }, { worktree: { repo: '/r', path: '/w' } }, { adoptedWorktrees: worktree }, { adoptedWorktrees: [null] }, { adoptedWorktrees: [worktree] }]) {
+    for (const bad of [{ group: 1 }, { formerThreadIds: '9' }, { formerThreadIds: [9] }, { worktree: { repo: '/r', path: '/w' } }, { adoptedWorktrees: worktree }, { adoptedWorktrees: [null] }, { adoptedWorktrees: [worktree] }]) {
       expect(parse('import', bad), JSON.stringify(bad)).toMatchObject({ ok: false })
     }
   })

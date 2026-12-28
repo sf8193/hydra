@@ -49,7 +49,7 @@ function fakeDeps(connects = true, name?: string) {
     doSpawnSession: async (topic, _c, _m, opts) => {
       calls.spawn.push(opts!)
       const sessionId = `sess-imp-${++seq}`, threadId = `th-imp-${seq}`, tmuxName = name ?? opts!.reuseName ?? 'picked'
-      registry.set(sessionId, { sessionId, threadId, tmuxName, topic, createdAt: 1, lastActive: 1, listening: false, claudeSessionId: opts!.resumeFrom, adapter: engines.claude } as SessionInfo)
+      registry.set(sessionId, { sessionId, threadId, tmuxName, topic, createdAt: 1, lastActive: 1, listening: false, claudeSessionId: opts!.resumeFrom, adapter: engines.claude, ...(opts!.reuseWorktree && { worktree: opts!.reuseWorktree }) } as SessionInfo)
       threadRegistry.threads.set(threadId, { threadId, topic, respawnCount: 0, createdAt: 1, lastActive: 1, totalMessages: 0, sessionHistory: [] })
       restore.push(() => { registry.delete(sessionId); threadRegistry.threads.delete(threadId) })
       tmux.alive(tmuxName)
@@ -90,12 +90,12 @@ describe('import', () => {
     const worktree = { repo: cwd, path: join(cwd, 'wt'), branch: 'wt/x' }
     mkdirSync(worktree.path)
     const made = { ...worktree, birthtimeMs: 1000 }
-    const res = await handleImport(request({ name: 'ember', description: 'D', topic: 'T', group: 'ops', fromPlatform: 'discord', fromThreadId: ' 900 ', worktree, adoptedWorktrees: [made] }), deps)
+    const res = await handleImport(request({ name: 'ember', description: 'D', topic: 'T', group: 'ops', fromPlatform: 'discord', formerThreadIds: [' 900 ', '800', '900'], worktree, adoptedWorktrees: [made] }), deps)
     const data = res.data as { sessionId: string; threadId: string; name: string }
     expect(data).toMatchObject({ name: 'ember' })
     expect(calls.spawn[0]).toMatchObject({ resumeFrom: UUID, launchCwd: cwd, engine: 'claude', reuseName: 'ember', reuseWorktree: worktree, carryOver: { description: 'D', adoptedWorktrees: [made] } })
     expect(registry.get(data.sessionId)!.worktree).toEqual(worktree)
-    expect(threadRegistry.get(data.threadId)).toMatchObject({ description: 'D', topic: 'T', formerThreadIds: ['900'] })
+    expect(threadRegistry.get(data.threadId)).toMatchObject({ description: 'D', topic: 'T', formerThreadIds: ['900', '800'] })
     expect(calls.groups).toEqual([[data.threadId, 'ops']])
     expect(calls.guesses).toEqual([])
     expect(sends).toHaveLength(1)
@@ -106,11 +106,22 @@ describe('import', () => {
 
   test('no group asked for is guessed; no former chat id is never stored as an empty one', async () => {
     const { deps, calls } = fakeDeps()
-    const res = await handleImport(request({ fromThreadId: '  ' }), deps)
+    const res = await handleImport(request({ formerThreadIds: ['  '] }), deps)
     const { threadId } = res.data as { threadId: string }
     expect(calls.guesses).toEqual([threadId])
     expect(calls.groups).toEqual([])
     expect(threadRegistry.get(threadId)!.formerThreadIds).toBeUndefined()
+  })
+
+  test('a group gone from hydra.toml while the session started rolls the import back', async () => {
+    const { deps, calls } = fakeDeps()
+    deps.setChatGroup = () => ({ status: 400, error: 'no group ops' })
+    const res = await handleImport(request({ group: 'ops' }), deps)
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('no group ops; rolled back')
+    expect(calls.kill).toHaveLength(1)
+    // A session that is rolled back was never told to act in the new chat.
+    expect(sends).toEqual([])
   })
 
   test('a specialist\'s name is not reused, and the answer says the session was renamed', async () => {
@@ -128,7 +139,7 @@ describe('import', () => {
     const res = await handleImport(req, deps)
     expect(res.ok).toBe(false)
     expect(res.error).toContain('rolled back')
-    expect(calls.kill).toEqual([{ ended: 'killed by hydra', skipWorktreeDestroy: true, keepScratch: true, keepMade: true }])
+    expect(calls.kill).toEqual([{ ended: 'killed by hydra', skipWorktreeDestroy: true }])
     expect(getIdempotencyEntry(req.params.idempotencyKey!)!.status).toBe('failed')
     expect((await handleImport(req, fakeDeps().deps)).ok).toBe(true)
   })
@@ -162,7 +173,7 @@ describe('what `hydra move` asks of the source daemon', () => {
   const cli = (command: string, params: Record<string, unknown>) => handleCLIRequest({ type: 'cli', command, id: 'c', params })
 
   test('health names the config dir and says kill can keep a worktree', async () => {
-    expect((await cli('health', {})).data).toMatchObject({ claudeConfigDir: CLAUDE_CONFIG, keepWorktree: true })
+    expect((await cli('health', {})).data).toMatchObject({ claudeConfigDir: CLAUDE_CONFIG, keepWorktree: true, groups: ['ops'] })
   })
 
   test('kill with keepWorktree keeps every worktree, and is refused with destroy', async () => {
@@ -173,6 +184,6 @@ describe('what `hydra move` asks of the source daemon', () => {
     expect((await cli('kill', { name: 'keeper', destroy: true, keepWorktree: true })).ok).toBe(false)
     expect(kill).not.toHaveBeenCalled()
     expect((await cli('kill', { name: 'keeper', keepWorktree: true })).data).toMatchObject({ killed: 'keeper', keptWorktree: true })
-    expect(kill.mock.calls[0]![2]).toEqual({ ended: 'killed', skipWorktreeDestroy: true, keepScratch: true, keepMade: true })
+    expect(kill.mock.calls[0]![2]).toEqual({ ended: 'killed', skipWorktreeDestroy: true })
   })
 })

@@ -13,7 +13,7 @@ import { checkIdempotency, registerIdempotency, updateIdempotency } from '../inf
 import { transcriptPathFor } from '../infra/usage.js'
 import { modelRefusal, resolveSpawnTarget } from '../shared/constants.js'
 import { engineProfile } from '../shared/engines/index.js'
-import { effectiveGroups } from '../shared/session-group.js'
+import { isGroup } from '../shared/session-group.js'
 import { renderedNameProblem } from '../shared/session-name.js'
 import { buildMovedNotice } from '../shared/prompts/session.js'
 import { nowDate } from '../shared/clock.js'
@@ -31,7 +31,7 @@ export async function handleImport(req: CLIRequestFor<'import'>, deps = importDe
   const fail = (error: string, extra?: { data?: unknown; exitCode?: number }): CLIResponse => ({ ...base, ok: false, error, ...extra })
 
   const { idempotencyKey, claudeSessionId, cwd, name, description, topic, model, group, fromPlatform, worktree, adoptedWorktrees } = req.params
-  const fromThreadId = req.params.fromThreadId?.trim() || undefined
+  const formerThreadIds = [...new Set((req.params.formerThreadIds ?? []).map(id => id.trim()).filter(Boolean))]
 
   if (cliCaller(req).kind !== 'operator') return fail('import is run from the operator\'s shell only. Nothing was imported.')
   if (!idempotencyKey) return fail('idempotency-key is required')
@@ -44,7 +44,7 @@ export async function handleImport(req: CLIRequestFor<'import'>, deps = importDe
   const engine = model ? resolveSpawnTarget(model, undefined).engine : 'claude'
   if (!engineProfile(engine).recordsClaudeSessionId) return fail(`model "${model}" runs on ${engineProfile(engine).label}, which cannot resume a Claude conversation`)
   const cfg = currentHydraConfig()
-  if (typeof group === 'string' && !effectiveGroups(cfg.groups, cfg.slackApps).some(g => g.id === group)) return fail(`no group ${group}`)
+  if (typeof group === 'string' && !isGroup(group, cfg.groups, cfg.slackApps)) return fail(`no group ${group}`)
   const gone = [worktree, ...(adoptedWorktrees ?? [])].find(w => w && !existsSync(w.path))
   if (gone) return fail(`worktree ${gone.path} does not exist`)
 
@@ -82,33 +82,35 @@ export async function handleImport(req: CLIRequestFor<'import'>, deps = importDe
   const { sessionId, threadId } = result
 
   try {
-    // A fork in its own worktree launched outside it, where the spawn does not take it for the session's.
-    const info = registry.get(sessionId)!
-    if (worktree && !info.worktree) { info.worktree = worktree; registry.persist() }
-    // Claude's --resume takes no prompt: it is told once its bridge is up.
-    transport.sendOrQueue(sessionId, {
-      type: 'notification',
-      content: buildMovedNotice({ sessionId, threadId, fromPlatform, fromThreadId }),
-      meta: { chat_id: threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
-    })
     if (!(await deps.waitForBridge(sessionId, HEALTH_TIMEOUT_MS))) throw new Error(`imported session did not connect within ${HEALTH_TIMEOUT_MS / 1000}s`)
 
     const meta = threadRegistry.get(threadId)!
     if (description) meta.description = description
     if (topic) meta.topic = topic
-    if (fromThreadId) meta.formerThreadIds = [fromThreadId]
+    if (formerThreadIds.length) meta.formerThreadIds = formerThreadIds
     threadRegistry.persist()
-    if (group !== undefined) deps.setChatGroup(threadId, group)
+    // hydra.toml may have dropped the group while the session started.
+    const why = group === undefined ? undefined : deps.setChatGroup(threadId, group)
+    if (why) throw new Error(why.error)
+    // Claude's --resume takes no prompt: it is told once the import has held.
+    transport.sendOrQueue(sessionId, {
+      type: 'notification',
+      content: buildMovedNotice({ sessionId, threadId, fromPlatform, fromThreadId: formerThreadIds[0] }),
+      meta: { chat_id: threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
+    })
     // The spawn guesses no group for a resume, and this chat is new here.
-    else void deps.guessGroup(sessionId, threadId, engine, title)
+    if (group === undefined) void deps.guessGroup(sessionId, threadId, engine, title)
       .catch(err => process.stderr.write(`daemon: group guess for imported ${result.name} failed: ${err instanceof Error ? err.message : err}\n`))
     gateway.page?.redraw()
     updateIdempotency(idempotencyKey, { status: 'spawned', sessionId })
   } catch (err) {
     const info = registry.get(sessionId)
-    if (info) await deps.killSession(info, 'import failed', { ended: 'killed by hydra', skipWorktreeDestroy: true, keepScratch: true, keepMade: true })
+    // A kill that fails must not leave the key pending (the move is retried under it), nor hide why the import failed.
+    let kept: string | undefined
+    try { if (info) await deps.killSession(info, 'import failed', { ended: 'killed by hydra', skipWorktreeDestroy: true }) }
+    catch (killErr) { kept = `${result.name} could not be stopped here (${killErr instanceof Error ? killErr.message : killErr}): kill it before retrying` }
     updateIdempotency(idempotencyKey, { status: 'failed' })
-    return fail(`${err instanceof Error ? err.message : err}; rolled back and left source untouched`)
+    return fail(`${err instanceof Error ? err.message : err}; ${kept ?? 'rolled back'} and left source untouched`)
   }
 
   return ok({ sessionId, name: result.name, threadId, url: result.url, ...(name && result.name !== name && { renamedFrom: name }) })
