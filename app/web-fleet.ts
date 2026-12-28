@@ -27,7 +27,7 @@ import { oneLine } from '../shared/untrusted-text.js'
 import { lanesOf, MAIN_EMOJI, type FleetResponse, type SinceResponse, type Watching } from '../shared/web-fleet.js'
 import { readAt, type Mark } from '../shared/web-reader.js'
 import { engineLimits } from '../sessions/engine-instances.js'
-import { readCards } from './dashboard.js'
+import { readCards, toBoardDecisions } from './dashboard.js'
 import { lendersOf, liveNamesOf } from './turn.js'
 import { currentUsage } from './usage-alerts.js'
 
@@ -105,12 +105,14 @@ export function fleetNow(): FleetResponse {
   return { from, to: now, lanes: lanes.map(l => ({ ...l, emoji: emojiOfName(l.name), thread: threadOf(l.sessionId, l.thread) })), prs: [...prs.values()], limits: [...currentUsage(), ...engineLimits()], coming }
 }
 
+const RANK = { outcome: 1, ended: 2, needsYou: 3 } as const
+
 /** `from` and `to` are the browser's, so they are held to the days kept and to now. */
 export function changesSince(from: number, to: number | undefined, seen: Readonly<Record<string, Mark>>): SinceResponse {
   const now = nowMs()
   const end = to !== undefined && Number.isFinite(to) ? Math.min(to, now) : now
   const start = Math.max(Number.isFinite(from) ? from : now, now - KEEP_DAYS_DEFAULT * DAY_MS)
-  // One per root session in a chat: highest-priority unread outcome in (start, end] (3: needs you, 2: crashed/ended, 1: finished/replied/answered).
+  // One per root session in a chat: highest-priority unread outcome in (start, end].
   const changed = new Map<string, { name: string; thread: string; at: number; rank: number; text: string }>()
   const note = (name: string, thread: string, at: number, rank: number, text: string): void => {
     if (!(at > start && at <= end) || !text || at <= readAt(seen[thread])) return
@@ -121,23 +123,23 @@ export function changesSince(from: number, to: number | undefined, seen: Readonl
     for (const e of progressSince(start, end)) {
       if (!e.turn || !isRootSession(e.session_id, e.thread_id)) continue
       const thread = threadOf(e.session_id, e.thread_id), at = Date.parse(e.ts)
-      if (e.answered) note(e.session, thread, at, 1, 'answered')
-      else if (isCompletePhase(e.phase?.to)) note(e.session, thread, at, 1, 'finished')
+      if (e.answered) note(e.session, thread, at, RANK.outcome, 'answered')
+      else if (isCompletePhase(e.phase?.to)) note(e.session, thread, at, RANK.outcome, 'finished')
     }
-    const live = [...registry.values()].filter(s => !s.deadAt && occupied(occupancy(s)))
+    const ended = new Set([...threadRegistry.values()].flatMap(t => t.sessionHistory.filter(h => h.endedAt != null).map(h => h.sessionId)))
+    const live = [...registry.values()].filter(s => !ended.has(s.sessionId) && occupied(occupancy(s)))
     const lenders = lendersOf(live, [], now), names = liveNamesOf(live), cards = readCards(now)
     for (const s of live) {
       if (!isRootSession(s.sessionId, s.threadId)) continue
-      const thread = threadOf(s.sessionId, s.threadId), p = standingProgress(s)
-      const decisions = cardsOf(cards, s).map(a => ({ id: a.id, ...(a.session !== s.tmuxName && { guest: true as const }), question: a.question, since: Date.parse(a.at), ...(a.case ? { case: a.case } : {}) }))
-      for (const n of needsOf({ sessionId: s.sessionId, name: s.tmuxName, url: '', openLines: openLines(s), ...(p ? { progress: p } : {}), decisions, turns: turnsUnder(s.sessionId, lenders), names })) {
-        if (n.text) note(s.tmuxName, thread, n.since, 3, `Needs you: ${n.text}`)
+      const thread = routeThreadId(s) ?? s.threadId, p = standingProgress(s)
+      for (const n of needsOf({ sessionId: s.sessionId, name: s.tmuxName, url: '', openLines: openLines(s), ...(p ? { progress: p } : {}), decisions: toBoardDecisions(cardsOf(cards, s), s.tmuxName), turns: turnsUnder(s.sessionId, lenders), names })) {
+        if (n.text) note(s.tmuxName, thread, n.since, RANK.needsYou, `Needs you: ${n.text}`)
       }
-      if (s.lastReplyAt && s.lastReplyAt > answeredAt(s)) note(s.tmuxName, thread, s.lastReplyAt, 1, 'replied')
+      if (s.lastReplyAt && s.lastReplyAt > answeredAt(s)) note(s.tmuxName, thread, s.lastReplyAt, RANK.outcome, 'replied')
     }
     for (const t of threadRegistry.values()) for (const h of t.sessionHistory) {
       if (!h.endedAt || !isRootSession(h.sessionId, t.threadId)) continue
-      note(h.tmuxName, threadOf(h.sessionId, t.threadId), h.endedAt, 2, h.endedAs === 'died from crash' ? 'crashed' : endWords(t.sessionHistory, { ...h, endedAt: h.endedAt }))
+      note(h.tmuxName, threadOf(h.sessionId, t.threadId), h.endedAt, RANK.ended, h.endedAs === 'died from crash' ? 'crashed' : endWords(t.sessionHistory, { ...h, endedAt: h.endedAt }))
     }
   }
   const all = [...changed.values()]

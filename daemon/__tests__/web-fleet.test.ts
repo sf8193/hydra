@@ -5,6 +5,7 @@ import { changesSince, fleetNow } from '../../app/web-fleet.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
 import { reportUsage, _setUsageAlertsIO, _resetUsageAlertsIO } from '../../app/usage-alerts.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
+import { EMPTY_CONFIG } from '../../config/load.js'
 import { STATE_DIR } from '../../infra/config.js'
 import { appendLog, DECISIONS_LOG } from '../../infra/decision-log.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
@@ -14,8 +15,12 @@ import type { Mark } from '../../shared/web-reader.js'
 
 const mark = (at: number, marked = at): Mark => ({ id: 'm', at: new Date(at).toISOString(), marked })
 const alive = { liveness: () => 'alive' as const, isConnected: () => true }
-const seedRoot = (name: string, now: number, progress?: Record<string, unknown>) => {
-  registry.set(name, { sessionId: name, tmuxName: name, threadId: `t-${name}`, sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * 60_000, adapter: alive, ...(progress ? { progress } : {}) } as never)
+const seedRoot = (id: string, now: number, extra: Record<string, unknown> = {}) => {
+  const tmuxName = (extra.tmuxName as string | undefined) ?? id
+  registry.set(id, { sessionId: id, tmuxName, threadId: `t-${id}`, sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * 60_000, adapter: alive, ...extra } as never)
+}
+const seedHistory = (threadId: string, now: number, sessionHistory: Record<string, unknown>[]) => {
+  threadRegistry.threads.set(threadId, { threadId, topic: threadId, respawnCount: 0, createdAt: now - 30 * 60_000, lastActive: now, totalMessages: 0, sessionHistory: sessionHistory.map(h => ({ originType: 'spawn', startedAt: now - 30 * 60_000, messageCount: 0, engine: 'claude', ...h })) } as never)
 }
 
 const at = (h: number) => Date.UTC(2026, 0, 1, h)
@@ -71,7 +76,7 @@ test('since lists each root session once with meaningful turn outcomes only', ()
   mkdirSync(dir, { recursive: true })
   const now = Date.now()
   const names = ['ash', 'elm', 'birch', 'oak', 'pine', 'item', 'verifying', 'mixed', 'badphase']
-  for (const n of names) seedRoot(n, now, n === 'ash' ? { at: now, holder: 'you', inFlight: '', next: 'Merge it', needsYou: [] } : undefined)
+  for (const n of names) seedRoot(n, now, n === 'ash' ? { progress: { at: now, holder: 'you', inFlight: '', next: 'Merge it', needsYou: [] } } : undefined)
   const entry = (session: string, extra: Partial<ProgressEntry>) => JSON.stringify({ ts: new Date(now).toISOString(), session, session_id: session, thread_id: `t-${session}`, key: 'PR 1', turn: true, ...extra })
   writeFileSync(progressDayFile(STATE_DIR, now), [
     entry('ash', { holder: { to: 'you' }, move: { to: 'Merge it' } }),
@@ -102,7 +107,7 @@ test('since stops at `to`', () => {
   mkdirSync(dir, { recursive: true })
   // Noon: every line lands in one day file.
   const now = at(12), min = 60_000
-  for (const [n, off] of [['before', 30], ['away', 10], ['back', 1]] as const) seedRoot(n, now, { at: now - off * min, holder: 'you', inFlight: '', next: 'Merge it', needsYou: [] })
+  for (const [n, off] of [['before', 30], ['away', 10], ['back', 1]] as const) seedRoot(n, now, { progress: { at: now - off * min, holder: 'you', inFlight: '', next: 'Merge it', needsYou: [] } })
   const entry = (session: string, when: number) => JSON.stringify({ ts: new Date(when).toISOString(), session, session_id: session, thread_id: `t-${session}`, key: 'PR 1', turn: true, holder: { to: 'you' }, move: { to: 'Merge it' } })
   writeFileSync(progressDayFile(STATE_DIR, now), [entry('before', now - 30 * min), entry('away', now - 10 * min), entry('back', now - min)].join('\n'))
   const names = (to?: number) => changesSince(now - 20 * min, to, {}).changes.map(c => c.name)
@@ -124,12 +129,13 @@ test('since drops starts and internal updates, and keeps needs/replies/overview-
   registry.set('ov-need-1', { sessionId: 'ov-need-1', tmuxName: 'ov-need', threadId: 't-ov-need', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, progress: { at: now - 6 * min, holder: 'me', inFlight: '', next: '', needsYou: [], overview: { at: now - 6 * min, items: [{ key: 'k', move: 'Approve PR', holder: 'you', seen: now - 6 * min }] } } } as never)
   registry.set('coord-1', { sessionId: 'coord-1', tmuxName: 'coord', threadId: 't-coord', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, progress: { at: now - 24 * min, holder: 'me', inFlight: '', next: '', needsYou: ['old ask'], overview: { at: now - 25 * min, items: [{ key: 'lava', move: 'waiting', builder: 'lava', seen: now - 25 * min }, { key: 'deadkid', move: 'waiting', builder: 'deadkid', seen: now - 25 * min }] } } } as never)
   registry.set('lava-kid-1', { sessionId: 'lava-kid-1', tmuxName: 'lava', threadId: 't-lava-kid', sessionType: 'thread_owner', parentId: 'coord-1', createdAt: now - 30 * min, adapter: alive, progress: { at: now - 6 * min - 500, holder: 'you', inFlight: '', next: 'Approve PR from child', needsYou: [] } } as never)
-  registry.set('deadkid-1', { sessionId: 'deadkid-1', tmuxName: 'deadkid', threadId: 't-deadkid', sessionType: 'thread_owner', parentId: 'coord-1', createdAt: now - 30 * min, deadAt: now - 7 * min, adapter: alive, progress: { at: now - 8 * min, holder: 'you', inFlight: '', next: 'stale dead child ask', needsYou: [] } } as never)
+  seedRoot('deadkid-1', now, { tmuxName: 'deadkid', parentId: 'coord-1', deadAt: now - 7 * min, progress: { at: now - 8 * min, holder: 'you', inFlight: '', next: 'stale dead child ask', needsYou: [] } })
+  seedHistory('t-deadkid-1', now, [{ sessionId: 'deadkid-1', tmuxName: 'deadkid', endedAt: now - 7 * min, endedAs: 'died from crash', parentId: 'coord-1' }])
   registry.set('already-done-1', { sessionId: 'already-done-1', tmuxName: 'already-done', threadId: 't-already-done', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, progress: { at: now - 7 * min, holder: 'me', phase: ['complete'], inFlight: 'tweaked', next: 'internal', needsYou: [] } } as never)
   registry.set('replied-1', { sessionId: 'replied-1', tmuxName: 'replied', threadId: 't-replied', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 9 * min } as never)
   registry.set('answered-reply-1', { sessionId: 'answered-reply-1', tmuxName: 'answered-reply', threadId: 't-answered-reply', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive, lastReplyAt: now - 9 * min, lastOperatorMessageAt: now - 8 * min } as never)
   registry.set('card-1', { sessionId: 'card-1', tmuxName: 'card', threadId: 't-card', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, adapter: alive } as never)
-  _setHydraConfigForTesting({ decisions: { enabled: true }, operator: 'op', connectors: {}, gateways: {}, slackApps: {}, specialists: {}, places: {}, schedules: {}, rules: [], models: {}, repos: {}, threads: {}, home: {}, web: {} } as never)
+  _setHydraConfigForTesting({ ...EMPTY_CONFIG, decisions: { enabled: true } })
   appendLog(STATE_DIR, { event: 'asked', id: 'c1', thread: 't-card', messageId: 'm1', session: 'card', question: 'Ship v2?', options: ['Yes', 'No'], pick: 'a', at: new Date(now - 7 * min - 500).toISOString(), expiresAt: new Date(now + 60 * min).toISOString() })
   const ids = ['churn-1', 'bare-1', 'old-need-1', 'need-1', 'ov-stale-1', 'ov-need-1', 'coord-1', 'lava-kid-1', 'deadkid-1', 'already-done-1', 'replied-1', 'answered-reply-1', 'card-1']
   try {
@@ -143,6 +149,7 @@ test('since drops starts and internal updates, and keeps needs/replies/overview-
   } finally {
     _setHydraConfigForTesting(undefined)
     rmSync(join(STATE_DIR, DECISIONS_LOG), { force: true })
+    threadRegistry.threads.delete('t-deadkid-1')
     for (const id of ids) registry.delete(id)
   }
 })
@@ -236,7 +243,7 @@ test('since does not report Needs you for an already-answered live session', () 
   mkdirSync(dir, { recursive: true })
   const now = Date.now(), min = 60_000
   writeFileSync(progressDayFile(STATE_DIR, now), JSON.stringify({ ts: new Date(now - 5 * min).toISOString(), session: 'sage', session_id: 'sage-1', thread_id: 't-sage', key: 'sage', turn: true, holder: { to: 'you' }, move: { to: 'Old ask' } }) + '\n')
-  registry.set('sage-1', { sessionId: 'sage-1', tmuxName: 'sage', threadId: 't-sage', sessionType: 'thread_owner', parentId: null, createdAt: now - 30 * min, lastOperatorMessageAt: now - 3 * min, progress: { at: now - 5 * min, holder: 'you', inFlight: '', next: 'Old ask', needsYou: ['Old ask'] } } as never)
+  seedRoot('sage-1', now, { tmuxName: 'sage', threadId: 't-sage', lastOperatorMessageAt: now - 3 * min, progress: { at: now - 5 * min, holder: 'you', inFlight: '', next: 'Old ask', needsYou: ['Old ask'] } })
   try {
     expect(changesSince(now - 20 * min, now, {}).changes).toEqual([])
   } finally { rmSync(dir, { recursive: true, force: true }); registry.delete('sage-1') }

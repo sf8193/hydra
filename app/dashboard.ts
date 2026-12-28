@@ -158,6 +158,9 @@ export const listedStatuses = (sessions: SessionInfo[]): Promise<HomeStatus[]> =
   return Promise.all(sessions.map(s => listedStatus(s, cards)))
 }
 
+export const toBoardDecisions = (own: readonly Asked[], sessionName: string, urlOf?: (a: Asked) => string | undefined) =>
+  own.map(a => { const url = urlOf?.(a); return { id: a.id, ...(a.session !== sessionName && { guest: true as const }), question: a.question, since: Date.parse(a.at), ...(a.case ? { case: a.case } : {}), ...(url ? { url } : {}) } })
+
 /** The decision cards open now, by thread: the decision log's open-cards index (infra/decision-log.ts: it reads no file unless the log changed). A log that cannot be read (readLog
  *  throws on anything but a missing file) leaves the board, `hydra list` and `list_sessions` working, with no card shown: said once. */
 let cardsUnreadable = false
@@ -203,7 +206,7 @@ async function rowsOf(live: SessionInfo[], limit: number, cards: CardsByThread, 
       ...(turns[i]!.fact === 'status' ? { statusNeed: { move: turns[i]!.next!, moveUrl: turns[i]!.nextUrl, since: turns[i]!.since!, label: homeTroubleLabel(statuses[i]!.status) } } : {}),
       ...(s.reportOwedSince !== undefined ? { owesReport: true as const } : {}),
       openLines: openLines(s),
-      decisions: read[i]!.own.map(a => ({ id: a.id, ...(a.session !== s.tmuxName && { guest: true as const }), question: a.question, since: Date.parse(a.at), ...(a.case ? { case: a.case } : {}), ...(gateway.getMessageUrl(a.thread, a.messageId) ? { url: gateway.getMessageUrl(a.thread, a.messageId) } : {}) })),
+      decisions: toBoardDecisions(read[i]!.own, s.tmuxName, a => gateway.getMessageUrl(a.thread, a.messageId) ?? undefined),
       ...(toBoardHolds(ownerHoldsOf(s), s.tmuxName, sessionUrl(s)) ? { ownHolds: toBoardHolds(ownerHoldsOf(s), s.tmuxName, sessionUrl(s))! } : {}),
       now,
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
@@ -612,7 +615,7 @@ export async function homeHoldersFor(channelId: string, all: boolean): Promise<s
       lender: lenderOf(s, turn),
       ...(turn.fact === 'status' ? { statusNeed: { move: turn.next!, moveUrl: turn.nextUrl, since: turn.since!, label: homeTroubleLabel(status) } } : {}),
       openLines: openLines(s),
-      decisions: ownCards.map(a => ({ id: a.id, ...(a.session !== s.tmuxName && { guest: true as const }), question: a.question, since: Date.parse(a.at), ...(a.case ? { case: a.case } : {}) })),
+      decisions: toBoardDecisions(ownCards, s.tmuxName),
       now,
       parent: parentInfo ? { name: parentInfo.tmuxName, url: sessionUrl(parentInfo) } : undefined,
       ...(authorityId(s) ? { parentId: authorityId(s)! } : {}),
