@@ -21,12 +21,13 @@ import {
 } from './pr-feedback.js'
 import { spelledBare, spelledTo } from '../../shared/target-kind.js'
 import { parsePrUrl } from '../../shared/pr-url.js'
+import { listRecentMergedPrs, recordMergedPr, _resetMergedPrsForTesting, type MergedPrOutcome } from './merged-prs.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
 
 export {
-  conflictChange, DEFAULT_WAKE_ON, effectiveWakeOn, formatGreenNotice, formatGreenWake, formatWakeSummary, maxId, parseWakeOn,
-  selectNewReviews, serializeWatches, shouldNotifyCiChange, shouldNotifyGreen, shouldWakeGreen, summarizeCheckStatus, WAKE_ON_VALUES, wakesOn,
-  type CheckResult, type CheckStatusType, type WakeEvent, type WatchEntry,
+  conflictChange, DEFAULT_WAKE_ON, effectiveWakeOn, formatGreenNotice, formatGreenWake, formatWakeSummary, listRecentMergedPrs, maxId, parseWakeOn,
+  recordMergedPr, selectNewReviews, serializeWatches, shouldNotifyCiChange, shouldNotifyGreen, shouldWakeGreen, summarizeCheckStatus, WAKE_ON_VALUES, wakesOn,
+  _resetMergedPrsForTesting, type CheckResult, type CheckStatusType, type MergedPrOutcome, type WakeEvent, type WatchEntry,
 }
 
 // ---------------------------------------------------------------------------
@@ -360,6 +361,7 @@ async function handlePrEnded(entry: WatchEntry, reason: 'merged' | 'closed'): Pr
   process.stderr.write(`daemon: pr-watch: #${entry.prNumber} ${reason} (→ ${spelledBare(entry.to)}), auto-unwatching\n`)
   watches.delete(watchKey(entry.prUrl, entry.to))
   persist()
+  if (reason === 'merged') recordMergedPr({ prNumber: entry.prNumber, repo: entry.repo, ...(entry.title && { title: entry.title }), prUrl: entry.prUrl, threadId: entry.threadId, at: nowMs() })
   unpinWatch(entry)
   if (watchesForPr(entry.prUrl).length === 0) ports.onWatchRemoved(entry)
 }

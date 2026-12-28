@@ -3,8 +3,8 @@
 // owed, and the next poll sends it again from the same read position.
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test'
 import {
-  prWatchDeps, listWatches, unwatchPr, unwatchBySession, retargetWatches, getWatchesBySession, parsePersistedWatches,
-  _pollForTesting, _pollAllForTesting, _setPortsForTesting, _setWatchForTesting, type WatchEntry,
+  prWatchDeps, listRecentMergedPrs, listWatches, unwatchPr, unwatchBySession, retargetWatches, getWatchesBySession, parsePersistedWatches,
+  _pollForTesting, _pollAllForTesting, _resetMergedPrsForTesting, _setPortsForTesting, _setWatchForTesting, type WatchEntry,
 } from '../pr-watch.js'
 import { deliverToSession, outcomeOf, type DeliverOutcome } from '../../../app/targets.js'
 import { paneProbe } from '../../../sessions/occupancy.js'
@@ -84,20 +84,23 @@ describe('a watch that ends by itself', () => {
     prWatchDeps.api = async (endpoint: string) => endpoint.endsWith('pulls/11') ? { state: 'closed', merged: true, head: { sha: 'h1' } } : api(endpoint)
     const owner = record('w-owner', 'thread-w', { artifacts: [URL] })
     try {
+      _resetMergedPrsForTesting()
       // Guards: a merge ended the watch in silence, and the session went on asking for it.
       for (const exit of [4, 5] as const) {
         answer = { ok: false, exit, reason: 'not connected' }
         await _pollForTesting(entry()!)
         expect(entry()).toBeDefined()   // not told yet: tried again
       }
+      expect(listRecentMergedPrs(0, Date.now() + 1000)).toEqual([])
       answer = landed()
       await _pollForTesting(entry()!)
       expect(told.at(-1)).toMatchObject({ t: { to: 'thread-moved' }, text: expect.stringContaining('#11 was merged') })
       expect(told.at(-1)!.t).not.toHaveProperty('revive')
       expect(removed).toEqual([URL])
       expect(entry()).toBeUndefined()
+      expect(listRecentMergedPrs(0, Date.now() + 1000).map(m => [m.prNumber, m.prUrl])).toEqual([[11, URL]])
       expect(owner.artifacts).toEqual([URL])   // the registry's to change (daemon.ts's port), not the connector's
-    } finally { prWatchDeps.api = api }
+    } finally { _resetMergedPrsForTesting(); prWatchDeps.api = api }
   })
 
   test('wake_on through pollPr: draft and skipped-only checks wake once; zero checks never wakes; close-only skips feedback and wakes on merge', async () => {

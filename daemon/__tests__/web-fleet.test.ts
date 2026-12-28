@@ -10,6 +10,7 @@ import { STATE_DIR } from '../../infra/config.js'
 import { appendLog, DECISIONS_LOG } from '../../infra/decision-log.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { progressDayFile, type ProgressEntry } from '../../shared/progress-log.js'
+import { _resetMergedPrsForTesting, recordMergedPr } from '../../connectors/github/pr-watch.js'
 import { arrived, lanesOf, LEFT_MS } from '../../shared/web-fleet.js'
 import type { Mark } from '../../shared/web-reader.js'
 
@@ -57,8 +58,9 @@ describe('lanesOf', () => {
 })
 
 describe('arrived', () => {
-  // Guards: a short wait for a reply opening "Since you left".
+  // Guards: a short wait for a reply opening "Since you left" (threshold is 1 hour).
   test('counts only a long enough absence as having left', () => {
+    expect(LEFT_MS).toBe(60 * 60_000)
     expect(arrived({ seen: 0 }, LEFT_MS - 1)).toEqual({ seen: LEFT_MS - 1 })
   })
   // Guards: a reload wiping the unread stretch, or a second absence moving its start forward.
@@ -184,10 +186,10 @@ test('since excludes child builders, thread guests, and unrecorded sessions, and
   try {
     expect(changesSince(now - 20 * min, now, {}).changes.map(c => [c.name, c.text])).toEqual([
       ['root', 'Needs you: Ship it?'],
-      ['disowned', 'replied'],
       ['dead-root', 'crashed'],
       ['restarted', 'restarted'],
       ['ended-root', 'ended'],
+      ['disowned', 'replied'],
     ])
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -263,6 +265,37 @@ test('since shows lastReplyGist when present and falls back to replied when abse
       ['nogist', 'replied'],
     ])
   } finally { for (const id of ['gist-1', 'emoji-1', 'nogist-1']) registry.delete(id) }
+})
+
+// Guards: a newer casual reply burying Needs you, crashed/ended, or merged PRs; duplicate PR URLs; or read merged PRs re-appearing.
+test('since sorts by priority rank before timestamp and includes deduped unread merged PRs', () => {
+  const now = Date.now(), min = 60_000
+  _resetMergedPrsForTesting()
+  seedRoot('need-p', now, { tmuxName: 'need-p', progress: { at: now - 10 * min, holder: 'you', inFlight: '', next: 'Approve', needsYou: [] } })
+  threadRegistry.threads.set('t-crash-p', { threadId: 't-crash-p', topic: 'c', respawnCount: 0, createdAt: now - 30 * min, lastActive: now - 8 * min, totalMessages: 0, sessionHistory: [{ sessionId: 'crash-p', tmuxName: 'crash-p', originType: 'spawn', startedAt: now - 30 * min, endedAt: now - 8 * min, endedAs: 'died from crash', messageCount: 0, engine: 'claude', parentId: null }] })
+  seedRoot('reply-p', now, { tmuxName: 'reply-p', lastReplyAt: now - min, lastReplyGist: 'Newest casual reply' })
+  const prUrl = 'https://github.com/o/r/pull/1452'
+  recordMergedPr({ prNumber: 1452, repo: 'r', prUrl, threadId: 't-pr-unread', at: now - 5 * min })
+  // Second record for same PR URL is idempotent: keeps earliest timestamp and fills missing title.
+  recordMergedPr({ prNumber: 1452, repo: 'r', title: 'Web: page long chats', prUrl, at: now - 2 * min })
+  recordMergedPr({ prNumber: 1453, repo: 'r', title: 'Already read PR', prUrl: 'https://github.com/o/r/pull/1453', threadId: 't-pr-read', at: now - 6 * min })
+  // Older than 24h is pruned and cap is 50 entries.
+  recordMergedPr({ prNumber: 99, repo: 'r', title: 'Stale PR', prUrl: 'https://github.com/o/r/pull/99', at: now - 25 * 60 * min })
+  try {
+    const res = changesSince(now - 20 * min, now, { 't-pr-read': mark(now - 5 * min) })
+    expect(res.changes.map(c => [c.name, c.text, c.url])).toEqual([
+      ['need-p', 'Needs you: Approve', undefined],
+      ['crash-p', 'crashed', undefined],
+      ['#1452', 'merged: Web: page long chats', prUrl],
+      ['reply-p', 'Newest casual reply', undefined],
+    ])
+    expect(res.changes[2]!.at).toBe(now - 5 * min)
+  } finally {
+    _resetMergedPrsForTesting()
+    registry.delete('need-p')
+    registry.delete('reply-p')
+    threadRegistry.threads.delete('t-crash-p')
+  }
 })
 
 // Guards: a browser's garbled time throwing, or reading days without end.

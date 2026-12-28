@@ -3,7 +3,7 @@
 
 import { endWords } from './web-chat.js'
 import { readFileSync } from 'fs'
-import { listWatches, watchedBy, type WatchEntry } from '../connectors/github/pr-watch.js'
+import { listRecentMergedPrs, listWatches, watchedBy, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
 import { answeredAt, cardsOf, openLines, standingProgress, turnSeenOf } from '../infra/home-status.js'
 import { readDaemonState } from '../infra/job-files.js'
@@ -105,15 +105,15 @@ export function fleetNow(): FleetResponse {
   return { from, to: now, lanes: lanes.map(l => ({ ...l, emoji: emojiOfName(l.name), thread: threadOf(l.sessionId, l.thread) })), prs: [...prs.values()], limits: [...currentUsage(), ...engineLimits()], coming }
 }
 
-const RANK = { outcome: 1, ended: 2, needsYou: 3 } as const
+const RANK = { outcome: 1, pr: 2, ended: 3, needsYou: 4 } as const
 
 /** `from` and `to` are the browser's, so they are held to the days kept and to now. */
 export function changesSince(from: number, to: number | undefined, seen: Readonly<Record<string, Mark>>): SinceResponse {
   const now = nowMs()
   const end = to !== undefined && Number.isFinite(to) ? Math.min(to, now) : now
   const start = Math.max(Number.isFinite(from) ? from : now, now - KEEP_DAYS_DEFAULT * DAY_MS)
-  // One per root session in a chat: highest-priority unread outcome in (start, end].
-  const changed = new Map<string, { name: string; thread: string; at: number; rank: number; text: string }>()
+  // One per root session in a chat (or merged PR URL): highest-priority unread outcome in (start, end].
+  const changed = new Map<string, { name: string; thread: string; at: number; rank: number; text: string; url?: string }>()
   const note = (name: string, thread: string, at: number, rank: number, text: string): void => {
     if (!(at > start && at <= end) || !text || at <= readAt(seen[thread])) return
     const key = `${thread} ${name}`, was = changed.get(key)
@@ -141,9 +141,14 @@ export function changesSince(from: number, to: number | undefined, seen: Readonl
       if (!h.endedAt || !isRootSession(h.sessionId, t.threadId)) continue
       note(h.tmuxName, threadOf(h.sessionId, t.threadId), h.endedAt, RANK.ended, h.endedAs === 'died from crash' ? 'crashed' : endWords(t.sessionHistory, { ...h, endedAt: h.endedAt }))
     }
+    for (const m of listRecentMergedPrs(start, end)) {
+      if (m.threadId && m.at <= readAt(seen[m.threadId])) continue
+      const key = `pr ${m.prUrl}`, was = changed.get(key)
+      if (!was || m.at >= was.at) changed.set(key, { name: `#${m.prNumber}`, thread: m.threadId ?? '', at: m.at, rank: RANK.pr, text: m.title ? `merged: ${m.title}` : 'merged', url: m.prUrl })
+    }
   }
   const all = [...changed.values()]
-    .sort((a, b) => b.at - a.at || b.rank - a.rank)
-    .map(({ name, thread, at, text }) => ({ name, thread, at, text: oneLine(text, 160) }))
+    .sort((a, b) => b.rank - a.rank || b.at - a.at)
+    .map(({ name, thread, at, text, url }) => ({ name, thread, at, text: oneLine(text, 160), ...(url ? { url } : {}) }))
   return { changes: all.slice(0, BULLETS), more: Math.max(0, all.length - BULLETS) }
 }

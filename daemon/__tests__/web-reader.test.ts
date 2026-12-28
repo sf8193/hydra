@@ -83,9 +83,9 @@ test('seen only moves forward, and only a visible page ends the time away', () =
   expect(run(seen('b', 2), seen('a', 1)).seen[T]!.id).toBe('b')
   // A chat quiet for months keeps the mark it was just given.
   expect(run(seen('old', -200_000), draft('mac', 'x', 0)).seen[T]!.id).toBe('old')
-  const here = apply(none, { kind: 'here' }, NOW), back = apply(apply(here, { kind: 'left' }, NOW + 1000), { kind: 'here' }, NOW + 3_600_000)
-  expect(back.away).toEqual({ seen: NOW + 3_600_000, from: NOW + 1000, to: NOW + 3_600_000 })
-  expect(apply(back, { kind: 'got' }, NOW + 3_600_001).away).toEqual({ seen: NOW + 3_600_000 })
+  const here = apply(none, { kind: 'here' }, NOW), back = apply(apply(here, { kind: 'left' }, NOW + 1000), { kind: 'here' }, NOW + 3_601_000)
+  expect(back.away).toEqual({ seen: NOW + 3_601_000, from: NOW + 1000, to: NOW + 3_601_000 })
+  expect(apply(back, { kind: 'got' }, NOW + 3_601_001).away).toEqual({ seen: NOW + 3_601_000 })
 })
 
 const post = (file: string, body: object) => readerRoute(new Request('http://x/api/reader', { method: 'POST', body: JSON.stringify(body) }), () => {}, file)

@@ -31,8 +31,8 @@ a{color:var(--link)}a:hover{color:var(--text)}
 .g.tee::after,.g.last::after{content:'';position:absolute;border-top:1.5px solid color-mix(in oklab,var(--border-control) 60%,var(--surface-page))}
 .app .tog button{width:32px;place-items:center;color:var(--text-muted)}
 @media(hover:hover){.line:hover{background:var(--surface-sunken)}}
-.away h2{font-size:var(--text-size);font-weight:var(--weight-strong);margin-bottom:4px!important}
-.away ul{margin:0;padding-left:18px;line-height:1.75}.away li::marker{color:var(--border-control)}.app .away li button{font-weight:var(--weight-strong);border-bottom:1.5px solid color-mix(in oklab,var(--border-control) 70%,var(--surface-page))}.app .away li button:hover{border-color:var(--text)}
+.away h2{font-size:var(--text-size);font-weight:var(--weight-strong)}
+.away ul{margin:0;padding-left:18px;line-height:1.75}.away li::marker{color:var(--border-control)}.app .away li button{font-weight:var(--weight-strong);border-bottom:1.5px solid color-mix(in oklab,var(--border-control) 70%,var(--surface-page))}.app .away li button:hover{border-color:var(--text)}.app .away li a{font-weight:var(--weight-strong);text-decoration:underline;text-underline-offset:3px}
 .heads{border-bottom:1px solid var(--border)}
 .job{line-height:1.35}.job span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .need{display:flex;gap:9px;align-items:center;font-weight:calc((var(--weight-regular) + var(--weight-strong))/2);line-height:1.35}

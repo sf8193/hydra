@@ -47,13 +47,17 @@ export function SinceYouLeft({ away: { from, to, done } }: { away: ReturnType<ty
   }, [from, to])
   if (from === undefined || !got?.changes.length) return null
   return <section class="away" aria-label="Since you left">
-    <div>
+    <div class="away-head">
       <h2>Since you left, {ago(new Date(from).toISOString())} ago</h2>
-      <ul>
-        {got.changes.map(c => <li key={`${c.thread} ${c.name}`}><button onClick={() => hydra.go(chatScreen(c.thread))}>{c.name}</button> {c.text}</li>)}
-      </ul>
-      {got.more > 0 && <p class="mute sm">{got.more} more changed.</p>}
+      <button class="btn" onClick={done}>Got it</button>
     </div>
-    <button class="btn" onClick={done}>Got it</button>
+    <ul>
+      {got.changes.map(c => <li key={c.url ?? `${c.thread} ${c.name}`}>
+        {c.url && /^https?:/i.test(c.url)
+          ? <a href={c.url} target="_blank" rel="noreferrer noopener">{c.name}</a>
+          : <button onClick={() => hydra.go(chatScreen(c.thread))}>{c.name}</button>} {c.text}
+      </li>)}
+    </ul>
+    {got.more > 0 && <p class="mute sm">{got.more} more changed.</p>}
   </section>
 }
