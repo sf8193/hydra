@@ -172,7 +172,7 @@ export class AgyEngine implements EngineAdapter {
     } catch (err) {
       return { status: 'rejected', retryable: true, reason: `tmux paste into ${info.tmuxName} failed: ${err instanceof Error ? err.message : err}` }
     }
-    // The text is in agy's input now: a failed Enter must not be retried as a whole message, or it would be pasted twice. A caller retries an `unknown` (targets.ts `outcomeOf`), so these are non-retryable rejections.
+    // The text is in agy's input now: a failed Enter must not be retried as a whole message, or it would be pasted twice. A caller retries an `unknown` (targets.ts `outcomeOf`), so this is a non-retryable rejection.
     try {
       await Bun.sleep(150)   // the pane takes the paste before the Enter that sends it
       await host.interact(target, { kind: 'keys', keys: ['Enter'] })

@@ -237,8 +237,6 @@ describe('fox replay incidents', () => {
     expect(res.isError).toBe(true)
     expect(errText(res)).toContain(`no session is running in its thread ${exec.threadId}`)
   })
-
-  test.todo('D2: typed prompts wait before Enter and re-check the pane, as agy does (app/pane-probe.ts:146 vs engines/agy-engine.ts:138-151)', () => {})
 })
 
 describe('D2: a message written to a session as it starts is pushed again until a turn starts', () => {

@@ -231,7 +231,7 @@ async function bytesTerminal(session: string): Promise<string> {
   const ready = join(dir, 'ready')
   writeFileSync(join(dir, 'tty.sh'), `printf '\\033[?2004h'; stty -icanon -echo min 1 time 0; exec python3 -c "import os; f = open('${log}', 'ab', 0); open('${ready}', 'w').close()\nwhile True: f.write(os.read(0, 4096))"`)
   Bun.spawnSync(['tmux', 'new-session', '-d', '-s', session, '-x', '200', '-y', '50', `sh ${join(dir, 'tty.sh')}`])
-  for (let i = 0; i < 200 && !existsSync(ready); i++) await Bun.sleep(10)
+  await until(() => existsSync(ready))
   return log
 }
 
@@ -241,7 +241,7 @@ test.skipIf(!tmuxUp)('the message arrives as one bracketed paste followed by one
   try {
     const r = await engine.deliver({ sessionId: 'deliver-3', tmuxName: bp } as any, { type: 'notification', content: 'line one\nline two' })
     expect(r).toEqual({ status: 'accepted', via: 'tmux-paste' })   // though this terminal shows nothing on its screen
-    await until(() => readFileSync(log, 'utf8').endsWith('\n'))
+    await until(() => readFileSync(log, 'utf8').endsWith('</channel>\x1b[201~\n'))
     expect(readFileSync(log, 'utf8')).toBe('\x1b[200~<channel source="hydra">\nline one\nline two\n</channel>\x1b[201~\n')
   } finally { Bun.spawnSync(['tmux', 'kill-session', '-t', bp]) }
 }, 20_000)

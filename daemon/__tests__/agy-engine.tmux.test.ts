@@ -53,7 +53,7 @@ test.skipIf(!run)('agy session: first turn with the reply rules, a pasted messag
     expect(await engine.deliver(info, { type: 'notification', content: 'Do your instructions say that your transcript output never reaches the sender\'s chat? Answer the sender with YES or NO only.', meta: { chat_id: '1', message_id: '2', user: 'sam' } })).toEqual({ status: 'accepted', via: 'tmux-paste' })
     await must(() => replies().some(t => /^\W*yes\W*$/i.test(t)), 120_000)
 
-    // A long message (about 2,000 characters, wrapped in the pane) is seen landing and answered.
+    // A long message (about 2,000 characters, wrapped in the pane) is accepted and answered.
     const filler = 'This sentence is filler and carries no instruction. '.repeat(40)
     expect(await engine.deliver(info, { type: 'notification', content: `${filler}\nNow answer the sender with the single word LONGOK through the reply tool.`, meta: { chat_id: '1', message_id: '5', user: 'sam' } })).toEqual({ status: 'accepted', via: 'tmux-paste' })
     await must(() => replies().some(t => /longok/i.test(t)), 120_000)
