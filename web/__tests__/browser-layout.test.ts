@@ -131,6 +131,40 @@ describeBrowser('layout geometry invariants across all screens', (h) => {
     }, 30_000)
   }
 
+  // Guards: .away-head wrapping, clipping, overlapping, or sub-44px Got it/link targets on phone.
+  test('keeps Since you left heading and Got it inline without overlap on phone and desktop', async () => {
+    await make('away')
+    try {
+      for (const vp of UI_VIEWPORTS) {
+        await cdp('Emulation.setDeviceMetricsOverride', { width: vp.width, height: vp.height, deviceScaleFactor: 1, mobile: vp.mobile })
+        await js(`location.hash = '#/home'`)
+        await until(`!!document.querySelector('.away .away-head button')`)
+        await js(`document.fonts.ready`)
+        await frames(3)
+        const issues = await js(`(() => {
+          const out = []
+          const head = document.querySelector('.away-head')
+          const h2 = head.querySelector('h2')
+          const btn = head.querySelector('button')
+          const hr = h2.getBoundingClientRect(), br = btn.getBoundingClientRect()
+          if (Math.abs((hr.top + hr.height / 2) - (br.top + br.height / 2)) > 6) out.push('away-head misaligned')
+          if (hr.right > br.left + 1) out.push('away-head overlap')
+          if (${vp.mobile}) {
+            if (br.height < 44) out.push('Got it < 44px')
+            for (const el of document.querySelectorAll('.away li button, .away li a')) {
+              const r = el.getBoundingClientRect()
+              if (r.height < 44 || r.width < 44) out.push('away item < 44px: ' + el.textContent)
+            }
+          }
+          return out
+        })()`) as string[]
+        expect([...await js(GEOMETRY_CHECK) as string[], ...issues]).toEqual([])
+      }
+    } finally {
+      await make('forget')
+    }
+  }, 20_000)
+
   // Guards: .btn flex centering leaking into left-aligned decision-card labels or clipping the start of overflowing .pin action labels.
   test('keeps decision-card labels left-aligned and collapsed pin buttons ellipsized from the start on phone', async () => {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })

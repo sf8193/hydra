@@ -10,6 +10,9 @@ import { STATE_DIR } from '../../infra/config.js'
 import { appendLog, DECISIONS_LOG } from '../../infra/decision-log.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { progressDayFile, type ProgressEntry } from '../../shared/progress-log.js'
+import { _resetMergedPrsForTesting, listRecentMergedPrs, recordMergedPr } from '../../connectors/github/merged-prs.js'
+import { setSpecialist, removeSpecialist } from '../../sessions/specialists.js'
+import { DAY_MS, KEEP_DAYS_DEFAULT } from '../../shared/day-files.js'
 import { arrived, lanesOf, LEFT_MS } from '../../shared/web-fleet.js'
 import type { Mark } from '../../shared/web-reader.js'
 
@@ -57,8 +60,10 @@ describe('lanesOf', () => {
 })
 
 describe('arrived', () => {
-  // Guards: a short wait for a reply opening "Since you left".
+  // Guards: a short wait for a reply opening "Since you left" (threshold is 1 hour).
   test('counts only a long enough absence as having left', () => {
+    expect(arrived({ seen: 0 }, 59 * 60_000)).toEqual({ seen: 59 * 60_000 })
+    expect(arrived({ seen: 0 }, 60 * 60_000)).toEqual({ seen: 60 * 60_000, from: 0, to: 60 * 60_000 })
     expect(arrived({ seen: 0 }, LEFT_MS - 1)).toEqual({ seen: LEFT_MS - 1 })
   })
   // Guards: a reload wiping the unread stretch, or a second absence moving its start forward.
@@ -184,10 +189,10 @@ test('since excludes child builders, thread guests, and unrecorded sessions, and
   try {
     expect(changesSince(now - 20 * min, now, {}).changes.map(c => [c.name, c.text])).toEqual([
       ['root', 'Needs you: Ship it?'],
-      ['disowned', 'replied'],
       ['dead-root', 'crashed'],
       ['restarted', 'restarted'],
       ['ended-root', 'ended'],
+      ['disowned', 'replied'],
     ])
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -263,6 +268,76 @@ test('since shows lastReplyGist when present and falls back to replied when abse
       ['nogist', 'replied'],
     ])
   } finally { for (const id of ['gist-1', 'emoji-1', 'nogist-1']) registry.delete(id) }
+})
+
+// Guards: a newer casual reply burying Needs you, crashed/ended, or merged PRs; non-canonical PR URL dupes; one read thread hiding an unread watcher; restart wiping merged PRs; or retention/cap drifting.
+test('since sorts by priority rank before timestamp and includes persisted canonical merged PRs', () => {
+  const now = Date.now(), min = 60_000
+  setSystemTime(now)
+  _resetMergedPrsForTesting()
+  seedRoot('need-p', now, { tmuxName: 'need-p', progress: { at: now - 10 * min, holder: 'you', inFlight: '', next: 'Approve', needsYou: [] } })
+  threadRegistry.threads.set('t-crash-p', { threadId: 't-crash-p', topic: 'c', respawnCount: 0, createdAt: now - 30 * min, lastActive: now - 8 * min, totalMessages: 0, sessionHistory: [{ sessionId: 'crash-p', tmuxName: 'crash-p', originType: 'spawn', startedAt: now - 30 * min, endedAt: now - 8 * min, endedAs: 'died from crash', messageCount: 0, engine: 'claude', parentId: null }] })
+  seedRoot('reply-p', now, { tmuxName: 'reply-p', lastReplyAt: now - min, lastReplyGist: 'Newest casual reply' })
+  const prUrl = 'https://github.com/o/r/pull/1452'
+  recordMergedPr({ prUrl: 'http://github.com/O/R/pull/1452/?x=1#top', threadId: 't-pr-a', at: now - 5 * min })
+  // Second record with canonical URL is idempotent: keeps earliest timestamp, fills missing title, unions threadIds.
+  recordMergedPr({ prUrl, title: 'Web: page long chats', threadId: 't-pr-b', at: now - 2 * min })
+  // Non-GitHub URL is rejected.
+  recordMergedPr({ prUrl: 'https://evil.example/github.com/o/r/pull/999', title: 'Evil', at: now - 3 * min })
+  recordMergedPr({ prUrl: 'https://github.com/o/r/pull/1453', title: 'Already read PR', threadId: 't-pr-read', at: now - 6 * min })
+  setSpecialist('spec-pr', { channel: 'c', threadId: 't-spec-moved', kickoff: 'k', updatedAt: now } as never)
+  recordMergedPr({ prUrl: 'https://github.com/o/r/pull/1455', title: 'Specialist PR', threadId: 'spec-pr', at: now - 6 * min })
+  try {
+    // Simulate a restart before any explicit load: writing a new PR must preserve previously persisted PRs.
+    _resetMergedPrsForTesting(true)
+    recordMergedPr({ prUrl: 'https://github.com/o/r/pull/1454', title: 'Post-restart merge', threadId: 't-pr-read', at: now - 6 * min })
+    const afterRestart = listRecentMergedPrs(now - 20 * min, now, now)
+    expect(afterRestart.map(m => m.prNumber).sort()).toEqual([1452, 1453, 1454, 1455])
+    // Force another reload from disk to confirm merged-prs.json holds all pre- and post-restart entries.
+    _resetMergedPrsForTesting(true)
+    expect(listRecentMergedPrs(now - 20 * min, now, now).map(m => m.prNumber).sort()).toEqual([1452, 1453, 1454, 1455])
+    // Reading only one of two watching threads keeps #1452 visible; reading specialist's moved thread suppresses #1455.
+    const partial = changesSince(now - 20 * min, now, { 't-pr-a': mark(now - 4 * min), 't-pr-read': mark(now - 5 * min), 't-spec-moved': mark(now - 5 * min) })
+    expect(partial.changes.map(c => [c.kind, c.name, c.text, c.kind === 'pr' ? c.url : undefined])).toEqual([
+      ['session', 'need-p', 'Needs you: Approve', undefined],
+      ['session', 'crash-p', 'crashed', undefined],
+      ['pr', '#1452', 'merged: Web: page long chats', prUrl],
+      ['session', 'reply-p', 'Newest casual reply', undefined],
+    ])
+    expect(partial.changes[2]!.at).toBe(now - 5 * min)
+    // Reading both watching threads suppresses the PR.
+    const allRead = changesSince(now - 20 * min, now, { 't-pr-a': mark(now - 4 * min), 't-pr-b': mark(now - 4 * min), 't-pr-read': mark(now - 5 * min), 't-spec-moved': mark(now - 5 * min) })
+    expect(allRead.changes.some(c => c.kind === 'pr')).toBe(false)
+    // Mutating returned clones does not corrupt internal state.
+    afterRestart[0]!.threadIds.push('mutated')
+    expect(listRecentMergedPrs(now - 20 * min, now, now).some(m => m.threadIds.includes('mutated'))).toBe(false)
+    // Whitespace/invisible-only title renders bare 'merged' (no dangling colon); non-finite/stale at cannot overwrite or drop retained PRs.
+    recordMergedPr({ prUrl: 'https://github.com/o/r/pull/1456', title: ' \u200b\t ', at: now - 4 * min })
+    recordMergedPr({ prUrl: 'https://github.com/o/r/pull/1456', title: 'Older ignored', at: now - KEEP_DAYS_DEFAULT * DAY_MS - 1 })
+    recordMergedPr({ prUrl: 'https://github.com/o/r/pull/1456', at: NaN })
+    recordMergedPr({ prUrl: 'https://github.com/o/r/pull/1456', at: Infinity })
+    expect(changesSince(now - 20 * min, now, { 't-pr-a': mark(now - 4 * min), 't-pr-b': mark(now - 4 * min), 't-pr-read': mark(now - 5 * min), 't-spec-moved': mark(now - 5 * min) }).changes.filter(c => c.kind === 'pr').map(c => [c.name, c.text, c.at])).toEqual([['#1456', 'merged', now - 4 * min]])
+    // Corrupt JSON on disk is ignored cleanly without throwing.
+    writeFileSync(join(STATE_DIR, 'merged-prs.json'), '{not json')
+    _resetMergedPrsForTesting(true)
+    expect(listRecentMergedPrs(0, now, now)).toEqual([])
+    // Retention keeps exact boundary (now - MERGED_KEEP_MS) and drops 1ms older; caps at 50 newest entries.
+    recordMergedPr({ prUrl: 'https://github.com/o/r/pull/98', title: 'Exact edge', at: now - KEEP_DAYS_DEFAULT * DAY_MS })
+    recordMergedPr({ prUrl: 'https://github.com/o/r/pull/99', title: 'Too old', at: now - KEEP_DAYS_DEFAULT * DAY_MS - 1 })
+    expect(listRecentMergedPrs(0, now, now).map(m => m.prNumber)).toEqual([98])
+    for (let i = 1; i <= 55; i++) recordMergedPr({ prUrl: `https://github.com/o/r/pull/${2000 + i}`, at: now - (60 - i) * 1000 })
+    const capped = listRecentMergedPrs(0, now, now)
+    expect(capped.length).toBe(50)
+    expect(capped.some(m => m.prNumber === 2001)).toBe(false)
+    expect(capped.some(m => m.prNumber === 2055)).toBe(true)
+  } finally {
+    setSystemTime()
+    removeSpecialist('spec-pr')
+    _resetMergedPrsForTesting()
+    registry.delete('need-p')
+    registry.delete('reply-p')
+    threadRegistry.threads.delete('t-crash-p')
+  }
 })
 
 // Guards: a browser's garbled time throwing, or reading days without end.
