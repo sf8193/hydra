@@ -54,7 +54,8 @@ import { panelOf, screenOf } from './web-panel.js'
 import { interruptTurn, workingIn } from './web-interrupt.js'
 import { keysRequest, typeKeys } from './session-keys.js'
 import { forkFrom } from './web-fork.js'
-import { boardThreads, chatState, crashedSessions, endedTurns, foldersOf, grownLogs, noteConversations, ownThreads, runningChats, sessionsOf, startingSessions, taskOf, withInFlight } from './web-sessions.js'
+import { boardThreads, chatState, crashedSessions, endedTurns, foldersOf, grownLogs, noteConversations, ownThreads, runningChats, sessionsOf, startingSessions, taskOf, withInFlight, logTargets } from './web-sessions.js'
+import { watchLogs } from './web-watch.js'
 
 /** The most sessions the board reads; the rest are counted. */
 const BOARD_SESSIONS = 60
@@ -62,6 +63,8 @@ const BOARD_SESSIONS = 60
 const NOTE_CONVERSATIONS_MS = 10_000
 /** How soon an open page hears that a turn ended. Only looked for while a page is open. */
 export const TURN_END_MS = 2_000
+/** Board changes this close together are read and pushed once. */
+const BOARD_PUSH_MS = 100
 /** Far above any message a person types. */
 const MAX_BODY_BYTES = 1024 * 1024
 /**
@@ -79,6 +82,7 @@ export const withRealButtons = (board: HomeBoard): HomeBoard => {
 export const liveDeps = {
   endedTurns,
   grownLogs,
+  logTargets,
   alertsFile: alertsFile(STATE_DIR),
   look: () => readLook(STATE_DIR),
   sentFile: join(STATE_DIR, 'web-sent.json'),
@@ -175,10 +179,29 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   }
   const heads = askedHeads(join(dirname(deps.sentFile), 'web-merge-heads.json'), deps.board)
   void heads.note()
+  let boardTimer: ReturnType<typeof setTimeout> | undefined, boardStale = false, stopped = false
+  /** Pushes the board itself, one read at a time so an older one cannot land last. Without `page`: its mark differs by door, and a page
+   * told the wrong one reloads. A read that fails sends the bare event, and the page asks. */
+  const pushBoard = () => {
+    boardTimer ??= setTimeout(async () => {
+      // The last page may have gone while this waited.
+      if (!pages.any()) return void (boardTimer = undefined)
+      boardStale = false
+      const data = await deps.board().then(({ page, ...board }) => board, () => undefined)
+      boardTimer = undefined
+      if (stopped) return
+      pages.tell({ type: 'board', data })
+      if (boardStale) pushBoard()
+    }, BOARD_PUSH_MS)
+  }
   const tell = (event: PageEvent): void => {
+    if (stopped) return
+    if (event.type !== 'board') return pages.tell(event)
     // A session getting stuck changes the board with no page open (the dashboard's status check).
-    if (event.type === 'board') { void alerts?.look(); void heads.note() }
-    pages.tell(event)
+    void alerts?.look(); void heads.note()
+    if (!pages.any()) return
+    boardStale = true
+    pushBoard()
   }
   const unlisten = page.listen(tell)
   const settings = webSettings(remote?.hydras, remote?.machine ?? (async () => undefined), liveSettings, deps.look)
@@ -186,19 +209,24 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const noting = setInterval(noteConversations, NOTE_CONVERSATIONS_MS)
   const turns = new Map<string, number>(), logs = new Map<string, number>()
   let starting = '', mainDown = false
+  const tellReread = (threads: string[]) => { for (const thread of new Set(threads)) tell({ type: 'reread', thread }) }
+  // A watch and the timer look at the same sizes, so a growth is told once.
+  const watched = watchLogs(target => tellReread(deps.grownLogs(logs, [target])))
+  /** Notes each log's size before watching it: the first write after would otherwise only be noted. */
+  const follow = (ended: string[] = []) => { const targets = deps.logTargets(); tellReread([...ended, ...deps.grownLogs(logs, targets)]); watched.sync(targets) }
   const watching = setInterval(() => {
     // Main going changes no board. Before the check for an open page: the phone's alert needs none.
     const down = deps.mainDownSince() !== undefined
     if (down !== mainDown) { mainDown = down; tell({ type: 'board' }) }
-    if (!pages.any()) { turns.clear(); logs.clear(); return }
+    if (!pages.any()) { turns.clear(); logs.clear(); watched.clear(); return }
     // A session that never connects stops being "starting" by the clock alone, which changes no board and so tells nobody.
     const now = deps.starting().join()
     if (now !== starting) { starting = now; tell({ type: 'board' }) }
-    for (const thread of new Set([...deps.endedTurns(turns), ...deps.grownLogs(logs)])) tell({ type: 'reread', thread })
+    follow(deps.endedTurns(turns))
   }, TURN_END_MS)
   // A session that came or went changes what its chat says of itself.
   const reread = ({ threadId }: { threadId: string }) => tell({ type: 'reread', thread: threadId })
-  const subscribed = [on('main:bridge-registered', () => tell({ type: 'board' }), 'web: main is back'), on('session:bridge-registered', reread, 'web: a chat has its session'), on('session:death', reread, 'web: a chat lost its session'),
+  const subscribed = [on('main:bridge-registered', () => tell({ type: 'board' }), 'web: main is back'), on('session:bridge-registered', ({ threadId }) => { if (pages.any()) follow([threadId]) }, 'web: a chat has its session'), on('session:death', reread, 'web: a chat lost its session'),
     on('session:marked-dead', ({ sessionId }) => { const threadId = boardThreads()[sessionId]; if (threadId) reread({ threadId }) }, 'web: a chat\'s session crashed')]
   const sends = webSends(page, deps)
   /** The one way a chat is put together: for the page, a session's `fetch_messages` and Decisions. */
@@ -230,7 +258,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (route === 'GET /favicon.png' || route === 'GET /favicon.ico') return iconOf(deps.look().icon(), FAVICON)
     if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' } })
     if (route === 'GET /api/board') return Response.json({ ...await deps.board(), page: markOf(html()) })
-    if (route === 'GET /api/events') return pages.open(who)
+    if (route === 'GET /api/events') { const stream = pages.open(who); follow(); return stream }
     if (route === 'GET /api/push') return alerts ? Response.json({ key: alerts.publicKey }) : refuse(404, 'no alerts here')
     if (route === 'POST /api/push') {
       // The device's own address comes with the request, so only one from another device can ask.
@@ -366,5 +394,5 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   try { away = remote && listen(remote.port, remote) } catch (err) {
     process.stderr.write(`daemon: web: no second door on 127.0.0.1:${remote!.port}: ${err instanceof Error ? err.message : err}\n`)
   }
-  return { port: server.port!, ...(away && { remotePort: away.port! }), stop: () => { alerts?.stop(); clearInterval(noting); clearInterval(watching); unlisten(); for (const off of subscribed) off(); void server.stop(true); void away?.stop(true) } }
+  return { port: server.port!, ...(away && { remotePort: away.port! }), stop: () => { stopped = true; clearTimeout(boardTimer); watched.stop(); alerts?.stop(); clearInterval(noting); clearInterval(watching); unlisten(); for (const off of subscribed) off(); void server.stop(true); void away?.stop(true) } }
 }

@@ -22,7 +22,7 @@ import { parseContextFooter, safeSend, type ContextFooter } from '../infra/util.
 import { tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
 import { claudeConfigDir, contextWindowOf, isKnownModel } from '../shared/constants.js'
 import { claudeSignIn, describeSignIn, fallbackToken, noteLoginLapsed, signInSteps as signInStepsFor } from '../infra/claude-signin.js'
-import { projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor, transcriptsModifiedSince, bytesOf } from '../infra/usage.js'
+import { projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
 import { answeredSince, claudeTurnOutcome, readLoginFailedTurn, readPendingWakeup, type LoginFailedTurn } from './claude-transcript.js'
 import { readClaudeStatus } from './claude-status.js'
 import { readChat } from './claude-chat.js'
@@ -622,8 +622,8 @@ export class ClaudeEngine implements EngineAdapter {
     return path ? readChat(path, chatId, !record.main) : null
   }
 
-  logBytes(record: Pick<SessionInfo, 'claudeSessionId' | 'tmuxName'>): number | undefined {
-    return bytesOf(transcriptPathFor(this.conversationNow(record) ?? record.claudeSessionId))
+  logPath(record: Pick<SessionInfo, 'claudeSessionId' | 'tmuxName'>): string | undefined {
+    return transcriptPathFor(this.conversationNow(record) ?? record.claudeSessionId)
   }
 
   turnEndedAt(info: Pick<SessionInfo, 'tmuxName'>): number | undefined {

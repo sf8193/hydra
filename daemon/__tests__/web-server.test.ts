@@ -32,7 +32,7 @@ import { hosts } from '../../infra/host/pool.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
 import type { ChatMessage } from '../../shared/chat-entry.js'
 import { progressDayFile } from '../../shared/progress-log.js'
-import type { ChatDelta, ChatResponse, PageEvent } from '../../shared/web-api.js'
+import type { BoardResponse, ChatDelta, ChatResponse, PageEvent } from '../../shared/web-api.js'
 
 /** An engine stub that says no closing words and no turn end. */
 const quiet = { closingTurn: () => null, turnEndedAt: () => undefined }
@@ -44,7 +44,7 @@ afterEach(() => { for (const stop of stops.splice(0)) stop() })
 /** What the served page is told is still starting. */
 const stillStarting = new Set<string>()
 let mainDown: number | undefined
-function serve(spawned: { threadId: string } | { error: string } = { threadId: thread }, off = false, onSpawn = () => {}, spawn?: typeof runHomeSpawnAction) {
+function serve(spawned: { threadId: string } | { error: string } = { threadId: thread }, off = false, onSpawn = () => {}, spawn?: typeof runHomeSpawnAction, deps: Partial<typeof liveDeps> = {}) {
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
   const heard: InboundMessage[] = []
   web.onMessage(async msg => { heard.push(msg) })
@@ -59,6 +59,7 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     act: async () => undefined,
     endedTurns: () => [],
     grownLogs: () => [],
+    logTargets: () => [],
     folders: () => ({ worktrees: [], launches: [] }),
     alertsFile: '/unused',
     look: liveDeps.look,
@@ -72,6 +73,7 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     fix: async (id, shown) => id === 'stuck-1' && shown === 'plan_mode' ? undefined : 'that screen is gone',
     ended: q => ({ sessions: q === 'notes' ? [{ name: 'acorn', emoji: '🌰', description: 'notes', thread, endedAt: '2026-01-01T00:00:00.000Z' }] : [] }),
     revive: async () => undefined,
+    ...deps,
   })
   stops.push(server.stop)
   const base = `http://127.0.0.1:${server.port}`
@@ -501,8 +503,81 @@ describe('the reply tool', () => {
   })
 })
 
+const until = async (ready: () => boolean) => { for (let i = 0; i < 300 && !ready(); i++) await Bun.sleep(10) }
+
+/** Every event an open page is sent, as it comes. */
+async function heardBy(base: string) {
+  const reader = (await fetch(`${base}/api/events`)).body!.pipeThrough(new TextDecoderStream()).getReader()
+  const events: PageEvent[] = []
+  let rest = ''
+  void (async () => {
+    for (let got = await reader.read(); !got.done; got = await reader.read()) {
+      const parts = (rest + got.value).split('\n\n')
+      rest = parts.pop()!
+      for (const part of parts) if (part.startsWith('data: ')) events.push(JSON.parse(part.slice('data: '.length)) as PageEvent)
+    }
+  })().catch(() => {})
+  return { events, close: () => reader.cancel() }
+}
+
+// Guards: a push per change, a `page` mark on a pushed board (it differs by door, and the page reloads), and a failed read
+// leaving the page untold.
+test('pushes the board once for changes close together, without its page mark, and the bare event when it cannot be read', async () => {
+  const board = { board: { sessions: [] } } as unknown as BoardResponse
+  let broken = false
+  const { base, post } = serve(undefined, false, () => {}, undefined, { board: async () => { if (broken) throw new Error('no'); return { ...board, page: 'mark' } as never } })
+  const { events, close } = await heardBy(base)
+  const change = () => post('/api/quiet', { kind: 'done', thread })
+  await Promise.all([change(), change()])
+  await until(() => events.length > 0)
+  broken = true
+  await change()
+  await until(() => events.length > 1)
+  expect(events).toEqual([{ type: 'board', data: board }, { type: 'board' }])
+  await close()
+})
+
+// Guards: a stopped server still reading the board for a push nobody can get.
+test('reads no board for a push once stopped', async () => {
+  let reads = 0
+  const { base, post } = serve(undefined, false, () => {}, undefined, { board: async () => { reads++; return {} as never } })
+  const { close } = await heardBy(base)
+  await post('/api/quiet', { kind: 'done', thread })
+  const before = reads
+  stops.splice(0).forEach(stop => stop())
+  // A push asked for later, on another server, has come: the stopped one's time is past.
+  const other = serve()
+  const next = await heardBy(other.base)
+  await other.post('/api/quiet', { kind: 'done', thread })
+  await until(() => next.events.length > 0)
+  expect(reads).toBe(before)
+  await close().catch(() => {})
+  await next.close()
+})
+
+// Guards: a step on an open page waiting for the 2 s look, or the look telling it a second time.
+test('tells an open page of a log as it grows, and only once', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hydra-watch-'))
+  const path = join(dir, 'log.jsonl')
+  writeFileSync(path, 'a\n')
+  stops.push(() => rmSync(dir, { recursive: true, force: true }))
+  const { base, tick } = serveWithTick({ logTargets: () => [{ key: 's', thread, path }], grownLogs })
+  const { events, close } = await heardBy(base)
+  // A watch just opened can miss a write.
+  await Bun.sleep(50)
+  appendFileSync(path, 'b\n')
+  appendFileSync(path, 'c\n')
+  await until(() => events.length > 0)
+  await Bun.sleep(50)
+  expect(events).toEqual([{ type: 'reread', thread }])
+  tick()
+  await Bun.sleep(50)
+  expect(events).toHaveLength(1)
+  await close()
+})
+
 /** Starts `serve()` while capturing its 2 s TURN_END_MS poll callback so tests can tick it without real sleeps. */
-function serveWithTick() {
+function serveWithTick(deps: Partial<typeof liveDeps> = {}) {
   const real = globalThis.setInterval
   let tick: (() => void) | undefined
   const spy = spyOn(globalThis, 'setInterval').mockImplementation(((fn: () => void, ms?: number, ...args: unknown[]) => {
@@ -514,7 +589,7 @@ function serveWithTick() {
     return real(fn, ms, ...(args as []))
   }) as typeof setInterval)
   try {
-    const served = serve()
+    const served = serve(undefined, false, () => {}, undefined, deps)
     expect(tick).toBeDefined()
     return { ...served, tick: tick! }
   } finally {

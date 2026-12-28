@@ -3,6 +3,7 @@
 // the words as a message.
 // A page hydra draws itself shows them from the same rule (app/web-chat.ts).
 
+import { bytesOf } from '../infra/usage.js'
 import { readFileSync, rmSync } from 'fs'
 import { join } from 'path'
 import { gateway, STATE_DIR } from '../infra/config.js'
@@ -109,7 +110,7 @@ export function pollClosingStatus(since: number): void {
         const ended = engine.turnEndedAt(info)
         if (ended === undefined || ended < from) return null
         // The log can be written after the engine says the turn ended: a change in either is another look.
-        const mark = `${ended}:${engine.logBytes?.(info)}`
+        const mark = `${ended}:${bytesOf(engine.logPath?.(info))}`
         if (seen.get(info.sessionId) === mark) return null
         seen.set(info.sessionId, mark)
         // ponytail: the whole log is parsed, once a turn; read its tail if a long one stalls the daemon.

@@ -249,6 +249,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /_fake/busy') { busy = !busy; return Response.json({}) }
       if (route === 'POST /_fake/hold') { holdNext = true; return Response.json({}) }
       if (route === 'POST /_fake/let') { held?.(); held = undefined; return Response.json({}) }
+      // The first session renamed, and the board pushed with the event, as hydra does.
+      if (route === 'POST /_fake/pushboard') { sessions[0]!.description = url.searchParams.get('text')!; emit({ type: 'board', data: boardNow() }); return Response.json({}) }
       // A board of one session.
       if (route === 'POST /_fake/one') { sessions.splice(0, sessions.length, session('otter', '🦦', 'Fix the flaky relaunch test', 'working')); emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/board') { emit({ type: 'board' }); return Response.json({}) }
@@ -309,7 +311,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (Date.now() < downUntil) return new Response('down', { status: 503 })
       if (route === 'GET /api/board' && boardDelayMs) { const wait = boardDelayMs; boardDelayMs = 0; await Bun.sleep(wait) }
       if (route === 'GET /api/board' && broken) return Response.json({ of: 'another version' })
-      if (route === 'GET /api/board') return Response.json({ ...(mergeAsked && { merges: [{ thread: 'web-otter', need: 'otter', url: relaunch, words: 'Merge PR 212?', ask: 'Merge PR 212?' }] }), askedIn, board: board(), cards, quiet: { later, muted: {} }, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch', ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
+      if (route === 'GET /api/board') return Response.json(boardNow())
       const fix = /^\/api\/sessions\/([^/]+)\/fix$/.exec(url.pathname)
       if (fix) {
         const { shown } = await req.json() as FixRequest
@@ -444,6 +446,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       }
       return new Response('no such path', { status: 404 })
   }
+  /** What GET /api/board answers. */
+  const boardNow = () => ({ ...(mergeAsked && { merges: [{ thread: 'web-otter', need: 'otter', url: relaunch, words: 'Merge PR 212?', ask: 'Merge PR 212?' }] }), askedIn, board: board(), cards, quiet: { later, muted: {} }, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch', ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port,
