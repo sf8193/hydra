@@ -13,6 +13,7 @@ import { checkIdempotency, registerIdempotency, updateIdempotency } from '../inf
 import { transcriptPathFor } from '../infra/usage.js'
 import { modelRefusal, resolveSpawnTarget } from '../shared/constants.js'
 import { engineProfile } from '../shared/engines/index.js'
+import { MAX_HOLDS_PER_THREAD, sanitizeStoredHolds } from '../shared/holds.js'
 import { isGroup } from '../shared/session-group.js'
 import { renderedNameProblem } from '../shared/session-name.js'
 import { buildMovedNotice } from '../shared/prompts/session.js'
@@ -32,6 +33,7 @@ export async function handleImport(req: CLIRequestFor<'import'>, deps = importDe
 
   const { idempotencyKey, claudeSessionId, cwd, name, description, topic, model, group, fromPlatform, worktree, adoptedWorktrees } = req.params
   const formerThreadIds = [...new Set((req.params.formerThreadIds ?? []).map(id => id.trim()).filter(Boolean))]
+  const checkedHolds = sanitizeStoredHolds(req.params.holds)
 
   if (cliCaller(req).kind !== 'operator') return fail('import is run from the operator\'s shell only. Nothing was imported.')
   if (!idempotencyKey) return fail('idempotency-key is required')
@@ -47,6 +49,8 @@ export async function handleImport(req: CLIRequestFor<'import'>, deps = importDe
   if (typeof group === 'string' && !isGroup(group, cfg.groups, cfg.slackApps)) return fail(`no group ${group}`)
   const gone = [worktree, ...(adoptedWorktrees ?? [])].find(w => w && !existsSync(w.path))
   if (gone) return fail(`worktree ${gone.path} does not exist`)
+  if (checkedHolds.dropped.length) return fail(`invalid holds: ${checkedHolds.dropped.join('; ')}`)
+  if (checkedHolds.holds && checkedHolds.holds.length > MAX_HOLDS_PER_THREAD) return fail(`too many holds (max ${MAX_HOLDS_PER_THREAD})`)
 
   const check = checkIdempotency(idempotencyKey)
   if (check.blocked) {
@@ -88,6 +92,7 @@ export async function handleImport(req: CLIRequestFor<'import'>, deps = importDe
     if (description) meta.description = description
     if (topic) meta.topic = topic
     if (formerThreadIds.length) meta.formerThreadIds = formerThreadIds
+    if (checkedHolds.holds?.length) meta.holds = checkedHolds.holds
     threadRegistry.persist()
     // hydra.toml may have dropped the group while the session started.
     const why = group === undefined ? undefined : deps.setChatGroup(threadId, group)

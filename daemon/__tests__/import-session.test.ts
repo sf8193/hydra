@@ -74,6 +74,7 @@ describe('import', () => {
       ['Unknown model', request({ model: 'wat' })],
       ['cannot resume a Claude conversation', request({ model: 'gpt-5' })],
       ['worktree', request({ worktree: { repo: cwd, path: join(cwd, 'gone'), branch: 'b' } })],
+      ['invalid holds', request({ holds: [{ id: 'h-1', dont: '', until: 'u', by: 'you', setAt: 1, setBy: 's' }] })],
     ]
     for (const [error, req] of cases) {
       const res = await handleImport(req, deps)
@@ -90,12 +91,13 @@ describe('import', () => {
     const worktree = { repo: cwd, path: join(cwd, 'wt'), branch: 'wt/x' }
     mkdirSync(worktree.path)
     const made = { ...worktree, birthtimeMs: 1000 }
-    const res = await handleImport(request({ name: 'ember', description: 'D', topic: 'T', group: 'ops', fromPlatform: 'discord', formerThreadIds: [' 900 ', '800', '900'], worktree, adoptedWorktrees: [made] }), deps)
+    const hold = { id: 'h-1', dont: 'merge yet', until: 'operator says yes', by: 'you' as const, setAt: 100, setBy: 'ember' }
+    const res = await handleImport(request({ name: 'ember', description: 'D', topic: 'T', group: 'ops', fromPlatform: 'discord', formerThreadIds: [' 900 ', '800', '900'], holds: [hold], worktree, adoptedWorktrees: [made] }), deps)
     const data = res.data as { sessionId: string; threadId: string; name: string }
     expect(data).toMatchObject({ name: 'ember' })
     expect(calls.spawn[0]).toMatchObject({ resumeFrom: UUID, launchCwd: cwd, engine: 'claude', reuseName: 'ember', reuseWorktree: worktree, carryOver: { description: 'D', adoptedWorktrees: [made] } })
     expect(registry.get(data.sessionId)!.worktree).toEqual(worktree)
-    expect(threadRegistry.get(data.threadId)).toMatchObject({ description: 'D', topic: 'T', formerThreadIds: ['900', '800'] })
+    expect(threadRegistry.get(data.threadId)).toMatchObject({ description: 'D', topic: 'T', formerThreadIds: ['900', '800'], holds: [hold] })
     expect(calls.groups).toEqual([[data.threadId, 'ops']])
     expect(calls.guesses).toEqual([])
     expect(sends).toHaveLength(1)

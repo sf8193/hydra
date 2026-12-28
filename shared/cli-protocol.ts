@@ -2,6 +2,7 @@
 // Pure Tier-0 module: types and runtime parsers only, no I/O.
 
 import { DELIVER_WORD, type DeliverWord } from './exit-codes.js'
+import type { Hold } from './holds.js'
 import type { AdoptedWorktree, SessionWorktree } from './host-protocol.js'
 
 // ---------------------------------------------------------------------------
@@ -60,6 +61,8 @@ export type CLIImportParams = {
   fromPlatform?: string
   /** The chat ids it has had, the one it is moving from first. */
   formerThreadIds?: string[]
+  /** Active thread holds carried over from the source thread (shared/holds.ts). */
+  holds?: Hold[]
   worktree?: SessionWorktree
   adoptedWorktrees?: AdoptedWorktree[]
   /** Legacy self-reported caller id; preserved so cliCaller fails closed as unverified. */
@@ -351,6 +354,7 @@ const COMMAND_SPECS: CommandSpecs = {
     group: 'unknown',
     fromPlatform: 'string',
     formerThreadIds: 'unknown',
+    holds: 'unknown',
     worktree: 'unknown',
     adoptedWorktrees: 'unknown',
     callerSessionId: 'unknown',
