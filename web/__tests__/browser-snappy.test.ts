@@ -169,27 +169,6 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
 
   // Guards: a tap waiting for its click to read; a hover losing the peek card; every pass of the mouse reading again; a changed chat taken for
   // fresh; and a read ahead that fails marking the chat on screen.
-  // Guards: a 304 shown as a failed read; a delta replacing the chat with its tail, also after a live message the next read lacks a cursor for.
-  test('reads an unchanged chat as 304, and a changed one as what is new', async () => {
-    await fresh('#/s/web-otter')
-    await until(drawn('Is it safe to merge?'))
-    await js(`(() => { const real = fetch; window.reads = []
-      window.fetch = async (u, o) => { const r = await real(u, o); if (/\\/api\\/chats\\/web-otter(\\?|$)/.test(String(u))) reads.push(r.status === 200 ? ((await r.clone().json()).incremental ? 'delta' : 'whole') : r.status); return r } })()`)
-    const again = async (n: number) => {
-      await js(`document.dispatchEvent(new Event('visibilitychange'))`)
-      await until(`reads.length >= ${n}`)
-      await frames(3)
-    }
-    // The page was shown again: read at once, and once more as its stream opens.
-    await again(2)
-    expect(await js(`reads[0]`)).toBe(304)
-    await say('only the new one')
-    await until(drawn('only the new one'))
-    await again(4)
-    expect(await js(`reads.includes('delta') && !reads.includes('whole')`)).toBe(true)
-    expect(await js(`${drawn('Is it safe to merge?')} && ${drawn('only the new one')} && !document.querySelector('.failed')`)).toBe(true)
-  })
-
   test('reads a session ahead on hover or press, once while nothing changes', async () => {
     await fresh('#/s/web-otter')
     await until(drawn(''))
@@ -278,6 +257,27 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
     await frames(3)
     expect(await js(`!!document.querySelector('.msgs .failed')`)).toBe(true)
   }, 20_000)
+
+  // Guards: a 304 shown as a failed read; a delta replacing the chat with its tail alone.
+  test('reads an unchanged chat as 304, and a changed one as what is new', async () => {
+    await fresh('#/s/web-otter')
+    await until(drawn('Is it safe to merge?'))
+    await js(`(() => { const real = fetch; window.reads = []
+      window.fetch = async (u, o) => { const r = await real(u, o); if (/\\/api\\/chats\\/web-otter(\\?|$)/.test(String(u))) reads.push(r.status === 200 ? ((await r.clone().json()).incremental ? 'delta' : 'whole') : r.status); return r } })()`)
+    const again = async (n: number) => {
+      await js(`document.dispatchEvent(new Event('visibilitychange'))`)
+      await until(`reads.length >= ${n}`)
+      await frames(3)
+    }
+    // The page was shown again: read at once, and once more as its stream opens.
+    await again(2)
+    expect(await js(`reads[0]`)).toBe(304)
+    await say('only the new one')
+    await until(drawn('only the new one'))
+    await again(4)
+    expect(await js(`reads.includes('delta') && !reads.includes('whole')`)).toBe(true)
+    expect(await js(`${drawn('Is it safe to merge?')} && ${drawn('only the new one')} && !document.querySelector('.failed')`)).toBe(true)
+  })
 
   // Guards: a page opened in a background tab never reading ahead, and home's reads ahead still going out after the question screen is up.
   test('reads ahead once a background tab is shown, and nothing more once the question screen is up', async () => {

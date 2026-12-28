@@ -20,11 +20,19 @@ export type Url = string & { readonly url: unique symbol }
 /** A write of the reader as the page is put away. A browser refuses to keep alive more than 64 KiB, and a character can be four bytes. */
 const putAway = (url: Url, body: object) => url.endsWith('/reader') && document.hidden && JSON.stringify(body).length < 16_000
 
-export async function request<T>(url: Url, body?: object, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(url, body ? { method: 'POST', signal, /* a tap, or what was typed, must still arrive as the page is put away */ keepalive: url.endsWith('/act') || putAway(url, body), ...(body instanceof Blob ? { headers: { 'content-type': 'application/octet-stream' }, body } : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) } : { signal })
+const fetched = (url: Url, body?: object, signal?: AbortSignal) =>
+  fetch(url, body ? { method: 'POST', signal, /* a tap, or what was typed, must still arrive as the page is put away */ keepalive: url.endsWith('/act') || putAway(url, body), ...(body instanceof Blob ? { headers: { 'content-type': 'application/octet-stream' }, body } : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) } : { signal })
     .catch(() => { throw new Unreachable() })
-  // Only a read that says what it holds (a chat's `rev`) is answered so: it is unchanged.
-  if (res.status === 304) return undefined as T
+
+export const request = async <T>(url: Url, body?: object, signal?: AbortSignal): Promise<T> => answerOf<T>(await fetched(url, body, signal))
+
+/** A read that says what it holds: undefined when that still stands (304). */
+export async function requestIfChanged<T>(url: Url, signal?: AbortSignal): Promise<T | undefined> {
+  const res = await fetched(url, undefined, signal)
+  return res.status === 304 ? undefined : answerOf<T>(res)
+}
+
+async function answerOf<T>(res: Response): Promise<T> {
   const out = await res.json().catch(() => undefined)
   // A body past the limit is turned away before anything reads it, so it has no words of its own.
   if (res.status === 413) throw new Refused('it is too long', res.status)

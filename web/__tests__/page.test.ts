@@ -18,7 +18,7 @@ import { chatRefs } from '../chatrefs.js'
 import { markdown } from '../markdown.js'
 import { newestOf, previewsIn } from '../preview.js'
 import { firstNew } from '../seen.js'
-import { apply, askedBy, atWork, whyStopped, finishLoad, kept, settle, startLoad, timeline, unanswered, unshown, wholeChat } from '../store.js'
+import { apply, askedBy, atWork, whyStopped, finishLoad, kept, settle, startLoad, timeline, unanswered, unshown, wholeChat, finishUnchanged } from '../store.js'
 import { boardOf } from '../board.js'
 import type { Act, BoardResponse } from '../../shared/web-api.js'
 import { rows, waiting } from '../tree.js'
@@ -93,13 +93,19 @@ describe('page', () => {
     expect(finishLoad(held, { messages: [], notices: [], activity: [], struck: ['n'] }).entries).toEqual([])
   })
 
-  // Guards: a delta drawn as the whole chat; what hydra no longer sends after the cursor staying; a 304 taken for an empty chat.
+  // Guards: an unchanged read redrawing the chat, or leaving it as still reading, which holds the unread line back.
+  it('keeps what is shown when a read finds nothing new', () => {
+    const chat = apply(startLoad(undefined), { type: 'message', thread: 't', message: msg('c', '3') })
+    const done = finishUnchanged(chat)
+    expect([done.entries === chat.entries, done.activity === chat.activity, done.pending, done.loaded]).toEqual([true, true, null, true])
+  })
+
+  // Guards: a delta drawn as the whole chat; what hydra no longer sends after the cursor staying.
   it('puts a delta after what was held up to its cursor', () => {
     const work = (id: string) => ({ id, from: id, to: id, ms: 0, did: [] })
     const held = { messages: [msg('a', '1'), msg('gone', '2')], activity: [work('x'), work('y')], notices: [], cursor: { after: 'a', afterAct: 'x', prefix: 'p', rev: 'r' } }
-    const whole = wholeChat(held, { messages: [msg('b', '3')], activity: [work('z')], notices: [], incremental: true })
+    const whole = wholeChat(held, { messages: [msg('b', '3')], activity: [work('z')], notices: [], incremental: true, cursor: held.cursor })
     expect([whole.messages.map(m => m.id), whole.activity.map(a => a.id)]).toEqual([['a', 'b'], ['x', 'z']])
-    expect(wholeChat(held, undefined)).toBe(held)
   })
 
   // Guards: a sent message showing twice, once as sent by the page and once as hydra echoes it.

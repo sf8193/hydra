@@ -32,7 +32,7 @@ import { hosts } from '../../infra/host/pool.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
 import type { ChatMessage } from '../../shared/chat-entry.js'
 import { progressDayFile } from '../../shared/progress-log.js'
-import type { ChatResponse, PageEvent } from '../../shared/web-api.js'
+import type { ChatDelta, ChatResponse, PageEvent } from '../../shared/web-api.js'
 
 /** An engine stub that says no closing words and no turn end. */
 const quiet = { closingTurn: () => null, turnEndedAt: () => undefined }
@@ -306,7 +306,7 @@ test('a read that says what it holds is answered 304, or with what is new', asyn
   const next = `${path}?${new URLSearchParams(first.cursor)}`
   expect((await fetch(next)).status).toBe(304)
   await say('two')
-  const delta = await (await fetch(next)).json() as ChatResponse
+  const delta = await (await fetch(next)).json() as ChatDelta
   expect([delta.incremental, delta.messages.map(m => m.text)]).toEqual([true, ['two']])
 })
 

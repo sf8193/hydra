@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { nowMs } from '../shared/clock.js'
 import { HERE_MS } from '../shared/constants.js'
-import type { BoardResponse, ChatResponse, PageEvent, QuietRequest } from '../shared/web-api.js'
+import type { BoardResponse, ChatDelta, ChatResponse, PageEvent, QuietRequest } from '../shared/web-api.js'
 import { boardOf } from './board.js'
 import { Refused, Unreachable } from './call.js'
 import { chatPath, HYDRAS, type Hydra } from './hydra.js'
@@ -12,7 +12,7 @@ import { loadNewer } from './newer.js'
 import { withOptimistic } from './optimistic.js'
 import { forget, saveBoard, saveChats, savedBoard, savedChats } from './offline.js'
 import type { Heard } from './outbox.js'
-import { atWork, isAtWork, apply, finishLoad, startLoad, wholeChat, type Chats } from './store.js'
+import { atWork, isAtWork, apply, finishLoad, finishUnchanged, startLoad, wholeChat, type Chats } from './store.js'
 
 /** How long before asking again after the event stream is refused (the browser retries a dropped one itself). */
 const RECONNECT_MS = 2000
@@ -37,7 +37,7 @@ const WARM_STAGGER_MS = 150
 
 /** `shown`: this hydra is the one on screen. `thread`: the chat on screen. `warm`: chats may be read ahead unasked. `heard`: told all that hydra says. `sentIn`: see useOutbox. */
 export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined, warm: boolean, heard: (what: Heard) => void, sentIn: (thread: string) => ReadonlySet<string>, reader: { sync: () => void; read: () => void }) {
-  const { call } = hydra
+  const { call, callIfChanged } = hydra
   /** The board kept from last time, until hydra answers. `at`: when what is shown was read. */
   const [saved] = useState(() => savedBoard(hydra))
   const [data, setData] = useState<BoardResponse | undefined>(saved?.data)
@@ -170,12 +170,13 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     again.current.delete(id)
     const held = answered.current[id]
     // Parameters, not request headers, which would cost a preflight on another computer's hydra; one on an older build ignores them.
-    call<ChatResponse | undefined>(chatPath(id, held?.cursor ? `?${new URLSearchParams(held.cursor)}` : ''), undefined, AbortSignal.timeout(CHAT_LATE_MS)).then(
+    callIfChanged<ChatResponse | ChatDelta>(chatPath(id, held?.cursor ? `?${new URLSearchParams(held.cursor)}` : ''), AbortSignal.timeout(CHAT_LATE_MS)).then(
       got => {
         if (chatReads.current[id] !== read) return
         // Nothing holds what came while a read ahead was out, so one the chat has moved past is dropped.
         if (background && fetchedAt.current[id] !== began) return
         if (background && !latest.current[id]) unopened.current.add(id)
+        if (!got) return setChats(all => ({ ...all, [id]: finishUnchanged(all[id]!) }))
         const res = answered.current[id] = wholeChat(held, got)
         setChats(all => ({ ...all, [id]: finishLoad(all[id] ?? startLoad(undefined), res) }))
         heard({ messages: res.messages, sent })

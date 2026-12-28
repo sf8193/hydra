@@ -65,12 +65,15 @@ export type ChatResponse = {
   ended?: true
   /** What to ask the next read with (query parameters of the same names), so it brings only what changed. */
   cursor?: ChatCursor
-  /** `messages` and `activity` hold only what follows the cursor that was asked with; everything else is whole. */
-  incremental?: true
+  incremental?: never
 }
+/** The answer to a read with a cursor whose `prefix` still holds: `messages` and `activity` are only what follows it, everything else is whole. */
+export type ChatDelta = Omit<ChatResponse, 'incremental'> & { cursor: ChatCursor; incremental: true }
 /** `after` and `afterAct`: the last message and stretch of work a delta may leave out ('' for none). `prefix`: a hash of all up to them.
  *  `rev`: a hash of the whole answer, which answers 304 while it holds. */
 export type ChatCursor = { after: string; afterAct: string; prefix: string; rev: string }
+/** How many of a list reach the one a cursor names: none for ''. Both sides of a delta count with it. */
+export const through = (list: readonly { id: string }[], id: string): number => list.findIndex(e => e.id === id) + 1
 /** A stretch of work between two messages of the chat. */
 export type Activity = {
   /** Stable: the same stretch read again has the same id. */
