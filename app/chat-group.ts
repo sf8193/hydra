@@ -56,9 +56,9 @@ export async function guessGroup(sessionId: string, threadId: string, engine: En
   const info = registry.get(sessionId)
   const group = await classifySessionGroup(engine, topic, cfg.groups, info?.worktree?.repo ?? info?.sessionMetadata?.cwd)
   if (!group) return
-  // Read again: the operator may have moved the chat, or the group left hydra.toml, while the model ran.
-  const meta = threadRegistry.get(threadId)
-  if (!meta || meta.group !== undefined || !currentHydraConfig().groups?.some(g => g.id === group)) return
+  // Read again: the operator may have moved the chat, a rule may now place it, or the group left hydra.toml, while the model ran.
+  const meta = threadRegistry.get(threadId), now = currentHydraConfig()
+  if (!meta || meta.group !== undefined || !now.groups?.some(g => g.id === group) || sessionGroup(sessionId, now, boundTable(now))) return
   meta.inferredGroup = group
   threadRegistry.persist()
   gateway.page?.redraw()
