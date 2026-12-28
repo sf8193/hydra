@@ -5,7 +5,11 @@ const CACHE = 'hydra-page'
 /** How long a weak signal is waited on before the kept page is shown instead. */
 const SLOW_MS = 4000
 /** Monotonic sequence numbers so an older response cannot overwrite a newer write or repopulate after a 403 delete. */
-let seq = 0, latestWrite = 0, latestDelete = 0
+let seq = 0, latestWrite = 0, latestDelete = 0, deleting = Promise.resolve()
+
+const fetchMode = req => req.mode !== 'navigate' ? 'sync'
+  : req.isReloadNavigation || req.cache === 'reload' || req.cache === 'no-cache' || req.cache === 'no-store' ? 'reload' : 'swr'
+const canWrite = id => id >= latestWrite && id >= latestDelete
 
 self.addEventListener('install', e => {
   self.skipWaiting()
@@ -29,29 +33,35 @@ self.addEventListener('notificationclick', e => {
 self.addEventListener('fetch', e => {
   const { pathname } = new URL(e.request.url)
   if (e.request.method !== 'GET' || pathname !== '/') return
-  const id = ++seq
+  const id = ++seq, mode = fetchMode(e.request)
   const came = fetch(e.request)
-  // Clone before the caller can read the body; wait for cache update or eviction before the event ends.
-  const stored = came.then(res => {
-    const copy = res.ok ? res.clone() : undefined
+  // Clone before the caller can read the body; buffer outside open/put so a slow body cannot overwrite a newer write.
+  const stored = came.then(async res => {
     if (res.status === 403) {
       if (id > latestDelete) latestDelete = id
-      return caches.delete(CACHE)
+      deleting = deleting.then(() => caches.delete(CACHE)).catch(() => {})
+      return deleting
     }
-    if (!copy || id < latestWrite || id < latestDelete) return
+    if (!res.ok || !canWrite(id)) return
+    const copy = res.clone()
+    const bytes = await copy.arrayBuffer()
+    await deleting
+    if (!canWrite(id)) return
+    const c = await caches.open(CACHE)
+    if (!canWrite(id)) return
     latestWrite = id
-    return caches.open(CACHE).then(c => { if (id >= latestWrite && id >= latestDelete) return c.put(pathname, copy) })
+    return c.put(pathname, new Response(bytes, { status: copy.status, statusText: copy.statusText, headers: copy.headers }))
   }).catch(() => {})
   e.waitUntil(stored)
   const kept = () => caches.match(pathname).catch(() => undefined)
-  // Non-navigate fetches (loadNewer) commit before resolving and report real 5xx/network errors without substituting stale cache.
-  if (e.request.mode !== 'navigate') {
+  // Non-navigate fetches commit before resolving and pass through real 5xx/network errors without substituting stale cache.
+  if (mode === 'sync') {
     e.respondWith(stored.then(() => came).catch(() => Response.error()))
     return
   }
   // Tailscale answers for a hydra that is down with a 5xx.
   const net = came.then(async res => res.status >= 500 ? await kept() ?? res : res, async () => await kept() ?? Response.error())
-  if (e.request.cache === 'reload' || e.request.cache === 'no-cache' || e.request.cache === 'no-store') {
+  if (mode === 'reload') {
     const committed = stored.then(() => net)
     let timer
     const slow = new Promise(done => { timer = setTimeout(done, SLOW_MS) }).then(kept)

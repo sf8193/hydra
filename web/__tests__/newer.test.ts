@@ -34,7 +34,7 @@ test('does not take a kept page whose mark only begins with the served one', asy
   expect(seen.reloads()).toBe(0)
 })
 
-// Guards: r.text() throwing mid-body becoming an unhandled rejection, or blocked sessionStorage causing a reload loop.
+// Guards: r.text() throwing mid-body becoming an unhandled rejection, blocked sessionStorage causing a loadNewer reload loop, or reloadNow failing on blocked sessionStorage.
 test('loadNewer handles mid-body rejection and blocked sessionStorage; reloadNow survives blocked sessionStorage', async () => {
   const seen = page('old', 'new')
   g.fetch = async () => ({ text: async () => { throw new Error('dropped') } })
