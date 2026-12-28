@@ -17,7 +17,7 @@ const real = { ...moveDeps }
 let spies: { mockRestore(): void }[]
 const CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR
 
-const session = { sessionId: 's1', tmuxName: 'haze', threadId: 't1', claudeSessionId: 'cid-1', engine: 'claude', sessionType: 'thread_owner', sessionMetadata: { model: 'opus', cwd: '/work' } }
+const session = { sessionId: 's1', tmuxName: 'haze', threadId: 't1', claudeSessionId: 'cid-1', engine: 'claude', sessionType: 'thread_owner', sessionMetadata: { model: 'opus', cwd: tmpdir() } }
 const tree = { repo: '/r', path: '/r/w', branch: 'b', birthtimeMs: 7 }
 const json = (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value))
 const record = (patch: object = {}) => json(join(src, 'sessions.json'), [{ ...session, ...patch }])
@@ -101,13 +101,24 @@ describe('hydra move preflight', () => {
     ['Claude mid-turn', () => claudeStatus('busy'), /currently busy/],
     ['a background shell', () => claudeStatus('shell'), /currently shell/],
     ['no transcript', () => rmSync(join(srcClaude, 'projects'), { recursive: true }), /no transcript/],
-    ['a worktree on an older source', () => { record({ worktree: tree }); replies['src:health'] = { ok: true, data: {} } }, /keep-worktree/],
+    ['a worktree on an older source', () => { record({ worktree: { ...tree, path: root } }); replies['src:health'] = { ok: true, data: {} } }, /keep-worktree/],
     ['a scratchpad worktree on an older source', () => {
       mkdirSync(join(root, 'scratch', 'wt'), { recursive: true })
       writeFileSync(join(root, 'scratch', 'wt', '.git'), 'gitdir: /x\n')
       scratch = [join(root, 'scratch')]
       replies['src:health'] = { ok: true, data: {} }
     }, /keep-worktree/],
+    ['a predecessor\'s scratchpad worktree on an older source', () => {
+      json(join(src, 'threads.json'), [{ threadId: 't1', sessionHistory: [{ claudeSessionId: 'cid-0' }] }])
+      mkdirSync(join(root, 'scratch', 'wt'), { recursive: true })
+      writeFileSync(join(root, 'scratch', 'wt', '.git'), 'gitdir: /x\n')
+      moveDeps.scratchpads = id => id === 'cid-0' ? [join(root, 'scratch')] : []
+      replies['src:health'] = { ok: true, data: {} }
+    }, /keep-worktree/],
+    ['a specialist on an unmigrated source', () => json(join(src, 'specialists.json'), { ops: { threadId: 't1' } }), /specialist/],
+    ['a working directory that is gone', () => record({ sessionMetadata: { cwd: join(root, 'gone') } }), /does not exist/],
+    ['a source that does not answer health', () => { replies['src:health'] = { ok: false, error: 'connection timed out' } }, /health/],
+    ['an older target', () => { replies['dst:health'] = { ok: true, data: {} } }, /too old/],
     ['an unreachable target', () => { replies['dst:health'] = { ok: false, error: 'socket error' } }, /not reachable/],
   ]
   for (const [what, arrange, message] of refusals) {
@@ -143,12 +154,12 @@ describe('hydra move order', () => {
   })
 
   test('imports with the worktrees as recorded, waits for the spawn, then stops the source keeping them', async () => {
-    record({ adoptedWorktrees: [tree] })
+    record({ adoptedWorktrees: [{ ...tree, path: root }] })
     expect(await run({ group: null })).toBe(0)
     expect(acted()).toEqual(['dst:import', 'src:kill'])
     const imp = calls.find(c => c.command === 'import')!
     expect(imp.timeout).toBe(SPAWNING_REQUEST_TIMEOUT_MS)
-    expect(imp.params).toMatchObject({ claudeSessionId: 'cid-1', cwd: '/work', name: 'haze', topic: 'the topic', description: 'the description', model: 'opus', group: null, fromPlatform: 'discord', fromThreadId: 't1', adoptedWorktrees: [tree] })
+    expect(imp.params).toMatchObject({ claudeSessionId: 'cid-1', cwd: tmpdir(), name: 'haze', topic: 'the topic', description: 'the description', model: 'opus', group: null, fromPlatform: 'discord', fromThreadId: 't1', adoptedWorktrees: [{ ...tree, path: root }] })
     expect(calls.find(c => c.command === 'kill')!.params).toEqual({ name: 'haze', keepWorktree: true })
   })
 
@@ -159,6 +170,9 @@ describe('hydra move order', () => {
     replies['src:kill'] = { ok: true, data: {} }
     replies['dst:import'] = { ok: true, data: { name: 'haze', threadId: 'w1', alreadyImported: true } }
     calls = []
+    // The target's copy is live by now: a source that wrote on since must not replace it.
+    json(join(dst, 'sessions.json'), [{ claudeSessionId: 'cid-1' }])
+    moveDeps.copy = () => { throw new Error('copied over a live transcript') }
     expect(await run()).toBe(0)
     expect(acted()).toEqual(['dst:import', 'src:kill'])
   })
