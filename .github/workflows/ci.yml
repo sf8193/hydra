@@ -67,6 +67,14 @@ jobs:
       - name: Test speed
         run: bun scripts/check-test-speed.ts
 
+      # Raw CSS values (colours, fonts, corners) and contract-name rules for the web UI.
+      - name: Web raw CSS lint
+        run: bun web/style/lint-raw.mjs
+
+      # Contrast and colour-distance checks across every shipped web theme.
+      - name: Web theme check
+        run: bun web/style/check-theme.mjs web/style/themes/*.css
+
       - name: Install tmux
         run: sudo apt-get install -y tmux
 
