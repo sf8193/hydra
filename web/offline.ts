@@ -24,7 +24,7 @@ export const saveBoard = (hydra: Hydra, data: BoardResponse, at: number) => save
 
 export const savedChats = (hydra: Hydra): Chats => load<Chats>(hydra.key(KEPT_CHATS))?.data ?? {}
 export const saveChats = (hydra: Hydra, chats: Chats) => save(hydra.key(KEPT_CHATS), Object.fromEntries(Object.entries(chats).filter(([, c]) => c.loaded).slice(-CHATS)
-  .map(([thread, c]) => [thread, { ...c, entries: c.entries.slice(-ENTRIES), pending: null, working: undefined, activity: c.activity.map(({ running, ...a }) => a) }])))
+  .map(([thread, c]) => [thread, { ...c, entries: c.entries.slice(-ENTRIES), more: undefined, pending: null, working: undefined, activity: c.activity.map(({ running, ...a }) => a) }])))
 
 /** Drops the copies of a hydra that will not have this device, or whose board can't be drawn. What was written to it stays. */
 export const forget = (hydra: Hydra) => { keep(hydra.key('off.board'), null, store); keep(hydra.key(KEPT_CHATS), null, store) }

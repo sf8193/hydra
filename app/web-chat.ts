@@ -8,7 +8,7 @@ import type { EngineAdapter, SaidProgress, SessionChat } from '../engines/engine
 import type { ThreadSessionEntry } from '../sessions/registry.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { ClosingTurn } from '../shared/closing-turn.js'
-import { through, type ChatCursor, type ChatDelta, type ChatResponse, type PanelResponse } from '../shared/web-api.js'
+import { CHAT_PAGE_LIMIT, through, type ChatCursor, type ChatDelta, type ChatPageResponse, type ChatResponse, type PanelResponse } from '../shared/web-api.js'
 
 export type ChatRecord = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'engine' | 'claudeSessionId' | 'codexThreadId' | 'codexHomeName' | 'model' | 'startedAt' | 'endedAt' | 'endedAs'> & {
   /** Not one of the chat's own sessions: what it said is shown under its name, and nothing is noted when it can't be read. */
@@ -71,28 +71,76 @@ export function withRunPosts(chat: ChatResponse, { posts, struck }: ReturnType<t
 }
 
 const hashOf = (value: unknown): string => Bun.hash(JSON.stringify(value)).toString(36)
+const MAX_CHAT_LIMIT = 500
+const parseLimit = (raw: string | null): number => {
+  const n = raw ? Math.trunc(Number(raw)) : NaN
+  return Number.isFinite(n) && n >= 1 ? Math.min(MAX_CHAT_LIMIT, n) : CHAT_PAGE_LIMIT
+}
+/** Walks `idx` back past any adjacent messages sharing its exact timestamp so `[lowerAt, upperAt)` never splits a tie. */
+const tieSafeStart = (messages: ChatResponse['messages'], idx: number): number => {
+  let start = Math.max(0, idx)
+  while (start > 0 && Date.parse(messages[start]!.at) === Date.parse(messages[start - 1]!.at)) start--
+  return start
+}
+function sliceSuffix(full: ChatResponse, rawStart: number): ChatResponse {
+  const startIdx = tieSafeStart(full.messages, rawStart)
+  if (startIdx === 0) return full
+  const cutoffAt = Date.parse(full.messages[startIdx]!.at)
+  const activity = full.activity.filter(a => Date.parse(a.from) >= cutoffAt)
+  const notices = full.notices.filter(n => Date.parse(n.at) >= cutoffAt)
+  const more = startIdx + (full.activity.length - activity.length) + (full.notices.length - notices.length)
+  return { ...full, messages: full.messages.slice(startIdx), activity, notices, more }
+}
+
+/**
+ * One older page strictly before `beforeId` (`?before=<id>&limit=<n>`). Returns undefined when `beforeId` is no longer in `full`
+ * (caller responds 410 so the client re-syncs its tail); returns an empty page with `more: 0` at start of chat (`endIdx === 0`).
+ */
+export function pageChatBefore(full: ChatResponse, beforeId: string, limit?: string | null): ChatPageResponse | undefined {
+  const endIdx = full.messages.findIndex(m => m.id === beforeId)
+  if (endIdx < 0) return undefined
+  if (endIdx === 0) return { messages: [], notices: [], activity: [], more: 0 }
+  const startIdx = tieSafeStart(full.messages, endIdx - parseLimit(limit ?? null))
+  const upperAt = Date.parse(full.messages[endIdx]!.at)
+  const lowerAt = startIdx > 0 ? Date.parse(full.messages[startIdx]!.at) : -Infinity
+  const inWindow = (at: string) => { const t = Date.parse(at); return t >= lowerAt && t < upperAt }
+  const olderAct = startIdx > 0 ? full.activity.filter(a => Date.parse(a.from) < lowerAt).length : 0
+  const olderNotices = startIdx > 0 ? full.notices.filter(n => Date.parse(n.at) < lowerAt).length : 0
+  return { messages: full.messages.slice(startIdx, endIdx), activity: full.activity.filter(a => inWindow(a.from)), notices: full.notices.filter(n => inWindow(n.at)), more: startIdx + olderAct + olderNotices }
+}
 
 /**
  * The answer to a read that says what it holds (ChatCursor): undefined when that is still the whole chat, only what follows its cursor
- * when what came before is unchanged, and otherwise all of it. `full`: the answer as it would be sent, since any part of it may change.
+ * when what came before is unchanged, and otherwise all of it. With `?limit=<n>` (and no `prefix`/`from`), returns the newest tail
+ * window; with `?from=<id>`, keeps that suffix boundary (falling back to a fresh tail or full chat if `<id>` is gone).
  */
 export function sliceChat(full: ChatResponse, query: URLSearchParams): ChatResponse | ChatDelta | undefined {
-  const rev = hashOf(full)
   const asked: Partial<ChatCursor> = Object.fromEntries(query)
-  if (asked.rev === rev) return undefined
+  const hasLimit = query.has('limit')
+  const tailStart = Math.max(0, full.messages.length - parseLimit(query.get('limit')))
+  const found = asked.from ? full.messages.findIndex(m => m.id === asked.from) : -1
+  // A deleted/rotated `from` degrades to a fresh tail (when `limit` is given) or full chat, never a broken delta.
+  const fromMissing = !!asked.from && found < 0
+  let startIdx = 0
+  if (asked.from) startIdx = found >= 0 ? found : hasLimit ? tailStart : 0
+  else if (hasLimit && !asked.prefix) startIdx = tailStart
+  const windowed = sliceSuffix(full, startIdx)
+  const rev = hashOf(windowed)
+  if (!fromMissing && asked.rev === rev) return undefined
+  const from = windowed.more ? windowed.messages[0]!.id : undefined
   /** How many messages and stretches reach these two. */
-  const upTo = (after: string, afterAct: string) => [through(full.messages, after), through(full.activity, afterAct)] as const
-  const hashUpTo = ([messages, activity]: readonly [number, number]) => hashOf([full.messages.slice(0, messages), full.activity.slice(0, activity)])
-  const last = full.messages.at(-1)
+  const upTo = (after: string, afterAct: string) => [through(windowed.messages, after), through(windowed.activity, afterAct)] as const
+  const hashUpTo = ([messages, activity]: readonly [number, number]) => hashOf([windowed.messages.slice(0, messages), windowed.activity.slice(0, activity)])
+  const last = windowed.messages.at(-1)
   const after = last?.id ?? ''
   // A stretch after the last message may still grow with the next turn, so it is sent again.
-  const afterAct = last ? full.activity.findLast(a => !a.running && Date.parse(a.from) < Date.parse(last.at))?.id ?? '' : ''
-  const cursor = { after, afterAct, prefix: hashUpTo(upTo(after, afterAct)), rev }
-  if (!asked.prefix) return { ...full, cursor }
+  const afterAct = last ? windowed.activity.findLast(a => !a.running && Date.parse(a.from) < Date.parse(last.at))?.id ?? '' : ''
+  const cursor: ChatCursor = { after, afterAct, prefix: hashUpTo(upTo(after, afterAct)), rev, ...(from && { from }) }
+  if (fromMissing || !asked.prefix) return { ...windowed, cursor }
   const held = upTo(asked.after ?? '', asked.afterAct ?? '')
-  if (asked.prefix !== hashUpTo(held)) return { ...full, cursor }
+  if (asked.prefix !== hashUpTo(held)) return { ...windowed, cursor }
   const [messages, activity] = held
-  return { ...full, cursor, incremental: true, messages: full.messages.slice(messages), activity: full.activity.slice(activity) }
+  return { ...windowed, cursor, incremental: true, messages: windowed.messages.slice(messages), activity: windowed.activity.slice(activity) }
 }
 
 /**

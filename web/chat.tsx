@@ -153,7 +153,7 @@ function Composer({ reader, thread, name, names, box, attached, onSend }: {
   </>
 }
 
-export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, name, names, thread, chat, outbox, failed, reload, question, send, retry, dismiss }: {
+export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, name, names, thread, chat, outbox, failed, reload, loadEarlier, loadingEarlier, question, send, retry, dismiss }: {
   /** What the page shows is current: hydra is reached, and the board has been read since it was. */
   live: boolean
   /** Ends what the session is doing, while it is doing something. */
@@ -166,6 +166,8 @@ export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, nam
   name: string; /** Every session's, for `@` in the box. */ names: readonly string[]; thread: string; chat: Chat | undefined; outbox: Outgoing[]
   /** The read of this chat failed. */
   failed: boolean; reload: () => void
+  /** Fetches the next older page of history from the server. */
+  loadEarlier: (beforePrepend: () => void) => void; loadingEarlier: boolean
   /** What the session needs of the operator, over the box. */
   question: ComponentChildren
   send: (text: string, files?: Outgoing['files']) => void; retry: (out: Outgoing) => void; dismiss: (out: Outgoing) => void
@@ -246,32 +248,48 @@ export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, nam
   const items = timeline(entries, (chat?.activity ?? []).map(a => a.running && a !== running ? { ...a, running: undefined } : a))
   const last = useRef<ReadonlySet<string>>(undefined)
   // Reaching to the line is for a reader at the end: a line placed late must not add above one who is up the chat.
-  const { shown, hidden } = windowItems(items, limit, atEnd.current ? line : undefined, atEnd.current ? undefined : last.current)
+  const { shown, hidden: localHidden } = windowItems(items, limit, atEnd.current ? line : undefined, atEnd.current ? undefined : last.current)
+  const remoteMore = chat?.more ?? 0
+  const hidden = localHidden + remoteMore
+  const shownCount = useRef(0)
+  shownCount.current = shown.length
   last.current = new Set(shown.map(i => i.id))
   /** Where the log was when earlier entries were asked for: what is added above must not move what is read. */
   const expandFrom = useRef<{ height: number; top: number }>(undefined)
+  const [anchorTick, setAnchorTick] = useState(0)
   const touching = useRef(false)
   const settle = useRef<ReturnType<typeof setTimeout>>(undefined)
   const showEarlier = () => {
     clearTimeout(settle.current)
     // A last scroll can come after the log is gone. One asked for and not yet drawn is enough.
-    if (!log.current || expandFrom.current) return
-    expandFrom.current = { height: log.current.scrollHeight, top: log.current.scrollTop }
-    // From what is drawn, which the unread line may have taken past the limit.
-    setLimit(shown.length + WINDOW_STEP)
+    if (!log.current || expandFrom.current || (localHidden === 0 && loadingEarlier)) return
+    if (localHidden > 0) {
+      expandFrom.current = { height: log.current.scrollHeight, top: log.current.scrollTop }
+      // From what is drawn, which the unread line may have taken past the limit.
+      setLimit(shown.length + WINDOW_STEP)
+    }
+    if (localHidden < WINDOW_STEP && remoteMore > 0 && !loadingEarlier) {
+      loadEarlier(() => {
+        if (log.current && !expandFrom.current) {
+          expandFrom.current = { height: log.current.scrollHeight, top: log.current.scrollTop }
+          setAnchorTick(t => t + 1)
+        }
+        if (localHidden === 0) setLimit(shownCount.current + WINDOW_STEP)
+      })
+    }
   }
   useLayoutEffect(() => {
     const el = log.current!, from = expandFrom.current
     if (!from) return
-    // Set, not added to: the browser may have moved the log already to keep the text in place.
-    el.scrollTop = from.top + el.scrollHeight - from.height
+    // Set, not added to: the browser may have moved the log already to keep the text in place. Skip mid-touch so a slow page never fights a finger.
+    if (!touching.current) el.scrollTop = from.top + el.scrollHeight - from.height
     expandFrom.current = undefined
     here(el)
-  }, [limit])
+  }, [limit, anchorTick])
   const nearTop = () => {
     const el = log.current
     // Below 0 is iOS stretching past the top, still on the move.
-    return !!el && hidden > 0 && !atEnd.current && !touching.current && el.scrollTop >= 0 && el.scrollTop < NEAR_TOP_PX
+    return !!el && hidden > 0 && !(localHidden === 0 && loadingEarlier) && !atEnd.current && !touching.current && el.scrollTop >= 0 && el.scrollTop < NEAR_TOP_PX
   }
   /** The newest draw's: a timer and a finger's listener outlive the draw they were made in. */
   const earlier = useRef({ nearTop, showEarlier })
@@ -297,13 +315,16 @@ export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, nam
     for (const type of ['touchend', 'touchcancel']) e.target!.addEventListener(type, lifted, { signal: off.signal })
   }
   const seen = useRef(new Set<string>())
+  const prevLastAt = useRef('')
   const opened = useRef(new Set<string>())
-  // Any change can move the end (an edit can grow the last message); only a new entry is news to someone reading further up.
+  // Any change can move the end (an edit can grow the last message); only a new entry at the end is news to someone reading further up.
   useLayoutEffect(() => {
     const ids = [...entries.map(e => e.id), ...sending.map(o => o.key)]
-    // The echo of a message sent from here comes under a new id, and is not news.
-    const news = ids.some(id => !seen.current.has(id) && !outbox.some(o => o.id === id))
+    // The echo of a message sent from here comes under a new id, and is not news; neither is prepended history.
+    const news = entries.some(e => !seen.current.has(e.id) && e.at >= prevLastAt.current && !outbox.some(o => o.id === e.id))
+      || sending.some(o => !seen.current.has(o.key))
     seen.current = new Set(ids)
+    prevLastAt.current = entries.at(-1)?.at ?? ''
     follow()
     if (news && !atEnd.current) setBehind(true)
   }, [chat?.entries, outbox, line, waits, refs.key, failed, shown.length])
@@ -374,7 +395,7 @@ export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, nam
         armEarlier()
       }}>
       {failed && <p role="alert" class="failed">Couldn't load this chat. <button class="btn" onClick={reload}>Try again</button></p>}
-      {hidden > 0 && <button class="btn earlier" onClick={() => { showEarlier(); focus() }}>Show earlier ({hidden} more)</button>}
+      {hidden > 0 && <button class="btn earlier" disabled={localHidden === 0 && loadingEarlier} onClick={() => { showEarlier(); focus() }}>{localHidden === 0 && loadingEarlier ? 'Loading earlier…' : `Show earlier (${hidden} more)`}</button>}
       {shown.map(e => 'did' in e ? <Work key={e.id} a={e} opened={opened.current} toggled={() => log.current && here(log.current)} />
         : <Fragment key={e.id}>{e.id === line && <div class="m new">New since you left</div>}<Message thread={thread} refs={refs} fresh={fresh.current.has(e.id)} e={e} toggled={() => log.current && here(log.current)} /></Fragment>)}
       {sending.map(o => <div key={o.key} class={fresh.current.has(o.key) ? 'm mine fresh' : 'm mine'}>

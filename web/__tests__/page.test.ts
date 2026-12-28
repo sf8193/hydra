@@ -18,7 +18,7 @@ import { chatRefs } from '../chatrefs.js'
 import { markdown } from '../markdown.js'
 import { newestOf, previewsIn } from '../preview.js'
 import { firstNew } from '../seen.js'
-import { apply, askedBy, atWork, whyStopped, finishLoad, kept, settle, startLoad, timeline, unanswered, unshown, wholeChat, finishUnchanged } from '../store.js'
+import { apply, askedBy, atWork, whyStopped, finishLoad, kept, prependChat, settle, startLoad, timeline, unanswered, unshown, wholeChat, finishUnchanged } from '../store.js'
 import { boardOf } from '../board.js'
 import type { Act, BoardResponse } from '../../shared/web-api.js'
 import { rows, waiting } from '../tree.js'
@@ -106,6 +106,37 @@ describe('page', () => {
     const held = { messages: [msg('a', '1'), msg('gone', '2')], activity: [work('x'), work('y')], notices: [], cursor: { after: 'a', afterAct: 'x', prefix: 'p', rev: 'r' } }
     const whole = wholeChat(held, { messages: [msg('b', '3')], activity: [work('z')], notices: [], incremental: true, cursor: held.cursor })
     expect([whole.messages.map(m => m.id), whole.activity.map(a => a.id)]).toEqual([['a', 'b'], ['x', 'z']])
+  })
+
+  // Guards: prepending an older page dropping live events/notices; a tail poll wiping prepended history; a windowed read pruning older sent items.
+  it('prepends an older page without losing live events, keeps it across tail polls, and spares older sent items', () => {
+    const work = (id: string) => ({ id, from: msg(id, id).at, to: msg(id, id).at, ms: 0, did: [] })
+    const t = (sec: number) => `2026-01-01T00:00:0${sec}.000Z`
+    const held = { messages: [msg('3', t(3))], notices: [{ id: 'n2', at: t(4), text: 'later' }], activity: [work(t(5))], more: 2, cursor: { after: '3', afterAct: '', prefix: 'p', rev: 'r', from: '3' } }
+    let chat = finishLoad(startLoad(undefined), held)
+    chat = apply(chat, { type: 'message', thread: 't', message: msg('live', t(6)) })
+    const page = { messages: [msg('1', t(1))], notices: [{ id: 'n1', at: t(2), text: 'earlier' }], activity: [work(t(0))], more: 0 }
+    const nextChat = prependChat(chat, page)
+    expect(nextChat.entries.map(e => e.id)).toEqual(['1', 'n1', '3', 'n2', 'live'])
+    expect(nextChat.activity.map(a => a.id)).toEqual([t(0), t(5)])
+    expect(nextChat.more).toBeUndefined()
+    // Tail poll keeping the same tail boundary preserves prepended history and `more`.
+    const afterPoll = finishLoad(nextChat, { ...held, messages: [msg('3', t(3)), msg('7', t(7))] }, { beforeAt: Date.parse(t(3)), more: undefined })
+    expect(afterPoll.entries.map(e => e.id)).toEqual(['1', 'n1', '3', 'n2', '7'])
+    expect(afterPoll.activity.map(a => a.id)).toEqual([t(0), t(5)])
+    expect(afterPoll.more).toBeUndefined()
+    // On a windowed read, `settle` drops sends without open asks, marks sends with open asks `offWindow` (keeping `unanswered` accurate while `unshown` skips them), and spares just-sent items not yet in `sent`.
+    const oldAsk = { key: 'ask', thread: 't', text: 'yes', state: 'sent' as const, id: '1', asks: ['q'], at: nowMs() }
+    const oldCmd = { key: 'cmd', thread: 't', text: 'kill', state: 'sent' as const, id: '2' }
+    const freshSent = { key: 'new', thread: 't', text: 'hi', state: 'sent' as const, id: '4' }
+    const settled = settle([oldAsk, oldCmd, freshSent], [msg('3', t(3))], new Set(['ask', 'cmd']), true)
+    expect(settled.map(o => [o.key, o.offWindow])).toEqual([['ask', true], ['new', undefined]])
+    expect(unshown(settled, 't', [msg('3', t(3))]).map(o => o.key)).toEqual(['new'])
+    expect(unanswered(settled, 't', ['q'])).toEqual([])
+    expect(settle([{ ...oldAsk, offWindow: true }], [msg('1', t(1))], new Set(['ask']), true)[0]!.offWindow).toBeUndefined()
+    // A surviving older live notice stays in oldest-first order when an older page is prepended.
+    const afterReset = { entries: [{ notice: true as const, id: 'early-n', at: t(0), text: 'live' }, msg('3', t(3))], activity: [], pending: null, loaded: true, more: 1 }
+    expect(prependChat(afterReset, { messages: [msg('1', t(1))], notices: [], activity: [], more: 0 }).entries.map(e => e.id)).toEqual(['early-n', '1', '3'])
   })
 
   // Guards: a sent message showing twice, once as sent by the page and once as hydra echoes it.

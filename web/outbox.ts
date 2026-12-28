@@ -24,7 +24,7 @@ export const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)
 const sameAsks = (o: Outgoing, asks: string[]) => !o.act && o.asks?.join('\n') === asks.join('\n')
 
 /** What hydra said that settles something here: it answers again, an event, a chat's messages as read, or the board as read. */
-export type Heard = { up: true } | { event: PageEvent } | { messages: ChatResponse['messages']; /** See sentIn. */ sent: ReadonlySet<string> } | { board: Board }
+export type Heard = { up: true } | { event: PageEvent } | { messages: ChatResponse['messages']; /** See sentIn. */ sent: ReadonlySet<string>; /** True when older history was omitted from `messages`. */ windowed?: boolean } | { board: Board }
 
 /** `reread`: reads the board again, and this chat if it is on screen. */
 export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string) => void) {
@@ -143,7 +143,7 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
     heard(what: Heard) {
       if ('up' in what) return pump()
       // Hydra's history names the sends it holds, which settles those whose answer never came.
-      if ('messages' in what) return setAll(all => settle(all, what.messages, what.sent))
+      if ('messages' in what) return setAll(all => settle(all, what.messages, what.sent, what.windowed))
       if ('event' in what) {
         const { event } = what
         // Hydra has it, whether or not the answer to the send ever arrives.

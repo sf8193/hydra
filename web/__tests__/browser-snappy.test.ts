@@ -213,6 +213,42 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
     expect(await js(`(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2)(document.querySelector('.msgs'))`)).toBe(true)
   }, 30_000)
 
+  // Guards: cold open fetching whole history instead of ?limit=60, or ?before= paging jumping the scroll position.
+  test('opens a long chat with ?limit=60 and fetches ?before= on demand without jumping', async () => {
+    await make('forget')
+    for (let i = 1; i <= 140; i++) await make(`reply?thread=web-birch&text=Paged+${i}.`)
+    // Install fetch spy on new document so the very first cold open request is captured.
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `(() => { const real = fetch; window.chatUrls = []
+      window.fetch = (u, o) => { const s = String(u); if (/\\/api\\/chats\\/web-birch(\\?|$)/.test(s)) window.chatUrls.push(s); return real(u, o) } })()` })
+    try {
+      await js(`localStorage.removeItem('hydra.reader')`)
+      await fresh('#/s/web-birch')
+      const count = `document.querySelectorAll('.msgs > .m').length`
+      const earlier = `document.querySelector('.msgs > .earlier')?.textContent`
+      await until(`${count} === 50`)
+      await frames(3)
+      const firstUrl = await js(`window.chatUrls[0]`) as string
+      expect(firstUrl).toContain('?limit=60')
+      expect(await js(earlier)).toBe('Show earlier (90 more)')
+      const paged = (n: number) => `[...document.querySelectorAll('.msgs > .m')].find(m => m.querySelector('.tx')?.textContent.trim() === 'Paged ${n}.')`
+      await js(`document.head.insertAdjacentHTML('beforeend', '<style>.msgs{overflow-anchor:none!important}</style>')`)
+      await js(`document.querySelector('.msgs').scrollTop = 250`)
+      await frames(3)
+      const beforeTop = await js(`${paged(100)}.getBoundingClientRect().top`) as number
+      await js(`document.querySelector('.msgs > .earlier').click()`)
+      await until(`${count} === 100 && window.chatUrls.some(u => u.includes('before='))`)
+      await frames(3)
+      const afterTop = await js(`${paged(100)}.getBoundingClientRect().top`) as number
+      expect(Math.abs(afterTop - beforeTop)).toBeLessThanOrEqual(1)
+      expect(await js(earlier)).toBe('Show earlier (40 more)')
+      expect(await js(`document.querySelector('.newer')?.textContent`)).toBe('Latest ↓')
+      expect(await js(`window.chatUrls.some(u => u.includes('before=') && u.includes('limit=60'))`)).toBe(true)
+      // Clicking again still advances when another page is needed (no anchor deadlock).
+      await js(`document.querySelector('.msgs > .earlier').click()`)
+      await until(`${count} === 140 && !document.querySelector('.msgs > .earlier')`)
+    } finally { await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier }) }
+  }, 30_000)
+
   // Guards: a tap waiting for its click to read; a hover losing the peek card; every pass of the mouse reading again; a changed chat taken for
   // fresh; and a read ahead that fails marking the chat on screen.
   test('reads a session ahead on hover or press, once while nothing changes', async () => {
