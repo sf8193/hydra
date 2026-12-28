@@ -5,18 +5,19 @@ const mine = () => document.querySelector<HTMLMetaElement>('meta[name=hydra-page
 
 /** A reload the person asked for: the next served page is shown even if its mark is one this tab already loaded itself. */
 export function reloadNow(): void {
-  sessionStorage.removeItem(TRIED)
+  try { sessionStorage.removeItem(TRIED) } catch {}
   location.reload()
 }
 
 /** `served`: the page its own hydra serves now. Never under someone's typing, and once for each version, so a kept old page cannot loop. */
 export async function loadNewer(served: string | undefined): Promise<void> {
-  if (!served || !mine() || served === mine() || sessionStorage.getItem(TRIED) === served) return
+  if (!served || !mine() || served === mine()) return
+  try { if (sessionStorage.getItem(TRIED) === served) return } catch { return }
   const busy = () => { const at = document.activeElement; return document.hidden || ((at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement) && !!at.value) }
   if (busy()) return
-  // Fetched first: the worker keeps what comes, so a reload on a weak signal cannot bring the old page back.
-  const page = await fetch('/').then(r => r.text(), () => '')
+  // Bypass the worker's kept page and HTTP cache; sw.js commits the update or 403 eviction before resolving.
+  const page = await fetch('/', { cache: 'no-store' }).then(r => r.text()).catch(() => '')
   if (!page.includes(`content="${served}"`) || busy()) return
-  sessionStorage.setItem(TRIED, served)
+  try { sessionStorage.setItem(TRIED, served) } catch { return }
   location.reload()
 }
