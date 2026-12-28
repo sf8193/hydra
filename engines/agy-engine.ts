@@ -28,7 +28,7 @@ import { buildSessionInstructions, initialToolsForBridgeEnv, parseChatPlatform }
 import { withRaisedFdLimit } from '../shared/spawn-env.js'
 import { AGY_CONFIG, copyClaudeMcpServers, hooksConfigIn, linkClaudeCustomizations, mcpConfigIn, registerHydraHooks, registerHydraTools } from './agy-config.js'
 import { AGY_HELIUM, AGY_HELIUM_BY_KEY } from '../shared/engines/agy.js'
-import { agyContextTokens, agyError, agyOtherModel, agyState, agyStateDir, agyStateFile, agyTurn } from './agy-session.js'
+import { agyContextTokens, agyError, agyModel, agyOtherModel, agyState, agyStateDir, agyStateFile, agyTurn } from './agy-session.js'
 import { readAgyChat } from './agy-chat.js'
 import { agyUsage } from './agy-usage.js'
 import { nowMs } from '../shared/clock.js'
@@ -76,7 +76,7 @@ export class AgyEngine implements EngineAdapter {
   }
 
   otherModel(record: { sessionId: string; model?: string }): ChatResponse['otherModel'] {
-    return agyOtherModel(record.model, agyState(record.sessionId)?.model)
+    return agyOtherModel(record.model, agyModel(record.sessionId))
   }
 
   stopError(info: Pick<SessionInfo, 'sessionId'>): StopError | undefined {

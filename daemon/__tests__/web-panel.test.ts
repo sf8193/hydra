@@ -159,28 +159,33 @@ test('the panel shows the running model alias or known-prefix raw id for live se
     seed('alive', { engine, ...(model !== undefined ? { sessionMetadata: { model } } : {}) })
     return (panelOf(THREAD) as PanelResponse).model
   }
+  const ended = (model?: string, over: Record<string, unknown> = {}) => {
+    registry.delete('wp'); registry.deleteThread(THREAD)
+    threadRegistry.delete(THREAD)
+    threadRegistry.recordSpawn(THREAD, { topic: 't', respawnCount: 0, sessionId: 'wp', tmuxName: 'wp', originType: 'spawn', continuesThread: true, ...(model !== undefined ? { model } : {}), ...over } as any)
+    threadRegistry.get(THREAD)!.plan = { steps: [{ step: 'a', state: 'done' }], at: 1 }
+    return (panelOf(THREAD) as PanelResponse).model
+  }
   expect([
     live('claude', 'claude-sonnet-5-6[1m]'),
     live('codex', 'gpt-6-astra'),
     live('omp', 'claude-opus-5-6[1m]'),
-    live('codex', 'gpt-9-custom'),
+    live('codex', '  gpt-9-custom  '),
+    live('codex', 'GPT-9-custom'),
     live('claude', 'arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123'),
     live('claude', 'us.anthropic.claude-sonnet-5'),
     live('codex', 'codex-default'),
     live('claude', '   '),
     live('claude'),
-  ]).toEqual(['sonnet', 'astra', 'opus', 'gpt-9-custom', undefined, undefined, undefined, undefined, undefined])
+  ]).toEqual(['sonnet', 'astra', 'opus', 'gpt-9-custom', 'GPT-9-custom', undefined, undefined, undefined, undefined, undefined])
 
   const override = spyOn(resolveEngine('agy'), 'otherModel').mockReturnValue({ asked: 'gemini-4-hydrogen-high', running: 'gemini-4-neon-high' })
   try {
     expect(live('agy', 'gemini-4-hydrogen-high')).toBe('neon')
     expect(override).toHaveBeenCalledWith({ sessionId: 'wp', model: 'gemini-4-hydrogen-high' })
-
-    registry.delete('wp'); registry.deleteThread(THREAD)
-    threadRegistry.delete(THREAD)
-    threadRegistry.recordSpawn(THREAD, { topic: 't', respawnCount: 0, sessionId: 'wp', tmuxName: 'wp', originType: 'spawn', continuesThread: true, engine: 'agy', model: 'gemini-4-hydrogen-high' } as any)
-    threadRegistry.get(THREAD)!.plan = { steps: [{ step: 'a', state: 'done' }], at: 1 }
-    expect((panelOf(THREAD) as PanelResponse).model).toBe('neon')
+    override.mockClear()
+    expect(ended('gemini-4-hydrogen-high', { engine: 'agy' })).toBe('neon')
+    expect(override).toHaveBeenCalledWith({ sessionId: 'wp', model: 'gemini-4-hydrogen-high' })
   } finally { override.mockRestore() }
 
   const alive = spyOn(claudeEngine, 'liveness').mockReturnValue('alive'), tmux = withFakeTmux()
@@ -191,13 +196,6 @@ test('the panel shows the running model alias or known-prefix raw id for live se
     expect((panelOf(DEFAULT_SESSION_CHANNEL) as PanelResponse).model).toBe('opus-5-5')
   } finally { alive.mockRestore(); tmux.restore() }
 
-  registry.delete('wp'); registry.deleteThread(THREAD)
-  const ended = (model?: string) => {
-    threadRegistry.delete(THREAD)
-    threadRegistry.recordSpawn(THREAD, { topic: 't', respawnCount: 0, sessionId: 'wp', tmuxName: 'wp', originType: 'spawn', continuesThread: true, ...(model !== undefined ? { model } : {}) } as any)
-    threadRegistry.get(THREAD)!.plan = { steps: [{ step: 'a', state: 'done' }], at: 1 }
-    return (panelOf(THREAD) as PanelResponse).model
-  }
   expect([ended('gemini-helium-high'), ended('codex-default'), ended()]).toEqual(['helium', undefined, undefined])
   ended('gemini-helium-high')
   threadRegistry.get(THREAD)!.sessionHistory.push({ sessionId: 'ph', tmuxName: 'ph', originType: 'resurrect', startedAt: 2, engine: 'claude', model: 'codex-default', messageCount: 0 })
