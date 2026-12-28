@@ -258,7 +258,7 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
     expect(await js(`!!document.querySelector('.msgs .failed')`)).toBe(true)
   }, 20_000)
 
-  // Guards: a 304 shown as a failed read; a delta replacing the chat with its tail alone.
+  // Guards: a 304 shown as a failed read; a delta replacing the chat with its tail alone; a 304 leaving up what only a live event said.
   test('reads an unchanged chat as 304, and a changed one as what is new', async () => {
     await fresh('#/s/web-otter')
     await until(drawn('Is it safe to merge?'))
@@ -277,6 +277,9 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
     await again(4)
     expect(await js(`reads.includes('delta') && !reads.includes('whole')`)).toBe(true)
     expect(await js(`${drawn('Is it safe to merge?')} && ${drawn('only the new one')} && !document.querySelector('.failed')`)).toBe(true)
+    await js(`window.shown = false; new MutationObserver(() => { shown ||= ${drawn('No log has this.')} }).observe(document.body, { subtree: true, childList: true })`)
+    await make('unkept')
+    await until(`shown && !${drawn('No log has this.')}`)
   })
 
   // Guards: a page opened in a background tab never reading ahead, and home's reads ahead still going out after the question screen is up.

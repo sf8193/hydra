@@ -297,6 +297,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /_fake/reply') { say(thread, message({ who: 'session' }, url.searchParams.get('text') ?? 'A reply that arrives while you read.')); return Response.json({}) }
       if (route === 'POST /_fake/evil') { say(thread, message({ who: 'session' }, '<img src=x onerror="document.title=\'pwned\'"> <script>document.title="pwned"</script> [click me](javascript:document.title="pwned") ![remote](https://example.com/x.png)')); return Response.json({}) }
       if (route === 'POST /_fake/reread') { chats.get(thread)!.push(message({ who: 'session' }, 'Only the log had this.')); emit({ type: 'reread', thread }); return Response.json({}) }
+      // Said on the stream and in no log, then word that the chat has more.
+      if (route === 'POST /_fake/unkept') { emit({ type: 'message', thread, message: message({ who: 'session' }, 'No log has this.') }); emit({ type: 'reread', thread }); return Response.json({}) }
       if (route === 'POST /_fake/drop') {
         downUntil = Date.now() + 1500
         for (const s of streams) s.close()

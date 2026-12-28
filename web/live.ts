@@ -112,8 +112,12 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
   /** When the read each chat was last filled from began, ms. Gone once it may be behind: the read failed, the stream opened, an event came
    * for it off screen, or it was left before it could be read again. */
   const fetchedAt = useRef<Record<string, number>>({})
-  /** Each chat as hydra last answered it: the next read asks for what changed since. */
-  const answered = useRef<Record<string, ChatResponse>>({})
+  /** Each chat as hydra last answered it: the next read asks for what changed since. `stamp`: `changes` as that read began. */
+  const answered = useRef<Record<string, { chat: ChatResponse; stamp: string }>>({})
+  /** Counts what can leave a chat as shown apart from its last answer: a live event, by chat, and a stream opened anew ('', all chats). A
+   * 304 would let that stand, so after one the answer's `rev` is not asked with. */
+  const changes = useRef<Record<string, number>>({})
+  const changed = (id: string) => { changes.current[id] = (changes.current[id] ?? 0) + 1 }
   /** Chats whose newest read is still unanswered, and the chats hydra said to read again meanwhile. */
   const reading = useRef(new Set<string>()), again = useRef(new Set<string>())
   const loadBoard = () => {
@@ -168,16 +172,17 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     const sent = sentIn(id)
     reading.current.add(id)
     again.current.delete(id)
-    const held = answered.current[id]
+    const held = answered.current[id], cursor = held?.chat.cursor, stamp = `${changes.current['']} ${changes.current[id]}`
     // Parameters, not request headers, which would cost a preflight on another computer's hydra; one on an older build ignores them.
-    callIfChanged<ChatResponse | ChatDelta>(chatPath(id, held?.cursor ? `?${new URLSearchParams(held.cursor)}` : ''), AbortSignal.timeout(CHAT_LATE_MS)).then(
+    callIfChanged<ChatResponse | ChatDelta>(chatPath(id, cursor ? `?${new URLSearchParams({ ...cursor, ...(held.stamp !== stamp && { rev: '' }) })}` : ''), AbortSignal.timeout(CHAT_LATE_MS)).then(
       got => {
         if (chatReads.current[id] !== read) return
         // Nothing holds what came while a read ahead was out, so one the chat has moved past is dropped.
         if (background && fetchedAt.current[id] !== began) return
         if (background && !latest.current[id]) unopened.current.add(id)
         if (!got) return setChats(all => ({ ...all, [id]: finishUnchanged(all[id]!) }))
-        const res = answered.current[id] = wholeChat(held, got)
+        const res = wholeChat(held?.chat, got)
+        answered.current[id] = { chat: res, stamp }
         setChats(all => ({ ...all, [id]: finishLoad(all[id] ?? startLoad(undefined), res) }))
         heard({ messages: res.messages, sent })
       },
@@ -250,6 +255,7 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
         setLost(false); heard({ up: true }); reader.sync()
         // What was said without a stream was never heard, so no chat read before now counts as current.
         fetchedAt.current = {}
+        changed('')
         loadBoard()
         if (open.current) loadChat(open.current)
       }
@@ -265,6 +271,8 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
         // A chat not on screen is read again when it is opened.
         if (event.type === 'reread') return void (event.thread === open.current && rereadChat(event.thread))
         heard({ event })
+        // A live notice is kept through every read.
+        if (event.type !== 'notice') changed(event.thread)
         // A chat never opened is read whole when it is.
         setChats(all => all[event.thread] ? { ...all, [event.thread]: apply(all[event.thread]!, event) } : all)
       }
