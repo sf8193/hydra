@@ -4,6 +4,7 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { nowMs } from '../shared/clock.js'
+import { quietAfter } from '../shared/quiet.js'
 import type { Quiet, QuietRequest } from '../shared/web-api.js'
 import { atomicWriteFileSync } from './atomic-write.js'
 import { STATE_DIR } from './config.js'
@@ -28,14 +29,8 @@ export function readQuiet(file = FILE, now = nowMs()): Quiet {
 
 /** `ended`: chats whose put-off questions are dropped on the way. A mute stays: the chat may get its session back. */
 export function changeQuiet(change: Exclude<QuietRequest, { kind: 'done' }>, ended: (thread: string) => boolean = () => false, file = FILE, now = nowMs()): void {
-  const quiet = readQuiet(file, now)
-  if (change.kind === 'later') {
-    const asks = { ...quiet.later[change.thread] }
-    for (const ask of change.asks) if (change.until > now) asks[ask] = change.until; else delete asks[ask]
-    quiet.later[change.thread] = asks
-  } else if (change.kind === 'mute') quiet.muted[change.thread] = change.until
-  else delete quiet.muted[change.thread]
-  for (const thread of Object.keys(quiet.later)) if (ended(thread) || !Object.keys(quiet.later[thread]!).length) delete quiet.later[thread]
+  const quiet = quietAfter(readQuiet(file, now), change, now)
+  for (const thread of Object.keys(quiet.later)) if (ended(thread)) delete quiet.later[thread]
   atomicWriteFileSync(file, JSON.stringify(quiet), 0o600)
 }
 
