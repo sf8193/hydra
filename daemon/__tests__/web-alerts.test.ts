@@ -240,6 +240,8 @@ test('a later question never replaces an undelivered one, two worded alike are b
   await later(10_000)
   expect(sent.map(s => s.redirect)).toEqual(['manual', 'manual'])
   expect(sent[0]!.topic).not.toBe(sent[1]!.topic)
+  // Yet one banner: a chat's later alert takes its place.
+  expect(sent.map(s => JSON.parse(s.said).notification.tag)).toEqual(['hydra::review', 'hydra::review'])
   done()
 })
 
@@ -311,10 +313,11 @@ test('a plain reminder is a low-urgency alert that opens its chat; a card, a mer
     const { keys, id, ...said } = decide([of], decide([of], {}, 0).told, 10_000, undefined, () => ({ thread, call })).send[0]!
     return said
   }
-  expect(alert(w, false, 'web/1')).toEqual({ title: 'acorn · Reminder', body: 'Review PR: PR #1 · look', urgency: 'low', screen: '/s/web%2F1' })
+  expect(alert(w, false, 'web/1')).toEqual({ title: 'acorn · Reminder', body: 'Review PR: PR #1 · look', urgency: 'low', screen: '/s/web%2F1', chat: 'web/1' })
   expect(alert(w, false)).toMatchObject({ urgency: 'low', screen: '/turn' })
-  const urgent = { title: 'acorn', body: 'PR #1 · look', urgency: 'high' as const, screen: '/turn' }
+  const urgent = { title: 'acorn', body: 'PR #1 · look', urgency: 'high' as const, screen: '/turn', chat: 'web/1' }
   expect(alert(w, true, 'web/1')).toEqual(urgent)
+  expect(alert(w, true).chat).toBe('s1')
   expect(alert({ ...w, mark: 'stuck' }, false, 'web/1')).toEqual(urgent)
   // Another chat's card filed under this session's item: its own chat has none.
   expect(alert({ ...w, lines: [{ text: 'PR #1', since: 0, act, cards: ['d1'] }] }, false, 'web/1')).toEqual(urgent)
@@ -349,7 +352,8 @@ test('a reminder is sent low and opens its chat, also on another page; with a ca
     await alerts.look()
     clock = 10_000
     await alerts.look()
-    const { title, navigate, silent } = JSON.parse(got!.said).notification
+    const { title, navigate, silent, tag } = JSON.parse(got!.said).notification
+    expect(tag).toBe('hydra:Work:web-1')
     expect([got!.urgency, title, navigate, silent]).toEqual('cards' in over || 'merges' in over
       ? ['high', 'Work: acorn', 'https://home.ts.net/#/at/Work/turn', undefined]
       : ['low', 'Work: acorn · Reminder', 'https://home.ts.net/#/at/Work/s/web-1', undefined])

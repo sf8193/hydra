@@ -9,7 +9,7 @@ import { nowMs } from '../shared/clock.js'
 import { firstChars } from '../shared/text.js'
 import { HEARD_MS, HYDRA_NAME_RE } from '../shared/constants.js'
 import type { BoardResponse } from '../shared/web-api.js'
-import { chatScreen, hashOf } from '../shared/web-hydras.js'
+import { alertChat, alertTag, chatScreen, hashOf } from '../shared/web-hydras.js'
 import { authorization, encrypt, newVapidKeys, type Phone, type VapidKeys } from '../shared/web-push.js'
 import { boardOf } from '../web/board.js'
 import type { Waiting } from '../web/tree.js'
@@ -44,8 +44,8 @@ const ELSEWHERE_MAX = 999
 /** `skipped`: when it was kept from a phone that showed the app. `failed`: a send of it did not arrive. */
 type Seen = { since: number; gone?: number; told?: true; retryAt?: number; skipped?: number; failed?: true }
 export type Told = Record<string, Seen>
-/** `urgency`: the push header. `screen`: what a tap opens. */
-export type Alert = { id: string; title: string; body: string; keys: string[]; urgency: 'high' | 'low'; screen: string }
+/** `urgency`: the push header. `screen`: what a tap opens. `chat`: what tags it, so a chat has one banner. */
+export type Alert = { id: string; title: string; body: string; keys: string[]; urgency: 'high' | 'low'; screen: string; chat: string }
 /** A waiting session's chat, where the board names it, and whether that has a card or a merge to choose. */
 export type Chat = { thread?: string; call: boolean }
 
@@ -67,12 +67,12 @@ export function decide(list: readonly Waiting[], was: Told, now: number, muted: 
       else wake.push(at)
     }
     if (!due.length) continue
-    const { thread, call } = chat(w), keys = due.map(d => d.key)
+    const { thread, call } = chat(w), keys = due.map(d => d.key), about = alertChat(thread, w.id)
     // A card filed under an item here may be another chat's, which `call` does not see.
-    if (w.mark === 'stuck' || call || due.some(d => d.line?.cards?.length)) send.push({ id: w.id, title: w.name, body: due.map(d => d.ask).join(' · '), keys, urgency: 'high', screen: '/turn' })
+    if (w.mark === 'stuck' || call || due.some(d => d.line?.cards?.length)) send.push({ id: w.id, title: w.name, body: due.map(d => d.ask).join(' · '), keys, urgency: 'high', screen: '/turn', chat: about })
     else {
       const body = due.map(({ ask, line }) => { const act = actFace(line?.act, ''); return act ? `${act.label}: ${ask}` : ask }).join(' · ')
-      send.push({ id: w.id, title: `${w.name} · Reminder`, body, keys, urgency: 'low', screen: thread ? chatScreen(thread) : '/turn' })
+      send.push({ id: w.id, title: `${w.name} · Reminder`, body, keys, urgency: 'low', screen: thread ? chatScreen(thread) : '/turn', chat: about })
     }
   }
   // One that was never told and has gone is nothing to remember.
@@ -204,7 +204,7 @@ export function startAlerts({ file, board, devices, machine, pages, onScreen, la
         return
       }
       const results = name ? await Promise.all(phones.filter(p => !onScreen(p.device)).map(p => {
-        const message = JSON.stringify({ web_push: DECLARATIVE, notification: { title: firstChars(p.as ? `${p.as}: ${alert.title}` : alert.title, TITLE_MAX), body: firstChars(alert.body, BODY_MAX), navigate: navigateTo(name, p, alert.screen), app_badge: String(list.length + (p.elsewhere ?? 0)) } })
+        const message = JSON.stringify({ web_push: DECLARATIVE, notification: { title: firstChars(p.as ? `${p.as}: ${alert.title}` : alert.title, TITLE_MAX), body: firstChars(alert.body, BODY_MAX), tag: alertTag(p.as, alert.chat), navigate: navigateTo(name, p, alert.screen), app_badge: String(list.length + (p.elsewhere ?? 0)) } })
         // The push service replaces an undelivered message of the same topic, so only the same questions of the same hydra share one: each has a main.
         return push(p, message, createHash('sha256').update([...p.as ? [p.as] : [], ...alert.keys].join('\n')).digest('base64url').slice(0, TOPIC_MAX), alert.urgency)
       })) : ['again' as const]
