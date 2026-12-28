@@ -1,11 +1,11 @@
 // Hydra's Claude Code mod. The daemon copies mod/ to <state dir>/mods/hydra at boot and
 // every session it spawns loads it via CLAUDE_CODE_PLUGIN_DIRS (infra/mods.ts).
 // Needs Claude Code >= 2.1.287.
-import type { On } from 'claude-code'
+import type { Engine, On } from 'claude-code'
 import { channelChats } from './reply.ts'
 import { addedWorktrees, githubMcpPost, githubPost, linearTicket, postedLinks, submittedPrUrls } from './watch.ts'
 import { usageReport } from './usage.ts'
-import { checkSkipRules, createLegibilityState, evaluateLegibility, hasActiveDeny, isLegibilityReporterTool, matchGatedTool, targetKeyOf } from './legibility.ts'
+import { checkSkipRules, createLegibilityState, evaluateLegibility, hasActiveDeny, isLegibilityReporterTool, matchGatedTool, takeRulesResend, targetKeyOf } from './legibility.ts'
 
 const BRIDGE = 'plugin:discord:discord'
 // Chats with a Discord message this session hasn't answered (reply) or acknowledged (react) yet.
@@ -19,6 +19,23 @@ let stopRan = false
 let usageUnsent = true
 // Per-session state for the experimental legibility gate (cleared on session.end).
 const legibility = createLegibilityState()
+
+/**
+ * The operator's writing rules, when this Claude session has not been shown them today. The daemon decides and records it
+ * (infra/writing-rules.ts), and offers the tool only while `[experiments] writing_rules_page` is set and to a session that may read the page.
+ */
+async function writingRules($: Engine): Promise<string | undefined> {
+  try {
+    if (!(await $.tool.list()).some(t => t.name.endsWith('__take_writing_rules'))) return undefined
+    const r = await $.mcp.call(BRIDGE, 'take_writing_rules', { claude_session_id: await $.session.id() })
+    const said = r.content.map(c => c.type === 'text' ? c.text : '').join('')
+    if (!r.isError) return said || undefined
+    $.ui.log(`writing rules not shown: ${said}`)
+  } catch (err) {
+    $.ui.log(`writing rules not shown: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  return undefined
+}
 
 export function register(on: On) {
   // A PR this session opened or pushed gets watched, so review comments reach its thread.
@@ -87,6 +104,8 @@ export function register(on: On) {
   // Every tool call's observers and pre-call gates (an event takes one hook without a matcher):
   // - the experimental legibility gate: while `[experiments] legibility_gate` is on, checks outgoing chat messages
   //   before sending, logs to <state dir>/legibility-gate.jsonl through the daemon, and fails open on any error.
+  // - the writing rules: a session's first Slack draft of the day is stopped once to show the operator's page, in the same stop as
+  //   the legibility gate's when both would stop it. A subagent's draft is let through: its stop would use up the session's showing.
   // - the reply guard: a reply or react answers its chat.
   // - a call that posts on GitHub is reported as it starts and as it ends, with what its output says it posted, so the
   //   daemon's watch that delivers to this session skips it (connectors/github/own-posts.ts). A failed report only
@@ -94,30 +113,37 @@ export function register(on: On) {
   on('tool.call', async ($, e, next) => {
     const gated = matchGatedTool(e.tool)
     let softNote: string | undefined
-    if (gated) {
+    const now = Date.now()
+    const args = e as Record<string, unknown>
+    const targetKey = gated && targetKeyOf(gated, args)
+    if (gated && targetKey && (e.agentId || !takeRulesResend(legibility, targetKey, now))) {
+      const firstDraft = gated === 'slack_send_message_draft' && !e.agentId && !hasActiveDeny(legibility, targetKey, now)
+      const rules = firstDraft ? await writingRules($) : undefined
+      let gateStop: string | undefined
       try {
-        const now = Date.now()
-        const args = e as Record<string, unknown>
-        const targetKey = targetKeyOf(gated, args)
         const target = checkSkipRules(gated, args, { hasPendingDeny: hasActiveDeny(legibility, targetKey, now) })
         // The daemon advertises `report_legibility_gate` only while `[experiments] legibility_gate = true` in hydra.toml.
         if (!target.skip && (await $.tool.list()).some(t => isLegibilityReporterTool(t.name))) {
           const decision = evaluateLegibility(legibility, gated, target.audience, target.targetKey, target.text, now)
-          const reported = await $.mcp.call(BRIDGE, 'report_legibility_gate', decision.logEntry)
+          // A draft the gate passes but the rules stop is not reported as passed: it was not sent.
+          const reported = decision.action === 'deny' || !rules ? await $.mcp.call(BRIDGE, 'report_legibility_gate', decision.logEntry) : undefined
           // Only enforce and update per-session state when the daemon accepted the report (gate is on in hydra.toml).
-          if (!reported.isError) {
+          if (reported && !reported.isError) {
             decision.commit()
-            if (decision.action === 'deny') return { deny: decision.denyReason }
-            softNote = decision.softNote
+            if (decision.action === 'deny') gateStop = decision.denyReason
+            else softNote = decision.softNote
           }
         }
       } catch (err) {
         // Fail open: a message must never be lost to a hook error.
         $.ui.log(`legibility-gate error (allowed): ${err instanceof Error ? err.message : String(err)}`)
       }
+      if (rules && !gateStop) legibility.rulesShown.set(targetKey, now)
+      if (rules || gateStop) return { deny: [gateStop, rules].filter(Boolean).join('\n\n') }
     }
     // Only the mod reports a ticket ($.mcp.call, which no tool.call hook sees): the model's own words are not Linear's.
     if (e.tool.endsWith('__report_linear_ticket')) return { deny: 'hydra reports tickets itself, from what your Linear tool returns.' }
+    if (e.tool.endsWith('__take_writing_rules')) return { deny: 'hydra shows the writing rules itself, before your first Slack draft of the day.' }
     const post = e.tool === 'Bash' ? githubPost(e.command) : githubMcpPost(e.tool, e)
     const since = new Date().toISOString()
     if (post) await $.mcp.call(BRIDGE, 'report_github_post', { since, urls: post.prs, pr_numbers: post.numbers, unlinked: post.unlinked }).catch(() => undefined)

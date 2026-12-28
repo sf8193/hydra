@@ -2,14 +2,14 @@ import { registry, threadRegistry } from './registry.js'
 import { drawsChats, gateway, drawsPlan } from '../infra/config.js'
 import { transport } from './bridge-transport.js'
 import { withPlan, withPreview, computeToolsForSession, type SessionTool } from '../engines/bridge-tools.js'
-import { CONFINED_TOOLS as TYPED_CONFINED_TOOLS, BASE_TOOLS as TYPED_BASE_TOOLS, ALL_CAPABILITY_TOOLS as TYPED_ALL_CAPABILITY_TOOLS, DECISION_TOOL_NAMES, LEGIBILITY_TOOL_NAMES, LINEAR_TICKET_TOOL } from '../shared/constants.js'
+import { CONFINED_TOOLS as TYPED_CONFINED_TOOLS, BASE_TOOLS as TYPED_BASE_TOOLS, ALL_CAPABILITY_TOOLS as TYPED_ALL_CAPABILITY_TOOLS, DECISION_TOOL_NAMES, LEGIBILITY_TOOL_NAMES, LINEAR_TICKET_TOOL, WRITING_RULES_TOOL } from '../shared/constants.js'
 import { KILL_DECISIONS_NOTE, KILL_DROP_DECISIONS, UNIVERSAL_TOOLS } from '../shared/tool-definitions.js'
 import type { ToolBase, ToolName, Capability, DerivedCapability } from '../shared/constants.js'
 import { isRestricted } from '../shared/policy-record.js'
 import type { SessionInfo } from './registry.js'
 import { resolveEngine } from './engine-instances.js'
 import { specialistOf, boundAs, sendsToOf } from './specialists.js'
-import { currentHydraConfig, decisionsEnabled, legibilityGateEnabled, onHydraConfigLoad } from '../infra/hydra-config.js'
+import { currentHydraConfig, decisionsEnabled, legibilityGateEnabled, onHydraConfigLoad, writingRulesPage } from '../infra/hydra-config.js'
 import { slackConfigured } from '../config/types.js'
 import { engineProfile } from '../shared/engines/index.js'
 
@@ -82,6 +82,12 @@ const LEGIBILITY_TOOLS: readonly SessionTool[] = UNIVERSAL_TOOLS.filter(t => LEG
 const usesModLegibilityReporter = (sessionId: string): boolean =>
   legibilityGateEnabled() && engineProfile(registry.get(sessionId)?.engine)?.runsHydraMod === true
 
+/** Whether this session is shown the operator's writing-rules page before a Slack draft: main, or a registered session that hydra's mod runs in and nothing confines. The page is the operator's own, so a session with no record is refused it. */
+const showsWritingRules = (sessionId: string): boolean => {
+  const info = registry.get(sessionId)
+  return !!writingRulesPage() && (sessionId === 'main' || (!!info && !confinedToWorkdir(info) && engineProfile(info.engine).runsHydraMod))
+}
+
 /** Main, and a thread's own unconfined session, where hydra lists tickets beside the chat. Only the mod can tell Linear's words from the model's. */
 const reportsTickets = (sessionId: string): boolean => {
   const info = registry.get(sessionId)
@@ -94,14 +100,15 @@ const keepsPlan = (sessionId: string): boolean => {
   return !!info && drawsPlan(info)
 }
 
-/** The tool list a session is offered: what its kind and capabilities give, less the decision tools while `[decisions] enabled` is off, plus the legibility-gate reporter while `[experiments] legibility_gate` is on for mod-enabled engines, plus the ticket reporter where `reportsTickets` allows. */
+/** The tool list a session is offered: what its kind and capabilities give, less the decision tools while `[decisions] enabled` is off, plus the legibility-gate reporter while `[experiments] legibility_gate` is on for mod-enabled engines, plus the ticket reporter where `reportsTickets` allows and the writing rules where `showsWritingRules` does. */
 export function getToolsForSession(sessionId: string): SessionTool[] {
   const tools = toolsOf(sessionId)
   const base = decisionsEnabled() ? tools : tools.filter(t => !DECISION_TOOL_NAMES.has(t.name)).map(withoutDecisions)
   const tickets = reportsTickets(sessionId) ? UNIVERSAL_TOOLS.filter(t => t.name === LINEAR_TICKET_TOOL) : []
+  const rules = showsWritingRules(sessionId) ? UNIVERSAL_TOOLS.filter(t => t.name === WRITING_RULES_TOOL) : []
   const planned = keepsPlan(sessionId) ? base.map(withPlan) : base
   const offered = drawsChats() ? planned.map(withPreview) : planned
-  return [...offered, ...(usesModLegibilityReporter(sessionId) ? LEGIBILITY_TOOLS : []), ...tickets]
+  return [...offered, ...(usesModLegibilityReporter(sessionId) ? LEGIBILITY_TOOLS : []), ...tickets, ...rules]
 }
 
 /** A tool as it was before decisions, for the one that says something of them: `kill_session`, less its note and its `drop_decisions`. */
@@ -141,6 +148,7 @@ function toolsOf(sessionId: string): SessionTool[] {
 export function isToolAllowed(sessionId: string, toolName: string): boolean {
   if (LEGIBILITY_TOOL_NAMES.has(toolName)) return usesModLegibilityReporter(sessionId)
   if (toolName === LINEAR_TICKET_TOOL) return reportsTickets(sessionId)
+  if (toolName === WRITING_RULES_TOOL) return showsWritingRules(sessionId)
   if (DECISION_TOOL_NAMES.has(toolName) && !decisionsEnabled()) return false
   if (sessionId === 'main') {
     return BASE_TOOLS.master_orchestrator.has(toolName) || ALL_CAPABILITY_TOOLS.main_handoff.has(toolName)

@@ -231,6 +231,9 @@ export type ToolArgsMap = {
     text_after?: string
     changed?: boolean
   }
+  take_writing_rules: {
+    claude_session_id: string
+  }
 }
 
 // Compile-time guard: ToolArgsMap keys must exactly match ToolName.
@@ -470,6 +473,9 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
     first_line_after: 'string',
     text_after: 'string',
     changed: 'boolean',
+  },
+  take_writing_rules: {
+    claude_session_id: { kind: 'string', required: true },
   },
 }
 

@@ -612,8 +612,8 @@ export type HydraConfig = {
   sessionNotes?: SessionNotes
   /** `[decisions] enabled = true`: sessions may put a choice to the operator as a card (`decision`), and everything that serves one is on. Absent: off, and hydra is as it was without decisions. */
   decisions?: { enabled: boolean }
-  /** `[experiments]`: opt-in experimental switches, each off by default. `legibilityGate`: runs the hydra mod's two-layer legibility gate on outgoing chat messages. */
-  experiments?: { legibilityGate: true }
+  /** `[experiments]`: opt-in experimental switches, each off by default. `legibilityGate`: runs the hydra mod's two-layer legibility gate on outgoing chat messages. `writingRulesPage`: the absolute path of the page shown to a Claude session before its first Slack draft of the day. */
+  experiments?: { legibilityGate?: true; writingRulesPage?: string }
   /** `[threads] latest_status`: stored only when true; absent is off. */
   latestStatus?: true
   /** `[home.<surface>]`: the layout a surface draws Home in, by surface (`discord`, `slack`). Absent: each surface draws its default (shared/home-layout.ts). */
