@@ -20,6 +20,7 @@ import { _resetRecoveryDeps, reviveThread } from '../../app/recovery.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import { DEFAULT_MODEL, engineOfModel, resolveLaunchSelection, reviewDefault, defaultModelProblems } from '../../shared/constants.js'
 import { buildResumedNotice } from '../../shared/prompts/session.js'
+import { withWaitsNotice, type Wait } from '../../shared/waits.js'
 
 process.stderr.write = (() => true) as any
 
@@ -339,6 +340,8 @@ describe('a resume, on every engine', () => {
   for (const engine of ['agy', 'omp', 'codex', 'claude'] as const) {
     test(`${engine}: keeps its name, counts as a resume, and is told it was restarted and its new session_id, with no greeting`, async () => {
       seedDead(engine)
+      const now = Date.now(), waits: Wait[] = [{ id: 'w-1', at: now + 3_600_000, why: 'the build', setAt: now, setBy: 'quokka' }]
+      threadRegistry.get(THREAD)!.waits = waits
       const notices: string[] = []
       ;(transport as any).sendOrQueue = (_id: string, m: { content: string }) => { notices.push(m.content) }
       let out
@@ -347,7 +350,8 @@ describe('a resume, on every engine', () => {
       expect(lastLaunch()).toMatchObject({ provider: engine, tmuxName: 'quokka' })
       expect(lastLaunch().continuation?.kind).toStartWith('resume-')
       expect(live()).toMatchObject({ tmuxName: 'quokka', engine, resumeCount: 2 })
-      const notice = buildResumedNotice({ sessionId: live().sessionId, threadId: THREAD })
+      const notice = withWaitsNotice(buildResumedNotice({ sessionId: live().sessionId, threadId: THREAD }), waits, now)
+      expect(notice).toContain('the build')
       // Claude's --resume takes no prompt: the notice is sent once its bridge is up. The others take it as their launch prompt.
       if (engine === 'claude') { expect(notices).toEqual([notice]); return }
       expect(lastLaunch().prompt).toContain(notice)

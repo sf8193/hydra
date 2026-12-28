@@ -1046,16 +1046,16 @@ describe('Claude fork argv', () => {
     })
     const line = fake.calls().find(c => c.startsWith('new-session') && c.includes(name)) ?? ''
     expect(line).toContain("--resume 'cl-forked'")
-    expect(line).toContain("--disallowedTools 'Edit,Write,NotebookEdit'")
+    expect(line).toContain("--disallowedTools 'CronCreate,ScheduleWakeup,Edit,Write,NotebookEdit'")
     expect(line).toContain("cd '/src/dir'")
   })
 
-  test('read_only puts --disallowedTools on the fork launch; without it there is none', async () => {
+  test('read_only puts --disallowedTools on the fork launch; without it only Claude\'s timers are off', async () => {
     const restricted = await launchFork(['Edit', 'Write', 'NotebookEdit'])
     expect(restricted).toContain("--resume 'cl-argv' --fork-session")
-    expect(restricted).toContain("--disallowedTools 'Edit,Write,NotebookEdit'")
+    expect(restricted).toContain("--disallowedTools 'CronCreate,ScheduleWakeup,Edit,Write,NotebookEdit'")
     expect(restricted).toContain("cd '/src/dir'")
-    expect(await launchFork()).not.toContain('--disallowedTools')
+    expect(await launchFork()).toContain("--disallowedTools 'CronCreate,ScheduleWakeup' ")
   })
 
   test('a fork exports the Claude session it continues; a fresh launch and a resume export none', async () => {

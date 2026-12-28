@@ -1,6 +1,12 @@
 import { BASE_TOOLS, CONFINED_TOOLS, DECISION_TOOL_NAMES, type SessionType, type ToolName } from './constants.js'
 import { gatewayProfile, isChatPlatform, type ChatPlatform } from './gateways/index.js'
 import { engineProfile, type EngineName } from './engines/index.js'
+import { WAIT_TOOL } from './waits.js'
+
+/** For an engine whose own timers hydra blocks (`ownTimersBlocked`): what to use instead. Tested on models as written. */
+const WAITS_NOT_TIMERS = `Claude's own timers are off in this session. To be woken later, or on a repeat, call the hydra tool ${WAIT_TOOL}; hydra keeps the wait and wakes you. Never build a timer from sleep, a background command or Monitor: hydra cannot see it and it dies with the session.`
+/** Transition: goes with the code that reads Claude's own timers (`readPendingWakeup`, `TIMER_WAKEUP_SOURCES`), once no running session has a cron from before the block. */
+const OLD_TIMERS = `This conversation may still have a cron from before: it keeps firing. When one fires, or if you made one, find it with CronList, set a ${WAIT_TOOL} for the same purpose, then cancel the cron with CronDelete.`
 
 export type SessionInstructionsOptions = {
   /** Tool names available to this session. Tool guidance is emitted only for tools in this set. */
@@ -10,6 +16,8 @@ export type SessionInstructionsOptions = {
   /** Whether the session's `reply` tool accepts the `files` attachment parameter (false for restricted sessions; write-confined sessions can attach files via snapshotConfinedFiles). Defaults to true. */
   replyAcceptsFiles?: boolean
   engine?: EngineName
+  /** The conversation began in an earlier launch (a resume, a relaunch, a fork): it may still have timers from then. */
+  continued?: boolean
 }
 
 export function parseChatPlatform(raw: string | undefined): ChatPlatform {
@@ -67,11 +75,15 @@ export function buildSessionInstructions(opts: SessionInstructionsOptions): stri
     )
   }
 
-  // Second, right after the reply rule: Claude Code cuts a server's instructions at about 2000 characters, and this must survive it.
+  // Second, right after the reply rule: Claude Code cuts a server's instructions (at 4,096 characters, measured on 2.1.358), and this and the waits must survive it.
   if (tools.has('decision')) {
     paragraphs.push(
       `Any decision you put to the operator goes through the decision tool, one call per question, whatever format the operator's rules give for asking. With more than four choices, narrow to four; keep options short and put detail in context. A decision notice with an id you have already seen is a repeat.${tools.has('answer_decision') ? ' Record a typed reply to one with answer_decision.' : ''}`,
     )
+  }
+
+  if (tools.has(WAIT_TOOL) && opts.engine && engineProfile(opts.engine).ownTimersBlocked) {
+    paragraphs.push(`${WAITS_NOT_TIMERS}${opts.continued ? ` ${OLD_TIMERS}` : ''}`)
   }
 
   const envelopeParts = [
@@ -82,7 +94,7 @@ export function buildSessionInstructions(opts: SessionInstructionsOptions): stri
   }
   // Every engine reads the envelope, so the late and active_holds marks are explained outside the claude-only paragraph above.
   envelopeParts.push('A message with a late attribute was sent while hydra was offline and fetched afterwards, at the time the attribute says: read it as then.')
-  envelopeParts.push("A message with an active_holds attribute carries hydra's reminder of this thread's active holds (what not to do yet and what lifts each); it is hydra's own reminder, not the operator's words.")
+  envelopeParts.push("A message with an active_holds attribute carries hydra's reminder of this thread's active holds (what not to do yet and what lifts each), and pending_waits of the waits it has set; both are hydra's own reminder, not the operator's words.")
   if (tools.has('download_attachment')) {
     envelopeParts.push('For older messages without downloaded_files, call download_attachment(chat_id, message_id) as fallback.')
   }

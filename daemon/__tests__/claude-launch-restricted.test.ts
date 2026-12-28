@@ -74,7 +74,7 @@ describe('argv', () => {
     const claude = cmd.slice(cmd.indexOf('claude --session-id'))
     expect(claude).toContain(`--model 'claude-opus-4-1' "$_hydra_prompt" --channels 'plugin:discord@claude-plugins-official' --restricted --tools 'Read,Grep,Glob' --settings `)
     expect(claude.indexOf('"$_hydra_prompt"')).toBeLessThan(claude.indexOf('--channels'))
-    expect(claude).toMatch(/--mcp-config '[^']+' --permission-mode dontAsk --debug-file /)
+    expect(claude).toMatch(/--mcp-config '[^']+' --permission-mode dontAsk --disallowedTools 'CronCreate,ScheduleWakeup' --debug-file /)
   })
 
   test('the kickoff reaches the pane as given, on a fresh start and on a fork (the preamble is the app\'s: app/session-lifecycle.ts), and a resume has none', async () => {

@@ -20,6 +20,14 @@ let usageUnsent = true
 // Per-session state for the experimental legibility gate (cleared on session.end).
 const legibility = createLegibilityState()
 
+// A session that has set a wait (hydra's `wait_for`) will be woken to finish: "I'll check back at 5" is not its answer. Called with nothing, the tool lists
+// the waits, and says "No waits set." for none (shared/waits.ts NO_WAITS). A session without the tool, or a daemon that cannot say, is not waiting.
+async function waiting($: { mcp: { call(server: string, tool: string, args: object): Promise<{ isError?: boolean; content?: unknown }> } }): Promise<boolean> {
+  const r = await $.mcp.call(BRIDGE, 'wait_for', {}).catch(() => undefined)
+  const text = Array.isArray(r?.content) ? (r.content[0] as { text?: string } | undefined)?.text : undefined
+  return !!text && !r?.isError && !text.startsWith('No waits set.')
+}
+
 export function register(on: On) {
   // A PR this session opened or pushed gets watched, so review comments reach its thread.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
@@ -137,7 +145,7 @@ export function register(on: On) {
     if (ambiguous) {
       unanswered.clear()
       ambiguous = false
-    } else if (e.last_assistant_message && unanswered.size === 1) {
+    } else if (e.last_assistant_message && unanswered.size === 1 && !(await waiting($))) {
       const [chat_id] = unanswered
       const r = await $.mcp.call(BRIDGE, 'reply', { chat_id, text: e.last_assistant_message, progress: null })
       if (!r.isError) unanswered.clear()

@@ -2,7 +2,7 @@ import { existsSync } from 'fs'
 import { safeSend } from '../../infra/util.js'
 import { hasSession } from '../../infra/host/session-presence.js'
 import { occupancy } from '../../sessions/session-reachability.js'
-import { markDead, ownerHoldsOf, registry } from '../../sessions/registry.js'
+import { markDead, ownerHoldsOf, ownerWaitsOf, registry } from '../../sessions/registry.js'
 import { notifyParentOfEnd } from '../parent-notice.js'
 import type { SessionConversation, SessionWorktree, SpawnOpts, SpawnResult } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -13,7 +13,8 @@ import { killSession } from './kill.js'
 import { doSpawnSession } from './spawn.js'
 import { buildResumedNotice, withDoneNotice } from '../../shared/prompts/session.js'
 import { withHoldsNotice } from '../../shared/holds.js'
-import { nowDate } from '../../shared/clock.js'
+import { withWaitsNotice } from '../../shared/waits.js'
+import { nowDate, nowMs } from '../../shared/clock.js'
 export { RECOVERY_REVERIFY_GUARD } from '../../shared/prompts/session.js'
 
 // ---------------------------------------------------------------------------
@@ -91,12 +92,13 @@ export async function tryResume(dead: {
     // was recovered.
     const resumed = registry.get(result.sessionId)
     const resumedHolds = resumed ? ownerHoldsOf(resumed) : undefined
+    const resumedWaits = resumed && ownerWaitsOf(resumed)
     if (!dead.quiet) transport.sendOrQueue(result.sessionId, {
       type: 'notification',
-      content: withHoldsNotice(withDoneNotice(buildResumedNotice({ sessionId: result.sessionId, threadId: dead.threadId }), dead.ephemeral), resumedHolds),
+      content: withWaitsNotice(withHoldsNotice(withDoneNotice(buildResumedNotice({ sessionId: result.sessionId, threadId: dead.threadId }), dead.ephemeral), resumedHolds), resumedWaits, nowMs()),
       meta: { chat_id: dead.threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
     })
-    else if (resumed && resumedHolds?.length) { resumed.holdsUntold = true; registry.persist() }
+    else if (resumed && (resumedHolds?.length || resumedWaits?.length)) { resumed.holdsUntold = true; registry.persist() }
 
     const ok = await waitForBridge(result.sessionId, HEALTH_TIMEOUT_MS)
     if (!ok) {

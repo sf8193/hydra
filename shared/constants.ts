@@ -1,3 +1,4 @@
+import { WAIT_TOOL } from './waits.js'
 export const DEFAULT_MODEL = 'claude-sonnet-5-6[1m]'
 export const DEFAULT_REVIEW_ROUNDS = 20
 export const MAX_REVIEW_ROUNDS = 20
@@ -357,7 +358,7 @@ export const BASE_TOOLS: Readonly<Record<ToolBase, ReadonlySet<ToolName>>> = {
     'reply', 'react', 'edit_message', 'delete_message', 'pin_message', 'unpin_message', 'fetch_messages',
     'download_attachment', 'send_to_thread', 'set_description', 'set_progress',
     'list_sessions', 'peek_session', 'spawn_session', 'kill_session', 'disown_session', 'review_session', 'bind_session',
-    'watch_pr', 'unwatch_pr', 'list_watches', 'adopt_worktree', 'report_github_post', 'handoff', 'decision', 'answer_decision', 'void_decision', 'act_and_report',
+    'watch_pr', 'unwatch_pr', 'list_watches', 'adopt_worktree', 'report_github_post', 'handoff', WAIT_TOOL, 'decision', 'answer_decision', 'void_decision', 'act_and_report',
   ]),
   thread_guest: new Set([
     'reply', 'fetch_messages', 'react', 'edit_message', 'pin_message', 'unpin_message',
@@ -370,6 +371,8 @@ export const BASE_TOOLS: Readonly<Record<ToolBase, ReadonlySet<ToolName>>> = {
     'download_attachment', 'set_description', 'set_progress',
     // Its one way to speak to another session: only the specialists in its sends_to, quoted, capped and labelled (app/sends-to.ts).
     'send_to_thread',
+    // Its own reminder on its own thread: it names no place and starts nothing.
+    WAIT_TOOL,
   ]),
 }
 

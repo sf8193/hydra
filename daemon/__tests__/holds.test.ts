@@ -451,6 +451,7 @@ describe('setting, surviving, updating and lifting holds', () => {
   test('item 10: respawnInNewThread through real doSpawnSession passes holds as promptPrefix (no flag parsing, outside <request>, not persisted in topic)', async () => {
     const oldThread = makeThread('th-gone', {
       topic: 'finish the migration',
+      waits: [{ id: 'w-move01', at: NOW + 3_600_000, why: 'the backup', setAt: NOW, setBy: 'alpha' }],
       holds: [{ id: 'h-move01', dont: 'never --phase-budget 5m restart', until: 'backup completes', by: 'you', setAt: NOW, setBy: 'alpha' }],
       sessionHistory: [{ sessionId: 'old-s', tmuxName: 'alpha', startedAt: NOW - 10_000, endedAt: NOW - 5_000, originType: 'spawn', messageCount: 0, engine: 'claude' }],
     })
@@ -478,6 +479,8 @@ describe('setting, surviving, updating and lifting holds', () => {
       expect(outcome.ok).toBe(true)
       expect(launched).toHaveLength(1)
       const prompt = launched[0].prompt
+      expect(prompt).toContain('the backup'); expect(oldThread.waits).toBeUndefined()
+      expect(outcome.ok && threadRegistry.get(outcome.result.threadId)?.waits?.map(w => w.id)).toEqual(['w-move01'])
       // 1. Hold text is NOT parsed as launch flags: stays verbatim and sets no phase budget
       expect(prompt).toContain('never --phase-budget 5m restart')
       const newSession = outcome.ok ? registry.get(outcome.result.sessionId) : undefined

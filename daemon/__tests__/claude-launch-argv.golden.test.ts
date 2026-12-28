@@ -37,3 +37,17 @@ test('fresh, resume and fork launches are pinned byte for byte', async () => {
   expect(await launched({ continuation: { kind: 'fork-claude', claudeSessionId: 'C-parent' } })).toMatchSnapshot('fork')
   expect(await launched({ tools: ['Read', 'Grep'], disallowedTools: ['Bash'] })).toMatchSnapshot('tools-and-disallowed')
 })
+
+// The tools that create Claude's own timers are off on every shape, added to what a caller denied, and the ones that list and cancel an old cron are not.
+// Only a continued conversation, which may have such a cron, is told of it (HYDRA_CONTINUED, read by bridge.ts).
+test('every launch blocks the tools that create Claude\'s own timers, and only a continued one says so to the bridge', async () => {
+  const resume = { continuation: { kind: 'resume-claude', claudeSessionId: 'C-old' } }
+  const fork = { continuation: { kind: 'fork-claude', claudeSessionId: 'C-parent' } }
+  const denied = (line: string): string[] => line.match(/--disallowedTools '([^']+)'/)![1]!.split(',')
+  for (const [shape, extra, continued] of [['fresh', {}, false], ['resume', resume, true], ['fork', fork, true]] as const) {
+    const line = await launched(extra)
+    expect(denied(line), shape).toEqual(['CronCreate', 'ScheduleWakeup'])
+    expect(line.includes('export HYDRA_CONTINUED=1'), shape).toBe(continued)
+  }
+  expect(denied(await launched({ disallowedTools: ['Bash', 'CronCreate'] }))).toEqual(['CronCreate', 'ScheduleWakeup', 'Bash'])
+})

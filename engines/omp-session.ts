@@ -8,7 +8,7 @@ import { closeSync, openSync, readdirSync, readSync, statSync } from 'fs'
 import { join } from 'path'
 import { STATE_DIR } from '../infra/config.js'
 import { closingAfter, type ClosingTurn } from '../shared/closing-turn.js'
-import { pasted, POSTS, textOf, wholeLines, type ToolInput } from './claude-chat.js'
+import { isWake, pasted, POSTS, textOf, wholeLines, type ToolInput } from './claude-chat.js'
 
 export const ompSessionDir = (sessionId: string): string => join(STATE_DIR, 'omp-sessions', sessionId)
 
@@ -66,20 +66,21 @@ function hydraTool({ name, arguments: args = {} }: Block): { tool: string; input
   try { return { tool: String(args.path).slice(5), input: JSON.parse(String(args.content)) as ToolInput } } catch { return null }
 }
 
-/** Pure. The closing words of the last turn that ended in `chat`, from omp's session file; omp has no timers of its own. */
+/** Pure. The closing words of the last turn that ended in `chat`, from omp's session file; omp has no timers of its own, so a wait's wake is its only one. */
 export function ompClosingFrom(lines: readonly string[], chat: string): ClosingTurn | null {
   let closing: ClosingTurn | undefined
   const calls = new Map<string, { tool: string; input: ToolInput }>()
-  let open = false, here = true, posted = false
+  let open = false, here = true, posted = false, wake = false
   for (const raw of lines) {
     let e: Entry
     try { e = JSON.parse(raw) as Entry } catch { continue }
     // omp's own news of a finished background job: it goes on with the turn before, in its chat.
-    if (e?.type === 'custom_message' && !open) { open = true; posted = false; continue }
+    if (e?.type === 'custom_message' && !open) { open = true; posted = wake = false; continue }
     const m = e?.type === 'message' ? e.message : undefined
     if (!m || !e.id || !e.timestamp) continue
     if (m.role === 'user') {
       const got = pasted(textOf(m.content), e.id, e.timestamp)
+      wake = (!open || wake) && isWake(textOf(m.content))
       const mine = (got?.chat ?? chat) === chat
       if (!open) { here = mine; posted = false }
       else here ||= mine
@@ -99,7 +100,7 @@ export function ompClosingFrom(lines: readonly string[], chat: string): ClosingT
       open = false
       const text = textOf(blocks.filter(b => b.type === 'text')).trim()
       const cut = m.stopReason !== 'stop'
-      if (here && (text || cut)) closing = closingAfter(closing, { id: e.id, at: e.timestamp, text, ...(posted && { posted: true }), ...(cut && { interrupted: true }) })
+      if (here && (text || cut)) closing = closingAfter(closing, { id: e.id, at: e.timestamp, text, ...(posted && { posted: true }), ...(wake && { timer: true }), ...(cut && { interrupted: true }) })
     }
   }
   return closing ?? null

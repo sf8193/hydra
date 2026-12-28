@@ -1,5 +1,6 @@
 import { resolveAnyEngineAlias, engineAliasPattern, resolveEngineAlias, MODEL_ALIAS_PATTERN, ENGINE_ALIAS_KEYS, ALL_ENGINE_ALIAS_PATTERN } from '../shared/constants.js'
 import { ENGINES, type EngineName } from '../shared/engines/index.js'
+import { CANCEL_WAIT_COMMAND, WAITS_COMMAND } from '../shared/waits.js'
 
 // Global command prefixes — gated on the operator (operatorIds). Thread-scoped
 // commands (fork, watch, respawn, resume) are excluded: those are
@@ -190,6 +191,9 @@ export function isHandoffNearMiss(content: string): boolean {
 export const SPAWN_MOD_RE = /^(?:new session|spawn)\s+((?:\+\w+\s*)+):\s*([\s\S]+)/i
 export const TEMPLATES_RE = /^(?:\/templates|templates)\s*$/i
 export const PROTOCOLS_RE = /^(?:\/protocols|protocols)\s*$/i
+// A session's waits (shared/waits.ts), in its thread: the list, and one wait cancelled by its id.
+export const WAITS_RE = new RegExp(`^/?${WAITS_COMMAND}\\s*$`, 'i')
+export const CANCEL_WAIT_RE = new RegExp(`^/?${CANCEL_WAIT_COMMAND}\\s+\`?([^\\s\`]+)\`?\\s*$`, 'i')
 export const HISTORY_RE = /^(?:\/history|history)\s*$/i
 export const RECOVER_RE = /^(?:recover|\/recover)(?:\s+(.+))?$/i
 export const RESUME_RE = /^(?:resume|\/resume)(?:\s+([\w-]+))?\s*$/i

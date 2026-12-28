@@ -66,6 +66,7 @@ for f in diagrams/*.mmd; do [ -f "${f%.mmd}.png" ] || { echo "unrendered: $f"; e
 | `flow-reply` | **A post's text on its way out**: a session's reply or send_to_thread, and the daemon's own safeSend/safeEdit, all through `withOutbound` → the gateway's `shapeOutbound` (Discord: tables drawn as PNGs by sips, else code blocks; box art fenced) → chunks, files on the first → `gateways/discord.ts`; the drawn files removed once the send settles |
 | `flow-deliver` | **Whisper channel**: CLI deliver → reachability → sendToBridge (default) or sendOrQueue (`--queue`). Codex sessions route through adapter. Delivery proof in response. |
 | `flow-dialog-dismiss` | Stuck dialog: pane-probe → re-read screen → Esc (or alert only on "No, exit" screens) → thread alert → notification to the session |
+| `wait-states` | A wait's life: set, due, held while the session is mid-turn, stuck, delivered, cancelled, dropped; what a crash between a delivery and the record leaves |
 | `flow-jobs-dispatch` | Jobs: the clock's tick or `jobs run` → synchronous reserve → detached attempt → result file → apply on a later tick (or "ended without a result", or the guarded kill) |
 
 ### Routing and the Slack connector

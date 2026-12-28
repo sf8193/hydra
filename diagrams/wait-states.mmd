@@ -1,0 +1,17 @@
+stateDiagram-v2
+  state "on the thread's record" as kept {
+    [*] --> waiting: wait_for sets it
+    waiting --> due: its time has come
+    due --> due: held while the session is mid-turn or still starting
+    due --> stuck: delivery refused, the thread is told once
+    stuck --> stuck: tried again and again
+  }
+  due --> delivered: accepted, a dead session revived first
+  stuck --> delivered: accepted
+  kept --> cancelled: wait_for with cancel, or the operator's cancel wait
+  kept --> dropped: the session killed on purpose, or its thread deleted
+  delivered --> [*]
+  cancelled --> [*]
+  dropped --> [*]
+  note right of kept: a restart, crash, relaunch, idle end or handoff changes nothing
+  note right of delivered: its key is kept before the record forgets it, so a crash in between is not a second delivery

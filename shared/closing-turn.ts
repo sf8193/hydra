@@ -9,7 +9,7 @@ export type ClosingTurn = {
   text: string
   /** The turn posted (reply, a decision card, a report, advance). */
   posted?: true
-  /** The session's own timer started the turn (Claude: CronCreate, ScheduleWakeup, /loop; agy: schedule). */
+  /** The session's own timer started the turn (Claude: CronCreate, ScheduleWakeup, /loop; agy: schedule), or a wait of its thread (shared/waits.ts). */
   timer?: true
   /** The turn was cut short: an interrupt, a cancel or a failure. */
   interrupted?: true

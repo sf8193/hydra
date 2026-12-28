@@ -10,6 +10,7 @@ import { progressField } from '../shared/text.js'
 import { PROGRESS_IGNORED } from '../shared/tool-args.js'
 import type { ChatAuthor, ChatMessage } from '../shared/chat-entry.js'
 import { closingAfter, type ClosingTurn } from '../shared/closing-turn.js'
+import { isWakeText } from '../shared/waits.js'
 import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
 import { isQueuedPrompt, TIMER_WAKEUP_SOURCES } from './claude-transcript.js'
 import { endsTurn } from './conversation-forensics.js'
@@ -85,6 +86,12 @@ export function pasted(raw: string, id: string, at: string): ReturnType<typeof r
   return head && received({ uuid: id, timestamp: at }, { meta: attributes(head[1]!), raw, head: head[0] })
 }
 
+/** Hydra waking the session for a wait of its thread, as a log holds it: in the channel envelope, or bare where the engine has none (Codex). Never another's words. */
+export function isWake(raw: string): boolean {
+  const head = HEADER.exec(raw)
+  return head ? !authorOf(attributes(head[1]!)) && isWakeText(raw.slice(head[0].length)) : isWakeText(raw)
+}
+
 export const textOf = (content: unknown): string =>
   typeof content === 'string' ? content : Array.isArray(content) ? content.map((b: Block) => b?.text ?? '').join('') : ''
 
@@ -121,7 +128,7 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
   const said: SaidProgress[] = []
   // The turn so far, as this chat sees it.
   let person = false, unanswered = false, replied = false, ended = false, posted = false
-  /** A timer started the turn, or the one a task's notice or a nudge goes on with. */
+  /** A timer or a wait started the turn, or the one a task's notice or a nudge goes on with. */
   let timer = false
   let latest: ChatMessage | undefined
   let closing: ClosingTurn | undefined
@@ -152,7 +159,7 @@ export function chatFrom(lines: readonly string[], chat: string, own = true): Se
     const typed = !line.isMeta && !line.isCompactSummary && (line.origin?.kind ?? 'human') === 'human'
     const wrote = prompt && typed && !COMMAND.test(textOf(line.message?.content))
     // Who the turn's words answer matters only as timer or not. A reaction mid-turn does not wake a timer's.
-    if (wrote || (sent && (got?.chat === chat || !work.running()))) timer = false
+    if (wrote || (sent && (got?.chat === chat || !work.running()))) timer = !!sent && isWake(sent.raw)
     else if (!sent && prompt && TIMER_WAKEUP_SOURCES.has(line.wakeupSource ?? '')) timer = true
     else if (!sent && (isQueuedPrompt(line) || line.origin?.kind === 'task-notification')) timer = false
     // The words before are old news once the chat is written to.

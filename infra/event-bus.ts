@@ -35,6 +35,8 @@ export interface EventMap {
   'session:holds-changed': { info: SessionInfo; events: HoldEvent[]; at: number }
   // A session was woken by an inbound message while waiting (sessions/message-tally.ts).
   'session:woken': { sessionId: string; wokenAt: number }
+  // A thread's waits were set, cancelled, delivered, dropped or moved (sessions/waits.ts).
+  'waits:changed': { threadId: string }
   // A thread was deleted (by `destroy`, or in the chat app with no session left in it), whether or not a session was ever in it: what hangs on the thread (bindings, open decisions, held notices) lets go. `parentChannelId` is known to `destroy`, and to a deletion in the chat app whose thread record or session names its parent.
   'thread:destroyed': { threadId: string; parentChannelId?: string; droppedHolds?: Hold[]; lastSession?: string }
   // A session took ownership of its thread (a restricted session's bridge can register before this: its start is verified first).

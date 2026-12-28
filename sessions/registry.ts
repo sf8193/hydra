@@ -15,7 +15,9 @@ import { classifyPersisted } from '../engines/boot.js'
 import { keepGuest } from './run-store.js'
 import type { EngineAdapter, ProviderId, SignInVia } from '../engines/engine-adapter.js'
 import type { MessageTally } from './message-tally.js'
-import type { OverviewHolder, OverviewItem, ProgressOverview } from '../shared/home-board.js'; import { sanitizeStoredHolds, type Hold } from '../shared/holds.js'
+import type { OverviewHolder, OverviewItem, ProgressOverview } from '../shared/home-board.js'; import type { Hold } from '../shared/holds.js'
+import type { Wait } from '../shared/waits.js'
+import { dropMalformed } from './stored-thread.js'
 import type { ReplyMarks } from '../infra/home-status.js'
 import type { AdoptedWorktree, HostName, SessionWorktree } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
@@ -258,7 +260,7 @@ export type ThreadMetadata = {
   totalMessages: number
   sessionHistory: ThreadSessionEntry[]
   forkedFrom?: { thread: string; /** When the turn it was cut after ended. */ at: string }
-  endedProgress?: EndedProgress; links?: KeptLinks; holds?: Hold[]; plan?: import('../shared/plan.js').Plan  // endedProgress: last work for next-session diff; links: its ended sessions' links; holds: active thread holds (shared/holds.ts)
+  endedProgress?: EndedProgress; links?: KeptLinks; holds?: Hold[]; waits?: Wait[]; plan?: import('../shared/plan.js').Plan  // endedProgress: last work for next-session diff; links: its ended sessions' links; holds: active thread holds (shared/holds.ts); waits: what the thread waits for (shared/waits.ts, app/waits.ts)
   listenOverride?: boolean
   /** Non-operators the operator has acknowledged in this thread: their messages reach the session here and nowhere else. */
   allowedSenders?: string[]
@@ -797,11 +799,7 @@ export class ThreadRegistry {
     try {
       const data = JSON.parse(readFileSync(this.threadsFile, 'utf8')) as ThreadMetadata[]
       for (const info of data) {
-        if (info.holds !== undefined) {
-          const { holds, dropped } = sanitizeStoredHolds(info.holds)
-          if (holds) info.holds = holds; else delete info.holds
-          if (dropped.length > 0) process.stderr.write(`daemon: thread ${info.threadId}: dropped ${dropped.length} malformed hold(s) on load (${dropped.join('; ')})\n`)
-        }
+        dropMalformed(info)
         this.threads.set(info.threadId, info)
       }
       if (data.length > 0) process.stderr.write(`daemon: restored ${data.length} thread(s)\n`)
@@ -890,6 +888,7 @@ export class ThreadRegistry {
 
 export const threadRegistry = new ThreadRegistry()
 export const ownerHoldsOf = (info: Pick<SessionInfo, 'sessionType' | 'threadId'>): readonly Hold[] | undefined => info.sessionType === 'thread_guest' ? undefined : threadRegistry.get(info.threadId)?.holds  // thread_guest shares a host thread and never owns or inherits its holds
+export const ownerWaitsOf = (info: Pick<SessionInfo, 'sessionType' | 'threadId'>): readonly Wait[] | undefined => info.sessionType === 'thread_guest' ? undefined : threadRegistry.get(info.threadId)?.waits  // likewise: a guest never owns its host thread's waits
 /** The one writer of a death (markRevived is its undoing): `deadAt` on the record and `endedAt` on its history entry, together, with how it ended (`ended`, said at every call; null for a kept-record end nobody classified, which records none). Keeps the first stamp. Returns true on the alive -> dead transition. */
 export function markDead(info: SessionInfo, ended: SessionEnd | null, at = nowMs()): boolean {
   const fresh = info.deadAt === undefined

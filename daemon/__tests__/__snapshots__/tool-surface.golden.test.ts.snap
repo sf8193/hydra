@@ -137,6 +137,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
       "spawn_session",
       "unpin_message",
       "unwatch_pr",
+      "wait_for",
       "watch_pr",
     ],
     "allowed": [
@@ -163,6 +164,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
       "spawn_session",
       "unpin_message",
       "unwatch_pr",
+      "wait_for",
       "watch_pr",
     ],
   },
@@ -191,6 +193,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
       "spawn_session",
       "unpin_message",
       "unwatch_pr",
+      "wait_for",
       "watch_pr",
     ],
     "allowed": [
@@ -217,6 +220,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
       "spawn_session",
       "unpin_message",
       "unwatch_pr",
+      "wait_for",
       "watch_pr",
     ],
   },
@@ -301,6 +305,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
       "spawn_session",
       "unpin_message",
       "unwatch_pr",
+      "wait_for",
       "watch_pr",
     ],
     "allowed": [
@@ -327,6 +332,7 @@ exports[`tool surface of each non-restricted session, advertised and enforced, i
       "spawn_session",
       "unpin_message",
       "unwatch_pr",
+      "wait_for",
       "watch_pr",
     ],
   },

@@ -1,3 +1,4 @@
+import { nowMs } from '../../shared/clock.js'
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { keepRunLine } from '../../sessions/protocol-registry.js'
 import { basename, dirname, join } from 'path'
@@ -16,7 +17,7 @@ import { currentHydraConfig, hydraLoadEnv } from '../../infra/hydra-config.js'
 import { answeredAt } from '../../infra/home-status.js'
 import { workdirRestrictionIssues } from '../../config/restricted-workdir.js'
 import { capturedSpawnVars } from '../../shared/spawn-env.js'
-import { authorityId, ownerHoldsOf, registry, threadRegistry } from '../../sessions/registry.js'
+import { authorityId, ownerHoldsOf, ownerWaitsOf, registry, threadRegistry } from '../../sessions/registry.js'
 import type { AdoptedWorktree, Predecessor, SessionConversation, SessionInfo, SessionWorktree, SpawnOpts } from '../../sessions/registry.js'
 import type { SessionType } from '../../shared/constants.js'
 import { ownsLineage, spawnIntoRefusal } from '../../sessions/lineage.js'
@@ -33,6 +34,7 @@ import { resumeHomeOwner } from '../../engines/codex-engine-adapter.js'
 import { buildForkPrompt, buildHandoffPrompt, buildResurrectPrompt, buildSpawnPrompt, buildResumedNotice, withDoneNotice } from '../../shared/prompts/session.js'
 import { withHoldsNotice } from '../../shared/holds.js'
 import { withPlanNotice } from '../../shared/plan.js'
+import { withWaitsNotice } from '../../shared/waits.js'
 import { hydraPrompt } from '../../shared/prompts/request.js'
 import { emojiOf, emojiOfName, refreshSessionVisual } from '../../sessions/anchor-state.js'
 import { createWorktree, real } from '../../infra/worktree-manager.js'
@@ -597,7 +599,8 @@ export function buildInitialPrompt(params: {
   }
   // A start that goes on with the thread's work and carries no conversation: a handoff, a respawn. A guest's is not the thread's.
   if (params.continuesThread && !isResume && !isFork && drawsChats()) prompt = withPlanNotice(prompt, threadRegistry.get(threadId)?.plan)
-  return { prompt: hydraPrompt(withHoldsNotice(withDoneNotice(prompt, opts?.ephemeral), ownerHoldsOf({ sessionType: sessionType ?? 'thread_owner', threadId }))), armFirstReply }
+  const owner = { sessionType: sessionType ?? 'thread_owner', threadId }
+  return { prompt: hydraPrompt(withWaitsNotice(withHoldsNotice(withDoneNotice(prompt, opts?.ephemeral), ownerHoldsOf(owner)), ownerWaitsOf(owner), nowMs())), armFirstReply }
 }
 
 /** Stage 5 of doSpawnSession: verify a restricted or write-confined launch from its debug log before routing messages to it. */

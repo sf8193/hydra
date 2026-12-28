@@ -5,12 +5,14 @@ const msg = (chat: string, { userId = '1', messageId = '9' } = {}) =>
 const CH = { kind: 'channel', server: 'plugin:discord:discord' }
 
 // Stubs Claude Code beneath the mod and records what reached it and every bridge call the mod made.
+// `waits` is what hydra's `wait_for` answers when asked what is pending; the mod asks it before it relays an answer.
 function stubs(on: any, tool: object = { result: 'ok', text: 'ok' }) {
-  const seen = { sent: [] as string[], submits: 0, stops: 0 }
+  const seen = { sent: [] as string[], submits: 0, stops: 0, waits: { content: [{ type: 'text', text: 'No waits set.' }] } as object }
   on('prompt.submit', ($: any, e: any) => { seen.submits++; return { text: e.text } })
   on('tool.call', () => tool)
   on('classic.Stop', () => { seen.stops++; return {} })
   on('mcp.call', ($: any, e: any) => {
+    if (e.tool === 'wait_for') return { value: seen.waits }
     seen.sent.push(`${e.server} ${e.tool} ${e.args.chat_id} ${e.args.text}`)
     return { value: e.args.text === 'FAILS' ? { content: [], isError: true } : { content: [] } }
   })
@@ -138,4 +140,18 @@ test('the guard sends the answer as written: the gateway shapes tables and box a
   await $.prompt.submit({ text: msg('111'), wait: false, origin: CH })
   await $.classic.Stop(stop('| a | b |\n|---|---|'))
   expect(seen.sent).toEqual([R('111', '| a | b |\n|---|---|')])
+})
+
+test('a session with a wait set has not given its answer yet: nothing is sent until none is pending; one that cannot say is not waiting', async ($, on) => {
+  const seen = stubs(on)
+  const turn = async (waits: object, last: string) => {
+    seen.waits = waits
+    await $.prompt.submit({ text: msg('111'), origin: CH })
+    await $.classic.Stop(stop(last))
+  }
+  await turn({ content: [{ type: 'text', text: '1 wait set:\n- w-1a2b' }] }, 'I will check back at 5')
+  expect(seen.sent).toEqual([])
+  await turn({ content: [{ type: 'text', text: 'No waits set.' }] }, 'done')
+  await turn({ content: [{ type: 'text', text: 'wait_for is not available' }], isError: true }, 'done too')
+  expect(seen.sent).toEqual([R('111', 'done'), R('111', 'done too')])
 })

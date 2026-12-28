@@ -19,6 +19,7 @@ import { cleanScratchWorktrees, destroyWorktree, removeAdoptedWorktree, sessionS
 import { sessionsNaming, worktreeSuccession } from '../session-worktrees.js'
 import { runKillHook } from '../../infra/hooks.js'
 import { nowMs } from '../../shared/clock.js'
+import { dropWaits } from '../../sessions/waits.js'
 
 // ---------------------------------------------------------------------------
 // Kill guard
@@ -153,10 +154,11 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
 
   // A successor holding this record's name owns what runs under it, and what it carried over: stop and destroy nothing.
   const replaced = nameHeldByAnother(info)
-  // A watch delivers to the thread, not this session. A deliberate end ends it first, before any await, so no poll
+  // A watch, like a wait, delivers to the thread, not this session. A deliberate end ends it first, before any await, so no poll
   // in flight can revive the thread; a guest, or a record a successor replaced, speaks for no thread's watches.
   const deliberate = deliberateEnd(info, opts)
   if (deliberate) {
+    dropWaits(info.threadId, 'its session was ended on purpose')
     const removedWatches = unwatchBySession(info)
     if (removedWatches > 0) process.stderr.write(`daemon: removed ${removedWatches} PR watch(es) for session ${info.sessionId}\n`)
   }
@@ -274,7 +276,11 @@ export async function killSession(info: SessionInfo, reason: string, opts?: { sk
       if (info.sessionType !== 'thread_guest') {
         threadRegistry.closeHistoryEntry(info.threadId, info, opts?.ended, opts?.keepWatches)
         // A thread another live session is bound to stays bound to it (a refused start must not unbind its predecessor's successor).
-        if (registry.getByThread(info.threadId) === info.sessionId) registry.deleteThread(info.threadId)
+        if (registry.getByThread(info.threadId) === info.sessionId) {
+          registry.deleteThread(info.threadId)
+          // A wait it set while it was being ended.
+          if (deliberate) dropWaits(info.threadId, 'its session was ended on purpose')
+        }
       }
       registry.delete(info.sessionId)
     }

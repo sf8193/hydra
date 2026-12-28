@@ -29,6 +29,23 @@ What you type in chat, grouped by what you want done. Only the operator's comman
 | See its context use | `usage` |
 | Give it a fresh context that keeps its work | `handoff` or `handoff <model>: <note>` ([handoff.md](handoff.md)) |
 | Get PR review comments and CI failures in its thread | `watch` (finds the PR) or `watch <pr-url>`; `+green` also says when CI passes; `unwatch <pr-url>`, `watches` |
+| See when this session will be woken, or cancel that | `waits`; `cancel wait <id>` ([below](#a-session-that-waits-for-a-time)) |
+
+## A session that waits for a time
+
+Say "check again in 20 minutes" or "look at this every hour until it's done" in a session's thread. The session sets a **wait** with its `wait_for` tool, hydra keeps it on the thread's record, and wakes the session at that time.
+
+- **It outlives the session's process.** A restart, a crash, a relaunch and a handoff keep it, and whoever is in the thread then is woken. An idle limit does not end a session with a wait, and a dead one is brought back for it, when the wait is due at the latest.
+- **What ends it:** its delivery, a cancel, its thread's deletion, or the session's end on purpose: `kill`, `destroy`, a phase budget (`--phase-budget`) that runs out, or an ephemeral session's `[done]`.
+- **When it fires:** once, at its time (hydra looks every 20 seconds). A session in the middle of a turn gets it when the turn is over, several due together come as one message, and one that came due while the Mac slept comes when it wakes, saying how late. To repeat, the session sets the next one each time.
+- **If the session can't be woken** (a login, a dialog on its screen), its thread is told once, and hydra keeps trying.
+- **Limits:** 1 minute to 60 days ahead, 20 a thread.
+
+`waits` in the thread lists them, and `cancel wait <id>` cancels one. The session is not told of your cancel, since telling it would wake it. The board draws the soonest as `⏰ checks again 5:23 PM` on the row of a session that has reported its progress.
+
+A wait is the session's own reminder and carries none of your authority. For something that should run on a clock whether or not a session remembers it, use a [schedule](schedules.md).
+
+**Claude's own timers** (`/loop`'s wakeups, `CronCreate`) can't be set in a Claude session hydra starts, because hydra can't list, keep or cancel them and a handoff loses them; `/loop` still works, through waits. `main` keeps Claude's timers and has no `wait_for`. A guest in another session's thread has neither. Codex, agy and omp sessions have `wait_for` too, and keep any timers of their own. A Claude session resumed from before this change may still have an old cron, which goes on firing until the session cancels it, as it is told to.
 
 ## Take over a session another session started
 
@@ -53,13 +70,13 @@ A session in a turn or owing a reply is not cut off: it is relaunched at its nex
 You rarely need it by hand. When the daemon boots serving other tool definitions than its last boot (their hash is in the state dir, `tools-served.json`), it relaunches nothing then: it marks every live Claude session due. Messages go to the running session as always. A due session is relaunched once it has finished a turn since the boot and then been idle 3 minutes (checked once a minute), so a session nobody uses is never touched:
 
 - **Silent.** Nothing is posted in its thread, its title stays, its parent hears nothing, and the session is not told it restarted. Its new `session_id` comes on the next message it gets. The daemon log has one line.
-- **Not while it holds something.** A session working, blocked, running background work, owing a reply, in a protocol run, with messages queued, mid-handoff, near the end of its phase budget, refused by the delivery gate, being killed, or with a `/loop` wakeup pending or due in the last 2 minutes (a relaunch loses that wakeup) stays due. This is checked again right before the session is stopped.
-- **A session in an endless `/loop`** always has a wakeup pending, so it keeps its old tools until the loop ends, or until you run `hydra relaunch <name>`.
+- **Not while it holds something.** A session working, blocked, running background work, owing a reply, in a protocol run, with messages queued, mid-handoff, near the end of its phase budget, refused by the delivery gate, being killed, or with a wakeup of Claude's own `/loop` pending or due in the last 2 minutes (a relaunch loses that wakeup) stays due. This is checked again right before the session is stopped.
+- **A session in an endless `/loop` from before waits** always has a wakeup of Claude's own pending, so it keeps its old tools until the loop ends, or until you run `hydra relaunch <name>`. A wait holds no relaunch back: it is on the thread's record, and lands on the new launch.
 - **A message during the relaunch** waits and lands on the new launch, whether a person sent it (in the session's thread or in a chat it hears through `bind_session`), a session sent it, it is a reaction, or `hydra deliver` sent it. A message sent to the old session just before the relaunch goes to the new launch too. After 3 minutes, a message still waiting is refused: it says it was not delivered and to send it again.
 - **A failed relaunch** is said in the thread (⚠️, the thread marked crashed) and to the parent, with how many messages sent to it meanwhile were not delivered, and a message that waited is refused with why. `resume` in the thread brings the session back. A new launch that started but never connected to hydra is said the same way, with the messages still waiting for it; give it a few minutes before `resume`, which until then only answers that it is still starting up.
 - **A restart** keeps the marks (in `tools-served.json`), and each waits for a turn after it. A boot with no stored hash (the first of a build that keeps it) cannot tell what its sessions loaded, so it marks them all.
 
-A relaunch keeps the session's crons, its phase budget's time left, and an ephemeral session's idle limit (its own or the default). A one-shot cron whose time passes while the session is down is dropped, not run late; a relaunch is down for seconds.
+A relaunch keeps the session's waits, the crons it made before [waits](#a-session-that-waits-for-a-time), its phase budget's time left, and an ephemeral session's idle limit (its own or the default). A one-shot cron whose time passes while the session is down is dropped, not run late; a relaunch is down for seconds.
 
 ## Two agents on one task
 

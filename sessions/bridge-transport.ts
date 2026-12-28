@@ -2,8 +2,9 @@ import { readFileSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import type { Socket } from 'net'
 import { STATE_DIR } from '../infra/config.js'
-import { ownerHoldsOf, registry, type SessionInfo } from './registry.js'
+import { ownerHoldsOf, ownerWaitsOf, registry, type SessionInfo } from './registry.js'
 import { formatHoldsMeta } from '../shared/holds.js'
+import { formatWaitsMeta } from '../shared/waits.js'
 import { atomicWriteFileSync } from '../infra/util.js'
 import { emit } from '../infra/event-bus.js'
 import { deliverable, occupancyOf, type BridgeState } from './occupancy.js'
@@ -67,9 +68,12 @@ export function deliverToAdapter(info: SessionInfo, msg: Notification, bridge: B
   const baseline = info.holdsToldConvId ?? info.claudeSessionId
   const cleared = Boolean(curConv && baseline && curConv !== baseline)
   const activeHolds = info.holdsUntold || cleared ? ownerHoldsOf(info) : undefined
+  // Those still to come: a due one is this very message, or the next.
+  const pendingWaits = info.holdsUntold || cleared ? ownerWaitsOf(info)?.filter(w => w.at > nowMs()) : undefined
   const extraMeta: Record<string, string> = {
     ...(info.idUntold ? { session_id: info.sessionId } : {}),
     ...(activeHolds?.length ? { active_holds: formatHoldsMeta(activeHolds) } : {}),
+    ...(pendingWaits?.length ? { pending_waits: formatWaitsMeta(pendingWaits, nowMs()) } : {}),
   }
   const told = Object.keys(extraMeta).length ? { ...msg, meta: { ...msg.meta, ...extraMeta } } as Notification : msg
   const delivery = info.adapter.deliver(info, told)
@@ -309,6 +313,9 @@ export class BridgeTransport {
       if (nowIdle || nowMs() - startedAt >= capMs || !this.bridges.has(sessionId)) done()
     }, pollMs))
   }
+
+  /** Registered, but what is sent to it now waits in its queue for its first idle (settleThenFlush). */
+  isSettling(sessionId: string): boolean { return this.settling.has(sessionId) }
 
   private sendAndAnnounce(bridge: BridgeConn, msg: Record<string, unknown>): boolean {
     const sent = this.sendToBridge(bridge, msg)

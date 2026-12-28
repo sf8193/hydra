@@ -42,3 +42,5 @@ export function deliverWord(exit: number, error?: string): DeliverWord {
   return (DELIVER_WORD as Record<number, DeliverWord>)[exit] ?? 'failed'
 }
 
+/** A delivery its sender took back (`DeliverOpts.wanted`) before anyone was started or told. */
+export const WITHDRAWN = { ok: false, exit: 3, reason: 'withdrawn by its sender' } as const

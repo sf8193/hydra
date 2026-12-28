@@ -207,6 +207,8 @@ export type TurnFacts = {
   owesReply?: boolean
   /** The sessions it asked (send_to_thread, type question) that have not answered and are still there, the oldest ask first; `since`: when it asked (ms). */
   asked?: readonly { name: string; url: string; since: number }[]
+  /** When hydra wakes it for its thread's soonest wait (ms). It holds whatever the turn is: a fact replaces the session's word, not hydra's record. */
+  wait?: number
 }
 
 /**
@@ -220,13 +222,15 @@ export type TurnFacts = {
  */
 export function effectiveTurn(f: TurnFacts): EffectiveTurn {
   const phase = f.declared.phase ? { phase: f.declared.phase } : {}
+  const until = f.wait ?? f.declared.waitUntil
+  const wait = f.wait !== undefined ? { waitUntil: f.wait } : {}
   const move = f.status && homeStatusMove(f.status)
-  if (move) return { holder: 'you', next: move, nextUrl: f.threadUrl, fact: 'status', ...phase, ...(f.statusSince !== undefined ? { since: f.statusSince } : {}) }
+  if (move) return { holder: 'you', next: move, nextUrl: f.threadUrl, fact: 'status', ...phase, ...wait, ...(f.statusSince !== undefined ? { since: f.statusSince } : {}) }
   const mine = f.declared.holder === 'you'
-  if (f.owesReply && !mine) return { holder: 'me', next: 'answer the operator', fact: 'reply', ...phase }
+  if (f.owesReply && !mine) return { holder: 'me', next: 'answer the operator', fact: 'reply', ...phase, ...wait }
   const asked = mine ? undefined : f.asked?.find(a => !f.declared.holder || a.since >= (f.declared.at ?? 0))
-  if (asked) return { holder: { external: asked.name }, next: 'answer to my question', nextUrl: asked.url, fact: 'ask', ...phase, since: asked.since }
-  return { ...(f.declared.holder ? { holder: f.declared.holder } : {}), ...(f.declared.next !== undefined ? { next: f.declared.next } : {}), ...(f.declared.nextUrl ? { nextUrl: f.declared.nextUrl } : {}), ...(f.declared.act ? { act: f.declared.act } : {}), ...phase, ...(f.declared.waitUntil !== undefined ? { waitUntil: f.declared.waitUntil } : {}), ...(f.declared.meanwhile ? { meanwhile: f.declared.meanwhile } : {}), ...(f.declared.wokenAt !== undefined ? { wokenAt: f.declared.wokenAt } : {}), ...(f.declared.holder && f.declared.since !== undefined ? { since: f.declared.since } : {}) }
+  if (asked) return { holder: { external: asked.name }, next: 'answer to my question', nextUrl: asked.url, fact: 'ask', ...phase, ...wait, since: asked.since }
+  return { ...(f.declared.holder ? { holder: f.declared.holder } : {}), ...(f.declared.next !== undefined ? { next: f.declared.next } : {}), ...(f.declared.nextUrl ? { nextUrl: f.declared.nextUrl } : {}), ...(f.declared.act ? { act: f.declared.act } : {}), ...phase, ...(until !== undefined ? { waitUntil: until } : {}), ...(f.declared.meanwhile ? { meanwhile: f.declared.meanwhile } : {}), ...(f.declared.wokenAt !== undefined ? { wokenAt: f.declared.wokenAt } : {}), ...(f.declared.holder && f.declared.since !== undefined ? { since: f.declared.since } : {}) }
 }
 
 /**
@@ -236,9 +240,9 @@ export function effectiveTurn(f: TurnFacts): EffectiveTurn {
  */
 export function withTurn<P extends { next: string; holder?: OverviewHolder; nextUrl?: string; act?: Act; waitUntil?: number; meanwhile?: string; wokenAt?: number }>(p: P | undefined, t: EffectiveTurn): (P & { by?: TurnFact }) | undefined {
   if (!t.fact || !p) return p
-  // The fact's next replaces the session's: its act and wait state, which belonged to that next, go with it.
+  // The fact's next replaces the session's: its act and wait state, which belonged to that next, go with it. A wait hydra keeps is the turn's own (TurnFacts.wait).
   const { nextUrl: _own, act: _act, waitUntil: _wu, meanwhile: _mw, wokenAt: _wa, ...rest } = p
-  return { ...rest, next: t.next!, holder: t.holder!, ...(t.nextUrl ? { nextUrl: t.nextUrl } : {}), by: t.fact } as unknown as P & { by: TurnFact }
+  return { ...rest, next: t.next!, holder: t.holder!, ...(t.nextUrl ? { nextUrl: t.nextUrl } : {}), ...(t.waitUntil !== undefined ? { waitUntil: t.waitUntil } : {}), by: t.fact } as unknown as P & { by: TurnFact }
 }
 
 /** When hydra first saw a session's declared turn (its holder with its next step): kept while the same is sent again (parseProgress). A record from before keeps the age of its `needs_you` line for a turn of "you", else when it was sent. */

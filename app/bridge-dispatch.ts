@@ -45,7 +45,7 @@ import { recordProgress } from './progress.js'
 import { hearerThread } from '../sessions/hears.js'
 import { turnOf } from './turn.js'
 import { noteSend } from '../sessions/asks.js'
-import { setDescription, setProgress } from './own-record.js'
+import { isOwnRecordTool, runOwnRecordTool } from './own-record.js'
 import { extractArtifactLinks, mergeArtifacts, sanitizeArtifacts, cachePrTitle } from '../infra/artifacts.js'
 import { SEND_TYPES, type SendType } from '../shared/tool-definitions.js'
 import { currentArgNames, parseToolCall } from '../shared/tool-args.js'
@@ -67,6 +67,7 @@ import { decisionCardRefusal, isDecisionTool, runDecisionTool } from './decision
 import { killSessionTool } from './kill-session-tool.js'
 import { recordLegibilityGate, withDaemonLegibilityGate } from './legibility-gate.js'
 import { nowDate, nowMs } from '../shared/clock.js'
+import { WAIT_TOOL } from '../shared/waits.js'
 const PRIVATE_HELPER_ALLOWED_TOOLS = new Set([
   'fetch_messages', 'list_sessions', 'peek_session', 'download_attachment',
   'set_description', 'set_progress', 'send_to_thread', 'report_legibility_gate',
@@ -226,7 +227,7 @@ export function restrictedRefusal(callerSessionId: string, name: string, args: R
 /** The place rule a restricted and a write-confined session share: it describes only itself and acts only in its own conversation (or a Slack one bound to its specialist). */
 export function ownPlaceRefusal(callerSessionId: string, name: string, args: Record<string, unknown>, who: string): string | undefined {
   if (name === 'set_description') return args.session_id === callerSessionId ? undefined : `set_description: ${who} describes only itself; session_id must be this session's own`
-  if (name === 'set_progress' || name === 'report_legibility_gate') return undefined   // names no chat place: sets only the caller's progress or logs a legibility-gate check
+  if (name === 'set_progress' || name === 'report_legibility_gate' || name === WAIT_TOOL) return undefined   // names no chat place: sets only the caller's progress or waits, or logs a legibility-gate check
   const arg = PLACE_ARG[name]
   const target = arg ? args[arg] : undefined
   const own = registry.get(callerSessionId)
@@ -304,6 +305,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
     }
     const call = parsedCall.call
     return await withDaemonLegibilityGate(callerSessionId, call.name, call.args as Record<string, unknown>, async () => {
+      if (isOwnRecordTool(call)) return { content: [{ type: 'text', text: runOwnRecordTool(call, callerSessionId) }] }
       if (isDecisionTool(call)) return { content: [{ type: 'text', text: await runDecisionTool(call, callerSessionId) }] }
       switch (call.name) {
       case 'reply': {
@@ -659,8 +661,6 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       case 'bind_session':
         return { content: [{ type: 'text', text: await bindHearing(callerSessionId, call.args) }] }
 
-      case 'set_description': return { content: [{ type: 'text', text: setDescription(call.args) }] }
-      case 'set_progress': return { content: [{ type: 'text', text: setProgress(callerSessionId, call.args) }] }
 
       case 'kill_session': return await killSessionTool(callerSessionId, call.args)
       case 'disown_session': return { content: [{ type: 'text', text: await disownByTool(callerSessionId, call.args.name) }] }

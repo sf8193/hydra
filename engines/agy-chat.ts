@@ -6,7 +6,7 @@ import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { closingAfter, type ClosingTurn } from '../shared/closing-turn.js'
 import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
-import { closed, hydraCall, pasted, POSTS, wholeLines, type ToolInput } from './claude-chat.js'
+import { closed, hydraCall, isWake, pasted, POSTS, wholeLines, type ToolInput } from './claude-chat.js'
 import type { SaidProgress, SessionChat } from './engine-adapter.js'
 import { cachedLogRead } from './log-cache.js'
 
@@ -64,10 +64,11 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
     if (line.type === 'USER_INPUT') {
       // A pasted input starts with an envelope; one that only quotes one (a kickoff's task) is not a message.
       const delivered = !!line.content?.startsWith('<USER_REQUEST>\n<channel source="hydra"')
-      const all = (delivered ? line.content!.match(ENVELOPES) ?? [] : []).flatMap((raw, i) => pasted(raw, `${id}-${i}`, at) ?? [])
+      const envelopes = delivered ? line.content!.match(ENVELOPES) ?? [] : []
+      const all = envelopes.flatMap((raw, i) => pasted(raw, `${id}-${i}`, at) ?? [])
       // Queued onto a turn under way, only a message of this chat moves the work.
       if (!work.running() || errored) { work.start(at, (all.find(g => g.chat === chat) ?? all[0])?.chat); person = unanswered = replied = false }
-      if (!open || errored) posted = timer = false
+      if (!open || errored) { posted = false; timer = envelopes.length > 0 && envelopes.every(isWake) }
       else if (!delivered || all.some(g => g.chat === chat)) timer = false
       open = true
       errored = false

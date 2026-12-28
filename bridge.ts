@@ -400,6 +400,7 @@ const INITIAL_INSTRUCTIONS = buildSessionInstructions({
   // Write-confined sessions can attach files (checked via snapshotConfinedFiles); only restricted sessions are refused.
   replyAcceptsFiles: process.env.HYDRA_RESTRICTED !== '1',
   engine: 'claude',
+  continued: process.env.HYDRA_CONTINUED === '1',
 })
 
 const mcp = new Server(

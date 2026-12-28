@@ -170,6 +170,8 @@ function buildSpawnEnv(input: LaunchInput): string[] {
     // The bridge cannot read hydra.toml: the daemon says at launch whether decisions are on, and the bridge's instructions follow it.
     ...(decisionsEnabled() ? ['export HYDRA_DECISIONS=1'] : []),
     ...(forkedFromClaudeSessionId ? [`export HYDRA_FORKED_FROM_CLAUDE_SESSION_ID=${shq(forkedFromClaudeSessionId)}`] : []),
+    // Transition, with OLD_TIMERS in shared/session-instructions.ts: a continued conversation may still have a cron from before its timers were blocked.
+    ...(input.continuation ? ['export HYDRA_CONTINUED=1'] : []),
     `export DAEMON_SOCK=${shq(hosts.of(input).bridgeEndpoint)}`,   // the machine's own endpoint: on a mini, the end of the SSH forward
     `export CLAUDE_CONFIG_DIR=${shq(CLAUDE_CONFIG)}`,
     `export CHAT_PLATFORM=${shq(PLATFORM)}`,
@@ -179,6 +181,13 @@ function buildSpawnEnv(input: LaunchInput): string[] {
     `unset HYDRA_ROLE`,
   ]
 }
+
+/**
+ * Claude's own timers, off in every session hydra starts (`ownTimersBlocked`): a session waits through hydra instead (shared/waits.ts). A constant of the
+ * launch, never on the record: `SessionInfo.disallowedTools` is what this session was denied, and its successors inherit it.
+ * `CronList` and `CronDelete` stay: a resume restores a cron made before the block, which goes on firing, and these are how the session ends it.
+ */
+export const TIMER_CREATING_TOOLS = ['CronCreate', 'ScheduleWakeup'] as const
 
 export function resolveForkSpawnCwd(isFork: boolean, hasWorktree: boolean, spawnCwd: string, effectiveCwd: string): string {
   return (isFork && hasWorktree) ? spawnCwd : effectiveCwd
@@ -382,7 +391,7 @@ export class ClaudeEngine implements EngineAdapter {
     const channelFlag = BRIDGE_CHANNEL_FLAG
     let claudeArgs: string
     let assignedClaudeSessionId: string | undefined
-    const disallowed = input.disallowedTools?.length ? ` --disallowedTools ${shq(input.disallowedTools.join(','))}` : ''
+    const disallowed = ` --disallowedTools ${shq([...new Set([...TIMER_CREATING_TOOLS, ...input.disallowedTools ?? []])].join(','))}`
     // A write-confined session's built-in tools are its policy's `tools`, narrowed (never widened) by a caller's own list; absent from the policy, the caller's list rules as it always has.
     const effectiveTools = writes?.tools ? (input.tools?.length ? writes.tools.filter(t => input.tools!.includes(t)) : writes.tools) : input.tools
     if (writes?.tools && effectiveTools!.length === 0) throw new PolicyRefusal(`specialist ${input.policy!.specialist}: the tools asked for (${input.tools!.join(', ')}) leave none of the tools its policy lists (${writes.tools.join(', ')}), so no session starts. ${remedy(tmuxName)}`)
@@ -429,7 +438,7 @@ export class ClaudeEngine implements EngineAdapter {
       assignedClaudeSessionId = randomUUID()
       claudeArgs = `claude --session-id ${shq(assignedClaudeSessionId)} --model ${shq(model)} --channels ${shq(channelFlag)} --dangerously-skip-permissions ${promptFile!.ref}${disallowed}${toolsFlag}${confinementFlags}`
     }
-    if (disallowed) process.stderr.write(`daemon: disallowedTools flag: ${disallowed}\n`)
+    if (input.disallowedTools?.length) process.stderr.write(`daemon: disallowedTools flag: ${disallowed}\n`)
     if (restricted) process.stderr.write(`daemon: restricted launch ${tmuxName}: specialist ${restricted.specialist}, tools ${restricted.tools.join(',')}, servers ${restricted.servers.map(x => x.name).join(',') || 'none'}\n`)
     if (toolsFlag && !restricted) process.stderr.write(`daemon: tools whitelist active (${effectiveTools!.length} tools${writes ? '' : ', Edit/Write blocked'})\n`)
 

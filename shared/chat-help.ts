@@ -1,5 +1,7 @@
 // What `help` in chat prints, and what the web page's message box offers after `/`: one list, so neither falls behind. Pure.
 
+import { CANCEL_WAIT_COMMAND, WAITS_COMMAND } from './waits.js'
+
 export const helpText = (decisions: boolean): string => [
     '**Help / Commands**',
     '',
@@ -18,6 +20,7 @@ export const helpText = (decisions: boolean): string => [
     '• 🤝 `handoff [model][: note]` — hand off to a fresh session with optional model/note (also works in main)',
     '• 🍴 `fork` / `fork: <focus>` / `fork <model>: <focus>` — fork with optional model override',
     '• 🍽️ `forks` — list forks from this thread · `fork-e` — a fork that ends when idle',
+    `• ⏰ \`${WAITS_COMMAND}\` — list when this session will be woken · \`${CANCEL_WAIT_COMMAND} <id>\` — cancel one`,
     '• ☠️ `kill` — kill this session',
     '• 🧨 `kill!` / `kill --cascade` — kill this session (same as `kill`)',
     '• 💀 `destroy` — permanently delete this thread + anchor (Discord only)',

@@ -2,6 +2,7 @@
 // Pure Tier-0 module: types and runtime parsers only, no I/O.
 
 import type { ToolName } from './tool-definitions.js'
+import { WAIT_TOOL } from './waits.js'
 import type { OverviewHolder, ProgressOverview } from './home-board.js'
 
 /** What a posted reply's result says when its progress was refused: the session keeps the one it had. */
@@ -168,6 +169,13 @@ export type ToolArgsMap = {
   }
   unwatch_pr: {
     pr_url: string
+  }
+  [WAIT_TOOL]: {
+    in_minutes?: number
+    at?: string
+    why?: string
+    note?: string
+    cancel?: string
   }
   bind_session: {
     chat_id: string
@@ -411,6 +419,13 @@ const TOOL_ARG_SPECS: ToolArgSpecs = {
   },
   unwatch_pr: {
     pr_url: { kind: 'string', required: true },
+  },
+  [WAIT_TOOL]: {
+    in_minutes: 'number',
+    at: 'string',
+    why: 'string',
+    note: 'string',
+    cancel: 'string',
   },
   bind_session: {
     chat_id: { kind: 'string', required: true },

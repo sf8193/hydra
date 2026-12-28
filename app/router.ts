@@ -22,7 +22,7 @@ import { resolveModelAlias, resolveEngineAlias, resolveAnyEngineAlias, isDeleteR
 import { hearerOf, hearerThread, heardMeta, isForMain, noteMainChannel } from '../sessions/main.js'
 import { handleMainHandoffIntercept } from './main-handoff.js'
 import { keysCommand } from './session-keys.js'
-import { handleThreadKillIntercept, handleHandoffIntercept, handleDestroyIntercept, handleForkIntercept, handleForksIntercept, handleResumeIntercept, handleRespawnIntercept, handlePeekIntercept } from './commands/thread.js'
+import { takesWaitsCommand, handleThreadKillIntercept, handleHandoffIntercept, handleDestroyIntercept, handleForkIntercept, handleForksIntercept, handleResumeIntercept, handleRespawnIntercept, handlePeekIntercept } from './commands/thread.js'
 import { onThreadDeleted } from './destroy.js'
 import { handleReviewIntercept, handleCancelReviewIntercept } from './commands/review.js'
 import { handleSpikeIntercept, handleCancelSpikeIntercept } from './commands/spike.js'
@@ -569,11 +569,11 @@ export function bindRouter(): void {
           return
         }
 
-        const forksMatch = msg.content.match(FORKS_RE)
-        if (forksMatch) {
+        if (FORKS_RE.test(msg.content)) {
           void handleForksIntercept(msg)
           return
         }
+        if (takesWaitsCommand(msg)) return
 
         // "review the timeout path too" is prose, not a second review: only the exact command form is a command here.
         if (isProtocolProse(msg.content) && await takenByRun()) return

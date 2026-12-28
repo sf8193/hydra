@@ -1,3 +1,5 @@
+import { CANCEL_WAIT_RE, WAITS_RE } from '../command-patterns.js'
+import { operatorCancelsWait, operatorWaits } from '../waits.js'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { unlinkSync } from 'fs'
@@ -188,6 +190,16 @@ export async function handleForkIntercept(msg: InboundMessage, description?: str
       await safeSend(msg.channelId, `Fork and fallback spawn both failed: ${spawnErrMsg}`, { replyTo: msg.id })
     }
   }
+}
+
+/** `waits`: what the thread's session is waiting for. `cancel wait <id>`: one of them cancelled. False when the message is neither. */
+export function takesWaitsCommand(msg: InboundMessage): boolean {
+  const cancelId = msg.content.match(CANCEL_WAIT_RE)?.[1]
+  if (!cancelId && !WAITS_RE.test(msg.content)) return false
+  const threadId = registry.resolveThreadId(msg)
+  if (!threadRegistry.get(threadId)) void gateway.react(msg.channelId, msg.id, '❌').catch(() => {})
+  else void safeSend(msg.channelId, cancelId ? operatorCancelsWait(threadId, cancelId) : operatorWaits(threadId), { replyTo: msg.id })
+  return true
 }
 
 export async function handleForksIntercept(msg: InboundMessage): Promise<void> {

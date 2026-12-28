@@ -1,3 +1,4 @@
+import { WAIT_TOOL } from '../shared/waits.js'
 import { registry, threadRegistry } from './registry.js'
 import { drawsChats, gateway, drawsPlan } from '../infra/config.js'
 import { transport } from './bridge-transport.js'
@@ -160,9 +161,9 @@ export function isToolAllowed(sessionId: string, toolName: string): boolean {
 /** What a refused tool call says: a restricted session is told what it has, anyone else the plain refusal. */
 export function refusalText(sessionId: string, name: string): string {
   const hasSendsTo = sendsToOf(registry.get(sessionId)).length > 0
-  if (isWriteConfinedSession(sessionId)) return `${name} is not available to a write-confined session: it runs on the operator's account, so it has no tool that starts, lists, reads, messages or ends another session. It has ${[...CONFINED_TOOLS].join(', ')}, each only in its own conversation (set_description and set_progress on itself)`
+  if (isWriteConfinedSession(sessionId)) return `${name} is not available to a write-confined session: it runs on the operator's account, so it has no tool that starts, lists, reads, messages or ends another session. It has ${[...CONFINED_TOOLS].join(', ')}, each only in its own conversation (set_description, set_progress and ${WAIT_TOOL} on itself)`
   return isRestrictedSession(sessionId)
-    ? `${name} is not available to a restricted session: it has set_description and set_progress (on itself) and, each only in its own conversation, ${[...BASE_TOOLS.restricted].filter(t => t !== 'set_description' && t !== 'set_progress' && (hasSendsTo || t !== 'send_to_thread')).join(', ')}`
+    ? `${name} is not available to a restricted session: it has set_description, set_progress and ${WAIT_TOOL} (on itself) and, each only in its own conversation, ${[...BASE_TOOLS.restricted].filter(t => t !== 'set_description' && t !== 'set_progress' && t !== WAIT_TOOL && (hasSendsTo || t !== 'send_to_thread')).join(', ')}`
     : `${name} is not available to this session`
 }
 

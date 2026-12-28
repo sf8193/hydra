@@ -13,6 +13,7 @@ import { endForFreshStart, untilKilled } from './session-lifecycle.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { declaredSpecialist } from '../config/types.js'
 import { gateway } from '../infra/config.js'
+import { WITHDRAWN } from '../shared/exit-codes.js'
 
 /** A refusal that carries the CLI exit code a caller should see. Nothing was started. */
 export class SpecialistError extends Error {
@@ -46,13 +47,14 @@ export async function spawnSpecialist(name: string, initiator: string): Promise<
  * so the record read here is the one the new thread is written to. An unstored specialist (a conversation's own session)
  * is never written; `conversation` names whose session it is, and goes on its record.
  */
-async function fill(name: string, specialist: Specialist, initiator: string | undefined, opts: { ignoreBackoff?: boolean; unstored?: boolean; key?: string; conversation?: SessionConversation } = {}): Promise<{ info: SessionInfo; url: string }> {
+async function fill(name: string, specialist: Specialist, initiator: string | undefined, opts: { ignoreBackoff?: boolean; unstored?: boolean; key?: string; conversation?: SessionConversation; wanted?: () => boolean } = {}): Promise<{ info: SessionInfo; url: string }> {
   const key = opts.key ?? name
   if (!opts.ignoreBackoff) {
     const refusal = backoffRefusal(key)
     if (refusal) throw new SpecialistError(`specialist "${name}": ${refusal.reason}`, 6)
   }
   const onPlatform = !!specialist.threadId && await specialistDeps.threadExists(specialist.threadId)
+  if (opts.wanted && !opts.wanted()) throw new SpecialistError(WITHDRAWN.reason, WITHDRAWN.exit)
   if (!onPlatform && !specialist.channel) {
     throw new SpecialistError(specialist.threadId
       ? `specialist "${name}": thread ${specialist.threadId} is gone and the specialist has no channel to open a new one in`
@@ -106,7 +108,7 @@ export async function killAndRespawn(info: SessionInfo): Promise<SessionInfo> {
  * (`spawned: false`); a vacant specialist is filled once, however many callers arrive together. `unstored` is a
  * specialist that exists only as a recipe (a conversation's own session, `conversation` naming whose); it is never written to specialists.json.
  */
-export async function ensureSpecialist(name: string, initiator?: string, unstored?: Specialist, conversation?: SessionConversation): Promise<{ info: SessionInfo; spawned: boolean }> {
+export async function ensureSpecialist(name: string, initiator?: string, unstored?: Specialist, conversation?: SessionConversation, wanted?: () => boolean): Promise<{ info: SessionInfo; spawned: boolean }> {
   if (!unstored && !getSpecialist(name)) throw new SpecialistError(`no such specialist: ${name}`, 8)
   // An unstored specialist has no record to name its lock, so once it has a thread it is keyed by that thread: the
   // same lock and back-off a resume or handoff typed there takes. A conversation's session's thread is found by the conversation.
@@ -135,7 +137,7 @@ export async function ensureSpecialist(name: string, initiator?: string, unstore
       }
       return { info: live, spawned: false }
     }
-    const { info } = await fill(name, specialist, initiator, { unstored: !!unstored, key, ...(conversation && { conversation }) })
+    const { info } = await fill(name, specialist, initiator, { unstored: !!unstored, key, ...(conversation && { conversation }), ...(wanted && { wanted }) })
     return { info, spawned: true }
   })
 }

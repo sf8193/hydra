@@ -25,7 +25,7 @@ import { untilKilled } from './session-lifecycle.js'
 import { aboutToRevive, currentRecoveryDeps, reviveThreadForDelivery } from './recovery.js'
 import { noteHeard } from './recover-idle.js'
 import { readTarget, spelledTo, TARGET_FORMS, type TargetValue } from '../shared/target-kind.js'
-import { STUCK_PREFIX } from '../shared/exit-codes.js'
+import { STUCK_PREFIX, WITHDRAWN } from '../shared/exit-codes.js'
 import { markOperatorWrote } from '../infra/home-status.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { sessionNameForms } from '../shared/session-name.js'
@@ -57,9 +57,11 @@ export type DeliverOutcome =
   | { ok: false; exit: 3 | 4 | 5 | 6 | 7 | 8; reason: string; permanent?: true; wait?: true; malformed?: true }
 
 /** `lowPriority`: an engine where every delivery is a priced turn (Codex) may hold it for the next turn. `wanted`: a sender
- *  that can withdraw (a PR watch ended by a kill), asked under the thread's lock just before a revive; false is exit 3.
+ *  that can withdraw (a PR watch ended by a kill, a wait cancelled), asked under the thread's lock just before a revive or a specialist's
+ *  fill, and again just before the message lands; false is exit 3. `whenConnected`: a landing is only on a session that is connected, never in
+ *  the queue of one that is starting, unreachable or not yet at its first idle, which may never read it: that is exit 5, for a sender that keeps the message and tries again.
  *  `fromOperator`: the operator wrote a message (not a reaction) in it, which the Slack connector knows from its senders; landed, it answers what waits on them. */
-export type DeliverOpts = { initiator: string; sender?: string; idempotencyKey?: string; idempotencyTtlMs?: number; queue?: boolean; source?: string; lowPriority?: boolean; wanted?: () => boolean; fromOperator?: boolean }
+export type DeliverOpts = { initiator: string; sender?: string; idempotencyKey?: string; idempotencyTtlMs?: number; queue?: boolean; source?: string; lowPriority?: boolean; wanted?: () => boolean; whenConnected?: boolean; fromOperator?: boolean }
 
 /**
  * What a `to` names, for delivery. Typed values (hydra.toml, the CLI) say their kind through `readTarget`: `main`, `specialist:<name>`,
@@ -127,9 +129,9 @@ export function outcomeOf(result: DeliveryResult, queued: boolean):
 /**
  * Land one message on a session. A session that cannot take it (`deliverable`) is refused, with exit 3 (gone) or 4 (orphaned);
  * a booting or unreachable one is refused (5) unless `queue` (its bridge flushes the queue when it connects); a session stuck on a dialog or prompt,
- * connected or still starting, is never a landing (5, `stuck:`).
+ * connected or still starting, is never a landing (5, `stuck:`). `whenConnected` refuses a booting or unreachable one whatever `queue` says.
  */
-export async function deliverToSession(info: SessionInfo, text: string, opts: { initiator?: string; sender?: string; queue?: boolean; source?: string; meta?: Record<string, string>; lowPriority?: boolean }): Promise<
+export async function deliverToSession(info: SessionInfo, text: string, opts: { initiator?: string; sender?: string; queue?: boolean; source?: string; meta?: Record<string, string>; lowPriority?: boolean; whenConnected?: boolean }): Promise<
   | { ok: true; status: 'delivered' | 'queued'; proof?: string }
   | Extract<DeliverOutcome, { ok: false }>
 > {
@@ -137,13 +139,14 @@ export async function deliverToSession(info: SessionInfo, text: string, opts: { 
   const refused = senderRefusal(info, occ)
   if (refused) return { ok: false, ...refused }
   // Like a booting one, an unreachable session (its host cannot answer) takes a `queue` send: its bridge flushes the queue on connect.
-  if (occ === 'unreachable' && !opts.queue) {
+  const mayWait = opts.queue && !opts.whenConnected
+  if (occ === 'unreachable' && !mayWait) {
     const host = hosts.nameOf(info)
     return { ok: false, exit: 5, reason: host === hosts.localName
       ? `${info.tmuxName} is unreachable (its host cannot be reached): retry later; do not kill or revive it`
       : `session ${info.tmuxName} waits for ${host}: that host is not answering, so nothing is known of the session; retry later; do not kill or revive it` }
   }
-  if (occ === 'starting' && !opts.queue) return { ok: false, exit: 5, reason: `${info.tmuxName} is still booting — retry in ~${Math.max(1, Math.ceil((ORPHAN_GRACE_MS - bridgeWaitMs(info.createdAt)) / 1000))}s` }
+  if ((occ === 'starting' && !mayWait) || (opts.whenConnected && transport.isSettling(info.sessionId))) return { ok: false, exit: 5, reason: `${info.tmuxName} is still booting — retry in ~${Math.max(1, Math.ceil((ORPHAN_GRACE_MS - bridgeWaitMs(info.createdAt)) / 1000))}s` }
   if (occ === 'connected') {
     const stuck = paneProbe.stuckState(info.tmuxName)
     if (stuck) return { ok: false, exit: 5, reason: `${STUCK_PREFIX} ${stuck.kind}` }
@@ -260,6 +263,7 @@ async function land(info: SessionInfo, text: string, opts: DeliverOpts, revived:
     if (refused) return refused
     info = occupantOf(info.threadId) ?? info
   }
+  if (opts.wanted && !opts.wanted()) return WITHDRAWN
   const r = await deliverToSession(info, text, { ...opts, ...(specialist && { meta: { specialist } }) })
   if (!r.ok) return r
   if (opts.fromOperator) { markOperatorWrote(info); registry.debouncedPersist() }
@@ -388,7 +392,7 @@ export async function ensureConversation(to: string, conversation: string, initi
 
 /** A specialist always queues: whoever is home (or is filled now, by the rule) gets it once its bridge is up. */
 async function toSpecialist(name: string, text: string, opts: DeliverOpts): Promise<DeliverOutcome> {
-  const { info, spawned } = await ensureSpecialist(name, opts.initiator)
+  const { info, spawned } = await ensureSpecialist(name, opts.initiator, undefined, undefined, opts.wanted)
   return land(info, text, { ...opts, queue: true }, spawned, name)
 }
 

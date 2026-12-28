@@ -18,7 +18,7 @@ import { sessionLiveAsync } from '../sessions/session-activity.js'
 import { cardsByThread, cardsOf, homeRecoverable, homeStatus, homeStatusName, homeStatusRank, homeTroubleLabel, homeTroubleMove, needsOperator, openLines, standingProgress, withTurn, type CardsByThread } from '../infra/home-status.js'
 import { openCards, type Asked } from '../infra/decision-log.js'
 import { decisionsEnabled } from '../infra/hydra-config.js'
-import { effectiveTurnOf, lenderOf } from './turn.js'
+import { effectiveTurnOf, lenderOf, progressOf } from './turn.js'
 import { confirmedStuckState, homeActionable } from './pane-probe.js'
 import type { BlockingState } from '../engines/engine-adapter.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -201,7 +201,7 @@ async function rowsOf(live: SessionInfo[], limit: number, cards: CardsByThread, 
       contextLinks: s.contextLinks ?? [],
       artifacts: s.artifacts ?? [],
       sessionType: s.sessionType,
-      progress: withTurn(standingProgress(s), turns[i]!),
+      progress: withTurn(progressOf(s), turns[i]!),
       lender: lenderOf(s, turns[i]!),
       ...(turns[i]!.fact === 'status' ? { statusNeed: { move: turns[i]!.next!, moveUrl: turns[i]!.nextUrl, since: turns[i]!.since!, label: homeTroubleLabel(statuses[i]!.status) } } : {}),
       ...(s.reportOwedSince !== undefined ? { owesReport: true as const } : {}),
@@ -711,6 +711,7 @@ export function bindDashboard(): () => void {
   const offs = [
     on('session:woken', () => refreshDashboard(), 'dashboard: refresh when a waiting session is woken'),
     ...(drawsChats() ? [on('session:need-answered', () => refreshDashboard(), 'dashboard: refresh when the operator answers a session')] : []),
+    on('waits:changed', () => refreshDashboard(), 'dashboard: refresh when a wait is set or ends'),
   ]
   return () => { for (const off of offs) off() }
 }

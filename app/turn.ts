@@ -1,7 +1,8 @@
 // A session's turn as hydra sees it: its own word (progress.holder), unless a fact hydra holds says otherwise (effectiveTurn, infra/home-status.ts).
 // This gathers the facts that live in the app and the registry; the board, list_sessions and `hydra list --json` each read the answer from here.
 import { asksOf } from '../sessions/asks.js'
-import { authorityId, ownerHoldsOf, registry, type SessionInfo } from '../sessions/registry.js'
+import { authorityId, ownerHoldsOf, ownerWaitsOf, registry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
+import { nextWait } from '../shared/waits.js'
 import { listedHolds, toBoardHolds, type ListedHold } from '../shared/holds.js'
 import { sessionUrl } from '../sessions/anchor-state.js'
 import { effectiveTurn, homeStatusMove, standingProgress, turnSeenOf, type EffectiveTurn } from '../infra/home-status.js'
@@ -24,16 +25,27 @@ function statusSince(sessionId: string, status: HomeStatus, now: number): number
   return now
 }
 
+/** The session's standing progress with when it checks again: its thread's soonest wait, which hydra holds and will keep, over a `wait_until` it typed. */
+export function progressOf(info: SessionInfo): SessionProgress | undefined {
+  const p = standingProgress(info)
+  const wait = nextWait(ownerWaitsOf(info))
+  if (!p || !wait) return p
+  const { wokenAt: _typed, ...rest } = p   // when it was woken during the time it typed says nothing of this one
+  return { ...rest, waitUntil: wait.at }
+}
+
 /**
  * The turn of `info`. `status`: its Home status, when the caller has read it: without it a status that holds the session on the
  * operator cannot decide the turn, so a caller that has not read the status gets every other fact.
  */
 export function effectiveTurnOf(info: SessionInfo, status?: HomeStatus, now: number = nowMs()): EffectiveTurn {
-  const p = standingProgress(info)
+  const p = progressOf(info)
+  const wait = nextWait(ownerWaitsOf(info))
   const since = status ? statusSince(info.sessionId, status, now) : undefined
   return effectiveTurn({
     declared: p ? { holder: p.holder, next: p.next, nextUrl: p.nextUrl, ...(p.act ? { act: p.act } : {}), ...(p.phase ? { phase: p.phase } : {}), ...(p.waitUntil !== undefined ? { waitUntil: p.waitUntil } : {}), ...(p.meanwhile ? { meanwhile: p.meanwhile } : {}), ...(p.wokenAt !== undefined ? { wokenAt: p.wokenAt } : {}), at: p.at, since: turnSeenOf(p) } : {},
     threadUrl: sessionUrl(info),
+    ...(wait ? { wait: wait.at } : {}),
     ...(status ? { status } : {}),
     ...(since !== undefined ? { statusSince: since } : {}),
     owesReply: owesReply(info.sessionId) && occupied(occupancy(info)),

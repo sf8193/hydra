@@ -51,6 +51,9 @@ import { startLoopWatch, timed, pendingGap, heldNotAsleep } from './shared/loop-
 import { createResumeDetector, installResumeDetector } from './shared/resume.js'
 import { sysctlLastSleep } from './infra/last-sleep.js'
 import { startVitalsSnapshots } from './sessions/observability.js'
+import { startWaitsClock } from './app/waits.js'
+import { threadWaits } from './sessions/waits.js'
+import { pruneWaitLog } from './infra/wait-log.js'
 import { refreshDashboard, refreshDashboardNow, startDashboardTimers } from './app/dashboard.js'
 import { drainRestored, loadHeld } from './app/specialist-thread.js'
 import { startPrWatcher, watchedThread } from './connectors/github/pr-watch.js'
@@ -345,7 +348,7 @@ export async function boot(): Promise<void> {
     startDecisions: bootDecisions,
     releaseBootBackfill: () => gateway.bootBackfill?.release(),
     log: line => process.stderr.write(line),
-  })).then(() => { startGoneCrashSweep({ exists: id => gateway.threadExists(id), isThreadId: id => gateway.isThreadId(id), log: line => process.stderr.write(line), every: intervalClock }); step('running') })
+  })).then(() => { startGoneCrashSweep({ exists: id => gateway.threadExists(id), isThreadId: id => gateway.isThreadId(id), log: line => process.stderr.write(line), every: intervalClock }); startWaitsClock(); step('running') })
 
   // ---------------------------------------------------------------------------
   // Background watchers, timers, and schedules
@@ -380,9 +383,11 @@ export async function boot(): Promise<void> {
   startConversationTable()
   addThreadHolder(t => boundThreads().includes(t))   // a thread holding a Slack conversation is revived at boot, however idle
   addThreadHolder(watchedThread)   // a thread a PR is watched for, likewise
+  addThreadHolder(threadWaits)   // and a thread that waits for a time (shared/waits.ts)
   step('pruning events')
   pruneEvents()
   pruneProgressLog()
+  pruneWaitLog()
   step('starting background work')
   startBackgroundBackfills()
   startSessionHealthPoll()
