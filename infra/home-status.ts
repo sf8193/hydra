@@ -73,6 +73,15 @@ const waitsForAnswer = (info: OperatorMarkTarget): boolean =>
 
 /** The operator's message reached the session, by any path: it answers what waits on them (needsOperator) and ends a standing "you" turn once per turn. */
 export function markOperatorWrote(info: OperatorMarkTarget, now = nowMs(), message?: string): void {
+  markAnswered(info, now, { message })
+}
+
+/** The operator cleared what waits on them with nothing sent (Done): it closes as a message closes it, and is not logged as an answer. */
+export function markOperatorDismissed(info: OperatorMarkTarget, now = nowMs()): void {
+  markAnswered(info, now, { dismissed: true })
+}
+
+function markAnswered(info: OperatorMarkTarget, now: number, how: { message?: string; dismissed?: never } | { dismissed: true }): void {
   const p = info.progress
   const waited = waitsForAnswer(info)
   const wasOnYou = !!p && p.holder === 'you' && p.at > answeredAt(info)
@@ -81,7 +90,7 @@ export function markOperatorWrote(info: OperatorMarkTarget, now = nowMs(), messa
   // Monotonic: a clock step-back must not move the answer mark earlier than an already-recorded answer and re-open a closed "you" turn.
   info.lastOperatorMessageAt = Math.max(info.lastOperatorMessageAt ?? 0, now)
   if (wasOnYou && p.at <= answeredAt(info) && info.sessionId && info.tmuxName && info.threadId) {
-    emit('session:operator-answered', { sessionId: info.sessionId, tmuxName: info.tmuxName, threadId: info.threadId, at: now, asks: asked, ...(message && { message }) })
+    emit('session:operator-answered', { sessionId: info.sessionId, tmuxName: info.tmuxName, threadId: info.threadId, at: now, ...(how.dismissed ? { dismissed: true } : { asks: asked, ...(how.message && { message: how.message }) }) })
   }
   if (waited && !waitsForAnswer(info) && info.sessionId) emit('session:need-answered', { sessionId: info.sessionId })
 }

@@ -420,7 +420,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
 
   // Guards: a plain reminder drawn as a decision card with its buttons missing, its act or link dropped, a script address made a link,
   // a card losing its frame to the reminder line, or the line too small for a finger or wider than a phone.
-  test('draws a plain reminder as one line with its link and Later, and keeps the card for a choice', async () => {
+  test('draws a plain reminder as one line with its link, Later and Done, and keeps the card for a choice', async () => {
     const ask = (text: string, more = '') => make(`ask?id=pixel&text=${encodeURIComponent(text)}${more}`)
     const line = `document.querySelector('.remind')`
     try {
@@ -437,6 +437,8 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       // With Later shut, open and taken: a finger's size, nothing past the edge, and the words still there.
       const fits = () => js(`[${line}.querySelector('a').offsetHeight >= 44, [...${line}.querySelectorAll('.btn')].every(b => b.offsetHeight >= 44), ${line}.scrollWidth <= ${line}.clientWidth, ${line}.querySelector('a span').offsetWidth > 60]`)
       expect(await fits()).toEqual([true, true, true, true])
+      // Done sits on Later's line.
+      expect(await js(`(() => { const [a, b] = [...${line}.querySelectorAll('.btn')]; return [a.textContent, b.textContent, a.offsetTop === b.offsetTop] })()`)).toEqual(['Later', 'Done', true])
       await click('.remind .btn', 'Later')
       await until(`${line}.textContent.includes('In 2 hours')`)
       expect(await fits()).toEqual([true, true, true, true])
@@ -447,8 +449,11 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       expect(await js(`(() => { document.documentElement.dataset.keyboard = ''; const shown = [...${line}.querySelectorAll('li')].filter(li => li.offsetHeight).length; delete document.documentElement.dataset.keyboard; return shown })()`)).toBe(1)
       await click('.remind .btn', 'Bring back')
       await until(`${line}?.dataset.s === 'you'`)
+      await click('.remind .btn', 'Done')
+      await until(`!${line}`)
       await ask('Merge or hold?', '&card')
       await until(`!!document.querySelector('.pin .card') && !${line}`)
+      expect(await js(`[...document.querySelectorAll('.pin .btn')].some(b => b.textContent === 'Done')`)).toBe(false)
     } finally {
       await make('answered?id=pixel')
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })

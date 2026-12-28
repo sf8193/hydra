@@ -27,7 +27,7 @@ export function readQuiet(file = FILE, now = nowMs()): Quiet {
 }
 
 /** `ended`: chats whose put-off questions are dropped on the way. A mute stays: the chat may get its session back. */
-export function changeQuiet(change: QuietRequest, ended: (thread: string) => boolean = () => false, file = FILE, now = nowMs()): void {
+export function changeQuiet(change: Exclude<QuietRequest, { kind: 'done' }>, ended: (thread: string) => boolean = () => false, file = FILE, now = nowMs()): void {
   const quiet = readQuiet(file, now)
   if (change.kind === 'later') {
     const asks = { ...quiet.later[change.thread] }

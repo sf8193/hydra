@@ -155,8 +155,8 @@ export type Act = { kind: 'answer'; id: string; choice: string } | { kind: 'merg
 
 /** What the operator put off or muted, by chat. `later`: a question's words, and until when (ms). `muted`: until when, null until turned on. */
 export type Quiet = { later: Record<string, Record<string, number>>; muted: Record<string, number | null> }
-/** POST /api/quiet. A `later` time not ahead brings the questions back. */
-export type QuietRequest = { thread: string } & ({ kind: 'later'; asks: string[]; until: number } | { kind: 'mute'; until: number | null } | { kind: 'unmute' })
+/** POST /api/quiet. A `later` time not ahead brings the questions back; `done` clears what waits there, sending nothing. */
+export type QuietRequest = { thread: string } & ({ kind: 'later'; asks: string[]; until: number } | { kind: 'mute'; until: number | null } | { kind: 'unmute' } | { kind: 'done' })
 
 /**
  * GET /api/events, one per `data:` line. A message's id is the same here and in the chat, so the page keeps one of each. Nothing is kept: after a lost connection, read the board and the open chat again.

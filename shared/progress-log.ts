@@ -120,12 +120,12 @@ export function progressChanges(sessionName: string, was: FeedState | undefined,
   return [...turn, ...items]
 }
 
-/** The turn-ending change recorded when the operator answers a session whose standing holder was "you". */
-export const answeredChange = (sessionName: string, { asks, message, askedAt }: { asks?: string[]; message?: string; askedAt?: number } = {}): ProgressChange => ({
+/** The turn-ending change recorded when the operator answers a session whose standing holder was "you", or dismisses it: then not "answered", and nobody has the turn. */
+export const answeredChange = (sessionName: string, { asks, message, askedAt, dismissed }: { askedAt?: number } & ({ asks?: string[]; message?: string; dismissed?: never } | { dismissed: true; asks?: never; message?: never }) = {}): ProgressChange => ({
   ...(askedAt !== undefined && { askedAt }),
   key: sessionName,
   turn: true,
-  answered: true,
+  ...(!dismissed && { answered: true }),
   holder: { from: 'you' },
   ...(asks?.length && { asks, ...(message && { message }) }),
 })

@@ -4,7 +4,7 @@
 // Bound at daemon boot in `app/bind.ts` (no work at import).
 
 import { drawsChats } from '../infra/config.js'
-import { on } from '../infra/event-bus.js'
+import { on, type EventMap } from '../infra/event-bus.js'
 import { standingProgress, turnSeenOf } from '../infra/home-status.js'
 import { recordProgressChanges } from '../infra/progress-log.js'
 import { authorityId, registry, type SessionInfo } from '../sessions/registry.js'
@@ -46,12 +46,12 @@ function onProgressSet(info: SessionInfo, was: FeedState | undefined, items: Fee
   recordProgressChanges(meta, stamped, now.at)
 }
 
-function onOperatorAnswered(ev: { sessionId: string; tmuxName: string; threadId: string; at: number; asks: string[]; message?: string }): void {
+function onOperatorAnswered(ev: EventMap['session:operator-answered']): void {
   const forRefs = followersFor({ sessionId: ev.sessionId, name: ev.tmuxName })
   const info = registry.get(ev.sessionId), p = info?.progress
   // Not before the session existed: a resume carries its predecessor's progress.
   const askedAt = p && Math.max(turnSeenOf(p), info.createdAt)
-  const change = { ...answeredChange(ev.tmuxName, drawsChats() ? { asks: ev.asks, message: ev.message, askedAt } : {}), ...(forRefs.length ? { for: forRefs } : {}) }
+  const change = { ...answeredChange(ev.tmuxName, { ...(ev.dismissed ? { dismissed: true } : drawsChats() && { asks: ev.asks, message: ev.message }), ...(drawsChats() && { askedAt }) }), ...(forRefs.length ? { for: forRefs } : {}) }
   recordProgressChanges({ session: ev.tmuxName, sessionId: ev.sessionId, threadId: ev.threadId }, [change], ev.at)
 }
 
