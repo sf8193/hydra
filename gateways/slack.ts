@@ -216,7 +216,8 @@ export class SlackGateway implements ChatGateway {
     this.app.message(async ({ message, client }) => {
       this.touchHeartbeat()
       // Any new message in a thread moves its tail, another app's too, before the filters below; an edit or a delete is not one.
-      const ev = message as { channel?: string; ts?: string; thread_ts?: string; subtype?: string; user?: string }
+      const ev = message as { channel?: string; ts?: string; thread_ts?: string; subtype?: string; user?: string; deleted_ts?: string; previous_message?: { thread_ts?: string } }
+      if (ev.channel && ev.subtype === 'message_deleted' && ev.deleted_ts) { this.messageDeleteHandler?.(ev.deleted_ts, ev.previous_message?.thread_ts ? `${ev.channel}:${ev.previous_message.thread_ts}` : ev.channel); return }
       if (ev.channel && ev.ts && NEW_MESSAGE_SUBTYPES.includes(ev.subtype)) this.saw(ev.thread_ts ? `${ev.channel}:${ev.thread_ts}` : ev.channel, ev.ts, ev.user)
       if (!this.messageHandler) return
       // Skip bot messages
@@ -531,7 +532,6 @@ export class SlackGateway implements ChatGateway {
 
   async typing(channelId: string): Promise<void> {
     // Slack doesn't have a typing indicator API for bots.
-    // No-op.
   }
 
   async fetchChannel(id: string): Promise<ChannelInfo> {

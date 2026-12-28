@@ -73,17 +73,18 @@ describe('needsOperator', () => {
   })
   // Guards: a session that recovered by itself still showing Needs you until the operator wrote.
   test('a call for attention ends when the session replies, with no need named', () => {
-    const info: Info & { lastReplyAt?: number } = { threadId: 't1' }
+    const info: Info & { lastReplyAt?: number; lastReplyHeadId?: string } = { threadId: 't1' }
     markAttention(info, 't1', 500)
-    markReplied(info, 't1', 700)
+    markReplied(info, 't1', 700, { headId: 'm1' })
     expect(needsOperator(info, [])).toBe(false)
   })
   // Guards: a Needs you the session already replied past coming back when that reply is deleted (app/router.ts clears lastReplyAt).
   test('a call for attention the session replied past stays ended when the reply is deleted', () => {
-    const info: Info & { lastReplyAt?: number } = { threadId: 't1' }
+    const info: Info & { lastReplyAt?: number; lastReplyHeadId?: string } = { threadId: 't1' }
     markAttention(info, 't1', 500)
-    markReplied(info, 't1', 700)
-    info.lastReplyAt = undefined
+    markReplied(info, 't1', 700, { headId: 'm1' })
+    clearReplied(info, 't1', 'm1')
+    expect(info.lastReplyAt).toBeUndefined()
     expect(info.attentionAt).toBeUndefined()
     expect(needsOperator(info, [])).toBe(false)
     // A reply in the same moment is the call itself (markAttention stamps both): it stands.
@@ -219,7 +220,7 @@ describe('reply marker', () => {
     expect(multi).toEqual({ threadId: 't1', lastReplyHeadId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' })
     const legacy: Rec = { threadId: 't1', lastReplyId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' }
     expect(clearReplied(legacy, 't1', 'm1')).toBe(true)
-    expect(legacy).toEqual({ threadId: 't1' })
+    expect(legacy).toEqual({ threadId: 't1', lastReplyAt: 1, lastReplyGist: 'hi' })
     // Deleting the pre-attention reply after markAttention clears lastReplyId without wiping attention's lastReplyAt.
     const attn: Rec = { threadId: 't1', lastReplyId: 'm1' }
     markReplied(attn, 't1', 100, { headId: 'm1', text: 'old' })

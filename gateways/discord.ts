@@ -178,8 +178,7 @@ export class DiscordGateway implements ChatGateway {
     })
 
     this.client.on('messageDelete', msg => {
-      if (!msg.hasThread) return
-      const threadId = msg.thread?.id ?? null
+      const threadId = msg.hasThread ? msg.thread?.id : msg.channel.isThread() ? msg.channelId : undefined
       if (threadId) this.messageDeleteHandler?.(msg.id, threadId)
     })
 
@@ -394,6 +393,7 @@ export class DiscordGateway implements ChatGateway {
   async delete(channelId: string, messageId: string): Promise<void> {
     const msg = await this.fetchMessage(channelId, messageId)
     await msg.delete()
+    const tid = msg.hasThread ? msg.thread?.id : msg.channel.isThread() ? channelId : undefined; if (tid) this.messageDeleteHandler?.(messageId, tid)
   }
 
   async pin(channelId: string, messageId: string): Promise<void> {

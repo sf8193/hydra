@@ -76,17 +76,21 @@ const applyGist = (info: ReplyMarks, gist: string | undefined): void => {
   if (gist) info.lastReplyGist = gist; else delete info.lastReplyGist
 }
 
-/**
- * A reply posted in `chatId`: in the session's own thread it is the session's latest reply (`awaitingReply` reads it), and one after
- * hydra's call for attention ends that call for good: deleting the reply (which clears lastReplyAt) does not bring it back.
- */
-export function markReplied(info: ReplyFields, chatId: string, now = nowMs(), reply?: { headId: string; text?: string }): boolean {
+function stampReplied(info: ReplyFields, chatId: string, now: number, reply?: { headId: string; text?: string }): boolean {
   if (chatId !== info.threadId) return false
   info.lastReplyAt = now
   applyGist(info, reply?.text !== undefined ? replyGist(reply.text) : undefined)
   if (reply) info.lastReplyHeadId = reply.headId; else delete info.lastReplyHeadId
   if (info.attentionAt !== undefined && now > info.attentionAt) delete info.attentionAt
   return true
+}
+
+/**
+ * A reply posted in `chatId`: in the session's own thread it is the session's latest reply (`awaitingReply` reads it), and one after
+ * hydra's call for attention ends that call for good: deleting the reply (which clears lastReplyAt) does not bring it back.
+ */
+export function markReplied(info: ReplyFields, chatId: string, now: number | undefined, reply: { headId: string; text?: string }): boolean {
+  return stampReplied(info, chatId, now ?? nowMs(), reply)
 }
 
 /** Updates `lastReplyGist` when an edit rewrites the head message of the session's latest own-thread reply; does not move `lastReplyAt`. */
@@ -103,8 +107,7 @@ export function clearReplied(info: ReplyFields & { lastReplyId?: string }, chatI
   const hitHead = info.lastReplyHeadId === messageId
   if (!hitId && !hitHead) return false
   if (hitId) delete info.lastReplyId
-  // Legacy fallback skips a `lastReplyAt` stamped by `markAttention` (which clears headId but keeps the prior reply's lastReplyId).
-  if (hitHead || (!info.lastReplyHeadId && hitId && (info.attentionAt === undefined || info.lastReplyAt !== info.attentionAt))) {
+  if (hitHead) {
     delete info.lastReplyAt
     delete info.lastReplyGist
     delete info.lastReplyHeadId
@@ -153,7 +156,7 @@ function markAnswered(info: OperatorMarkTarget, now: number, how: { message?: st
  * it counts as the session's latest reply (markReplied) and waits on the operator from then; anywhere else it marks nothing.
  */
 export function markAttention(info: ReplyFields, chatId: string, now = nowMs()): boolean {
-  if (!markReplied(info, chatId, now)) return false
+  if (!stampReplied(info, chatId, now)) return false
   info.attentionAt = now
   return true
 }
