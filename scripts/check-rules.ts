@@ -6,7 +6,7 @@
 //
 // An ALLOWED entry is `<file name>: <the code that matched>`, with no folder, so moving a file keeps its entries; renaming
 // it, or editing the matched code, means updating them (--list prints the new form). An entry may repeat, once per hit.
-// Scope: production .ts files. Tests, test-setup.ts, scripts/ and the mods are out; so are each rule's owner folders. A
+// Scope: production .ts/.tsx files. Tests, test-setup.ts, scripts/ and the mods are out; so are each rule's owner files or folders. A
 // rule with a scope checks only the files it takes (io-in-core: tier 0, as check-layers places files).
 // check-owners (one owner file per dangerous primitive) is the other rule table; its rules can become rows here.
 
@@ -24,7 +24,7 @@ export type Rule = {
   pattern: RegExp
   /** Folders (ending in `/`) or exact file paths where matching is the job, so never a hit. */
   owners: string[]
-  /** Match comment-, string-, and regex-stripped code (preserving `${...}`) so prose cannot false-match. */
+  /** Match comment-, string-, and regex-stripped code (preserving `${...}`) in `.ts`; `.tsx` falls back to `uncomment` (JSX tags/apostrophes break string/regex stripping). */
   codeOnly?: boolean
   /** The files the rule checks, when not all of them. */
   scope?: (path: string) => boolean
@@ -102,7 +102,7 @@ export const RULES: readonly Rule[] = [
       'home-classic.ts: p.needsYou',
       // Local priority rank constant (const RANK = { ..., needsYou: 3 }), not progress.needsYou.
       'web-fleet.ts: RANK.needsYou',
-      // Reads hidden needs_you lines when linesAreNeeds(p) holds (not drawn as board items).
+      // Reads p.needsYou when needs_you lines replaced a turn whose act/nextUrl the board did not draw.
       'web-merge.ts: p.needsYou',
       'web-merge.ts: p.needsYou',
       'web-merge.ts: p.needsYou',
@@ -115,10 +115,21 @@ export const RULES: readonly Rule[] = [
     principle: ONE_OWNER_PER_FACT,
     pattern: ownerField('spawnerThreadId'),
     codeOnly: true,
-    // sessions/lineage.ts owns lineage reads; sessions/registry.ts writes it in recordSpawn;
-    // app/disown.ts moves it to formerSpawnerThreadId; app/lifecycle/spawn-stages.ts inherits it on handoff/resurrect.
-    owners: ['sessions/lineage.ts', 'sessions/registry.ts', 'app/disown.ts', 'app/lifecycle/spawn-stages.ts'],
-    allowed: [],
+    // Only sessions/lineage.ts owns lineage reads; registry.ts (recordSpawn), disown.ts (releaseLineage), and
+    // spawn-stages.ts (handoff/resurrect carry) are pinned by exact hit below so new reads there fail CI.
+    owners: ['sessions/lineage.ts'],
+    allowed: [
+      // releaseLineage moves spawnerThreadId to formerSpawnerThreadId and deletes it.
+      'disown.ts: e.spawnerThreadId',
+      'disown.ts: e.spawnerThreadId',
+      'disown.ts: e.spawnerThreadId',
+      // recordSpawn writes spawnerThreadId onto the new history entry (guard + value).
+      'registry.ts: opts.spawnerThreadId',
+      'registry.ts: opts.spawnerThreadId',
+      // Continuation inheritance on handoff/resurrect when the spawner record is gone (predicate + read).
+      'spawn-stages.ts: ?.spawnerThreadId',
+      'spawn-stages.ts: h.spawnerThreadId',
+    ],
     fix: 'use isRootSession / ownsLineage / isAboveThread (sessions/lineage.ts), or authorityId (sessions/registry.ts) for live authority',
   },
 ]
@@ -141,7 +152,7 @@ export function hits(files: Array<{ path: string; text: string }>, rules: readon
     let stripped: string | undefined
     for (const rule of rules) {
       if (rule.owners.some(o => isOwner(o, path)) || (rule.scope && !rule.scope(path))) continue
-      const src = rule.codeOnly ? (stripped ??= stripCommentsAndStrings(text)) : code
+      const src = rule.codeOnly && !path.endsWith('.tsx') ? (stripped ??= stripCommentsAndStrings(text)) : code
       for (const m of src.matchAll(rule.pattern)) {
         out.push({ rule, path, line: src.slice(0, m.index).split('\n').length, entry: `${basename(path)}: ${m[0].replace(/\s+/g, ' ')}` })
       }

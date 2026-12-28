@@ -206,10 +206,19 @@ describe('check-rules', () => {
         '// hist.spawnerThreadId',
         'const r = /hist\\.spawnerThreadId/',
       )).toEqual([])
-      for (const owner of ['sessions/lineage.ts', 'sessions/registry.ts', 'app/disown.ts', 'app/lifecycle/spawn-stages.ts']) {
-        expect(spawner(owner, 'const a = hist?.spawnerThreadId')).toEqual([])
+      expect(spawner('sessions/lineage.ts', 'const a = hist?.spawnerThreadId')).toEqual([])
+      for (const pinned of ['sessions/registry.ts', 'app/disown.ts', 'app/lifecycle/spawn-stages.ts']) {
+        expect(spawner(pinned, 'const a = hist?.spawnerThreadId')).toEqual([`${pinned.split('/').pop()}: hist?.spawnerThreadId`])
       }
-      expect(spawner('sessions/other.ts', 'const a = hist?.spawnerThreadId')).toEqual(['other.ts: hist?.spawnerThreadId'])
+    })
+
+    // Guards: JSX closing tags (`</`) and apostrophes blanking live reads in `.tsx` under `codeOnly` rules.
+    test('codeOnly rules do not blank live reads after JSX closing tags or apostrophes in .tsx', () => {
+      expect(needs('web/x.tsx',
+        'const A = () => <div>a</div>; const x = p.needsYou',
+        "const B = () => <p>can't</p>",
+        'const y = p.needsYou',
+      )).toEqual(['x.tsx: p.needsYou', 'x.tsx: p.needsYou'])
     })
   })
 
