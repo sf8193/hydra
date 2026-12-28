@@ -133,9 +133,14 @@ export const waitStuckForOperator = (name: string, waits: readonly Wait[], reaso
 export const waitsUncertainForOperator = (name: string, waits: readonly Wait[], reason: string, now: number): string =>
   `⚠️ **${name} may have missed ${waits.length === 1 ? `its ${waitClock(waits[0]!.at, now)} wait** (${waits[0]!.why})` : `${waits.length} waits** (${bySoonest(waits).map(w => w.why).join('; ')})`}: ${reason}. Hydra won't send it again, because it may have arrived.`
 
-/** A session's start notice: the waits still to come, so a successor knows of them. A due one comes to it as its own message. */
-export const formatWaitsNotice = (waits: readonly Wait[], now: number): string =>
-  `[system] Waits already set on this thread (hydra wakes you at each; cancel with ${WAIT_TOOL}):\n${bySoonest(waits.filter(w => w.at > now)).map(w => `${listed(w, now)}${w.note ? ` (note: ${w.note.replace(/\s+/g, ' ')})` : ''}`).join('\n')}`
+/** A session's start notice: the waits still to come, so a successor knows of them; undefined with none. A due one comes to it as its own message. */
+export function formatWaitsNotice(waits: readonly Wait[] | undefined, now: number): string | undefined {
+  const toCome = bySoonest((waits ?? []).filter(w => w.at > now))
+  if (!toCome.length) return undefined
+  return `[system] Waits already set on this thread (hydra wakes you at each; cancel with ${WAIT_TOOL}):\n${toCome.map(w => `${listed(w, now)}${w.note ? ` (note: ${w.note.replace(/\s+/g, ' ')})` : ''}`).join('\n')}`
+}
 
-export const withWaitsNotice = (prompt: string, waits: readonly Wait[] | undefined, now: number): string =>
-  waits?.some(w => w.at > now) ? `${prompt}\n\n${formatWaitsNotice(waits, now)}` : prompt
+export function withWaitsNotice(prompt: string, waits: readonly Wait[] | undefined, now: number): string {
+  const notice = formatWaitsNotice(waits, now)
+  return notice ? `${prompt}\n\n${notice}` : prompt
+}

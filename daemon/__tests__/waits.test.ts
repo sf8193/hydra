@@ -12,6 +12,7 @@ import { dedupForRecovery } from '../../app/recovery-dedup.js'
 import { splitIdle } from '../../app/recover-idle.js'
 import { bindDashboard, __test as dashboardTest } from '../../app/dashboard.js'
 import { killSession } from '../../app/session-lifecycle.js'
+import { keptNotice } from '../../app/thread-kept.js'
 import { _resetRecoveryDeps, _setRecoveryDeps, reviveDeps } from '../../app/recovery.js'
 import { codexStaticTools } from '../../engines/bridge-tools.js'
 import { _resetBackoff } from '../../infra/recovery-backoff.js'
@@ -484,6 +485,13 @@ describe('the wait\'s life', () => {
     await ask('a', { in_minutes: 50, why: 'the deploy' }); setSystemTime(NOW + 6 * MIN)
     expect(start('thread_owner')).toContain('the deploy'); expect(start('thread_owner')).not.toContain('the build')
     setSystemTime(NOW + 60 * MIN); expect(start('thread_owner')).not.toContain('Waits already set')
+  })
+
+  test('a revive in a new thread is told of the waits still to come, and of nothing when all are due', async () => {
+    session('a'); await ask('a', { in_minutes: 5, why: 'the build' }); await ask('a', { in_minutes: 50, why: 'the deploy' })
+    const thread = threadRegistry.get(tid('a'))!
+    setSystemTime(NOW + 6 * MIN); expect(keptNotice(thread)).toContain('the deploy'); expect(keptNotice(thread)).not.toContain('the build')
+    setSystemTime(NOW + 60 * MIN); expect(keptNotice(thread)).toBeUndefined()
   })
 
   test('after /clear the next message carries the pending waits', async () => {

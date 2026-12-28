@@ -7,9 +7,9 @@ import type { ThreadMetadata } from '../sessions/registry.js'
 import { moveWaits } from '../sessions/waits.js'
 import { moveThreadHolds } from './holds.js'
 
-/** The start notice of what `thread` keeps, or undefined when it keeps nothing. */
+/** The start notice of what `thread` keeps, or undefined when it keeps nothing to tell. */
 export const keptNotice = (thread: ThreadMetadata): string | undefined =>
-  [...(thread.holds?.length ? [formatHoldsNotice(thread.holds)] : []), ...(thread.waits?.length ? [formatWaitsNotice(thread.waits, nowMs())] : [])].join('\n\n') || undefined
+  [thread.holds?.length ? formatHoldsNotice(thread.holds) : undefined, formatWaitsNotice(thread.waits, nowMs())].filter(Boolean).join('\n\n') || undefined
 
 export function moveKept(from: ThreadMetadata, toThreadId: string, sessionLabel: string): void {
   moveThreadHolds(from, toThreadId, sessionLabel)
