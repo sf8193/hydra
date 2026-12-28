@@ -8,6 +8,7 @@ import { closingAfter, type ClosingTurn } from '../shared/closing-turn.js'
 import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
 import { closed, hydraCall, pasted, POSTS, wholeLines, type ToolInput } from './claude-chat.js'
 import type { SaidProgress, SessionChat } from './engine-adapter.js'
+import { cachedLogRead } from './log-cache.js'
 
 type Args = Record<string, unknown> & { ServerName?: string; ToolName?: string; Arguments?: Record<string, unknown> }
 type Line = { step_index?: number; type?: string; status?: string; created_at?: string; content?: string; tool_calls?: { name?: string; args?: Args }[] }
@@ -136,6 +137,8 @@ export function agyChatFrom(lines: readonly string[], conversation: string, chat
 }
 
 export function readAgyChat(path: string, conversation: string, chat: string): SessionChat | null {
-  const lines = wholeLines(path)
-  return lines && agyChatFrom(lines, conversation, chat)
+  return cachedLogRead(path, `${conversation}\0${chat}`, () => {
+    const lines = wholeLines(path)
+    return lines && agyChatFrom(lines, conversation, chat)
+  })
 }

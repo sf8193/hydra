@@ -258,6 +258,54 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
     expect(await js(`!!document.querySelector('.msgs .failed')`)).toBe(true)
   }, 20_000)
 
+  // Guards: a 304 shown as a failed read; a delta replacing the chat with its tail alone; a 304 leaving up what only a live event said.
+  test('reads an unchanged chat as 304, and a changed one as what is new', async () => {
+    await fresh('#/s/web-otter')
+    await until(drawn('Is it safe to merge?'))
+    await js(`(() => { const real = fetch; window.reads = []
+      window.fetch = async (u, o) => { const r = await real(u, o); if (/\\/api\\/chats\\/web-otter(\\?|$)/.test(String(u))) reads.push(r.status === 200 ? ((await r.clone().json()).incremental ? 'delta' : 'whole') : r.status); return r } })()`)
+    const again = async (n: number) => {
+      await js(`document.dispatchEvent(new Event('visibilitychange'))`)
+      await until(`reads.length >= ${n}`)
+      await frames(3)
+    }
+    // The page was shown again: read at once, and once more as its stream opens.
+    await again(2)
+    expect(await js(`reads[0]`)).toBe(304)
+    await say('only the new one')
+    await until(drawn('only the new one'))
+    await again(4)
+    expect(await js(`reads.includes('delta') && !reads.includes('whole')`)).toBe(true)
+    expect(await js(`${drawn('Is it safe to merge?')} && ${drawn('only the new one')} && !document.querySelector('.failed')`)).toBe(true)
+    await js(`window.shown = false; new MutationObserver(() => { shown ||= ${drawn('No log has this.')} }).observe(document.body, { subtree: true, childList: true })`)
+    await make('unkept')
+    await until(`shown && !${drawn('No log has this.')}`)
+  })
+
+  // Guards: a read ahead putting back what was heard after a failed read, which every later 304 would then leave up.
+  test('drops what only a live event said, also when a read failed before the chat was read ahead', async () => {
+    await fresh('#/s/web-otter')
+    await until(drawn('Is it safe to merge?'))
+    await js(`(() => { const real = fetch; window.done = 0; window.answers = []; window.fetch = (u, o) => !/\\/api\\/chats\\/web-otter(\\?|$)/.test(String(u)) ? real(u, o)
+      : (window.failing ? Promise.reject(new TypeError('offline')) : real(u, o).then(r => { answers.push(r.status); return r })).finally(() => done++) })()`)
+    await js(`window.failing = true`)
+    await make('reread')
+    await until(`done === 1`)
+    await make('unkept?alone')
+    await until(drawn('No log has this.'))
+    await js(`location.hash = '#/s/web-pixel'`)
+    await until(`!${drawn('Is it safe to merge?')}`)
+    await js(`window.failing = false; done = 0; [...document.querySelectorAll('.side .srow > .row')].find(b => b.textContent.includes('otter')).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }))`)
+    await until(`done === 1`)
+    await frames(3)
+    await js(`location.hash = '#/s/web-otter'`)
+    await until(`done === 2`)
+    await frames(3)
+    // The read ahead brought the chat, and opening it found that unchanged.
+    expect(await js(`answers`)).toEqual([200, 304])
+    expect(await js(`${drawn('Is it safe to merge?')} && !${drawn('No log has this.')}`)).toBe(true)
+  }, 20_000)
+
   // Guards: a page opened in a background tab never reading ahead, and home's reads ahead still going out after the question screen is up.
   test('reads ahead once a background tab is shown, and nothing more once the question screen is up', async () => {
     // The two reads ahead still waiting on the stagger are held off for good, and counted until they are cleared.

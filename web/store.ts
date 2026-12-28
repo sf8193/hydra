@@ -3,7 +3,7 @@
 import { nowMs } from '../shared/clock.js'
 import { stillOut } from '../shared/stop-error.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
-import type { Act, Activity, ChatResponse, PageEvent, WrittenTo } from '../shared/web-api.js'
+import { through, type Act, type Activity, type ChatDelta, type ChatResponse, type PageEvent, type WrittenTo } from '../shared/web-api.js'
 import type { AskedWith } from './board.js'
 
 export type Notice = { notice: true } & ChatResponse['notices'][number]
@@ -43,12 +43,23 @@ export const startLoad = (chat: Chat | undefined): Chat => ({ entries: chat?.ent
 
 export const apply = (chat: Chat, event: PageEvent): Chat => ({ ...chat, entries: change(chat.entries, event), pending: chat.pending && [...chat.pending, event] })
 
+/** The whole chat an answer stands for. `held`: the last one, whose cursor the read was asked with. */
+export function wholeChat(held: ChatResponse | undefined, got: ChatResponse | ChatDelta): ChatResponse {
+  if (!got.incremental) return got
+  const { after, afterAct } = held!.cursor!
+  const upTo = <T extends { id: string }>(list: T[], id: string) => list.slice(0, through(list, id))
+  return { ...got, incremental: undefined, messages: [...upTo(held!.messages, after), ...got.messages], activity: [...upTo(held!.activity, afterAct), ...got.activity] }
+}
+
 /** The read replaces what was held, except live notices: hydra keeps none of those, so the page's copy is the only one. */
 export function finishLoad(chat: Chat, { messages, notices, activity, ended, struck, working, stopped, otherModel }: ChatResponse): Chat {
   const kept = [...chat.entries.filter(e => 'notice' in e), ...notices.map(n => ({ ...n, notice: true as const }))].reduce(place, messages as Entry[])
   const gone = new Set(struck)
   return { entries: (chat.pending ?? []).reduce(change, kept).filter(e => !gone.has(e.id)), activity, pending: null, loaded: true, ended, working, stopped, otherModel }
 }
+
+/** A read that found nothing changed: what is shown stands, with the events that came meanwhile already on it. */
+export const finishUnchanged = (chat: Chat): Chat => ({ ...chat, pending: null, loaded: true })
 
 /** How many of a chat's newest entries are drawn at first, and how many more each time earlier ones are asked for. */
 export const DEFAULT_WINDOW = 50

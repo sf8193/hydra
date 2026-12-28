@@ -8,7 +8,7 @@ import type { EngineAdapter, SaidProgress, SessionChat } from '../engines/engine
 import type { ThreadSessionEntry } from '../sessions/registry.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { ClosingTurn } from '../shared/closing-turn.js'
-import type { ChatResponse, PanelResponse } from '../shared/web-api.js'
+import { through, type ChatCursor, type ChatDelta, type ChatResponse, type PanelResponse } from '../shared/web-api.js'
 
 export type ChatRecord = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'engine' | 'claudeSessionId' | 'codexThreadId' | 'codexHomeName' | 'model' | 'startedAt' | 'endedAt' | 'endedAs'> & {
   /** Not one of the chat's own sessions: what it said is shown under its name, and nothing is noted when it can't be read. */
@@ -68,6 +68,31 @@ export function withRunPosts(chat: ChatResponse, { posts, struck }: ReturnType<t
     messages: inOrder([...chat.messages, ...added.flatMap(p => (p.from ? [{ id: p.id, at: p.at, from: p.from, text: p.text, files: [] }] : []))]),
     notices: inOrder([...chat.notices, ...added.filter(p => !p.from).map(({ id, at, text }) => ({ id, at, text }))]),
   }
+}
+
+const hashOf = (value: unknown): string => Bun.hash(JSON.stringify(value)).toString(36)
+
+/**
+ * The answer to a read that says what it holds (ChatCursor): undefined when that is still the whole chat, only what follows its cursor
+ * when what came before is unchanged, and otherwise all of it. `full`: the answer as it would be sent, since any part of it may change.
+ */
+export function sliceChat(full: ChatResponse, query: URLSearchParams): ChatResponse | ChatDelta | undefined {
+  const rev = hashOf(full)
+  const asked: Partial<ChatCursor> = Object.fromEntries(query)
+  if (asked.rev === rev) return undefined
+  /** How many messages and stretches reach these two. */
+  const upTo = (after: string, afterAct: string) => [through(full.messages, after), through(full.activity, afterAct)] as const
+  const hashUpTo = ([messages, activity]: readonly [number, number]) => hashOf([full.messages.slice(0, messages), full.activity.slice(0, activity)])
+  const last = full.messages.at(-1)
+  const after = last?.id ?? ''
+  // A stretch after the last message may still grow with the next turn, so it is sent again.
+  const afterAct = last ? full.activity.findLast(a => !a.running && Date.parse(a.from) < Date.parse(last.at))?.id ?? '' : ''
+  const cursor = { after, afterAct, prefix: hashUpTo(upTo(after, afterAct)), rev }
+  if (!asked.prefix) return { ...full, cursor }
+  const held = upTo(asked.after ?? '', asked.afterAct ?? '')
+  if (asked.prefix !== hashUpTo(held)) return { ...full, cursor }
+  const [messages, activity] = held
+  return { ...full, cursor, incremental: true, messages: full.messages.slice(messages), activity: full.activity.slice(activity) }
 }
 
 /**

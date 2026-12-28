@@ -32,7 +32,7 @@ import { registry, threadRegistry } from '../sessions/registry.js'
 import { on } from '../infra/event-bus.js'
 import { fixSession, runHomeSpawnAction } from './home-actions.js'
 import { mainDownSince, restartMain, withMain } from './main-down.js'
-import { chatOf, conversationOf, withRunPosts } from './web-chat.js'
+import { chatOf, conversationOf, sliceChat, withRunPosts } from './web-chat.js'
 import { readQuiet } from '../infra/web-quiet.js'
 import { quietRoute } from './web-quiet.js'
 import { actOn, actRequest, cardLines, openCardsByThread } from './web-act.js'
@@ -337,7 +337,9 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       // In this order, a turn that ends between the two reads is in the chat's `stopped`.
       const working = await workingIn(thread)
       const read = chatIn(thread)
-      return Response.json({ ...read, working, messages: read.messages.map(m => { const key = sends.keyOf(m.id); return key === undefined ? m : { ...m, key } }) })
+      const full = { ...read, working, messages: read.messages.map(m => { const key = sends.keyOf(m.id); return key === undefined ? m : { ...m, key } }) }
+      const out = sliceChat(full, new URL(req.url).searchParams)
+      return out ? Response.json(out) : new Response(null, { status: 304 })
     }
     const body = await postRequest(req)
     if (!body) return refuse(400, 'send {"key": "...", "text": "..."}, and "files" for any')
