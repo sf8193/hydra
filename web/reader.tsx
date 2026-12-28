@@ -213,11 +213,10 @@ export function useReader(hydra: Hydra) {
     }
     document.addEventListener('visibilitychange', turned)
     addEventListener('pagehide', leave)
-    addEventListener('beforeunload', leave)
     addEventListener('online', sync)
     document.addEventListener('focusin', focus)
     document.addEventListener('focusout', blur)
-    return () => { flushEdits(); document.removeEventListener('visibilitychange', turned); removeEventListener('pagehide', leave); removeEventListener('beforeunload', leave); removeEventListener('online', sync); document.removeEventListener('focusin', focus); document.removeEventListener('focusout', blur) }
+    return () => { flushEdits(); document.removeEventListener('visibilitychange', turned); removeEventListener('pagehide', leave); removeEventListener('online', sync); document.removeEventListener('focusin', focus); document.removeEventListener('focusout', blur) }
   }, [])
 
   const handle = {

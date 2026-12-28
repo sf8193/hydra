@@ -252,7 +252,7 @@ describeBrowser('the page in a browser: two devices', (h) => {
   }, 40_000)
 
   // Guards: typing into the chat box re-rendering Message items, writing localStorage on every key, or forcing fit() reflow on line 1;
-  // and an unsent debounced draft lost on pause, pagehide, beforeunload, blur, or immediate send/clear.
+  // and an unsent debounced draft lost on pause, pagehide, blur, or immediate send/clear.
   test('isolates keystrokes from messages and storage while flushing drafts on pause and leave', async () => {
     // Defer unrelated boot timers (MARK_MS=1000, OPENED_AFTER_MS=2000) so only keystroke renders can fire during the burst.
     const undo = await hurry({ 1000: 600_000, 2000: 600_000 })
@@ -305,20 +305,15 @@ describeBrowser('the page in a browser: two devices', (h) => {
       expect(await js(`window.__editWrites`)).toBe(1)
       await js(`dispatchEvent(new Event('pagehide'))`)
       expect(await js(`[window.__editWrites, JSON.parse(localStorage.getItem('hydra.reader.edits'))['web-otter'].text]`)).toEqual([2, 'hello1'])
-      // beforeunload flush
-      await cdp('Input.insertText', { text: '2' })
-      expect(await js(`window.__editWrites`)).toBe(2)
-      await js(`dispatchEvent(new Event('beforeunload'))`)
-      expect(await js(`[window.__editWrites, JSON.parse(localStorage.getItem('hydra.reader.edits'))['web-otter'].text]`)).toEqual([3, 'hello12'])
       // blur flush
       await cdp('Input.insertText', { text: '3' })
-      expect(await js(`window.__editWrites`)).toBe(3)
+      expect(await js(`window.__editWrites`)).toBe(2)
       await leave()
-      expect(await js(`[window.__editWrites, JSON.parse(localStorage.getItem('hydra.reader.edits'))['web-otter'].text]`)).toEqual([4, 'hello123'])
+      expect(await js(`[window.__editWrites, JSON.parse(localStorage.getItem('hydra.reader.edits'))['web-otter'].text]`)).toEqual([3, 'hello13'])
       // Reload preserves flushed draft.
-      await hydraHas('hello123')
+      await hydraHas('hello13')
       await desk()
-      await until(`${box}.value === 'hello123'`)
+      await until(`${box}.value === 'hello13'`)
       // Clear/send flushes immediately even while debounce and pause timers are blocked.
       await js(`${box}.focus()`)
       await h.frames(2)
