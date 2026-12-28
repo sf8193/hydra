@@ -170,6 +170,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       }
       if (route === 'GET /api/here') return Response.json({})
       if (route === 'POST /_fake/forget') { reader = { seen: {}, drafts: {} }; return Response.json({}) }
+      if (route === 'POST /_fake/away') { const now = Date.now(); reader = { ...reader, away: { seen: now, from: now - 2 * HOUR, to: now } }; emit({ type: 'reader' }); return Response.json({}) }
       // Hydra out of reach of what the device at `localhost` has to say, as with no signal.
       if (route === 'POST /_fake/deaf') { deaf = !deaf; return Response.json({}) }
       if (deaf && url.hostname === 'localhost' && url.pathname === '/api/reader') return new Response('', { status: 503 })
@@ -337,7 +338,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /api/settings/look') { looks.push(await req.json()); return Response.json({}) }
       if (route.startsWith('POST /api/settings/')) return route.endsWith('restart') ? Response.json({ error: 'a review is running' }, { status: 409 }) : Response.json({})
       if (route === 'GET /api/fleet') return Response.json(fleet())
-      if (route === 'GET /api/since') return Response.json({ changes: [{ name: 'otter', thread: 'web-otter', text: 'Its checks passed', at: Date.now() }, { name: 'pixel', thread: 'web-pixel', text: 'Writing the tests for the grouped view', at: Date.now() }], more: 0 })
+      if (route === 'GET /api/since') return Response.json({ changes: [{ kind: 'session', name: 'otter', thread: 'web-otter', text: 'Needs you: Merge PR 212?', at: Date.now() - 8 * 60_000 }, { kind: 'pr', name: '#1452', text: 'merged: Web: page long chats with tail loads', at: Date.now() - 5 * 60_000, url: 'https://github.com/o/r/pull/1452' }, { kind: 'session', name: 'pixel', thread: 'web-pixel', text: 'Checks passed, ready for review', at: Date.now() - 2 * 60_000 }], more: 0 })
       if (route === 'GET /api/decisions') return Response.json({
         calls: [
           { id: '1', thread: 'web-pixel', session: 'pixel', emoji: '🟪', question: 'Group the board by turn or by age?', answer: 'By turn', at: new Date(Date.now() - HOUR / 3).toISOString(), hit: true },
@@ -406,7 +407,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
           if (!critic || picked !== `g-${thread}`) return Response.json({ error: 'no running session' }, { status: 404 })
           return Response.json({ text: '\x1b[1mBash command\x1b[0m\n\n  bun run test\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No, and tell the critic what to do (esc)', session: picked, terminals })
         }
-        return Response.json({ startedAt: Date.now() - 3 * 3_600_000, memory: running(thread).memory, ...stepsIn(thread), links: thread === 'web-otter'
+        return Response.json({ startedAt: Date.now() - 3 * 3_600_000, ...(thread === 'web-otter' && { model: 'sonnet' }), memory: running(thread).memory, ...stepsIn(thread), links: thread === 'web-otter'
           ? [{ title: 'Fix the relaunch test', url: relaunch, repo: 'r', state: 'checks passed' }, { title: 'Notes', url: 'javascript:alert(1)' }]
           : [], ...(thread === 'web-pixel' && {
           tickets: [{ key: 'ENG-7', title: 'Stop the relaunch test from flaking on slow machines', url: 'https://linear.app/acme/issue/ENG-7/x', status: 'In Progress', at: Date.now() - 20 * 60_000 }],

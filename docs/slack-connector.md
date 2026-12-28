@@ -183,7 +183,7 @@ slack connector: 2 apps · 14 conversations · 0 owed
   sales: down 12 min · last event 14 min ago · catch-up failing (…) 40 min ago · missing chat:write (replies)
 ```
 
-`hydra health --json` has `slack.apps.<id>`: `state` (`off`, `connecting`, `up`, `down`, `exhausted`), the last event and catch-up, `missingScopes`, `tokens`, `connection`. `owedLate` lists each conversation whose oldest owed message is older than 20 minutes, with the cause. A missing scope is shown in health and alerted once per episode, naming the app, the scope and the fix (`hydra slack manifest <app>`, reinstall, restart). An alert about one app goes to the specialists that app serves, and to `main` when none does.
+`hydra health --json` has `slack.apps.<id>`: `state` (`off`, `connecting`, `up`, `down`, `exhausted`), the last event and catch-up, `missingScopes`, `tokens`, `connection` (this daemon's own), `connectionCount` (how many Slack counted, when, and whether hydra is `sure` none is its own last socket). `owedLate` lists each conversation whose oldest owed message is older than 20 minutes, with the cause. A missing scope is shown in health and alerted once per episode, naming the app, the scope and the fix (`hydra slack manifest <app>`, reinstall, restart). An alert about one app goes to the specialists that app serves, and to `main` when none does.
 
 | You see | Do this |
 |---|---|
@@ -192,7 +192,8 @@ slack connector: 2 apps · 14 conversations · 0 owed
 | `missing <scope>` | `hydra slack manifest <app>`, add it, reinstall, restart. |
 | `catch-up failing (…)` | A budget or rate limit resumes from the held cursor on the next pass; a permanent error says what to do. |
 | `live events probably off` | Slack switched the app's events off after too many failed deliveries: turn **Enable Events** back on in its Event Subscriptions. |
-| `up` and `catchUp.accepted > 0` pass after pass | A second connection holds the app and Slack splits events: stop the other process. |
+| `Slack counts 2 connections` (or more) | Something else may be connected with the app's socket token and taking some of its events. The count is from when this daemon last connected, and after a network drop, a sleep or a restart it can include the socket this daemon had just lost: the line then says so. Hydra alerts once it is sure: when Slack itself closed the last socket (it does so every few hours) and still counts more than one. Then find the other hydra daemon or bot, on this machine or another, and stop it. |
+| `up` and `catchUp.accepted > 0` pass after pass | Live events are being missed, and catch-up delivers them late. Read the connection count on the same line: more than 1 points to an extra connection (above); at 1, restart the daemon for a fresh count, and if it is still 1, look for `socket dropped` in the daemon log. |
 | `owed … oldest N min` | The line names the cause; with none, wait for the next pass. |
 
 ## Known limits

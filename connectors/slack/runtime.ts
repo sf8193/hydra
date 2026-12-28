@@ -198,6 +198,7 @@ export function getConversationTable(): ConversationTable {
     speaksIn: threadId => { const id = registry.getByThread(threadId); return isPlainSession(id, id ? registry.get(id) : undefined) },
     onOwedMoved: entry => slackRuntimeDeps.wake([appOfEntry(entry)], 'a moved conversation still owes messages'),
     deliver: deliverForSlack,
+    onChange: () => gateway.page?.redraw(),
   })
 }
 

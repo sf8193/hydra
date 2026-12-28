@@ -4,7 +4,7 @@
 import { MAX_FILES, NEW_CHAT, previewAt } from '../shared/web-files.js'
 import { runPosts } from './protocol/run-posts.js'
 import type { PageLink } from '../gateways/gateway.js'
-import { latestStatusEnabled } from '../infra/hydra-config.js'
+import { latestStatusEnabled, onHydraConfigLoad } from '../infra/hydra-config.js'
 import { shownClosing } from './latest-status.js'
 import { gateway, DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
 import { heardIn } from '../sessions/access.js'
@@ -55,7 +55,7 @@ import { panelOf, screenOf } from './web-panel.js'
 import { interruptTurn, workingIn } from './web-interrupt.js'
 import { keysRequest, typeKeys } from './session-keys.js'
 import { forkFrom } from './web-fork.js'
-import { boardThreads, chatState, crashedSessions, endedTurns, foldersOf, grownLogs, noteConversations, ownThreads, runningChats, sessionsOf, startingSessions, taskOf, withInFlight, logTargets } from './web-sessions.js'
+import { boardThreads, chatState, crashedSessions, endedTurns, foldersOf, grownLogs, noteConversations, ownThreads, runningChats, sessionsOf, startingSessions, taskOf, withGroups, setChatGroup, withInFlight, logTargets } from './web-sessions.js'
 import { watchLogs } from './web-watch.js'
 
 /** The most sessions the board reads; the rest are counted. */
@@ -93,7 +93,7 @@ export const liveDeps = {
   lastIn: (thread: string): string | undefined => threadRegistry.get(thread)?.sessionHistory.at(-1)?.sessionId,
   mainDownSince,
   board: async (): Promise<BoardResponse> => { const threads = boardThreads(); const res = withMain({
-    board: withInFlight(withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS, DEFAULT_LAYOUT))),
+    board: withGroups(withInFlight(withRealButtons(await homeBoardFor('', true, BOARD_SESSIONS, DEFAULT_LAYOUT)))),
     own: ownThreads(),
     crashed: crashedSessions(),
     cards: openCardsByThread(),
@@ -113,6 +113,7 @@ export const liveDeps = {
   }),
   act: actOn,
   forkFrom,
+  setGroup: setChatGroup,
   /** `chat`: the page's read of a chat, which also holds sent messages no log has yet. */
   decisions: (chat: (thread: string) => ChatResponse) => decisionsOf(thread => chat(thread).messages),
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
@@ -228,7 +229,9 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   // A session that came or went changes what its chat says of itself.
   const reread = ({ threadId }: { threadId: string }) => tell({ type: 'reread', thread: threadId })
   const subscribed = [on('main:bridge-registered', () => tell({ type: 'board' }), 'web: main is back'), on('session:bridge-registered', ({ threadId }) => { if (pages.any()) follow([threadId]) }, 'web: a chat has its session'), on('session:death', reread, 'web: a chat lost its session'),
-    on('session:marked-dead', ({ sessionId }) => { const threadId = boardThreads()[sessionId]; if (threadId) reread({ threadId }) }, 'web: a chat\'s session crashed')]
+    on('session:marked-dead', ({ sessionId }) => { const threadId = boardThreads()[sessionId]; if (threadId) reread({ threadId }) }, 'web: a chat\'s session crashed'),
+    // The groups are hydra.toml's, so an edit redraws them.
+    onHydraConfigLoad(() => tell({ type: 'board' }))]
   const sends = webSends(page, deps)
   /** The one way a chat is put together: for the page, a session's `fetch_messages` and Decisions. */
   const chatIn = (thread: string): ChatResponse => { const read = deps.chat(thread, sends.pending(thread)); return { ...read, messages: named(thread, read.messages) } }
@@ -311,6 +314,16 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       if (!deps.isThreadId(fork[1]!)) return refuse(404, `${fork[1]} is not a chat`)
       const forked = await forks(`${fork[1]} ${body.message} ${body.key}`, () => deps.forkFrom(fork[1]!, body.message, page.operator()))
       return 'error' in forked ? refuse(422, forked.error) : Response.json(forked)
+    }
+    const move = /^POST \/api\/chats\/([^/]+)\/group$/.exec(route)
+    if (move) {
+      const body = await req.json().catch(() => undefined) as { group?: unknown } | undefined
+      const group = body?.group
+      if (group !== null && (typeof group !== 'string' || !group.trim())) return refuse(400, 'send {"group": "<id>" | null}')
+      const why = deps.setGroup(move[1]!, group === null ? null : group.trim())
+      if (why) return refuse(why.status, why.error)
+      tell({ type: 'board' })
+      return Response.json({})
     }
     const interrupt = /^POST \/api\/chats\/([^/]+)\/interrupt$/.exec(route)
     if (interrupt) {

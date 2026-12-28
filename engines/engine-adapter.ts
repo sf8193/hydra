@@ -351,7 +351,7 @@ export interface EngineAdapter {
   stopError?(info: Pick<SessionInfo, 'sessionId'>): StopError | undefined
   /** The quota of the subscription this engine's own login draws on, as last read; a call may start a new read. */
   limits?(): Limit[]
-  /** A running session is on another model than `model`, the one hydra launched it with. */
+  /** Another model than `model` (the one hydra launched the session with), read from persisted engine state if present (running or ended). */
   otherModel?(record: { sessionId: string; model?: string }): ChatResponse['otherModel']
   /** The id of the conversation a running session is in now, which a /clear changes. */
   conversationNow?(info: Pick<SessionInfo, 'tmuxName'>): string | undefined

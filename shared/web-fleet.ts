@@ -26,8 +26,11 @@ export type FleetResponse = {
   coming: { name: string; at: number }[]
 }
 
-/** GET /api/since?from=&to= (ms; no `to` is now): root sessions with unread needs, endings or outcomes after `from` and up to `to`, newest first. */
-export type SinceResponse = { changes: { name: string; thread: string; text: string; at: number }[]; more: number }
+/** GET /api/since?from=&to= (ms; no `to` is now): unread root-session changes and merged PRs after `from` and up to `to`, priority first then newest. */
+export type SinceChange =
+  | { kind: 'session'; name: string; thread: string; text: string; at: number }
+  | { kind: 'pr'; name: string; url: string; text: string; at: number }
+export type SinceResponse = { changes: SinceChange[]; more: number }
 
 const turnOf = (h: HolderSide | undefined): Turn | undefined => h === 'me' ? 'working' : h === 'you' ? 'you' : typeof h === 'object' ? 'others' : undefined
 
@@ -89,7 +92,7 @@ export function lanesOf(entries: readonly ProgressEntry[], start: number, now: n
 /** What a browser remembers: when the app was last on screen, and the stretch away it has not been told was read. */
 export type Away = { seen: number; from?: number; to?: number }
 /** Shorter than this is not having left: a reload, a quick break, or waiting for a reply. */
-export const LEFT_MS = 15 * 60_000
+export const LEFT_MS = 60 * 60_000
 
 /** The app came on screen at `now`. */
 export function arrived(was: Away | null, now: number): Away {

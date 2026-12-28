@@ -262,6 +262,10 @@ export type ThreadMetadata = {
   forkedFrom?: { thread: string; /** When the turn it was cut after ended. */ at: string }
   endedProgress?: EndedProgress; links?: KeptLinks; holds?: Hold[]; waits?: Wait[]; plan?: import('../shared/plan.js').Plan  // endedProgress: last work for next-session diff; links: its ended sessions' links; holds: active thread holds (shared/holds.ts); waits: what the thread waits for (shared/waits.ts, app/waits.ts)
   listenOverride?: boolean
+  /** The operator's move of this chat to a web-app group: a group id, or '' for none, which no rule or guess then changes. */
+  group?: string
+  /** A model's guess at the group, used only when no move and no rule answers (shared/session-group.ts). */
+  inferredGroup?: string
   /** Non-operators the operator has acknowledged in this thread: their messages reach the session here and nowhere else. */
   allowedSenders?: string[]
   parentChannelId?: string

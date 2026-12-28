@@ -1,8 +1,10 @@
 // Merging a PR from a session's question in the web app: only what the board asks of the operator, and only the commit they saw.
 
 import { githubGql, mergePr, readPr, type Gql } from '../connectors/github/pr-merge.js'
+import { recordMergedPr } from '../connectors/github/merged-prs.js'
 import { standingProgress } from '../infra/home-status.js'
 import { registry, type SessionProgress } from '../sessions/registry.js'
+import { nowMs } from '../shared/clock.js'
 import { PR } from '../shared/pr-url.js'
 import { linesAreNeeds, type BoardNeed, type HomeBoard } from '../shared/home-board.js'
 import type { Act, BoardResponse, MergeAsk, MergeCard } from '../shared/web-api.js'
@@ -94,6 +96,7 @@ async function merge(thread: string, act: Tapped, deps: MergeDeps): Promise<stri
       }
     }
     // The title is its author's words sent in the operator's name: quoted so it cannot end its own quote.
+    recordMergedPr({ prUrl: pr.facts.url, ...(pr.facts.title && { title: pr.facts.title }), threadId: thread, at: nowMs() })
     try { await deps.say(thread, `merge ${asked.url} ${act.sha}`, `Merged: ${attr(pr.facts.title)} (${pr.facts.repo}#${pr.facts.number})`) }
     catch (err) { return `Merged, but the session was not told: ${why(err)}` }
     return undefined

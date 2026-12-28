@@ -21,6 +21,7 @@ import {
 } from './pr-feedback.js'
 import { spelledBare, spelledTo } from '../../shared/target-kind.js'
 import { parsePrUrl } from '../../shared/pr-url.js'
+import { recordMergedPr } from './merged-prs.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
 
 export {
@@ -360,6 +361,9 @@ async function handlePrEnded(entry: WatchEntry, reason: 'merged' | 'closed'): Pr
   process.stderr.write(`daemon: pr-watch: #${entry.prNumber} ${reason} (→ ${spelledBare(entry.to)}), auto-unwatching\n`)
   watches.delete(watchKey(entry.prUrl, entry.to))
   persist()
+  if (reason === 'merged') {
+    recordMergedPr({ prUrl: entry.prUrl, ...(entry.title && { title: entry.title }), threadId: entry.to, at: nowMs() })
+  }
   unpinWatch(entry)
   if (watchesForPr(entry.prUrl).length === 0) ports.onWatchRemoved(entry)
 }

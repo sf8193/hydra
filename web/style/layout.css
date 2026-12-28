@@ -34,7 +34,9 @@
 /* The first line of each cell is centred on --_mid, however tall the row grows. */
 .open>.nm,.open>.job,.open>.need{min-height:calc((var(--_mid) - var(--_pad))*2)}.open>.job{justify-content:center}.open>.age{line-height:calc((var(--_mid) - var(--_pad))*2)}
 .open>.need[data-s]{min-height:0;margin-top:calc(var(--_mid) - var(--_pad) - 6px - .5lh)}
-.away{display:flex;gap:16px 40px;align-items:flex-start;justify-content:space-between;padding:10px 0 24px 32px}
+.away{display:flex;flex-direction:column;gap:6px;padding:10px 0 24px 32px}
+.away-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.away-head h2{min-width:0;flex:1 1 auto}
 .heads{display:grid;grid-template-columns:226px minmax(0,1.15fr) minmax(0,1fr) 52px;gap:18px;padding:0 44px 8px 32px}
 .heads span:first-child{padding-left:31px}
 .job{display:flex;flex-direction:column}
@@ -165,7 +167,7 @@ html,body{overscroll-behavior-x:none}
 .app .open{grid-template-columns:minmax(0,1fr) auto;gap:0 12px;padding-block:var(--_pad)}
 .now{grid-column:1/-1;grid-row:2;white-space:normal}
 .heads,.need:empty{display:none}
-.away{padding-left:0;flex-direction:column;align-items:flex-start}
+.away{padding:4px 0 16px}
 .job,.need{grid-column:1/-1}
 .job span{white-space:normal}
 .nm{grid-column:1}

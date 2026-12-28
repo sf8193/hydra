@@ -267,8 +267,9 @@ describeBrowser('the page in a browser: two devices', (h) => {
       }
       window.clearTimeout = id => { if (!held.has(id)) realCT(id) }
       window.__editWrites = 0
+      window.__flushedEdits = []
       const realSet = Storage.prototype.setItem
-      Storage.prototype.setItem = function (k, v) { if (k === 'hydra.reader.edits') window.__editWrites++; return realSet.call(this, k, v) }
+      Storage.prototype.setItem = function (k, v) { if (k === 'hydra.reader.edits') { window.__editWrites++; window.__flushedEdits.push(JSON.parse(v)['web-otter']?.text ?? '') } return realSet.call(this, k, v) }
     `
     try {
       await make('forget')
@@ -305,11 +306,11 @@ describeBrowser('the page in a browser: two devices', (h) => {
       expect(await js(`window.__editWrites`)).toBe(1)
       await js(`dispatchEvent(new Event('pagehide'))`)
       expect(await js(`[window.__editWrites, JSON.parse(localStorage.getItem('hydra.reader.edits'))['web-otter'].text]`)).toEqual([2, 'hello1'])
-      // blur flush
+      // blur flush (POST /api/reader may settle immediately and clear localStorage on write #4, so assert write #3 directly)
       await cdp('Input.insertText', { text: '3' })
       expect(await js(`window.__editWrites`)).toBe(2)
       await leave()
-      expect(await js(`[window.__editWrites, JSON.parse(localStorage.getItem('hydra.reader.edits'))['web-otter'].text]`)).toEqual([3, 'hello13'])
+      expect(await js(`[window.__flushedEdits.length >= 3, window.__flushedEdits[2]]`)).toEqual([true, 'hello13'])
       // Reload preserves flushed draft.
       await hydraHas('hello13')
       await desk()

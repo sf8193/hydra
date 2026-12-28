@@ -45,6 +45,16 @@ describe('Socket Mode keepalive headroom', () => {
     expect(pingTimeout(client)).toBe(SLACK_CLIENT_PING_TIMEOUT_MS)
   })
 
+  test('the listener is told Slack\'s connection notices from that client\'s raw frames', () => {
+    const app = boltApp({ app: 'xapp-test', bot: 'xoxb-test' })
+    const told: unknown[] = []
+    app.onConnectionNotices!({ counted: n => told.push(n), closing: () => told.push('closing') })
+    const client = app.emitter() as unknown as EventEmitter
+    client.emit('ws_message', Buffer.from(JSON.stringify({ type: 'hello', num_connections: 2 })), false)
+    client.emit('ws_message', Buffer.from(JSON.stringify({ type: 'disconnect', reason: 'refresh_requested' })), false)
+    expect(told).toEqual([2, 'closing'])
+  })
+
   test('the gateway names itself "slack gateway" in the daemon log, never "listener"', async () => {
     const lines: string[] = []
     const write = process.stderr.write.bind(process.stderr)

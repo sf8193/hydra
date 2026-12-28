@@ -96,7 +96,7 @@ export const TOP: Record<keyof HydraConfig, Class> = {
   connectors: 'loud', gateways: 'loud', gateSettings: 'loud', tailscaleLogin: 'loud', tailscaleDevices: 'loud', hydras: 'loud', pages: 'loud', guard: 'loud', slackDeliverEdits: 'loud',
   // What confined specialists may use, and what the operator's CLI may destroy.
   mcpServers: 'loud', offLimits: 'loud', operatorRules: 'loud', operatorRuleCeilings: 'loud', allowUnprovenMacos: 'loud', allowThreadDestroy: 'loud', agyLinkClaude: 'loud',
-  main: 'plain', sessionNotes: 'plain', slackLineEmoji: 'plain', vitals: 'plain', events: 'plain', home: 'plain', linkIcons: 'plain', tickets: 'plain',
+  main: 'plain', sessionNotes: 'plain', slackLineEmoji: 'plain', vitals: 'plain', events: 'plain', home: 'plain', linkIcons: 'plain', tickets: 'plain', groups: 'plain',
   // Whether sessions may put choices to the operator, and what hydra writes and draws for them.
   decisions: 'loud',
   // Opt-in experiments that change how sessions interact with the operator.

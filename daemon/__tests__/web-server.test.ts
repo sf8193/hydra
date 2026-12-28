@@ -57,6 +57,7 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     decisions: async () => ({ calls: [], rules: [] }),
     forkFrom: async () => ({ error: 'not asked' }),
     act: async () => undefined,
+    setGroup: liveDeps.setGroup,
     endedTurns: () => [],
     grownLogs: () => [],
     logTargets: () => [],

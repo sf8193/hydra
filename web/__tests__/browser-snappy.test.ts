@@ -344,6 +344,8 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
   test('reads an unchanged chat as 304, and a changed one as what is new', async () => {
     await fresh('#/s/web-otter')
     await until(drawn('Is it safe to merge?'))
+    // Wait for the initial SSE open and its post-open re-read to settle before stubbing fetch (onopen strips rev).
+    await until(`performance.getEntriesByType('resource').filter(e => e.name.split('?')[0].endsWith('/api/chats/web-otter') && e.responseEnd).length >= 2`)
     await js(`(() => { const real = fetch; window.reads = []
       window.fetch = async (u, o) => { const r = await real(u, o); if (/\\/api\\/chats\\/web-otter(\\?|$)/.test(String(u))) reads.push(r.status === 200 ? ((await r.clone().json()).incremental ? 'delta' : 'whole') : r.status); return r } })()`)
     const again = async (n: number) => {

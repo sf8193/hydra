@@ -9,8 +9,9 @@ import { alsoHeard, hydra as load, hydra, oneListener, view, BASE } from './slac
 import { EMPTY_CONFIG } from '../../../config/load.js'
 import { mustParsePlace, type HydraConfig } from '../../../config/types.js'
 import { outcomeUnknown } from '../outcome.js'
-import { explainSlackError } from '../../../shared/slack-client.js'
-import { SlackListener, DM_LIST_BACKOFF_MS, postPayload, DOWN_ALERT_AFTER_MS, implicitScopeOptions, scopesNeeded, CATCH_UP_STALE_AFTER_MS, EVENTS_OFF_AFTER_PASSES, READ_MAX_PAGES, type SlackAppLike, type RawEvent } from '../listener.js'
+import { explainSlackError, type ConnectionNotices } from '../../../shared/slack-client.js'
+import { SlackListener, DM_LIST_BACKOFF_MS, postPayload, DOWN_ALERT_AFTER_MS, CATCH_UP_STALE_AFTER_MS, EVENTS_OFF_AFTER_PASSES, READ_MAX_PAGES, type SlackAppLike, type RawEvent } from '../listener.js'
+import { implicitScopeOptions, scopesNeeded } from '../scopes.js'
 import { readReplies, type SlackApi, type RawMessage } from '../catchup.js'
 import type { ToldScopes } from '../told-scopes.js'
 import type { SocketEmitter } from '../../../infra/socket-supervisor.js'
@@ -18,6 +19,7 @@ import { createResumeDetector, type LastSleep } from '../../../shared/resume.js'
 import { slackHealthLines } from '../../../cli/helpers.js'
 import { route } from '../../../routing/route.js'
 import { LANDED } from './outcomes.js'
+import { UNSURE_COUNT } from '../../../shared/constants.js'
 
 const BOT = 'UBOT'
 const CH = 'C0FOOD'
@@ -46,7 +48,7 @@ function setup(over: { tokens?: { app?: string; bot?: string }; toml?: string | 
   const sent: string[] = []
   const logs: string[] = []
   const alerts: string[] = []
-  const apps: { handler: (e: RawEvent) => void; react: (e: SlackReactionEvent) => void; client: FakeClient; stopped: boolean; started: number; apiCalls: string[] }[] = []
+  const apps: { handler: (e: RawEvent) => void; react: (e: SlackReactionEvent) => void; client: FakeClient; slack: ConnectionNotices; stopped: boolean; started: number; apiCalls: string[] }[] = []
   const state = { failStart: !!over.failStart, historyError: over.historyError as string | undefined, history: over.history ?? [], threads: over.threads ?? {}, nameLookups: [] as string[], duringHistory: undefined as (() => void) | undefined, network: true, lastSleep: null as Awaited<ReturnType<LastSleep>> }
   const resumes = createResumeDetector({ now: () => now, lastSleep: async () => state.lastSleep, log: l => logs.push(l) })
   // Before it has connected, the watcher sees the same file through a stand-in view, so setup can lay down a cursor.
@@ -72,7 +74,7 @@ function setup(over: { tokens?: { app?: string; bot?: string }; toml?: string | 
     ...(over.afterCatchUp && { afterCatchUp: over.afterCatchUp }),
     createApp: tokens => {
       expect(tokens).toEqual(TOKENS)
-      const rec = { handler: (_: RawEvent) => {}, react: (_: SlackReactionEvent) => {}, client: new FakeClient(), stopped: false, started: 0, apiCalls: [] as string[] }
+      const rec = { handler: (_: RawEvent) => {}, react: (_: SlackReactionEvent) => {}, client: new FakeClient(), slack: { counted() {}, closing() {} } as ConnectionNotices, stopped: false, started: 0, apiCalls: [] as string[] }
       apps.push(rec)
       const api: SlackApi = {
         async history(a) { rec.apiCalls.push(`history:${a.oldest}`); state.duringHistory?.(); if (state.historyError) throw new Error(state.historyError); return { messages: state.history.filter(m => parseFloat(m.ts!) > parseFloat(a.oldest)) } },
@@ -92,8 +94,9 @@ function setup(over: { tokens?: { app?: string; bot?: string }; toml?: string | 
         onMessage: h => { rec.handler = h },
         onReaction: h => { rec.react = h },
         onRename: () => {},
+        onConnectionNotices: to => { rec.slack = to },
         channels: async () => { if (over.channelsError) throw new Error(over.channelsError); return over.channels ?? [] },
-        start: async () => { rec.started++; if (state.failStart) throw new Error('invalid_auth'); over.duringStart?.(rec.handler); rec.client.emit('connected') },
+        start: async () => { rec.started++; if (state.failStart) throw new Error('invalid_auth'); rec.client.emit('connecting'); over.duringStart?.(rec.handler); rec.client.emit('connected') },
         stop: async () => { rec.stopped = true },
         emitter: () => rec.client,
         authTest: async () => ({ botId: 'BBOT', userId: BOT, url: 'https://x.slack.com/', ...(over.scopes && { scopes: over.scopes }) }),
@@ -593,6 +596,130 @@ describe('catch-up', () => {
     expect(t.alerts).toHaveLength(2)
     for (let n = 1; n < EVENTS_OFF_AFTER_PASSES; n++) await missedPass(t, 2000 + n)
     expect(t.alerts).toHaveLength(2) // the count starts again from the live event
+  })
+
+  /** The SDK's own reconnect, 15 s after the socket ended: closed by Slack, which says so first, or dropped. The new one is told Slack's count. */
+  const reconnected = (t: ReturnType<typeof setup>, count: number, ended: 'by Slack' | 'dropped' = 'by Slack') => {
+    const { client, slack } = t.apps.at(-1)!
+    if (ended === 'by Slack') slack.closing()
+    client.emit('close')
+    t.tick(15_000)
+    client.emit('connecting')
+    client.emit('connected')
+    slack.counted(count)
+  }
+  const extra = (t: ReturnType<typeof setup>) => t.alerts.filter(a => a.includes('and this daemon has one.**'))
+  const HOUR = 60 * 60_000
+
+  test('an extra connection: told once, at the first sure count above one, and again only after a count of one', async () => {
+    const t = setup()
+    await t.listener.start()
+    t.tick(HOUR)
+    reconnected(t, 2)
+    expect(t.listener.health().connectionCount).toEqual({ count: 2, ageMin: 0, sure: true })
+    reconnected(t, 3)
+    expect(t.alerts).toEqual([`⚠️ **Slack counts 2 connections to ${load(TOML).slackApps.default.displayName}, and this daemon has one.** Slack splits events between them, so some messages arrive up to 10 minutes late. Find the other hydra daemon or bot that uses this app's socket token, on this machine or another, and stop it.`])
+    expect(t.logs.join('')).toContain(`Slack counts 3 connection(s) to ${load(TOML).slackApps.default.displayName} at ${new Date(t.now()).toISOString()}\n`)
+    reconnected(t, 1)
+    expect(extra(t)).toHaveLength(1)
+    reconnected(t, 2)
+    expect(extra(t)).toHaveLength(2)
+  })
+
+  test('a socket the network dropped may still be in Slack\'s count: however often it happens, two is not sure', async () => {
+    const t = setup()
+    await t.listener.start()
+    for (let n = 0; n < 3; n++) { t.tick(2 * HOUR); reconnected(t, 2, 'dropped') }
+    reconnected(t, 2) // Slack closes the next one, minutes after a drop: the dropped one may still be counted
+    expect(t.alerts).toHaveLength(0)
+    expect(t.logs.filter(l => l.includes(UNSURE_COUNT))).toHaveLength(4)
+    expect(t.listener.health().connectionCount).toEqual({ count: 2, ageMin: 0, sure: false })
+    t.tick(HOUR)
+    reconnected(t, 2)
+    expect(extra(t)).toHaveLength(1)
+  })
+
+  test('right after a start, or when hydra replaces the socket, a count of two is not sure', async () => {
+    const t = setup()
+    await t.listener.start()
+    t.apps[0].slack.counted(2) // the daemon this one replaced has only now gone
+    for (let n = 0; n < 4; n++) {
+      t.tick(HOUR)
+      t.listener.onResume() // hydra opens the new socket at once; the old one's close comes after it
+      await Bun.sleep(5)
+      t.apps.at(-1)!.slack.counted(2)
+      t.apps.at(-2)!.client.emit('close')
+    }
+    expect(t.apps).toHaveLength(5)
+    expect(extra(t)).toHaveLength(0)
+  })
+
+  test('a socket of hydra\'s own that ended before it was told a count is still its own', async () => {
+    const t = setup()
+    await t.listener.start()
+    t.tick(HOUR)
+    t.apps[0].slack.closing()
+    t.apps[0].client.emit('close')
+    t.tick(15_000)
+    t.apps[0].client.emit('connecting')
+    t.apps[0].client.emit('close') // no hello
+    t.tick(15_000)
+    t.apps[0].client.emit('connecting')
+    t.apps[0].slack.counted(2)
+    expect(t.alerts).toHaveLength(0)
+  })
+
+  test('an extra connection already told is not told again by the next daemon', async () => {
+    const kept = new Map<string, string>()
+    const told: ToldScopes = { get: a => kept.get(a), set: (a, k) => { if (k === null) kept.delete(a); else kept.set(a, k) } }
+    const run = async () => { const t = setup({ told }); await t.listener.start(); t.tick(HOUR); reconnected(t, 2); return extra(t).length }
+    expect([await run(), await run()]).toEqual([1, 0])
+  })
+
+  test('the lost-message alert says what a sure count showed instead of guessing', async () => {
+    const lost = async (count: number, ended?: 'dropped') => {
+      const t = setup()
+      await t.listener.start()
+      t.tick(HOUR)
+      reconnected(t, count, ended)
+      await Bun.sleep(20)
+      t.alerts.length = 0 // the extra-connection alert itself
+      await t.listener.runCatchUp(true, 'periodic')
+      t.tick(5 * 60_000)
+      t.apps[0].react({ channel: CH, itemTs: '1000.000001', reaction: 'eyes', user: 'UB', eventTs: '4000.000001' }) // something did arrive live
+      await missedPass(t, 1)
+      expect(t.alerts).toHaveLength(1)
+      return t.alerts[0]
+    }
+    expect(await lost(2, 'dropped')).toContain('Another process is probably connected')
+    const two = await lost(2)
+    expect(two).toContain('Slack counted 2 connections to this app 15 min ago, when this daemon last connected, and this daemon has one: stop the other one')
+    expect(two).not.toContain('probably')
+    const one = await lost(1)
+    expect(one).toContain('Slack counted only this daemon\'s connection 15 min ago, when this daemon last connected, so an extra one is not the cause unless it came later.')
+    expect(one).not.toContain('probably')
+  })
+
+  test('the nothing-live alert says what a sure count showed: with an extra connection, that comes first', async () => {
+    const silent = async (count: number) => {
+      const t = setup()
+      await t.listener.start()
+      t.tick(HOUR)
+      reconnected(t, count)
+      await Bun.sleep(20)
+      t.alerts.length = 0
+      await t.listener.runCatchUp(true, 'periodic')
+      for (let n = 1; n <= EVENTS_OFF_AFTER_PASSES; n++) await missedPass(t, n)
+      expect(t.alerts).toHaveLength(1)
+      return t.alerts[0]
+    }
+    const one = await silent(1)
+    expect(one).toContain('Slack has probably switched off live events')
+    expect(one).toContain('Slack counted only this daemon\'s connection 30 min ago')
+    expect(one).not.toContain('another process is probably')
+    const two = await silent(2)
+    expect(two).toContain('Nothing is arriving live for')
+    expect(two).toContain('the other one may be taking every event, so stop it first')
   })
 
   test('messages that catch-up finds after reconnects never count toward live events off', async () => {

@@ -1,7 +1,7 @@
 // Waits: what a thread waits for, held by hydra, which wakes the thread's session when it is met. Today a wait is for a time.
 // Pure Tier-0 primitives: the record, its limits, what a call asks for, and every text said of a wait.
 
-import { waitClock } from './home-board.js'
+import { waitClock } from './wait-text.js'
 import { formatDuration } from './duration.js'
 
 /** The tool a session sets, lists and cancels its waits with. The one place its name is written: the definition, the tool sets and the instructions read it. */
