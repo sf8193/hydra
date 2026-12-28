@@ -5,7 +5,7 @@ import type { Engine, On } from 'claude-code'
 import { channelChats } from './reply.ts'
 import { addedWorktrees, githubMcpPost, githubPost, linearTicket, postedLinks, submittedPrUrls } from './watch.ts'
 import { usageReport } from './usage.ts'
-import { checkSkipRules, createLegibilityState, evaluateLegibility, hasActiveDeny, isLegibilityReporterTool, matchGatedTool, passUnchecked, targetKeyOf } from './legibility.ts'
+import { checkSkipRules, createLegibilityState, evaluateLegibility, extractGatedText, hasActiveDeny, isLegibilityReporterTool, matchGatedTool, takePass, targetKeyOf } from './legibility.ts'
 import { STANDARDS_TOOL, mayApply, namesTool } from './standards.ts'
 
 const BRIDGE = 'plugin:discord:discord'
@@ -20,9 +20,6 @@ let stopRan = false
 let usageUnsent = true
 // Per-session state for the experimental legibility gate (cleared on session.end).
 const legibility = createLegibilityState()
-
-// Tools whose last call was stopped to show a standard: the next call to one passes, whatever it says and wherever it goes.
-const stoppedForStandard = new Set<string>()
 
 /**
  * The operator's standards that apply to this tool and that this Claude session has not seen today. The daemon decides and records it
@@ -95,7 +92,6 @@ export function register(on: On) {
   on('session.end', ($, e, next) => {
     $.ui.status(undefined)
     legibility.reset()
-    stoppedForStandard.clear()
     unanswered.clear()
     ambiguous = false
     stopRan = false
@@ -125,12 +121,12 @@ export function register(on: On) {
     const targetKey = gated ? targetKeyOf(gated, args) : ''
     // The resend of a call the gate stopped is that call: it is not stopped again for a standard.
     const gateResend = !!gated && hasActiveDeny(legibility, targetKey, now)
-    const resend = !e.agentId && stoppedForStandard.delete(e.tool)
-    const standards = e.agentId || resend || gateResend ? undefined : await unseenStandards($, e.tool)
+    const standards = e.agentId || gateResend ? undefined : await unseenStandards($, e.tool)
     let gateStop: string | undefined
     let softNote: string | undefined
-    if (gated && resend && !gateResend) passUnchecked(legibility, gated, args)
-    else if (gated) {
+    // The resend of a call a standard stopped is not stopped again by the gate. The daemon remembers the showing, so no other tool needs a pass.
+    const passes = !!gated && !e.agentId && !standards && takePass(legibility, targetKey, extractGatedText(gated, args))
+    if (gated && (gateResend || !passes)) {
       try {
         const target = checkSkipRules(gated, args, { hasPendingDeny: gateResend })
         // The daemon advertises `report_legibility_gate` only while `[experiments] legibility_gate = true` in hydra.toml.
@@ -150,7 +146,7 @@ export function register(on: On) {
         $.ui.log(`legibility-gate error (allowed): ${err instanceof Error ? err.message : String(err)}`)
       }
     }
-    if (standards) stoppedForStandard.add(e.tool)
+    if (standards && gated) legibility.passes.add(targetKey)
     if (standards || gateStop) return { deny: [standards, gateStop].filter(Boolean).join('\n\n') }
     // Only the mod reports a ticket ($.mcp.call, which no tool.call hook sees): the model's own words are not Linear's.
     if (e.tool.endsWith('__report_linear_ticket')) return { deny: 'hydra reports tickets itself, from what your Linear tool returns.' }

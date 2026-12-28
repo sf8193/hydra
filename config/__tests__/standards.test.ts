@@ -31,7 +31,10 @@ test('a file that is missing or no absolute path is refused', () => {
 
 test('a standard that applies to no tool is refused', () => {
   for (const list of ['', 'applies_to = []', 'applies_to = "reply"']) expect(errorPaths(one(`file = "/a.md"\n${list}`)), list).toEqual(['standards.tone.applies_to'])
-  expect(errorPaths(one('file = "/a.md"\napplies_to = ["reply", " "]'))).toEqual(['standards.tone.applies_to[1]'])
+})
+
+test('an entry no tool name can match (blank, a space, a "*") is refused', () => {
+  for (const entry of ['', ' ', ' reply', 'reply ', 'create draft', 'reply\\t', '*', 'mcp__x__*']) expect(errorPaths(one(`file = "/a.md"\napplies_to = ["reply", "${entry}"]`)), JSON.stringify(entry)).toEqual(['standards.tone.applies_to[1]'])
 })
 
 test('no standard applies to the tool that serves them, by either name', () => {

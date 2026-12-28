@@ -213,9 +213,11 @@ export function hasActiveDeny(state: LegibilityState, targetKey: string, now: nu
   return pending !== undefined && now - pending.at <= LEGIBILITY_RULES.passWindowMs
 }
 
-/** Lets this call's text through unchecked and counts it as passed, so the same text sent again (the tool failed) is not stopped either. */
-export function passUnchecked(state: LegibilityState, tool: GatedTool, args: Record<string, unknown>): void {
-  state.passedHashes.add(hashText(extractGatedText(tool, args)))
+/** Whether this call has a pass, which it uses up. Its text then counts as passed, so the same text sent again (the tool failed) is not stopped either. */
+export function takePass(state: LegibilityState, targetKey: string, text: string): boolean {
+  if (!state.passes.delete(targetKey)) return false
+  state.passedHashes.add(hashText(text))
+  return true
 }
 
 /** Named skip rules applied before any check or daemon call. While a hard deny is pending for the same (tool, target), short resends are NOT skipped so the rewrite is logged and clears the pending deny. */
@@ -545,6 +547,8 @@ export type LegibilityState = {
   deniedHashes: Map<string, number>
   passedHashes: Set<string>
   layer2PassedTargets: Map<string, number>
+  /** Targets whose last call was stopped before the gate's word on it was final (a standard was shown): the next call to each goes unchecked, whatever its text. */
+  passes: Set<string>
   reset: () => void
 }
 
@@ -554,11 +558,13 @@ export function createLegibilityState(): LegibilityState {
     deniedHashes: new Map(),
     passedHashes: new Set(),
     layer2PassedTargets: new Map(),
+    passes: new Set(),
     reset() {
       state.pendingDenies.clear()
       state.deniedHashes.clear()
       state.passedHashes.clear()
       state.layer2PassedTargets.clear()
+      state.passes.clear()
     },
   }
   return state

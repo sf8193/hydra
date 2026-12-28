@@ -122,12 +122,43 @@ test('a standard and the gate: one stop carries both, and the next call passes',
   expect(s.reports.map(r => r.passed)).toEqual([false, true])
 })
 
-test('a standard and the gate: the next call passes the gate wherever it goes, once', async ($, on) => {
+// Guards: a second call made before the session read the first one's stop using up the first one's pass.
+test('a standard and the gate: a call to another channel is checked as usual, and the stopped call\'s resend still passes', async ($, on) => {
   const s = wire(on, { gate: true })
-  expect(await draft($, long(URL))).toContain('[tone page]')
-  expect(await draft($, long(`${URL} Elsewhere.`), { channel_id: 'C2' })).toBeUndefined()
-  expect(await draft($, long(`${URL} Third.`), { channel_id: 'C3' })).toContain('mask bare URL')
+  expect(await draft($, long('Could you check the report?'))).toBe(page('tone'))
+  expect(await draft($, long(`${URL} Elsewhere.`), { channel_id: 'C2' })).toContain('mask bare URL')
+  expect(await draft($, long(URL))).toBeUndefined()
+  // The pass is spent: other words to the same channel are checked.
+  expect(await draft($, long(`${URL} Third.`))).toContain('mask bare URL')
   expect(s.ran).toBe(1)
+})
+
+test('two calls to a tool the gate does not check: only the first is stopped, and its resend passes', async ($, on) => {
+  const s = wire(on, { gate: true })
+  expect(await call($, MAIL, { to: 'a', body: URL })).toBe(page('tone'))
+  expect(await call($, MAIL, { to: 'b', body: URL })).toBeUndefined()
+  expect(await call($, MAIL, { to: 'a', body: `${URL} Again.` })).toBeUndefined()
+  expect(s.ran).toBe(2)
+  expect(s.reports).toEqual([])
+})
+
+// Guards: a pass the session never used hiding the next day's standard.
+test('a standard and the gate: an unused pass lets a call past the gate only, not past a standard', async ($, on) => {
+  const s = wire(on, { gate: true })
+  expect(await draft($, 'hi')).toBe(page('tone'))
+  s.id = 'new-day'
+  const stop = await draft($, long(URL))
+  expect(stop).toContain('[tone page]')
+  expect(stop).toContain('mask bare URL')
+  expect(await draft($, long(URL))).toBeUndefined()
+})
+
+test('a standard and the gate: a /clear drops an unused pass', async ($, on) => {
+  const s = wire(on, { gate: true })
+  expect(await draft($, 'hi')).toBe(page('tone'))
+  await $.session.end({ reason: 'clear' } as any)
+  s.standards = {}
+  expect(await draft($, long(URL))).toContain('mask bare URL')
 })
 
 test('a standard and the gate: a rewrite the gate would stop passes, and neither call is reported', async ($, on) => {

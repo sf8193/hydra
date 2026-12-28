@@ -103,7 +103,7 @@ test('the tools of one standard share its showing, whatever connector they are o
 test('two standards on one tool: one stop carries both, in config order', async () => {
   declare(standard('tone', TONE, 'reply'), standard('facts', FACTS, 'reply'))
   const { text } = await take()
-  expect(text).toBe(`[tone page] This call was not made. Read what follows, revise the call where it asks, and call again: your next call to this tool passes.\n\n${TONE}\n\n[facts page]\n\n${FACTS}`)
+  expect(text).toBe(`[tone page] This call was not made. Read what follows, revise the call where it asks, then make the call again: it passes.\n\n${TONE}\n\n[facts page]\n\n${FACTS}`)
   expect(await take()).toEqual(NONE)
 })
 

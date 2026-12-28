@@ -25,7 +25,7 @@ export function readStandards(doc: Table, { error, unknownKeys, table, str, strL
     const appliesTo = strList(t, APPLIES_TO, path)
     if (t[APPLIES_TO] === undefined || appliesTo?.length === 0) error(`${path}.${APPLIES_TO}`, 'must name at least one tool: the file is shown before its first use of the day')
     for (const [i, tool] of (appliesTo ?? []).entries()) {
-      if (!tool.trim()) error(`${path}.${APPLIES_TO}[${i}]`, 'must name a tool')
+      if (!/^[^\s*]+$/.test(tool)) error(`${path}.${APPLIES_TO}[${i}]`, `"${tool}" is not a tool's name: it is matched as written, so it can hold no space and no "*"`)
       else if (namesTool(STANDARDS_TOOL, tool)) error(`${path}.${APPLIES_TO}[${i}]`, `"${tool}" is the tool that serves the standards: none can apply to it`)
     }
     if (file && appliesTo) standards.push({ name, file, appliesTo })

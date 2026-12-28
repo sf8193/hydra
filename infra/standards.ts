@@ -53,6 +53,6 @@ export function takeStandards(claudeSessionId: string, tool: string): string {
   if (!unseen.length) return ''
   for (const { name } of unseen) sessions.set(name, [...(sessions.get(name) ?? []), claudeSessionId])
   atomicWriteFileSync(standardsShownPath, JSON.stringify({ day, sessions: Object.fromEntries(sessions) } satisfies Shown))
-  const said = ' This call was not made. Read what follows, revise the call where it asks, and call again: your next call to this tool passes.'
+  const said = ' This call was not made. Read what follows, revise the call where it asks, then make the call again: it passes.'
   return unseen.map(({ name, text }, i) => `[${name} page]${i === 0 ? said : ''}\n\n${text}`).join('\n\n')
 }
