@@ -11,8 +11,17 @@ export const PARENT_GONE_HOLD_MS = 5 * 60_000
 // owed): work that never ends (a hung watch, a stuck subagent) must not leave the parent hearing nothing.
 export const BACKGROUND_HOLD_MS = 20 * 60_000
 
+/**
+ * When the waits a session set since an ask ended (the `waits:ended` event), as both guards keep it: undefined while none has. The answer is asked
+ * from then on (afterWaits in app/reply-guard.ts), since what came before was said before it went on.
+ */
+export type WaitsEnded = {
+  waitEndedAt?: number      // the latest that ended, delivered or cancelled
+  wokenAt?: number          // the latest that was delivered: the turn it starts is the one that answers
+}
+
 /** A report a session owes, and what the guard has seen and said of it since. */
-export type ReportOwed = {
+export type ReportOwed = WaitsEnded & {
   sessionId: string
   owedSince: number         // the record's reportOwedSince: the ask the report answers
   activitySeenAfterDelivery: boolean
@@ -22,7 +31,6 @@ export type ReportOwed = {
   activeAt?: number         // the latest activity known to come after the ask (its own time)
   idleSince?: number        // first look that found the session idle after that activity: idle must hold to a later look
   heldSince?: number        // first look that found work it started still running: how long background work has held the turn
-  waitedAt?: number         // the last look that found it waiting (waitsSince), as PendingReply's
   holdNoticeSent?: true     // the parent was told of this hold (BACKGROUND_HOLD_MS); cleared when the hold ends
   silentSince?: number      // first silence with the turn not known to be over: starts the grace wait
   parentGoneSince?: number  // first due relay that found no live parent

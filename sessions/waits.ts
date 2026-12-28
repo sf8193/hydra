@@ -2,6 +2,7 @@
 // daemon restart, a crash, a relaunch and a handoff. app/waits.ts sets them, wakes the thread for them and cancels them; states: diagrams/wait-states.mmd.
 
 import { emit } from '../infra/event-bus.js'
+import { nowMs } from '../shared/clock.js'
 import type { Wait } from '../shared/waits.js'
 import { threadRegistry } from './registry.js'
 
@@ -10,9 +11,11 @@ export const waitsOn = (threadId: string): readonly Wait[] => threadRegistry.get
 /** Whether a thread waits for something: its session is kept past an idle limit, and boot recovery brings it back however idle. */
 export const threadWaits = (threadId: string): boolean => waitsOn(threadId).length > 0
 
-/** The thread these waits are on now (they move together), or undefined when none of them stands. */
-export const threadHolding = (waits: readonly Wait[]): string | undefined =>
-  [...threadRegistry.values()].find(t => t.waits?.some(w => waits.some(b => b.id === w.id)))?.threadId
+/** The thread these waits are on now (they move together): `last`, where they were last seen, unless they have moved. */
+export function threadHolding(waits: readonly Wait[], last: string): string {
+  const holds = (on: readonly Wait[] | undefined) => !!on?.some(w => waits.some(b => b.id === w.id))
+  return holds(waitsOn(last)) ? last : [...threadRegistry.values()].find(t => holds(t.waits))?.threadId ?? last
+}
 
 export function storeWaits(threadId: string, waits: readonly Wait[]): void {
   const thread = threadRegistry.get(threadId)
@@ -22,8 +25,12 @@ export function storeWaits(threadId: string, waits: readonly Wait[]): void {
   emit('waits:changed', { threadId })
 }
 
-export function removeWaits(threadId: string, gone: readonly Wait[]): void {
-  storeWaits(threadId, waitsOn(threadId).filter(w => !gone.some(g => g.id === w.id)))
+/** Takes ended waits off the record. `wokenAt`: when they were delivered; without it they were cancelled or dropped, now. */
+export function removeWaits(threadId: string, gone: readonly Wait[], wokenAt?: number): void {
+  const ended = waitsOn(threadId).filter(w => gone.some(g => g.id === w.id))
+  if (!ended.length) return
+  storeWaits(threadId, waitsOn(threadId).filter(w => !ended.includes(w)))
+  emit('waits:ended', { threadId, ended, at: wokenAt ?? nowMs(), woke: wokenAt !== undefined })
 }
 
 /** Ends the thread's waits (or only `waits`) undelivered. `why`: for the daemon log. */

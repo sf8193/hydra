@@ -16,10 +16,13 @@ import { keptNotice } from '../../app/thread-kept.js'
 import { _resetRecoveryDeps, _setRecoveryDeps, reviveDeps } from '../../app/recovery.js'
 import { codexStaticTools } from '../../engines/bridge-tools.js'
 import { ClaudeEngine } from '../../engines/claude-engine.js'
-import { _resetBackoff } from '../../infra/recovery-backoff.js'
+import { CodexEngine } from '../../engines/codex-engine.js'
+import { on } from '../../infra/event-bus.js'
+import { codexAdapter } from './codex-adapter.js'
+import { _resetBackoff, activeBackoff, recordFailure } from '../../infra/recovery-backoff.js'
 import { effectiveTurnOf, progressOf, turnOf } from '../../app/turn.js'
 import { operatorCancelsWait, operatorWaits, startWaitsClock, wakeDueThreads } from '../../app/waits.js'
-import { _resetReplyGuardForTesting, handleSilenceEvent, noteActivityForSession, notePendingReply } from '../../app/reply-guard.js'
+import { _resetReplyGuardForTesting, bindReplyGuard, handleSilenceEvent, noteActivityForSession, notePendingReply } from '../../app/reply-guard.js'
 import { isTypedCommand } from '../../app/typed-commands.js'
 import { withTurn } from '../../infra/home-status.js'
 import { gateway, STATE_DIR } from '../../infra/config.js'
@@ -32,7 +35,7 @@ import { _setDaemonStartedAtForTesting, paneProbe } from '../../sessions/occupan
 import { registry, threadRegistry, ThreadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { removeSpecialist, setSpecialist, withThreadLock } from '../../sessions/specialists.js'
 import { addThreadHolder } from '../../sessions/thread-holders.js'
-import { moveWaits, storeWaits, threadWaits } from '../../sessions/waits.js'
+import { dropWaits, moveWaits, storeWaits, threadWaits } from '../../sessions/waits.js'
 import { registerProtocol } from '../../sessions/protocol-registry.js'
 import { getToolsForSession, isToolAllowed } from '../../sessions/tool-surface.js'
 import { ENGINES } from '../../shared/engines/index.js'
@@ -130,6 +133,7 @@ describe('the tool', () => {
     [{ in_minutes: 5, why: 'x'.repeat(201) }, 'why is 201 characters'],
     [{ in_minutes: 5, why: 'x', note: 'x'.repeat(1001) }, 'note is 1001 characters'],
     [{ why: 'x' }, 'say when'],
+    [{ in_minutes: 1e308, why: 'x' }, 'a wait is at most 60 days ahead'],   // Infinity once in milliseconds
     [{ cancel: 'w-none' }, 'has no wait w-none'],
   ])('refuses %j, changing nothing', async (args, why) => {
     session('a')
@@ -197,13 +201,14 @@ describe('waking', () => {
     await at(NOW + 7 * MIN); expect(got('a')).toHaveLength(1)
   })
 
-  test('several due together are one message; one not yet due stays', async () => {
+  test('several due together are one message; one not yet due stays, with nothing of earlier failed starts held against it', async () => {
     session('a')
     for (const [m, why] of [[5, 'one'], [6, 'two'], [60, 'later']] as const) await ask('a', { in_minutes: m, why })
+    setSystemTime(NOW + 10 * MIN); recordFailure(`wait:${tid('a')}`, 'x')
     await at(NOW + 10 * MIN)
     expect(got('a')).toHaveLength(1)
     expect(got('a')[0]!.content).toContain('2 waits of this thread are due'); expect(got('a')[0]!.content).not.toContain('later')
-    expect(waits('a').map(w => w.why)).toEqual(['later'])
+    expect(waits('a').map(w => w.why)).toEqual(['later']); expect(activeBackoff(`wait:${tid('a')}`)).toBeUndefined()
     expect(logged().map(l => l.why)).toEqual(['one', 'two'])
   })
 
@@ -283,6 +288,30 @@ describe('waking', () => {
       expect(wrote.filter(l => l.includes('the build'))).toHaveLength(1); expect(waits('a')).toEqual([])
       expect(wrote.join('')).not.toContain('neverQueue')   // hydra's own word to the engine, not the session's
     } finally { transport.messageQueues.delete('a'); transport.delete('a') }
+  })
+
+  test('a Codex session reconnecting counts as connected but takes no wake into its queue: the wait is kept', async () => {
+    const a = session('a', { engine: 'codex' }); await ask('a', { in_minutes: 5, why: 'the build' })
+    const codex = codexAdapter(new CodexEngine()); (a.adapter as any).deliver = codex.deliver.bind(codex)
+    await at(NOW + 5 * MIN)
+    expect(waits('a')).toHaveLength(1); expect(posts[0]!.text).toContain('Codex is reconnecting. Hydra keeps trying.')
+  })
+
+  test('the moment a wait ends is said once: a delivery\'s is when it landed, and a move is no end', async () => {
+    session('a'); session('b'); const said: object[] = []
+    const off = on('waits:ended', e => { said.push({ thread: e.threadId, why: e.ended.map(w => w.why), at: e.at - NOW, woke: e.woke }) }, 'waits.test')
+    try {
+      for (const why of ['one', 'two', 'three', 'four']) await ask('a', { in_minutes: why === 'one' ? 5 : 50, why })
+      const id = (why: string) => waits('a').find(w => w.why === why)!.id
+      const held = holdThread(tid('a')); setSystemTime(NOW + 5 * MIN)
+      const waking = wakeDueThreads(); await Bun.sleep(1)
+      fakes.get('a')!.onDeliver = () => { setSystemTime(NOW + 7 * MIN) }   // the engine takes its time to answer
+      setSystemTime(NOW + 6 * MIN); held.release(); await waking
+      await ask('a', { cancel: id('two') }); operatorCancelsWait(tid('a'), id('three'))
+      moveWaits(tid('a'), tid('b')); dropWaits(tid('b'), 'test')
+    } finally { off() }
+    const end = (thread: string, why: string, m: number, woke: boolean) => ({ thread: tid(thread), why: [why], at: m * MIN, woke })
+    expect(said).toEqual([end('a', 'one', 6, true), end('a', 'two', 7, false), end('a', 'three', 7, false), end('b', 'four', 7, false)])
   })
 
   test('a thread deleted while hydra was down ends its waits; one the platform still has keeps them', async () => {
@@ -450,6 +479,9 @@ describe('waking', () => {
     const spy = spyOn(globalThis, 'setInterval').mockImplementation(((fn: () => void, ms: number) => { steps.push({ fn, ms }); return 0 }) as never)
     try { startWaitsClock() } finally { spy.mockRestore() }
     expect(steps.map(s => s.ms)).toEqual([20_000])
+    // A thread that waits for nothing any more (killed, deleted, cancelled) starts anew: its sessions' failed starts are not held against the next wait.
+    session('ks'); await ask('ks', { in_minutes: 5, why: 'x' }); recordFailure(`wait:${tid('ks')}`, 'x'); expect(activeBackoff(`wait:${tid('ks')}`)).toBeDefined()
+    await killSession(registry.get('ks')!, 'killed', { ended: 'killed' }); expect(activeBackoff(`wait:${tid('ks')}`)).toBeUndefined()
     setSystemTime(NOW + 5 * MIN); steps[0]!.fn(); await Bun.sleep(5)
     expect(got('a')).toHaveLength(1)
   })
@@ -614,6 +646,17 @@ test('a session that ends its turn having set a wait is not told on for no answe
   expect(handleSilenceEvent('a')).toBe(0)
   asked(NOW + MIN)
   expect(handleSilenceEvent('a')).toBe(1); await Bun.sleep(1)
+  _resetReplyGuardForTesting()
+})
+
+test('the guard hears of the wake: the turn that set the wait is not taken for the one it starts', async () => {
+  bindReplyGuard()
+  const a = session('a'); let endedAt = NOW + 1000
+  ;(a.adapter as any).turn = (_: unknown, since: number) => ({ live: 'idle', confirmedComplete: endedAt >= since, answer: () => endedAt >= since ? 'x' : null })
+  notePendingReply('a', { chat_id: tid('a'), message_id: 'm', user: 'op', user_id: 'U' }); await ask('a', { in_minutes: 5, why: 'x' })
+  await at(NOW + 5 * MIN); noteActivityForSession('a')
+  expect(got('a')).toHaveLength(1); expect(handleSilenceEvent('a')).toBe(0)
+  endedAt = NOW + 6 * MIN; setSystemTime(endedAt); expect(handleSilenceEvent('a')).toBe(1); await Bun.sleep(1)
   _resetReplyGuardForTesting()
 })
 

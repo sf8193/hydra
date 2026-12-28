@@ -86,6 +86,7 @@ export function register(on: On) {
     $.ui.status(undefined)
     legibility.reset()
     unanswered.clear()
+    waitsSince.clear()
     ambiguous = false
     stopRan = false
     return next(e)

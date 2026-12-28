@@ -63,7 +63,7 @@ export function readWaitCall(a: { in_minutes?: number; at?: string; why?: string
   if (when !== undefined && !(ISO_WITH_ZONE.test(when) && !Number.isNaN(Date.parse(when)))) return { refused: `at "${when}" is not a date and time with its zone, such as 2027-01-15T17:00:00-08:00.` }
   if (when !== undefined && !isCalendarDay(when)) return { refused: `at "${when}": there is no such date.` }
   const at = when !== undefined ? Date.parse(when) : now + a.in_minutes! * 60_000
-  if (!Number.isFinite(at) || at - now < MIN_WAIT_MS) return { refused: 'a wait is at least 1 minute ahead.' }
+  if (at - now < MIN_WAIT_MS) return { refused: 'a wait is at least 1 minute ahead.' }
   if (at - now > MAX_WAIT_MS) return { refused: `a wait is at most ${MAX_WAIT_MS / 86_400_000} days ahead.` }
   if (!why) return { refused: 'why is required: one line for the operator on what you are waiting for.' }
   if (lengthOf(why) > WAIT_WHY_MAX) return { refused: `why is ${lengthOf(why)} characters (at most ${WAIT_WHY_MAX}); put the detail in note.` }

@@ -7,7 +7,7 @@
  * engine event plumbing and reconnects transiently lost daemon connections.
  */
 
-import type { ReconciledTurn } from '../engines/codex-engine.js'
+import type { ReconciledTurn } from '../engines/codex-turns.js'
 import { codexEngine } from '../sessions/engine-instances.js'
 import { codexReconnecting as reconnecting } from '../engines/codex-reconnecting.js'
 import { markDead, markRevived, registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'

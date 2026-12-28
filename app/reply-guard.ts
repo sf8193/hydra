@@ -57,8 +57,9 @@ import { BOT_TAGGED, boundReport } from '../shared/constants.js'
 import { REACTION_META } from './reactions.js'
 import { isSessionWorking } from '../sessions/session-activity.js'
 import { nowMs } from '../shared/clock.js'
+import type { Wait } from '../shared/waits.js'
 import { noteWordsSent } from './words-sent.js'
-import { BACKGROUND_HOLD_MS, decideReport, ESCALATION_GRACE_MS, type Relay, type ReportOwed } from './report-step.js'
+import { BACKGROUND_HOLD_MS, decideReport, ESCALATION_GRACE_MS, type Relay, type ReportOwed, type WaitsEnded } from './report-step.js'
 
 export type ReplyGuardDeps = {
   registryGet: (sessionId: string) => SessionInfo | undefined
@@ -118,7 +119,7 @@ let deps: ReplyGuardDeps = defaultDeps
 export function _setDeps(custom: ReplyGuardDeps): void { deps = custom }
 export function _resetDeps(): void { deps = defaultDeps }
 
-type PendingReply = {
+type PendingReply = WaitsEnded & {
   sessionId: string
   chatId: string
   messageId: string
@@ -127,7 +128,6 @@ type PendingReply = {
   deliveredAt: number
   activitySeenAfterDelivery: boolean
   heldSince?: number // the first look that found the session waiting (waitsSince): the hold lasts BACKGROUND_HOLD_MS from it, whatever it sets next
-  waitedAt?: number // the last look that found the session waiting (waitsSince): a turn that ended before it is not this message's last word
   operatorMessageId?: string // the operator's message still unanswered in this chat, which a later message from someone else leaves open
   fromOperator: boolean // the operator wrote it (the router marks meta.operator): only then does the session owe the operator an answer (owesReply)
 }
@@ -285,7 +285,6 @@ export function handleSilenceEvent(tmuxName: string, now: number = nowMs(), only
     const waits = !!info && !!deps.waitsSince?.(info, p.deliveredAt)
     if (waits) p.heldSince ??= now
     if (waits && !blocked && now - p.heldSince! < BACKGROUND_HOLD_MS) {
-      p.waitedAt = now
       silenceFirstSeenAt.delete(key)
       continue
     }
@@ -303,11 +302,9 @@ export function handleSilenceEvent(tmuxName: string, now: number = nowMs(), only
     // one signal that never needed it).
     // 'main' has no record: grace, and no relay (the codex flag is only ever
     // written for registry records).
-    const outcome = info ? deps.turnOutcome(info, p.deliveredAt) : undefined
+    const { outcome, over } = info ? afterWaits(info, p.deliveredAt, p) : { outcome: undefined, over: false }
     // Early call (turn just ended, pane not yet silent): act only on a
     // confirmed turn; don't start the grace clock for an unconfirmed one.
-    // Once a wait is over, the turn that set it is no longer the last: the one it starts may not have begun yet.
-    const over = info && !waits && p.waitedAt !== undefined ? deps.turnOutcome(info, p.waitedAt).confirmedComplete : outcome?.confirmedComplete
     const certain = over || !!blocked
     if (onlyConfirmed && !certain) continue
     if (!certain) {
@@ -492,6 +489,35 @@ const reports = new Map<string, ReportOwed>()
 // a message just taken in is not read as the turn's end.
 const IDLE_CONFIRM_MS = 15_000
 
+// tmux tells activity to the second, and the poller rounds it up: `activeAt` can be this much later than the activity was.
+const ACTIVITY_ROUNDING_MS = 1000
+
+/**
+ * The turn that answers an ask from `since`, and whether it is over, once waits set since have ended. What was said before a wake is not the answer to
+ * what the session went on to do, so the turn is read from the wake. A cancelled wait starts no turn: the earlier answer stands, but the turn is known to
+ * be over only by one that ends after the cancel. An engine whose `confirmedComplete` does not look at the time (Codex) must have an answer from then too.
+ */
+function afterWaits(info: SessionInfo, since: number, e: WaitsEnded): { outcome: ReturnType<ReplyGuardDeps['turnOutcome']>; over: boolean } {
+  const outcome = deps.turnOutcome(info, e.wokenAt ?? since)
+  if (e.waitEndedAt === undefined) return { outcome, over: outcome.confirmedComplete }
+  const after = e.waitEndedAt === e.wokenAt ? outcome : deps.turnOutcome(info, e.waitEndedAt)
+  return { outcome, over: after.confirmedComplete && !!after.answer()?.trim() }
+}
+
+/** Waits of a thread ended: what its session still owes, asked before they were set, is looked for from then, and every silence is counted anew. */
+export function noteWaitsEnded({ threadId, ended, at, woke }: { threadId: string; ended: readonly Pick<Wait, 'setAt'>[]; at: number; woke: boolean }): void {
+  const setAt = Math.max(...ended.map(w => w.setAt))
+  const note = (e: WaitsEnded & { sessionId: string }, since: number): boolean => {
+    const info = deps.registryGet(e.sessionId)
+    if (!info || info.sessionType === 'thread_guest' || info.threadId !== threadId || setAt < since) return false
+    e.waitEndedAt = at
+    if (woke) e.wokenAt = at
+    return true
+  }
+  for (const [key, p] of pending) if (note(p, p.deliveredAt)) silenceFirstSeenAt.delete(key)
+  for (const r of reports.values()) if (note(r, r.owedSince)) { delete r.idleSince; delete r.silentSince }
+}
+
 /**
  * Whether a session may owe a report: not a restricted or write-confined one. Neither can send its own send_to_thread to a
  * parent (restricted sends go through sends-to.ts; a confined session has none), so a debt would relay every turn's text
@@ -561,33 +587,31 @@ function handleReportSilence(r: ReportOwed, now: number, onlyConfirmed: boolean)
   // A spawn cannot: its record's policy, set before the guards arm, is the one its bridge declares.
   if (!mayOweReport(info)) { clearReportOwed(info); return 0 }
   if (!r.activitySeenAfterDelivery && now - r.owedSince < ACTIVITY_BACKSTOP_MS) return 0
-  const outcome = deps.turnOutcome(info, r.owedSince)
+  const { outcome, over } = afterWaits(info, r.owedSince, r)
   const waitingOn = deps.blockedReason?.(info.tmuxName) ?? null
   const text = waitingOn ? null : outcome.answer()?.trim() ? outcome.answer() : null
   const parent = deps.parentOf?.(info)
   const live = parent && deps.occupancy(parent) !== 'dead' ? parent : undefined
   // Idle ends the turn (Claude ends one with no text this way) only after activity known to follow the ask, and only if it holds.
   const waits = !!deps.waitsSince?.(info, r.owedSince)
-  if (waits) r.waitedAt = now
   const idleNow = !waits && r.idleTrusted && r.activeAt !== undefined && outcome.live === 'idle'
   if (!idleNow) delete r.idleSince
   else r.idleSince ??= now
   // Woken for a wait, it may still read idle from the turn that set it, so only idle after activity since then ends the turn this soon. A wait
   // cancelled starts no turn: its idle ends the turn once it has held for the grace.
-  const idleHeld = idleNow && (r.waitedAt === undefined ? now - r.idleSince! >= IDLE_CONFIRM_MS
-    : r.activeAt! > r.waitedAt ? now - Math.max(r.idleSince!, r.activeAt!) >= IDLE_CONFIRM_MS
+  const idleHeld = idleNow && (r.waitEndedAt === undefined ? now - r.idleSince! >= IDLE_CONFIRM_MS
+    : r.activeAt! - ACTIVITY_ROUNDING_MS >= r.waitEndedAt ? now - Math.max(r.idleSince!, r.activeAt!) >= IDLE_CONFIRM_MS
     : now - r.idleSince! >= ESCALATION_GRACE_MS)
   // A wait it set since the ask is work still to come, as a background task is.
   const background = !!outcome.backgroundWork || waits
   // The hold's clock: from the first look that found background work; it and its notice end when the work does (or a new turn starts).
   // Once it has set a wait since the ask, the hold is one: the next wait does not start it again. So BACKGROUND_HOLD_MS then covers the whole ask,
   // background work it starts after the wait included: the parent hears once, 20 minutes from the first look, not once per wait or task.
-  if (!background && r.waitedAt === undefined) { delete r.heldSince; delete r.holdNoticeSent }
+  if (!background && r.waitEndedAt === undefined) { delete r.heldSince; delete r.holdNoticeSent }
   else if (background) r.heldSince ??= now
   // Hung: not working by isSessionWorking (a busy Claude holds until its pane has been still past its engine's limit), and not at
   // its prompt, on a dialog or waiting on its own work. Idle that cannot end the turn (a carried debt) is not a hang either.
   const hung = !background && outcome.live !== 'idle' && outcome.live !== 'blocked' && !waitingOn && !(deps.isWorking?.(info) ?? false)
-  const over = r.waitedAt !== undefined && !waits ? deps.turnOutcome(info, r.waitedAt).confirmedComplete : outcome.confirmedComplete
   const activityAt = outcome.activityAt
   const stillMs = activityAt == null ? null : Math.max(0, now - activityAt * 1000)
   const step = decideReport(r, { over: over || idleHeld, text, waitingOn, background, hung, stillMs }, live, now, onlyConfirmed)
@@ -672,10 +696,11 @@ function threadLine(worker: SessionInfo, line: string): void {
   void deps.safeSend(thread, line, { subtext: true }).catch(err => process.stderr.write(`daemon: report guard: line in ${worker.tmuxName}'s thread failed: ${err}\n`))
 }
 
-// Clean up pending state for a session when it dies.
+// Waits that end, and clean up pending state for a session when it dies.
 // Without this, entries for crashed sessions accumulate until the
 // next silence event fires for that session — which may never happen.
-export function bindReplyGuardCleanup(): void {
+export function bindReplyGuard(): void {
+  on('waits:ended', noteWaitsEnded, 'reply-guard:waits-ended')
   on('session:death', ({ sessionId }: { sessionId: string }) => {
     for (const [key, p] of pending) {
       if (p.sessionId === sessionId) {
@@ -743,7 +768,7 @@ export function pollActivityOnce(nowSec: number, pollDeps: PollActivityDeps = de
     const secSinceActivity = nowSec - lastActivitySec
     if (secSinceActivity < MIN_IDLE_BEFORE_SILENCE_S) {
       // Rounded up to the second: activity in the second the ask arrived counts as after it.
-      noteActivityForSession(tmuxName, nowMs(), (lastActivitySec + 1) * 1000)
+      noteActivityForSession(tmuxName, nowMs(), lastActivitySec * 1000 + ACTIVITY_ROUNDING_MS)
       // Claude's own status says the turn is over: relay now instead of waiting for pane silence.
       // Only an engine that reportsTurnEnd: Codex's confirmedComplete is a flag that can be stale between turns
       // (PINNED R15 in observability.test.ts), so it must not act while the pane is active.

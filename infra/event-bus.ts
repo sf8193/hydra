@@ -12,6 +12,7 @@
 import type { Resume } from '../shared/resume.js'
 import type { FeedState } from '../shared/feed.js'
 import type { Hold, HoldEvent } from '../shared/holds.js'
+import type { Wait } from '../shared/waits.js'
 import type { SessionConversation, SessionInfo } from '../sessions/registry.js'
 
 export interface EventMap {
@@ -37,6 +38,8 @@ export interface EventMap {
   'session:woken': { sessionId: string; wokenAt: number }
   // A thread's waits were set, cancelled, delivered, dropped or moved (sessions/waits.ts).
   'waits:changed': { threadId: string }
+  // Waits ended, at `at`. `woke`: they were delivered, so a turn starts from then; false, they were cancelled or dropped, and none does (sessions/waits.ts).
+  'waits:ended': { threadId: string; ended: readonly Wait[]; at: number; woke: boolean }
   // A thread was deleted (by `destroy`, or in the chat app with no session left in it), whether or not a session was ever in it: what hangs on the thread (bindings, open decisions, held notices) lets go. `parentChannelId` is known to `destroy`, and to a deletion in the chat app whose thread record or session names its parent.
   'thread:destroyed': { threadId: string; parentChannelId?: string; droppedHolds?: Hold[]; lastSession?: string }
   // A session took ownership of its thread (a restricted session's bridge can register before this: its start is verified first).

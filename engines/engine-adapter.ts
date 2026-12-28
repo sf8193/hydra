@@ -93,7 +93,7 @@ export type Notification = Record<string, unknown> & {
   handoff?: boolean      // a protocol handoff: Codex queues it for the next turn
   lowPriority?: boolean  // may wait for a carrier: Codex buffers it for piggyback unless deadAt
   optional?: boolean     // droppable: Codex rejects it
-  neverQueue?: boolean   // its sender keeps it and sends it again: Claude refuses it rather than leave a copy in the bridge's queue
+  neverQueue?: boolean   // its sender keeps it and sends it again: an engine that cannot hand it over now refuses it (retryable) and keeps no copy in a queue
   // For the message tally (sessions/message-tally.ts), never sent on: the session that sent the message, and a second handing-over of one already counted.
   sender?: string        // that session's id
   again?: boolean

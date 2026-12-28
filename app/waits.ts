@@ -7,6 +7,7 @@
 import { randomBytes } from 'crypto'
 import { checkIdempotency, registerIdempotency } from '../infra/idempotency.js'
 import { gateway } from '../infra/config.js'
+import { on } from '../infra/event-bus.js'
 import { activeBackoff, clearBackoff, recordFailure } from '../infra/recovery-backoff.js'
 import { safeSend } from '../infra/util.js'
 import { recordDeliveredWaits } from '../infra/wait-log.js'
@@ -19,7 +20,7 @@ import { DELIVER_MAX_MESSAGE_BYTES } from '../shared/constants.js'
 import { nowMs } from '../shared/clock.js'
 import type { ToolArgsMap } from '../shared/tool-args.js'
 import { readWaitCall, waitCancelledForOperator, waitsForOperator, waitSetText, waitStuckForOperator, waitsText, waitsUncertainForOperator, wakeText, WAIT_SOURCE, type Wait, type WAIT_TOOL } from '../shared/waits.js'
-import { dropWaits, removeWaits, storeWaits, threadHolding, waitsOn } from '../sessions/waits.js'
+import { dropWaits, removeWaits, storeWaits, threadHolding, threadWaits, waitsOn } from '../sessions/waits.js'
 import { deliverToTarget, type DeliverOutcome } from './targets.js'
 
 /** How long a delivered wait's key is kept: past any retry of a delivery that landed while the record still held the wait (a crash between the two). */
@@ -38,8 +39,9 @@ export function waitTool(callerSessionId: string | undefined, args: ToolArgsMap[
   if (call.kind === 'list') return waitsText(held, now)
   if (call.kind === 'cancel') {
     const id = call.id.toLowerCase()
-    if (!held.some(w => w.id === id)) throw new Error(`nothing was changed: this thread has no wait ${call.id}.\n${waitsText(held, now)}`)
-    storeWaits(info.threadId, held.filter(w => w.id !== id))
+    const wait = held.find(w => w.id === id)
+    if (!wait) throw new Error(`nothing was changed: this thread has no wait ${call.id}.\n${waitsText(held, now)}`)
+    removeWaits(info.threadId, [wait])
     return `Wait ${id} cancelled.`
   }
   const wait: Wait = { id: `w-${randomBytes(4).toString('hex')}`, at: call.at, why: call.why, ...(call.note ? { note: call.note } : {}), setAt: now, setBy: info.tmuxName }
@@ -75,6 +77,9 @@ function fitting(due: readonly Wait[], now: number): Wait[] {
 
 /** When each thread's session was last found starting: one dead a step or two later never connected. */
 const starting = new Map<string, number>()
+const backoffOf = (threadId: string): string => `wait:${threadId}`
+/** Its sessions' failed starts are history: one was woken, or the thread waits for nothing any more. */
+function forgetStarts(threadId: string): void { starting.delete(threadId); clearBackoff(backoffOf(threadId)) }
 
 /** Says once in the thread that these waits are due and cannot be delivered. */
 function tellStuck(threadId: string, batch: readonly Wait[], reason: string, now: number): void {
@@ -118,7 +123,7 @@ async function wake(fromThreadId: string): Promise<void> {
 
   const batch = fitting(due, now)
   // A session started for this that ended before it connected: told once, and each next start waits longer (a revive counts it as a success).
-  const backoffKey = `wait:${threadId}`
+  const backoffKey = backoffOf(threadId)
   if (!info || occupancy(info) === 'dead') {
     const seen = starting.get(threadId)
     starting.delete(threadId)
@@ -132,13 +137,15 @@ async function wake(fromThreadId: string): Promise<void> {
   // One cancelled, or its session killed, while the delivery was on its way (a revive takes a while): nobody is started and nothing lands for a wait
   // that is gone. The rest of the message goes at the next step. Asked wherever the waits are by then: a specialist whose thread was deleted is filled in
   // a new one, and they move there with it.
-  const standing = () => { const there = waitsOn(threadHolding(batch) ?? threadId); return batch.filter(b => there.some(w => w.id === b.id)) }
-  const wanted = () => standing().length === batch.length
+  const standing = () => { const there = waitsOn(threadHolding(batch, threadId)); return batch.filter(b => there.some(w => w.id === b.id)) }
+  // Its last call is just before the message lands: the moment these waits end and the turn they start may begin.
+  let landingAt = now
+  const wanted = () => { landingAt = nowMs(); return standing().length === batch.length }
   if (!wanted()) return
   const r = await deliverToTarget({ to: `thread:${threadId}`, revive: true }, wakeText(batch, now), {
     initiator: 'wait', source: WAIT_SOURCE, idempotencyKey: keyOf(batch[0]!), idempotencyTtlMs: KEY_TTL_MS, wanted, whenConnected: true,
   })
-  threadId = threadHolding(batch) ?? threadId
+  threadId = threadHolding(batch, threadId)
   if (!r.ok) {
     // Before a cancelled one ends the step: the others were in the same message, so they may have landed too.
     if (r.uncertain) {
@@ -157,11 +164,10 @@ async function wake(fromThreadId: string): Promise<void> {
     if (r.exit === 3 && gateway.isThreadId(threadId) && !(await gateway.threadExists(threadId))) return dropWaits(threadId, 'the thread was deleted')
     return tellStuck(threadId, batch, whyStuck(there, r), now)
   }
-  starting.delete(threadId)
-  clearBackoff(backoffKey)
+  for (const id of new Set([fromThreadId, threadId])) forgetStarts(id)
   // Every wait in the message has landed, so each gets its key before the record forgets it.
   for (const w of batch) registerIdempotency(keyOf(w), r.sessionId, KEY_TTL_MS, 'completed')
-  removeWaits(threadId, batch)
+  removeWaits(threadId, batch, landingAt)
   const deliveredAt = nowMs()
   recordDeliveredWaits(batch.map(w => ({
     id: w.id, thread_id: threadId, session: r.sessionName, session_id: r.sessionId, set_by: w.setBy, why: w.why,
@@ -182,6 +188,7 @@ export async function wakeDueThreads(): Promise<void> {
 
 /** Starts the clock. Called once boot recovery is over, so a due wait does not race it for the same session. */
 export function startWaitsClock(): void {
+  on('waits:changed', ({ threadId }) => { if (!threadWaits(threadId)) forgetStarts(threadId) }, 'waits: a thread with none has no starts to remember')
   void wakeDueThreads()
   setInterval(() => void wakeDueThreads(), CLOCK_MS)
 }
