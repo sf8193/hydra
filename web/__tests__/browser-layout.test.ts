@@ -67,27 +67,37 @@ const GEOMETRY_CHECK = `(() => {
 
 const SETTINGS_CHECK = `((isPhone, expectIcon) => {
   const issues = []
-  const row = document.querySelector('.settings .name-row')
-  if (!row) return ['missing .settings .name-row']
-  const img = row.querySelector('img')
-  const input = row.querySelector('input')
-  const save = row.querySelector('button')
-  if (expectIcon && !img) issues.push('missing .settings .app-icon')
-  if (!input || !save) return [...issues, 'missing input/save in .settings .name-row']
+  const iconRow = document.querySelector('.settings .icon-row')
+  const nameRow = document.querySelector('.settings .name-row')
+  if (!iconRow) issues.push('missing .settings .icon-row')
+  if (!nameRow) return [...issues, 'missing .settings .name-row']
   const midY = el => { const r = el.getBoundingClientRect(); return r.top + r.height / 2 }
-  const ys = [midY(input), midY(save)]
-  if (img) {
-    if (getComputedStyle(img).borderRadius === '0px') issues.push('icon border-radius is 0px')
-    ys.push(midY(img))
+  if (iconRow) {
+    const img = iconRow.querySelector('img.app-icon')
+    const pick = [...iconRow.querySelectorAll('button.btn')].find(b => b.textContent === 'Choose icon')
+    if (expectIcon && !img) issues.push('missing .settings .app-icon')
+    if (!pick) issues.push('missing Choose icon in .settings .icon-row')
+    if (img) {
+      if (!(img.complete && img.naturalWidth > 0)) issues.push('icon image did not load')
+      if (getComputedStyle(img).borderRadius === '0px') issues.push('icon border-radius is 0px')
+      if (pick && Math.abs(midY(img) - midY(pick)) > 6) issues.push('icon-row misaligned')
+    }
   }
-  if (Math.max(...ys) - Math.min(...ys) > 6) {
-    issues.push(\`name-row misaligned: ys=\${ys.map(y => y.toFixed(1)).join(',')}\`)
+  const input = nameRow.querySelector('input')
+  const save = nameRow.querySelector('button')
+  if (!input || !save) return [...issues, 'missing input/save in .settings .name-row']
+  if (Math.abs(midY(input) - midY(save)) > 6) issues.push('name-row misaligned')
+  const look = document.querySelector('.settings select[aria-label=Look]')
+  if (!look) {
+    issues.push('missing .settings select[aria-label=Look]')
+  } else if (Math.abs(save.getBoundingClientRect().right - look.getBoundingClientRect().right) > 1) {
+    issues.push('name-row Save right edge does not match Look select')
   }
   if (isPhone) {
-    for (const btn of document.querySelectorAll('.settings .btn')) {
+    for (const btn of document.querySelectorAll('.settings .btn, .settings .icon-btn')) {
       const r = btn.getBoundingClientRect()
       if (r.width > 0 && r.height > 0 && r.height < 44) {
-        issues.push(\`phone .settings .btn too short (\${r.height.toFixed(1)}px): \${btn.textContent?.trim()}\`)
+        issues.push(\`phone .settings target too short (\${r.height.toFixed(1)}px): \${btn.textContent?.trim() || btn.className}\`)
       }
     }
   }
@@ -109,6 +119,7 @@ describeBrowser('layout geometry invariants across all screens', (h) => {
         await frames(3)
         for (const issue of await js(GEOMETRY_CHECK) as string[]) failures.push(`${screen.name} (${vp.name}): ${issue}`)
         if (screen.name === 'settings') {
+          await until(`document.querySelector('.settings img.app-icon')?.complete`)
           for (const issue of await js(`${SETTINGS_CHECK}(${vp.mobile}, true)`) as string[]) failures.push(`settings (${vp.name}): ${issue}`)
         }
         if (screen.name === 'turn' && vp.mobile) {

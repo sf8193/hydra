@@ -654,6 +654,19 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await cdp('Page.navigate', { url: 'about:blank' })
     await cdp('Page.navigate', { url: `${h.fake.url}/#/settings` })
     await until(`!!document.querySelector('input[type=file]')`)
+    // Clicking either Choose icon or the preview icon delegates to the hidden file input, and mousedown on the aria-hidden preview is cancelled.
+    expect(await js(`(() => {
+      const input = document.querySelector('input[type=file]')
+      let clicks = 0
+      input.click = () => { clicks++ }
+      try {
+        [...document.querySelectorAll('.icon-row button')].find(b => b.textContent === 'Choose icon').click()
+        const iconBtn = document.querySelector('.icon-row .icon-btn')
+        const focusAllowed = iconBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+        iconBtn.click()
+        return [clicks, focusAllowed]
+      } finally { delete input.click }
+    })()`)).toEqual([2, false])
     await js(`(async () => { const c = Object.assign(document.createElement('canvas'), { width: 300, height: 200 }); const g = c.getContext('2d'); g.fillStyle = '#f00'; g.fillRect(0, 0, 100, 200); g.fillStyle = '#0f0'; g.fillRect(100, 0, 100, 200); g.fillStyle = '#00f'; g.fillRect(200, 0, 100, 200)
       const blob = await new Promise(done => c.toBlob(done)), data = new DataTransfer(), input = document.querySelector('input[type=file]')
       data.items.add(new File([blob], 'wide.png', { type: 'image/png' })); input.files = data.files; input.dispatchEvent(new Event('change', { bubbles: true })) })()`)
