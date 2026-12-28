@@ -26,7 +26,7 @@ export function quietRequest(body: unknown, now = nowMs()): QuietRequest | undef
 /** What waits on the operator in a chat is taken as answered, and no session is sent anything. */
 function done(thread: string): void {
   const sessions = [...registry.values()].filter(s => (routeThreadId(s) ?? s.threadId) === thread)
-  for (const s of sessions) markOperatorWrote(s, nowMs())
+  for (const s of sessions) markOperatorWrote(s, nowMs(), undefined, true)
   if (sessions.length) registry.persist()
   answeredLater(thread)
 }
