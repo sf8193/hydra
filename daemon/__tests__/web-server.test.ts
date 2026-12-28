@@ -5,7 +5,7 @@ import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { executeTool } from '../../app/bridge-dispatch.js'
 import { replyAuthor } from '../../app/party.js'
-import { chatOf, pageChatBefore, sliceChat } from '../../app/web-chat.js'
+import { chatOf, pageChatBefore, sliceChat, stepsOf } from '../../app/web-chat.js'
 import type { SessionChat } from '../../engines/engine-adapter.js'
 import { runHomeSpawnAction, runHomeStatusAction } from '../../app/home-actions.js'
 import * as lifecycle from '../../app/session-lifecycle.js'
@@ -27,7 +27,7 @@ import { projectsRoot } from '../../infra/usage.js'
 import { emit, on } from '../../infra/event-bus.js'
 import { answeredChange } from '../../shared/progress-log.js'
 import * as access from '../../sessions/access.js'
-import { registry, threadRegistry } from '../../sessions/registry.js'
+import { registry, ThreadRegistry, threadRegistry } from '../../sessions/registry.js'
 import { hosts } from '../../infra/host/pool.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
 import type { ChatMessage } from '../../shared/chat-entry.js'
@@ -168,6 +168,36 @@ test('a thread\'s chat reads every conversation of its sessions and main, and op
     operators.mockRestore()
     threadRegistry.delete(thread)
   }
+})
+
+// Guards: a moved chat showing none of its history, a made-up first message stamped at the move, or its old ids lost on a restart.
+test('a thread with former ids reads them on the page, with no task, and keeps them across a restart', () => {
+  const thread = 'web-00000000-0000-4000-8000-00000000000a', id = 'web-chat-moved-spec'
+  const origin = { kind: 'channel', server: 'plugin:discord:discord' }
+  const stamp = new Date(at(1)).toISOString()
+  const lines = [{ type: 'user', uuid: 'u1', origin, message: { content: `<channel source="plugin:discord:discord" chat_id="1560" message_id="1" user="sam" user_id="sam" operator="true" ts="${stamp}">\nasked on discord\n</channel>` } }]
+  const dir = join(projectsRoot(), 'web-chat-spec')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, `${id}.jsonl`), lines.map(l => JSON.stringify(l) + '\n').join(''))
+  try {
+    threadRegistry.recordSpawn(thread, { topic: 'moved', respawnCount: 0, sessionId: 'moved-1', tmuxName: 'moved', originType: 'spawn', engine: 'claude', label: undefined, initiator: 'sam', claudeSessionId: id })
+    expect(taskOf(thread)).toBeDefined()
+    threadRegistry.get(thread)!.formerThreadIds = ['1560']
+    expect(taskOf(thread)).toBeUndefined()
+    expect(liveDeps.chat(thread, new Map()).messages.map(m => m.text)).toEqual(['asked on discord'])
+    threadRegistry.persist()
+    const restarted = new ThreadRegistry()
+    restarted.boot(registry)
+    expect(restarted.get(thread)!.formerThreadIds).toEqual(['1560'])
+  } finally {
+    threadRegistry.delete(thread)
+  }
+})
+
+test('the steps a session said are read under a thread\'s former ids too', () => {
+  const asked: unknown[] = []
+  stepsOf(thread, [record('a')], () => ({ chat: (_r: unknown, _c: string, aliases?: readonly string[]) => { asked.push(aliases); return null } }), undefined, ['1560'])
+  expect(asked).toEqual([['1560']])
 })
 
 test('main answers in more than one chat, and each chat shows only its own', () => {

@@ -148,7 +148,7 @@ export function sliceChat(full: ChatResponse, query: URLSearchParams): ChatRespo
  * an empty chat. `closingStatus`: given when `[threads] latest_status` is on; it says whose closing words are the chat's status, and a log's
  * own status (words after a reply) gives way to it.
  */
-export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat' | 'closingTurn' | 'turnEndedAt' | 'stopError' | 'otherModel'>, task?: ChatMessage, pending = new Map<string, ChatMessage>(), closingStatus?: (read: () => ClosingTurn | null | undefined, record: ChatRecord) => ClosingTurn | null): ChatResponse {
+export function chatOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat' | 'closingTurn' | 'turnEndedAt' | 'stopError' | 'otherModel'>, task?: ChatMessage, pending = new Map<string, ChatMessage>(), closingStatus?: (read: () => ClosingTurn | null | undefined, record: ChatRecord) => ClosingTurn | null, aliases?: readonly string[]): ChatResponse {
   const chats: SessionChat[] = []
   let stopped: SessionChat['stopped']
   let otherModel: ChatResponse['otherModel']
@@ -165,7 +165,7 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
   for (const r of records) {
     if (toRead.has(r)) {
       const engine = engineOf(r.engine)
-      const chat = engine.chat?.(r, thread)
+      const chat = engine.chat?.(r, thread, aliases)
       if (chat) chats.push(closingStatus ? { ...chat, messages: chat.messages.filter(m => !m.latest) } : chat)
       // A session still running with no log yet has said nothing.
       else if (!r.visitor && (!engine.chat || r.endedAt != null || r.past)) notice(`unread-${r.sessionId}-${conversationOf(r)}`, r.startedAt, engine.chat ? `${r.past ? 'part of ' : ''}the history of ${r.tmuxName} is gone` : `the history of ${r.tmuxName} can't be shown: hydra can't read ${r.engine} chats`)
@@ -210,8 +210,8 @@ export function chatOf(thread: string, records: readonly ChatRecord[], engineOf:
  * What the chat's own sessions said they were on, one after another. A fork or a resumed session repeats earlier lines, which come out once.
  * `now`: what the running one is on, as hydra holds it. Not every way of saying it is in a log, and one just handed a chat has said nothing.
  */
-export function stepsOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat'>, now?: SaidProgress): PanelResponse['steps'] {
-  const said = oncePerConversation(records.filter(r => !r.visitor)).flatMap(r => engineOf(r.engine).chat?.(r, thread)?.said ?? [])
+export function stepsOf(thread: string, records: readonly ChatRecord[], engineOf: (engine: ChatRecord['engine']) => Pick<EngineAdapter, 'chat'>, now?: SaidProgress, aliases?: readonly string[]): PanelResponse['steps'] {
+  const said = oncePerConversation(records.filter(r => !r.visitor)).flatMap(r => engineOf(r.engine).chat?.(r, thread, aliases)?.said ?? [])
   const steps: PanelResponse['steps'] = []
   for (const { doing, at } of (now ? [...said, now] : said).sort((a, b) => a.at - b.at)) if (doing !== steps.at(-1)?.text) steps.push({ text: doing, at })
   const last = steps.at(-1)

@@ -342,7 +342,7 @@ export interface EngineAdapter {
   /** ms the log rounds `ClosingTurn.at` down to; unset: exact. */
   readonly closingTimePrecisionMs?: number
   /** What a session said and was told in the chat `chatId`, from wherever this engine keeps it; null when it is gone. Absent when hydra cannot read this engine's chats. */
-  chat?(record: LogRecord, chatId: string): SessionChat | null
+  chat?(record: LogRecord, chatId: string, aliases?: readonly string[]): SessionChat | null
   /** The log a running session is writing now, on this computer: watched and sized so an open page hears that it grew. Undefined when there is none. */
   logPath?(record: Parameters<NonNullable<EngineAdapter['chat']>>[0]): string | undefined
   /** The record's field that names a conversation, for an engine whose is not `claudeSessionId`. */

@@ -7,6 +7,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { CLAUDE_CONFIG } from '../../infra/config.js'
 import { claudeTrustKeys, preApproveClaudeTrust } from '../../app/lifecycle/channel.js'
+import { prepareSpawnWorkspace } from '../../app/lifecycle/spawn-stages.js'
 
 process.stderr.write = (() => true) as any
 
@@ -29,6 +30,15 @@ const trusted = (): string[] => Object.entries(JSON.parse(readFileSync(configFil
 
 // Linux (CI) volumes are case-sensitive: there, a path in another case is another folder, and this case cannot arise.
 const caseInsensitive = (() => { const d = mkdtempSync(join(tmpdir(), 'case-probe-')); try { return existsSync(d.toUpperCase()) } finally { rmSync(d, { recursive: true, force: true }) } })()
+
+// Guards: a conversation resumed under another config dir held at Claude's trust dialog.
+test('a resume trusts the folder it launches in', async () => {
+  const was = process.env.SPAWN_CWD
+  process.env.SPAWN_CWD = root
+  try { await prepareSpawnWorkspace({ threadId: 't', tmuxName: 'r', sessionName: 'r', continuing: true, initialLaunchCwd: root, opts: undefined }) }
+  finally { if (was === undefined) delete process.env.SPAWN_CWD; else process.env.SPAWN_CWD = was }
+  expect(trusted()).toContain(root)
+})
 
 describe('the keys a folder is trusted under', () => {
   test.skipIf(!caseInsensitive)('a workdir spelled in another case than the disk gets a key in the on-disk case (on this volume)', () => {

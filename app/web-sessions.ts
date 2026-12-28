@@ -172,7 +172,8 @@ export const taskId = (sessionId: string): string => `task-${sessionId}`
 export function taskOf(thread: string): ChatMessage | undefined {
   const meta = threadRegistry.get(thread)
   const first = meta?.sessionHistory[0]
-  if (!first?.initiator || first.kickoffHash !== undefined || (first.originType !== 'spawn' && first.originType !== 'fork')) return undefined
+  // A moved chat's first prompt is in its transcript already, stamped then and not at the move.
+  if (meta?.formerThreadIds?.length || !first?.initiator || first.kickoffHash !== undefined || (first.originType !== 'spawn' && first.originType !== 'fork')) return undefined
   const from: ChatMessage['from'] = operatorIds().includes(first.initiator) ? { who: 'operator' } : { who: 'other', name: first.initiator }
   return { id: taskId(first.sessionId), at: new Date(first.startedAt).toISOString(), from, text: meta!.topic, files: [] }
 }

@@ -11,8 +11,8 @@ export function projectDirName(cwd: string): string {
 export const projectsRoot = (): string => join(claudeConfigDir(), 'projects')
 
 // Scans rather than deriving: the dir follows the STARTING cwd, which a resume outlives.
-export function projectDirNames(): string[] {
-  return readdirSync(projectsRoot())
+export function projectDirNames(root = projectsRoot()): string[] {
+  return readdirSync(root)
 }
 
 // A session id becomes a path segment here, and it arrives from the bridge as
@@ -24,11 +24,11 @@ export function bytesOf(path: string | undefined): number | undefined {
   try { return path === undefined ? undefined : statSync(path).size } catch { return undefined }
 }
 
-export function transcriptPathFor(claudeSessionId: string | undefined): string | undefined {
+/** `root`: another config dir's `projects`, for a copy between two (infra/move-transcript.ts). */
+export function transcriptPathFor(claudeSessionId: string | undefined, root = projectsRoot()): string | undefined {
   if (!claudeSessionId || !SESSION_ID_SHAPE.test(claudeSessionId)) return undefined
-  const root = projectsRoot()
   let dirs: string[]
-  try { dirs = projectDirNames() } catch { return undefined }
+  try { dirs = projectDirNames(root) } catch { return undefined }
   for (const dir of dirs) {
     const p = join(root, dir, `${claudeSessionId}.jsonl`)
     // A symlinked entry inside the root still resolves out of it.

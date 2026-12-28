@@ -522,7 +522,8 @@ export class ClaudeEngine implements EngineAdapter {
 
     return {
       provider: 'claude', model,
-      identity: assignedClaudeSessionId ? { claudeSessionId: assignedClaudeSessionId } : {},
+      // A resume keeps its conversation's id; a fork's is known only once its bridge registers.
+      identity: assignedClaudeSessionId ?? resumeId ? { claudeSessionId: assignedClaudeSessionId ?? resumeId } : {},
       ...(signIn ? { signInVia: signIn.via } : {}),
       spawnLogPath, exitFilePath: exitFile, stderrLogPath: stderrLog, debugLogPath: debugLog,
       ...(cleared ? { channelNote: NEEDS_AUTH_CLEARED_NOTE } : {}),
@@ -628,9 +629,9 @@ export class ClaudeEngine implements EngineAdapter {
     return path ? readPendingWakeup(path, readTail) : 'unknown'
   }
 
-  chat(record: Pick<SessionInfo, 'claudeSessionId'> & { main?: true }, chatId: string): SessionChat | null {
+  chat(record: Pick<SessionInfo, 'claudeSessionId'> & { main?: true }, chatId: string, aliases?: readonly string[]): SessionChat | null {
     const path = transcriptPathFor(record.claudeSessionId)
-    return path ? readChat(path, chatId, !record.main) : null
+    return path ? readChat(path, aliases?.length ? new Set([chatId, ...aliases]) : chatId, !record.main) : null
   }
 
   logPath(record: Pick<SessionInfo, 'claudeSessionId' | 'tmuxName'>): string | undefined {
