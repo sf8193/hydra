@@ -94,8 +94,11 @@ describeBrowser('the question screen in a browser', (h) => {
     await until(`document.querySelector('.ans').textContent.includes('no longer waits')`)
     await hit('a')
     expect(await js(`[document.activeElement.value, ${who}]`)).toEqual(['we havealsa', 'lead'])
+    // Even if /api/reader never answers (offline), clearing the held box advances Turn immediately.
+    await js(`(() => { window.__realFetch = fetch; window.fetch = (u, o) => String(u).endsWith('/api/reader') && o?.method === 'POST' ? Promise.reject(new TypeError('offline')) : window.__realFetch(u, o) })()`)
     await press('Enter', 13)
     await until(`${who} !== 'lead'`)
+    await js(`window.fetch = window.__realFetch`)
     await ask('lead', 'Who opens?', '&since=-88')
     await skipTo('lead')
     await until(ready)

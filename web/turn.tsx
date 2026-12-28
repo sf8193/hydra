@@ -15,6 +15,7 @@ import type { useLive } from './live.js'
 import type { useOutbox } from './outbox.js'
 import { Over } from './preview.js'
 import { Eyebrow } from './question.js'
+import { useDraft, type ReaderHandle } from './reader.js'
 import { askedBy, nextLapse, unanswered } from './store.js'
 import { useSwipe } from './swipe.js'
 import { OpenPreview } from './to-preview.js'
@@ -47,7 +48,7 @@ function Said({ thread, message }: { thread: string; message: ChatMessage }) {
   </section>
 }
 
-export function Turn({ place, queue, stale, unsent, home, leave, open, live, outbox, nameOf, draftOf, controls, later, done }: {
+export function Turn({ place, queue, stale, unsent, home, leave, open, live, outbox, nameOf, reader, controls, later, done }: {
   /** Whose questions, where the page shows another hydra. */
   place: string
   /** Undefined until the board has been read. */
@@ -63,8 +64,8 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   live: ReturnType<typeof useLive>
   outbox: ReturnType<typeof useOutbox>
   nameOf: (thread: string) => string
-  /** What is typed to it and not sent. */
-  draftOf: (thread: string) => string
+  /** Holds drafts so a closed question advances as soon as its box clears, even offline. */
+  reader: ReaderHandle
   /** The answers, the box and the restart button for it. `early`: a press on one was meant for what was there before. `closed`: its chat, once nothing waits there: only the box. */
   controls: (w: Waiting, early: boolean, closed: string | undefined) => ComponentChildren
   /** The button that puts it off. */
@@ -84,7 +85,8 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   const [, redraw] = useState(0)
   const writing = !!document.activeElement?.matches('.turn input.reply')
   const was = shown.current
-  const closed = writing && was?.thread && draftOf(was.thread) && waiting?.every(w => w.id !== was.w.id) ? was.thread : undefined
+  const closed = writing && was?.thread && reader.draft(was.thread) && waiting?.every(w => w.id !== was.w.id) ? was.thread : undefined
+  useDraft(reader, closed)
   const q = closed ? was!.w : left?.find(w => w.id === held) ?? left?.[0]
   /** Its chat; as it was, for one that closed: the board may no longer say. */
   const chatOf = closed ?? (q && threadOf(q))

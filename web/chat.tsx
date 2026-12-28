@@ -96,7 +96,7 @@ function Composer({ reader, thread, name, names, box, held, unready, add, drop, 
   add: ReturnType<typeof useHeld>['add']; drop: ReturnType<typeof useHeld>['drop']; clear: () => void
   onSend: (text: string, files?: Outgoing['files']) => void
 }) {
-  const [draft, setDraft] = useDraft(reader, thread)
+  const [draft, setDraft, getDraft] = useDraft(reader, thread)
   const suggest = useSuggest(draft, setDraft, names)
   // The box grows with what is typed, smoothly where motion is wanted: from the height it had to the height its words need.
   // Skip resetting height and forcing reflow while settled on a single line with no newline and unchanged width.
@@ -124,7 +124,7 @@ function Composer({ reader, thread, name, names, box, held, unready, add, drop, 
     return () => resized.disconnect()
   }, [])
   const submit = () => {
-    const text = reader.draft(thread).trim()
+    const text = getDraft().trim()
     if (unready || (!text && !held.length)) return
     onSend(text, held.length ? held.map(h => ({ id: h.id!, name: h.name })) : undefined)
     setDraft('')

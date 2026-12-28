@@ -32,8 +32,8 @@ export function Reply({ reader, thread, name, send, last }: {
   /** The newest answer to the questions shown; one that did not arrive is in Unsent. */
   last: Outgoing | undefined
 }) {
-  const [draft, setDraft] = useDraft(reader, thread)
-  const submit = () => { const text = reader.draft(thread).trim(); if (text) { send(text); setDraft('') } }
+  const [draft, setDraft, getDraft] = useDraft(reader, thread)
+  const submit = () => { const text = getDraft().trim(); if (text) { send(text); setDraft('') } }
   return <>
     <div class="go" data-draft={thread}><input class="reply" enterkeyhint="send" aria-label={`Reply to ${name}`} placeholder={`Reply to ${name}`} value={draft} onInput={e => setDraft(e.currentTarget.value)}
       onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) submit() }} /><Go label="Send" ready={!!draft.trim()} run={submit} /></div>
