@@ -21,3 +21,33 @@ export function toldScopesIn(file: () => string, log: (line: string) => void): T
     },
   }
 }
+
+/**
+ * Alerts said once per episode of trouble. An episode is told only when its alert was posted: posted nowhere, it is said again at the next
+ * reading. While a post is under way it counts as said, so two readings close together post once.
+ */
+export class TellOnce {
+  private readonly posting = new Map<string, { what: string }>()
+
+  /** `post` answers whether the alert was posted anywhere, and never rejects. */
+  constructor(private readonly told: ToldScopes, private readonly post: (text: string) => Promise<boolean>) {}
+
+  /** What this episode's latest alert said, one still being posted included. */
+  said(key: string): string | undefined { return this.posting.get(key)?.what ?? this.told.get(key) }
+
+  /** Posts `text`, then remembers `what`, unless the episode ended or a newer alert took over while it was being posted. */
+  async tell(key: string, what: string, text: string): Promise<void> {
+    const mine = { what }
+    this.posting.set(key, mine)
+    const posted = await this.post(text)
+    if (this.posting.get(key) !== mine) return
+    this.posting.delete(key)
+    if (posted) this.told.set(key, what)
+  }
+
+  /** The trouble is over: the next time is a new episode. */
+  over(key: string): void {
+    this.posting.delete(key)
+    if (this.told.get(key) !== undefined) this.told.set(key, null)
+  }
+}
