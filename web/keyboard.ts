@@ -36,6 +36,8 @@ export function watchKeyboard(): void {
   let holdTimer: ReturnType<typeof setTimeout> | undefined
   let caretTimer: ReturnType<typeof setTimeout> | undefined
   let following = false
+  // The field was left with the keyboard up. iOS says late that it has gone, and stale things on the way, so its word waits.
+  let dismissing = false
   const isTyping = () => isField(document.activeElement)
   const sessionEl = () => document.querySelector('.app.insession')
   const inSession = () => !!sessionEl()
@@ -48,6 +50,7 @@ export function watchKeyboard(): void {
     active.clear()
     clearHold()
     clearTimeout(caretTimer)
+    dismissing = false
   }
   const resetActive = (touches: TouchList) => {
     for (const t of touches) {
@@ -84,6 +87,16 @@ export function watchKeyboard(): void {
     }
     if (zoomed) return
     const keyboard = tallest[Math.round(view.width)]! - view.height > KEYBOARD_PX
+    if (dismissing && !keyboard && !view.offsetTop && !scrollY) dismissing = false
+    // A finger still down keeps the screen where it is until it lifts.
+    if (dismissing && !active.size) {
+      clearHold()
+      following = false
+      root.style.setProperty('--_top', '0px')
+      root.style.setProperty('--_view', `${tallest[Math.round(view.width)]}px`)
+      root.removeAttribute('data-keyboard')
+      return
+    }
     root.style.setProperty('--_view', `${view.height}px`)
     // Only follow visualViewport.offsetTop inside a session while the keyboard is open, an input has focus, or a shifted view awaits unshift.
     if (!view.offsetTop) following = false
@@ -127,7 +140,8 @@ export function watchKeyboard(): void {
         if (![...(ev as TouchEvent).changedTouches].some(c => c.identifier === t.identifier)) return
         ctrl.abort()
         active.delete(t.identifier)
-        if (!active.size && needsUnshift()) {
+        if (!active.size && dismissing) changed()
+        else if (!active.size && needsUnshift()) {
           holdTimer = setTimeout(() => { holdTimer = undefined; changed() }, 400)
         }
       }
@@ -160,7 +174,7 @@ export function watchKeyboard(): void {
   view.addEventListener('resize', changed)
   view.addEventListener('scroll', changed)
   addEventListener('scroll', changed)
-  addEventListener('focusin', changed)
+  addEventListener('focusin', e => { if (isField(e.target)) dismissing = false; changed() })
   addEventListener('hashchange', changed)
   addEventListener('touchstart', onTouchStart, { passive: true, capture: true })
   if (onIos) addEventListener('touchmove', onTouchMove, { passive: false, capture: true })
@@ -168,6 +182,14 @@ export function watchKeyboard(): void {
   addEventListener('pageshow', changed)
   document.addEventListener('visibilitychange', () => { if (document.hidden) clearPending(); else changed() })
   // iOS says nothing more after the field is left, and settles a little later.
-  addEventListener('focusout', e => { if (isField(e.target)) clearTimeout(caretTimer); setTimeout(changed, 50); setTimeout(changed, 400) })
+  addEventListener('focusout', e => {
+    if (isField(e.target)) {
+      clearTimeout(caretTimer)
+      // Looked at a frame on, when a tap's click has landed and focus going to another field has arrived.
+      if (root.hasAttribute('data-keyboard')) { dismissing = true; changed() }
+    }
+    setTimeout(changed, 50)
+    setTimeout(changed, 400)
+  })
   set()
 }

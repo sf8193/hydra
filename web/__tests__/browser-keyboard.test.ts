@@ -105,6 +105,60 @@ describeBrowser('the page in a browser: a phone\'s keyboard', (h) => {
     } finally { await desk() }
   }, 30_000)
 
+  // Guards: the chat left halfway down a black screen while an iPhone's keyboard slides away (stale viewport readings, the touch hold),
+  // and a field taken up again not followed.
+  test('leaving the keyboard puts the chat back at once, whatever iOS still says on the way', async () => {
+    const state = `[...['--_top', '--_view'].map(p => document.documentElement.style.getPropertyValue(p)), document.documentElement.hasAttribute('data-keyboard'), scrollY]`
+    const open = [`380px`, `460px`, true], shut = ['0px', '780px', false, 0]
+    const stale = () => js(`visualViewport.dispatchEvent(new Event('resize')); visualViewport.dispatchEvent(new Event('scroll'))`)
+    // As iOS has it: the visual viewport slid down and shortened, the page scrolled behind.
+    const up = async () => {
+      await js(`${box}.focus({ preventScroll: true }); window.__vv = { top: 380, h: 460 }; document.body.style.minHeight = '2000px'; scrollTo(0, 380); visualViewport.dispatchEvent(new Event('resize'))`)
+      await frames()
+      expect((await js(state)).slice(0, 3)).toEqual(open)
+    }
+    // The page's own waits put out of reach: what passes here did not wait for one.
+    const unhurry = await hurry({ 50: 20_000, 400: 20_000 })
+    try {
+      await writing('otter')
+      await screen(780)
+      await js(`for (const [k, v] of [['offsetTop', 'top'], ['height', 'h']]) Object.defineProperty(visualViewport, k, { configurable: true, get: () => window.__vv[v] })`)
+      await up()
+      await js(`${box}.blur()`)
+      await frames()
+      expect(await js(state)).toEqual(shut)
+      await stale()
+      await frames()
+      expect(await js(state)).toEqual(shut)
+      // Taken up again at once: followed, not held shut.
+      await up()
+      await js(`${box}.blur(); ${box}.focus({ preventScroll: true })`)
+      await frames()
+      expect((await js(state)).slice(0, 3)).toEqual(open)
+      // A tap: the finger's lift has begun its hold before the click leaves the box.
+      await touch('touchStart', [200, 200])
+      await touch('touchEnd')
+      await js(`${box}.blur()`)
+      await frames()
+      expect(await js(state)).toEqual(shut)
+      // A drag down leaves the box under the finger: nothing moves until it lifts, and then at once.
+      await up()
+      await touch('touchStart', [200, 200])
+      await js(`${box}.blur()`)
+      await frames()
+      expect((await js(state)).slice(0, 3)).toEqual(open)
+      await touch('touchEnd')
+      await frames()
+      expect(await js(state)).toEqual(shut)
+      // Once iOS has caught up, it is listened to again.
+      await js(`window.__vv = { top: 0, h: 780 }; visualViewport.dispatchEvent(new Event('resize'))`)
+      await frames()
+      await js(`window.__vv = { top: 0, h: 700 }; visualViewport.dispatchEvent(new Event('resize'))`)
+      await frames()
+      expect((await js(state))[1]).toBe('700px')
+    } finally { await unhurry(); await desk() }
+  }, 30_000)
+
   // Guards: a screen laid out again for every word iOS has about its keyboard, and the newest reply left under it.
   test('takes one update a frame, and a chat at its end stays there as the keyboard opens', async () => {
     try {
