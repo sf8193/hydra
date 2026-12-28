@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeEach, afterEach, setSystemTime } from 'bun:test'
 import { rmSync } from 'fs'
 import { join } from 'path'
-import { STATE_DIR, gateway } from '../../../infra/config.js'
+import { STATE_DIR, gateway, DEFAULT_SESSION_CHANNEL, resolveDefaultChannel } from '../../../infra/config.js'
 import { registry } from '../../../sessions/registry.js'
 import { noteMainChannel } from '../../../sessions/main.js'
 import { setSpecialistThread, _reloadSpecialists } from '../../../sessions/specialists.js'
@@ -304,6 +304,23 @@ describe('where a watcher alert lands, by app', () => {
       configure(both)
       expect(slackSpecialistsOf(hydra(both), 'sales').sort()).toEqual([CRM, DEALS])
       expect((await sendTo('sales', 'one of two', undefined, { [DEALS_THREAD]: GONE })).channels).toEqual([CRM_THREAD])
+    })
+
+    test('no one has written to main since the daemon started: the default channel gets it', async () => {
+      noteMainChannel('')
+      const real = gateway.openDMChannel
+      ;(gateway as any).openDMChannel = async () => 'operator-dm-1'
+      try { await resolveDefaultChannel(['UOP']) } finally { (gateway as any).openDMChannel = real }
+      expect(DEFAULT_SESSION_CHANNEL).not.toBe('')
+      expect((await sendTo('sales', 'a refusal at boot', undefined, { [DEALS_THREAD]: GONE })).channels).toEqual([DEFAULT_SESSION_CHANNEL])
+    })
+
+    test("an alert that is main's own is tried there once", async () => {
+      const w = getConversationTable()
+      w.bind('C1', '8.000001', 'main', 'tool')
+      const r = await sendTo('default', '', () => w.threadGone('C1', '8.000001', 'channel_not_found'), { [MAIN_CHANNEL]: GONE })
+      expect(r.logged.split(`safeSend failed on chunk 1/1 for ${MAIN_CHANNEL}`)).toHaveLength(2)
+      expect(r.logged).toContain('slack connector alert, logged only')
     })
 
     test('main cannot be posted in either: logged only, with the text', async () => {

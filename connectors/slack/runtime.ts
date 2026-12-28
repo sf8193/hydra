@@ -16,7 +16,7 @@ export function bindSlackDelivery(d: Delivery): void { delivery = d }
 import { on } from '../../infra/event-bus.js'
 import { SlackListener, boltApp, OWED_LATE_AFTER_MS, type MessageAuthor, type Writer, type ReadMessage } from './listener.js'
 import { SlackConnections, slackTokens, type AppHealth } from './connections.js'
-import { STATE_DIR, gateway } from '../../infra/config.js'
+import { STATE_DIR, gateway, DEFAULT_SESSION_CHANNEL } from '../../infra/config.js'
 import { join } from 'path'
 import { existsSync, readFileSync } from 'fs'
 import { safeSend, atomicWriteFileSync, chunk } from '../../infra/util.js'
@@ -169,9 +169,9 @@ function tellSession(threadId: string, text: string): void {
     .catch(err => log(`daemon: slack connector: telling the session in thread ${threadId} failed: ${err}\n`))
 }
 
-/** Where a binding's alerts are posted: main's channel for `main`, a session's own thread, else the specialist's thread. */
+/** Where a binding's alerts are posted: for `main`, its channel, or the default channel until someone has written to main since the start; a session's own thread; else the specialist's thread. */
 function alertChannel(to: string): string | undefined {
-  return to === MAIN ? mainChannel() || undefined : isSessionThread(to) ? to : getSpecialist(to)?.threadId
+  return to === MAIN ? mainChannel() || DEFAULT_SESSION_CHANNEL || undefined : isSessionThread(to) ? to : getSpecialist(to)?.threadId
 }
 
 let watcher: ConversationTable | undefined

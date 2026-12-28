@@ -8,7 +8,7 @@ import { boltHeldCalls, type HeldCalls } from './held.js'
 import { implicitScopeOptions, scopesNeeded } from './scopes.js'
 import { ConnectionCount } from './connection-count.js'
 import { extraConnectionAlert, missedMessagesAlert, nothingLiveAlert } from './live-alerts.js'
-import { extraConnectionKey, TellOnce, type ToldScopes } from './told-scopes.js'
+import { extraConnectionKey, PostedOnce, type ToldScopes } from './told-scopes.js'
 import { POST_TIMEOUT_MS } from './outcome.js'
 import { linkPreviewsOff } from '../../shared/link-previews.js'
 import { routedChannels, hearsDms, unresolvedPlaces, isDm, mentionedApps } from './places.js'
@@ -275,7 +275,7 @@ export class SlackListener {
   private firstAttempts = 0
   private timers: ReturnType<typeof setInterval>[] = []
   private alerted: { down: boolean; catchUp: boolean; permanent: string | null; eventsOff: boolean } = { down: false, catchUp: false, permanent: null, eventsOff: false }
-  private readonly once: TellOnce
+  private readonly once: PostedOnce
   private missingScopes: { option: string; any: string[] }[] | null = null
   private lastMissedLiveAlertAt = 0
   /** Slack's count of this app's connections, and which sockets were this daemon's. */
@@ -317,7 +317,7 @@ export class SlackListener {
     this.botDmList = new DmList(this.now, async () => (await this.app?.api.dms?.() ?? []).forEach(x => this.botDms.add(x.channel)), err => this.d.log(`daemon: slack connector: listing the bot's DMs failed, so a DM with the bot is not known (tried again in ${DM_LIST_BACKOFF_MS / 1000}s): ${err}\n`))
     this.userDmList = new DmList(this.now, async () => absorb(await this.app?.api.otherParties?.() ?? []), err => this.d.log(`daemon: slack connector: listing the operator's DMs failed (it needs im:read on the user token), so a DM with a person names no place and is dropped until it works (tried again in ${DM_LIST_BACKOFF_MS / 1000}s): ${err}\n`))
     const mine = new Map<string, string>()
-    this.once = new TellOnce(d.told ?? { get: app => mine.get(app), set: (app, key) => { if (key === null) mine.delete(app); else mine.set(app, key) } }, text => d.alert(text))
+    this.once = new PostedOnce(d.told ?? { get: app => mine.get(app), set: (app, key) => { if (key === null) mine.delete(app); else mine.set(app, key) } }, text => d.alert(text))
   }
 
   /** This app as hydra.toml declares it. */

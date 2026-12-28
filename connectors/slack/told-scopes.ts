@@ -26,7 +26,7 @@ export function toldScopesIn(file: () => string, log: (line: string) => void): T
  * Alerts said once per episode of trouble. An episode is told only when its alert was posted: posted nowhere, it is said again at the next
  * reading. While a post is under way it counts as said, so two readings close together post once.
  */
-export class TellOnce {
+export class PostedOnce {
   private readonly posting = new Map<string, { what: string }>()
 
   /** `post` answers whether the alert was posted anywhere, and never rejects. */
