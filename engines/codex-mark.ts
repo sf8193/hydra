@@ -16,7 +16,7 @@ const attr = (value: string): string => value.replaceAll('&', '&amp;').replaceAl
 export function markForCodex(text: string, meta: Record<string, string> = {}): string {
   // Ids and times are filled in by the reader when a delivery has none, as here.
   if (!marks() || !messageOf(meta, text, '-', '-')) return escape(text)
-  const kept = ['operator', 'user', 'user_id', 'initiator', 'reaction', 'chat_id', 'message_id', 'ts', 'downloaded_files']
+  const kept = ['operator', 'user', 'user_id', 'initiator', 'reaction', 'chat_id', 'message_id', 'ts', 'sent_from', 'downloaded_files']
   const attrs = kept.flatMap(k => (meta[k] ? [` ${k}="${attr(meta[k]!)}"`] : [])).join('')
   return `<${TAG}${attrs}>\n${escape(text)}\n</${TAG}>`
 }

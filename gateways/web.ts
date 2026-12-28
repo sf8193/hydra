@@ -173,7 +173,7 @@ export class WebGateway implements ChatGateway {
     setChatReader: chat => { this.chat = chat },
     redraw: () => this.hear({ type: 'board' }),
     operator: () => this.operators()[0] ?? '',
-    post: (thread, text, key, files = [], command) => {
+    post: (thread, text, key, sentFrom, files = [], command) => {
       const operator = this.page.operator()
       const { id } = this.mint(thread)
       this.theirs.add(id)
@@ -185,7 +185,7 @@ export class WebGateway implements ChatGateway {
       void this.handlers.message!({
         id, channelId: thread, authorId: operator, authorUsername: operator, content: text, isDM: true, isThread, isBot: false,
         parentChannelId: isThread ? dmId(operator) : null, hasExistingThread: false, existingThreadId: null, referenceMessageId: null,
-        effectiveThreadId: isThread ? thread : null, attachments: attached.map((f, i) => ({ id: String(i), name: f.name, contentType: f.type, size: f.size, url: '' })), createdAt: at,
+        effectiveThreadId: isThread ? thread : null, attachments: attached.map((f, i) => ({ id: String(i), name: f.name, contentType: f.type, size: f.size, url: '' })), createdAt: at, sentFrom,
       }).catch(err => process.stderr.write(`web gateway: message ${id} in ${thread} was not delivered: ${err}\n`))
       this.hear({ type: 'message', thread, message: { id, at: at.toISOString(), from: { who: 'operator' }, text, files: attached.map(f => f.name), ...(command && { command }) }, key })
       return id

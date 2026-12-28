@@ -253,8 +253,8 @@ test('a session that could not start may be tried again with the same key', asyn
 // Guards: a merge tapped on two devices told to the session twice, one the session never heard of shown as done, and a failed tap that no retry mends.
 test('what a tap tells the session goes once for two devices, and a tap it could not tell may be tried again', async () => {
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
-  const heard: string[] = []
-  web.onMessage(async msg => { heard.push(msg.content) })
+  const heard: unknown[] = []
+  web.onMessage(async msg => { heard.push([msg.content, msg.sentFrom]) })
   let down: string | undefined = 'the session is still ending'
   const sends = webSends(web.page, {
     sentFile: join(mkdtempSync(join(tmpdir(), 'web-sends-')), 'sent.json'),
@@ -263,11 +263,11 @@ test('what a tap tells the session goes once for two devices, and a tap it could
     revive: async () => down,
     act: async (to, _act, _user, { say }) => { try { await say(to, 'merge 1', 'Merged') } catch (err) { return (err as Error).message } return undefined },
   })
-  const tap = (key: string) => sends.act(thread, key, { kind: 'answer', id: 'q', choice: 'a' })
+  const tap = (key: 'phone' | 'computer') => sends.act(thread, key, { kind: 'answer', id: 'q', choice: 'a' }, key)
   expect(await tap('phone')).toBe('the session is still ending')
   down = undefined
-  expect(await Promise.all([tap('phone'), tap('laptop')])).toEqual([undefined, undefined])
-  expect(heard).toEqual(['Merged'])
+  expect(await Promise.all([tap('phone'), tap('computer')])).toEqual([undefined, undefined])
+  expect(heard).toEqual([['Merged', 'phone']])
 })
 
 test('the page hears its key back, deletes, and that main got a message', async () => {
@@ -275,7 +275,7 @@ test('the page hears its key back, deletes, and that main got a message', async 
   web.onMessage(async () => {})
   const events: PageEvent[] = []
   web.page.listen(e => events.push(e))
-  web.page.post(thread, 'hi', 'my-key')
+  web.page.post(thread, 'hi', 'my-key', 'computer')
   await web.delete(thread, '7')
   web.noSessionFor(thread)
   expect(events).toMatchObject([{ type: 'message', key: 'my-key' }, { type: 'delete', thread, id: '7' }, { type: 'notice', thread }])
@@ -323,7 +323,7 @@ test('nobody rewrites the operator\'s words, live or in history', async () => {
   expect(chat.messages.map(m => m.text)).toEqual(['1', '2'])
   const web = Object.assign(new WebGateway('/unused'), { operators: () => ['sam'] })
   web.onMessage(async () => {})
-  const id = web.page.post(thread, 'mine', 'k')
+  const id = web.page.post(thread, 'mine', 'k', 'computer')
   await expect(web.edit(thread, id, 'forged')).rejects.toThrow('operator')
   await expect(web.delete(thread, id)).rejects.toThrow('operator')
 })

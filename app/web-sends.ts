@@ -11,7 +11,7 @@ import { withTargetLock } from '../sessions/specialists.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { nowDate } from '../shared/clock.js'
 import { CHAT_KEPT_DAYS } from '../shared/constants.js'
-import type { Act, BoardResponse, PostRequest } from '../shared/web-api.js'
+import type { Act, BoardResponse, PostRequest, SentFrom } from '../shared/web-api.js'
 import { hydraAnswers } from './typed-commands.js'
 import type { MergeDeps } from './web-merge.js'
 import { boardOf } from '../web/board.js'
@@ -110,7 +110,7 @@ export function webSends(page: PageLink, deps: SendDeps) {
   /** One at a time in a chat, so they go in order. Its own lock: the revive takes the thread's. */
   const inOrder = <T>(thread: string, run: () => Promise<T>) => withTargetLock(`web-send ${thread}`, run)
 
-  async function deliver(thread: string, { key, text, files = [], session: to, asks, after }: PostRequest): Promise<Outcome> {
+  async function deliver(thread: string, { key, text, files = [], session: to, asks, after }: PostRequest, sentFrom: SentFrom): Promise<Outcome> {
     try {
       const crashed = typeof to === 'object' ? to.crashed : undefined
       const session = crashed === undefined ? to : broughtBack.get(crashed) ?? to
@@ -125,7 +125,7 @@ export function webSends(page: PageLink, deps: SendDeps) {
       if (crashed !== undefined && revived && revived !== crashed && !broughtBack.has(crashed)) broughtBack.set(crashed, revived)
       if (!deps.takes(page.operator())) return { refused: UNHEARD }
       const command = hydraAnswers(text, { liveThread: !!revived }) || undefined
-      const id = page.post(thread, text, key, files, command)
+      const id = page.post(thread, text, key, sentFrom, files, command)
       answeredLater(thread)
       // Before the next of this chat is checked, which may name it.
       done.put(`${thread} ${key}`, id)
@@ -139,20 +139,20 @@ export function webSends(page: PageLink, deps: SendDeps) {
   }
 
   /** Says something in a chat as the operator, once a key: what a tapped act tells the session. */
-  async function say(thread: string, key: string, text: string): Promise<void> {
+  async function say(thread: string, key: string, text: string, sentFrom: SentFrom): Promise<void> {
     // Looked for inside the lock: two devices tapping at once tell it once.
-    const said = await inOrder(thread, async (): Promise<Outcome> => done.get(`${thread} ${key}`) ? { id: '' } : deliver(thread, { key, text }))
+    const said = await inOrder(thread, async (): Promise<Outcome> => done.get(`${thread} ${key}`) ? { id: '' } : deliver(thread, { key, text }, sentFrom))
     if (said === 'later' || 'refused' in said) throw new Error(said === 'later' ? 'sessions are still coming back' : said.refused)
   }
 
   return {
     /** Sends the page's message, or answers as its first try did. */
-    async send(thread: string, message: PostRequest): Promise<Outcome> {
+    async send(thread: string, message: PostRequest, sentFrom: SentFrom): Promise<Outcome> {
       const key = `${thread} ${message.key}`, before = done.get(key)
-      return before ? { id: before } : sending(key, () => inOrder(thread, () => deliver(thread, message)))
+      return before ? { id: before } : sending(key, () => inOrder(thread, () => deliver(thread, message, sentFrom)))
     },
     /** Does what was tapped: undefined when done, else why not. */
-    act: (thread: string, key: string, act: Act) => acting(`${thread} ${key}`, () => deps.act(thread, act, page.operator(), { board: deps.board, say })),
+    act: (thread: string, key: string, act: Act, sentFrom: SentFrom) => acting(`${thread} ${key}`, () => deps.act(thread, act, page.operator(), { board: deps.board, say: (to, sayKey, text) => say(to, sayKey, text, sentFrom) })),
     /** What the page sent to a chat that no log holds yet, by id. The chat reader takes out each one it finds in a log. */
     pending,
     /** Whether a message of this key went to the chat already. */
