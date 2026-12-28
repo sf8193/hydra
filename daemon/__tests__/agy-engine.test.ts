@@ -193,18 +193,20 @@ test('a key file other users can read is refused before anything starts', async 
 const tmuxUp = Bun.spawnSync(['tmux', '-V']).exitCode === 0
 const name = `agy-deliver-${process.pid}`
 const info = { sessionId: 'deliver-1', tmuxName: name } as any
-const engine = new AgyEngine(new ClaudeEngine(new BridgeTransport()), configDir, { landedWaitMs: 4_000, pollMs: 25 })
-// For panes that intentionally never echo the pasted text, don't wait the full 8s production landing timeout.
-const fastRejectEngine = new AgyEngine(new ClaudeEngine(new BridgeTransport()), configDir, { landedWaitMs: 250, pollMs: 25 })
+const engine = new AgyEngine(new ClaudeEngine(new BridgeTransport()), configDir, { pollMs: 25 })
+// deliver returns once tmux has the keys, before the pane's program has read them
+const until = async (done: () => boolean) => { for (let i = 0; i < 500 && !done(); i++) await Bun.sleep(10) }
 
 beforeAll(() => { if (tmuxUp) Bun.spawnSync(['tmux', 'new-session', '-d', '-s', name, '-x', '200', '-y', '50', 'stty -icanon -echo min 1 time 0; cat']) })
 afterAll(() => { if (tmuxUp) Bun.spawnSync(['tmux', 'kill-session', '-t', name]) })
 
-test.skipIf(!tmuxUp)('a message with quotes, backticks, $vars, a blank line, an emoji and 400 lines is pasted whole, in order, and reported landed', async () => {
+test.skipIf(!tmuxUp)('a message with quotes, backticks, $vars, a blank line, an emoji and 400 lines is pasted whole, in order, and reported delivered', async () => {
   const content = `a "quoted" 'single' \`tick\` $HOME {braces} 🙂\n\n    indented\n${('word '.repeat(15) + '\n').repeat(400)}END`
   const r = await engine.deliver(info, { type: 'notification', content, meta: { chat_id: '1', message_id: '9' } })
   expect(r).toEqual({ status: 'accepted', via: 'tmux-paste' })
-  const pane = Bun.spawnSync(['tmux', 'capture-pane', '-p', '-S', '-', '-t', name]).stdout.toString()
+  const capture = () => Bun.spawnSync(['tmux', 'capture-pane', '-p', '-S', '-', '-t', name]).stdout.toString()
+  await until(() => capture().includes('</channel>'))
+  const pane = capture()
   const trimmed = (t: string) => t.split('\n').map(l => l.trimEnd()).join('\n')   // the pane drops trailing spaces
   expect(trimmed(pane)).toContain(`<channel source="hydra" chat_id="1" message_id="9">\n${trimmed(content)}\n</channel>`)
   // nothing is left behind: no tmux paste buffer
@@ -222,30 +224,6 @@ test.skipIf(!tmuxUp)('a message to a session still starting waits for agy\'s fir
   try { expect(await sent).toEqual({ status: 'accepted', via: 'tmux-paste' }) } finally { rmSync(agyStateFile('deliver-young'), { force: true }) }
 })
 
-test.skipIf(!tmuxUp)('a busy agy queues the message and draws only its first line, which counts as landed', async () => {
-  const queued = `${name}-queued`
-  Bun.spawnSync(['tmux', 'new-session', '-d', '-s', queued, '-x', '200', '-y', '50', `stty -icanon -echo; IFS= read -r line; printf '%s...\\n' "$line"; cat > /dev/null`])
-  try {
-    const r = await engine.deliver({ sessionId: 'deliver-queued', tmuxName: queued } as any, { type: 'notification', content: 'line one\nline two\nline three', meta: { chat_id: '1', message_id: '2', user: 'sam' } })
-    expect(r).toEqual({ status: 'accepted', via: 'tmux-paste' })
-  } finally { Bun.spawnSync(['tmux', 'kill-session', '-t', queued]) }
-}, 20_000)
-
-test.skipIf(!tmuxUp)('a message already shown on the screen is not taken as landed when its paste shows nothing new', async () => {
-  const shown = `${name}-shown`
-  Bun.spawnSync(['tmux', 'new-session', '-d', '-s', shown, '-x', '200', '-y', '50', `printf '<channel source="hydra">\\nhi\\n</channel>\\n'; stty -icanon -echo; cat > /dev/null`])
-  try {
-    for (let i = 0; i < 200 && !Bun.spawnSync(['tmux', 'capture-pane', '-p', '-t', shown]).stdout.toString().includes('</channel>'); i++) await Bun.sleep(10)
-    const write = process.stderr.write.bind(process.stderr); let err = ''
-    process.stderr.write = ((s: string) => { err += s; return true }) as any
-    let r: Awaited<ReturnType<typeof fastRejectEngine.deliver>>
-    try { r = await fastRejectEngine.deliver({ sessionId: 'deliver-7', tmuxName: shown } as any, { type: 'notification', content: 'hi' }) } finally { process.stderr.write = write }
-    expect(r).toMatchObject({ status: 'rejected', retryable: false })
-    expect(err).toMatch(new RegExp(`agy ${shown} paste not seen: agy=\\S+ head=\\d+ tail=\\d+ before=\\d+`))   // the rejection leaves counts in the log
-    expect(err).not.toContain('</channel>')   // and no pane text
-  } finally { Bun.spawnSync(['tmux', 'kill-session', '-t', shown]) }
-}, 20_000)
-
 // a terminal that asks for bracketed paste, like agy's TUI, and writes every byte it gets to a file as it arrives: returns that file
 async function bytesTerminal(session: string): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), 'hydra-agy-bytes-'))
@@ -253,7 +231,7 @@ async function bytesTerminal(session: string): Promise<string> {
   const ready = join(dir, 'ready')
   writeFileSync(join(dir, 'tty.sh'), `printf '\\033[?2004h'; stty -icanon -echo min 1 time 0; exec python3 -c "import os; f = open('${log}', 'ab', 0); open('${ready}', 'w').close()\nwhile True: f.write(os.read(0, 4096))"`)
   Bun.spawnSync(['tmux', 'new-session', '-d', '-s', session, '-x', '200', '-y', '50', `sh ${join(dir, 'tty.sh')}`])
-  for (let i = 0; i < 200 && !existsSync(ready); i++) await Bun.sleep(10)
+  await until(() => existsSync(ready))
   return log
 }
 
@@ -261,8 +239,9 @@ test.skipIf(!tmuxUp)('the message arrives as one bracketed paste followed by one
   const bp = `${name}-bp`
   const log = await bytesTerminal(bp)
   try {
-    const r = await fastRejectEngine.deliver({ sessionId: 'deliver-3', tmuxName: bp } as any, { type: 'notification', content: 'line one\nline two' })
-    expect(r).toMatchObject({ status: 'rejected', retryable: false })   // this terminal shows nothing on its screen, so the landing is not seen
+    const r = await engine.deliver({ sessionId: 'deliver-3', tmuxName: bp } as any, { type: 'notification', content: 'line one\nline two' })
+    expect(r).toEqual({ status: 'accepted', via: 'tmux-paste' })   // though this terminal shows nothing on its screen
+    await until(() => readFileSync(log, 'utf8').endsWith('</channel>\x1b[201~\n'))
     expect(readFileSync(log, 'utf8')).toBe('\x1b[200~<channel source="hydra">\nline one\nline two\n</channel>\x1b[201~\n')
   } finally { Bun.spawnSync(['tmux', 'kill-session', '-t', bp]) }
 }, 20_000)
@@ -278,7 +257,8 @@ test.skipIf(!tmuxUp)('two messages sent at once are pasted and sent one after th
   const log = await bytesTerminal(two)
   try {
     const at = { sessionId: 'deliver-4', tmuxName: two } as any
-    await Promise.all([fastRejectEngine.deliver(at, { type: 'notification', content: 'AAAA' }), fastRejectEngine.deliver(at, { type: 'notification', content: 'BBBB' })])
+    await Promise.all([engine.deliver(at, { type: 'notification', content: 'AAAA' }), engine.deliver(at, { type: 'notification', content: 'BBBB' })])
+    await until(() => readFileSync(log, 'utf8').endsWith('BBBB\n</channel>\x1b[201~\n'))
     expect(readFileSync(log, 'utf8')).toBe('\x1b[200~<channel source="hydra">\nAAAA\n</channel>\x1b[201~\n\x1b[200~<channel source="hydra">\nBBBB\n</channel>\x1b[201~\n')
   } finally { Bun.spawnSync(['tmux', 'kill-session', '-t', two]) }
 }, 30_000)
@@ -289,7 +269,7 @@ test('an Enter that fails after the paste is a non-retryable rejection (the text
   try {
     const r = await engine.deliver({ sessionId: 'deliver-5', tmuxName: 'x' } as any, { type: 'notification', content: 'hi' })
     expect(r).toMatchObject({ status: 'rejected', retryable: false })
-    expect(calls).toEqual(['capture-pane', 'load-buffer', 'paste-buffer', 'send-keys'])
+    expect(calls).toEqual(['load-buffer', 'paste-buffer', 'send-keys'])
   } finally { _setTmuxForTesting() }
 })
 

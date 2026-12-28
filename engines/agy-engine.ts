@@ -37,7 +37,6 @@ import { nowMs } from '../shared/clock.js'
 /** A Gemini API key, if the operator keeps one: agy then runs in its API-key mode, else on its own login. Only this file's path is on a command line. */
 export const AGY_API_KEY_FILE = join(STATE_DIR, AGY_API_KEY_NAME)
 const usesApiKey = () => existsSync(AGY_API_KEY_FILE)
-const LANDED_WAIT_MS = 8_000
 // A session still in FRESH_START_MS may be on agy's boot, login or folder-trust screen: its first hook event (turn().live is null until then) says agy takes input.
 const READY_WAIT_MS = 60_000
 
@@ -50,15 +49,13 @@ export function agySettings(cwd: string, apiKeyMode: boolean): string {
   return JSON.stringify({ trustedWorkspaces: [cwd], ...(apiKeyMode ? { modelProvider: 'gemini' } : {}) })
 }
 
-const collapse = (s: string) => s.replace(/\s+/g, '')
-
 export class AgyEngine implements EngineAdapter {
   readonly provider = 'agy' as const
   readonly channel = 'engine' as const
   constructor(
     private readonly claude: ClaudeEngine,
     private readonly configDir = AGY_CONFIG,
-    private readonly timing: { landedWaitMs?: number; pollMs?: number } = {},
+    private readonly timing: { pollMs?: number } = {},
   ) {}
 
   async start(): Promise<void> {}
@@ -156,46 +153,33 @@ export class AgyEngine implements EngineAdapter {
     return run
   }
 
-  // Paste the message into the pane as one bracketed paste, then Enter, then wait for the pane to show it once more than before. agy shows a big paste as
-  // "[Pasted text +N lines]" until Enter, so a big message counts only once sent; a short one is shown in the input box already, so for it this proves the
-  // paste reached the pane, not that Enter sent it.
+  // Paste the message into the pane as one bracketed paste, then Enter. Both reaching tmux counts as delivered: agy's screen is not read back, so a
+  // message agy ignores (behind a dialog, say) is not noticed.
   private async paste(info: SessionInfo, msg: Notification): Promise<DeliveryResult> {
     const { content, meta } = withoutIntents(msg)
     // Where hydra draws the chat, no text may look like an envelope of its own: the chat reader takes each one as a message hydra sent (agy-chat.ts).
     const clean = (s: unknown) => drawsChats() ? String(s).replace(/<(\/?)channel/gi, '<\\$1channel') : String(s)
     const text = formatNotification(typeof content === 'string' ? clean(content) : content, Object.fromEntries(Object.entries(meta ?? {}).map(([k, v]) => [k, clean(v)])))
     const pollMs = this.timing.pollMs ?? 250
-    const landedWaitMs = this.timing.landedWaitMs ?? LANDED_WAIT_MS
     if (nowMs() - info.createdAt < FRESH_START_MS) {
       for (const start = nowMs(); this.turn(info, 0).live === null; await Bun.sleep(pollMs)) {
         if (nowMs() - start > READY_WAIT_MS) return { status: 'rejected', retryable: true, reason: `${info.tmuxName} has not finished starting: agy has sent no first event` }
       }
     }
-    // A busy agy queues the message and draws only its first line, so the head counts as landed too.
-    const flat = collapse(text), tail = flat.slice(-40), head = flat.slice(0, 40)
-    const pane = async () => collapse(await this.peek(info, 200)), hits = (needle: string, p: string) => p.split(needle).length - 1
-    const seen = async () => { const p = await pane(); return hits(tail, p) + hits(head, p) }
-    const before = await seen()
     const host = hosts.of(info), target = { tmuxName: info.tmuxName }
     try {
       await host.interact(target, { kind: 'paste', text })
     } catch (err) {
       return { status: 'rejected', retryable: true, reason: `tmux paste into ${info.tmuxName} failed: ${err instanceof Error ? err.message : err}` }
     }
-    // The text is in agy's input now: a failed Enter must not be retried as a whole message, or it would be pasted twice. A caller retries an `unknown` (targets.ts `outcomeOf`), so these are non-retryable rejections.
+    // The text is in agy's input now: a failed Enter must not be retried as a whole message, or it would be pasted twice. A caller retries an `unknown` (targets.ts `outcomeOf`), so this is a non-retryable rejection.
     try {
       await Bun.sleep(150)   // the pane takes the paste before the Enter that sends it
       await host.interact(target, { kind: 'keys', keys: ['Enter'] })
     } catch (err) {
       return { status: 'rejected', retryable: false, reason: `the message was pasted into ${info.tmuxName} but Enter failed: ${err instanceof Error ? err.message : err}` }
     }
-    for (const start = nowMs(); nowMs() - start < landedWaitMs; await Bun.sleep(pollMs)) {
-      if (await seen() > before) return { status: 'accepted', via: 'tmux-paste' }
-    }
-    const last = await pane()
-    // Counts and agy's state only, never pane text (it holds users' messages): enough to tell queued, lost and drawn-differently apart.
-    process.stderr.write(`daemon: agy ${info.tmuxName} paste not seen: agy=${this.turn(info, 0).live ?? 'no-event'} head=${hits(head, last)} tail=${hits(tail, last)} before=${before} chars=${text.length}\n`)
-    return { status: 'rejected', retryable: false, reason: `the message was pasted into ${info.tmuxName} but the pane never showed it, so it may or may not have been sent` }
+    return { status: 'accepted', via: 'tmux-paste' }
   }
   isConnected(info: SessionInfo): boolean { return this.claude.liveness(info) === 'alive' }
   stop(info: SessionInfo): Promise<StopResult> { return this.claude.stop(info) }
