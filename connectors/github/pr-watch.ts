@@ -1,7 +1,7 @@
 import { createHash } from 'crypto'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { DEFAULT_SESSION_CHANNEL, STATE_DIR, gateway } from '../../infra/config.js'
+import { STATE_DIR, gateway } from '../../infra/config.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { atomicWriteFileSync, formatDuration, safeSend } from '../../infra/util.js'
 import { getSpecialist, specialistForThread } from '../../sessions/specialists.js'
@@ -362,8 +362,7 @@ async function handlePrEnded(entry: WatchEntry, reason: 'merged' | 'closed'): Pr
   watches.delete(watchKey(entry.prUrl, entry.to))
   persist()
   if (reason === 'merged') {
-    const threadId = entry.to === 'main' ? DEFAULT_SESSION_CHANNEL : watchThreadTarget(entry)
-    recordMergedPr({ prUrl: entry.prUrl, ...(entry.title && { title: entry.title }), ...(threadId && { threadId }), at: nowMs() })
+    recordMergedPr({ prUrl: entry.prUrl, ...(entry.title && { title: entry.title }), threadId: entry.to, at: nowMs() })
   }
   unpinWatch(entry)
   if (watchesForPr(entry.prUrl).length === 0) ports.onWatchRemoved(entry)

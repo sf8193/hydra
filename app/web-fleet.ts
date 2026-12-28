@@ -15,6 +15,7 @@ import { occupied } from '../sessions/occupancy.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { isRootSession } from '../sessions/lineage.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
+import { getSpecialist } from '../sessions/specialists.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { nextSlot } from '../shared/cron-local.js'
@@ -120,10 +121,13 @@ export function changesSince(from: number, to: number | undefined, seen: Readonl
     const key = `${thread} ${name}`, was = changed.get(key)
     if (!was || rank > was.rank || (rank === was.rank && at >= was.at)) changed.set(key, { kind: 'session', name, thread, at, rank, text })
   }
-  const resolveThread = (tid: string): string => {
-    const liveId = registry.getByThread(tid)
+  const resolveThread = (target: string): string => {
+    if (target === 'main') return DEFAULT_SESSION_CHANNEL
+    const spec = getSpecialist(target)
+    if (spec?.threadId) return spec.threadId
+    const liveId = registry.getByThread(target)
     const live = liveId ? registry.get(liveId) : undefined
-    return (live && routeThreadId(live)) ?? tid
+    return (live && routeThreadId(live)) ?? target
   }
   if (start < end) {
     for (const e of progressSince(start, end)) {
@@ -147,7 +151,7 @@ export function changesSince(from: number, to: number | undefined, seen: Readonl
       if (!h.endedAt || !isRootSession(h.sessionId, t.threadId)) continue
       note(h.tmuxName, threadOf(h.sessionId, t.threadId), h.endedAt, RANK.ended, h.endedAs === 'died from crash' ? 'crashed' : endWords(t.sessionHistory, { ...h, endedAt: h.endedAt }))
     }
-    for (const m of listRecentMergedPrs(start, end)) {
+    for (const m of listRecentMergedPrs(start, end, now)) {
       if (m.threadIds.length > 0 && m.threadIds.every(tid => m.at <= readAt(seen[resolveThread(tid)]))) continue
       changed.set(`pr ${m.prUrl}`, { kind: 'pr', name: `#${m.prNumber}`, url: m.prUrl, at: m.at, rank: RANK.pr, text: m.title ? `merged: ${m.title}` : 'merged' })
     }

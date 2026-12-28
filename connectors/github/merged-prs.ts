@@ -5,7 +5,7 @@ import { STATE_DIR } from '../../infra/config.js'
 import { atomicWriteFileSync } from '../../infra/util.js'
 import { nowMs } from '../../shared/clock.js'
 import { DAY_MS, KEEP_DAYS_DEFAULT } from '../../shared/day-files.js'
-import { parsePrUrl, PR } from '../../shared/pr-url.js'
+import { canonicalPr } from '../../shared/pr-url.js'
 
 export type MergedPrOutcome = { prNumber: number; title?: string; prUrl: string; threadIds: string[]; at: number }
 export type MergedPrInput = { prUrl: string; title?: string; threadId?: string; at: number }
@@ -18,14 +18,6 @@ let loaded = false
 
 function ensureLoaded(): void {
   if (!loaded) loadMergedPrs()
-}
-
-function canonicalPr(raw: string): { prUrl: string; prNumber: number } | null {
-  const normalized = raw.replace(/^http:\/\//i, 'https://').replace(/^https:\/\/github\.com\//i, 'https://github.com/')
-  if (!PR.test(normalized)) return null
-  const parsed = parsePrUrl(normalized)
-  if (!parsed) return null
-  return { prUrl: `https://github.com/${parsed.owner.toLowerCase()}/${parsed.repo.toLowerCase()}/pull/${parsed.prNumber}`, prNumber: parsed.prNumber }
 }
 
 function prune(now: number): void {
@@ -48,7 +40,7 @@ function persist(): void {
 }
 
 /** Loads persisted merged PRs from disk (ignores ENOENT and malformed entries). */
-export function loadMergedPrs(): void {
+function loadMergedPrs(): void {
   loaded = true
   recentMerged.length = 0
   try {
@@ -91,11 +83,11 @@ export function recordMergedPr(input: MergedPrInput): void {
   persist()
 }
 
-/** Pure read of retained merged PRs in `(start, end]`, deduped by canonical `prUrl`. */
-export function listRecentMergedPrs(start: number, end: number): MergedPrOutcome[] {
+/** Returns cloned retained merged PRs in `(start, end]`, deduped by canonical `prUrl` (lazy-loads from disk on first access). */
+export function listRecentMergedPrs(start: number, end: number, now: number = nowMs()): MergedPrOutcome[] {
   ensureLoaded()
-  const cutoff = nowMs() - MERGED_KEEP_MS
-  return recentMerged.filter(m => m.at >= cutoff && m.at > start && m.at <= end)
+  const cutoff = now - MERGED_KEEP_MS
+  return recentMerged.filter(m => m.at >= cutoff && m.at > start && m.at <= end).map(m => ({ ...m, threadIds: [...m.threadIds] }))
 }
 
 export function _resetMergedPrsForTesting(unload = false): void {

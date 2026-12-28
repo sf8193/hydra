@@ -99,7 +99,7 @@ describe('a watch that ends by itself', () => {
       expect(told.at(-1)!.t).not.toHaveProperty('revive')
       expect(removed).toEqual([URL])
       expect(entry()).toBeUndefined()
-      expect(listRecentMergedPrs(0, Date.now() + 1000).map(m => [m.prNumber, m.prUrl, m.threadIds])).toEqual([[11, URL, ['thread-moved']]])
+      expect(listRecentMergedPrs(0, Date.now() + 1000).map(m => [m.prNumber, m.prUrl, m.threadIds])).toEqual([[11, URL, ['reviewer']]])
       expect(owner.artifacts).toEqual([URL])   // the registry's to change (daemon.ts's port), not the connector's
     } finally { _resetMergedPrsForTesting(); prWatchDeps.api = api }
   })

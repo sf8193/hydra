@@ -10,7 +10,8 @@ import { STATE_DIR } from '../../infra/config.js'
 import { appendLog, DECISIONS_LOG } from '../../infra/decision-log.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { progressDayFile, type ProgressEntry } from '../../shared/progress-log.js'
-import { _resetMergedPrsForTesting, listRecentMergedPrs, loadMergedPrs, recordMergedPr } from '../../connectors/github/merged-prs.js'
+import { _resetMergedPrsForTesting, listRecentMergedPrs, recordMergedPr } from '../../connectors/github/merged-prs.js'
+import { setSpecialist, removeSpecialist } from '../../sessions/specialists.js'
 import { DAY_MS, KEEP_DAYS_DEFAULT } from '../../shared/day-files.js'
 import { arrived, lanesOf, LEFT_MS } from '../../shared/web-fleet.js'
 import type { Mark } from '../../shared/web-reader.js'
@@ -284,16 +285,19 @@ test('since sorts by priority rank before timestamp and includes persisted canon
   // Non-GitHub URL is rejected.
   recordMergedPr({ prUrl: 'https://evil.example/github.com/o/r/pull/999', title: 'Evil', at: now - 3 * min })
   recordMergedPr({ prUrl: 'https://github.com/o/r/pull/1453', title: 'Already read PR', threadId: 't-pr-read', at: now - 6 * min })
+  setSpecialist('spec-pr', { channel: 'c', threadId: 't-spec-moved', kickoff: 'k', updatedAt: now } as never)
+  recordMergedPr({ prUrl: 'https://github.com/o/r/pull/1455', title: 'Specialist PR', threadId: 'spec-pr', at: now - 6 * min })
   try {
-    // Simulate a restart before any explicit loadMergedPrs() call: writing a new PR must preserve previously persisted PRs.
+    // Simulate a restart before any explicit load: writing a new PR must preserve previously persisted PRs.
     _resetMergedPrsForTesting(true)
     recordMergedPr({ prUrl: 'https://github.com/o/r/pull/1454', title: 'Post-restart merge', threadId: 't-pr-read', at: now - 6 * min })
-    const afterRestart = listRecentMergedPrs(now - 20 * min, now)
-    expect(afterRestart.map(m => m.prNumber).sort()).toEqual([1452, 1453, 1454])
-    // Reload from disk to confirm merged-prs.json holds both pre- and post-restart entries.
-    loadMergedPrs()
-    // Reading only one of two watching threads keeps the PR visible.
-    const partial = changesSince(now - 20 * min, now, { 't-pr-a': mark(now - 4 * min), 't-pr-read': mark(now - 5 * min) })
+    const afterRestart = listRecentMergedPrs(now - 20 * min, now, now)
+    expect(afterRestart.map(m => m.prNumber).sort()).toEqual([1452, 1453, 1454, 1455])
+    // Force another reload from disk to confirm merged-prs.json holds all pre- and post-restart entries.
+    _resetMergedPrsForTesting(true)
+    expect(listRecentMergedPrs(now - 20 * min, now, now).map(m => m.prNumber).sort()).toEqual([1452, 1453, 1454, 1455])
+    // Reading only one of two watching threads keeps #1452 visible; reading specialist's moved thread suppresses #1455.
+    const partial = changesSince(now - 20 * min, now, { 't-pr-a': mark(now - 4 * min), 't-pr-read': mark(now - 5 * min), 't-spec-moved': mark(now - 5 * min) })
     expect(partial.changes.map(c => [c.kind, c.name, c.text, c.kind === 'pr' ? c.url : undefined])).toEqual([
       ['session', 'need-p', 'Needs you: Approve', undefined],
       ['session', 'crash-p', 'crashed', undefined],
@@ -302,18 +306,22 @@ test('since sorts by priority rank before timestamp and includes persisted canon
     ])
     expect(partial.changes[2]!.at).toBe(now - 5 * min)
     // Reading both watching threads suppresses the PR.
-    const allRead = changesSince(now - 20 * min, now, { 't-pr-a': mark(now - 4 * min), 't-pr-b': mark(now - 4 * min), 't-pr-read': mark(now - 5 * min) })
+    const allRead = changesSince(now - 20 * min, now, { 't-pr-a': mark(now - 4 * min), 't-pr-b': mark(now - 4 * min), 't-pr-read': mark(now - 5 * min), 't-spec-moved': mark(now - 5 * min) })
     expect(allRead.changes.some(c => c.kind === 'pr')).toBe(false)
+    // Mutating returned clones does not corrupt internal state.
+    afterRestart[0]!.threadIds.push('mutated')
+    expect(listRecentMergedPrs(now - 20 * min, now, now).some(m => m.threadIds.includes('mutated'))).toBe(false)
     // Retention matches KEEP_DAYS_DEFAULT * DAY_MS and caps at 50 newest entries.
     recordMergedPr({ prUrl: 'https://github.com/o/r/pull/99', title: 'Too old', at: now - KEEP_DAYS_DEFAULT * DAY_MS - 1 })
-    expect(listRecentMergedPrs(0, now).some(m => m.prNumber === 99)).toBe(false)
+    expect(listRecentMergedPrs(0, now, now).some(m => m.prNumber === 99)).toBe(false)
     for (let i = 1; i <= 55; i++) recordMergedPr({ prUrl: `https://github.com/o/r/pull/${2000 + i}`, at: now - (60 - i) * 1000 })
-    const capped = listRecentMergedPrs(0, now)
+    const capped = listRecentMergedPrs(0, now, now)
     expect(capped.length).toBe(50)
     expect(capped.some(m => m.prNumber === 2001)).toBe(false)
     expect(capped.some(m => m.prNumber === 2055)).toBe(true)
   } finally {
     setSystemTime()
+    removeSpecialist('spec-pr')
     _resetMergedPrsForTesting()
     registry.delete('need-p')
     registry.delete('reply-p')
