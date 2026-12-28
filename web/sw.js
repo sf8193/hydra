@@ -4,12 +4,12 @@
 const CACHE = 'hydra-page'
 /** How long a weak signal is waited on before the kept page is shown instead. */
 const SLOW_MS = 4000
-/** Monotonic sequence numbers so an older response cannot overwrite a newer write or repopulate after a 403 delete. */
-let seq = 0, latestWrite = 0, latestDelete = 0, deleting = Promise.resolve()
+/** Monotonic watermark so an older response cannot overwrite a newer write or repopulate after a 403 delete. */
+let seq = 0, latest = 0, deleting = Promise.resolve()
 
 const fetchMode = req => req.mode !== 'navigate' ? 'sync'
   : req.isReloadNavigation || req.cache === 'reload' || req.cache === 'no-cache' || req.cache === 'no-store' ? 'reload' : 'swr'
-const canWrite = id => id >= latestWrite && id >= latestDelete
+const canWrite = id => id > latest
 
 self.addEventListener('install', e => {
   self.skipWaiting()
@@ -38,7 +38,7 @@ self.addEventListener('fetch', e => {
   // Clone before the caller can read the body; buffer outside open/put so a slow body cannot overwrite a newer write.
   const stored = came.then(async res => {
     if (res.status === 403) {
-      if (id > latestDelete) latestDelete = id
+      if (id > latest) latest = id
       deleting = deleting.then(() => caches.delete(CACHE)).catch(() => {})
       return deleting
     }
@@ -49,7 +49,7 @@ self.addEventListener('fetch', e => {
     if (!canWrite(id)) return
     const c = await caches.open(CACHE)
     if (!canWrite(id)) return
-    latestWrite = id
+    latest = id
     // arrayBuffer() already decompressed the body, so drop wire encoding and length headers before caching.
     const headers = new Headers(copy.headers)
     headers.delete('content-encoding')

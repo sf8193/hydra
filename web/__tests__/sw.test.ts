@@ -31,24 +31,23 @@ function loadSw(opts: {
     addEventListener: (type: string, on: (e: unknown) => void) => { heard[type] = on },
     registration: { showNotification: async (_title: string, options: object) => { opts.shown?.push(options) } },
   }, caches, fetch, setTimeout, clearTimeout)
-  const dispatch = (req: { url: string; method?: string; mode?: string; cache?: string; isReloadNavigation?: boolean }) => {
+  const dispatch = (req: { url?: string; method?: string; mode?: string; cache?: string; isReloadNavigation?: boolean } = {}) => {
     let response: Promise<Response> | undefined
     const waited: Promise<unknown>[] = []
     heard.fetch!({
-      request: { method: 'GET', mode: 'navigate', cache: 'default', ...req },
+      request: { url: 'https://hydra.test/', method: 'GET', mode: 'navigate', cache: 'default', ...req },
       respondWith: (p: Promise<Response>) => { response = p },
       waitUntil: (p: Promise<unknown>) => { waited.push(p) },
     })
     return { response: response!, waitAll: () => Promise.all(waited) }
   }
-  return { heard, dispatch, store, deleted: () => deleted, cleared }
+  return { heard, dispatch, deleted: () => deleted, cleared }
 }
 
 function deferred<T>() {
   let resolve!: (v: T) => void
-  let reject!: (e: unknown) => void
-  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
-  return { promise, resolve, reject }
+  const promise = new Promise<T>(res => { resolve = res })
+  return { promise, resolve }
 }
 
 function streamedResponse(status = 200) {
@@ -75,7 +74,7 @@ test('normal navigation serves cache immediately while refreshing it in the back
   const cached = new Map([['/', new Response('old')]])
   const timers: number[] = []
   const sw = loadSw({ cached, onFetch: () => net.promise, onTimer: (_fn, ms) => timers.push(ms) })
-  const { response, waitAll } = sw.dispatch({ url: 'https://hydra.test/', mode: 'navigate', cache: 'default' })
+  const { response, waitAll } = sw.dispatch()
   expect(await (await response).text()).toBe('old')
   expect(timers).toEqual([])
   net.resolve(new Response('new', { status: 200 }))
@@ -88,7 +87,7 @@ test('background 403 on a cache-hit navigation deletes the cache for the next op
   const net = deferred<Response>()
   const cached = new Map([['/', new Response('old')]])
   const sw = loadSw({ cached, onFetch: () => net.promise })
-  const first = sw.dispatch({ url: 'https://hydra.test/', mode: 'navigate', cache: 'default' })
+  const first = sw.dispatch()
   expect(await (await first.response).text()).toBe('old')
   net.resolve(new Response('revoked', { status: 403 }))
   await first.waitAll()
@@ -101,7 +100,7 @@ test('cache miss on navigation waits for network, caches ok responses, and passe
   const net = deferred<Response>()
   const cached = new Map<string, Response>()
   const sw = loadSw({ cached, onFetch: () => net.promise })
-  const { response, waitAll } = sw.dispatch({ url: 'https://hydra.test/', mode: 'navigate', cache: 'default' })
+  const { response, waitAll } = sw.dispatch()
   let settled = false
   void response.then(() => { settled = true })
   await Promise.resolve()
@@ -112,9 +111,9 @@ test('cache miss on navigation waits for network, caches ok responses, and passe
   expect(await cached.get('/')!.clone().text()).toBe('fresh')
 
   const down = loadSw({ onFetch: async () => new Response('down', { status: 502 }) })
-  expect((await down.dispatch({ url: 'https://hydra.test/', mode: 'navigate', cache: 'default' }).response).status).toBe(502)
+  expect((await down.dispatch().response).status).toBe(502)
   const off = loadSw({ onFetch: async () => { throw new Error('offline') } })
-  expect((await off.dispatch({ url: 'https://hydra.test/', mode: 'navigate', cache: 'default' }).response).type).toBe('error')
+  expect((await off.dispatch().response).type).toBe('error')
 })
 
 // Guards: manual reloads (no-cache, reload, no-store, isReloadNavigation) resolving before commit, leaking timers, or keeping cache on 403.
@@ -128,7 +127,7 @@ test('fresh navigations commit before resolving, clear SLOW_MS timer, and delete
     const cached = new Map([['/', new Response('old')]])
     const timerIds: number[] = []
     const sw = loadSw({ cached, onFetch: async () => new Response('fresh', { status: 200 }), onTimer: (_fn, _ms, id) => timerIds.push(id) })
-    const reload = sw.dispatch({ url: 'https://hydra.test/', mode: 'navigate', ...req })
+    const reload = sw.dispatch(req)
     expect(await (await reload.response).text()).toBe('fresh')
     expect(await cached.get('/')!.clone().text()).toBe('fresh')
     await Promise.resolve()
@@ -137,7 +136,7 @@ test('fresh navigations commit before resolving, clear SLOW_MS timer, and delete
 
   const cached = new Map([['/', new Response('old')]])
   const rev = loadSw({ cached, onFetch: async () => new Response('revoked', { status: 403 }) })
-  expect((await rev.dispatch({ url: 'https://hydra.test/', mode: 'navigate', cache: 'no-cache' }).response).status).toBe(403)
+  expect((await rev.dispatch({ cache: 'no-cache' }).response).status).toBe(403)
   expect(cached.size).toBe(0)
 })
 
@@ -145,17 +144,17 @@ test('fresh navigations commit before resolving, clear SLOW_MS timer, and delete
 test('fresh navigations fall back to cache on 5xx, rejection, and SLOW_MS', async () => {
   const cached502 = new Map([['/', new Response('kept')]])
   const down = loadSw({ cached: cached502, onFetch: async () => new Response('bad gateway', { status: 502 }) })
-  expect(await (await down.dispatch({ url: 'https://hydra.test/', mode: 'navigate', cache: 'no-cache' }).response).text()).toBe('kept')
+  expect(await (await down.dispatch({ cache: 'no-cache' }).response).text()).toBe('kept')
 
   const cachedOff = new Map([['/', new Response('kept')]])
   const off = loadSw({ cached: cachedOff, onFetch: async () => { throw new Error('offline') } })
-  expect(await (await off.dispatch({ url: 'https://hydra.test/', mode: 'navigate', cache: 'reload' }).response).text()).toBe('kept')
+  expect(await (await off.dispatch({ cache: 'reload' }).response).text()).toBe('kept')
 
   const cachedSlow = new Map([['/', new Response('kept')]])
   const pending = deferred<Response>()
   let triggerSlow!: () => void, seenMs = 0
   const slowSw = loadSw({ cached: cachedSlow, onFetch: () => pending.promise, onTimer: (fn, ms) => { triggerSlow = fn; seenMs = ms } })
-  const slow = slowSw.dispatch({ url: 'https://hydra.test/', mode: 'navigate', cache: 'reload' })
+  const slow = slowSw.dispatch({ cache: 'reload' })
   expect(seenMs).toBe(4000)
   triggerSlow()
   expect(await (await slow.response).text()).toBe('kept')
@@ -167,7 +166,7 @@ test('fresh navigations fall back to cache on 5xx, rejection, and SLOW_MS', asyn
   const missPending = deferred<Response>()
   let triggerMissSlow!: () => void
   const missSw = loadSw({ onFetch: () => missPending.promise, onTimer: fn => { triggerMissSlow = fn } })
-  const miss = missSw.dispatch({ url: 'https://hydra.test/', mode: 'navigate', cache: 'reload' })
+  const miss = missSw.dispatch({ cache: 'reload' })
   triggerMissSlow()
   missPending.resolve(new Response('arrived', { status: 200 }))
   expect(await (await miss.response).text()).toBe('arrived')
@@ -178,94 +177,104 @@ test('non-navigate checks commit before resolving and pass through errors withou
   const cached = new Map([['/', new Response('old')]])
   const timers: number[] = []
   const okSw = loadSw({ cached, onFetch: async () => new Response('v2', { status: 200 }), onTimer: (_fn, ms) => timers.push(ms) })
-  expect(await (await okSw.dispatch({ url: 'https://hydra.test/', mode: 'cors', cache: 'no-store' }).response).text()).toBe('v2')
+  expect(await (await okSw.dispatch({ mode: 'cors', cache: 'no-store' }).response).text()).toBe('v2')
   expect(await cached.get('/')!.clone().text()).toBe('v2')
   expect(timers).toEqual([])
 
   const downSw = loadSw({ cached, onFetch: async () => new Response('bad gateway', { status: 502 }) })
-  expect((await downSw.dispatch({ url: 'https://hydra.test/', mode: 'cors', cache: 'no-store' }).response).status).toBe(502)
+  expect((await downSw.dispatch({ mode: 'cors', cache: 'no-store' }).response).status).toBe(502)
 
   const offSw = loadSw({ cached, onFetch: async () => { throw new Error('offline') } })
-  expect((await offSw.dispatch({ url: 'https://hydra.test/', mode: 'cors', cache: 'no-store' }).response).type).toBe('error')
+  expect((await offSw.dispatch({ mode: 'cors', cache: 'no-store' }).response).type).toBe('error')
 })
 
 // Guards: cache storage failures breaking responses on any branch.
 test('rejected cache operations never fail the fetch response', async () => {
   const failOpen = loadSw({ onFetch: async () => new Response('ok', { status: 200 }), onOpen: async () => { throw new Error('open failed') } })
-  expect(await (await failOpen.dispatch({ url: 'https://hydra.test/', mode: 'navigate', cache: 'reload' }).response).text()).toBe('ok')
+  expect(await (await failOpen.dispatch({ cache: 'reload' }).response).text()).toBe('ok')
 
   const failPut = loadSw({ onFetch: async () => new Response('ok', { status: 200 }), onPut: async () => { throw new Error('quota') } })
-  expect(await (await failPut.dispatch({ url: 'https://hydra.test/', mode: 'cors', cache: 'no-store' }).response).text()).toBe('ok')
+  expect(await (await failPut.dispatch({ mode: 'cors', cache: 'no-store' }).response).text()).toBe('ok')
 
   const failDelete = loadSw({ onFetch: async () => new Response('revoked', { status: 403 }), onDelete: async () => { throw new Error('delete failed') } })
-  expect((await failDelete.dispatch({ url: 'https://hydra.test/', mode: 'cors', cache: 'no-store' }).response).status).toBe(403)
+  expect((await failDelete.dispatch({ mode: 'cors', cache: 'no-store' }).response).status).toBe(403)
 
   const failMatch = loadSw({ onFetch: async () => new Response('ok', { status: 200 }), onMatch: async () => { throw new Error('match failed') } })
-  expect(await (await failMatch.dispatch({ url: 'https://hydra.test/', mode: 'navigate', cache: 'default' }).response).text()).toBe('ok')
+  expect(await (await failMatch.dispatch().response).text()).toBe('ok')
 })
 
-// Guards: slow chunked v1 body, delayed caches.open, or in-flight 403 delete allowing an older write to win.
-test('overlapping bodies, caches.open, and 403 deletes preserve newest cache state', async () => {
-  // Slow body for id=1 finishes after id=2 already wrote v2.
-  const cached1 = new Map([['/', new Response('v0')]])
+// Guards: a slow chunked v1 body finishing after v2 and overwriting the newer cached page.
+test('slow response body cannot overwrite a newer cached write', async () => {
+  const cached = new Map([['/', new Response('v0')]])
   const slowV1 = streamedResponse(200)
-  const queue1 = [Promise.resolve(slowV1.response), Promise.resolve(new Response('v2', { status: 200 }))]
-  const sw1 = loadSw({ cached: cached1, onFetch: () => queue1.shift()! })
-  const nav1 = sw1.dispatch({ url: 'https://hydra.test/', mode: 'navigate', cache: 'default' })
-  await nav1.response
-  const newer1 = sw1.dispatch({ url: 'https://hydra.test/', mode: 'cors', cache: 'no-store' })
-  expect(await (await newer1.response).text()).toBe('v2')
-  expect(await cached1.get('/')!.clone().text()).toBe('v2')
+  const queue = [Promise.resolve(slowV1.response), Promise.resolve(new Response('v2', { status: 200 }))]
+  const sw = loadSw({ cached, onFetch: () => queue.shift()! })
+  const nav = sw.dispatch()
+  await nav.response
+  const newer = sw.dispatch({ mode: 'cors', cache: 'no-store' })
+  expect(await (await newer.response).text()).toBe('v2')
+  expect(await cached.get('/')!.clone().text()).toBe('v2')
   slowV1.finish('v1')
-  await nav1.waitAll()
-  expect(await cached1.get('/')!.clone().text()).toBe('v2')
+  await nav.waitAll()
+  expect(await cached.get('/')!.clone().text()).toBe('v2')
+})
 
-  // id=1 pauses in caches.open while id=2 completes a 403 delete; post-open guard skips id=1 put.
-  const cached2 = new Map([['/', new Response('v0')]])
+// Guards: an older write pausing in caches.open while a newer 403 deletes CACHE and then repopulating it.
+test('post-open guard skips older write after a newer 403 delete', async () => {
+  const cached = new Map([['/', new Response('v0')]])
   const openStarted = deferred<void>(), openGate = deferred<void>()
   let opens = 0
-  const queue2 = [Promise.resolve(new Response('v1', { status: 200 })), Promise.resolve(new Response('revoked', { status: 403 }))]
-  const sw2 = loadSw({ cached: cached2, onFetch: () => queue2.shift()!, onOpen: async () => { if (++opens === 1) { openStarted.resolve(); await openGate.promise } } })
-  const nav2 = sw2.dispatch({ url: 'https://hydra.test/', mode: 'navigate', cache: 'default' })
-  await nav2.response
+  const queue = [Promise.resolve(new Response('v1', { status: 200 })), Promise.resolve(new Response('revoked', { status: 403 }))]
+  const sw = loadSw({ cached, onFetch: () => queue.shift()!, onOpen: async () => { if (++opens === 1) { openStarted.resolve(); await openGate.promise } } })
+  const nav = sw.dispatch()
+  await nav.response
   await openStarted.promise
-  const rev2 = sw2.dispatch({ url: 'https://hydra.test/', mode: 'cors', cache: 'no-store' })
-  expect((await rev2.response).status).toBe(403)
-  expect(cached2.size).toBe(0)
+  const rev = sw.dispatch({ mode: 'cors', cache: 'no-store' })
+  expect((await rev.response).status).toBe(403)
+  expect(cached.size).toBe(0)
   openGate.resolve()
-  await nav2.waitAll()
-  expect(cached2.size).toBe(0)
+  await nav.waitAll()
+  expect(cached.size).toBe(0)
+})
 
-  // id=2 200 waits for an in-flight id=1 403 delete before opening CACHE.
-  const cached3 = new Map([['/', new Response('v0')]])
+// Guards: a rapid re-add 200 opening CACHE before an in-flight 403 delete finishes unlinking it.
+test('re-add 200 waits for an in-flight 403 delete before opening CACHE', async () => {
+  const cached = new Map([['/', new Response('v0')]])
   const delStarted = deferred<void>(), delGate = deferred<void>()
   const events: string[] = []
-  const queue3 = [Promise.resolve(new Response('revoked', { status: 403 })), Promise.resolve(new Response('v3', { status: 200 }))]
-  const sw3 = loadSw({
-    cached: cached3,
-    onFetch: () => queue3.shift()!,
+  const queue = [Promise.resolve(new Response('revoked', { status: 403 })), Promise.resolve(new Response('v3', { status: 200 }))]
+  const sw = loadSw({
+    cached,
+    onFetch: () => queue.shift()!,
     onDelete: async () => { events.push('del-start'); delStarted.resolve(); await delGate.promise; events.push('del-end') },
     onOpen: async () => { events.push('open') },
   })
-  const rev3 = sw3.dispatch({ url: 'https://hydra.test/', mode: 'cors', cache: 'no-store' })
+  const rev = sw.dispatch({ mode: 'cors', cache: 'no-store' })
   await delStarted.promise
-  const readd3 = sw3.dispatch({ url: 'https://hydra.test/', mode: 'cors', cache: 'no-store' })
-  for (let i = 0; i < 10; i++) await Promise.resolve()
+  const readd = sw.dispatch({ mode: 'cors', cache: 'no-store' })
+  // Wait for readd's arrayBuffer() to settle so it reaches `await deleting` before checking events.
+  await new Promise(done => setTimeout(done, 0))
   expect(events).toEqual(['del-start'])
   delGate.resolve()
-  await Promise.all([rev3.response, readd3.response])
+  await Promise.all([rev.response, readd.response])
   expect(events).toEqual(['del-start', 'del-end', 'open'])
-  expect(await cached3.get('/')!.clone().text()).toBe('v3')
+  expect(await cached.get('/')!.clone().text()).toBe('v3')
 })
 
-// Guards: caching decompressed arrayBuffer() bytes with content-encoding: gzip / content-length causes ERR_CONTENT_DECODING_FAILED in browsers.
-test('cached response strips content-encoding and content-length headers', async () => {
+// Guards: caching decompressed arrayBuffer() bytes with content-encoding: gzip / content-length causes ERR_CONTENT_DECODING_FAILED, or mutating immutable fetch headers throws.
+test('cached response copies immutable headers and strips content-encoding and content-length', async () => {
   const cached = new Map<string, Response>()
+  const rawHeaders = new Headers({ 'content-type': 'text/html', 'Content-Encoding': 'gzip', 'Content-Length': '42' })
+  const immutable = Object.assign(rawHeaders, { delete: () => { throw new TypeError('Headers are immutable') } })
   const sw = loadSw({
     cached,
-    onFetch: async () => new Response('plain html', { status: 200, headers: { 'content-type': 'text/html', 'content-encoding': 'gzip', 'content-length': '42' } }),
+    onFetch: async () => {
+      const res = new Response('plain html', { status: 200 })
+      const clone = () => ({ status: 200, statusText: 'OK', ok: true, headers: immutable, arrayBuffer: async () => new TextEncoder().encode('plain html').buffer })
+      return Object.assign(res, { clone })
+    },
   })
-  const { response, waitAll } = sw.dispatch({ url: 'https://hydra.test/', mode: 'navigate', cache: 'default' })
+  const { response, waitAll } = sw.dispatch()
   await response
   await waitAll()
   const stored = cached.get('/')!
