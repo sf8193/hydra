@@ -218,6 +218,8 @@ export type ConversationDeps = {
   line?: LinePoster
   /** Called when a delivery settles with messages still owed under a changed binding so catch-up replays them right away. */
   onOwedMoved?: (entry: ConversationEntry) => void
+  /** A conversation opened, changed hands or was let go. */
+  onChange?: () => void
 }
 
 /** `refused`: `reachable_by` does not admit the sender. `unrouted`: a mention or DM no specialist hears. */
