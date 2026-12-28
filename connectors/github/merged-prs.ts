@@ -14,6 +14,11 @@ const MERGED_MAX = 50
 const MERGED_KEEP_MS = KEEP_DAYS_DEFAULT * DAY_MS
 const PERSIST_FILE = join(STATE_DIR, 'merged-prs.json')
 const recentMerged: MergedPrOutcome[] = []
+let loaded = false
+
+function ensureLoaded(): void {
+  if (!loaded) loadMergedPrs()
+}
 
 function canonicalPr(raw: string): { prUrl: string; prNumber: number } | null {
   const normalized = raw.replace(/^http:\/\//i, 'https://').replace(/^https:\/\/github\.com\//i, 'https://github.com/')
@@ -42,8 +47,9 @@ function persist(): void {
   }
 }
 
-/** Loads persisted merged PRs at daemon boot (ignores ENOENT and malformed entries). */
+/** Loads persisted merged PRs from disk (ignores ENOENT and malformed entries). */
 export function loadMergedPrs(): void {
+  loaded = true
   recentMerged.length = 0
   try {
     const raw = JSON.parse(readFileSync(PERSIST_FILE, 'utf8'))
@@ -79,6 +85,7 @@ export function recordMergedPr(input: MergedPrInput): void {
   if (!Number.isFinite(input.at)) return
   const pr = canonicalPr(input.prUrl)
   if (!pr) return
+  ensureLoaded()
   mergeInto(pr, input.title || undefined, input.threadId ? [input.threadId] : [], input.at)
   prune(nowMs())
   persist()
@@ -86,11 +93,13 @@ export function recordMergedPr(input: MergedPrInput): void {
 
 /** Pure read of retained merged PRs in `(start, end]`, deduped by canonical `prUrl`. */
 export function listRecentMergedPrs(start: number, end: number): MergedPrOutcome[] {
+  ensureLoaded()
   const cutoff = nowMs() - MERGED_KEEP_MS
   return recentMerged.filter(m => m.at >= cutoff && m.at > start && m.at <= end)
 }
 
-export function _resetMergedPrsForTesting(): void {
+export function _resetMergedPrsForTesting(unload = false): void {
   recentMerged.length = 0
-  rmSync(PERSIST_FILE, { force: true })
+  loaded = !unload
+  if (!unload) rmSync(PERSIST_FILE, { force: true })
 }

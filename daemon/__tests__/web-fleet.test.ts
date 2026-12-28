@@ -285,7 +285,12 @@ test('since sorts by priority rank before timestamp and includes persisted canon
   recordMergedPr({ prUrl: 'https://evil.example/github.com/o/r/pull/999', title: 'Evil', at: now - 3 * min })
   recordMergedPr({ prUrl: 'https://github.com/o/r/pull/1453', title: 'Already read PR', threadId: 't-pr-read', at: now - 6 * min })
   try {
-    // Reload from disk to prove restart durability.
+    // Simulate a restart before any explicit loadMergedPrs() call: writing a new PR must preserve previously persisted PRs.
+    _resetMergedPrsForTesting(true)
+    recordMergedPr({ prUrl: 'https://github.com/o/r/pull/1454', title: 'Post-restart merge', threadId: 't-pr-read', at: now - 6 * min })
+    const afterRestart = listRecentMergedPrs(now - 20 * min, now)
+    expect(afterRestart.map(m => m.prNumber).sort()).toEqual([1452, 1453, 1454])
+    // Reload from disk to confirm merged-prs.json holds both pre- and post-restart entries.
     loadMergedPrs()
     // Reading only one of two watching threads keeps the PR visible.
     const partial = changesSince(now - 20 * min, now, { 't-pr-a': mark(now - 4 * min), 't-pr-read': mark(now - 5 * min) })

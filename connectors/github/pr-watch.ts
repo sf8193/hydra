@@ -1,7 +1,7 @@
 import { createHash } from 'crypto'
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { STATE_DIR, gateway } from '../../infra/config.js'
+import { DEFAULT_SESSION_CHANNEL, STATE_DIR, gateway } from '../../infra/config.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { atomicWriteFileSync, formatDuration, safeSend } from '../../infra/util.js'
 import { getSpecialist, specialistForThread } from '../../sessions/specialists.js'
@@ -21,7 +21,7 @@ import {
 } from './pr-feedback.js'
 import { spelledBare, spelledTo } from '../../shared/target-kind.js'
 import { parsePrUrl } from '../../shared/pr-url.js'
-import { loadMergedPrs, recordMergedPr } from './merged-prs.js'
+import { recordMergedPr } from './merged-prs.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
 
 export {
@@ -362,7 +362,7 @@ async function handlePrEnded(entry: WatchEntry, reason: 'merged' | 'closed'): Pr
   watches.delete(watchKey(entry.prUrl, entry.to))
   persist()
   if (reason === 'merged') {
-    const threadId = entry.to === 'main' ? entry.threadId : watchThreadTarget(entry)
+    const threadId = entry.to === 'main' ? DEFAULT_SESSION_CHANNEL : watchThreadTarget(entry)
     recordMergedPr({ prUrl: entry.prUrl, ...(entry.title && { title: entry.title }), ...(threadId && { threadId }), at: nowMs() })
   }
   unpinWatch(entry)
@@ -872,7 +872,6 @@ export async function backfillTitles(): Promise<number> {
 export function startPrWatcher(wired: PrWatchPorts): void {
   ports = wired
   loadPersisted()
-  loadMergedPrs()
   loadGhToken()
   pollTimer = setInterval(() => timed('pr-watch', () => {
     void pollAll().catch(err => {
