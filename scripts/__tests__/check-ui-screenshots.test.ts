@@ -31,6 +31,9 @@ describe('checkUiScreenshots', () => {
       '<img src="./shots/home.png">',
       '<img data-src="https://example.com/shot.png">',
       '<img data-note="use src=\'https://example.com/shot.png\'">',
+      '<img data-note="x src=\'https://example.com/shot.png\'>',
+      '<img src="https://example.com/shot.png" data-note="unclosed>',
+      '\\``![hidden](https://example.com/shot.png)`',
       '<img src="https://example.com/shot.png"',
     ]
     for (const body of rejected) {
@@ -52,6 +55,7 @@ describe('checkUiScreenshots', () => {
       '<!--\n```md\n-->\n![real](https://example.com/r.png)',
       '```not`afence\n![real](https://example.com/r.png)',
       '## Summary\nChanged `foo to bar\n\n## UI Screenshots\n![real](https://example.com/a.png)\n\n## Verification\nRan `bun test`',
+      'Changed `foo\n```md\nx\n```\n![real](https://example.com/a.png)\nRan `bun test`',
       '<!--\n`\n-->\n![real](https://example.com/a.png)\n<!--\n`\n-->',
       '` ![real](https://example.com/a.png) ``',
       '\\`![real](https://example.com/a.png)\\`',

@@ -7,7 +7,7 @@ export type CheckResult =
 
 const FENCE_OPEN = /^ {0,3}(`{3,}[^`\n]*|~{3,}[^\n]*)(?:\r?\n|$)/
 const MD_IMAGE = /(?<!\\)(?:\\\\)*!\[[^\]]*\]\(\s*https?:\/\/[^)\s]+(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/i
-const HTML_ATTR = String.raw`[^>\s="'/]+(?:=(?:"[^"]*"|'[^']*'|[^\s>]+))?`
+const HTML_ATTR = String.raw`[^>\s="'/]+(?:=(?:"[^"]*"|'[^']*'|[^\s>"']+))?`
 const HTML_IMG = new RegExp(`<img\\s+(?:${HTML_ATTR}\\s+)*src=(["'])\\s*https?:\\/\\/[^"'\\s]+\\s*\\1(?:\\s+${HTML_ATTR})*\\s*\\/?>`, 'i')
 
 const isUiFile = (path: string) =>
@@ -19,8 +19,9 @@ function findClosingTicks(src: string, start: number, n: number): number {
   let j = start
   while (j < src.length) {
     if (src[j] === '\n') {
-      // Inline code spans never cross a blank line or a block-start HTML comment.
-      if (/^[ \t]*(\r?\n|<!--)/.test(src.slice(j + 1))) return -1
+      // Inline code spans never cross a blank line, a block-start HTML comment, or a fenced code block.
+      const rest = src.slice(j + 1)
+      if (/^[ \t]*(\r?\n|<!--)/.test(rest) || FENCE_OPEN.test(rest)) return -1
       j++
       continue
     }
@@ -69,9 +70,10 @@ function stripHidden(src: string): string {
     if (ch === '`') {
       let slashes = 0
       for (let k = i - 1; k >= 0 && src[k] === '\\'; k--) slashes++
+      if (slashes % 2 === 1) { out += ch; i++; continue }
       let n = 0
       while (src[i + n] === '`') n++
-      const close = slashes % 2 === 0 ? findClosingTicks(src, i + n, n) : -1
+      const close = findClosingTicks(src, i + n, n)
       if (close !== -1) { i = close + n; continue }
       out += src.slice(i, i + n)
       i += n
