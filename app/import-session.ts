@@ -1,7 +1,7 @@
 // `hydra move`, target side: resume a Claude conversation brought from another daemon in a new chat thread here. The CLI has
 // already copied the transcript and stops the source only once this answers ok, so every failure must leave no live session behind.
 
-import { existsSync, statSync } from 'fs'
+import { existsSync } from 'fs'
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { cliCaller } from '../sessions/cli-caller.js'
@@ -57,6 +57,9 @@ export async function handleImport(req: CLIRequestFor<'import'>, deps = importDe
     }
     return fail(`idempotency key "${idempotencyKey}" already exists (status: ${check.entry.status}, session: ${check.entry.sessionId})`, { data: { existing: check.entry }, exitCode: 2 })
   }
+  // A daemon restart while an import waits for its bridge fails the key and keeps the session.
+  const running = [...registry.values()].find(s => s.claudeSessionId === claudeSessionId && occupancy(s) !== 'dead')
+  if (running) return fail(`that conversation already runs here as ${running.tmuxName}. Nothing was imported.`)
   registerIdempotency(idempotencyKey, '', undefined, 'pending')
 
   const title = topic || description || 'Imported session'
@@ -69,7 +72,7 @@ export async function handleImport(req: CLIRequestFor<'import'>, deps = importDe
       ...(reuseName && { reuseName }), ...(model && { model }), ...(worktree && { reuseWorktree: worktree }),
       carryOver: {
         ...(description && { description }),
-        ...(adoptedWorktrees?.length && { adoptedWorktrees: adoptedWorktrees.map(w => ({ ...w, birthtimeMs: statSync(w.path).birthtimeMs })) }),
+        ...(adoptedWorktrees?.length && { adoptedWorktrees }),
       },
     })
   } catch (err) {
@@ -78,31 +81,35 @@ export async function handleImport(req: CLIRequestFor<'import'>, deps = importDe
   }
   const { sessionId, threadId } = result
 
-  const meta = threadRegistry.get(threadId)!
-  if (description) meta.description = description
-  if (topic) meta.topic = topic
-  if (fromThreadId) meta.formerThreadIds = [fromThreadId]
-  threadRegistry.persist()
-  if (group !== undefined) deps.setChatGroup(threadId, group)
-  // The spawn guesses no group for a resume, and this chat is new here.
-  else void deps.guessGroup(sessionId, threadId, engine, title)
-    .catch(err => process.stderr.write(`daemon: group guess for imported ${result.name} failed: ${err instanceof Error ? err.message : err}\n`))
-  gateway.page?.redraw()
+  try {
+    // A fork in its own worktree launched outside it, where the spawn does not take it for the session's.
+    const info = registry.get(sessionId)!
+    if (worktree && !info.worktree) { info.worktree = worktree; registry.persist() }
+    // Claude's --resume takes no prompt: it is told once its bridge is up.
+    transport.sendOrQueue(sessionId, {
+      type: 'notification',
+      content: buildMovedNotice({ sessionId, threadId, fromPlatform, fromThreadId }),
+      meta: { chat_id: threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
+    })
+    if (!(await deps.waitForBridge(sessionId, HEALTH_TIMEOUT_MS))) throw new Error(`imported session did not connect within ${HEALTH_TIMEOUT_MS / 1000}s`)
 
-  // Claude's --resume takes no prompt: it is told once its bridge is up.
-  transport.sendOrQueue(sessionId, {
-    type: 'notification',
-    content: buildMovedNotice({ sessionId, threadId, fromPlatform, fromThreadId }),
-    meta: { chat_id: threadId, message_id: '', user: 'system', user_id: 'system', ts: nowDate().toISOString() },
-  })
-  if (!(await deps.waitForBridge(sessionId, HEALTH_TIMEOUT_MS))) {
+    const meta = threadRegistry.get(threadId)!
+    if (description) meta.description = description
+    if (topic) meta.topic = topic
+    if (fromThreadId) meta.formerThreadIds = [fromThreadId]
+    threadRegistry.persist()
+    if (group !== undefined) deps.setChatGroup(threadId, group)
+    // The spawn guesses no group for a resume, and this chat is new here.
+    else void deps.guessGroup(sessionId, threadId, engine, title)
+      .catch(err => process.stderr.write(`daemon: group guess for imported ${result.name} failed: ${err instanceof Error ? err.message : err}\n`))
+    gateway.page?.redraw()
+    updateIdempotency(idempotencyKey, { status: 'spawned', sessionId })
+  } catch (err) {
     const info = registry.get(sessionId)
-    if (info) await deps.killSession(info, 'imported session failed to connect', { skipWorktreeDestroy: true, keepScratch: true, keepMade: true, silent: true })
-    // After the kill: its session:death would otherwise mark the key completed and block the retry.
+    if (info) await deps.killSession(info, 'import failed', { ended: 'killed by hydra', skipWorktreeDestroy: true, keepScratch: true, keepMade: true })
     updateIdempotency(idempotencyKey, { status: 'failed' })
-    return fail(`imported session did not connect within ${HEALTH_TIMEOUT_MS / 1000}s; rolled back and left source untouched`)
+    return fail(`${err instanceof Error ? err.message : err}; rolled back and left source untouched`)
   }
 
-  updateIdempotency(idempotencyKey, { status: 'spawned', sessionId })
   return ok({ sessionId, name: result.name, threadId, url: result.url, ...(name && result.name !== name && { renamedFrom: name }) })
 }

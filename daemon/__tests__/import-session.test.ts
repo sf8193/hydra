@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { handleImport, importDeps } from '../../app/import-session.js'
@@ -8,7 +8,6 @@ import * as lifecycle from '../../app/session-lifecycle.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { engines } from '../../sessions/engine-instances.js'
-import { emit } from '../../infra/event-bus.js'
 import { CLAUDE_CONFIG } from '../../infra/config.js'
 import { getIdempotencyEntry } from '../../infra/idempotency.js'
 import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
@@ -57,8 +56,7 @@ function fakeDeps(connects = true, name?: string) {
       return { sessionId, threadId, name: tmuxName, url: 'u' }
     },
     waitForBridge: async () => connects,
-    // As the real kill does: session:death, which marks the session's key completed.
-    killSession: async (info, _reason, opts) => { calls.kill.push(opts); emit('session:death', { sessionId: info.sessionId } as any); registry.delete(info.sessionId) },
+    killSession: async (info, _reason, opts) => { calls.kill.push(opts); registry.delete(info.sessionId) },
     setChatGroup: (thread, group) => { calls.groups.push([thread, group]); return undefined },
     guessGroup: async (_s, thread) => { calls.guesses.push(thread) },
   }
@@ -88,11 +86,15 @@ describe('import', () => {
 
   test('resumes in a new thread with what the source knew, and tells the session its new chat id', async () => {
     const { deps, calls } = fakeDeps()
-    const worktree = { repo: cwd, path: cwd, branch: 'wt/x' }
-    const res = await handleImport(request({ name: 'ember', description: 'D', topic: 'T', group: 'ops', fromPlatform: 'discord', fromThreadId: ' 900 ', worktree, adoptedWorktrees: [worktree] }), deps)
+    // A fork in its own worktree: launched outside it.
+    const worktree = { repo: cwd, path: join(cwd, 'wt'), branch: 'wt/x' }
+    mkdirSync(worktree.path)
+    const made = { ...worktree, birthtimeMs: 1000 }
+    const res = await handleImport(request({ name: 'ember', description: 'D', topic: 'T', group: 'ops', fromPlatform: 'discord', fromThreadId: ' 900 ', worktree, adoptedWorktrees: [made] }), deps)
     const data = res.data as { sessionId: string; threadId: string; name: string }
     expect(data).toMatchObject({ name: 'ember' })
-    expect(calls.spawn[0]).toMatchObject({ resumeFrom: UUID, launchCwd: cwd, engine: 'claude', reuseName: 'ember', reuseWorktree: worktree, carryOver: { description: 'D', adoptedWorktrees: [{ ...worktree, birthtimeMs: statSync(cwd).birthtimeMs }] } })
+    expect(calls.spawn[0]).toMatchObject({ resumeFrom: UUID, launchCwd: cwd, engine: 'claude', reuseName: 'ember', reuseWorktree: worktree, carryOver: { description: 'D', adoptedWorktrees: [made] } })
+    expect(registry.get(data.sessionId)!.worktree).toEqual(worktree)
     expect(threadRegistry.get(data.threadId)).toMatchObject({ description: 'D', topic: 'T', formerThreadIds: ['900'] })
     expect(calls.groups).toEqual([[data.threadId, 'ops']])
     expect(calls.guesses).toEqual([])
@@ -126,9 +128,18 @@ describe('import', () => {
     const res = await handleImport(req, deps)
     expect(res.ok).toBe(false)
     expect(res.error).toContain('rolled back')
-    expect(calls.kill).toEqual([{ skipWorktreeDestroy: true, keepScratch: true, keepMade: true, silent: true }])
+    expect(calls.kill).toEqual([{ ended: 'killed by hydra', skipWorktreeDestroy: true, keepScratch: true, keepMade: true }])
     expect(getIdempotencyEntry(req.params.idempotencyKey!)!.status).toBe('failed')
     expect((await handleImport(req, fakeDeps().deps)).ok).toBe(true)
+  })
+
+  test('a failure after the spawn is rolled back the same way', async () => {
+    const { deps, calls } = fakeDeps()
+    deps.setChatGroup = () => { throw new Error('disk full') }
+    const req = request({ group: 'ops' })
+    expect((await handleImport(req, deps)).error).toBe('disk full; rolled back and left source untouched')
+    expect(calls.kill).toHaveLength(1)
+    expect(getIdempotencyEntry(req.params.idempotencyKey!)!.status).toBe('failed')
   })
 
   test('a repeat of an import that worked answers with that session and spawns no second one', async () => {
@@ -136,6 +147,9 @@ describe('import', () => {
     const req = request({})
     const first = (await handleImport(req, deps)).data as object
     expect((await handleImport(req, deps)).data).toMatchObject({ ...first, url: undefined, alreadyImported: true })
+    expect(calls.spawn).toHaveLength(1)
+    // Another key for a conversation that runs here (a restart failed the first key): no second copy.
+    expect((await handleImport(request({}), deps)).error).toContain('already runs here')
     expect(calls.spawn).toHaveLength(1)
     // The same key for another conversation is not that import: answering ok would make the CLI stop the wrong source.
     writeFileSync(join(tmux.claudeDir, 'projects', 'p', 'other.jsonl'), '{}\n')

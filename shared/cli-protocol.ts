@@ -2,6 +2,7 @@
 // Pure Tier-0 module: types and runtime parsers only, no I/O.
 
 import { DELIVER_WORD, type DeliverWord } from './exit-codes.js'
+import type { AdoptedWorktree, SessionWorktree } from './host-protocol.js'
 
 // ---------------------------------------------------------------------------
 // Per-command parameter types
@@ -58,8 +59,8 @@ export type CLIImportParams = {
   group?: string | null
   fromPlatform?: string
   fromThreadId?: string
-  worktree?: { repo: string; path: string; branch: string }
-  adoptedWorktrees?: Array<{ repo: string; path: string; branch: string }>
+  worktree?: SessionWorktree
+  adoptedWorktrees?: AdoptedWorktree[]
   /** Legacy self-reported caller id; preserved so cliCaller fails closed as unverified. */
   callerSessionId?: unknown
 }
@@ -429,7 +430,7 @@ const isWorktree = (v: unknown): boolean => isRecord(v) && [v.repo, v.path, v.br
 function importShapeError({ group, worktree, adoptedWorktrees }: Record<string, unknown>): string | undefined {
   if (group !== undefined && group !== null && typeof group !== 'string') return 'invalid param "group": expected string or null'
   if (worktree !== undefined && !isWorktree(worktree)) return 'invalid param "worktree": expected { repo, path, branch }'
-  if (adoptedWorktrees !== undefined && !(Array.isArray(adoptedWorktrees) && adoptedWorktrees.every(isWorktree))) return 'invalid param "adoptedWorktrees": expected a list of { repo, path, branch }'
+  if (adoptedWorktrees !== undefined && !(Array.isArray(adoptedWorktrees) && adoptedWorktrees.every(w => isWorktree(w) && Number.isFinite((w as Record<string, unknown>).birthtimeMs)))) return 'invalid param "adoptedWorktrees": expected a list of { repo, path, branch, birthtimeMs }'
   return undefined
 }
 
