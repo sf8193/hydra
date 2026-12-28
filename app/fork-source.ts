@@ -4,6 +4,7 @@ import { existsSync } from 'fs'
 import { registry, threadRegistry, type Predecessor, type SessionInfo, type ThreadSessionEntry } from '../sessions/registry.js'
 import { CLAUDE_CONFIG } from '../infra/config.js'
 import { claudeTrusts } from '../infra/claude-trust.js'
+import { shq } from '../infra/exported-file.js'
 import { transcriptPathFor } from '../infra/usage.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -81,7 +82,7 @@ function forkSourceOfConversation(id: string): Predecessor {
   if (cwd) {
     // A launch marks its folder as trusted for good, which lets the folder's own Claude settings and hooks run: a copy must not be what grants that.
     if (existsSync(cwd) && !claudeTrusts(cwd, CLAUDE_CONFIG)) {
-      throw new Error(`fork_from: hydra has no record of conversation ${id}, and Claude does not trust the folder it ran in, ${cwd} — a fork would trust it for good. If it should be trusted, the operator runs claude there once and accepts the trust question`)
+      throw new Error(`fork_from: hydra has no record of conversation ${id}, and Claude does not trust the folder it ran in, ${cwd} — a fork would trust it for good. If it should be trusted, the operator runs \`CLAUDE_CONFIG_DIR=${shq(CLAUDE_CONFIG)} claude\` there once and accepts the trust question`)
     }
     return { engine: 'claude', fork: { claudeSessionId: id, parentName: `conversation ${id.slice(0, 8)}` }, cwd }
   }

@@ -983,6 +983,7 @@ describe('spawn_session fork_from and read_only', () => {
       const why = await errorOf({ fork_from: OLDER })
       expect(why).toContain(dir)
       expect(why).toContain('Claude does not trust')
+      expect(why).toContain(`CLAUDE_CONFIG_DIR='${CLAUDE_CONFIG}' claude`)
       expect([launches.length, threadCounter, readFileSync(configFile, 'utf8')]).toEqual([0, threads, before])
     })
 

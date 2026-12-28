@@ -101,7 +101,8 @@ describe('the keys a folder is trusted under', () => {
   })
 })
 
-// What the CLI did in each layout (Claude Code 2.1.358, run in throwaway config folders): no trust dialog exactly where this says true.
+// What the CLI did in each layout (Claude Code 2.1.358, run in throwaway config folders): no trust dialog where this says true.
+// Deliberately stricter in one: Claude honours a recorded home folder or `/`, and hydra does not.
 describe('whether Claude already trusts a folder', () => {
   const trust = (...folders: string[]) => writeFileSync(configFile, JSON.stringify({ projects: Object.fromEntries(folders.map(f => [f, { hasTrustDialogAccepted: true }])) }))
   const folder = (...parts: string[]) => { const d = join(root, ...parts); mkdirSync(d, { recursive: true }); return d }
@@ -123,12 +124,21 @@ describe('whether Claude already trusts a folder', () => {
   })
 
   test('in a git worktree, its main repository\'s entry counts, but only when that repository lists the worktree', () => {
+    const evil = folder('evil')
     const repo = folder('repo'), entry = folder('repo', '.git', 'worktrees', 'wt'), wt = folder('wt')
     writeFileSync(join(wt, '.git'), `gitdir: ${entry}\n`)
     trust(repo)
     expect(trusts(wt)).toBe(false)   // a `.git` file that names a trusted repository is only a claim
     writeFileSync(join(entry, 'gitdir'), `${join(wt, '.git')}\n`)
+    expect(trusts(wt)).toBe(false)   // no commondir: the entry does not say whose worktree it is
+    writeFileSync(join(entry, 'commondir'), `${folder('other', '.git')}\n`)
+    expect(trusts(wt)).toBe(false)
+    writeFileSync(join(entry, 'commondir'), '../..\n')
     expect(trusts(wt)).toBe(true)
+    symlinkSync(join(wt, '.git'), join(evil, '.git'))
+    expect(trusts(evil)).toBe(false)   // another folder, linked to the worktree's `.git`: the repository lists `wt`, not it
+    writeFileSync(join(wt, '.git'), `x\ngitdir: ${entry}\n`)
+    expect(trusts(wt)).toBe(false)   // `gitdir:` counts only as the first line
   })
 
   test('a folder reached through a link is judged by where it leads', () => {

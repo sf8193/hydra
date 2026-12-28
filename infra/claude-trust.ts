@@ -41,15 +41,17 @@ function onDiskSpelling(p: string): string {
   try { return realpathSync.native(p) } catch { return p }
 }
 
-/** The main repository of the git worktree at `root`, or undefined. The repository must list the worktree back: a `.git` file alone is only a claim. */
+/** The main repository of the git worktree at `root`, or undefined. The repository must list this very folder back, in an entry of its own: a `.git` file alone, or a link to another worktree's, is only a claim. */
 function mainRepository(root: string): string | undefined {
   try {
-    const entry = /^gitdir: (.+)$/m.exec(readFileSync(join(root, '.git'), 'utf8'))?.[1]
+    const entry = /^gitdir: (.+)\n?$/.exec(readFileSync(join(root, '.git'), 'utf8'))?.[1]
     if (!entry) return undefined
     const at = resolve(root, entry)
     const listed = resolve(at, readFileSync(join(at, 'gitdir'), 'utf8').trim())
     const git = dirname(dirname(at))
-    if (basename(dirname(at)) !== 'worktrees' || basename(git) !== '.git' || onDiskSpelling(listed) !== onDiskSpelling(join(root, '.git'))) return undefined
+    const common = resolve(at, readFileSync(join(at, 'commondir'), 'utf8').trim())
+    if (basename(dirname(at)) !== 'worktrees' || basename(git) !== '.git' || onDiskSpelling(common) !== onDiskSpelling(git)) return undefined
+    if (onDiskSpelling(dirname(listed)) !== root) return undefined   // the folder, not its `.git`: following a linked `.git` would let another folder pass as this worktree
     return onDiskSpelling(dirname(git))
   } catch { return undefined }
 }
@@ -57,7 +59,7 @@ function mainRepository(root: string): string | undefined {
 /**
  * Whether Claude would start in this folder with no trust dialog, read the way Claude Code 2.1.358 does: the folder or any above it is
  * trusted, up to its git repository's root (to the disk's when it is in none), or its main repository is when it is in a git worktree.
- * Never through a home folder or the disk, whose trust Claude does not record. A config that cannot be read trusts nothing.
+ * Deliberately stricter than Claude in one case: a recorded home folder or `/` is honoured there and never here, since it would cover everything. A config that cannot be read trusts nothing.
  */
 export function claudeTrusts(path: string, configDir: string, home = homedir()): boolean {
   let projects: Record<string, { hasTrustDialogAccepted?: unknown } | undefined>
