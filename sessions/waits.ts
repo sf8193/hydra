@@ -10,6 +10,10 @@ export const waitsOn = (threadId: string): readonly Wait[] => threadRegistry.get
 /** Whether a thread waits for something: its session is kept past an idle limit, and boot recovery brings it back however idle. */
 export const threadWaits = (threadId: string): boolean => waitsOn(threadId).length > 0
 
+/** The thread these waits are on now (they move together), or undefined when none of them stands. */
+export const threadHolding = (waits: readonly Wait[]): string | undefined =>
+  [...threadRegistry.values()].find(t => t.waits?.some(w => waits.some(b => b.id === w.id)))?.threadId
+
 export function storeWaits(threadId: string, waits: readonly Wait[]): void {
   const thread = threadRegistry.get(threadId)
   if (!thread) return
@@ -29,11 +33,12 @@ export function dropWaits(threadId: string, why: string, waits = waitsOn(threadI
   process.stderr.write(`daemon: waits: dropped ${waits.length} of thread ${threadId}, ${why} (${waits.map(w => w.id).join(', ')})\n`)
 }
 
-/** The work goes on in another thread (a revive whose thread is gone, a duplicate that recovery folds into another): its waits go along. */
+/** The work goes on in another thread (a revive whose thread is gone, a duplicate that recovery folds into another): its waits go along. `toldAt` does not:
+ *  the new thread has been told nothing. */
 export function moveWaits(fromThreadId: string, toThreadId: string): void {
   const waits = waitsOn(fromThreadId)
   if (!waits.length || fromThreadId === toThreadId || !threadRegistry.get(toThreadId)) return
-  storeWaits(toThreadId, [...waitsOn(toThreadId), ...waits])
+  storeWaits(toThreadId, [...waitsOn(toThreadId), ...waits.map(({ toldAt: _, ...w }) => w)])
   storeWaits(fromThreadId, [])
   process.stderr.write(`daemon: waits: moved ${waits.length} from thread ${fromThreadId} to ${toThreadId}\n`)
 }

@@ -163,10 +163,11 @@ export class BridgeTransport {
     this.controlBridges.clear()
   }
 
-  sendToBridge(bridge: BridgeConn, msg: Record<string, unknown>): boolean {
+  /** Whether the message was written. One that was not is queued, unless `queue` is false: then nothing of it is kept. */
+  sendToBridge(bridge: BridgeConn, msg: Record<string, unknown>, queue = true): boolean {
     if (bridge.socket.destroyed) {
-      process.stderr.write(`daemon: bridge ${bridge.sessionId} socket destroyed, queueing type=${msg.type ?? 'unknown'}\n`)
-      this.enqueue(bridge.sessionId, msg)
+      process.stderr.write(`daemon: bridge ${bridge.sessionId} socket destroyed, ${queue ? 'queueing' : 'refusing'} type=${msg.type ?? 'unknown'}\n`)
+      if (queue) this.enqueue(bridge.sessionId, msg)
       return false
     }
     try {
@@ -186,8 +187,8 @@ export class BridgeTransport {
       }
       return true
     } catch (err) {
-      process.stderr.write(`daemon: failed to write to bridge ${bridge.sessionId}, queueing: ${err}\n`)
-      this.enqueue(bridge.sessionId, msg)
+      process.stderr.write(`daemon: failed to write to bridge ${bridge.sessionId}, ${queue ? 'queueing' : 'refusing'}: ${err}\n`)
+      if (queue) this.enqueue(bridge.sessionId, msg)
       return false
     }
   }
@@ -280,11 +281,15 @@ export class BridgeTransport {
     }
   }
 
-  /** Write to the session bridge, else enqueue (persisted). Synchronous; the Claude adapter's delivery. */
-  writeOrQueue(sessionId: string, msg: Record<string, unknown>): 'written' | 'queued' | 'write-failed' {
+  /** Write to the session bridge, else enqueue (persisted), or with `queue` false refuse and keep no copy. Synchronous; the Claude adapter's delivery. */
+  writeOrQueue(sessionId: string, msg: Record<string, unknown>, queue = true): 'written' | 'queued' | 'write-failed' | 'refused' {
     const bridge = this.bridges.get(sessionId)
-    if (!bridge || (this.settling.has(sessionId) && msg.type === 'notification')) { this.enqueue(sessionId, msg); return 'queued' }
-    return this.sendAndAnnounce(bridge, msg) ? 'written' : 'write-failed' // sendToBridge re-queues on failure
+    if (!bridge || (this.settling.has(sessionId) && msg.type === 'notification')) {
+      if (!queue) return 'refused'
+      this.enqueue(sessionId, msg)
+      return 'queued'
+    }
+    return this.sendAndAnnounce(bridge, msg, queue) ? 'written' : queue ? 'write-failed' : 'refused' // sendToBridge re-queues on failure
   }
 
   /**
@@ -317,8 +322,8 @@ export class BridgeTransport {
   /** Registered, but what is sent to it now waits in its queue for its first idle (settleThenFlush). */
   isSettling(sessionId: string): boolean { return this.settling.has(sessionId) }
 
-  private sendAndAnnounce(bridge: BridgeConn, msg: Record<string, unknown>): boolean {
-    const sent = this.sendToBridge(bridge, msg)
+  private sendAndAnnounce(bridge: BridgeConn, msg: Record<string, unknown>, queue = true): boolean {
+    const sent = this.sendToBridge(bridge, msg, queue)
     if (sent && msg.type === 'notification') emit('session:notification-written', { sessionId: bridge.sessionId, msg })
     return sent
   }

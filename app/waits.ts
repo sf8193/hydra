@@ -19,7 +19,7 @@ import { DELIVER_MAX_MESSAGE_BYTES } from '../shared/constants.js'
 import { nowMs } from '../shared/clock.js'
 import type { ToolArgsMap } from '../shared/tool-args.js'
 import { readWaitCall, waitCancelledForOperator, waitsForOperator, waitSetText, waitStuckForOperator, waitsText, waitsUncertainForOperator, wakeText, WAIT_SOURCE, type Wait, type WAIT_TOOL } from '../shared/waits.js'
-import { dropWaits, removeWaits, storeWaits, waitsOn } from '../sessions/waits.js'
+import { dropWaits, removeWaits, storeWaits, threadHolding, waitsOn } from '../sessions/waits.js'
 import { deliverToTarget, type DeliverOutcome } from './targets.js'
 
 /** How long a delivered wait's key is kept: past any retry of a delivery that landed while the record still held the wait (a crash between the two). */
@@ -37,9 +37,10 @@ export function waitTool(callerSessionId: string | undefined, args: ToolArgsMap[
   if ('refused' in call) throw new Error(`nothing was changed: ${call.refused}`)
   if (call.kind === 'list') return waitsText(held, now)
   if (call.kind === 'cancel') {
-    if (!held.some(w => w.id === call.id)) throw new Error(`nothing was changed: this thread has no wait ${call.id}.\n${waitsText(held, now)}`)
-    storeWaits(info.threadId, held.filter(w => w.id !== call.id))
-    return `Wait ${call.id} cancelled.`
+    const id = call.id.toLowerCase()
+    if (!held.some(w => w.id === id)) throw new Error(`nothing was changed: this thread has no wait ${call.id}.\n${waitsText(held, now)}`)
+    storeWaits(info.threadId, held.filter(w => w.id !== id))
+    return `Wait ${id} cancelled.`
   }
   const wait: Wait = { id: `w-${randomBytes(4).toString('hex')}`, at: call.at, why: call.why, ...(call.note ? { note: call.note } : {}), setAt: now, setBy: info.tmuxName }
   storeWaits(info.threadId, [...held, wait])
@@ -95,11 +96,12 @@ function whyStuck(info: SessionInfo | undefined, r: Extract<DeliverOutcome, { ok
   return r.cause ?? (r.exit === 5 ? 'it is busy starting or ending' : r.reason)
 }
 
-/** Threads with a delivery in flight: a revive can outlast the clock's step. */
+/** The waits a step is delivering: a revive can outlast the clock's step. By wait, not by thread: a revive in a new thread takes its waits there. */
 const delivering = new Set<string>()
 
 /** Wakes one thread for its due waits: one message. A wait leaves the record only once its delivery is accepted. */
-async function wake(threadId: string): Promise<void> {
+async function wake(fromThreadId: string): Promise<void> {
+  let threadId = fromThreadId
   // A crash between a delivery and the record's change leaves a wait that already landed: its key says so.
   const landed = waitsOn(threadId).filter(w => { const c = checkIdempotency(keyOf(w)); return c.blocked && c.entry.status === 'completed' })
   if (landed.length) removeWaits(threadId, landed)
@@ -109,7 +111,10 @@ async function wake(threadId: string): Promise<void> {
   if (!due.length) return
   const info = registry.get(registry.getByThread(threadId) ?? '')
   // Mid-turn: it waits for the turn's end, so it is never read inside other work.
-  if (info && occupancy(info) === 'connected' && (await sessionLiveAsync(info)).working) return
+  if (info && occupancy(info) === 'connected') {
+    starting.delete(threadId)
+    if ((await sessionLiveAsync(info)).working) return
+  }
 
   const batch = fitting(due, now)
   // A session started for this that ended before it connected: told once, and each next start waits longer (a revive counts it as a success).
@@ -125,20 +130,26 @@ async function wake(threadId: string): Promise<void> {
     if (activeBackoff(backoffKey)) return
   }
   // One cancelled, or its session killed, while the delivery was on its way (a revive takes a while): nobody is started and nothing lands for a wait
-  // that is gone. The rest of the message goes at the next step.
-  const wanted = () => batch.every(b => waitsOn(threadId).some(w => w.id === b.id))
+  // that is gone. The rest of the message goes at the next step. Asked wherever the waits are by then: a specialist whose thread was deleted is filled in
+  // a new one, and they move there with it.
+  const standing = () => { const there = waitsOn(threadHolding(batch) ?? threadId); return batch.filter(b => there.some(w => w.id === b.id)) }
+  const wanted = () => standing().length === batch.length
   if (!wanted()) return
   const r = await deliverToTarget({ to: `thread:${threadId}`, revive: true }, wakeText(batch, now), {
     initiator: 'wait', source: WAIT_SOURCE, idempotencyKey: keyOf(batch[0]!), idempotencyTtlMs: KEY_TTL_MS, wanted, whenConnected: true,
   })
+  threadId = threadHolding(batch) ?? threadId
   if (!r.ok) {
-    if (!wanted()) return
+    // Before a cancelled one ends the step: the others were in the same message, so they may have landed too.
     if (r.uncertain) {
-      const text = waitsUncertainForOperator(nameIn(threadId), batch, r.cause ?? r.reason, now)
-      dropWaits(threadId, 'its delivery may have landed, so it is not repeated', batch)
+      const left = standing()
+      if (!left.length) return
+      const text = waitsUncertainForOperator(nameIn(threadId), left, r.cause ?? r.reason, now)
+      dropWaits(threadId, 'its delivery may have landed, so it is not repeated', left)
       void safeSend(threadId, text)
       return
     }
+    if (!wanted()) return
     const there = registry.get(registry.getByThread(threadId) ?? '')
     // Brought back for it, or starting anyway: the wait lands once it is connected.
     if (there && (occupancy(there) === 'starting' || transport.isSettling(there.sessionId))) { starting.set(threadId, nowMs()); return }
@@ -161,10 +172,11 @@ async function wake(threadId: string): Promise<void> {
 /** One step of the clock: every thread with a due wait is woken, each on its own, so a slow revive holds up no other. */
 export async function wakeDueThreads(): Promise<void> {
   const now = nowMs()
-  const threads = [...threadRegistry.values()].filter(t => t.waits?.some(w => w.at <= now) && !delivering.has(t.threadId)).map(t => t.threadId)
+  const threads = [...threadRegistry.values()].filter(t => t.waits?.some(w => w.at <= now) && !t.waits.some(w => delivering.has(w.id))).map(t => t.threadId)
   await Promise.all(threads.map(async threadId => {
-    delivering.add(threadId)
-    try { await wake(threadId) } catch (err) { process.stderr.write(`daemon: waits: thread ${threadId}: ${err}\n`) } finally { delivering.delete(threadId) }
+    const due = waitsOn(threadId).filter(w => w.at <= now).map(w => w.id)
+    for (const id of due) delivering.add(id)
+    try { await wake(threadId) } catch (err) { process.stderr.write(`daemon: waits: thread ${threadId}: ${err}\n`) } finally { for (const id of due) delivering.delete(id) }
   }))
 }
 

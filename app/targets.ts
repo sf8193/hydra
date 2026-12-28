@@ -157,6 +157,8 @@ export async function deliverToSession(info: SessionInfo, text: string, opts: { 
     type: 'notification' as const, content: text,
     meta: { source: opts.source ?? 'cli-deliver', ...(opts.initiator && { initiator: opts.initiator }), ...opts.meta },
     ...(opts.lowPriority && { lowPriority: true }),
+    // Its bridge can close between the check above and the write: refused then too, never left in a queue beside the copy its sender keeps.
+    ...(opts.whenConnected && { neverQueue: true }),
     // The session that sent it, when one did: its send is counted where the message lands (sessions/message-tally.ts).
     ...(opts.sender && { sender: opts.sender }),
   }

@@ -15,6 +15,7 @@ import { killSession } from '../../app/session-lifecycle.js'
 import { keptNotice } from '../../app/thread-kept.js'
 import { _resetRecoveryDeps, _setRecoveryDeps, reviveDeps } from '../../app/recovery.js'
 import { codexStaticTools } from '../../engines/bridge-tools.js'
+import { ClaudeEngine } from '../../engines/claude-engine.js'
 import { _resetBackoff } from '../../infra/recovery-backoff.js'
 import { effectiveTurnOf, progressOf, turnOf } from '../../app/turn.js'
 import { operatorCancelsWait, operatorWaits, startWaitsClock, wakeDueThreads } from '../../app/waits.js'
@@ -31,10 +32,11 @@ import { _setDaemonStartedAtForTesting, paneProbe } from '../../sessions/occupan
 import { registry, threadRegistry, ThreadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { removeSpecialist, setSpecialist, withThreadLock } from '../../sessions/specialists.js'
 import { addThreadHolder } from '../../sessions/thread-holders.js'
-import { storeWaits, threadWaits } from '../../sessions/waits.js'
+import { moveWaits, storeWaits, threadWaits } from '../../sessions/waits.js'
+import { registerProtocol } from '../../sessions/protocol-registry.js'
 import { getToolsForSession, isToolAllowed } from '../../sessions/tool-surface.js'
 import { ENGINES } from '../../shared/engines/index.js'
-import { NO_WAITS, readWaitCall, waitSetText, waitStuckForOperator, waitsText, WAIT_SOURCE, WAIT_TOOL, wakeText, type Wait } from '../../shared/waits.js'
+import { NO_WAITS, readWaitCall, sanitizeStoredWaits, waitSetText, waitStuckForOperator, waitsText, WAIT_SOURCE, WAIT_TOOL, wakeText, type Wait } from '../../shared/waits.js'
 import { Glob } from 'bun'
 
 const NOW = Date.UTC(2026, 11, 25, 19, 0, 0)
@@ -108,7 +110,7 @@ describe('the tool', () => {
     expect(w).toEqual({ id: w!.id, at: NOW + 20 * MIN, why: 'the build', note: 'read the log', setAt: NOW, setBy: 'a' })
     expect(said).toContain(`Wait ${w!.id} set`); expect(said).toContain('in 20m')
     expect(await ask('a', {})).toContain('the build')
-    expect(await ask('a', { cancel: w!.id })).toBe(`Wait ${w!.id} cancelled.`)
+    expect(await ask('a', { cancel: w!.id.toUpperCase() })).toBe(`Wait ${w!.id} cancelled.`)
     expect(waits('a')).toEqual([])
   })
 
@@ -150,6 +152,14 @@ describe('the tool', () => {
     session('r', { policy: { restricted: true, specialist: 's' } as never }); session('c', { policy: { restricted: false, canOnlyWriteTo: { workdir: '/w' }, specialist: 's' } as never })
     session('g', { sessionType: 'thread_guest', threadId: tid('a') })
     expect(['a', 'ro', 'r', 'c', 'g', 'main'].map(id => isToolAllowed(id, WAIT_TOOL))).toEqual([true, true, true, true, false, false])
+  })
+
+  test('a protocol\'s private helper, which keeps its engine\'s timers, is neither offered it nor allowed it', () => {
+    session('helper'); session('a')
+    let helper = 'helper'
+    registerProtocol('waits-test', { isParticipant: () => false, isThreadOccupied: () => false, childRequiresPrivate: (id: string) => id === helper } as never)
+    const has = (id: string) => [getToolsForSession(id).some(t => t.name === WAIT_TOOL), isToolAllowed(id, WAIT_TOOL)]
+    try { expect([has('helper'), has('a')]).toEqual([[false, false], [true, true]]) } finally { helper = '' }
   })
 
   test('every engine\'s sessions are offered it', () => {
@@ -248,6 +258,33 @@ describe('waking', () => {
     expect(logged()).toEqual([])
   })
 
+  test('one cancelled while a message that may have landed was on its way: the other is not sent again', async () => {
+    session('a'); await ask('a', { in_minutes: 5, why: 'one' }); await ask('a', { in_minutes: 5, why: 'two' })
+    fakes.get('a')!.result = { status: 'unknown', reason: 'the write timed out' }
+    fakes.get('a')!.onDeliver = () => { operatorCancelsWait(tid('a'), waits('a').find(w => w.why === 'one')?.id ?? '') }
+    for (const m of [5, 6]) await at(NOW + m * MIN)
+    expect(got('a')).toHaveLength(1); expect(waits('a')).toEqual([])
+    expect(posts).toHaveLength(1); expect(posts[0]!.text).toContain('(two): the write timed out'); expect(posts[0]!.text).not.toContain('one')
+  })
+
+  test.each([
+    ['is closed', { destroyed: true, write: () => true }],
+    ['refuses the write', { destroyed: false, write: () => { throw new Error('EPIPE') } }],
+  ])('a connection that %s takes no copy into its queue: the wait is kept, and one message arrives once it is back', async (_name, broken) => {
+    const a = session('a'); await ask('a', { in_minutes: 5, why: 'the build' })
+    const claude = new ClaudeEngine(transport); (a.adapter as any).deliver = claude.deliver.bind(claude)
+    const wrote: string[] = []
+    const connect = (socket: object) => transport.set('a', { sessionId: 'a', socket, buf: '', sourceHost: 'local' } as never)
+    try {
+      connect(broken); await at(NOW + 5 * MIN)
+      expect(transport.messageQueues.get('a') ?? []).toEqual([]); expect(waits('a')).toHaveLength(1)
+      connect({ destroyed: false, write: (l: string) => { wrote.push(l); return true } }); transport.flushQueue('a')
+      await at(NOW + 6 * MIN); transport.flushQueue('a')
+      expect(wrote.filter(l => l.includes('the build'))).toHaveLength(1); expect(waits('a')).toEqual([])
+      expect(wrote.join('')).not.toContain('neverQueue')   // hydra's own word to the engine, not the session's
+    } finally { transport.messageQueues.delete('a'); transport.delete('a') }
+  })
+
   test('a thread deleted while hydra was down ends its waits; one the platform still has keeps them', async () => {
     session('a').deadAt = NOW; (registry.get('a')!.adapter as any).isConnected = () => false
     storeWaits(tid('a'), [{ id: 'w-1', at: NOW, why: 'x', setAt: NOW, setBy: 'a' }])
@@ -334,6 +371,22 @@ describe('waking', () => {
     expect(posts.map(p => p.text)).toEqual([expect.stringContaining('ended before it connected')]); expect(waits('a')).toHaveLength(1)
   })
 
+  test.each([
+    ['at a dialog', () => { paneProbe.stuckState = () => ({ kind: 'plan_mode' }) as never }],
+    ['mid-turn', () => { fakes.get('a')!.live = 'working' }],
+  ])('a session seen connected (%s) and dead a step later did connect: the next one is started at once', async (_name, hold) => {
+    const a = session('a', { createdAt: NOW + 5 * MIN - 1000 }); await ask('a', { in_minutes: 5, why: 'x' })
+    ;(a.adapter as any).isConnected = () => false
+    await at(NOW + 5 * MIN)
+    ;(a.adapter as any).isConnected = () => true; hold()
+    await at(NOW + 5 * MIN + 20_000)
+    paneProbe.stuckState = () => undefined as never; (a.adapter as any).isConnected = () => false; a.deadAt = Date.now()
+    _setDaemonStartedAtForTesting(0); reviveDeps.threadExists = async () => true
+    _setRecoveryDeps({ tryResume: async () => null, tryRespawn: (async (threadId: string) => { session('b', { threadId }); return { name: 'b', sessionId: 'b', threadId, url: '' } }) as never, doSpawnSession: (async () => { throw new Error('a fresh thread') }) as never })
+    try { await at(NOW + 5 * MIN + 40_000) } finally { _resetRecoveryDeps(); _resetBackoff(); _setDaemonStartedAtForTesting(undefined); reviveDeps.threadExists = realThreadExists }
+    expect(fakes.get('b')?.got).toHaveLength(1); expect(waits('a')).toEqual([])
+  })
+
   test('one cancelled while its delivery is on its way: the message does not land, and the rest goes at the next step', async () => {
     session('a'); await ask('a', { in_minutes: 5, why: 'one' }); await ask('a', { in_minutes: 5, why: 'two' })
     const held = holdThread(tid('a'))
@@ -359,6 +412,26 @@ describe('waking', () => {
       due(); reviveDeps.threadExists = async () => true
       await at(NOW + MIN); expect(filled).toEqual([tid('a')]); expect(got('b')).toHaveLength(1)
     } finally { removeSpecialist('sp-wait'); _resetRecoveryDeps(); _resetBackoff(); _setDaemonStartedAtForTesting(undefined); reviveDeps.threadExists = realThreadExists }
+  })
+
+  test.each([['connected', true], ['still starting', false]])('a specialist whose thread was deleted: its due wait follows it to the new thread, whose session is %s', async (_name, connected) => {
+    const old = session('a'); old.deadAt = NOW; (old.adapter as any).isConnected = () => false
+    setSpecialist('sp-gone', { threadId: tid('a'), channel: 'chan', kickoff: 'k' })
+    storeWaits(tid('a'), [{ id: 'w-1', at: NOW, why: 'x', setAt: NOW, setBy: 'a', toldAt: NOW }])
+    _setDaemonStartedAtForTesting(0); reviveDeps.threadExists = async () => false
+    _setRecoveryDeps({ tryResume: async () => null, tryRespawn: async () => null, doSpawnSession: (async () => {
+      const b = session('b', { createdAt: Date.now() }); (b.adapter as any).isConnected = () => connected
+      fakes.get('b')!.onDeliver = () => void wakeDueThreads()   // a step of the clock meanwhile finds the wait on the new thread
+      return { name: 'b', sessionId: 'b', threadId: tid('b'), url: '' }
+    }) as never })
+    try {
+      await at(NOW + MIN); await Bun.sleep(1)
+      expect([got('b').length, waits('b').length, waits('a').length, posts.length]).toEqual(connected ? [1, 0, 0, 0] : [0, 1, 0, 0])
+      ;(registry.get('b')!.adapter as any).isConnected = () => true
+      await at(NOW + MIN + 20_000)
+    } finally { removeSpecialist('sp-gone'); _resetRecoveryDeps(); _resetBackoff(); _setDaemonStartedAtForTesting(undefined); reviveDeps.threadExists = realThreadExists }
+    expect(got('b')).toHaveLength(1); expect(waits('b')).toEqual([]); expect(posts).toEqual([])
+    expect(logged()).toMatchObject([{ id: 'w-1', thread_id: tid('b'), session: 'b' }])
   })
 
   test('a step that finds a delivery still on its way does not start a second', async () => {
@@ -633,4 +706,25 @@ test('several stuck waits are each named', () => {
 test('the wake text names each wait, when it was due and who set it', () => {
   const w: Wait = { id: 'w-1', at: NOW, why: 'the build', note: 'read\nthe log', setAt: NOW - 20 * MIN, setBy: 'a' }
   expect(wakeText([w], NOW)).toMatch(/^\[hydra\] A wait of this thread is due:\n- the build \(due .*; set .* by a\)\n  Note: read\n  the log\n/)
+})
+
+test('a wait that moves to another thread can be told of there', () => {
+  session('a'); session('b')
+  storeWaits(tid('a'), [{ id: 'w-1', at: NOW, why: 'x', setAt: NOW, setBy: 'a', toldAt: NOW }])
+  moveWaits(tid('a'), tid('b'))
+  expect(waits('b')).toEqual([{ id: 'w-1', at: NOW, why: 'x', setAt: NOW, setBy: 'a' }])
+})
+
+test.each([null, 'yesterday', {}])('a stored wait whose toldAt is %j is kept without it', toldAt => {
+  const w = { id: 'w-1', at: NOW, why: 'x', setAt: NOW, setBy: 'a' }
+  expect(sanitizeStoredWaits([{ ...w, toldAt }, { ...w, id: 'w-2', toldAt: NOW }])).toEqual({ waits: [w, { ...w, id: 'w-2', toldAt: NOW }], dropped: [] })
+})
+
+test('a date the calendar does not have is refused, not moved to the next month; the last day passes in the zone it was written in', () => {
+  const read = (when: string, now: number) => readWaitCall({ at: when, why: 'x' }, 0, now)
+  const feb = Date.UTC(2027, 1, 20)
+  for (const day of ['2027-02-29', '2027-02-31', '2027-04-31']) expect(read(`${day}T17:00:00Z`, Date.UTC(2027, 1, 20) + (day > '2027-03' ? 50 * 86_400_000 : 0))).toEqual({ refused: `at "${day}T17:00:00Z": there is no such date.` })
+  expect(read('2027-02-28T23:30:00-08:00', feb)).toMatchObject({ kind: 'set', at: Date.UTC(2027, 2, 1, 7, 30) })
+  expect(read('2027-03-01T00:30:00+09:00', feb)).toMatchObject({ kind: 'set', at: Date.UTC(2027, 1, 28, 15, 30) })
+  expect(read('2028-02-29T17:00:00Z', Date.UTC(2028, 1, 20))).toMatchObject({ kind: 'set' })
 })

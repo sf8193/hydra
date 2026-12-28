@@ -46,6 +46,12 @@ const lengthOf = (s: string): number => Array.from(s).length
 /** A date and a time with its zone: a time without one means another hour on another machine. */
 const ISO_WITH_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i
 
+/** Whether the calendar has the day as written: Date.parse reads 2027-02-31 as March 3. The written digits, so its zone does not matter. */
+const isCalendarDay = (iso: string): boolean => {
+  const [y, m, d] = iso.slice(0, 10).split('-').map(Number) as [number, number, number]
+  return d <= new Date(Date.UTC(y, m, 0)).getUTCDate()
+}
+
 /** What a call of the tool asks for, or why it is refused. `held`: how many waits the thread has. */
 export function readWaitCall(a: { in_minutes?: number; at?: string; why?: string; note?: string; cancel?: string }, held: number, now: number): WaitCall | { refused: string } {
   // A field sent empty is a field not sent.
@@ -55,6 +61,7 @@ export function readWaitCall(a: { in_minutes?: number; at?: string; why?: string
   if (!sets) return why || note ? { refused: 'say when: in_minutes, or at (ISO 8601 with its zone).' } : { kind: 'list' }
   if (a.in_minutes !== undefined && when !== undefined) return { refused: 'give in_minutes or at, not both.' }
   if (when !== undefined && !(ISO_WITH_ZONE.test(when) && !Number.isNaN(Date.parse(when)))) return { refused: `at "${when}" is not a date and time with its zone, such as 2027-01-15T17:00:00-08:00.` }
+  if (when !== undefined && !isCalendarDay(when)) return { refused: `at "${when}": there is no such date.` }
   const at = when !== undefined ? Date.parse(when) : now + a.in_minutes! * 60_000
   if (!Number.isFinite(at) || at - now < MIN_WAIT_MS) return { refused: 'a wait is at least 1 minute ahead.' }
   if (at - now > MAX_WAIT_MS) return { refused: `a wait is at most ${MAX_WAIT_MS / 86_400_000} days ahead.` }
@@ -65,7 +72,8 @@ export function readWaitCall(a: { in_minutes?: number; at?: string; why?: string
   return { kind: 'set', at: Math.round(at), why, ...(note ? { note } : {}) }
 }
 
-/** Waits as loaded from threads.json: each malformed entry is dropped and named, the rest are kept. */
+/** Waits as loaded from threads.json: each malformed entry is dropped and named, the rest are kept. A malformed `toldAt` only is removed:
+ *  the wait stands, and at worst the thread is told once more. */
 export function sanitizeStoredWaits(raw: unknown): { waits?: Wait[]; dropped: string[] } {
   if (raw === undefined) return { dropped: [] }
   if (!Array.isArray(raw)) return { dropped: [`not a list: ${JSON.stringify(raw).slice(0, 120)}`] }
@@ -75,7 +83,8 @@ export function sanitizeStoredWaits(raw: unknown): { waits?: Wait[]; dropped: st
     if (!ok) dropped.push(JSON.stringify(w)?.slice(0, 120) ?? 'undefined')
     return ok
   })
-  return { ...(waits.length ? { waits } : {}), dropped }
+  const kept = waits.map(({ toldAt, ...w }): Wait => Number.isFinite(toldAt) ? { ...w, toldAt } : w)
+  return { ...(kept.length ? { waits: kept } : {}), dropped }
 }
 
 /** The soonest of these waits, which is the time the board and `wait_until` show. */

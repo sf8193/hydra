@@ -7,7 +7,6 @@ import { RESTRICTED_PREAMBLE, startVerifying } from '../restricted.js'
 import { PolicyRefusal } from '../../shared/launch-policy.js'
 import { markDead, registry, threadRegistry } from '../../sessions/registry.js'
 import { launchCounts } from '../../sessions/message-tally.js'
-import { protocolChildRequiresPrivate } from '../../sessions/protocol-registry.js'
 import { isSpecialistName, listSpecialists } from '../../sessions/specialists.js'
 import { notifyParentOfEnd } from '../parent-notice.js'
 import type { SessionMetadata, SpawnOpts, SpawnResult } from '../../sessions/registry.js'
@@ -24,6 +23,7 @@ import type { HostName } from '../../shared/host-protocol.js'
 import { hostForSpawn } from '../placement.js'
 import { emojiOf } from '../../sessions/anchor-state.js'
 import { formatThreadName } from '../../gateways/discord-thread-name.js'
+import { hasWaits } from '../../sessions/tool-surface.js'
 import { resolveListenState, spawnToolNames } from './channel.js'
 import {
   buildInitialPrompt, continuesThread, prepareSpawnWorkspace, recordAndAnnounceSpawn,
@@ -201,7 +201,7 @@ async function spawnOnHost(host: HostName, args: { topic: string; chatId?: strin
       ...(continuation && { continuation }),
       threadId: thread.threadId, sessionType: spawnType, ...(policy && { policy }),
       // Whoever is given no `wait_for` keeps its engine's timers.
-      ...((spawnType === 'thread_guest' || protocolChildRequiresPrivate(sessionId)) && { ownTimers: true as const }),
+      ...(!hasWaits(sessionId, spawnType) && { ownTimers: true as const }),
     }).catch(async (err: unknown) => {
       // A refusal the launch itself makes (an old Claude Code, a folder it cannot make) is told to the thread, as the checks above are.
       if (writeConfinedPolicy && err instanceof PolicyRefusal && thread.threadId) await tellThread(thread.threadId, err.message)

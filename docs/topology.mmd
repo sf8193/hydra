@@ -111,6 +111,7 @@ graph TD
   sessions_tool-surface --> sessions_registry
   sessions_tool-surface --> infra_config
   sessions_tool-surface --> sessions_bridge-transport
+  sessions_tool-surface --> sessions_protocol-registry
   sessions_tool-surface --> engines_bridge-tools
   sessions_tool-surface --> shared_constants
   sessions_tool-surface --> shared_tool-definitions
@@ -206,11 +207,11 @@ graph TD
   app_lifecycle_spawn --> infra_config
   app_lifecycle_spawn --> infra_util
   app_lifecycle_spawn --> sessions_registry
-  app_lifecycle_spawn --> sessions_protocol-registry
   app_lifecycle_spawn --> sessions_phase-budget
   app_lifecycle_spawn --> sessions_idle-limit
   app_lifecycle_spawn --> shared_constants
   app_lifecycle_spawn --> sessions_anchor-state
+  app_lifecycle_spawn --> sessions_tool-surface
   app_lifecycle_spawn --> app_lifecycle_channel
   app_lifecycle_spawn --> app_lifecycle_spawn-stages
   app_lifecycle_spawn-stages --> sessions_protocol-registry

@@ -532,9 +532,10 @@ export class ClaudeEngine implements EngineAdapter {
 
   // No await before the write: callers rely on it having happened on return.
   async deliver(info: SessionInfo, msg: Notification): Promise<DeliveryResult> {
-    const r = this.transport.writeOrQueue(info.sessionId, withoutIntents(msg))
+    const r = this.transport.writeOrQueue(info.sessionId, withoutIntents(msg), !msg.neverQueue)
     return r === 'written' ? { status: 'accepted', via: 'bridge-socket' }
       : r === 'queued' ? { status: 'accepted', via: 'queued' }
+      : r === 'refused' ? { status: 'rejected', retryable: true, reason: 'its connection to hydra is closed' }
       // sendToBridge re-queued it; the queue flushes on reconnect, as when absent.
       // Not 'unknown': that would surface a delivery:failed warning (#378) for
       // a message the transport still owns.

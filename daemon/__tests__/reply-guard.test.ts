@@ -1327,6 +1327,30 @@ describe('report owed to the parent', () => {
     expect(handleSilenceEvent('worker', T0 + 91_000)).toBe(1); expect(relayed[0].content).toContain('done')
   })
 
+  test('idle left over from before the wait ended is not the end of the turn it starts; idle after that turn\'s own activity is', () => {
+    turn = { complete: false, idle: true, text: 'I will check back in a minute' }
+    owe(); waitSetAt = T0 + 1000
+    expect(handleSilenceEvent('worker', T0 + 60_000, true)).toBe(0)
+    waitSetAt = undefined   // woken, and its status not yet caught up
+    for (const at of [T0 + 80_000, T0 + 100_000]) expect(handleSilenceEvent('worker', at, true)).toBe(0)
+    noteActivityForSession('worker', T0 + 105_000)
+    expect(handleSilenceEvent('worker', T0 + 110_000, true)).toBe(0)
+    turn = { complete: false, idle: true, text: 'done' }
+    expect(handleSilenceEvent('worker', T0 + 125_000, true)).toBe(1)
+    expect(relayed.map(r => r.content.includes('done'))).toEqual([true])
+  })
+
+  test('a wait cancelled after a turn that left no text starts no turn: the parent is told once the idle has held for the grace', () => {
+    turn = { complete: false, idle: true, text: null }
+    owe(); waitSetAt = T0 + 1000
+    expect(handleSilenceEvent('worker', T0 + 60_000)).toBe(0)
+    waitSetAt = undefined
+    expect(handleSilenceEvent('worker', T0 + 80_000)).toBe(0)
+    expect(handleSilenceEvent('worker', T0 + 80_000 + ESCALATION_GRACE_MS - 1)).toBe(0)
+    expect(handleSilenceEvent('worker', T0 + 80_000 + ESCALATION_GRACE_MS)).toBe(1)
+    expect(relayed[0].content).toContain('left no text')
+  })
+
   test('a hold ends with its work or a new turn: the next hold gets its own notice', () => {
     turn = { complete: true, text: 'waiting on CI', background: true }
     owe()

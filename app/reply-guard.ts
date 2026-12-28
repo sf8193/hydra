@@ -572,11 +572,16 @@ function handleReportSilence(r: ReportOwed, now: number, onlyConfirmed: boolean)
   const idleNow = !waits && r.idleTrusted && r.activeAt !== undefined && outcome.live === 'idle'
   if (!idleNow) delete r.idleSince
   else r.idleSince ??= now
-  const idleHeld = idleNow && now - r.idleSince! >= IDLE_CONFIRM_MS
+  // Woken for a wait, it may still read idle from the turn that set it, so only idle after activity since then ends the turn this soon. A wait
+  // cancelled starts no turn: its idle ends the turn once it has held for the grace.
+  const idleHeld = idleNow && (r.waitedAt === undefined ? now - r.idleSince! >= IDLE_CONFIRM_MS
+    : r.activeAt! > r.waitedAt ? now - Math.max(r.idleSince!, r.activeAt!) >= IDLE_CONFIRM_MS
+    : now - r.idleSince! >= ESCALATION_GRACE_MS)
   // A wait it set since the ask is work still to come, as a background task is.
   const background = !!outcome.backgroundWork || waits
   // The hold's clock: from the first look that found background work; it and its notice end when the work does (or a new turn starts).
-  // Once it has set a wait since the ask, the hold is one: the next wait does not start it again.
+  // Once it has set a wait since the ask, the hold is one: the next wait does not start it again. So BACKGROUND_HOLD_MS then covers the whole ask,
+  // background work it starts after the wait included: the parent hears once, 20 minutes from the first look, not once per wait or task.
   if (!background && r.waitedAt === undefined) { delete r.heldSince; delete r.holdNoticeSent }
   else if (background) r.heldSince ??= now
   // Hung: not working by isSessionWorking (a busy Claude holds until its pane has been still past its engine's limit), and not at
