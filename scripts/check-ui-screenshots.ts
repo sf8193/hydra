@@ -17,9 +17,9 @@ const isUiFile = (path: string) =>
 
 function readLine(src: string, start: number): { line: string; next: number } {
   const nl = src.indexOf('\n', start)
-  return nl === -1
-    ? { line: src.slice(start), next: src.length }
-    : { line: src.slice(start, nl), next: nl + 1 }
+  const end = nl === -1 ? src.length : nl
+  const lineEnd = end > start && src[end - 1] === '\r' ? end - 1 : end
+  return { line: src.slice(start, lineEnd), next: nl === -1 ? src.length : nl + 1 }
 }
 
 function findClosingTicks(src: string, start: number, n: number): number {
@@ -28,7 +28,7 @@ function findClosingTicks(src: string, start: number, n: number): number {
     if (src[j] === '\n') {
       // Inline code spans never cross a blank line, a block-start HTML comment, or a fenced code block.
       const { line } = readLine(src, j + 1)
-      if (/^[ \t]*\r?$|^[ \t]*<!--/.test(line) || FENCE_OPEN.test(line)) return -1
+      if (/^[ \t]*$|^[ \t]*<!--/.test(line) || FENCE_OPEN.test(line)) return -1
       j++
       continue
     }
@@ -54,14 +54,13 @@ function stripHidden(src: string): string {
       const m = line.match(FENCE_OPEN)
       if (m) {
         const run = m[1] ?? m[2]!
-        const closeRe = new RegExp(`^ {0,3}${run[0]!}{${run.length},}[ \\t]*\\r?$`)
+        const closeRe = new RegExp(`^ {0,3}${run[0]!}{${run.length},}[ \\t]*$`)
         let j = next
         while (j < src.length) {
           const cur = readLine(src, j)
           j = cur.next
           if (closeRe.test(cur.line)) break
         }
-        out += '\n'
         i = j
         continue
       }
