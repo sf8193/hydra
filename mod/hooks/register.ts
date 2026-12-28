@@ -1,7 +1,7 @@
 // Hydra's Claude Code mod. The daemon copies mod/ to <state dir>/mods/hydra at boot and
 // every session it spawns loads it via CLAUDE_CODE_PLUGIN_DIRS (infra/mods.ts).
 // Needs Claude Code >= 2.1.287.
-import type { Engine, On } from 'claude-code'
+import type { EngineInterface, On } from 'claude-code'
 import { channelChats } from './reply.ts'
 import { addedWorktrees, githubMcpPost, githubPost, linearTicket, postedLinks, submittedPrUrls } from './watch.ts'
 import { usageReport } from './usage.ts'
@@ -26,7 +26,7 @@ const legibility = createLegibilityState()
  * (infra/standards.ts), and offers its tool only while hydra.toml has a standard and to a session that may read them. It is asked
  * only about a tool a standard may apply to, and told nothing of the call but the tool's name.
  */
-async function unseenStandards($: Engine, tool: string): Promise<string | undefined> {
+async function unseenStandards($: EngineInterface, tool: string): Promise<string | undefined> {
   try {
     const server = (await $.tool.list()).find(t => namesTool(STANDARDS_TOOL, t.name))
     if (!server || !mayApply(server.description, tool)) return undefined

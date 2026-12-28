@@ -1,8 +1,8 @@
 // `[standards.<name>]` on the daemon side: which sessions may take them, which tools they apply to, and once a local day per Claude session.
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { executeTool } from '../../app/bridge-dispatch.js'
 import { confinementIdFor } from '../../app/restricted.js'
 import { EMPTY_CONFIG } from '../../config/load.js'
@@ -177,6 +177,17 @@ test('a record that cannot be saved, or read, shows nothing: the session may hav
   await take()
   chmodSync(standardsShownPath, 0o000)
   expect(await take()).toMatchObject(nothing)
+})
+
+// Guards: a save that fails unseen, so the file is shown again at every call. The record is read (there is none yet); only the write is refused.
+test('a record that can be read but not saved shows nothing', async () => {
+  const stateDir = dirname(standardsShownPath)
+  const mode = statSync(stateDir).mode
+  chmodSync(stateDir, 0o555)
+  try {
+    expect(await take()).toMatchObject({ isError: true, text: expect.not.stringContaining('Put the question first') })
+  } finally { chmodSync(stateDir, mode) }
+  expect((await take()).text).toContain('[tone page]')
 })
 
 // Guards: a file cut short by a power loss turning every standard off until someone deletes it.
