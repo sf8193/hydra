@@ -149,11 +149,14 @@ export function hits(files: Array<{ path: string; text: string }>, rules: readon
   const out: Hit[] = []
   for (const { path, text } of files) {
     if (!inScope(path)) continue
-    const code = uncomment(text)
+    let code: string | undefined
     let stripped: string | undefined
     for (const rule of rules) {
       if (rule.owners.some(o => isOwner(o, path)) || (rule.scope && !rule.scope(path))) continue
-      const src = rule.codeOnly ? (path.endsWith('.tsx') ? text : (stripped ??= stripCommentsAndStrings(text))) : code
+      let src: string
+      if (!rule.codeOnly) src = code ??= uncomment(text)
+      else if (path.endsWith('.tsx')) src = text
+      else src = stripped ??= stripCommentsAndStrings(text)
       for (const m of src.matchAll(rule.pattern)) {
         out.push({ rule, path, line: src.slice(0, m.index).split('\n').length, entry: `${basename(path)}: ${m[0].replace(/\s+/g, ' ')}` })
       }

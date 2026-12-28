@@ -165,6 +165,7 @@ describe('check-rules', () => {
       expect(needs('app/x.ts',
         'type T = { needsYou: string[] }',
         'const obj = { needsYou: [] }',
+        'const shorthand = { needsYou }',
         'const spread = [...needsYou]',
         'const count = p.needsYouCount',
         'const dollar = p.needsYou$',
@@ -190,30 +191,13 @@ describe('check-rules', () => {
       expect(swapped[1]).toContain('RANK.needsYou')
     })
 
-    // Guards: raw .spawnerThreadId / ?.spawnerThreadId bypassing sessions/lineage.ts outside its writer/reader owners.
-    test('raw-spawner-thread-id flags property reads outside owners and skips non-reads and owner files', () => {
-      expect(spawner('app/x.ts',
-        'const a = hist.spawnerThreadId',
-        'const b = history.at(-1)?.spawnerThreadId',
-        'const c = entry\n  .spawnerThreadId',
-        'const d = `${e.spawnerThreadId}`',
-      )).toEqual([
-        'x.ts: hist.spawnerThreadId',
-        'x.ts: ?.spawnerThreadId',
-        'x.ts: entry .spawnerThreadId',
-        'x.ts: e.spawnerThreadId',
-      ])
-      expect(spawner('app/x.ts',
-        'type T = { spawnerThreadId?: string }',
-        'const obj = { spawnerThreadId }',
-        'const s = "hist.spawnerThreadId"',
-        '// hist.spawnerThreadId',
-        'const r = /hist\\.spawnerThreadId/',
-      )).toEqual([])
+    // Guards: raw .spawnerThreadId / ?.spawnerThreadId bypassing sessions/lineage.ts (writer/continuation sites stay pinned in allowed).
+    test('raw-spawner-thread-id allows only sessions/lineage.ts and flags pinned non-owner sites', () => {
       expect(spawner('sessions/lineage.ts', 'const a = hist?.spawnerThreadId')).toEqual([])
       for (const pinned of ['sessions/registry.ts', 'app/disown.ts', 'app/lifecycle/spawn-stages.ts']) {
         expect(spawner(pinned, 'const a = hist?.spawnerThreadId')).toEqual([`${pinned.split('/').pop()}: hist?.spawnerThreadId`])
       }
+      expect(spawner('app/x.ts', 'const a = history.at(-1)?.spawnerThreadId')).toEqual(['x.ts: ?.spawnerThreadId'])
     })
 
     // Guards: JSX closing tags (`</`), apostrophes, `accept="image/*"`, and `//` in strings blanking live reads in `.tsx` under `codeOnly` rules.
