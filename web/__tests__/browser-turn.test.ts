@@ -118,10 +118,12 @@ describeBrowser('the question screen in a browser', (h) => {
     await ask('lead', 'Which door?', `&since=-199&said=${encodeURIComponent('The left one is **open**.\n\n'.repeat(6))}`)
     await ask('sparrow', 'Which gate?', '&since=-198&said=The+green+one')
     const chats = () => [...new Set(h.fake.reads.filter(p => /^\/api\/chats\/[^/]+$/.test(p)))]
-    await fresh('#/home')
-    await until(`document.querySelector('.views .toturn .count')?.textContent === '5'`)
+    // Leave the previous page before clearing reads: #/home warms the top chats, which would race clearing reads there.
+    await js(`sessionStorage.clear(); ['hydra.outbox', 'hydra.off.board', 'hydra.off.chats'].forEach(k => localStorage.removeItem(k))`)
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await h.waitFor(() => h.fake.listeners() === 0, 'previous page left')
     h.fake.reads.length = 0
-    await js(`location.hash = '#/turn'`)
+    await cdp('Page.navigate', { url: `${h.fake.url}/?${Math.random()}#/turn` })
     await until(`${who} === 'pixel'`)
     while (!chats().length) await Bun.sleep(20)
     expect(chats()).toEqual(['/api/chats/web-lead'])
