@@ -125,6 +125,10 @@ Anyone who can open the app can read those files, a phone included.
 
 When no key places a new chat, hydra asks a small model of the chat's own engine (Claude haiku, Gemini flash or Codex terra) to pick a declared group from its title and folder name. It runs in the background on your own sign-in, and your move always wins.
 
+## Move a chat here
+
+`hydra --daemon web move <name> --from discord` brings an idle Claude session from your Discord hydra into the web app, with its conversation and worktrees, then stops it on Discord. Add `--dry-run` to see the plan first. PR watches are not moved; the command lists them.
+
 ## Who can reach it
 
 - **The page listens on this computer only** (`127.0.0.1`). Nobody on your network can connect to it.

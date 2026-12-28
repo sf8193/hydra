@@ -108,6 +108,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | [Tag hydra from Slack](docs/slack-connector.md#apps-in-hydra-toml) (`hydra slack connect`) | you want to tag hydra in a Slack channel | talk to it in its own chat |
 | [Web app on a phone](#web-app-on-a-phone) (`hydra web phone`) | you want the web app away from this Mac | open it on this Mac |
 | [Several hydras in one app](#several-hydras-in-one-app) (`[gateways.web] hydras` and `pages`, `hydra web key`) | you run web hydras on more than one computer and want one app for all | open each at its own address |
+| [Move a chat between hydras](docs/web.md#move-a-chat-here) (`hydra move`) | you want a session from one hydra on this computer in another | keep it where it is |
 | [Alerts on the phone](#alerts-on-the-phone) | you want to hear that a session needs you without opening the app | open the app and look |
 | [Hands-free](#hands-free) (an iPhone Shortcut) | you want to hear what needs you and answer by voice | open the app and look |
 | [Checklist](docs/web.md#checklist) ("3 of 6" on a web chat and on Home) | you want to see how much of a session's work is left; nothing to set up | read its replies |

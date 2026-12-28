@@ -1,0 +1,165 @@
+// `hydra move`: the source session is stopped only after the target's import answers ok, every preflight refusal happens before
+// anything is copied, imported or killed, and the source's Claude dir never comes from this process's environment.
+import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { homedir, tmpdir } from 'os'
+import { join } from 'path'
+import { envClaudeDir, moveDeps, parseMoveArgs, runMove, type MoveOpts } from '../move.js'
+import { SPAWNING_REQUEST_TIMEOUT_MS } from '../helpers.js'
+import { platformStateDir, SPECIALIST_THREADS } from '../../shared/constants.js'
+
+let root: string, src: string, dst: string, srcClaude: string, dstClaude: string
+let calls: { daemon: 'src' | 'dst'; command: string; params: any; timeout?: number }[]
+let replies: Record<string, { ok: boolean; data?: unknown; error?: string }>
+let out: string[]
+let scratch: string[]
+const real = { ...moveDeps }
+let spies: { mockRestore(): void }[]
+const CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR
+
+const session = { sessionId: 's1', tmuxName: 'haze', threadId: 't1', claudeSessionId: 'cid-1', engine: 'claude', sessionType: 'thread_owner', sessionMetadata: { model: 'opus', cwd: '/work' } }
+const tree = { repo: '/r', path: '/r/w', branch: 'b', birthtimeMs: 7 }
+const json = (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value))
+const record = (patch: object = {}) => json(join(src, 'sessions.json'), [{ ...session, ...patch }])
+const claudeStatus = (status: string) => json(join(srcClaude, 'sessions', '1.json'), { tmux: 'haze:@1.%1', sessionId: 'cid-1', status, pid: process.pid })
+const run = (patch: Partial<MoveOpts> = {}) => runMove({ name: 'haze', srcStateDir: src, dstStateDir: dst, fromPlatform: 'discord', dryRun: false, json: false, ...patch })
+const sent = () => calls.map(c => `${c.daemon}:${c.command}`)
+const acted = () => sent().filter(c => c === 'dst:import' || c === 'src:kill')
+const copied = () => existsSync(join(dstClaude, 'projects', '-work', 'cid-1.jsonl'))
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'move-'))
+  ;[src, dst, srcClaude, dstClaude] = ['src', 'dst', 'src-claude', 'dst-claude'].map(d => join(root, d))
+  for (const d of [src, dst, join(srcClaude, 'sessions'), join(srcClaude, 'projects', '-work')]) mkdirSync(d, { recursive: true })
+  writeFileSync(join(src, '.env'), `CLAUDE_CONFIG_DIR=${srcClaude}\n`)
+  writeFileSync(join(srcClaude, 'projects', '-work', 'cid-1.jsonl'), '{}\n')
+  record()
+  json(join(src, 'threads.json'), [{ threadId: 't1', topic: 'the topic', description: 'the description' }])
+  calls = []
+  scratch = []
+  out = []
+  replies = {
+    'src:list': { ok: true, data: [{ sessionId: 's1', status: 'idle' }] },
+    'src:health': { ok: true, data: { keepWorktree: true } },
+    'dst:health': { ok: true, data: { claudeConfigDir: dstClaude } },
+    'dst:import': { ok: true, data: { name: 'haze', threadId: 'w1' } },
+    'src:kill': { ok: true, data: {} },
+  }
+  moveDeps.scratchpads = () => scratch
+  moveDeps.send = async (sock, req, timeout) => {
+    const daemon = sock === join(src, 'daemon.sock') ? 'src' : 'dst'
+    calls.push({ daemon, command: req.command, params: req.params, timeout })
+    return { type: 'cli-response', command: req.command, id: req.id, ...replies[`${daemon}:${req.command}`]! }
+  }
+  const keep = (line: unknown) => { out.push(String(line)) }
+  spies = [spyOn(console, 'log').mockImplementation(keep), spyOn(console, 'error').mockImplementation(keep)]
+})
+afterEach(() => {
+  Object.assign(moveDeps, real)
+  for (const s of spies) s.mockRestore()
+  if (CONFIG_DIR === undefined) delete process.env.CLAUDE_CONFIG_DIR
+  else process.env.CLAUDE_CONFIG_DIR = CONFIG_DIR
+  rmSync(root, { recursive: true, force: true })
+})
+
+describe('hydra move arguments', () => {
+  test('reads every flag', () => {
+    expect(parseMoveArgs(['haze', '--from', 'discord', '--group', 'none', '--dry-run'])).toEqual({ name: 'haze', srcStateDir: platformStateDir('discord'), fromPlatform: 'discord', group: null, dryRun: true })
+    expect(parseMoveArgs(['haze', '--from-state-dir', '/a', '--from-claude-dir', '/c', '--group', 'ops'])).toEqual({ name: 'haze', srcStateDir: '/a', fromClaudeDir: '/c', group: 'ops', dryRun: false })
+  })
+
+  test('refuses a missing name or source, an unknown flag and an unknown platform', () => {
+    for (const args of [['--from', 'discord'], ['haze'], ['haze', '--from', 'irc'], ['haze', '--from'], ['haze', '--from', 'discord', '--force'], ['haze', 'x', '--from', 'discord']]) {
+      expect(() => parseMoveArgs(args), args.join(' ')).toThrow()
+    }
+  })
+
+  // hydra-web's wrapper sets CLAUDE_CONFIG_DIR to the target's dir: reading it would look for the transcript in the wrong place.
+  test('takes a daemon\'s Claude dir from its .env, never this process\'s environment', async () => {
+    process.env.CLAUDE_CONFIG_DIR = '/wrong'
+    expect(envClaudeDir(src)).toBe(srcClaude)
+    expect(envClaudeDir(dst)).toBe(join(homedir(), '.claude'))
+    writeFileSync(join(dst, '.env'), 'CLAUDE_CONFIG_DIR=~/.claude-x\n')
+    expect(envClaudeDir(dst)).toBe(join(homedir(), '.claude-x'))
+    expect(await run()).toBe(0)
+    expect(copied()).toBe(true)
+  })
+})
+
+describe('hydra move preflight', () => {
+  const refusals: [string, () => void, RegExp][] = [
+    ['no such session', () => record({ tmuxName: 'other' }), /no session/],
+    ['a dead session', () => record({ deadAt: 1 }), /revive it first/],
+    ['another engine', () => record({ engine: 'codex' }), /only Claude/],
+    ['a guest', () => record({ sessionType: 'thread_guest' }), /guest/],
+    ['a specialist by policy', () => record({ policy: { specialist: 'ops' } }), /specialist/],
+    ['a specialist by thread', () => json(join(src, SPECIALIST_THREADS), { ops: { threadId: 't1' } }), /specialist/],
+    ['no conversation id', () => record({ claudeSessionId: undefined }), /no Claude session id/],
+    ['a turn in progress', () => { replies['src:list'] = { ok: true, data: [{ sessionId: 's1', status: 'working' }] } }, /busy/],
+    ['an owed reply', () => { replies['src:list'] = { ok: true, data: [{ sessionId: 's1', status: 'idle', holder: 'me' }] } }, /busy/],
+    ['an unanswered operator', () => { replies['src:list'] = { ok: true, data: [{ sessionId: 's1', status: 'needs_you', next: 'answer the operator' }] } }, /busy/],
+    ['Claude mid-turn', () => claudeStatus('busy'), /currently busy/],
+    ['a background shell', () => claudeStatus('shell'), /currently shell/],
+    ['no transcript', () => rmSync(join(srcClaude, 'projects'), { recursive: true }), /no transcript/],
+    ['a worktree on an older source', () => { record({ worktree: tree }); replies['src:health'] = { ok: true, data: {} } }, /keep-worktree/],
+    ['a scratchpad worktree on an older source', () => {
+      mkdirSync(join(root, 'scratch', 'wt'), { recursive: true })
+      writeFileSync(join(root, 'scratch', 'wt', '.git'), 'gitdir: /x\n')
+      scratch = [join(root, 'scratch')]
+      replies['src:health'] = { ok: true, data: {} }
+    }, /keep-worktree/],
+    ['an unreachable target', () => { replies['dst:health'] = { ok: false, error: 'socket error' } }, /not reachable/],
+  ]
+  for (const [what, arrange, message] of refusals) {
+    test(`refuses ${what}, touching nothing`, async () => {
+      arrange()
+      expect(await run()).toBe(1)
+      expect(out.join('\n')).toMatch(message)
+      expect(acted()).toEqual([])
+      expect(copied()).toBe(false)
+    })
+  }
+
+  test('refuses one daemon as both source and target', async () => {
+    expect(await run({ dstStateDir: src })).toBe(1)
+    expect(calls).toEqual([])
+  })
+
+  test('--dry-run prints the plan and the PR watches, and does nothing', async () => {
+    json(join(src, 'pr-watches.json'), [{ prUrl: 'https://github.com/o/r/pull/1', threadId: 't1' }, { prUrl: 'https://github.com/o/r/pull/2', threadId: 't2' }])
+    expect(await run({ dryRun: true })).toBe(0)
+    expect(out.join('\n')).toContain('pull/1')
+    expect(out.join('\n')).not.toContain('pull/2')
+    expect(acted()).toEqual([])
+    expect(copied()).toBe(false)
+  })
+})
+
+describe('hydra move order', () => {
+  test('a failed import leaves the source running', async () => {
+    replies['dst:import'] = { ok: false, error: 'did not connect' }
+    expect(await run()).toBe(1)
+    expect(acted()).toEqual(['dst:import'])
+  })
+
+  test('imports with the worktrees as recorded, waits for the spawn, then stops the source keeping them', async () => {
+    record({ adoptedWorktrees: [tree] })
+    expect(await run({ group: null })).toBe(0)
+    expect(acted()).toEqual(['dst:import', 'src:kill'])
+    const imp = calls.find(c => c.command === 'import')!
+    expect(imp.timeout).toBe(SPAWNING_REQUEST_TIMEOUT_MS)
+    expect(imp.params).toMatchObject({ claudeSessionId: 'cid-1', cwd: '/work', name: 'haze', topic: 'the topic', description: 'the description', model: 'opus', group: null, fromPlatform: 'discord', fromThreadId: 't1', adoptedWorktrees: [tree] })
+    expect(calls.find(c => c.command === 'kill')!.params).toEqual({ name: 'haze', keepWorktree: true })
+  })
+
+  test('a failed stop says the session runs twice, and a retry that finds it imported stops the source', async () => {
+    replies['src:kill'] = { ok: false, error: 'boom' }
+    expect(await run()).toBe(1)
+    expect(out.join('\n')).toContain('IS now live on the target')
+    replies['src:kill'] = { ok: true, data: {} }
+    replies['dst:import'] = { ok: true, data: { name: 'haze', threadId: 'w1', alreadyImported: true } }
+    calls = []
+    expect(await run()).toBe(0)
+    expect(acted()).toEqual(['dst:import', 'src:kill'])
+  })
+})
