@@ -65,9 +65,9 @@ async function rig(answers: number[], ...waitingAlready: string[]) {
   const ecdh = createECDH('prime256v1')
   ecdh.generateKeys()
   const posts: string[] = [], sent: { redirect?: string; topic: string; said: string }[] = []
-  let clock = 0, pages = ['https://home.ts.net'], devices = ['100.0.0.1'], asks = waitingAlready, watching = '', heard = 0
+  let name = 'hydra', clock = 0, pages = ['https://home.ts.net'], devices = ['100.0.0.1'], asks = waitingAlready, watching = '', heard = 0
   const board = async () => ({ starting: [], crashed: [], board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: { needs: asks.map(text => ({ text, since: 0 })) } } }) as unknown as BoardResponse
-  const start = () => startAlerts({ file: join(dir, 'push.json'), board, devices: () => devices, machine: async () => 'box.ts.net', pages: () => pages, now: () => clock, onScreen: device => device === watching, lastHeard: () => heard,
+  const start = () => startAlerts({ label: () => name, file: join(dir, 'push.json'), board, devices: () => devices, machine: async () => 'box.ts.net', pages: () => pages, now: () => clock, onScreen: device => device === watching, lastHeard: () => heard,
     fetch: (async (url: string, init: RequestInit) => { posts.push(url); sent.push({ redirect: init.redirect, topic: (init.headers as Record<string, string>).Topic!, said: read(init.body as Uint8Array, ecdh) }); return new Response('', { status: answers.shift() ?? 201 }) }) as unknown as typeof fetch })
   let alerts = start()
   const subscribe = (name: string, device: string, page?: string, about = {}) => alerts.subscribe({ ...about, endpoint: `https://web.push.apple.com/${name}`, keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: Buffer.alloc(16).toString('base64url') } }, device, page)
@@ -76,6 +76,7 @@ async function rig(answers: number[], ...waitingAlready: string[]) {
   return {
     join: subscribe,
     posts, sent,
+    rename: (to: string) => { name = to },
     file: join(dir, 'push.json'),
     restart: async () => { alerts.stop(); alerts = start(); await alerts.look() },
     /** Time passes, and nobody asks it to look. */
@@ -146,6 +147,15 @@ test('a 404 or a 410 forgets the phone', async () => {
     expect([status, posts.length]).toEqual([status, 1])
     done()
   }
+})
+
+// Guards: the test alert titled with a fixed name, not the one this hydra is called.
+test('the test alert is titled with the name this hydra is called', async () => {
+  const { sent, rename, sendTest, done } = await rig([201])
+  rename('Russell')
+  expect(await sendTest('100.0.0.1')).toBeUndefined()
+  expect(JSON.parse(sent.at(-1)!.said).notification.title).toBe('Russell')
+  done()
 })
 
 // Guards: Google calling a subscription expired for its first seconds, and the phone just turned on being forgotten for it.
@@ -281,7 +291,7 @@ test('a question put off when the phone joins is alerted when it comes back, wit
     const posts: string[] = []
     const board = async () => ({ starting: [], crashed: [], own: ['s1'], threads: { s1: 'web-1' }, ...(clock < 50_000 && { quiet: { later: { 'web-1': { q: 50_000 } }, muted: {} } }),
       board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: { needs: [{ text: 'q', since: 0, session: { sessionId: 's1', name: 'acorn', url: '' } }] } } }) as unknown as BoardResponse
-    const alerts = startAlerts({ file: join(dir, 'push.json'), board, devices: () => ['100.0.0.1'], machine: async () => 'box.ts.net', pages: () => [], onScreen: () => false, lastHeard: () => 0, now: () => clock,
+    const alerts = startAlerts({ label: () => 'hydra', file: join(dir, 'push.json'), board, devices: () => ['100.0.0.1'], machine: async () => 'box.ts.net', pages: () => [], onScreen: () => false, lastHeard: () => 0, now: () => clock,
       fetch: (async (url: string) => { posts.push(url); return new Response('', { status: 201 }) }) as unknown as typeof fetch })
     alerts.subscribe({ endpoint: 'https://web.push.apple.com/a', keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: Buffer.alloc(16).toString('base64url') } }, '100.0.0.1')
     // Its own quiet read, and no second look to set the timer for it.
@@ -330,7 +340,7 @@ test('a reminder is sent low and opens its chat, also on another page; with a ca
     const board = async () => ({ starting: [], crashed: [], own: ['s1'], threads: { s1: 'web-1' }, ...over,
       board: { sessions: [], recent: [], longIdle: [], more: 0, onYou: { needs: asked ? [{ text: 'q', since: 0, session: { sessionId: 's1', name: 'acorn', url: '' } }] : [] } } }) as unknown as BoardResponse
     const file = join(dir, 'push.json')
-    const alerts = startAlerts({ file, board, devices: () => ['100.0.0.1'], machine: async () => 'box.ts.net', pages: () => ['https://home.ts.net'], onScreen: () => false, lastHeard: () => 0, now: () => clock,
+    const alerts = startAlerts({ label: () => 'hydra', file, board, devices: () => ['100.0.0.1'], machine: async () => 'box.ts.net', pages: () => ['https://home.ts.net'], onScreen: () => false, lastHeard: () => 0, now: () => clock,
       fetch: (async (_: string, init: RequestInit) => { got = { urgency: (init.headers as Record<string, string>).Urgency!, said: read(init.body as Uint8Array, ecdh) }; return new Response('', { status: 201 }) }) as unknown as typeof fetch })
     alerts.subscribe({ as: 'Work', endpoint: 'https://web.push.apple.com/a', keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: Buffer.alloc(16).toString('base64url') } }, '100.0.0.1', 'https://home.ts.net')
     // What already waits when a phone joins stays quiet.

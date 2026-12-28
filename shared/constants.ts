@@ -537,6 +537,8 @@ export const HEARD_MS = 2 * HERE_MS + 5_000
 
 /** What a page calls the hydra it came from, where it shows others too. */
 export const HOME_NAME = 'Home'
+/** What the web app calls its hydra until the settings screen names it. */
+export const DEFAULT_WEB_NAME = 'hydra'
 /** What it may call another. */
 export const HYDRA_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 -]{0,19}$/
 export const isHydraName = (name: string): boolean => HYDRA_NAME_RE.test(name) && name.toLowerCase() !== HOME_NAME.toLowerCase()

@@ -10,11 +10,14 @@ export type SettingsResponse = {
   restartNeeded: boolean
   /** This machine's own address, and who may come in: shown, never changed from the page. */
   here?: string; devices: readonly string[]; login?: string
+  /** The name and icon (`iconVersion`: empty for the built-in mark) the app shows for this hydra. Absent from a hydra that predates them. */
+  look?: { name: string; iconVersion: string }
   /** What a spawn that names no model starts on. */
   model: { now: string; choices: ModelChoices }
   /** The commit this run started from, when it started (ms), and whether the background check is loaded. */
   version?: string; since: number; watched: boolean
 }
 /** POST /api/settings/model takes `{ model }`, one of `model.choices`.
+ * POST /api/settings/look takes `{ name?, icon? }`: a name, and a PNG as base64; `null` puts the default back. Answered with `{}` or `{ error }`.
  * POST /api/settings/computers, answered with `{}` or `{ error }`. */
 export type ComputersRequest = { add: { name: string; address: string } } | { remove: string }

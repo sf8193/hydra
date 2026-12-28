@@ -136,11 +136,13 @@ export type AlertDeps = {
   onScreen: (device: string) => boolean
   /** When the device last made an `/api/` request with this hydra on its screen, ms. */
   lastHeard: (device: string) => number
+  /** What this hydra is called: the title of a test alert. */
+  label: () => string
   fetch?: typeof fetch
   now?: () => number
 }
 
-export function startAlerts({ file, board, devices, machine, pages, onScreen, lastHeard, fetch: post = fetch, now = nowMs }: AlertDeps) {
+export function startAlerts({ file, board, devices, machine, pages, onScreen, lastHeard, label, fetch: post = fetch, now = nowMs }: AlertDeps) {
   const state: State = readState(file) ?? { vapid: newVapidKeys(), phones: [], told: {} }
   const save = () => atomicWriteFileSync(file, JSON.stringify(state), 0o600)
   save()
@@ -270,7 +272,7 @@ export function startAlerts({ file, board, devices, machine, pages, onScreen, la
     async test(device: string): Promise<string | undefined> {
       const phone = listed().find(p => p.device === device), name = await machine()
       if (!phone || !name) return phone ? 'tailscale has not said what this machine is called' : 'alerts are not on for this phone'
-      const sent = await push(phone, JSON.stringify({ web_push: DECLARATIVE, notification: { title: 'hydra', body: 'A test alert. Alerts reach this phone.', navigate: navigateTo(name, phone, '/turn') } }), 'test', 'high')
+      const sent = await push(phone, JSON.stringify({ web_push: DECLARATIVE, notification: { title: label(), body: 'A test alert. Alerts reach this phone.', navigate: navigateTo(name, phone, '/turn') } }), 'test', 'high')
       save()
       if (sent === 'again') return "the phone's push service is not ready: try again in a minute"
       return sent === 'sent' ? undefined : "the phone's push service did not take it: turn alerts off and on again"

@@ -58,6 +58,7 @@ function serve(spawned: { threadId: string } | { error: string } = { threadId: t
     grownLogs: () => [],
     folders: () => ({ worktrees: [], launches: [] }),
     alertsFile: '/unused',
+    look: liveDeps.look,
     sentFile: '/unused',
     settled: () => true,
     conversationOf: () => undefined,

@@ -1,6 +1,8 @@
 // The page as one HTML file: script, styles and fonts inline, so serving it is one route and it loads nothing from anywhere else.
 
 import { join } from 'path'
+import { DEFAULT_WEB_NAME } from '../shared/constants.js'
+import { versioned } from '../shared/web-look.js'
 import { PREVIEW_PATH } from '../shared/web-files.js'
 import { deviceKey } from './stored.js'
 
@@ -19,12 +21,21 @@ const file = (path: string) => Bun.file(join(import.meta.dir, path))
 
 /** The Home Screen: what a phone needs to open the page like an app. */
 export const ICON = join(import.meta.dir, 'icon.png')
-export const MANIFEST = JSON.stringify({ name: 'hydra', short_name: 'hydra', start_url: '/', display: 'standalone', icons: [{ src: '/icon.png', sizes: '512x512', type: 'image/png' }] })
+export const manifestOf = ({ name, iconVersion, iconSize = 512 }: { name: string; iconVersion: string; iconSize?: number }) => JSON.stringify({ name, short_name: name, start_url: '/', display: 'standalone', icons: [{ src: versioned('/icon.png', iconVersion), sizes: `${iconSize}x${iconSize}`, type: 'image/png' }] })
 /** The browser tab's: heavier, on its own dark tile, to read at 16 px on a light tab and a dark one. */
 export const FAVICON = join(import.meta.dir, 'favicon.png')
 
 /** Keeps the page for when there is no signal. */
 export const WORKER = join(import.meta.dir, 'sw.js')
+
+/** The page under the name and icon set on the settings screen. Its mark changes with them, so an open page loads again. */
+export function withLook(html: string, { name, iconVersion, nameVersion = '' }: { name: string; iconVersion: string; nameVersion?: string }): string {
+  if (name === DEFAULT_WEB_NAME && !iconVersion) return html
+  const mark = new Bun.CryptoHasher('sha256').update(`${name}\n${nameVersion}\n${iconVersion}`).digest('hex').slice(0, 8)
+  return html.replace(/(<meta name="hydra-page" content="\w+)">/, (_, at) => `${at}${mark}">\n<meta name="hydra-name" content="${Bun.escapeHTML(name)}">`)
+    .replace(`<title>${DEFAULT_WEB_NAME}</title>`, () => `<title>${Bun.escapeHTML(name)}</title>`)
+    .replace('href="/icon.png"', () => `href="${versioned('/icon.png', iconVersion)}"`).replace('href="/favicon.png"', () => `href="${versioned('/favicon.png', iconVersion)}"`)
+}
 
 /** The page of a hydra that also shows others: it is told who they are, and may reach them and no one else. */
 export function withHydras(html: string, hydras: Readonly<Record<string, string>>): string {
@@ -65,7 +76,7 @@ export async function buildPage(): Promise<string> {
 <meta name="hydra-page" content="${mark}">
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<title>hydra</title>
+<title>${DEFAULT_WEB_NAME}</title>
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="apple-touch-icon" href="/icon.png">
 <link rel="icon" href="/favicon.png">

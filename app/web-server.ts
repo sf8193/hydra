@@ -39,7 +39,8 @@ import { actOn, actRequest, cardLines, openCardsByThread } from './web-act.js'
 import { mergeAsks, mergeCards, prState } from './web-merge.js'
 import { askedHeads } from './web-merge-heads.js'
 import { changesSince, fleetNow } from './web-fleet.js'
-import { webSettings } from './web-settings.js'
+import { pngWidth, readLook } from '../infra/web-look.js'
+import { liveSettings, webSettings } from './web-settings.js'
 import { webBrief } from './web-brief.js'
 import { readerRoute } from './web-reader.js'
 import { startRequest } from './spawn-models.js'
@@ -48,7 +49,7 @@ import { alertsFile, startAlerts } from './web-alerts.js'
 import { oncePerKey, UNHEARD, webSends } from './web-sends.js'
 import { openPages } from './web-streams.js'
 import { daemonPastOrphanGrace } from '../sessions/occupancy.js'
-import { FAVICON, framePolicy, ICON, MANIFEST, WORKER, withHydras } from '../web/build.js'
+import { FAVICON, framePolicy, ICON, manifestOf, WORKER, withHydras, withLook } from '../web/build.js'
 import { panelOf, screenOf } from './web-panel.js'
 import { interruptTurn, workingIn } from './web-interrupt.js'
 import { keysRequest, typeKeys } from './session-keys.js'
@@ -79,6 +80,7 @@ export const liveDeps = {
   endedTurns,
   grownLogs,
   alertsFile: alertsFile(STATE_DIR),
+  look: () => readLook(STATE_DIR),
   sentFile: join(STATE_DIR, 'web-sent.json'),
   settled: () => daemonPastOrphanGrace() && !recovering(),
   conversationOf: (thread: string, session: string): string | undefined =>
@@ -155,6 +157,9 @@ async function fields<K extends string>(req: Request, ...names: K[]): Promise<Re
   return ok ? body as Record<K, string> : undefined
 }
 
+/** The icon set on the settings screen, else the built-in file. */
+const iconOf = (set: Buffer | undefined, builtIn: string): Response => new Response(set ? new Uint8Array(set) : Bun.file(builtIn), { headers: { 'content-type': 'image/png', 'x-content-type-options': 'nosniff' } })
+
 /** `html` is the page (web/build.ts), built before the server starts so that a page that does not build stops the boot. */
 export function startWebServer(page: PageLink, port: number, html: string, deps: typeof liveDeps = liveDeps, remote?: RemoteDoor): { port: number; remotePort?: number; stop(): void } {
   // Only a device on the network can reach the others, so this Mac's own address shows this hydra alone.
@@ -163,7 +168,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const pages = openPages()
   // Only where a phone can come in. A file that cannot be read costs the alerts, not the page.
   let alerts: ReturnType<typeof startAlerts> | undefined
-  try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine, pages: remote.pages, onScreen: pages.onScreen, lastHeard: pages.lastHeard }) } catch (err) {
+  try { alerts = remote && startAlerts({ file: deps.alertsFile, board: deps.board, devices: () => remote.devices(), machine: remote.machine, pages: remote.pages, onScreen: pages.onScreen, lastHeard: pages.lastHeard, label: () => deps.look().name }) } catch (err) {
     process.stderr.write(`daemon: web: no alerts: ${err instanceof Error ? err.message : err}\n`)
   }
   const heads = askedHeads(join(dirname(deps.sentFile), 'web-merge-heads.json'), deps.board)
@@ -174,7 +179,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     pages.tell(event)
   }
   const unlisten = page.listen(tell)
-  const settings = webSettings(remote?.hydras, remote?.machine ?? (async () => undefined))
+  const settings = webSettings(remote?.hydras, remote?.machine ?? (async () => undefined), liveSettings, deps.look)
   pruneWebFiles()
   const noting = setInterval(noteConversations, NOTE_CONVERSATIONS_MS)
   const turns = new Map<string, number>(), logs = new Map<string, number>()
@@ -206,7 +211,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
 
   async function answer(req: Request, who: Visitor): Promise<Response> {
     const { device, from } = who
-    const html = device === undefined ? served.local : served.remote
+    const html = () => withLook(device === undefined ? served.local : served.remote, deps.look())
     const url = URL.parse(req.url)   // a bad port in the Host leaves none
     const route = `${req.method} ${url?.pathname ?? ''}`
     // A spoken brief is not the app on screen: alerts stay due.
@@ -216,13 +221,13 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (req.method !== 'GET' && !uploadTo(req) && !(Number(req.headers.get('content-length') ?? NaN) <= MAX_BODY_BYTES)) return refuse(413, 'it is too long')
     if (req.method === 'POST' && !OPEN_WHILE_OFF.has(route) && !deps.takes(page.operator())) return refuse(409, UNHEARD)
     // The door let this host in, so it is one of hydra's own names.
-    if (route === 'GET /') return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': framePolicy(`${device === undefined ? 'http' : 'https'}://${req.headers.get('host')}`, device === undefined ? {} : remote?.hydras) } })
-    if (route === 'GET /manifest.webmanifest') return new Response(MANIFEST, { headers: { 'content-type': 'application/manifest+json' } })
-    if (route === 'GET /icon.png') return new Response(Bun.file(ICON))
+    if (route === 'GET /') return new Response(html(), { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': framePolicy(`${device === undefined ? 'http' : 'https'}://${req.headers.get('host')}`, device === undefined ? {} : remote?.hydras) } })
+    if (route === 'GET /manifest.webmanifest') { const look = deps.look(), icon = look.icon(); return new Response(manifestOf({ ...look, iconSize: icon && pngWidth(icon) }), { headers: { 'content-type': 'application/manifest+json' } }) }
+    if (route === 'GET /icon.png') return iconOf(deps.look().icon(), ICON)
     // The second is asked for by browsers on their own.
-    if (route === 'GET /favicon.png' || route === 'GET /favicon.ico') return new Response(Bun.file(FAVICON))
+    if (route === 'GET /favicon.png' || route === 'GET /favicon.ico') return iconOf(deps.look().icon(), FAVICON)
     if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' } })
-    if (route === 'GET /api/board') return Response.json({ ...await deps.board(), page: markOf(html) })
+    if (route === 'GET /api/board') return Response.json({ ...await deps.board(), page: markOf(html()) })
     if (route === 'GET /api/events') return pages.open(who)
     if (route === 'GET /api/push') return alerts ? Response.json({ key: alerts.publicKey }) : refuse(404, 'no alerts here')
     if (route === 'POST /api/push') {

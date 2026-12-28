@@ -1,9 +1,10 @@
-// The settings screen's requests. It changes two named settings and restarts hydra; who may come in has no request here.
+// The settings screen's requests. It changes the name and icon, the computers and the default model, and restarts hydra; who may come in has no request here.
 
 import { join } from 'path'
 import { ENV_FILE, PLATFORM, STATE_DIR } from '../infra/config.js'
 import { currentHydraConfig, hydraLoadEnv, reloadHydraConfig } from '../infra/hydra-config.js'
 import { watchdogLoaded } from '../infra/watchdog-loaded.js'
+import { readLook, writeLook, type LookChange, type WebLook } from '../infra/web-look.js'
 import { changeComputers, writeSpawnModel } from '../infra/web-settings.js'
 import type { ComputersRequest, SettingsResponse } from '../shared/web-settings.js'
 import { restartInBackground, restartRefusal } from './commands/global.js'
@@ -21,23 +22,26 @@ function computersRequest(body: unknown): ComputersRequest | undefined {
 
 export const liveSettings = {
   change: (change: ComputersRequest) => { const why = changeComputers(STATE_DIR, hydraLoadEnv(), change); reloadHydraConfig(); return why },
+  look: () => readLook(STATE_DIR),
+  setLook: (change: LookChange) => writeLook(STATE_DIR, change),
   setModel: (model: string) => { writeSpawnModel(ENV_FILE, model); process.env.HYDRA_MODEL = model },
   refusal: () => restartRefusal(),
   restart: () => restartInBackground(),
 }
 
-/** Made at boot, so the version is the one running. `built`: the computers the page was built with; undefined where it shows none. */
-export function webSettings(built: Readonly<Record<string, string>> | undefined, machine: () => Promise<string | undefined>, deps: typeof liveSettings = liveSettings) {
+/** Made at boot, so the version is the one running. `built`: the computers the page was built with; undefined where it shows none. `look`: what the settings screen is told is the name and icon; the server passes the one it serves the page with. */
+export function webSettings(built: Readonly<Record<string, string>> | undefined, machine: () => Promise<string | undefined>, deps: typeof liveSettings = liveSettings, look: () => WebLook = deps.look) {
   const since = Math.round(performance.timeOrigin)
   const git = Bun.spawnSync(['git', '-C', join(import.meta.dir, '..'), 'rev-parse', '--short', 'HEAD'])
   const version = git.success ? git.stdout.toString().trim() : undefined
 
   const read = async (): Promise<SettingsResponse> => {
-    const config = currentHydraConfig(), name = await machine()
+    const config = currentHydraConfig(), name = await machine(), { name: lookName, iconVersion } = look()
     return {
       computers: Object.entries(config.hydras ?? {}).map(([name, address]) => ({ name, address })),
       restartNeeded: !!built && !Bun.deepEquals({ ...config.hydras }, { ...built }),
       ...(name && { here: `https://${name}` }), devices: config.tailscaleDevices ?? [], ...(config.tailscaleLogin && { login: config.tailscaleLogin }),
+      look: { name: lookName, iconVersion },
       model: { now: defaultModelName(), choices: modelChoices() },
       ...(version && { version }), since, watched: watchdogLoaded(PLATFORM),
     }
@@ -54,6 +58,13 @@ export function webSettings(built: Readonly<Record<string, string>> | undefined,
       if (!change) return refuse(400, 'send {"add": {"name", "address"}} or {"remove": address}')
       const why = deps.change(change)
       return why === undefined ? Response.json({}) : refuse(409, why)
+    }
+    if (route === 'POST /api/settings/look') {
+      const { name, icon } = (body ?? {}) as { name?: unknown; icon?: unknown }
+      const named = name === null || typeof name === 'string', pictured = icon === null || typeof icon === 'string'
+      if ((name !== undefined && !named) || (icon !== undefined && !pictured) || (name === undefined && icon === undefined)) return refuse(400, 'send {"name"?: string | null, "icon"?: base64 PNG | null}')
+      const why = deps.setLook({ ...(name !== undefined && { name: name as string | null }), ...(icon !== undefined && { icon: icon === null ? null : Buffer.from(icon as string, 'base64') }) })
+      return why === undefined ? Response.json({}) : refuse(422, why)
     }
     if (route === 'POST /api/settings/model') {
       const model = (body as { model?: unknown } | undefined)?.model

@@ -28,6 +28,7 @@ import { useOutbox, useStart } from './outbox.js'
 import { Session, sessionActions, usePanel, usePanelChoice } from './session.js'
 import { Fleet } from './fleet.js'
 import { tabIcon } from './tab-icon.js'
+import { NAME } from './name.js'
 import { useRestarts } from './restarts.js'
 import { routeOf, useHash, type Route } from './route.js'
 import { Settings } from './settings.js'
@@ -50,7 +51,7 @@ function Page() {
   // Not from kept boards alone: their counts are older than the one the last alert set.
   useEffect(() => {
     if (!Object.values(facts).some(f => f.fresh)) return
-    document.title = total ? `(${total}) hydra` : 'hydra'
+    document.title = total ? `(${total}) ${NAME}` : NAME
     tabIcon(total > 0)
     void (navigator as { setAppBadge?: (n: number) => Promise<void> }).setAppBadge?.(total)?.catch(() => {})
   }, [facts])
