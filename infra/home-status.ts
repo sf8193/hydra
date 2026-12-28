@@ -38,9 +38,11 @@ const BUTTONS = {
   idle: { glyph: '○', label: 'Idle' },
 } as const satisfies Record<HomeStatus, { glyph: string; label: string; tone?: 'danger' | 'primary' }>
 
-/** When a session last replied and was written to, and was said to need the operator: on its record (SessionInfo), set by the marks below (a deleted reply also clears lastReplyAt and lastReplyGist: app/router.ts). */
+/** When a session last replied and was written to, and was said to need the operator: on its record (SessionInfo), set by the marks below (a deleted reply is cleared by clearReplied: app/router.ts). */
 export type ReplyMarks = {
   lastReplyAt?: number
+  /** First message id of the latest reply in the session's own thread (where the gist's opening line lives). */
+  lastReplyHeadId?: string
   /** Plain-text first line of the latest reply in the session's own thread, shown in Home's "Since you left" (absent for empty/file-only or pre-upgrade replies). */
   lastReplyGist?: string
   lastUserMessageAt?: number
@@ -70,21 +72,41 @@ export function replyGist(text: string): string | undefined {
   return undefined
 }
 
-/** Replaces or clears the stored reply gist when `chatId` is the session's own thread (e.g. reply or edit of the latest reply). */
-export function setReplyGist(info: ReplyFields, chatId: string, gist?: string): boolean {
-  if (chatId !== info.threadId) return false
+const applyGist = (info: ReplyMarks, gist: string | undefined): void => {
   if (gist) info.lastReplyGist = gist; else delete info.lastReplyGist
-  return true
 }
 
 /**
  * A reply posted in `chatId`: in the session's own thread it is the session's latest reply (`awaitingReply` reads it), and one after
  * hydra's call for attention ends that call for good: deleting the reply (which clears lastReplyAt) does not bring it back.
  */
-export function markReplied(info: ReplyFields, chatId: string, now = nowMs(), gist?: string): boolean {
-  if (!setReplyGist(info, chatId, gist)) return false
+export function markReplied(info: ReplyFields, chatId: string, now = nowMs(), reply?: { headId?: string; text?: string }): boolean {
+  if (chatId !== info.threadId) return false
   info.lastReplyAt = now
+  applyGist(info, reply?.text !== undefined ? replyGist(reply.text) : undefined)
+  if (reply?.headId) info.lastReplyHeadId = reply.headId; else delete info.lastReplyHeadId
   if (info.attentionAt !== undefined && now > info.attentionAt) delete info.attentionAt
+  return true
+}
+
+/** Updates `lastReplyGist` when an edit rewrites the head message of the session's latest own-thread reply; does not move `lastReplyAt`. */
+export function updateReplyGist(info: ReplyFields, chatId: string, messageId: string, text: string): boolean {
+  if (chatId !== info.threadId || !info.lastReplyHeadId || info.lastReplyHeadId !== messageId) return false
+  applyGist(info, replyGist(text))
+  return true
+}
+
+/** Clears reply marks matching a deleted message in the session's own thread; true when anything changed. */
+export function clearReplied(info: ReplyMarks & { lastReplyId?: string }, messageId: string): boolean {
+  const hitId = info.lastReplyId === messageId
+  const hitHead = info.lastReplyHeadId === messageId
+  if (!hitId && !hitHead) return false
+  if (hitId) delete info.lastReplyId
+  if (hitHead || (!info.lastReplyHeadId && hitId)) {
+    delete info.lastReplyAt
+    delete info.lastReplyGist
+    delete info.lastReplyHeadId
+  }
   return true
 }
 

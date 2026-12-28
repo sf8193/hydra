@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { decisionsByThread, homeStatus, homeStatusRank, needsOperator, parseHomeStatusClick, markAttention, markUserMessaged, markReplied, replyGist, setReplyGist, standingProgress, type HomeStatusInputs } from '../../infra/home-status.js'
+import { clearReplied, decisionsByThread, homeStatus, homeStatusRank, needsOperator, parseHomeStatusClick, markAttention, markUserMessaged, markReplied, replyGist, updateReplyGist, standingProgress, type HomeStatusInputs } from '../../infra/home-status.js'
 import type { Asked, Entry } from '../../infra/decision-log.js'
 import { __test as dashboardTest } from '../../app/dashboard.js'
 import { gateway } from '../../infra/config.js'
@@ -169,33 +169,59 @@ describe('sessionUrl', () => {
 
 describe('reply marker', () => {
   test("a reply in the session's thread is its latest reply; one elsewhere is not", () => {
-    const info: { threadId: string; lastReplyAt?: number; lastReplyGist?: string } = { threadId: 't1' }
-    expect(markReplied(info, 'other', 100, 'nope')).toBe(false)
+    const info: { threadId: string; lastReplyAt?: number; lastReplyHeadId?: string; lastReplyGist?: string } = { threadId: 't1' }
+    expect(markReplied(info, 'other', 100, { headId: 'm0', text: 'nope' })).toBe(false)
     expect(info.lastReplyAt).toBeUndefined()
+    expect(info.lastReplyHeadId).toBeUndefined()
     expect(info.lastReplyGist).toBeUndefined()
-    expect(markReplied(info, 't1', 200, 'Shipped fix')).toBe(true)
+    expect(markReplied(info, 't1', 200, { headId: 'm1', text: '**Shipped** fix' })).toBe(true)
     expect(info.lastReplyAt).toBe(200)
+    expect(info.lastReplyHeadId).toBe('m1')
     expect(info.lastReplyGist).toBe('Shipped fix')
-    // A file-only reply or markAttention clears any stale older gist.
-    expect(markReplied(info, 't1', 300)).toBe(true)
+    // A file-only reply keeps headId for a later edit and clears any stale older gist.
+    expect(markReplied(info, 't1', 300, { headId: 'm2' })).toBe(true)
+    expect(info.lastReplyHeadId).toBe('m2')
     expect(info.lastReplyGist).toBeUndefined()
-    markReplied(info, 't1', 400, 'Another reply')
+    markReplied(info, 't1', 400, { headId: 'm3', text: 'Another reply' })
     expect(markAttention(info, 't1', 500)).toBe(true)
+    expect(info.lastReplyHeadId).toBeUndefined()
     expect(info.lastReplyGist).toBeUndefined()
   })
 
-  // Guards: stale gist surviving an edit of the latest reply or leaking from another chat.
-  test('setReplyGist updates or clears only in the session thread', () => {
-    const info: { threadId: string; lastReplyGist?: string } = { threadId: 't1' }
-    expect(setReplyGist(info, 'other', 'nope')).toBe(false)
-    expect(info.lastReplyGist).toBeUndefined()
-    expect(setReplyGist(info, 't1', 'Updated')).toBe(true)
+  // Guards: stale gist surviving an edit of the head chunk, a tail chunk overwriting the gist, or edits leaking from another chat.
+  test('updateReplyGist updates or clears only when editing the head message in the session thread', () => {
+    const info: { threadId: string; lastReplyHeadId?: string; lastReplyGist?: string } = { threadId: 't1' }
+    expect(updateReplyGist(info, 't1', 'm1', 'pre-upgrade')).toBe(false)
+    markReplied(info, 't1', 100, { headId: 'm1', text: 'Original' })
+    expect(updateReplyGist(info, 'other', 'm1', 'nope')).toBe(false)
+    expect(updateReplyGist(info, 't1', 'm2', 'tail edit')).toBe(false)
+    expect(info.lastReplyGist).toBe('Original')
+    expect(updateReplyGist(info, 't1', 'm1', '**Updated**')).toBe(true)
     expect(info.lastReplyGist).toBe('Updated')
-    expect(setReplyGist(info, 't1', undefined)).toBe(true)
+    expect(updateReplyGist(info, 't1', 'm1', '   ')).toBe(true)
     expect(info.lastReplyGist).toBeUndefined()
+  })
+
+  // Guards: deleting a head reply after a cross-post leaving stale reply marks, or deleting a tail chunk clearing a live head gist.
+  test('clearReplied clears marks matching the deleted message id', () => {
+    type Rec = { lastReplyId?: string; lastReplyHeadId?: string; lastReplyAt?: number; lastReplyGist?: string }
+    const single: Rec = { lastReplyId: 'm1', lastReplyHeadId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' }
+    expect(clearReplied(single, 'm0')).toBe(false)
+    expect(clearReplied(single, 'm1')).toBe(true)
+    expect(single).toEqual({})
+    const cross: Rec = { lastReplyId: 'm2', lastReplyHeadId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' }
+    expect(clearReplied(cross, 'm1')).toBe(true)
+    expect(cross).toEqual({ lastReplyId: 'm2' })
+    const multi: Rec = { lastReplyId: 'm2', lastReplyHeadId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' }
+    expect(clearReplied(multi, 'm2')).toBe(true)
+    expect(multi).toEqual({ lastReplyHeadId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' })
+    const legacy: Rec = { lastReplyId: 'm1', lastReplyAt: 1, lastReplyGist: 'hi' }
+    expect(clearReplied(legacy, 'm1')).toBe(true)
+    expect(legacy).toEqual({})
   })
 })
 
+// Guards: unread reply gists leaking raw Markdown, blank lead lines, or overlong text onto Home.
 describe('replyGist', () => {
   test('extracts a clean first non-empty line, strips markdown, caps length, and returns undefined when empty', () => {
     expect(replyGist('Plain reply')).toBe('Plain reply')

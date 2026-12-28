@@ -254,14 +254,12 @@ test('since shows lastReplyGist when present and falls back to replied when abse
   const now = Date.now(), min = 60_000
   seedRoot('gist-1', now, { tmuxName: 'gist', lastReplyAt: now - 2 * min, lastReplyGist: 'PR #1452 merged' })
   seedRoot('nogist-1', now, { tmuxName: 'nogist', lastReplyAt: now - 3 * min })
-  seedRoot('emptygist-1', now, { tmuxName: 'emptygist', lastReplyAt: now - 4 * min, lastReplyGist: '' })
   try {
     expect(changesSince(now - 10 * min, now, {}).changes.map(c => [c.name, c.text])).toEqual([
       ['gist', 'PR #1452 merged'],
       ['nogist', 'replied'],
-      ['emptygist', 'replied'],
     ])
-  } finally { for (const id of ['gist-1', 'nogist-1', 'emptygist-1']) registry.delete(id) }
+  } finally { for (const id of ['gist-1', 'nogist-1']) registry.delete(id) }
 })
 
 // Guards: a browser's garbled time throwing, or reading days without end.
