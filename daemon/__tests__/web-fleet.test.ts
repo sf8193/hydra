@@ -1,7 +1,8 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, setSystemTime, test } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { changesSince, fleetNow } from '../../app/web-fleet.js'
+import { registry } from '../../sessions/registry.js'
 import { reportUsage, _setUsageAlertsIO, _resetUsageAlertsIO } from '../../app/usage-alerts.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
 import { STATE_DIR } from '../../infra/config.js'
@@ -42,6 +43,11 @@ describe('lanesOf', () => {
 })
 
 describe('arrived', () => {
+  // Guards: a short wait for a reply opening "Since you left".
+  test('counts only 15 minutes or more as having left', () => {
+    expect(arrived({ seen: 0 }, 15 * 60_000 - 1)).toEqual({ seen: 15 * 60_000 - 1 })
+    expect(arrived({ seen: 0 }, 15 * 60_000)).toEqual({ seen: 15 * 60_000, from: 0, to: 15 * 60_000 })
+  })
   // Guards: a reload wiping the unread stretch, or a second absence moving its start forward.
   test('keeps the stretch from the first time away until it is read', () => {
     const left = arrived({ seen: 0 }, LEFT_MS)
@@ -61,6 +67,31 @@ test('since lists each changed session once, with words or not at all', () => {
   try {
     expect(changesSince(now - 1000).changes.map(c => [c.name, c.text])).toEqual([['ash', 'Merge it'], ['oak', 'answered']])
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+// Guards: changes made after the operator came back listed as missed.
+test('since stops at `to`', () => {
+  const dir = join(STATE_DIR, 'progress')
+  mkdirSync(dir, { recursive: true })
+  // Noon: every line lands in one day file.
+  const now = at(12), min = 60_000
+  setSystemTime(now)
+  const entry = (session: string, when: number) => JSON.stringify({ ts: new Date(when).toISOString(), session, session_id: session, thread_id: '1', key: 'PR 1', move: { to: 'Merge it' } })
+  writeFileSync(progressDayFile(STATE_DIR, now), [entry('before', now - 30 * min), entry('away', now - 10 * min), entry('back', now - min)].join('\n'))
+  const names = (to?: number) => changesSince(now - 20 * min, to).changes.map(c => c.name)
+  try {
+    expect(names(now - 10 * min)).toEqual(['away'])
+    expect(names()).toEqual(['back', 'away'])
+  } finally { setSystemTime(); rmSync(dir, { recursive: true, force: true }) }
+})
+
+// Guards: a running session's words from after the operator came back listed as missed, or its start during the stretch lost with them.
+test('since keeps a start before `to` and drops words said after it', () => {
+  const now = Date.now(), min = 60_000
+  registry.set('late-1', { sessionId: 'late-1', tmuxName: 'late', threadId: 't-late', createdAt: now - 10 * min, progress: { at: now - min, inFlight: 'after you came back' } } as never)
+  try {
+    expect(changesSince(now - 20 * min, now - 5 * min).changes.map(c => [c.name, c.text])).toEqual([['late', 'started']])
+  } finally { registry.delete('late-1') }
 })
 
 // Guards: a browser's garbled time throwing, or reading days without end.

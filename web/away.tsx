@@ -37,7 +37,7 @@ export function SinceYouLeft({ away: { from, to, done } }: { away: ReturnType<ty
     if (from === undefined) return
     let live = true
     // A read that fails shows nothing and keeps the stretch, to be asked again when Home is next opened.
-    hydra.call<SinceResponse>(`/api/since?from=${from}`).then(r => {
+    hydra.call<SinceResponse>(`/api/since?from=${from}${to === undefined ? '' : `&to=${to}`}`).then(r => {
       if (!live) return
       setGot(r)
       // With nothing to show there is no "Got it", so the stretch ends here.
