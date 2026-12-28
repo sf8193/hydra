@@ -78,18 +78,22 @@ function fold(steps: readonly Step[]): string[] {
 type Turn = { named?: string; replied: Set<string>; /** Only a reply says whose it is. */ byReply?: true }
 type Span = { turn: Turn; since: string; until: string; /** ms of it spent waiting on the operator. */ waited: number; steps: Map<string, Step> }
 
+/** The chat a log is read for: its id, or with it the ids the thread had before (ThreadMetadata.formerThreadIds). */
+export type ChatIds = string | ReadonlySet<string>
+export const inChat = (chat: ChatIds, id: string | undefined): boolean => typeof chat === 'string' ? id === chat : id !== undefined && chat.has(id)
+
 /**
  * Follows a log's turns and cuts their work where a message of `chat` appears. `own`: the log is of a session whose own chat this is, so
  * a turn that names no chat is that chat's unless it replies elsewhere; main talks in several, so for it only a reply says whose it is.
  */
-export function activityOf(chat: string, own: boolean) {
+export function activityOf(chat: ChatIds, own: boolean) {
   const items: (Span | 'cut')[] = []
   let span: Span | undefined
   let turn: Turn | undefined   // absent between turns
   let last: Turn | undefined
   const close = () => { if (span?.steps.size) items.push(span); span = undefined }
   const open = (at: string) => { span = { turn: turn!, since: at, until: at, waited: 0, steps: new Map() } }
-  const mine = (t: Turn) => (t.named !== undefined ? t.named === chat : t.replied.has(chat) || (own && !t.byReply && t.replied.size === 0))
+  const mine = (t: Turn) => (t.named !== undefined ? inChat(chat, t.named) : [...t.replied].some(to => inChat(chat, to)) || (own && !t.byReply && t.replied.size === 0))
   const begin = (at: string, next: Turn) => { close(); turn = last = next; open(at) }
   /** The turn goes on, or the one before it does, in its chat. */
   const resume = (at: string) => { if (!turn) return begin(at, { ...last, replied: new Set(last?.replied) }); close(); open(at) }
@@ -102,8 +106,8 @@ export function activityOf(chat: string, own: boolean) {
     start(at: string, named: string | undefined): void { begin(at, { named, replied: new Set() }) },
     /** A message from another chat reached the turn: what it does next is that chat's, or whichever it replies to. */
     moved(at: string, to: string): void {
-      if (to === chat) begin(at, { named: chat, replied: new Set() })
-      else if (to !== (turn!.named ?? (own ? chat : undefined))) begin(at, { replied: new Set(), byReply: true })
+      if (inChat(chat, to)) begin(at, { named: to, replied: new Set() })
+      else if (to !== turn!.named) begin(at, { replied: new Set(), byReply: true })
     },
     asked(id: string, at: string): void { questions.set(id, at) },
     answered(id: string, at: string): void {

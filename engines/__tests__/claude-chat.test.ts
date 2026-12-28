@@ -147,3 +147,32 @@ it('a wake-up drops the error before it', () => {
   const woken = JSON.stringify({ type: 'user', uuid: 'w', timestamp: AT, isMeta: true, message: { content: 'A task finished.' } })
   expect(read(idle(operator, 'go'), failed, woken).stopped).toBeUndefined()
 })
+
+// Guards: a chat moved here losing what was said under its old id, or an id that is neither getting in.
+describe('a thread with former chat ids', () => {
+  const line = (s: number, o: object) => JSON.stringify({ timestamp: `2026-01-02T03:04:0${s}.000Z`, ...o })
+  const asked = (s: number, chat: string) => line(s, { type: 'user', uuid: `u${s}`, origin, message: { content: `<channel source="plugin:discord:discord" chat_id="${chat}" message_id="${chat}-q" ${operator.slice(15)} ts="2026-01-02T03:04:0${s}.000Z">\nq ${chat}\n</channel>` } })
+  const does = (s: number, chat: string) => [
+    line(s, { type: 'assistant', message: { content: [{ type: 'tool_use', id: `b${s}`, name: 'Bash', input: { description: `work ${chat}` } }] } }),
+    line(s, { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `b${s}`, content: '' }] } }),
+    line(s, { type: 'assistant', message: { content: [{ type: 'tool_use', id: `p${s}`, name: 'mcp__plugin_discord_discord__set_progress', input: { progress: { in_flight: `on ${chat}` } } }] } }),
+    line(s, { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `p${s}`, content: 'ok' }] } }),
+    line(s, { type: 'assistant', message: { content: [{ type: 'tool_use', id: `r${s}`, name: 'mcp__plugin_discord_discord__reply', input: { chat_id: chat, text: `a ${chat}` } }] } }),
+    line(s, { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `r${s}`, content: `sent (id: ${chat}-a)` }] } }),
+  ]
+  const chats = ['100', 'web-1', '200']
+  const got = chatFrom(chats.flatMap((c, i) => [asked(i + 1, c), ...does(i + 1, c)]), new Set(['web-1', '100']))
+
+  it('reads deliveries, replies, work and progress under each of its ids, in order', () => {
+    expect(got.messages.map(m => m.text)).toEqual(['q 100', 'a 100', 'q web-1', 'a web-1'])
+    expect(got.activity!.flatMap(a => a.did)).toEqual(['work 100', 'work web-1'])
+    expect(got.said!.map(s => s.doing)).toEqual(['on 100', 'on web-1'])
+  })
+
+  // A message under one of its ids arriving mid-turn moves the work to this chat.
+  it('takes the work of a turn a former id\'s message reaches', () => {
+    const queued = line(2, { type: 'attachment', attachment: { type: 'queued_command', origin, prompt: `<channel source="plugin:discord:discord" chat_id="100" message_id="m" ${operator.slice(15)} ts="2026-01-02T03:04:02.000Z">\nand this\n</channel>` } })
+    const moved = chatFrom([asked(1, '200'), queued, ...does(3, '100')], new Set(['web-1', '100']))
+    expect(moved.activity!.flatMap(a => a.did)).toEqual(['work 100'])
+  })
+})

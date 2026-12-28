@@ -118,8 +118,9 @@ export const liveDeps = {
   decisions: (chat: (thread: string) => ChatResponse) => decisionsOf(thread => chat(thread).messages),
   isThreadId: (id: string): boolean => gateway.isThreadId(id),
   chat: (thread: string, pending: Map<string, ChatMessage>): ChatResponse => {
-    const read = withRunPosts(chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending, latestStatusEnabled() ? (read, r) => shownClosing(thread, r.sessionId, r.visitor, read) : undefined), runPosts(thread))
-    const record = threadRegistry.get(thread), from = record?.forkedFrom, name = record?.sessionHistory[0]?.originFrom
+    const record = threadRegistry.get(thread)
+    const read = withRunPosts(chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending, latestStatusEnabled() ? (read, r) => shownClosing(thread, r.sessionId, r.visitor, read) : undefined, record?.formerThreadIds), runPosts(thread))
+    const from = record?.forkedFrom, name = record?.sessionHistory[0]?.originFrom
     const origin = from && name ? [{ id: 'forked', at: new Date(0).toISOString(), text: `Forked from ${name}`, fork: { ...from, name } }] : []
     return { ...read, notices: [...origin, ...read.notices, ...cardLines(thread)], ...(chatState(thread) === 'ended' && { ended: true as const }) }
   },

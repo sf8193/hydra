@@ -506,6 +506,8 @@ export async function prepareSpawnWorkspace(params: {
     // A fork (and its resume) must start where its source started, or --resume can't find the transcript.
     if (!existsSync(launchCwd)) throw new Error(`cannot fork: the source's launch directory ${launchCwd} no longer exists`)
     effectiveCwd = launchCwd
+    // A conversation brought from another config dir has no trust here: Claude's dialog would hold the resume.
+    preApproveClaudeTrust([launchCwd], 'launch dir')
     // A fork that took over its source's worktree (kill.ts) launched inside it: its resume keeps holding it.
     if (reuseWorktree && (real(launchCwd) === real(reuseWorktree.path) || real(launchCwd).startsWith(real(reuseWorktree.path) + '/'))) worktree = reuseWorktree
   } else if (reuseWorktree) {
