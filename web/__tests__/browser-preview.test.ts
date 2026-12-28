@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('Preview in a browser', (h) => {
-  const { cdp, js, until, click, fresh, press } = h
+  const { cdp, js, until, click, fresh, press, chat } = h
   /** Every request that got out of a shown page, on a server that is not hydra. */
   const out: string[] = []
   const elsewhere = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => { out.push(req.url); return new Response('x', { headers: { 'access-control-allow-origin': '*' } }) } })
@@ -250,6 +250,15 @@ describeBrowser('Preview in a browser', (h) => {
     await send('last.md', 'last', 'web-otter')
     await fresh('#/s/web-otter')
     await until(`!!document.querySelector('.pvbtn')`)
+    await click('.pvbtn')
+    await until(`!!document.querySelector('.pv')`)
+    // With the panel already shut, as after another chat and back, a command leaves Preview's choice alone.
+    await chat('pixel')
+    await chat('otter')
+    await until(`!document.querySelector('.work')`)
+    await click('[aria-label="Session menu"]')
+    await click('.more button', 'Fork')
+    expect(await js(`JSON.parse(Object.entries(localStorage).find(([k]) => k.includes('previews'))[1])['web-otter'].shut`)).toBe(false)
     await click('.pvbtn')
     await until(`!!document.querySelector('.pv')`)
     await click('[aria-label="Session menu"]')

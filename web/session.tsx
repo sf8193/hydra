@@ -83,7 +83,7 @@ export function usePanel(thread: string | undefined, { choice, setChoice, width,
   }, [covers, over])
   return {
     covers, open, box, dragged, drawn: covers && !!thread && lingers === thread, close,
-    /** `leave` runs at every close, until the returned function is called. */
+    /** One at a time: `leave` runs at every close until the returned function is called. */
     onClose: (leave: () => void) => { leaving.current = leave; return () => { leaving.current = undefined } },
     drag: (on: boolean) => { setDragged(on); if (on) setLingers(thread) },
     width, setWidth, ofPreview: { width: previewWidth, setWidth: setPreviewWidth }, view: choice.view,
@@ -100,7 +100,7 @@ export function sessionActions(thread: string, live: ReturnType<typeof useLive>,
   const { data, board, lost } = live, chat = live.chats[thread], owner = board?.ownerOf(thread)
   // Where the panel lies over the chat, it closes to show what became of the command.
   // Not while the page may be behind: a command to an ended session would bring it back.
-  const command = owner && !lost && live.fresh && !board?.crashed(owner) && thread !== data?.mainThread && chat?.loaded && !chat.ended ? (text: string) => { if (panel.covers) panel.close(); send(text, { command: true }) } : undefined
+  const command = owner && !lost && live.fresh && !board?.crashed(owner) && thread !== data?.mainThread && chat?.loaded && !chat.ended ? (text: string) => { if (panel.covers && panel.open) panel.close(); send(text, { command: true }) } : undefined
   return { command, mute: { until: board?.mutedIn(thread), set: (until: number | null | undefined) => hush(until === undefined ? { kind: 'unmute', thread } : { kind: 'mute', thread, until }) } }
 }
 

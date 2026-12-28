@@ -27,18 +27,20 @@ export function readQuiet(file = FILE, now = nowMs()): Quiet {
   return quiet
 }
 
+const save = (quiet: Quiet, file: string) => atomicWriteFileSync(file, JSON.stringify(quiet), 0o600)
+
 /** `ended`: chats whose put-off questions are dropped on the way. A mute stays: the chat may get its session back. */
 export function changeQuiet(change: Exclude<QuietRequest, { kind: 'done' }>, ended: (thread: string) => boolean = () => false, file = FILE, now = nowMs()): void {
   const quiet = quietAfter(readQuiet(file, now), change, now)
   for (const thread of Object.keys(quiet.later)) if (ended(thread)) delete quiet.later[thread]
-  atomicWriteFileSync(file, JSON.stringify(quiet), 0o600)
+  save(quiet, file)
 }
 
 /** The operator wrote or tapped there: what they put off is in front of them again. */
 export function answeredLater(thread: string, file = FILE): void {
-  const asks = Object.keys(readQuiet(file).later[thread] ?? {})
+  const quiet = readQuiet(file)
   // It runs between a send and the record of it, so a failed write is only logged.
-  try { if (asks.length) changeQuiet({ kind: 'later', thread, asks, until: 0 }, undefined, file) } catch (err) {
+  try { if (quiet.later[thread]) save(quietAfter(quiet, { kind: 'done', thread }, nowMs()), file) } catch (err) {
     process.stderr.write(`daemon: web: ${file} not written, so ${thread} stays put off: ${(err as Error).message}\n`)
   }
 }

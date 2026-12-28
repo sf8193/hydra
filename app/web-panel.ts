@@ -157,7 +157,7 @@ function terminalsOf(thread: string): TerminalRef[] | undefined {
  * A terminal as it is now: `session`'s, or else the chat's own, or a guest's while the chat has none of its own. `unread` when its pane cannot
  * be read; undefined when it does not run.
  */
-export async function screenOf(thread: string, session?: string): Promise<ScreenResponse | { unread: string; terminals?: TerminalRef[] } | undefined> {
+export async function screenOf(thread: string, session?: string): Promise<ScreenResponse | { unread: string; terminals: TerminalRef[] } | undefined> {
   const at = running(thread, session) ?? (session === undefined ? running(thread, guestsOf(thread)[0]?.sessionId) : undefined)
   if (!at) return undefined
   // An empty list says there is no guest; only an answer with no list leaves the page's as it was.
