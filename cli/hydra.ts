@@ -14,6 +14,7 @@ import {
   type InstallOpts,
 } from './lifecycle.js'
 import { peek } from './peek.js'
+import { moveCommand } from './move.js'
 import { parseKillArgs } from './kill-args.js'
 import { ROUTE_USAGE, routeFlags } from '../routing/route-request.js'
 import { migrateCommand } from './migrate.js'
@@ -94,6 +95,8 @@ Session management:
   hydra attach <name>                  Attach to a running session's tmux surface
                                        <name>: a session's name or id, a specialist's name, or a thread id
   hydra health                         Daemon diagnostics
+  hydra move <name> --from <discord|slack|web>|--from-state-dir <dir> [--from-claude-dir <dir>] [--group <id>|none] [--dry-run]
+                                       Move a Claude session from that daemon on this machine to this one
   hydra clear-key <key>                Clear a stuck idempotency key
   hydra check-key <key>                Check if an idempotency key exists
 
@@ -749,6 +752,8 @@ async function main(): Promise<void> {
       printResponse(response, json)
       break
     }
+
+    case 'move': process.exit(await moveCommand(filtered.slice(1), daemonName, stateDirOpt, json))
 
     case 'peek': {
       await peek(filtered.slice(1), daemonName)
