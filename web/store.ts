@@ -50,6 +50,23 @@ export function finishLoad(chat: Chat, { messages, notices, activity, ended, str
   return { entries: (chat.pending ?? []).reduce(change, kept).filter(e => !gone.has(e.id)), activity, pending: null, loaded: true, ended, working, stopped, otherModel }
 }
 
+/** How many of a chat's newest entries are drawn at first, and how many more each time earlier ones are asked for. */
+export const DEFAULT_WINDOW = 50
+export const WINDOW_STEP = 50
+/** The most drawn unasked to reach the unread line. */
+const MAX_AUTO_WINDOW = 150
+
+/**
+ * The newest `limit` of a chat's entries, and how many are left out. It reaches back to the one the unread line stands above, and to the
+ * first still there of `held`, those drawn for a reader up the chat, so that nothing goes from above them.
+ */
+export function windowItems<T extends { id: string }>(items: readonly T[], limit: number, newLineId?: string, held?: ReadonlySet<string>): { shown: readonly T[]; hidden: number } {
+  const from = (wanted: (id: string) => boolean) => { const at = items.findIndex(i => wanted(i.id)); return at < 0 ? 0 : items.length - at }
+  const count = Math.max(limit, Math.min(from(id => id === newLineId), MAX_AUTO_WINDOW), from(id => !!held?.has(id)))
+  const start = Math.max(0, items.length - count)
+  return { shown: items.slice(start), hidden: start }
+}
+
 /**
  * Is a session at work here? `running` is the stretch under way; `waits` says the operator spoke last and nothing has answered, the
  * seconds before a session's first words. Both end once the engine says it stopped after them: a turn can die with no answer.

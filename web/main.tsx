@@ -91,7 +91,8 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const thread = 'thread' in route ? route.thread : undefined
   const outbox = useOutbox(hydra, id => live.reread(id))
   const reader = useReader(hydra)
-  const live = useLive(hydra, shown, thread, outbox.heard, outbox.sentIn, reader)
+  // The question screen reads its own chats.
+  const live = useLive(hydra, shown, thread, shown && !('turn' in route), outbox.heard, outbox.sentIn, reader)
   const { data, board, fresh, lost, asOf, loadBoard } = live
   const send = (to: string, text: string, about: Omit<Parameters<typeof outbox.send>[2], 'session'>) => outbox.send(to, text, { ...about, session: board?.writtenTo(to) })
   const restart = useRestarts(hydra, board)
@@ -130,6 +131,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   /** A pick can lead to the chat already open (a guest's row): the screen does not change, so the phone's panel is shut here. */
   const openThread = (id: string) => { if (id === thread) drawer.hide(); go(chatScreen(id)) }
   const openRow = (r: Row) => { const id = threadOf(r.s.sessionId); if (id) openThread(id) }
+  const ahead = (r: Row) => { const id = threadOf(r.s.sessionId); if (id) live.prefetch(id) }
   const fold = (r: Row) => setFolded(was => { const next = new Set(was); if (!next.delete(r.s.sessionId)) next.add(r.s.sessionId); return next })
   const main = data?.mainThread
   /** A guest's row shares its chat with the owner, whose row carries the star. */
@@ -207,7 +209,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   return <div class={[thread || inTurn ? 'app insession' : 'app', drawer.open ? 'sessions-open' : ''].join(' ').trim()} onTouchStart={drawer.onTouchStart}>
     {/* Picking the hydra already shown changes no screen, which is what shuts the panel. Opening the list of them picks none. */}
     <Sidebar hydras={<div onClick={e => { if ((e.target as Element).closest('[aria-pressed]')) drawer.hide() }}>{choice}</div>} rows={board?.starredFirst(stars, folded) ?? []} star={rowStar} folded={folded} fold={fold} slim={slim && !panel.covers} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : board?.rowOf(thread)?.s.sessionId}
-      main={!!main} openMain={() => openThread(main!)} open={openRow}
+      main={!!main} openMain={() => openThread(main!)} open={openRow} ahead={ahead} aheadMain={() => live.prefetch(main!)}
       views={{ current: tab, asks, open: openTab, questions: toTurn }} newTask={newTask} nav={drawer.nav} />
     {drawer.open && <button class="scrim" aria-label="Close sessions" onClick={drawer.hide} />}
     <main class="main" inert={drawer.open}>
@@ -221,7 +223,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       : tab === 'settings' ? <Settings alerts={alerts.phone} on={!!alerts.subscribed} working={all.filter(r => r.mark === 'working').length} asked={restartAsked} setAsked={setRestartAsked} />
       : tab === 'fleet' ? <Fleet />
       : tab === 'decisions' ? <Decisions changed={owed.flatMap(w => w.asks).join('\n')} open={c => { found.current[c.thread] ??= { name: c.session, description: c.session }; openThread(c.thread) }} />
-      : <Home away={away} alerts={{ ...alerts, line: <>{alerts.line}{otherKey}</> }} unsent={unsent} rows={tree} every={all} rowless={board?.rowless ?? []} waiting={owed} unread={data?.board} folded={folded} open={openRow} fold={fold} start={start}
+      : <Home away={away} alerts={{ ...alerts, line: <>{alerts.line}{otherKey}</> }} unsent={unsent} rows={tree} every={all} rowless={board?.rowless ?? []} waiting={owed} unread={data?.board} folded={folded} open={openRow} ahead={ahead} fold={fold} start={start}
         openThread={chatFor} controls={controls} search={searchEnded} openEnded={openEnded} />}
     </main>
     <Finder openings={reader.openings} current={thread} main={main} every={all} rowless={board?.rowless ?? []} search={searchEnded} questions={inTurn ? undefined : toTurn} threadOf={threadOf} openThread={openThread} openEnded={openEnded} actions={actions} />

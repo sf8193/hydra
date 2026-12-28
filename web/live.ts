@@ -29,8 +29,14 @@ const RECHECK_MS = 15_000
 const CHAT_LATE_MS = 60_000
 /** Chats are written to storage once they have been still this long: each write serializes all that is kept. */
 const SAVE_CHATS_MS = 400
-/** `shown`: this hydra is the one on screen. `thread`: the chat on screen. `heard`: told all that hydra says. `sentIn`: see useOutbox. */
-export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined, heard: (what: Heard) => void, sentIn: (thread: string) => ReadonlySet<string>, reader: { sync: () => void; read: () => void }) {
+/** A chat read this lately, with nothing heard of it since, is not read ahead again. */
+const PREFETCH_FRESH_MS = 15_000
+/** Chats read ahead once a hydra is on screen, and the time between them: the first paint is not competed with. */
+const WARM_CHATS = 3
+const WARM_STAGGER_MS = 150
+
+/** `shown`: this hydra is the one on screen. `thread`: the chat on screen. `warm`: chats may be read ahead unasked. `heard`: told all that hydra says. `sentIn`: see useOutbox. */
+export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined, warm: boolean, heard: (what: Heard) => void, sentIn: (thread: string) => ReadonlySet<string>, reader: { sync: () => void; read: () => void }) {
   const { call } = hydra
   /** The board kept from last time, until hydra answers. `at`: when what is shown was read. */
   const [saved] = useState(() => savedBoard(hydra))
@@ -53,17 +59,22 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
   const latest = useRef(chats)
   latest.current = chats
   const unsaved = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  /** Chats only read ahead: not kept, where they would push out ones the operator has read. */
+  const unopened = useRef(new Set<string>())
   /** What was kept is to stay cleared: nothing more is written. */
   const revoked = useRef(false)
   const dropSave = () => { clearTimeout(unsaved.current); unsaved.current = undefined }
   const flushChats = () => {
     if (unsaved.current === undefined) return
     dropSave()
-    saveChats(hydra, latest.current)
+    saveChats(hydra, Object.fromEntries(Object.entries(latest.current).filter(([id]) => !unopened.current.has(id))))
   }
-  const asLoaded = useRef(chats)
+  /** The chats as last looked at for a write: those the page was opened with are kept already, and one only read ahead is not written. */
+  const seen = useRef(chats)
   useEffect(() => {
-    if (chats === asLoaded.current || revoked.current) return
+    const was = seen.current
+    seen.current = chats
+    if (revoked.current || Object.keys(chats).every(id => chats[id] === was[id] || unopened.current.has(id))) return
     dropSave()
     unsaved.current = setTimeout(flushChats, SAVE_CHATS_MS)
   }, [chats])
@@ -83,19 +94,24 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
   const front = useRef(shown)
   front.current = shown
 
-  /** Hydra will not have this device: another one leaves the page, and the page's own answers a reload with one that clears what was kept. */
-  const noteOff = (err: unknown) => {
-    if (!(err instanceof Refused && err.off)) return
+  /** Hydra will not have this device: another one leaves the page, and the page's own answers a reload with one that clears what was kept.
+   * True where that is what `err` says. */
+  const noteOff = (err: unknown): boolean => {
+    if (!(err instanceof Refused && err.off)) return false
     revoked.current = true
     dropSave()
     if (hydra.home) location.reload()
     else { forget(hydra); setRefused(true) }
+    return true
   }
   /** The path, marked while this hydra is not on screen. */
   const markBehind = (path: string) => front.current && !document.hidden ? path : `${path}?behind`
 
   // Only the newest read counts, of the board and of each chat: an older one can answer last.
   const boardReads = useRef(0), chatReads = useRef<Record<string, number>>({})
+  /** When the read each chat was last filled from began, ms. Gone once it may be behind: the read failed, the stream opened, an event came
+   * for it off screen, or it was left before it could be read again. */
+  const fetchedAt = useRef<Record<string, number>>({})
   /** Chats whose newest read is still unanswered, and the chats hydra said to read again meanwhile. */
   const reading = useRef(new Set<string>()), again = useRef(new Set<string>())
   const loadBoard = () => {
@@ -135,13 +151,17 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
       },
       (err: Error) => {
         setOps(all => all.filter(o => o !== sent))
-        noteOff(err)
-        if (!(err instanceof Refused && err.off)) alert(`Not saved: ${err.message}`)
+        if (!noteOff(err)) alert(`Not saved: ${err.message}`)
       })
   }
-  const loadChat = (id: string) => {
-    setFailedChat(undefined)
-    setChats(all => ({ ...all, [id]: startLoad(all[id]) }))
+  /** `background`: nobody asked to see it. It leaves the chat and the screen's failure as they are unless it succeeds. */
+  const loadChat = (id: string, { background = false } = {}) => {
+    if (!background) {
+      setFailedChat(undefined)
+      unopened.current.delete(id)
+      setChats(all => ({ ...all, [id]: startLoad(all[id]) }))
+    }
+    const began = fetchedAt.current[id] = nowMs()
     const read = chatReads.current[id] = (chatReads.current[id] ?? 0) + 1
     const sent = sentIn(id)
     reading.current.add(id)
@@ -149,19 +169,46 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     call<ChatResponse>(chatPath(id), undefined, AbortSignal.timeout(CHAT_LATE_MS)).then(
       res => {
         if (chatReads.current[id] !== read) return
-        setChats(all => ({ ...all, [id]: finishLoad(all[id]!, res) }))
+        // Nothing holds what came while a read ahead was out, so one the chat has moved past is dropped.
+        if (background && fetchedAt.current[id] !== began) return
+        if (background && !latest.current[id]) unopened.current.add(id)
+        setChats(all => ({ ...all, [id]: finishLoad(all[id] ?? startLoad(undefined), res) }))
         heard({ messages: res.messages, sent })
       },
-      () => { if (chatReads.current[id] === read) setFailedChat(id) })
+      () => {
+        if (chatReads.current[id] !== read) return
+        delete fetchedAt.current[id]
+        if (!background) setFailedChat(id)
+      })
       .finally(() => {
         if (chatReads.current[id] !== read) return
         reading.current.delete(id)
-        if (again.current.delete(id) && open.current === id) loadChat(id)
+        if (!again.current.delete(id)) return
+        if (open.current === id) return loadChat(id)
+        // Left before it could be read again: what is held is behind.
+        delete fetchedAt.current[id]
       })
   }
   /** Hydra's word that a chat has more. A busy one says so every few seconds, so a slow read is waited for: a newer one would throw its
    * answer away, and on a weak signal every answer. */
   const rereadChat = (id: string) => { if (reading.current.has(id)) again.current.add(id); else loadChat(id) }
+  /** Reads a chat that may be opened next, so it is drawn at once. Opening it still reads it. */
+  const prefetch = (id: string) => {
+    if (document.hidden || id === open.current || reading.current.has(id) || nowMs() - (fetchedAt.current[id] ?? 0) < PREFETCH_FRESH_MS) return
+    loadChat(id, { background: true })
+  }
+
+  // What is likeliest to be opened: what waits on the operator, then what is at work. Only while `warm`.
+  const warmed = useRef(false), warming = useRef<ReturnType<typeof setTimeout>[]>([])
+  useEffect(() => {
+    if (warmed.current || !fresh || !warm || document.hidden || !board) return
+    warmed.current = true
+    const next = [...board.waiting.map(w => w.id), ...board.every.filter(r => r.mark === 'working').map(r => r.s.sessionId)]
+      .map(board.threadOf).filter((id): id is string => !!id && id !== open.current)
+    warming.current = [...new Set(next)].slice(0, WARM_CHATS).map((id, i) => setTimeout(() => prefetch(id), i * WARM_STAGGER_MS))
+  }, [fresh, warm, board])
+  // Apart from the above, which runs again with every board: only `warm` changing stops it.
+  useEffect(() => () => warming.current.forEach(clearTimeout), [warm])
 
   useEffect(() => { if (thread) loadChat(thread) }, [thread])
   // Main has no row to say whether it is working, so its chat is read either way.
@@ -193,13 +240,20 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     const connect = () => {
       const stream = source = new EventSource(hydra.url(markBehind('/api/events')))
       // Nothing is kept for a page that was away: on every (re)connect it reads again.
-      source.onopen = () => { setLost(false); heard({ up: true }); reader.sync(); loadBoard(); if (open.current) loadChat(open.current) }
+      source.onopen = () => {
+        setLost(false); heard({ up: true }); reader.sync()
+        // What was said without a stream was never heard, so no chat read before now counts as current.
+        fetchedAt.current = {}
+        loadBoard()
+        if (open.current) loadChat(open.current)
+      }
       source.onerror = () => {
         setLost(true)
         if (stream.readyState === EventSource.CLOSED) retry = setTimeout(connect, RECONNECT_MS)
       }
       source.onmessage = ({ data }) => {
         const event = JSON.parse(data) as PageEvent
+        if ('thread' in event && event.thread !== open.current) delete fetchedAt.current[event.thread]
         if (event.type === 'board') return loadBoard()
         if (event.type === 'reader') return reader.read()
         // A chat not on screen is read again when it is opened.
@@ -245,7 +299,9 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     /** When the board on screen was read, ms, once that is worth saying: it may be behind. */
     asOf: lost || (!fresh && late) ? readAt : undefined,
     loadBoard,
-    loadChat,
+    /** A read someone asked to see: only `prefetch` reads in the background. */
+    loadChat: (id: string) => loadChat(id),
+    prefetch,
     hush,
     /** Reads the board again, and this chat if it is on screen. */
     reread: (id?: string) => { loadBoard(); if (id !== undefined && open.current === id) loadChat(id) },

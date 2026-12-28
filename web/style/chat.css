@@ -31,6 +31,7 @@
 .scrolls>table{width:max-content}.scrolls>table :is(th,td){max-width:260px}}
 
 /* Closer within a turn, wider where it passes from the operator to the sessions and back. */
+.app .msgs>.earlier{align-self:center}
 .msgs>.m.mine+:not(.mine),.msgs>:not(.mine)+.m.mine{margin-top:14px}
 /* The copy button sits in that gap, and takes no tap while unseen. */
 @media(min-width:801px){.app .copy{height:18px;pointer-events:none}.app .m:hover>.copy,.app .copy:focus-visible,.app .tx .cardhead .copy{pointer-events:auto}}

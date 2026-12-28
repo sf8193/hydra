@@ -90,6 +90,22 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
     rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
   })
 
+  // Guards: looking at one hydra reading the other's chats ahead.
+  test('reads ahead only the chats of the hydra on screen', async () => {
+    const chats = (f: Fake) => f.reads.filter(p => p.startsWith('/api/chats/')).length
+    const reached = async (f: Fake, count: number) => { for (let waited = 0; chats(f) < count && waited < 10_000; waited += 20) await Bun.sleep(20) }
+    const before = [chats(home), chats(work)] as const
+    await open('#/home')
+    // Its board is read, so it too could begin.
+    await until(`performance.getEntriesByType('resource').some(e => e.name.startsWith('${work.url}/api/board'))`)
+    // All three, the last 300 ms after the first: the other hydra's would have begun beside them.
+    await reached(home, before[0] + 3)
+    expect([chats(home) - before[0], chats(work) - before[1]]).toEqual([3, 0])
+    await js(`location.hash = '#/at/Work/home'`)
+    await reached(work, before[1] + 1)
+    expect(chats(work)).toBeGreaterThan(before[1])
+  }, 20_000)
+
   // Guards: a message held for one hydra's main going to the other's, whose chat has the same id; one asleep holding the other up; and a
   // hydra that refuses this device staying in the switch, or making the page load itself again and again.
   test('a held message goes only to the hydra it was written for, once that one is back', async () => {
@@ -253,6 +269,8 @@ describe.skipIf(!chrome)('two hydras in a browser', () => {
   // Guards: the files' same-origin rule, or the page's policy, keeping another hydra's pictures out.
   test('a picture sent on the other hydra is drawn', async () => {
     await open('#/at/Work/s/web-otter')
+    // What is said before the page's stream is taken is not pushed to it.
+    for (let i = 0; i < 200 && !work.listeners(); i++) await Bun.sleep(20)
     await fetch(`${work.url}/_fake/files`, { method: 'POST' })
     await until(`document.querySelector('.pic img')?.naturalWidth > 0`)
   }, 20_000)

@@ -6,7 +6,7 @@ import { MAIN_EMOJI } from '../shared/web-fleet.js'
 import { ago } from './age.js'
 import { NAME } from './name.js'
 import { PrStates } from './links.js'
-import { usePeek } from './peek.js'
+import { useIntent, usePeek } from './peek.js'
 import { clock, morning, Muted } from './quiet.js'
 import { EYE, NewMark } from './to-preview.js'
 import type { Row } from './tree.js'
@@ -35,7 +35,7 @@ export function MenuButton({ show, asks, questions }: { show: () => void; asks: 
 const Star = ({ on }: { on: boolean }) => <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.5l2 4.2 4.500.6-3.300 3.1.900 4.600L9 12.800 4.900 15l.900-4.600-3.300-3.100 4.500-.6z" fill={on ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
 
 /** The views and the sessions: a desk's sidebar, and on a phone the panel that slides over the screen. */
-export function Sidebar({ hydras, rows, star, folded, fold, slim, toggle, current, main, openMain, open, views, newTask, nav }: {
+export function Sidebar({ hydras, rows, star, folded, fold, slim, toggle, current, main, openMain, open, ahead, aheadMain, views, newTask, nav }: {
   /** The switch between hydras. */
   hydras: ComponentChildren
   rows: Row[]; slim: boolean; toggle: () => void
@@ -44,11 +44,14 @@ export function Sidebar({ hydras, rows, star, folded, fold, slim, toggle, curren
   /** The sessionId of the open session, or 'main'. */
   current: string | undefined
   main: boolean; openMain: () => void; open: (row: Row) => void
+  /** A row, or main, looks likely to be opened. */
+  ahead: (row: Row) => void; aheadMain: () => void
   views: { current: string | undefined; asks: number; open: (tab: string) => void; questions: () => void }
   newTask: () => void
   nav: Ref<HTMLElement>
 }) {
   const peek = usePeek(rows, slim)
+  const intent = useIntent()
   return <><nav class={slim ? 'side slim' : 'side'} ref={nav} aria-label="Sessions">
     {hydras}
     <div class="brand"><span>{NAME}</span><button aria-label={slim ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!slim} onClick={toggle}>
@@ -63,12 +66,12 @@ export function Sidebar({ hydras, rows, star, folded, fold, slim, toggle, curren
     </div>)}</div>
     {/* Scrolls by itself on a desk, so the views stay in reach above it; on a phone the whole panel scrolls (layout.css). */}
     <div class="sessions">
-      {main && <button class={current === 'main' ? 'row on' : 'row'} aria-current={current === 'main'} title="main" onClick={openMain}>
+      {main && <button class={current === 'main' ? 'row on' : 'row'} aria-current={current === 'main'} title="main" {...intent(aheadMain)} onClick={openMain}>
         <span class="em" aria-hidden="true">{MAIN_EMOJI}</span><span class="sid">main</span>
       </button>}
       {rows.map(r => { const starred = star(r); return <div key={r.s.sessionId} class="srow">
         <button class={current === r.s.sessionId ? 'row on' : 'row'} aria-current={current === r.s.sessionId}
-          style={`--_depth:${r.depth}`} {...peek.on(r)} onClick={() => { peek.hide(); open(r) }}>
+          style={`--_depth:${r.depth}`} {...intent(() => ahead(r), peek.on(r))} onClick={() => { peek.hide(); open(r) }}>
           <span class="em" aria-hidden="true">{r.s.emoji}</span><span class="sid">{r.s.name}</span>{r.muted !== undefined && <Muted />}
           <span class="dot end" data-s={r.mark} role="img" aria-label={r.hiddenNeeds ? `${r.status}, ${r.hiddenNeeds} under it need you` : r.status} />
         </button>

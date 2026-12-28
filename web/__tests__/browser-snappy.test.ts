@@ -2,9 +2,9 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: what it shows and keeps before hydra answers', (h) => {
-  const { thrown, cdp, js, until, frames, click, make, fresh, hide, say, hurry } = h
-  /** The page's SAVE_CHATS_MS. */
-  const SAVE_MS = 400
+  const { thrown, cdp, js, until, frames, click, make, fresh, hide, say, hurry, chat } = h
+  /** The page's SAVE_CHATS_MS and WARM_STAGGER_MS. */
+  const SAVE_MS = 400, STAGGER_MS = 150
   const remind = `document.querySelector('.remind')`
   const kept = (text: string) => `(localStorage.getItem('hydra.off.chats') ?? '').includes(${JSON.stringify(text)})`
   const drawn = (text: string) => `document.querySelector('.msgs')?.textContent.includes(${JSON.stringify(text)})`
@@ -19,8 +19,8 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
       window.boards = 0; window.posts = 0
       window.fetch = (u, o) => !String(u).includes('/api/quiet') ? real(u, o).then(r => { if (String(u).includes('/api/board')) boards++; return r })
         : new Promise(done => { posts++; window.answer = ok => done(ok ? real(u, o) : new Response('{"error":"disk full"}', { status: 500 })) }) })()`)
-    const later = async () => { await click('.remind .btn', 'Later'); await click('.remind .btn', 'In 2 hours') }
-    await later()
+    await click('.remind .btn', 'Later')
+    await click('.remind .btn', 'In 2 hours')
     await until(`${remind}?.dataset.s === 'later'`)
     await make('board')
     await until(`boards > 0`)
@@ -95,6 +95,200 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
       expect(await js(`sessionStorage.getItem('left').includes('never kept')`)).toBe(false)
     } finally { await undo() }
     expect(thrown).toEqual([])
+  }, 20_000)
+
+  // Guards: a long chat drawn whole; earlier entries or new ones moving what is being read.
+  test('draws the newest 50 of a long chat, and earlier ones without moving the reader', async () => {
+    for (let i = 1; i <= 120; i++) await make(`reply?thread=web-maple&text=Note+${i}.`)
+    await fresh('#/s/web-maple')
+    const count = `document.querySelectorAll('.msgs > .m').length`
+    const earlier = `document.querySelector('.msgs > .earlier')?.textContent`
+    const note = (n: number) => `[...document.querySelectorAll('.msgs > .m')].find(m => m.querySelector('.tx').textContent.trim() === 'Note ${n}.')`
+    const topOf = (n: number) => js(`${note(n)}.getBoundingClientRect().top`) as Promise<number>
+    /** Still, to the pixel a scroll position is kept in. */
+    const unmoved = async (from: number) => expect(Math.abs(await topOf(80) - from)).toBeLessThanOrEqual(1)
+    const scrollTo = async (top: number) => { await js(`document.querySelector('.msgs').scrollTop = ${top}`); await frames(3) }
+    await until(`${count} === 50`)
+    await frames(3)
+    // As Safari, which does not move the log itself to keep the text on screen in place.
+    await js(`document.head.insertAdjacentHTML('beforeend', '<style>.msgs{overflow-anchor:none!important}</style>')`)
+    expect(await js(earlier)).toBe('Show earlier (70 more)')
+    await scrollTo(300)
+    const was = await topOf(80)
+    await make('reply?thread=web-maple&text=Note+121.')
+    await until(`!!${note(121)}`)
+    await frames(3)
+    // What came in widens the window: nothing goes from above the reader.
+    expect(await js(count)).toBe(51)
+    await unmoved(was)
+    await js(`document.querySelector('.msgs > .earlier').click()`)
+    await until(`${count} === 101`)
+    await frames(3)
+    expect(await js(earlier)).toBe('Show earlier (20 more)')
+    await unmoved(was)
+    // Near the top, the rest comes by itself.
+    await scrollTo(60)
+    await until(`${count} === 121`)
+    await frames(3)
+    expect([await js(earlier), await js(`document.querySelector('.msgs').scrollTop > 120`)]).toEqual([undefined, true])
+  }, 30_000)
+
+  // Guards: an unread line placed late drawing more above a reader who is already up the chat.
+  test('a late unread line adds nothing above a reader up the chat', async () => {
+    const says = async (from: number, to: number) => { for (let i = from; i <= to; i++) await make(`reply?thread=web-sparrow&text=Late+${i}.`) }
+    const count = `document.querySelectorAll('.msgs > .m:not(.new)').length`
+    await says(1, 10)
+    await fresh('#/s/web-sparrow')
+    await until(drawn('Late 10.'))
+    await until(`(localStorage.getItem('hydra.reader') ?? '').includes('web-sparrow')`)
+    await chat('otter')
+    await says(11, 100)
+    // Read ahead, so it is drawn at once; the read that opening starts is held.
+    await js(`(() => { const real = fetch; window.fetch = (u, o) => { if (!/\\/api\\/chats\\/web-sparrow(\\?|$)/.test(String(u))) return real(u, o)
+      if (!window.ahead) return window.ahead = real(u, o).then(r => { window.got = true; return r })
+      return new Promise(done => { window.release = () => real(u, o).then(r => { window.released = true; done(r) }) }) } })()`)
+    await js(`[...document.querySelectorAll('.side .srow > .row')].find(b => b.textContent.includes('sparrow')).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }))`)
+    await until(`window.got`)
+    await frames(3)
+    await js(`location.hash = '#/s/web-sparrow'`)
+    await until(`!!window.release && ${drawn('Late 100.')}`)
+    await frames(3)
+    await js(`document.querySelector('.msgs').scrollTop = 300`)
+    await frames(3)
+    expect(await js(count)).toBe(50)
+    await js(`release()`)
+    await until(`window.released`)
+    await frames(10)
+    expect(await js(count)).toBe(50)
+    // Back at the end the line is reached for, and the reader stays there.
+    await js(`document.querySelector('.msgs').scrollTop = 1e9`)
+    await until(`${count} === 90`)
+    await frames(3)
+    expect(await js(`(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2)(document.querySelector('.msgs'))`)).toBe(true)
+  }, 30_000)
+
+  // Guards: a tap waiting for its click to read; a hover losing the peek card; every pass of the mouse reading again; a changed chat taken for
+  // fresh; and a read ahead that fails marking the chat on screen.
+  test('reads a session ahead on hover or press, once while nothing changes', async () => {
+    await fresh('#/s/web-otter')
+    await until(drawn(''))
+    const row = (name: string) => `[...document.querySelectorAll('.side .srow > .row')].find(b => b.textContent.includes('${name}'))`
+    const reads = () => h.asked('/api/chats/web-maple')
+    const press = async () => { await js(`${row('maple')}.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }))`); await frames(3) }
+    await until(`!!${row('maple')}`)
+    const before = reads()
+    // A mouse only passing over reads nothing, and neither does a finger that has not pressed, nor a right button.
+    await js(`[['pointerenter', 'mouse'], ['pointerleave', 'mouse'], ['pointerenter', 'touch']].forEach(([t, pointerType]) => ${row('maple')}.dispatchEvent(new PointerEvent(t, { pointerType })))`)
+    await js(`${row('maple')}.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 2 }))`)
+    await frames(10)
+    expect(reads()).toBe(before)
+    /** Says something on maple and waits for the page to have heard: the stream is in order, so what follows on the open chat is drawn after. */
+    const tell = async (text: string) => {
+      await make(`reply?thread=web-maple&text=${text}.`)
+      await say(`${text} heard.`)
+      await until(drawn(`${text} heard.`))
+    }
+    const rest = async (name: string) => {
+      const [x, y] = await js(`(() => { const r = ${row(name)}.getBoundingClientRect(); return [r.x + 30, r.y + r.height / 2] })()`)
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+    }
+    await rest('maple')
+    await h.waitFor(() => reads() === before + 1, 'the hovered chat read')
+    // The card of a row the mouse rests on still comes. Its wait also lets maple's read land before the page is put away.
+    await rest('otter')
+    await until(`!!document.querySelector('.glance')`)
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 600, y: 5 })
+    await press()
+    expect(reads()).toBe(before + 1)
+    expect(await js(`location.hash`)).toBe('#/s/web-otter')
+    // Read ahead and never opened, it is not kept.
+    await js(`dispatchEvent(new Event('pagehide'))`)
+    expect(await js(`[${kept('"web-otter"')}, ${kept('"web-maple"')}]`)).toEqual([true, false])
+    /** The next read of maple is sent, and its answer kept from the page until `release()`. */
+    const holdMaple = () => js(`(() => { const real = fetch; window.fetch = (u, o) => { const got = real(u, o); if (!/\\/api\\/chats\\/web-maple(\\?|$)/.test(String(u))) return got; window.fetch = real; return new Promise(done => { window.release = () => done(got) }) } })()`)
+    // Said on a chat not on screen: what was read is behind.
+    await tell('More')
+    await press()
+    await h.waitFor(() => reads() === before + 2, 'read again once it has more')
+    // Said while a read ahead is out: what that brings is behind too.
+    await tell('And')
+    await holdMaple()
+    await press()
+    await h.waitFor(() => reads() === before + 3, 'the held read asked')
+    await tell('Still')
+    await js(`release()`)
+    await frames(10)
+    // What was heard meanwhile is still held: opened with its read failing, the chat shows it.
+    await js(`(() => { const real = fetch; window.fetch = (u, o) => { if (!/\\/api\\/chats\\/web-maple(\\?|$)/.test(String(u))) return real(u, o); window.fetch = real; return Promise.reject(new TypeError()) } })()`)
+    await js(`location.hash = '#/s/web-maple'`)
+    await until(`!!document.querySelector('.msgs .failed')`)
+    expect(await js(drawn('Still.'))).toBe(true)
+    await chat('otter')
+    /** Pressed until the held read has ended: none is sent beside one still out. */
+    const readsAgain = async (count: number) => { for (let i = 0; i < 40 && reads() < count; i++) await press(); expect(reads()).toBe(count) }
+    await readsAgain(before + 4)
+    // A stream given up hears nothing.
+    await hide(true)
+    await h.waitFor(() => h.fake.listeners() === 0, 'the stream given up')
+    await hide(false)
+    await h.waitFor(() => h.fake.listeners() === 1, 'the stream taken again')
+    await readsAgain(before + 5)
+    // Told to read again while its read was out, and left before it could.
+    await tell('Once')
+    await holdMaple()
+    await js(`location.hash = '#/s/web-maple'`)
+    await h.waitFor(() => reads() === before + 6, 'the opened chat read')
+    await make('reread?thread=web-maple')
+    await make('reply?thread=web-maple&text=Heard+there.')
+    await until(drawn('Heard there.'))
+    await chat('otter')
+    await js(`release()`)
+    await readsAgain(before + 7)
+    await tell('Again')
+    await js(`(() => { const real = fetch; window.tried = []; window.fetch = (u, o) => { const id = /\\/api\\/chats\\/web-(maple|otter)(\\?|$)/.exec(String(u))?.[1]; return id ? (tried.push(id), Promise.reject(new TypeError())) : real(u, o) } })()`)
+    // The chat on screen says its read failed, and one read ahead that fails too leaves that as it was.
+    await make('reread?thread=web-otter')
+    await until(`!!document.querySelector('.msgs .failed')`)
+    await press()
+    await until(`tried.includes('maple')`)
+    // One that failed is asked again at once.
+    await press()
+    await until(`tried.filter(id => id === 'maple').length === 2`)
+    await frames(3)
+    expect(await js(`!!document.querySelector('.msgs .failed')`)).toBe(true)
+  }, 20_000)
+
+  // Guards: a page opened in a background tab never reading ahead, and home's reads ahead still going out after the question screen is up.
+  test('reads ahead once a background tab is shown, and nothing more once the question screen is up', async () => {
+    // The two reads ahead still waiting on the stagger are held off for good, and counted until they are cleared.
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{
+      window.due = new Set(); const set = setTimeout.bind(window), clear = clearTimeout.bind(window)
+      window.setTimeout = (f, ms, ...rest) => {
+        const stagger = ms === ${STAGGER_MS} || ms === ${2 * STAGGER_MS}
+        const id = set(f, stagger ? 600000 : ms, ...rest)
+        if (stagger) due.add(id)
+        return id
+      }
+      window.clearTimeout = id => { due.delete(id); clear(id) }
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+    }` })
+    try {
+      // Three waiting chats, so three reads ahead; with nothing said, the question screen has none of its own.
+      for (const id of ['lead', 'pixel', 'sparrow']) {
+        await make(`answered?id=${id}`)
+        await make(`ask?id=${id}&text=Which+way%3F`)
+      }
+      h.fake.reads.length = 0
+      await fresh('#/home')
+      await until(`!!document.querySelector('.side .srow')`)
+      await frames(3)
+      expect(await js(`due.size`)).toBe(0)
+      await hide(false)
+      await until(`due.size === 2`)
+      await js(`location.hash = '#/turn'`)
+      await until(`due.size === 0`)
+      expect(h.fake.reads.filter(p => /^\/api\/chats\/[^/]+$/.test(p)).length).toBeLessThanOrEqual(1)
+    } finally { await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier }) }
   }, 20_000)
 
   // Guards: a woken page waiting for its stream before it reads; a hidden one reading; and losing what came between a read and its stream.

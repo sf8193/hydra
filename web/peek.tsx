@@ -14,6 +14,26 @@ export const peekOf = (r: Row): string[] => {
   return [r.asks.includes(step) ? '' : step, r.need ?? (r.s.plan ? planLabel(r.s.plan) : '')].filter(Boolean)
 }
 
+/** A mouse resting this long on a session means to open it. */
+const INTENT_MS = 80
+
+/** Adds to what a session's button does: `go` once it looks likely to be opened, by a mouse resting on it or by any press. */
+export function useIntent() {
+  const wait = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const stop = () => clearTimeout(wait.current)
+  useEffect(() => stop, [])
+  return <T extends { onPointerEnter: (e: PointerEvent) => void; onPointerLeave: () => void }>(go: () => void, also?: T) => ({
+    ...also,
+    onPointerEnter: (e: PointerEvent) => {
+      also?.onPointerEnter(e)
+      stop()
+      if (e.pointerType === 'mouse') wait.current = setTimeout(go, INTENT_MS)
+    },
+    onPointerLeave: () => { also?.onPointerLeave(); stop() },
+    onPointerDown: (e: PointerEvent) => { stop(); if (e.button === 0) go() },
+  })
+}
+
 export function usePeek(rows: Row[], slim: boolean) {
   const [at, setAt] = useState<{ id: string; row: HTMLElement; top: number; left: number; named: boolean }>()
   const wait = useRef<ReturnType<typeof setTimeout>>(undefined)

@@ -16,7 +16,7 @@ import { touch } from './keyboard.js'
 import { markdown } from './markdown.js'
 import type { ReaderHandle } from './reader.js'
 import { useNewLine } from './seen.js'
-import { atWork, isAtWork, timeline, unshown, whyStopped, type Chat, type Entry, type Outgoing } from './store.js'
+import { atWork, DEFAULT_WINDOW, isAtWork, timeline, unshown, whyStopped, WINDOW_STEP, windowItems, type Chat, type Entry, type Outgoing } from './store.js'
 import { Work } from './work.js'
 
 /** How far a finger goes down the messages before the keyboard closes. Past AT_END_PX, so a reader on the way up is not sent back to the end. */
@@ -25,6 +25,8 @@ const DRAG_PX = 56
 const TAPPABLE = 'a, button, summary, img, video, input, label'
 /** How far from the end still counts as reading the end. */
 export const AT_END_PX = 40
+/** How near the top of what is drawn a reader gets before more is drawn. */
+const NEAR_TOP_PX = 120
 /** How lately a message must have been sent to fade in: one read after a time away, or after the connection dropped, is older. */
 const FRESH_MS = 10_000
 
@@ -177,6 +179,30 @@ export function ChatView({ reader, other, live, interrupt, refs = NO_REFS, cover
     if (width === el.clientWidth && el.scrollTop < lowest - AT_END_PX) here(el)
     else toEnd()
   }
+  // Only the newest entries are drawn: a long chat is hundreds of Markdown trees. A chat's view is its own (keyed by thread).
+  const [limit, setLimit] = useState(DEFAULT_WINDOW)
+  const items = timeline(entries, (chat?.activity ?? []).map(a => a.running && a !== running ? { ...a, running: undefined } : a))
+  const last = useRef<ReadonlySet<string>>(undefined)
+  // Reaching to the line is for a reader at the end: a line placed late must not add above one who is up the chat.
+  const { shown, hidden } = windowItems(items, limit, atEnd.current ? line : undefined, atEnd.current ? undefined : last.current)
+  last.current = new Set(shown.map(i => i.id))
+  /** Where the log was when earlier entries were asked for: what is added above must not move what is read. */
+  const expandFrom = useRef<{ height: number; top: number }>(undefined)
+  const showEarlier = () => {
+    // A last scroll can come after the log is gone.
+    if (!log.current) return
+    expandFrom.current = { height: log.current.scrollHeight, top: log.current.scrollTop }
+    // From what is drawn, which the unread line may have taken past the limit.
+    setLimit(shown.length + WINDOW_STEP)
+  }
+  useLayoutEffect(() => {
+    const el = log.current!, from = expandFrom.current
+    if (!from) return
+    // Set, not added to: the browser may have moved the log already to keep the text in place.
+    el.scrollTop = from.top + el.scrollHeight - from.height
+    expandFrom.current = undefined
+    here(el)
+  }, [limit])
   const seen = useRef(new Set<string>())
   const opened = useRef(new Set<string>())
   // Any change can move the end (an edit can grow the last message); only a new entry is news to someone reading further up.
@@ -187,7 +213,7 @@ export function ChatView({ reader, other, live, interrupt, refs = NO_REFS, cover
     seen.current = new Set(ids)
     follow()
     if (news && !atEnd.current) setBehind(true)
-  }, [chat?.entries, outbox, line, waits, refs.key, failed])
+  }, [chat?.entries, outbox, line, waits, refs.key, failed, shown.length])
   const focus = () => log.current!.focus({ preventScroll: true })
   // Whatever opened the chat (a row, a new session) is gone or behind it: the keyboard starts at the messages.
   useLayoutEffect(focus, [])
@@ -279,9 +305,11 @@ export function ChatView({ reader, other, live, interrupt, refs = NO_REFS, cover
         // A last scroll can come after the log is gone, which `follow` leaves alone.
         if (sizeOf(el) !== size.current && atEnd.current) follow()
         else here(el)
+        if (hidden && !atEnd.current && el.scrollTop < NEAR_TOP_PX) showEarlier()
       }}>
       {failed && <p role="alert" class="failed">Couldn't load this chat. <button class="btn" onClick={reload}>Try again</button></p>}
-      {timeline(entries, (chat?.activity ?? []).map(a => a.running && a !== running ? { ...a, running: undefined } : a)).map(e => 'did' in e ? <Work key={e.id} a={e} opened={opened.current} toggled={() => log.current && here(log.current)} />
+      {hidden > 0 && <button class="btn earlier" onClick={() => { showEarlier(); focus() }}>Show earlier ({hidden} more)</button>}
+      {shown.map(e => 'did' in e ? <Work key={e.id} a={e} opened={opened.current} toggled={() => log.current && here(log.current)} />
         : <Fragment key={e.id}>{e.id === line && <div class="m new">New since you left</div>}<Message thread={thread} refs={refs} fresh={fresh.current.has(e.id)} e={e} toggled={() => log.current && here(log.current)} /></Fragment>)}
       {sending.map(o => <div key={o.key} class={fresh.current.has(o.key) ? 'm mine fresh' : 'm mine'}>
         {o.text && <Text text={o.text} />}
