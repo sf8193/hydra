@@ -52,6 +52,10 @@ export function useClearResolvedAlerts(hydra: Hydra, data: BoardResponse | undef
     document.addEventListener('visibilitychange', again)
     return () => document.removeEventListener('visibilitychange', again)
   }, [])
+  // Banners can arrive and be answered while the board is behind, and what waits then reads as it did.
+  useEffect(() => {
+    if (!current) { cleared.current = undefined; asked.current++ }
+  }, [current])
   useEffect(() => {
     if (!data || !current || document.hidden) return
     const board = boardOf(data)

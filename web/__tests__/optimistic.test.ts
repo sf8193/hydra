@@ -50,3 +50,17 @@ test('Done clears only that chat\'s plain reminders', () => {
   const under = withOptimistic(board([need('s2', 'item', { key: 'k', folded: [need('s1', 'its step', { key: 'k' })] }), need('s1', 'ship it?')]), [{ kind: 'done', thread: 'web-1' }], 1)
   expect(under.board.sessions[0]!.holds).toBe(true)
 })
+
+// Guards: Done leaving hydra's bare call lit until it answers, or clearing a trouble's line with it.
+test('Done clears hydra\'s bare call for attention, not a trouble', () => {
+  const needs = [need('s1', 'needs you', { state: true, label: '⚠ Needs you' }), need('s1', 'Log in', { state: true, label: '⚠ Login needed' })]
+  expect(rowOf(withOptimistic(board(needs), [{ kind: 'done', thread: 'web-1' }], 1), 'web-1').asks).toEqual(['Log in'])
+})
+
+// Guards: a put-off question leaving its line behind, so the next one is read with its act and card.
+test('the lines of what is waiting stay in step with its questions when one is put off', () => {
+  const res = board([need('s1', 'first?', { decision: '1' }), need('s1', 'second?')])
+  res.quiet = { later: { 'web-1': { 'first?': 10 } }, muted: {} }
+  const [w] = boardOf(res).waiting
+  expect([w!.asks, w!.lines.map(l => l.text)]).toEqual([['second?'], ['second?']])
+})

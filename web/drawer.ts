@@ -10,6 +10,8 @@ export const BEZEL_PX = 24
 export const SLOP_PX = 8
 /** How much of the panel's width a swipe crosses to open or shut it. */
 const ACROSS = 1 / 3
+/** Above this scale the page is pinch-zoomed. */
+export const ZOOM_SCALE = 1.01
 /** Form controls whose own gestures win over opening the panel. */
 export const CONTROLS = 'input, textarea, select, [contenteditable]'
 
@@ -17,24 +19,24 @@ export const CONTROLS = 'input, textarea, select, [contenteditable]'
 export const touchElement = (target: EventTarget | null): Element | null =>
   target instanceof Element ? target : (target as Node | null)?.parentElement ?? null
 
-/** True when `el` can scroll horizontally. */
-export function scrollableX(el: Element): boolean {
-  if (el.scrollWidth <= el.clientWidth + 1) return false
-  const ox = getComputedStyle(el).overflowX
-  return ox === 'auto' || ox === 'scroll'
+const SCROLLS = new Set(['auto', 'scroll', 'overlay'])
+/** True when `el` can scroll along `axis`. */
+export function scrollable(el: Element, axis: 'x' | 'y'): boolean {
+  if (axis === 'x' ? el.scrollWidth <= el.clientWidth + 1 : el.scrollHeight <= el.clientHeight + 1) return false
+  return SCROLLS.has(getComputedStyle(el)[axis === 'x' ? 'overflowX' : 'overflowY'])
 }
 
 /** True when `target` or an ancestor scrolls sideways and `left` says the finger's way has room. */
 function scrolls(target: Element, left: (el: Element) => boolean): boolean {
   for (let el: Element | null = target; el; el = el.parentElement) {
-    if (left(el) && scrollableX(el)) return true
+    if (left(el) && scrollable(el, 'x')) return true
   }
   return false
 }
 
 /** Whether a sideways swipe from `target` is free to move a panel: not typing, zoomed or selecting. */
 const free = (target: Element | null): target is Element =>
-  !!target && !target.closest(CONTROLS) && (visualViewport?.scale ?? 1) <= 1.01 && getSelection()?.isCollapsed !== false
+  !!target && !target.closest(CONTROLS) && (visualViewport?.scale ?? 1) <= ZOOM_SCALE && getSelection()?.isCollapsed !== false
 
 /** A chat's panel, as it lies over the chat on a phone. */
 type Over = {

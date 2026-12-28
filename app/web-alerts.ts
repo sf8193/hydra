@@ -62,8 +62,8 @@ export function decide(list: readonly Waiting[], was: Told, now: number, muted: 
       if (seen.told) continue
       if (muted(w)) continue
       const at = seen.retryAt ?? seen.since + STANDS_MS
-      // Its line is found by its words: a put-off question leaves `asks` but not `lines`.
-      if (now >= at) due.push({ key, ask, line: w.lines.filter(n => n.text === ask)[nth] })
+      // In step with `asks`, but for a stuck one's, whose lines are not read below.
+      if (now >= at) due.push({ key, ask, line: w.lines[i] })
       else wake.push(at)
     }
     if (!due.length) continue

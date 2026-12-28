@@ -26,7 +26,7 @@ export function boardOf(res: BoardResponse) {
   const held = (w: (typeof all)[number]) => puttable(w).filter(a => later[res.threads?.[w.id]!]?.[a])
   const owed = all.flatMap(w => {
     const off = held(w)
-    return !off.length ? [w] : off.length < w.asks.length ? [{ ...w, asks: w.asks.filter(a => !off.includes(a)) }] : []
+    return !off.length ? [w] : off.length < w.asks.length ? [{ ...w, asks: w.asks.filter(a => !off.includes(a)), lines: w.lines.filter((_, i) => !off.includes(w.asks[i]!)) }] : []
   })
   /** What waits on the operator in a chat: its own session's, and any guest's. */
   const needsIn = (thread: string) => all.filter(w => res.threads[w.id] === thread)

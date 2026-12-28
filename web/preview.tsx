@@ -65,14 +65,6 @@ export function usePreview(thread: string, entries: readonly Entry[], row: RefOb
   }, [open, shown?.key, newest?.key])
 
   const leave = () => { if (on === thread) { note({ shut: true }); setOn(undefined); setPicked(undefined); setNamed(undefined) } }
-  // Over the chat, Escape shuts the panel (session.tsx), and this with it. Heard first, since shutting takes this away; a dialog's is its own.
-  useLayoutEffect(() => {
-    if (!phone || !open) return
-    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) leave() }
-    document.addEventListener('keydown', escape, true)
-    return () => document.removeEventListener('keydown', escape, true)
-  }, [!phone, open])
-
   const choose = (f: Shown) => { setNamed(undefined); setPicked({ thread, name: f.name, ...(files.includes(f) ? {} : { key: f.key }) }) }
   const show = () => { note({ shut: false }); setOn(thread); phone?.show() }
   const showNamed = (message: string, n: number) => { setNamed({ thread, message, n }); show() }

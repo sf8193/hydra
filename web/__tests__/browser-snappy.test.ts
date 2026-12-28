@@ -146,4 +146,22 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
     }
     expect(thrown).toEqual([])
   }, 20_000)
+
+  // Guards: banners that came and were answered while the board was behind staying up, since what waits reads as it did.
+  test('asks for the banners again once the board is read after a failure', async () => {
+    await fresh('#/home')
+    await until(`!!document.querySelector('.side')`)
+    await js(`(() => { window.lists = 0
+      navigator.serviceWorker.getRegistration = async () => ({ getNotifications: async () => { lists++; return [] } })
+      const real = fetch; window.fetch = (u, o) => !String(u).includes('/api/board') ? real(u, o) : window.down ? Promise.resolve(new Response('{}', { status: 500 })) : real(u, o) })()`)
+    await make('board')
+    await until(`lists > 0`)
+    await js(`window.down = true`)
+    await make('board')
+    await until(`!!document.querySelector('p.lost')`)
+    await frames(3)
+    await js(`window.down = false; lists = 0`)
+    await make('board')
+    await until(`lists > 0`)
+  }, 20_000)
 })
