@@ -50,7 +50,11 @@ self.addEventListener('fetch', e => {
     const c = await caches.open(CACHE)
     if (!canWrite(id)) return
     latestWrite = id
-    return c.put(pathname, new Response(bytes, { status: copy.status, statusText: copy.statusText, headers: copy.headers }))
+    // arrayBuffer() already decompressed the body, so drop wire encoding and length headers before caching.
+    const headers = new Headers(copy.headers)
+    headers.delete('content-encoding')
+    headers.delete('content-length')
+    return c.put(pathname, new Response(bytes, { status: copy.status, statusText: copy.statusText, headers }))
   }).catch(() => {})
   e.waitUntil(stored)
   const kept = () => caches.match(pathname).catch(() => undefined)

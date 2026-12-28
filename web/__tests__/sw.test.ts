@@ -222,13 +222,13 @@ test('overlapping bodies, caches.open, and 403 deletes preserve newest cache sta
 
   // id=1 pauses in caches.open while id=2 completes a 403 delete; post-open guard skips id=1 put.
   const cached2 = new Map([['/', new Response('v0')]])
-  const openGate = deferred<void>()
+  const openStarted = deferred<void>(), openGate = deferred<void>()
   let opens = 0
   const queue2 = [Promise.resolve(new Response('v1', { status: 200 })), Promise.resolve(new Response('revoked', { status: 403 }))]
-  const sw2 = loadSw({ cached: cached2, onFetch: () => queue2.shift()!, onOpen: async () => { if (++opens === 1) await openGate.promise } })
+  const sw2 = loadSw({ cached: cached2, onFetch: () => queue2.shift()!, onOpen: async () => { if (++opens === 1) { openStarted.resolve(); await openGate.promise } } })
   const nav2 = sw2.dispatch({ url: 'https://hydra.test/', mode: 'navigate', cache: 'default' })
   await nav2.response
-  await Promise.resolve()
+  await openStarted.promise
   const rev2 = sw2.dispatch({ url: 'https://hydra.test/', mode: 'cors', cache: 'no-store' })
   expect((await rev2.response).status).toBe(403)
   expect(cached2.size).toBe(0)
@@ -236,24 +236,40 @@ test('overlapping bodies, caches.open, and 403 deletes preserve newest cache sta
   await nav2.waitAll()
   expect(cached2.size).toBe(0)
 
-  // id=3 200 waits for an in-flight id=2 403 delete before opening CACHE.
+  // id=2 200 waits for an in-flight id=1 403 delete before opening CACHE.
   const cached3 = new Map([['/', new Response('v0')]])
-  const delGate = deferred<void>()
+  const delStarted = deferred<void>(), delGate = deferred<void>()
   const events: string[] = []
   const queue3 = [Promise.resolve(new Response('revoked', { status: 403 })), Promise.resolve(new Response('v3', { status: 200 }))]
   const sw3 = loadSw({
     cached: cached3,
     onFetch: () => queue3.shift()!,
-    onDelete: async () => { events.push('del-start'); await delGate.promise; events.push('del-end') },
+    onDelete: async () => { events.push('del-start'); delStarted.resolve(); await delGate.promise; events.push('del-end') },
     onOpen: async () => { events.push('open') },
   })
   const rev3 = sw3.dispatch({ url: 'https://hydra.test/', mode: 'cors', cache: 'no-store' })
-  await Promise.resolve()
+  await delStarted.promise
   const readd3 = sw3.dispatch({ url: 'https://hydra.test/', mode: 'cors', cache: 'no-store' })
-  await Promise.resolve()
+  for (let i = 0; i < 10; i++) await Promise.resolve()
   expect(events).toEqual(['del-start'])
   delGate.resolve()
   await Promise.all([rev3.response, readd3.response])
   expect(events).toEqual(['del-start', 'del-end', 'open'])
   expect(await cached3.get('/')!.clone().text()).toBe('v3')
+})
+
+// Guards: caching decompressed arrayBuffer() bytes with content-encoding: gzip / content-length causes ERR_CONTENT_DECODING_FAILED in browsers.
+test('cached response strips content-encoding and content-length headers', async () => {
+  const cached = new Map<string, Response>()
+  const sw = loadSw({
+    cached,
+    onFetch: async () => new Response('plain html', { status: 200, headers: { 'content-type': 'text/html', 'content-encoding': 'gzip', 'content-length': '42' } }),
+  })
+  const { response, waitAll } = sw.dispatch({ url: 'https://hydra.test/', mode: 'navigate', cache: 'default' })
+  await response
+  await waitAll()
+  const stored = cached.get('/')!
+  expect(stored.headers.get('content-encoding')).toBeNull()
+  expect(stored.headers.get('content-length')).toBeNull()
+  expect(stored.headers.get('content-type')).toBe('text/html')
 })
