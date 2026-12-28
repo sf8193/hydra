@@ -119,6 +119,7 @@ describeBrowser('layout geometry invariants across all screens', (h) => {
         await frames(3)
         for (const issue of await js(GEOMETRY_CHECK) as string[]) failures.push(`${screen.name} (${vp.name}): ${issue}`)
         if (screen.name === 'settings') {
+          await until(`document.querySelector('.settings img.app-icon')?.complete`)
           for (const issue of await js(`${SETTINGS_CHECK}(${vp.mobile}, true)`) as string[]) failures.push(`settings (${vp.name}): ${issue}`)
         }
         if (screen.name === 'turn' && vp.mobile) {
