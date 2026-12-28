@@ -1,4 +1,4 @@
-// One checker, one table of rules. Each rule is a pattern that breaks a named principle, the folders whose job it is to
+// One checker, one table of rules. Each rule is a pattern that breaks a named principle, the files or folders whose job it is to
 // match it, today's hits (ALLOWED, a list that only shrinks) and the fix. A new hit fails, and so does an ALLOWED entry
 // that no longer matches (delete it). Lexical, not proof: the check is the backstop, the structure is the answer.
 //   bun scripts/check-rules.ts            check
@@ -6,7 +6,7 @@
 //
 // An ALLOWED entry is `<file name>: <the code that matched>`, with no folder, so moving a file keeps its entries; renaming
 // it, or editing the matched code, means updating them (--list prints the new form). An entry may repeat, once per hit.
-// Scope: production .ts files. Tests, test-setup.ts, scripts/ and the mods are out; so are each rule's owner folders. A
+// Scope: production .ts/.tsx files. Tests, test-setup.ts, scripts/ and the mods are out; so are each rule's owner files or folders. A
 // rule with a scope checks only the files it takes (io-in-core: tier 0, as check-layers places files).
 // check-owners (one owner file per dangerous primitive) is the other rule table; its rules can become rows here.
 
@@ -15,14 +15,17 @@ import { readFileSync } from 'fs'
 import { basename, join } from 'path'
 import { fileURLToPath } from 'url'
 import { tierOf } from './check-layers.js'
+import { stripCommentsAndStrings } from './check-owners.js'
 
 export type Rule = {
   id: string
   /** The principle the rule enforces, by its one-line name. */
   principle: string
   pattern: RegExp
-  /** Folders where matching is the job (the gateway naming its platform), so never a hit. */
+  /** Folders (ending in `/`) or exact file paths where matching is the job, so never a hit. */
   owners: string[]
+  /** Match comment-, string-, and regex-stripped code (preserving `${...}`) in `.ts`; `.tsx` scans raw text (JSX tags, apostrophes, and globs like `accept="image/*"` break stripping/uncommenting). */
+  codeOnly?: boolean
   /** The files the rule checks, when not all of them. */
   scope?: (path: string) => boolean
   allowed: readonly string[]
@@ -41,6 +44,14 @@ const nameBranch = (subject: string, names: string[]) => {
 }
 
 const CAPABILITIES_NOT_NAMES = 'capabilities, not names'
+const ONE_OWNER_PER_FACT = 'one owner per fact'
+
+/**
+ * Property access `<receiver>.<field>` or `?.<field>` (skipping spreads `...<field>` and declarations/object keys).
+ * Optional receiver keeps `foo()?.<field>` and `x!.<field>` matched while naming `RANK.needsYou` distinctly from `p.needsYou`.
+ * Not seen: destructuring (`{ field }`), bracket access (`x['field']`).
+ */
+const ownerField = (field: string) => new RegExp(String.raw`(?:(?<![\w$])[\w$]+\s*)?(?<!\.)(?:\?\.|\.)\s*${field}(?![\w$])`, 'g')
 
 const IO_MODULES = String.raw`['"](?:node:)?(?:fs|fs/promises|child_process|net)['"]`
 
@@ -77,6 +88,51 @@ export const RULES: readonly Rule[] = [
     allowed: [],
     fix: 'move the I/O to infra/ (tier 1), keeping the pure part (types, parsing, rules) in tier 0, or have the caller pass in what was read',
   },
+  {
+    id: 'raw-needs-you',
+    principle: ONE_OWNER_PER_FACT,
+    pattern: ownerField('needsYou'),
+    codeOnly: true,
+    // shared/home-board.ts defines linesAreNeeds/itemsOf/holderNeed/needsOf; infra/home-status.ts defines
+    // openLines/openNeed/needsOperator/markAnswered; app/progress.ts parses progress.needsYou and diffs prior.needsYou.
+    owners: ['shared/home-board.ts', 'infra/home-status.ts', 'app/progress.ts'],
+    allowed: [
+      // Direct completion check: ignores whether an overview superseded needs_you or operator answered.
+      'auto-handoff.ts: p.needsYou',
+      // Classic Home tab lists raw needs_you lines directly.
+      'home-classic.ts: p.needsYou',
+      // Local priority rank constant (const RANK = { ..., needsYou: 3 }), not progress.needsYou.
+      'web-fleet.ts: RANK.needsYou',
+      // Reads p.needsYou when needs_you lines replaced a turn whose act/nextUrl the board did not draw.
+      'web-merge.ts: p.needsYou',
+      'web-merge.ts: p.needsYou',
+      'web-merge.ts: p.needsYou',
+      'web-merge.ts: p.needsYou',
+    ],
+    fix: 'use needsOf / linesAreNeeds (shared/home-board.ts) or openNeed / needsOperator (infra/home-status.ts)',
+  },
+  {
+    id: 'raw-spawner-thread-id',
+    principle: ONE_OWNER_PER_FACT,
+    pattern: ownerField('spawnerThreadId'),
+    codeOnly: true,
+    // Only sessions/lineage.ts owns lineage reads; registry.ts (recordSpawn), disown.ts (releaseLineage), and
+    // spawn-stages.ts (handoff/resurrect carry) are pinned by exact hit below so new reads there fail CI.
+    owners: ['sessions/lineage.ts'],
+    allowed: [
+      // releaseLineage moves spawnerThreadId to formerSpawnerThreadId and deletes it.
+      'disown.ts: e.spawnerThreadId',
+      'disown.ts: e.spawnerThreadId',
+      'disown.ts: e.spawnerThreadId',
+      // recordSpawn writes spawnerThreadId onto the new history entry (guard + value).
+      'registry.ts: opts.spawnerThreadId',
+      'registry.ts: opts.spawnerThreadId',
+      // Continuation inheritance on handoff/resurrect when the spawner record is gone (read + predicate).
+      'spawn-stages.ts: ?.spawnerThreadId',
+      'spawn-stages.ts: h.spawnerThreadId',
+    ],
+    fix: 'use isRootSession / ownsLineage / isAboveThread (sessions/lineage.ts), or authorityId (sessions/registry.ts) for live authority',
+  },
 ]
 
 const inScope = (path: string) => /\.tsx?$/.test(path) && !path.endsWith('.d.ts') && !path.endsWith('.test.ts')
@@ -87,15 +143,22 @@ const uncomment = (text: string) => text.replace(/\/\*[\s\S]*?\*\/|(^|\s)\/\/[^\
 
 export type Hit = { rule: Rule; path: string; line: number; entry: string }
 
+const isOwner = (owner: string, path: string) => owner.endsWith('/') ? path.startsWith(owner) : path === owner
+
 export function hits(files: Array<{ path: string; text: string }>, rules: readonly Rule[] = RULES): Hit[] {
   const out: Hit[] = []
   for (const { path, text } of files) {
     if (!inScope(path)) continue
-    const code = uncomment(text)
+    let code: string | undefined
+    let stripped: string | undefined
     for (const rule of rules) {
-      if (rule.owners.some(o => path.startsWith(o)) || (rule.scope && !rule.scope(path))) continue
-      for (const m of code.matchAll(rule.pattern)) {
-        out.push({ rule, path, line: code.slice(0, m.index).split('\n').length, entry: `${basename(path)}: ${m[0].replace(/\s+/g, ' ')}` })
+      if (rule.owners.some(o => isOwner(o, path)) || (rule.scope && !rule.scope(path))) continue
+      let src: string
+      if (!rule.codeOnly) src = code ??= uncomment(text)
+      else if (path.endsWith('.tsx')) src = text
+      else src = stripped ??= stripCommentsAndStrings(text)
+      for (const m of src.matchAll(rule.pattern)) {
+        out.push({ rule, path, line: src.slice(0, m.index).split('\n').length, entry: `${basename(path)}: ${m[0].replace(/\s+/g, ' ')}` })
       }
     }
   }
