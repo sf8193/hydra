@@ -63,7 +63,14 @@ export type ChatResponse = {
    * the reason. A `reread` says when a session comes or goes, not when a wait after failed starts begins or ends.
    */
   ended?: true
+  /** What to ask the next read with (query parameters of the same names), so it brings only what changed. */
+  cursor?: ChatCursor
+  /** `messages` and `activity` hold only what follows the cursor that was asked with; everything else is whole. */
+  incremental?: true
 }
+/** `after` and `afterAct`: the last message and stretch of work a delta may leave out ('' for none). `prefix`: a hash of all up to them.
+ *  `rev`: a hash of the whole answer, which answers 304 while it holds. */
+export type ChatCursor = { after: string; afterAct: string; prefix: string; rev: string }
 /** A stretch of work between two messages of the chat. */
 export type Activity = {
   /** Stable: the same stretch read again has the same id. */

@@ -373,7 +373,7 @@ describeBrowser('the page in a browser: phone', (h) => {
     await cdp('Page.navigate', { url: 'about:blank' })
     // A chat opened is read twice, once more as the event stream comes up; a scroll made before that lands is taken back to the end.
     await open()
-    await until(`performance.getEntriesByType('resource').filter(e => e.name.endsWith('/api/chats/web-otter') && e.responseEnd).length >= 2 && ${log}.getAttribute('aria-busy') === 'false'`)
+    await until(`performance.getEntriesByType('resource').filter(e => e.name.split('?')[0].endsWith('/api/chats/web-otter') && e.responseEnd).length >= 2 && ${log}.getAttribute('aria-busy') === 'false'`)
     // The answer's body is read after its end is timed.
     await js(`new Promise(done => setTimeout(done, 50))`)
     await frames()

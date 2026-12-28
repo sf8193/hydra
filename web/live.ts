@@ -12,7 +12,7 @@ import { loadNewer } from './newer.js'
 import { withOptimistic } from './optimistic.js'
 import { forget, saveBoard, saveChats, savedBoard, savedChats } from './offline.js'
 import type { Heard } from './outbox.js'
-import { atWork, isAtWork, apply, finishLoad, startLoad, type Chats } from './store.js'
+import { atWork, isAtWork, apply, finishLoad, startLoad, wholeChat, type Chats } from './store.js'
 
 /** How long before asking again after the event stream is refused (the browser retries a dropped one itself). */
 const RECONNECT_MS = 2000
@@ -112,6 +112,8 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
   /** When the read each chat was last filled from began, ms. Gone once it may be behind: the read failed, the stream opened, an event came
    * for it off screen, or it was left before it could be read again. */
   const fetchedAt = useRef<Record<string, number>>({})
+  /** Each chat as hydra last answered it: the next read asks for what changed since. */
+  const answered = useRef<Record<string, ChatResponse>>({})
   /** Chats whose newest read is still unanswered, and the chats hydra said to read again meanwhile. */
   const reading = useRef(new Set<string>()), again = useRef(new Set<string>())
   const loadBoard = () => {
@@ -166,12 +168,15 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     const sent = sentIn(id)
     reading.current.add(id)
     again.current.delete(id)
-    call<ChatResponse>(chatPath(id), undefined, AbortSignal.timeout(CHAT_LATE_MS)).then(
-      res => {
+    const held = answered.current[id]
+    // Parameters, not request headers, which would cost a preflight on another computer's hydra; one on an older build ignores them.
+    call<ChatResponse | undefined>(chatPath(id, held?.cursor ? `?${new URLSearchParams(held.cursor)}` : ''), undefined, AbortSignal.timeout(CHAT_LATE_MS)).then(
+      got => {
         if (chatReads.current[id] !== read) return
         // Nothing holds what came while a read ahead was out, so one the chat has moved past is dropped.
         if (background && fetchedAt.current[id] !== began) return
         if (background && !latest.current[id]) unopened.current.add(id)
+        const res = answered.current[id] = wholeChat(held, got)
         setChats(all => ({ ...all, [id]: finishLoad(all[id] ?? startLoad(undefined), res) }))
         heard({ messages: res.messages, sent })
       },

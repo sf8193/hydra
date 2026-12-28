@@ -5,7 +5,7 @@ import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { executeTool } from '../../app/bridge-dispatch.js'
 import { replyAuthor } from '../../app/party.js'
-import { chatOf } from '../../app/web-chat.js'
+import { chatOf, sliceChat } from '../../app/web-chat.js'
 import type { SessionChat } from '../../engines/engine-adapter.js'
 import { runHomeSpawnAction, runHomeStatusAction } from '../../app/home-actions.js'
 import * as lifecycle from '../../app/session-lifecycle.js'
@@ -32,7 +32,7 @@ import { hosts } from '../../infra/host/pool.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
 import type { ChatMessage } from '../../shared/chat-entry.js'
 import { progressDayFile } from '../../shared/progress-log.js'
-import type { PageEvent } from '../../shared/web-api.js'
+import type { ChatResponse, PageEvent } from '../../shared/web-api.js'
 
 /** An engine stub that says no closing words and no turn end. */
 const quiet = { closingTurn: () => null, turnEndedAt: () => undefined }
@@ -294,6 +294,42 @@ test('a sent message is in the chat before any log holds it', async () => {
   const logged = () => ({ ...quiet, chat: () => ({ messages: [said('1', 1)], edits: [], deletes: [] }) })
   expect(chatOf(thread, [record('a')], logged, undefined, pending).messages.map(m => m.id)).toEqual(['1', '2'])
   expect([...pending.keys()]).toEqual(['2'])
+})
+
+// Guards: an unchanged chat sent whole again; a changed one answered 304; the cursor not reaching the route.
+test('a read that says what it holds is answered 304, or with what is new', async () => {
+  const { base, post } = serve()
+  const path = `${base}/api/chats/${thread}`
+  const say = (key: string) => post(`/api/chats/${thread}/messages`, { key, text: key })
+  await say('one')
+  const first = await (await fetch(path)).json() as ChatResponse
+  const next = `${path}?${new URLSearchParams(first.cursor)}`
+  expect((await fetch(next)).status).toBe(304)
+  await say('two')
+  const delta = await (await fetch(next)).json() as ChatResponse
+  expect([delta.incremental, delta.messages.map(m => m.text)]).toEqual([true, ['two']])
+})
+
+// Guards: a delta over history that changed underneath; a stretch that can still grow left out of later reads.
+test('a delta is sent only while everything before its cursor is as it was', () => {
+  const stretch = (id: string, at: number, running?: true) => ({ id, from: said(id, at).at, to: said(id, at).at, ms: 0, did: [id], ...(running && { running }) })
+  const held: ChatResponse = { messages: [said('1', 1), said('2', 3)], activity: [stretch('a', 2), stretch('b', 4)], notices: [] }
+  const { cursor } = sliceChat(held, new URLSearchParams())!
+  expect([cursor!.after, cursor!.afterAct]).toEqual(['2', 'a'])
+  // A running stretch is not left out, wherever it began.
+  expect(sliceChat({ ...held, activity: [stretch('a', 2, true)] }, new URLSearchParams())!.cursor!.afterAct).toBe('')
+  const read = (full: ChatResponse) => sliceChat(full, new URLSearchParams(cursor))
+  expect(read(held)).toBeUndefined()
+  const more = read({ ...held, messages: [...held.messages, said('3', 5)], working: 'a' })!
+  expect([more.incremental, more.working, more.messages.map(m => m.id), more.activity.map(a => a.id)]).toEqual([true, 'a', ['3'], ['b']])
+  for (const changed of [
+    { ...held, messages: [{ ...said('1', 1), text: 'edited' }, said('2', 3)] },
+    { ...held, messages: [said('2', 3)] },
+    { ...held, activity: [{ ...stretch('a', 2), ms: 9 }, stretch('b', 4)] },
+  ]) {
+    const whole = read(changed)!
+    expect([whole.incremental, whole.messages, whole.activity]).toEqual([undefined, changed.messages, changed.activity])
+  }
 })
 
 test('a session replying in another chat is named, live and in that chat\'s history', async () => {

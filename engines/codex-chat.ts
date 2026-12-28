@@ -9,6 +9,7 @@ import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
 import { closed, hydraCall, messageOf, POSTS, textOf, wholeLines, type ToolInput } from './claude-chat.js'
 import { readMark } from './codex-mark.js'
 import type { SaidProgress, SessionChat } from './engine-adapter.js'
+import { cachedLogRead } from './log-cache.js'
 
 type Item = {
   type?: string; id?: string; content?: { text?: unknown }[]
@@ -118,6 +119,8 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
 }
 
 export function readCodexChat(path: string, chat: string): SessionChat | null {
-  const lines = wholeLines(path)
-  return lines && codexChatFrom(lines, chat)
+  return cachedLogRead(path, chat, () => {
+    const lines = wholeLines(path)
+    return lines && codexChatFrom(lines, chat)
+  })
 }

@@ -14,6 +14,7 @@ import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
 import { isQueuedPrompt, TIMER_WAKEUP_SOURCES } from './claude-transcript.js'
 import { endsTurn } from './conversation-forensics.js'
 import type { SaidProgress, SessionChat } from './engine-adapter.js'
+import { cachedLogRead } from './log-cache.js'
 
 export type ToolInput = Record<string, unknown> & { chat_id?: string; text?: string; files?: string[]; message_id?: string; progress?: { in_flight?: unknown } | null }
 type Call = { tool: string; input: ToolInput }
@@ -247,6 +248,8 @@ export function wholeLines(path: string): string[] | null {
 
 /** Null when the log is gone: Claude deletes old ones. */
 export function readChat(path: string, chat: string, own = true): SessionChat | null {
-  const lines = wholeLines(path)
-  return lines && chatFrom(lines, chat, own)
+  return cachedLogRead(path, `${own}\0${chat}`, () => {
+    const lines = wholeLines(path)
+    return lines && chatFrom(lines, chat, own)
+  })
 }

@@ -75,7 +75,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
   // Guards: a chat that reads more slowly than hydra says it grew never showing anything new, each answer thrown away for the next.
   test('waits for a slow read, then reads once more', async () => {
     await js(`(() => { const real = window.fetch; window.reads = { out: 0, back: 0 }; window.fetch = (url, how) => {
-      if (!String(url).endsWith('/api/chats/web-otter')) return real(url, how)
+      if (!String(url).split('?')[0].endsWith('/api/chats/web-otter')) return real(url, how)
       reads.out++
       return real(url, how).finally(() => reads.back++)
     } })()`)

@@ -11,6 +11,7 @@ import type { SettingsResponse } from '../shared/web-settings.js'
 import { buildPage, FAVICON, framePolicy, withHydras, WORKER } from '../web/build.js'
 import { previewAt, previewHeaders } from '../shared/web-files.js'
 import { readerWrite } from '../app/web-reader.js'
+import { sliceChat } from '../app/web-chat.js'
 import { apply, differs, type Reader } from '../shared/web-reader.js'
 
 /** What makes one of several: the others its page shows, the pages it answers, that it lets no device in, or the key it signs alerts with. */
@@ -421,7 +422,10 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       const chat = /^\/api\/chats\/([^/]+)(\/messages)?$/.exec(url.pathname)
       if (chat && !chat[2]) reads.push(url.pathname)
       if (chat && !chat[2]) await gate?.promise
-      if (chat && !chat[2]) return Response.json({ activity: work.get(chat[1]!) ?? [], ...(chat[1] === 'web-pixel' && !turnOver && { working: 'pixel' }), messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] })
+      if (chat && !chat[2]) {
+        const out = sliceChat({ activity: work.get(chat[1]!) ?? [], ...(chat[1] === 'web-pixel' && !turnOver && { working: 'pixel' }), messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] }, url.searchParams)
+        return out ? Response.json(out) : new Response(null, { status: 304 })
+      }
       if (chat) {
         const { key, text, files = [], session, asks } = await req.json() as PostRequest
         writtenTo.push({ session, asks })

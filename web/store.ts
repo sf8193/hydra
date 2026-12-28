@@ -43,6 +43,15 @@ export const startLoad = (chat: Chat | undefined): Chat => ({ entries: chat?.ent
 
 export const apply = (chat: Chat, event: PageEvent): Chat => ({ ...chat, entries: change(chat.entries, event), pending: chat.pending && [...chat.pending, event] })
 
+/** The whole chat a read stands for. `held`: the last one, whose cursor the read was asked with; nothing came when it still stands. */
+export function wholeChat(held: ChatResponse | undefined, got: ChatResponse | undefined): ChatResponse {
+  if (!got) return held!
+  if (!got.incremental) return got
+  const { after, afterAct } = held!.cursor!
+  const upTo = <T extends { id: string }>(list: T[], id: string) => list.slice(0, list.findIndex(e => e.id === id) + 1)
+  return { ...got, messages: [...upTo(held!.messages, after), ...got.messages], activity: [...upTo(held!.activity, afterAct), ...got.activity] }
+}
+
 /** The read replaces what was held, except live notices: hydra keeps none of those, so the page's copy is the only one. */
 export function finishLoad(chat: Chat, { messages, notices, activity, ended, struck, working, stopped, otherModel }: ChatResponse): Chat {
   const kept = [...chat.entries.filter(e => 'notice' in e), ...notices.map(n => ({ ...n, notice: true as const }))].reduce(place, messages as Entry[])

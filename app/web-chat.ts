@@ -70,6 +70,28 @@ export function withRunPosts(chat: ChatResponse, { posts, struck }: ReturnType<t
   }
 }
 
+const hashOf = (value: unknown): string => Bun.hash(JSON.stringify(value)).toString(36)
+
+/**
+ * The answer to a read that says what it holds (ChatCursor): undefined when that is still the whole chat, only what follows its cursor
+ * when what came before is unchanged, and otherwise all of it. `full`: the answer as it would be sent, since any part of it may change.
+ */
+export function sliceChat(full: ChatResponse, query: URLSearchParams): ChatResponse | undefined {
+  const rev = hashOf(full)
+  if (query.get('rev') === rev) return undefined
+  /** How many messages and stretches reach these two. */
+  const upTo = (after: string, afterAct: string) => [full.messages.findIndex(m => m.id === after) + 1, full.activity.findIndex(a => a.id === afterAct) + 1] as const
+  const hashUpTo = ([messages, activity]: readonly [number, number]) => hashOf([full.messages.slice(0, messages), full.activity.slice(0, activity)])
+  const last = full.messages.at(-1)
+  const after = last?.id ?? ''
+  // A stretch after the last message may still grow with the next turn, so it is sent again.
+  const afterAct = last ? full.activity.findLast(a => !a.running && Date.parse(a.from) < Date.parse(last.at))?.id ?? '' : ''
+  const cursor = { after, afterAct, prefix: hashUpTo(upTo(after, afterAct)), rev }
+  const held = upTo(query.get('after') ?? '', query.get('afterAct') ?? '')
+  if (query.get('prefix') !== hashUpTo(held)) return { ...full, cursor }
+  return { ...full, cursor, incremental: true, messages: full.messages.slice(held[0]), activity: full.activity.slice(held[1]) }
+}
+
 /**
  * `records`: the thread's sessions, oldest first, and any visitor. A session whose history can't be shown says so, so it never looks like
  * an empty chat. `closingStatus`: given when `[threads] latest_status` is on; it says whose closing words are the chat's status, and a log's
