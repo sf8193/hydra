@@ -89,8 +89,8 @@ function stampReplied(info: ReplyFields, chatId: string, now: number, reply?: { 
  * A reply posted in `chatId`: in the session's own thread it is the session's latest reply (`awaitingReply` reads it), and one after
  * hydra's call for attention ends that call for good: deleting the reply (which clears lastReplyAt) does not bring it back.
  */
-export function markReplied(info: ReplyFields, chatId: string, now: number | undefined, reply: { headId: string; text?: string }): boolean {
-  return stampReplied(info, chatId, now ?? nowMs(), reply)
+export function markReplied(info: ReplyFields, chatId: string, reply: { headId: string; text?: string }, now = nowMs()): boolean {
+  return stampReplied(info, chatId, now, reply)
 }
 
 /** Updates `lastReplyGist` when an edit rewrites the head message of the session's latest own-thread reply; does not move `lastReplyAt`. */
@@ -100,18 +100,12 @@ export function updateReplyGist(info: ReplyFields, chatId: string, messageId: st
   return true
 }
 
-/** Clears reply marks matching a deleted message in the session's own thread; true when anything changed. */
-export function clearReplied(info: ReplyFields & { lastReplyId?: string }, chatId: string, messageId: string): boolean {
-  if (chatId !== info.threadId) return false
-  const hitId = info.lastReplyId === messageId
-  const hitHead = info.lastReplyHeadId === messageId
-  if (!hitId && !hitHead) return false
-  if (hitId) delete info.lastReplyId
-  if (hitHead) {
-    delete info.lastReplyAt
-    delete info.lastReplyGist
-    delete info.lastReplyHeadId
-  }
+/** Clears `ReplyMarks` matching a deleted head message in the session's own thread; true when anything changed. */
+export function clearReplied(info: ReplyFields, chatId: string, messageId: string): boolean {
+  if (chatId !== info.threadId || info.lastReplyHeadId !== messageId) return false
+  delete info.lastReplyAt
+  delete info.lastReplyGist
+  delete info.lastReplyHeadId
   return true
 }
 
@@ -153,7 +147,7 @@ function markAnswered(info: OperatorMarkTarget, now: number, how: { message?: st
 
 /**
  * Hydra told the operator, in `chatId`, that the session needs them (a stalled turn, a silent session). In the session's own thread
- * it counts as the session's latest reply (markReplied) and waits on the operator from then; anywhere else it marks nothing.
+ * it counts as the session's latest reply (stampReplied) and waits on the operator from then; anywhere else it marks nothing.
  */
 export function markAttention(info: ReplyFields, chatId: string, now = nowMs()): boolean {
   if (!stampReplied(info, chatId, now)) return false

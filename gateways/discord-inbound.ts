@@ -1,6 +1,6 @@
 // A discord.js message as the daemon's inbound message. A leaf: no gateway state.
 
-import type { Message } from 'discord.js'
+import type { Message, PartialMessage } from 'discord.js'
 import type { AttachmentInfo, InboundMessage } from './gateway.js'
 
 /** `late`: the message was fetched after a gap in the connection, not heard live. */
@@ -37,4 +37,9 @@ export function normalizeDiscordMessage(msg: Message, late = false): InboundMess
 export function placesOf(msg: Message): string[] {
   if (msg.channel.isDMBased()) return ['dm']
   return msg.channel.isThread() && msg.channel.parentId ? [msg.channelId, msg.channel.parentId] : [msg.channelId]
+}
+
+/** Thread id associated with a deleted message (an anchor message's thread, or the thread containing the reply). */
+export function deletedMessageThreadId(msg: Pick<Message | PartialMessage, 'hasThread' | 'thread' | 'channelId' | 'channel'>): string | undefined {
+  return msg.hasThread ? msg.thread?.id : msg.channel.isThread() ? msg.channelId : undefined
 }

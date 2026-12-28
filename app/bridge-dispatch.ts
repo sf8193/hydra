@@ -352,7 +352,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             noteReply(info, chat_id)
             { const r = recordProgress(info, progress, ownConversation(info, chat_id) ? { askUrl: gateway.getMessageUrl(chat_id, sentIds[0]!) || undefined, askId: sentIds[0] } : {}); said.note = r.note; said.lead = r.lead }   // the refresh below shows new progress; a line it asks is linked to this reply's first message, when the reply is in the session's own conversation
             info.lastReplyId = sentIds[sentIds.length - 1]
-            if (markReplied(info, chat_id, undefined, { headId: sentIds[0]!, text })) registry.debouncedPersist()
+            if (markReplied(info, chat_id, { headId: sentIds[0]!, text })) registry.debouncedPersist()
             // lastReplyId drives the session's dashboard/list link — refresh (debounced) so it tracks the latest reply.
             refreshDashboard()
             // A live reply means the session is working: clear a stale suppressAutoRecover so a

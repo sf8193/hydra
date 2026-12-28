@@ -229,7 +229,9 @@ export function bindRouter(): void {
       process.stderr.write(`daemon: anchor message deleted, killing session ${info.tmuxName}\n`)
       void killSession(info, 'anchor message deleted', { ended: 'killed' })
     } else {
-      if (clearReplied(info, threadId, messageId)) registry.persist()
+      let changed = clearReplied(info, threadId, messageId)
+      if (info.lastReplyId === messageId) { delete info.lastReplyId; changed = true }
+      if (changed) registry.persist()
     }
   })
 

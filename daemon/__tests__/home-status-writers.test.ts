@@ -4,6 +4,7 @@ import * as access from '../../sessions/access.js'
 import { gateway } from '../../infra/config.js'
 import { WebGateway } from '../../gateways/web.js'
 import { SlackGateway } from '../../gateways/slack.js'
+import { handleSlackMessageDeleted } from '../../gateways/slack-delete.js'
 import { DiscordGateway } from '../../gateways/discord.js'
 import { registry } from '../../sessions/registry.js'
 import { setHydra } from './test-hydra.js'
@@ -89,16 +90,26 @@ describe('latest-reply writers', () => {
     ;(slack as any).app = { client: { chat: { delete: async () => ({}) } } }
     slack.onMessageDelete((id, tid) => seen.push([id, tid]))
     await slack.delete('C0ABC:123.456', '123.789')
+    // Bare non-DM Slack channel delete waits for message_deleted instead of emitting bare channel id.
+    await slack.delete('C0ABC', '123.456')
+    await slack.delete('D0ABC', '123.111')
+    expect(handleSlackMessageDeleted({ subtype: 'message_deleted', channel: 'C0ABC', deleted_ts: '123.456', previous_message: { thread_ts: '123.456' } }, (id, tid) => seen.push([id, tid]))).toBe(true)
+    expect(handleSlackMessageDeleted({ subtype: 'message_deleted', channel: 'C0ABC', deleted_ts: '123.999' }, (id, tid) => seen.push([id, tid]))).toBe(true)
+    expect(handleSlackMessageDeleted({ subtype: 'message_deleted', channel: 'D0ABC', deleted_ts: '123.222' }, (id, tid) => seen.push([id, tid]))).toBe(true)
+    expect(handleSlackMessageDeleted({ channel: 'C0ABC', ts: '1' }, (id, tid) => seen.push([id, tid]))).toBe(false)
     // Exercise Discord delete() on an in-thread message (hasThread=false, channel.isThread()=true) and an anchor message.
     const discord = new DiscordGateway()
     discord.onMessageDelete((id, tid) => seen.push([id, tid]))
-    ;(discord as any).fetchMessage = async () => ({ hasThread: false, channel: { isThread: () => true }, delete: async () => {} })
+    ;(discord as any).fetchMessage = async () => ({ hasThread: false, channelId: 'd-thread-1', channel: { isThread: () => true }, delete: async () => {} })
     await discord.delete('d-thread-1', 'dm1')
-    ;(discord as any).fetchMessage = async () => ({ hasThread: true, thread: { id: 'd-thread-2' }, channel: { isThread: () => false }, delete: async () => {} })
+    ;(discord as any).fetchMessage = async () => ({ hasThread: true, thread: { id: 'd-thread-2' }, channelId: 'd-parent', channel: { isThread: () => false }, delete: async () => {} })
     await discord.delete('d-parent', 'da1')
     expect(seen).toEqual([
       ['wm1', 'web-thread-1'],
       ['123.789', 'C0ABC:123.456'],
+      ['123.111', 'D0ABC'],
+      ['123.456', 'C0ABC:123.456'],
+      ['123.222', 'D0ABC'],
       ['dm1', 'd-thread-1'],
       ['da1', 'd-thread-2'],
     ])

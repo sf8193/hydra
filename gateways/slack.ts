@@ -20,6 +20,7 @@ import { linkPreviewsOff } from '../shared/link-previews.js'
 import { gatewayProfile } from '../shared/gateways/index.js'
 import { archiveUrl } from '../shared/slack-conversation.js'
 import { SlackEventDedupe } from './slack-event-dedupe.js'
+import { deleteSlackMessage, handleSlackMessageDeleted } from './slack-delete.js'
 import { readSlackLink } from './slack-link.js'
 import { fetchedFromSlack, readSlackMessage, slackMessagePage } from './slack-history.js'
 import type {
@@ -216,8 +217,8 @@ export class SlackGateway implements ChatGateway {
     this.app.message(async ({ message, client }) => {
       this.touchHeartbeat()
       // Any new message in a thread moves its tail, another app's too, before the filters below; an edit or a delete is not one.
-      const ev = message as { channel?: string; ts?: string; thread_ts?: string; subtype?: string; user?: string; deleted_ts?: string; previous_message?: { thread_ts?: string } }
-      if (ev.channel && ev.subtype === 'message_deleted' && ev.deleted_ts) { this.messageDeleteHandler?.(ev.deleted_ts, ev.previous_message?.thread_ts ? `${ev.channel}:${ev.previous_message.thread_ts}` : ev.channel); return }
+      if (handleSlackMessageDeleted(message, this.messageDeleteHandler)) return
+      const ev = message as { channel?: string; ts?: string; thread_ts?: string; subtype?: string; user?: string }
       if (ev.channel && ev.ts && NEW_MESSAGE_SUBTYPES.includes(ev.subtype)) this.saw(ev.thread_ts ? `${ev.channel}:${ev.thread_ts}` : ev.channel, ev.ts, ev.user)
       if (!this.messageHandler) return
       // Skip bot messages
@@ -517,8 +518,7 @@ export class SlackGateway implements ChatGateway {
 
   async delete(channelId: string, messageId: string): Promise<void> {
     if (!this.app) throw new Error('not connected')
-    await this.app.client.chat.delete({ channel: this.parseChannelId(channelId).channel, ts: messageId })
-    this.messageDeleteHandler?.(messageId, channelId)
+    await deleteSlackMessage(this.app, this.parseChannelId(channelId), channelId, messageId, this.messageDeleteHandler)
   }
 
   async react(_channelId: string, _messageId: string, _emoji: string): Promise<void> {
