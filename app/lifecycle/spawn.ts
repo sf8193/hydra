@@ -23,6 +23,7 @@ import type { HostName } from '../../shared/host-protocol.js'
 import { hostForSpawn } from '../placement.js'
 import { emojiOf } from '../../sessions/anchor-state.js'
 import { formatThreadName } from '../../gateways/discord-thread-name.js'
+import { hasWaits } from '../../sessions/tool-surface.js'
 import { resolveListenState, spawnToolNames } from './channel.js'
 import {
   buildInitialPrompt, continuesThread, prepareSpawnWorkspace, recordAndAnnounceSpawn,
@@ -199,6 +200,8 @@ async function spawnOnHost(host: HostName, args: { topic: string; chatId?: strin
       tools: opts?.tools, disallowedTools: carry.disallowedTools,
       ...(continuation && { continuation }),
       threadId: thread.threadId, sessionType: spawnType, ...(policy && { policy }),
+      // Whoever is given no `wait_for` keeps its engine's timers.
+      ...(!hasWaits(sessionId, spawnType) && { ownTimers: true as const }),
     }).catch(async (err: unknown) => {
       // A refusal the launch itself makes (an old Claude Code, a folder it cannot make) is told to the thread, as the checks above are.
       if (writeConfinedPolicy && err instanceof PolicyRefusal && thread.threadId) await tellThread(thread.threadId, err.message)

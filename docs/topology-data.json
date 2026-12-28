@@ -514,6 +514,10 @@
     ],
     [
       "sessions_tool-surface",
+      "sessions_protocol-registry"
+    ],
+    [
+      "sessions_tool-surface",
       "engines_bridge-tools"
     ],
     [
@@ -907,6 +911,10 @@
     [
       "app_lifecycle_spawn",
       "sessions_anchor-state"
+    ],
+    [
+      "app_lifecycle_spawn",
+      "sessions_tool-surface"
     ],
     [
       "app_lifecycle_spawn",

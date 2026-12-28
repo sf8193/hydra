@@ -6,7 +6,7 @@ import { BRIDGE_MCP_SERVER_KEY } from '../infra/plugin-manifest.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { closingAfter, type ClosingTurn } from '../shared/closing-turn.js'
 import { activityOf, finished, stepOf, type Step } from './claude-activity.js'
-import { closed, hydraCall, messageOf, POSTS, textOf, wholeLines, type ToolInput } from './claude-chat.js'
+import { closed, hydraCall, isWake, messageOf, POSTS, textOf, wholeLines, type ToolInput } from './claude-chat.js'
 import { readMark } from './codex-mark.js'
 import type { SaidProgress, SessionChat } from './engine-adapter.js'
 import { cachedLogRead } from './log-cache.js'
@@ -55,6 +55,8 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
   let person = false, unanswered = false, replied = false, posted = false
   /** Something said to this chat, or to none by name, started or joined the turn. */
   let woken = false
+  /** All it was sent this turn is a wait's wake; undefined before anything was. */
+  let wake: boolean | undefined
   let answer: ChatMessage | undefined, latest: ChatMessage | undefined
   let closing: ClosingTurn | undefined
   for (const raw of lines) {
@@ -65,7 +67,7 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
     const at = line?.timestamp
     if (line?.type !== 'event_msg' || !at) continue
     const event = line.payload?.type
-    if (event === 'task_started') { work.start(at, undefined); person = unanswered = replied = posted = woken = false; answer = undefined; continue }
+    if (event === 'task_started') { work.start(at, undefined); person = unanswered = replied = posted = woken = false; answer = wake = undefined; continue }
     if (event === 'turn_aborted') {
       if (woken && work.here()) closing = closingAfter(closing, { id: `aborted-${at}`, at, text: '', interrupted: true })
       work.end(); continue
@@ -73,7 +75,7 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
     if (event === 'task_complete') {
       work.line(at)
       // A kickoff nobody is owed an answer to has no chat message to mark it.
-      if (answer && woken && work.here()) closing = closingAfter(closing, { id: answer.id, at: answer.at, text: answer.text, ...(posted && { posted: true }) })
+      if (answer && woken && work.here()) closing = closingAfter(closing, { id: answer.id, at: answer.at, text: answer.text, ...(posted && { posted: true }), ...(wake && { timer: true }) })
       work.end()
       latest = answer && person && replied ? { ...answer, latest: true } : undefined
       if (answer && unanswered) { work.cut(answer.at); out.messages.push({ ...answer, unsent: true }) }
@@ -84,6 +86,7 @@ export function codexChatFrom(lines: readonly string[], chat: string): SessionCh
     work.line(at)
     if (item.type === 'UserMessage') {
       const text = textOf(item.content)
+      wake = (wake ?? true) && isWake(text)
       // A kickoff with a task in it was asked by someone: an answer that was never sent is shown, in the chat the kickoff names.
       if (text.startsWith(KICKOFF)) { unanswered = text.includes('<request>') && text.includes(`chat_id="${chat}"`); woken = true; continue }
       // Bare text is hydra's own, or older than the mark: whose words it is can't be told, but it woke the session.

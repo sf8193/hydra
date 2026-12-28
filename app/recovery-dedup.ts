@@ -3,6 +3,7 @@ import { registry, type SessionInfo } from '../sessions/registry.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { occupied } from '../sessions/occupancy.js'
 import { retargetWatches } from '../connectors/github/pr-watch.js'
+import { moveWaits } from '../sessions/waits.js'
 import { parsePrUrl } from '../shared/pr-url.js'
 import { hosts } from '../infra/host/pool.js'
 
@@ -103,12 +104,14 @@ export async function dedupForRecovery(candidates: SessionInfo[]): Promise<{
     const liveOwner = liveKeys.get(key)
     if (liveOwner) {
       retargetWatches(info, liveOwner)
+      moveWaits(info.threadId, liveOwner.threadId)
       skipped.push({ info, reason: await skipReason(info, `already live as ${liveOwner.tmuxName} (${key})`) })
       continue
     }
     const winner = byKey.get(key)
     if (winner) {
       retargetWatches(info, winner)
+      moveWaits(info.threadId, winner.threadId)
       skipped.push({ info, reason: await skipReason(info, `same work as ${winner.tmuxName} (${key})`) })
       continue
     }

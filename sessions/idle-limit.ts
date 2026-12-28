@@ -10,13 +10,16 @@
 //   instead: it must not be ended before it answers. The reap ends it the way a crash does, record kept, so `resume` in the
 //   thread continues it in full.
 //
+// A session whose thread waits for something (shared/waits.ts) is in use: neither clock ends it before its wait is over.
 // A person's message restarts either clock. The deadline is persisted on the session record
 // (`idleDeadline`), so a daemon restart re-arms it with the time that was left, not a fresh
 // window — the same shape as phase-budget.ts. A session with no deadline yet, which is every
 // session the first time the daemon starts with HYDRA_IDLE_REAP_DAYS set, gets a fresh window.
 // Like phase-budget, the reaper is injected at boot: this module must never import
 // session-lifecycle (which imports us).
-import { registry, parentSessionOf, type SessionInfo } from './registry.js'
+import { ownerWaitsOf, registry, parentSessionOf, type SessionInfo } from './registry.js'
+import { on } from '../infra/event-bus.js'
+import { nextWait } from '../shared/waits.js'
 import { isPlainWorker } from '../shared/policy-record.js'
 import { occupancy } from './session-reachability.js'
 import { transport } from './bridge-transport.js'
@@ -98,16 +101,28 @@ function hasLiveChild(info: SessionInfo): boolean {
 
 /**
  * A session still in use when its deadline (or, with `sinceNudge`, its reap) comes: the
- * deadline it should have now, or undefined to go ahead. At the reap only an unanswered message, a
+ * deadline it should have now, or undefined to go ahead. At the reap only a wait, an unanswered message, a
  * live child or being busy counts: the session's own answer to the nudge is a tool call, and must not save it.
  */
 async function stillInUse(info: SessionInfo, now: number, sinceNudge = false): Promise<{ until: number; why: 'unreachable' | 'in-use' } | undefined> {
   // A host that cannot answer says nothing about the session: it is not reaped for what cannot be seen.
   if (occupancy(info) === 'unreachable') return { until: now + TMUX_HOLD_MS, why: 'unreachable' }
+  // It waits for something, so it is in use whatever its kind: a full window starts at the soonest wait.
+  const wait = nextWait(ownerWaitsOf(info))
+  if (wait) return { until: Math.max(now, wait.at) + idleTtlMs(info), why: 'in-use' }
   if (kindOf(info) !== 'idle-reap') return undefined
   const ttl = idleTtlMs(info)
   if (awaitingReply(info) || hasLiveChild(info) || await isBusy(info).catch(() => false)) return { until: now + ttl, why: 'in-use' }
   return !sinceNudge && info.lastActive + ttl > now ? { until: info.lastActive + ttl, why: 'in-use' } : undefined
+}
+
+/** A wait ended: a deadline set for it (stillInUse) comes back to what the waits left, or a full window from now, allow. */
+function waitsChanged(threadId: string): void {
+  const info = registry.get(registry.getByThread(threadId) ?? '')
+  if (!info || info.idleDeadline === undefined || held.has(info.sessionId)) return
+  const now = nowMs()
+  const latest = Math.max(now, nextWait(ownerWaitsOf(info))?.at ?? now) + idleTtlMs(info)
+  if (info.idleDeadline > latest) rearm(info.sessionId, latest)
 }
 
 /** Re-arm `sessionId` at `deadline`, if the session still has an idle limit. */
@@ -213,6 +228,7 @@ export function holdIdleLimit(sessionId: string): void {
  */
 export function initIdleLimits(reap: Reaper): void {
   reaper = reap
+  on('waits:changed', ({ threadId }) => waitsChanged(threadId), 'idle-limit: a cancelled wait no longer holds the deadline')
   for (const info of registry.values()) {
     if (!info.ephemeral && kindOf(info) === undefined && info.idleDeadline !== undefined) {
       info.idleDeadline = undefined

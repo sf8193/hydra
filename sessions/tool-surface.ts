@@ -1,6 +1,8 @@
+import { WAIT_TOOL } from '../shared/waits.js'
 import { registry, threadRegistry } from './registry.js'
 import { drawsChats, gateway, drawsPlan } from '../infra/config.js'
 import { transport } from './bridge-transport.js'
+import { protocolChildRequiresPrivate } from './protocol-registry.js'
 import { withPlan, withPreview, computeToolsForSession, type SessionTool } from '../engines/bridge-tools.js'
 import { CONFINED_TOOLS as TYPED_CONFINED_TOOLS, BASE_TOOLS as TYPED_BASE_TOOLS, ALL_CAPABILITY_TOOLS as TYPED_ALL_CAPABILITY_TOOLS, DECISION_TOOL_NAMES, LEGIBILITY_TOOL_NAMES, LINEAR_TICKET_TOOL } from '../shared/constants.js'
 import { STANDARDS_TOOL, describeReach } from '../shared/standards.js'
@@ -107,9 +109,16 @@ const keepsPlan = (sessionId: string): boolean => {
   return !!info && drawsPlan(info)
 }
 
+/**
+ * Whether a session is given `wait_for`: its kind has it, and it is no protocol's private helper (which is ended with its phase). The one rule, read by
+ * the offered list, the gate on a call, and the launch, which leaves an engine's own timers on for whoever has no waits.
+ */
+export const hasWaits = (sessionId: string, kind: ToolBase = sessionId === 'main' ? 'master_orchestrator' : registry.get(sessionId)?.sessionType ?? 'thread_owner'): boolean =>
+  BASE_TOOLS[kind].has(WAIT_TOOL) && !protocolChildRequiresPrivate(sessionId)
+
 /** The tool list a session is offered: what its kind and capabilities give, less the decision tools while `[decisions] enabled` is off, plus the legibility-gate reporter while `[experiments] legibility_gate` is on for mod-enabled engines, plus the ticket reporter where `reportsTickets` allows and the standards' tool where `takesStandards` does. */
 export function getToolsForSession(sessionId: string): SessionTool[] {
-  const tools = toolsOf(sessionId)
+  const tools = hasWaits(sessionId) ? toolsOf(sessionId) : toolsOf(sessionId).filter(t => t.name !== WAIT_TOOL)
   const base = decisionsEnabled() ? tools : tools.filter(t => !DECISION_TOOL_NAMES.has(t.name)).map(withoutDecisions)
   const tickets = reportsTickets(sessionId) ? UNIVERSAL_TOOLS.filter(t => t.name === LINEAR_TICKET_TOOL) : []
   const planned = keepsPlan(sessionId) ? base.map(withPlan) : base
@@ -155,6 +164,7 @@ export function isToolAllowed(sessionId: string, toolName: string): boolean {
   if (LEGIBILITY_TOOL_NAMES.has(toolName)) return usesModLegibilityReporter(sessionId)
   if (toolName === LINEAR_TICKET_TOOL) return reportsTickets(sessionId)
   if (toolName === STANDARDS_TOOL) return takesStandards(sessionId)
+  if (toolName === WAIT_TOOL && !hasWaits(sessionId)) return false
   if (DECISION_TOOL_NAMES.has(toolName) && !decisionsEnabled()) return false
   if (sessionId === 'main') {
     return BASE_TOOLS.master_orchestrator.has(toolName) || ALL_CAPABILITY_TOOLS.main_handoff.has(toolName)
@@ -174,9 +184,9 @@ export function isToolAllowed(sessionId: string, toolName: string): boolean {
 /** What a refused tool call says: a restricted session is told what it has, anyone else the plain refusal. */
 export function refusalText(sessionId: string, name: string): string {
   const hasSendsTo = sendsToOf(registry.get(sessionId)).length > 0
-  if (isWriteConfinedSession(sessionId)) return `${name} is not available to a write-confined session: it runs on the operator's account, so it has no tool that starts, lists, reads, messages or ends another session. It has ${[...CONFINED_TOOLS].join(', ')}, each only in its own conversation (set_description and set_progress on itself)`
+  if (isWriteConfinedSession(sessionId)) return `${name} is not available to a write-confined session: it runs on the operator's account, so it has no tool that starts, lists, reads, messages or ends another session. It has ${[...CONFINED_TOOLS].join(', ')}, each only in its own conversation (set_description, set_progress and ${WAIT_TOOL} on itself)`
   return isRestrictedSession(sessionId)
-    ? `${name} is not available to a restricted session: it has set_description and set_progress (on itself) and, each only in its own conversation, ${[...BASE_TOOLS.restricted].filter(t => t !== 'set_description' && t !== 'set_progress' && (hasSendsTo || t !== 'send_to_thread')).join(', ')}`
+    ? `${name} is not available to a restricted session: it has set_description, set_progress and ${WAIT_TOOL} (on itself) and, each only in its own conversation, ${[...BASE_TOOLS.restricted].filter(t => t !== 'set_description' && t !== 'set_progress' && t !== WAIT_TOOL && (hasSendsTo || t !== 'send_to_thread')).join(', ')}`
     : `${name} is not available to this session`
 }
 

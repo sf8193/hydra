@@ -1,7 +1,6 @@
 // Post-reboot / crash recovery engine: manual `recover [name]` and automatic post-reboot recovery share recoverOne, dedup, and single-flight locking.
 import { gateway } from '../infra/config.js'
-import { moveThreadHolds } from './holds.js'
-import { formatHoldsNotice } from '../shared/holds.js'
+import { keptNotice, moveKept } from './thread-kept.js'
 import { markDead, registry, threadRegistry } from '../sessions/registry.js'
 import { repointChildren } from '../sessions/lineage.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
@@ -30,6 +29,7 @@ import { contestedReason, heldElsewhere, reviveIdentity } from './revive-identit
 import { isPlainWorker } from '../shared/policy-record.js'
 import type { InboundMessage } from '../gateways/gateway.js'
 import { nowMs } from '../shared/clock.js'
+import { WITHDRAWN } from '../shared/exit-codes.js'
 
 // ---------------------------------------------------------------------------
 // reviveThread — the one cascade: resume → fork → respawn
@@ -343,11 +343,11 @@ export async function reviveThread(req: ReviveRequest): Promise<ReviveOutcome> {
       const prompt = thread.threadId
         ? `[system] Your previous thread (${thread.threadId}) is gone, so this is a new one; its history cannot be read here.\n\n${topic}`
         : topic
-      const holdsPrefix = thread.holds?.length ? formatHoldsNotice(thread.holds) : undefined
+      const kept = keptNotice(thread)
       const spawned = await recoveryDeps.doSpawnSession(prompt, channel, undefined, {
-        model, engine, label, carryOver: carriedOut, ...(bornUnder && { kickoffHash: bornUnder }), ...(holdsPrefix && { promptPrefix: holdsPrefix }), ...keep, ...named, ...acting, ...origin, ...limited, ...(cwd && { cwd }),
+        model, engine, label, carryOver: carriedOut, ...(bornUnder && { kickoffHash: bornUnder }), ...(kept && { promptPrefix: kept }), ...keep, ...named, ...acting, ...origin, ...limited, ...(cwd && { cwd }),
       })
-      moveThreadHolds(thread, spawned.threadId, lastTmuxName)
+      moveKept(thread, spawned.threadId, lastTmuxName)
       return ok(spawned, 'respawned')
     } catch (err) {
       lastError = errorText(err); lastRefused = err instanceof PolicyRefusal
@@ -403,7 +403,7 @@ export function reviveThreadForDelivery(threadId: string, initiator?: string, wa
     if (!gateway.isThreadId(threadId)) {
       if (!home && !threadRegistry.has(threadId)) return { ok: false, exit: 3, reason: `"${threadId}" is not a ${gateway.platform} thread id, and no session sits in it` }
     } else if (!(await reviveDeps.threadExists(threadId))) return { ok: false, exit: 3, reason: `thread ${threadId} is gone` }
-    if (wanted && !wanted()) return { ok: false, exit: 3, reason: 'withdrawn by its sender' }
+    if (wanted && !wanted()) return WITHDRAWN
     const thread = threadRegistry.get(threadId) ?? threadStub(threadId, 'Continue the work in this thread.')
     const outcome = await reviveThread({ thread, backoffKey: threadId, ...(initiator && { initiator }), trigger: 'deliver --revive' })
     if (!outcome.ok) return { ok: false, exit: outcome.busy ? 5 : 6, reason: outcome.reason }

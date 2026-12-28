@@ -8,7 +8,8 @@ import { _setTmuxForTesting, tmuxLiveness } from '../../infra/tmux.js'
 import { registry } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { handlePeekIntercept } from '../../app/commands/thread.js'
-import { _resetReplyGuardForTesting, _resetDeps, _ESCALATION_GRACE_MS, handleSilenceEvent, noteActivityForSession, notePendingReply } from '../../app/reply-guard.js'
+import { _resetReplyGuardForTesting, _resetDeps, handleSilenceEvent, noteActivityForSession, notePendingReply } from '../../app/reply-guard.js'
+import { ESCALATION_GRACE_MS } from '../../app/report-step.js'
 import { _resetIO, paneProbeSeams } from '../../app/pane-probe.js'
 import { fakeAdapter } from './test-harness.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
@@ -48,7 +49,7 @@ async function mainSilent(): Promise<void> {
   notePendingReply('main', { chat_id: 'chat-1', message_id: 'msg-1', user: 'kevin', user_id: 'U1', ts: '2026-07-09T00:00:00.000Z' }, T0)
   noteActivityForSession('main', T0 + 1000)
   handleSilenceEvent('main', T0 + 60_000)
-  handleSilenceEvent('main', T0 + 60_000 + _ESCALATION_GRACE_MS)
+  handleSilenceEvent('main', T0 + 60_000 + ESCALATION_GRACE_MS)
   await settle()
 }
 

@@ -48,7 +48,7 @@ function problems(i: SentItem): string[] {
   return [...new Set(out)]
 }
 
-/** What reads badly in a session's own turn, each with how to fix it: for "you", an act and a verb-first next; for a wait (wait_until or an external holder), a meanwhile. */
+/** What reads badly in a session's own turn, each with how to fix it: for "you", an act and a verb-first next; for a step that waits (wait_until or an external holder), a meanwhile. */
 export function turnNotes(t: { holder?: unknown; next: string; act?: unknown; waitUntil?: number; meanwhile?: string }): string[] {
   const out: string[] = []
   if (t.holder === 'you' && t.next.trim()) {

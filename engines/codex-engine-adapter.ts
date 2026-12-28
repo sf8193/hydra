@@ -280,6 +280,7 @@ export class CodexEngineAdapter implements EngineAdapter {
     const downloadedFiles = meta?.downloaded_files
     if (downloadedFiles) deliveryText += `\n\n[attachments: ${escape(downloadedFiles)}]`
     if (meta?.active_holds) deliveryText += `\n\n[system — active holds on this thread: ${escape(meta.active_holds)}]`
+    if (meta?.pending_waits) deliveryText += `\n\n[system — waits pending on this thread: ${escape(meta.pending_waits)}]`
 
     if (mode === 'next-turn') {
       const accepted = this.engine.queueTurn(info.sessionId, deliveryText)
@@ -288,7 +289,7 @@ export class CodexEngineAdapter implements EngineAdapter {
         : { status: 'rejected', retryable: false, reason: 'session is retiring' }
     }
 
-    return this.engine.steer(info.sessionId, deliveryText)
+    return this.engine.steer(info.sessionId, deliveryText, msg.neverQueue)
   }
 
   async stop(info: SessionInfo): Promise<StopResult> {

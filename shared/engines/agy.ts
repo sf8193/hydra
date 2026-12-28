@@ -9,7 +9,7 @@ export const AGY_HELIUM_BY_KEY = 'gemini-api://gemini-helium'
 export const agy: EngineProfile = {
   label: 'agy', limitsAccess: false, forkable: false, enforcesReadOnly: false, takesTemplates: false,
   defaultModel: { alias: 'hydrogen' }, recordsClaudeSessionId: false, dropsNotificationsAtStart: false, reportsTurnEnd: false, judgesOwnDeath: false,
-  hasHourPromptCache: false, losesFirstTurnToExpiredLogin: false, waitsOutLongTools: false, runsOnOtherHost: false, runsHydraMod: false, distrustsMidTurnChannel: false,
+  hasHourPromptCache: false, losesFirstTurnToExpiredLogin: false, waitsOutLongTools: false, runsOnOtherHost: false, runsHydraMod: false, distrustsMidTurnChannel: false, ownTimersBlocked: false,
   program: { bin: 'agy', envVar: 'HYDRA_AGY_BIN', install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash', runsIn: 'pane' },
   aliases: {
     'neon': 'gemini-4-neon-high',

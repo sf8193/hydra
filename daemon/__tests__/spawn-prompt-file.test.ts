@@ -125,7 +125,7 @@ describe('Claude: the prompt is absent from every command line, and arrives unch
     await launchClaude({ prompt: `resume ${MARKER}`, continuation: { kind: 'resume-claude', claudeSessionId: 'C-old' } })
     expect(existsSync(spawnPromptDir()) ? readdirSync(spawnPromptDir()) : []).toEqual([])
     expect(tmuxCalls()).not.toContain('_hydra_prompt')
-    expect(claudeArgv()).toEqual(['--resume', 'C-old', '--model', 'claude-opus-4-1', '--channels', expect.any(String), '--dangerously-skip-permissions', '--debug-file', expect.any(String)])
+    expect(claudeArgv()).toEqual(['--resume', 'C-old', '--model', 'claude-opus-4-1', '--channels', expect.any(String), '--dangerously-skip-permissions', '--disallowedTools', 'CronCreate,ScheduleWakeup', '--debug-file', expect.any(String)])
   })
 
   test('a restricted kickoff arrives whole, and the command line holds none of it', async () => {
