@@ -5,7 +5,7 @@ import { createContext } from 'preact'
 import { useContext } from 'preact/hooks'
 import { HOME_NAME } from '../shared/constants.js'
 import { keptAs, hashOf, chatScreen } from '../shared/web-hydras.js'
-import { request, requestIfChanged, type Url } from './call.js'
+import { request, type Url } from './call.js'
 import type { Key } from './stored.js'
 
 export type Hydra = {
@@ -14,7 +14,6 @@ export type Hydra = {
   home: boolean
   url: (path: string) => Url
   call: <T>(path: string, body?: object, signal?: AbortSignal) => Promise<T>
-  callIfChanged: <T>(path: string, signal?: AbortSignal) => Promise<T | undefined>
   /** Where something of this hydra is kept, or held in memory. */
   key: (name: string) => Key
   /** The address of a screen of it. */
@@ -35,7 +34,6 @@ export function hydraAt(name: string, origin?: string): Hydra {
   return {
     name, home: !origin, url, hash,
     call: (path, body, signal) => request(url(path), body, signal),
-    callIfChanged: (path, signal) => requestIfChanged(url(path), signal),
     // By address, so a new name loses nothing.
     key: k => keptAs(origin, k) as Key,
     go: path => { location.hash = hash(path) },

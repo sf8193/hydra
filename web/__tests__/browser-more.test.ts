@@ -620,8 +620,9 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await make('reply?thread=web-pixel')
     // Working by the server's word alone: the session spoke last and no step is under way.
     await js(`window.busy = 'pixel'; const real = window.fetch; window.fetch = async (u, o) => {
-      if (!String(u).split('?')[0].endsWith('/api/chats/web-pixel')) return real(u, o)
-      const r = await real(String(u).split('?')[0], o)
+      const path = String(u).split('?')[0]
+      if (!path.endsWith('/api/chats/web-pixel')) return real(u, o)
+      const r = await real(path, o)
       return Response.json({ ...await r.json(), activity: [], working: window.busy, messages: [{ id: 'said', at: '2026-01-01T00:00:00Z', from: { who: 'session' }, text: 'Done with the first part.', files: [] }] })
     }; location.hash = '#/s/web-pixel'`)
     await until(`document.querySelector('.doing .step')?.textContent === 'pixel is on it' && !!document.querySelector('.interrupt')`)

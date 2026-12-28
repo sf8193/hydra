@@ -286,8 +286,8 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
   test('drops what only a live event said, also when a read failed before the chat was read ahead', async () => {
     await fresh('#/s/web-otter')
     await until(drawn('Is it safe to merge?'))
-    await js(`(() => { const real = fetch; window.done = 0; window.fetch = (u, o) => !String(u).includes('/api/chats/web-otter') ? real(u, o)
-      : (window.failing ? Promise.reject(new TypeError('offline')) : real(u, o)).finally(() => done++) })()`)
+    await js(`(() => { const real = fetch; window.done = 0; window.answers = []; window.fetch = (u, o) => !/\\/api\\/chats\\/web-otter(\\?|$)/.test(String(u)) ? real(u, o)
+      : (window.failing ? Promise.reject(new TypeError('offline')) : real(u, o).then(r => { answers.push(r.status); return r })).finally(() => done++) })()`)
     await js(`window.failing = true`)
     await make('reread')
     await until(`done === 1`)
@@ -299,8 +299,10 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
     await until(`done === 1`)
     await frames(3)
     await js(`location.hash = '#/s/web-otter'`)
-    await until(`done >= 2`)
+    await until(`done === 2`)
     await frames(3)
+    // The read ahead brought the chat, and opening it found that unchanged.
+    expect(await js(`answers`)).toEqual([200, 304])
     expect(await js(`${drawn('Is it safe to merge?')} && !${drawn('No log has this.')}`)).toBe(true)
   }, 20_000)
 

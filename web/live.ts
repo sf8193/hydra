@@ -6,7 +6,7 @@ import { nowMs } from '../shared/clock.js'
 import { HERE_MS } from '../shared/constants.js'
 import type { BoardResponse, ChatDelta, ChatResponse, PageEvent, QuietRequest } from '../shared/web-api.js'
 import { boardOf } from './board.js'
-import { Refused, Unreachable } from './call.js'
+import { Refused, requestIfChanged, Unreachable } from './call.js'
 import { chatPath, HYDRAS, type Hydra } from './hydra.js'
 import { loadNewer } from './newer.js'
 import { withOptimistic } from './optimistic.js'
@@ -37,7 +37,7 @@ const WARM_STAGGER_MS = 150
 
 /** `shown`: this hydra is the one on screen. `thread`: the chat on screen. `warm`: chats may be read ahead unasked. `heard`: told all that hydra says. `sentIn`: see useOutbox. */
 export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined, warm: boolean, heard: (what: Heard) => void, sentIn: (thread: string) => ReadonlySet<string>, reader: { sync: () => void; read: () => void }) {
-  const { call, callIfChanged } = hydra
+  const { call } = hydra
   /** The board kept from last time, until hydra answers. `at`: when what is shown was read. */
   const [saved] = useState(() => savedBoard(hydra))
   const [data, setData] = useState<BoardResponse | undefined>(saved?.data)
@@ -110,7 +110,7 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
   // Only the newest read counts, of the board and of each chat: an older one can answer last.
   const boardReads = useRef(0), chatReads = useRef<Record<string, number>>({})
   /** When the read each chat was last filled from began, ms. Gone once it may be behind: the read failed, the stream opened, an event came
-   * for it off screen, or it was left before it could be read again. */
+   * for it, or it was left before it could be read again. */
   const fetchedAt = useRef<Record<string, number>>({})
   /** Each chat as hydra last answered it: the next read asks for what changed since. `stamp`: `changes` as that read began. */
   const answered = useRef<Record<string, { chat: ChatResponse; stamp: string }>>({})
@@ -174,7 +174,8 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
     again.current.delete(id)
     const held = answered.current[id], cursor = held?.chat.cursor, stamp = `${changes.current['']} ${changes.current[id]}`
     // Parameters, not request headers, which would cost a preflight on another computer's hydra; one on an older build ignores them.
-    callIfChanged<ChatResponse | ChatDelta>(chatPath(id, cursor ? `?${new URLSearchParams({ ...cursor, ...(held.stamp !== stamp && { rev: '' }) })}` : ''), AbortSignal.timeout(CHAT_LATE_MS)).then(
+    const query = cursor ? `?${new URLSearchParams({ ...cursor, ...(held.stamp !== stamp && { rev: '' }) })}` : ''
+    requestIfChanged<ChatResponse | ChatDelta>(hydra.url(chatPath(id, query)), AbortSignal.timeout(CHAT_LATE_MS)).then(
       got => {
         if (chatReads.current[id] !== read) return
         // Nothing holds what came while a read ahead was out, so one the chat has moved past is dropped.
@@ -184,7 +185,10 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
         const res = wholeChat(held?.chat, got)
         answered.current[id] = { chat: res, stamp }
         // A read ahead began no record of events: what is pending is left over from a read that failed, and is not put back.
-        setChats(all => ({ ...all, [id]: finishLoad({ ...all[id] ?? startLoad(undefined), ...(background && { pending: null }) }, res) }))
+        setChats(all => {
+          const was = all[id] ?? startLoad(undefined)
+          return { ...all, [id]: finishLoad(background ? { ...was, pending: null } : was, res) }
+        })
         heard({ messages: res.messages, sent })
       },
       () => {
@@ -266,7 +270,7 @@ export function useLive(hydra: Hydra, shown: boolean, thread: string | undefined
       }
       source.onmessage = ({ data }) => {
         const event = JSON.parse(data) as PageEvent
-        if ('thread' in event && event.thread !== open.current) delete fetchedAt.current[event.thread]
+        if ('thread' in event) delete fetchedAt.current[event.thread]
         if (event.type === 'board') return loadBoard()
         if (event.type === 'reader') return reader.read()
         // A chat not on screen is read again when it is opened.

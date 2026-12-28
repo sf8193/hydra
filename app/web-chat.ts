@@ -88,9 +88,11 @@ export function sliceChat(full: ChatResponse, query: URLSearchParams): ChatRespo
   // A stretch after the last message may still grow with the next turn, so it is sent again.
   const afterAct = last ? full.activity.findLast(a => !a.running && Date.parse(a.from) < Date.parse(last.at))?.id ?? '' : ''
   const cursor = { after, afterAct, prefix: hashUpTo(upTo(after, afterAct)), rev }
+  if (!asked.prefix) return { ...full, cursor }
   const held = upTo(asked.after ?? '', asked.afterAct ?? '')
   if (asked.prefix !== hashUpTo(held)) return { ...full, cursor }
-  return { ...full, cursor, incremental: true, messages: full.messages.slice(held[0]), activity: full.activity.slice(held[1]) }
+  const [messages, activity] = held
+  return { ...full, cursor, incremental: true, messages: full.messages.slice(messages), activity: full.activity.slice(activity) }
 }
 
 /**

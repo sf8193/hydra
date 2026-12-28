@@ -18,7 +18,7 @@ export function cachedLogRead<T>(path: string, key: string, parse: () => T | nul
   const value = same ? held.value as T : parse()
   if (value === null) return null
   cache.delete(id)
-  cache.set(id, { st: same ? held.st : st, value })
+  cache.set(id, { st, value })
   if (cache.size > MAX_ENTRIES) cache.delete(cache.keys().next().value!)
   return value
 }
