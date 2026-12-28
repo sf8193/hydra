@@ -11,11 +11,11 @@ describe('checkUiScreenshots', () => {
     ).toEqual({ ok: true, skipped: true })
   })
 
-  // Guards: UI edits slipping through with empty, commented, unclosed-comment, code-quoted, escaped, relative, or malformed images.
+  // Guards: UI edits slipping through with empty, commented, unclosed-comment, code-quoted, escaped, relative, spliced, or malformed images.
   test('fails UI changes without a hosted visible screenshot', () => {
     for (const file of ['web/settings.tsx', 'web/style/settings.css', 'web/style/themes/warm.css', 'web/build.ts']) {
       const empty = checkUiScreenshots([file], '')
-      expect(empty.ok).toBe(false)
+      expect([file, empty.ok]).toEqual([file, false])
       if (!empty.ok) expect(empty.uiFiles).toEqual([file])
     }
     const rejected = [
@@ -25,6 +25,9 @@ describe('checkUiScreenshots', () => {
       '```md\n![fenced](https://example.com/shot.png)\n````',
       '~~~md\n![tilde](https://example.com/shot.png)\n~~~',
       '`![inline](https://example.com/shot.png)`',
+      '!<!-- c -->[alt](https://example.com/a.png)',
+      '!`code`[alt](https://example.com/a.png)',
+      '<img src="https://example.com/<!-- c -->a.png">',
       '\\![escaped](https://example.com/shot.png)',
       '\\\\\\![triple-escaped](https://example.com/shot.png)',
       '![local](./shots/home.png)',
@@ -37,7 +40,7 @@ describe('checkUiScreenshots', () => {
       '<img src="https://example.com/shot.png"',
     ]
     for (const body of rejected) {
-      expect(checkUiScreenshots(['web/settings.tsx'], body).ok).toBe(false)
+      expect([body, checkUiScreenshots(['web/settings.tsx'], body).ok]).toEqual([body, false])
     }
   })
 
@@ -47,6 +50,7 @@ describe('checkUiScreenshots', () => {
       '![Settings dark](https://raw.githubusercontent.com/org/repo/pr-assets/slug/settings.png)',
       '![Settings](https://example.com/a.png "dark")',
       '![Settings](https://example.com/a.png \'light\')',
+      '![`Settings` view](https://example.com/a.png)',
       '\\\\![even-escaped](https://example.com/a.png)',
       '<img width="390" alt="Settings" src="https://github.com/user-attachments/assets/abc">',
       '<!--> ![real](https://example.com/r.png) <!-- -->',
@@ -61,7 +65,7 @@ describe('checkUiScreenshots', () => {
       '\\`![real](https://example.com/a.png)\\`',
     ]
     for (const body of accepted) {
-      expect(checkUiScreenshots(['web/settings.tsx'], body)).toEqual({ ok: true })
+      expect([body, checkUiScreenshots(['web/settings.tsx'], body)]).toEqual([body, { ok: true }])
     }
   })
 

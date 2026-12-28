@@ -5,7 +5,7 @@ export type CheckResult =
   | { ok: true; skipped?: boolean }
   | { ok: false; uiFiles: string[]; message: string }
 
-const FENCE_OPEN = /^ {0,3}(`{3,}[^`\n]*|~{3,}[^\n]*)(?:\r?\n|$)/
+const FENCE_OPEN = /^ {0,3}(?:(`{3,})[^`\n]*|(~{3,})[^\n]*)$/
 const MD_IMAGE = /(?<!\\)(?:\\\\)*!\[[^\]]*\]\(\s*https?:\/\/[^)\s]+(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/i
 const HTML_ATTR = String.raw`[^>\s="'/]+(?:=(?:"[^"]*"|'[^']*'|[^\s>"']+))?`
 const HTML_IMG = new RegExp(`<img\\s+(?:${HTML_ATTR}\\s+)*src=(["'])\\s*https?:\\/\\/[^"'\\s]+\\s*\\1(?:\\s+${HTML_ATTR})*\\s*\\/?>`, 'i')
@@ -15,13 +15,20 @@ const isUiFile = (path: string) =>
   || /^web\/style\/.+\.css$/.test(path)
   || /^web\/(?!__tests__\/).+\.tsx$/.test(path)
 
+function readLine(src: string, start: number): { line: string; next: number } {
+  const nl = src.indexOf('\n', start)
+  return nl === -1
+    ? { line: src.slice(start), next: src.length }
+    : { line: src.slice(start, nl), next: nl + 1 }
+}
+
 function findClosingTicks(src: string, start: number, n: number): number {
   let j = start
   while (j < src.length) {
     if (src[j] === '\n') {
       // Inline code spans never cross a blank line, a block-start HTML comment, or a fenced code block.
-      const rest = src.slice(j + 1)
-      if (/^[ \t]*(\r?\n|<!--)/.test(rest) || FENCE_OPEN.test(rest)) return -1
+      const { line } = readLine(src, j + 1)
+      if (/^[ \t]*\r?$|^[ \t]*<!--/.test(line) || FENCE_OPEN.test(line)) return -1
       j++
       continue
     }
@@ -43,24 +50,24 @@ function stripHidden(src: string): string {
   while (i < src.length) {
     const ch = src[i]!
     if ((i === 0 || src[i - 1] === '\n') && (ch === ' ' || ch === '`' || ch === '~')) {
-      const m = src.slice(i).match(FENCE_OPEN)
+      const { line, next } = readLine(src, i)
+      const m = line.match(FENCE_OPEN)
       if (m) {
-        const marker = m[1]![0]!
-        const len = m[1]!.match(new RegExp(`^\\${marker}+`))![0].length
-        const closeRe = new RegExp(`^ {0,3}\\${marker}{${len},}[ \\t]*$`)
-        let j = i + m[0].length
+        const run = m[1] ?? m[2]!
+        const closeRe = new RegExp(`^ {0,3}${run[0]!}{${run.length},}[ \\t]*\\r?$`)
+        let j = next
         while (j < src.length) {
-          const nl = src.indexOf('\n', j)
-          const lineEnd = nl === -1 ? src.length : nl + 1
-          const line = src.slice(j, nl === -1 ? src.length : nl).replace(/\r$/, '')
-          j = lineEnd
-          if (closeRe.test(line)) break
+          const cur = readLine(src, j)
+          j = cur.next
+          if (closeRe.test(cur.line)) break
         }
+        out += '\n'
         i = j
         continue
       }
     }
     if (ch === '<' && src.startsWith('<!--', i)) {
+      out += '\n'
       if (src.startsWith('<!-->', i)) { i += 5; continue }
       if (src.startsWith('<!--->', i)) { i += 6; continue }
       const end = src.indexOf('-->', i + 4)
@@ -74,7 +81,7 @@ function stripHidden(src: string): string {
       let n = 0
       while (src[i + n] === '`') n++
       const close = findClosingTicks(src, i + n, n)
-      if (close !== -1) { i = close + n; continue }
+      if (close !== -1) { out += '\n'; i = close + n; continue }
       out += src.slice(i, i + n)
       i += n
       continue
