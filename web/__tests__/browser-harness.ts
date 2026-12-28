@@ -1,12 +1,10 @@
 // Shared Chrome + fake-server harness for the split web/__tests__/browser-*.test.ts files.
 // Each file calling describeBrowser() spawns its own headless Chrome, profile dir, and fake server on a random port.
 import { afterAll, afterEach, beforeAll, describe, expect } from 'bun:test'
-import { existsSync, mkdtempSync, rmSync } from 'fs'
-import { tmpdir } from 'os'
-import { join } from 'path'
 import { startFake } from '../../scripts/web-fake.js'
+import { findChrome, openBrowserPage } from '../../scripts/web-browser.js'
 
-const chrome = [process.env.CHROME, '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && existsSync(p))
+const chrome = findChrome()
 // CI's runner has Chrome, so there its absence is a failure; a machine without it skips.
 if (!chrome && process.env.CI) throw new Error('no Chrome found: set CHROME')
 
@@ -16,27 +14,20 @@ if (!chrome && process.env.CI) throw new Error('no Chrome found: set CHROME')
  */
 export function describeBrowser(name: string, register: (h: BrowserHarness) => void, { unpaced = false } = {}): void {
   describe.skipIf(!chrome)(name, () => {
-    const profile = mkdtempSync(join(tmpdir(), 'hydra-page-'))
     let fake: Awaited<ReturnType<typeof startFake>>
-    let browser: Bun.Subprocess<'ignore', 'ignore', 'pipe'>
-    let socket: WebSocket
-    let calls = 0
-    const waiting = new Map<number, (result: any) => void>()
+    let page: Awaited<ReturnType<typeof openBrowserPage>>
     const thrown: string[] = []
-    const cdp = (method: string, params: object = {}) => new Promise<any>(done => { waiting.set(++calls, done); socket.send(JSON.stringify({ id: calls, method, params })) })
-    const js = async (expression: string) => (await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }))?.result?.value
+    const cdp = (method: string, params: object = {}): Promise<any> => page.cdp(method, params)
+    const js = (expression: string): Promise<any> => page.js(expression)
     /** Waits for the page to reach a state; the failure names it. */
-    const until = async (expression: string) => {
-      for (let waited = 0; waited < 8000; waited += 50) { if (await js(expression)) return; await Bun.sleep(50) }
-      throw new Error(`never true: ${expression}`)
-    }
+    const until = (expression: string) => page.until(expression)
     /** Waits for a fake-server condition (a request reaching a recorded list); the failure names it. */
     const waitFor = async (ready: () => boolean, what: string, timeoutMs = 8000) => {
       for (let waited = 0; waited < timeoutMs; waited += 20) { if (ready()) return; await Bun.sleep(20) }
       throw new Error(`never true: ${what}`)
     }
     /** Waits out `n` drawn frames: what an event already handled changes (state, layout, a new width) is on the page by then. */
-    const frames = (n = 2) => js(`new Promise(done => { let n = ${n}; const step = () => n-- ? requestAnimationFrame(step) : done(1); step() })`)
+    const frames = (n = 2) => page.frames(n)
     /**
      * One finger from `from` to `to`, by Chrome's own touch input. Sent without waiting on each other, which would cost a frame or more
      * apiece: Chrome keeps their order, and may join the moves into the last one, as it does for a quick finger.
@@ -46,10 +37,11 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       ...[1, 2].map(i => cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from[0] + (to[0] - from[0]) * i / 2, y: from[1] + (to[1] - from[1]) * i / 2 }] })),
       cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }),
     ])
-    /** From the next page load, the page's timeouts and intervals of exactly these lengths (ms) run sooner: `{ 2000: 300 }`. Returns the undo. */
+    /** From the next page load, the page's timeouts and intervals of exactly these lengths (ms) run sooner: `{ 2000: 300 }`. Returns an idempotent undo. */
     const hurry = async (timeouts: Record<number, number>, intervals: Record<number, number> = {}) => {
       const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `for (const [name, waits] of ${JSON.stringify([['setTimeout', timeouts], ['setInterval', intervals]])}) { const real = window[name].bind(window); window[name] = (f, ms, ...rest) => real(f, waits[ms] ?? ms, ...rest) }` })
-      return () => cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+      let undone = false
+      return async () => { if (undone) return; undone = true; await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier }) }
     }
     const log = `document.querySelector('.msgs')`
     const mine = (text: string) => `[...document.querySelectorAll('.m.mine')].filter(e => e.textContent.includes(${JSON.stringify(text)})).length`
@@ -157,21 +149,7 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
 
     beforeAll(async () => {
       fake = await startFake(0)
-      // A mouse on every machine: a CI runner has none, and Chrome would tell the page so (a hover card is then never shown).
-      const mouse = '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'
-      browser = Bun.spawn([chrome!, '--headless=new', mouse, ...(unpaced ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : []), '--remote-debugging-port=0', `--user-data-dir=${profile}`, ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : []), 'about:blank'], { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' })
-      // Chrome prints the port it took.
-      let said = ''
-      for await (const chunk of browser.stderr) { said += new TextDecoder().decode(chunk); if (/DevTools listening on \S+/.test(said)) break }
-      const port = /127\.0\.0\.1:(\d+)/.exec(said)![1]
-      const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as { type: string; webSocketDebuggerUrl: string }[]
-      socket = new WebSocket(pages.find(p => p.type === 'page')!.webSocketDebuggerUrl)
-      await new Promise(done => { socket.onopen = done })
-      socket.onmessage = ({ data }) => {
-        const m = JSON.parse(data as string)
-        if (m.id) waiting.get(m.id)!(m.result)
-        if (m.method === 'Runtime.exceptionThrown') thrown.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text)
-      }
+      page = await openBrowserPage({ chrome: chrome!, unpaced, onException: msg => thrown.push(msg) })
       await cdp('Runtime.enable')
       // Every load starts with no kept board or chats. A kept one is on screen before hydra has answered, so "loaded" would no longer
       // mean the read is done, which these specs wait on (offline.test.ts has the rules of what is kept).
@@ -184,11 +162,8 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       expect(thrown.splice(0)).toEqual([])
     })
     afterAll(async () => {
-      socket?.close()
-      browser?.kill()
-      await browser?.exited
+      await page?.close()
       fake?.stop()
-      rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
     })
 
     register({ get fake() { return fake }, thrown, cdp, js, until, waitFor, settledRect, log, mine, send, click, press, say, make, open, show, type, fresh, hide, asked, panel, term, chat, size, wide, dragTo, reopen, hit, clickIn, focused, arrived, waitTyped, terminal, frames, flick, hurry })

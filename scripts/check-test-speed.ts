@@ -161,16 +161,17 @@ export const ALLOWED_SPAWNS: Readonly<Record<string, number>> = {
   'gateways/__tests__/discord-allowed-mentions.test.ts': 1,
   'gateways/__tests__/web.test.ts': 1,
   'infra/__tests__/guard.test.ts': 1,
-  'web/__tests__/browser-harness.ts': 1,
+  'scripts/web-browser.ts': 1,
   'web/__tests__/hydras.test.ts': 1,
   'web/__tests__/tap.test.ts': 1,
 }
 
 const isTestOrHelper = (p: string) =>
-  /\.tsx?$/.test(p)
-  && !p.endsWith('.d.ts')
-  && !/(^|\/)node_modules\//.test(p)
-  && (/\.test\.tsx?$/.test(p) || /(^|\/)__tests__\//.test(p))
+  p === 'scripts/web-browser.ts'
+  || (/\.tsx?$/.test(p)
+    && !p.endsWith('.d.ts')
+    && !/(^|\/)node_modules\//.test(p)
+    && (/\.test\.tsx?$/.test(p) || /(^|\/)__tests__\//.test(p)))
 
 /** True when `expr` is a constant numeric literal <= `maxMs` (e.g. `0`, `10`, `50`, `1e1`). Variables return false. */
 function isShortConstantMs(expr: string, maxMs: number): boolean {

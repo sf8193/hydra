@@ -3,7 +3,7 @@
 .pin .later{align-items:center}
 .ask[data-s=later]{--_edge:var(--text-muted);background:var(--surface-sunken);color:var(--text-muted);box-shadow:none}
 /* Each choice has a line of its own. The session's pick is the strong one, and says so. */
-.card .acts .btn{display:flex;align-items:center;height:auto;min-height:44px;padding:9px 14px;border-radius:var(--radius);white-space:normal;text-align:left}
+.card .acts .btn{display:flex;align-items:center;justify-content:flex-start;height:auto;min-height:44px;padding:9px 14px;border-radius:var(--radius);white-space:normal;text-align:left}
 .card .pick{margin-left:auto;padding:0 7px;border:1px solid color-mix(in oklab,var(--status-needs-you) 70%,transparent);border-radius:calc(var(--radius)*.85);font-size:calc(var(--text-size)*.76)}
 /* Putting it off stays quiet beside them. */
 .app :is(.ask,.remind) .btn.putoff{background:none;border-color:transparent;color:var(--text-muted)}.app :is(.ask,.remind) .btn.putoff:hover{border-color:transparent;color:var(--text)}

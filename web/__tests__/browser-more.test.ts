@@ -644,9 +644,9 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     // Typing past the cap leaves the box at the cap at once, though the saved text did not change and nothing re-renders.
     expect(await js(`(() => { const i = [...document.querySelectorAll('section')].find(x => x.querySelector('h2')?.textContent.startsWith('Name and icon')).querySelector('input'); i.value += 'xyz'; i.dispatchEvent(new Event('input', { bubbles: true })); return [...i.value].length })()`)).toBe(30)
     await js(`(() => { const i = [...document.querySelectorAll('section')].find(x => x.querySelector('h2')?.textContent.startsWith('Name and icon')).querySelector('input'); i.value = '  Russell '; i.dispatchEvent(new Event('input', { bubbles: true })) })()`)
-    await until(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Save name')?.disabled === false`)
+    await until(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Save')?.disabled === false`)
     await js(`sessionStorage.setItem('hydra.reloaded', 'an-earlier-mark')`)
-    await click('button', 'Save name')
+    await click('button', 'Save')
     await waitFor(() => h.fake.looks.length === 1, 'the name sent')
     expect(h.fake.looks[0]).toEqual({ name: 'Russell' })
     // The reload the person asked for is not held back by the mark this tab last loaded on its own.
