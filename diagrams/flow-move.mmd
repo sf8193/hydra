@@ -1,0 +1,22 @@
+sequenceDiagram
+  participant C as cli/move.ts
+  participant S as source daemon
+  participant H as cli-handler.ts (target)
+  participant I as import-session.ts
+  participant L as session-lifecycle.ts
+  Note over C: hydra move, run in the operator's shell against the target hydra
+  C->>S: read its state files, then list and health
+  Note over C: any refusal stops here, nothing written (--dry-run stops here too)
+  C->>C: copyTranscript into the target's Claude config dir (move-transcript.ts)
+  C->>H: import
+  H->>I: handleImport
+  I->>L: doSpawnSession (resumeFrom, launchCwd, reuseWorktree)
+  I->>I: waitForBridge, then former chat ids and group
+  alt no bridge, a refused group, or any failure after the spawn
+    I->>L: killSession keeping worktrees and files
+    I-->>C: error, the source keeps running
+  else imported
+    I-->>C: name and thread
+    C->>S: kill with keepWorktree
+    Note over C: a failed kill says two copies run, and a re-run finishes it
+  end

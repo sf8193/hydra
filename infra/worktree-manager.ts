@@ -403,7 +403,7 @@ export function sessionScratchpads(claudeSessionId: string, root = `/private/tmp
 // Linked worktrees (a `.git` FILE) directly in dir or one level below. Symlinks are
 // never followed, and every hit must really live inside dir: nothing outside the
 // session's scratchpad can be reached.
-function worktreesIn(dir: string): string[] {
+export function worktreesIn(dir: string): string[] {
   const found: string[] = []
   let base: string
   try { base = realpathSync(dir) + '/' } catch { return found }

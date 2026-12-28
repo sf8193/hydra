@@ -510,8 +510,8 @@ export async function prepareSpawnWorkspace(params: {
     effectiveCwd = launchCwd
     // A conversation brought from another config dir has no trust here: Claude's dialog would hold the resume.
     preApproveClaudeTrust([launchCwd], 'launch dir')
-    // A fork that took over its source's worktree (kill.ts) launched inside it: its resume keeps holding it.
-    if (reuseWorktree && (real(launchCwd) === real(reuseWorktree.path) || real(launchCwd).startsWith(real(reuseWorktree.path) + '/'))) worktree = reuseWorktree
+    // A resume holds the worktree it was handed, wherever its conversation was launched. A fork that took over its source's (kill.ts) launched inside it.
+    if (reuseWorktree && (opts?.resumeFrom || real(launchCwd) === real(reuseWorktree.path) || real(launchCwd).startsWith(real(reuseWorktree.path) + '/'))) worktree = reuseWorktree
   } else if (reuseWorktree) {
     // Recovery adopts the dead session's worktree in place. reviveThread (resolveWorktree) has
     // already resolved availability (reattached the dir, or refused) BEFORE this cascade — so the

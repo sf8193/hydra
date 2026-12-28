@@ -10,6 +10,9 @@ import { nowMs } from '../shared/clock.js'
 import { oneLine } from '../shared/untrusted-text.js'
 import { emit } from './event-bus.js'
 
+/** A row's next step while its session owes the operator an answer. `hydra move` reads it back from the source daemon's list. */
+export const OWES_REPLY_NEXT = 'answer the operator'
+
 export type HomeStatusInputs = {
   connected: boolean
   live: LiveState | null
@@ -227,7 +230,7 @@ export function effectiveTurn(f: TurnFacts): EffectiveTurn {
   const move = f.status && homeStatusMove(f.status)
   if (move) return { holder: 'you', next: move, nextUrl: f.threadUrl, fact: 'status', ...phase, ...wait, ...(f.statusSince !== undefined ? { since: f.statusSince } : {}) }
   const mine = f.declared.holder === 'you'
-  if (f.owesReply && !mine) return { holder: 'me', next: 'answer the operator', fact: 'reply', ...phase, ...wait }
+  if (f.owesReply && !mine) return { holder: 'me', next: OWES_REPLY_NEXT, fact: 'reply', ...phase, ...wait }
   const asked = mine ? undefined : f.asked?.find(a => !f.declared.holder || a.since >= (f.declared.at ?? 0))
   if (asked) return { holder: { external: asked.name }, next: 'answer to my question', nextUrl: asked.url, fact: 'ask', ...phase, ...wait, since: asked.since }
   return { ...(f.declared.holder ? { holder: f.declared.holder } : {}), ...(f.declared.next !== undefined ? { next: f.declared.next } : {}), ...(f.declared.nextUrl ? { nextUrl: f.declared.nextUrl } : {}), ...(f.declared.act ? { act: f.declared.act } : {}), ...phase, ...(until !== undefined ? { waitUntil: until } : {}), ...(f.declared.meanwhile ? { meanwhile: f.declared.meanwhile } : {}), ...(f.declared.wokenAt !== undefined ? { wokenAt: f.declared.wokenAt } : {}), ...(f.declared.holder && f.declared.since !== undefined ? { since: f.declared.since } : {}) }

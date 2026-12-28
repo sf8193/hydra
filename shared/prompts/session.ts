@@ -25,6 +25,12 @@ export const RECOVERY_REVERIFY_GUARD =
 export const buildResumedNotice = (p: { sessionId: string; threadId: string }): string =>
   `[system] This session was restarted with its full conversation context. Your session_id is now ${p.sessionId}; your chat thread chat_id is still ${p.threadId}. ${RECOVERY_REVERIFY_GUARD}`
 
+/** What a session brought from another daemon by `hydra move` is told: the chat ids in its history no longer reach anyone. */
+export const buildMovedNotice = (p: { sessionId: string; threadId: string; fromPlatform?: string; fromThreadId?: string }): string => {
+  const from = [p.fromPlatform, p.fromThreadId && `chat ${p.fromThreadId}`].filter(Boolean).join(' ')
+  return `[system] This session moved${from ? ` from ${from}` : ''} to a new chat thread, with its full conversation context. Your session_id is now ${p.sessionId}. Your chat_id is now ${p.threadId}: use it for every reply and tool call, never an earlier chat_id. No greeting needed. ${RECOVERY_REVERIFY_GUARD}`
+}
+
 /** What an ephemeral session is told, so it can end itself: the daemon kills it when it posts this. */
 export const EPHEMERAL_DONE_NOTICE =
   'When you are finished, post exactly `[done]` on its own line to your thread. This signals the system to clean up your session automatically.'

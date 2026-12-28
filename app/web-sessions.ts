@@ -18,7 +18,7 @@ import { parentSessionOf, registry, threadRegistry, type SessionInfo } from '../
 import { routeThreadId } from '../sessions/thread-route.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardSession, HomeBoard } from '../shared/home-board.js'
-import { effectiveGroups } from '../shared/session-group.js'
+import { effectiveGroups, isGroup } from '../shared/session-group.js'
 import type { HydraConfig } from '../config/types.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { boundTable, sessionGroup, type Bound } from './chat-group.js'
@@ -199,7 +199,7 @@ export function setChatGroup(thread: string, group: string | null, cfg: HydraCon
   const info = registry.get(registry.getByThread(thread) ?? '')
   const parent = info && occupied(occupancy(info)) ? parentSessionOf(info) : undefined
   if (parent && occupied(occupancy(parent))) return { status: 409, error: "a child session follows its parent's group" }
-  if (group !== null && !effectiveGroups(cfg.groups, cfg.slackApps).some(g => g.id === group)) return { status: 400, error: `no group ${group}` }
+  if (group !== null && !isGroup(group, cfg.groups, cfg.slackApps)) return { status: 400, error: `no group ${group}` }
   meta.group = group ?? ''
   threadRegistry.persist()
   return undefined

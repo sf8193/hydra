@@ -27,10 +27,11 @@ export function blockedReason(status: ClaudeLiveStatus | null): string | null {
   return Array.from((status.waitingFor ?? 'waiting').replace(/[\p{C}`]+/gu, ' ').trim()).slice(0, 120).join('') || 'waiting'
 }
 
-export function readClaudeStatus(tmuxName: string, dir: string = join(claudeConfigDir(), 'sessions')): ClaudeLiveStatus | null {
+/** Every live claude running under that tmux name. */
+export function liveClaudeStatuses(tmuxName: string, dir: string = join(claudeConfigDir(), 'sessions')): ClaudeLiveStatus[] {
   const live: ClaudeLiveStatus[] = []
   let names: string[]
-  try { names = readdirSync(dir) } catch { return null }
+  try { names = readdirSync(dir) } catch { return [] }
   for (const name of names) {
     if (!name.endsWith('.json')) continue
     let raw: unknown
@@ -42,6 +43,11 @@ export function readClaudeStatus(tmuxName: string, dir: string = join(claudeConf
     if (typeof d.pid !== 'number' || !Number.isInteger(d.pid) || !pidAlive(d.pid)) continue
     live.push({ sessionId: d.sessionId, status: d.status, statusUpdatedAt: typeof d.statusUpdatedAt === 'number' ? d.statusUpdatedAt : undefined, waitingFor: typeof d.waitingFor === 'string' ? d.waitingFor : undefined, cwd: typeof d.cwd === 'string' ? d.cwd : undefined })
   }
+  return live
+}
+
+export function readClaudeStatus(tmuxName: string, dir?: string): ClaudeLiveStatus | null {
+  const live = liveClaudeStatuses(tmuxName, dir)
   // Two live claudes under one tmux name (split pane, manual claude): can't tell which is ours.
   return live.length === 1 ? live[0] : null
 }

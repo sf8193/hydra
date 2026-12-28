@@ -22,6 +22,9 @@ export function effectiveGroups(groups: readonly GroupDef[] = [], slackApps: App
   ]
 }
 
+/** Whether a chat can be moved to `id`: a declared group, or a Slack app's. */
+export const isGroup = (id: string, groups: readonly GroupDef[] | undefined, slackApps: Apps): boolean => effectiveGroups(groups, slackApps).some(g => g.id === id)
+
 export type RootGroupInput = {
   /** The operator's move: a group id, or '' for none. */
   manualGroup?: string
