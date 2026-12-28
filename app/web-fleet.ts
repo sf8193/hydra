@@ -99,21 +99,26 @@ export function fleetNow(): FleetResponse {
   return { from, to: now, lanes: lanes.map(l => ({ ...l, emoji: emojiOfName(l.name), thread: threadOf(l.sessionId, l.thread) })), prs: [...prs.values()], limits: [...currentUsage(), ...engineLimits()], coming }
 }
 
-/** `from` is the browser's, so it is held to the days kept. */
-export function changesSince(from: number): SinceResponse {
+/** `from` and `to` are the browser's, so they are held to the days kept and to now. */
+export function changesSince(from: number, to?: number): SinceResponse {
   const now = nowMs()
+  const end = to !== undefined && Number.isFinite(to) ? Math.min(to, now) : now
   const start = Math.max(Number.isFinite(from) ? from : now, now - KEEP_DAYS_DEFAULT * DAY_MS)
   // One per session in a chat: its newest time, its newest own words, and what hydra knows happened to it.
   const changed = new Map<string, { name: string; thread: string; at: number; said: string; fact: string }>()
   const note = (name: string, thread: string, at: number, said = '', fact = ''): void => {
-    if (!(at > start)) return
+    if (!(at > start && at <= end)) return
     const key = `${thread} ${name}`, was = changed.get(key)
     changed.set(key, { name, thread, at: Math.max(at, was?.at ?? 0), said: said || was?.said || '', fact: fact || was?.fact || '' })
   }
-  if (start < now) {
-    for (const e of progressSince(start, now)) note(e.session, threadOf(e.session_id, e.thread_id), Date.parse(e.ts), e.move?.to, e.answered ? 'answered' : '')
+  if (start < end) {
+    for (const e of progressSince(start, end)) note(e.session, threadOf(e.session_id, e.thread_id), Date.parse(e.ts), e.move?.to, e.answered ? 'answered' : '')
     // A start, an end and a new "in flight" line alone write nothing to the log.
-    for (const s of registry.values()) note(s.tmuxName, threadOf(s.sessionId, s.threadId), Math.max(s.createdAt, s.progress?.at ?? 0), s.progress?.inFlight || s.progress?.next, s.createdAt > start ? 'started' : '')
+    for (const s of registry.values()) {
+      // Words said outside the stretch (a resume carries older ones) are not of it; a start inside it still is.
+      const p = s.progress && s.progress.at > start && s.progress.at <= end ? s.progress : undefined
+      note(s.tmuxName, threadOf(s.sessionId, s.threadId), Math.max(s.createdAt, p?.at ?? 0), p?.inFlight || p?.next, s.createdAt > start ? 'started' : '')
+    }
     for (const t of threadRegistry.values()) for (const h of t.sessionHistory) if (h.endedAt) note(h.tmuxName, threadOf(h.sessionId, t.threadId), h.endedAt, '', h.endedAs === 'died from crash' ? 'crashed' : endWords(t.sessionHistory, { ...h, endedAt: h.endedAt }))
   }
   // A name with nothing to say of it says nothing changed, so it is left out.

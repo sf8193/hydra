@@ -248,7 +248,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     const setting = await settings(route, req, from)
     if (setting) return setting
     if (route === 'GET /api/fleet') return Response.json(fleetNow())
-    if (route === 'GET /api/since') { const q = new URL(req.url).searchParams; return Response.json(changesSince(Number(q.get('from') || NaN))) }
+    if (route === 'GET /api/since') { const q = new URL(req.url).searchParams; const to = q.get('to'); return Response.json(changesSince(Number(q.get('from') || NaN), to ? Number(to) : undefined)) }
     if (route === 'GET /api/ended') return Response.json(deps.ended(new URL(req.url).searchParams.get('q') ?? ''))
     if (route === 'POST /api/quiet') return quietRoute(req, () => tell({ type: 'board' }))
     if (route === 'GET /api/reader' || route === 'POST /api/reader') return readerRoute(req, () => tell({ type: 'reader' }))

@@ -26,7 +26,7 @@ export type FleetResponse = {
   coming: { name: string; at: number }[]
 }
 
-/** GET /api/since?from= (ms): the sessions that changed or ended since, newest first, in their own words, else what hydra knows happened ("ended", "started"). */
+/** GET /api/since?from=&to= (ms; no `to` is now): the sessions that changed or ended after `from` and up to `to`, newest first, in their own words, else what hydra knows happened ("ended", "started"). */
 export type SinceResponse = { changes: { name: string; thread: string; text: string; at: number }[]; more: number }
 
 const turnOf = (h: HolderSide | undefined): Turn | undefined => h === 'me' ? 'working' : h === 'you' ? 'you' : typeof h === 'object' ? 'others' : undefined
@@ -88,8 +88,8 @@ export function lanesOf(entries: readonly ProgressEntry[], start: number, now: n
 
 /** What a browser remembers: when the app was last on screen, and the stretch away it has not been told was read. */
 export type Away = { seen: number; from?: number; to?: number }
-/** Shorter than this is not having left: a reload, a glance at another tab. */
-export const LEFT_MS = 120_000
+/** Shorter than this is not having left: a reload, a quick break, or waiting for a reply. */
+export const LEFT_MS = 15 * 60_000
 
 /** The app came on screen at `now`. */
 export function arrived(was: Away | null, now: number): Away {
