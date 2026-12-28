@@ -37,10 +37,12 @@ describe('hydra health, Slack lines', () => {
   })
 
   test('Slack\'s count of an app\'s connections is on its line', () => {
-    expect(slackHealthLines({ listener: { ...up, connectionCount: { count: 1, ageMin: 12 } }, apps: {}, ...totals }))
+    expect(slackHealthLines({ listener: { ...up, connectionCount: { count: 1, ageMin: 12, sure: true } }, apps: {}, ...totals }))
       .toEqual(['slack connector: up · catch-up ok 3 min ago · Slack counts 1 connection, 12 min ago · 14 conversations · 0 owed'])
-    expect(slackHealthLines({ apps: { sales: { ...up, name: 'Sales desk', connectionCount: { count: 2, ageMin: 0 } } }, ...totals }).at(-1))
+    expect(slackHealthLines({ apps: { sales: { ...up, name: 'Sales desk', connectionCount: { count: 2, ageMin: 0, sure: true } } }, ...totals }).at(-1))
       .toBe('  Sales desk: up · last event 1 min ago · catch-up ok 3 min ago · Slack counts 2 connections, 0 min ago · scopes ok')
+    expect(slackHealthLines({ apps: { sales: { ...up, name: 'Sales desk', connectionCount: { count: 2, ageMin: 90, sure: false } } }, ...totals }).at(-1))
+      .toBe('  Sales desk: up · last event 1 min ago · catch-up ok 3 min ago · Slack counts 2 connections, 90 min ago (one may be a socket this daemon had just lost) · scopes ok')
   })
 
   test('a lone app that is not `default` is still named', () => {

@@ -4,7 +4,7 @@ import { existsSync, readdirSync, statSync, unlinkSync, readFileSync, writeFileS
 import { join, dirname, basename } from 'path'
 import { homedir } from 'os'
 import { execSync, execFileSync } from 'child_process'
-import { engineOfModel, mainDefaultModel, resolveLaunchModel, TRANSCRIBE_TMUX, byteTmuxName, claudeConfigDir, platformStateDir } from '../shared/constants.js'
+import { engineOfModel, mainDefaultModel, resolveLaunchModel, TRANSCRIBE_TMUX, byteTmuxName, claudeConfigDir, platformStateDir, UNSURE_COUNT } from '../shared/constants.js'
 import { captureSpawnVars, withRaisedFdLimit } from '../shared/spawn-env.js'
 import { tmuxNewSession } from '../infra/tmux-session.js'
 import { callerClaim } from '../shared/caller.js'
@@ -752,7 +752,7 @@ export function pinnedBun(hydraDir: string, io: BunIO = bunIO()): { path: string
   }
 }
 
-type AppHealthView = { name?: string; state: string; downMin: number | null; lastActivityAgeMin: number | null; catchUp: { ok: boolean; ageMin: number; reason?: string } | null; missingScopes?: { option: string; any: string[] }[] | null; tokens?: { ok: boolean; why?: string }; probeError?: string; eventsOff?: boolean; connectionCount?: { count: number; ageMin: number } | null }
+type AppHealthView = { name?: string; state: string; downMin: number | null; lastActivityAgeMin: number | null; catchUp: { ok: boolean; ageMin: number; reason?: string } | null; missingScopes?: { option: string; any: string[] }[] | null; tokens?: { ok: boolean; why?: string }; probeError?: string; eventsOff?: boolean; connectionCount?: { count: number; ageMin: number; sure: boolean } | null }
 type SlackHealthView = { listener?: AppHealthView; apps?: Record<string, AppHealthView>; conversations: number; readAsOperator: number; owed: number; oldestOwedAgeMin: number | null; owedLate?: { conversation: string; to?: string; count: number; oldestAgeMin: number; cause: string }[]; owedLateAfterMin?: number }
 
 /**
@@ -764,7 +764,7 @@ export function slackHealthLines(s: SlackHealthView): string[] {
   const stateOf = (l: AppHealthView | undefined) => !l ? 'off' : l.state === 'up' ? 'up' : `${l.state}${l.downMin !== null ? ` ${l.downMin} min` : ''}`
   // Said beside the catch-up it explains: messages still arrive, only through catch-up.
   const eventsOffOf = (l: AppHealthView | undefined) => l?.eventsOff ? ' · live events probably off: turn Enable Events back on' : ''
-  const countOf = (l: AppHealthView | undefined) => l?.connectionCount ? ` · Slack counts ${l.connectionCount.count} connection${l.connectionCount.count === 1 ? '' : 's'}, ${l.connectionCount.ageMin} min ago` : ''
+  const countOf = (l: AppHealthView | undefined) => l?.connectionCount ? ` · Slack counts ${l.connectionCount.count} connection${l.connectionCount.count === 1 ? '' : 's'}, ${l.connectionCount.ageMin} min ago${l.connectionCount.sure ? '' : ` ${UNSURE_COUNT}`}` : ''
   const asOperator = s.readAsOperator ? ` (${s.readAsOperator} read as the operator)` : ''
   const owed = s.owed ? `${s.owed} owed, oldest ${s.oldestOwedAgeMin} min` : '0 owed'
   const conversations = `${s.conversations} conversation${s.conversations === 1 ? '' : 's'}${asOperator} · ${owed}`

@@ -77,6 +77,27 @@ test('a client stopped while its socket is still opening ends with none', async 
   expect(s.socks).toEqual([])
 })
 
+test('a client stopped just after its URL came, before its socket is made, ends with none', async () => {
+  const { s, client } = fakeSlack()
+  const c = client('old')
+  c.on('authenticated', () => queueMicrotask(() => { void c.disconnect() }))
+  void c.start().catch(() => {})
+  await until(() => s.opened.length === 1)
+  await until(() => s.socks.length === 0)
+})
+
+test('Slack closing a connection is told before the connection closes', async () => {
+  const { s, client } = fakeSlack()
+  const c = client('old')
+  const order: string[] = []
+  onConnectionNotices(c, { counted() {}, closing: () => order.push('closing') })
+  c.on('close', () => order.push('close'))
+  await c.start()
+  s.socks[0].send(JSON.stringify({ type: 'disconnect', reason: 'refresh_requested' }))
+  await until(() => order.includes('close'))
+  expect(order).toEqual(['closing', 'close'])
+})
+
 test('a client that was not stopped still reconnects by itself', async () => {
   const { s, client } = fakeSlack()
   await client('old').start()
@@ -96,4 +117,6 @@ test('only a hello carries the count, and only a disconnect frame says Slack is 
   expect(closing).toBe(1)
   feed(Buffer.from(JSON.stringify({ type: 'hello', num_connections: 3 })), false)
   expect(counts).toEqual([3])
+  feed(Buffer.from('{"type":"disconnect"'), false) // cut short: ignored, as the SDK ignores it
+  expect(closing).toBe(1)
 })

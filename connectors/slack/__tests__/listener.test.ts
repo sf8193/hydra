@@ -19,6 +19,7 @@ import { createResumeDetector, type LastSleep } from '../../../shared/resume.js'
 import { slackHealthLines } from '../../../cli/helpers.js'
 import { route } from '../../../routing/route.js'
 import { LANDED } from './outcomes.js'
+import { UNSURE_COUNT } from '../../../shared/constants.js'
 
 const BOT = 'UBOT'
 const CH = 'C0FOOD'
@@ -615,7 +616,7 @@ describe('catch-up', () => {
     await t.listener.start()
     t.tick(HOUR)
     reconnected(t, 2)
-    expect(t.listener.health().connectionCount).toEqual({ count: 2, ageMin: 0 })
+    expect(t.listener.health().connectionCount).toEqual({ count: 2, ageMin: 0, sure: true })
     reconnected(t, 3)
     expect(t.alerts).toEqual([`⚠️ **Slack counts 2 connections to ${load(TOML).slackApps.default.displayName}, and this daemon has one.** Slack splits events between them, so some messages arrive up to 10 minutes late. Find the other hydra daemon or bot that uses this app's socket token, on this machine or another, and stop it.`])
     expect(t.logs.join('')).toContain(`Slack counts 3 connection(s) to ${load(TOML).slackApps.default.displayName} at ${new Date(t.now()).toISOString()}\n`)
@@ -631,7 +632,8 @@ describe('catch-up', () => {
     for (let n = 0; n < 3; n++) { t.tick(2 * HOUR); reconnected(t, 2, 'dropped') }
     reconnected(t, 2) // Slack closes the next one, minutes after a drop: the dropped one may still be counted
     expect(t.alerts).toHaveLength(0)
-    expect(t.logs.filter(l => l.includes('one may be a socket this daemon has just lost'))).toHaveLength(4)
+    expect(t.logs.filter(l => l.includes(UNSURE_COUNT))).toHaveLength(4)
+    expect(t.listener.health().connectionCount).toEqual({ count: 2, ageMin: 0, sure: false })
     t.tick(HOUR)
     reconnected(t, 2)
     expect(extra(t)).toHaveLength(1)

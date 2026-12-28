@@ -21,7 +21,7 @@ import { timed } from '../../shared/loop-watch.js'
 import { awakeSince, suspendedSince, describeCause, type ResumeDetector } from '../../shared/resume.js'
 import { buildSocketApp, explainSlackError, messageBody, onConnectionNotices, parseAuth, setReaction, unfurlFields, type ConnectionNotices } from '../../shared/slack-client.js'
 import { nowMs } from '../../shared/clock.js'
-import { SLACK_HEALTH_URL } from '../../shared/constants.js'
+import { SLACK_HEALTH_URL, UNSURE_COUNT } from '../../shared/constants.js'
 
 /**
  * The Slack connector for one app: one Socket Mode connection that feeds `message` events to the watcher, and the catch-up pass
@@ -172,8 +172,8 @@ export type ListenerHealth = {
   lastOkCatchUpAgeMin: number | null
   /** Slack has probably switched this app's events off: said once, until a live event arrives. */
   eventsOff: boolean
-  /** How many connections Slack last counted to this app, told as this daemon connected. Null until it has. */
-  connectionCount: { count: number; ageMin: number } | null
+  /** How many connections Slack last counted to this app, told as this daemon connected; not `sure` when one may be this daemon's last. Null until it has. */
+  connectionCount: { count: number; ageMin: number; sure: boolean } | null
   /** The scopes this app's bot token lacks for what hydra.toml has it do, by option; empty when it has them all. Null when Slack did not say what the token holds (or it has not connected yet). */
   missingScopes: { option: string; any: string[] }[] | null
 }
@@ -279,7 +279,7 @@ export class SlackListener {
   private missingScopes: { option: string; any: string[] }[] | null = null
   private lastMissedLiveAlertAt = 0
   /** Slack's count of this app's connections, and which sockets were this daemon's. */
-  private counted: ConnectionCount
+  private readonly counted: ConnectionCount
   /** When the socket last delivered an event (a message, a reaction, a rename or a membership change). */
   private lastLiveAt = 0
   /** Passes since the last live event that found messages the socket never delivered while it held: the evidence that Slack switched this app's events off. */
@@ -470,7 +470,6 @@ export class SlackListener {
     if (this.started) return true
     this.started = true
     this.startedAt = this.now()
-    this.counted = new ConnectionCount(this.now)
     this.sup = new SocketSupervisor({
       name: `slack connector${this.appSuffix()}`,
       start: () => this.connect(),
@@ -808,7 +807,7 @@ export class SlackListener {
   private heardCount(app: SlackAppLike, count: number): void {
     const name = appName(this.declaredApps(), this.id)
     const r = this.counted.read(app, count)
-    this.d.log(`daemon: slack connector: Slack counts ${count} connection(s) to ${name} at ${new Date(r.at).toISOString()}${r.sure ? '' : ' (one may be a socket this daemon has just lost)'}\n`)
+    this.d.log(`daemon: slack connector: Slack counts ${count} connection(s) to ${name} at ${new Date(r.at).toISOString()}${r.sure ? '' : ` ${UNSURE_COUNT}`}\n`)
     const key = extraConnectionKey(this.id)
     if (count <= 1 && this.told.get(key)) this.told.set(key, null)
     if (count <= 1 || !r.sure || this.told.get(key)) return
@@ -884,7 +883,7 @@ export class SlackListener {
       catchUp: this.lastCatchUp ? { ageMin: min(now - this.lastCatchUp.at), ok: this.lastCatchUp.result.complete, accepted: this.lastCatchUp.result.accepted, ...(this.lastCatchUp.result.reason && { reason: this.lastCatchUp.result.reason }) } : null,
       lastOkCatchUpAgeMin: this.lastOkCatchUpAt === null ? null : min(now - this.lastOkCatchUpAt),
       eventsOff: this.alerted.eventsOff,
-      connectionCount: this.counted.latest && { count: this.counted.latest.count, ageMin: min(now - this.counted.latest.at) },
+      connectionCount: this.counted.latest && { count: this.counted.latest.count, ageMin: min(now - this.counted.latest.at), sure: this.counted.latest.sure },
       missingScopes: this.missingScopes,
     }
   }
