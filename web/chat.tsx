@@ -27,6 +27,8 @@ const TAPPABLE = 'a, button, summary, img, video, input, label'
 export const AT_END_PX = 40
 /** How near the top of what is drawn a reader gets before more is drawn. */
 const NEAR_TOP_PX = 120
+/** How long the log must not scroll, with no finger on it, before more is drawn. */
+const SCROLL_SETTLE_MS = 150
 /** How lately a message must have been sent to fade in: one read after a time away, or after the connection dropped, is older. */
 const FRESH_MS = 10_000
 
@@ -188,9 +190,12 @@ export function ChatView({ reader, other, live, interrupt, refs = NO_REFS, cover
   last.current = new Set(shown.map(i => i.id))
   /** Where the log was when earlier entries were asked for: what is added above must not move what is read. */
   const expandFrom = useRef<{ height: number; top: number }>(undefined)
+  const touching = useRef(false)
+  const settle = useRef<ReturnType<typeof setTimeout>>(undefined)
   const showEarlier = () => {
-    // A last scroll can come after the log is gone.
-    if (!log.current) return
+    clearTimeout(settle.current)
+    // A last scroll can come after the log is gone. One asked for and not yet drawn is enough.
+    if (!log.current || expandFrom.current) return
     expandFrom.current = { height: log.current.scrollHeight, top: log.current.scrollTop }
     // From what is drawn, which the unread line may have taken past the limit.
     setLimit(shown.length + WINDOW_STEP)
@@ -203,6 +208,34 @@ export function ChatView({ reader, other, live, interrupt, refs = NO_REFS, cover
     expandFrom.current = undefined
     here(el)
   }, [limit])
+  const nearTop = () => {
+    const el = log.current
+    // Below 0 is iOS stretching past the top, still on the move.
+    return !!el && hidden > 0 && !atEnd.current && !touching.current && el.scrollTop >= 0 && el.scrollTop < NEAR_TOP_PX
+  }
+  /** The newest draw's: a timer and a finger's listener outlive the draw they were made in. */
+  const earlier = useRef({ nearTop, showEarlier })
+  earlier.current = { nearTop, showEarlier }
+  // Only once still: iOS momentum overrides the place kept, so the log stays near the top and draws batch after batch, blank meanwhile.
+  const armEarlier = () => {
+    clearTimeout(settle.current)
+    if (earlier.current.nearTop()) settle.current = setTimeout(() => { if (earlier.current.nearTop()) earlier.current.showEarlier() }, SCROLL_SETTLE_MS)
+  }
+  useEffect(() => () => clearTimeout(settle.current), [])
+  // Heard on what was touched: what is taken off the page under a finger tells the log nothing of the lift.
+  const touched = (e: TouchEvent) => {
+    touching.current = true
+    const off = new AbortController()
+    const lifted = (end: Event) => {
+      // Another finger still on the same node: wait for its lift, which is heard here too.
+      if ((end as TouchEvent).targetTouches.length) return
+      off.abort()
+      touching.current = false
+      // A finger lifted with no momentum sends no more scrolls.
+      armEarlier()
+    }
+    for (const type of ['touchend', 'touchcancel']) e.target!.addEventListener(type, lifted, { signal: off.signal })
+  }
   const seen = useRef(new Set<string>())
   const opened = useRef(new Set<string>())
   // Any change can move the end (an edit can grow the last message); only a new entry is news to someone reading further up.
@@ -296,6 +329,7 @@ export function ChatView({ reader, other, live, interrupt, refs = NO_REFS, cover
 
   return <div class={`chat${dropped.over ? ' dropping' : ''}`} {...dropped.on}>
     <div class="msgs" ref={log} role="log" aria-label={`Messages with ${name}`} aria-busy={!chat?.loaded} tabIndex={0} {...putAway}
+      onTouchStart={e => { touched(e); putAway.onTouchStart(e) }}
       // A picture's width is known only once it loads, and what stood beside it can then move below.
       onLoadCapture={follow}
       // A fold that opens smoothly has its height only now.
@@ -305,7 +339,7 @@ export function ChatView({ reader, other, live, interrupt, refs = NO_REFS, cover
         // A last scroll can come after the log is gone, which `follow` leaves alone.
         if (sizeOf(el) !== size.current && atEnd.current) follow()
         else here(el)
-        if (hidden && !atEnd.current && el.scrollTop < NEAR_TOP_PX) showEarlier()
+        armEarlier()
       }}>
       {failed && <p role="alert" class="failed">Couldn't load this chat. <button class="btn" onClick={reload}>Try again</button></p>}
       {hidden > 0 && <button class="btn earlier" onClick={() => { showEarlier(); focus() }}>Show earlier ({hidden} more)</button>}

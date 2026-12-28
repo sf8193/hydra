@@ -133,6 +133,52 @@ describeBrowser('the page in a browser: what it shows and keeps before hydra ans
     expect([await js(earlier), await js(`document.querySelector('.msgs').scrollTop > 120`)]).toEqual([undefined, true])
   }, 30_000)
 
+  // Guards: iOS momentum or a finger at the top drawing batch after batch (a blank screen, and the reader hundreds of messages back).
+  test('draws one earlier batch, only once the scroll is still and the finger up', async () => {
+    for (let i = 1; i <= 170; i++) await make(`reply?thread=web-maple&text=Early+${i}.`)
+    const count = `document.querySelectorAll('.msgs > .m').length`
+    // Far longer than the page's own, so a slow machine's gap between two scrolls is not taken for stillness.
+    const SETTLE_MS = 150, SLOW_MS = 500
+    const undo = await hurry({ [SETTLE_MS]: SLOW_MS })
+    try {
+      await cdp('Page.navigate', { url: 'about:blank' })
+      await fresh('#/s/web-maple')
+      await until(`${count} === 50`)
+      await frames(3)
+      const pause = () => js(`new Promise(done => setTimeout(done, ${SLOW_MS + 200}))`)
+      /** A scroll near the top every 30ms, for longer than the settle. */
+      const momentum = () => js(`new Promise(done => { let n = 30; const step = () => { document.querySelector('.msgs').scrollTop = 10 + n % 2; n-- ? setTimeout(step, 30) : done(1) }; step() })`)
+      await momentum()
+      expect(await js(count)).toBe(50)
+      await until(`${count} === 100`)
+      await pause()
+      expect(await js(count)).toBe(100)
+      // On something that leaves the page under the finger, as a row replaced by a newer read does. Sticky, so it is on screen wherever the log is.
+      const [x, y] = await js(`(() => { const d = Object.assign(document.createElement('div'), { id: 'gone' }); d.style.cssText = 'position:sticky;top:0;flex:none;height:40px;z-index:99'
+        document.querySelector('.msgs').prepend(d); document.querySelector('.msgs').scrollTop = 10; const r = d.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()`)
+      expect(await js(`document.elementFromPoint(${x}, ${y}).id`)).toBe('gone')
+      await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+      await js(`(window.gone = document.getElementById('gone')).remove()`)
+      await momentum()
+      await pause()
+      expect(await js(count)).toBe(100)
+      // One of two fingers on it lifted, the other still down: made here, as Chrome's input lifts them all at once.
+      await js(`gone.dispatchEvent(new TouchEvent('touchend', { targetTouches: [new Touch({ identifier: 9, target: gone })] }))`)
+      await momentum()
+      await pause()
+      expect(await js(count)).toBe(100)
+      // Lifted with no momentum: no scroll follows.
+      // A still finger also clicks what is under it once the row is gone, which can be the button: that is not what draws here.
+      await js(`addEventListener('click', e => e.stopPropagation(), { capture: true, once: true })`)
+      await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await until(`${count} === 150`)
+      // Stretched past the top, which Chrome cannot be scrolled to.
+      await js(`(el => { el.scrollTop = 300; Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => -20, set: () => {} }); el.dispatchEvent(new Event('scroll')) })(document.querySelector('.msgs'))`)
+      await pause()
+      expect(await js(count)).toBe(150)
+    } finally { await undo() }
+  }, 30_000)
+
   // Guards: an unread line placed late drawing more above a reader who is already up the chat.
   test('a late unread line adds nothing above a reader up the chat', async () => {
     const says = async (from: number, to: number) => { for (let i = from; i <= to; i++) await make(`reply?thread=web-sparrow&text=Late+${i}.`) }
