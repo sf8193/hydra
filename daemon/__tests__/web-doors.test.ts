@@ -48,6 +48,17 @@ test('the remote door passes only this machine\'s name with the operator\'s logi
   expect(await ask('remote', '/api/sessions', { ...theirs, origin: `https://${NAME}` }, true)).toBe(200)
 })
 
+// Guards: a name for this machine being refused, or a hostile page's own name, pointed at 127.0.0.1, passing as one.
+test('this machine\'s own door answers localhost and any name under it, and no other', async () => {
+  const { all, ask } = serve()
+  for (const host of ['localhost', 'hydra.localhost:7433', 'Hydra.Localhost', '127.0.0.1']) expect(await all('local', { host })).toEqual([200, 200, 200, 200])
+  for (const host of ['localhost.evil.example', 'evillocalhost', 'hydra.localhost.evil.example']) expect(await all('local', { host })).toEqual([403, 403, 403, 403])
+  // One name's page is no other's: each writes only to its own.
+  expect(await ask('local', '/api/sessions', { host: 'hydra.localhost', origin: 'http://hydra.localhost' }, true)).toBe(200)
+  expect(await ask('local', '/api/sessions', { host: 'hydra.localhost', origin: 'http://other.localhost' }, true)).toBe(403)
+  expect(await all('remote', { ...theirs, host: 'hydra.localhost' })).toEqual([403, 403, 403, 403])
+})
+
 // Guards: another of the operator's own devices, or a request naming no one address, getting in.
 test('the remote door passes a listed device only: one address, on the list', async () => {
   const { all } = serve()

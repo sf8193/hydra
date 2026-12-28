@@ -74,6 +74,8 @@ The two run side by side. The web one keeps its state in `~/.hydra-web`, its tmu
 - Keep the separate `CLAUDE_CONFIG_DIR` above. Hydra links its chat plugin to the checkout that runs it, so two checkouts sharing one folder would take it from each other.
 - `install web` points the `hydra` command at this checkout. To point it back, run `bun cli/hydra.ts install discord` (or `slack`) in the other one.
 
+Prefer a name of its own? <http://hydra.localhost:7433> opens the same page in Chrome: any name ending in `.localhost` means this computer. The page keeps drafts and alerts apart for each address, so stay with one. Safari may not find such a name.
+
 Port taken? Add `HYDRA_WEB_PORT=7500` (and `HYDRA_WEB_REMOTE_PORT=7501` for the phone) to `~/.hydra-web/.env`.
 
 ## Open it on a phone
