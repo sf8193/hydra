@@ -1,7 +1,6 @@
 // What the page's Fleet tab and "Since you left" read: the progress log, the sessions, the watched PRs, usage and the clock's jobs.
 // Main keeps no progress, so it is in neither.
 
-import { endWords } from './web-chat.js'
 import { readFileSync } from 'fs'
 import { declaredSpecialist } from '../config/types.js'
 import { listRecentMergedPrs } from '../connectors/github/merged-prs.js'
@@ -23,7 +22,6 @@ import { nextSlot } from '../shared/cron-local.js'
 import { jobsToml, parseJobs, type Job } from '../shared/jobs.js'
 import { DAY_MS, dayOf, KEEP_DAYS_DEFAULT } from '../shared/day-files.js'
 import { needsOf, turnsUnder } from '../shared/home-board.js'
-import { isCompletePhase } from '../shared/phases.js'
 import { parseProgressEntry, progressDayFile, type ProgressEntry } from '../shared/progress-log.js'
 import { jobsFromSchedules } from '../shared/schedules.js'
 import { oneLine } from '../shared/untrusted-text.js'
@@ -37,6 +35,7 @@ import { currentUsage } from './usage-alerts.js'
 /** How far back a turn still held today is looked for. */
 const CARRY_DAYS = 7
 const BULLETS = 12
+const MAX_TEXT = 160
 const COMING = 5
 
 /** The log's lines of the UTC days from `since` to now. A day with no file had no change. */
@@ -117,7 +116,7 @@ export function fleetNow(): FleetResponse {
   return { from, to: now, lanes: lanes.map(l => ({ ...l, emoji: emojiOfName(l.name), thread: threadOf(l.sessionId, l.thread) })), prs: [...prs.values()], limits: [...currentUsage(), ...engineLimits()], coming }
 }
 
-const RANK = { outcome: 1, pr: 2, ended: 3, needsYou: 4 } as const
+const RANK = { outcome: 1, pr: 2, crashed: 3, needsYou: 4 } as const
 
 /** `from` and `to` are the browser's, so they are held to the days kept and to now. */
 export function changesSince(from: number, to: number | undefined, seen: Readonly<Record<string, Mark>>): SinceResponse {
@@ -126,41 +125,39 @@ export function changesSince(from: number, to: number | undefined, seen: Readonl
   const start = Math.max(Number.isFinite(from) ? from : now, now - KEEP_DAYS_DEFAULT * DAY_MS)
   // One per root session in a chat (or canonical merged PR URL): highest-priority unread outcome in (start, end].
   const changed = new Map<string, { rank: number; change: SinceChange }>()
+  const keyOf = (thread: string, name: string): string => `${thread} ${name}`
   const note = (name: string, thread: string, at: number, rank: number, text: string): void => {
     if (!(at > start && at <= end) || !text || at <= readAt(seen[thread])) return
-    const key = `${thread} ${name}`, was = changed.get(key)
+    const key = keyOf(thread, name), was = changed.get(key)
     if (!was || rank > was.rank || (rank === was.rank && at >= was.change.at)) changed.set(key, { rank, change: { kind: 'session', name, thread, at, text } })
   }
   if (start < end) {
-    for (const e of progressSince(start, end)) {
-      if (!e.turn || !isRootSession(e.session_id, e.thread_id)) continue
-      const thread = threadOf(e.session_id, e.thread_id), at = Date.parse(e.ts)
-      if (e.answered) note(e.session, thread, at, RANK.outcome, 'answered')
-      else if (isCompletePhase(e.phase?.to)) note(e.session, thread, at, RANK.outcome, 'finished')
-    }
     const ended = new Set([...threadRegistry.values()].flatMap(t => t.sessionHistory.filter(h => h.endedAt != null).map(h => h.sessionId)))
     const live = [...registry.values()].filter(s => !ended.has(s.sessionId) && occupied(occupancy(s)))
     const lenders = lendersOf(live, [], now), names = liveNamesOf(live), cards = readCards(now)
     for (const s of live) {
       if (!isRootSession(s.sessionId, s.threadId)) continue
-      const thread = routeThreadId(s) ?? s.threadId, p = standingProgress(s)
+      const thread = routeThreadId(s) ?? s.threadId, p = standingProgress(s), need = RANK.needsYou, answered = answeredAt(s)
       for (const n of needsOf({ sessionId: s.sessionId, name: s.tmuxName, url: '', openLines: openLines(s), ...(p ? { progress: p } : {}), decisions: toBoardDecisions(cardsOf(cards, s), s.tmuxName), turns: turnsUnder(s.sessionId, lenders), names })) {
-        if (n.text) note(s.tmuxName, thread, n.since, RANK.needsYou, `Needs you: ${n.text}`)
+        const text = oneLine(n.text, MAX_TEXT)
+        if (text) note(s.tmuxName, thread, n.since, need, `Needs you: ${text}`)
       }
-      if (s.lastReplyAt && s.lastReplyAt > answeredAt(s)) note(s.tmuxName, thread, s.lastReplyAt, RANK.outcome, s.lastReplyGist ?? 'replied')
+      if (s.attentionAt && s.attentionAt > answered && changed.get(keyOf(thread, s.tmuxName))?.rank !== need)
+        note(s.tmuxName, thread, s.attentionAt, need, 'Needs you')
+      if (s.lastReplyAt && s.lastReplyAt > answered) note(s.tmuxName, thread, s.lastReplyAt, RANK.outcome, oneLine(s.lastReplyGist, MAX_TEXT))
     }
-    for (const t of threadRegistry.values()) for (const h of t.sessionHistory) {
-      if (!h.endedAt || !isRootSession(h.sessionId, t.threadId)) continue
-      note(h.tmuxName, threadOf(h.sessionId, t.threadId), h.endedAt, RANK.ended, h.endedAs === 'died from crash' ? 'crashed' : endWords(t.sessionHistory, { ...h, endedAt: h.endedAt }))
+    for (const { thread: t, last: h } of threadRegistry.unseenCrashes()) {
+      if (!isRootSession(h.sessionId, t.threadId)) continue
+      const desc = oneLine(t.description, MAX_TEXT)
+      note(h.tmuxName, threadOf(h.sessionId, t.threadId), h.endedAt!, RANK.crashed, desc ? `crashed: ${desc}` : 'crashed')
     }
     for (const m of listRecentMergedPrs(start, end, now)) {
       if (m.threadIds.length > 0 && m.threadIds.every(tid => m.at <= readAt(seen[resolveThread(tid)]))) continue
-      const title = oneLine(m.title, 160)
+      const title = oneLine(m.title, MAX_TEXT)
       changed.set(`pr ${m.prUrl}`, { rank: RANK.pr, change: { kind: 'pr', name: `#${m.prNumber}`, url: m.prUrl, at: m.at, text: title ? `merged: ${title}` : 'merged' } })
     }
   }
-  const all: SinceChange[] = [...changed.values()]
-    .sort((a, b) => b.rank - a.rank || b.change.at - a.change.at)
-    .map(({ change }) => ({ ...change, text: oneLine(change.text, 160) }))
-  return { changes: all.slice(0, BULLETS), more: Math.max(0, all.length - BULLETS) }
+  const sorted = [...changed.values()].sort((a, b) => b.rank - a.rank || b.change.at - a.change.at)
+  const changes: SinceChange[] = sorted.slice(0, BULLETS).map(({ change }) => ({ ...change, text: oneLine(change.text, MAX_TEXT) }))
+  return { changes, more: Math.max(0, sorted.length - BULLETS) }
 }
