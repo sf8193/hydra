@@ -3,6 +3,7 @@
 
 import { endWords } from './web-chat.js'
 import { readFileSync } from 'fs'
+import { declaredSpecialist } from '../config/types.js'
 import { listRecentMergedPrs } from '../connectors/github/merged-prs.js'
 import { listWatches, watchedBy, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
@@ -55,6 +56,15 @@ function progressSince(since: number, now: number): ProgressEntry[] {
 const threadOf = (sessionId: string, logged: string): string => {
   const live = registry.get(sessionId)
   return (live && routeThreadId(live)) ?? logged
+}
+
+const resolveThread = (target: string): string => {
+  if (target === 'main') return DEFAULT_SESSION_CHANNEL
+  const specId = declaredSpecialist(currentHydraConfig(), target)?.id ?? target
+  const spec = getSpecialist(specId)
+  if (spec?.threadId) return spec.threadId
+  const liveId = registry.getByThread(target)
+  return liveId ? threadOf(liveId, target) : target
 }
 
 /** When the session stopped, as hydra's history has it; undefined while it runs. */
@@ -115,19 +125,11 @@ export function changesSince(from: number, to: number | undefined, seen: Readonl
   const end = to !== undefined && Number.isFinite(to) ? Math.min(to, now) : now
   const start = Math.max(Number.isFinite(from) ? from : now, now - KEEP_DAYS_DEFAULT * DAY_MS)
   // One per root session in a chat (or canonical merged PR URL): highest-priority unread outcome in (start, end].
-  const changed = new Map<string, SinceChange & { rank: number }>()
+  const changed = new Map<string, { rank: number; change: SinceChange }>()
   const note = (name: string, thread: string, at: number, rank: number, text: string): void => {
     if (!(at > start && at <= end) || !text || at <= readAt(seen[thread])) return
     const key = `${thread} ${name}`, was = changed.get(key)
-    if (!was || rank > was.rank || (rank === was.rank && at >= was.at)) changed.set(key, { kind: 'session', name, thread, at, rank, text })
-  }
-  const resolveThread = (target: string): string => {
-    if (target === 'main') return DEFAULT_SESSION_CHANNEL
-    const spec = getSpecialist(target)
-    if (spec?.threadId) return spec.threadId
-    const liveId = registry.getByThread(target)
-    const live = liveId ? registry.get(liveId) : undefined
-    return (live && routeThreadId(live)) ?? target
+    if (!was || rank > was.rank || (rank === was.rank && at >= was.change.at)) changed.set(key, { rank, change: { kind: 'session', name, thread, at, text } })
   }
   if (start < end) {
     for (const e of progressSince(start, end)) {
@@ -153,13 +155,12 @@ export function changesSince(from: number, to: number | undefined, seen: Readonl
     }
     for (const m of listRecentMergedPrs(start, end, now)) {
       if (m.threadIds.length > 0 && m.threadIds.every(tid => m.at <= readAt(seen[resolveThread(tid)]))) continue
-      changed.set(`pr ${m.prUrl}`, { kind: 'pr', name: `#${m.prNumber}`, url: m.prUrl, at: m.at, rank: RANK.pr, text: m.title ? `merged: ${m.title}` : 'merged' })
+      const title = oneLine(m.title, 160)
+      changed.set(`pr ${m.prUrl}`, { rank: RANK.pr, change: { kind: 'pr', name: `#${m.prNumber}`, url: m.prUrl, at: m.at, text: title ? `merged: ${title}` : 'merged' } })
     }
   }
   const all: SinceChange[] = [...changed.values()]
-    .sort((a, b) => b.rank - a.rank || b.at - a.at)
-    .map(c => c.kind === 'pr'
-      ? { kind: 'pr', name: c.name, url: c.url, at: c.at, text: oneLine(c.text, 160) }
-      : { kind: 'session', name: c.name, thread: c.thread, at: c.at, text: oneLine(c.text, 160) })
+    .sort((a, b) => b.rank - a.rank || b.change.at - a.change.at)
+    .map(({ change }) => ({ ...change, text: oneLine(change.text, 160) }))
   return { changes: all.slice(0, BULLETS), more: Math.max(0, all.length - BULLETS) }
 }

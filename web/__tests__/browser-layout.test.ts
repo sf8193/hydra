@@ -149,8 +149,8 @@ describeBrowser('layout geometry invariants across all screens', (h) => {
           const hr = h2.getBoundingClientRect(), br = btn.getBoundingClientRect()
           if (Math.abs((hr.top + hr.height / 2) - (br.top + br.height / 2)) > 6) out.push('away-head misaligned')
           if (hr.right > br.left + 1) out.push('away-head overlap')
-          if (${vp.mobile} && br.height < 44) out.push('Got it < 44px')
           if (${vp.mobile}) {
+            if (br.height < 44) out.push('Got it < 44px')
             for (const el of document.querySelectorAll('.away li button, .away li a')) {
               const r = el.getBoundingClientRect()
               if (r.height < 44 || r.width < 44) out.push('away item < 44px: ' + el.textContent)

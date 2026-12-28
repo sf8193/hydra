@@ -6,8 +6,11 @@ import { atomicWriteFileSync } from '../../infra/util.js'
 import { nowMs } from '../../shared/clock.js'
 import { DAY_MS, KEEP_DAYS_DEFAULT } from '../../shared/day-files.js'
 import { canonicalPr } from '../../shared/pr-url.js'
+import { oneLine } from '../../shared/untrusted-text.js'
 
+/** `threadIds` holds delivery targets (`'main'`, specialist name) or concrete chat thread IDs. */
 export type MergedPrOutcome = { prNumber: number; title?: string; prUrl: string; threadIds: string[]; at: number }
+/** `threadId` is a delivery target (`'main'`, specialist name) or concrete chat thread ID. */
 export type MergedPrInput = { prUrl: string; title?: string; threadId?: string; at: number }
 
 const MERGED_MAX = 50
@@ -16,8 +19,9 @@ const PERSIST_FILE = join(STATE_DIR, 'merged-prs.json')
 const recentMerged: MergedPrOutcome[] = []
 let loaded = false
 
-function ensureLoaded(): void {
+function ensureLoaded(): boolean {
   if (!loaded) loadMergedPrs()
+  return loaded
 }
 
 function prune(now: number): void {
@@ -39,25 +43,28 @@ function persist(): void {
   }
 }
 
-/** Loads persisted merged PRs from disk (ignores ENOENT and malformed entries). */
+/** Loads persisted merged PRs from disk (ignores ENOENT and malformed entries; leaves `loaded` false on transient read errors). */
 function loadMergedPrs(): void {
-  loaded = true
   recentMerged.length = 0
+  const now = nowMs()
+  const cutoff = now - MERGED_KEEP_MS
   try {
-    const raw = JSON.parse(readFileSync(PERSIST_FILE, 'utf8'))
+    const text = readFileSync(PERSIST_FILE, 'utf8')
+    loaded = true
+    const raw = JSON.parse(text)
     if (!Array.isArray(raw)) return
     for (const item of raw) {
-      if (!item || typeof item.prUrl !== 'string' || !Number.isFinite(item.at)) continue
+      if (!item || typeof item.prUrl !== 'string' || !Number.isFinite(item.at) || item.at < cutoff) continue
       const pr = canonicalPr(item.prUrl)
       if (!pr) continue
-      const threadIds = Array.isArray(item.threadIds) ? [...new Set<string>(item.threadIds.filter((t: unknown): t is string => typeof t === 'string' && t.length > 0))] : []
-      mergeInto(pr, typeof item.title === 'string' && item.title ? item.title : undefined, threadIds, item.at)
+      const threadIds = Array.isArray(item.threadIds) ? item.threadIds.filter((t: unknown): t is string => typeof t === 'string' && t.length > 0) : []
+      const title = typeof item.title === 'string' ? oneLine(item.title, 160) || undefined : undefined
+      mergeInto(pr, title, threadIds, item.at)
     }
-    prune(nowMs())
+    prune(now)
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-      process.stderr.write(`daemon: merged-prs: load failed: ${err}\n`)
-    }
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') loaded = true
+    else process.stderr.write(`daemon: merged-prs: load failed: ${err}\n`)
   }
 }
 
@@ -72,15 +79,17 @@ function mergeInto(pr: { prUrl: string; prNumber: number }, title: string | unde
   }
 }
 
-/** Records a merged PR idempotently by canonical `prUrl`, keeping the earliest merge time and unioning watching threads. */
+/** Records a merged PR idempotently by canonical `prUrl`, keeping the earliest merge time and unioning watching targets. */
 export function recordMergedPr(input: MergedPrInput): void {
-  if (!Number.isFinite(input.at)) return
+  const now = nowMs()
+  if (!Number.isFinite(input.at) || input.at < now - MERGED_KEEP_MS) return
   const pr = canonicalPr(input.prUrl)
   if (!pr) return
-  ensureLoaded()
-  mergeInto(pr, input.title || undefined, input.threadId ? [input.threadId] : [], input.at)
-  prune(nowMs())
-  persist()
+  const diskLoaded = ensureLoaded()
+  const title = oneLine(input.title, 160) || undefined
+  mergeInto(pr, title, input.threadId ? [input.threadId] : [], input.at)
+  prune(now)
+  if (diskLoaded) persist()
 }
 
 /** Returns cloned retained merged PRs in `(start, end]`, deduped by canonical `prUrl` (lazy-loads from disk on first access). */

@@ -311,9 +311,20 @@ test('since sorts by priority rank before timestamp and includes persisted canon
     // Mutating returned clones does not corrupt internal state.
     afterRestart[0]!.threadIds.push('mutated')
     expect(listRecentMergedPrs(now - 20 * min, now, now).some(m => m.threadIds.includes('mutated'))).toBe(false)
-    // Retention matches KEEP_DAYS_DEFAULT * DAY_MS and caps at 50 newest entries.
+    // Whitespace/invisible-only title renders bare 'merged' (no dangling colon); non-finite/stale at cannot overwrite or drop retained PRs.
+    recordMergedPr({ prUrl: 'https://github.com/o/r/pull/1456', title: ' \u200b\t ', at: now - 4 * min })
+    recordMergedPr({ prUrl: 'https://github.com/o/r/pull/1456', title: 'Older ignored', at: now - KEEP_DAYS_DEFAULT * DAY_MS - 1 })
+    recordMergedPr({ prUrl: 'https://github.com/o/r/pull/1456', at: NaN })
+    recordMergedPr({ prUrl: 'https://github.com/o/r/pull/1456', at: Infinity })
+    expect(changesSince(now - 20 * min, now, { 't-pr-a': mark(now - 4 * min), 't-pr-b': mark(now - 4 * min), 't-pr-read': mark(now - 5 * min), 't-spec-moved': mark(now - 5 * min) }).changes.filter(c => c.kind === 'pr').map(c => [c.name, c.text, c.at])).toEqual([['#1456', 'merged', now - 4 * min]])
+    // Corrupt JSON on disk is ignored cleanly without throwing.
+    writeFileSync(join(STATE_DIR, 'merged-prs.json'), '{not json')
+    _resetMergedPrsForTesting(true)
+    expect(listRecentMergedPrs(0, now, now)).toEqual([])
+    // Retention keeps exact boundary (now - MERGED_KEEP_MS) and drops 1ms older; caps at 50 newest entries.
+    recordMergedPr({ prUrl: 'https://github.com/o/r/pull/98', title: 'Exact edge', at: now - KEEP_DAYS_DEFAULT * DAY_MS })
     recordMergedPr({ prUrl: 'https://github.com/o/r/pull/99', title: 'Too old', at: now - KEEP_DAYS_DEFAULT * DAY_MS - 1 })
-    expect(listRecentMergedPrs(0, now, now).some(m => m.prNumber === 99)).toBe(false)
+    expect(listRecentMergedPrs(0, now, now).map(m => m.prNumber)).toEqual([98])
     for (let i = 1; i <= 55; i++) recordMergedPr({ prUrl: `https://github.com/o/r/pull/${2000 + i}`, at: now - (60 - i) * 1000 })
     const capped = listRecentMergedPrs(0, now, now)
     expect(capped.length).toBe(50)

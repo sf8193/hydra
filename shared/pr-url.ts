@@ -12,7 +12,7 @@ export function parsePrUrl(url: string): { owner: string; repo: string; prNumber
 
 /** Validates a GitHub PR URL (accepting http:// or https://) and returns its canonical lowercase https URL and number. */
 export function canonicalPr(raw: string): { prUrl: string; prNumber: number } | null {
-  const normalized = raw.replace(/^http:\/\//i, 'https://').replace(/^https:\/\/github\.com\//i, 'https://github.com/')
+  const normalized = raw.replace(/^https?:\/\/github\.com\//i, 'https://github.com/')
   if (!PR.test(normalized)) return null
   const parsed = parsePrUrl(normalized)
   if (!parsed) return null
