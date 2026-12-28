@@ -337,6 +337,8 @@ export interface EngineAdapter {
   /** The closing words of the last turn that ended in the chat `chatId`, with what `[threads] latest_status` decides on
    *  (shared/closing-turn.ts), read from the engine's own log; null when there are none. A fact, never a decision. */
   closingTurn(record: LogRecord, chatId: string): ClosingTurn | null
+  /** ms the log rounds `ClosingTurn.at` down to; unset: exact. */
+  readonly closingTimePrecisionMs?: number
   /** What a session said and was told in the chat `chatId`, from wherever this engine keeps it; null when it is gone. Absent when hydra cannot read this engine's chats. */
   chat?(record: LogRecord, chatId: string): SessionChat | null
   /** How big the log `chat` reads is now, so an open page hears that it grew. Undefined when there is none. */

@@ -810,13 +810,15 @@ export class ThreadRegistry {
     // An entry from before the engine was recorded gets it once, here, and keeps it on disk. In order of evidence: its session's record if one
     // is left, the engine its model belongs to (`gemini-*` is agy, `gpt-*` Codex), the id it ran with (a Codex thread), else Claude, the only
     // engine there was. omp runs Claude's models, so an omp entry with no record is not told from a Claude one.
-    const engineOfSession = new Map<string, ProviderId>()
-    for (const session of sessionRegistry.values()) engineOfSession.set(session.sessionId, session.engine)
-    let engined = 0
+    const recordOf = new Map([...sessionRegistry.values()].map(s => [s.sessionId, s]))
+    let engined = 0, policied = 0
     for (const thread of this.threads.values()) {
       for (const entry of thread.sessionHistory) {
+        const record = recordOf.get(entry.sessionId)
+        // An entry without its record's policy would read as unconfined once the record is gone.
+        if (!entry.policy && record?.policy) { entry.policy = record.policy; policied++ }
         if (entry.engine) continue
-        entry.engine = engineOfSession.get(entry.sessionId) ?? (entry.model ? engineOfModel(entry.model) : undefined) ?? (entry.codexThreadId ? 'codex' : 'claude')
+        entry.engine = record?.engine ?? (entry.model ? engineOfModel(entry.model) : undefined) ?? (entry.codexThreadId ? 'codex' : 'claude')
         engined++
       }
     }
@@ -847,6 +849,7 @@ export class ThreadRegistry {
           ...(session.messageTally && { messageTally: { ...session.messageTally } }),
           claudeSessionId: session.claudeSessionId,
           engine: session.engine,
+          ...(session.policy !== undefined && { policy: session.policy }),
         }],
       })
       created++
@@ -873,10 +876,11 @@ export class ThreadRegistry {
       if (entry) { this.closeEntry(entry, session, session.deadAt, 'died from crash'); entry.hostDown = true; entry.engine = session.engine; closed++ }
     }
 
-    if (created > 0 || backfilled > 0 || closed > 0 || reopened > 0 || engined > 0) {
+    if (created > 0 || backfilled > 0 || closed > 0 || reopened > 0 || engined > 0 || policied > 0) {
       if (created > 0) process.stderr.write(`daemon: created ${created} thread(s) from sessions\n`)
       if (backfilled > 0) process.stderr.write(`daemon: backfilled parentChannelId on ${backfilled} thread(s)\n`)
       if (engined > 0) process.stderr.write(`daemon: recorded the engine on ${engined} history entr${engined === 1 ? 'y' : 'ies'}\n`)
+      if (policied > 0) process.stderr.write(`daemon: recorded the launch policy on ${policied} history entr${policied === 1 ? 'y' : 'ies'}\n`)
       if (closed > 0) process.stderr.write(`daemon: closed ${closed} history entr${closed === 1 ? 'y' : 'ies'} of sessions dead at boot\n`)
       if (reopened > 0) process.stderr.write(`daemon: reopened ${reopened} history entr${reopened === 1 ? 'y' : 'ies'} of sessions alive at boot\n`)
       this.persist()

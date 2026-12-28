@@ -7,6 +7,8 @@ import type { ClosingTurn } from '../../shared/closing-turn.js'
 import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { gateway } from '../../infra/config.js'
+import { SlackGateway } from '../../gateways/slack.js'
+import { AgyEngine } from '../../engines/agy-engine.js'
 
 const real = { send: gateway.send, delete: gateway.delete, edit: gateway.edit, closingStatus: gateway.closingStatus }
 const as = (closingStatus: typeof gateway.closingStatus) => { (gateway as any).closingStatus = closingStatus }
@@ -43,7 +45,7 @@ const sends = () => {
   return calls
 }
 afterEach(() => {
-  _resetLatestStatusForTesting(); _resetReplyGuardForTesting(); _resetWordsSentForTesting(); Object.assign(gateway, real); _setHydraConfigForTesting(undefined); turns.clear()
+  _resetLatestStatusForTesting(); _resetReplyGuardForTesting(); _resetWordsSentForTesting(); Object.assign(gateway, real); delete (gateway as any).defuseMentions; _setHydraConfigForTesting(undefined); turns.clear()
   for (const id of ids.splice(0)) { registry.delete(id); threadRegistry.delete(`${id}-thread`) }
 })
 
@@ -136,12 +138,22 @@ describe('[threads] latest_status, posted as a message', () => {
     expect(calls).toEqual([])
   })
 
-  // Guards: Slack's <!channel> in a session's words pinging the channel.
-  test('a channel-wide ping is broken', async () => {
+  // Guards: Slack's <!channel> in a session's words pinging the channel; Slack's escape corrupting HTML elsewhere.
+  test('a channel-wide ping is broken on Slack only', async () => {
     session('ls-own'); on()
     const calls = sends()
-    said('ls-own', 'see <!channel>'); await poll()
-    expect(calls).toEqual([['send', 'see <\u200b!channel>', true]])
+    said('ls-own', '<!-- note --> <!DOCTYPE html>'); await poll()
+    ;(gateway as any).defuseMentions = SlackGateway.prototype.defuseMentions
+    said('ls-own', 'see <!channel> <!here>'); await poll()
+    expect(calls.filter(c => c[0] === 'send').map(c => c[1])).toEqual(['<!-- note --> <!DOCTYPE html>', 'see <\u200b!channel> <\u200b!here>'])
+  })
+
+  // Guards: agy's whole-second times dropping a turn's words; that allowance re-posting an exact-time engine's pre-relaunch words.
+  test.each([['exact', undefined, 0], ['agy', new AgyEngine({} as any).closingTimePrecisionMs, 1]])('words stamped 500 ms before the record was made (%s times)', async (_what, precision, posts) => {
+    session('ls-own', { createdAt: SINCE + 1500, adapter: { ...engine!, turnEndedAt: () => SINCE + 2000, closingTimePrecisionMs: precision } }); on()
+    const calls = sends()
+    said('ls-own', 'x'); await poll()
+    expect(calls.length).toBe(posts)
   })
 
   // Guards: a failed send recorded as shown.
@@ -184,12 +196,22 @@ describe('[threads] latest_status, on the page and in a thread', () => {
     expect([calls.length > 0, page('ls-own', turns.get('ls-own')!).length > 0]).toEqual([show, show])
   })
 
+  // Guards: an ended restricted or write-confined session's unposted words showing once its record is gone.
+  test.each([
+    ['plain', {}, true], ['restricted', { policy: { restricted: true } }, false], ['write-confined', { policy: { restricted: false, canOnlyWriteTo: ['/x'] } }, false], ['unknown', undefined, false],
+  ])('an ended session (%s) is judged by its thread history', (_what, entry, show) => {
+    session('ls-own'); on(); as('chat')
+    registry.delete('ls-own')
+    threadRegistry.get('ls-own-thread')!.sessionHistory = entry ? [{ sessionId: 'ls-own', ...entry } as never] : []
+    expect(!!shownClosing('ls-own-thread', 'ls-own', undefined, () => ({ id: 't', at, text: 'done' }))).toBe(show)
+  })
+
   // Guards: words after a reply hidden in a thread and shown on the page; the page changed with the setting off.
   test('with the setting on, words after a reply give way to the rule on the page', () => {
     session('ls-own'); on(); as('chat')
     const after = { id: 'a', at, from: { who: 'session' as const }, text: 'more', files: [], latest: true as const }
-    const read = (onlyShown: boolean) => chatOf('ls-own-thread', [record('ls-own')], () => ({ chat: () => ({ messages: [after], edits: [], deletes: [] }), closingTurn: () => null, turnEndedAt: () => undefined }), undefined, new Map(), () => null, onlyShown).messages.length
-    expect([read(false), read(true)]).toEqual([1, 0])
+    const read = (closingStatus?: () => null) => chatOf('ls-own-thread', [record('ls-own')], () => ({ chat: () => ({ messages: [after], edits: [], deletes: [] }), closingTurn: () => null, turnEndedAt: () => undefined }), undefined, new Map(), closingStatus).messages.length
+    expect([read(), read(() => null)]).toEqual([1, 0])
   })
 
   // Guards: a status on the page with the setting off, or a visitor's words as the chat's; an engine with no chat to read showing none.

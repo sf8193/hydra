@@ -336,6 +336,18 @@ describe('ThreadRegistry', () => {
     expect(thread!.sessionHistory[0].sessionId).toBe('sid-boot-1')
   })
 
+  // Guards: a history entry without its record's policy, so the ended session reads as unconfined.
+  test('boot keeps the session\'s policy on a backfilled entry, and adds it to one already there without it', () => {
+    const tr = new ThreadRegistry()
+    const reg = new SessionRegistry()
+    const policy: SessionInfo['policy'] = { specialist: 'x', id: '1', restricted: false }
+    reg.set('sid-new', makeInfo({ sessionId: 'sid-new', threadId: 'thread-new', policy }))
+    reg.set('sid-old', makeInfo({ sessionId: 'sid-old', threadId: 'thread-old', policy }))
+    tr.set('thread-old', makeThread({ threadId: 'thread-old', sessionHistory: [{ sessionId: 'sid-old', tmuxName: 'spark', originType: 'spawn', engine: 'claude', startedAt: 1, messageCount: 0 }] }))
+    tr.boot(reg)
+    for (const id of ['thread-new', 'thread-old']) expect(tr.get(id)!.sessionHistory[0]!.policy).toEqual(policy)
+  })
+
   test('boot skips join members', () => {
     const tr = new ThreadRegistry()
     const reg = new SessionRegistry()

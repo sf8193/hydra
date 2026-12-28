@@ -276,6 +276,8 @@ export interface ChatGateway {
   readonly maxAttachments: number
   /** How `[threads] latest_status` shows here (its profile says, shared/gateways/profile.ts). */
   readonly closingStatus: GatewayProfile['closingStatus']
+  /** Breaks this platform's own mention syntax, beyond `@`, in text nobody wrote for a chat. */
+  defuseMentions?(text: string): string
 
   // Lifecycle
   start(token: string): Promise<void>
