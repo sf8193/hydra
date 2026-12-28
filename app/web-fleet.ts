@@ -5,24 +5,30 @@ import { endWords } from './web-chat.js'
 import { readFileSync } from 'fs'
 import { listWatches, watchedBy, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
-import { standingProgress, turnSeenOf } from '../infra/home-status.js'
+import { answeredAt, cardsOf, openLines, standingProgress, turnSeenOf } from '../infra/home-status.js'
 import { readDaemonState } from '../infra/job-files.js'
 import { schedulesAreSource } from '../infra/schedule-source.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
 import { occupied } from '../sessions/occupancy.js'
 import { occupancy } from '../sessions/session-reachability.js'
+import { isRootSession } from '../sessions/lineage.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { nextSlot } from '../shared/cron-local.js'
 import { jobsToml, parseJobs, type Job } from '../shared/jobs.js'
 import { DAY_MS, dayOf, KEEP_DAYS_DEFAULT } from '../shared/day-files.js'
+import { needsOf, turnsUnder } from '../shared/home-board.js'
+import { isCompletePhase } from '../shared/phases.js'
 import { parseProgressEntry, progressDayFile, type ProgressEntry } from '../shared/progress-log.js'
 import { jobsFromSchedules } from '../shared/schedules.js'
 import { oneLine } from '../shared/untrusted-text.js'
 import { lanesOf, MAIN_EMOJI, type FleetResponse, type SinceResponse, type Watching } from '../shared/web-fleet.js'
+import { readAt, type Mark } from '../shared/web-reader.js'
 import { engineLimits } from '../sessions/engine-instances.js'
+import { readCards, toBoardDecisions } from './dashboard.js'
+import { lendersOf, liveNamesOf } from './turn.js'
 import { currentUsage } from './usage-alerts.js'
 
 /** How far back a turn still held today is looked for. */
@@ -99,29 +105,45 @@ export function fleetNow(): FleetResponse {
   return { from, to: now, lanes: lanes.map(l => ({ ...l, emoji: emojiOfName(l.name), thread: threadOf(l.sessionId, l.thread) })), prs: [...prs.values()], limits: [...currentUsage(), ...engineLimits()], coming }
 }
 
+const RANK = { outcome: 1, ended: 2, needsYou: 3 } as const
+
 /** `from` and `to` are the browser's, so they are held to the days kept and to now. */
-export function changesSince(from: number, to?: number): SinceResponse {
+export function changesSince(from: number, to: number | undefined, seen: Readonly<Record<string, Mark>>): SinceResponse {
   const now = nowMs()
   const end = to !== undefined && Number.isFinite(to) ? Math.min(to, now) : now
   const start = Math.max(Number.isFinite(from) ? from : now, now - KEEP_DAYS_DEFAULT * DAY_MS)
-  // One per session in a chat: its newest time, its newest own words, and what hydra knows happened to it.
-  const changed = new Map<string, { name: string; thread: string; at: number; said: string; fact: string }>()
-  const note = (name: string, thread: string, at: number, said = '', fact = ''): void => {
-    if (!(at > start && at <= end)) return
+  // One per root session in a chat: highest-priority unread outcome in (start, end].
+  const changed = new Map<string, { name: string; thread: string; at: number; rank: number; text: string }>()
+  const note = (name: string, thread: string, at: number, rank: number, text: string): void => {
+    if (!(at > start && at <= end) || !text || at <= readAt(seen[thread])) return
     const key = `${thread} ${name}`, was = changed.get(key)
-    changed.set(key, { name, thread, at: Math.max(at, was?.at ?? 0), said: said || was?.said || '', fact: fact || was?.fact || '' })
+    if (!was || rank > was.rank || (rank === was.rank && at >= was.at)) changed.set(key, { name, thread, at, rank, text })
   }
   if (start < end) {
-    for (const e of progressSince(start, end)) note(e.session, threadOf(e.session_id, e.thread_id), Date.parse(e.ts), e.move?.to, e.answered ? 'answered' : '')
-    // A start, an end and a new "in flight" line alone write nothing to the log.
-    for (const s of registry.values()) {
-      // Words said outside the stretch (a resume carries older ones) are not of it; a start inside it still is.
-      const p = s.progress && s.progress.at > start && s.progress.at <= end ? s.progress : undefined
-      note(s.tmuxName, threadOf(s.sessionId, s.threadId), Math.max(s.createdAt, p?.at ?? 0), p?.inFlight || p?.next, s.createdAt > start ? 'started' : '')
+    for (const e of progressSince(start, end)) {
+      if (!e.turn || !isRootSession(e.session_id, e.thread_id)) continue
+      const thread = threadOf(e.session_id, e.thread_id), at = Date.parse(e.ts)
+      if (e.answered) note(e.session, thread, at, RANK.outcome, 'answered')
+      else if (isCompletePhase(e.phase?.to)) note(e.session, thread, at, RANK.outcome, 'finished')
     }
-    for (const t of threadRegistry.values()) for (const h of t.sessionHistory) if (h.endedAt) note(h.tmuxName, threadOf(h.sessionId, t.threadId), h.endedAt, '', h.endedAs === 'died from crash' ? 'crashed' : endWords(t.sessionHistory, { ...h, endedAt: h.endedAt }))
+    const ended = new Set([...threadRegistry.values()].flatMap(t => t.sessionHistory.filter(h => h.endedAt != null).map(h => h.sessionId)))
+    const live = [...registry.values()].filter(s => !ended.has(s.sessionId) && occupied(occupancy(s)))
+    const lenders = lendersOf(live, [], now), names = liveNamesOf(live), cards = readCards(now)
+    for (const s of live) {
+      if (!isRootSession(s.sessionId, s.threadId)) continue
+      const thread = routeThreadId(s) ?? s.threadId, p = standingProgress(s)
+      for (const n of needsOf({ sessionId: s.sessionId, name: s.tmuxName, url: '', openLines: openLines(s), ...(p ? { progress: p } : {}), decisions: toBoardDecisions(cardsOf(cards, s), s.tmuxName), turns: turnsUnder(s.sessionId, lenders), names })) {
+        if (n.text) note(s.tmuxName, thread, n.since, RANK.needsYou, `Needs you: ${n.text}`)
+      }
+      if (s.lastReplyAt && s.lastReplyAt > answeredAt(s)) note(s.tmuxName, thread, s.lastReplyAt, RANK.outcome, 'replied')
+    }
+    for (const t of threadRegistry.values()) for (const h of t.sessionHistory) {
+      if (!h.endedAt || !isRootSession(h.sessionId, t.threadId)) continue
+      note(h.tmuxName, threadOf(h.sessionId, t.threadId), h.endedAt, RANK.ended, h.endedAs === 'died from crash' ? 'crashed' : endWords(t.sessionHistory, { ...h, endedAt: h.endedAt }))
+    }
   }
-  // A name with nothing to say of it says nothing changed, so it is left out.
-  const all = [...changed.values()].sort((a, b) => b.at - a.at).flatMap(({ said, fact, ...c }) => said || fact ? [{ ...c, text: oneLine(said || fact, 160) }] : [])
+  const all = [...changed.values()]
+    .sort((a, b) => b.at - a.at || b.rank - a.rank)
+    .map(({ name, thread, at, text }) => ({ name, thread, at, text: oneLine(text, 160) }))
   return { changes: all.slice(0, BULLETS), more: Math.max(0, all.length - BULLETS) }
 }

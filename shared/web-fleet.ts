@@ -26,7 +26,7 @@ export type FleetResponse = {
   coming: { name: string; at: number }[]
 }
 
-/** GET /api/since?from=&to= (ms; no `to` is now): the sessions that changed or ended after `from` and up to `to`, newest first, in their own words, else what hydra knows happened ("ended", "started"). */
+/** GET /api/since?from=&to= (ms; no `to` is now): root sessions with unread needs, endings or outcomes after `from` and up to `to`, newest first. */
 export type SinceResponse = { changes: { name: string; thread: string; text: string; at: number }[]; more: number }
 
 const turnOf = (h: HolderSide | undefined): Turn | undefined => h === 'me' ? 'working' : h === 'you' ? 'you' : typeof h === 'object' ? 'others' : undefined
