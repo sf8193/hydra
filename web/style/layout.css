@@ -47,6 +47,16 @@
 .pk{flex:1.2 1 280px;display:flex;flex-direction:column;gap:12px}
 .app .reply{height:44px}
 
+/* Group headers, on Home and in the sidebar, and the line between groups in a folded one. */
+.app .hgrp-head{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;margin-top:14px;padding:0 9px}
+.app .grp-head{display:flex;flex:none;align-items:center;gap:8px;width:100%;min-height:28px;margin-top:10px;padding:0 10px}
+/* A long label is cut, never the chevron or what a group counts. */
+.hgrp-head>*,.grp-head>*{flex:none}
+.hgrp-head .hgrp-name,.grp-head .sid{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grp-need{display:flex;align-items:center;gap:6px}.grp-head .grp-need{margin-left:auto}
+.hgrp-head .grp-need{margin-left:8px}
+.grp-line{flex:none;width:28px;margin:8px auto}
+
 /* A session: header, chat, panel. Parts only a phone needs are hidden here. */
 .back,.unfold{display:none}
 /* The phone's own parts: its way into the sessions, and what the sessions panel adds there. */
@@ -161,6 +171,7 @@ html,body{overscroll-behavior-x:none}
 .top{display:flex;gap:4px;align-items:center;flex:none;min-height:53px;padding:env(safe-area-inset-top,0px) 6px 0}
 .brand{display:none}
 .app .side .row{width:100%;min-height:44px;flex:none}
+.app .hgrp-head,.app .side .grp-head{min-height:44px}
 .page{padding:20px 16px}
 .app .call{grid-template-columns:22px minmax(0,1fr) auto}
 .call .age{display:none!important}

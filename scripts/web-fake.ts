@@ -3,6 +3,7 @@
 // drop (the event stream, for a while), evil?thread=.
 
 import type { ChatMessage } from '../shared/chat-entry.js'
+import type { BoardGroup } from '../shared/session-group.js'
 import type { BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
 import type { Act } from '../shared/acts.js'
 import type { FixRequest, PageEvent, PostRequest, PushRequest, SpawnRequest, KeysRequest, Activity } from '../shared/web-api.js'
@@ -42,10 +43,24 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
     ] }),
     session('pixel', '🟪', 'Group the board by holder', 'working', { progress: { prs: [], ci: [], inFlight: 'Writing the tests for the grouped view', inFlightSeen: Date.now() - 12 * 60_000, self: { key: 'x', move: 'Ask for a review', holder: 'me', seen: 0 } } }),
   ]
+  /** POST /_fake/groups sorts the board into groups (`?off` undoes it); `?demo` swaps in sessions made for screenshots. */
+  let groups: BoardGroup[] | undefined, demo = false
+  const group = () => {
+    groups = [{ id: 'trading', label: 'Trading' }, { id: 'hydra', label: 'Hydra' }]
+    const sorted: Record<string, string> = { lead: 'trading', desk: 'trading', quant: 'trading', pixel: 'hydra', sage: 'hydra' }
+    for (const s of sessions) s.group = sorted[s.name]
+  }
+  const demoSessions = () => [
+    session('desk', '📊', 'Plan the week\'s rebalancing', 'working', { children: [session('ops', '🧰', 'Check the nightly data load', 'needs_you', need('Run the backfill for Tuesday?'))] }),
+    session('quant', '📐', 'Compare two sizing rules', 'idle'),
+    session('sage', '🌿', 'Ship the groups feature', 'working', { children: [session('wolf', '🐺', 'Review the sidebar change', 'working')] }),
+    session('pixel', '🟪', 'Polish the phone layout', 'needs_you', need('Keep the headers in small capitals?')),
+    session('notes', '📝', 'Draft the release notes', 'idle'),
+  ]
   const flat = (list: BoardSession[]): BoardSession[] => list.flatMap(s => [s, ...flat(s.children ?? [])])
   const board = (): HomeBoard => ({
-    title: 'Sessions', scoped: false, sessions, more: 3, longIdle: [{ name: 'fern', url: '' }], recent: [],
-    onYou: { needs: [...asked, { session: { sessionId: 'birch', name: 'birch', url: '' }, text: 'birch crashed while you were away', state: true, since: 0 }], more: 0, pastDay: 0 }, layout: [], line: {} as HomeBoard['line'],
+    title: 'Sessions', scoped: false, sessions, more: demo ? 0 : 3, longIdle: demo ? [] : [{ name: 'fern', url: '' }], recent: [], ...(groups && { groups }),
+    onYou: { needs: [...asked, ...(demo ? [] : [{ session: { sessionId: 'birch', name: 'birch', url: '' }, text: 'birch crashed while you were away', state: true as const, since: 0 }])], more: 0, pastDay: 0 }, layout: [], line: {} as HomeBoard['line'],
     onMe: null, onOthers: null, nested: false, at: 0,
   })
   const threads = new Map([...flat(sessions).map(s => [s.sessionId, `web-${s.name}`] as const), ['birch', 'web-birch']])
@@ -262,6 +277,26 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /_fake/let') { held?.(); held = undefined; return Response.json({}) }
       // The first session renamed, and the board pushed with the event, as hydra does.
       if (route === 'POST /_fake/pushboard') { sessions[0]!.description = url.searchParams.get('text')!; emit({ type: 'board', data: boardNow() }); return Response.json({}) }
+      if (route === 'POST /_fake/groups') {
+        if (url.searchParams.has('off')) { groups = undefined; for (const s of sessions) delete s.group; const at = sessions.findIndex(s => s.name === 'notes'); if (at >= 0) sessions.splice(at, 1) }
+        else {
+          demo = url.searchParams.has('demo')
+          if (demo) sessions.splice(0, sessions.length, ...demoSessions())
+          else if (!sessions.some(s => s.name === 'notes')) sessions.push(session('notes', '📝', 'Draft the release notes', 'idle'))
+          for (const s of flat(sessions)) threads.set(s.sessionId, `web-${s.name}`)
+          group()
+        }
+        emit({ type: 'board' })
+        return Response.json({})
+      }
+      const moved = /^\/api\/chats\/web-([^/]+)\/group$/.exec(url.pathname)
+      if (moved) {
+        const to = (await req.json() as { group: string | null }).group
+        const s = sessions.find(s => s.name === moved[1])!
+        if (to === null) delete s.group; else s.group = to
+        emit({ type: 'board' })
+        return Response.json({})
+      }
       // A board of one session.
       if (route === 'POST /_fake/one') { sessions.splice(0, sessions.length, session('otter', '🦦', 'Fix the flaky relaunch test', 'working')); emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/board') { emit({ type: 'board' }); return Response.json({}) }
@@ -338,7 +373,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /api/settings/look') { looks.push(await req.json()); return Response.json({}) }
       if (route.startsWith('POST /api/settings/')) return route.endsWith('restart') ? Response.json({ error: 'a review is running' }, { status: 409 }) : Response.json({})
       if (route === 'GET /api/fleet') return Response.json(fleet())
-      if (route === 'GET /api/since') return Response.json({ changes: [{ kind: 'session', name: 'otter', thread: 'web-otter', text: 'Needs you: Merge PR 212?', at: Date.now() - 8 * 60_000 }, { kind: 'pr', name: '#1452', text: 'merged: Web: page long chats with tail loads', at: Date.now() - 5 * 60_000, url: 'https://github.com/o/r/pull/1452' }, { kind: 'session', name: 'pixel', thread: 'web-pixel', text: 'Checks passed, ready for review', at: Date.now() - 2 * 60_000 }], more: 0 })
+      if (route === 'GET /api/since') return Response.json({ changes: demo ? [] : [{ kind: 'session', name: 'otter', thread: 'web-otter', text: 'Needs you: Merge PR 212?', at: Date.now() - 8 * 60_000 }, { kind: 'pr', name: '#1452', text: 'merged: Web: page long chats with tail loads', at: Date.now() - 5 * 60_000, url: 'https://github.com/o/r/pull/1452' }, { kind: 'session', name: 'pixel', thread: 'web-pixel', text: 'Checks passed, ready for review', at: Date.now() - 2 * 60_000 }], more: 0 })
       if (route === 'GET /api/decisions') return Response.json({
         calls: [
           { id: '1', thread: 'web-pixel', session: 'pixel', emoji: '🟪', question: 'Group the board by turn or by age?', answer: 'By turn', at: new Date(Date.now() - HOUR / 3).toISOString(), hit: true },
@@ -464,7 +499,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       return new Response('no such path', { status: 404 })
   }
   /** What GET /api/board answers. */
-  const boardNow = () => ({ ...(mergeAsked && { merges: [{ thread: 'web-otter', need: 'otter', url: relaunch, words: 'Merge PR 212?', ask: 'Merge PR 212?' }] }), askedIn, board: board(), cards, quiet: { later, muted: {} }, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: ['birch', ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
+  const boardNow = () => ({ ...(mergeAsked && { merges: [{ thread: 'web-otter', need: 'otter', url: relaunch, words: 'Merge PR 212?', ask: 'Merge PR 212?' }] }), askedIn, board: board(), cards, quiet: { later, muted: {} }, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: [...(demo ? [] : ['birch']), ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port,

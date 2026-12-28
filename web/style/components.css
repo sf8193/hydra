@@ -154,3 +154,13 @@ a{color:var(--link)}a:hover{color:var(--text)}
 @media not all and (max-width:800px){.app .sessions :focus-visible,.app .slim .views .toturn:focus-visible{outline-offset:-2px}}
 
 .other{display:flex;gap:8px;align-items:center;margin:6px 0 0}.other>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Groups: a quiet label over its sessions, never a box. */
+.hgrp-head,.grp-head{font-size:calc(var(--text-size)*.8);font-weight:var(--weight-strong);text-transform:uppercase;letter-spacing:.06em}
+.hgrp-head{color:var(--text-muted);border-bottom:1px solid var(--border)}
+.grp-head{color:color-mix(in oklab,var(--frame-text) 74%,var(--surface-frame));border-radius:calc(var(--radius)*.85)}
+@media(hover:hover){.app .hgrp-head:hover{background:var(--surface-sunken)}.app .grp-head:hover{background:color-mix(in oklab,var(--frame-text) 5%,var(--surface-frame))}}
+.grp-need{text-transform:none;letter-spacing:normal}.hgrp-head .grp-need{color:var(--text)}
+.grp-line{border:0;border-top:1px solid color-mix(in oklab,var(--frame-text) 24%,var(--surface-frame))}
+.more>div button[aria-current=true]{font-weight:var(--weight-strong)}.more>div button[aria-current=true]::after{content:' ✓'}
+.app .more>div button:disabled{cursor:default;background:none}
