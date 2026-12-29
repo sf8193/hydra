@@ -31,6 +31,7 @@ export function startSessionHealthPoll(): void {
 const bridgeDroppedSince = (sessionId: string, at: number | undefined): boolean => (transport.bridgeState(sessionId).droppedAt ?? 0) > (at ?? 0)
 
 /** One session-health pass: crash detection, orphan detection (+ id discovery), context alert. */
+// No shared read here (withOneReadPerEngine): autoHandoff checks a session is idle just before restarting it, which needs a fresh read.
 export function pollSessionsOnce(now: number): void {
   const newOrphans: SessionInfo[] = []
   for (const info of registry.values()) {

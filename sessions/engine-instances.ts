@@ -23,6 +23,11 @@ export const engines: Record<ProviderId, EngineAdapter> = {
 /** The quotas the engines read for themselves, as last read. Claude's comes by report (app/usage-alerts.ts). */
 export const engineLimits = () => Object.values(engines).flatMap(e => e.limits?.() ?? [])
 
+/** Runs `fn` with each engine's one shared read (EngineAdapter.withOneRead): for a pass over every session that only reports. */
+export function withOneReadPerEngine<T>(fn: () => T): T {
+  return Object.values(engines).reduce<() => T>((run, e) => e.withOneRead ? () => e.withOneRead!(run) : run, fn)()
+}
+
 export function resolveEngine(provider: ProviderId | undefined): EngineAdapter {
   return engines[provider ?? 'claude']
 }
