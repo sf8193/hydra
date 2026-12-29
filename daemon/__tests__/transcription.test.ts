@@ -276,21 +276,24 @@ describe('voiceConfigured and transcribeAudio provider adapters', () => {
   const sample = new Uint8Array([1, 2, 3, 4])
   let prevUrl: string | undefined
 
+  const resetVoice = () => {
+    registerVoiceConfig(() => undefined)
+    _resetScrubbedForTesting()
+  }
+
   beforeEach(() => {
     saveEnv()
     prevUrl = process.env.HYDRA_TRANSCRIBE_URL
     delete process.env.HYDRA_TRANSCRIBE_URL
     delete process.env.HYDRA_TRANSCRIBE_ENABLED
-    registerVoiceConfig(() => undefined)
-    _resetScrubbedForTesting()
+    resetVoice()
   })
 
   afterEach(() => {
     restoreEnv()
     if (prevUrl === undefined) delete process.env.HYDRA_TRANSCRIBE_URL
     else process.env.HYDRA_TRANSCRIBE_URL = prevUrl
-    registerVoiceConfig(() => undefined)
-    _resetScrubbedForTesting()
+    resetVoice()
     globalThis.fetch = realFetch
     delete process.env.TEST_VOICE_KEY
   })
@@ -316,7 +319,7 @@ describe('voiceConfigured and transcribeAudio provider adapters', () => {
     process.env.TEST_VOICE_KEY = 'present'
     expect(voiceConfigured()).toBe(true)
 
-    // Direct transcribeFile honors HYDRA_TRANSCRIBE_ENABLED=0 even with absent [voice]
+    // Direct transcribeFile honors HYDRA_TRANSCRIBE_ENABLED=0 and missing apiKeyEnv before open/network
     registerVoiceConfig(() => undefined)
     process.env.HYDRA_TRANSCRIBE_ENABLED = '0'
     let calls = 0
@@ -325,6 +328,12 @@ describe('voiceConfigured and transcribeAudio provider adapters', () => {
     const p = join(dir, 'a.m4a')
     writeFileSync(p, 'data')
     expect(await transcribeFile(p, 'audio/mp4')).toBeNull()
+    expect(calls).toBe(0)
+
+    delete process.env.HYDRA_TRANSCRIBE_ENABLED
+    delete process.env.TEST_VOICE_KEY
+    registerVoiceConfig(() => ({ provider: 'openai', apiKeyEnv: 'TEST_VOICE_KEY' }))
+    expect(await transcribeFile(join(dir, 'missing-never-opened.m4a'), 'audio/mp4')).toBeNull()
     expect(calls).toBe(0)
   })
 
@@ -432,9 +441,18 @@ describe('voiceConfigured and transcribeAudio provider adapters', () => {
       expect(netErr.error).not.toContain('el-secret-123')
       expect(netErr.error).toContain('[redacted]')
     }
+
+    process.env.TEST_VOICE_KEY = 'el+secret/123='
+    globalThis.fetch = (async () => { throw new Error(`bad ${encodeURIComponent('el+secret/123=')}`) }) as unknown as typeof fetch
+    const encErr = await transcribeAudio(sample, 'clip.ogg', 'audio/ogg')
+    expect(encErr.ok).toBe(false)
+    if (!encErr.ok) {
+      expect(encErr.error).not.toContain(encodeURIComponent('el+secret/123='))
+      expect(encErr.error).toContain('[redacted]')
+    }
   })
 
-  test('deepgram URL cap accounts for URLSearchParams encoding and dot-only filenames become audio.<ext>', async () => {
+  test('deepgram URL cap accounts for URLSearchParams encoding', async () => {
     process.env.TEST_VOICE_KEY = 'dg-key'
     const tricky = Array.from({ length: 12 }, (_, i) => `a${i}${'!'.repeat(55)}`)
     let seenUrl = ''
@@ -446,7 +464,9 @@ describe('voiceConfigured and transcribeAudio provider adapters', () => {
     expect(await transcribeAudio(sample, 'voice.webm', 'audio/webm')).toEqual({ ok: true, text: 'ok' })
     expect(seenUrl.length).toBeLessThanOrEqual(2000)
     expect(new URL(seenUrl).searchParams.getAll('keyterm')).toContain('short')
+  })
 
+  test('dot-only filenames become audio.<ext>', async () => {
     let seenName = ''
     registerVoiceConfig(() => ({ provider: 'local', url: 'http://127.0.0.1:9000/stt' }))
     globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {

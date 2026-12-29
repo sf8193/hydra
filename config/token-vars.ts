@@ -27,7 +27,7 @@ const isTable = (v: unknown): v is Record<string, unknown> => typeof v === 'obje
 
 /**
  * The token variables the file names, valid or not: read from the parsed TOML, or, when the file is not valid TOML, line
- * by line under their `[slack.apps.<id>]`, `[gateways.discord]` and `[mcp_servers.<name>]` headers. Names of the wrong
+ * by line under their `[slack.apps.<id>]`, `[gateways.discord]`, `[mcp_servers.<name>]` and `[voice]` headers. Names of the wrong
  * shape are left out here (the loader reports them).
  */
 export function scanTokenEnvNames(text: string): string[] {
@@ -55,7 +55,11 @@ export function scanTokenEnvNames(text: string): string[] {
       const kv = /^\s*([a-z_]+)\s*=\s*(.*)$/.exec(body)
       if (kv && !inList) {
         if (table === 'server' && kv[1] === 'token_env') { inList = !kv[2].includes(']'); for (const m of kv[2].matchAll(/"([^"]*)"/g)) take(m[1]) }
-        else if ((table === 'slack' && SLACK_KEYS.includes(kv[1])) || (table === 'discord' && kv[1] === 'bot_token_env') || (table === 'voice' && kv[1] === 'api_key_env')) take(/^(['"])([^'"]*)\1/.exec(kv[2])?.[2])
+        else if (
+          (table === 'slack' && SLACK_KEYS.includes(kv[1]))
+          || (table === 'discord' && kv[1] === 'bot_token_env')
+          || (table === 'voice' && kv[1] === 'api_key_env')
+        ) take(/^(['"])([^'"]*)\1/.exec(kv[2])?.[2])
       } else if (inList) {
         for (const m of body.matchAll(/"([^"]*)"/g)) take(m[1])
         if (body.includes(']')) inList = false

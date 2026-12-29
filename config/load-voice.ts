@@ -21,17 +21,18 @@ export function readVoice(doc: Table, { error, warn, unknownKeys, table, str, st
   const keyRaw = str(t, 'api_key_env', 'voice')
   let apiKeyEnv: string | undefined
   if (keyRaw !== undefined) {
-    const owned = envOwner.get(keyRaw)
-    const reserved = isReservedTokenVar(keyRaw)
-    const refusal = tokenVarRefusal(keyRaw)
     if (!ENV_NAME_RE.test(keyRaw)) error('voice.api_key_env', `"${keyRaw}" must name an environment variable, like VOICE_OPENAI_API_KEY`)
-    else if (reserved) error('voice.api_key_env', `"${keyRaw}" is a built-in daemon token variable and cannot be used for voice transcription`)
-    else if (refusal) error('voice.api_key_env', `"${keyRaw}" ${refusal}, so it cannot hold a token; use a dedicated variable like VOICE_OPENAI_API_KEY`)
-    else if (owned) error('voice.api_key_env', `"${keyRaw}" is already the token variable of ${owned}: each token needs its own variable`)
+    else if (isReservedTokenVar(keyRaw)) error('voice.api_key_env', `"${keyRaw}" is a built-in daemon token variable and cannot be used for voice transcription`)
     else {
-      apiKeyEnv = keyRaw
-      envOwner.set(keyRaw, 'voice.api_key_env')
-      if (!env.envFileHas(keyRaw)) warn('voice.api_key_env', `${join(env.stateDir, '.env')} does not set ${keyRaw}, so voice transcription stays off until it does`)
+      const refusal = tokenVarRefusal(keyRaw)
+      const owned = envOwner.get(keyRaw)
+      if (refusal) error('voice.api_key_env', `"${keyRaw}" ${refusal}, so it cannot hold a token; use a dedicated variable like VOICE_OPENAI_API_KEY`)
+      else if (owned) error('voice.api_key_env', `"${keyRaw}" is already the token variable of ${owned}: each token needs its own variable`)
+      else {
+        apiKeyEnv = keyRaw
+        envOwner.set(keyRaw, 'voice.api_key_env')
+        if (!env.envFileHas(keyRaw)) warn('voice.api_key_env', `${join(env.stateDir, '.env')} does not set ${keyRaw}, so voice transcription stays off until it does`)
+      }
     }
   }
   const hintsRaw = strList(t, 'hints', 'voice')
@@ -53,6 +54,7 @@ export function readVoice(doc: Table, { error, warn, unknownKeys, table, str, st
   if (provider === 'local') return { provider, url: url ?? DEFAULT_LOCAL_TRANSCRIBE_URL, ...(apiKeyEnv && { apiKeyEnv }), ...opt }
   if (apiKeyEnv) return { provider, apiKeyEnv, ...(url && { url }), ...opt }
   if (provider === 'openai' && url) return { provider, url, ...opt }
+  // Skip "is required" when api_key_env (or openai's url) was provided and already failed validation above.
   if (t.api_key_env === undefined && !(provider === 'openai' && t.url !== undefined)) error('voice.api_key_env', `is required for provider "${provider}"${provider === 'openai' ? ' unless voice.url is set' : ''}`)
   return undefined
 }

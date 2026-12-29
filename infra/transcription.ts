@@ -6,13 +6,10 @@
  * turns those downloaded audio files into text so Claude reads the dictation as
  * a normal prompt, alongside any typed text or images.
  *
- * Transcription itself runs in a self-hosted sidecar (see transcribe-server/).
- * By default it serves NVIDIA Canary-Qwen 2.5B via NeMo — top of the Open ASR
- * leaderboard for English accuracy — but the sidecar is just an HTTP endpoint,
- * so any STT backend that speaks the same contract works.
- *
- * Contract: POST multipart/form-data with an `audio` file field to
- * HYDRA_TRANSCRIBE_URL; expect `{ "text": "..." }` back.
+ * Transcription routes through `[voice]` in hydra.toml (`local`, `openai`,
+ * `deepgram`, or `elevenlabs`). When `[voice]` is absent, `transcribeAudio()`
+ * and `voiceConfigured()` accept `HYDRA_TRANSCRIBE_URL`; `transcribeFile()`
+ * falls back to the local sidecar default (`transcribe-server/`).
  *
  * Env is read lazily (not at import) so this module stays free of config.ts's
  * token-required side effects and can be unit-tested in isolation.
@@ -155,48 +152,69 @@ const audioForm = (field: string, bytes: Uint8Array<ArrayBuffer>, filename: stri
   const rawBase = basename(filename || 'audio').replace(/[^A-Za-z0-9._-]/g, '_')
   const base = !rawBase || /^\.+$/.test(rawBase) ? 'audio' : rawBase
   const dot = base.lastIndexOf('.')
-  f.append(field, new Blob([bytes], { type: mime }), dot >= 0 && AUDIO_EXTENSIONS.has(base.slice(dot + 1).toLowerCase()) ? base : `${dot > 0 ? base.slice(0, dot) : base}.${MIME_EXT[mime] ?? 'webm'}`)
+  const hasAudioExt = dot >= 0 && AUDIO_EXTENSIONS.has(base.slice(dot + 1).toLowerCase())
+  const safeName = hasAudioExt ? base : `${dot > 0 ? base.slice(0, dot) : base}.${MIME_EXT[mime] ?? 'webm'}`
+  f.append(field, new Blob([bytes], { type: mime }), safeName)
   for (const [k, v] of Object.entries(extra ?? {})) f.append(k, v)
   return f
 }
+
 function dedupeHints(a?: readonly string[], b?: readonly string[]): string[] {
   const seen = new Set<string>()
-  return [...(a ?? []), ...(b ?? [])].map(h => h.trim()).filter(h => h !== '' && !seen.has(h.toLowerCase()) && !!seen.add(h.toLowerCase()))
+  const out: string[] = []
+  for (const raw of [...(a ?? []), ...(b ?? [])]) {
+    const h = raw.trim()
+    const key = h.toLowerCase()
+    if (!h || seen.has(key)) continue
+    seen.add(key)
+    out.push(h)
+  }
+  return out
 }
-type WireRequest = { url: string; headers: Record<string, string>; body: BodyInit; read: (d: unknown) => unknown }
-type Prepared = { ok: true; req: WireRequest; key?: string } | { ok: false; kind: 'unconfigured'; error: string }
-const missingKey = (cfg: VoiceConfig): Prepared => ({ ok: false, kind: 'unconfigured', error: `missing ${cfg.apiKeyEnv} for ${cfg.provider} transcription` })
 
-function buildRequest(cfg: VoiceConfig, bytes: Uint8Array<ArrayBuffer>, filename: string, mime: string, hints: readonly string[]): Prepared {
-  const key = resolveApiKey(cfg)
-  if (cfg.apiKeyEnv && !key) return missingKey(cfg)
+type WireRequest = { url: string; headers: Record<string, string>; body: BodyInit; read: (d: unknown) => unknown }
+type TranscribeFailure = Extract<TranscribeResult, { ok: false }>
+const missingKeyError = (cfg: VoiceConfig): TranscribeFailure => ({
+  ok: false, kind: 'unconfigured', error: `missing ${cfg.apiKeyEnv} for ${cfg.provider} transcription`,
+})
+const upstreamError = (cfg: VoiceConfig, detail: string): TranscribeFailure => ({
+  ok: false, kind: 'upstream', error: `${cfg.provider} transcription failed${detail}`,
+})
+
+function buildRequest(cfg: VoiceConfig, bytes: Uint8Array<ArrayBuffer>, filename: string, mime: string, key: string | undefined, hints: readonly string[]): WireRequest | undefined {
   const bearer: Record<string, string> = key ? { Authorization: `Bearer ${key}` } : {}
   switch (cfg.provider) {
     case 'local':
-      return { ok: true, key, req: { url: cfg.url, headers: bearer, body: audioForm('audio', bytes, filename, mime), read: readText } }
+      return { url: cfg.url, headers: bearer, body: audioForm('audio', bytes, filename, mime), read: readText }
     case 'openai': {
-      const prompt = hints.reduce((acc, h) => { const n = acc ? `${acc}, ${h}` : h; return n.length <= 400 ? n : acc }, '')
+      let prompt = ''
+      for (const h of hints) {
+        const next = prompt ? `${prompt}, ${h}` : h
+        if (next.length > 400) break
+        prompt = next
+      }
       const body = audioForm('file', bytes, filename, mime, { model: cfg.model ?? 'gpt-4o-mini-transcribe', ...(prompt && { prompt }) })
-      return { ok: true, key, req: { url: cfg.url ?? 'https://api.openai.com/v1/audio/transcriptions', headers: bearer, body, read: readText } }
+      return { url: cfg.url ?? 'https://api.openai.com/v1/audio/transcriptions', headers: bearer, body, read: readText }
     }
     case 'deepgram': {
-      if (!key) return missingKey(cfg)
+      if (!key) return undefined
       const model = cfg.model ?? 'nova-3'
       const u = new URL(cfg.url ?? 'https://api.deepgram.com/v1/listen')
       u.searchParams.set('model', model)
       u.searchParams.set('smart_format', 'true')
       if (deepgramSupportsKeyterms(model)) {
         for (const h of hints.slice(0, DEEPGRAM_MAX_KEYTERMS)) {
-          if (u.toString().length + new URLSearchParams({ keyterm: h }).toString().length + 1 > 2000) continue
+          const addedLen = new URLSearchParams({ keyterm: h }).toString().length + 1
+          if (u.toString().length + addedLen > 2000) continue
           u.searchParams.append('keyterm', h)
         }
       }
-      return { ok: true, key, req: { url: u.toString(), headers: { Authorization: `Token ${key}`, 'Content-Type': mime }, body: bytes, read: readDeepgram } }
+      return { url: u.toString(), headers: { Authorization: `Token ${key}`, 'Content-Type': mime }, body: bytes, read: readDeepgram }
     }
     case 'elevenlabs': {
-      if (!key) return missingKey(cfg)
+      if (!key) return undefined
       const body = audioForm('file', bytes, filename, mime, { model_id: cfg.model ?? 'scribe_v1' })
-      return { ok: true, key, req: { url: cfg.url ?? 'https://api.elevenlabs.io/v1/speech-to-text', headers: { 'xi-api-key': key }, body, read: readText } }
+      return { url: cfg.url ?? 'https://api.elevenlabs.io/v1/speech-to-text', headers: { 'xi-api-key': key }, body, read: readText }
     }
     default: {
       const exhaustive: never = cfg
@@ -205,25 +223,45 @@ function buildRequest(cfg: VoiceConfig, bytes: Uint8Array<ArrayBuffer>, filename
   }
 }
 
+function readyKey(cfg: VoiceConfig): { ok: true; key: string | undefined } | { ok: false; error: TranscribeFailure } {
+  const key = resolveApiKey(cfg)
+  if (cfg.apiKeyEnv && !key) return { ok: false, error: missingKeyError(cfg) }
+  return { ok: true, key }
+}
+
 async function sendTranscription(bytes: Uint8Array, filename: string, contentType: string | null | undefined, cfg: VoiceConfig, opts?: { hints?: readonly string[]; timeoutMs?: number }): Promise<TranscribeResult> {
   if (!transcriptionEnabled()) return { ok: false, kind: 'unconfigured', error: 'transcription is disabled' }
   const max = transcribeMaxBytes()
   if (bytes.byteLength > max) return { ok: false, kind: 'too_large', error: `audio exceeds ${(max / 1024 / 1024).toFixed(1)}MB limit` }
+  const auth = readyKey(cfg)
+  if (!auth.ok) return auth.error
   const mime = (contentType ?? '').toLowerCase().split(';')[0].trim() || 'application/octet-stream'
-  const prepared = buildRequest(cfg, new Uint8Array(bytes), filename, mime, dedupeHints(cfg.hints, opts?.hints))
-  if (!prepared.ok) return prepared
+  const req = buildRequest(cfg, new Uint8Array(bytes), filename, mime, auth.key, dedupeHints(cfg.hints, opts?.hints))
+  if (!req) return missingKeyError(cfg)
   try {
-    const res = await fetch(prepared.req.url, { method: 'POST', headers: prepared.req.headers, body: prepared.req.body, signal: AbortSignal.timeout(opts?.timeoutMs ?? transcribeTimeoutMs()) })
-    if (!res.ok) return { ok: false, kind: 'upstream', error: `${cfg.provider} transcription failed (HTTP ${res.status})` }
+    const res = await fetch(req.url, {
+      method: 'POST',
+      headers: req.headers,
+      body: req.body,
+      signal: AbortSignal.timeout(opts?.timeoutMs ?? transcribeTimeoutMs()),
+    })
+    if (!res.ok) return upstreamError(cfg, ` (HTTP ${res.status})`)
     let data: unknown
-    try { data = await res.json() } catch { return { ok: false, kind: 'upstream', error: `${cfg.provider} transcription failed: invalid JSON response` } }
-    const raw = prepared.req.read(data)
-    if (typeof raw !== 'string') return { ok: false, kind: 'upstream', error: `${cfg.provider} transcription failed: unexpected response shape` }
+    try {
+      data = await res.json()
+    } catch (err) {
+      if (err instanceof SyntaxError) return upstreamError(cfg, ': invalid JSON response')
+      throw err
+    }
+    const raw = req.read(data)
+    if (typeof raw !== 'string') return upstreamError(cfg, ': unexpected response shape')
     return { ok: true, text: raw.trim() }
   } catch (err) {
     const raw = err instanceof Error && err.name === 'TimeoutError' ? 'timed out' : err instanceof Error ? err.message : 'network error'
-    const scrubbed = prepared.key ? raw.replaceAll(prepared.key, '[redacted]').replaceAll(encodeURIComponent(prepared.key), '[redacted]') : raw
-    return { ok: false, kind: 'upstream', error: `${cfg.provider} transcription failed: ${scrubbed.slice(0, 120)}` }
+    const scrubbed = auth.key
+      ? raw.replaceAll(auth.key, '[redacted]').replaceAll(encodeURIComponent(auth.key), '[redacted]')
+      : raw
+    return upstreamError(cfg, `: ${scrubbed.slice(0, 120)}`)
   }
 }
 
@@ -236,8 +274,9 @@ export async function transcribeAudio(bytes: Uint8Array, filename: string, conte
 export async function transcribeFile(path: string, contentType?: string | null): Promise<string | null> {
   if (!transcriptionEnabled()) return null
   const cfg = resolveVoiceConfig() ?? { provider: 'local', url: DEFAULT_LOCAL_TRANSCRIBE_URL }
-  if (cfg.apiKeyEnv && !resolveApiKey(cfg)) {
-    process.stderr.write(`transcription: missing ${cfg.apiKeyEnv} for ${cfg.provider} transcription for ${basename(path)}\n`)
+  const auth = readyKey(cfg)
+  if (!auth.ok) {
+    process.stderr.write(`transcription: ${auth.error.error} for ${basename(path)}\n`)
     return null
   }
   // Size check BEFORE reading: the cap must protect daemon memory too, and
