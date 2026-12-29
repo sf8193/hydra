@@ -136,6 +136,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   let mergeAsked = false, githubDown = false, pushed = false
   let asks = 0
   let voiceOn = !!voice, transcribeDelayMs = 0, transcribeText = 'hello from voice', transcribeErr: { status: number; error: string } | undefined
+  let transcribeGate: PromiseWithResolvers<void> | undefined
   const transcriptions: { type: string; behind: boolean; hints: string | null; bytes: number }[] = []
 
   const HOUR = 3_600_000
@@ -287,10 +288,13 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         emit({ type: 'board' })
         return Response.json({})
       }
+      if (route === 'POST /_fake/hold-transcribe') { transcribeGate = Promise.withResolvers(); return Response.json({}) }
+      if (route === 'POST /_fake/release-transcribe') { transcribeGate?.resolve(); transcribeGate = undefined; return Response.json({}) }
       if (route === 'POST /api/transcribe') {
         const bytes = (await req.arrayBuffer()).byteLength
         transcriptions.push({ type: url.searchParams.get('type') ?? '', behind: url.searchParams.has('behind'), hints: url.searchParams.get('hints'), bytes })
-        if (transcribeDelayMs) await Bun.sleep(transcribeDelayMs)
+        if (transcribeGate) await transcribeGate.promise
+        else if (transcribeDelayMs) await Bun.sleep(transcribeDelayMs)
         return transcribeErr ? Response.json({ error: transcribeErr.error }, { status: transcribeErr.status }) : Response.json({ text: transcribeText })
       }
       if (route === 'POST /_fake/groups') {
