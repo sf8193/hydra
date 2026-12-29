@@ -7,7 +7,7 @@
 // is a process-wide singleton.
 
 import { engines } from '../../sessions/engine-instances.js'
-import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test'
+import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach, setSystemTime } from 'bun:test'
 import { rmSync, writeFileSync, mkdirSync } from 'fs'
 import { join } from 'path'
 import { pollSessionsOnce } from '../../app/session-health.js'
@@ -1019,7 +1019,8 @@ describe('auto handoff', () => {
     })
 
     // The idle check before a restart reads the status file afresh: one read kept for the whole pass would be from before the turn.
-    test('a session that starts a turn during the pass is not restarted', () => {
+    test.each([['just written', 0], ['long unchanged, so remembered', 60_000]])('a session that starts a turn during the pass is not restarted (its status file %s)', (_when, ago) => {
+      setSystemTime(new Date(Date.now() + ago))
       withSpecialists({ id: 'ops', handoffAtPct: 30, handoffProtocol: 'kill_and_respawn' })
       const dir = join(process.env.CLAUDE_CONFIG_DIR ?? claudeConfigDir(), 'sessions'); mkdirSync(dir, { recursive: true })
       const f = join(dir, 'probe.json')
@@ -1033,7 +1034,7 @@ describe('auto handoff', () => {
       const second = seed({ ageMs: OLD, lastActive: LATER - MIN, policy: of('ops'), adapter: fakeAdapter({ turn, usage: () => ({ usedTokens: 0, contextWindow: 0, percent: 40 }) } as any) })
       writeFileSync(f, JSON.stringify({ pid: process.pid, sessionId: 'c', status: 'idle', tmux: `${second.tmuxName}:@1.%1` }))
       for (const x of [first, second]) transport.bridges.set(x.sessionId, {} as any)
-      try { pollSessionsOnce(LATER); expect(restarted).toEqual([]) } finally { rmSync(f, { force: true }) }
+      try { pollSessionsOnce(LATER); expect(restarted).toEqual([]) } finally { setSystemTime(); rmSync(f, { force: true }) }
     })
 
     test('a busy session at its line waits, and is restarted once it is idle', () => {

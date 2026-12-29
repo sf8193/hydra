@@ -119,6 +119,8 @@ const millis = (ms: number) => `${Math.round(ms)}ms`
 // For a person: seconds, or milliseconds under one.
 const spoken = (ms: number) => ms < 1_000 ? millis(ms) : seconds(ms)
 const runs = (n: number) => n > 1 ? ` ×${n}` : ''
+// A part's time, its runs and, of several, the slowest.
+const spent = (c: Charge) => `${millis(c.ms)}${runs(c.runs)}${c.runs > 1 ? ` max ${millis(c.maxMs)}` : ''}`
 
 /** The part an owner's own code is charged to: its runs, less the named parts inside them. */
 export const OWN_CODE = 'own code'
@@ -157,7 +159,9 @@ export function stallCause(s: Pick<LoopStall, 'ms' | 'beatMs' | 'owners'>): stri
     // An owner with one part that is only itself (its own code, or a part metered outside timed work) says no parts.
     const parts = o.parts.filter(p => Math.round(p.ms) > 0)
     const shown = parts.length > 1 || (parts[0] && parts[0].name !== OWN_CODE && parts[0].name !== o.name) ? parts.slice(0, NAMED_PARTS) : []
-    return `${o.name} ${millis(o.ms)}${runs(o.runs)}${shown.length ? ` (${shown.map(p => `${p.name} ${millis(p.ms)}${runs(p.runs)}${p.runs > 1 ? ` max ${millis(p.maxMs)}` : ''}`).join(', ')})` : ''}`
+    // A part metered outside timed work is its own owner, and says what a part says.
+    const itself = parts.find(p => p.name === o.name)
+    return `${o.name} ${itself ? spent(itself) : `${millis(o.ms)}${runs(o.runs)}`}${shown.length ? ` (${shown.map(p => `${p.name} ${spent(p)}`).join(', ')})` : ''}`
   })
   if (v.kind === 'held') return `held by ${said[0]}${said[1] ? `; also ${said[1]}` : ''}${more(v.owners)}`
   const listed = `${said.join('; ')}${more(v.owners)}`

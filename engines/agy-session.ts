@@ -10,6 +10,7 @@
 import { readFileSync, statSync } from 'fs'
 import { join } from 'path'
 import { STATE_DIR } from '../infra/config.js'
+import { unchangedRead } from '../infra/unchanged-read.js'
 import { readRange } from '../infra/usage.js'
 import type { ChatResponse, StopError } from '../shared/web-api.js'
 import { agy, AGY_HELIUM, AGY_HELIUM_BY_KEY } from '../shared/engines/agy.js'
@@ -128,9 +129,16 @@ export function agyTurn(sessionId: string, sinceMs: number): { complete: boolean
   return { complete: true, text: last.content! }
 }
 
+const lastCall = unchangedRead((path): Step | null => {
+  const call = tailSteps(path).findLast(s => s.type === 'PLANNER_RESPONSE')
+  return call ? { input_tokens: call.input_tokens, cache_read_tokens: call.cache_read_tokens } : null
+})
+
 /** Tokens in context after the last model call: its input plus what came from cache. Null before the first call. */
 export function agyContextTokens(sessionId: string): number | null {
   const state = agyState(sessionId)
-  const call = state && tailSteps(state.transcriptPath).findLast(s => s.type === 'PLANNER_RESPONSE')
+  if (!state) return null
+  let call: Step | null
+  try { call = lastCall(state.transcriptPath) } catch { return null }
   return call ? (call.input_tokens ?? 0) + (call.cache_read_tokens ?? 0) : null
 }

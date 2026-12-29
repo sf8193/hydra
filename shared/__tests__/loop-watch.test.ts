@@ -288,7 +288,14 @@ describe('loop watch: what held the loop, by owner and part', () => {
     const t = setup()
     for (let i = 0; i < 50; i++) t.watch.metered('tmux has-session', () => t.advance(30))
     t.idle(0)
-    expect(t.logs).toEqual(['daemon: event loop stalled 1000ms: held by tmux has-session 1500ms ×50\n'])
+    expect(t.logs).toEqual(['daemon: event loop stalled 1000ms: held by tmux has-session 1500ms ×50 max 30ms\n'])
+  })
+
+  test('a part metered outside any timed work says its slowest run too', () => {
+    const t = setup()
+    for (const ms of [5_000, ...Array(50).fill(1)]) t.watch.metered('claude status files', () => t.advance(ms))
+    t.idle(0)
+    expect(t.logs[0]).toContain('held by claude status files 5050ms ×51 max 5000ms')
   })
 
   test('the work of one beat does not explain the next', () => {

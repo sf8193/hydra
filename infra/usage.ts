@@ -3,6 +3,7 @@ import { join } from 'path'
 import { claudeConfigDir, contextWindowOf } from '../shared/constants.js'
 import { metered } from '../shared/loop-watch.js'
 import { isUnder } from './path-containment.js'
+import { keepRecent, unchangedRead } from './unchanged-read.js'
 
 export function projectDirName(cwd: string): string {
   return cwd.replace(/[^A-Za-z0-9]/g, '-')
@@ -25,10 +26,26 @@ export function bytesOf(path: string | undefined): number | undefined {
   try { return path === undefined ? undefined : statSync(path).size } catch { return undefined }
 }
 
-/** `root`: another config dir's `projects`, for a copy between two (infra/move-transcript.ts). */
+// Where each conversation's transcript was last found, by root and id. Only a find is kept, never a miss: a new session's
+// transcript appears after its first lookup.
+const foundAt = new Map<string, string>()
+
+// A symlinked entry inside the root still resolves out of it.
+const isTranscriptIn = (path: string, root: string): boolean => existsSync(path) && isUnder(path, root, { realpath: true })
+
+/**
+ * The conversation's transcript. A search asks every project folder, so the place it was last found is tried first, by the same test.
+ * `root`: another config dir's `projects`, for a copy between two (infra/move-transcript.ts).
+ */
 export function transcriptPathFor(claudeSessionId: string | undefined, root = projectsRoot()): string | undefined {
   if (!claudeSessionId || !SESSION_ID_SHAPE.test(claudeSessionId)) return undefined
-  return metered('transcript path', () => findTranscriptPath(claudeSessionId, root))
+  return metered('transcript path', () => {
+    const key = join(root, claudeSessionId), last = foundAt.get(key)
+    const path = last && isTranscriptIn(last, root) ? last : findTranscriptPath(claudeSessionId, root)
+    if (path) keepRecent(foundAt, key, path)
+    else foundAt.delete(key)
+    return path
+  })
 }
 
 function findTranscriptPath(claudeSessionId: string, root: string): string | undefined {
@@ -36,8 +53,7 @@ function findTranscriptPath(claudeSessionId: string, root: string): string | und
   try { dirs = projectDirNames(root) } catch { return undefined }
   for (const dir of dirs) {
     const p = join(root, dir, `${claudeSessionId}.jsonl`)
-    // A symlinked entry inside the root still resolves out of it.
-    if (existsSync(p) && isUnder(p, root, { realpath: true })) return p
+    if (isTranscriptIn(p, root)) return p
   }
   return undefined
 }
@@ -82,7 +98,10 @@ export function readTail(path: string, bytes: number): string | null {
 // file, so a turn line of any length is found: null means the transcript has no model turn, never "too long to read".
 const CONTEXT_TAIL_BYTES = 256 * 1024
 export type ContextTurn = { tokens: number; model: string }
-export const lastContextTurn = (path: string): ContextTurn | null => metered('transcript tail', () => readLastContextTurn(path))
+export const lastContextTurn = (path: string): ContextTurn | null => metered('transcript tail', () => {
+  try { return unchangedContextTurn(path) } catch { return null }
+})
+const unchangedContextTurn = unchangedRead(readLastContextTurn)
 
 function readLastContextTurn(path: string): ContextTurn | null {
   let size: number
