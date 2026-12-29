@@ -77,7 +77,7 @@ function transcribeTimeoutMs(): number {
 
 // Skip files above this size — long recordings blow up latency and the sidecar
 // container's memory. Defaults to 25MB, matching the gateway attachment cap.
-function transcribeMaxBytes(): number {
+export function transcribeMaxBytes(): number {
   const n = Number(process.env.HYDRA_TRANSCRIBE_MAX_BYTES ?? String(25 * 1024 * 1024))
   return Number.isFinite(n) && n > 0 ? n : 25 * 1024 * 1024
 }
@@ -140,7 +140,7 @@ export function mergeTranscripts(originalContent: string, transcripts: Transcrip
 // Network
 // ---------------------------------------------------------------------------
 
-export const MIME_EXT: Readonly<Record<string, string>> = {
+const MIME_EXT: Readonly<Record<string, string>> = {
   'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/opus': 'opus', 'application/ogg': 'ogg',
   'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/m4a': 'm4a', 'audio/aac': 'aac',
   'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/flac': 'flac', 'audio/amr': 'amr',

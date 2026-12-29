@@ -100,7 +100,8 @@ export type Activity = {
 /** POST /api/chats/:thread/files?name=..., the file itself as application/octet-stream, at most 25 MB: saved until a message names it by this id.
  *  GET /api/chats/:thread/files/:message/:index answers one of a message's `files`: a picture to show, anything else to download. */
 export type UploadResponse = { id: string }
-/** POST /api/transcribe?type=<audio-mime>, raw audio as application/octet-stream (at most 25 MB). */
+/** POST /api/transcribe?type=<audio-mime>[&hints=a,b], raw audio as application/octet-stream (at most 25 MB / HYDRA_TRANSCRIBE_MAX_BYTES).
+ *  Query `hints` precede this hydra's active session names. Errors: 400 bad MIME/empty, 403 CSRF, 409 gateway off, 413 too large, 502 upstream, 503 unconfigured. */
 export type TranscribeResponse = { text: string }
 /**
  * POST /api/chats/:thread/messages. `key` is the page's own: the same key again to that chat sends nothing and returns the first id.

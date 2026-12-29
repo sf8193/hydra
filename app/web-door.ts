@@ -4,7 +4,7 @@
 
 import { nowMs } from '../shared/clock.js'
 import { COPIES } from '../shared/web-hydras.js'
-import { uploadTo } from './web-files.js'
+import { isTranscribe, uploadTo } from './web-files.js'
 
 /** The second door, where every request is from another device: who may pass, and what this machine is called. */
 export type RemoteDoor = { port: number; login: () => string | undefined; devices: () => readonly string[]; machine: () => Promise<string | undefined>
@@ -59,9 +59,6 @@ function noteRefusal(from: string, why: string): void {
 
 /** The listed page of another hydra a request came from. It says nothing of whether its device may come in. */
 const otherPage = (req: Request, door: RemoteDoor | undefined): string | undefined => door?.pages().find(p => p === req.headers.get('origin'))
-
-/** Whether a request uploads audio to transcribe. */
-export const isTranscribe = (req: Request): boolean => req.method === 'POST' && URL.parse(req.url)?.pathname === '/api/transcribe'
 
 /** Why a request is another website's doing, or undefined. No Origin (curl, an agent) is not a browser's cross-site write. `page`: a listed one it came from. */
 function crossSite(req: Request, page?: string): string | undefined {
