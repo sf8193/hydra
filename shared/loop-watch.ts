@@ -8,7 +8,7 @@
 // held. Not `monitorEventLoopDelay`: under bun 1.4.4 its histogram stayed at 2 ms through a 300 ms
 // busy loop.
 //
-// What held it: periodic callbacks and the daemon's request entry points (a CLI command, a bridge message, a web
+// What held it: periodic jobs and the daemon's request entry points (a CLI command, a bridge message, a web
 // request, an inbound chat message) run under `timed(name, …)`, and the work inside them known to block (a sync tmux
 // call, a context % read) under `metered(part, …)`. Each run's own time, less the timed or metered runs inside it,
 // is charged to a ledger the beat reads and empties: per owner (the timed work the run was started by, carried across
@@ -32,7 +32,7 @@ export const STALL_LOG_SPACING_MS = 10_000
 export const STALL_ALERT_MS = 4_000
 /** At most one stall alert per this long; every stall is still in the log. */
 export const STALL_ALERT_EVERY_MS = 3_600_000
-/** A gap this long, beyond what any timed callback explains, is taken as the machine waking from sleep, not a stall. */
+/** A gap this long, beyond what any timed work explains, is taken as the machine waking from sleep, not a stall. */
 export const RESUME_GAP_MS = 60_000
 /** How far back `recentWorstLagMs` looks: past the one ping interval by which a dropped Slack socket follows the block that dropped it. */
 export const LOOP_RECENT_MS = 30_000
@@ -52,8 +52,8 @@ export type Charge = { ms: number; runs: number }
 /** What a stall was charged to: an owner (the timed work it was started by), its total and runs, and its parts, largest first. */
 export type StallOwner = { name: string; ms: number; runs: number; parts: Array<{ name: string } & Charge> }
 
-/** The last stall: how late the beat was, when, what the process did across the beat, and what it was charged to, largest first. */
-export type LoopStall = { ms: number; at: number; cpuMs?: number; pageIns?: number; owners?: StallOwner[] }
+/** The last stall: how late the beat was, when, how long since the beat before (what its charges cover), what the process did across the beat, and what it was charged to, largest first. */
+export type LoopStall = { ms: number; at: number; beatMs: number; cpuMs?: number; pageIns?: number; owners?: StallOwner[] }
 
 /** Where the watch reports: everything it says goes through here. */
 export type LoopWatchOutlets = {
@@ -61,7 +61,7 @@ export type LoopWatchOutlets = {
   alert: (text: string) => Promise<boolean>
   log?: (line: string) => void
   /**
-   * A gap of RESUME_GAP_MS or more that no timed callback explains: the resume detector's input (shared/resume.ts),
+   * A gap of RESUME_GAP_MS or more that no timed work explains: the resume detector's input (shared/resume.ts),
    * which names it in the log. `servedAt` is the beat before it, when the loop was last known to run. Without one,
    * the watch logs the gap itself.
    */
@@ -72,7 +72,7 @@ export type LoopWatch = {
   /** Starts the probe. Returns its stop. */
   start(outlets: LoopWatchOutlets): () => void
   /**
-   * Runs `fn` as named work and returns or throws what it does. Its synchronous run is charged to `name`, and so is
+   * Runs `fn` as timed work and returns or throws what it does. Its synchronous run is charged to `name`, and so is
    * every part metered in work it starts, after an `await` or on a timer included, unless timed work nearer the part
    * has a name of its own: a timer it sets that outlives it should be timed under its own name. An async `fn`'s own unmetered code after its first `await` is not timed. `name` comes
    * from a fixed set, never from a message, an id or a URL.
@@ -130,37 +130,63 @@ const NAMED_PARTS = 3
 export const processUse = (cpuMs: number, pageIns = 0): string => `cpu ${millis(cpuMs)}${pageIns ? `, ${pageIns} page-ins` : ''}`
 
 /**
- * What held the loop, as the log and `hydra health` say it. An owner whose runs took half the stall or more held it;
- * less, and timed work explains only part of it; none that took 1 ms or more, and the cause is unknown.
+ * What held the loop, judged once for the log, `hydra health` and the alert. Charges cover the whole beat (the stall
+ * and the beat before it), so each is weighed against the beat's length: one owner with half of it or more held it
+ * (`held`); owners that reach half only together held it together (`together`); less, and timed work explains only
+ * part of it (`partly`); no owner with 1 ms or more, and the cause is unknown.
  */
-export function stallCause(s: Pick<LoopStall, 'ms' | 'owners'>): string {
+type Verdict = { kind: 'held' | 'together' | 'partly'; owners: StallOwner[]; total: number } | { kind: 'unknown' }
+function judge(s: Pick<LoopStall, 'ms' | 'beatMs' | 'owners'>): Verdict {
   // What rounds to 0 ms says nothing.
   const owners = (s.owners ?? []).filter(o => Math.round(o.ms) > 0)
-  if (!owners.length) return 'no timed work took 1ms or more, so the cause is unknown'
-  const said = owners.slice(0, NAMED_OWNERS).map(o => {
+  if (!owners.length) return { kind: 'unknown' }
+  const half = s.beatMs / 2
+  const total = owners.reduce((sum, o) => sum + o.ms, 0)
+  return { kind: owners[0].ms >= half ? 'held' : total >= half ? 'together' : 'partly', owners, total }
+}
+
+const UNKNOWN = 'no timed work took 1ms or more, so the cause is unknown'
+// The owners a stall names, and how many it leaves out.
+const more = (owners: StallOwner[]) => owners.length > NAMED_OWNERS ? `; and ${owners.length - NAMED_OWNERS} more` : ''
+
+/** What held the loop, as the log and `hydra health` say it. */
+export function stallCause(s: Pick<LoopStall, 'ms' | 'beatMs' | 'owners'>): string {
+  const v = judge(s)
+  if (v.kind === 'unknown') return UNKNOWN
+  const said = v.owners.slice(0, NAMED_OWNERS).map(o => {
     // An owner with one part that is only itself (its own code, or a part metered outside timed work) says no parts.
     const parts = o.parts.filter(p => Math.round(p.ms) > 0)
     const shown = parts.length > 1 || (parts[0] && parts[0].name !== OWN_CODE && parts[0].name !== o.name) ? parts.slice(0, NAMED_PARTS) : []
     return `${o.name} ${millis(o.ms)}${runs(o.runs)}${shown.length ? ` (${shown.map(p => `${p.name} ${millis(p.ms)}${runs(p.runs)}`).join(', ')})` : ''}`
   })
-  const also = said[1] ? `; also ${said[1]}` : ''
-  if (owners[0].ms >= s.ms / 2) return `held by ${said[0]}${also}`
-  return `timed work explains only ${millis(owners.reduce((sum, o) => sum + o.ms, 0))}: ${said[0]}${also}`
+  if (v.kind === 'held') return `held by ${said[0]}${said[1] ? `; also ${said[1]}` : ''}${more(v.owners)}`
+  const listed = `${said.join('; ')}${more(v.owners)}`
+  return v.kind === 'together'
+    ? `held by timed work together, ${millis(v.total)} in all: ${listed}`
+    : `timed work explains only ${millis(v.total)}: ${listed}`
 }
 
-/** The stall for the operator, in plain sentences: what held the loop, and whether the daemon was working or waiting. The log has the numbers. */
-function alertText(s: LoopStall): string {
-  const [top] = s.owners ?? []
-  // The part that took most of the owner's time, if one did.
-  const part = top?.parts.find(p => p.name !== OWN_CODE && p.name !== top.name && p.ms >= top.ms / 2)
-  const held = !top || Math.round(top.ms) === 0 ? ' No timed work took 1ms or more, so the cause is unknown.'
-    : top.ms < s.ms / 2 ? ` Timed work explains only ${spoken(top.ms)} of it (\`${top.name}\`).`
-    // No part's time: it covers the whole beat, so it can read longer than the stall.
-    : ` \`${top.name}\` held it${part ? `, most of the time in ${part.name}${part.runs > 1 ? ` (${part.runs} calls)` : ''}` : ''}.`
+/** The stall for the operator, in plain sentences after `lead`: what held the loop, and whether the daemon was working or waiting. The log has the numbers. */
+function alertText(lead: string, s: LoopStall): string {
+  const v = judge(s)
+  const names = (owners: StallOwner[]) => {
+    const shown = owners.slice(0, NAMED_OWNERS).map(o => `\`${o.name}\``)
+    return owners.length > NAMED_OWNERS ? `${shown.join(', ')} and ${owners.length - NAMED_OWNERS} more` : shown.join(' and ')
+  }
+  let held: string
+  if (v.kind === 'unknown') held = ' No timed work took 1ms or more, so the cause is unknown.'
+  else if (v.kind === 'partly') held = ` Timed work explains only ${spoken(v.total)} of it (${names(v.owners)}).`
+  else if (v.kind === 'together') held = ` Timed work held it together: ${names(v.owners)}.`
+  else {
+    const [top] = v.owners
+    // The part that took most of the owner's time, if one did. No time: charges cover the whole beat, so it can read longer than the stall.
+    const part = top.parts.find(p => p.name !== OWN_CODE && p.name !== top.name && p.ms >= top.ms / 2)
+    held = ` \`${top.name}\` held it${part ? `, most of the time in ${part.name}${part.runs > 1 ? ` (${part.runs} calls)` : ''}` : ''}.`
+  }
   const did = s.cpuMs === undefined ? ''
-    : s.cpuMs >= s.ms / 2 ? ` The daemon was working: it used ${spoken(s.cpuMs)} of CPU.`
+    : s.cpuMs >= s.beatMs / 2 ? ` The daemon was working: it used ${spoken(s.cpuMs)} of CPU.`
     : ` The daemon was mostly waiting: it used ${spoken(s.cpuMs)} of CPU${s.pageIns ? ` and read ${s.pageIns} pages back from disk` : ''}.`
-  return `The daemon's event loop stalled for ${seconds(s.ms)}.${held}${did}`
+  return `${lead}${held}${did}`
 }
 
 /** `clock` is the only thing fixed at construction; where the watch reports is given to `start`. */
@@ -224,7 +250,9 @@ export function createLoopWatch(clock: LoopClock = realClock): LoopWatch {
   let held: ((ms: number, at: number) => void) | undefined
   // The process's usage at the last beat, to difference.
   let usedAt: ProcessUsage | undefined
-  // How long the loop has gone unserved by `now`, less what the slowest timed callback since the last beat explains.
+  // The last gap handed to onResume, with what was charged and used across it.
+  let gap: Omit<LoopStall, 'ms'> | undefined
+  // How long the loop has gone unserved by `now`, less what the slowest timed run since the last beat explains.
   // The beat and pendingGap both read it, so a gap is the same gap whenever it is read.
   const unexplainedSince = (now: number, cbMs = slowest?.ms ?? 0) => now - last! - LOOP_BEAT_MS - cbMs
 
@@ -257,14 +285,16 @@ export function createLoopWatch(clock: LoopClock = realClock): LoopWatch {
           lastLineAt = now
           unlogged = 0
         } else unlogged++
-        alertStall(ms, now, alertText(stall))
+        alertStall(ms, now, alertText(`The daemon's event loop stalled for ${seconds(ms)}.`, stall))
       }
 
-      // Already logged, as a resume, by the detector that hands it back.
+      // The resume detector has logged the gap; this line adds what held it, from the charges kept with the gap.
       held = (ms, at) => {
-        lastStall = { ms, at }
+        const stall: LoopStall = gap?.at === at ? { ms, ...gap } : { ms, at, beatMs: ms }
+        lastStall = stall
         count(ms, at)
-        alertStall(ms, at, `The daemon's event loop was held for ${seconds(ms)}, not asleep: the OS says the machine did not sleep, and no timed callback explains it.`)
+        log(`daemon: event loop held ${ms}ms, not asleep${stall.cpuMs === undefined ? '' : ` (${processUse(stall.cpuMs, stall.pageIns)})`}: ${stallCause(stall)}\n`)
+        alertStall(ms, at, alertText(`The daemon's event loop was held for ${seconds(ms)}, not asleep: the OS says the machine did not sleep.`, stall))
       }
 
       const cancel = clock.every(() => {
@@ -278,18 +308,20 @@ export function createLoopWatch(clock: LoopClock = realClock): LoopWatch {
         last = now
         slowest = undefined
         usedAt = used
-        // Longer than any timed callback explains: a sleep, most likely (a callback that ran on wake explains only its
+        // Longer than any timed work explains: a sleep, most likely (timed work that ran on wake explains only its
         // own run). Not a stall, so neither counted nor alerted here; if the OS says it was no sleep, the detector hands
         // it back through `heldNotAsleep`.
         if (unexplained >= RESUME_GAP_MS) {
+          // Kept for `heldNotAsleep`, which the detector calls with this beat's time if the OS says there was no sleep.
+          gap = { at: now, beatMs: now - servedAt, ...did, ...(charged.length && { owners: charged }) }
           if (onResume) onResume(unexplained, now, servedAt)
-          else log(`daemon: event loop gap ${late}ms that no timed callback explains (a sleep, or an untimed block)\n`)
+          else log(`daemon: event loop gap ${late}ms that no timed work explains (a sleep, or an untimed block)\n`)
           return
         }
         count(late, now)
-        if (late >= STALL_LOG_MS) stalled({ ms: late, at: now, ...did, ...(charged.length && { owners: charged }) })
+        if (late >= STALL_LOG_MS) stalled({ ms: late, at: now, beatMs: now - servedAt, ...did, ...(charged.length && { owners: charged }) })
       }, LOOP_BEAT_MS)
-      stop = () => { cancel(); stop = undefined; last = null; held = undefined; recent = []; ledger = new Map() }
+      stop = () => { cancel(); stop = undefined; last = null; held = undefined; gap = undefined; recent = []; ledger = new Map() }
       return stop
     },
     timed(name, fn) {

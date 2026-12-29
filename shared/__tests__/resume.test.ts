@@ -69,7 +69,7 @@ describe('resume detector: a gap the loop watch cannot explain is a resume', () 
     expect(t.detector.suspendedSince(before)).toBeNull()
   })
 
-  test('the gap is what no timed callback explains: a callback that ran on wake is awake time', () => {
+  test('the gap is what no timed work explains: timed work that ran on wake is awake time', () => {
     const t = setup()
     const before = t.now()
     t.advance(LOOP_BEAT_MS + 99 * MIN)
@@ -91,7 +91,7 @@ describe('resume detector: naming', () => {
     expect(t.alerts).toEqual([])
   })
 
-  test('a wake after the loop last ran is a sleep, even where a timed callback moves the gap later than the wake', async () => {
+  test('a wake after the loop last ran is a sleep, even where timed work moves the gap later than the wake', async () => {
     let served = 0
     const t = setup(async () => ({ sleptAt: served + 100, wokeAt: served + 1_000 }))
     served = t.now()
@@ -107,7 +107,7 @@ describe('resume detector: naming', () => {
     const t = setup(async () => ({ sleptAt: 0, wokeAt: 1 }))
     t.gap(LOOP_BEAT_MS + 75_000)
     await Bun.sleep(0)
-    expect(t.logs).toEqual(["daemon: resumed after 75s (the daemon's event loop was held)\n"])
+    expect(t.logs).toEqual(["daemon: resumed after 75s (the daemon's event loop was held)\n", 'daemon: event loop held 75000ms, not asleep: no timed work took 1ms or more, so the cause is unknown\n'])
     expect(t.detector.suspendedSince(0)?.cause).toBe('stalled')
     expect(t.alerts).toHaveLength(1)
     expect(t.alerts[0]).toStartWith("⚠️ The daemon's event loop was held for 75s, not asleep: the OS says the machine did not sleep")
@@ -118,6 +118,23 @@ describe('resume detector: naming', () => {
     t.advance(STALL_ALERT_EVERY_MS); t.gap(LOOP_BEAT_MS + 75_000)
     await Bun.sleep(0)
     expect(t.alerts).toHaveLength(2)
+  })
+})
+
+describe('resume detector: a hold the OS says was no sleep keeps its cause', () => {
+  test('the work charged across the gap names it in the log, health and the alert; the gap is still a resume', async () => {
+    const t = setup(async () => ({ sleptAt: 0, wokeAt: 1 }))
+    // Work after an await, metered: it never counts as one long timed run, so the gap stays a resume, as before.
+    await t.watch.timed('cli list', async () => {
+      await Promise.resolve()
+      for (let i = 0; i < 60; i++) t.watch.metered('tmux capture-pane', () => t.advance(1_250))
+    })
+    t.gap(LOOP_BEAT_MS)
+    expect(t.resumes).toEqual([{ at: t.now(), gapMs: 75_000 }])
+    await Bun.sleep(0)
+    expect(t.logs.at(-1)).toBe('daemon: event loop held 75000ms, not asleep: held by cli list 75000ms (tmux capture-pane 75000ms ×60)\n')
+    expect(t.watch.health().loopLastStall).toMatchObject({ ms: 75_000, cause: 'held by cli list 75000ms (tmux capture-pane 75000ms ×60)' })
+    expect(t.alerts[0]).toStartWith("⚠️ The daemon's event loop was held for 75s, not asleep: the OS says the machine did not sleep. `cli list` held it, most of the time in tmux capture-pane (60 calls).")
   })
 })
 

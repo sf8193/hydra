@@ -4,6 +4,7 @@
 
 import * as childProcess from 'child_process'
 import { scrubbedSpawnEnv, scrubbedSpawnVars } from '../shared/spawn-env.js'
+import { metered } from '../shared/loop-watch.js'
 
 const SWEEP_TIMEOUT_MS = 500
 
@@ -29,10 +30,11 @@ export function tmuxNewSession(
 ): void {
   const run = { stdio: 'pipe' as const, timeout: NEW_SESSION_TIMEOUT_MS, killSignal: 'SIGKILL' as const, ...opts, env: scrubbedSpawnEnv(opts.env) }
   try {
-    exec('tmux', sweepArgvFor(scrubbedSpawnVars()), {
+    // Metered here, where every new session passes, as tmuxSync meters the daemon's other tmux calls.
+    metered('tmux set-environment', () => exec('tmux', sweepArgvFor(scrubbedSpawnVars()), {
       ...run,
       timeout: run.timeout ? Math.min(run.timeout, SWEEP_TIMEOUT_MS) : SWEEP_TIMEOUT_MS,
-    })
+    }))
   } catch (err) {
     const e = err as { stderr?: unknown; message?: string; status?: number; code?: string }
     const stderr = String(e.stderr ?? '').trim()
@@ -46,5 +48,5 @@ export function tmuxNewSession(
   }
   // A running server's PATH may predate setup, or resolve bun through a directory-specific shim.
   const path = os === 'linux' && run.env.PATH ? ['-e', `PATH=${run.env.PATH}`] : []
-  exec('tmux', ['new-session', ...path, ...args], run)
+  metered('tmux new-session', () => exec('tmux', ['new-session', ...path, ...args], run))
 }

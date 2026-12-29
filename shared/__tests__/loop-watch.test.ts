@@ -111,7 +111,7 @@ describe('loop watch: a gap is not a stall', () => {
   test('with no onResume, the watch logs the gap itself', () => {
     const t = setup({ onResume: undefined })
     t.advance(99 * 60_000); t.idle(0)
-    expect(t.logs).toEqual([`daemon: event loop gap ${99 * 60_000 - LOOP_BEAT_MS}ms that no timed callback explains (a sleep, or an untimed block)\n`])
+    expect(t.logs).toEqual([`daemon: event loop gap ${99 * 60_000 - LOOP_BEAT_MS}ms that no timed work explains (a sleep, or an untimed block)\n`])
   })
 
   test('a callback that runs on wake does not turn the sleep into a stall', () => {
@@ -245,7 +245,23 @@ describe('loop watch: what held the loop, by owner and part', () => {
     t.advance(5_000)
     for (const name of ['a', 'b', 'c']) t.watch.timed(name, () => t.advance(300))
     t.idle(0)
-    expect(t.logs).toEqual(['daemon: event loop stalled 5400ms: timed work explains only 900ms: a 300ms; also b 300ms\n'])
+    expect(t.logs).toEqual(['daemon: event loop stalled 5400ms: timed work explains only 900ms: a 300ms; b 300ms; and 1 more\n'])
+  })
+
+  test('timed work that holds the loop only together says so, and never claims more than it explains', () => {
+    const t = setup()
+    for (const name of ['a', 'b', 'c']) t.watch.timed(name, () => t.advance(2_000))
+    t.idle(0)
+    expect(t.logs).toEqual(['daemon: event loop stalled 5500ms: held by timed work together, 6000ms in all: a 2000ms; b 2000ms; and 1 more\n'])
+    expect(t.alerts[0]).toStartWith("⚠️ The daemon's event loop stalled for 5.5s. Timed work held it together: `a`, `b` and 1 more.")
+  })
+
+  test('"held by" weighs an owner against the whole beat its charges cover, not the lateness alone', () => {
+    const t = setup()
+    t.advance(1_000)
+    t.watch.timed('x', () => t.advance(500))
+    t.idle(0)
+    expect(t.logs).toEqual(['daemon: event loop stalled 1000ms: timed work explains only 500ms: x 500ms\n'])
   })
 
   test('two requests in flight at once are each charged their own work; the nearest timed work names it', async () => {

@@ -6,6 +6,7 @@ import { registerProtocol, _resetForTesting as resetProtocols } from '../../sess
 import { transport } from '../../sessions/bridge-transport.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { DEFAULT_IDLE_TTL_MS } from '../../shared/constants.js'
+import { timed, __test as loopWatch } from '../../shared/loop-watch.js'
 
 const sent: Array<{ sessionId: string; content: string }> = []
 let origSendOrQueue: typeof transport.sendOrQueue
@@ -213,6 +214,20 @@ describe('idle reap (HYDRA_IDLE_REAP_DAYS)', () => {
     jest.advanceTimersByTime(IDLE_GRACE_MS)
     await settle()
     expect(reapCalls).toEqual([{ id: 'a', reason: 'idle 2d, ended — type `resume` here to continue this conversation', opts: { keepRecord: true } }])
+  })
+
+  test('its nudge and reap are timed under their own names, not the request that armed them', async () => {
+    process.env.HYDRA_IDLE_REAP_DAYS = '2'
+    jest.useFakeTimers()
+    owner('a', { idleDeadline: Date.now() - 1, lastActive: Date.now() - 3 * DAY })
+    timed('cli spawn', () => resumeIdleLimit('a'))
+    loopWatch!.takeCharged()
+    jest.advanceTimersByTime(1)
+    await settle()
+    jest.advanceTimersByTime(IDLE_GRACE_MS)
+    await settle()
+    expect(reapCalls.map(c => c.id)).toEqual(['a'])
+    expect(loopWatch!.takeCharged().map(o => o.name).sort()).toEqual(['idle-limit', 'idle-reap'])
   })
 
   test('a session working at its deadline is not nudged; one working when the grace runs out is not reaped', async () => {

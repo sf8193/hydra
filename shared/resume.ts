@@ -5,7 +5,7 @@ import { nowMs } from './clock.js'
 // already knew this; the daemon did not.
 //
 // The loop watch (loop-watch.ts) sees each such stretch as a beat that came a minute or more late with no timed
-// callback to explain it, and hands it here as a resume. Each resume is kept as a suspension, and the alarms age
+// work to explain it, and hands it here as a resume. Each resume is kept as a suspension, and the alarms age
 // their timestamps with `awakeSince` instead of `now - t`. A timer that fires on wake can run before that beat does,
 // so the gap the watch has yet to report is read from it too (`pendingGap`).
 //
@@ -21,7 +21,7 @@ const SUSPENSIONS_KEPT = 256
 export type SuspensionCause = 'asleep' | 'stalled' | 'asleep or stalled'
 
 /**
- * A stretch in which the daemon's loop did not run: as long as the gap no timed callback explains, ending when the
+ * A stretch in which the daemon's loop did not run: as long as the gap no timed work explains, ending when the
  * loop ran again. `servedAt` is the beat before it, the last instant the loop is known to have run.
  */
 type Suspension = { from: number; to: number; servedAt: number; cause: SuspensionCause; /** From the OS, when asleep. */ sleptMs?: number }

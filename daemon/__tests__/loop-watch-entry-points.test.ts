@@ -5,7 +5,10 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { OWN_CODE, __test as watch } from '../../shared/loop-watch.js'
 import { handleCLIRequest } from '../../app/cli-handler.js'
 import { __test as bridgeServer } from '../../app/bridge-server.js'
-import { _setTmuxForTesting, tmuxSync } from '../../infra/tmux.js'
+import { _setTmuxForTesting, tmuxCreateSession, tmuxSync } from '../../infra/tmux.js'
+import { timed } from '../../shared/loop-watch.js'
+import { endOnDone } from '../../app/ephemeral-done.js'
+import { transport } from '../../sessions/bridge-transport.js'
 import { registry } from '../../sessions/registry.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { formatContextPercent, type EngineAdapter } from '../../engines/engine-adapter.js'
@@ -73,4 +76,30 @@ test('an inbound chat message is charged as one', async () => {
     await onMessage({ get isBot() { spin(HOLD_MS); return true }, id: 'm', channelId: 'c', authorId: 'a', content: '' }).catch(() => {})
     expect(charged()['inbound message']).toMatchObject({ held: true })
   } finally { spy.mockRestore() }
+})
+
+test('a new tmux session is charged to the work that made it, its env sweep and new-session each by name', async () => {
+  _setTmuxForTesting({ exec: (() => { spin(HOLD_MS); return '' }) as any })
+  await timed('cli spawn', async () => { await Promise.resolve(); tmuxCreateSession('loop-new', ['true']) })
+  expect(charged()['cli spawn']).toMatchObject({ held: true, parts: { 'tmux set-environment': 1, 'tmux new-session': 1 } })
+})
+
+/** Runs the one interval `start` sets, as its timer would, outside any request. */
+const firstInterval = (start: () => void): void => {
+  let tick: (() => void) | undefined
+  const spy = spyOn(globalThis, 'setInterval').mockImplementation(((fn: () => void) => { tick ??= fn; return { unref() {} } }) as any)
+  try { start() } finally { spy.mockRestore() }
+  takeCharged()
+  tick!()
+}
+
+test('the poll of a session ending after [done] is timed as done-poll', () => {
+  firstInterval(() => endOnDone(`loop-done-${Date.now()}`))
+  expect(Object.keys(charged())).toEqual(['done-poll'])
+})
+
+test('a new bridge waiting for its session to settle is timed as bridge-settle', () => {
+  let polls = 0
+  firstInterval(() => transport.settleThenFlush(`loop-settle-${Date.now()}`, () => { if (polls++) spin(HOLD_MS); return false }))
+  expect(charged()).toEqual({ 'bridge-settle': { held: true, parts: { [OWN_CODE]: 1 } } })
 })
