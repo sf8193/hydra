@@ -183,6 +183,7 @@ describe('a thread with former chat ids', () => {
 
 describe('the closing words, from the end of a log', () => {
   const KB = 1024
+  const LONG = 'x'.repeat(64 * KB)
   const chat9 = 'message_id="7" user="acorn" user_id="session"'
   let k = 0
   const say = (text: string) => JSON.stringify({ type: 'assistant', uuid: `s${++k}`, timestamp: AT, message: { stop_reason: 'end_turn', content: [{ type: 'text', text }] } })
@@ -214,11 +215,55 @@ describe('the closing words, from the end of a log', () => {
   })
 
   // Guards: a guess about a turn whose start was never read.
-  it('gives nothing for a turn longer than the cap, and reads no more than the cap', () => {
-    const { end, whole, reads } = both([say('old'), wake(), work(CLOSING_TAIL_MAX_BYTES), say('new')])
-    expect(whole).toMatchObject({ text: 'new' })
-    expect(end).toBeNull()
-    expect(Math.max(...reads) * KB).toBe(CLOSING_TAIL_MAX_BYTES)
+  it('gives nothing when more than the cap was logged since a message started a turn, in one turn or in many, and reads no more than the cap', () => {
+    const task = () => JSON.stringify({ type: 'user', uuid: `t${++k}`, timestamp: AT, origin: { kind: 'task-notification' }, message: { content: 'done' } })
+    const quarter = CLOSING_TAIL_MAX_BYTES / 4
+    for (const since of [[work(CLOSING_TAIL_MAX_BYTES)], Array.from({ length: 4 }, () => [work(quarter), say('so far'), task()]).flat()]) {
+      const { end, whole, reads } = both([say('old'), wake(), ...since, say('new')])
+      expect(whole).toMatchObject({ text: 'new' })
+      expect(end).toBeNull()
+      expect(Math.max(...reads) * KB).toBe(CLOSING_TAIL_MAX_BYTES)
+    }
+  })
+
+  // Guards: a new thing that chatFrom remembers from turn to turn, which `known` in it does not know of: the end of a log then gives other words than the whole.
+  it('gives what the whole log gives, wherever a generated log is cut', () => {
+    let seed = 1469
+    const rand = (n: number) => { seed = (seed * 1664525 + 1013904223) >>> 0; return Math.floor(seed / 2 ** 32 * n) }
+    const pick = <T>(of: readonly T[]): T => of[rand(of.length)]!
+    const line = (o: object) => JSON.stringify({ uuid: `g${++k}`, timestamp: new Date(Date.UTC(2026, 0, 1) + ++k * 1000).toISOString(), ...o })
+    const system = 'user="system" user_id="system"'
+    const to = (chat: string, attrs: string, body = 'news') => tag(attrs, body).replace('chat_id="9"', `chat_id="${chat}"`)
+    const deliveries = [() => to('9', operator), () => to('9', chat9), () => to('8', chat9), () => to('9', system), () => to('8', system), () => to('9', `${operator} reaction="x"`),
+      () => to('9', 'source="wait"', wakeText([{ id: 'w-1', at: 0, why: 'x', setAt: 0, setBy: 'elm' }], 0)), () => tag(system, 'names no chat').replace(' chat_id="9"', '')]
+    const user = (content: string, over: object = {}) => line({ type: 'user', message: { content }, ...over })
+    const queued = (attachment: object) => line({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'x', ...attachment } })
+    const says = (text: string, over: object = {}) => line({ type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text }] }, ...over })
+    const starts = [...deliveries.map(d => () => user(d(), { isMeta: true, origin })), () => user('typed'), () => user('<command-name>/compact</command-name>'),
+      () => user('check', { isMeta: true, wakeupSource: 'loop_wakeup' }), () => user('go on', { isMeta: true }), () => user('done', { origin: { kind: 'task-notification' } }), () => user('summary', { isCompactSummary: true })]
+    const arrivals = [...deliveries.map(d => () => queued({ origin, prompt: d() })), () => queued({ origin: { kind: 'human' } }), () => queued({ commandMode: 'task-notification' }), () => queued({ commandMode: 'task-notification', isMeta: true })]
+    /** A call and its result, which Claude's API wants before the next turn; a message can arrive between them. */
+    const called = () => {
+      const id = `c${++k}`, tool = pick(['reply', 'reply', 'decision', 'advance', 'set_progress', 'Bash'])
+      return [line({ type: 'assistant', message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id, name: tool === 'Bash' ? tool : `mcp__plugin_discord_discord__${tool}`, input: { chat_id: pick(['9', '9', '8']), text: 'x' } }] } }),
+        ...(rand(6) ? [] : [pick(arrivals)()]), line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'sent (id: 5)', ...(!rand(6) && { is_error: true }) }] } })]
+    }
+    const during = [called, called, () => [pick(arrivals)()], () => [says('let me look', { message: { stop_reason: 'tool_use', content: [{ type: 'text', text: 'let me look' }] } })]]
+    const ends = [() => [says(`words ${k}`)], () => [says(`words ${k}`)], () => [says(`words ${k}`)], () => [says('')], () => [says('API Error', { isApiErrorMessage: true })], () => [user('[Request interrupted by user]')], () => []]
+    let settled = 0
+    for (let log = 0; log < 1200; log++) {
+      const lines = Array.from({ length: 2 + rand(6) }, () => [...(rand(12) ? [pick(starts)()] : []), ...Array.from({ length: rand(4) }, () => pick(during)()).flat(), ...pick(ends)()]).flat()
+      const whole = chatFrom(lines, '9').closing ?? null
+      for (let cut = 1; cut < lines.length; cut++) {
+        // The first read, made to begin inside a long line, holds the lines after the cut. Asked for more, this end did not settle it.
+        let more = false
+        const end = readClosing('', '9', true, (_, bytes) => { if (bytes > 64 * KB) { more = true; return null } return `${LONG}\n${lines.slice(cut).join('\n')}\n` })
+        if (more) continue
+        settled++
+        if (JSON.stringify(end) !== JSON.stringify(whole)) expect({ log, cut, end }).toEqual({ log, cut, end: whole })
+      }
+    }
+    expect(settled).toBeGreaterThan(5000)
   })
 
   it('drops the line, or the character, a read begins inside, and a last line still being written', () => {

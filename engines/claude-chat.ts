@@ -250,7 +250,7 @@ function readLines(lines: readonly string[], chat: ChatIds, own: boolean, whole:
   return { chat: closed({ out, said, work }, latest), sure }
 }
 
-/** The chat once the whole log is read: the status said after the last reply, the work and the progress. */
+/** The chat once the lines are read: the status said after the last reply, the work and the progress. */
 export function closed({ out, said, work }: Omit<Sorting, 'chat'>, latest: ChatMessage | undefined): SessionChat {
   if (latest) out.messages.push(latest)
   const activity = work.result(latest?.at)
@@ -280,7 +280,8 @@ const CLOSING_TAIL_BYTES = 64 * 1024
 export const CLOSING_TAIL_MAX_BYTES = 16 * 1024 * 1024
 
 /** `readChat`'s `closing`, from the end of the log alone, so a long log does not hold the daemon up. Null too when the last CLOSING_TAIL_MAX_BYTES
- *  do not settle it: words that may have been posted already are not shown. */
+ *  do not settle it, as when more than that was logged since the last message or typed prompt that started a turn (a task's notice, a nudge or a
+ *  compaction only goes on with one): words that may have been posted already are not shown. */
 export function readClosing(path: string, chat: ChatIds, own: boolean, readTail: (path: string, bytes: number) => string | null): ClosingTurn | null {
   for (let bytes = CLOSING_TAIL_BYTES; ; bytes *= 2) {
     const text = readTail(path, bytes)
