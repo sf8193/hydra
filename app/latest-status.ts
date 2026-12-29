@@ -37,7 +37,7 @@ const keep = (thread: string, status: Posted): void => {
   atomicWriteFileSync(file(), JSON.stringify(Object.fromEntries(kept())))
 }
 const chains = new Map<string, Promise<unknown>>()
-/** The turn end and log size last read, by session: a log is parsed once for each. */
+/** The turn end and log size last read, by session: a log is read once for each. */
 const seen = new Map<string, string>()
 
 /** The turn whose words to show in `thread` for this session, or null. `read` (the engine's log) is asked only where they could show. */
@@ -113,7 +113,6 @@ export function pollClosingStatus(since: number): void {
         const mark = `${ended}:${bytesOf(engine.logPath?.(info))}`
         if (seen.get(info.sessionId) === mark) return null
         seen.set(info.sessionId, mark)
-        // ponytail: the whole log is parsed, once a turn; read its tail if a long one stalls the daemon.
         return engine.closingTurn({ ...info, claudeSessionId: engine.conversationNow?.(info) ?? info.claudeSessionId }, info.threadId)
       })
       if (turn && Date.parse(turn.at) >= from - from % (engine.closingTimePrecisionMs ?? 1)) post(info, turn)

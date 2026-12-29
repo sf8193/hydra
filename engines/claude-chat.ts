@@ -120,7 +120,11 @@ export function hydraCall({ out, said, chat, work }: Sorting, tool: string, inpu
  * delivery or a reply names. A delivery that names none of them (the Home spawn note to main names `home`) is in no chat. Edits and
  * deletes are not sorted: an id names one message. `own`: the log is of a session whose own chat this is, not main's (claude-activity.ts).
  */
-export function chatFrom(lines: readonly string[], chat: ChatIds, own = true): SessionChat {
+export const chatFrom = (lines: readonly string[], chat: ChatIds, own = true): SessionChat => readLines(lines, chat, own, true).chat
+
+/** `whole`: the lines are the log from its start. Else they are its end, and `sure` says whether `closing` is what the whole log gives: a turn has
+ *  begun in them that takes nothing from the lines before, and `closing` was set or cleared since. The rest of `chat` is then only the end's. */
+function readLines(lines: readonly string[], chat: ChatIds, own: boolean, whole: boolean): { chat: SessionChat; sure: boolean } {
   const out: SessionChat = { messages: [], edits: [], deletes: [] }
   const work = activityOf(chat, own)
   const steps = new Map<string, Step>()
@@ -132,11 +136,16 @@ export function chatFrom(lines: readonly string[], chat: ChatIds, own = true): S
   let timer = false
   let latest: ChatMessage | undefined
   let closing: ClosingTurn | undefined
+  /** A turn's end is in these lines, so whether one runs is known; the turn's state is, whatever came before; and so is `closing`. */
+  let sawEnd = whole, known = whole, sure = whole
+  const clearClosing = () => { closing = undefined; sure = known }
   /** Where the turn under way begins in the messages: a fork can be cut after the session's ones once it ends. */
   let turn = 0
   const newTurn = () => { person = unanswered = replied = ended = posted = false; turn = out.messages.length }
   const endTurn = (id: string, at: string, text: string, how?: { interrupted: true }) => {
     closing = closingAfter(closing, { id, at, text, ...(posted && { posted: true }), ...(timer && { timer: true }), ...how })
+    // A timer's turn may keep the words before it, which these lines may not have.
+    if (!timer) sure = known
   }
   for (const raw of lines) {
     let line: Line
@@ -144,6 +153,7 @@ export function chatFrom(lines: readonly string[], chat: ChatIds, own = true): S
     if (!line || line.isSidechain) continue
     // A prompt after a turn ended starts the next one; a tool's result does not.
     const prompt = line.type === 'user' && !(Array.isArray(line.message?.content) && line.message.content.some((b: Block) => b?.type === 'tool_result'))
+    const over = ended
     if (ended && prompt) newTurn()
     const sent = delivery(line)
     const got = received(line, sent)
@@ -151,19 +161,22 @@ export function chatFrom(lines: readonly string[], chat: ChatIds, own = true): S
     if (inChat(chat, got?.chat)) { work.cut(at); delete out.stopped }
     if (line.type === 'user' && textOf(line.message?.content).startsWith('[Request interrupted')) {
       if (work.here()) { delete out.stopped; endTurn(line.uuid ?? at, at, '', { interrupted: true }) }
-      work.end(); newTurn(); continue
+      work.end(); newTurn(); sawEnd = true; continue
     }
     // A delivery or a typed prompt starts a turn. Every other prompt line (a wake-up, a nudge, a task's notice, a compaction) goes on
     // with the turn before it, in its chat. Either way the wait before the line is not work, though the log never ended a turn.
     const chatId = sent?.meta.chat_id
     const typed = !line.isMeta && !line.isCompactSummary && (line.origin?.kind ?? 'human') === 'human'
     const wrote = prompt && typed && !COMMAND.test(textOf(line.message?.content))
+    // A new turn, none under way, by a line that says whose it is: everything the closing words depend on starts here.
+    const idle = sawEnd && !work.running()
+    if ((prompt ? over || idle : over && idle) && (wrote || (chatId !== undefined && (idle || inChat(chat, got?.chat))))) known = true
     // Who the turn's words answer matters only as timer or not. A reaction mid-turn does not wake a timer's.
     if (wrote || (sent && (inChat(chat, got?.chat) || !work.running()))) timer = !!sent && isWake(sent.raw)
     else if (!sent && prompt && TIMER_WAKEUP_SOURCES.has(line.wakeupSource ?? '')) timer = true
     else if (!sent && (isQueuedPrompt(line) || line.origin?.kind === 'task-notification')) timer = false
     // The words before are old news once the chat is written to.
-    if (inChat(chat, got?.chat) || wrote) closing = undefined
+    if (inChat(chat, got?.chat) || wrote) clearClosing()
     // After an API error no turn is running and none ended: what the last one posted is not this one's.
     if (prompt && !work.running()) posted = false
     // A turn still open here failed or was killed: a later turn's end is not its own.
@@ -192,9 +205,9 @@ export function chatFrom(lines: readonly string[], chat: ChatIds, own = true): S
       delete out.stopped
       if (failed && line.timestamp) out.stopped = { at: line.timestamp, error: { words: errorWords(textOf(blocks.filter(b => b?.type === 'text'))) } }
     }
-    if (failed) { if (work.here()) endTurn(line.uuid ?? at, at, '', { interrupted: true }); work.end(); turn = out.messages.length }
+    if (failed) { if (work.here()) endTurn(line.uuid ?? at, at, '', { interrupted: true }); work.end(); turn = out.messages.length; sawEnd = true }
     if (line.type === 'assistant' && !line.isApiErrorMessage && endsTurn(line.message.stop_reason, blocks.filter(b => b?.type === 'tool_use').length)) {
-      ended = true
+      ended = sawEnd = true
       const here = work.here()
       work.end()
       const text = textOf(blocks.filter(b => b?.type === 'text')).trim()
@@ -223,18 +236,18 @@ export function chatFrom(lines: readonly string[], chat: ChatIds, own = true): S
         delete pending[block.tool_use_id]
         if (block.is_error) continue
         if (POSTS.has(call.tool) || call.tool === 'reply') posted = true
-        if (POSTS.has(call.tool) && work.here()) closing = undefined
+        if (POSTS.has(call.tool) && work.here()) clearClosing()
         if (hydraCall({ out, said, chat, work }, call.tool, call.input, textOf(block.content), line.timestamp ?? '')) {
           unanswered = false
           replied = true
           latest = undefined
-          closing = undefined
+          clearClosing()
         }
       }
     }
   }
   if (closing) out.closing = closing
-  return closed({ out, said, work }, latest)
+  return { chat: closed({ out, said, work }, latest), sure }
 }
 
 /** The chat once the whole log is read: the status said after the last reply, the work and the progress. */
@@ -259,4 +272,24 @@ export function readChat(path: string, chat: ChatIds, own = true): SessionChat |
     const lines = wholeLines(path)
     return lines && chatFrom(lines, chat, own)
   })
+}
+
+// Most turns end well inside the first read; a long one doubles it, up to the cap.
+const CLOSING_TAIL_BYTES = 64 * 1024
+/** 16 MB: replayed on real logs, a 4 MB cap hid 149 of about 5,220 statuses and this one 2, and the slowest search up to it took 169 ms. */
+export const CLOSING_TAIL_MAX_BYTES = 16 * 1024 * 1024
+
+/** `readChat`'s `closing`, from the end of the log alone, so a long log does not hold the daemon up. Null too when the last CLOSING_TAIL_MAX_BYTES
+ *  do not settle it: words that may have been posted already are not shown. */
+export function readClosing(path: string, chat: ChatIds, own: boolean, readTail: (path: string, bytes: number) => string | null): ClosingTurn | null {
+  for (let bytes = CLOSING_TAIL_BYTES; ; bytes *= 2) {
+    const text = readTail(path, bytes)
+    if (text === null) return null
+    // A read shorter than asked for is the whole file; any other may begin inside a line, or a character.
+    const whole = Buffer.byteLength(text) < bytes
+    const lines = text.slice(whole ? 0 : text.indexOf('\n') + 1, text.lastIndexOf('\n') + 1).split('\n')
+    const { chat: { closing }, sure } = readLines(lines, chat, own, whole)
+    if (sure) return closing ?? null
+    if (bytes >= CLOSING_TAIL_MAX_BYTES) return null
+  }
 }
