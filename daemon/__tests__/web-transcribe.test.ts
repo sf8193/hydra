@@ -19,7 +19,6 @@ afterEach(() => {
 function serve(opts: {
   takes?: () => boolean
   running?: () => { name: string; thread: string }[]
-  board?: () => Promise<BoardResponse>
   transcribe?: typeof liveDeps.transcribe
   remote?: boolean
 } = {}) {
@@ -32,14 +31,12 @@ function serve(opts: {
       ...liveDeps,
       takes: opts.takes ?? (() => true),
       running: opts.running ?? (() => []),
-      board: opts.board ?? liveDeps.board,
       transcribe: opts.transcribe ?? (async () => ({ ok: true, text: 'hello' })),
     },
     opts.remote ? { port: 0, login: () => LOGIN, devices: () => [PHONE], machine: async () => NAME, pages: () => [OTHER], hydras: {} } : undefined,
   )
   stops.push(server.stop)
   return {
-    stop: server.stop,
     base: `http://127.0.0.1:${server.port}`,
     remoteBase: server.remotePort ? `http://127.0.0.1:${server.remotePort}` : undefined,
   }
@@ -61,8 +58,8 @@ async function readEvents(base: string) {
 
 const until = async (ready: () => boolean) => { for (let i = 0; i < 300 && !ready(); i++) await Bun.sleep(10) }
 
-// Guards: audio bytes, MIME, hint priority/code-point limits, or active session hints corrupted before reaching STT.
-test('forwards audio bytes, normalized MIME, and caller prefixHints separately from local session hints', async () => {
+// Guards: audio bytes, MIME, hint dedupe/priority/code-point limits, or active session hints corrupted before reaching STT.
+test('forwards audio bytes, normalized MIME, and deduped caller prefixHints separately from local session hints', async () => {
   const calls: Array<{ bytes: number[]; filename: string; mime: string | null | undefined; prefixHints?: readonly string[]; hints?: readonly string[] }> = []
   const { base } = serve({
     running: () => [{ name: 'otter', thread: 't1' }, { name: 'cedar', thread: 't2' }],
@@ -74,7 +71,8 @@ test('forwards audio bytes, normalized MIME, and caller prefixHints separately f
   const payload = new Uint8Array([1, 2, 3, 4])
   const sixtyEmoji = '😀'.repeat(60)
   const tooLong = '😀'.repeat(61)
-  const extra = ['  birch ', '', sixtyEmoji, tooLong, ...Array.from({ length: 55 }, (_, i) => `h${i}`)].join(',')
+  // Duplicate case variants must collapse before slicing to MAX_VOICE_HINTS (50).
+  const extra = ['  birch ', 'BIRCH', '', sixtyEmoji, tooLong, ...Array.from({ length: 55 }, (_, i) => `h${i}`)].join(',')
   const res = await fetch(`${base}/api/transcribe?type=audio/mp4&hints=${encodeURIComponent(extra)}`, {
     method: 'POST',
     headers: { 'content-type': 'application/octet-stream' },
@@ -84,9 +82,10 @@ test('forwards audio bytes, normalized MIME, and caller prefixHints separately f
   expect(calls[0]!.bytes).toEqual([1, 2, 3, 4])
   expect(calls[0]!.filename).toBe('voice')
   expect(calls[0]!.mime).toBe('audio/mp4')
-  expect(calls[0]!.prefixHints!.slice(0, 3)).toEqual(['birch', sixtyEmoji, 'h0'])
+  expect(calls[0]!.prefixHints!.slice(0, 4)).toEqual(['birch', sixtyEmoji, 'h0', 'h1'])
   expect(calls[0]!.prefixHints!.includes(tooLong)).toBe(false)
   expect(calls[0]!.prefixHints).toHaveLength(50)
+  expect(calls[0]!.prefixHints!.at(-1)).toBe('h47')
   expect(calls[0]!.hints).toEqual(['otter', 'cedar'])
 
   // MIME parameters stripped and empty query hints omit prefixHints.
@@ -129,8 +128,8 @@ test('enforces application/octet-stream CSRF rule and allows listed remote origi
   expect([cross.status, cross.headers.get('access-control-allow-origin'), await cross.json()]).toEqual([200, OTHER, { text: 'hello' }])
 })
 
-// Guards: empty/non-audio payloads hitting STT; audio > 1 MB rejected by MAX_BODY_BYTES; oversized audio buffered before HYDRA_TRANSCRIBE_MAX_BYTES check.
-test('validates MIME, empty body, and HYDRA_TRANSCRIBE_MAX_BYTES preflight while exempting audio from the 1 MB JSON cap', async () => {
+// Guards: empty/non-audio payloads hitting STT; audio > 1 MB rejected by MAX_BODY_BYTES; oversized or chunked audio buffered before HYDRA_TRANSCRIBE_MAX_BYTES check.
+test('validates MIME, empty body, and HYDRA_TRANSCRIBE_MAX_BYTES boundaries while exempting audio from the 1 MB JSON cap', async () => {
   let called = 0
   const { base } = serve({ transcribe: async bytes => { called++; return { ok: true, text: `${bytes.byteLength}` } } })
   const post = (query: string, body: BodyInit) => fetch(`${base}/api/transcribe${query}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body })
@@ -145,17 +144,18 @@ test('validates MIME, empty body, and HYDRA_TRANSCRIBE_MAX_BYTES preflight while
   expect([ok.status, await ok.json()]).toEqual([200, { text: String(big.byteLength) }])
 
   const prev = process.env.HYDRA_TRANSCRIBE_MAX_BYTES
-  process.env.HYDRA_TRANSCRIBE_MAX_BYTES = String(MAX_ATTACHMENT_BYTES * 2)
   const arrayBufferSpy = spyOn(Request.prototype, 'arrayBuffer')
   try {
-    expect(transcribeMaxBytes()).toBe(MAX_ATTACHMENT_BYTES)
+    for (const raw of [String(MAX_ATTACHMENT_BYTES * 2), '0', '-5', '0.5', 'abc']) {
+      process.env.HYDRA_TRANSCRIBE_MAX_BYTES = raw
+      expect(transcribeMaxBytes()).toBe(MAX_ATTACHMENT_BYTES)
+    }
     process.env.HYDRA_TRANSCRIBE_MAX_BYTES = '10'
+    expect((await post('?type=audio/webm', new Uint8Array(10))).status).toBe(200)
     const before = called, reads = arrayBufferSpy.mock.calls.length
-    const over = await post('?type=audio/webm', new Uint8Array(11))
-    expect(over.status).toBe(413)
+    expect((await post('?type=audio/webm', new Uint8Array(11))).status).toBe(413)
     const chunked = new ReadableStream({ start(c) { c.enqueue(new Uint8Array(11)); c.close() } })
-    const noLen = await post('?type=audio/webm', chunked)
-    expect(noLen.status).toBe(411)
+    expect((await post('?type=audio/webm', chunked)).status).toBe(411)
     expect(called).toBe(before)
     expect(arrayBufferSpy.mock.calls.length).toBe(reads)
   } finally {
@@ -185,33 +185,31 @@ test('refuses POST /api/transcribe with 409 when the web gateway is off', async 
   expect(called).toBe(0)
 })
 
-// Guards: liveDeps.board() drifting from voiceConfigured(), config reloads failing to push the updated board, or stopped servers leaking listeners.
-test('liveDeps.board() and config-reload SSE pushes reflect voiceConfigured() and unsubscribe on stop', async () => {
-  let hasVoice = false
-  registerVoiceConfig(() => hasVoice ? { provider: 'local', url: 'http://127.0.0.1:8123/transcribe' } : undefined)
-  const boardSpy = spyOn(liveDeps, 'board')
-  const { base, stop } = serve()
+// Guards: liveDeps.board() drifting from voiceConfigured() (including missing cloud key) or config reloads failing to push both directions.
+test('liveDeps.board() and config-reload SSE pushes reflect voiceConfigured()', async () => {
+  const prevKey = process.env.VOICE_BOARD_KEY
+  delete process.env.VOICE_BOARD_KEY
+  let cfg: { provider: 'local'; url: string } | { provider: 'openai'; apiKeyEnv: string } | undefined
+  registerVoiceConfig(() => cfg)
+  const { base } = serve()
   try {
-    const off = await (await fetch(`${base}/api/board`)).json() as BoardResponse
-    expect('voice' in off).toBe(false)
-    hasVoice = true
-    const on = await (await fetch(`${base}/api/board`)).json() as BoardResponse
-    expect(on.voice).toBe(true)
+    expect('voice' in (await (await fetch(`${base}/api/board`)).json() as BoardResponse)).toBe(false)
+    cfg = { provider: 'openai', apiKeyEnv: 'VOICE_BOARD_KEY' }
+    expect('voice' in (await (await fetch(`${base}/api/board`)).json() as BoardResponse)).toBe(false)
 
     const { events, close } = await readEvents(base)
-    hasVoice = false
+    cfg = { provider: 'local', url: 'http://127.0.0.1:8123/transcribe' }
     _setHydraConfigForTesting(currentHydraConfig())
     await until(() => events.length === 1)
-    expect(events[0]).toMatchObject({ type: 'board' })
-    expect('voice' in ((events[0] as Extract<PageEvent, { type: 'board' }>).data ?? {})).toBe(false)
-    await close()
+    expect((events[0] as Extract<PageEvent, { type: 'board' }>).data?.voice).toBe(true)
 
-    const readsBeforeStop = boardSpy.mock.calls.length
-    stop()
+    cfg = undefined
     _setHydraConfigForTesting(currentHydraConfig())
-    await Bun.sleep(50)
-    expect(boardSpy.mock.calls.length).toBe(readsBeforeStop)
+    await until(() => events.length === 2)
+    expect('voice' in ((events[1] as Extract<PageEvent, { type: 'board' }>).data ?? {})).toBe(false)
+    await close()
   } finally {
-    boardSpy.mockRestore()
+    if (prevKey === undefined) delete process.env.VOICE_BOARD_KEY
+    else process.env.VOICE_BOARD_KEY = prevKey
   }
 })

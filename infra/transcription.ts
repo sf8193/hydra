@@ -80,7 +80,7 @@ function transcribeTimeoutMs(): number {
 // container's memory. Defaults to and cannot exceed MAX_ATTACHMENT_BYTES (25 MB).
 export function transcribeMaxBytes(): number {
   const n = Number(process.env.HYDRA_TRANSCRIBE_MAX_BYTES ?? String(MAX_ATTACHMENT_BYTES))
-  return Number.isFinite(n) && n > 0 ? Math.min(n, MAX_ATTACHMENT_BYTES) : MAX_ATTACHMENT_BYTES
+  return Number.isFinite(n) && Math.floor(n) >= 1 ? Math.min(Math.floor(n), MAX_ATTACHMENT_BYTES) : MAX_ATTACHMENT_BYTES
 }
 
 export const transcribeTooLargeError = (max: number): string => `audio exceeds ${(max / 1024 / 1024).toFixed(1)}MB limit`
@@ -162,7 +162,7 @@ const audioForm = (field: string, bytes: Uint8Array<ArrayBuffer>, filename: stri
   return f
 }
 
-function dedupeHints(...lists: ReadonlyArray<readonly string[] | undefined>): string[] {
+export function dedupeHints(...lists: ReadonlyArray<readonly string[] | undefined>): string[] {
   const seen = new Set<string>()
   const out: string[] = []
   for (const list of lists) for (const raw of list ?? []) {
@@ -294,10 +294,9 @@ export async function transcribeFile(path: string, contentType?: string | null):
     try {
       const st = await f.stat()
       if (!st.isFile() || st.nlink > 1) throw new Error('not a plain file with one name')
-      if (st.size > transcribeMaxBytes()) {
-        process.stderr.write(
-          `transcription: skipping ${basename(path)} — ${(st.size / 1024 / 1024).toFixed(1)}MB exceeds HYDRA_TRANSCRIBE_MAX_BYTES\n`,
-        )
+      const max = transcribeMaxBytes()
+      if (st.size > max) {
+        process.stderr.write(`transcription: skipping ${basename(path)} — ${transcribeTooLargeError(max)}\n`)
         return null
       }
       bytes = await f.readFile()

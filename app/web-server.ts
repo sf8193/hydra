@@ -13,7 +13,7 @@ import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardResponse, ChatResponse, EndedResponse, PageEvent, SentFrom, TranscribeResponse } from '../shared/web-api.js'
 import { CHAT_KEPT_DAYS, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import { MAX_VOICE_HINT_CHARS, MAX_VOICE_HINTS } from '../config/types.js'
-import { transcribeAudio, transcribeMaxBytes, transcribeTooLargeError, voiceConfigured } from '../infra/transcription.js'
+import { dedupeHints, transcribeAudio, transcribeMaxBytes, transcribeTooLargeError, voiceConfigured } from '../infra/transcription.js'
 import { areWaiting, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
 import { throughDoor, type RemoteDoor, type Visitor } from './web-door.js'
 import { nowMs } from '../shared/clock.js'
@@ -70,7 +70,8 @@ export const TURN_END_MS = 2_000
 const BOARD_PUSH_MS = 100
 /** Far above any message a person types. */
 const MAX_BODY_BYTES = 1024 * 1024
-const AUDIO_MIME_RE = /^audio\/[a-z0-9.+-]+(?:\s*;.*)?$/
+const AUDIO_MIME_RE = /^(audio\/[a-z0-9.+-]+)(?:\s*;.*)?$/
+const TRANSCRIBE_STATUS = { unconfigured: 503, too_large: 413, upstream: 502 } as const
 /**
  * Commands that need no session brought back: they act on the ended one, which they would then find running, or ask hydra itself. No
  * pattern that ordinary words match ("review my changes", "recover the file") is here: those are for the session.
@@ -164,25 +165,18 @@ const sentFrom = (req: Request): SentFrom => /iPhone|Android.+Mobile/.test(req.h
 const refuse = (status: number, error: string): Response => Response.json({ error }, { status })
 
 async function transcribeRoute(req: Request, params: URLSearchParams, deps: Pick<typeof liveDeps, 'running' | 'transcribe'>): Promise<Response> {
-  const rawType = (params.get('type') ?? '').trim().toLowerCase()
-  if (!AUDIO_MIME_RE.test(rawType)) return refuse(400, 'invalid or missing audio MIME type')
+  const mime = AUDIO_MIME_RE.exec((params.get('type') ?? '').trim().toLowerCase())?.[1]
+  if (!mime) return refuse(400, 'invalid or missing audio MIME type')
   const rawLen = req.headers.get('content-length')?.trim() ?? ''
   if (!/^\d+$/.test(rawLen)) return refuse(411, 'content-length is required')
   const max = transcribeMaxBytes()
   if (Number(rawLen) > max) return refuse(413, transcribeTooLargeError(max))
-  const mime = rawType.split(';')[0]!.trim()
   const bytes = new Uint8Array(await req.arrayBuffer())
   if (bytes.byteLength === 0) return refuse(400, 'audio is empty')
-  const prefixHints = (params.get('hints') ?? '').split(',').map(h => h.trim()).filter(h => h && [...h].length <= MAX_VOICE_HINT_CHARS).slice(0, MAX_VOICE_HINTS)
+  const prefixHints = dedupeHints((params.get('hints') ?? '').split(',')).filter(h => [...h].length <= MAX_VOICE_HINT_CHARS).slice(0, MAX_VOICE_HINTS)
   // Pass caller hints separately so they precede both Home's [voice].hints and its active session names.
   const res = await deps.transcribe(bytes, 'voice', mime, { ...(prefixHints.length && { prefixHints }), hints: deps.running().map(c => c.name) })
-  if (res.ok) return Response.json({ text: res.text } satisfies TranscribeResponse)
-  switch (res.kind) {
-    case 'unconfigured': return refuse(503, res.error)
-    case 'too_large': return refuse(413, res.error)
-    case 'upstream': return refuse(502, res.error)
-    default: { const _: never = res.kind; return _ }
-  }
+  return res.ok ? Response.json({ text: res.text } satisfies TranscribeResponse) : refuse(TRANSCRIBE_STATUS[res.kind], res.error)
 }
 
 /** The strings at `names` in a JSON body, each non-blank; undefined when the body is anything else. */
