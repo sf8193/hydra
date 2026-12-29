@@ -21,12 +21,13 @@ import { on } from '../../infra/event-bus.js'
 import { codexAdapter } from './codex-adapter.js'
 import { _resetBackoff, activeBackoff, recordFailure } from '../../infra/recovery-backoff.js'
 import { effectiveTurnOf, progressOf, turnOf } from '../../app/turn.js'
-import { operatorCancelsWait, operatorWaits, startWaitsClock, wakeDueThreads } from '../../app/waits.js'
+import { _resetPausesForTesting, operatorCancelsWait, operatorWaits, startWaitsClock, wakeDueThreads } from '../../app/waits.js'
+import { handleCLIRequest } from '../../app/cli-handler.js'
 import { _resetReplyGuardForTesting, bindReplyGuard, handleSilenceEvent, noteActivityForSession, notePendingReply } from '../../app/reply-guard.js'
 import { isTypedCommand } from '../../app/typed-commands.js'
 import { withTurn } from '../../infra/home-status.js'
 import { gateway, STATE_DIR } from '../../infra/config.js'
-import { clearIdempotency, listIdempotencyEntries } from '../../infra/idempotency.js'
+import { clearIdempotency, listIdempotencyEntries, registerIdempotency } from '../../infra/idempotency.js'
 import { _resetWaitLogForTesting, WAITS_LOG_DIR } from '../../infra/wait-log.js'
 import { deliverToAdapter, setDeliveryGate, transport } from '../../sessions/bridge-transport.js'
 import { _resetIdleLimitsForTesting, clearIdleLimit, IDLE_GRACE_MS, initIdleLimits, touchIdleLimit } from '../../sessions/idle-limit.js'
@@ -39,7 +40,7 @@ import { dropWaits, moveWaits, storeWaits, threadWaits } from '../../sessions/wa
 import { registerProtocol } from '../../sessions/protocol-registry.js'
 import { getToolsForSession, isToolAllowed } from '../../sessions/tool-surface.js'
 import { ENGINES } from '../../shared/engines/index.js'
-import { NO_WAITS, readWaitCall, sanitizeStoredWaits, waitSetText, waitStuckForOperator, waitsText, WAIT_SOURCE, WAIT_TOOL, wakeText, type Wait } from '../../shared/waits.js'
+import { NO_WAITS, readWaitCall, sanitizeStoredWaits, waitSetText, waitStuckForOperator, waitsText, WAIT_SOURCE, WAIT_TOOL, WAITS_PAUSE_MS, wakeText, type Wait } from '../../shared/waits.js'
 import { Glob } from 'bun'
 
 const NOW = Date.UTC(2026, 11, 25, 19, 0, 0)
@@ -98,7 +99,7 @@ const clean = () => {
   fakes.clear(); posts.length = 0
 }
 beforeEach(() => {
-  setSystemTime(NOW); clean(); _resetWaitLogForTesting(); setDeliveryGate(() => undefined)
+  setSystemTime(NOW); clean(); _resetWaitLogForTesting(); _resetPausesForTesting(); setDeliveryGate(() => undefined)
   ;(gateway as any).send = async (chat: string, text: string) => { posts.push({ chat, text }); return { id: `m${posts.length}` } }
   ;(gateway as any).delete = async () => {}
 })
@@ -770,4 +771,87 @@ test('a date the calendar does not have is refused, not moved to the next month;
   expect(read('2027-02-28T23:30:00-08:00', feb)).toMatchObject({ kind: 'set', at: Date.UTC(2027, 2, 1, 7, 30) })
   expect(read('2027-03-01T00:30:00+09:00', feb)).toMatchObject({ kind: 'set', at: Date.UTC(2027, 1, 28, 15, 30) })
   expect(read('2028-02-29T17:00:00Z', Date.UTC(2028, 1, 20))).toMatchObject({ kind: 'set' })
+})
+
+describe('paused for a move to another hydra', () => {
+  const pause = (name: string, paused = true, caller?: unknown) =>
+    handleCLIRequest({ type: 'cli', command: 'waits-pause', id: 'p', params: { name, paused }, ...(caller !== undefined && { caller }) })
+
+  test('one that falls due stays on the record, undelivered; let go, it is delivered once', async () => {
+    session('a')
+    await ask('a', { in_minutes: 5, why: 'the build' })
+    const held = [...waits('a')]
+    expect((await pause('a')).data).toEqual({ waits: held })
+    await at(NOW + 6 * MIN)
+    expect(got('a')).toHaveLength(0)
+    expect(waits('a')).toEqual(held)
+    expect((await pause('a', false)).ok).toBe(true)
+    await wakeDueThreads(); await wakeDueThreads()
+    expect(got('a')).toHaveLength(1)
+  })
+
+  test('a move whose command died: the pause ends by itself, and the wait is delivered', async () => {
+    session('a')
+    await ask('a', { in_minutes: 5, why: 'the build' })
+    await pause('a')
+    await at(NOW + WAITS_PAUSE_MS - 1)
+    expect(got('a')).toHaveLength(0)
+    await at(NOW + WAITS_PAUSE_MS)
+    expect(got('a')).toHaveLength(1)
+  })
+
+  test('the session is stopped: its waits are gone from here and nobody is woken, and another thread is never held', async () => {
+    const info = session('mover'); session('b')
+    await ask('mover', { in_minutes: 5, why: 'x' }); await ask('b', { in_minutes: 5, why: 'y' })
+    await pause('mover')
+    await at(NOW + 5 * MIN)
+    expect(got('b')).toHaveLength(1)
+    await killSession(info, 'moved', { ended: 'killed', skipWorktreeDestroy: true })
+    expect(waits('mover')).toEqual([])
+    await at(NOW + WAITS_PAUSE_MS + MIN)
+    expect(got('mover')).toHaveLength(0)
+  })
+
+  test('the list stands still: none is set or cancelled meanwhile, by the session or the operator', async () => {
+    session('a')
+    await ask('a', { in_minutes: 5, why: 'the build' })
+    const [w] = waits('a')
+    await pause('a')
+    expect(await ask('a', { in_minutes: 9, why: 'y' })).toContain('nothing was changed: this session is being moved')
+    expect(await ask('a', { cancel: w!.id })).toContain('nothing was changed: this session is being moved')
+    expect(operatorCancelsWait(tid('a'), w!.id)).toContain('Nothing cancelled: a is being moved')
+    expect(await ask('a', {})).toContain('the build')
+    expect(waits('a')).toEqual([w!])
+  })
+
+  test('refused, with nothing paused: mid-turn, while a wake is on its way, and just after one landed', async () => {
+    session('a')
+    await ask('a', { in_minutes: 5, why: 'x' }); await ask('a', { in_minutes: 9, why: 'y' })
+    fakes.get('a')!.live = 'working'
+    expect((await pause('a')).error).toContain('in a turn')
+    fakes.get('a')!.live = 'idle'
+    let during: Awaited<ReturnType<typeof pause>> | undefined, asked: Promise<void> | undefined
+    fakes.get('a')!.onDeliver = () => { asked = pause('a').then(r => { during = r }) }
+    await at(NOW + 5 * MIN); await asked
+    expect(during!.error).toContain('being woken')
+    fakes.get('a')!.onDeliver = undefined
+    // The engine may not show the turn yet.
+    expect((await pause('a')).error).toContain('being woken')
+    await at(NOW + 9 * MIN)
+    expect(got('a')).toHaveLength(2)
+  })
+
+  test('one that landed just before a crash is not handed over', async () => {
+    session('a')
+    await ask('a', { in_minutes: 5, why: 'x' }); await ask('a', { in_minutes: 50, why: 'y' })
+    const [x, y] = waits('a')
+    registerIdempotency(`wait:${x!.id}`, 'a', undefined, 'completed')
+    expect((await pause('a')).data).toEqual({ waits: [y] })
+  })
+
+  test('only from the operator\'s shell, and only for a session that is here', async () => {
+    session('a')
+    expect((await pause('a', true, { inSession: true })).ok).toBe(false)
+    expect((await pause('nobody')).error).toContain('not found')
+  })
 })

@@ -19,7 +19,7 @@ import { registry, threadRegistry, type SessionInfo } from '../sessions/registry
 import { DELIVER_MAX_MESSAGE_BYTES } from '../shared/constants.js'
 import { nowMs } from '../shared/clock.js'
 import type { ToolArgsMap } from '../shared/tool-args.js'
-import { readWaitCall, waitCancelledForOperator, waitsForOperator, waitSetText, waitStuckForOperator, waitsText, waitsUncertainForOperator, wakeText, WAIT_SOURCE, type Wait, type WAIT_TOOL } from '../shared/waits.js'
+import { readWaitCall, waitCancelledForOperator, waitsForOperator, waitSetText, waitStuckForOperator, waitsText, waitsUncertainForOperator, wakeText, WAIT_SOURCE, WAITS_PAUSE_MS, WAITS_PAUSED, type Wait, type WAIT_TOOL } from '../shared/waits.js'
 import { dropWaits, removeWaits, storeWaits, threadHolding, threadWaits, waitsOn } from '../sessions/waits.js'
 import { deliverToTarget, type DeliverOutcome } from './targets.js'
 
@@ -37,6 +37,7 @@ export function waitTool(callerSessionId: string | undefined, args: ToolArgsMap[
   const call = readWaitCall(args, held.length, now)
   if ('refused' in call) throw new Error(`nothing was changed: ${call.refused}`)
   if (call.kind === 'list') return waitsText(held, now)
+  if (isPaused(info.threadId)) throw new Error(`nothing was changed: this session is ${WAITS_PAUSED}.`)
   if (call.kind === 'cancel') {
     const id = call.id.toLowerCase()
     const wait = held.find(w => w.id === id)
@@ -61,6 +62,7 @@ export function operatorCancelsWait(threadId: string, id: string): string {
   const name = nameIn(threadId)
   const wait = waitsOn(threadId).find(w => w.id === id.toLowerCase())
   if (!wait) return `⏰ **Nothing cancelled: ${name} has no wait \`${id}\`.**\n${waitsText(waitsOn(threadId), nowMs())}`
+  if (isPaused(threadId)) return `⏰ **Nothing cancelled: ${name} is ${WAITS_PAUSED}.**`
   removeWaits(threadId, [wait])
   return waitCancelledForOperator(name, wait, nowMs())
 }
@@ -104,12 +106,37 @@ function whyStuck(info: SessionInfo | undefined, r: Extract<DeliverOutcome, { ok
 /** The waits a step is delivering: a revive can outlast the clock's step. By wait, not by thread: a revive in a new thread takes its waits there. */
 const delivering = new Set<string>()
 
+/** The sessions just woken, and until when that counts: an engine may take a moment to show the turn. */
+const justWoken = new Map<string, number>()
+/** The sessions whose waits `hydra move` holds still, and until when. By session, so one that starts in the thread later is not held. */
+const pausedUntil = new Map<string, number>()
+const within = (until: ReadonlyMap<string, number>, sessionId: string | undefined): boolean => (until.get(sessionId ?? '') ?? 0) > nowMs()
+const isPaused = (threadId: string): boolean => within(pausedUntil, registry.getByThread(threadId))
+export const _resetPausesForTesting = (): void => { justWoken.clear(); pausedUntil.clear() }
+
+/** Holds the waits of a session's thread still while `hydra move` takes them to another hydra: they stay on the record, and none is delivered, set or
+ *  cancelled until the session is stopped (which ends them here), `resumeWaits`, or WAITS_PAUSE_MS. Answers the waits held, or why none is. */
+export async function pauseWaits(info: SessionInfo): Promise<{ waits: readonly Wait[] } | { refused: string }> {
+  const { sessionId, threadId, tmuxName } = info
+  if (waitsOn(threadId).some(w => delivering.has(w.id)) || within(justWoken, sessionId)) return { refused: `${tmuxName} is being woken for a wait right now; try again once it is idle` }
+  dropLanded(threadId)
+  // Held before the look at its turn, so nothing is delivered in between.
+  pausedUntil.set(sessionId, nowMs() + WAITS_PAUSE_MS)
+  if ((await sessionLiveAsync(info)).working) { resumeWaits(info); return { refused: `${tmuxName} is in a turn; try again once it is idle` } }
+  return { waits: waitsOn(threadId) }
+}
+export const resumeWaits = (info: SessionInfo): void => { pausedUntil.delete(info.sessionId) }
+
+/** A crash between a delivery and the record's change leaves a wait that already landed: its key says so. */
+function dropLanded(threadId: string): void {
+  const landed = waitsOn(threadId).filter(w => { const c = checkIdempotency(keyOf(w)); return c.blocked && c.entry.status === 'completed' })
+  if (landed.length) removeWaits(threadId, landed)
+}
+
 /** Wakes one thread for its due waits: one message. A wait leaves the record only once its delivery is accepted. */
 async function wake(fromThreadId: string): Promise<void> {
   let threadId = fromThreadId
-  // A crash between a delivery and the record's change leaves a wait that already landed: its key says so.
-  const landed = waitsOn(threadId).filter(w => { const c = checkIdempotency(keyOf(w)); return c.blocked && c.entry.status === 'completed' })
-  if (landed.length) removeWaits(threadId, landed)
+  dropLanded(threadId)
 
   const now = nowMs()
   const due = waitsOn(threadId).filter(w => w.at <= now)
@@ -168,6 +195,7 @@ async function wake(fromThreadId: string): Promise<void> {
   // Every wait in the message has landed, so each gets its key before the record forgets it.
   for (const w of batch) registerIdempotency(keyOf(w), r.sessionId, KEY_TTL_MS, 'completed')
   removeWaits(threadId, batch, landingAt)
+  justWoken.set(r.sessionId, nowMs() + CLOCK_MS)
   const deliveredAt = nowMs()
   recordDeliveredWaits(batch.map(w => ({
     id: w.id, thread_id: threadId, session: r.sessionName, session_id: r.sessionId, set_by: w.setBy, why: w.why,
@@ -178,7 +206,8 @@ async function wake(fromThreadId: string): Promise<void> {
 /** One step of the clock: every thread with a due wait is woken, each on its own, so a slow revive holds up no other. */
 export async function wakeDueThreads(): Promise<void> {
   const now = nowMs()
-  const threads = [...threadRegistry.values()].filter(t => t.waits?.some(w => w.at <= now) && !t.waits.some(w => delivering.has(w.id))).map(t => t.threadId)
+  for (const until of [justWoken, pausedUntil]) for (const [id, t] of until) if (t <= now) until.delete(id)
+  const threads = [...threadRegistry.values()].filter(t => t.waits?.some(w => w.at <= now) && !t.waits.some(w => delivering.has(w.id)) && !isPaused(t.threadId)).map(t => t.threadId)
   await Promise.all(threads.map(async threadId => {
     const due = waitsOn(threadId).filter(w => w.at <= now).map(w => w.id)
     for (const id of due) delivering.add(id)

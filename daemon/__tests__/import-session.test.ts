@@ -12,7 +12,8 @@ import { CLAUDE_CONFIG } from '../../infra/config.js'
 import { getIdempotencyEntry } from '../../infra/idempotency.js'
 import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
 import { removeSpecialist, setSpecialist } from '../../sessions/specialists.js'
-import type { CLIImportParams, CLIRequestFor } from '../../shared/cli-protocol.js'
+import { MAX_WAITS_PER_THREAD } from '../../shared/waits.js'
+import { EX_ALREADY_THERE, type CLIImportParams, type CLIRequestFor } from '../../shared/cli-protocol.js'
 import type { SpawnOpts } from '../../sessions/registry.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import './arm-gate.js'
@@ -75,6 +76,8 @@ describe('import', () => {
       ['cannot resume a Claude conversation', request({ model: 'gpt-5' })],
       ['worktree', request({ worktree: { repo: cwd, path: join(cwd, 'gone'), branch: 'b' } })],
       ['invalid holds', request({ holds: [{ id: 'h-1', dont: '', until: 'u', by: 'you', setAt: 1, setBy: 's' }] })],
+      ['invalid waits', request({ waits: [{ id: 'w-1' } as never] })],
+      ['too many waits', request({ waits: Array.from({ length: MAX_WAITS_PER_THREAD + 1 }, (_, i) => ({ id: `w-${i}`, at: 1, why: 'x', setAt: 1, setBy: 's' })) })],
     ]
     for (const [error, req] of cases) {
       const res = await handleImport(req, deps)
@@ -104,6 +107,24 @@ describe('import', () => {
     expect(sends[0].meta.chat_id).toBe(data.threadId)
     expect(sends[0].content).toContain('moved from discord chat 900')
     expect(sends[0].content).toContain(`chat_id is now ${data.threadId}`)
+  })
+
+  test('keeps the waits it is sent, tells the session of them, and forgets that the old thread was told of one', async () => {
+    const { deps } = fakeDeps()
+    const wait = { id: 'w-1', at: Date.now() + 3_600_000, why: 'the build', note: 'read the log', setAt: 100, setBy: 'ember' }
+    const { threadId } = (await handleImport(request({ waits: [{ ...wait, toldAt: 200 }] }), deps)).data as { threadId: string }
+    expect(threadRegistry.get(threadId)!.waits).toEqual([wait])
+    expect(sends[0].content).toContain('Waits already set on this thread')
+    expect(sends[0].content).toContain('w-1')
+  })
+
+  test('an import that is rolled back never held the waits', async () => {
+    const { deps } = fakeDeps()
+    let held: unknown = 'not asked'
+    deps.setChatGroup = () => { throw new Error('disk full') }
+    deps.killSession = async info => { held = threadRegistry.get(info.threadId)!.waits; registry.delete(info.sessionId) }
+    expect((await handleImport(request({ group: 'ops', waits: [{ id: 'w-1', at: 1, why: 'x', setAt: 1, setBy: 's' }] }), deps)).ok).toBe(false)
+    expect(held).toBeUndefined()
   })
 
   test('no group asked for is guessed; no former chat id is never stored as an empty one', async () => {
@@ -162,7 +183,9 @@ describe('import', () => {
     expect((await handleImport(req, deps)).data).toMatchObject({ ...first, url: undefined, alreadyImported: true })
     expect(calls.spawn).toHaveLength(1)
     // Another key for a conversation that runs here (a restart failed the first key): no second copy.
-    expect((await handleImport(request({}), deps)).error).toContain('already runs here')
+    const again = await handleImport(request({}), deps)
+    expect(again.error).toContain('already runs here')
+    expect(again.exitCode).toBe(EX_ALREADY_THERE)
     expect(calls.spawn).toHaveLength(1)
     // The same key for another conversation is not that import: answering ok would make the CLI stop the wrong source.
     writeFileSync(join(tmux.claudeDir, 'projects', 'p', 'other.jsonl'), '{}\n')
@@ -175,7 +198,7 @@ describe('what `hydra move` asks of the source daemon', () => {
   const cli = (command: string, params: Record<string, unknown>) => handleCLIRequest({ type: 'cli', command, id: 'c', params })
 
   test('health names the config dir and says kill can keep a worktree', async () => {
-    expect((await cli('health', {})).data).toMatchObject({ claudeConfigDir: CLAUDE_CONFIG, keepWorktree: true, groups: ['ops'] })
+    expect((await cli('health', {})).data).toMatchObject({ claudeConfigDir: CLAUDE_CONFIG, keepWorktree: true, movesWaits: true, groups: ['ops'] })
   })
 
   test('kill with keepWorktree keeps every worktree, and is refused with destroy', async () => {

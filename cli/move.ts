@@ -1,6 +1,6 @@
 // `hydra move <name>`: bring a Claude session from another hydra daemon on this machine to this one. The source is only read
-// until the target's `import` answers ok; only then is it stopped. The source daemon may be an older build, so every check
-// uses its files and the commands it already has.
+// until the target's `import` answers ok; only then is it stopped. Its waits are held still meanwhile,
+// so it is woken once for each. The source daemon may be an older build, so every check uses its files and the commands it already has.
 
 import { randomUUID } from 'crypto'
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'fs'
@@ -15,10 +15,12 @@ import { sessionScratchpads, worktreesIn } from '../infra/worktree-manager.js'
 import { platformStateDir, SPECIALIST_THREADS } from '../shared/constants.js'
 import { engineProfile } from '../shared/engines/index.js'
 import { sanitizeStoredHolds } from '../shared/holds.js'
+import { sanitizeStoredWaits, WAITS_PAUSE_MS, type Wait } from '../shared/waits.js'
+import { formatDuration } from '../shared/duration.js'
 import { NO_GROUP_ID, OTHER_GROUP_ID } from '../shared/session-group.js'
 import { LOCAL_HOST } from '../shared/host-protocol.js'
 import { isChatPlatform } from '../shared/gateways/index.js'
-import type { CLICommandMap, CLIRequest, CLIResponse } from '../shared/cli-protocol.js'
+import { EX_ALREADY_THERE, type CLICommandMap, type CLIRequest, type CLIResponse } from '../shared/cli-protocol.js'
 import type { SessionInfo, ThreadMetadata } from '../sessions/registry.js'
 
 const USAGE = 'usage: hydra move <name> --from <discord|slack|web> | --from-state-dir <dir> [--from-claude-dir <dir>] [--group <id>|none] [--dry-run]'
@@ -69,14 +71,16 @@ function readState<T>(path: string, missing: T): T {
 }
 const records = <T>(path: string): T[] => Object.values(readState<Record<string, T> | T[]>(path, []))
 
-async function ask<K extends keyof CLICommandMap>(stateDir: string, command: K, params: CLICommandMap[K], timeoutMs?: number): Promise<CLIResponse> {
+async function ask<K extends keyof CLICommandMap>(stateDir: string, command: K, params: CLICommandMap[K], timeoutMs?: number): Promise<CLIResponse & { unanswered?: true }> {
   const id = randomUUID()
   try {
     return await moveDeps.send(join(stateDir, 'daemon.sock'), { type: 'cli', command, id, params } as CLIRequest, timeoutMs)
   } catch (err) {
-    return { type: 'cli-response', command, id, ok: false, error: (err as Error).message }
+    return { type: 'cli-response', command, id, ok: false, error: (err as Error).message, unanswered: true }
   }
 }
+
+const waitsLine = (waits: readonly Wait[]): string[] => waits.length ? [`  waits: ${waits.length} pending (carried over)`] : []
 
 async function move(o: MoveOpts): Promise<void> {
   const { name, srcStateDir: src, dstStateDir: dst } = o
@@ -125,13 +129,20 @@ async function move(o: MoveOpts): Promise<void> {
   const worktrees = [...recorded, ...treesOf([cid]), ...orphaned]
   const srcHealth = await ask(src, 'health', {})
   if (!srcHealth.ok) stop(`cannot check the source daemon's health: ${srcHealth.error}`)
-  const canKeep = !!(srcHealth.data as { keepWorktree?: boolean } | undefined)?.keepWorktree
+  const { keepWorktree: canKeep = false, movesWaits: srcMovesWaits = false } = (srcHealth.data ?? {}) as { keepWorktree?: boolean; movesWaits?: boolean }
   if (worktrees.length && !canKeep) stop(`source daemon does not support --keep-worktree yet; refusing to risk deleting worktree(s): ${worktrees.join(', ')}`)
   const dstHealth = await ask(dst, 'health', {})
   if (!dstHealth.ok) stop(`target daemon is not reachable: ${dstHealth.error}`)
-  const { claudeConfigDir: dstClaude, groups: dstGroups = [] } = (dstHealth.data ?? {}) as { claudeConfigDir?: string; groups?: string[] }
+  const { claudeConfigDir: dstClaude, groups: dstGroups = [], movesWaits: dstMovesWaits = false } = (dstHealth.data ?? {}) as { claudeConfigDir?: string; groups?: string[]; movesWaits?: boolean }
   if (!dstClaude) stop('the target daemon is too old to import a session; update and restart it')
   if (o.group && !dstGroups.includes(o.group)) stop(`the target has no group ${o.group}`)
+
+  const { waits: pending = [], dropped: droppedWaits } = sanitizeStoredWaits(thread?.waits)
+  const waitsMove = srcMovesWaits && dstMovesWaits
+  if (pending.length && !waitsMove) {
+    stop(`${name} would lose its ${pending.length} ${pending.length === 1 ? 'wait' : 'waits'} (${pending.map(w => w.why).join('; ')}): the ${srcMovesWaits ? 'target' : 'source'} daemon is too old to move them. `
+      + 'Update and restart it, or cancel them first (`waits` in its thread lists them)')
+  }
 
   const prWatches = records<{ prUrl: string; threadId?: string; sessionId?: string }>(join(src, 'pr-watches.json'))
     .filter(w => w.threadId === session.threadId || w.sessionId === session.sessionId).map(w => w.prUrl)
@@ -139,6 +150,7 @@ async function move(o: MoveOpts): Promise<void> {
   const warnings = [
     ...prWatches.map(url => `warning: PR watch is not moved, add it again on the target: ${url}`),
     ...droppedHolds.map(bad => `warning: malformed hold on source thread was not moved (${bad})`),
+    ...droppedWaits.map(bad => `warning: malformed wait on source thread was not moved (${bad})`),
     ...orphaned.map(path => `warning: a worktree from before a handoff stays on disk, and the target will not remove it: ${path}`),
   ]
 
@@ -153,7 +165,7 @@ async function move(o: MoveOpts): Promise<void> {
     const plan = {
       session: name, model, cwd, transcript: transcript.jsonlPath, bytes: statSync(transcript.jsonlPath).size,
       siblingFiles: transcript.siblingDir ? readdirSync(transcript.siblingDir, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).length : 0,
-      from: src, to: dst, group: o.group === undefined ? 'auto' : o.group ?? NO_GROUP_ID, worktrees, holds, prWatches, warnings,
+      from: src, to: dst, group: o.group === undefined ? 'auto' : o.group ?? NO_GROUP_ID, worktrees, holds, waits: pending, prWatches, warnings,
     }
     console.log(o.json ? JSON.stringify(plan) : [
       `dry run: would move ${name} (${model ?? 'default model'}, ${cwd})`,
@@ -161,6 +173,7 @@ async function move(o: MoveOpts): Promise<void> {
       `  transcript: ${plan.bytes} bytes + ${plan.siblingFiles} files`,
       `  worktrees: ${worktrees.length ? `${worktrees.join(', ')} (kept)` : 'none'}`,
       ...(holds.length ? [`  holds: ${holds.length} active (carried over)`] : []),
+      ...waitsLine(pending),
       ...warnings,
     ].join('\n'))
     return
@@ -169,7 +182,13 @@ async function move(o: MoveOpts): Promise<void> {
   // Already running there (a retry after a failed stop): that copy is live, and must not be written over.
   const running = records<SessionInfo>(join(dst, 'sessions.json')).some(s => s.claudeSessionId === cid && !s.deadAt)
   const sizeAtCopy = statSync(transcript.jsonlPath).size
-  const copied = running ? undefined : moveDeps.copy(srcClaude, dstClaude, cid)
+  // From here the source delivers none of its waits, so one that falls due meanwhile is delivered once, by whoever has the session at the end.
+  const paused = waitsMove ? await ask(src, 'waits-pause', { name: session.tmuxName, paused: true }) : undefined
+  if (paused && !paused.ok) stop(`cannot move the waits of ${name}: ${paused.error}`)
+  const waits = (paused?.data as { waits: Wait[] } | undefined)?.waits ?? []
+  const letGo = async () => { if (paused) await ask(src, 'waits-pause', { name: session.tmuxName, paused: false }) }
+  let copied: ReturnType<typeof copyTranscript> | undefined
+  try { copied = running ? undefined : moveDeps.copy(srcClaude, dstClaude, cid) } catch (err) { await letGo(); throw err }
   const imp = await ask(dst, 'import', {
     idempotencyKey: `import:${srcReal}:${session.sessionId}`,
     claudeSessionId: cid, cwd, name: session.tmuxName, description, topic, model,
@@ -177,11 +196,21 @@ async function move(o: MoveOpts): Promise<void> {
     ...(o.fromPlatform && { fromPlatform: o.fromPlatform }),
     ...(session.threadId && { formerThreadIds: [session.threadId, ...(thread?.formerThreadIds ?? [])] }),
     ...(holds.length && { holds }),
+    ...(waits.length && { waits }),
     ...(session.worktree && { worktree: session.worktree }),
     ...(session.adoptedWorktrees?.length && { adoptedWorktrees: session.adoptedWorktrees }),
   }, SPAWNING_REQUEST_TIMEOUT_MS)
-  if (!imp.ok) stop(`import failed or did not answer: ${imp.error}\n${name} was left running on the source; re-running the same command is safe.`)
-  const to = imp.data as { name: string; threadId: string; url?: string; renamedFrom?: string }
+  if (!imp.ok) {
+    // The target has the session, and its waits, or may have: the source must not wake for them yet.
+    const mayBeThere = imp.unanswered || imp.exitCode === EX_ALREADY_THERE
+    if (!mayBeThere) await letGo()
+    const still = mayBeThere && waits.length ? `\nIts waits stay paused on the source for up to ${formatDuration(WAITS_PAUSE_MS)}, then go on there.` : ''
+    stop(`import failed or did not answer: ${imp.error}\n${name} was left running on the source; re-running the same command is safe.${still}`)
+  }
+  const to = imp.data as { name: string; threadId: string; url?: string; renamedFrom?: string; alreadyImported?: boolean }
+  // An import that worked on an earlier try took the waits of that time.
+  const there = to.alreadyImported ? records<ThreadMetadata>(join(dst, 'threads.json')).find(t => t.threadId === to.threadId)?.waits ?? [] : waits
+  const notThere = waits.filter(w => !there.some(t => t.id === w.id))
 
   const kill = await ask(src, 'kill', { name: session.tmuxName, ...(canKeep && { keepWorktree: true }) }, SPAWNING_REQUEST_TIMEOUT_MS)
   if (!kill.ok) {
@@ -194,12 +223,15 @@ async function move(o: MoveOpts): Promise<void> {
   const oneFile = existsSync(dstClaude) && realpathSync(srcClaude) === realpathSync(dstClaude)
   const late = !oneFile && statSync(transcript.jsonlPath).size !== sizeAtCopy
     ? [`warning: ${name} wrote to its conversation during the move; the moved copy may lack that. See ${transcript.jsonlPath}`] : []
+  const waitsLeft = notThere.map(w => `warning: a wait is not on the target; it was delivered there after the first try, or set since: ${w.why} (due ${new Date(w.at).toISOString()})`)
   const back = `hydra --state-dir ${shq(src)} move ${shq(to.name)} --from-state-dir ${shq(dst)} --from-claude-dir ${shq(dstClaude)}`
-  console.log(o.json ? JSON.stringify({ ...to, transcript: copied, keptWorktree: canKeep, prWatches, warnings: [...late, ...warnings], moveBack: back }) : [
+  console.log(o.json ? JSON.stringify({ ...to, transcript: copied, keptWorktree: canKeep, waits: there, prWatches, warnings: [...late, ...waitsLeft, ...warnings], moveBack: back }) : [
     `moved ${name} to ${to.name}${to.renamedFrom ? ` (renamed from ${to.renamedFrom})` : ''}, thread ${to.threadId}${to.url ? ` ${to.url}` : ''}`,
     `  transcript: ${copied ? `${copied.bytes} bytes + ${copied.siblingFiles} files` : 'already there'}`,
     `  source stopped${worktrees.length ? `; kept ${worktrees.join(', ')}` : ''}`,
+    ...waitsLine(there),
     ...late,
+    ...waitsLeft,
     ...warnings,
     `  to move back: ${back}`,
   ].join('\n'))
