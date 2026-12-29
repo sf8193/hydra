@@ -108,8 +108,17 @@ describeBrowser('the question screen in a browser', (h) => {
     while (await js(`!!document.querySelector('.qa')`)) { const was = await js(who); await hit('s'); await until(`${who} !== ${JSON.stringify(was)}`) }
     await ask('lead', 'Late one?', '&since=-99&card')
     await until(`!!document.querySelector('.qa') || document.querySelector('.clear .btn')`)
-    expect(await js(`(() => { document.querySelector('.clear .btn')?.click(); return new Promise(r => requestAnimationFrame(() => r(document.querySelector('.picks')?.inert))) })()`)).toBe(true)
-    await hit('a')
+    // The second comes once the page has drawn the card and its letters listen (a frame and the effects after it, twice), and is still early.
+    expect(await js(`(async () => {
+      document.querySelector('.clear .btn')?.click()
+      for (const _ of [1, 2]) await new Promise(r => requestAnimationFrame(() => setTimeout(r)))
+      const held = document.querySelector('.picks')?.inert
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))
+      return held
+    })()`)).toBe(true)
+    // A tap waits out its Undo before it is sent, so the count alone would miss one: the page shows it at once.
+    await h.frames()
+    expect(await js(`!!document.querySelector('.undo .unsent')`)).toBe(false)
     expect(h.fake.acts.length).toBe(before)
   }, 20_000)
 

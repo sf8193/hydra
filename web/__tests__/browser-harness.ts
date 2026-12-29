@@ -69,7 +69,17 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       await js(`(() => { const i = document.querySelector(${JSON.stringify(selector)}); i.focus(); i.select() })()`)
       await cdp('Input.insertText', { text })
     }
+    /**
+     * Opens `hash` on a page that keeps nothing of the last one. The last page is left first: as it goes, it sends the taps it still held
+     * for Undo and writes what it was sending to its outbox (outbox.ts). Cleared before then, the outbox is written again, the new page
+     * sends it all a second time, and either send can land in a count the next test takes.
+     */
     const fresh = async (hash: string) => {
+      // A test may have left for about:blank, which holds nothing of the fake's.
+      const going: string[] = await js(`location.origin === ${JSON.stringify(fake.url)} ? JSON.parse(localStorage.getItem('hydra.outbox') ?? '[]').filter(o => o.state === 'held' || o.state === 'sending').map(o => o.key) : []`)
+      await cdp('Page.navigate', { url: `${fake.url}/icon.png` })
+      await until(`location.pathname === '/icon.png'`)
+      await waitFor(() => going.every(key => fake.keys.includes(key) || fake.acts.some(a => a.startsWith(`${key} `))), `what the last page was sending arrived: ${going}`)
       await js(`sessionStorage.clear(); ['hydra.outbox', 'hydra.off.board', 'hydra.off.chats'].forEach(k => localStorage.removeItem(k))`)
       await cdp('Page.navigate', { url: `${fake.url}/?${Math.random()}${hash}` })
     }
