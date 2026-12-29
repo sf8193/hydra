@@ -129,8 +129,8 @@ test('the sessions of each list are read within one shared read', async () => {
   expect([seen, reads]).toEqual([Array(6).fill(true), 2])
 })
 
-// Guards: a status check that skips the publish when a specialist's session changed status, a run passed or a new one began.
-test('the publish key changes with a specialist\'s status, next run and last run', async () => {
+// Guards: a status check that skips the publish when a specialist's session changed status, a run passed or a new one began, its name, emoji or kind was edited, or a shared one's newest thread is another; and a publish at every message to a shared one.
+test('the publish key changes with a specialist\'s status, emoji, next run and last run, not with a shared one\'s activity', async () => {
   config([decl('digest')], [schedule('daily', 'digest', '0 9 * * *')])
   const keys = [(await classicTab()).key]
   live('digest-w52', of('digest')); keys.push((await classicTab()).key)
@@ -143,6 +143,18 @@ test('the publish key changes with a specialist\'s status, next run and last run
   const before = (await classicTab()).key
   thread('ops', NOW, { lastActive: NOW + HOUR }, { policy: { specialist: 'ops', restricted: false } })
   expect((await classicTab()).key).toBe(before)
+  thread('ops-2', NOW + 1, { lastHeard: NOW + 2 * HOUR }, { policy: { specialist: 'ops', restricted: false } })
+  const moved = (await classicTab()).key
+  expect(moved).not.toBe(before)
+  config([decl('ops', { sessions: 'shared', emoji: '🔐' })])
+  const redrawn = (await classicTab()).key
+  expect(redrawn).not.toBe(moved)
+  config([decl('ops', { emoji: '🔐' })])
+  expect((await classicTab()).key).not.toBe(redrawn)
+  config([decl('new')])
+  const named = (await classicTab()).key
+  config([decl('renamed')])
+  expect((await classicTab()).key).not.toBe(named)
 })
 
 const session = (name: string, state: ClassicStatus, needs: string[] = []): ClassicSession => ({
@@ -203,6 +215,15 @@ test('a specialist shows five sessions, trouble first, then an ask, then the ope
   const [s] = classic!.withSessions([{ name: 'crm', emoji: 'e' }], new Map([['crm', rows]]) as never)
   expect([s!.sessions.map(c => c.name), s!.more]).toEqual([['dead', 'ask', 'turn', 'i1', 'i2'], 2])
   expect(classic!.withSessions([{ name: 'crm', emoji: 'e' }], new Map())[0]!.more).toBe(0)
+})
+
+// Guards: rows of specialists with nothing running pushing a running one off a full tab, which then says nothing runs.
+test('when specialists do not fit, one with a session stays before those with none', async () => {
+  config(Array.from({ length: 41 }, (_, i) => decl(`s${i}`)))
+  live('s40-1', of('s40'))
+  const { board } = await classicTab()
+  expect([board.specialists.at(-1)!.name, board.specialists.length, board.moreSpecialists]).toEqual(['s40', 40, 1])
+  expect(JSON.stringify(slackClassicHomeBlocks(board))).toContain('_No other sessions running._')
 })
 
 // Guards: a full tab dropping the one specialist whose session needs the operator, wherever hydra.toml lists it, or not saying how many it left out.

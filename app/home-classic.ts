@@ -164,11 +164,11 @@ function withSessions(facts: ReturnType<typeof specialistFacts>, rows: Map<strin
   })
 }
 
-/** The specialists that fit, in their own order, and the sessions that fit beside them. When some must go, those that want the operator stay. */
+/** The specialists that fit, in their own order, and the sessions that fit beside them. When some must go, those that want the operator stay, then those with a session. */
 function fitSpecialists(all: ClassicSpecialist[]): { shown: ClassicSpecialist[]; sessionLimit: number } {
   const kept = new Set<ClassicSpecialist>()
   let used = 0
-  const most = (s: ClassicSpecialist) => Math.min(...s.sessions.map(urgency), NO_URGENCY)
+  const most = (s: ClassicSpecialist) => Math.min(...s.sessions.map(urgency), NO_URGENCY + 1)
   for (const s of all.toSorted((a, b) => most(a) - most(b))) {
     const blocks = classicSpecialistBlocks(s)
     if (used + blocks > MAX_SPECIALIST_BLOCKS) continue
@@ -184,7 +184,7 @@ function buildBoard(rows: Row[], more: number, recent: ClassicBoard['recent'], a
 
 const statusKey = (rows: Row[]) => rows.map(r => `${r.sessionId}=${r.status}:${r.actionable}:${r.oauthUrl ?? ''}`).sort().join('|')
 
-/** The tab's board now, and `key`: its sessions' statuses and each specialist's next and last run, which a caller compares to skip a publish when none changed. */
+/** The tab's board now, and `key`: its sessions' statuses and each specialist's name, emoji, next run, and last thread and kind, which a caller compares to skip a publish when none changed. When a shared specialist was last active is not in it: every message moves that. */
 export async function classicTab(): Promise<{ board: ClassicBoard; key: string }> {
   const live = liveSessions()
   const threads = threadsBySpecialist()
@@ -196,7 +196,7 @@ export async function classicTab(): Promise<{ board: ClassicBoard; key: string }
   const { rows, more } = await rowsOf(live.filter(s => !specialistById.get(s.sessionId)), sessionLimit, sessionStatus)
   return {
     board: buildBoard(rows, more, recentCompleted(threads.get(undefined) ?? []), nowMs(), shown, specialists.length - shown.length),
-    key: [statusKey([...rows, ...theirRows]), ...facts.map(f => `${f.name}=${f.next}:${f.last?.kind === 'run' ? f.last.url : ''}`)].join('|'),
+    key: [statusKey([...rows, ...theirRows]), ...facts.map(f => `${f.name}=${f.emoji}:${f.next}:${f.last?.kind}:${f.last?.url ?? ''}`)].join('|'),
   }
 }
 
