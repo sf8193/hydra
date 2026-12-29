@@ -7,16 +7,22 @@ sequenceDiagram
   Note over C: hydra move, run in the operator's shell against the target hydra
   C->>S: read its state files, then list and health
   Note over C: any refusal stops here, nothing written (--dry-run stops here too)
+  C->>S: waits-pause (when both daemons can)
+  S-->>C: the waits, held still: none delivered, set or cancelled
+  Note over C,S: refused in a turn or while a wake is on its way
   C->>C: copyTranscript into the target's Claude config dir (move-transcript.ts)
   C->>H: import
   H->>I: handleImport
   I->>L: doSpawnSession (resumeFrom, launchCwd, reuseWorktree)
-  I->>I: waitForBridge, then former chat ids and group
+  I->>I: waitForBridge, then former chat ids, holds and group, the waits last
   alt no bridge, a refused group, or any failure after the spawn
     I->>L: killSession keeping worktrees and files
     I-->>C: error, the source keeps running
+    C->>S: waits-pause off, the waits go on there
   else imported
     I-->>C: name and thread
-    C->>S: kill with keepWorktree
+    C->>S: kill with keepWorktree, which drops the waits there
     Note over C: a failed kill says two copies run, and a re-run finishes it
+  else no answer, or the target already has it
+    Note over C,S: the waits stay paused until a re-run or WAITS_PAUSE_MS
   end

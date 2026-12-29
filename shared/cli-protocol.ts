@@ -3,6 +3,7 @@
 
 import { DELIVER_WORD, type DeliverWord } from './exit-codes.js'
 import type { Hold } from './holds.js'
+import type { Wait } from './waits.js'
 import type { AdoptedWorktree, SessionWorktree } from './host-protocol.js'
 
 // ---------------------------------------------------------------------------
@@ -63,10 +64,21 @@ export type CLIImportParams = {
   formerThreadIds?: string[]
   /** Active thread holds carried over from the source thread (shared/holds.ts). */
   holds?: Hold[]
+  /** The source thread's pending waits (shared/waits.ts). */
+  waits?: Wait[]
   worktree?: SessionWorktree
   adoptedWorktrees?: AdoptedWorktree[]
   /** Legacy self-reported caller id; preserved so cliCaller fails closed as unverified. */
   callerSessionId?: unknown
+}
+
+/** The exit code of an import refused because the target has the conversation, or an import of it still under way. */
+export const EX_ALREADY_THERE = 2
+
+/** `hydra move`, on the source daemon: hold the waits of a session's thread still while they are moved, or let them go on (app/waits.ts pauseWaits). */
+export type CLIWaitsPauseParams = {
+  name?: string
+  paused?: boolean
 }
 
 export type CLIRelaunchParams = {
@@ -221,6 +233,7 @@ export type CLICommandMap = {
   kill: CLIKillParams
   disown: CLIDisownParams
   import: CLIImportParams
+  'waits-pause': CLIWaitsPauseParams
   relaunch: CLIRelaunchParams
   health: CLIHealthParams
   'clear-key': CLIClearKeyParams
@@ -355,9 +368,14 @@ const COMMAND_SPECS: CommandSpecs = {
     fromPlatform: 'string',
     formerThreadIds: 'unknown',
     holds: 'unknown',
+    waits: 'unknown',
     worktree: 'unknown',
     adoptedWorktrees: 'unknown',
     callerSessionId: 'unknown',
+  },
+  'waits-pause': {
+    name: 'string',
+    paused: 'boolean',
   },
   disown: {
     name: 'string',

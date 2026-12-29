@@ -3,7 +3,7 @@
 
 import { emit } from '../infra/event-bus.js'
 import { nowMs } from '../shared/clock.js'
-import type { Wait } from '../shared/waits.js'
+import { forNewThread, type Wait } from '../shared/waits.js'
 import { threadRegistry } from './registry.js'
 
 export const waitsOn = (threadId: string): readonly Wait[] => threadRegistry.get(threadId)?.waits ?? []
@@ -40,12 +40,11 @@ export function dropWaits(threadId: string, why: string, waits = waitsOn(threadI
   process.stderr.write(`daemon: waits: dropped ${waits.length} of thread ${threadId}, ${why} (${waits.map(w => w.id).join(', ')})\n`)
 }
 
-/** The work goes on in another thread (a revive whose thread is gone, a duplicate that recovery folds into another): its waits go along. `toldAt` does not:
- *  the new thread has been told nothing. */
+/** The work goes on in another thread (a revive whose thread is gone, a duplicate that recovery folds into another): its waits go along. */
 export function moveWaits(fromThreadId: string, toThreadId: string): void {
   const waits = waitsOn(fromThreadId)
   if (!waits.length || fromThreadId === toThreadId || !threadRegistry.get(toThreadId)) return
-  storeWaits(toThreadId, [...waitsOn(toThreadId), ...waits.map(({ toldAt: _, ...w }) => w)])
+  storeWaits(toThreadId, [...waitsOn(toThreadId), ...forNewThread(waits)])
   storeWaits(fromThreadId, [])
   process.stderr.write(`daemon: waits: moved ${waits.length} from thread ${fromThreadId} to ${toThreadId}\n`)
 }

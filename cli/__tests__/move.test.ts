@@ -7,11 +7,12 @@ import { join } from 'path'
 import { envClaudeDir, moveDeps, parseMoveArgs, runMove, type MoveOpts } from '../move.js'
 import { OWES_REPLY_NEXT } from '../../infra/home-status.js'
 import { SPAWNING_REQUEST_TIMEOUT_MS } from '../helpers.js'
+import { EX_ALREADY_THERE } from '../../shared/cli-protocol.js'
 import { platformStateDir, SPECIALIST_THREADS } from '../../shared/constants.js'
 
 let root: string, src: string, dst: string, srcClaude: string, dstClaude: string
 let calls: { daemon: 'src' | 'dst'; command: string; params: any; timeout?: number }[]
-let replies: Record<string, { ok: boolean; data?: unknown; error?: string }>
+let replies: Record<string, { ok: boolean; data?: unknown; error?: string; exitCode?: number }>
 let out: string[]
 let scratch: string[]
 const real = { ...moveDeps }
@@ -41,8 +42,9 @@ beforeEach(() => {
   out = []
   replies = {
     'src:list': { ok: true, data: [{ sessionId: 's1', status: 'idle' }] },
-    'src:health': { ok: true, data: { keepWorktree: true } },
-    'dst:health': { ok: true, data: { claudeConfigDir: dstClaude, groups: ['ops'] } },
+    'src:health': { ok: true, data: { keepWorktree: true, movesWaits: true } },
+    'dst:health': { ok: true, data: { claudeConfigDir: dstClaude, groups: ['ops'], movesWaits: true } },
+    'src:waits-pause': { ok: true, data: { waits: [] } },
     'dst:import': { ok: true, data: { name: 'haze', threadId: 'w1' } },
     'src:kill': { ok: true, data: {} },
   }
@@ -257,5 +259,102 @@ describe('hydra move order', () => {
     moveDeps.copy = () => { throw new Error('copied over a live transcript') }
     expect(await run()).toBe(0)
     expect(acted()).toEqual(['dst:import', 'src:kill'])
+  })
+})
+
+describe('hydra move and the waits of the session', () => {
+  const wait = { id: 'w-1', at: 5_000, why: 'the build', note: 'read the log', setAt: 100, setBy: 'haze' }
+  const waiting = (waits: object[] = [wait]) => {
+    json(join(src, 'threads.json'), [{ threadId: 't1', topic: 'the topic', waits, sessionHistory: [] }])
+    replies['src:waits-pause'] = { ok: true, data: { waits } }
+  }
+  const pauses = () => calls.filter(c => c.command === 'waits-pause').map(c => c.params)
+
+  test('pauses them before the copy, sends what the source answers, and stops the source last', async () => {
+    waiting()
+    const asked = { ...wait, id: 'w-2', why: 'set since the file was read' }
+    replies['src:waits-pause'] = { ok: true, data: { waits: [wait, asked] } }
+    const copy = moveDeps.copy
+    moveDeps.copy = (...a) => { expect(sent()).toContain('src:waits-pause'); return copy(...a) }
+    expect(await run()).toBe(0)
+    expect(sent().slice(-3)).toEqual(['src:waits-pause', 'dst:import', 'src:kill'])
+    expect(calls.find(c => c.command === 'import')!.params.waits).toEqual([wait, asked])
+    expect(pauses()).toEqual([{ name: 'haze', paused: true }])
+    expect(out.join('\n')).toContain('waits: 2 pending (carried over)')
+  })
+
+  test('--dry-run counts them and pauses nothing', async () => {
+    waiting()
+    expect(await run({ dryRun: true })).toBe(0)
+    expect(out.join('\n')).toContain('waits: 1 pending (carried over)')
+    expect(pauses()).toEqual([])
+  })
+
+  test.each(['src', 'dst'])('a %s daemon too old to move them is refused by name of what is lost, touching nothing; with no waits it moves', async old => {
+    waiting()
+    const { movesWaits: _, ...data } = replies[`${old}:health`]!.data as Record<string, unknown>
+    replies[`${old}:health`] = { ok: true, data }
+    expect(await run()).toBe(1)
+    expect(out.join('\n')).toContain('would lose its 1 wait (the build)')
+    expect(out.join('\n')).toContain(old === 'src' ? 'the source daemon is too old' : 'the target daemon is too old')
+    expect([...acted(), ...pauses()]).toEqual([])
+    expect(copied()).toBe(false)
+    waiting([])
+    expect(await run()).toBe(0)
+    expect(pauses()).toEqual([])
+  })
+
+  test('a source that will not pause them (a wake on its way) is not moved', async () => {
+    waiting()
+    replies['src:waits-pause'] = { ok: false, error: 'haze is being woken for a wait right now' }
+    expect(await run()).toBe(1)
+    expect(out.join('\n')).toContain('being woken for a wait')
+    expect(acted()).toEqual([])
+    expect(copied()).toBe(false)
+  })
+
+  test('a copy or an import that fails lets them go on, on the source', async () => {
+    waiting()
+    replies['dst:import'] = { ok: false, error: 'did not connect' }
+    expect(await run()).toBe(1)
+    expect(pauses()).toEqual([{ name: 'haze', paused: true }, { name: 'haze', paused: false }])
+    calls = []
+    moveDeps.copy = () => { throw new Error('disk full') }
+    expect(await run()).toBe(1)
+    expect(out.join('\n')).toContain('disk full')
+    expect(pauses()).toEqual([{ name: 'haze', paused: true }, { name: 'haze', paused: false }])
+    expect(acted()).toEqual([])
+  })
+
+  // The target may have taken the session, and its waits, without the answer arriving.
+  test('an import that does not answer, and a stop that fails, leave them paused', async () => {
+    waiting()
+    const send = moveDeps.send
+    moveDeps.send = async (sock, req, timeout) => { const r = await send(sock, req, timeout); if (req.command === 'import') throw new Error('timed out'); return r }
+    expect(await run()).toBe(1)
+    expect(pauses()).toEqual([{ name: 'haze', paused: true }])
+    expect(out.join('\n')).toContain('stay paused on the source for up to 10m')
+    moveDeps.send = send
+    replies['src:kill'] = { ok: false, error: 'boom' }
+    calls = []
+    expect(await run()).toBe(1)
+    expect(pauses()).toEqual([{ name: 'haze', paused: true }])
+  })
+
+  test('a target that already has the conversation, or is still taking it: they stay paused', async () => {
+    waiting()
+    replies['dst:import'] = { ok: false, error: 'already runs here', exitCode: EX_ALREADY_THERE }
+    expect(await run()).toBe(1)
+    expect(pauses()).toEqual([{ name: 'haze', paused: true }])
+    expect(out.join('\n')).toContain('stay paused on the source')
+  })
+
+  test('a retry that finds the session imported says which waits the target does not have', async () => {
+    waiting([wait, { ...wait, id: 'w-2', why: 'set since the first try' }])
+    replies['dst:import'] = { ok: true, data: { name: 'haze', threadId: 'w1', alreadyImported: true } }
+    json(join(dst, 'threads.json'), [{ threadId: 'w1', waits: [wait] }])
+    expect(await run()).toBe(0)
+    expect(out.join('\n')).toContain('set since the first try')
+    expect(out.join('\n')).not.toContain('the build')
   })
 })

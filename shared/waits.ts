@@ -15,6 +15,8 @@ export const CANCEL_WAIT_COMMAND = 'cancel wait'
 export const MIN_WAIT_MS = 60_000
 export const MAX_WAIT_MS = 60 * 86_400_000
 export const MAX_WAITS_PER_THREAD = 20
+/** How long `hydra move` may hold a thread's waits still: past the longest move, and short enough that one whose command died is only a little late. */
+export const WAITS_PAUSE_MS = 10 * 60_000
 export const WAIT_WHY_MAX = 200
 export const WAIT_NOTE_MAX = 1000
 /** A wait delivered later than this says how late: the clock's own step is under it. */
@@ -87,6 +89,9 @@ export function sanitizeStoredWaits(raw: unknown): { waits?: Wait[]; dropped: st
   return { ...(kept.length ? { waits: kept } : {}), dropped }
 }
 
+/** Waits as another thread takes them over: `toldAt` stays behind, because that thread has been told nothing. */
+export const forNewThread = (waits: readonly Wait[]): Wait[] => waits.map(({ toldAt: _, ...w }) => w)
+
 /** The soonest of these waits, which is the time the board and `wait_until` show. */
 export const nextWait = (waits: readonly Wait[] | undefined): Wait | undefined =>
   waits?.reduce<Wait | undefined>((a, b) => a && a.at <= b.at ? a : b, undefined)
@@ -119,6 +124,9 @@ export const waitsForOperator = (name: string, waits: readonly Wait[], now: numb
 
 export const waitCancelledForOperator = (name: string, w: Wait, now: number): string =>
   `⏰ **Cancelled: ${name}'s ${waitClock(w.at, now)} wait** (${w.why}).`
+
+/** Why nothing is set or cancelled while `hydra move` holds a thread's waits still. */
+export const WAITS_PAUSED = 'being moved to another hydra; try again once that is over'
 
 /** What the session is told when its waits are due. Hydra's own notice (`[hydra]`), so it is no one's message and no new work. */
 export function wakeText(waits: readonly Wait[], now: number): string {

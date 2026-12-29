@@ -35,7 +35,7 @@ What you type in chat, grouped by what you want done. Only the operator's comman
 
 Say "check again in 20 minutes" or "look at this every hour until it's done" in a session's thread. The session sets a **wait** with its `wait_for` tool, hydra keeps it on the thread's record, and wakes the session at that time.
 
-- **It outlives the session's process.** A restart, a crash, a relaunch and a handoff keep it, and whoever is in the thread then is woken. An idle limit does not end a session with a wait, and a dead one is brought back for it, when the wait is due at the latest.
+- **It outlives the session's process.** A restart, a crash, a relaunch and a handoff keep it, and whoever is in the thread then is woken. An idle limit does not end a session with a wait, and a dead one is brought back for it, when the wait is due at the latest. [`hydra move`](web.md#move-a-chat-here) takes its waits along.
 - **What ends it:** its delivery, a cancel, its thread's deletion, or the session's end on purpose: `kill`, `destroy`, a phase budget (`--phase-budget`) that runs out, or an ephemeral session's `[done]`.
 - **When it fires:** once, at its time (hydra looks every 20 seconds). A session in the middle of a turn gets it when the turn is over, several due together come as one message, and one that came due while the Mac slept comes when it wakes, saying how late. To repeat, the session sets the next one each time.
 - **If the session can't be woken** (a login, a dialog on its screen), its thread is told once, and hydra keeps trying until you cancel the wait. If the message may have arrived but hydra can't tell, it is not sent again, and the thread is told.

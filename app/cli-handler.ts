@@ -35,7 +35,7 @@ import { effectiveGroups } from '../shared/session-group.js'
 import { CLAUDE_CONFIG, gateway } from '../infra/config.js'
 import { routeFor } from '../routing/route-request.js'
 import { disown, type Disowner } from './disown.js'
-import { handleImport } from './import-session.js'
+import { handleImport, handleWaitsPause } from './import-session.js'
 import { deliverToTarget, deliverVia, sessionByName, toSession, toThread, type DeliverOutcome } from './targets.js'
 import { readTarget, spelled } from '../shared/target-kind.js'
 import { deliverWord, EX_TEMPFAIL } from '../shared/exit-codes.js'
@@ -344,8 +344,8 @@ function handleHealth(req: CLIRequestFor<'health'>): CLIResponse {
   const defaultModelIssues = defaultModelProblems()
   const cfg = currentHydraConfig()
   return respond(req, true, {
-    // What `hydra move` reads: where this daemon's transcripts live, that its `kill` can keep a worktree, and which groups `--group` may name.
-    claudeConfigDir: CLAUDE_CONFIG, keepWorktree: true, groups: effectiveGroups(cfg.groups, cfg.slackApps).map(g => g.id),
+    // What `hydra move` reads: where this daemon's transcripts live, that its `kill` can keep a worktree, that it can hand over and take waits, and which groups `--group` may name.
+    claudeConfigDir: CLAUDE_CONFIG, keepWorktree: true, movesWaits: true, groups: effectiveGroups(cfg.groups, cfg.slackApps).map(g => g.id),
     sessions: { total: sessions.length, connected, disconnected },
     tmux: tmuxServerState(),
     // Keys still guarding a spawn or a delivery.
@@ -767,6 +767,7 @@ export async function handleCLIRequest(raw: unknown): Promise<CLIResponse> {
       case 'disown': response = await handleDisown(req); break
       case 'relaunch': response = await handleRelaunch(req); break
       case 'import': response = await handleImport(req); break
+      case 'waits-pause': response = await handleWaitsPause(req); break
       case 'health': response = handleHealth(req); break
       case 'clear-key': response = handleClearKey(req); break
       case 'check-key': response = handleCheckKey(req); break
