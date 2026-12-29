@@ -556,6 +556,8 @@ export type Standard = { name: string; file: string; appliesTo: readonly string[
 
 export const VOICE_PROVIDERS = ['local', 'openai', 'deepgram', 'elevenlabs'] as const
 export const DEFAULT_LOCAL_TRANSCRIBE_URL = 'http://127.0.0.1:8123/transcribe'
+export const DEEPGRAM_MAX_KEYTERMS = 25
+export const deepgramSupportsKeyterms = (model?: string): boolean => /^nova-3/i.test(model ?? 'nova-3')
 /** `[voice]`: speech-to-text provider for dictation and web voice input. */
 export type VoiceConfig = { model?: string; hints?: string[] } & (
   | { provider: 'local' | 'openai'; url: string; apiKeyEnv?: string }

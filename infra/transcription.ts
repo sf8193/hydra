@@ -22,7 +22,7 @@ import { constants } from 'fs'
 import { open } from 'fs/promises'
 import { basename } from 'path'
 
-import { DEFAULT_LOCAL_TRANSCRIBE_URL, type VoiceConfig } from '../config/types.js'
+import { DEEPGRAM_MAX_KEYTERMS, DEFAULT_LOCAL_TRANSCRIBE_URL, deepgramSupportsKeyterms, type VoiceConfig } from '../config/types.js'
 import { capturedSpawnVars } from '../shared/spawn-env.js'
 import type { DownloadedFile } from '../gateways/gateway.js'
 
@@ -152,7 +152,8 @@ const readText = (d: unknown) => (d as { text?: unknown } | null)?.text
 const readDeepgram = (d: unknown) => (d as { results?: { channels?: Array<{ alternatives?: Array<{ transcript?: unknown }> }> } } | null)?.results?.channels?.[0]?.alternatives?.[0]?.transcript
 const audioForm = (field: string, bytes: Uint8Array<ArrayBuffer>, filename: string, mime: string, extra?: Record<string, string>) => {
   const f = new FormData()
-  const base = basename(filename || 'audio').replace(/[^A-Za-z0-9._-]/g, '_') || 'audio'
+  const rawBase = basename(filename || 'audio').replace(/[^A-Za-z0-9._-]/g, '_')
+  const base = !rawBase || /^\.+$/.test(rawBase) ? 'audio' : rawBase
   const dot = base.lastIndexOf('.')
   f.append(field, new Blob([bytes], { type: mime }), dot >= 0 && AUDIO_EXTENSIONS.has(base.slice(dot + 1).toLowerCase()) ? base : `${dot > 0 ? base.slice(0, dot) : base}.${MIME_EXT[mime] ?? 'webm'}`)
   for (const [k, v] of Object.entries(extra ?? {})) f.append(k, v)
@@ -184,9 +185,9 @@ function buildRequest(cfg: VoiceConfig, bytes: Uint8Array<ArrayBuffer>, filename
       const u = new URL(cfg.url ?? 'https://api.deepgram.com/v1/listen')
       u.searchParams.set('model', model)
       u.searchParams.set('smart_format', 'true')
-      if (/^nova-3/i.test(model)) {
-        for (const h of hints.slice(0, 25)) {
-          if (u.toString().length + encodeURIComponent(h).length + 9 > 2000) break
+      if (deepgramSupportsKeyterms(model)) {
+        for (const h of hints.slice(0, DEEPGRAM_MAX_KEYTERMS)) {
+          if (u.toString().length + new URLSearchParams({ keyterm: h }).toString().length + 1 > 2000) continue
           u.searchParams.append('keyterm', h)
         }
       }
@@ -214,12 +215,15 @@ async function sendTranscription(bytes: Uint8Array, filename: string, contentTyp
   try {
     const res = await fetch(prepared.req.url, { method: 'POST', headers: prepared.req.headers, body: prepared.req.body, signal: AbortSignal.timeout(opts?.timeoutMs ?? transcribeTimeoutMs()) })
     if (!res.ok) return { ok: false, kind: 'upstream', error: `${cfg.provider} transcription failed (HTTP ${res.status})` }
-    const raw = prepared.req.read(await res.json())
-    return { ok: true, text: typeof raw === 'string' ? raw.trim() : '' }
+    let data: unknown
+    try { data = await res.json() } catch { return { ok: false, kind: 'upstream', error: `${cfg.provider} transcription failed: invalid JSON response` } }
+    const raw = prepared.req.read(data)
+    if (typeof raw !== 'string') return { ok: false, kind: 'upstream', error: `${cfg.provider} transcription failed: unexpected response shape` }
+    return { ok: true, text: raw.trim() }
   } catch (err) {
     const raw = err instanceof Error && err.name === 'TimeoutError' ? 'timed out' : err instanceof Error ? err.message : 'network error'
-    const msg = (prepared.key ? raw.replaceAll(prepared.key, '[redacted]') : raw).slice(0, 120)
-    return { ok: false, kind: 'upstream', error: `${cfg.provider} transcription failed: ${msg}` }
+    const scrubbed = prepared.key ? raw.replaceAll(prepared.key, '[redacted]').replaceAll(encodeURIComponent(prepared.key), '[redacted]') : raw
+    return { ok: false, kind: 'upstream', error: `${cfg.provider} transcription failed: ${scrubbed.slice(0, 120)}` }
   }
 }
 
@@ -230,6 +234,12 @@ export async function transcribeAudio(bytes: Uint8Array, filename: string, conte
 
 /** Transcribe a single audio file via the configured STT provider (or local default). Returns null on any failure. */
 export async function transcribeFile(path: string, contentType?: string | null): Promise<string | null> {
+  if (!transcriptionEnabled()) return null
+  const cfg = resolveVoiceConfig() ?? { provider: 'local', url: DEFAULT_LOCAL_TRANSCRIBE_URL }
+  if (cfg.apiKeyEnv && !resolveApiKey(cfg)) {
+    process.stderr.write(`transcription: missing ${cfg.apiKeyEnv} for ${cfg.provider} transcription for ${basename(path)}\n`)
+    return null
+  }
   // Size check BEFORE reading: the cap must protect daemon memory too, and
   // gateway-reported attachment sizes aren't always present or truthful.
   // Opened without following a link and required to be a plain file with one name: the file may sit in a folder a write-confined specialist can also write
@@ -252,7 +262,7 @@ export async function transcribeFile(path: string, contentType?: string | null):
     process.stderr.write(`transcription: cannot read ${path}: ${err}\n`)
     return null
   }
-  const result = await sendTranscription(bytes, basename(path), contentType, resolveVoiceConfig() ?? { provider: 'local', url: DEFAULT_LOCAL_TRANSCRIBE_URL })
+  const result = await sendTranscription(bytes, basename(path), contentType, cfg)
   if (!result.ok) { process.stderr.write(`transcription: ${result.error} for ${basename(path)}\n`); return null }
   return result.text || null
 }

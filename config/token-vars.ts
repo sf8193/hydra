@@ -42,7 +42,7 @@ export function scanTokenEnvNames(text: string): string[] {
   } catch {
     let table: 'slack' | 'discord' | 'server' | 'voice' | undefined
     let inList = false   // inside a `token_env = [` that has not closed yet
-    for (const line of text.split('\n')) {
+    for (const line of text.split(/\r?\n/)) {
       const header = /^\s*\[([^\]]+)\]\s*(#.*)?$/.exec(line)
       if (header) {
         const name = header[1].trim()
@@ -55,7 +55,7 @@ export function scanTokenEnvNames(text: string): string[] {
       const kv = /^\s*([a-z_]+)\s*=\s*(.*)$/.exec(body)
       if (kv && !inList) {
         if (table === 'server' && kv[1] === 'token_env') { inList = !kv[2].includes(']'); for (const m of kv[2].matchAll(/"([^"]*)"/g)) take(m[1]) }
-        else if ((table === 'slack' && SLACK_KEYS.includes(kv[1])) || (table === 'discord' && kv[1] === 'bot_token_env') || (table === 'voice' && kv[1] === 'api_key_env')) take(/^"([^"]*)"/.exec(kv[2])?.[1])
+        else if ((table === 'slack' && SLACK_KEYS.includes(kv[1])) || (table === 'discord' && kv[1] === 'bot_token_env') || (table === 'voice' && kv[1] === 'api_key_env')) take(/^(['"])([^'"]*)\1/.exec(kv[2])?.[2])
       } else if (inList) {
         for (const m of body.matchAll(/"([^"]*)"/g)) take(m[1])
         if (body.includes(']')) inList = false

@@ -70,6 +70,8 @@ describe('[voice] config', () => {
     expect(dgNova2.ok && dgNova2.warnings.some(w => w.path === 'voice.hints')).toBe(true)
     const elHints = load('[voice]\nprovider = "elevenlabs"\napi_key_env = "VOICE_EL"\nhints = ["Hydra"]\n')
     expect(elHints.ok && elHints.warnings.some(w => w.path === 'voice.hints')).toBe(true)
+    const dgMany = load(`[voice]\nprovider = "deepgram"\napi_key_env = "VOICE_DG"\nhints = [${Array.from({ length: 26 }, (_, i) => `"h${i}"`).join(', ')}]\n`)
+    expect(dgMany.ok && dgMany.warnings.some(w => w.path === 'voice.hints' && w.message.includes('25'))).toBe(true)
   })
 
   test('bounds hints count and item length and rejects blank entries', () => {
@@ -84,6 +86,7 @@ describe('[voice] config', () => {
     expect(tokenEnvNames({ slackApps: {}, gateways: {}, voice: { provider: 'local', url: 'http://127.0.0.1:8123/transcribe' } })).toEqual([])
     expect(scanTokenEnvNames('[voice]\nprovider = "deepgram"\napi_key_env = "VOICE_DG_KEY"\n')).toEqual(['VOICE_DG_KEY'])
     expect(scanTokenEnvNames('[voice] # broken file\nprovider = = =\napi_key_env = "VOICE_BROKEN_KEY"\n[other]\napi_key_env = "IGNORED"\n')).toEqual(['VOICE_BROKEN_KEY'])
+    expect(scanTokenEnvNames("[voice]\r\nprovider = = =\r\napi_key_env = 'VOICE_SINGLE_KEY'\r\n")).toEqual(['VOICE_SINGLE_KEY'])
   })
 
   test('change-summary classifies voice changes as loud', () => {

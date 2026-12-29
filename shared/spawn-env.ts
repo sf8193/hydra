@@ -48,9 +48,13 @@ export const NEVER_SCRUBBED: ReadonlySet<string> = new Set([
 ])
 export const NEVER_SCRUBBED_PREFIXES: readonly string[] = ['HYDRA_', 'CLAUDE_', 'LC_', 'XDG_']
 
+/** True for built-in daemon/auth variables that are scrubbed from spawns and must never be reused by `[voice]`. */
+export const isReservedTokenVar = (name: string): boolean =>
+  (SCRUBBED_SPAWN_VARS as readonly string[]).includes(name) || name.startsWith('HYDRA_SLACK_')
+
 /** Why a name can't hold a token (it is a variable sessions need), or undefined when it can. */
 export function tokenVarRefusal(name: string): string | undefined {
-  if ((SCRUBBED_SPAWN_VARS as readonly string[]).includes(name) || name.startsWith('HYDRA_SLACK_')) return undefined
+  if (isReservedTokenVar(name)) return undefined
   if (NEVER_SCRUBBED.has(name) || NEVER_SCRUBBED_PREFIXES.some(p => name.startsWith(p))) return 'is a variable sessions need'
   return undefined
 }

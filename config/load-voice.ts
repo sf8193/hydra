@@ -1,7 +1,7 @@
 // Reads [voice]: speech-to-text provider settings for dictation and web voice input.
 import { join } from 'path'
-import { ENV_NAME_RE, SCRUBBED_SPAWN_VARS, tokenVarRefusal } from '../shared/spawn-env.js'
-import { DEFAULT_LOCAL_TRANSCRIBE_URL, VOICE_PROVIDERS, type LoadEnv, type VoiceConfig } from './types.js'
+import { ENV_NAME_RE, isReservedTokenVar, tokenVarRefusal } from '../shared/spawn-env.js'
+import { DEEPGRAM_MAX_KEYTERMS, DEFAULT_LOCAL_TRANSCRIBE_URL, VOICE_PROVIDERS, deepgramSupportsKeyterms, type LoadEnv, type VoiceConfig } from './types.js'
 import type { Readers, Table } from './readers.js'
 
 const VOICE_KEYS = ['provider', 'url', 'model', 'api_key_env', 'hints'] as const
@@ -22,7 +22,7 @@ export function readVoice(doc: Table, { error, warn, unknownKeys, table, str, st
   let apiKeyEnv: string | undefined
   if (keyRaw !== undefined) {
     const owned = envOwner.get(keyRaw)
-    const reserved = (SCRUBBED_SPAWN_VARS as readonly string[]).includes(keyRaw) || keyRaw.startsWith('HYDRA_SLACK_')
+    const reserved = isReservedTokenVar(keyRaw)
     const refusal = tokenVarRefusal(keyRaw)
     if (!ENV_NAME_RE.test(keyRaw)) error('voice.api_key_env', `"${keyRaw}" must name an environment variable, like VOICE_OPENAI_API_KEY`)
     else if (reserved) error('voice.api_key_env', `"${keyRaw}" is a built-in daemon token variable and cannot be used for voice transcription`)
@@ -44,8 +44,10 @@ export function readVoice(doc: Table, { error, warn, unknownKeys, table, str, st
   })
   if (!provider) return undefined
   if (provider === 'local' && model) warn('voice.model', 'is ignored by provider "local"')
-  if (hints.length && (provider === 'local' || provider === 'elevenlabs' || (provider === 'deepgram' && model && !/^nova-3/i.test(model)))) {
+  if (hints.length && (provider === 'local' || provider === 'elevenlabs' || (provider === 'deepgram' && !deepgramSupportsKeyterms(model)))) {
     warn('voice.hints', `is ignored by provider "${provider}"${provider === 'deepgram' ? ` with model "${model}"` : ''}`)
+  } else if (provider === 'deepgram' && hints.length > DEEPGRAM_MAX_KEYTERMS) {
+    warn('voice.hints', `deepgram sends at most ${DEEPGRAM_MAX_KEYTERMS} keyterms; extra hints are ignored`)
   }
   const opt = { ...(model && { model }), ...(hints.length && { hints }) }
   if (provider === 'local') return { provider, url: url ?? DEFAULT_LOCAL_TRANSCRIBE_URL, ...(apiKeyEnv && { apiKeyEnv }), ...opt }

@@ -415,6 +415,16 @@ describe('voiceConfigured and transcribeAudio provider adapters', () => {
     const httpErr = await transcribeAudio(sample, 'clip.ogg', 'audio/ogg')
     expect(httpErr).toEqual({ ok: false, kind: 'upstream', error: 'elevenlabs transcription failed (HTTP 502)' })
 
+    globalThis.fetch = (async () => new Response('sk_live_secret_12345 is invalid', { status: 200 })) as unknown as typeof fetch
+    const badJson = await transcribeAudio(sample, 'clip.ogg', 'audio/ogg')
+    expect(badJson).toEqual({ ok: false, kind: 'upstream', error: 'elevenlabs transcription failed: invalid JSON response' })
+
+    globalThis.fetch = (async () => new Response(JSON.stringify({ error: 'bad' }), { status: 200 })) as unknown as typeof fetch
+    expect(await transcribeAudio(sample, 'clip.ogg', 'audio/ogg')).toEqual({ ok: false, kind: 'upstream', error: 'elevenlabs transcription failed: unexpected response shape' })
+
+    globalThis.fetch = (async () => new Response(JSON.stringify({ text: '' }), { status: 200 })) as unknown as typeof fetch
+    expect(await transcribeAudio(sample, 'clip.ogg', 'audio/ogg')).toEqual({ ok: true, text: '' })
+
     globalThis.fetch = (async () => { throw new Error('boom el-secret-123') }) as unknown as typeof fetch
     const netErr = await transcribeAudio(sample, 'clip.ogg', 'audio/ogg')
     expect(netErr.ok).toBe(false)
@@ -422,6 +432,29 @@ describe('voiceConfigured and transcribeAudio provider adapters', () => {
       expect(netErr.error).not.toContain('el-secret-123')
       expect(netErr.error).toContain('[redacted]')
     }
+  })
+
+  test('deepgram URL cap accounts for URLSearchParams encoding and dot-only filenames become audio.<ext>', async () => {
+    process.env.TEST_VOICE_KEY = 'dg-key'
+    const tricky = Array.from({ length: 12 }, (_, i) => `a${i}${'!'.repeat(55)}`)
+    let seenUrl = ''
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      seenUrl = String(url)
+      return new Response(JSON.stringify({ results: { channels: [{ alternatives: [{ transcript: 'ok' }] }] } }))
+    }) as unknown as typeof fetch
+    registerVoiceConfig(() => ({ provider: 'deepgram', apiKeyEnv: 'TEST_VOICE_KEY', hints: [...tricky, 'short'] }))
+    expect(await transcribeAudio(sample, 'voice.webm', 'audio/webm')).toEqual({ ok: true, text: 'ok' })
+    expect(seenUrl.length).toBeLessThanOrEqual(2000)
+    expect(new URL(seenUrl).searchParams.getAll('keyterm')).toContain('short')
+
+    let seenName = ''
+    registerVoiceConfig(() => ({ provider: 'local', url: 'http://127.0.0.1:9000/stt' }))
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      seenName = ((init?.body as FormData).get('audio') as File).name
+      return new Response(JSON.stringify({ text: 'ok' }))
+    }) as unknown as typeof fetch
+    await transcribeAudio(sample, '..', 'audio/webm')
+    expect(seenName).toBe('audio.webm')
   })
 
   test('transcribeAudio enforces size cap and missing api key', async () => {
