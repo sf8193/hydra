@@ -2,6 +2,8 @@
 // are known to block (a sync tmux call, a context % read) to theirs. Read from what the beat would read, so no stall
 // has to be waited for.
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
 import { OWN_CODE, __test as watch } from '../../shared/loop-watch.js'
 import { handleCLIRequest } from '../../app/cli-handler.js'
 import { __test as bridgeServer } from '../../app/bridge-server.js'
@@ -13,6 +15,10 @@ import { registry } from '../../sessions/registry.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { formatContextPercent, type EngineAdapter } from '../../engines/engine-adapter.js'
 import { gateway } from '../../infra/config.js'
+import { agyStateDir, agyStateFile } from '../../engines/agy-session.js'
+import { ompSessionDir } from '../../engines/omp-session.js'
+import { projectDirName, projectsRoot } from '../../infra/usage.js'
+import { withFakeTmux } from './fake-tmux.js'
 import { liveDeps, startWebServer } from '../../app/web-server.js'
 import { WebGateway } from '../../gateways/web.js'
 import './arm-gate.js'
@@ -38,6 +44,29 @@ test('`hydra list` is charged to list, its context reads after the await include
     expect(res.ok).toBe(true)
     expect(charged()['cli list']).toMatchObject({ held: true, parts: { 'context %': 3 } })
   } finally { for (const sid of ids) registry.delete(sid) }
+})
+
+test('the file reads behind a context % are charged by name, apart from it', () => {
+  const tmux = withFakeTmux(), dir = join(agyStateDir(), 'loop-parts')
+  const parts = (engine: 'claude' | 'agy' | 'omp', info: object) => {
+    takeCharged()
+    timed('cli list', () => formatContextPercent(engines[engine], info as any))
+    return Object.fromEntries(takeCharged().find(o => o.name === 'cli list')!.parts.map(p => [p.name, p.runs]))
+  }
+  try {
+    tmux.seedClaudeSession('1', 'loop-parts-claude')
+    appendFileSync(join(projectsRoot(), projectDirName('/tmp/hydra-t3-project'), 'loop-parts-claude.jsonl'), JSON.stringify({ message: { model: 'claude-sonnet-5', usage: { input_tokens: 50_000 } } }) + '\n')
+    expect(parts('claude', { sessionId: 'loop-c', tmuxName: 'loop-c', claudeSessionId: 'loop-parts-claude', sessionMetadata: { model: 'claude-sonnet-5' } }))
+      .toMatchObject({ 'context %': 1, 'claude status files': 1, 'transcript path': 1, 'transcript tail': 1 })
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 't.jsonl'), JSON.stringify({ type: 'PLANNER_RESPONSE', input_tokens: 10 }) + '\n')
+    writeFileSync(agyStateFile('loop-a'), JSON.stringify({ conversationId: 'c', transcriptPath: join(dir, 't.jsonl'), live: 'idle', backgroundWork: false }))
+    expect(parts('agy', { sessionId: 'loop-a', tmuxName: 'loop-a', sessionMetadata: { model: 'gemini-4-neon-high' } }))
+      .toMatchObject({ 'context %': 1, 'agy state file': 1, 'agy transcript tail': 1 })
+    mkdirSync(ompSessionDir('loop-o'), { recursive: true })
+    writeFileSync(join(ompSessionDir('loop-o'), 's.jsonl'), JSON.stringify({ type: 'message', message: { role: 'assistant', usage: { input: 10 } } }) + '\n')
+    expect(parts('omp', { sessionId: 'loop-o', tmuxName: 'loop-o', sessionMetadata: { model: 'claude-sonnet-5' } })).toMatchObject({ 'context %': 1, 'omp transcript tail': 1 })
+  } finally { tmux.restore(); rmSync(dir, { recursive: true, force: true }); rmSync(agyStateFile('loop-a'), { force: true }); rmSync(ompSessionDir('loop-o'), { recursive: true, force: true }) }
 })
 
 test('a sync tmux call is charged by its subcommand', () => {

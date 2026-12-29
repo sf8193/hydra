@@ -8,6 +8,7 @@ import { closeSync, openSync, readdirSync, readSync, statSync } from 'fs'
 import { join } from 'path'
 import { STATE_DIR } from '../infra/config.js'
 import { closingAfter, type ClosingTurn } from '../shared/closing-turn.js'
+import { metered } from '../shared/loop-watch.js'
 import { isWake, pasted, POSTS, textOf, wholeLines, type ToolInput } from './claude-chat.js'
 
 export const ompSessionDir = (sessionId: string): string => join(STATE_DIR, 'omp-sessions', sessionId)
@@ -25,7 +26,7 @@ const TAIL_BYTES = 256 * 1024
 
 // The `message` entries in the last TAIL_BYTES of the session's file, oldest first (a cut first line or one omp is still writing fails to parse and is skipped).
 // Empty before omp has written one.
-function tailMessages(sessionId: string): OmpMessage[] {
+const tailMessages = (sessionId: string): OmpMessage[] => metered('omp transcript tail', () => {
   const dir = ompSessionDir(sessionId)
   let text: string
   try {
@@ -43,7 +44,7 @@ function tailMessages(sessionId: string): OmpMessage[] {
     try { const e = JSON.parse(line); if (e.type === 'message' && e.message) out.push(e.message) } catch { continue }
   }
   return out
-}
+})
 
 export function ompTurn(sessionId: string, sinceMs: number): { complete: boolean; text: string | null } {
   const last = tailMessages(sessionId).pop()

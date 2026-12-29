@@ -212,8 +212,19 @@ describe('loop watch: what held the loop, by owner and part', () => {
       t.advance(100)
     })
     t.idle(0)
-    expect(t.logs).toEqual(['daemon: event loop stalled 1520ms: held by session-health 2020ms (tmux capture-pane 1800ms ×60, context % 120ms ×60, own code 100ms)\n'])
+    expect(t.logs).toEqual(['daemon: event loop stalled 1520ms: held by session-health 2020ms (tmux capture-pane 1800ms ×60 max 30ms, context % 120ms ×60 max 2ms, own code 100ms)\n'])
     expect(t.alerts).toEqual([])
+  })
+
+  test('one long wait and many short ones with the same total read apart: a part says its slowest run', () => {
+    const line = (waits: number[]) => {
+      const t = setup()
+      t.watch.timed('cli list', () => { for (const ms of waits) t.watch.metered('claude status files', () => t.advance(ms)) })
+      t.idle(0)
+      return t.logs[0]
+    }
+    expect(line([1_490, ...Array(10).fill(1)])).toContain('(claude status files 1500ms ×11 max 1490ms)')
+    expect(line(Array(100).fill(15))).toContain('(claude status files 1500ms ×100 max 15ms)')
   })
 
   test('work after an await is still charged to the timed work that started it', async () => {
@@ -224,7 +235,7 @@ describe('loop watch: what held the loop, by owner and part', () => {
       for (let i = 0; i < 60; i++) t.watch.metered('tmux capture-pane', () => t.advance(25))
     })
     t.idle(0)
-    expect(t.logs).toEqual(['daemon: event loop stalled 1005ms: held by cli list 1505ms (tmux capture-pane 1500ms ×60, own code 5ms)\n'])
+    expect(t.logs).toEqual(['daemon: event loop stalled 1005ms: held by cli list 1505ms (tmux capture-pane 1500ms ×60 max 25ms, own code 5ms)\n'])
   })
 
   test('work after an await that lands in a later beat is charged to its owner without a count it does not have', async () => {
@@ -237,7 +248,7 @@ describe('loop watch: what held the loop, by owner and part', () => {
     t.idle(LOOP_BEAT_MS)
     resume(); await p
     t.idle(0)
-    expect(t.logs).toEqual(['daemon: event loop stalled 1000ms: held by cli list 1500ms (tmux capture-pane 1500ms ×60)\n'])
+    expect(t.logs).toEqual(['daemon: event loop stalled 1000ms: held by cli list 1500ms (tmux capture-pane 1500ms ×60 max 25ms)\n'])
   })
 
   test('"explains only" adds up every owner, not only the two it names', () => {
@@ -322,11 +333,26 @@ describe('loop watch: working or waiting', () => {
     expect(t.watch.health().loopLastStall).toMatchObject({ cpuMs: 1_650, pageIns: 0, cause: 'no timed work took 1ms or more, so the cause is unknown' })
   })
 
+  test('with no part at half of the time, the alert names the largest one', () => {
+    const t = withUsage()
+    t.watch.timed('cli list', () => { for (const [name, ms] of [['transcript tail', 1_800], ['claude status files', 2_000], ['transcript path', 1_200]] as const) t.watch.metered(name, () => t.advance(ms, 2)) })
+    t.beat()
+    expect(t.alerts[0]).toContain('`cli list` held it, the longest part in claude status files. The daemon was mostly waiting')
+  })
+
+  test('an owner whose own code took the longest has no part named in the alert', () => {
+    const t = withUsage()
+    t.watch.timed('cli list', () => { t.advance(5_000, 2); t.watch.metered('transcript tail', () => t.advance(50, 2)) })
+    t.beat()
+    expect(t.logs[0]).toContain('(own code 5000ms, transcript tail 50ms)')
+    expect(t.alerts[0]).toContain('`cli list` held it. The daemon was mostly waiting')
+  })
+
   test('the alert tells a person what held the loop, and whether the daemon was working or waiting', () => {
     const t = withUsage()
     t.watch.timed('session-health', () => { for (let i = 0; i < 60; i++) t.watch.metered('tmux capture-pane', () => t.advance(90, 2, 1)) })
     t.beat()
-    expect(t.logs).toEqual(['daemon: event loop stalled 4900ms (cpu 120ms, 60 page-ins): held by session-health 5400ms (tmux capture-pane 5400ms ×60)\n'])
+    expect(t.logs).toEqual(['daemon: event loop stalled 4900ms (cpu 120ms, 60 page-ins): held by session-health 5400ms (tmux capture-pane 5400ms ×60 max 90ms)\n'])
     expect(t.alerts).toEqual(["⚠️ The daemon's event loop stalled for 4.9s. `session-health` held it, most of the time in tmux capture-pane (60 calls). The daemon was mostly waiting: it used 120ms of CPU and read 60 pages back from disk. Every connection waits while it is held, and a stall of 10s or more can drop Slack's live connection. Each stall is in the daemon log; this alert repeats at most once an hour."])
   })
 })

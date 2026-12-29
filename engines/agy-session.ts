@@ -14,6 +14,7 @@ import { readRange } from '../infra/usage.js'
 import type { ChatResponse, StopError } from '../shared/web-api.js'
 import { agy, AGY_HELIUM, AGY_HELIUM_BY_KEY } from '../shared/engines/agy.js'
 import { errorWords } from '../shared/stop-error.js'
+import { metered } from '../shared/loop-watch.js'
 
 export const agyStateDir = () => join(STATE_DIR, 'agy-sessions')
 export const agyStateFile = (sessionId: string): string => join(agyStateDir(), `${sessionId}.json`)
@@ -25,7 +26,7 @@ type Step = { type?: string; status?: string; created_at?: string; content?: str
 export function agyState(sessionId: string): AgyState | null {
   try {
     const file = agyStateFile(sessionId)
-    const said = JSON.parse(readFileSync(file, 'utf8')) as AgyState, saidAt = statSync(file).mtimeMs
+    const { said, saidAt } = metered('agy state file', () => ({ said: JSON.parse(readFileSync(file, 'utf8')) as AgyState, saidAt: statSync(file).mtimeMs }))
     if (said.live === 'idle') return { ...said, endedAt: saidAt }
     const at = interruptedAt(said.transcriptPath, saidAt)
     return at === undefined ? said : { ...said, live: 'idle', endedAt: at, backgroundWork: taskRunning(tailSteps(said.transcriptPath, 4 * TAIL_BYTES)) }
@@ -69,7 +70,7 @@ const TAIL_BYTES = 256 * 1024
 // The widening stops here: turn() runs on the daemon's event loop at every health poll, and a turn whose input is further back than this reads as not over (its silence limit ends it).
 const MAX_TAIL_BYTES = 16 * 1024 * 1024
 
-function tailSteps(path: string, bytes = TAIL_BYTES): Step[] {
+const tailSteps = (path: string, bytes = TAIL_BYTES): Step[] => metered('agy transcript tail', () => {
   let text: string
   try {
     const size = statSync(path).size
@@ -79,7 +80,7 @@ function tailSteps(path: string, bytes = TAIL_BYTES): Step[] {
   const out: Step[] = []
   for (const line of text.split('\n')) { try { out.push(JSON.parse(line)) } catch { continue } }
   return out
-}
+})
 
 /** The steps from the last user input on (or, with no input in the file, all of it). */
 function stepsFromLastAsk(path: string): Step[] {

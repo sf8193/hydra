@@ -9,6 +9,7 @@ import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { claudeConfigDir } from '../shared/constants.js'
 import { pidAlive } from '../infra/bridge-life-file.js'
+import { metered } from '../shared/loop-watch.js'
 import type { LiveState } from './engine-adapter.js'
 
 // Claude's status vocabulary: busy = a turn is running, idle, waiting. shell (idle with a background shell
@@ -30,7 +31,7 @@ export function blockedReason(status: ClaudeLiveStatus | null): string | null {
 type StatusFile = { pid: number; status: ClaudeLiveStatus }
 
 /** Every status file in the folder that names a session, by tmux name, its pid not yet checked. */
-function readFolder(dir: string): Map<string, StatusFile[]> {
+const readFolder = (dir: string): Map<string, StatusFile[]> => metered('claude status files', () => {
   const byTmux = new Map<string, StatusFile[]>()
   let names: string[]
   try { names = readdirSync(dir) } catch { return byTmux }
@@ -48,7 +49,7 @@ function readFolder(dir: string): Map<string, StatusFile[]> {
     byTmux.set(tmux, [...byTmux.get(tmux) ?? [], { pid: d.pid, status }])
   }
   return byTmux
-}
+})
 
 // The folders read once for the pass now running (withOneStatusRead), by folder; undefined outside one.
 let shared: Map<string, Map<string, StatusFile[]>> | undefined
