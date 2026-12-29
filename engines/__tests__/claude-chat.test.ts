@@ -1,9 +1,12 @@
 import { afterAll, describe, expect, it } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { PROGRESS_IGNORED } from '../../shared/tool-args.js'
-import { chatFrom, readChat } from '../claude-chat.js'
+import { readTail } from '../../infra/usage.js'
+import { chatFrom, CLOSING_TAIL_MAX_BYTES, readChat, readClosing } from '../claude-chat.js'
+import { ClaudeEngine } from '../claude-engine.js'
+import { wakeText } from '../../shared/waits.js'
 
 // Invented text in the line shapes of real Claude logs.
 const AT = '2026-01-02T03:04:05.000Z'
@@ -175,5 +178,148 @@ describe('a thread with former chat ids', () => {
     const moved = chatFrom([asked(1, '200'), queued, ...does(3, '100')], new Set(['web-1', '100']))
     // Said before the reply, so only the moved message can have made the turn this chat's.
     expect(moved.said!.map(s => s.doing)).toEqual(['on 100'])
+  })
+})
+
+describe('the closing words, from the end of a log', () => {
+  const KB = 1024
+  const LONG = 'x'.repeat(64 * KB)
+  const chat9 = 'message_id="7" user="acorn" user_id="session"'
+  let k = 0
+  const say = (text: string) => JSON.stringify({ type: 'assistant', uuid: `s${++k}`, timestamp: AT, message: { stop_reason: 'end_turn', content: [{ type: 'text', text }] } })
+  const work = (bytes: number, fill = 'x') => JSON.stringify({ type: 'assistant', timestamp: AT, message: { stop_reason: 'tool_use', content: [{ type: 'text', text: fill.repeat(bytes / Buffer.byteLength(fill)) }] } })
+  const stamped = (line: string) => JSON.stringify({ ...JSON.parse(line), timestamp: AT })
+  const wake = (attrs = chat9) => stamped(idle(attrs, 'news'))
+  const fire = () => JSON.stringify({ type: 'user', uuid: `f${++k}`, timestamp: AT, isMeta: true, wakeupSource: 'loop_wakeup', message: { content: 'check' } })
+  const replied = () => [call(`r${++k}`, 'reply', { text: 'x' }), result(`r${k}`, 'sent (id: 5)')]
+  /** What the end of the log gives, what the whole of it gives, and how much was read. */
+  const both = (lines: string[], cut = '') => {
+    const path = join(dir, `end-${++k}.jsonl`), reads: number[] = []
+    writeFileSync(path, `${lines.join('\n')}\n${cut}`)
+    const end = readClosing(path, '9', true, (p, bytes) => { reads.push(bytes / KB); return readTail(p, bytes) })
+    return { end, whole: chatFrom(lines, '9').closing ?? null, reads }
+  }
+  const same = (lines: string[], cut?: string) => { const r = both(lines, cut); expect(r.end).toEqual(r.whole); return r }
+
+  // Guards: words said after a reply posted again, because the read began after the reply, at a message that came mid-turn.
+  it('knows the turn had replied when a message reached it later', () => {
+    const { end, reads } = same([say('old'), wake(), ...replied(), work(80 * KB), stamped(midTurn(chat9, 'more')), work(10 * KB), say('after')])
+    expect(end).toMatchObject({ text: 'after', posted: true })
+    expect(reads).toEqual([64, 128])
+  })
+
+  it('reads one short end of a long log, and doubles it for a turn longer than that', () => {
+    const before = [wake(), work(900 * KB), say('old')]
+    expect(same([...before, wake(), work(10 * KB), say('new')])).toMatchObject({ end: { text: 'new' }, reads: [64] })
+    expect(same([...before, wake(), work(200 * KB), say('new')])).toMatchObject({ end: { text: 'new' }, reads: [64, 128, 256] })
+  })
+
+  // Guards: a guess about a turn whose start was never read.
+  it('gives nothing when more than the cap was logged since a message started a turn, in one turn or in many, and reads no more than the cap', () => {
+    const task = () => JSON.stringify({ type: 'user', uuid: `t${++k}`, timestamp: AT, origin: { kind: 'task-notification' }, message: { content: 'done' } })
+    const quarter = CLOSING_TAIL_MAX_BYTES / 4
+    for (const since of [[work(CLOSING_TAIL_MAX_BYTES)], Array.from({ length: 4 }, () => [work(quarter), say('so far'), task()]).flat()]) {
+      const { end, whole, reads } = both([say('old'), wake(), ...since, say('new')])
+      expect(whole).toMatchObject({ text: 'new' })
+      expect(end).toBeNull()
+      expect(Math.max(...reads) * KB).toBe(CLOSING_TAIL_MAX_BYTES)
+    }
+  })
+
+  // Guards: a new thing that chatFrom remembers from turn to turn, which `known` in it does not know of: the end of a log then gives other words than the whole.
+  it('gives what the whole log gives, wherever a generated log is cut', () => {
+    let seed = 1469
+    const rand = (n: number) => { seed = (seed * 1664525 + 1013904223) >>> 0; return Math.floor(seed / 2 ** 32 * n) }
+    const pick = <T>(of: readonly T[]): T => of[rand(of.length)]!
+    const line = (o: object) => JSON.stringify({ uuid: `g${++k}`, timestamp: new Date(Date.UTC(2026, 0, 1) + ++k * 1000).toISOString(), ...o })
+    const system = 'user="system" user_id="system"'
+    const to = (chat: string, attrs: string, body = 'news') => tag(attrs, body).replace('chat_id="9"', `chat_id="${chat}"`)
+    const deliveries = [() => to('9', operator), () => to('9', chat9), () => to('8', chat9), () => to('9', system), () => to('8', system), () => to('9', `${operator} reaction="x"`),
+      () => to('9', 'source="wait"', wakeText([{ id: 'w-1', at: 0, why: 'x', setAt: 0, setBy: 'elm' }], 0)), () => tag(system, 'names no chat').replace(' chat_id="9"', '')]
+    const user = (content: string, over: object = {}) => line({ type: 'user', message: { content }, ...over })
+    const queued = (attachment: object) => line({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'x', ...attachment } })
+    const says = (text: string, over: object = {}) => line({ type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text }] }, ...over })
+    const starts = [...deliveries.map(d => () => user(d(), { isMeta: true, origin })), () => user('typed'), () => user('<command-name>/compact</command-name>'),
+      () => user('check', { isMeta: true, wakeupSource: 'loop_wakeup' }), () => user('go on', { isMeta: true }), () => user('done', { origin: { kind: 'task-notification' } }), () => user('summary', { isCompactSummary: true })]
+    const arrivals = [...deliveries.map(d => () => queued({ origin, prompt: d() })), () => queued({ origin: { kind: 'human' } }), () => queued({ commandMode: 'task-notification' }), () => queued({ commandMode: 'task-notification', isMeta: true })]
+    /** A call and its result, which Claude's API wants before the next turn; a message can arrive between them. */
+    const called = () => {
+      const id = `c${++k}`, tool = pick(['reply', 'reply', 'decision', 'advance', 'set_progress', 'Bash'])
+      return [line({ type: 'assistant', message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id, name: tool === 'Bash' ? tool : `mcp__plugin_discord_discord__${tool}`, input: { chat_id: pick(['9', '9', '8']), text: 'x' } }] } }),
+        ...(rand(6) ? [] : [pick(arrivals)()]), line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'sent (id: 5)', ...(!rand(6) && { is_error: true }) }] } })]
+    }
+    const during = [called, called, () => [pick(arrivals)()], () => [says('let me look', { message: { stop_reason: 'tool_use', content: [{ type: 'text', text: 'let me look' }] } })]]
+    const ends = [() => [says(`words ${k}`)], () => [says(`words ${k}`)], () => [says(`words ${k}`)], () => [says('')], () => [says('API Error', { isApiErrorMessage: true })], () => [user('[Request interrupted by user]')], () => []]
+    let settled = 0
+    for (let log = 0; log < 1200; log++) {
+      const lines = Array.from({ length: 2 + rand(6) }, () => [...(rand(12) ? [pick(starts)()] : []), ...Array.from({ length: rand(4) }, () => pick(during)()).flat(), ...pick(ends)()]).flat()
+      const whole = chatFrom(lines, '9').closing ?? null
+      for (let cut = 1; cut < lines.length; cut++) {
+        // The first read, made to begin inside a long line, holds the lines after the cut. Asked for more, this end did not settle it.
+        let more = false
+        const end = readClosing('', '9', true, (_, bytes) => { if (bytes > 64 * KB) { more = true; return null } return `${LONG}\n${lines.slice(cut).join('\n')}\n` })
+        if (more) continue
+        settled++
+        if (JSON.stringify(end) !== JSON.stringify(whole)) expect({ log, cut, end }).toEqual({ log, cut, end: whole })
+      }
+    }
+    expect(settled).toBeGreaterThan(5000)
+  })
+
+  it('drops the line, or the character, a read begins inside, and a last line still being written', () => {
+    for (let pad = 0; pad < 4; pad++) expect(same([say('old'), work(70 * KB, '☕'), wake(), say('é ☕' + 'x'.repeat(pad))]).end?.text).toStartWith('é ☕')
+    expect(same([say('old'), work(70 * KB), wake(), say('done')], say('half').slice(0, -9)).end?.text).toBe('done')
+    // Whole but for its newline: the whole read leaves it for the next one too.
+    expect(same([say('old'), work(70 * KB), wake(), say('done')], say('no newline yet')).end?.text).toBe('done')
+  })
+
+  // Guards: a timer's check, or a turn that said nothing, hiding the words before it that the whole log still has.
+  it('reads back past turns that keep the words before them', () => {
+    expect(same([say('old'), wake(), say('built'), work(70 * KB), fire(), say('checked')]).end?.text).toBe('built')
+    expect(same([say('old'), wake(), say('built'), work(70 * KB), wake('user="system" user_id="system"'), say('')]).end?.text).toBe('built')
+    const wait = stamped(JSON.stringify({ type: 'user', uuid: 'w', isMeta: true, origin, message: { content: tag('source="wait"', wakeText([{ id: 'w-1', at: 0, why: 'x', setAt: 0, setBy: 'elm' }], 0)) } }))
+    expect(same([say('old'), wake(), say('built'), work(70 * KB), fire(), say('checked'), wait, say('checked again')]).end?.text).toBe('built')
+  })
+
+  it('does not read back for words that a message or a reply since has made old', () => {
+    expect(same([work(900 * KB), say('old'), wake(), ...replied(), say('')])).toMatchObject({ end: null, reads: [64] })
+  })
+
+  // Guards: a line that looks like a start while the turn before it, whose beginning was not read, still counts.
+  it('is not misled by a prompt that comes before the turn under way has ended', () => {
+    const replying = [say('a'), wake(), ...replied(), work(70 * KB)]
+    expect(same([...replying, wake(), say('new')]).end?.posted).toBe(true)
+    expect(same([...replying, stamped(midTurn(chat9, 'more')), fire(), say('checked')]).end).toMatchObject({ posted: true, timer: true })
+    const bash = JSON.stringify({ type: 'assistant', timestamp: AT, message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'b', name: 'Bash', input: { command: 'ls' } }] } })
+    expect(same([wake(), say('built'), fire(), work(70 * KB), say('checked'), bash, wake('user="system" user_id="system"'), say('still the timer')]).end?.text).toBe('built')
+  })
+
+  // Guards: a notice nobody wrote going on with the turn before it, or needing a read back to the last message.
+  it('takes a turn that hydra\'s own notice started from there, unless one was still under way', () => {
+    const notice = wake('user="system" user_id="system"')
+    expect(same([wake(), ...replied(), say('old'), work(70 * KB), say('older'), notice, say('new')])).toMatchObject({ end: { text: 'new' }, reads: [64] })
+    expect(same([say('a'), wake(), ...replied(), work(70 * KB), notice, say('still that turn')]).end?.posted).toBe(true)
+  })
+
+  it('starts after a turn that failed or was stopped, and not at a line that only goes on with one', () => {
+    const failed = JSON.stringify({ ...JSON.parse(say('API Error')), isApiErrorMessage: true })
+    const stopped = JSON.stringify({ type: 'user', uuid: 'c', timestamp: AT, message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } })
+    for (const cut of [failed, stopped]) expect(same([wake(), ...replied(), work(70 * KB), cut, wake(), say('new')])).toMatchObject({ end: { text: 'new' }, reads: [64] })
+    expect(same([say('a'), wake(), ...replied(), work(70 * KB), failed]).end).toMatchObject({ interrupted: true, posted: true })
+    const nudge = JSON.stringify({ type: 'user', uuid: 'n', timestamp: AT, isMeta: true, message: { content: 'go on' } })
+    same([say('a'), wake(), say('b'), work(70 * KB), say('c'), nudge, say('d')])
+  })
+
+  it('is what the engine reads, while the page still reads the whole log', () => {
+    const was = process.env.CLAUDE_CONFIG_DIR
+    process.env.CLAUDE_CONFIG_DIR = dir
+    try {
+      mkdirSync(join(dir, 'projects', 'p'), { recursive: true })
+      writeFileSync(join(dir, 'projects', 'p', 'long.jsonl'), `${[wake(), work(CLOSING_TAIL_MAX_BYTES), say('new')].join('\n')}\n`)
+      const engine = new ClaudeEngine(undefined as never), record = { sessionId: 's', tmuxName: 't', claudeSessionId: 'long' }
+      expect(engine.closingTurn(record, '9')).toBeNull()
+      expect(engine.chat(record, '9')?.closing?.text).toBe('new')
+      expect(engine.closingTurn({ ...record, claudeSessionId: 'gone' }, '9')).toBeNull()
+    } finally { if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = was }
   })
 })

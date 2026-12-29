@@ -25,7 +25,7 @@ import { claudeSignIn, describeSignIn, fallbackToken, noteLoginLapsed, signInSte
 import { projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
 import { answeredSince, claudeTurnOutcome, readLoginFailedTurn, readPendingWakeup, type LoginFailedTurn } from './claude-transcript.js'
 import { readClaudeStatus } from './claude-status.js'
-import { readChat } from './claude-chat.js'
+import { readChat, readClosing } from './claude-chat.js'
 import { defaultTurnSources } from './codex-observation.js'
 import { CLAUDE_CONFIG, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
 import { capturedSpawnVars, stateEnvUnsets, withRaisedFdLimit } from '../shared/spawn-env.js'
@@ -649,7 +649,8 @@ export class ClaudeEngine implements EngineAdapter {
   }
 
   closingTurn(record: LogRecord, chatId: string) {
-    return this.chat(record, chatId)?.closing ?? null
+    const path = transcriptPathFor(record.claudeSessionId)
+    return path ? readClosing(path, chatId, !record.main, readTail) : null
   }
 
   loginFailedTurn(info: ClaudeSubject): LoginFailedTurn | null {
