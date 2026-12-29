@@ -300,9 +300,9 @@ function useDraftValue<T>(reader: ReaderHandle, thread: string | undefined, pick
   return value
 }
 
-/** Subscribes to one thread's draft so local keystrokes never re-render App; the third value reads the live draft before commit. */
-export const useDraft = (reader: ReaderHandle, thread: string): readonly [string, (text: string) => void, () => string] =>
-  [useDraftValue(reader, thread, t => t), text => reader.setDraft(thread, text), () => reader.draft(thread)]
+/** Subscribes to one thread's draft so local keystrokes never re-render App; the setter accepts an updater over the live draft. */
+export const useDraft = (reader: ReaderHandle, thread: string): readonly [string, (next: string | ((prev: string) => string)) => void, () => string] =>
+  [useDraftValue(reader, thread, t => t), next => reader.setDraft(thread, typeof next === 'function' ? next(reader.draft(thread)) : next), () => reader.draft(thread)]
 
 /** True while a thread has non-empty draft text; notifies only on empty ↔ non-empty flips. */
 export const useHasDraft = (reader: ReaderHandle, thread: string | undefined): boolean =>

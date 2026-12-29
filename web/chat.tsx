@@ -148,7 +148,7 @@ function Composer({ reader, thread, name, names, box, attached, onSend }: {
           if (e.key === 'Backspace' && !e.currentTarget.value) e.preventDefault()
           else if (e.key === 'Enter' && !e.shiftKey && !touch()) { e.preventDefault(); submit() }
         }} />
-      <Mic onText={text => setDraft(appendWords(getDraft(), text))} hints={names} />
+      <Mic onText={text => setDraft(prev => appendWords(prev, text))} hints={[name, ...names]} />
       <Go arrow label="Send" ready={!!draft.trim() || held.length > 0} busy={unready} run={submit} />
     </div>
     <OtherDraft reader={reader} thread={thread} />

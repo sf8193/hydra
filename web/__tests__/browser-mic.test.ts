@@ -6,7 +6,10 @@ import { startFake } from '../../scripts/web-fake.js'
 const chrome = findChrome()
 
 const MOCK_RECORDER = `(() => {
-  window.__mic = { tracksStopped: 0, starts: 0, stops: 0, mime: 'audio/mp4', timeslices: [], rec: null, aborts: 0 }
+  const realNow = Date.now.bind(Date)
+  let offset = 0
+  Date.now = () => realNow() + offset
+  window.__mic = { tracksStopped: 0, starts: 0, stops: 0, timeslices: [], rec: null, aborts: 0 }
   const realFetch = window.fetch.bind(window)
   window.fetch = (input, init) => {
     const url = typeof input === 'string' ? input : input.url
@@ -15,13 +18,8 @@ const MOCK_RECORDER = `(() => {
     }
     return realFetch(input, init)
   }
-  const makeStream = () => ({
-    getTracks: () => [{ onended: null, stop() { window.__mic.tracksStopped++ } }],
-  })
-  Object.defineProperty(navigator, 'mediaDevices', {
-    configurable: true,
-    value: { getUserMedia: async () => makeStream() },
-  })
+  const makeStream = () => ({ getTracks: () => [{ onended: null, stop() { window.__mic.tracksStopped++ } }] })
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => makeStream() } })
   class FakeRecorder {
     static isTypeSupported(t) { return t === 'audio/mp4' }
     constructor(stream, opts) {
@@ -42,6 +40,7 @@ const MOCK_RECORDER = `(() => {
       if (this.state === 'inactive') return
       window.__mic.stops++
       this.state = 'inactive'
+      offset += 1000
       queueMicrotask(() => {
         this.ondataavailable?.({ data: new Blob([new Uint8Array(64)], { type: this.mimeType }) })
         this.onstop?.()
@@ -114,22 +113,27 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
     expect(thrown).toEqual([])
   })
 
-  // Guards: Work without [voice] losing dictation instead of falling back to Home with behind=1 and Work hints.
-  test('Work falls back to Home when only Home has voice configured', async () => {
+  // Guards: Work without [voice] losing dictation, falling back before its board loads, or misordering hints.
+  test('Work falls back to Home only after reporting no voice, with behind=1 and active name first', async () => {
     await fetch(`${home.url}/_fake/voice?text=from+home&delay=0`, { method: 'POST' })
+    work.sleep()
     await load('#/at/Work/s/web-otter')
+    await page.frames(4)
+    expect(await js(`!!document.querySelector('.send .mic')`)).toBe(false)
+    work.wake()
     await until(`!!document.querySelector('.send .mic')`)
     await js(`document.querySelector('.send .mic').click()`)
     await until(`!!document.querySelector('.mic[data-s=rec]')`)
     expect(await js(`window.__mic.timeslices`)).toEqual([0])
-    await Bun.sleep(300)
     await js(`document.querySelector('[aria-label="Stop recording"]').click()`)
     await until(`document.querySelector('.send textarea').value === 'from home'`)
     expect(work.transcriptions.length).toBe(0)
     expect(home.transcriptions.length).toBe(1)
     expect(home.transcriptions[0]!.behind).toBe(true)
     expect(home.transcriptions[0]!.type).toBe('audio/mp4')
-    expect(home.transcriptions[0]!.hints).toContain('otter')
+    const hints = (home.transcriptions[0]!.hints ?? '').split(',')
+    expect(hints[0]).toBe('otter')
+    expect(new Set(hints.map(h => h.toLowerCase())).size).toBe(hints.length)
     expect(thrown).toEqual([])
   })
 
@@ -140,7 +144,6 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
     await until(`!!document.querySelector('.send .mic')`)
     await js(`document.querySelector('.send .mic').click()`)
     await until(`!!document.querySelector('.mic[data-s=rec]')`)
-    await Bun.sleep(300)
     await js(`document.querySelector('[aria-label="Stop recording"]').click()`)
     await until(`!!document.querySelector('.mic[data-s=busy]')`)
 
@@ -165,10 +168,25 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
 
     await js(`document.querySelector('.send .mic').click()`)
     await until(`!!document.querySelector('.mic[data-s=rec]')`)
+    await page.frames(2)
     await page.cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
     await page.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
     await until(`!document.querySelector('.mic[data-s=rec]')`)
     expect(await js(`window.__mic.tracksStopped`)).toBe(2)
+    expect(home.transcriptions.length).toBe(0)
+    expect(thrown).toEqual([])
+  })
+
+  // Guards: disabling voice mid-recording hiding the button without unmounting or stopping the stream.
+  test('disabling voice mid-recording unmounts Mic and stops tracks', async () => {
+    await fetch(`${home.url}/_fake/voice?text=late&delay=0`, { method: 'POST' })
+    await load('#/s/web-otter')
+    await until(`!!document.querySelector('.send .mic')`)
+    await js(`document.querySelector('.send .mic').click()`)
+    await until(`!!document.querySelector('.mic[data-s=rec]')`)
+    await fetch(`${home.url}/_fake/voice?off`, { method: 'POST' })
+    await until(`!document.querySelector('.send .mic')`)
+    expect(await js(`window.__mic.tracksStopped`)).toBe(1)
     expect(home.transcriptions.length).toBe(0)
     expect(thrown).toEqual([])
   })
@@ -180,7 +198,6 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
     await until(`!!document.querySelector('.send .mic')`)
     await js(`document.querySelector('.send .mic').click()`)
     await until(`!!document.querySelector('.mic[data-s=rec]')`)
-    await Bun.sleep(300)
     await js(`document.querySelector('[aria-label="Stop recording"]').click()`)
     await until(`!!document.querySelector('.mic[data-s=busy]')`)
     await js(`location.hash = '#/home'`)
@@ -198,7 +215,6 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
     await until(`!!document.querySelector('.send .mic')`)
     await js(`document.querySelector('.send .mic').click()`)
     await until(`!!document.querySelector('.mic[data-s=rec]')`)
-    await Bun.sleep(300)
     await js(`document.querySelector('[aria-label="Stop recording"]').click()`)
     await until(`document.querySelector('.mic-err')?.textContent === 'whisper timed out'`)
     expect(await js(`document.querySelector('.send .mic').getAttribute('data-s')`)).toBeNull()

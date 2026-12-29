@@ -104,6 +104,7 @@ export type UploadResponse = { id: string }
  *  bodies above 25 MB hit Bun's bare empty 413 with no JSON or CORS headers).
  *  Hint order: query `hints`, then `[voice].hints`, then this hydra's active session names.
  *  Errors: 400 bad MIME/empty, 403 CSRF, 409 gateway off, 411 missing content-length, 413 too large, 502 upstream, 503 unconfigured. */
+export const MAX_VOICE_HINTS = 50, MAX_VOICE_HINT_CHARS = 60
 export type TranscribeResponse = { text: string }
 /**
  * POST /api/chats/:thread/messages. `key` is the page's own: the same key again to that chat sends nothing and returns the first id.

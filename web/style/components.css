@@ -64,13 +64,14 @@ a{color:var(--link)}a:hover{color:var(--text)}
 .app .mic{display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:44px;height:44px;border:1px solid var(--border-control);border-radius:var(--radius);background:var(--surface-raised);color:var(--text-muted)}
 .app button.mic:hover{border-color:var(--text);color:var(--text)}
 .app .mic[aria-disabled=true]{opacity:.55;cursor:default}
-.app .mic[data-s=rec]{gap:6px;padding:0 6px 0 12px;border-color:var(--status-stuck);border-radius:calc(var(--radius)*2);color:var(--text)}
+.app .mic[data-s=rec]{gap:8px;padding:0 4px 0 12px;border-color:var(--status-stuck);border-radius:calc(var(--radius)*2);color:var(--text)}
 .mic-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--status-stuck)}
 .mic-time{font-size:calc(var(--text-size)*.867);font-weight:var(--weight-strong);font-variant-numeric:tabular-nums;min-width:2.1em;text-align:center}
-.app .mic-act{position:relative;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;color:var(--text-muted)}
+.app .mic-act{position:relative;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;color:var(--text-muted)}
+.app .mic-act+.mic-act{margin-left:4px}
 .app .mic-act:first-of-type{color:var(--status-stuck)}
 .app .mic-act:hover{background:var(--surface-sunken);color:var(--text)}
-.mic-act::after{content:'';position:absolute;inset:-8px -4px}
+.mic-act::after{content:'';position:absolute;inset:-6px}
 .mic-spin{animation:spin .9s linear infinite}
 @media(prefers-reduced-motion:no-preference){.mic-dot{animation:mic-pulse 1.2s ease-in-out infinite}.app .mic{transition:background-color .15s ease-out,border-color .15s ease-out,color .15s ease-out}}
 @media(prefers-reduced-motion:reduce){.mic-spin{animation:fade 1.2s ease-in-out infinite alternate}}
