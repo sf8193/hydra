@@ -62,12 +62,14 @@ function Page() {
     voices[h.name] ? { hydra: h, behind: false }
     : voices[h.name] === false && voices[HOME.name] ? { hydra: HOME, behind: true }
     : undefined
-  const voicesAttr = Object.keys(voices).length ? JSON.stringify(voices) : undefined
+  useEffect(() => {
+    if (Object.keys(voices).length) document.documentElement.dataset.voices = JSON.stringify(voices)
+    else delete document.documentElement.dataset.voices
+  }, [voices])
   return <>{hydras.map(h => <HydraProvider key={h.name} value={h}><VoiceProvider value={voiceOf(h)}><Alone name={h.name} shown={h === current} choice={choice}
     // What it could not draw was kept first, and would break it again once hydra is fixed.
     broke={() => { forget(h); setFacts(all => ({ ...all, [h.name]: { asks: 0, lost: false, known: true } })); setVoices(all => { const { [h.name]: _, ...rest } = all; return rest }) }}>
     <App hydra={h} shown={h === current} route={routeOf(h === current ? path : '')} show={show} panelChoice={panel} slimmed={slim} choice={choice} alerts={alerts} elsewhere={elsewhere(h)}
-      voicesAttr={voicesAttr}
       report={f => setFacts(all => ({ ...all, [h.name]: f }))}
       reportVoice={v => setVoices(all => all[h.name] === v ? all : { ...all, [h.name]: v })} />
   </Alone></VoiceProvider></HydraProvider>)}</>
@@ -80,7 +82,7 @@ function Alone({ name, shown, broke, choice, children }: { name: string; shown: 
   return shown ? <div><p class="lost" role="alert">{name} can't be shown here. <button class="btn" onClick={() => location.reload()}>Try again</button></p>{choice}</div> : null
 }
 
-function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim], choice, alerts, elsewhere, voicesAttr, report, reportVoice }: {
+function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim], choice, alerts, elsewhere, report, reportVoice }: {
   hydra: Hydra
   /** It is the one on screen. */
   shown: boolean
@@ -93,7 +95,6 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   alerts: ReturnType<typeof useAlerts>
   /** How many sessions need the operator on the other hydras. */
   elsewhere: number
-  voicesAttr?: string
   report: (facts: Facts) => void
   reportVoice: (voice: boolean) => void
 }) {
@@ -240,7 +241,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
     { name: 'Restart hydra', go: () => { setRestartAsked(true); openTab('settings') } },
     { name: 'New session', go: newTask },
   ]
-  return <div class={[thread || inTurn ? 'app insession' : 'app', drawer.open ? 'sessions-open' : ''].join(' ').trim()} data-voices={voicesAttr} onTouchStart={drawer.onTouchStart}>
+  return <div class={[thread || inTurn ? 'app insession' : 'app', drawer.open ? 'sessions-open' : ''].join(' ').trim()} onTouchStart={drawer.onTouchStart}>
     {/* Picking the hydra already shown changes no screen, which is what shuts the panel. Opening the list of them picks none. */}
     <Sidebar hydras={<div onClick={e => { if ((e.target as Element).closest('[aria-pressed]')) drawer.hide() }}>{choice}</div>} starred={starred} rest={rest} every={groups?.length ? board!.starredSplit(stars, new Set())[1] : []} groups={groups} shut={foldedGroups} toggleGroup={toggleGroup} star={rowStar} folded={folded} fold={fold} slim={slim && !panel.covers} toggle={() => setSlim(!slim)} current={thread === undefined ? undefined : thread === main ? 'main' : board?.rowOf(thread)?.s.sessionId}
       main={!!main} openMain={() => openThread(main!)} open={openRow} ahead={ahead} aheadMain={() => live.prefetch(main!)}

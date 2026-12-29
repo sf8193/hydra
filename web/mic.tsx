@@ -147,17 +147,16 @@ function MicButton({ voice, onText, disabled, hints }: MicProps & { voice: Voice
     }, denied)
   }
 
-  const voiceTarget = voice.behind ? 'home' : 'self'
   return <>
     {error && <span class="mic-err" role="alert" onMouseDown={keepFocus} onClick={() => { clearTimeout(errTimer.current); setError(undefined) }}>{error}</span>}
     {state === 'recording'
-      ? <span class="mic" data-s="rec" data-voice={voiceTarget} role="group" aria-label="Recording">
+      ? <span class="mic" data-s="rec" data-voice={voice.hydra.name} role="group" aria-label="Recording">
         <i class="mic-dot" aria-hidden="true" />
         <span class="mic-time">{formatTime(elapsed)}</span>
         <button type="button" class="mic-act" aria-label="Stop recording" onMouseDown={keepFocus} onClick={() => stop(false)}><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5" fill="currentColor" /></svg></button>
         <button type="button" class="mic-act" aria-label="Cancel recording" onMouseDown={keepFocus} onClick={() => stop(true)}><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg></button>
       </span>
-      : <button type="button" class="mic" data-s={state === 'transcribing' ? 'busy' : undefined} data-voice={voiceTarget} aria-label={state === 'transcribing' ? 'Transcribing…' : 'Dictate'} aria-disabled={disabled || state === 'transcribing' || undefined} onMouseDown={keepFocus} onClick={start}>
+      : <button type="button" class="mic" data-s={state === 'transcribing' ? 'busy' : undefined} data-voice={voice.hydra.name} aria-label={state === 'transcribing' ? 'Transcribing…' : 'Dictate'} aria-disabled={disabled || state === 'transcribing' || undefined} onMouseDown={keepFocus} onClick={start}>
         {state === 'transcribing' ? <svg class="mic-spin" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2a6 6 0 1 1-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg> : MIC_ICON}
       </button>}
   </>

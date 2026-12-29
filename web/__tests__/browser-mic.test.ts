@@ -77,8 +77,10 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
     thrown.length = 0
     home.transcriptions.length = 0
     work.transcriptions.length = 0
-    await fetch(`${home.url}/_fake/voice?off`, { method: 'POST' })
-    await fetch(`${work.url}/_fake/voice?off`, { method: 'POST' })
+    await fetch(`${home.url}/_fake/release-transcribe`, { method: 'POST' })
+    await fetch(`${work.url}/_fake/release-transcribe`, { method: 'POST' })
+    await fetch(`${home.url}/_fake/voice?off&delay=0`, { method: 'POST' })
+    await fetch(`${work.url}/_fake/voice?off&delay=0`, { method: 'POST' })
   })
 
   afterEach(() => { expect(thrown).toEqual([]) })
@@ -90,7 +92,7 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
   }
   const esOpen = (origin: string) => until(`window.__mic.esOpen[${JSON.stringify(origin)}] === true`)
   const voiceReported = (name: string, on: boolean) =>
-    until(`JSON.parse(document.querySelector('.app')?.getAttribute('data-voices') || '{}')[${JSON.stringify(name)}] === ${on}`)
+    until(`JSON.parse(document.documentElement.dataset.voices || '{}')[${JSON.stringify(name)}] === ${on}`)
   const startRec = async (sel = '.send .mic') => {
     await until(`!!document.querySelector(${JSON.stringify(sel)})`)
     await js(`document.querySelector(${JSON.stringify(sel)}).click()`)
@@ -197,14 +199,19 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
 
   // Guards: switching chats mid-transcription leaving an in-flight request or mic stream open.
   test('unmounting / switching chats aborts in-flight transcription and stops tracks', async () => {
-    await fetch(`${home.url}/_fake/voice?text=late&delay=1500`, { method: 'POST' })
-    await load('#/s/web-otter')
-    await startRec()
-    await js(`document.querySelector('[aria-label="Stop recording"]').click()`)
-    await until(`!!document.querySelector('.mic[data-s=busy]')`)
-    await js(`location.hash = '#/home'`)
-    await until(`!!document.querySelector('.home .go .mic')`)
-    await until(`window.__mic.aborts === 1 && window.__mic.tracksStopped === 1`)
+    await fetch(`${home.url}/_fake/voice?text=late&delay=0`, { method: 'POST' })
+    await fetch(`${home.url}/_fake/hold-transcribe`, { method: 'POST' })
+    try {
+      await load('#/s/web-otter')
+      await startRec()
+      await js(`document.querySelector('[aria-label="Stop recording"]').click()`)
+      await until(`!!document.querySelector('.mic[data-s=busy]')`)
+      await js(`location.hash = '#/home'`)
+      await until(`!!document.querySelector('.home .go .mic')`)
+      await until(`window.__mic.aborts === 1 && window.__mic.tracksStopped === 1`)
+    } finally {
+      await fetch(`${home.url}/_fake/release-transcribe`, { method: 'POST' })
+    }
   }, 20_000)
 
   // Guards: server errors trapping Mic in busy state or hiding the error message (including JSON 413).
@@ -252,13 +259,13 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
     await fetch(`${work.url}/_fake/voice?text=from+work&delay=0`, { method: 'POST' })
     await fetch(`${home.url}/_fake/voice?text=from+home&delay=0`, { method: 'POST' })
     await load('#/at/Work/s/web-otter')
-    await until(`document.querySelector('.send .mic')?.getAttribute('data-voice') === 'self'`)
+    await until(`document.querySelector('.send .mic')?.getAttribute('data-voice') === 'Work'`)
     await voiceReported(HOME_NAME, true)
     await esOpen(work.url)
     await startRec()
     const draft = await js(`document.querySelector('.send textarea').value`) as string
     await fetch(`${work.url}/_fake/voice?off`, { method: 'POST' })
-    await until(`document.querySelector('.send .mic')?.getAttribute('data-voice') === 'home'`)
+    await until(`document.querySelector('.send .mic')?.getAttribute('data-voice') === ${JSON.stringify(HOME_NAME)}`)
     await js(`document.querySelector('[aria-label="Stop recording"]').click()`)
     await until(`document.querySelector('.send textarea').value === ${JSON.stringify(`${draft} from home`.trim())}`)
     expect(work.transcriptions.length).toBe(0)

@@ -288,7 +288,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         emit({ type: 'board' })
         return Response.json({})
       }
-      if (route === 'POST /_fake/hold-transcribe') { transcribeGate = Promise.withResolvers(); return Response.json({}) }
+      if (route === 'POST /_fake/hold-transcribe') { transcribeGate ??= Promise.withResolvers(); return Response.json({}) }
       if (route === 'POST /_fake/release-transcribe') { transcribeGate?.resolve(); transcribeGate = undefined; return Response.json({}) }
       if (route === 'POST /api/transcribe') {
         const bytes = (await req.arrayBuffer()).byteLength
