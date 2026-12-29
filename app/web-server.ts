@@ -12,13 +12,13 @@ import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardResponse, ChatResponse, EndedResponse, PageEvent, SentFrom, TranscribeResponse } from '../shared/web-api.js'
 import { CHAT_KEPT_DAYS, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
-import { MAX_VOICE_HINT_CHARS, MAX_VOICE_HINTS } from '../config/load-voice.js'
-import { transcribeAudio, transcribeMaxBytes, voiceConfigured } from '../infra/transcription.js'
+import { MAX_VOICE_HINT_CHARS, MAX_VOICE_HINTS } from '../config/types.js'
+import { transcribeAudio, transcribeMaxBytes, transcribeTooLargeError, voiceConfigured } from '../infra/transcription.js'
 import { areWaiting, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
 import { throughDoor, type RemoteDoor, type Visitor } from './web-door.js'
 import { nowMs } from '../shared/clock.js'
 import { citedReader, fromThisComputer } from './web-cited.js'
-import { fileResponse, isTranscribe, postRequest, previewResponse, uploadTo, isFileIds } from './web-files.js'
+import { fileResponse, isBinaryWrite, isTranscribe, postRequest, previewResponse, uploadTo, isFileIds } from './web-files.js'
 import { homeBoardFor } from './dashboard.js'
 import { homeStatusAction } from '../infra/home-status.js'
 import { DEFAULT_LAYOUT } from '../shared/home-layout.js'
@@ -166,16 +166,16 @@ const refuse = (status: number, error: string): Response => Response.json({ erro
 async function transcribeRoute(req: Request, params: URLSearchParams, deps: Pick<typeof liveDeps, 'running' | 'transcribe'>): Promise<Response> {
   const rawType = (params.get('type') ?? '').trim().toLowerCase()
   if (!AUDIO_MIME_RE.test(rawType)) return refuse(400, 'invalid or missing audio MIME type')
+  const rawLen = req.headers.get('content-length')?.trim() ?? ''
+  if (!/^\d+$/.test(rawLen)) return refuse(411, 'content-length is required')
   const max = transcribeMaxBytes()
-  const contentLength = Number(req.headers.get('content-length') ?? NaN)
-  if (Number.isFinite(contentLength) && contentLength > max) return refuse(413, `audio exceeds ${(max / 1024 / 1024).toFixed(1)}MB limit`)
+  if (Number(rawLen) > max) return refuse(413, transcribeTooLargeError(max))
   const mime = rawType.split(';')[0]!.trim()
   const bytes = new Uint8Array(await req.arrayBuffer())
   if (bytes.byteLength === 0) return refuse(400, 'audio is empty')
-  const extra = (params.get('hints') ?? '').split(',').map(h => h.trim()).filter(h => h && [...h].length <= MAX_VOICE_HINT_CHARS).slice(0, MAX_VOICE_HINTS)
-  // Caller hints precede local sessions so a busy Home hydra doesn't evict a remote Work hydra's terms.
-  const hints = [...extra, ...deps.running().map(c => c.name)]
-  const res = await deps.transcribe(bytes, 'voice', mime, { hints })
+  const prefixHints = (params.get('hints') ?? '').split(',').map(h => h.trim()).filter(h => h && [...h].length <= MAX_VOICE_HINT_CHARS).slice(0, MAX_VOICE_HINTS)
+  // Pass caller hints separately so they precede both Home's [voice].hints and its active session names.
+  const res = await deps.transcribe(bytes, 'voice', mime, { ...(prefixHints.length && { prefixHints }), hints: deps.running().map(c => c.name) })
   if (res.ok) return Response.json({ text: res.text } satisfies TranscribeResponse)
   switch (res.kind) {
     case 'unconfigured': return refuse(503, res.error)
@@ -279,7 +279,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     if (device !== undefined && url && !route.includes(' /api/brief')) pages.noteAsked(device, req.method, url)
     if (route === 'GET /api/here') return Response.json({})
     // Only a file or audio clip may be larger; a body that does not say its size is not read.
-    if (req.method !== 'GET' && !uploadTo(req) && !isTranscribe(req) && !(Number(req.headers.get('content-length') ?? NaN) <= MAX_BODY_BYTES)) return refuse(413, 'it is too long')
+    if (req.method !== 'GET' && !isBinaryWrite(req) && !(Number(req.headers.get('content-length') ?? NaN) <= MAX_BODY_BYTES)) return refuse(413, 'it is too long')
     if (req.method === 'POST' && !OPEN_WHILE_OFF.has(route) && !deps.takes(page.operator())) return refuse(409, UNHEARD)
     // The door let this host in, so it is one of hydra's own names.
     if (route === 'GET /') return new Response(html(), { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': framePolicy(`${device === undefined ? 'http' : 'https'}://${req.headers.get('host')}`, device === undefined ? {} : remote?.hydras) } })

@@ -26,6 +26,9 @@ export const uploadTo = (req: Request): string | undefined => req.method === 'PO
 /** Whether a request uploads audio to transcribe. */
 export const isTranscribe = (req: Request): boolean => req.method === 'POST' && URL.parse(req.url)?.pathname === '/api/transcribe'
 
+/** Whether a write carries raw `application/octet-stream` bytes rather than JSON. */
+export const isBinaryWrite = (req: Request): boolean => !!uploadTo(req) || isTranscribe(req)
+
 /** One file of a chat. Nothing here runs or is drawn as a page, even opened by its own address. */
 export function fileResponse(thread: string, message: string, index: number): Response | undefined {
   const file = filesOf(thread, message)[index]

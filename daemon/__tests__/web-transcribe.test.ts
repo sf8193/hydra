@@ -3,7 +3,8 @@ import { afterEach, expect, spyOn, test } from 'bun:test'
 import { liveDeps, startWebServer } from '../../app/web-server.js'
 import { WebGateway } from '../../gateways/web.js'
 import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
-import { registerVoiceConfig, type TranscribeResult } from '../../infra/transcription.js'
+import { registerVoiceConfig, transcribeAudio, transcribeMaxBytes, type TranscribeResult } from '../../infra/transcription.js'
+import { MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
 import type { BoardResponse, PageEvent } from '../../shared/web-api.js'
 
 const NAME = 'mac.tail1.ts.net', LOGIN = 'sam@example.com', PHONE = '100.64.0.7', OTHER = 'https://home.tail1.ts.net'
@@ -61,12 +62,12 @@ async function readEvents(base: string) {
 const until = async (ready: () => boolean) => { for (let i = 0; i < 300 && !ready(); i++) await Bun.sleep(10) }
 
 // Guards: audio bytes, MIME, hint priority/code-point limits, or active session hints corrupted before reaching STT.
-test('forwards audio bytes, normalized MIME, and caller hints before local session names', async () => {
-  const calls: Array<{ bytes: number[]; filename: string; mime: string | null | undefined; hints?: readonly string[] }> = []
+test('forwards audio bytes, normalized MIME, and caller prefixHints separately from local session hints', async () => {
+  const calls: Array<{ bytes: number[]; filename: string; mime: string | null | undefined; prefixHints?: readonly string[]; hints?: readonly string[] }> = []
   const { base } = serve({
     running: () => [{ name: 'otter', thread: 't1' }, { name: 'cedar', thread: 't2' }],
     transcribe: async (bytes, filename, contentType, opts) => {
-      calls.push({ bytes: [...bytes], filename, mime: contentType, hints: opts?.hints })
+      calls.push({ bytes: [...bytes], filename, mime: contentType, prefixHints: opts?.prefixHints, hints: opts?.hints })
       return { ok: true, text: 'ship it' }
     },
   })
@@ -83,14 +84,32 @@ test('forwards audio bytes, normalized MIME, and caller hints before local sessi
   expect(calls[0]!.bytes).toEqual([1, 2, 3, 4])
   expect(calls[0]!.filename).toBe('voice')
   expect(calls[0]!.mime).toBe('audio/mp4')
-  expect(calls[0]!.hints!.slice(0, 3)).toEqual(['birch', sixtyEmoji, 'h0'])
-  expect(calls[0]!.hints!.slice(-2)).toEqual(['otter', 'cedar'])
-  expect(calls[0]!.hints!.includes(tooLong)).toBe(false)
-  expect(calls[0]!.hints).toHaveLength(52) // 50 capped query hints + 2 running
+  expect(calls[0]!.prefixHints!.slice(0, 3)).toEqual(['birch', sixtyEmoji, 'h0'])
+  expect(calls[0]!.prefixHints!.includes(tooLong)).toBe(false)
+  expect(calls[0]!.prefixHints).toHaveLength(50)
+  expect(calls[0]!.hints).toEqual(['otter', 'cedar'])
 
-  // MIME parameters stripped before forwarding to the adapter.
+  // MIME parameters stripped and empty query hints omit prefixHints.
   await fetch(`${base}/api/transcribe?type=${encodeURIComponent('Audio/WebM; codecs=opus')}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: payload })
-  expect(calls[1]!.mime).toBe('audio/webm')
+  expect([calls[1]!.mime, calls[1]!.prefixHints]).toEqual(['audio/webm', undefined])
+
+  // Real adapter preserves order: prefixHints > [voice].hints > local session hints.
+  const prevKey = process.env.VOICE_TEST_KEY
+  process.env.VOICE_TEST_KEY = 'k'
+  registerVoiceConfig(() => ({ provider: 'deepgram', apiKeyEnv: 'VOICE_TEST_KEY', hints: ['homeCfg'] }))
+  let seenUrl = ''
+  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (url: string | URL | Request) => {
+    seenUrl = String(url)
+    return Response.json({ results: { channels: [{ alternatives: [{ transcript: 'ok' }] }] } })
+  }) as typeof fetch)
+  try {
+    expect(await transcribeAudio(payload, 'voice', 'audio/mp4', { prefixHints: ['workTerm', 'homeCfg'], hints: ['localSess', 'workTerm'] })).toEqual({ ok: true, text: 'ok' })
+    expect(new URL(seenUrl).searchParams.getAll('keyterm')).toEqual(['workTerm', 'homeCfg', 'localSess'])
+  } finally {
+    fetchSpy.mockRestore()
+    if (prevKey === undefined) delete process.env.VOICE_TEST_KEY
+    else process.env.VOICE_TEST_KEY = prevKey
+  }
 })
 
 // Guards: CSRF hole via form-forgeable content types or untrusted Origins; breaking cross-origin Work->Home fallback.
@@ -126,12 +145,17 @@ test('validates MIME, empty body, and HYDRA_TRANSCRIBE_MAX_BYTES preflight while
   expect([ok.status, await ok.json()]).toEqual([200, { text: String(big.byteLength) }])
 
   const prev = process.env.HYDRA_TRANSCRIBE_MAX_BYTES
-  process.env.HYDRA_TRANSCRIBE_MAX_BYTES = '10'
+  process.env.HYDRA_TRANSCRIBE_MAX_BYTES = String(MAX_ATTACHMENT_BYTES * 2)
   const arrayBufferSpy = spyOn(Request.prototype, 'arrayBuffer')
   try {
+    expect(transcribeMaxBytes()).toBe(MAX_ATTACHMENT_BYTES)
+    process.env.HYDRA_TRANSCRIBE_MAX_BYTES = '10'
     const before = called, reads = arrayBufferSpy.mock.calls.length
     const over = await post('?type=audio/webm', new Uint8Array(11))
     expect(over.status).toBe(413)
+    const chunked = new ReadableStream({ start(c) { c.enqueue(new Uint8Array(11)); c.close() } })
+    const noLen = await post('?type=audio/webm', chunked)
+    expect(noLen.status).toBe(411)
     expect(called).toBe(before)
     expect(arrayBufferSpy.mock.calls.length).toBe(reads)
   } finally {
