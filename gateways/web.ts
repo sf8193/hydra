@@ -50,7 +50,7 @@ export class WebGateway implements ChatGateway {
   private readonly theirs = new Set<string>()
   /** The page lists every item and nests sessions; a feed's line is plain text. */
   readonly homeDrawing: HomeDrawing = {
-    fits: () => true, surface: 'web', nests: true, uncut: true, eachCrash: true, layout: DEFAULT_LAYOUT,
+    fits: () => true, surface: 'web', nests: true, uncut: true, eachCrash: true, keepLongIdle: true, layout: DEFAULT_LAYOUT,
     change: c => `${c.key}${c.move?.to ? `: ${c.move.to}` : ''}`,
     handoff: h => `${h.key}${'done' in h ? ' done' : ''}`,
   }
