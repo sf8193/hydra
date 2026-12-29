@@ -64,7 +64,7 @@ function Page() {
     : undefined
   return <>{hydras.map(h => <HydraProvider key={h.name} value={h}><VoiceProvider value={voiceOf(h)}><Alone name={h.name} shown={h === current} choice={choice}
     // What it could not draw was kept first, and would break it again once hydra is fixed.
-    broke={() => { forget(h); setFacts(all => ({ ...all, [h.name]: { asks: 0, lost: false, known: true } })) }}>
+    broke={() => { forget(h); setFacts(all => ({ ...all, [h.name]: { asks: 0, lost: false, known: true } })); setVoices(all => { const { [h.name]: _, ...rest } = all; return rest }) }}>
     <App hydra={h} shown={h === current} route={routeOf(h === current ? path : '')} show={show} panelChoice={panel} slimmed={slim} choice={choice} alerts={alerts} elsewhere={elsewhere(h)}
       report={f => setFacts(all => ({ ...all, [h.name]: f }))}
       reportVoice={v => setVoices(all => all[h.name] === v ? all : { ...all, [h.name]: v })} />

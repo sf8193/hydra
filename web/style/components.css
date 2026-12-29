@@ -76,7 +76,7 @@ a{color:var(--link)}a:hover{color:var(--text)}
 @media(prefers-reduced-motion:no-preference){.mic-dot{animation:mic-pulse 1.2s ease-in-out infinite}.app .mic{transition:background-color .15s ease-out,border-color .15s ease-out,color .15s ease-out}}
 @media(prefers-reduced-motion:reduce){.mic-spin{animation:fade 1.2s ease-in-out infinite alternate}}
 @keyframes mic-pulse{50%{opacity:.35}}
-.mic-err{position:absolute;top:calc(100% + 6px);right:0;z-index:6;white-space:nowrap;max-width:min(300px,85vw);overflow:hidden;text-overflow:ellipsis;padding:4px 10px;border:1px solid var(--status-stuck);border-radius:var(--radius);background:var(--surface-raised);color:var(--status-stuck);box-shadow:var(--shadow-raised);font-size:calc(var(--text-size)*.867);cursor:pointer}
+.mic-err{padding:4px 10px;border:1px solid var(--status-stuck);border-radius:var(--radius);background:var(--surface-raised);color:var(--status-stuck);font-size:calc(var(--text-size)*.867);line-height:1.35;cursor:pointer;overflow-wrap:anywhere}
 .work{border-left:1px solid var(--border);background:var(--surface-page)}
 .divide::after{content:"";width:2px}
 .divide:hover::after,.divide:active::after,.divide:focus-visible::after{background:var(--focus)}

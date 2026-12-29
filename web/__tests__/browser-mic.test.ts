@@ -208,16 +208,72 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
     expect(thrown).toEqual([])
   })
 
-  // Guards: server errors trapping Mic in busy state or hiding the error message.
-  test('shows error from /api/transcribe and returns button to idle', async () => {
-    await fetch(`${home.url}/_fake/voice?error=whisper+timed+out&status=502&delay=0`, { method: 'POST' })
+  // Guards: server errors trapping Mic in busy state or hiding the error message (including JSON 413).
+  test('shows error from /api/transcribe (including JSON 413) and returns button to idle', async () => {
+    await fetch(`${home.url}/_fake/voice?error=audio+exceeds+10+MB&status=413&delay=0`, { method: 'POST' })
     await load('#/s/web-otter')
     await until(`!!document.querySelector('.send .mic')`)
     await js(`document.querySelector('.send .mic').click()`)
     await until(`!!document.querySelector('.mic[data-s=rec]')`)
     await js(`document.querySelector('[aria-label="Stop recording"]').click()`)
-    await until(`document.querySelector('.mic-err')?.textContent === 'whisper timed out'`)
+    await until(`document.querySelector('.mic-err')?.textContent === 'audio exceeds 10 MB'`)
     expect(await js(`document.querySelector('.send .mic').getAttribute('data-s')`)).toBeNull()
+    expect(thrown).toEqual([])
+  })
+
+  // Guards: crushed Home recording pill on 390px phone clipping Cancel off-screen.
+  test('Home recording pill stays uncrushed with Cancel inside 390px phone viewport', async () => {
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+    try {
+      await fetch(`${home.url}/_fake/voice?text=ok&delay=0`, { method: 'POST' })
+      await load('#/home')
+      await until(`!!document.querySelector('.home .go .mic')`)
+      await js(`document.querySelector('.home .go .mic').click()`)
+      await until(`!!document.querySelector('.home .mic[data-s=rec]')`)
+      const box = await js(`(() => { const p = document.querySelector('.home .mic[data-s=rec]').getBoundingClientRect(), c = document.querySelector('[aria-label="Cancel recording"]').getBoundingClientRect(); return { pw: Math.round(p.width), cr: Math.round(c.right), pr: Math.round(p.right), vw: window.innerWidth } })()`) as { pw: number; cr: number; pr: number; vw: number }
+      expect(box.pw).toBeGreaterThanOrEqual(120)
+      expect(box.cr).toBeLessThanOrEqual(box.pr)
+      expect(box.pr).toBeLessThanOrEqual(box.vw)
+      await js(`document.querySelector('[aria-label="Cancel recording"]').click()`)
+      expect(thrown).toEqual([])
+    } finally {
+      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    }
+  })
+
+  // Guards: recording Escape listener stealing Escape from an open dialog (⌘K Finder / Preview).
+  test('Escape does not cancel recording when a dialog is open', async () => {
+    await fetch(`${home.url}/_fake/voice?text=ok&delay=0`, { method: 'POST' })
+    await load('#/s/web-otter')
+    await until(`!!document.querySelector('.send .mic')`)
+    await js(`document.querySelector('.send .mic').click()`)
+    await until(`!!document.querySelector('.mic[data-s=rec]')`)
+    await page.frames(2)
+    await js(`const d = document.createElement('dialog'); d.id = 'test-dlg'; document.body.appendChild(d); d.showModal()`)
+    await page.cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    await page.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    await page.frames(2)
+    expect(await js(`!!document.querySelector('.mic[data-s=rec]')`)).toBe(true)
+    await js(`document.getElementById('test-dlg')?.remove()`)
+    await js(`document.querySelector('[aria-label="Cancel recording"]').click()`)
+    expect(thrown).toEqual([])
+  })
+
+  // Guards: stale voice target closure when Work disables voice mid-recording and falls back to Home.
+  test('switching voice target mid-recording uploads to the latest target', async () => {
+    await fetch(`${work.url}/_fake/voice?text=from+work&delay=0`, { method: 'POST' })
+    await fetch(`${home.url}/_fake/voice?text=from+home&delay=0`, { method: 'POST' })
+    await load('#/at/Work/s/web-otter')
+    await until(`!!document.querySelector('.send .mic')`)
+    await js(`document.querySelector('.send .mic').click()`)
+    await until(`!!document.querySelector('.mic[data-s=rec]')`)
+    await fetch(`${work.url}/_fake/voice?off`, { method: 'POST' })
+    await page.frames(6)
+    await js(`document.querySelector('[aria-label="Stop recording"]').click()`)
+    await until(`document.querySelector('.send textarea').value === 'from home'`)
+    expect(work.transcriptions.length).toBe(0)
+    expect(home.transcriptions.length).toBe(1)
+    expect(home.transcriptions[0]!.behind).toBe(true)
     expect(thrown).toEqual([])
   })
 })

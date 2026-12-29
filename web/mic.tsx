@@ -25,6 +25,7 @@ export function appendWords(current: string, spoken: string): string {
 const canRecord = () => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined'
 const formatTime = (ms: number) => `${Math.floor(Math.max(0, Math.floor(ms / 1000)) / 60)}:${String(Math.max(0, Math.floor(ms / 1000)) % 60).padStart(2, '0')}`
 const keepFocus = (e: MouseEvent) => e.preventDefault()
+// Commas delimit the query param list, so names holding one are dropped rather than split.
 const uniqueHints = (raw?: readonly string[]) => {
   const seen = new Set<string>(), out: string[] = []
   for (const h of raw ?? []) {
@@ -52,8 +53,9 @@ function MicButton({ voice, onText, disabled, hints }: MicProps & { voice: Voice
   const [elapsed, setElapsed] = useState(0)
   const [error, setError] = useState<string>()
   const live = useRef<Live>({ chunks: [], startedAt: 0, cancelled: false, stopping: false })
-  const alive = useRef(true), busyStart = useRef(false), errTimer = useRef<ReturnType<typeof setTimeout>>(undefined), onTextRef = useRef(onText)
-  onTextRef.current = onText
+  const alive = useRef(true), busyStart = useRef(false), errTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const onTextRef = useRef(onText), voiceRef = useRef(voice), hintsRef = useRef(hints), disabledRef = useRef(disabled)
+  onTextRef.current = onText; voiceRef.current = voice; hintsRef.current = hints; disabledRef.current = disabled
 
   const showErr = (msg: string) => {
     if (!alive.current) return
@@ -77,28 +79,29 @@ function MicButton({ voice, onText, disabled, hints }: MicProps & { voice: Voice
     clearTimers(l)
     if (cancel) { l.cancelled = true; release(l); if (alive.current) setState('idle'); return }
     if (l.stopping) return
+    if (l.rec.state === 'inactive') { release(l); if (alive.current) setState('idle'); return }
     l.stopping = true
-    if (l.rec.state !== 'inactive') l.rec.stop()
+    try { l.rec.stop() } catch { release(l); if (alive.current) setState('idle'); showErr("Couldn't stop recording") }
   }
 
   useLayoutEffect(() => {
     if (state !== 'recording') return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stop(true) } }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) { e.preventDefault(); e.stopPropagation(); stop(true) } }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
   }, [state])
 
   const transcribe = async (blob: Blob, mime: string, l: Live) => {
     if (blob.size > MAX_ATTACHMENT_BYTES) { if (alive.current) { setState('idle'); showErr('Recording is over 25 MB') } return }
-    const ac = new AbortController(); l.ac = ac
+    const target = voiceRef.current, ac = new AbortController(); l.ac = ac
     const q = new URLSearchParams({ type: mime })
-    if (voice.behind) {
+    if (target.behind) {
       q.set('behind', '1')
-      const clean = uniqueHints(hints)
+      const clean = uniqueHints(hintsRef.current)
       if (clean.length) q.set('hints', clean.join(','))
     }
     try {
-      const { text } = await voice.hydra.call<TranscribeResponse>(`/api/transcribe?${q}`, blob, ac.signal)
+      const { text } = await target.hydra.call<TranscribeResponse>(`/api/transcribe?${q}`, blob, ac.signal)
       if (alive.current && !ac.signal.aborted && text.trim()) onTextRef.current(text)
     } catch (err) {
       if (!alive.current || ac.signal.aborted) return
@@ -113,9 +116,12 @@ function MicButton({ voice, onText, disabled, hints }: MicProps & { voice: Voice
     if (disabled || state !== 'idle' || busyStart.current) return
     clearTimeout(errTimer.current); setError(undefined); busyStart.current = true
     // Called synchronously inside the tap handler so iOS Safari grants mic access.
-    navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+    let pending: Promise<MediaStream>
+    try { pending = navigator.mediaDevices.getUserMedia({ audio: true }) }
+    catch { busyStart.current = false; showErr('Microphone access denied'); return }
+    pending.then(stream => {
       busyStart.current = false
-      if (!alive.current) { stream.getTracks().forEach(t => t.stop()); return }
+      if (!alive.current || disabledRef.current) { stream.getTracks().forEach(t => t.stop()); return }
       const mime = MIMES.find(t => MediaRecorder.isTypeSupported?.(t))
       const l: Live = { stream, chunks: [], startedAt: nowMs(), cancelled: false, stopping: false }
       try {
@@ -141,17 +147,19 @@ function MicButton({ voice, onText, disabled, hints }: MicProps & { voice: Voice
     }, () => { busyStart.current = false; showErr('Microphone access denied') })
   }
 
-  return <span class="mic-wrap">
-    {state === 'recording'
-      ? <span class="mic" data-s="rec" role="group" aria-label="Recording">
-        <i class="mic-dot" aria-hidden="true" />
-        <span class="mic-time">{formatTime(elapsed)}</span>
-        <button type="button" class="mic-act" aria-label="Stop recording" onMouseDown={keepFocus} onClick={() => stop(false)}><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5" fill="currentColor" /></svg></button>
-        <button type="button" class="mic-act" aria-label="Cancel recording" onMouseDown={keepFocus} onClick={() => stop(true)}><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg></button>
-      </span>
-      : <button type="button" class="mic" data-s={state === 'transcribing' ? 'busy' : undefined} aria-label={state === 'transcribing' ? 'Transcribing…' : 'Dictate'} aria-disabled={disabled || state === 'transcribing' || undefined} onMouseDown={keepFocus} onClick={start}>
-        {state === 'transcribing' ? <svg class="mic-spin" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2a6 6 0 1 1-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg> : MIC_ICON}
-      </button>}
+  return <>
     {error && <span class="mic-err" role="alert" onMouseDown={keepFocus} onClick={() => { clearTimeout(errTimer.current); setError(undefined) }}>{error}</span>}
-  </span>
+    <span class="mic-wrap">
+      {state === 'recording'
+        ? <span class="mic" data-s="rec" role="group" aria-label="Recording">
+          <i class="mic-dot" aria-hidden="true" />
+          <span class="mic-time">{formatTime(elapsed)}</span>
+          <button type="button" class="mic-act" aria-label="Stop recording" onMouseDown={keepFocus} onClick={() => stop(false)}><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5" fill="currentColor" /></svg></button>
+          <button type="button" class="mic-act" aria-label="Cancel recording" onMouseDown={keepFocus} onClick={() => stop(true)}><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg></button>
+        </span>
+        : <button type="button" class="mic" data-s={state === 'transcribing' ? 'busy' : undefined} aria-label={state === 'transcribing' ? 'Transcribing…' : 'Dictate'} aria-disabled={disabled || state === 'transcribing' || undefined} onMouseDown={keepFocus} onClick={start}>
+          {state === 'transcribing' ? <svg class="mic-spin" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2a6 6 0 1 1-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg> : MIC_ICON}
+        </button>}
+    </span>
+  </>
 }
