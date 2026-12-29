@@ -1,11 +1,10 @@
 // Reads [voice]: speech-to-text provider settings for dictation and web voice input.
 import { join } from 'path'
 import { ENV_NAME_RE, isReservedTokenVar, tokenVarRefusal } from '../shared/spawn-env.js'
-import { DEEPGRAM_MAX_KEYTERMS, DEFAULT_LOCAL_TRANSCRIBE_URL, VOICE_PROVIDERS, deepgramSupportsKeyterms, type LoadEnv, type VoiceConfig } from './types.js'
+import { DEEPGRAM_MAX_KEYTERMS, DEFAULT_LOCAL_TRANSCRIBE_URL, MAX_VOICE_HINTS, MAX_VOICE_HINT_CHARS, VOICE_PROVIDERS, deepgramSupportsKeyterms, type LoadEnv, type VoiceConfig } from './types.js'
 import type { Readers, Table } from './readers.js'
 
 const VOICE_KEYS = ['provider', 'url', 'model', 'api_key_env', 'hints'] as const
-const MAX_HINTS = 50, MAX_HINT_CHARS = 60
 
 export function readVoice(doc: Table, { error, warn, unknownKeys, table, str, strList, oneOf }: Readers, env: LoadEnv, envOwner: Map<string, string>): VoiceConfig | undefined {
   const t = table(doc.voice, 'voice')
@@ -36,11 +35,11 @@ export function readVoice(doc: Table, { error, warn, unknownKeys, table, str, st
     }
   }
   const hintsRaw = strList(t, 'hints', 'voice')
-  if (hintsRaw && hintsRaw.length > MAX_HINTS) error('voice.hints', `allows at most ${MAX_HINTS} items`)
+  if (hintsRaw && hintsRaw.length > MAX_VOICE_HINTS) error('voice.hints', `allows at most ${MAX_VOICE_HINTS} items`)
   const hints = (hintsRaw ?? []).flatMap((h, i) => {
     const s = h.trim()
-    if (s && [...s].length <= MAX_HINT_CHARS) return [s]
-    error(`voice.hints[${i}]`, `must be a non-empty string of at most ${MAX_HINT_CHARS} characters`)
+    if (s && [...s].length <= MAX_VOICE_HINT_CHARS) return [s]
+    error(`voice.hints[${i}]`, `must be a non-empty string of at most ${MAX_VOICE_HINT_CHARS} characters`)
     return []
   })
   if (!provider) return undefined

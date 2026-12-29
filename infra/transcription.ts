@@ -20,6 +20,7 @@ import { open } from 'fs/promises'
 import { basename } from 'path'
 
 import { DEEPGRAM_MAX_KEYTERMS, DEFAULT_LOCAL_TRANSCRIBE_URL, deepgramSupportsKeyterms, type VoiceConfig } from '../config/types.js'
+import { MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import { capturedSpawnVars } from '../shared/spawn-env.js'
 import type { DownloadedFile } from '../gateways/gateway.js'
 
@@ -76,11 +77,13 @@ function transcribeTimeoutMs(): number {
 }
 
 // Skip files above this size — long recordings blow up latency and the sidecar
-// container's memory. Defaults to 25MB, matching the gateway attachment cap.
-function transcribeMaxBytes(): number {
-  const n = Number(process.env.HYDRA_TRANSCRIBE_MAX_BYTES ?? String(25 * 1024 * 1024))
-  return Number.isFinite(n) && n > 0 ? n : 25 * 1024 * 1024
+// container's memory. Defaults to and cannot exceed MAX_ATTACHMENT_BYTES (25 MB).
+export function transcribeMaxBytes(): number {
+  const n = Number(process.env.HYDRA_TRANSCRIBE_MAX_BYTES ?? String(MAX_ATTACHMENT_BYTES))
+  return Number.isFinite(n) && Math.floor(n) >= 1 ? Math.min(Math.floor(n), MAX_ATTACHMENT_BYTES) : MAX_ATTACHMENT_BYTES
 }
+
+export const transcribeTooLargeError = (max: number): string => `audio exceeds ${(max / 1024 / 1024).toFixed(1)}MB limit`
 
 // ---------------------------------------------------------------------------
 // Pure helpers (unit-tested)
@@ -159,10 +162,10 @@ const audioForm = (field: string, bytes: Uint8Array<ArrayBuffer>, filename: stri
   return f
 }
 
-function dedupeHints(a?: readonly string[], b?: readonly string[]): string[] {
+export function dedupeHints(...lists: ReadonlyArray<readonly string[] | undefined>): string[] {
   const seen = new Set<string>()
   const out: string[] = []
-  for (const raw of [...(a ?? []), ...(b ?? [])]) {
+  for (const list of lists) for (const raw of list ?? []) {
     const h = raw.trim()
     const key = h.toLowerCase()
     if (!h || seen.has(key)) continue
@@ -229,14 +232,16 @@ function readyKey(cfg: VoiceConfig): { ok: true; key: string | undefined } | { o
   return { ok: true, key }
 }
 
-async function sendTranscription(bytes: Uint8Array, filename: string, contentType: string | null | undefined, cfg: VoiceConfig, opts?: { hints?: readonly string[]; timeoutMs?: number }): Promise<TranscribeResult> {
+type TranscribeOpts = { prefixHints?: readonly string[]; hints?: readonly string[]; timeoutMs?: number }
+
+async function sendTranscription(bytes: Uint8Array, filename: string, contentType: string | null | undefined, cfg: VoiceConfig, opts?: TranscribeOpts): Promise<TranscribeResult> {
   if (!transcriptionEnabled()) return { ok: false, kind: 'unconfigured', error: 'transcription is disabled' }
   const max = transcribeMaxBytes()
-  if (bytes.byteLength > max) return { ok: false, kind: 'too_large', error: `audio exceeds ${(max / 1024 / 1024).toFixed(1)}MB limit` }
+  if (bytes.byteLength > max) return { ok: false, kind: 'too_large', error: transcribeTooLargeError(max) }
   const auth = readyKey(cfg)
   if (!auth.ok) return auth.error
   const mime = (contentType ?? '').toLowerCase().split(';')[0].trim() || 'application/octet-stream'
-  const req = buildRequest(cfg, new Uint8Array(bytes), filename, mime, auth.key, dedupeHints(cfg.hints, opts?.hints))
+  const req = buildRequest(cfg, new Uint8Array(bytes), filename, mime, auth.key, dedupeHints(opts?.prefixHints, cfg.hints, opts?.hints))
   if (!req) return missingKeyError(cfg)
   try {
     const res = await fetch(req.url, {
@@ -265,7 +270,7 @@ async function sendTranscription(bytes: Uint8Array, filename: string, contentTyp
   }
 }
 
-export async function transcribeAudio(bytes: Uint8Array, filename: string, contentType?: string | null, opts?: { hints?: readonly string[]; timeoutMs?: number }): Promise<TranscribeResult> {
+export async function transcribeAudio(bytes: Uint8Array, filename: string, contentType?: string | null, opts?: TranscribeOpts): Promise<TranscribeResult> {
   const cfg = resolveVoiceConfig()
   return cfg ? sendTranscription(bytes, filename, contentType, cfg, opts) : { ok: false, kind: 'unconfigured', error: 'voice transcription is not configured' }
 }
@@ -289,10 +294,9 @@ export async function transcribeFile(path: string, contentType?: string | null):
     try {
       const st = await f.stat()
       if (!st.isFile() || st.nlink > 1) throw new Error('not a plain file with one name')
-      if (st.size > transcribeMaxBytes()) {
-        process.stderr.write(
-          `transcription: skipping ${basename(path)} — ${(st.size / 1024 / 1024).toFixed(1)}MB exceeds HYDRA_TRANSCRIBE_MAX_BYTES\n`,
-        )
+      const max = transcribeMaxBytes()
+      if (st.size > max) {
+        process.stderr.write(`transcription: skipping ${basename(path)} — ${transcribeTooLargeError(max)}\n`)
         return null
       }
       bytes = await f.readFile()

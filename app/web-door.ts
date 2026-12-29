@@ -4,7 +4,7 @@
 
 import { nowMs } from '../shared/clock.js'
 import { COPIES } from '../shared/web-hydras.js'
-import { uploadTo } from './web-files.js'
+import { isBinaryWrite } from './web-files.js'
 
 /** The second door, where every request is from another device: who may pass, and what this machine is called. */
 export type RemoteDoor = { port: number; login: () => string | undefined; devices: () => readonly string[]; machine: () => Promise<string | undefined>
@@ -67,7 +67,7 @@ function crossSite(req: Request, page?: string): string | undefined {
   if (origin !== null && origin !== page && origin.replace(/^https?:\/\//, '') !== host) return `origin "${origin}" is not this page`
   if (req.method === 'GET') return undefined
   // A form on another site can post text without asking first; it can post neither of these.
-  const takes = uploadTo(req) ? 'application/octet-stream' : 'application/json'
+  const takes = isBinaryWrite(req) ? 'application/octet-stream' : 'application/json'
   if (!req.headers.get('content-type')?.startsWith(takes)) return `a write takes ${takes}`
   return undefined
 }

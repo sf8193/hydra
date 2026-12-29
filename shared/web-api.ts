@@ -29,6 +29,8 @@ export type BoardResponse = {
   starting: string[]
   /** The page this hydra serves (its `hydra-page` mark): one open since before an update loads itself again. */
   page?: string
+  /** Set when this hydra has `[voice]` (or `HYDRA_TRANSCRIBE_URL`) configured and ready. */
+  voice?: true
 }
 /** POST /api/sessions */
 /** `key` is the page's own: the same key again starts nothing and answers as the first did. */
@@ -98,6 +100,11 @@ export type Activity = {
 /** POST /api/chats/:thread/files?name=..., the file itself as application/octet-stream, at most 25 MB: saved until a message names it by this id.
  *  GET /api/chats/:thread/files/:message/:index answers one of a message's `files`: a picture to show, anything else to download. */
 export type UploadResponse = { id: string }
+/** POST /api/transcribe?type=<audio-mime>[&hints=a,b], raw audio as application/octet-stream (at most min(25 MB, HYDRA_TRANSCRIBE_MAX_BYTES);
+ *  bodies above 25 MB hit Bun's bare empty 413 with no JSON or CORS headers).
+ *  Hint order: query `hints`, then `[voice].hints`, then this hydra's active session names.
+ *  Errors: 400 bad MIME/empty, 403 CSRF, 409 gateway off, 411 missing content-length, 413 too large, 502 upstream, 503 unconfigured. */
+export type TranscribeResponse = { text: string }
 /**
  * POST /api/chats/:thread/messages. `key` is the page's own: the same key again to that chat sends nothing and returns the first id.
  * `files`: uploads by id, and `text` may then be empty. `session`: the one running in the chat when it was written, or `crashed`, the one that had crashed there, which it brings back. `asks`: the
