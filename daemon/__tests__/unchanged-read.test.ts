@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test'
+import * as fs from 'fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { unchangedRead } from '../../infra/unchanged-read.js'
@@ -42,4 +43,26 @@ test('no more than the most allowed are remembered: the one longest unused goes'
   expect(reads).toEqual([a, b, c])
   read(b)
   expect(reads).toEqual([a, b, c, b])
+})
+
+// A coarse change time hides the second write, and the daemon is held before it keeps what it read: the file was not settled when it was asked.
+test('a file written just before it is read is read again, however long the daemon is held in between', () => {
+  writeFileSync(file, 'idle')
+  const at = statSync(file, { bigint: true }), stat = spyOn(fs, 'statSync').mockImplementation((() => at) as unknown as typeof fs.statSync)
+  const written = Number(at.ctimeMs)
+  setSystemTime(new Date(written + 1))
+  let held = () => { writeFileSync(file, 'busy'); setSystemTime(new Date(written + 1_501)) }
+  const read = unchangedRead(path => { const text = readFileSync(path, 'utf8'); held(); held = () => {}; return { text } })
+  try {
+    expect(read(file)?.text).toBe('idle')
+    expect(read(file)?.text).toBe('busy')
+  } finally { stat.mockRestore() }
+})
+
+test('a file rewritten at the same length with its modified time put back is read again', () => {
+  const read = unchangedRead(path => ({ text: readFileSync(path, 'utf8') })), then = new Date(1_700_000_000_000)
+  writeFileSync(file, 'busy'); utimesSync(file, then, then)
+  expect(read(file)?.text).toBe('busy')
+  writeFileSync(file, 'idle'); utimesSync(file, then, then)
+  expect(read(file)?.text).toBe('idle')
 })

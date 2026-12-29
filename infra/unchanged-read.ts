@@ -21,6 +21,8 @@ export function keepRecent<T>(kept: Map<string, T>, key: string, value: T, max =
 export function unchangedRead<T extends object>(read: (path: string) => T | null, max = MAX_KEPT): (path: string) => T | null {
   const kept = new Map<string, { version: string; value: T }>()
   return path => {
+    // The time before the file is asked: held afterwards, the daemon would take a file written just now for a settled one.
+    const asked = nowMs()
     // The version first: a write between it and the read then shows as a change at the next call.
     const s = statSync(path, { bigint: true, throwIfNoEntry: false })
     const version = s && `${s.ino}:${s.ctimeNs}:${s.size}`
@@ -29,7 +31,7 @@ export function unchangedRead<T extends object>(read: (path: string) => T | null
     kept.delete(path)
     if (!s || !version) return null
     const value = read(path)
-    if (value && nowMs() - Number(s.ctimeMs) >= SETTLED_MS) keepRecent(kept, path, { version, value }, max)
+    if (value && asked - Number(s.ctimeMs) >= SETTLED_MS) keepRecent(kept, path, { version, value }, max)
     return value
   }
 }
