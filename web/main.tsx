@@ -62,6 +62,11 @@ function Page() {
     voices[h.name] ? { hydra: h, behind: false }
     : voices[h.name] === false && voices[HOME.name] ? { hydra: HOME, behind: true }
     : undefined
+  // Sole consumer: web/__tests__/browser-mic.test.ts waits on committed voice state without spying on fetches.
+  useEffect(() => {
+    if (Object.keys(voices).length) document.documentElement.dataset.voices = JSON.stringify(voices)
+    else delete document.documentElement.dataset.voices
+  }, [voices])
   return <>{hydras.map(h => <HydraProvider key={h.name} value={h}><VoiceProvider value={voiceOf(h)}><Alone name={h.name} shown={h === current} choice={choice}
     // What it could not draw was kept first, and would break it again once hydra is fixed.
     broke={() => { forget(h); setFacts(all => ({ ...all, [h.name]: { asks: 0, lost: false, known: true } })); setVoices(all => { const { [h.name]: _, ...rest } = all; return rest }) }}>
