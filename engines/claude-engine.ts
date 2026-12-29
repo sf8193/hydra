@@ -24,7 +24,7 @@ import { claudeConfigDir, contextWindowOf, isKnownModel } from '../shared/consta
 import { claudeSignIn, describeSignIn, fallbackToken, noteLoginLapsed, signInSteps as signInStepsFor } from '../infra/claude-signin.js'
 import { projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
 import { answeredSince, claudeTurnOutcome, readLoginFailedTurn, readPendingWakeup, type LoginFailedTurn } from './claude-transcript.js'
-import { readClaudeStatus } from './claude-status.js'
+import { readClaudeStatus, withOneStatusRead } from './claude-status.js'
 import { readChat, readClosing } from './claude-chat.js'
 import { defaultTurnSources } from './codex-observation.js'
 import { CLAUDE_CONFIG, PLATFORM, SPAWN_LOGS_DIR, STATE_DIR } from '../infra/config.js'
@@ -638,6 +638,8 @@ export class ClaudeEngine implements EngineAdapter {
   logPath(record: Pick<SessionInfo, 'claudeSessionId' | 'tmuxName'>): string | undefined {
     return transcriptPathFor(this.conversationNow(record) ?? record.claudeSessionId)
   }
+
+  withOneRead<T>(fn: () => T): T { return withOneStatusRead(fn) }
 
   turnEndedAt(info: Pick<SessionInfo, 'tmuxName'>): number | undefined {
     const status = readClaudeStatus(info.tmuxName)

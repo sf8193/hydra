@@ -356,6 +356,9 @@ export interface EngineAdapter {
   otherModel?(record: { sessionId: string; model?: string }): ChatResponse['otherModel']
   /** The id of the conversation a running session is in now, which a /clear changes. */
   conversationNow?(info: Pick<SessionInfo, 'tmuxName'>): string | undefined
+  /** Runs `fn` with one read of what this engine looks up for every session (Claude: its status folder), dropped when `fn` returns.
+   *  For a pass that only reports; a check made before acting on a session reads afresh. Absent: every lookup reads afresh anyway. */
+  withOneRead?<T>(fn: () => T): T
   /** When a running session's last turn ended, while it is not in another; a change means a turn ended. */
   turnEndedAt(info: Pick<SessionInfo, 'tmuxName' | 'sessionId'>): number | undefined
   /** The second sign-in this session's launches take when its login is gone (Claude: the fallback token); null when it has none. */

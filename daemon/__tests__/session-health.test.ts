@@ -23,6 +23,7 @@ import { createResumeDetector, installResumeDetector } from '../../shared/resume
 import { requestHandoff } from '../../app/session-lifecycle.js'
 import { pendingPermissions } from '../../app/permission.js'
 import { HANDOFF_TEMPLATE_DIR } from '../../app/handoff-templates.js'
+import { claudeConfigDir } from '../../shared/constants.js'
 import { fakeAdapter } from './test-harness.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
 import { autoHandoffIO } from '../../app/auto-handoff.js'
@@ -1015,6 +1016,24 @@ describe('auto handoff', () => {
       expect(restarted).toEqual([info.sessionId])
       expect(asked).toEqual([])
       expect(to(info, 'Asked')).toHaveLength(0)
+    })
+
+    // The idle check before a restart reads the status file afresh: one read kept for the whole pass would be from before the turn.
+    test('a session that starts a turn during the pass is not restarted', () => {
+      withSpecialists({ id: 'ops', handoffAtPct: 30, handoffProtocol: 'kill_and_respawn' })
+      const dir = join(process.env.CLAUDE_CONFIG_DIR ?? claudeConfigDir(), 'sessions'); mkdirSync(dir, { recursive: true })
+      const f = join(dir, 'probe.json')
+      const real = engines.claude
+      const turn = (i: any, ms: number) => real.turn(i, ms)
+      const first = seed({ ageMs: OLD, lastActive: LATER - MIN, adapter: fakeAdapter({ turn, usage: (i: any) => {
+        real.turnEndedAt(i) // a status lookup early in the pass, as usage() makes one
+        // The second session starts a turn while the pass is still running.
+        writeFileSync(f, JSON.stringify({ pid: process.pid, sessionId: 'c', status: 'busy', tmux: `${second.tmuxName}:@1.%1` }))
+        return null } } as any) })
+      const second = seed({ ageMs: OLD, lastActive: LATER - MIN, policy: of('ops'), adapter: fakeAdapter({ turn, usage: () => ({ usedTokens: 0, contextWindow: 0, percent: 40 }) } as any) })
+      writeFileSync(f, JSON.stringify({ pid: process.pid, sessionId: 'c', status: 'idle', tmux: `${second.tmuxName}:@1.%1` }))
+      for (const x of [first, second]) transport.bridges.set(x.sessionId, {} as any)
+      try { pollSessionsOnce(LATER); expect(restarted).toEqual([]) } finally { rmSync(f, { force: true }) }
     })
 
     test('a busy session at its line waits, and is restarted once it is idle', () => {

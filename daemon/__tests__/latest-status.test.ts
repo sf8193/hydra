@@ -1,4 +1,8 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import * as fs from 'fs'
+import { join } from 'path'
+import { claudeConfigDir } from '../../shared/constants.js'
+import { engines } from '../../sessions/engine-instances.js'
 import { _latestSettled, _resetLatestStatusForTesting, _restartLatestStatusForTesting, pollClosingStatus, shownClosing } from '../../app/latest-status.js'
 import { _resetReplyGuardForTesting, clearPendingReply, notePendingReply } from '../../app/reply-guard.js'
 import { _resetWordsSentForTesting, noteWordsSent } from '../../app/words-sent.js'
@@ -168,6 +172,25 @@ describe('[threads] latest_status, posted as a message', () => {
   })
 
   // Guards: a platform that cannot post quietly getting a message anyway.
+  // Guards: each lookup reading every status file, N x N reads a tick on the daemon's one thread.
+  test('a pass reads each Claude status file once, though it looks each session up more than once', () => {
+    on()
+    const dir = join(claudeConfigDir(), 'sessions'); fs.mkdirSync(dir, { recursive: true })
+    const names = ['ls-one', 'ls-two', 'ls-three']
+    const files = names.map((n, i) => {
+      session(n, { adapter: engines.claude })
+      const f = join(dir, `ls-${i}.json`)
+      fs.writeFileSync(f, JSON.stringify({ pid: process.pid, sessionId: `c-${n}`, status: 'idle', statusUpdatedAt: SINCE + 1, tmux: `${n}:@1.%${i}` }))
+      return f
+    })
+    const reads = spyOn(fs, 'readFileSync')
+    try {
+      pollClosingStatus(SINCE)
+      const ofStatus = reads.mock.calls.filter(([p]) => typeof p === 'string' && p.startsWith(dir)).length
+      expect(ofStatus).toBe(fs.readdirSync(dir).filter(n => n.endsWith('.json')).length)
+    } finally { reads.mockRestore(); for (const f of files) fs.rmSync(f, { force: true }) }
+  })
+
   test('a platform that cannot, and one that draws the chat itself, get no message', async () => {
     session('ls-own'); on()
     const calls = sends()

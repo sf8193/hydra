@@ -3,7 +3,7 @@ import * as fs from 'fs'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { blockedReason, liveClaudeStatuses, readClaudeStatus } from '../../engines/claude-status.js'
+import { blockedReason, liveClaudeStatuses, readClaudeStatus, withOneStatusRead } from '../../engines/claude-status.js'
 
 let dir: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'claude-status-')) })
@@ -25,26 +25,19 @@ describe('readClaudeStatus', () => {
     put('1.json', { pid: DEAD_PID, sessionId: 'sid-a', status: 'idle', tmux: 'cedar:@5.%9' })
     expect(readClaudeStatus('cedar', dir)).toBeNull()
   })
-  // One folder per test: a folder is read once per synchronous run, so a rewrite in the same run would not be seen.
-  test('waiting is reported as-is, with its reason', () => {
+  test('waiting and busy are reported as-is', () => {
     put('1.json', { pid: process.pid, sessionId: 's', status: 'waiting', waitingFor: 'permission prompt', tmux: 'cedar:@5.%9' })
     expect(readClaudeStatus('cedar', dir)).toMatchObject({ status: 'waiting', waitingFor: 'permission prompt' })
-  })
-  test('busy is reported as-is', () => {
     put('1.json', { pid: process.pid, sessionId: 's', status: 'busy', tmux: 'cedar:@5.%9' })
     expect(readClaudeStatus('cedar', dir)?.status).toBe('busy')
-  })
-  test('statusUpdatedAt is passed through', () => {
     put('1.json', { pid: process.pid, sessionId: 's', status: 'busy', statusUpdatedAt: 42, tmux: 'cedar:@5.%9' })
     expect(readClaudeStatus('cedar', dir)?.statusUpdatedAt).toBe(42)
   })
-  test('two live matches for one tmux name are ambiguous -> null', () => {
+  test('two live matches for one tmux name are ambiguous -> null; a dead twin does not count', () => {
     put('1.json', { pid: process.pid, sessionId: 'a', status: 'idle', tmux: 'cedar:@5.%9' })
     put('2.json', { pid: process.ppid, sessionId: 'b', status: 'busy', tmux: 'cedar:@5.%10' })
     expect(readClaudeStatus('cedar', dir)).toBeNull()
-  })
-  test('a dead twin does not count', () => {
-    put('1.json', { pid: process.pid, sessionId: 'a', status: 'idle', tmux: 'cedar:@5.%9' })
+    rmSync(join(dir, '2.json'))
     put('3.json', { pid: DEAD_PID, sessionId: 'c', status: 'busy', tmux: 'cedar:@5.%10' })
     expect(readClaudeStatus('cedar', dir)?.sessionId).toBe('a')
   })
@@ -57,31 +50,55 @@ describe('readClaudeStatus', () => {
   })
 })
 
-describe('one read of the folder per synchronous run', () => {
-  const tick = () => new Promise<void>(r => setTimeout(r, 0))
-  test('a pass over every session reads each file once; after an await it reads again', async () => {
-    const names = ['a', 'b', 'c', 'd', 'e']
-    names.forEach((n, i) => put(`${i}.json`, { pid: process.pid, sessionId: `sid-${n}`, status: 'idle', tmux: `${n}:@1.%${i}` }))
-    const reads = spyOn(fs, 'readFileSync')
-    try {
-      // Two lookups per session, as the latest-status poll makes them.
-      for (const n of names) { readClaudeStatus(n, dir); liveClaudeStatuses(n, dir) }
-      expect(reads.mock.calls.length).toBe(names.length)
-      put('0.json', { pid: process.pid, sessionId: 'sid-a', status: 'busy', tmux: 'a:@1.%0' })
-      await tick()
-      expect(readClaudeStatus('a', dir)?.status).toBe('busy')
-      expect(reads.mock.calls.length).toBe(2 * names.length)
-    } finally { reads.mockRestore() }
+describe('withOneStatusRead', () => {
+  const names = ['a', 'b', 'c', 'd', 'e']
+  const seedAll = () => names.forEach((n, i) => put(`${i}.json`, { pid: process.pid, sessionId: `sid-${n}`, status: 'idle', tmux: `${n}:@1.%${i}` }))
+  const counting = <T>(fn: (reads: () => number) => T): T => {
+    const spy = spyOn(fs, 'readFileSync')
+    try { return fn(() => spy.mock.calls.length) } finally { spy.mockRestore() }
+  }
+  test('a pass reads each file once, however many lookups it makes', () => {
+    seedAll()
+    counting(reads => {
+      // Two lookups a session, as the latest-status poll makes them.
+      withOneStatusRead(() => { for (const n of names) { readClaudeStatus(n, dir); liveClaudeStatuses(n, dir) } })
+      expect(reads()).toBe(names.length)
+    })
   })
-  test('the pid is checked at each lookup, not when the folder was read', async () => {
-    // A pid that dies between the folder read and a lookup is not reported live: the read keeps the pid, the lookup asks.
+  test('a lookup outside the pass reads afresh at once, with no await', () => {
+    seedAll()
+    counting(reads => {
+      expect(withOneStatusRead(() => readClaudeStatus('a', dir)?.status)).toBe('idle')
+      put('0.json', { pid: process.pid, sessionId: 'sid-a', status: 'busy', tmux: 'a:@1.%0' })
+      expect(readClaudeStatus('a', dir)?.status).toBe('busy')
+      expect(reads()).toBe(2 * names.length)
+    })
+  })
+  test('a throw inside the pass still drops the read', () => {
+    seedAll()
+    expect(() => withOneStatusRead(() => { readClaudeStatus('a', dir); throw new Error('boom') })).toThrow('boom')
+    put('0.json', { pid: process.pid, sessionId: 'sid-a', status: 'busy', tmux: 'a:@1.%0' })
+    expect(readClaudeStatus('a', dir)?.status).toBe('busy')
+  })
+  test('a pass inside a pass shares its read, and the outer one drops it', () => {
+    seedAll()
+    counting(reads => {
+      withOneStatusRead(() => { readClaudeStatus('a', dir); withOneStatusRead(() => readClaudeStatus('b', dir)); readClaudeStatus('c', dir) })
+      expect(reads()).toBe(names.length)
+      readClaudeStatus('a', dir)
+      expect(reads()).toBe(2 * names.length)
+    })
+  })
+  test('the pid is checked at each lookup, inside a pass too', () => {
     put('1.json', { pid: process.pid, sessionId: 'sid-a', status: 'idle', tmux: 'cedar:@5.%9' })
-    const alive = spyOn(process, 'kill')
+    const kill = spyOn(process, 'kill')
     try {
-      expect(readClaudeStatus('cedar', dir)?.sessionId).toBe('sid-a')
-      alive.mockImplementation(() => { throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' }) })
-      expect(readClaudeStatus('cedar', dir)).toBeNull()
-    } finally { alive.mockRestore() }
+      withOneStatusRead(() => {
+        expect(readClaudeStatus('cedar', dir)?.sessionId).toBe('sid-a')
+        kill.mockImplementation(() => { throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' }) })
+        expect(readClaudeStatus('cedar', dir)).toBeNull()
+      })
+    } finally { kill.mockRestore() }
   })
 })
 

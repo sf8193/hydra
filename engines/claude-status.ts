@@ -29,17 +29,9 @@ export function blockedReason(status: ClaudeLiveStatus | null): string | null {
 
 type StatusFile = { pid: number; status: ClaudeLiveStatus }
 
-// One parsed read of a sessions folder, by tmux name. A pass over every session asks once per session, so each lookup reading
-// the whole folder read it N times over on the daemon's one thread. A read is kept until the current synchronous run ends (the
-// next microtask), so code that awaits never gets an answer from before its await, and no time-to-live is needed.
-const folders = new Map<string, Map<string, StatusFile[]>>()
-
-function folderOf(dir: string): Map<string, StatusFile[]> {
-  const kept = folders.get(dir)
-  if (kept) return kept
+/** Every status file in the folder that names a session, by tmux name, its pid not yet checked. */
+function readFolder(dir: string): Map<string, StatusFile[]> {
   const byTmux = new Map<string, StatusFile[]>()
-  folders.set(dir, byTmux)
-  queueMicrotask(() => folders.delete(dir))
   let names: string[]
   try { names = readdirSync(dir) } catch { return byTmux }
   for (const name of names) {
@@ -58,9 +50,30 @@ function folderOf(dir: string): Map<string, StatusFile[]> {
   return byTmux
 }
 
-/** Every live claude running under that tmux name. The pid is checked at each lookup, not when the folder was read. */
+// The folders read once for the pass now running (withOneStatusRead), by folder; undefined outside one.
+let shared: Map<string, Map<string, StatusFile[]>> | undefined
+
+/**
+ * Runs `fn` with one read of each status folder for every lookup inside it, dropped when `fn` returns or throws. For a pass that
+ * only reports, over every session: each lookup reading the whole folder costs N x N reads on the daemon's one thread. A check made
+ * before acting on a session (ending, restarting, typing into it) reads afresh: it stays outside.
+ */
+export function withOneStatusRead<T>(fn: () => T): T {
+  if (shared) return fn()
+  shared = new Map()
+  try { return fn() } finally { shared = undefined }
+}
+
+function folder(dir: string): Map<string, StatusFile[]> {
+  if (!shared) return readFolder(dir)
+  let kept = shared.get(dir)
+  if (!kept) shared.set(dir, kept = readFolder(dir))
+  return kept
+}
+
+/** Every live claude running under that tmux name. The pid is checked at each lookup, inside a shared read too. */
 export function liveClaudeStatuses(tmuxName: string, dir: string = join(claudeConfigDir(), 'sessions')): ClaudeLiveStatus[] {
-  return (folderOf(dir).get(tmuxName) ?? []).filter(f => pidAlive(f.pid)).map(f => ({ ...f.status }))
+  return (folder(dir).get(tmuxName) ?? []).filter(f => pidAlive(f.pid)).map(f => ({ ...f.status }))
 }
 
 export function readClaudeStatus(tmuxName: string, dir?: string): ClaudeLiveStatus | null {

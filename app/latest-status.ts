@@ -12,7 +12,7 @@ import { latestStatusEnabled } from '../infra/hydra-config.js'
 import { registry, threadRegistry, type SessionInfo } from '../sessions/registry.js'
 import { operatorAloneIn } from '../sessions/access.js'
 import { confinedToWorkdir } from '../sessions/tool-surface.js'
-import { resolveEngine } from '../sessions/engine-instances.js'
+import { resolveEngine, withOneReadPerEngine } from '../sessions/engine-instances.js'
 import { safeSend } from '../infra/util.js'
 import { owesChatReply } from './reply-guard.js'
 import { wordsSentAt } from './words-sent.js'
@@ -101,23 +101,26 @@ function post(info: SessionInfo, turn: ClosingTurn): void {
 export function pollClosingStatus(since: number): void {
   const how = gateway.closingStatus
   if ((how !== 'repost' && how !== 'edit') || !latestStatusEnabled()) return
-  for (const info of registry.values()) {
-    try {
-      const engine = info.adapter ?? resolveEngine(info.engine)
-      // A relaunched session is a new record on the old log: words said before it were the last record's to post.
-      const from = Math.max(since, info.createdAt)
-      const turn = shownClosing(info.threadId, info.sessionId, undefined, () => {
-        const ended = engine.turnEndedAt(info)
-        if (ended === undefined || ended < from) return null
-        // The log can be written after the engine says the turn ended: a change in either is another look.
-        const mark = `${ended}:${bytesOf(engine.logPath?.(info))}`
-        if (seen.get(info.sessionId) === mark) return null
-        seen.set(info.sessionId, mark)
-        return engine.closingTurn({ ...info, claudeSessionId: engine.conversationNow?.(info) ?? info.claudeSessionId }, info.threadId)
-      })
-      if (turn && Date.parse(turn.at) >= from - from % (engine.closingTimePrecisionMs ?? 1)) post(info, turn)
-    } catch (err) { process.stderr.write(`daemon: latest status: ${info.tmuxName}: ${err}\n`) }
-  }
+  // One read of each engine's state for the pass: it only posts words. A check before acting on a session reads afresh (session-health).
+  withOneReadPerEngine(() => {
+    for (const info of registry.values()) {
+      try {
+        const engine = info.adapter ?? resolveEngine(info.engine)
+        // A relaunched session is a new record on the old log: words said before it were the last record's to post.
+        const from = Math.max(since, info.createdAt)
+        const turn = shownClosing(info.threadId, info.sessionId, undefined, () => {
+          const ended = engine.turnEndedAt(info)
+          if (ended === undefined || ended < from) return null
+          // The log can be written after the engine says the turn ended: a change in either is another look.
+          const mark = `${ended}:${bytesOf(engine.logPath?.(info))}`
+          if (seen.get(info.sessionId) === mark) return null
+          seen.set(info.sessionId, mark)
+          return engine.closingTurn({ ...info, claudeSessionId: engine.conversationNow?.(info) ?? info.claudeSessionId }, info.threadId)
+        })
+        if (turn && Date.parse(turn.at) >= from - from % (engine.closingTimePrecisionMs ?? 1)) post(info, turn)
+      } catch (err) { process.stderr.write(`daemon: latest status: ${info.tmuxName}: ${err}\n`) }
+    }
+  })
 }
 
 /** Resolves once every queued post has run. For tests. */
