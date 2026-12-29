@@ -10,10 +10,11 @@ import { gateway, DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
 import { heardIn } from '../sessions/access.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
-import type { BoardResponse, ChatResponse, EndedResponse, PageEvent, SentFrom } from '../shared/web-api.js'
+import type { BoardResponse, ChatResponse, EndedResponse, PageEvent, SentFrom, TranscribeResponse } from '../shared/web-api.js'
 import { CHAT_KEPT_DAYS, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
+import { MIME_EXT, transcribeAudio, voiceConfigured } from '../infra/transcription.js'
 import { areWaiting, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
-import { throughDoor, type RemoteDoor, type Visitor } from './web-door.js'
+import { isTranscribe, throughDoor, type RemoteDoor, type Visitor } from './web-door.js'
 import { nowMs } from '../shared/clock.js'
 import { citedReader, fromThisComputer } from './web-cited.js'
 import { fileResponse, postRequest, previewResponse, uploadTo, isFileIds } from './web-files.js'
@@ -68,6 +69,9 @@ export const TURN_END_MS = 2_000
 const BOARD_PUSH_MS = 100
 /** Far above any message a person types. */
 const MAX_BODY_BYTES = 1024 * 1024
+const AUDIO_MIME_RE = /^audio\/[a-z0-9.+-]+(?:\s*;.*)?$/
+const MAX_HINTS = 50
+const MAX_HINT_LEN = 64
 /**
  * Commands that need no session brought back: they act on the ended one, which they would then find running, or ask hydra itself. No
  * pattern that ordinary words match ("review my changes", "recover the file") is here: those are for the session.
@@ -135,6 +139,8 @@ export const liveDeps = {
   },
   /** Whether a message from this user would be heard at all: false with no operator, or with `[gateways.web] off`. */
   takes: (user: string): boolean => heardIn({ isDM: true, channelId: DEFAULT_SESSION_CHANNEL, parentChannelId: null }, user),
+  voice: voiceConfigured,
+  transcribe: transcribeAudio,
 }
 
 /** The writes taken while `[gateways.web]` is off: a restart, which may be what mends it, the phone's alert address, which every open of the app sends, and a spoken answer, which says so aloud. */
@@ -158,6 +164,24 @@ export async function compressed(req: Request, res: Response): Promise<Response>
 const sentFrom = (req: Request): SentFrom => /iPhone|Android.+Mobile/.test(req.headers.get('user-agent') ?? '') ? 'phone' : 'computer'
 
 const refuse = (status: number, error: string): Response => Response.json({ error }, { status })
+
+async function transcribeRoute(req: Request, params: URLSearchParams, deps: Pick<typeof liveDeps, 'running' | 'transcribe'>): Promise<Response> {
+  const rawType = (params.get('type') ?? '').trim().toLowerCase()
+  if (!AUDIO_MIME_RE.test(rawType)) return refuse(400, 'invalid or missing audio MIME type')
+  const mime = rawType.split(';')[0]!.trim()
+  const bytes = new Uint8Array(await req.arrayBuffer())
+  if (bytes.byteLength === 0) return refuse(400, 'audio is empty')
+  const extra = (params.get('hints') ?? '').split(',').map(h => h.trim()).filter(h => h && h.length <= MAX_HINT_LEN).slice(0, MAX_HINTS)
+  const hints = [...deps.running().map(c => c.name), ...extra]
+  const res = await deps.transcribe(bytes, `voice.${MIME_EXT[mime] ?? 'audio'}`, mime, { hints })
+  if (res.ok) return Response.json({ text: res.text } satisfies TranscribeResponse)
+  switch (res.kind) {
+    case 'unconfigured': return refuse(503, res.error)
+    case 'too_large': return refuse(413, res.error)
+    case 'upstream': return refuse(502, res.error)
+    default: { const _: never = res.kind; return _ }
+  }
+}
 
 /** The strings at `names` in a JSON body, each non-blank; undefined when the body is anything else. */
 async function fields<K extends string>(req: Request, ...names: K[]): Promise<Record<K, string> | undefined> {
@@ -185,12 +209,16 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   let boardTimer: ReturnType<typeof setTimeout> | undefined, boardStale = false, stopped = false
   /** Pushes the board itself, one read at a time so an older one cannot land last. Without `page`: its mark differs by door, and a page
    * told the wrong one reloads. A read that fails sends the bare event, and the page asks. */
+  const boardNow = async (): Promise<BoardResponse> => {
+    const { voice: _, ...board } = await deps.board()
+    return deps.voice() ? { ...board, voice: true } : board
+  }
   const pushBoard = () => {
     boardTimer ??= setTimeout(async () => {
       // The last page may have gone while this waited.
       if (!pages.any()) return void (boardTimer = undefined)
       boardStale = false
-      const data = await deps.board().then(({ page, ...board }) => board, () => undefined)
+      const data = await boardNow().then(({ page, ...board }) => board, () => undefined)
       boardTimer = undefined
       if (stopped) return
       pages.tell({ type: 'board', data })
@@ -231,7 +259,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const reread = ({ threadId }: { threadId: string }) => tell({ type: 'reread', thread: threadId })
   const subscribed = [on('main:bridge-registered', () => tell({ type: 'board' }), 'web: main is back'), on('session:bridge-registered', ({ threadId }) => { if (pages.any()) follow([threadId]) }, 'web: a chat has its session'), on('session:death', reread, 'web: a chat lost its session'),
     on('session:marked-dead', ({ sessionId }) => { const threadId = boardThreads()[sessionId]; if (threadId) reread({ threadId }) }, 'web: a chat\'s session crashed'),
-    // The groups are hydra.toml's, so an edit redraws them.
+    // Groups and [voice] live in hydra.toml, so an edit redraws them.
     onHydraConfigLoad(() => tell({ type: 'board' }))]
   const sends = webSends(page, deps)
   /** The one way a chat is put together: for the page, a session's `fetch_messages` and Decisions. */
@@ -252,8 +280,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     // A spoken brief is not the app on screen: alerts stay due.
     if (device !== undefined && url && !route.includes(' /api/brief')) pages.noteAsked(device, req.method, url)
     if (route === 'GET /api/here') return Response.json({})
-    // Only a file may be larger; a body that does not say its size is not read.
-    if (req.method !== 'GET' && !uploadTo(req) && !(Number(req.headers.get('content-length') ?? NaN) <= MAX_BODY_BYTES)) return refuse(413, 'it is too long')
+    // Only a file or audio clip may be larger; a body that does not say its size is not read.
+    if (req.method !== 'GET' && !uploadTo(req) && !isTranscribe(req) && !(Number(req.headers.get('content-length') ?? NaN) <= MAX_BODY_BYTES)) return refuse(413, 'it is too long')
     if (req.method === 'POST' && !OPEN_WHILE_OFF.has(route) && !deps.takes(page.operator())) return refuse(409, UNHEARD)
     // The door let this host in, so it is one of hydra's own names.
     if (route === 'GET /') return new Response(html(), { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': framePolicy(`${device === undefined ? 'http' : 'https'}://${req.headers.get('host')}`, device === undefined ? {} : remote?.hydras) } })
@@ -262,7 +290,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     // The second is asked for by browsers on their own.
     if (route === 'GET /favicon.png' || route === 'GET /favicon.ico') return iconOf(deps.look().icon(), FAVICON)
     if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' } })
-    if (route === 'GET /api/board') return Response.json({ ...await deps.board(), page: markOf(html()) })
+    if (route === 'GET /api/board') return Response.json({ ...await boardNow(), page: markOf(html()) })
     if (route === 'GET /api/events') { const stream = pages.open(who); follow(); return stream }
     if (route === 'GET /api/push') return alerts ? Response.json({ key: alerts.publicKey }) : refuse(404, 'no alerts here')
     if (route === 'POST /api/push') {
@@ -357,6 +385,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
       const file = await cited.file(names[1]!, decodeURIComponent(names[2]), Number(names[3]), fromThisComputer(device))
       return 'refused' in file ? refuse(409, file.refused) : Response.json(file)
     }
+    if (route === 'POST /api/transcribe') return transcribeRoute(req, url!.searchParams, deps)
     const to = uploadTo(req)
     if (to) {
       if (to !== NEW_CHAT && !deps.isThreadId(to)) return refuse(404, `${to} is not a chat`)
