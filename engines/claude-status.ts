@@ -27,23 +27,40 @@ export function blockedReason(status: ClaudeLiveStatus | null): string | null {
   return Array.from((status.waitingFor ?? 'waiting').replace(/[\p{C}`]+/gu, ' ').trim()).slice(0, 120).join('') || 'waiting'
 }
 
-/** Every live claude running under that tmux name. */
-export function liveClaudeStatuses(tmuxName: string, dir: string = join(claudeConfigDir(), 'sessions')): ClaudeLiveStatus[] {
-  const live: ClaudeLiveStatus[] = []
+type StatusFile = { pid: number; status: ClaudeLiveStatus }
+
+// One parsed read of a sessions folder, by tmux name. A pass over every session asks once per session, so each lookup reading
+// the whole folder read it N times over on the daemon's one thread. A read is kept until the current synchronous run ends (the
+// next microtask), so code that awaits never gets an answer from before its await, and no time-to-live is needed.
+const folders = new Map<string, Map<string, StatusFile[]>>()
+
+function folderOf(dir: string): Map<string, StatusFile[]> {
+  const kept = folders.get(dir)
+  if (kept) return kept
+  const byTmux = new Map<string, StatusFile[]>()
+  folders.set(dir, byTmux)
+  queueMicrotask(() => folders.delete(dir))
   let names: string[]
-  try { names = readdirSync(dir) } catch { return [] }
+  try { names = readdirSync(dir) } catch { return byTmux }
   for (const name of names) {
     if (!name.endsWith('.json')) continue
     let raw: unknown
     try { raw = JSON.parse(readFileSync(join(dir, name), 'utf8')) } catch { continue }
     if (!raw || typeof raw !== 'object') continue
     const d = raw as Record<string, unknown>
-    if (typeof d.tmux !== 'string' || d.tmux.split(':')[0] !== tmuxName) continue
+    if (typeof d.tmux !== 'string') continue
     if (typeof d.sessionId !== 'string' || typeof d.status !== 'string') continue
-    if (typeof d.pid !== 'number' || !Number.isInteger(d.pid) || !pidAlive(d.pid)) continue
-    live.push({ sessionId: d.sessionId, status: d.status, statusUpdatedAt: typeof d.statusUpdatedAt === 'number' ? d.statusUpdatedAt : undefined, waitingFor: typeof d.waitingFor === 'string' ? d.waitingFor : undefined, cwd: typeof d.cwd === 'string' ? d.cwd : undefined })
+    if (typeof d.pid !== 'number' || !Number.isInteger(d.pid)) continue
+    const tmux = d.tmux.split(':')[0]
+    const status: ClaudeLiveStatus = { sessionId: d.sessionId, status: d.status, statusUpdatedAt: typeof d.statusUpdatedAt === 'number' ? d.statusUpdatedAt : undefined, waitingFor: typeof d.waitingFor === 'string' ? d.waitingFor : undefined, cwd: typeof d.cwd === 'string' ? d.cwd : undefined }
+    byTmux.set(tmux, [...byTmux.get(tmux) ?? [], { pid: d.pid, status }])
   }
-  return live
+  return byTmux
+}
+
+/** Every live claude running under that tmux name. The pid is checked at each lookup, not when the folder was read. */
+export function liveClaudeStatuses(tmuxName: string, dir: string = join(claudeConfigDir(), 'sessions')): ClaudeLiveStatus[] {
+  return (folderOf(dir).get(tmuxName) ?? []).filter(f => pidAlive(f.pid)).map(f => ({ ...f.status }))
 }
 
 export function readClaudeStatus(tmuxName: string, dir?: string): ClaudeLiveStatus | null {

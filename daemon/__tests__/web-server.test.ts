@@ -482,24 +482,25 @@ test('nobody rewrites the operator\'s words, live or in history', async () => {
   await expect(web.delete(thread, id)).rejects.toThrow('operator')
 })
 
-test('a chat is told to read again when its session ends a turn', () => {
+// Each read is its own poll, as in the daemon: the status folder is read once per synchronous run.
+test('a chat is told to read again when its session ends a turn', async () => {
   const dir = join(claudeConfigDir(), 'sessions'), file = join(dir, 'web-turn.json')
   mkdirSync(dir, { recursive: true })
-  const now = (status: string, statusUpdatedAt: number) => writeFileSync(file, JSON.stringify({ sessionId: 'c', status, statusUpdatedAt, pid: process.pid, tmux: `${mainTmux()}:@1.%1` }))
+  const now = async (status: string, statusUpdatedAt: number) => { await new Promise<void>(r => setTimeout(r, 0)); writeFileSync(file, JSON.stringify({ sessionId: 'c', status, statusUpdatedAt, pid: process.pid, tmux: `${mainTmux()}:@1.%1` })) }
   const seen = new Map<string, number>()
   try {
-    now('idle', 1)
+    await now('idle', 1)
     expect(endedTurns(seen)).toEqual([])
-    now('busy', 2)
+    await now('busy', 2)
     expect(endedTurns(seen)).toEqual([])
-    now('idle', 3)
+    await now('idle', 3)
     expect(endedTurns(seen)).toEqual([DEFAULT_SESSION_CHANNEL])
     expect(endedTurns(seen)).toEqual([])
     // First seen in its first turn, whose work would otherwise read as running until the next one ends.
     const fresh = new Map<string, number>()
-    now('busy', 4)
+    await now('busy', 4)
     expect(endedTurns(fresh)).toEqual([])
-    now('idle', 5)
+    await now('idle', 5)
     expect(endedTurns(fresh)).toEqual([DEFAULT_SESSION_CHANNEL])
   } finally { rmSync(file, { force: true }) }
 })
