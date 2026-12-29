@@ -3,7 +3,7 @@ import { writeFileSync, mkdtempSync, symlinkSync, linkSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { KEPT_EXTENSIONS } from '../../infra/confined-inbox.js'
-import { AUDIO_EXTENSIONS, isAudioFile, mergeTranscripts, platformTranscriptText, registerVoiceConfig, transcriptionEnabled, transcribeAudio, transcribeDownload, transcribeDownloads, voiceConfigured } from '../../infra/transcription.js'
+import { AUDIO_EXTENSIONS, isAudioFile, mergeTranscripts, platformTranscriptText, registerVoiceConfig, transcriptionEnabled, transcribeAudio, transcribeDownload, transcribeDownloads, transcribeFile, voiceConfigured } from '../../infra/transcription.js'
 import { _resetScrubbedForTesting, registerSpawnVars } from '../../shared/spawn-env.js'
 
 describe('isAudioFile', () => {
@@ -310,6 +310,22 @@ describe('voiceConfigured and transcribeAudio provider adapters', () => {
     delete process.env.HYDRA_TRANSCRIBE_ENABLED
     registerVoiceConfig(() => ({ provider: 'local', url: 'http://127.0.0.1:9999/t' }))
     expect(voiceConfigured()).toBe(true)
+
+    registerVoiceConfig(() => ({ provider: 'openai', apiKeyEnv: 'TEST_VOICE_KEY' }))
+    expect(voiceConfigured()).toBe(false)
+    process.env.TEST_VOICE_KEY = 'present'
+    expect(voiceConfigured()).toBe(true)
+
+    // Direct transcribeFile honors HYDRA_TRANSCRIBE_ENABLED=0 even with absent [voice]
+    registerVoiceConfig(() => undefined)
+    process.env.HYDRA_TRANSCRIBE_ENABLED = '0'
+    let calls = 0
+    globalThis.fetch = (async () => { calls++; throw new Error('must not call network') }) as unknown as typeof fetch
+    const dir = mkdtempSync(join(tmpdir(), 'hydra-transcribe-disabled-'))
+    const p = join(dir, 'a.m4a')
+    writeFileSync(p, 'data')
+    expect(await transcribeFile(p, 'audio/mp4')).toBeNull()
+    expect(calls).toBe(0)
   })
 
   test('local provider posts multipart audio with optional Bearer token', async () => {

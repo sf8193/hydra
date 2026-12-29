@@ -600,7 +600,7 @@ export type HydraConfig = {
   specialists: Record<string, Specialist>
   /** `[standards.<name>]`, in file order: the order their files are shown in. Absent when none is declared: no session is shown one. */
   standards?: readonly Standard[]
-  /** `[voice]`: speech-to-text provider for dictation and web voice input. Absent: falls back to `HYDRA_TRANSCRIBE_URL` / local default. */
+  /** `[voice]`: STT provider for dictation and web voice. Absent: `voiceConfigured`/`transcribeAudio` need `HYDRA_TRANSCRIBE_URL`; `transcribeFile` falls back to local default. */
   voice?: VoiceConfig
   /** `[groups.<id>]`, in file order. Absent when none is declared. */
   groups?: readonly GroupDef[]

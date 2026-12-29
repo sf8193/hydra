@@ -1,7 +1,6 @@
 // Reads [voice]: speech-to-text provider settings for dictation and web voice input.
 import { join } from 'path'
-import { ENV_NAME_RE, tokenVarRefusal } from '../shared/spawn-env.js'
-import { GATEWAY_DEFAULT_ENVS } from './load-slack.js'
+import { ENV_NAME_RE, SCRUBBED_SPAWN_VARS, tokenVarRefusal } from '../shared/spawn-env.js'
 import { DEFAULT_LOCAL_TRANSCRIBE_URL, VOICE_PROVIDERS, type LoadEnv, type VoiceConfig } from './types.js'
 import type { Readers, Table } from './readers.js'
 
@@ -22,12 +21,18 @@ export function readVoice(doc: Table, { error, warn, unknownKeys, table, str, st
   const keyRaw = str(t, 'api_key_env', 'voice')
   let apiKeyEnv: string | undefined
   if (keyRaw !== undefined) {
-    const owned = envOwner.get(keyRaw) ?? (GATEWAY_DEFAULT_ENVS.includes(keyRaw) ? 'the chat gateway' : undefined)
+    const owned = envOwner.get(keyRaw)
+    const reserved = (SCRUBBED_SPAWN_VARS as readonly string[]).includes(keyRaw) || keyRaw.startsWith('HYDRA_SLACK_')
     const refusal = tokenVarRefusal(keyRaw)
     if (!ENV_NAME_RE.test(keyRaw)) error('voice.api_key_env', `"${keyRaw}" must name an environment variable, like VOICE_OPENAI_API_KEY`)
+    else if (reserved) error('voice.api_key_env', `"${keyRaw}" is a built-in daemon token variable and cannot be used for voice transcription`)
     else if (refusal) error('voice.api_key_env', `"${keyRaw}" ${refusal}, so it cannot hold a token; use a dedicated variable like VOICE_OPENAI_API_KEY`)
     else if (owned) error('voice.api_key_env', `"${keyRaw}" is already the token variable of ${owned}: each token needs its own variable`)
-    else { apiKeyEnv = keyRaw; envOwner.set(keyRaw, 'voice.api_key_env'); if (!env.envFileHas(keyRaw)) warn('voice.api_key_env', `${join(env.stateDir, '.env')} does not set ${keyRaw}, so voice transcription stays off until it does`) }
+    else {
+      apiKeyEnv = keyRaw
+      envOwner.set(keyRaw, 'voice.api_key_env')
+      if (!env.envFileHas(keyRaw)) warn('voice.api_key_env', `${join(env.stateDir, '.env')} does not set ${keyRaw}, so voice transcription stays off until it does`)
+    }
   }
   const hintsRaw = strList(t, 'hints', 'voice')
   if (hintsRaw && hintsRaw.length > MAX_HINTS) error('voice.hints', `allows at most ${MAX_HINTS} items`)
@@ -38,6 +43,10 @@ export function readVoice(doc: Table, { error, warn, unknownKeys, table, str, st
     return []
   })
   if (!provider) return undefined
+  if (provider === 'local' && model) warn('voice.model', 'is ignored by provider "local"')
+  if (hints.length && (provider === 'local' || provider === 'elevenlabs' || (provider === 'deepgram' && model && !/^nova-3/i.test(model)))) {
+    warn('voice.hints', `is ignored by provider "${provider}"${provider === 'deepgram' ? ` with model "${model}"` : ''}`)
+  }
   const opt = { ...(model && { model }), ...(hints.length && { hints }) }
   if (provider === 'local') return { provider, url: url ?? DEFAULT_LOCAL_TRANSCRIBE_URL, ...(apiKeyEnv && { apiKeyEnv }), ...opt }
   if (apiKeyEnv) return { provider, apiKeyEnv, ...(url && { url }), ...opt }

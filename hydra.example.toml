@@ -57,8 +57,8 @@ link_claude = false                   # true: each agy launch links your Claude 
 # [voice]
 # provider = "openai"                 # "local" | "openai" | "deepgram" | "elevenlabs"
 # api_key_env = "VOICE_OPENAI_API_KEY"
-# model = "gpt-4o-mini-transcribe"    # optional; local/openai/deepgram/elevenlabs each have a default
-# hints = ["Hydra", "Tailscale"]      # optional domain terms (max 50 items, 60 chars each)
+# model = "gpt-4o-mini-transcribe"    # optional; openai/deepgram/elevenlabs each have a default (ignored by local)
+# hints = ["Hydra", "Tailscale"]      # optional domain terms for openai and deepgram nova-3 (max 50 items, 60 chars each)
 
 # --- gateways: how you talk to hydra. Discord is a gateway only if it has a table here. Tokens stay in .env. ---
 # (Slack's gateway reads SLACK_BOT_TOKEN and SLACK_APP_TOKEN from .env and has no table.)

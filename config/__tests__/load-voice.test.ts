@@ -25,6 +25,7 @@ describe('[voice] config', () => {
 
     const localFull = load('[voice]\nprovider = "local"\nurl = "http://127.0.0.1:9000/stt"\napi_key_env = "VOICE_LOCAL_KEY"\nmodel = "whisper"\nhints = ["  Hydra ", "Tailscale"]\n')
     expect(localFull.ok && localFull.config.voice).toEqual({ provider: 'local', url: 'http://127.0.0.1:9000/stt', apiKeyEnv: 'VOICE_LOCAL_KEY', model: 'whisper', hints: ['Hydra', 'Tailscale'] })
+    expect(localFull.warnings.map(w => w.path).sort()).toEqual(['voice.hints', 'voice.model'])
 
     const openai = load('[voice]\nprovider = "openai"\napi_key_env = "VOICE_OPENAI_KEY"\n')
     expect(openai.ok && openai.config.voice).toEqual({ provider: 'openai', apiKeyEnv: 'VOICE_OPENAI_KEY' })
@@ -55,12 +56,20 @@ describe('[voice] config', () => {
     expect(errorsOf('[voice]\nprovider = "openai"\napi_key_env = "PATH"\n')[0]).toContain('is a variable sessions need')
     expect(errorsOf('[voice]\nprovider = "openai"\napi_key_env = "HYDRA_FOO"\n')[0]).toContain('is a variable sessions need')
     expect(errorsOf('[voice]\nprovider = "openai"\napi_key_env = "A_BOT_TOKEN"\n')[0]).toContain('already the token variable of slack.apps.default.bot_token_env')
-    expect(errorsOf('[voice]\nprovider = "openai"\napi_key_env = "DISCORD_BOT_TOKEN"\n')[0]).toContain('already the token variable of the chat gateway')
+    expect(errorsOf('[voice]\nprovider = "openai"\napi_key_env = "DISCORD_BOT_TOKEN"\n')[0]).toContain('built-in daemon token variable')
+    expect(errorsOf('[voice]\nprovider = "openai"\napi_key_env = "HYDRA_SLACK_USER_TOKEN"\n')[0]).toContain('built-in daemon token variable')
+    expect(errorsOf('[voice]\nprovider = "openai"\napi_key_env = "HYDRA_FALLBACK_OAUTH_TOKEN"\n')[0]).toContain('built-in daemon token variable')
     expect(errorsOf('[voice]\nprovider = "openai"\napi_key_env = "VOICE_KEY"\n', '[mcp_servers.s]\ncommand = "/bin/sh"\ntoken_env = ["VOICE_KEY"]\n')[0]).toContain('token variable of voice.api_key_env')
 
     const missing = load('[voice]\nprovider = "openai"\napi_key_env = "VOICE_MISSING_KEY"\n', false)
     expect(missing.ok).toBe(true)
     expect(missing.warnings.some(w => w.path === 'voice.api_key_env' && w.message.includes('VOICE_MISSING_KEY'))).toBe(true)
+    const dgNova3 = load('[voice]\nprovider = "deepgram"\napi_key_env = "VOICE_DG"\nhints = ["Hydra"]\n')
+    expect(dgNova3.ok && dgNova3.warnings.filter(w => w.path === 'voice.hints')).toEqual([])
+    const dgNova2 = load('[voice]\nprovider = "deepgram"\napi_key_env = "VOICE_DG"\nmodel = "nova-2"\nhints = ["Hydra"]\n')
+    expect(dgNova2.ok && dgNova2.warnings.some(w => w.path === 'voice.hints')).toBe(true)
+    const elHints = load('[voice]\nprovider = "elevenlabs"\napi_key_env = "VOICE_EL"\nhints = ["Hydra"]\n')
+    expect(elHints.ok && elHints.warnings.some(w => w.path === 'voice.hints')).toBe(true)
   })
 
   test('bounds hints count and item length and rejects blank entries', () => {
