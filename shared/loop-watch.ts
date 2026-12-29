@@ -160,7 +160,7 @@ export function stallCause(s: Pick<LoopStall, 'ms' | 'beatMs' | 'owners'>): stri
     const parts = o.parts.filter(p => Math.round(p.ms) > 0)
     const shown = parts.length > 1 || (parts[0] && parts[0].name !== OWN_CODE && parts[0].name !== o.name) ? parts.slice(0, NAMED_PARTS) : []
     // A part metered outside timed work is its own owner, and says what a part says.
-    const itself = parts.find(p => p.name === o.name)
+    const itself = !shown.length && parts[0]?.name === o.name ? parts[0] : undefined
     return `${o.name} ${itself ? spent(itself) : `${millis(o.ms)}${runs(o.runs)}`}${shown.length ? ` (${shown.map(p => `${p.name} ${spent(p)}`).join(', ')})` : ''}`
   })
   if (v.kind === 'held') return `held by ${said[0]}${said[1] ? `; also ${said[1]}` : ''}${more(v.owners)}`

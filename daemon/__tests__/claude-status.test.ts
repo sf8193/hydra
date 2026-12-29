@@ -3,6 +3,7 @@ import * as fs from 'fs'
 import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { rewrite } from './rewrite.js'
 import { blockedReason, liveClaudeStatuses, readClaudeStatus, withOneStatusRead } from '../../engines/claude-status.js'
 
 let dir: string
@@ -70,7 +71,7 @@ describe('a status file that has not changed', () => {
   test('rewritten in place at the same length, it is read at the next lookup', () => {
     one('busy'); settle()
     expect(readClaudeStatus('cedar', dir)?.status).toBe('busy')
-    one('idle')
+    rewrite(join(dir, '1.json'), JSON.stringify({ pid: process.pid, sessionId: 's', status: 'idle', tmux: 'cedar:@5.%9' }))
     expect(readClaudeStatus('cedar', dir)?.status).toBe('idle')
   })
   test('caught half written, it is read again though nothing about it changed', () => {

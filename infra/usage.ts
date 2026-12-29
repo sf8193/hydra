@@ -97,7 +97,7 @@ export function readTail(path: string, bytes: number): string | null {
 // served it. Skips synthetic (`<...>` model) and sidechain lines. The tail read doubles until it finds one or has read the whole
 // file, so a turn line of any length is found: null means the transcript has no model turn, never "too long to read".
 const CONTEXT_TAIL_BYTES = 256 * 1024
-export type ContextTurn = { tokens: number; model: string }
+export type ContextTurn = Readonly<{ tokens: number; model: string }>   // one object is given to every caller while the file is unchanged
 export const lastContextTurn = (path: string): ContextTurn | null => metered('transcript tail', () => {
   try { return unchangedContextTurn(path) } catch { return null }
 })

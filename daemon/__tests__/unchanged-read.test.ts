@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync 
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { unchangedRead } from '../../infra/unchanged-read.js'
+import { rewrite } from './rewrite.js'
 
 let dir: string, file: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'unchanged-')); file = join(dir, 'f'); setSystemTime(new Date(Date.now() + 60_000)) })
@@ -19,7 +20,7 @@ test('a read that found nothing is made again, though the file has not changed',
 
 test('a write that lands during the read is seen at the next call', () => {
   writeFileSync(file, 'busy')
-  let during = () => writeFileSync(file, 'idle')
+  let during = () => rewrite(file, 'idle')
   const read = unchangedRead(path => { const text = readFileSync(path, 'utf8'); during(); during = () => {}; return { text } })
   expect(read(file)?.text).toBe('busy')
   expect(read(file)?.text).toBe('idle')
@@ -63,6 +64,6 @@ test('a file rewritten at the same length with its modified time put back is rea
   const read = unchangedRead(path => ({ text: readFileSync(path, 'utf8') })), then = new Date(1_700_000_000_000)
   writeFileSync(file, 'busy'); utimesSync(file, then, then)
   expect(read(file)?.text).toBe('busy')
-  writeFileSync(file, 'idle'); utimesSync(file, then, then)
+  rewrite(file, 'idle'); utimesSync(file, then, then)
   expect(read(file)?.text).toBe('idle')
 })
