@@ -34,9 +34,9 @@ export async function requestIfChanged<T>(url: Url, signal?: AbortSignal): Promi
 
 async function answerOf<T>(res: Response): Promise<T> {
   const out = await res.json().catch(() => undefined)
-  // A body past the limit is turned away before anything reads it, so it has no words of its own.
-  if (res.status === 413) throw new Refused('it is too long', res.status)
   if (!res.ok && out?.error) throw new Refused(out.error, res.status, !!out.off, out)
+  // Otherwise, a body past the limit is turned away before anything reads it, so it has no words of its own.
+  if (res.status === 413) throw new Refused('it is too long', res.status)
   // What stands in front of a hydra that is down answers for it, in no words of hydra's.
   if (res.status >= 502 && res.status <= 504) throw new Unreachable(res.status)
   if (!res.ok || out === undefined) throw new Error(`hydra answered ${res.status}`)

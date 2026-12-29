@@ -111,6 +111,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | [Move a chat between hydras](docs/web.md#move-a-chat-here) (`hydra move`) | you want a session from one hydra on this computer in another | keep it where it is |
 | [Alerts on the phone](#alerts-on-the-phone) | you want to hear that a session needs you without opening the app | open the app and look |
 | [Hands-free](#hands-free) (an iPhone Shortcut) | you want to hear what needs you and answer by voice | open the app and look |
+| [Voice dictation](#voice-dictation) (`[voice]` in `hydra.toml`) | you want a mic button in the web app to dictate into any draft box | type or use your keyboard's dictation |
 | [Checklist](docs/web.md#checklist) ("3 of 6" on a web chat and on Home) | you want to see how much of a session's work is left; nothing to set up | read its replies |
 | [Preview](docs/web.md#preview) (beside a web chat) | you want to see the page, plan, drawing or code a session made | download the file from the chat |
 | [Groups](docs/web.md#groups) (`[groups.<id>]`, the web app's session list and Home) | you want the sessions in sections by project, fewer to look through | one flat list, starred sessions on top |
@@ -193,6 +194,38 @@ On an iPhone (iOS 18.4 or later) or in Chrome on Android, add the web app to the
 ### Hands-free
 
 An iPhone Shortcut run by Siri can read what needs you and send what you say back. It uses the phone access above: `GET /api/brief` answers `{ say, question }`, and `POST /api/brief/answer` with that `question` and your words as `text` answers `{ say }`. It sends only while that question still waits; stuck sessions, long questions and merges a session declares are answered on screen. It can also tell a running session something by name (`POST /api/brief/tell` with `name`, `text` and a `key`, answering `{ say, after }`) and read its newest reply (`GET /api/brief/reply?name=…&after=…`). Nothing is told over an open question, and the session is told the words were said by voice. `GET /api/brief?heard=…`, with the `heard` of the last answer, goes on to the next question. Anyone who can run the Shortcut can answer, tell and listen, so turn Siri off on the locked phone if that matters.
+
+### Voice dictation
+
+Add `[voice]` to `hydra.toml` to show a mic button in the web app's Chat, Home Start, and Needs-You Reply boxes (hidden until configured and supported by the browser). Tapping stops recording and inserts the transcribed text into your draft box to review before sending.
+
+Pick one provider:
+
+```toml
+# Local MLX server (Parakeet/Canary, $0 — default url http://127.0.0.1:8123/transcribe)
+[voice]
+provider = "local"
+# url = "http://127.0.0.1:8123/transcribe"
+
+# OpenAI Whisper / GPT-4o Transcribe
+# [voice]
+# provider = "openai"
+# api_key_env = "VOICE_OPENAI_API_KEY"
+# model = "gpt-4o-mini-transcribe"
+
+# Deepgram
+# [voice]
+# provider = "deepgram"
+# api_key_env = "VOICE_DEEPGRAM_API_KEY"
+# model = "nova-3"
+
+# ElevenLabs
+# [voice]
+# provider = "elevenlabs"
+# api_key_env = "VOICE_ELEVENLABS_API_KEY"
+```
+
+Put cloud API keys in the state directory's `.env` under the variable named by `api_key_env` (daemon-only; scrubbed from spawned sessions). Optional `hints = ["hydra", "otter"]` biases recognition toward project terms (supported by `openai` and `deepgram` `nova-3`).
 
 ### Web app settings
 

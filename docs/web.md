@@ -139,6 +139,12 @@ A wait that falls due during the move wakes the session once, in the new chat, o
 - **The phone address is closed until you set `tailscale_login`.** Then a request needs your Tailscale login and a device listed in `tailscale_devices`. Tailscale adds both facts; the phone does not choose them.
 - **A listed device can do all that you can**: read every chat, type to any session and into its terminal, start sessions, merge a pull request a session asks about, change settings and restart hydra. The page has no button for who may come in, but a session can edit `hydra.toml`. **Treat a listed phone as full control of this computer.** If you lose it, take its addresses out of `hydra.toml` **and** remove it in Tailscale. Then run `hydra config check web`, and check the file for a device or login you did not add.
 
+## Voice dictation
+
+When `[voice]` is configured in `hydra.toml` (see [Voice dictation](../README.md#voice-dictation)), a mic button appears in Chat, Home Start, and Needs-You Reply boxes on browsers that support `MediaRecorder` and `getUserMedia` (iOS Safari / Home Screen PWA over Tailscale HTTPS, and desktop browsers). Recording stops automatically after 5 minutes; tap Stop to transcribe into your draft box without sending, or Cancel (`×` or `Escape`) to discard.
+
+With [several hydras in one app](../README.md#several-hydras-in-one-app), if a remote hydra has no `[voice]` configured, the mic falls back automatically to Home's transcription endpoint.
+
 ## Name and icon
 
 The gear under the sessions has a Name and icon section. Type a name and choose an image: the name becomes the browser tab's title, the sidebar's brand and the app's name, and the image becomes the app's icon and the tab's, with the dot that shows a session needs you drawn over it (not in Safari, which reads the tab's icon once). Both apply at once, with no restart, and are kept in hydra's state folder, not in `hydra.toml`. The image is cropped to its middle square. **Use the default** puts back "hydra" and the built-in mark. An app already added to a Home Screen may keep its old name and icon until it is added again.
