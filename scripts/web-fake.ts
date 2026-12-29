@@ -135,7 +135,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const askedIn: Record<string, Record<string, string>> = {}
   let mergeAsked = false, githubDown = false, pushed = false
   let asks = 0
-  let voiceOn = !!voice, transcribeDelayMs = 0, transcribeText = 'hello from voice', transcribeErr: { status: number; error: string } | undefined
+  let voiceOn = !!voice, transcribeText = 'hello from voice', transcribeErr: { status: number; error: string } | undefined
   let transcribeGate: PromiseWithResolvers<void> | undefined
   const transcriptions: { type: string; behind: boolean; hints: string | null; bytes: number }[] = []
 
@@ -283,7 +283,6 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /_fake/voice') {
         voiceOn = !url.searchParams.has('off')
         if (url.searchParams.has('text')) transcribeText = url.searchParams.get('text')!
-        if (url.searchParams.has('delay')) transcribeDelayMs = Number(url.searchParams.get('delay'))
         transcribeErr = url.searchParams.has('error') ? { status: Number(url.searchParams.get('status') ?? 502), error: url.searchParams.get('error')! } : undefined
         emit({ type: 'board' })
         return Response.json({})
@@ -294,7 +293,6 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         const bytes = (await req.arrayBuffer()).byteLength
         transcriptions.push({ type: url.searchParams.get('type') ?? '', behind: url.searchParams.has('behind'), hints: url.searchParams.get('hints'), bytes })
         if (transcribeGate) await transcribeGate.promise
-        else if (transcribeDelayMs) await Bun.sleep(transcribeDelayMs)
         return transcribeErr ? Response.json({ error: transcribeErr.error }, { status: transcribeErr.status }) : Response.json({ text: transcribeText })
       }
       if (route === 'POST /_fake/groups') {
@@ -534,7 +532,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       return res
     },
   })
-  return { transcriptions, strays, looks, unlooked: (on = true) => { unlooked = on }, forks, acts, posts, writtenTo, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
+  return { transcriptions, strays, looks, unlooked: (on = true) => { unlooked = on }, forks, acts, posts, writtenTo, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => { transcribeGate?.resolve(); transcribeGate = undefined; server.stop(true) } }
 }
 
 if (import.meta.main) console.log(`fake hydra on ${(await startFake(Number(process.env.FAKE_PORT ?? 7641))).url}`)

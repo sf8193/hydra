@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { findChrome, openBrowserPage } from '../../scripts/web-browser.js'
 import { startFake } from '../../scripts/web-fake.js'
 import { HOME_NAME } from '../../shared/constants.js'
+import { appendWords } from '../mic.js'
 
 const chrome = findChrome()
 
@@ -12,19 +13,13 @@ const MOCK_RECORDER = `(() => {
   Date.now = () => realNow() + offset
   // Per-document SSE state: load() navigates without draining the prior page's stream, so fake.listeners() can overcount.
   window.__mic = { tracksStopped: 0, timeslices: [], aborts: 0, esOpen: {} }
-  const openEs = new Map()
-  const setEs = (origin, delta) => {
-    const next = (openEs.get(origin) ?? 0) + delta
-    openEs.set(origin, next)
-    window.__mic.esOpen[origin] = next > 0
-  }
   const RealES = window.EventSource
   window.EventSource = class extends RealES {
     constructor(url, init) {
       super(url, init)
       const origin = new URL(String(url), location.href).origin
       let isOpen = false
-      const mark = up => { if (up === isOpen) return; isOpen = up; setEs(origin, up ? 1 : -1) }
+      const mark = up => { if (up === isOpen) return; isOpen = up; window.__mic.esOpen[origin] = (window.__mic.esOpen[origin] ?? 0) + (up ? 1 : -1) }
       this.addEventListener('open', () => mark(true))
       this.addEventListener('error', () => mark(false))
       const realClose = this.close.bind(this)
@@ -78,9 +73,8 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
     home.transcriptions.length = 0
     work.transcriptions.length = 0
     await fetch(`${home.url}/_fake/release-transcribe`, { method: 'POST' })
-    await fetch(`${work.url}/_fake/release-transcribe`, { method: 'POST' })
-    await fetch(`${home.url}/_fake/voice?off&delay=0`, { method: 'POST' })
-    await fetch(`${work.url}/_fake/voice?off&delay=0`, { method: 'POST' })
+    await fetch(`${home.url}/_fake/voice?off`, { method: 'POST' })
+    await fetch(`${work.url}/_fake/voice?off`, { method: 'POST' })
   })
 
   afterEach(() => { expect(thrown).toEqual([]) })
@@ -90,7 +84,7 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
     await until(`location.href.startsWith(${JSON.stringify(home.url)}) && document.readyState === 'complete'`)
     await page.frames(3)
   }
-  const esOpen = (origin: string) => until(`window.__mic.esOpen[${JSON.stringify(origin)}] === true`)
+  const esOpen = (origin: string) => until(`(window.__mic.esOpen[${JSON.stringify(origin)}] ?? 0) > 0`)
   const voiceReported = (name: string, on: boolean) =>
     until(`JSON.parse(document.documentElement.dataset.voices || '{}')[${JSON.stringify(name)}] === ${on}`)
   const startRec = async (sel = '.send .mic') => {
@@ -128,7 +122,7 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
 
   // Guards: Work without [voice] losing dictation, falling back before its board loads, or misordering hints.
   test('Work falls back to Home only after reporting no voice, with behind=1 and active name first', async () => {
-    await fetch(`${home.url}/_fake/voice?text=from+home&delay=0`, { method: 'POST' })
+    await fetch(`${home.url}/_fake/voice?text=from+home`, { method: 'POST' })
     work.sleep()
     try {
       await load('#/at/Work/s/web-otter')
@@ -152,7 +146,7 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
 
   // Guards: transcription overwriting words the user typed while waiting for /api/transcribe.
   test('appends transcription onto live draft without overwriting words typed while transcribing', async () => {
-    await fetch(`${home.url}/_fake/voice?text=spoken+words&delay=0`, { method: 'POST' })
+    await fetch(`${home.url}/_fake/voice?text=spoken+words`, { method: 'POST' })
     await fetch(`${home.url}/_fake/hold-transcribe`, { method: 'POST' })
     try {
       await load('#/s/web-otter')
@@ -171,7 +165,7 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
 
   // Guards: cancel button or Escape leaking microphone tracks or uploading discarded audio.
   test('cancel stops tracks and discards audio without calling /api/transcribe', async () => {
-    await fetch(`${home.url}/_fake/voice?text=ignored&delay=0`, { method: 'POST' })
+    await fetch(`${home.url}/_fake/voice?text=ignored`, { method: 'POST' })
     await load('#/s/web-otter')
     await startRec()
     await js(`document.querySelector('[aria-label="Cancel recording"]').click()`)
@@ -187,7 +181,7 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
 
   // Guards: disabling voice mid-recording hiding the button without unmounting or stopping the stream.
   test('disabling voice mid-recording unmounts Mic and stops tracks', async () => {
-    await fetch(`${home.url}/_fake/voice?text=late&delay=0`, { method: 'POST' })
+    await fetch(`${home.url}/_fake/voice?text=late`, { method: 'POST' })
     await load('#/s/web-otter')
     await startRec()
     await esOpen(home.url)
@@ -199,7 +193,7 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
 
   // Guards: switching chats mid-transcription leaving an in-flight request or mic stream open.
   test('unmounting / switching chats aborts in-flight transcription and stops tracks', async () => {
-    await fetch(`${home.url}/_fake/voice?text=late&delay=0`, { method: 'POST' })
+    await fetch(`${home.url}/_fake/voice?text=late`, { method: 'POST' })
     await fetch(`${home.url}/_fake/hold-transcribe`, { method: 'POST' })
     try {
       await load('#/s/web-otter')
@@ -216,7 +210,7 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
 
   // Guards: server errors trapping Mic in busy state or hiding the error message (including JSON 413).
   test('shows error from /api/transcribe (including JSON 413) and returns button to idle', async () => {
-    await fetch(`${home.url}/_fake/voice?error=audio+exceeds+10+MB&status=413&delay=0`, { method: 'POST' })
+    await fetch(`${home.url}/_fake/voice?error=audio+exceeds+10+MB&status=413`, { method: 'POST' })
     await load('#/s/web-otter')
     await startRec()
     await js(`document.querySelector('[aria-label="Stop recording"]').click()`)
@@ -228,7 +222,7 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
   test('Home recording pill stays uncrushed with Cancel inside 390px phone viewport', async () => {
     await page.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
     try {
-      await fetch(`${home.url}/_fake/voice?text=ok&delay=0`, { method: 'POST' })
+      await fetch(`${home.url}/_fake/voice?text=ok`, { method: 'POST' })
       await load('#/home')
       await startRec('.home .go .mic')
       const box = await js(`(() => { const p = document.querySelector('.home .mic[data-s=rec]').getBoundingClientRect(), c = document.querySelector('[aria-label="Cancel recording"]').getBoundingClientRect(); return { pw: Math.round(p.width), cr: Math.round(c.right), pr: Math.round(p.right), vw: window.innerWidth } })()`) as { pw: number; cr: number; pr: number; vw: number }
@@ -243,7 +237,7 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
 
   // Guards: recording Escape listener stealing Escape from an open dialog (⌘K Finder / Preview).
   test('Escape does not cancel recording when a dialog is open', async () => {
-    await fetch(`${home.url}/_fake/voice?text=ok&delay=0`, { method: 'POST' })
+    await fetch(`${home.url}/_fake/voice?text=ok`, { method: 'POST' })
     await load('#/s/web-otter')
     await startRec()
     await js(`const d = document.createElement('dialog'); d.id = 'test-dlg'; document.body.appendChild(d); d.showModal()`)
@@ -256,18 +250,18 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
 
   // Guards: stale voice target closure when Work disables voice mid-recording and falls back to Home.
   test('switching voice target mid-recording uploads to the latest target', async () => {
-    await fetch(`${work.url}/_fake/voice?text=from+work&delay=0`, { method: 'POST' })
-    await fetch(`${home.url}/_fake/voice?text=from+home&delay=0`, { method: 'POST' })
+    await fetch(`${work.url}/_fake/voice?text=from+work`, { method: 'POST' })
+    await fetch(`${home.url}/_fake/voice?text=from+home`, { method: 'POST' })
     await load('#/at/Work/s/web-otter')
-    await until(`document.querySelector('.send .mic')?.getAttribute('data-voice') === 'Work'`)
+    await voiceReported('Work', true)
     await voiceReported(HOME_NAME, true)
     await esOpen(work.url)
     await startRec()
     const draft = await js(`document.querySelector('.send textarea').value`) as string
     await fetch(`${work.url}/_fake/voice?off`, { method: 'POST' })
-    await until(`document.querySelector('.send .mic')?.getAttribute('data-voice') === ${JSON.stringify(HOME_NAME)}`)
+    await voiceReported('Work', false)
     await js(`document.querySelector('[aria-label="Stop recording"]').click()`)
-    await until(`document.querySelector('.send textarea').value === ${JSON.stringify(`${draft} from home`.trim())}`)
+    await until(`document.querySelector('.send textarea').value === ${JSON.stringify(appendWords(draft, 'from home'))}`)
     expect(work.transcriptions.length).toBe(0)
     expect(home.transcriptions.length).toBe(1)
     expect(home.transcriptions[0]!.behind).toBe(true)

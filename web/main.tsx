@@ -62,6 +62,7 @@ function Page() {
     voices[h.name] ? { hydra: h, behind: false }
     : voices[h.name] === false && voices[HOME.name] ? { hydra: HOME, behind: true }
     : undefined
+  // Sole consumer: web/__tests__/browser-mic.test.ts waits on committed voice state without spying on fetches.
   useEffect(() => {
     if (Object.keys(voices).length) document.documentElement.dataset.voices = JSON.stringify(voices)
     else delete document.documentElement.dataset.voices
