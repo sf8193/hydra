@@ -16,6 +16,7 @@ import { dedupeHints, transcribeAudio, transcribeMaxBytes, transcribeTooLargeErr
 import { areWaiting, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
 import { throughDoor, type RemoteDoor, type Visitor } from './web-door.js'
 import { nowMs } from '../shared/clock.js'
+import { timed } from '../shared/loop-watch.js'
 import { citedReader, fromThisComputer } from './web-cited.js'
 import { fileResponse, isBinaryWrite, isTranscribe, postRequest, previewResponse, uploadTo, isFileIds } from './web-files.js'
 import { homeBoardFor } from './dashboard.js'
@@ -143,6 +144,9 @@ export const liveDeps = {
 
 /** The writes taken while `[gateways.web]` is off: a restart, which may be what mends it, the phone's alert address, which every open of the app sends, and a spoken answer, which says so aloud. */
 const OPEN_WHILE_OFF: ReadonlySet<string> = new Set(['POST /api/settings/restart', 'POST /api/push', 'POST /api/brief/answer', 'POST /api/brief/tell'])
+
+/** The methods a web request's loop-watch name may carry; any other is named `other`. */
+const WEB_METHODS: ReadonlySet<string> = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'])
 
 /** Smaller than this is not worth it. */
 const COMPRESS_FROM_BYTES = 1024
@@ -426,7 +430,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     fetch(req, server) {
       // An event stream is quiet for as long as nothing happens.
       server.timeout(req, 0)
-      return throughDoor(req, door, who => answer(req, who)).then(res => compressed(req, res))
+      // Named by method, a fixed set, never by path: a path carries thread ids and session names.
+      return timed(`web ${WEB_METHODS.has(req.method) ? req.method : 'other'}`, () => throughDoor(req, door, who => answer(req, who)).then(res => compressed(req, res)))
     },
   })
   const server = listen(port, undefined)

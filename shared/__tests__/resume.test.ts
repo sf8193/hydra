@@ -36,7 +36,7 @@ describe('resume detector: a gap the loop watch cannot explain is a resume', () 
     expect(t.resumes).toEqual([{ at: t.now(), gapMs: 99 * MIN }])
     await Bun.sleep(0)
     expect(t.logs).toEqual([
-      'daemon: event loop stalled 6000ms\n',
+      'daemon: event loop stalled 6000ms: no timed work took 1ms or more, so the cause is unknown\n',
       'daemon: resumed after 99m (the machine was asleep or the daemon stalled)\n',
     ])
   })

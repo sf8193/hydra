@@ -36,7 +36,8 @@ import { bridgeLifePath, describeBridgeExit } from '../shared/bridge-life.js'
 import { pidAlive, pruneBridgeLife, readBridgeLife } from '../infra/bridge-life-file.js'
 import type { ButtonDef } from '../gateways/gateway.js'
 import { engineProfile } from '../shared/engines/index.js'
-import { parseBridgeToDaemonMessage } from '../shared/bridge-protocol.js'
+import { parseBridgeToDaemonMessage, type BridgeToDaemonMessage } from '../shared/bridge-protocol.js'
+import { timed } from '../shared/loop-watch.js'
 import { bridgeRegistrationPolicy, isRemoteConn, remoteCliGate, remoteRegisterGate, verifyBridgeRegistration } from '../sessions/cli-caller.js'
 import { dropsNotificationsNow, landsAsTurn } from './delivery-expectation.js'
 import { endOnDone } from './ephemeral-done.js'
@@ -127,8 +128,11 @@ function handleBridgeMessage(conn: BridgeConn, raw: string): void {
     }
     return
   }
-  const msg = parsed.msg
+  // Named by type, a fixed set: a stall in a bridge message is charged to it (a `cli` one to its command, which names itself).
+  timed(`bridge ${parsed.msg.type}`, () => answerBridgeMessage(conn, parsed.msg))
+}
 
+function answerBridgeMessage(conn: BridgeConn, msg: BridgeToDaemonMessage): void {
   // Every message except `register` and `cli` requires an authenticated bridge session:
   // an unregistered socket must never invoke tools, list tools, or inject permission prompts.
   if (msg.type !== 'register' && msg.type !== 'cli' && !conn.sessionId) {

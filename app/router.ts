@@ -52,6 +52,7 @@ import { markUserMessaged } from '../infra/home-status.js'
 import { noteHeard } from './recover-idle.js'
 import { holdForSpecialist, holdingFor, whoseThread, setHeldDelivery } from './specialist-thread.js'
 import { nowMs } from '../shared/clock.js'
+import { timed } from '../shared/loop-watch.js'
 
 type ProtocolModelSelection = { model: string; engine: ProviderId }
 
@@ -255,7 +256,7 @@ export function bindRouter(): void {
     })
   }
 
-  gateway.onMessage(onInbound)   // inbound message routing
+  gateway.onMessage(m => timed('inbound message', () => onInbound(m)))   // inbound message routing, named so a stall in it says so
   /** Whether the thread this message is in has a live session: a template word typed there is a message to it, not a spawn. */
   function sessionLiveIn(m: InboundMessage): boolean {
     const session = registry.getByThread(registry.resolveThreadId(m))
