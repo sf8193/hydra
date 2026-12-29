@@ -4,12 +4,13 @@
  * its look while the Home board other surfaces draw changes. Read-only: it publishes nothing (app/dashboard.ts does).
  */
 
-import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
+import { registry, type SessionInfo, type SessionProgress, type ThreadMetadata } from '../sessions/registry.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { formatDuration } from '../infra/util.js'
 import { getWatchesBySession, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
+import { withOneReadPerEngine } from '../sessions/engine-instances.js'
 import { homeRecoverable } from '../infra/home-status.js'
 import { confirmedStuckState, homeActionable } from './pane-probe.js'
 import type { BlockingState } from '../engines/engine-adapter.js'
@@ -17,7 +18,7 @@ import { occupancy } from '../sessions/session-reachability.js'
 import { daemonPastOrphanGrace, occupied } from '../sessions/occupancy.js'
 import { firstChars } from '../shared/text.js'
 import { classicLinks } from './home-classic-links.js'
-import { homeSpecialistOf, specialistFacts, threadSpecialist } from './home-classic-specialists.js'
+import { homeSpecialistOf, specialistFacts, threadsBySpecialist } from './home-classic-specialists.js'
 import { classicSpecialistBlocks, classicStatus, classicStatusTone, type ClassicBoard, type ClassicSession, type ClassicSpecialist, type ClassicStatus } from '../shared/home-board-classic.js'
 import { nowMs } from '../shared/clock.js'
 
@@ -79,7 +80,7 @@ const liveSessions = (): SessionInfo[] =>
 async function rowsOf(live: SessionInfo[], limit: number, probe: Probe): Promise<{ rows: Row[]; more: number }> {
   const now = nowMs()
   const shown = live.slice(0, limit)
-  const statuses = await Promise.all(shown.map(probe))
+  const statuses = await Promise.all(withOneReadPerEngine(() => shown.map(probe)))
   const rows = shown.map((s, i): Row => {
     const rawDesc = s.description || s.topic || s.tmuxName
     const parentInfo = s.parentId ? registry.get(s.parentId) : undefined
@@ -102,10 +103,10 @@ async function rowsOf(live: SessionInfo[], limit: number, probe: Probe): Promise
   return { rows, more: live.length - shown.length }
 }
 
-function recentCompleted(): ClassicBoard['recent'] {
+function recentCompleted(threads: ThreadMetadata[]): ClassicBoard['recent'] {
   const now = nowMs()
-  return [...threadRegistry.values()]
-    .filter(t => t.sessionHistory.some(h => h.endedAt != null) && threadSpecialist(t) === undefined)
+  return threads
+    .filter(t => t.sessionHistory.some(h => h.endedAt != null))
     .sort((a, b) => b.lastActive - a.lastActive)
     .slice(0, MAX_RECENT)
     .map(t => {
@@ -186,14 +187,15 @@ const statusKey = (rows: Row[]) => rows.map(r => `${r.sessionId}=${r.status}:${r
 /** The tab's board now, and `key`: its sessions' statuses and each specialist's next and last run, which a caller compares to skip a publish when none changed. */
 export async function classicTab(): Promise<{ board: ClassicBoard; key: string }> {
   const live = liveSessions()
-  const facts = specialistFacts(nowMs())
+  const threads = threadsBySpecialist()
+  const facts = specialistFacts(threads, nowMs())
   const specialistById = new Map(live.map(s => [s.sessionId, homeSpecialistOf(s)]))
   const { rows: theirRows } = await rowsOf(live.filter(s => specialistById.get(s.sessionId)), live.length, sessionStatus)
   const specialists = withSessions(facts, Map.groupBy(theirRows, r => specialistById.get(r.sessionId)))
   const { shown, sessionLimit } = fitSpecialists(specialists)
   const { rows, more } = await rowsOf(live.filter(s => !specialistById.get(s.sessionId)), sessionLimit, sessionStatus)
   return {
-    board: buildBoard(rows, more, recentCompleted(), nowMs(), shown, specialists.length - shown.length),
+    board: buildBoard(rows, more, recentCompleted(threads.get(undefined) ?? []), nowMs(), shown, specialists.length - shown.length),
     key: [statusKey([...rows, ...theirRows]), ...facts.map(f => `${f.name}=${f.next}:${f.last?.kind === 'run' ? f.last.url : ''}`)].join('|'),
   }
 }

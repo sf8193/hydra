@@ -63,7 +63,7 @@ function specialistBlocks(s: ClassicSpecialist): HomeTabBlock[] {
   const last = s.last && `last ${s.last.kind === 'run' ? 'run' : 'active'}: ${when(s.last.at, s.last.url)}`
   const facts = [
     s.next === 'paused' ? 'schedule paused' : s.next !== undefined ? `next run: ${when(s.next)}` : '',
-    last ?? 'not run yet',
+    last ?? 'no run on record',
     s.more ? `+${s.more} more running` : '',
   ].filter(Boolean)
   const line = `${s.emoji} *${link(only?.url ?? '', s.name)}* · ${facts.join(' · ')}`
@@ -79,7 +79,7 @@ export function slackClassicHomeBlocks(board: ClassicBoard): HomeTabBlock[] {
   const blocks: HomeTabBlock[] = [{ type: 'header', text: { type: 'plain_text', text: `${board.title} (${count})` } }]
 
   if (count === 0) {
-    blocks.push({ type: 'section', text: { type: 'mrkdwn', text: '_No sessions running._' } })
+    blocks.push({ type: 'section', text: { type: 'mrkdwn', text: board.specialists.some(s => s.sessions.length > 0) ? '_No other sessions running._' : '_No sessions running._' } })
   } else {
     board.sessions.forEach((s, i) => {
       blocks.push({

@@ -1,7 +1,8 @@
 /**
  * Slack's Home tab: its board data, its status words and its
  * Block Kit. A frozen, self-contained copy that shares no board code with shared/home-board.ts, so a change to the Home board cannot
- * change this tab. What it reads from outside is session data only (app/home-classic.ts).
+ * change this tab. What it reads from outside is session data and, for the specialists hydra.toml
+ * declares, when the clock runs them next (app/home-classic.ts).
  */
 
 import type { BlockingKind, LiveState } from '../engines/engine-adapter.js'
@@ -19,7 +20,7 @@ export type ClassicBoard = {
   /** Live sessions past the rows shown: counted, not read. */
   more: number
   recent: ClassicRecent[]
-  /** Every specialist hydra.toml declares, drawn under the sessions, which leave theirs out. Empty: no section. */
+  /** The specialists hydra.toml declares, as many as fit, drawn under the sessions, which leave theirs out. Empty: no section. */
   specialists: ClassicSpecialist[]
   /** Specialists past the ones shown. */
   moreSpecialists: number
@@ -48,7 +49,7 @@ export type ClassicSpecialist = {
   emoji: string
   /** Its schedules' next run, or that every one of them is paused; absent with no schedule. */
   next?: number | 'paused'
-  /** `run`: when its newest conversation began. `active`: when its one standing thread last moved. Absent: it never ran. */
+  /** `run`: when its newest conversation began. `active`: when its one standing thread was last sent a message. Absent: no thread of it is on record. */
   last?: { kind: 'run' | 'active'; at: number; url: string }
   /** Its live sessions, the ones that want the operator first. */
   sessions: ClassicSession[]

@@ -1,8 +1,10 @@
-import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test'
-import { rmSync, writeFileSync } from 'fs'
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test'
+import { mkdirSync, rmSync, writeFileSync } from 'fs'
+import { dirname } from 'path'
 import { STATE_DIR } from '../../infra/config.js'
-import { jobsToml } from '../../shared/jobs.js'
+import { daemonFile, jobsToml } from '../../shared/jobs.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
+import { claudeEngine } from '../../sessions/engine-instances.js'
 import { _setDaemonStartedAtForTesting } from '../../sessions/occupancy.js'
 import { setSpecialistThread } from '../../sessions/specialists.js'
 import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
@@ -71,19 +73,29 @@ test('next run: the soonest of its own unpaused schedules, in their zone', async
   expect(await at()).toEqual([Date.parse('2026-12-27T17:00:00Z'), 'paused', undefined])
 })
 
-// Guards: a cron that never comes round throwing, so the whole tab stops, and schedules shown as coming while jobs.toml is still what the clock runs.
-test('next run: none for a cron with no slot, nor while jobs.toml is the clock\'s source', async () => {
+// Guards: a cron that never comes round throwing, so the whole tab stops, and, while jobs.toml is what the clock runs, hydra.toml's schedules shown as coming or its own jobs (one that names a specialist by its old id or as specialist:<name> too) left out, also when only the clock's last good copy still reads.
+test('next run: none for a cron with no slot; from jobs.toml while that is the clock\'s source', async () => {
   config([decl('digest')], [schedule('never', 'digest', '0 0 30 2 *')])
   const next = async () => (await classicTab()).board.specialists[0]!.next
   expect(await next()).toBeUndefined()
-  config([decl('digest')], [schedule('daily', 'digest', '0 9 * * *')])
+  config([decl('digest', { renamedFrom: ['news'] })], [schedule('daily', 'digest', '0 9 * * *')])
   expect(await next()).toBeNumber()
-  writeFileSync(jobsToml(STATE_DIR), '')
-  try { expect(await next()).toBeUndefined() } finally { rmSync(jobsToml(STATE_DIR)) }
+  try {
+    writeFileSync(jobsToml(STATE_DIR), '')
+    expect(await next()).toBeUndefined()
+    for (const [target, minutes] of [['digest', 5], ['news', 6], ['specialist:digest', 10], ['main', 0], ['1234', 0]] as const) {
+      writeFileSync(jobsToml(STATE_DIR), `[brief]\nschedule = "*/${minutes || 1} * * * *"\nto = "${target}"\nprompt = "go"\n`)
+      expect(await next()).toBe(minutes ? NOW + minutes * 60_000 : undefined)
+    }
+    mkdirSync(dirname(daemonFile(STATE_DIR)), { recursive: true })
+    writeFileSync(daemonFile(STATE_DIR), JSON.stringify({ lastGoodConfig: '[brief]\nschedule = "*/12 * * * *"\nto = "digest"\nprompt = "go"\n' }))
+    writeFileSync(jobsToml(STATE_DIR), 'not toml [')
+    expect(await next()).toBe(NOW + 12 * 60_000)
+  } finally { rmSync(jobsToml(STATE_DIR), { force: true }); rmSync(daemonFile(STATE_DIR), { force: true }) }
 })
 
-// Guards: a reply in an old run's thread passing for the last run, and a shared specialist's standing thread dated by its session's start instead of its last message or its end.
-test('last run: the newest conversation by its start; a shared specialist by its last activity', async () => {
+// Guards: a reply in an old run's thread passing for the last run; a shared specialist's thread dated by a revive or by its idle session's end instead of its last message; and an older thread, which never recorded that, left without a time.
+test('last run: the newest conversation by its start; a shared specialist by the last message sent to it', async () => {
   config([decl('digest'), decl('ops', { sessions: 'shared' }), decl('new')])
   thread('digest-w51', NOW - 48 * HOUR, { lastActive: NOW }, of('digest', 'clock:1'))
   threadRegistry.get('t-digest-w51')!.sessionHistory.push({ sessionId: 'again', tmuxName: 'digest-w51', originType: 'resurrect', startedAt: NOW - HOUR, messageCount: 0, engine: 'claude' })
@@ -97,7 +109,24 @@ test('last run: the newest conversation by its start; a shared specialist by its
   ])
   live('ops', { policy: { specialist: 'ops', restricted: false }, lastActive: NOW - 60_000 })
   registry.threadToSession.set('t-ops', 'ops')
-  expect((await classicTab()).board.specialists[1]!.last!.at).toBe(NOW - 60_000)
+  const active = async () => (await classicTab()).board.specialists[1]!.last!.at
+  expect(await active()).toBe(NOW - 60_000)
+  threadRegistry.get('t-ops')!.lastHeard = NOW - 72 * HOUR
+  expect(await active()).toBe(NOW - 72 * HOUR)
+  registry.delete('ops')
+  expect(await active()).toBe(NOW - 72 * HOUR)
+})
+
+// Guards: the tab reading Claude's whole status folder once for every session it lists, at every refresh.
+test('the sessions of each list are read within one shared read', async () => {
+  config([decl('digest')])
+  let open = false, reads = 0
+  const seen: boolean[] = []
+  const shared = spyOn(claudeEngine, 'withOneRead').mockImplementation(fn => { open = true; reads++; try { return fn() } finally { open = false } })
+  const adapter = { liveness: () => 'alive', isConnected: () => true, turn: () => { seen.push(open); return null } }
+  for (const n of [1, 2, 3]) { live(`digest-w${n}`, { ...of('digest', `c${n}`), adapter }); live(`plain${n}`, { adapter }) }
+  try { await classicTab() } finally { shared.mockRestore() }
+  expect([seen, reads]).toEqual([Array(6).fill(true), 2])
 })
 
 // Guards: a status check that skips the publish when a specialist's session changed status, a run passed or a new one began.
@@ -123,6 +152,13 @@ const session = (name: string, state: ClassicStatus, needs: string[] = []): Clas
 const specialist = (name: string, sessions: ClassicSession[] = [], over: Partial<ClassicSpecialist> = {}): ClassicSpecialist => ({ name, emoji: '📰', sessions, more: 0, ...over })
 const drawn = (specialists: ClassicSpecialist[]) => slackClassicHomeBlocks(classic!.buildBoard([], 0, [], NOW, specialists)).slice(3, -4) as { type: string; text: { text: string }; accessory?: { value?: string; url?: string } }[]
 
+// Guards: the tab saying nothing runs above a specialist's running session.
+test('with only specialists\' sessions live, no other session is running', () => {
+  const said = (specialists: ClassicSpecialist[]) => JSON.stringify(slackClassicHomeBlocks(classic!.buildBoard([], 0, [], NOW, specialists)))
+  expect(said([specialist('digest', [session('digest-w52', 'idle')]), specialist('crm')])).toContain('_No other sessions running._')
+  expect(said([specialist('digest')])).toContain('_No sessions running._')
+})
+
 // Guards: a specialist's session in trouble or asking for the operator drawn without its button or its ask, and which session a button belongs to when several run.
 test('one session: its button and asks are on the row; several: a row each', () => {
   const at = Date.parse('2026-12-27T17:00:00Z')
@@ -133,7 +169,7 @@ test('one session: its button and asks are on the row; several: a row each', () 
   expect(head!.text.text).toBe('Specialists (2)')
   expect(one!.text.text).toBe(`📰 *<https://t/digest-w52|digest>* · next run: <!date^${at / 1000}^{date_short_pretty} at {time}|2026-12-27 17:00 UTC> · last run: <!date^${NOW / 1000}^{date_short_pretty} at {time}^https://t/digest-w52|2026-12-26 20:00 UTC>\n• 🙋 *Needs you:* pick &lt;a&gt;`)
   expect(one!.accessory?.value).toBe('login_required')
-  expect([two!.text.text, two!.accessory]).toEqual(['📰 *crm* · schedule paused · not run yet · +2 more running', undefined])
+  expect([two!.text.text, two!.accessory]).toEqual(['📰 *crm* · schedule paused · no run on record · +2 more running', undefined])
   expect([a!.text.text, a!.accessory?.value]).toEqual(['↳ 📰 *<https://t/crm-1|crm-1>* — d · _2h_', 'plan_mode'])
   expect([b!.text.text, b!.accessory?.url]).toEqual(['↳ 📰 *<https://t/crm-2|crm-2>* — d · _2h_\n• 🙋 *Needs you:* a name', 'https://t/crm-2'])
 })

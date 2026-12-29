@@ -44,9 +44,9 @@ describe('dashboard.ts rows', () => {
       specialists: { ops: decl('ops', { emoji: '🔐' }), plain: decl('plain') },
     } as any)
     const kinds = [
-      { name: 'prism', specialist: 'ops', row: '🔐 *ops* · not run yet' },     // born for a specialist with an emoji: on that specialist's row
+      { name: 'prism', specialist: 'ops', row: '🔐 *ops* · no run on record' },     // born for a specialist with an emoji: on that specialist's row
       { name: 'prism', row: '🌈 *prism* — fixing auth middleware' },          // ordinary
-      { name: 'prism', specialist: 'plain', row: '🧩 *plain* · not run yet' },  // a specialist with no emoji
+      { name: 'prism', specialist: 'plain', row: '🧩 *plain* · no run on record' },  // a specialist with no emoji
       { name: 'not-in-the-catalog', row: '🔹 *not-in-the-catalog* — fixing auth middleware' }, // outside the catalog
     ]
     for (const k of kinds) {
