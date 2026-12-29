@@ -3,7 +3,7 @@
 import type { Hydra } from './hydra.js'
 
 /** What the page knows of one. `known`: its board was read, now or before, or it could not be reached. `fresh`: its board was read since the page loaded. */
-export type Facts = { asks: number; lost: boolean; known: boolean; fresh?: boolean; /** It will not have this device. */ refused?: true }
+export type Facts = { asks: number; lost: boolean; known: boolean; fresh?: boolean; voice?: boolean; /** It will not have this device. */ refused?: true }
 
 /** As many as fit side by side. */
 const SIDE_BY_SIDE = 2

@@ -105,6 +105,10 @@
 /* Both are smaller to the eye than to a finger, which gets 44px. */
 .app .send .clip{width:32px;height:32px;border:0;border-radius:50%}.app .send .clip:hover{color:var(--text);background:var(--surface-sunken)}
 .app .send .clip input{inset:-6px;width:44px;height:44px}
+.app .send .mic{position:relative;min-width:32px;height:32px;border:0;border-radius:50%;background:none}.app .send button.mic:hover{color:var(--text);background:var(--surface-sunken)}
+.app .send button.mic::after{content:'';position:absolute;inset:-6px}
+.app .send .mic[data-s=rec]{height:36px;padding:0 6px 0 12px;border:1px solid var(--status-stuck);border-radius:calc(var(--radius)*2);background:var(--surface-raised)}
+.send .mic-err{top:auto;bottom:calc(100% + 8px)}
 .app .send .btn{position:relative;display:grid;place-items:center;width:36px;height:36px;padding:0;border:0;border-radius:50%}
 .app .send .btn::after{content:'';position:absolute;inset:-4px}
 .app .send .btn[aria-disabled=true]{background:var(--surface-sunken);color:var(--text-muted);cursor:default}

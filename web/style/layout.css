@@ -68,10 +68,10 @@
 .cols{flex:1;display:flex;min-height:0}
 .chat{flex:1 1 400px;display:flex;flex-direction:column}
 .app .send{flex:none;display:flex;align-items:flex-end;gap:6px;margin:4px 28px 18px;padding:6px 8px}
-.send .clip{margin-bottom:2px}
+.send .clip,.send .mic-wrap{margin-bottom:2px}
 /* From the second line on the words take the whole width, over + and Send. */
-.send[data-tall]{flex-wrap:wrap}.app .send[data-tall] textarea{order:-1;flex:1 0 100%;padding-inline:8px}.send[data-tall] .btn{margin-left:auto}
-.go{display:flex;gap:8px}.go>input{flex:1;min-width:0}.app .go>.btn{height:auto}.home>.go>.btn{margin-bottom:14px}
+.send[data-tall]{flex-wrap:wrap}.app .send[data-tall] textarea{order:-1;flex:1 0 100%;padding-inline:8px}.send[data-tall] .btn,.send[data-tall] .mic-wrap{margin-left:auto}.send[data-tall] .mic-wrap+.btn{margin-left:0}
+.go{display:flex;gap:8px}.go>input{flex:1;min-width:0}.app .go>.btn{height:auto}.home>.go>.btn,.home>.go>.mic-wrap{margin-bottom:14px}.app .home>.go>.clip,.app .home>.go>.mic-wrap>.mic{height:52px;min-width:52px}.app .home>.go>.clip input{width:52px;height:52px}
 /* The chat gets the room: the panel starts narrow. A terminal needs more, or its 80 columns shrink past reading. */
 .work{flex:0 1 340px;display:flex;flex-direction:column}
 .work:has(.term){flex-basis:560px}
@@ -236,6 +236,8 @@ html:has(.app.insession),body:has(.app.insession){overscroll-behavior-y:none}
 .insession :where(.msgs,.deck,.wgrid,.pin,.reason .files,.dock>.suggest,.dock>.held,.remind ul,.pvw,.pvc,.term pre,.send textarea,.finder ul,#hydras){overscroll-behavior-y:contain}
 /* At least 24px: an installed iOS 26 app can report a bottom safe area of 0px. */
 .app .send{margin:6px 12px max(24px,calc(8px + env(safe-area-inset-bottom,0px)))}
+.send:has(.mic[data-s=rec]){flex-wrap:wrap}.app .send:has(.mic[data-s=rec]) textarea{order:-1;flex:1 0 100%;padding-inline:8px}.send:has(.mic[data-s=rec]) .mic-wrap{margin-left:auto}.send:has(.mic[data-s=rec]) .mic-wrap+.btn{margin-left:0}
+.home>.go:has(.mic[data-s=rec]){flex-wrap:wrap}.app .home>.go:has(.mic[data-s=rec])>.box{order:-1;flex:1 0 100%;margin-bottom:0}.home>.go:has(.mic[data-s=rec])>.mic-wrap{margin-left:auto}.home>.go:has(.mic[data-s=rec])>.mic-wrap+.btn{margin-left:0}
 .work{position:absolute;inset:0;z-index:4;transform:translateX(100%);visibility:hidden}
 .paneled .work{transform:none;visibility:visible}
 .paneled .chat{visibility:hidden}

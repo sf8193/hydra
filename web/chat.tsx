@@ -14,6 +14,7 @@ import { ForkHere } from './fork.js'
 import { chatScreen, useHydra } from './hydra.js'
 import { touch } from './keyboard.js'
 import { markdown } from './markdown.js'
+import { appendWords, Mic } from './mic.js'
 import { OtherDraft, useDraft, type ReaderHandle } from './reader.js'
 import { useNewLine } from './seen.js'
 import { atWork, DEFAULT_WINDOW, isAtWork, timeline, unshown, whyStopped, WINDOW_STEP, windowItems, type Chat, type Entry, type Outgoing } from './store.js'
@@ -147,6 +148,7 @@ function Composer({ reader, thread, name, names, box, attached, onSend }: {
           if (e.key === 'Backspace' && !e.currentTarget.value) e.preventDefault()
           else if (e.key === 'Enter' && !e.shiftKey && !touch()) { e.preventDefault(); submit() }
         }} />
+      <Mic onText={text => setDraft(appendWords(getDraft(), text))} hints={names} />
       <Go arrow label="Send" ready={!!draft.trim() || held.length > 0} busy={unready} run={submit} />
     </div>
     <OtherDraft reader={reader} thread={thread} />

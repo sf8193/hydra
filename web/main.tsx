@@ -21,6 +21,7 @@ import { Finder } from './finder.js'
 import { MenuButton, Sidebar, TABS, type Move } from './frame.js'
 import { chatPath, chatScreen, HOME, HYDRAS, HydraProvider, placeOf, type Hydra } from './hydra.js'
 import { useLive } from './live.js'
+import { VoiceProvider } from './mic.js'
 import { Home } from './home.js'
 import { watchKeyboard } from './keyboard.js'
 import { forget, keepThePage } from './offline.js'
@@ -56,12 +57,13 @@ function Page() {
     void (navigator as { setAppBadge?: (n: number) => Promise<void> }).setAppBadge?.(total)?.catch(() => {})
   }, [facts])
   const choice = <Switch hydras={hydras.filter(h => h.home || h === current || facts[h.name]?.known)} facts={facts} current={current} />
-  return <>{hydras.map(h => <HydraProvider key={h.name} value={h}><Alone name={h.name} shown={h === current} choice={choice}
+  const voiceOf = (h: Hydra): Hydra | undefined => facts[h.name]?.voice ? h : facts[HOME.name]?.voice ? HOME : undefined
+  return <>{hydras.map(h => <HydraProvider key={h.name} value={h}><VoiceProvider value={voiceOf(h)}><Alone name={h.name} shown={h === current} choice={choice}
     // What it could not draw was kept first, and would break it again once hydra is fixed.
     broke={() => { forget(h); setFacts(all => ({ ...all, [h.name]: { asks: 0, lost: false, known: true } })) }}>
     <App hydra={h} shown={h === current} route={routeOf(h === current ? path : '')} show={show} panelChoice={panel} slimmed={slim} choice={choice} alerts={alerts} elsewhere={elsewhere(h)}
       report={f => setFacts(all => ({ ...all, [h.name]: f }))} />
-  </Alone></HydraProvider>)}</>
+  </Alone></VoiceProvider></HydraProvider>)}</>
 }
 
 /** One hydra's answers that this page cannot draw (another version's) take only its own screens down. */
@@ -159,7 +161,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const otherKey = useAlertsFrom(hydra, alerts.subscribed, alerts.key, elsewhere, fresh && !lost)
   useClearResolvedAlerts(hydra, data, fresh && !lost && !live.failed)
   const away = useAway(reader, shown)
-  useEffect(() => report({ asks, lost, known: !!data || live.failed || lost, fresh, ...(live.refused && { refused: true }) }), [data, asks, lost, live.failed, live.refused])
+  useEffect(() => report({ asks, lost, known: !!data || live.failed || lost, fresh, voice: !!data?.voice, ...(live.refused && { refused: true }) }), [data, asks, lost, live.failed, live.refused])
   const searchEnded = (q: string) => call<EndedResponse>(`/api/ended?q=${encodeURIComponent(q)}`)
   const openEnded = (e: Ended) => { found.current[e.thread] = e; openThread(e.thread) }
   const chatFor = (w: Waiting) => { const id = threadOf(w.id); return id ? () => openThread(id) : undefined }
