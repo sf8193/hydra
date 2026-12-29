@@ -340,6 +340,14 @@ describe('loop watch: working or waiting', () => {
     expect(t.alerts[0]).toContain('`cli list` held it, the longest part in claude status files. The daemon was mostly waiting')
   })
 
+  test('an owner whose own code took the longest has no part named in the alert', () => {
+    const t = withUsage()
+    t.watch.timed('cli list', () => { t.advance(5_000, 2); t.watch.metered('transcript tail', () => t.advance(50, 2)) })
+    t.beat()
+    expect(t.logs[0]).toContain('(own code 5000ms, transcript tail 50ms)')
+    expect(t.alerts[0]).toContain('`cli list` held it. The daemon was mostly waiting')
+  })
+
   test('the alert tells a person what held the loop, and whether the daemon was working or waiting', () => {
     const t = withUsage()
     t.watch.timed('session-health', () => { for (let i = 0; i < 60; i++) t.watch.metered('tmux capture-pane', () => t.advance(90, 2, 1)) })

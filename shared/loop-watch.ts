@@ -179,8 +179,9 @@ function alertText(lead: string, s: LoopStall): string {
   else if (v.kind === 'together') held = ` Timed work held it together: ${names(v.owners)}.`
   else {
     const [top] = v.owners
-    // The part that took most of its time, or the largest when none did. No time: charges cover the whole beat, so it can read longer than the stall.
-    const part = top.parts.find(p => p.name !== OWN_CODE && p.name !== top.name && Math.round(p.ms) > 0)
+    // The largest part, unless that is the owner's own code: a smaller part named alone would take the blame for it. No time: charges cover the whole beat, so it can read longer than the stall.
+    const [largest] = top.parts
+    const part = largest.name !== OWN_CODE && largest.name !== top.name ? largest : undefined
     held = ` \`${top.name}\` held it${part ? `, ${part.ms >= top.ms / 2 ? 'most of the time' : 'the longest part'} in ${part.name}${part.runs > 1 ? ` (${part.runs} calls)` : ''}` : ''}.`
   }
   const did = s.cpuMs === undefined ? ''
