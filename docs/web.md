@@ -143,7 +143,7 @@ A wait that falls due during the move wakes the session once, in the new chat, o
 
 When `[voice]` is configured in `hydra.toml` (see [Voice dictation](../README.md#voice-dictation)), a mic button appears in Chat, Home Start, and Needs-You Reply boxes on browsers that support `MediaRecorder` and `getUserMedia` (iOS Safari / Home Screen PWA over Tailscale HTTPS, and desktop browsers). Recording stops automatically after 5 minutes; tap Stop to transcribe into your draft box without sending, or Cancel (`×` or `Escape`) to discard.
 
-With [several hydras in one app](../README.md#several-hydras-in-one-app), if a remote hydra has no `[voice]` configured, the mic falls back automatically to Home's transcription endpoint while keeping Home's push alerts unaffected.
+With [several hydras in one app](../README.md#several-hydras-in-one-app), if a remote hydra has no `[voice]` configured, the mic falls back automatically to Home's transcription endpoint.
 
 ## Name and icon
 
