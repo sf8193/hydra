@@ -12,6 +12,7 @@ import type { Activity, ChatResponse, StopError } from '../shared/web-api.js'
 import type { LaunchPolicy, RestrictedPolicy } from '../shared/launch-policy.js'
 import type { HostName, SessionLiveness } from '../shared/host-protocol.js'
 import type { EngineName } from '../shared/engines/index.js'
+import { metered } from '../shared/loop-watch.js'
 /**
  * The last turn ended on the engine's auth failure (its login expired). `didWork`: a tool ran in that turn before it
  * failed, so running its prompt again could repeat work. `messageId`: the channel message the turn answered, when it
@@ -383,8 +384,8 @@ export interface EngineAdapter {
   askFork?(plan: ForkPlan, cwd: string, question: string, timeoutMs: number, model?: string): Promise<string>
 }
 
-/** Format context usage as "N%" or "?" for display. */
+/** Format context usage as "N%" or "?" for display. Metered: every list, status and health pass reads it once per session. */
 export function formatContextPercent(adapter: EngineAdapter, info: SessionInfo): string {
-  const u = adapter.usage(info)
+  const u = metered('context %', () => adapter.usage(info))
   return u ? `${u.percent}%` : '?'
 }

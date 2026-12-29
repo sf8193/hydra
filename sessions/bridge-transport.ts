@@ -12,6 +12,7 @@ import { countDelivery, isWorkMessage, noteDeferredWorkQueued } from './message-
 import type { HostName } from '../shared/host-protocol.js'
 import { withoutIntents, type DeliveryResult, type Notification } from '../engines/engine-adapter.js'
 import { nowMs } from '../shared/clock.js'
+import { timed } from '../shared/loop-watch.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -312,11 +313,11 @@ export class BridgeTransport {
     try { idle = ready() } catch {}
     if (idle) { this.flushQueue(sessionId); return }
     const startedAt = nowMs()
-    this.settling.set(sessionId, setInterval(() => {
+    this.settling.set(sessionId, setInterval(() => timed('bridge-settle', () => {
       let nowIdle = false
       try { nowIdle = ready() } catch {}
       if (nowIdle || nowMs() - startedAt >= capMs || !this.bridges.has(sessionId)) done()
-    }, pollMs))
+    }), pollMs))
   }
 
   /** Registered, but what is sent to it now waits in its queue for its first idle (settleThenFlush). */

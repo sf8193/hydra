@@ -47,7 +47,7 @@ import { on } from '../infra/event-bus.js'
 import { getCpuVitals } from '../sessions/cpu-watch.js'
 import { formatCpuSummary } from '../infra/cpu-spin.js'
 import { jobsClock } from '../connectors/clock/jobs-clock.js'
-import { loopHealth } from '../shared/loop-watch.js'
+import { loopHealth, timed } from '../shared/loop-watch.js'
 import { formatWorktrees, worktreeRows } from './session-worktrees.js'
 import { proposeConfigChange, voidProposal } from './config-proposals.js'
 import { runsInProgress } from './protocol/state.js'
@@ -757,6 +757,10 @@ export async function handleCLIRequest(raw: unknown): Promise<CLIResponse> {
   }
   const req = parsed.request
   process.stderr.write(`daemon: cli ${req.command} (id: ${req.id})\n`)
+  return timed(`cli ${req.command}`, () => runCLIRequest(req))   // by command, a fixed set: a stall in it, after an await too, is charged to it
+}
+
+async function runCLIRequest(req: CLIRequest): Promise<CLIResponse> {
   try {
     let response: CLIResponse
     switch (req.command) {

@@ -8,6 +8,7 @@ import { execFileSync, execFile } from 'child_process'
 import { tmuxNewSession } from './tmux-session.js'
 import type { SessionLiveness } from '../shared/host-protocol.js'
 import { nowMs } from '../shared/clock.js'
+import { metered } from '../shared/loop-watch.js'
 
 /** How long a sync tmux call on the daemon's loop may take before it is killed. */
 export const TMUX_TIMEOUT_MS = 2_000
@@ -68,7 +69,8 @@ export function tmuxSync(args: string[], opts: { timeout?: number; ignoreHold?: 
     throw Object.assign(new Error(`tmux ${args[0]}: not asked, tmux timed out within the last ${TMUX_HOLD_MS / 1000}s`), { code: 'ETIMEDOUT' })
   }
   try {
-    const out = String(tmuxExec('tmux', args, { encoding: 'utf8', stdio: 'pipe', timeout, killSignal: 'SIGKILL' }))
+    // Metered by subcommand: a stall then says how much of it was tmux, and which call.
+    const out = String(metered(`tmux ${args[0]}`, () => tmuxExec('tmux', args, { encoding: 'utf8', stdio: 'pipe', timeout, killSignal: 'SIGKILL' })))
     answered()
     return out
   } catch (err) {

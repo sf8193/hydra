@@ -12,6 +12,7 @@ import { transport } from '../sessions/bridge-transport.js'
 import { landsAsTurn } from './delivery-expectation.js'
 import type { Turn } from '../engines/engine-adapter.js'
 import { nowMs } from '../shared/clock.js'
+import { timed } from '../shared/loop-watch.js'
 
 /** How often an ending session's turn is read. */
 export const DONE_POLL_MS = 1_000
@@ -60,7 +61,7 @@ export function endOnDone(sessionId: string, now = nowMs()): void {
   holdIdleLimit(sessionId)
   const e: Ending = {
     doneAt: now, lastWrittenAt: 0, writtenSince: 0,
-    timer: setInterval(() => checkDoneEnd(sessionId), DONE_POLL_MS),
+    timer: setInterval(() => timed('done-poll', () => checkDoneEnd(sessionId)), DONE_POLL_MS),
     off: on('session:notification-written', ({ sessionId: to }) => {
       if (to === sessionId) { e.lastWrittenAt = nowMs(); e.writtenSince++ }
     }, 'ephemeral-done: a message written after [done] is read before the session ends'),

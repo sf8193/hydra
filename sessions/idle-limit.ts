@@ -31,6 +31,7 @@ import { sessionLiveAsync } from './session-activity.js'
 import { DEFAULT_IDLE_TTL_MS } from '../shared/constants.js'
 import { TMUX_HOLD_MS } from '../infra/tmux.js'
 import { nowDate, nowMs } from '../shared/clock.js'
+import { timed } from '../shared/loop-watch.js'
 
 export const IDLE_GRACE_MS = 5 * 60 * 1000
 // setTimeout fires at once past ~24.8 days; a longer wait is taken in steps.
@@ -147,7 +148,8 @@ function schedule(sessionId: string): void {
     return
   }
 
-  entry.nudge = setTimeout(async () => {
+  // Timed under their own names: a timer set while a request is in flight would otherwise be charged to that request.
+  entry.nudge = setTimeout(() => timed('idle-limit', async () => {
     const live = registry.get(sessionId)
     if (!applies(live)) { timers.delete(sessionId); return }
     const later = await stillInUse(live, nowMs())
@@ -178,7 +180,7 @@ function schedule(sessionId: string): void {
       const later = await stillInUse(target, nowMs(), true)
       if (timers.get(sessionId) !== entry) return
       // The nudge was sent: an unreachable host waits out its hold and the reap is tried again, not the whole cycle.
-      if (later?.why === 'unreachable') { entry.reap = setTimeout(reapNow, later.until - nowMs()); return }
+      if (later?.why === 'unreachable') { entry.reap = setTimeout(() => timed('idle-reap', reapNow), later.until - nowMs()); return }
       if (later) return rearm(sessionId, later.until)
       timers.delete(sessionId)
       if (!reaper) {
@@ -192,8 +194,8 @@ function schedule(sessionId: string): void {
         process.stderr.write(`daemon: idle-limit: reap failed for ${target.tmuxName}: ${err}\n`)
       })
     }
-    entry.reap = setTimeout(reapNow, IDLE_GRACE_MS)
-  }, wait)
+    entry.reap = setTimeout(() => timed('idle-reap', reapNow), IDLE_GRACE_MS)
+  }), wait)
 
   timers.set(sessionId, entry)
 }
