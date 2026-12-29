@@ -1,6 +1,7 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'fs'
 import { join } from 'path'
 import { claudeConfigDir, contextWindowOf } from '../shared/constants.js'
+import { metered } from '../shared/loop-watch.js'
 import { isUnder } from './path-containment.js'
 
 export function projectDirName(cwd: string): string {
@@ -27,6 +28,10 @@ export function bytesOf(path: string | undefined): number | undefined {
 /** `root`: another config dir's `projects`, for a copy between two (infra/move-transcript.ts). */
 export function transcriptPathFor(claudeSessionId: string | undefined, root = projectsRoot()): string | undefined {
   if (!claudeSessionId || !SESSION_ID_SHAPE.test(claudeSessionId)) return undefined
+  return metered('transcript path', () => findTranscriptPath(claudeSessionId, root))
+}
+
+function findTranscriptPath(claudeSessionId: string, root: string): string | undefined {
   let dirs: string[]
   try { dirs = projectDirNames(root) } catch { return undefined }
   for (const dir of dirs) {
@@ -77,7 +82,9 @@ export function readTail(path: string, bytes: number): string | null {
 // file, so a turn line of any length is found: null means the transcript has no model turn, never "too long to read".
 const CONTEXT_TAIL_BYTES = 256 * 1024
 export type ContextTurn = { tokens: number; model: string }
-export function lastContextTurn(path: string): ContextTurn | null {
+export const lastContextTurn = (path: string): ContextTurn | null => metered('transcript tail', () => readLastContextTurn(path))
+
+function readLastContextTurn(path: string): ContextTurn | null {
   let size: number
   try { size = statSync(path).size } catch { return null }
   for (let tail = CONTEXT_TAIL_BYTES; ; tail *= 2) {

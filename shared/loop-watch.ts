@@ -47,8 +47,8 @@ export type LoopClock = { now: () => number; every: (beat: () => void, ms: numbe
 /** The process's own CPU time (user and system) and major page faults (pages read back from disk, swap included), so far. */
 export type ProcessUsage = { cpuMs: number; pageIns: number }
 
-/** The time charged to one part of a stall: its runs' own time, and how many runs. */
-export type Charge = { ms: number; runs: number }
+/** The time charged to one part of a stall: its runs' own time, how many runs, and the slowest one's: one long wait and many short ones add up alike. */
+export type Charge = { ms: number; runs: number; maxMs: number }
 /** What a stall was charged to: an owner (the timed work it was started by), its total and runs, and its parts, largest first. */
 export type StallOwner = { name: string; ms: number; runs: number; parts: Array<{ name: string } & Charge> }
 
@@ -124,7 +124,7 @@ const runs = (n: number) => n > 1 ? ` ×${n}` : ''
 export const OWN_CODE = 'own code'
 /** A stall names at most this many owners, and this many parts of each. */
 const NAMED_OWNERS = 2
-const NAMED_PARTS = 3
+const NAMED_PARTS = 5
 
 /** What the process did across a stalled beat, as the log and `hydra health` say it: "cpu 140ms, 12 page-ins". */
 export const processUse = (cpuMs: number, pageIns = 0): string => `cpu ${millis(cpuMs)}${pageIns ? `, ${pageIns} page-ins` : ''}`
@@ -157,7 +157,7 @@ export function stallCause(s: Pick<LoopStall, 'ms' | 'beatMs' | 'owners'>): stri
     // An owner with one part that is only itself (its own code, or a part metered outside timed work) says no parts.
     const parts = o.parts.filter(p => Math.round(p.ms) > 0)
     const shown = parts.length > 1 || (parts[0] && parts[0].name !== OWN_CODE && parts[0].name !== o.name) ? parts.slice(0, NAMED_PARTS) : []
-    return `${o.name} ${millis(o.ms)}${runs(o.runs)}${shown.length ? ` (${shown.map(p => `${p.name} ${millis(p.ms)}${runs(p.runs)}`).join(', ')})` : ''}`
+    return `${o.name} ${millis(o.ms)}${runs(o.runs)}${shown.length ? ` (${shown.map(p => `${p.name} ${millis(p.ms)}${runs(p.runs)}${p.runs > 1 ? ` max ${millis(p.maxMs)}` : ''}`).join(', ')})` : ''}`
   })
   if (v.kind === 'held') return `held by ${said[0]}${said[1] ? `; also ${said[1]}` : ''}${more(v.owners)}`
   const listed = `${said.join('; ')}${more(v.owners)}`
@@ -179,9 +179,9 @@ function alertText(lead: string, s: LoopStall): string {
   else if (v.kind === 'together') held = ` Timed work held it together: ${names(v.owners)}.`
   else {
     const [top] = v.owners
-    // The part that took most of the owner's time, if one did. No time: charges cover the whole beat, so it can read longer than the stall.
-    const part = top.parts.find(p => p.name !== OWN_CODE && p.name !== top.name && p.ms >= top.ms / 2)
-    held = ` \`${top.name}\` held it${part ? `, most of the time in ${part.name}${part.runs > 1 ? ` (${part.runs} calls)` : ''}` : ''}.`
+    // The part that took most of its time, or the largest when none did. No time: charges cover the whole beat, so it can read longer than the stall.
+    const part = top.parts.find(p => p.name !== OWN_CODE && p.name !== top.name && Math.round(p.ms) > 0)
+    held = ` \`${top.name}\` held it${part ? `, ${part.ms >= top.ms / 2 ? 'most of the time' : 'the longest part'} in ${part.name}${part.runs > 1 ? ` (${part.runs} calls)` : ''}` : ''}.`
   }
   const did = s.cpuMs === undefined ? ''
     : s.cpuMs >= s.beatMs / 2 ? ` The daemon was working: it used ${spoken(s.cpuMs)} of CPU.`
@@ -212,7 +212,7 @@ export function createLoopWatch(clock: LoopClock = realClock): LoopWatch {
     let parts = ledger.get(owner)
     if (!parts) ledger.set(owner, parts = new Map())
     const c = parts.get(part)
-    if (c) { c.ms += ms; c.runs++ } else parts.set(part, { ms, runs: 1 })
+    if (c) { c.ms += ms; c.runs++; c.maxMs = Math.max(c.maxMs, ms) } else parts.set(part, { ms, runs: 1, maxMs: ms })
   }
   // The ledger as owners, largest first, each with its parts largest first (its own code among them); a new ledger starts.
   const takeCharged = (): StallOwner[] => {
