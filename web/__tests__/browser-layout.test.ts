@@ -71,6 +71,7 @@ const SETTINGS_CHECK = `((isPhone, expectIcon) => {
   const nameRow = document.querySelector('.settings .name-row')
   if (!iconRow) issues.push('missing .settings .icon-row')
   if (!nameRow) return [...issues, 'missing .settings .name-row']
+  if (iconRow && nameRow.getBoundingClientRect().bottom > iconRow.getBoundingClientRect().top) issues.push('name-row is not above icon-row')
   const midY = el => { const r = el.getBoundingClientRect(); return r.top + r.height / 2 }
   if (iconRow) {
     const img = iconRow.querySelector('img.app-icon')
