@@ -1,11 +1,12 @@
 // Hydra's Claude Code mod. The daemon copies mod/ to <state dir>/mods/hydra at boot and
 // every session it spawns loads it via CLAUDE_CODE_PLUGIN_DIRS (infra/mods.ts).
 // Needs Claude Code >= 2.1.287.
-import type { On } from 'claude-code'
+import type { EngineInterface, On } from 'claude-code'
 import { channelChats } from './reply.ts'
 import { addedWorktrees, githubMcpPost, githubPost, linearTicket, postedLinks, submittedPrUrls } from './watch.ts'
 import { usageReport } from './usage.ts'
-import { checkSkipRules, createLegibilityState, evaluateLegibility, hasActiveDeny, isLegibilityReporterTool, matchGatedTool, targetKeyOf } from './legibility.ts'
+import { checkSkipRules, createLegibilityState, evaluateLegibility, extractGatedText, hasActiveDeny, isLegibilityReporterTool, matchGatedTool, takePass, targetKeyOf } from './legibility.ts'
+import { STANDARDS_TOOL, mayApply, namesTool } from './standards.ts'
 
 const BRIDGE = 'plugin:discord:discord'
 // Chats with a Discord message this session hasn't answered (reply) or acknowledged (react) yet.
@@ -21,6 +22,25 @@ let stopRan = false
 let usageUnsent = true
 // Per-session state for the experimental legibility gate (cleared on session.end).
 const legibility = createLegibilityState()
+
+/**
+ * The operator's standards that apply to this tool and that this Claude session has not seen today. The daemon decides and records it
+ * (infra/standards.ts), and offers its tool only while hydra.toml has a standard and to a session that may read them. It is asked
+ * only about a tool a standard may apply to, and told nothing of the call but the tool's name.
+ */
+async function unseenStandards($: EngineInterface, tool: string): Promise<string | undefined> {
+  try {
+    const server = (await $.tool.list()).find(t => namesTool(STANDARDS_TOOL, t.name))
+    if (!server || !mayApply(server.description, tool)) return undefined
+    const r = await $.mcp.call(BRIDGE, STANDARDS_TOOL, { claude_session_id: await $.session.id(), tool_name: tool })
+    const said = r.content.map(c => c.type === 'text' ? c.text : '').join('')
+    if (!r.isError) return said || undefined
+    $.ui.log(`standards not shown: ${said}`)
+  } catch (err) {
+    $.ui.log(`standards not shown: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  return undefined
+}
 
 // A session that set a wait (hydra's `wait_for`) since the message will be woken to finish: "I'll check back at 5" is not its answer. A wait from before
 // the message says nothing of it. The tool's answer to a set names the wait, and called with nothing it lists those still to come (shared/waits.ts). A daemon
@@ -103,28 +123,38 @@ export function register(on: On) {
   // Every tool call's observers and pre-call gates (an event takes one hook without a matcher):
   // - the experimental legibility gate: while `[experiments] legibility_gate` is on, checks outgoing chat messages
   //   before sending, logs to <state dir>/legibility-gate.jsonl through the daemon, and fails open on any error.
+  // - the standards: a session's first call of the day to a tool one applies to is stopped once to show the operator's file, in the same
+  //   stop as the legibility gate's when both would stop it. A subagent's call is let through: its stop would use up the session's showing.
   // - the reply guard: a reply or react answers its chat.
   // - a call that posts on GitHub is reported as it starts and as it ends, with what its output says it posted, so the
   //   daemon's watch that delivers to this session skips it (connectors/github/own-posts.ts). A failed report only
   //   means the post may come back, as before.
   on('tool.call', async ($, e, next) => {
+    if (namesTool(STANDARDS_TOOL, e.tool)) return { deny: 'hydra shows the standards itself, before the tools they apply to.' }
     const gated = matchGatedTool(e.tool)
+    const now = Date.now()
+    const args = e as Record<string, unknown>
+    const targetKey = gated ? targetKeyOf(gated, args) : ''
+    // The resend of a call the gate stopped is that call: it is not stopped again for a standard.
+    const gateResend = !!gated && hasActiveDeny(legibility, targetKey, now)
+    const standards = e.agentId || gateResend ? undefined : await unseenStandards($, e.tool)
+    let gateStop: string | undefined
     let softNote: string | undefined
-    if (gated) {
+    // The resend of a call a standard stopped is not stopped again by the gate. The daemon remembers the showing, so no other tool needs a pass.
+    const passes = !!gated && !e.agentId && !standards && takePass(legibility, targetKey, extractGatedText(gated, args))
+    if (gated && (gateResend || !passes)) {
       try {
-        const now = Date.now()
-        const args = e as Record<string, unknown>
-        const targetKey = targetKeyOf(gated, args)
-        const target = checkSkipRules(gated, args, { hasPendingDeny: hasActiveDeny(legibility, targetKey, now) })
+        const target = checkSkipRules(gated, args, { hasPendingDeny: gateResend })
         // The daemon advertises `report_legibility_gate` only while `[experiments] legibility_gate = true` in hydra.toml.
         if (!target.skip && (await $.tool.list()).some(t => isLegibilityReporterTool(t.name))) {
           const decision = evaluateLegibility(legibility, gated, target.audience, target.targetKey, target.text, now)
-          const reported = await $.mcp.call(BRIDGE, 'report_legibility_gate', decision.logEntry)
+          // A call the gate passes but a standard stops is not reported as passed: it was not made.
+          const reported = decision.action === 'deny' || !standards ? await $.mcp.call(BRIDGE, 'report_legibility_gate', decision.logEntry) : undefined
           // Only enforce and update per-session state when the daemon accepted the report (gate is on in hydra.toml).
-          if (!reported.isError) {
+          if (reported && !reported.isError) {
             decision.commit()
-            if (decision.action === 'deny') return { deny: decision.denyReason }
-            softNote = decision.softNote
+            if (decision.action === 'deny') gateStop = decision.denyReason
+            else softNote = decision.softNote
           }
         }
       } catch (err) {
@@ -132,6 +162,8 @@ export function register(on: On) {
         $.ui.log(`legibility-gate error (allowed): ${err instanceof Error ? err.message : String(err)}`)
       }
     }
+    if (standards && gated) legibility.passes.add(targetKey)
+    if (standards || gateStop) return { deny: [standards, gateStop].filter(Boolean).join('\n\n') }
     // Only the mod reports a ticket ($.mcp.call, which no tool.call hook sees): the model's own words are not Linear's.
     if (e.tool.endsWith('__report_linear_ticket')) return { deny: 'hydra reports tickets itself, from what your Linear tool returns.' }
     const post = e.tool === 'Bash' ? githubPost(e.command) : githubMcpPost(e.tool, e)

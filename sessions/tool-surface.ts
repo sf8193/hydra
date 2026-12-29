@@ -5,13 +5,14 @@ import { transport } from './bridge-transport.js'
 import { protocolChildRequiresPrivate } from './protocol-registry.js'
 import { withPlan, withPreview, computeToolsForSession, type SessionTool } from '../engines/bridge-tools.js'
 import { CONFINED_TOOLS as TYPED_CONFINED_TOOLS, BASE_TOOLS as TYPED_BASE_TOOLS, ALL_CAPABILITY_TOOLS as TYPED_ALL_CAPABILITY_TOOLS, DECISION_TOOL_NAMES, LEGIBILITY_TOOL_NAMES, LINEAR_TICKET_TOOL } from '../shared/constants.js'
+import { STANDARDS_TOOL, describeReach } from '../shared/standards.js'
 import { KILL_DECISIONS_NOTE, KILL_DROP_DECISIONS, UNIVERSAL_TOOLS } from '../shared/tool-definitions.js'
 import type { ToolBase, ToolName, Capability, DerivedCapability } from '../shared/constants.js'
 import { isRestricted } from '../shared/policy-record.js'
 import type { SessionInfo } from './registry.js'
 import { resolveEngine } from './engine-instances.js'
 import { specialistOf, boundAs, sendsToOf } from './specialists.js'
-import { currentHydraConfig, decisionsEnabled, legibilityGateEnabled, onHydraConfigLoad } from '../infra/hydra-config.js'
+import { currentHydraConfig, currentStandards, decisionsEnabled, legibilityGateEnabled, onHydraConfigLoad } from '../infra/hydra-config.js'
 import { slackConfigured } from '../config/types.js'
 import { engineProfile } from '../shared/engines/index.js'
 
@@ -84,6 +85,18 @@ const LEGIBILITY_TOOLS: readonly SessionTool[] = UNIVERSAL_TOOLS.filter(t => LEG
 const usesModLegibilityReporter = (sessionId: string): boolean =>
   legibilityGateEnabled() && engineProfile(registry.get(sessionId)?.engine)?.runsHydraMod === true
 
+/** Whether this session is shown the operator's standards before the tools they apply to: main, or a registered session that hydra's mod runs in and nothing confines. The files are the operator's own, so a session with no record is refused them. */
+const takesStandards = (sessionId: string): boolean => {
+  const info = registry.get(sessionId)
+  return currentStandards().length > 0 && (sessionId === 'main' || (!!info && !confinedToWorkdir(info) && engineProfile(info.engine).runsHydraMod))
+}
+
+/** The tool the mod takes the standards with, saying which tools they apply to. */
+function standardsTools(): SessionTool[] {
+  const appliesTo = [...new Set(currentStandards().flatMap(s => s.appliesTo))]
+  return UNIVERSAL_TOOLS.filter(t => t.name === STANDARDS_TOOL).map(t => ({ ...t, description: describeReach(appliesTo, t.description) }))
+}
+
 /** Main, and a thread's own unconfined session, where hydra lists tickets beside the chat. Only the mod can tell Linear's words from the model's. */
 const reportsTickets = (sessionId: string): boolean => {
   const info = registry.get(sessionId)
@@ -103,14 +116,14 @@ const keepsPlan = (sessionId: string): boolean => {
 export const hasWaits = (sessionId: string, kind: ToolBase = sessionId === 'main' ? 'master_orchestrator' : registry.get(sessionId)?.sessionType ?? 'thread_owner'): boolean =>
   BASE_TOOLS[kind].has(WAIT_TOOL) && !protocolChildRequiresPrivate(sessionId)
 
-/** The tool list a session is offered: what its kind and capabilities give, less the decision tools while `[decisions] enabled` is off, plus the legibility-gate reporter while `[experiments] legibility_gate` is on for mod-enabled engines, plus the ticket reporter where `reportsTickets` allows. */
+/** The tool list a session is offered: what its kind and capabilities give, less the decision tools while `[decisions] enabled` is off, plus the legibility-gate reporter while `[experiments] legibility_gate` is on for mod-enabled engines, plus the ticket reporter where `reportsTickets` allows and the standards' tool where `takesStandards` does. */
 export function getToolsForSession(sessionId: string): SessionTool[] {
   const tools = hasWaits(sessionId) ? toolsOf(sessionId) : toolsOf(sessionId).filter(t => t.name !== WAIT_TOOL)
   const base = decisionsEnabled() ? tools : tools.filter(t => !DECISION_TOOL_NAMES.has(t.name)).map(withoutDecisions)
   const tickets = reportsTickets(sessionId) ? UNIVERSAL_TOOLS.filter(t => t.name === LINEAR_TICKET_TOOL) : []
   const planned = keepsPlan(sessionId) ? base.map(withPlan) : base
   const offered = drawsChats() ? planned.map(withPreview) : planned
-  return [...offered, ...(usesModLegibilityReporter(sessionId) ? LEGIBILITY_TOOLS : []), ...tickets]
+  return [...offered, ...(usesModLegibilityReporter(sessionId) ? LEGIBILITY_TOOLS : []), ...tickets, ...(takesStandards(sessionId) ? standardsTools() : [])]
 }
 
 /** A tool as it was before decisions, for the one that says something of them: `kill_session`, less its note and its `drop_decisions`. */
@@ -150,6 +163,7 @@ function toolsOf(sessionId: string): SessionTool[] {
 export function isToolAllowed(sessionId: string, toolName: string): boolean {
   if (LEGIBILITY_TOOL_NAMES.has(toolName)) return usesModLegibilityReporter(sessionId)
   if (toolName === LINEAR_TICKET_TOOL) return reportsTickets(sessionId)
+  if (toolName === STANDARDS_TOOL) return takesStandards(sessionId)
   if (toolName === WAIT_TOOL && !hasWaits(sessionId)) return false
   if (DECISION_TOOL_NAMES.has(toolName) && !decisionsEnabled()) return false
   if (sessionId === 'main') {
