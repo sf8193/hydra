@@ -554,6 +554,16 @@ export type HostConfig = { name: HostName; ssh: string; maxSessions?: number; co
 /** `[standards.<name>]`: a file of the operator's (an absolute path) that a Claude session is shown before its first use, each day, of a tool it applies to. */
 export type Standard = { name: string; file: string; appliesTo: readonly string[] }
 
+export const VOICE_PROVIDERS = ['local', 'openai', 'deepgram', 'elevenlabs'] as const
+export const DEFAULT_LOCAL_TRANSCRIBE_URL = 'http://127.0.0.1:8123/transcribe'
+export const DEEPGRAM_MAX_KEYTERMS = 25
+export const deepgramSupportsKeyterms = (model?: string): boolean => /^nova-3/i.test(model ?? 'nova-3')
+/** `[voice]`: speech-to-text provider for dictation and web voice input. */
+export type VoiceConfig = { model?: string; hints?: string[] } & (
+  | { provider: 'local' | 'openai'; url: string; apiKeyEnv?: string }
+  | { provider: 'openai' | 'deepgram' | 'elevenlabs'; apiKeyEnv: string; url?: string }
+)
+
 /** `[groups.<id>]`: a section of the web app, and what puts a chat in it. */
 export type GroupDef = {
   id: string
@@ -592,6 +602,8 @@ export type HydraConfig = {
   specialists: Record<string, Specialist>
   /** `[standards.<name>]`, in file order: the order their files are shown in. Absent when none is declared: no session is shown one. */
   standards?: readonly Standard[]
+  /** `[voice]`: STT provider for dictation and web voice. Absent: `voiceConfigured`/`transcribeAudio` need `HYDRA_TRANSCRIBE_URL`; `transcribeFile` falls back to local default. */
+  voice?: VoiceConfig
   /** `[groups.<id>]`, in file order. Absent when none is declared. */
   groups?: readonly GroupDef[]
   /** The channels the daemon admits, by `placeKey`: an exact key, never a wildcard. Absent when none. Not `places`: a channel that only has access is not named for the connectors. */

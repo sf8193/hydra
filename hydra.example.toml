@@ -52,6 +52,14 @@ applies_to = ["slack_send_message_draft"] # any tools, hydra's own (reply) or a 
 [agy]
 link_claude = false                   # true: each agy launch links your Claude skills and CLAUDE.md into ~/.gemini, where agy reads them, and copies your Claude MCP servers into ~/.gemini/config/mcp_config.json, recording what it made in ~/.gemini/config/hydra-links.json and hydra-mcp-servers.json (default false: it links and copies nothing, and removes the links and MCP servers in its ledgers that are still its own, including identical ones you made that it recorded; see docs/agy.md)
 
+# --- voice: speech-to-text provider for voice notes and web dictation. Read at each request. ---
+# Use a dedicated env var in .env (e.g. VOICE_OPENAI_API_KEY, not OPENAI_API_KEY, which is scrubbed from spawned sessions).
+# [voice]
+# provider = "openai"                 # "local" | "openai" | "deepgram" | "elevenlabs"
+# api_key_env = "VOICE_OPENAI_API_KEY"
+# model = "gpt-4o-mini-transcribe"    # optional; openai/deepgram/elevenlabs each have a default (ignored by local)
+# hints = ["Hydra", "Tailscale"]      # optional domain terms for openai and deepgram nova-3 (max 50 items, 60 chars each)
+
 # --- gateways: how you talk to hydra. Discord is a gateway only if it has a table here. Tokens stay in .env. ---
 # (Slack's gateway reads SLACK_BOT_TOKEN and SLACK_APP_TOKEN from .env and has no table.)
 
