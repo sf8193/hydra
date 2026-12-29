@@ -23,7 +23,9 @@ export function sides(layout,components){
   for(const m of bare(components).matchAll(/@media\s*\((?:max|min)-width[^)]*\)/g))out.push(`components.css depends on the width: ${m[0]}`);
   return out;
 }
+/** @type {readonly string[]} */
+export const LINT_FILES=['components.css','page.css','chat.css','layout.css','../main.tsx','../home.tsx','../chat.tsx','../act.tsx','../mic.tsx','../frame.tsx','../markdown.tsx'];
 if(import.meta.url===new URL('file://'+process.argv[1]).href){
-  const read=f=>readFileSync(new URL(f,D),'utf8'),all=[...['components.css','page.css','chat.css','layout.css','../main.tsx','../home.tsx','../chat.tsx','../frame.tsx','../markdown.tsx'].flatMap(f=>lint(f,read(f))),...sides(read('layout.css'),read('components.css'))];
+  const read=f=>readFileSync(new URL(f,D),'utf8'),all=[...LINT_FILES.flatMap(f=>lint(f,read(f))),...sides(read('layout.css'),read('components.css'))];
   all.forEach(x=>console.log(x));console.log(all.length?`FAIL ${all.length} raw values`:'PASS only contract names; looks and layout stay in their own files');process.exit(all.length?1:0);
 }

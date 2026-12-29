@@ -21,6 +21,7 @@ import { Finder } from './finder.js'
 import { MenuButton, Sidebar, TABS, type Move } from './frame.js'
 import { chatPath, chatScreen, HOME, HYDRAS, HydraProvider, placeOf, type Hydra } from './hydra.js'
 import { useLive } from './live.js'
+import { VoiceProvider, type VoiceTarget } from './mic.js'
 import { Home } from './home.js'
 import { watchKeyboard } from './keyboard.js'
 import { forget, keepThePage } from './offline.js'
@@ -41,6 +42,7 @@ import { moveChoices, type Row, type Waiting } from './tree.js'
 function Page() {
   const [hash, show] = useHash()
   const [facts, setFacts] = useState<Record<string, Facts>>({})
+  const [voices, setVoices] = useState<Record<string, boolean>>({})
   const panel = usePanelChoice(), slim = useState(false)
   const hydras = HYDRAS.filter(h => !facts[h.name]?.refused)
   const { hydra: current, path } = placeOf(hash, hydras)
@@ -56,12 +58,17 @@ function Page() {
     void (navigator as { setAppBadge?: (n: number) => Promise<void> }).setAppBadge?.(total)?.catch(() => {})
   }, [facts])
   const choice = <Switch hydras={hydras.filter(h => h.home || h === current || facts[h.name]?.known)} facts={facts} current={current} />
-  return <>{hydras.map(h => <HydraProvider key={h.name} value={h}><Alone name={h.name} shown={h === current} choice={choice}
+  const voiceOf = (h: Hydra): VoiceTarget | undefined =>
+    voices[h.name] ? { hydra: h, behind: false }
+    : voices[h.name] === false && voices[HOME.name] ? { hydra: HOME, behind: true }
+    : undefined
+  return <>{hydras.map(h => <HydraProvider key={h.name} value={h}><VoiceProvider value={voiceOf(h)}><Alone name={h.name} shown={h === current} choice={choice}
     // What it could not draw was kept first, and would break it again once hydra is fixed.
-    broke={() => { forget(h); setFacts(all => ({ ...all, [h.name]: { asks: 0, lost: false, known: true } })) }}>
+    broke={() => { forget(h); setFacts(all => ({ ...all, [h.name]: { asks: 0, lost: false, known: true } })); setVoices(all => { const { [h.name]: _, ...rest } = all; return rest }) }}>
     <App hydra={h} shown={h === current} route={routeOf(h === current ? path : '')} show={show} panelChoice={panel} slimmed={slim} choice={choice} alerts={alerts} elsewhere={elsewhere(h)}
-      report={f => setFacts(all => ({ ...all, [h.name]: f }))} />
-  </Alone></HydraProvider>)}</>
+      report={f => setFacts(all => ({ ...all, [h.name]: f }))}
+      reportVoice={v => setVoices(all => all[h.name] === v ? all : { ...all, [h.name]: v })} />
+  </Alone></VoiceProvider></HydraProvider>)}</>
 }
 
 /** One hydra's answers that this page cannot draw (another version's) take only its own screens down. */
@@ -71,7 +78,7 @@ function Alone({ name, shown, broke, choice, children }: { name: string; shown: 
   return shown ? <div><p class="lost" role="alert">{name} can't be shown here. <button class="btn" onClick={() => location.reload()}>Try again</button></p>{choice}</div> : null
 }
 
-function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim], choice, alerts, elsewhere, report }: {
+function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim], choice, alerts, elsewhere, report, reportVoice }: {
   hydra: Hydra
   /** It is the one on screen. */
   shown: boolean
@@ -85,6 +92,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   /** How many sessions need the operator on the other hydras. */
   elsewhere: number
   report: (facts: Facts) => void
+  reportVoice: (voice: boolean) => void
 }) {
   const { call, go } = hydra
   const place = hydra.home ? '' : `${hydra.name} · `
@@ -159,6 +167,8 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const otherKey = useAlertsFrom(hydra, alerts.subscribed, alerts.key, elsewhere, fresh && !lost)
   useClearResolvedAlerts(hydra, data, fresh && !lost && !live.failed)
   const away = useAway(reader, shown)
+  const hasVoice = data && fresh ? !!data.voice : undefined
+  useEffect(() => { if (hasVoice !== undefined) reportVoice(hasVoice) }, [hasVoice])
   useEffect(() => report({ asks, lost, known: !!data || live.failed || lost, fresh, ...(live.refused && { refused: true }) }), [data, asks, lost, live.failed, live.refused])
   const searchEnded = (q: string) => call<EndedResponse>(`/api/ended?q=${encodeURIComponent(q)}`)
   const openEnded = (e: Ended) => { found.current[e.thread] = e; openThread(e.thread) }

@@ -11,6 +11,7 @@ import { NEW_CHAT } from '../shared/web-files.js'
 import { Attach, HeldFiles, takePasted, useDrop, useHeld } from './files.js'
 import { KEYS_HINT } from './finder.js'
 import { PrLinks } from './links.js'
+import { appendWords, Mic } from './mic.js'
 import { useIntent } from './peek.js'
 import { useSearch, type Ended } from './search.js'
 import { planLabel, doing, FILTERS, grouped, passes, waitingOf, withParents, type Filter, type Row, type Waiting } from './tree.js'
@@ -124,7 +125,7 @@ export function Home({ away, alerts, unsent, rows, every, groups, shut, toggleGr
     {alerts.line}
     <div class="go"><Attach add={add} /><input class="box" enterkeyhint="go" title={KEYS_HINT} aria-label="Find a session, or type a task and press Enter to start a new one" placeholder="Find any session, or start a task"
       value={task} readOnly={starting} onInput={e => { setTask(e.currentTarget.value); setError(undefined) }} onPaste={e => takePasted(e, add)}
-      onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) void submit(e.currentTarget.value) }} /><Go label="Start" ready={!!task.trim() || held.length > 0} run={() => void submit()} busy={starting || unready} /></div>
+      onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) void submit(e.currentTarget.value) }} /><Mic onText={text => { setTask(prev => appendWords(prev, text)); setError(undefined) }} disabled={starting} hints={every.map(r => r.s.name)} /><Go label="Start" ready={!!task.trim() || held.length > 0} run={() => void submit()} busy={starting || unready} /></div>
     <HeldFiles held={held} drop={drop} />
     {unsent}
     <p role="status" class="sm mute">{starting ? 'Starting…' : ''}</p>

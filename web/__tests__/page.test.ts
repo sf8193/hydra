@@ -26,7 +26,7 @@ import { zoomed } from '../zoom.js'
 // @ts-expect-error the two checks are plain scripts that also run under node
 import { check } from '../style/check-theme.mjs'
 // @ts-expect-error as above
-import { lint, sides } from '../style/lint-raw.mjs'
+import { LINT_FILES, lint, sides } from '../style/lint-raw.mjs'
 
 /** Every element drawn, as `tag` or `a href`. */
 const elements = (node: unknown): string[] => {
@@ -291,9 +291,8 @@ describe('page', () => {
   it('has readable themes and no raw colour, font or corner', () => {
     const style = join(import.meta.dir, '../style')
     for (const theme of readdirSync(join(style, 'themes'))) expect([theme, check(readFileSync(join(style, 'themes', theme), 'utf8')).errs]).toEqual([theme, []])
-    const files = ['components.css', 'layout.css', 'page.css', 'chat.css', '../main.tsx', '../home.tsx', '../chat.tsx', '../frame.tsx', '../markdown.tsx']
     const read = (f: string) => readFileSync(join(style, f), 'utf8')
-    expect(files.flatMap(f => lint(f, read(f)))).toEqual([])
+    expect(LINT_FILES.flatMap((f: string) => lint(f, read(f)))).toEqual([])
     // A look in the layout file, or a width rule in the look file, means a change has two files.
     expect(sides(read('layout.css'), read('components.css'))).toEqual([])
     expect(check(read('themes/tuned.css') + '</style>').errs).toContain('a theme may not hold "<"')

@@ -2,6 +2,7 @@
 
 import type { ComponentChildren } from 'preact'
 import { Outcome } from './merge.js'
+import { appendWords, Mic } from './mic.js'
 import { OtherDraft, useDraft, type ReaderHandle } from './reader.js'
 import type { Outgoing } from './store.js'
 
@@ -36,7 +37,7 @@ export function Reply({ reader, thread, name, send, last }: {
   const submit = () => { const text = getDraft().trim(); if (text) { send(text); setDraft('') } }
   return <>
     <div class="go" data-draft={thread}><input class="reply" enterkeyhint="send" aria-label={`Reply to ${name}`} placeholder={`Reply to ${name}`} value={draft} onInput={e => setDraft(e.currentTarget.value)}
-      onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) submit() }} /><Go label="Send" ready={!!draft.trim()} run={submit} /></div>
+      onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) submit() }} /><Mic onText={text => setDraft(prev => appendWords(prev, text))} hints={[name]} /><Go label="Send" ready={!!draft.trim()} run={submit} /></div>
     <OtherDraft reader={reader} thread={thread} />
     {(last?.state === 'sending' || last?.state === 'sent') && <p class="sm mute sent" role="status">{last.state === 'sent' ? `Sent: ${last.text}` : 'Sending…'}</p>}
   </>

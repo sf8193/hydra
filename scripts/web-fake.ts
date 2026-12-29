@@ -15,8 +15,8 @@ import { readerWrite } from '../app/web-reader.js'
 import { pageChatBefore, sliceChat } from '../app/web-chat.js'
 import { apply, differs, type Reader } from '../shared/web-reader.js'
 
-/** What makes one of several: the others its page shows, the pages it answers, that it lets no device in, or the key it signs alerts with. */
-type Among = { hydras?: Record<string, string>; pages?: () => string[]; refuses?: boolean; alertKey?: string }
+/** What makes one of several: the others its page shows, the pages it answers, that it lets no device in, the key it signs alerts with, or whether voice dictation is enabled. */
+type Among = { hydras?: Record<string, string>; pages?: () => string[]; refuses?: boolean; alertKey?: string; voice?: boolean }
 
 /** Routes served by the fake server and the DOM selector proving each screen has loaded. */
 export const UI_SCREENS = [
@@ -29,7 +29,7 @@ export const UI_SCREENS = [
 ] as const
 
 /** A fresh fake hydra on `port` (0: any free one). */
-export async function startFake(port: number, { hydras = {}, pages = () => [], refuses, alertKey }: Among = {}) {
+export async function startFake(port: number, { hydras = {}, pages = () => [], refuses, alertKey, voice }: Among = {}) {
   const session = (name: string, emoji: string, description: string, state: HomeStatus, extra: Partial<BoardSession> = {}): BoardSession => ({
     sessionId: name, name, emoji, description, url: '', age: '4m ago', status: { state, actionable: false, url: '' }, links: [], holds: false, activeAt: 0, ...extra,
   })
@@ -135,6 +135,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const askedIn: Record<string, Record<string, string>> = {}
   let mergeAsked = false, githubDown = false, pushed = false
   let asks = 0
+  let voiceOn = !!voice, transcribeDelayMs = 0, transcribeText = 'hello from voice', transcribeErr: { status: number; error: string } | undefined
+  const transcriptions: { type: string; behind: boolean; hints: string | null; bytes: number }[] = []
 
   const HOUR = 3_600_000
   const fleet = (): FleetResponse => {
@@ -277,6 +279,20 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /_fake/let') { held?.(); held = undefined; return Response.json({}) }
       // The first session renamed, and the board pushed with the event, as hydra does.
       if (route === 'POST /_fake/pushboard') { sessions[0]!.description = url.searchParams.get('text')!; emit({ type: 'board', data: boardNow() }); return Response.json({}) }
+      if (route === 'POST /_fake/voice') {
+        voiceOn = !url.searchParams.has('off')
+        if (url.searchParams.has('text')) transcribeText = url.searchParams.get('text')!
+        if (url.searchParams.has('delay')) transcribeDelayMs = Number(url.searchParams.get('delay'))
+        transcribeErr = url.searchParams.has('error') ? { status: Number(url.searchParams.get('status') ?? 502), error: url.searchParams.get('error')! } : undefined
+        emit({ type: 'board' })
+        return Response.json({})
+      }
+      if (route === 'POST /api/transcribe') {
+        const bytes = (await req.arrayBuffer()).byteLength
+        transcriptions.push({ type: url.searchParams.get('type') ?? '', behind: url.searchParams.has('behind'), hints: url.searchParams.get('hints'), bytes })
+        if (transcribeDelayMs) await Bun.sleep(transcribeDelayMs)
+        return transcribeErr ? Response.json({ error: transcribeErr.error }, { status: transcribeErr.status }) : Response.json({ text: transcribeText })
+      }
       if (route === 'POST /_fake/groups') {
         if (url.searchParams.has('off')) { groups = undefined; for (const s of sessions) delete s.group; const at = sessions.findIndex(s => s.name === 'notes'); if (at >= 0) sessions.splice(at, 1) }
         else {
@@ -499,7 +515,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       return new Response('no such path', { status: 404 })
   }
   /** What GET /api/board answers. */
-  const boardNow = () => ({ ...(mergeAsked && { merges: [{ thread: 'web-otter', need: 'otter', url: relaunch, words: 'Merge PR 212?', ask: 'Merge PR 212?' }] }), askedIn, board: board(), cards, quiet: { later, muted: {} }, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: [...(demo ? [] : ['birch']), ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
+  const boardNow = () => ({ ...(voiceOn && { voice: true as const }), ...(mergeAsked && { merges: [{ thread: 'web-otter', need: 'otter', url: relaunch, words: 'Merge PR 212?', ask: 'Merge PR 212?' }] }), askedIn, board: board(), cards, quiet: { later, muted: {} }, threads: Object.fromEntries(threads), mainThread: 'web-main', starting: [], crashed: [...(demo ? [] : ['birch']), ...(asked.some(a => a.session.sessionId === 'main') ? ['main'] : [])], own: [...threads.keys()].filter(id => id !== 'maple' && id !== 'wasp' && id !== 'moth') })
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port,
@@ -514,7 +530,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       return res
     },
   })
-  return { strays, looks, unlooked: (on = true) => { unlooked = on }, forks, acts, posts, writtenTo, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
+  return { transcriptions, strays, looks, unlooked: (on = true) => { unlooked = on }, forks, acts, posts, writtenTo, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => void server.stop(true) }
 }
 
 if (import.meta.main) console.log(`fake hydra on ${(await startFake(Number(process.env.FAKE_PORT ?? 7641))).url}`)
