@@ -9,6 +9,7 @@ import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { claudeConfigDir } from '../shared/constants.js'
 import { pidAlive } from '../infra/bridge-life-file.js'
+import { unchangedRead } from '../infra/unchanged-read.js'
 import { metered } from '../shared/loop-watch.js'
 import type { LiveState } from './engine-adapter.js'
 
@@ -28,7 +29,19 @@ export function blockedReason(status: ClaudeLiveStatus | null): string | null {
   return Array.from((status.waitingFor ?? 'waiting').replace(/[\p{C}`]+/gu, ' ').trim()).slice(0, 120).join('') || 'waiting'
 }
 
-type StatusFile = { pid: number; status: ClaudeLiveStatus }
+type StatusFile = { pid: number; tmux: string; status: ClaudeLiveStatus }
+
+/** What a status file says; null when it names no session. */
+const readStatusFile = unchangedRead((path): StatusFile | null => {
+  const raw: unknown = JSON.parse(readFileSync(path, 'utf8'))
+  if (!raw || typeof raw !== 'object') return null
+  const d = raw as Record<string, unknown>
+  if (typeof d.tmux !== 'string') return null
+  if (typeof d.sessionId !== 'string' || typeof d.status !== 'string') return null
+  if (typeof d.pid !== 'number' || !Number.isInteger(d.pid)) return null
+  const status: ClaudeLiveStatus = { sessionId: d.sessionId, status: d.status, statusUpdatedAt: typeof d.statusUpdatedAt === 'number' ? d.statusUpdatedAt : undefined, waitingFor: typeof d.waitingFor === 'string' ? d.waitingFor : undefined, cwd: typeof d.cwd === 'string' ? d.cwd : undefined }
+  return { pid: d.pid, tmux: d.tmux.split(':')[0], status }
+})
 
 /** Every status file in the folder that names a session, by tmux name, its pid not yet checked. */
 const readFolder = (dir: string): Map<string, StatusFile[]> => metered('claude status files', () => {
@@ -37,16 +50,9 @@ const readFolder = (dir: string): Map<string, StatusFile[]> => metered('claude s
   try { names = readdirSync(dir) } catch { return byTmux }
   for (const name of names) {
     if (!name.endsWith('.json')) continue
-    let raw: unknown
-    try { raw = JSON.parse(readFileSync(join(dir, name), 'utf8')) } catch { continue }
-    if (!raw || typeof raw !== 'object') continue
-    const d = raw as Record<string, unknown>
-    if (typeof d.tmux !== 'string') continue
-    if (typeof d.sessionId !== 'string' || typeof d.status !== 'string') continue
-    if (typeof d.pid !== 'number' || !Number.isInteger(d.pid)) continue
-    const tmux = d.tmux.split(':')[0]
-    const status: ClaudeLiveStatus = { sessionId: d.sessionId, status: d.status, statusUpdatedAt: typeof d.statusUpdatedAt === 'number' ? d.statusUpdatedAt : undefined, waitingFor: typeof d.waitingFor === 'string' ? d.waitingFor : undefined, cwd: typeof d.cwd === 'string' ? d.cwd : undefined }
-    byTmux.set(tmux, [...byTmux.get(tmux) ?? [], { pid: d.pid, status }])
+    let file: StatusFile | null
+    try { file = readStatusFile(join(dir, name)) } catch { continue }
+    if (file) byTmux.set(file.tmux, [...byTmux.get(file.tmux) ?? [], file])
   }
   return byTmux
 })
@@ -56,7 +62,7 @@ let shared: Map<string, Map<string, StatusFile[]>> | undefined
 
 /**
  * Runs `fn` with one read of each status folder for every lookup inside it, dropped when `fn` returns or throws. For a pass that
- * only reports, over every session: each lookup reading the whole folder costs N x N reads on the daemon's one thread. A check made
+ * only reports, over every session: each lookup checking the whole folder costs N x N checks on the daemon's one thread. A check made
  * before acting on a session (ending, restarting, typing into it) reads afresh: it stays outside.
  */
 export function withOneStatusRead<T>(fn: () => T): T {

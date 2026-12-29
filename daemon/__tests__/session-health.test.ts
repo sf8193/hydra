@@ -7,7 +7,7 @@
 // is a process-wide singleton.
 
 import { engines } from '../../sessions/engine-instances.js'
-import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test'
+import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach, setSystemTime } from 'bun:test'
 import { rmSync, writeFileSync, mkdirSync } from 'fs'
 import { join } from 'path'
 import { pollSessionsOnce } from '../../app/session-health.js'
@@ -30,6 +30,7 @@ import { autoHandoffIO } from '../../app/auto-handoff.js'
 import { bornPolicy, policyDrifted } from '../../app/restricted.js'
 import type { HydraConfig, Specialist } from '../../config/types.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
+import { rewrite } from './rewrite.js'
 
 const SID = '66666666-7777-4888-8999-aaaaaaaaaaaa'
 const PID = '515151'
@@ -64,6 +65,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  setSystemTime()
   _setDaemonStartedAtForTesting(undefined)
   process.stderr.write = orig.stderrWrite
   tmux.restore()
@@ -1019,7 +1021,8 @@ describe('auto handoff', () => {
     })
 
     // The idle check before a restart reads the status file afresh: one read kept for the whole pass would be from before the turn.
-    test('a session that starts a turn during the pass is not restarted', () => {
+    test.each([['just written', 0], ['long unchanged, so remembered', 60_000]])('a session that starts a turn during the pass is not restarted (its status file %s)', (_when, ago) => {
+      setSystemTime(new Date(Date.now() + ago))
       withSpecialists({ id: 'ops', handoffAtPct: 30, handoffProtocol: 'kill_and_respawn' })
       const dir = join(process.env.CLAUDE_CONFIG_DIR ?? claudeConfigDir(), 'sessions'); mkdirSync(dir, { recursive: true })
       const f = join(dir, 'probe.json')
@@ -1028,7 +1031,7 @@ describe('auto handoff', () => {
       const first = seed({ ageMs: OLD, lastActive: LATER - MIN, adapter: fakeAdapter({ turn, usage: (i: any) => {
         real.turnEndedAt(i) // a status lookup early in the pass, as usage() makes one
         // The second session starts a turn while the pass is still running.
-        writeFileSync(f, JSON.stringify({ pid: process.pid, sessionId: 'c', status: 'busy', tmux: `${second.tmuxName}:@1.%1` }))
+        rewrite(f, JSON.stringify({ pid: process.pid, sessionId: 'c', status: 'busy', tmux: `${second.tmuxName}:@1.%1` }))
         return null } } as any) })
       const second = seed({ ageMs: OLD, lastActive: LATER - MIN, policy: of('ops'), adapter: fakeAdapter({ turn, usage: () => ({ usedTokens: 0, contextWindow: 0, percent: 40 }) } as any) })
       writeFileSync(f, JSON.stringify({ pid: process.pid, sessionId: 'c', status: 'idle', tmux: `${second.tmuxName}:@1.%1` }))

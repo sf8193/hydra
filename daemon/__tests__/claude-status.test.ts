@@ -1,8 +1,9 @@
-import { describe, expect, test, beforeEach, afterEach, spyOn } from 'bun:test'
+import { describe, expect, test, beforeEach, afterEach, setSystemTime, spyOn } from 'bun:test'
 import * as fs from 'fs'
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { rewrite } from './rewrite.js'
 import { blockedReason, liveClaudeStatuses, readClaudeStatus, withOneStatusRead } from '../../engines/claude-status.js'
 
 let dir: string
@@ -11,6 +12,11 @@ afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
 
 const put = (name: string, o: Record<string, unknown>) => writeFileSync(join(dir, name), JSON.stringify(o))
 const DEAD_PID = 2 ** 22 + 12345 // beyond pid_max on macOS/Linux defaults
+
+const counting = <T>(fn: (reads: () => number) => T): T => {
+  const spy = spyOn(fs, 'readFileSync')
+  try { return fn(() => spy.mock.calls.length) } finally { spy.mockRestore() }
+}
 
 describe('readClaudeStatus', () => {
   test('finds the file by tmux name, not pid', () => {
@@ -50,13 +56,55 @@ describe('readClaudeStatus', () => {
   })
 })
 
+describe('a status file that has not changed', () => {
+  const one = (status: string) => put('1.json', { pid: process.pid, sessionId: 's', status, tmux: 'cedar:@5.%9' })
+  const settle = () => setSystemTime(new Date(Date.now() + 60_000))
+  afterEach(() => { setSystemTime() })
+
+  test('is not read again, and the lookup still finds it', () => {
+    one('idle'); settle(); readClaudeStatus('cedar', dir)
+    counting(reads => {
+      for (let i = 0; i < 3; i++) expect(readClaudeStatus('cedar', dir)?.status).toBe('idle')
+      expect(reads()).toBe(0)
+    })
+  })
+  test('rewritten in place at the same length, it is read at the next lookup', () => {
+    one('busy'); settle()
+    expect(readClaudeStatus('cedar', dir)?.status).toBe('busy')
+    rewrite(join(dir, '1.json'), JSON.stringify({ pid: process.pid, sessionId: 's', status: 'idle', tmux: 'cedar:@5.%9' }))
+    expect(readClaudeStatus('cedar', dir)?.status).toBe('idle')
+  })
+  test('caught half written, it is read again though nothing about it changed', () => {
+    writeFileSync(join(dir, '1.json'), '{"pid":'); settle()
+    counting(reads => { readClaudeStatus('cedar', dir); readClaudeStatus('cedar', dir); expect(reads()).toBe(2) })
+  })
+  test('replaced by a rename, it is read at the next lookup', () => {
+    one('busy'); settle(); readClaudeStatus('cedar', dir)
+    put('new.tmp', { pid: process.pid, sessionId: 'after-clear', status: 'busy', tmux: 'cedar:@5.%9' })
+    renameSync(join(dir, 'new.tmp'), join(dir, '1.json'))
+    expect(readClaudeStatus('cedar', dir)?.sessionId).toBe('after-clear')
+  })
+  test('deleted, it is gone; a second one makes the name ambiguous at once', () => {
+    one('idle'); settle(); readClaudeStatus('cedar', dir)
+    put('2.json', { pid: process.ppid, sessionId: 'b', status: 'busy', tmux: 'cedar:@5.%10' })
+    expect(readClaudeStatus('cedar', dir)).toBeNull()
+    rmSync(join(dir, '1.json'))
+    expect(readClaudeStatus('cedar', dir)?.sessionId).toBe('b')
+  })
+  test('changed a moment ago, it is read again: a coarse change time can hide a second write', () => {
+    one('busy')
+    counting(reads => { readClaudeStatus('cedar', dir); readClaudeStatus('cedar', dir); expect(reads()).toBe(2) })
+  })
+  test('a caller that changes its answer does not change the next one', () => {
+    one('idle'); settle()
+    readClaudeStatus('cedar', dir)!.status = 'busy'
+    expect(readClaudeStatus('cedar', dir)?.status).toBe('idle')
+  })
+})
+
 describe('withOneStatusRead', () => {
   const names = ['a', 'b', 'c', 'd', 'e']
   const seedAll = () => names.forEach((n, i) => put(`${i}.json`, { pid: process.pid, sessionId: `sid-${n}`, status: 'idle', tmux: `${n}:@1.%${i}` }))
-  const counting = <T>(fn: (reads: () => number) => T): T => {
-    const spy = spyOn(fs, 'readFileSync')
-    try { return fn(() => spy.mock.calls.length) } finally { spy.mockRestore() }
-  }
   test('a pass reads each file once, however many lookups it makes', () => {
     seedAll()
     counting(reads => {

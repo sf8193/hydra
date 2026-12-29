@@ -1,5 +1,5 @@
-import { afterAll, beforeEach, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { afterAll, beforeEach, expect, setSystemTime, test } from 'bun:test'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { agyContextTokens, agyError, agyOtherModel, agyState, agyStateDir, agyStateFile, agyTurn } from '../../engines/agy-session.js'
@@ -82,6 +82,16 @@ test('a user input further back than the read cap is not searched for: the turn 
 test('context is the last model call\'s input plus what came from cache', () => {
   expect(agyContextTokens(session(lines(ask(0, 17), call(1, 17), result(2, 18), answer(3, 19))).id)).toBe(2358 + 7635)
   expect(agyContextTokens('no-such-session')).toBeNull()
+})
+
+test('a model call added to a transcript already read changes the context', () => {
+  const { id, transcriptPath } = session(lines(ask(0, 17), call(1, 17)))
+  setSystemTime(new Date(Date.now() + 60_000))   // long unchanged, so what was read is remembered
+  try {
+    expect(agyContextTokens(id)).toBe(9676)
+    appendFileSync(transcriptPath, lines(answer(3, 19)))
+    expect(agyContextTokens(id)).toBe(2358 + 7635)
+  } finally { setSystemTime() }
 })
 
 test('no word from agy yet reads as no state', () => {

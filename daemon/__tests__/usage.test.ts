@@ -1,9 +1,10 @@
-import { describe, test, expect } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { describe, test, expect, setSystemTime, spyOn } from 'bun:test'
+import * as fs from 'fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { randomUUID } from 'crypto'
 import { tmpdir } from 'os'
-import { join, sep } from 'path'
-import { projectDirName, projectDirNames, projectsRoot, transcriptPathFor } from '../../infra/usage.js'
+import { basename, join, sep } from 'path'
+import { lastContextTurn, projectDirName, projectDirNames, projectsRoot, transcriptPathFor } from '../../infra/usage.js'
 import { plantTranscript, uniqueClaudeId } from './projects-fixture.js'
 import { claudeConfigDir } from '../../shared/constants.js'
 import { TEST_STATE_DIR } from '../../test-setup.js'
@@ -54,6 +55,84 @@ describe('usage: locating the transcript', () => {
       expect(transcriptPathFor('')).toBeUndefined()
     } finally { decoy.cleanup() }
   })
+})
+
+describe('usage: where a transcript was last found', () => {
+  const body = line({ output_tokens: 1 })
+  test('a second lookup asks no project folder', () => {
+    const t = plantTranscript(uniqueClaudeId('kept'), body), id = basename(t.path, '.jsonl')
+    const scan = spyOn(fs, 'readdirSync')
+    try {
+      expect(transcriptPathFor(id)).toBe(t.path)
+      const scans = scan.mock.calls.length
+      expect(transcriptPathFor(id)).toBe(t.path)
+      expect(scan.mock.calls.length).toBe(scans)
+    } finally { scan.mockRestore(); t.cleanup() }
+  })
+  test('one that appears after a first miss is found', () => {
+    const id = uniqueClaudeId('late')
+    expect(transcriptPathFor(id)).toBeUndefined()
+    const t = plantTranscript(id, body)
+    try { expect(transcriptPathFor(id)).toBe(t.path) } finally { t.cleanup() }
+  })
+  test('one that moves is found where it is; one that is deleted is not found', () => {
+    const id = uniqueClaudeId('moved'), t = plantTranscript(id, body), to = plantTranscript(uniqueClaudeId('other'), body)
+    try {
+      expect(transcriptPathFor(id)).toBe(t.path)
+      const moved = join(to.dir, `${id}.jsonl`)
+      renameSync(t.path, moved)
+      expect(transcriptPathFor(id)).toBe(moved)
+      rmSync(moved)
+      expect(transcriptPathFor(id)).toBeUndefined()
+    } finally { t.cleanup(); to.cleanup() }
+  })
+  test('one replaced by a link out of the root is not followed', () => {
+    const id = uniqueClaudeId('swapped'), t = plantTranscript(id, body), outside = mkdtempSync(join(tmpdir(), 'outside-root-'))
+    try {
+      expect(transcriptPathFor(id)).toBe(t.path)
+      writeFileSync(join(outside, 'x.jsonl'), body)
+      rmSync(t.path); symlinkSync(join(outside, 'x.jsonl'), t.path)
+      expect(transcriptPathFor(id)).toBeUndefined()
+    } finally { t.cleanup(); rmSync(outside, { recursive: true, force: true }) }
+  })
+  test('the same conversation under another config dir is that dir\'s own', () => {
+    const id = uniqueClaudeId('copied'), t = plantTranscript(id, body), root = mkdtempSync(join(tmpdir(), 'other-config-'))
+    try {
+      expect(transcriptPathFor(id)).toBe(t.path)
+      expect(transcriptPathFor(id, root)).toBeUndefined()
+      mkdirSync(join(root, 'p')); writeFileSync(join(root, 'p', `${id}.jsonl`), body)
+      expect(transcriptPathFor(id, root)).toBe(join(root, 'p', `${id}.jsonl`))
+      expect(transcriptPathFor(id)).toBe(t.path)
+    } finally { t.cleanup(); rmSync(root, { recursive: true, force: true }) }
+  })
+})
+
+test('an unchanged transcript is not opened again; a new turn is read at the next call, and a deleted file is not remembered', () => {
+  const turn = (n: number) => JSON.stringify({ message: { model: 'claude-sonnet-5', usage: { input_tokens: n } } }) + '\n'
+  const t = plantTranscript(uniqueClaudeId('tail'), turn(10)), open = spyOn(fs, 'openSync')
+  setSystemTime(new Date(Date.now() + 60_000))
+  try {
+    expect(lastContextTurn(t.path)?.tokens).toBe(10)
+    const opens = open.mock.calls.length
+    expect(lastContextTurn(t.path)?.tokens).toBe(10)
+    expect(open.mock.calls.length).toBe(opens)
+    appendFileSync(t.path, turn(20))
+    expect(lastContextTurn(t.path)?.tokens).toBe(20)
+    rmSync(t.path)
+    expect(lastContextTurn(t.path)).toBeNull()
+  } finally { setSystemTime(); open.mockRestore(); t.cleanup() }
+})
+
+test('a turn written between the check and the read of a transcript is seen at the next call', () => {
+  const turn = (n: number) => JSON.stringify({ message: { model: 'claude-sonnet-5', usage: { input_tokens: n } } }) + '\n'
+  const t = plantTranscript(uniqueClaudeId('grows'), turn(10)), read = fs.readSync
+  // The new turn lands just after the bytes are read: the answer is from before it, and must not be kept as the grown file's.
+  const spy = spyOn(fs, 'readSync').mockImplementationOnce(((...args: Parameters<typeof read>) => { const n = read(...args); appendFileSync(t.path, turn(20)); return n }) as typeof read)
+  setSystemTime(new Date(Date.now() + 60_000))
+  try {
+    expect(lastContextTurn(t.path)?.tokens).toBe(10)
+    expect(lastContextTurn(t.path)?.tokens).toBe(20)
+  } finally { setSystemTime(); spy.mockRestore(); t.cleanup() }
 })
 
 describe('usage: the suite never writes into a real Claude config dir', () => {
