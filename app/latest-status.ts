@@ -101,7 +101,7 @@ function post(info: SessionInfo, turn: ClosingTurn): void {
 export function pollClosingStatus(since: number): void {
   const how = gateway.closingStatus
   if ((how !== 'repost' && how !== 'edit') || !latestStatusEnabled()) return
-  // One read of each engine's state for the pass: it only posts words. A check before acting on a session reads afresh (session-health).
+  // An engine that can share one read of its state across the pass does: the pass only posts words. A check before acting on a session reads afresh (session-health).
   withOneReadPerEngine(() => {
     for (const info of registry.values()) {
       try {

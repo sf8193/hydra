@@ -171,7 +171,6 @@ describe('[threads] latest_status, posted as a message', () => {
     expect(calls).toEqual([['send', 'still waiting', true]])
   })
 
-  // Guards: a platform that cannot post quietly getting a message anyway.
   // Guards: each lookup reading every status file, N x N reads a tick on the daemon's one thread.
   test('a pass reads each Claude status file once, though it looks each session up more than once', () => {
     on()
@@ -191,6 +190,7 @@ describe('[threads] latest_status, posted as a message', () => {
     } finally { reads.mockRestore(); for (const f of files) fs.rmSync(f, { force: true }) }
   })
 
+  // Guards: a platform that cannot post quietly getting a message anyway.
   test('a platform that cannot, and one that draws the chat itself, get no message', async () => {
     session('ls-own'); on()
     const calls = sends()
