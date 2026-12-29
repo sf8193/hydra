@@ -227,11 +227,12 @@ describe.skipIf(!chrome)('browser mic dictation', () => {
     await load('#/at/Work/s/web-otter')
     await startRec()
     const before = await js(`window.__mic.boards`) as number
+    const draft = await js(`document.querySelector('.send textarea').value`) as string
     await fetch(`${work.url}/_fake/voice?off`, { method: 'POST' })
     await until(`window.__mic.boards > ${before}`)
     await page.frames(2)
     await js(`document.querySelector('[aria-label="Stop recording"]').click()`)
-    await until(`document.querySelector('.send textarea').value === 'from home'`)
+    await until(`document.querySelector('.send textarea').value === ${JSON.stringify(`${draft} from home`.trim())}`)
     expect(work.transcriptions.length).toBe(0)
     expect(home.transcriptions.length).toBe(1)
     expect(home.transcriptions[0]!.behind).toBe(true)
