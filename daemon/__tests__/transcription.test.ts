@@ -3,7 +3,8 @@ import { writeFileSync, mkdtempSync, symlinkSync, linkSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { KEPT_EXTENSIONS } from '../../infra/confined-inbox.js'
-import { AUDIO_EXTENSIONS, isAudioFile, mergeTranscripts, platformTranscriptText, transcriptionEnabled, transcribeDownload, transcribeDownloads } from '../../infra/transcription.js'
+import { AUDIO_EXTENSIONS, isAudioFile, mergeTranscripts, platformTranscriptText, registerVoiceConfig, transcriptionEnabled, transcribeAudio, transcribeDownload, transcribeDownloads, voiceConfigured } from '../../infra/transcription.js'
+import { _resetScrubbedForTesting, registerSpawnVars } from '../../shared/spawn-env.js'
 
 describe('isAudioFile', () => {
   test('detects audio by MIME type', () => {
@@ -267,5 +268,153 @@ describe('transcribeDownload: the platform first, then the sidecar, then none', 
   test('a platform transcript on a file that is not audio is ignored', async () => {
     process.env.HYDRA_TRANSCRIBE_ENABLED = '1'
     expect(await transcribeDownloads([{ ...clip, contentType: 'image/png', name: 'a.png', platformTranscript: 'x' }])).toEqual([])
+  })
+})
+
+describe('voiceConfigured and transcribeAudio provider adapters', () => {
+  const realFetch = globalThis.fetch
+  const sample = new Uint8Array([1, 2, 3, 4])
+  let prevUrl: string | undefined
+
+  beforeEach(() => {
+    saveEnv()
+    prevUrl = process.env.HYDRA_TRANSCRIBE_URL
+    delete process.env.HYDRA_TRANSCRIBE_URL
+    delete process.env.HYDRA_TRANSCRIBE_ENABLED
+    registerVoiceConfig(() => undefined)
+    _resetScrubbedForTesting()
+  })
+
+  afterEach(() => {
+    restoreEnv()
+    if (prevUrl === undefined) delete process.env.HYDRA_TRANSCRIBE_URL
+    else process.env.HYDRA_TRANSCRIBE_URL = prevUrl
+    registerVoiceConfig(() => undefined)
+    _resetScrubbedForTesting()
+    globalThis.fetch = realFetch
+    delete process.env.TEST_VOICE_KEY
+  })
+
+  test('voiceConfigured reflects [voice], HYDRA_TRANSCRIBE_URL, and HYDRA_TRANSCRIBE_ENABLED', async () => {
+    expect(voiceConfigured()).toBe(false)
+    expect(await transcribeAudio(sample, 'a.webm', 'audio/webm')).toMatchObject({ ok: false, kind: 'unconfigured' })
+
+    process.env.HYDRA_TRANSCRIBE_URL = 'http://127.0.0.1:8123/transcribe'
+    expect(voiceConfigured()).toBe(true)
+
+    process.env.HYDRA_TRANSCRIBE_ENABLED = '0'
+    expect(voiceConfigured()).toBe(false)
+    expect(await transcribeAudio(sample, 'a.webm', 'audio/webm')).toMatchObject({ ok: false, kind: 'unconfigured' })
+
+    delete process.env.HYDRA_TRANSCRIBE_URL
+    delete process.env.HYDRA_TRANSCRIBE_ENABLED
+    registerVoiceConfig(() => ({ provider: 'local', url: 'http://127.0.0.1:9999/t' }))
+    expect(voiceConfigured()).toBe(true)
+  })
+
+  test('local provider posts multipart audio with optional Bearer token', async () => {
+    process.env.TEST_VOICE_KEY = 'local-secret'
+    registerVoiceConfig(() => ({ provider: 'local', url: 'http://127.0.0.1:9000/stt', apiKeyEnv: 'TEST_VOICE_KEY' }))
+    let seenUrl = '', seenAuth = '', seenName = ''
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      seenUrl = String(url)
+      seenAuth = new Headers(init?.headers).get('authorization') ?? ''
+      const audio = (init?.body as FormData).get('audio') as File
+      seenName = audio.name
+      return new Response(JSON.stringify({ text: '  hello local ' }))
+    }) as typeof fetch
+    const res = await transcribeAudio(sample, 'note.m4a', 'audio/mp4')
+    expect(res).toEqual({ ok: true, text: 'hello local' })
+    expect({ seenUrl, seenAuth, seenName }).toEqual({ seenUrl: 'http://127.0.0.1:9000/stt', seenAuth: 'Bearer local-secret', seenName: 'note.m4a' })
+  })
+
+  test('openai maps MIME to audio extension, dedupes prompt hints <= 400 chars, and reads capturedSpawnVars', async () => {
+    process.env.TEST_VOICE_KEY = 'captured-openai-key'
+    registerSpawnVars(['TEST_VOICE_KEY'])
+    expect(process.env.TEST_VOICE_KEY).toBeUndefined()
+    registerVoiceConfig(() => ({ provider: 'openai', apiKeyEnv: 'TEST_VOICE_KEY', hints: ['Hydra', 'tailscale'] }))
+    let seenUrl = '', seenAuth = '', seenName = '', seenModel = '', seenPrompt = ''
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      seenUrl = String(url)
+      seenAuth = new Headers(init?.headers).get('authorization') ?? ''
+      const fd = init?.body as FormData
+      seenName = (fd.get('file') as File).name
+      seenModel = String(fd.get('model'))
+      seenPrompt = String(fd.get('prompt'))
+      return new Response(JSON.stringify({ text: 'openai words' }))
+    }) as typeof fetch
+    const longHints = Array.from({ length: 12 }, (_, i) => `term${i}_${'x'.repeat(40)}`)
+    const res = await transcribeAudio(sample, 'recording.bin', 'audio/mp4', { hints: ['hydra', 'Codex', ...longHints] })
+    expect(res).toEqual({ ok: true, text: 'openai words' })
+    expect(seenUrl).toBe('https://api.openai.com/v1/audio/transcriptions')
+    expect(seenAuth).toBe('Bearer captured-openai-key')
+    expect(seenName).toBe('recording.m4a')
+    expect(seenModel).toBe('gpt-4o-mini-transcribe')
+    expect(seenPrompt.startsWith('Hydra, tailscale, Codex')).toBe(true)
+    expect(seenPrompt.length).toBeLessThanOrEqual(400)
+  })
+
+  test('deepgram uses Token auth, raw audio body, and gates keyterm params to nova-3 models', async () => {
+    process.env.TEST_VOICE_KEY = 'dg-key'
+    const calls: URL[] = []
+    let seenAuth = '', seenCt = '', seenLen = 0
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push(new URL(String(url)))
+      seenAuth = new Headers(init?.headers).get('authorization') ?? ''
+      seenCt = new Headers(init?.headers).get('content-type') ?? ''
+      seenLen = (init?.body as Uint8Array).byteLength
+      return new Response(JSON.stringify({ results: { channels: [{ alternatives: [{ transcript: 'dg text' }] }] } }))
+    }) as typeof fetch
+
+    const hints = Array.from({ length: 30 }, (_, i) => `kw${i}`)
+    registerVoiceConfig(() => ({ provider: 'deepgram', apiKeyEnv: 'TEST_VOICE_KEY', hints }))
+    expect(await transcribeAudio(sample, 'voice.webm', 'audio/webm;codecs=opus')).toEqual({ ok: true, text: 'dg text' })
+    expect(seenAuth).toBe('Token dg-key')
+    expect(seenCt).toBe('audio/webm')
+    expect(seenLen).toBe(4)
+    expect(calls[0]!.searchParams.get('model')).toBe('nova-3')
+    expect(calls[0]!.searchParams.get('smart_format')).toBe('true')
+    expect(calls[0]!.searchParams.getAll('keyterm').length).toBe(25)
+
+    registerVoiceConfig(() => ({ provider: 'deepgram', apiKeyEnv: 'TEST_VOICE_KEY', model: 'nova-2', hints }))
+    await transcribeAudio(sample, 'voice.webm', 'audio/webm')
+    expect(calls[1]!.searchParams.getAll('keyterm')).toEqual([])
+  })
+
+  test('elevenlabs uses xi-api-key and scribe_v1 default, and errors never leak secrets or HTML', async () => {
+    process.env.TEST_VOICE_KEY = 'el-secret-123'
+    registerVoiceConfig(() => ({ provider: 'elevenlabs', apiKeyEnv: 'TEST_VOICE_KEY' }))
+    let seenKey = '', seenModel = '', seenName = ''
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      seenKey = new Headers(init?.headers).get('xi-api-key') ?? ''
+      const fd = init?.body as FormData
+      seenModel = String(fd.get('model_id'))
+      seenName = (fd.get('file') as File).name
+      return new Response(JSON.stringify({ text: 'eleven text' }))
+    }) as typeof fetch
+    expect(await transcribeAudio(sample, 'clip', 'audio/ogg')).toEqual({ ok: true, text: 'eleven text' })
+    expect({ seenKey, seenModel, seenName }).toEqual({ seenKey: 'el-secret-123', seenModel: 'scribe_v1', seenName: 'clip.ogg' })
+
+    globalThis.fetch = (async () => new Response('<html>secret-html</html>', { status: 502 })) as unknown as typeof fetch
+    const httpErr = await transcribeAudio(sample, 'clip.ogg', 'audio/ogg')
+    expect(httpErr).toEqual({ ok: false, kind: 'upstream', error: 'elevenlabs transcription failed (HTTP 502)' })
+
+    globalThis.fetch = (async () => { throw new Error('boom el-secret-123') }) as unknown as typeof fetch
+    const netErr = await transcribeAudio(sample, 'clip.ogg', 'audio/ogg')
+    expect(netErr.ok).toBe(false)
+    if (!netErr.ok) {
+      expect(netErr.error).not.toContain('el-secret-123')
+      expect(netErr.error).toContain('[redacted]')
+    }
+  })
+
+  test('transcribeAudio enforces size cap and missing api key', async () => {
+    process.env.HYDRA_TRANSCRIBE_MAX_BYTES = '2'
+    registerVoiceConfig(() => ({ provider: 'local', url: 'http://127.0.0.1:9000/stt' }))
+    expect(await transcribeAudio(sample, 'a.wav', 'audio/wav')).toMatchObject({ ok: false, kind: 'too_large' })
+
+    delete process.env.HYDRA_TRANSCRIBE_MAX_BYTES
+    registerVoiceConfig(() => ({ provider: 'openai', apiKeyEnv: 'TEST_VOICE_KEY' }))
+    expect(await transcribeAudio(sample, 'a.wav', 'audio/wav')).toMatchObject({ ok: false, kind: 'unconfigured' })
   })
 })

@@ -10,13 +10,15 @@ const SLACK_KEYS = ['bot_token_env', 'socket_token_env', 'operator_token_env']
 const SLACK_TABLE = /^slack\.apps\.[^.\s]+$/
 const DISCORD_TABLE = /^gateways\.discord$/
 const SERVER_TABLE = /^mcp_servers\.[^.\s]+$/
+const VOICE_TABLE = /^voice$/
 
-/** Every variable a loaded config reads a token from: its Slack apps', the Discord gateway's, and its servers'. */
-export function tokenEnvNames(config: Pick<HydraConfig, 'slackApps' | 'gateways' | 'mcpServers'>): string[] {
+/** Every variable a loaded config reads a token from: its Slack apps', the Discord gateway's, its servers', and voice. */
+export function tokenEnvNames(config: Pick<HydraConfig, 'slackApps' | 'gateways' | 'mcpServers' | 'voice'>): string[] {
   const names = [
     ...Object.values(config.slackApps).flatMap(a => [a.botTokenEnv, a.socketTokenEnv, a.operatorTokenEnv]),
     config.gateways?.discord?.botTokenEnv,
     ...Object.values(config.mcpServers ?? {}).flatMap(s => s.tokenEnv),
+    config.voice?.apiKeyEnv,
   ]
   return [...new Set(names.filter((v): v is string => !!v))]
 }
@@ -36,14 +38,15 @@ export function scanTokenEnvNames(text: string): string[] {
     if (isTable(doc.slack) && isTable(doc.slack.apps)) for (const t of Object.values(doc.slack.apps)) if (isTable(t)) for (const k of SLACK_KEYS) take(t[k])
     if (isTable(doc.gateways) && isTable(doc.gateways.discord)) take(doc.gateways.discord.bot_token_env)
     if (isTable(doc.mcp_servers)) for (const t of Object.values(doc.mcp_servers)) if (isTable(t) && Array.isArray(t.token_env)) t.token_env.forEach(take)
+    if (isTable(doc.voice)) take(doc.voice.api_key_env)
   } catch {
-    let table: 'slack' | 'discord' | 'server' | undefined
+    let table: 'slack' | 'discord' | 'server' | 'voice' | undefined
     let inList = false   // inside a `token_env = [` that has not closed yet
     for (const line of text.split('\n')) {
       const header = /^\s*\[([^\]]+)\]\s*(#.*)?$/.exec(line)
       if (header) {
         const name = header[1].trim()
-        table = SLACK_TABLE.test(name) ? 'slack' : DISCORD_TABLE.test(name) ? 'discord' : SERVER_TABLE.test(name) ? 'server' : undefined
+        table = SLACK_TABLE.test(name) ? 'slack' : DISCORD_TABLE.test(name) ? 'discord' : SERVER_TABLE.test(name) ? 'server' : VOICE_TABLE.test(name) ? 'voice' : undefined
         inList = false
         continue
       }
@@ -52,7 +55,7 @@ export function scanTokenEnvNames(text: string): string[] {
       const kv = /^\s*([a-z_]+)\s*=\s*(.*)$/.exec(body)
       if (kv && !inList) {
         if (table === 'server' && kv[1] === 'token_env') { inList = !kv[2].includes(']'); for (const m of kv[2].matchAll(/"([^"]*)"/g)) take(m[1]) }
-        else if ((table === 'slack' && SLACK_KEYS.includes(kv[1])) || (table === 'discord' && kv[1] === 'bot_token_env')) take(/^"([^"]*)"/.exec(kv[2])?.[1])
+        else if ((table === 'slack' && SLACK_KEYS.includes(kv[1])) || (table === 'discord' && kv[1] === 'bot_token_env') || (table === 'voice' && kv[1] === 'api_key_env')) take(/^"([^"]*)"/.exec(kv[2])?.[1])
       } else if (inList) {
         for (const m of body.matchAll(/"([^"]*)"/g)) take(m[1])
         if (body.includes(']')) inList = false
