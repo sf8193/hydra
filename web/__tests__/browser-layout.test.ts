@@ -94,6 +94,13 @@ const SETTINGS_CHECK = `((isPhone, expectIcon) => {
   } else if (Math.abs(save.getBoundingClientRect().right - look.getBoundingClientRect().right) > 1) {
     issues.push('name-row Save right edge does not match Look select')
   }
+  const selects = [...document.querySelectorAll('.settings select')]
+  if (selects.length < 2) issues.push('missing a .settings select')
+  for (const select of selects) {
+    const own = getComputedStyle(select), arrow = getComputedStyle(select.parentElement, '::after')
+    const left = parseFloat(own.borderLeftWidth) + parseFloat(own.paddingLeft)
+    if (own.appearance !== 'none' || arrow.content === 'none' || getComputedStyle(select.parentElement).position === 'static' || Math.abs(parseFloat(arrow.right) - left) > 1) issues.push('select arrow inset differs from its text: ' + select.getAttribute('aria-label'))
+  }
   if (isPhone) {
     for (const btn of document.querySelectorAll('.settings .btn, .settings .icon-btn')) {
       const r = btn.getBoundingClientRect()
