@@ -168,17 +168,24 @@ describe('ClaudeEngine.usage', () => {
     expect(captures()).toBe(1)
   })
 
-  test('runningModel: the latest turn model as written; none without a turn or a transcript', () => {
-    expect(engines.claude.runningModel!({ tmuxName: name, claudeSessionId: SID })).toBeUndefined()
-    transcript(SID, turn({ input_tokens: 1 }, {}, 'claude-sonnet-5'))
-    transcript(SID, turn({ input_tokens: 1 }, {}, 'claude-opus-5-6-20260101'))
-    expect(engines.claude.runningModel!({ tmuxName: name, claudeSessionId: SID })).toBe('claude-opus-5-6-20260101')
-    expect(engines.claude.runningModel!({ tmuxName: name, claudeSessionId: undefined })).toBeUndefined()
-    expect(engines.claude.runningModel!({ claudeSessionId: SID })).toBe('claude-opus-5-6-20260101')
+  const ran = (model: string | undefined, over: { tmuxName?: string; claudeSessionId?: string } = { tmuxName: name, claudeSessionId: SID }) => engines.claude.runningModel!({ sessionId: 's1', model, ...over })
+  test('runningModel: the latest of several turns, as written; none without a turn, a transcript or a change', () => {
+    expect(ran('claude-sonnet-5')).toBeUndefined()
+    transcript(SID, turn({ input_tokens: 1 }, {}, 'claude-sonnet-5') + turn({ input_tokens: 1 }, {}, 'claude-opus-5-6-20260101'))
+    expect(ran('claude-sonnet-5')).toBe('claude-opus-5-6-20260101')
+    expect(ran(undefined)).toBe('claude-opus-5-6-20260101')
+    expect(ran('claude-sonnet-5', { tmuxName: name, claudeSessionId: undefined })).toBeUndefined()
+    expect(ran('claude-sonnet-5', { claudeSessionId: SID })).toBe('claude-opus-5-6-20260101')
+  })
+  test('runningModel: a session that never switched has none, whatever the form of the two ids', () => {
+    for (const [launch, now] of [['claude-haiku-4-5-20251001', 'claude-haiku-4-5-20251001'], ['claude-opus-4-5-20251101', 'claude-opus-4-5-20251101'], ['claude-opus-4-5-20251101', 'claude-opus-4-5'], ['claude-sonnet-5-6[1m]', 'claude-sonnet-5-6'], ['claude-opus-5-6[1m]', 'claude-opus-5-6-20260101']] as const) {
+      transcript(SID, turn({ input_tokens: 1 }, {}, now))
+      expect(ran(launch)).toBeUndefined()
+    }
   })
   test('runningModel: a dated id is returned whole, so haiku maps to its alias', () => {
     transcript(SID, turn({ input_tokens: 1 }, {}, 'claude-haiku-4-5-20251001'))
-    const model = engines.claude.runningModel!({ tmuxName: name, claudeSessionId: SID })
+    const model = ran('claude-sonnet-5')
     expect(model).toBe('claude-haiku-4-5-20251001')
     expect(modelAliasOf(model)).toBe('haiku')
   })
@@ -188,6 +195,6 @@ describe('ClaudeEngine.usage', () => {
     transcript(NEW, turn({ input_tokens: 1 }, {}, 'claude-opus-5-6'), '2')
     const dir = join(process.env.CLAUDE_CONFIG_DIR!, 'sessions'); mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: NEW, status: 'idle', tmux: `${name}:@1.%1` }))
-    expect(engines.claude.runningModel!({ tmuxName: name, claudeSessionId: SID })).toBe('claude-opus-5-6')
+    expect(ran('claude-sonnet-5')).toBe('claude-opus-5-6')
   })
 })
