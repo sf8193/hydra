@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'f
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { engines } from '../../sessions/engine-instances.js'
-import { contextWindowOf } from '../../shared/constants.js'
+import { contextWindowOf, modelAliasOf } from '../../shared/constants.js'
 import { lastContextTurn, transcriptContext, projectDirName, projectsRoot } from '../../infra/usage.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import type { SessionInfo } from '../../sessions/registry.js'
@@ -175,5 +175,19 @@ describe('ClaudeEngine.usage', () => {
     expect(engines.claude.runningModel!({ tmuxName: name, claudeSessionId: SID })).toBe('claude-opus-5-6')
     expect(engines.claude.runningModel!({ tmuxName: name, claudeSessionId: undefined })).toBeUndefined()
     expect(engines.claude.runningModel!({ claudeSessionId: SID })).toBe('claude-opus-5-6')
+  })
+  test('runningModel: a dated id that is itself an alias target keeps its date, so haiku stays haiku', () => {
+    transcript(SID, turn({ input_tokens: 1 }, {}, 'claude-haiku-4-5-20251001'))
+    const model = engines.claude.runningModel!({ tmuxName: name, claudeSessionId: SID })
+    expect(model).toBe('claude-haiku-4-5-20251001')
+    expect(modelAliasOf(model)).toBe('haiku')
+  })
+  test('runningModel: after /clear the status file conversation wins over the stored id', () => {
+    const NEW = 'ctx-usage-0000-4000-8000-000000000003'
+    transcript(SID, turn({ input_tokens: 1 }, {}, 'claude-sonnet-5'))
+    transcript(NEW, turn({ input_tokens: 1 }, {}, 'claude-opus-5-6'), '2')
+    const dir = join(process.env.CLAUDE_CONFIG_DIR!, 'sessions'); mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: NEW, status: 'idle', tmux: `${name}:@1.%1` }))
+    expect(engines.claude.runningModel!({ tmuxName: name, claudeSessionId: SID })).toBe('claude-opus-5-6')
   })
 })

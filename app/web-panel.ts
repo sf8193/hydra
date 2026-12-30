@@ -10,7 +10,7 @@ import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
 import { recoveryEntry, recoveryModel } from '../infra/recovery-selection.js'
 import { emojiOf } from '../sessions/anchor-state.js'
-import { claudeEngine, resolveEngine } from '../sessions/engine-instances.js'
+import { claudeEngine, resolveEngine, withOneReadPerEngine } from '../sessions/engine-instances.js'
 import { mainAlive, mainCreatedAt, mainLaunchModel, mainSubject, mainTmux } from '../sessions/main.js'
 import { occupied, paneProbe } from '../sessions/occupancy.js'
 import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
@@ -94,7 +94,7 @@ function runningOf(s: SessionInfo, thread: string): Running {
 }
 
 export function panelOf(thread: string): PanelResponse | { unread: string } | undefined {
-  const facts = running(thread)?.facts() ?? keptFacts(thread)
+  const facts = withOneReadPerEngine(() => running(thread)?.facts() ?? keptFacts(thread))
   if (!facts) return undefined
   const { talks, watcher, startedAt, memory, progress } = facts
   // With the ended sessions' of the thread, so a resumed chat does not lose them.

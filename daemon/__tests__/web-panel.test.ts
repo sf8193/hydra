@@ -210,6 +210,11 @@ test('the panel shows the running model alias or known-prefix raw id for live se
     expect((panelOf(DEFAULT_SESSION_CHANNEL) as PanelResponse).model).toBeUndefined()
     writeMainRecord(STATE_DIR, { model: 'claude-opus-5-5[1m]' })
     expect((panelOf(DEFAULT_SESSION_CHANNEL) as PanelResponse).model).toBe('opus-5-5')
+    const mainRunning = spyOn(claudeEngine, 'runningModel').mockReturnValue('claude-sonnet-5-6')
+    try {
+      expect((panelOf(DEFAULT_SESSION_CHANNEL) as PanelResponse).model).toBe('sonnet')
+      expect(mainRunning).toHaveBeenCalledWith({ sessionId: 'main', tmuxName: mainTmux() })
+    } finally { mainRunning.mockRestore() }
   } finally { alive.mockRestore(); tmux.restore() }
 
   expect([ended('gemini-helium-high'), ended('codex-default'), ended()]).toEqual(['helium', undefined, undefined])
