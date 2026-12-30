@@ -1,8 +1,15 @@
 // The board's order and its fold (app/dashboard.ts buildBoard): what wants the operator first, then working, then idle, each by last
 // activity; a session idle past LONG_IDLE_MS named on one line instead of a row.
 import { describe, expect, test } from 'bun:test'
-import { __test as dashboardTest } from '../../app/dashboard.js'
+import { __test as dashboardTest, homeBoardFor } from '../../app/dashboard.js'
+import { WebGateway } from '../../gateways/web.js'
+import { gateway } from '../../infra/config.js'
+import { transport } from '../../sessions/bridge-transport.js'
+import { registry } from '../../sessions/registry.js'
+import { nowMs } from '../../shared/clock.js'
 import { LONG_IDLE_MS, heldOf, type HomeStatus } from '../../shared/home-board.js'
+import { DEFAULT_LAYOUT } from '../../shared/home-layout.js'
+import { fakeAdapter } from './test-harness.js'
 
 type Row = Parameters<NonNullable<typeof dashboardTest>['buildBoard']>[0][number]
 const NOW = 10 * LONG_IDLE_MS
@@ -38,6 +45,66 @@ describe('the board fold', () => {
     const board = build([row('asks', 'needs_you', 60_000), row('lead', 'idle', 3 * LONG_IDLE_MS), row('busy', 'working', 0)], 'lead')
     expect(board.sessions.map(s => s.name)).toEqual(['lead', 'asks', 'busy'])
     expect(board.longIdle).toEqual([])
+  })
+
+  // Guards: live sessions idle > 24h (and all-idle subtrees) disappearing into board.longIdle on gateways with keepLongIdle: true, breaking flat foldRows, or breaking notListed math.
+  test('keepLongIdle keeps >24h idle sessions and all-idle subtrees in board.sessions for nested and flat boards, with longIdle empty and no notListed', () => {
+    const old = 2 * LONG_IDLE_MS
+    const rows: Row[] = [
+      row('solo', 'idle', old),
+      row('parent', 'idle', old),
+      { ...row('child', 'idle', old), parentId: 'parent' },
+    ]
+    const treeOnly = { modules: ['on_you', 'tree'] as const }
+    const nested = dashboardTest!.buildBoard(rows, 0, [], { at: NOW, fits: () => true, nests: true, keepLongIdle: true, layout: treeOnly })
+    expect(nested.sessions.map(s => s.name)).toEqual(['solo', 'parent'])
+    expect(nested.sessions[1]!.children?.map(c => c.name)).toEqual(['child'])
+    expect(nested.longIdle).toEqual([])
+    expect(nested.notListed).toBeUndefined()
+
+    const flat = dashboardTest!.buildBoard(rows, 0, [], { at: NOW, fits: () => true, nests: false, keepLongIdle: true, layout: treeOnly })
+    expect(flat.sessions.map(s => s.name)).toEqual(['solo', 'parent', 'child'])
+    expect(flat.longIdle).toEqual([])
+    expect(flat.notListed).toBeUndefined()
+
+    const flatProgress = dashboardTest!.buildBoard([
+      { ...row('parent', 'idle', old), progress: { inFlight: 'waiting', next: 'done', needsYou: [], at: NOW - old } },
+      { ...row('child', 'idle', old), parentId: 'parent' },
+    ], 0, [], { at: NOW, fits: () => true, nests: false, keepLongIdle: true, layout: treeOnly })
+    expect(flatProgress.sessions.map(s => s.name)).toEqual(['parent'])
+    expect(flatProgress.longIdle).toEqual([])
+    expect(flatProgress.notListed).toBeUndefined()
+
+    // Default (keepLongIdle unset) still folds an all-idle subtree into longIdle on a nested board too (Discord/Slack).
+    const folded = dashboardTest!.buildBoard(rows, 0, [], { at: NOW, fits: () => true, nests: true })
+    expect(folded.sessions).toEqual([])
+    expect(folded.longIdle.map(s => s.name)).toEqual(['solo', 'parent', 'child'])
+  })
+
+  // Guards: keepLongIdle: true not wired from WebGateway.homeDrawing through homeDrawn() into homeBoardFor().
+  test('homeBoardFor with WebGateway.homeDrawing keeps >24h idle sessions in board.sessions', async () => {
+    const id = 'web-long-idle-e2e'
+    const threadId = 'web-00000000-0000-4000-8000-00000000cafe'
+    const hadDrawing = Object.prototype.hasOwnProperty.call(gateway, 'homeDrawing')
+    const prevDrawing = gateway.homeDrawing
+    Object.assign(gateway, { homeDrawing: new WebGateway('/unused').homeDrawing })
+    registry.set(id, {
+      sessionId: id, tmuxName: id, threadId, topic: 'idle test', createdAt: 1, lastActive: nowMs() - 2 * LONG_IDLE_MS,
+      listening: false, engine: 'claude', sessionType: 'thread_owner',
+      adapter: fakeAdapter({ liveness: () => 'alive', usage: () => null, turn: () => ({ live: 'idle', activityAt: null, confirmedComplete: false, answer: () => null }) }),
+    } as never)
+    transport.set(id, { sessionId: id, buf: '', socket: { write: () => true, end() {}, destroyed: false } } as never)
+    try {
+      const board = await homeBoardFor('', true, 60, DEFAULT_LAYOUT)
+      const row = board.sessions.find(s => s.sessionId === id)
+      expect(row?.status.state).toBe('idle')
+      expect(board.longIdle).toEqual([])
+    } finally {
+      if (hadDrawing) Object.assign(gateway, { homeDrawing: prevDrawing })
+      else delete (gateway as { homeDrawing?: unknown }).homeDrawing
+      transport.delete(id)
+      registry.delete(id)
+    }
   })
 })
 
