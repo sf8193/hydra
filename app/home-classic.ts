@@ -4,12 +4,13 @@
  * its look while the Home board other surfaces draw changes. Read-only: it publishes nothing (app/dashboard.ts does).
  */
 
-import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
+import { registry, type SessionInfo, type SessionProgress, type ThreadMetadata } from '../sessions/registry.js'
 import { emojiOf, sessionUrl } from '../sessions/anchor-state.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { formatDuration } from '../infra/util.js'
 import { getWatchesBySession, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
+import { withOneReadPerEngine } from '../sessions/engine-instances.js'
 import { homeRecoverable } from '../infra/home-status.js'
 import { confirmedStuckState, homeActionable } from './pane-probe.js'
 import type { BlockingState } from '../engines/engine-adapter.js'
@@ -17,12 +18,17 @@ import { occupancy } from '../sessions/session-reachability.js'
 import { daemonPastOrphanGrace, occupied } from '../sessions/occupancy.js'
 import { firstChars } from '../shared/text.js'
 import { classicLinks } from './home-classic-links.js'
-import { classicStatus, type ClassicBoard, type ClassicSession, type ClassicStatus } from '../shared/home-board-classic.js'
+import { homeSpecialistOf, specialistFacts, threadsBySpecialist } from './home-classic-specialists.js'
+import { classicSpecialistBlocks, classicStatus, classicStatusTone, type ClassicBoard, type ClassicSession, type ClassicSpecialist, type ClassicStatus } from '../shared/home-board-classic.js'
 import { nowMs } from '../shared/clock.js'
 
 /** The tab's rows. Each session is up to 3 blocks and Slack caps a view at 100: 25 sessions (75), 5 recent (10), the fixed blocks (~10). */
 export const CLASSIC_MAX_SESSIONS = 25
 const MAX_RECENT = 5
+/** What Slack's 100 leave for sessions and specialists, past the fixed blocks, Recent, the "more" lines and the Specialists heading. */
+const SHARED_BLOCKS = 85
+const MAX_SPECIALIST_BLOCKS = 40
+const MAX_SPECIALIST_SESSIONS = 5
 const PROGRESS_LINE_MAX = 140
 const CI_WATCHES_MAX = 10
 
@@ -74,7 +80,7 @@ const liveSessions = (): SessionInfo[] =>
 async function rowsOf(live: SessionInfo[], limit: number, probe: Probe): Promise<{ rows: Row[]; more: number }> {
   const now = nowMs()
   const shown = live.slice(0, limit)
-  const statuses = await Promise.all(shown.map(probe))
+  const statuses = await Promise.all(withOneReadPerEngine(() => shown.map(probe)))
   const rows = shown.map((s, i): Row => {
     const rawDesc = s.description || s.topic || s.tmuxName
     const parentInfo = s.parentId ? registry.get(s.parentId) : undefined
@@ -97,9 +103,9 @@ async function rowsOf(live: SessionInfo[], limit: number, probe: Probe): Promise
   return { rows, more: live.length - shown.length }
 }
 
-function recentCompleted(): ClassicBoard['recent'] {
+function recentCompleted(threads: ThreadMetadata[]): ClassicBoard['recent'] {
   const now = nowMs()
-  return [...threadRegistry.values()]
+  return threads
     .filter(t => t.sessionHistory.some(h => h.endedAt != null))
     .sort((a, b) => b.lastActive - a.lastActive)
     .slice(0, MAX_RECENT)
@@ -144,16 +150,54 @@ function classicSession(r: Row): ClassicSession {
   }
 }
 
-function buildBoard(rows: Row[], more: number, recent: ClassicBoard['recent'], at = nowMs()): ClassicBoard {
-  return { title: 'Active Sessions', sessions: rows.map(classicSession), more, recent, at }
+const NO_URGENCY = 3
+/** How much a session wants the operator: in trouble, asking for something, their turn, neither. */
+const urgency = (s: ClassicSession): number => {
+  const tone = classicStatusTone(s.status.state)
+  return tone === 'danger' ? 0 : s.progress?.fields.some(f => f.label === 'Needs you') ? 1 : tone === 'primary' ? 2 : NO_URGENCY
+}
+
+function withSessions(facts: ReturnType<typeof specialistFacts>, rows: Map<string | undefined, Row[]>): ClassicSpecialist[] {
+  return facts.map(f => {
+    const own = (rows.get(f.name) ?? []).map(classicSession).sort((a, b) => urgency(a) - urgency(b))
+    return { ...f, sessions: own.slice(0, MAX_SPECIALIST_SESSIONS), more: Math.max(0, own.length - MAX_SPECIALIST_SESSIONS) }
+  })
+}
+
+/** The specialists that fit, in their own order, and the sessions that fit beside them. When some must go, those that want the operator stay, then those with a session. */
+function fitSpecialists(all: ClassicSpecialist[]): { shown: ClassicSpecialist[]; sessionLimit: number } {
+  const kept = new Set<ClassicSpecialist>()
+  let used = 0
+  const most = (s: ClassicSpecialist) => Math.min(...s.sessions.map(urgency), NO_URGENCY + 1)
+  for (const s of all.toSorted((a, b) => most(a) - most(b))) {
+    const blocks = classicSpecialistBlocks(s)
+    if (used + blocks > MAX_SPECIALIST_BLOCKS) continue
+    kept.add(s)
+    used += blocks
+  }
+  return { shown: all.filter(s => kept.has(s)), sessionLimit: Math.min(CLASSIC_MAX_SESSIONS, Math.floor((SHARED_BLOCKS - used) / 3)) }
+}
+
+function buildBoard(rows: Row[], more: number, recent: ClassicBoard['recent'], at = nowMs(), specialists: ClassicSpecialist[] = [], moreSpecialists = 0): ClassicBoard {
+  return { title: 'Active Sessions', sessions: rows.map(classicSession), more, recent, specialists, moreSpecialists, at }
 }
 
 const statusKey = (rows: Row[]) => rows.map(r => `${r.sessionId}=${r.status}:${r.actionable}:${r.oauthUrl ?? ''}`).sort().join('|')
 
-/** The tab's board now, and `key`: its sessions' statuses, which a caller compares to skip a publish when none changed. */
+/** The tab's board now, and `key`: its sessions' statuses and each specialist's name, emoji, next run, and last thread and kind, which a caller compares to skip a publish when none changed. When a shared specialist was last active is not in it: every message moves that. */
 export async function classicTab(): Promise<{ board: ClassicBoard; key: string }> {
-  const { rows, more } = await rowsOf(liveSessions(), CLASSIC_MAX_SESSIONS, sessionStatus)
-  return { board: buildBoard(rows, more, recentCompleted()), key: statusKey(rows) }
+  const live = liveSessions()
+  const threads = threadsBySpecialist()
+  const facts = specialistFacts(threads, nowMs())
+  const specialistById = new Map(live.map(s => [s.sessionId, homeSpecialistOf(s)]))
+  const { rows: theirRows } = await rowsOf(live.filter(s => specialistById.get(s.sessionId)), live.length, sessionStatus)
+  const specialists = withSessions(facts, Map.groupBy(theirRows, r => specialistById.get(r.sessionId)))
+  const { shown, sessionLimit } = fitSpecialists(specialists)
+  const { rows, more } = await rowsOf(live.filter(s => !specialistById.get(s.sessionId)), sessionLimit, sessionStatus)
+  return {
+    board: buildBoard(rows, more, recentCompleted(threads.get(undefined) ?? []), nowMs(), shown, specialists.length - shown.length),
+    key: [statusKey([...rows, ...theirRows]), ...facts.map(f => `${f.name}=${f.emoji}:${f.next}:${f.last?.kind}:${f.last?.url ?? ''}`)].join('|'),
+  }
 }
 
-export const __test = process.env.NODE_ENV === 'test' ? { buildBoard, buttonTarget, rowsOf, recentCompleted, statusKey } : undefined
+export const __test = process.env.NODE_ENV === 'test' ? { buildBoard, buttonTarget, rowsOf, recentCompleted, statusKey, withSessions, fitSpecialists } : undefined

@@ -7,8 +7,7 @@ import { listRecentMergedPrs } from '../connectors/github/merged-prs.js'
 import { listWatches, watchedBy, type WatchEntry } from '../connectors/github/pr-watch.js'
 import { DEFAULT_SESSION_CHANNEL, STATE_DIR } from '../infra/config.js'
 import { answeredAt, cardsOf, openLines, standingProgress, turnSeenOf } from '../infra/home-status.js'
-import { readDaemonState } from '../infra/job-files.js'
-import { schedulesAreSource } from '../infra/schedule-source.js'
+import { clockJobs } from '../infra/schedule-source.js'
 import { currentHydraConfig } from '../infra/hydra-config.js'
 import { emojiOfName } from '../sessions/anchor-state.js'
 import { occupied } from '../sessions/occupancy.js'
@@ -19,11 +18,9 @@ import { getSpecialist } from '../sessions/specialists.js'
 import { routeThreadId } from '../sessions/thread-route.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { nextSlot } from '../shared/cron-local.js'
-import { jobsToml, parseJobs, type Job } from '../shared/jobs.js'
 import { DAY_MS, dayOf, KEEP_DAYS_DEFAULT } from '../shared/day-files.js'
 import { needsOf, turnsUnder } from '../shared/home-board.js'
 import { parseProgressEntry, progressDayFile, type ProgressEntry } from '../shared/progress-log.js'
-import { jobsFromSchedules } from '../shared/schedules.js'
 import { oneLine } from '../shared/untrusted-text.js'
 import { lanesOf, MAIN_EMOJI, type FleetResponse, type SinceChange, type SinceResponse, type Watching } from '../shared/web-fleet.js'
 import { readAt, type Mark } from '../shared/web-reader.js'
@@ -81,17 +78,6 @@ function heldTurns(): ProgressEntry[] {
   })
 }
 
-/** The jobs the clock is running: jobs.toml while it is the source (infra/schedule-source.ts), else hydra.toml's schedules. */
-function clockJobs(): Job[] {
-  const { state } = readDaemonState(STATE_DIR)
-  if (schedulesAreSource(STATE_DIR, state)) return jobsFromSchedules(currentHydraConfig())
-  // A missing or broken jobs.toml leaves the clock on its last good copy (connectors/clock/jobs-clock.ts), which says so itself.
-  for (const read of [() => readFileSync(jobsToml(STATE_DIR), 'utf8'), () => state.lastGoodConfig ?? '']) {
-    try { return parseJobs(read()) } catch {}
-  }
-  return []
-}
-
 /** The running sessions a watch delivers to. */
 const watchers = (w: WatchEntry): Watching[] => w.to === 'main'
   ? [{ name: 'main', emoji: MAIN_EMOJI, thread: DEFAULT_SESSION_CHANNEL }]
@@ -110,7 +96,7 @@ export function fleetNow(): FleetResponse {
     const by = [...new Map([...known?.by ?? [], ...watchers(w)].map(s => [s.name, s])).values()]
     prs.set(w.prUrl, { number: w.prNumber, repo: w.repo, ...(w.title && { title: w.title }), url: w.prUrl, check: w.lastCheckStatus === 'unknown' ? known?.check ?? 'unknown' : w.lastCheckStatus, by })
   }
-  const coming = clockJobs()
+  const coming = clockJobs(STATE_DIR, currentHydraConfig())
     .flatMap(j => { const next = j.paused ? undefined : nextSlot(j.schedule, nowDate(), j.timezone); return next ? [{ name: j.name, at: next.at.getTime() }] : [] })
     .sort((a, b) => a.at - b.at).slice(0, COMING)
   return { from, to: now, lanes: lanes.map(l => ({ ...l, emoji: emojiOfName(l.name), thread: threadOf(l.sessionId, l.thread) })), prs: [...prs.values()], limits: [...currentUsage(), ...engineLimits()], coming }

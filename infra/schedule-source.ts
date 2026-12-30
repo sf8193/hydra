@@ -3,12 +3,12 @@
 
 import { existsSync, readFileSync, statSync } from 'fs'
 import { join } from 'path'
-import { jobsToml, type DaemonState, type Job } from '../shared/jobs.js'
+import { jobsToml, parseJobs, type DaemonState, type Job } from '../shared/jobs.js'
 import { readDaemonState } from './job-files.js'
 import { jobsFromSchedules, migratedJobsToml } from '../shared/schedules.js'
 import { formatIssues, loadHydraConfig } from '../config/load.js'
 import { systemEnv } from './load-env.js'
-import type { ChatPlatform } from '../config/types.js'
+import type { ChatPlatform, HydraConfig } from '../config/types.js'
 
 /**
  * Whether the clock runs hydra.toml's [schedules] rather than jobs.toml. jobs.toml wins while it exists (its migrate
@@ -19,6 +19,17 @@ import type { ChatPlatform } from '../config/types.js'
 export function schedulesAreSource(stateDir: string, state: DaemonState): boolean {
   if (existsSync(jobsToml(stateDir))) return false
   return state.lastGoodConfig === undefined || state.jobsMigrated !== undefined || existsSync(migratedJobsToml(stateDir))
+}
+
+/** The jobs the clock is running: jobs.toml while it is the source, else the schedules of `config`. */
+export function clockJobs(stateDir: string, config: Pick<HydraConfig, 'schedules' | 'specialists'>): Job[] {
+  const { state } = readDaemonState(stateDir)
+  if (schedulesAreSource(stateDir, state)) return jobsFromSchedules(config)
+  // A missing or broken jobs.toml leaves the clock on its last good copy (connectors/clock/jobs-clock.ts), which says so itself.
+  for (const read of [() => readFileSync(jobsToml(stateDir), 'utf8'), () => state.lastGoodConfig ?? '']) {
+    try { return parseJobs(read()) } catch {}
+  }
+  return []
 }
 
 /**

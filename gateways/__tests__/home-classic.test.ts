@@ -77,7 +77,7 @@ test('recent: ended threads only, newest five, description cut at 60, model shor
   })
   const all = [0, 1, 2, 3, 4, 5, 6, 7].map(i => thread(i, i !== 7))
   for (const t of all) threadRegistry.set(t.threadId, t as never)
-  const recent = classic!.recentCompleted()
+  const recent = classic!.recentCompleted([...threadRegistry.values()])
   expect(recent.map(r => r.name)).toEqual(['rn6', 'rn5', 'rn4', 'rn3', 'rn2'])
   expect(recent[0]).toMatchObject({ description: 'd'.repeat(60), model: 'opus-5-5', duration: '1m' })
   for (const t of all) threadRegistry.delete(t.threadId)
