@@ -2,7 +2,7 @@
 // here, so neither joins the lists itself. Pure.
 
 import type { Act, BoardResponse, WrittenTo } from '../shared/web-api.js'
-import { itemAskKey, lineAskKey } from '../shared/home-board.js'
+import { itemAskKey, lineAskKey, type BoardNeed } from '../shared/home-board.js'
 import { doneClears } from '../shared/quiet.js'
 import { everyRow, hoist, rows, waiting, type Row, type Waiting } from './tree.js'
 
@@ -18,7 +18,23 @@ export function writtenTo(board: BoardResponse, thread: string): WrittenTo | und
 
 export type AskedWith = { id: string } | { near: number } | undefined
 export type Board = ReturnType<typeof boardOf>
-export function boardOf(res: BoardResponse) {
+/** Whether Done cleared this line, and its session has not asked again since. */
+const isCleared = (res: BoardResponse, n: BoardNeed): boolean => {
+  const mine = n.session && doneClears(n) ? res.quiet?.done?.[res.threads[n.session.sessionId]!]?.[n.session.sessionId] : undefined
+  return !!mine && Object.hasOwn(mine, n.text) && n.since <= mine[n.text]!
+}
+
+/** The board without the reminders cleared one by one, unless their session has asked again since or has nothing else listed. */
+function withoutCleared(res: BoardResponse): BoardResponse {
+  const needs = res.board.onYou?.needs
+  if (!res.quiet?.done || !needs) return res
+  const hidden = new Set(needs.filter(n => isCleared(res, n)))
+  const kept = needs.filter(n => !hidden.has(n) || !needs.some(m => !hidden.has(m) && m.session?.sessionId === n.session?.sessionId))
+  return kept.length === needs.length ? res : { ...res, board: { ...res.board, onYou: { ...res.board.onYou!, needs: kept } } }
+}
+
+export function boardOf(whole: BoardResponse) {
+  const res = withoutCleared(whole)
   const starting = new Set(res.starting), crashed = new Set(res.crashed)
   const all = waiting(res.board, starting, crashed)
   const later = res.quiet?.later ?? {}, muted = res.quiet?.muted ?? {}
@@ -33,11 +49,13 @@ export function boardOf(res: BoardResponse) {
   const needsIn = (thread: string) => all.filter(w => res.threads[w.id] === thread)
   /** The board's lines a card is for: its own, or an item's it is filed under. */
   const askingFor = (thread: string, id: string) => needsIn(thread).flatMap(w => w.lines.filter(n => n.decision === id || n.cards?.includes(id)))
-  /** When a chat's questions come back, if every one that can be put off is. */
-  const laterIn = (thread: string): number | undefined => {
-    const mine = needsIn(thread), off = mine.flatMap(held)
-    return off.length && off.length === mine.flatMap(puttable).length ? Math.min(...off.map(a => later[thread]![a]!)) : undefined
+  /** When a chat's questions come back, if every one that can be put off is; `only`: counting just these. */
+  const laterIn = (thread: string, only?: readonly string[]): number | undefined => {
+    const mine = needsIn(thread), counted = (a: string) => !only || only.includes(a), off = mine.flatMap(held).filter(counted)
+    return off.length && off.length === mine.flatMap(puttable).filter(counted).length ? Math.min(...off.map(a => later[thread]![a]!)) : undefined
   }
+  /** Whether Done clears all that waits there. */
+  const canDoneIn = (thread: string): boolean => plainIn(thread) && needsIn(thread).every(w => !carried(w) && w.lines.every(doneClears))
   /** Whether the chat has a decision card or a merge to choose. */
   const callIn = (thread: string): boolean => !!res.cards?.[thread]?.length || !!res.merges?.some(m => m.thread === thread)
   /** What waits there is only reminders: nothing to choose, and nothing stuck to restart. */
@@ -82,15 +100,21 @@ export function boardOf(res: BoardResponse) {
     },
     laterIn,
     callIn, plainIn,
-    /** Whether Done clears all that waits there. */
-    canDoneIn: (thread: string): boolean => plainIn(thread) && needsIn(thread).every(w => !carried(w) && w.lines.every(doneClears)),
+    canDoneIn,
     /** Everything waiting in the chat is put off, so its block may read as quiet. */
     quietIn: (thread: string): boolean => {
       // A chat whose card is listed under another's line has no need of its own, and nothing put off.
       const mine = needsIn(thread)
       return mine.length > 0 && mine.every(w => w.asks.every(a => held(w).includes(a)))
     },
-    puttableIn: (thread: string): string[] => needsIn(thread).flatMap(puttable),
+    puttableIn: (thread: string, only?: readonly string[]): string[] => needsIn(thread).flatMap(puttable).filter(a => !only || only.includes(a)),
+    /** What Done does for one reminder, given the board's line for it (none for a bare "Needs you"): 'chat' for the chat's own, 'last' for its session's last reminder (closing the turn), 'ask' for just it, none where it would clear nothing or leave its session counted. */
+    doneOf: (thread: string, w: Waiting, ask: string, line: BoardNeed | undefined): 'chat' | 'last' | 'ask' | undefined => {
+      if (carried(w) || (line && !doneClears(line))) return undefined
+      if (needsIn(thread).length === 1 && needsIn(thread).flatMap(n => n.asks).every(a => a === ask) && canDoneIn(thread)) return 'chat'
+      const last = plainIn(thread) && w.lines.every(doneClears) ? 'last' : undefined
+      return w.lines.every(l => l.text === ask || isCleared(whole, l)) ? last : 'ask'
+    },
     putOff: (thread: string, question: string): boolean => needsIn(thread).some(w => held(w).includes(question)),
     mutedIn: (thread: string): number | null | undefined => muted[thread],
     /** When something put off or muted next comes back. */

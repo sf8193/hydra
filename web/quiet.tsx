@@ -18,19 +18,19 @@ export const morning = (from = nowDate()): number => {
 export const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
 /** Under a chat's questions. A crash, a login or a dialog cannot be put off, so only questions show it. */
-export function Later({ board, thread, set, letter }: { board: Board; thread: string; set: (change: QuietRequest) => void; /** The key that presses it. */ letter?: string }) {
+export function Later({ board, thread, asks: only, about, set, letter }: { board: Board; thread: string; /** What the buttons are for, said aloud where several share a screen. */ about?: string; /** Just these questions; absent, all the chat's. */ asks?: readonly string[]; set: (change: QuietRequest) => void; /** The key that presses it. */ letter?: string }) {
   const [choosing, setChoosing] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   // The button pressed is gone: a keyboard goes on from the first choice.
   useEffect(() => { if (choosing) box.current!.querySelector('button')!.focus() }, [choosing])
-  const asks = board.puttableIn(thread)
+  const asks = board.puttableIn(thread, only)
   if (!asks.length) return null
-  const until = board.laterIn(thread)
+  const until = board.laterIn(thread, only)
   const put = (at: number) => { setChoosing(false); set({ kind: 'later', thread, asks, until: at }) }
   return <div class="acts later" ref={box}>
-    {until ? <><span class="sm">Later, back {clock(until)}</span><button class="btn" onClick={() => put(0)}>Bring back</button></>
-      : choosing ? <><button class="btn" onClick={() => put(nowMs() + SOON_MS)}>In 2 hours</button><button class="btn" onClick={() => put(morning())}>Tomorrow {MORNING}:00</button></>
-        : <button class="btn putoff" aria-keyshortcuts={letter} onClick={() => setChoosing(true)}>{letter && <kbd aria-hidden="true">{letter}</kbd>}Later</button>}
+    {until ? <><span class="sm">Later, back {clock(until)}</span><button class="btn" aria-label={about && `Bring back: ${about}`} onClick={() => put(0)}>Bring back</button></>
+      : choosing ? <><button class="btn" aria-label={about && `In 2 hours: ${about}`} onClick={() => put(nowMs() + SOON_MS)}>In 2 hours</button><button class="btn" aria-label={about && `Tomorrow ${MORNING}:00: ${about}`} onClick={() => put(morning())}>Tomorrow {MORNING}:00</button></>
+        : <button class="btn putoff" aria-label={about && `Later: ${about}`} aria-keyshortcuts={letter} onClick={() => setChoosing(true)}>{letter && <kbd aria-hidden="true">{letter}</kbd>}Later</button>}
   </div>
 }
 

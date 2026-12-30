@@ -6,16 +6,16 @@ import { actFace } from '../shared/acts.js'
 import type { BoardNeed } from '../shared/home-board.js'
 import { Restart, type Fix } from './act.js'
 
-/** Plain reminders, with no card or merge to choose: a slim line each, so it is not taken for a decision with its buttons missing. */
-export function Reminder({ items, later, done, children }: { items: { text: string; /** The board's line for it, where it lists one. */ line: BoardNeed | undefined }[]; /** Every one is put off. */ later: boolean; /** Absent where it would clear nothing. */ done: (() => void) | undefined; children: ComponentChildren }) {
+/** Plain reminders, with no card or merge to choose: a slim line each, with its own Later and Done, so it is not taken for a decision with its buttons missing. */
+export function Reminder({ items, later }: { items: { text: string; /** The board's line for it, where it lists one. */ line: BoardNeed | undefined; /** Its Later. */ put: ComponentChildren; /** It is put off. */ off: boolean; /** Absent where it would clear nothing. */ done: (() => void) | undefined }[]; /** Every one is put off. */ later: boolean }) {
   return <section class="remind" data-s={later ? 'later' : 'you'} aria-label={later ? CALLED.later : 'Reminder'}>
-    <ul>{items.map(({ text, line }) => {
+    <ul>{items.map(({ text, line, put, off, done }) => {
       // Where it is done, ahead of the message that says it. Only a web address is ever a link.
       const url = [line?.direct?.url, line?.moveUrl].find(u => u && /^https?:\/\//i.test(u))
-      return <li><b>{actFace(line?.act, '')?.label ?? (later ? CALLED.later : 'Reminder')}</b>
-        {url ? <a href={url} target="_blank" rel="noreferrer noopener"><span>{text}</span> <span aria-hidden="true">↗</span></a> : <span>{text}</span>}</li>
+      return <li data-s={off ? 'later' : 'you'}><b>{actFace(line?.act, '')?.label ?? (off ? CALLED.later : 'Reminder')}</b>
+        {url ? <a href={url} target="_blank" rel="noreferrer noopener"><span>{text}</span> <span aria-hidden="true">↗</span></a> : <span>{text}</span>}
+        <div class="ends">{put}{done && <button class="btn" aria-label={`Done: ${text}`} onClick={done}>Done</button>}</div></li>
     })}</ul>
-    <div class="ends">{children}{done && <button class="btn" onClick={done}>Done</button>}</div>
   </section>
 }
 

@@ -23,6 +23,7 @@ import { Question, Reminder } from './question.js'
 import type { Outgoing } from './store.js'
 import { deviceKey, useStored } from './stored.js'
 import { OpenPreview } from './to-preview.js'
+import type { BoardNeed } from '../shared/home-board.js'
 import type { Row, Waiting } from './tree.js'
 
 /** What of the panel is the same for every chat and hydra: its view, whether it was closed where it starts open, and the width it was dragged to. */
@@ -117,7 +118,7 @@ function useSessionKey(thread: string, board: Board | undefined): string {
   return drawn && (!drawn.owner || drawn.owner.id === owner) ? thread : `${thread} ${owner}`
 }
 
-export function Session({ place, thread, reader, live, outbox, send, panel, sessions, known, restart, star, hush, done, cards, open, questions, move }: {
+export function Session({ place, thread, reader, live, outbox, send, panel, sessions, known, restart, star, hush, laterOf, done, cards, open, questions, move }: {
   /** Whose session, where the page shows another hydra. */
   place: string
   thread: string
@@ -132,8 +133,10 @@ export function Session({ place, thread, reader, live, outbox, send, panel, sess
   restart: (w: Waiting) => Fix | undefined
   star: { on: boolean; toggle: () => void }
   hush: (change: QuietRequest) => void
-  /** Clears its plain reminders; absent where it would clear nothing. */
-  done: (() => void) | undefined
+  /** One reminder's Later. */
+  laterOf: (ask: string, about: string) => ComponentChildren
+  /** Clears one reminder; absent where it would clear nothing. */
+  done: (w: Waiting, ask: string, line: BoardNeed | undefined) => (() => void) | undefined
   /** The buttons under these questions. */
   cards: (asks: string[]) => ComponentChildren
   reader: ReaderHandle
@@ -156,6 +159,8 @@ export function Session({ place, thread, reader, live, outbox, send, panel, sess
   const asks = needs.flatMap(w => w.asks.map(a => w.id === owner ? a : `${w.name}: ${a}`))
   // The board's line behind each of `asks`, in step with it: two may say the same words.
   const lines = needs.flatMap(w => w.asks.map((_, i) => w.lines[i]))
+  /** Each of `asks` as its session put it, and whose it is. */
+  const raw = needs.flatMap(w => w.asks.map(ask => ({ w, ask })))
   const { command, mute } = sessionActions(thread, live, panel, send, hush)
   const call = !!board?.callIn(thread), stuck = needs.some(w => w.mark === 'stuck'), later = !!board?.quietIn(thread)
   const fix = needs.filter(w => w.id === 'main').map(restart)[0]
@@ -191,7 +196,7 @@ export function Session({ place, thread, reader, live, outbox, send, panel, sess
         live={!lost && live.fresh} interrupt={!lost && live.fresh && chat?.working && <Interrupt key={chat.working} thread={thread} session={chat.working} name={name} reread={() => live.reread(thread)} />}
         question={<>
           <div class="tapped"><Held thread={thread} outbox={outbox.all} undo={outbox.dismiss} chat /></div>
-          {plain ? <Reminder key={asks.join('\n')} later={later} done={done} items={asks.map((text, i) => ({ text, line: lines[i] }))}>{buttons()}</Reminder>
+          {plain ? <Reminder key={asks.join('\n')} later={later} items={asks.map((text, i) => ({ text, line: lines[i], put: laterOf(raw[i]!.ask, text), off: !!board?.putOff(thread, raw[i]!.ask), done: done(raw[i]!.w, raw[i]!.ask, lines[i]) }))} />
             : (asks.length > 0 || data?.cards?.[thread]) && <Question key={asks.join('\n')} asks={asks} call={call} stuck={stuck} later={later} fix={fix}>{buttons()}</Question>}
         </>}
         send={(text, files) => send(text, { asks: asks.length ? needs.flatMap(w => w.answers) : undefined, files })} retry={outbox.retry} dismiss={outbox.dismiss} />

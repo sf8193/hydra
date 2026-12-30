@@ -214,6 +214,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript' } })
       if (route === 'POST /_fake/slowpanel') { panelDelayMs = Number(url.searchParams.get('ms')); return Response.json({}) }
       if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }
+      if (route === 'POST /_fake/share') { threads.set(url.searchParams.get('id')!, url.searchParams.get('to')!); emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/ask') {
         const id = url.searchParams.get('id')!, text = url.searchParams.get('text')!, words = url.searchParams.get('said'), decision = url.searchParams.has('card') ? `c${++asks}` : undefined
         const m = words ? message({ who: 'session' }, words) : undefined
@@ -319,9 +320,12 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /_fake/one') { sessions.splice(0, sessions.length, session('otter', '🦦', 'Fix the flaky relaunch test', 'working')); emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/board') { emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /api/quiet') {
-        const { kind, thread: at, asks: put, until } = await req.json() as { kind: string; thread: string; asks: string[]; until: number }
-        if (kind === 'later') later[at] = until ? Object.fromEntries(put.map(a => [a, until])) : {}
-        if (kind === 'done') {
+        const { kind, thread: at, asks: put, until, session: who } = await req.json() as { kind: string; thread: string; asks: string[]; until: number; session?: string }
+        if (kind === 'later') { const kept = { ...later[at] }; for (const a of put) if (until) kept[a] = until; else delete kept[a]; later[at] = kept }
+        if (kind === 'clear') {
+          for (let i = asked.length; i--;) if (threads.get(asked[i]!.session.sessionId) === at && put.includes(asked[i]!.text) && !asked[i]!.key && !asked[i]!.decision && (!who || asked[i]!.session.sessionId === who)) asked.splice(i, 1)
+          later[at] = Object.fromEntries(Object.entries(later[at] ?? {}).filter(([a]) => !put.includes(a)))
+        } else if (kind === 'done') {
           const mine = flat(sessions).filter(s => threads.get(s.sessionId) === at)
           for (const s of mine) Object.assign(s, { holds: false, progress: undefined })
           for (let i = asked.length; i--;) if (threads.get(asked[i]!.session.sessionId) === at) asked.splice(i, 1)
