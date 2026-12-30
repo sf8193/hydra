@@ -11,7 +11,7 @@ import { runHomeSpawnAction, runHomeStatusAction } from '../../app/home-actions.
 import * as lifecycle from '../../app/session-lifecycle.js'
 import { filesOf } from '../../infra/web-files.js'
 import { needsOperator } from '../../infra/home-status.js'
-import { changeQuiet, readQuiet } from '../../infra/web-quiet.js'
+import { answeredLater, changeQuiet, readQuiet } from '../../infra/web-quiet.js'
 import { webSends } from '../../app/web-sends.js'
 import { buildPage } from '../../web/build.js'
 import { compressed, liveDeps, startWebServer, TURN_END_MS, withRealButtons } from '../../app/web-server.js'
@@ -784,10 +784,11 @@ test('Done clears what waits on the operator in a chat and sends the session not
     const { heard, base, post } = serve()
     const reader = (await fetch(`${base}/api/events`)).body!.pipeThrough(new TextDecoderStream()).getReader()
     changeQuiet({ kind: 'later', thread: mine, asks: ['Look at the logs'], until: Date.now() + 60_000 })
+    changeQuiet({ kind: 'clear', thread: mine, session: 'done-2', asks: ['Reply'] })
     expect((await post('/api/quiet', { kind: 'done', thread: 'D123' })).status).toBe(400)
     expect((await post('/api/quiet', { kind: 'done', thread: mine })).status).toBe(200)
     expect(needsOperator(info, [])).toBe(false)
-    expect(readQuiet().later[mine]).toBeUndefined()
+    expect([readQuiet().later[mine], readQuiet().done?.[mine]]).toEqual([undefined, undefined])
     expect(persist).toHaveBeenCalled()
     expect(heard).toHaveLength(0)
     expect(ended).toEqual([true])
@@ -795,6 +796,64 @@ test('Done clears what waits on the operator in a chat and sends the session not
     for (let text = ''; !text.includes('"type":"board"');) text += (await reader.read()).value
     await reader.cancel()
   } finally { off(); persist.mockRestore(); registry.delete('done-1') }
+})
+
+// Guards: Done on one reminder closing the session's whole turn, an empty list clearing every reminder, or a cleared one coming back with the file.
+test('Done on named reminders keeps them cleared without closing the session\'s turn', async () => {
+  const mine = 'web-00000000-0000-4000-8000-000000000079'
+  const info = { sessionId: 'done-2', tmuxName: 'done2', engine: 'claude', threadId: mine, sessionType: 'thread_owner', attentionAt: 5, createdAt: 1, progress: { needsYou: ['Look at the logs', 'Reply'], holder: 'you' as const, next: 'Look', at: 5 } }
+  registry.set('done-2', info as never)
+  try {
+    const { post } = serve()
+    expect((await post('/api/quiet', { kind: 'clear', thread: mine, session: 'done-2', asks: [] })).status).toBe(400)
+    expect((await post('/api/quiet', { kind: 'clear', thread: mine, session: 'done-2', asks: [1] })).status).toBe(400)
+    expect((await post('/api/quiet', { kind: 'clear', thread: mine, session: 'done-2', asks: ['Reply'] })).status).toBe(200)
+    expect(Object.keys(readQuiet().done![mine]!['done-2']!)).toEqual(['Reply'])
+    expect(needsOperator(info, [])).toBe(true)
+  } finally { registry.delete('done-2') }
+})
+
+// Guards: Done for a session closing another session's turn in the same chat, or an empty session id clearing the chat.
+test('Done for a session dismisses only that session', async () => {
+  const mine = 'web-00000000-0000-4000-8000-000000000083'
+  const make = (id: string) => ({ sessionId: id, tmuxName: id, engine: 'claude', threadId: mine, sessionType: 'thread_owner', attentionAt: 5, createdAt: 1, progress: { needsYou: ['Look'], holder: 'you' as const, next: 'Look', at: 5 } })
+  const [a, b] = [make('done-3'), make('done-4')]
+  registry.set('done-3', a as never); registry.set('done-4', b as never)
+  const persist = spyOn(registry, 'persist').mockImplementation(() => {})
+  try {
+    const { post } = serve()
+    changeQuiet({ kind: 'later', thread: mine, asks: ['Look', 'Other'], until: Date.now() + 60_000 })
+    for (const bad of [{ session: '', asks: ['Look'] }, { session: 'done-3' }, { session: 7, asks: ['Look'] }, { asks: [] }, { asks: ['Look'] }, { session: 'done-3', asks: ['Look'], last: false }]) expect((await post('/api/quiet', { kind: 'clear', thread: mine, ...bad })).status).toBe(400)
+    expect((await post('/api/quiet', { kind: 'clear', thread: mine, session: 'done-3', last: true, asks: ['Look'] })).status).toBe(200)
+    expect([needsOperator(a, []), needsOperator(b, [])]).toEqual([false, true])
+    expect([readQuiet().later[mine], readQuiet().done?.[mine]]).toEqual([{ Other: expect.any(Number) }, undefined])
+  } finally { persist.mockRestore(); registry.delete('done-3'); registry.delete('done-4') }
+})
+
+// Guards: a cleared reminder coming back once it is old, while its idle session still lists it.
+test('a cleared reminder stays cleared however long ago', () => {
+  const thread = 'web-00000000-0000-4000-8000-000000000082'
+  changeQuiet({ kind: 'clear', thread, session: 'done-2', asks: ['Look'] })
+  expect(Object.keys(readQuiet(undefined, Date.now() + 365 * 24 * 3600_000).done![thread]!['done-2']!)).toEqual(['Look'])
+})
+
+// Guards: a chat-wide Done leaving the per-reminder clears, which would hide a reminder its session asks again with the same time; or a reply forgetting them, which brings a cleared reminder back at once.
+test('only the chat-wide Done forgets a chat\'s per-reminder clears', () => {
+  const thread = 'web-00000000-0000-4000-8000-000000000084'
+  changeQuiet({ kind: 'clear', thread, session: 'done-2', asks: ['Look'] })
+  answeredLater(thread)
+  expect(Object.keys(readQuiet().done![thread]!['done-2']!)).toEqual(['Look'])
+  answeredLater(thread, undefined, true)
+  expect(readQuiet().done?.[thread]).toBeUndefined()
+})
+
+// Guards: a chat that ended keeping its cleared reminders for ever.
+test('a chat that ended drops its cleared reminders', () => {
+  const gone = 'web-00000000-0000-4000-8000-000000000080', kept = 'web-00000000-0000-4000-8000-000000000081'
+  changeQuiet({ kind: 'clear', thread: gone, session: 'done-2', asks: ['Look'] })
+  changeQuiet({ kind: 'clear', thread: kept, session: 'done-2', asks: ['Look'] })
+  changeQuiet({ kind: 'mute', thread: kept, until: null }, thread => thread === gone)
+  expect([gone in readQuiet().done!, Object.keys(readQuiet().done![kept]!['done-2']!)]).toEqual([false, ['Look']])
 })
 
 // Guards: a button on a Blocked row, which has no action and can only answer with a refusal.

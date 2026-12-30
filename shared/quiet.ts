@@ -7,9 +7,19 @@ import type { Quiet, QuietRequest } from './web-api.js'
 export const doneClears = (n: BoardNeed): boolean => !n.key && (!n.state || n.label === ATTENTION_NEED.label) && !n.decision && !n.cards?.length
 
 export function quietAfter(quiet: Quiet, change: QuietRequest, now: number): Quiet {
+  if (change.kind === 'clear') {
+    const asks = Object.fromEntries(Object.entries(quiet.later[change.thread] ?? {}).filter(([ask]) => !change.asks.includes(ask)))
+    const { [change.thread]: _was, ...others } = quiet.later
+    const later = Object.keys(asks).length ? { ...others, [change.thread]: asks } : others
+    const { [change.session]: _forgotten, ...rest } = quiet.done?.[change.thread] ?? {}
+    const sessions = change.last ? rest : { ...rest, [change.session]: { ...quiet.done?.[change.thread]?.[change.session], ...Object.fromEntries(change.asks.map(ask => [ask, now])) } }
+    const { [change.thread]: _cleared, ...others2 } = quiet.done ?? {}
+    return { ...quiet, later, done: Object.keys(sessions).length ? { ...others2, [change.thread]: sessions } : others2 }
+  }
   if (change.kind === 'done') {
     const { [change.thread]: _answered, ...later } = quiet.later
-    return { ...quiet, later }
+    const { [change.thread]: _cleared, ...done } = quiet.done ?? {}
+    return { ...quiet, later, ...(quiet.done && { done }) }
   }
   if (change.kind === 'later') {
     const asks = { ...quiet.later[change.thread] }

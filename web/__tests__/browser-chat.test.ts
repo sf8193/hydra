@@ -418,9 +418,37 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await js(`[...document.querySelectorAll('.msgs .btn')].filter(b => b.textContent === 'Cancel').forEach(b => b.click()); window.fetch = real`)
   }, 20_000)
 
+  // Guards: Done on one session's last reminder in a chat two sessions share sending the chat-wide Done, which clears the other's.
+  test('Done on a reminder names its session when others wait in the chat', async () => {
+    try {
+      await make('answered?id=pixel')
+      await make('answered?id=otter')
+      await make('share?id=otter&to=web-pixel')
+      await make('ask?id=pixel&text=Check+the+logs')
+      await make('ask?id=otter&text=Reply+to+the+bank')
+      await h.fresh('#/s/web-pixel')
+      await until(`document.querySelectorAll('.remind li').length === 2`)
+      await js(`(() => { window.posts = []; const real = fetch; window.fetch = (u, o) => { if (o?.method === 'POST') posts.push([String(u).replace(location.origin, ''), o.body]); return real(u, o) } })()`)
+      expect(await js(`[...document.querySelectorAll('.remind li')].map(li => new Set([...li.querySelectorAll('.btn')].map(b => b.getAttribute('aria-label').split(': ').slice(1).join(': '))).size)`)).toEqual([1, 1])
+      await click('.remind li:first-child .btn', 'Done')
+      await until(`document.querySelectorAll('.remind li').length === 1`)
+      await until(`posts.some(p => p[0] === '/api/quiet')`)
+      const bodies = await js(`posts.filter(p => p[0] === '/api/quiet').map(p => JSON.parse(p[1]))`)
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0]).toMatchObject({ kind: 'clear', thread: 'web-pixel', last: true, asks: expect.any(Array) })
+      expect(['pixel', 'otter']).toContain(bodies[0].session)
+      await h.frames(6)
+      expect(await js(`document.querySelectorAll('.remind li').length`)).toBe(1)
+    } finally {
+      await make('share?id=otter&to=web-otter')
+      await make('answered?id=pixel')
+      await make('answered?id=otter')
+    }
+  }, 20_000)
+
   // Guards: a plain reminder drawn as a decision card with its buttons missing, its act or link dropped, a script address made a link,
   // a card losing its frame to the reminder line, or the line too small for a finger or wider than a phone.
-  test('draws a plain reminder as one line with its link, Later and Done, and keeps the card for a choice', async () => {
+  test('draws each plain reminder as a line with its link, Later and Done, and keeps the card for a choice', async () => {
     const ask = (text: string, more = '') => make(`ask?id=pixel&text=${encodeURIComponent(text)}${more}`)
     const line = `document.querySelector('.remind')`
     try {
@@ -435,22 +463,51 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       expect(await js(`[!!document.querySelector('.pin'), [...${line}.querySelectorAll('b')].map(b => b.textContent), [...${line}.querySelectorAll('a')].map(a => [a.href, a.target, a.rel])]`))
         .toEqual([false, ['Review PR', 'Reminder', 'Reminder'], ['https://example.com/pr/1414', 'https://example.com/logs'].map(url => [url, '_blank', 'noreferrer noopener'])])
       // With Later shut, open and taken: a finger's size, nothing past the edge, and the words still there.
-      const fits = () => js(`[${line}.querySelector('a').offsetHeight >= 44, [...${line}.querySelectorAll('.btn')].every(b => b.offsetHeight >= 44), ${line}.scrollWidth <= ${line}.clientWidth, ${line}.querySelector('a span').offsetWidth > 60]`)
-      expect(await fits()).toEqual([true, true, true, true])
-      // Done sits on Later's line.
-      expect(await js(`(() => { const [a, b] = [...${line}.querySelectorAll('.btn')]; return [a.textContent, b.textContent, a.offsetTop === b.offsetTop] })()`)).toEqual(['Later', 'Done', true])
-      await click('.remind .btn', 'Later')
-      await until(`${line}.textContent.includes('In 2 hours')`)
-      expect(await fits()).toEqual([true, true, true, true])
-      await click('.remind .btn', 'In 2 hours')
-      await until(`${line}?.dataset.s === 'later' && ${line}.textContent.includes('Later, back')`)
-      expect(await fits()).toEqual([true, true, true, true])
+      const fits = () => js(`[${line}.querySelector('a').offsetHeight >= 44, [...${line}.querySelectorAll('.btn')].every(b => b.offsetHeight >= 44), ${line}.scrollWidth <= ${line}.clientWidth, (u => u.scrollWidth <= u.clientWidth)(${line}.querySelector('ul')), ${line}.querySelector('a span').offsetWidth > 60]`)
+      expect(await fits()).toEqual([true, true, true, true, true])
+      // Each has its own Later and Done, side by side.
+      expect(await js(`[...${line}.querySelectorAll('li')].map(li => { const [a, b] = li.querySelectorAll('.btn'); return [a.textContent, b.textContent, a.offsetTop === b.offsetTop] })`)).toEqual(Array(3).fill(['Later', 'Done', true]))
+      // Said aloud, each button names its reminder.
+      expect(await js(`[...${line}.querySelectorAll('li')].map(li => [...li.querySelectorAll('.btn')].map(b => b.getAttribute('aria-label')).join())`)).toEqual([
+        'Later: PR #1414 (a diagram cleanup with a title far too long for one line of a phone),Done: PR #1414 (a diagram cleanup with a title far too long for one line of a phone)',
+        ...Array(2).fill('Later: Look at the logs,Done: Look at the logs')])
+      // Put off, it alone is: the others stay as they were.
+      await click('.remind li:first-child .btn', 'Later')
+      await until(`${line}.querySelector('li').textContent.includes('In 2 hours')`)
+      expect(await js(`[...${line}.querySelector('li').querySelectorAll('.btn')].map(b => b.getAttribute('aria-label'))`)).toEqual([
+        'In 2 hours: PR #1414 (a diagram cleanup with a title far too long for one line of a phone)', 'Tomorrow 8:00: PR #1414 (a diagram cleanup with a title far too long for one line of a phone)', 'Done: PR #1414 (a diagram cleanup with a title far too long for one line of a phone)'])
+      expect(await fits()).toEqual([true, true, true, true, true])
+      await click('.remind li:first-child .btn', 'In 2 hours')
+      await until(`${line}.querySelector('li').dataset.s === 'later' && ${line}.querySelector('li').textContent.includes('Later, back')`)
+      expect(await js(`[${line}.dataset.s, ...[...${line}.querySelectorAll('li')].map(li => li.dataset.s)]`)).toEqual(['you', 'later', 'you', 'you'])
+      expect(await js(`[...${line}.querySelector('li').querySelectorAll('.btn')].map(b => b.getAttribute('aria-label'))`)).toEqual(['Bring back: PR #1414 (a diagram cleanup with a title far too long for one line of a phone)', 'Done: PR #1414 (a diagram cleanup with a title far too long for one line of a phone)'])
+      expect(await fits()).toEqual([true, true, true, true, true])
       // With the keyboard up, one line.
       expect(await js(`(() => { document.documentElement.dataset.keyboard = ''; const shown = [...${line}.querySelectorAll('li')].filter(li => li.offsetHeight).length; delete document.documentElement.dataset.keyboard; return shown })()`)).toBe(1)
-      await click('.remind .btn', 'Bring back')
-      await until(`${line}?.dataset.s === 'you'`)
-      await click('.remind .btn', 'Done')
+      await click('.remind li:first-child .btn', 'Bring back')
+      await until(`${line}.querySelector('li').dataset.s === 'you'`)
+      // Done clears the one reminder, not the chat's.
+      await click('.remind li:first-child .btn', 'Done')
+      await until(`${line}.querySelectorAll('li').length === 2`)
+      expect(await js(`[...${line}.querySelectorAll('li > a')].map(a => a.href)`)).toEqual(['https://example.com/logs'])
+      // A later row has buttons of its own, and its Done names only it.
+      await ask('Reply to the bank')
+      await until(`${line}.querySelectorAll('li').length === 3`)
+      await js(`(() => { window.posts = []; const real = fetch; window.fetch = (u, o) => { if (o?.method === 'POST') posts.push([String(u).replace(location.origin, ''), o.body]); return real(u, o) } })()`)
+      const states = `[...${line}.querySelectorAll('li')].map(li => li.dataset.s).join()`
+      await click('.remind li:last-child .btn', 'Later')
+      await click('.remind li:last-child .btn', 'In 2 hours')
+      await until(`${states} === 'you,you,later'`)
+      await click('.remind li:last-child .btn', 'Bring back')
+      await until(`${states} === 'you,you,you'`)
+      await click('.remind li:last-child .btn', 'Done')
+      await until(`${line}.querySelectorAll('li').length === 2`)
+      // The last words left clear the chat's own.
+      await click('.remind li:first-child .btn', 'Done')
       await until(`!${line}`)
+      await until(`posts.filter(p => p[0] === '/api/quiet' && ['done', 'clear'].includes(JSON.parse(p[1]).kind)).length === 2`)
+      expect(await js(`posts.filter(p => p[0] === '/api/quiet').map(p => JSON.parse(p[1])).filter(b => ['done', 'clear'].includes(b.kind))`))
+        .toEqual([{ kind: 'clear', thread: 'web-pixel', session: 'pixel', asks: ['Reply to the bank'] }, { kind: 'done', thread: 'web-pixel' }])
       await ask('Merge or hold?', '&card')
       await until(`!!document.querySelector('.pin .card') && !${line}`)
       expect(await js(`[...document.querySelectorAll('.pin .btn')].some(b => b.textContent === 'Done')`)).toBe(false)

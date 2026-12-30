@@ -36,6 +36,7 @@ import { Settings } from './settings.js'
 import { unanswered } from './store.js'
 import { Switch, type Facts } from './switch.js'
 import { Turn } from './turn.js'
+import type { BoardNeed } from '../shared/home-board.js'
 import { moveChoices, type Row, type Waiting } from './tree.js'
 
 /** Every hydra at once, one of them drawn: the rest go on listening and sending, so their counts are true and what waited goes. */
@@ -182,6 +183,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   /** The buttons under a chat's question: its decision cards, and the PRs it asks to merge. */
   const moveGroup = (to: string, group: string | null) => void hydra.call(chatPath(to, '/group'), { group }).then(loadBoard, (err: Error) => alert(`Not saved: ${err.message}`))
   const later = (to: string) => board && <Later board={board} thread={to} set={live.hush} letter={inTurn ? 'l' : undefined} />
+  const laterOf = (to: string, ask: string, about: string) => board && <Later board={board} thread={to} asks={[ask]} about={about} set={live.hush} />
   const tapIn = (to: string) => (label: string, act: Act) => outbox.tap(to, label, act, board?.answeredBy(to, act) ?? [])
   /** Its question was answered in words, which closes no card. */
   const answered = (to: string, c: Card) => { const asks = board?.askedByCard(to, c.id) ?? []; return asks.length > 0 && !unanswered(outbox.all, to, asks).length }
@@ -195,6 +197,13 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
   const doneIn = (thread: string) => !lost && live.fresh && board?.canDoneIn(thread) ? () => live.hush({ kind: 'done', thread }) : undefined
   /** The same under what waits, but not under a guest's. */
   const doneFor = (w: Waiting) => { const to = threadOf(w.id); return to && board!.owns(w.id) ? doneIn(to) : undefined }
+  /** Done for one reminder: the chat's own where it is the last, or just that one. Absent where it would clear nothing, and while the page may be behind. */
+  const doneAsk = (w: Waiting, ask: string, line: BoardNeed | undefined) => {
+    const to = threadOf(w.id)
+    const how = to && board?.doneOf(to, w, ask, line)
+    if (!to || !how || lost || !live.fresh) return undefined
+    return () => live.hush(how === 'chat' ? { kind: 'done', thread: to } : how === 'last' ? { kind: 'clear', thread: to, session: w.id, last: true, asks: [ask, ...w.asks.filter(a => a !== ask)] } : { kind: 'clear', thread: to, session: w.id, asks: [ask] })
+  }
   /** `early`: too soon after they came for a press to be meant for them. The box takes words at any time. `closed`: its chat, once nothing waits there. */
   const controls = (w: Waiting, early = false, closed?: string) => {
     const to = closed ?? threadOf(w.id), fix = closed ? undefined : restart(w), ours = !!closed || board!.owns(w.id)
@@ -255,7 +264,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
       {inTurn ? <Turn place={place} queue={data && owed} stale={live.failed} unsent={unsent} home={() => go('/home')} leave={() => go(before.current)} open={chatFor}
         live={live} outbox={outbox} nameOf={nameOf} reader={reader} controls={controls} later={w => { const to = threadOf(w.id); return to && board!.owns(w.id) ? later(to) : null }} done={doneFor} />
       : thread ? <Session place={place} thread={thread} reader={reader} live={live} outbox={outbox} send={(text, about) => send(thread, text, about)} panel={panel} sessions={drawer} known={found.current[thread]}
-        restart={restart} hush={live.hush} done={doneIn(thread)} star={star(thread)} cards={asks => cardsOf(thread, asks, true)} open={openRow} questions={toTurn} move={move} />
+        restart={restart} hush={live.hush} laterOf={(ask, about) => laterOf(thread, ask, about)} done={doneAsk} star={star(thread)} cards={asks => cardsOf(thread, asks, true)} open={openRow} questions={toTurn} move={move} />
       : tab === 'settings' ? <Settings alerts={alerts.phone} on={!!alerts.subscribed} working={all.filter(r => r.mark === 'working').length} asked={restartAsked} setAsked={setRestartAsked} />
       : tab === 'fleet' ? <Fleet />
       : tab === 'decisions' ? <Decisions changed={owed.flatMap(w => w.asks).join('\n')} open={c => { found.current[c.thread] ??= { name: c.session, description: c.session }; openThread(c.thread) }} />
