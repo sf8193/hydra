@@ -355,7 +355,7 @@ export interface EngineAdapter {
   limits?(): Limit[]
   /** Another model than `model` (the one hydra launched the session with), read from persisted engine state if present (running or ended). */
   otherModel?(record: { sessionId: string; model?: string }): ChatResponse['otherModel']
-  /** The raw id of the model its latest turn runs on, when a mid-session /model switch made it another than `model` (the launch one); undefined means show the launch model. Not `otherModel`: that is a silent substitution at launch, shown in the chat. */
+  /** The raw id of the model its latest turn runs on when a mid-session /model switch changed it from `model`, the launch one; undefined: show the launch model. Pass `tmuxName` only for a live session. The id may be a string no alias knows. */
   runningModel?(record: Partial<LogRecord> & { sessionId: string; model?: string }): string | undefined
   /** The id of the conversation a running session is in now, which a /clear changes. */
   conversationNow?(info: Pick<SessionInfo, 'tmuxName'>): string | undefined
