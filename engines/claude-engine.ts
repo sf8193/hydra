@@ -22,7 +22,7 @@ import { parseContextFooter, safeSend, type ContextFooter } from '../infra/util.
 import { tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
 import { claudeConfigDir, contextWindowOf, isKnownModel } from '../shared/constants.js'
 import { claudeSignIn, describeSignIn, fallbackToken, noteLoginLapsed, signInSteps as signInStepsFor } from '../infra/claude-signin.js'
-import { projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
+import { baseModel, lastContextTurn, projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
 import { answeredSince, claudeTurnOutcome, readLoginFailedTurn, readPendingWakeup, type LoginFailedTurn } from './claude-transcript.js'
 import { readClaudeStatus, withOneStatusRead } from './claude-status.js'
 import { readChat, readClosing } from './claude-chat.js'
@@ -640,6 +640,12 @@ export class ClaudeEngine implements EngineAdapter {
   }
 
   withOneRead<T>(fn: () => T): T { return withOneStatusRead(fn) }
+
+  runningModel(record: { tmuxName?: string; claudeSessionId?: string }): string | undefined {
+    const path = record.tmuxName ? this.logPath({ tmuxName: record.tmuxName, claudeSessionId: record.claudeSessionId }) : transcriptPathFor(record.claudeSessionId)
+    const model = path ? lastContextTurn(path)?.model : undefined
+    return model && baseModel(model)
+  }
 
   turnEndedAt(info: Pick<SessionInfo, 'tmuxName'>): number | undefined {
     const status = readClaudeStatus(info.tmuxName)

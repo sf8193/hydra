@@ -65,7 +65,7 @@ function ownerOf(thread: string): Running | undefined {
       id: created === undefined ? undefined : `main-${created}`,
       host: hosts.local,
       pane: { tmuxName: mainTmux(), exact: true },
-      facts: () => ({ talks: talksOf(undefined), watcher: 'main', startedAt: created, memory: claudeEngine.usage(mainSubject())?.percent, model: mainLaunchModel() }),
+      facts: () => ({ talks: talksOf(undefined), watcher: 'main', startedAt: created, memory: claudeEngine.usage(mainSubject())?.percent, model: runningModelOf('claude', { sessionId: 'main', tmuxName: mainTmux() }, mainLaunchModel()) }),
     }
   }
   const s = liveOccupant(thread)
@@ -85,7 +85,7 @@ function runningOf(s: SessionInfo, thread: string): Running {
       startedAt: threadRegistry.get(thread)?.sessionHistory[0]?.startedAt ?? s.createdAt,
       // usage() reads this machine's tmux, synchronously: not asked of a session on another one.
       memory: hosts.of(s) === hosts.local ? engine.usage(s)?.percent : undefined,
-      model: runningModelOf(s.engine, s.sessionId, s.sessionMetadata?.model),
+      model: hosts.of(s) === hosts.local ? runningModelOf(s.engine, s, s.sessionMetadata?.model) : s.sessionMetadata?.model,
       artifacts: s.artifacts,
       contextLinks: s.contextLinks,
       progress: standingProgress(s),
@@ -135,11 +135,13 @@ function keptFacts(thread: string): ReturnType<Running['facts']> | undefined {
   const meta = threadRegistry.get(thread)
   if (!meta || (!meta.links && !meta.plan)) return undefined
   const last = recoveryEntry(meta.sessionHistory)
-  return { talks: [], watcher: '', startedAt: meta.sessionHistory[0]?.startedAt ?? meta.createdAt, model: last && runningModelOf(last.engine, last.sessionId, last.model) }
+  return { talks: [], watcher: '', startedAt: meta.sessionHistory[0]?.startedAt ?? meta.createdAt, model: last && runningModelOf(last.engine, { sessionId: last.sessionId, claudeSessionId: last.claudeSessionId }, last.model) }
 }
 
-const runningModelOf = (engine: SessionInfo['engine'], sessionId: string, model: string | undefined): string | undefined =>
-  resolveEngine(engine).otherModel?.({ sessionId, model })?.running ?? model
+const runningModelOf = (engine: SessionInfo['engine'], session: { sessionId: string; tmuxName?: string; claudeSessionId?: string }, model: string | undefined): string | undefined => {
+  const adapter = resolveEngine(engine), running = adapter.runningModel?.(session)
+  return modelLabel(running) ? running : adapter.otherModel?.({ sessionId: session.sessionId, model })?.running ?? model
+}
 
 const modelLabel = (raw: string | undefined): string | undefined => {
   const id = recoveryModel(raw?.trim())

@@ -355,6 +355,8 @@ export interface EngineAdapter {
   limits?(): Limit[]
   /** Another model than `model` (the one hydra launched the session with), read from persisted engine state if present (running or ended). */
   otherModel?(record: { sessionId: string; model?: string }): ChatResponse['otherModel']
+  /** The model its latest turn ran on, which a mid-session /model switch changes; absent when no turn says. */
+  runningModel?(record: { tmuxName?: string; claudeSessionId?: string }): string | undefined
   /** The id of the conversation a running session is in now, which a /clear changes. */
   conversationNow?(info: Pick<SessionInfo, 'tmuxName'>): string | undefined
   /** Runs `fn` with one read of what this engine looks up for every session (Claude: its status folder), dropped when `fn` returns.

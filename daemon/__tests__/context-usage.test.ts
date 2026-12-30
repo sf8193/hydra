@@ -167,4 +167,13 @@ describe('ClaudeEngine.usage', () => {
     for (let i = 0; i < 5; i++) engines.claude.usage(info('claude-sonnet-5[1m]'))
     expect(captures()).toBe(1)
   })
+
+  test('runningModel: the latest turn model, date stripped; none without a turn or a transcript', () => {
+    expect(engines.claude.runningModel!({ tmuxName: name, claudeSessionId: SID })).toBeUndefined()
+    transcript(SID, turn({ input_tokens: 1 }, {}, 'claude-sonnet-5'))
+    transcript(SID, turn({ input_tokens: 1 }, {}, 'claude-opus-5-6-20260101'))
+    expect(engines.claude.runningModel!({ tmuxName: name, claudeSessionId: SID })).toBe('claude-opus-5-6')
+    expect(engines.claude.runningModel!({ tmuxName: name, claudeSessionId: undefined })).toBeUndefined()
+    expect(engines.claude.runningModel!({ claudeSessionId: SID })).toBe('claude-opus-5-6')
+  })
 })

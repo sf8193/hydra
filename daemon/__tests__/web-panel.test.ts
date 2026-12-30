@@ -188,6 +188,22 @@ test('the panel shows the running model alias or known-prefix raw id for live se
     expect(override).toHaveBeenCalledWith({ sessionId: 'wp', model: 'gemini-4-hydrogen-high' })
   } finally { override.mockRestore() }
 
+  const running = spyOn(resolveEngine('claude'), 'runningModel')
+  try {
+    running.mockReturnValue('claude-opus-5-6')
+    expect(live('claude', 'claude-sonnet-5-6[1m]')).toBe('opus')
+    running.mockReturnValue('arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123')
+    expect(live('claude', 'claude-sonnet-5-6[1m]')).toBe('sonnet')
+    expect(running).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: 'wp', tmuxName: 'wp' }))
+    running.mockClear()
+    ended('claude-sonnet-5-6[1m]', { engine: 'claude', claudeSessionId: 'conv-1' })
+    expect(running.mock.calls[0]![0] as object).toEqual({ sessionId: 'wp', claudeSessionId: 'conv-1' })
+    running.mockClear()
+    seed('alive', { engine: 'claude', host: 'elsewhere', sessionMetadata: { model: 'claude-sonnet-5-6[1m]' } })
+    expect((panelOf(THREAD) as PanelResponse).model).toBe('sonnet')
+    expect(running).not.toHaveBeenCalled()
+  } finally { running.mockRestore() }
+
   const alive = spyOn(claudeEngine, 'liveness').mockReturnValue('alive'), tmux = withFakeTmux()
   tmux.activity('-t', 7)
   try {
