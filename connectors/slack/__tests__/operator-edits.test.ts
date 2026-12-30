@@ -641,7 +641,7 @@ describe('coalescing, in-window exception, 24h expiry, listener, and revert walk
       now: () => NOW, file, log: () => {}, config: () => listener.view(),
       deliver: async (t, m, key, fromOperator) => { sent.push({ to: t.to, msg: m, key, fromOperator }); return LANDED },
     })
-    listener = new SlackListener({
+    listener = new SlackListener({ autoEnable: null,
       watcher, hydra: () => cfg.hydra, tokens: () => ({ app: 'xapp-1', bot: 'xoxb-1' }),
       createApp: () => fakeApp, alert: async () => true, log: () => {}, now: () => NOW,
     })
@@ -703,7 +703,7 @@ describe('round-3 review probes', () => {
       now: () => NOW, file: join(dir, 'w.json'), log: () => {}, config: () => listener.view(),
       deliver: async (t, m, key) => { if (fail) return refused('down'); sent.push({ to: t.to, msg: m, key }); return LANDED },
     })
-    listener = new SlackListener({
+    listener = new SlackListener({ autoEnable: null,
       watcher: w, hydra: () => cfg.hydra, tokens: () => ({ app: 'xapp-1', bot: 'xoxb-1' }),
       createApp: () => fakeApp, alert: async () => true, log: () => {}, now: () => NOW,
     })

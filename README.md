@@ -106,6 +106,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 |---|---|---|
 | Gateway, operator and places (what `hydra init` writes) | always | — |
 | [Tag hydra from Slack](docs/slack-connector.md#apps-in-hydra-toml) (`hydra slack connect`) | you want to tag hydra in a Slack channel | talk to it in its own chat |
+| [Slack events back on by themselves](docs/slack-connector.md#turning-live-events-back-on) (`hydra slack auto-enable-events`) | Slack switches off your app's live events now and then, and you don't want to switch them on by hand | messages arrive up to 10 minutes late, and hydra asks you to switch them back on |
 | [Web app on a phone](#web-app-on-a-phone) (`hydra web phone`) | you want the web app away from this Mac | open it on this Mac |
 | [Several hydras in one app](#several-hydras-in-one-app) (`[gateways.web] hydras` and `pages`, `hydra web key`) | you run web hydras on more than one computer and want one app for all | open each at its own address |
 | [Move a chat between hydras](docs/web.md#move-a-chat-here) (`hydra move`) | you want a session from one hydra on this computer in another | keep it where it is |

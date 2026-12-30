@@ -83,6 +83,7 @@ One question per picture, read in this order.
 | `flow-slack-fate` | What does the Slack connector do with each fate routing returns (🚫, caps, owed)? |
 | `flow-slack-deliver` | How does an owed Slack message reach its target (the guard, redirects, the answer)? |
 | `flow-slack-owed` | How long may a Slack message stay owed, and what ends it? |
+| `flow-slack-auto-enable-events` | When Slack has switched an app's live events off, does hydra switch them back on, and what is the operator told? |
 | `flow-slack-alert` | When a message is dropped or a connection goes wrong, who is told, where, and how often? |
 
 A bold name in these pictures is one of the [core abstractions](../docs/concepts.md#core-abstractions), or one of these:

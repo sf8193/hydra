@@ -1,5 +1,7 @@
 // The Slack half of `hydra init`: the gateway app's manifest, creating and installing it, and checking its tokens.
 
+import { slackAppUrl } from '../connectors/slack/config-token.js'
+import { redactSlackSecrets } from '../shared/slack-secrets.js'
 import { fetchSignal, type FetchLike } from './init-http.js'
 
 /** How long init waits for the browser install to come back before asking for the bot token by hand. */
@@ -65,19 +67,9 @@ export function slackManifestJson(manifestYaml: string, redirectUrl?: string): s
   return JSON.stringify(manifest)
 }
 
-/** Replace any known secret (or Slack token prefix) in text printed to the user or logged. */
-export function redactSlackSecrets(text: string, secrets: readonly string[] = []): string {
-  let out = text
-  for (const s of secrets) if (s) out = out.replaceAll(s, '[redacted]')
-  return out.replace(/\b(?:xox[a-z](?:\.[a-z0-9]+)?|xapp)-[A-Za-z0-9._-]+/g, '[redacted]')
-}
-
 export type CreateSlackAppResult =
   | { ok: true; appId: string; appToken: string; appUrl: string; clientId: string; clientSecret: string; installUrl: string }
   | { ok: false; error: string; appId?: string }
-
-/** Where an app's settings live. */
-export const slackAppUrl = (appId: string): string => `https://api.slack.com/apps/${appId}`
 
 /** Whether Slack refused an app create or install because a workspace admin must approve it. */
 export const isSlackAdminError = (msg: string): boolean =>

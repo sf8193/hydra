@@ -63,7 +63,7 @@ function setup(appName: string, userToken: boolean, extra = '', lists: { dms: { 
     dms: async () => lists.dms,
     async replies() { return { messages: [] } },
   }
-  listener = new SlackListener({
+  listener = new SlackListener({ autoEnable: null,
     watcher, hydra: () => h, app: appName, apps: shared,
     tokens: () => ({ app: 'xapp-S', bot: 'xoxb-S', ...(userToken && { user: 'xoxp-S' }) }),
     now: () => now, log: l => logs.push(l), alert: async () => true,

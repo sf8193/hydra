@@ -191,10 +191,33 @@ slack connector: 2 apps · 14 conversations · 0 owed
 | `down` or `exhausted` | Check both tokens and the app's Socket Mode setting. Hydra retries (10 s doubling to 5 min) until it connects. |
 | `missing <scope>` | `hydra slack manifest <app>`, add it, reinstall, restart. |
 | `catch-up failing (…)` | A budget or rate limit resumes from the held cursor on the next pass; a permanent error says what to do. |
-| `live events probably off` | Slack switched the app's events off after too many failed deliveries: turn **Enable Events** back on in its Event Subscriptions. |
+| `live events probably off` | Slack switched the app's events off after too many failed deliveries: turn **Enable Events** back on in its Event Subscriptions, or let hydra do it ([below](#turning-live-events-back-on)). |
+| `live events switched back on by hydra, waiting for one to arrive` | Nothing. The next message to the app settles it. |
+| `hydra can't turn them back on, its token no longer works` | Run `hydra slack auto-enable-events` with a new token. |
 | `Slack counts 2 connections` (or more) | Something else may be connected with the app's socket token and taking some of its events. The count is from when this daemon last connected, and after a network drop, a sleep or a restart it can include the socket this daemon had just lost: the line then says so. Hydra alerts once it is sure: when Slack itself closed the last socket (it does so every few hours) and still counts more than one. Then find the other hydra daemon or bot, on this machine or another, and stop it. |
 | `up` and `catchUp.accepted > 0` pass after pass | Live events are being missed, and catch-up delivers them late. Read the connection count on the same line: more than 1 points to an extra connection (above); at 1, restart the daemon for a fresh count, and if it is still 1, look for `socket dropped` in the daemon log. |
 | `owed … oldest N min` | The line names the cause; with none, wait for the next pass. |
+
+## Turning live events back on
+
+Slack can switch off an app's live events, for instance after a laptop slept through too many deliveries. Messages then reach hydra only through the catch-up pass, up to 10 minutes late, until someone turns **Enable Events** back on in the app's settings. Hydra can do that for you:
+
+1. Run `hydra slack auto-enable-events` (for another daemon, `hydra --daemon <name> slack auto-enable-events`). It tells you where to click. If events are off right now, hydra tries at the next catch-up pass.
+2. At [api.slack.com/apps](https://api.slack.com/apps), under **Your App Configuration Tokens**, generate a token for your app's workspace.
+3. Paste the **Refresh Token** (`xoxe-…`) at the prompt, or pipe it in. No restart is needed.
+
+**What the token can do.** It belongs to you and one workspace, not to one app, so it can change the settings of any app you manage there. Hydra uses it only to read an app's settings and send the same settings back, which is what turns events on. An app in another workspace isn't covered: hydra asks you to switch that one on by hand.
+
+**When hydra acts.** Three catch-up passes found messages that never came live, nothing came live in between, and Slack's last sure count shows no extra connection. Hydra then sends the settings back and stays quiet until it knows the result:
+
+- A live event arrives: "Live events are back on".
+- Only catch-up finds a message posted 2 minutes or more after that: "hydra couldn't turn them back on", with why and what to click.
+
+**Limits.** One try per shutoff, and two in 24 hours for each app. After that hydra asks you, because whatever makes Slack switch events off is still there. It never sends settings that list no events or have Socket Mode off.
+
+**What it keeps**, in the state folder, readable only by you: `slack-config-token.json` (the refresh token; Slack gives a new one at each use), `slack-auto-enable-events.json` (when it tried) and `slack-manifests/<app id>.json` (the settings it last exported). `hydra health` says when the token was last renewed, or that it no longer works. Slack doesn't document whether an unused refresh token expires, so an old one may turn out dead at the next shutoff: hydra then says so and asks for a new one.
+
+**To turn this off**, delete `slack-config-token.json`.
 
 ## Known limits
 
