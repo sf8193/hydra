@@ -194,6 +194,10 @@ test('the panel shows the running model alias or known-prefix raw id for live se
     expect(live('claude', 'claude-sonnet-5-6[1m]')).toBe('opus')
     running.mockReturnValue('arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123')
     expect(live('claude', 'claude-sonnet-5-6[1m]')).toBe('sonnet')
+    for (const [launch, now, label] of [['claude-haiku-4-5-20251001', 'claude-haiku-4-5-20251001', 'haiku'], ['claude-opus-4-5-20251101', 'claude-opus-4-5-20251101', 'opus-4-5-20251101'], ['claude-sonnet-5-6[1m]', 'claude-sonnet-5-6', 'sonnet']] as const) {
+      running.mockReturnValue(now)
+      expect(live('claude', launch)).toBe(label)
+    }
     expect(running).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: 'wp', tmuxName: 'wp' }))
     running.mockClear()
     ended('claude-sonnet-5-6[1m]', { engine: 'claude', claudeSessionId: 'conv-1' })

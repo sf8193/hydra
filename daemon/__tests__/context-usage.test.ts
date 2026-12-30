@@ -168,15 +168,15 @@ describe('ClaudeEngine.usage', () => {
     expect(captures()).toBe(1)
   })
 
-  test('runningModel: the latest turn model, date stripped; none without a turn or a transcript', () => {
+  test('runningModel: the latest turn model as written; none without a turn or a transcript', () => {
     expect(engines.claude.runningModel!({ tmuxName: name, claudeSessionId: SID })).toBeUndefined()
     transcript(SID, turn({ input_tokens: 1 }, {}, 'claude-sonnet-5'))
     transcript(SID, turn({ input_tokens: 1 }, {}, 'claude-opus-5-6-20260101'))
-    expect(engines.claude.runningModel!({ tmuxName: name, claudeSessionId: SID })).toBe('claude-opus-5-6')
+    expect(engines.claude.runningModel!({ tmuxName: name, claudeSessionId: SID })).toBe('claude-opus-5-6-20260101')
     expect(engines.claude.runningModel!({ tmuxName: name, claudeSessionId: undefined })).toBeUndefined()
-    expect(engines.claude.runningModel!({ claudeSessionId: SID })).toBe('claude-opus-5-6')
+    expect(engines.claude.runningModel!({ claudeSessionId: SID })).toBe('claude-opus-5-6-20260101')
   })
-  test('runningModel: a dated id that is itself an alias target keeps its date, so haiku stays haiku', () => {
+  test('runningModel: a dated id is returned whole, so haiku maps to its alias', () => {
     transcript(SID, turn({ input_tokens: 1 }, {}, 'claude-haiku-4-5-20251001'))
     const model = engines.claude.runningModel!({ tmuxName: name, claudeSessionId: SID })
     expect(model).toBe('claude-haiku-4-5-20251001')

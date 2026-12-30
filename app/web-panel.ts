@@ -11,6 +11,7 @@ import { hosts } from '../infra/host/pool.js'
 import { recoveryEntry, recoveryModel } from '../infra/recovery-selection.js'
 import { emojiOf } from '../sessions/anchor-state.js'
 import { claudeEngine, resolveEngine, withOneReadPerEngine } from '../sessions/engine-instances.js'
+import { baseModel } from '../infra/usage.js'
 import { mainAlive, mainCreatedAt, mainLaunchModel, mainSubject, mainTmux } from '../sessions/main.js'
 import { occupied, paneProbe } from '../sessions/occupancy.js'
 import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
@@ -140,7 +141,7 @@ function keptFacts(thread: string): ReturnType<Running['facts']> | undefined {
 
 const runningModelOf = (engine: SessionInfo['engine'], session: { sessionId: string; tmuxName?: string; claudeSessionId?: string }, model: string | undefined): string | undefined => {
   const adapter = resolveEngine(engine), running = adapter.runningModel?.(session)
-  return modelLabel(running) ? running : adapter.otherModel?.({ sessionId: session.sessionId, model })?.running ?? model
+  return running && modelLabel(running) && (!model || baseModel(running) !== baseModel(model)) ? running : adapter.otherModel?.({ sessionId: session.sessionId, model })?.running ?? model
 }
 
 const modelLabel = (raw: string | undefined): string | undefined => {
