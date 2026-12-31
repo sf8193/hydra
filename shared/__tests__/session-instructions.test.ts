@@ -128,14 +128,21 @@ describe('buildSessionInstructions (#908)', () => {
     expect(owner).toContain('reply accepts file paths')
   })
 
-  test('only Web sessions with file attachments are told about the Preview pane', () => {
-    const webOwner = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'web' })
-    expect(webOwner).toContain('to open Preview beside chat')
-    expect(webOwner).toContain('`.html`')
-    expect(webOwner).toContain('`.svg`')
-    expect(webOwner).toContain('`.md`')
+  test('only Web sessions with file attachments are told about the Preview pane, without pushing lead-with-the-answer further out', () => {
+    const lead = "How much structure to use is your judgment; whatever you choose, lead with the answer to what was asked, in the reader's words, and use this syntax so it renders."
+    const webOwner = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'web', engine: 'claude' })
+    const previewLine = 'On Web, attach `.html`/`.svg`/`.md` to open Preview beside chat instead of long inline docs or ASCII.'
+    expect(webOwner).toContain(previewLine)
+    expect(webOwner.indexOf(previewLine) + previewLine.length).toBeLessThan(4096)
+
+    for (const continued of [false, true]) {
+      const web = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'web', engine: 'claude', continued })
+      const slack = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'slack', engine: 'claude', continued })
+      expect(web.indexOf(lead)).toBe(slack.indexOf(lead))
+    }
 
     expect(buildSessionInstructions({ tools: BASE_TOOLS.restricted, platform: 'web', replyAcceptsFiles: false })).not.toContain('open Preview beside chat')
+    expect(buildSessionInstructions({ tools: new Set(), platform: 'web' })).not.toContain('Preview')
     expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord' })).not.toContain('Preview')
     expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'slack' })).not.toContain('Preview')
   })

@@ -21,8 +21,15 @@ type Among = { hydras?: Record<string, string>; pages?: () => string[]; refuses?
 
 const CITED_FIXTURES: Readonly<Record<string, Omit<CitedFileResponse, 'line'>>> = {
   'web/chat.tsx': { name: 'hydra/web/chat.tsx', text: 'const one = 1\n<b>two</b>\n', cursor: 'cursor://file/x/web/chat.tsx:2' },
-  'design.md': { name: 'docs/design.md', text: '## Design Plan\n\nShip **Preview** wins cleanly.\n\nLine three detail.\n', cursor: 'cursor://file/x/docs/design.md' },
-  'flow.svg': { name: 'diagrams/flow.svg', text: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120" width="240" height="120"><script>parent.postMessage("svg-xss","*")</script><rect x="8" y="8" width="224" height="104" rx="12" fill="#e8eef7" stroke="#2c5282" stroke-width="2"/><text x="120" y="64" text-anchor="middle" font-family="system-ui" font-size="16" fill="#1a365d">Hydra Flow</text></svg>' },
+  'design.md': {
+    name: 'docs/design.md',
+    text: ['## Design Plan', '', 'Ship **Preview** wins cleanly.', '', ...Array.from({ length: 56 }, (_, i) => `Line ${i + 5} detail.`)].join('\n') + '\n',
+    cursor: 'cursor://file/x/docs/design.md',
+  },
+  'flow.svg': {
+    name: 'diagrams/flow.svg',
+    text: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120" width="240" height="120" onload="parent.postMessage(\'svg-xss\',\'*\')"><script>parent.postMessage("svg-xss","*")</script><foreignObject width="1" height="1"><img src="x" onerror="parent.postMessage(\'svg-xss\',\'*\')"/></foreignObject><rect x="8" y="8" width="224" height="104" rx="12" fill="#e8eef7" stroke="#2c5282" stroke-width="2"/><text x="120" y="64" text-anchor="middle" font-family="system-ui" font-size="16" fill="#1a365d">Hydra Flow</text></svg>',
+  },
 }
 
 /** Routes served by the fake server and the DOM selector proving each screen has loaded. */
@@ -375,7 +382,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         const msg = (chats.get(thr!) ?? []).find(m => m.id === decodeURIComponent(mid!))
         const cite = msg && citedIn(msg.text)[Number(idx)]
         const fix = cite && CITED_FIXTURES[cite.path]
-        return fix ? Response.json({ ...fix, ...(cite.line !== undefined && { line: cite.line }) }) : Response.json({ ...CITED_FIXTURES['web/chat.tsx'], line: 2 })
+        return fix ? Response.json({ ...fix, ...(cite.line !== undefined && { line: cite.line }) }) : Response.json({ error: 'that message names no such file' }, { status: 409 })
       }
       if (route === 'POST /_fake/reply') { say(thread, message({ who: 'session' }, url.searchParams.get('text') ?? 'A reply that arrives while you read.')); return Response.json({}) }
       if (route === 'POST /_fake/evil') { say(thread, message({ who: 'session' }, '<img src=x onerror="document.title=\'pwned\'"> <script>document.title="pwned"</script> [click me](javascript:document.title="pwned") ![remote](https://example.com/x.png)')); return Response.json({}) }

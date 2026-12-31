@@ -41,15 +41,15 @@ describeBrowser('Preview in a browser', (h) => {
     await until(`!document.querySelector('.pvc')`)
   }, 20_000)
 
-  // Guards: cited Markdown/SVG opening as raw text instead of rendered, pinned .md:N losing its line jump, and cited SVG executing scripts.
+  // Guards: cited Markdown/SVG opening as raw text instead of rendered, pinned .md:N losing its off-screen line jump, blob URLs leaking, and cited SVG executing scripts.
   test('renders cited Markdown and SVG with a Source toggle, and respects line pins', async () => {
     await width(1280)
     await fresh('#/s/web-otter')
     await until(`!!document.querySelector('.msgs .m')`)
-    await js(`window.svgXss = []; window.onmessage = e => { if (e.data === 'svg-xss') window.svgXss.push(e.data) }`)
-    await h.make('reply?text=' + encodeURIComponent('Read `design.md`, jump to `design.md:3`, or inspect `flow.svg`.'))
+    await js(`(() => { window.svgXss = []; window.revoked = []; window.onmessage = e => { if (e.data === 'svg-xss') window.svgXss.push(e.data) }; const realRevoke = URL.revokeObjectURL.bind(URL); URL.revokeObjectURL = u => { window.revoked.push(u); return realRevoke(u) } })()`)
+    await h.make('reply?text=' + encodeURIComponent('Read `design.md`, jump to `design.md:45`, past end `design.md:999`, or inspect `flow.svg`.'))
     const tap = (name: string) => js(`[...document.querySelectorAll('.filelink')].find(b => b.textContent === ${JSON.stringify(name)}).click()`)
-    await until(`['design.md', 'design.md:3', 'flow.svg'].every(n => [...document.querySelectorAll('.filelink')].some(b => b.textContent === n))`)
+    await until(`['design.md', 'design.md:45', 'design.md:999', 'flow.svg'].every(n => [...document.querySelectorAll('.filelink')].some(b => b.textContent === n))`)
 
     // Unpinned .md defaults to Rendered Markdown, toggles to Source and back.
     await tap('design.md')
@@ -61,21 +61,29 @@ describeBrowser('Preview in a browser', (h) => {
     await click('.pvh .btn', 'Rendered')
     await until(`!!document.querySelector('.pvw :is(h2, h3, h4)')`)
 
-    // Pinned .md:3 defaults to Source scrolled to line 3, with a Rendered toggle.
-    await tap('design.md:3')
-    await until(`document.querySelector('.pvc .ln.at')?.textContent?.startsWith('3')`)
+    // Pinned .md:45 defaults to Source scrolled down to off-screen line 45, and re-scrolls after Rendered -> Source.
+    await tap('design.md:45')
+    await until(`document.querySelector('.pvc .ln.at')?.textContent?.startsWith('45') && document.querySelector('.pvc').scrollTop > 0`)
     expect(await js(`document.querySelector('.pvh .btn').textContent`)).toBe('Rendered')
     await click('.pvh .btn', 'Rendered')
     await until(`!!document.querySelector('.pvw :is(h2, h3, h4)')`)
     await click('.pvh .btn', 'Source')
-    await until(`document.querySelector('.pvc .ln.at')?.textContent?.startsWith('3')`)
+    await until(`document.querySelector('.pvc .ln.at')?.textContent?.startsWith('45') && document.querySelector('.pvc').scrollTop > 0`)
 
-    // Cited .svg defaults to Zoom blob <img> with zero script execution, and toggles to highlighted XML.
+    // Past-EOF warning appears in Source and hides in Rendered.
+    await tap('design.md:999')
+    await until(`document.querySelector('.pvs')?.textContent?.includes('not 999')`)
+    await click('.pvh .btn', 'Rendered')
+    await until(`!!document.querySelector('.pvw :is(h2, h3, h4)')`)
+    expect(await js(`document.querySelector('.pvs').textContent`)).toBe('As it is now.')
+
+    // Cited .svg defaults to Zoom blob <img> with zero script/onload/foreignObject execution, toggles to highlighted XML, and revokes its blob URL on unmount.
     await tap('flow.svg')
     await until(`!!document.querySelector('.zoom img')?.naturalWidth`)
-    expect(await js(`[document.querySelector('.zoom img').src.startsWith('blob:'), window.svgXss.length, document.querySelector('.pvh .btn').textContent]`)).toEqual([true, 0, 'Source'])
+    const svgUrl = await js(`document.querySelector('.zoom img').src`)
+    expect([svgUrl.startsWith('blob:'), await js(`[window.svgXss.length, document.querySelector('.pvh .btn').textContent]`)]).toEqual([true, [0, 'Source']])
     await click('.pvh .btn', 'Source')
-    await until(`!!document.querySelector('.pvc pre .sx-k')`)
+    await until(`!!document.querySelector('.pvc pre .sx-k') && window.revoked.includes(${JSON.stringify(svgUrl)})`)
     expect(await js(`[document.querySelector('.pvc pre').textContent.includes('<svg'), window.svgXss.length, document.querySelector('.pvh .btn').textContent]`)).toEqual([true, 0, 'Rendered'])
     await click('.pvh .btn', 'Close')
     await until(`!document.querySelector('.pv')`)
@@ -173,7 +181,8 @@ describeBrowser('Preview in a browser', (h) => {
     await until(`[...document.querySelectorAll('button.file')].some(e => e.textContent.includes('more.md'))`)
     expect(await js(`[${open}, ${mark}]`)).toEqual([false, true])
     // Tapped in the chat, it opens at that file; another view is one tap away, at its own width, and leaves Preview shut.
-    await click('button.file', 'flow.svg')
+    expect(await js(`!!document.querySelector('button.pvcard svg')`)).toBe(true)
+    await click('button.pvcard', 'flow.svg')
     await until(`!!document.querySelector('.work .zoom img')?.naturalWidth && ${shown} === 'flow.svg'`)
     await click('.ptabs button', 'Terminal')
     await until(`!!document.querySelector('.term') && !${open} && ${still}`)
@@ -181,15 +190,14 @@ describeBrowser('Preview in a browser', (h) => {
     await send('typed.md', 'x', 'web-pixel')
     await js(`location.hash = '#/s/web-pixel'`)
     await until(open)
-    // Where there is no room (1000px window, .cols < 960px) it waits, and one sent after the panel is shut on it is marked.
-    await width(1000)
+    // Exact ROOM_PX = 960 boundary (sidebar = 248px): 1207px (.cols = 959px) waits, 1208px (.cols = 960px) auto-opens.
+    await width(1207)
     await click('.ico.flip')
     await until(`!document.querySelector('.work')`)
     await send('typed.md', 'y', 'web-pixel')
     await until(mark)
     expect(await js(open)).toBe(false)
-    // On a standard laptop (1280px window, .cols >= 960px) a chat with a file auto-opens Preview.
-    await width(1280)
+    await width(1208)
     await send('laptop.md', '# Laptop Preview', 'web-birch')
     await js(`location.hash = '#/s/web-birch'`)
     await until(`${open} && ${shown} === 'laptop.md'`)

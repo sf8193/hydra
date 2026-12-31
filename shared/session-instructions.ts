@@ -109,9 +109,6 @@ export function buildSessionInstructions(opts: SessionInstructionsOptions): stri
   const messageToolParts: string[] = []
   if (tools.has('reply') && replyAcceptsFiles) {
     messageToolParts.push('reply accepts file paths (files: ["/abs/path.png"]) for attachments.')
-    if (profile.drawsChats) {
-      messageToolParts.push(`On ${profile.label}, attach \`.html\`/\`.svg\`/\`.md\` to open Preview beside chat instead of long inline docs or ASCII.`)
-    }
   }
   const actions: string[] = []
   if (tools.has('react') && postsReactions) actions.push('react to add emoji reactions')
@@ -130,6 +127,11 @@ export function buildSessionInstructions(opts: SessionInstructionsOptions): stri
   paragraphs.push(
     'Format replies in standard (GitHub-flavored) Markdown — it renders natively in the chat. Bold is **double asterisks**; italic is *single asterisk* or _underscores_. Do NOT use single-asterisk for bold (that renders as italic). The full palette renders: `inline code`, ```fenced code blocks```, > blockquotes, "- "/"1." lists (nesting ok), | tables |, --- dividers, [links](url), and :emoji:/unicode. How much structure to use is your judgment; whatever you choose, lead with the answer to what was asked, in the reader\'s words, and use this syntax so it renders.',
   )
+
+  // Placed after the lead-with-the-answer paragraph so continued Web sessions never push it further past Claude Code's 4096-char cut.
+  if (tools.has('reply') && replyAcceptsFiles && profile.drawsChats) {
+    paragraphs.push(`On ${profile.label}, attach \`.html\`/\`.svg\`/\`.md\` to open Preview beside chat instead of long inline docs or ASCII.`)
+  }
 
   if (tools.has('create_thread')) {
     paragraphs.push(
