@@ -72,7 +72,7 @@
 /* A reminder is a line, not a card: nothing to choose, so no frame's weight and no ring. */
 .remind{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:0 28px 8px;padding:2px 8px 2px 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-sunken)}
 .remind ul{flex:1 1 100%;min-width:0;max-height:calc(var(--_view,100dvh)*.25);overflow:hidden auto;margin:0;padding:0;list-style:none}
-.remind li{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;min-height:36px}
+.remind li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-height:36px;padding-block:2px}
 .remind b{flex:none}
 .remind li>a,.remind li>span{flex:1 1 8em}
 .remind a{display:flex;align-items:center;gap:4px;min-width:0;align-self:stretch}
@@ -82,6 +82,7 @@
 .remind .ends{display:flex;flex:0 1 auto;min-width:0;max-width:100%;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;margin-left:auto}
 .remind .ends:empty{display:none}
 .remind .acts{margin:0;padding:0;align-items:center}
+.remind .later{display:contents}
 .remind li[data-s=later],.remind li[data-s=later] a{color:var(--text-muted)}
 @media(max-width:800px){.remind{margin:0 12px 6px}.remind ul{max-height:calc(var(--_view,100dvh)*.4)}.remind li,.remind a,.remind .btn{min-height:44px}}
 /* A desk has the room to show a card whole. */

@@ -475,7 +475,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       await click('.remind li:first-child .btn', 'Later')
       await until(`${line}.querySelector('li').textContent.includes('In 2 hours')`)
       expect(await js(`[...${line}.querySelector('li').querySelectorAll('.btn')].map(b => b.getAttribute('aria-label'))`)).toEqual([
-        'In 2 hours: PR #1414 (a diagram cleanup with a title far too long for one line of a phone)', 'Tomorrow 8:00: PR #1414 (a diagram cleanup with a title far too long for one line of a phone)', 'Done: PR #1414 (a diagram cleanup with a title far too long for one line of a phone)'])
+        'In 2 hours: PR #1414 (a diagram cleanup with a title far too long for one line of a phone)', 'Tomorrow 8:00: PR #1414 (a diagram cleanup with a title far too long for one line of a phone)', 'Pick time: PR #1414 (a diagram cleanup with a title far too long for one line of a phone)', 'Done: PR #1414 (a diagram cleanup with a title far too long for one line of a phone)'])
       expect(await fits()).toEqual([true, true, true, true, true])
       await click('.remind li:first-child .btn', 'In 2 hours')
       await until(`${line}.querySelector('li').dataset.s === 'later' && ${line}.querySelector('li').textContent.includes('Later, back')`)

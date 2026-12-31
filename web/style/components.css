@@ -100,6 +100,9 @@ a{color:var(--link)}a:hover{color:var(--text)}
 .app .unfold{text-align:center}
 .ctx dt{font-size:calc(var(--text-size)*.867);color:var(--text-muted)}.ctx dd{margin:0}
 .app .rest button{height:auto;min-height:44px;padding:0 10px;border:0;background:none;font-weight:calc((var(--weight-regular) + var(--weight-strong))/2);color:var(--link)}
+.app .rest .later .btn.pri{background:var(--action);border:1px solid var(--action);color:var(--action-text);padding:0 16px}
+.app .later-at{width:auto;min-width:0;max-width:100%;height:44px;min-height:44px;padding:0 10px;border:1px solid var(--border-control);border-radius:var(--radius);background:var(--surface-raised);color:var(--text)}
+.app .later .btn:disabled{opacity:.45;cursor:not-allowed}
 .clear h2{font-size:calc(var(--text-size)*1.6);line-height:1.2;font-weight:var(--weight-strong)}
 .app .ico{width:44px;height:44px;display:grid;place-items:center;border-radius:calc(var(--radius)*.85);color:var(--text-muted);cursor:pointer;list-style:none}.app .ico:hover{background:var(--surface-sunken)}.ico::-webkit-details-marker{display:none}
 .more{position:relative}.more>div{background:var(--surface-raised);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-raised)}.app .more>div button{display:block;width:100%;min-height:44px;padding:0 12px;border-radius:calc(var(--radius)*.85)}.app .more>div button:hover{background:var(--surface-sunken)}
