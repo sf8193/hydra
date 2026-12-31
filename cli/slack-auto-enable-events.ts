@@ -27,7 +27,7 @@ export async function autoEnableEvents(io: AutoEnableEventsIO): Promise<number> 
     if (/^xoxe\.xoxp-/.test(token)) return fail('that is the access token. Copy the one called Refresh Token; it starts with xoxe-. Nothing was saved.')
     if (!/^xoxe-\S+$/.test(token)) return fail('that is not a refresh token: it starts with xoxe-. Nothing was saved.')
     mkdirSync(io.stateDir, { recursive: true, mode: 0o700 })
-    const taken = await new SlackConfigToken({ file: () => file, write: atomicWriteFileSync, fetch: io.fetch, now: nowMs }).take(token)
+    const taken = await new SlackConfigToken({ file: () => file, write: atomicWriteFileSync, fetch: io.fetch, now: nowMs, log: io.error }).take(token)
     if (!taken.ok) return fail(taken.sure
       ? `that token was not taken: ${taken.error}. Generate a new one and run this again. Nothing was saved.`
       : `that token could not be checked: ${taken.error}. Run this again; if Slack then refuses the token, generate a new one. Nothing was saved.`)

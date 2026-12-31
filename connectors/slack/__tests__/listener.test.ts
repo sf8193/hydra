@@ -10,7 +10,7 @@ import { EMPTY_CONFIG } from '../../../config/load.js'
 import { mustParsePlace, type HydraConfig } from '../../../config/types.js'
 import { outcomeUnknown } from '../outcome.js'
 import { explainSlackError, type ConnectionNotices } from '../../../shared/slack-client.js'
-import { SlackListener, DM_LIST_BACKOFF_MS, postPayload, DOWN_ALERT_AFTER_MS, CATCH_UP_STALE_AFTER_MS, EVENTS_OFF_AFTER_PASSES, READ_MAX_PAGES, type SlackAppLike, type RawEvent } from '../listener.js'
+import { SlackListener, DM_LIST_BACKOFF_MS, postPayload, DOWN_ALERT_AFTER_MS, CATCH_UP_STALE_AFTER_MS, READ_MAX_PAGES, type SlackAppLike, type RawEvent } from '../listener.js'
 import { implicitScopeOptions, scopesNeeded } from '../scopes.js'
 import { readReplies, type SlackApi, type RawMessage } from '../catchup.js'
 import type { ToldScopes } from '../told-scopes.js'
@@ -20,8 +20,9 @@ import { slackHealthLines } from '../../../cli/slack-health.js'
 import { route } from '../../../routing/route.js'
 import { LANDED } from './outcomes.js'
 import { UNSURE_COUNT } from '../../../shared/constants.js'
+import { EVENTS_OFF_AFTER_PASSES } from '../missed-passes.js'
 import type { AutoEnable } from '../auto-enable-events.js'
-import { rig as autoEnableRig } from './fake-slack-config.js'
+import { noToken, rig as autoEnableRig } from './fake-slack-config.js'
 
 const BOT = 'UBOT'
 const CH = 'C0FOOD'
@@ -66,7 +67,7 @@ function setup(over: { tokens?: { app?: string; bot?: string }; toml?: string | 
     watcher,
     hydra: () => h,
     ...(over.told && { told: over.told }),
-    autoEnable: over.autoEnable ?? null,
+    autoEnable: over.autoEnable ?? noToken(),
     tokens: () => over.tokens ?? TOKENS,
     now: () => now,
     log: l => logs.push(l),
@@ -576,6 +577,7 @@ describe('catch-up', () => {
     t.state.history = [...t.state.history, { ts: stamp(t, n), user: 'UB', text: mention }]
     t.tick(2 * 60_000)
     await t.listener.runCatchUp(true, 'periodic')
+    await Bun.sleep(1) // what comes of it is said just after the pass
   }
 
   test(`live events off: ${EVENTS_OFF_AFTER_PASSES} held passes that find socket-missed messages, with nothing live, alert once; a live event clears it`, async () => {
@@ -966,6 +968,87 @@ describe('catch-up', () => {
     for (let n = 1; n <= EVENTS_OFF_AFTER_PASSES; n++) { t.apps[0].wire({ ...botsOwn(`400${n}.000001`), channel: CH, channel_type: 'channel' }); await missedPass(t, n) }
     expect(t.listener.health().eventsOff).toBe(false)
     expect(t.alerts.filter(a => a.includes('switched off'))).toEqual([])
+  })
+
+  test('own messages live while people\'s are missed: the third such pass says some are lost, once an hour, with no switch-on', async () => {
+    const { r, t } = await armed()
+    await t.listener.runCatchUp(true, 'periodic')
+    for (let n = 1; n <= 4; n++) { // sparse: a message is missed, the bot answers live, a quiet pass follows
+      await missedPass(t, n)
+      t.apps[0].wire(botsOwn(`400${n}.000001`))
+      t.apps[0].wire({ channel: 'D0OP', channel_type: 'im', subtype: 'message_changed', ts: `400${n}.000002`, message: { ts: `400${n}.000001`, bot_id: 'BBOT' } }) // its own edit
+      t.tick(10 * 60_000)
+      await t.listener.runCatchUp(true, 'periodic')
+      expect(t.alerts).toHaveLength(n < EVENTS_OFF_AFTER_PASSES ? 0 : 1)
+    }
+    expect(t.alerts[0]).toContain('message(s) the live stream never delivered')
+    expect(r.slack.calls).toEqual([])
+    t.tick(60 * 60_000)
+    await t.listener.runCatchUp(true, 'periodic')
+    await missedPass(t, 9)
+    expect(t.alerts).toHaveLength(2)
+    t.apps[0].handler(message({ ts: '4100.000001' })) // someone else's: the count starts again
+    await t.listener.runCatchUp(true, 'periodic')
+    t.tick(61 * 60_000)
+    await t.listener.runCatchUp(true, 'periodic')
+    await missedPass(t, 10)
+    expect(t.alerts).toHaveLength(2)
+  })
+
+  test('a shutoff that starts after an own message is still found, three silent passes later', async () => {
+    const { r, t } = await armed()
+    await t.listener.runCatchUp(true, 'periodic')
+    await missedPass(t, 1)
+    t.tick(60_000)
+    t.apps[0].wire(botsOwn('4001.000001'))
+    for (let n = 2; n <= 4; n++) await missedPass(t, n)
+    expect(r.slack.of('apps.manifest.update')).toHaveLength(1)
+  })
+
+  test('after its own message proves a switch-on, what was missed before is not said as lost', async () => {
+    const { t } = await armed()
+    await slackSwitchesOff(t)
+    t.tick(5 * 60_000)
+    t.state.history = [...t.state.history, { ts: stamp(t, 40), user: 'UB', text: mention }]
+    t.apps[0].wire(botsOwn('4001.000001'))
+    t.alerts.length = 0
+    t.tick(5 * 60_000)
+    await t.listener.runCatchUp(true, 'periodic')
+    expect(t.alerts).toEqual([])
+  })
+
+  test('auto-enable: a live event while Slack is refusing: no word that events are off', async () => {
+    const { r, t } = await armed()
+    r.slack.fail['apps.manifest.export'] = 'app_not_found'
+    r.slack.during = m => { if (m === 'apps.manifest.export') t.apps[0].handler(message({ ts: '4000.000001' })) }
+    await slackSwitchesOff(t)
+    expect(t.alerts).toEqual([])
+  })
+
+  test('auto-enable: a count that may include this daemon\'s own lost socket does not stop a switch-on', async () => {
+    const { r, t } = await armed()
+    t.apps[0].client.emit('close') // dropped, not closed by Slack: the next count is not sure
+    t.apps[0].client.emit('connecting')
+    t.apps[0].slack.counted(2, APP_ID)
+    t.apps[0].client.emit('connected')
+    await Bun.sleep(20)
+    await slackSwitchesOff(t)
+    expect(r.slack.of('apps.manifest.update')).toHaveLength(1)
+  })
+
+  for (const [manifest, says] of [
+    [{ settings: { socket_mode_enabled: true } }, ['under **Subscribe to bot events**', '/event-subscriptions)']],
+    [{ settings: { event_subscriptions: { bot_events: ['message.im'] } } }, ['/socket-mode) and switch **Enable Socket Mode** on', '/event-subscriptions)']],
+  ] as const) test(`auto-enable: the alert names the setting to turn on: ${says[0]}`, async () => {
+    const { r, t } = await armed()
+    r.slack.manifest = manifest
+    await slackSwitchesOff(t)
+    expect(t.alerts).toHaveLength(1)
+    for (const s of says) expect(t.alerts[0]).toContain(s)
+    const asked = r.slack.calls.length
+    await missedPass(t, 40)
+    expect(r.slack.calls).toHaveLength(asked) // the operator has it now: Slack is not asked again in this shutoff
+    expect(t.alerts).toHaveLength(1)
   })
 
   test('a replaced connection\'s event does not count as live', async () => {

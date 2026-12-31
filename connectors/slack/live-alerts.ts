@@ -38,10 +38,16 @@ export function eventsOffAlert(app: string, appId: string | undefined, passes: n
   if (did.did === 'extra-connection' || (did.did === 'not-set-up' && f.reading && f.reading.count > 1)) return nothingLiveAlert(app, passes, f)
   if (did.did === 'not-set-up') return `${nothingLiveAlert(app, passes, f)}\nTo have hydra turn them back on by itself, run \`hydra slack ${AUTO_ENABLE_EVENTS}\` once.`
   const why = did.did === 'token-refused' ? 'the token hydra uses for this no longer works' : did.why
+  const page = (name: string, path: string) => `[${name}](${appId ? `${slackAppUrl(appId)}/${path}` : 'https://api.slack.com/apps'})`
+  const events = page('Event Subscriptions', 'event-subscriptions')
+  const missing = did.did === 'failed' ? did.turnOn : undefined
+  const fix = missing === 'events' ? `open ${events}, add the events the app needs under **Subscribe to bot events** (\`hydra slack manifest\` lists them), switch **Enable Events** on and save.`
+    : missing === 'socket-mode' ? `open ${page('Socket Mode', 'socket-mode')} and switch **Enable Socket Mode** on. Then open ${events}, switch **Enable Events** on and save.`
+    : `open ${events}, switch **Enable Events** on and save. If it is already on, another program is probably connected to this app and taking its events.`
   return [
     `⚠️ **Live events are off for ${app}, and hydra couldn't turn them back on.**`,
     `- **Why:** ${why}.`,
-    `- **Turn them on:** open [Event Subscriptions](${appId ? `${slackAppUrl(appId)}/event-subscriptions` : 'https://api.slack.com/apps'}), switch **Enable Events** on and save. If it is already on, another program is probably connected to this app and taking its events.`,
+    `- **Turn them on:** ${fix}`,
     ...(did.did === 'token-refused' ? [`- **So hydra can next time:** run \`hydra slack ${AUTO_ENABLE_EVENTS}\`. It says how to make a new token.`] : []),
     `\nNothing is lost: until then, messages arrive up to ${f.late} minutes late.`,
   ].join('\n')

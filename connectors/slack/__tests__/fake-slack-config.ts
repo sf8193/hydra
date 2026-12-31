@@ -3,7 +3,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { atomicWriteFileSync } from '../../../infra/atomic-write.js'
 import { configTokenPath, SlackConfigToken } from '../config-token.js'
-import { AutoEnable } from '../auto-enable-events.js'
+import { AutoEnable, autoEnableIn } from '../auto-enable-events.js'
 import { mkdirSync } from 'fs'
 import { dirname } from 'path'
 
@@ -30,6 +30,7 @@ export function fakeSlack(o: { manifest?: unknown } = {}) {
       const fields = Object.fromEntries(init.body as URLSearchParams) as Record<string, string>
       f.calls.push({ method, fields, bearer: (init.headers as Record<string, string> | undefined)?.Authorization })
       const fail = f.fail[method]
+      if (fail === '429') return new Response('slow down', { status: 429 })
       if (fail && fail !== 'hang') { await f.during?.(method); return Response.json({ ok: false, error: fail }) }
       let answer: object = { ok: true, app_id: fields.app_id, permissions_updated: false }
       if (method === 'tooling.tokens.rotate') {
@@ -46,6 +47,9 @@ export function fakeSlack(o: { manifest?: unknown } = {}) {
   return f
 }
 
+/** A hydra with no token: it never asks Slack and writes nothing. */
+export const noToken = (): AutoEnable => autoEnableIn('/no/such/state', () => { throw new Error('nothing is written') }, () => {}, () => { throw new Error('Slack is not asked') })
+
 export type Rig = ReturnType<typeof rig>
 /** hydra's side in a state folder of its own. `restart()` is the daemon starting again on the same folder. */
 export function rig(o: { token?: string | null; manifest?: unknown; now?: () => number } = {}) {
@@ -58,7 +62,7 @@ export function rig(o: { token?: string | null; manifest?: unknown; now?: () => 
   const dies = new Set<string>()
   const write = (file: string, text: string, mode: number) => { if (dies.has(file)) throw new Error('killed'); mkdirSync(dirname(file), { recursive: true }); atomicWriteFileSync(file, text, mode) }
   const files = { token: configTokenPath(dir), record: join(dir, 'slack-auto-enable-events.json'), manifest: (id: string) => join(dir, 'slack-manifests', `${id}.json`) }
-  const token = () => new SlackConfigToken({ file: () => files.token, write, fetch: slack.fetch, now })
+  const token = () => new SlackConfigToken({ file: () => files.token, write, fetch: slack.fetch, now, log: l => logs.push(l) })
   const make = () => new AutoEnable({ token: token(), fetch: slack.fetch, now, log: l => logs.push(l), file: () => files.record, manifestFile: files.manifest, write: (file, text) => write(file, text, 0o600) })
   if (o.token !== null) write(files.token, JSON.stringify({ refreshToken: o.token ?? 'xoxe-1-FIRST', renewedAt: 0 }), 0o600)
   const r = { dir, slack, logs, files, dies, write, token, now, tick: (ms: number) => { at += ms }, on: make(), restart: () => { r.on = make(); return r.on } }

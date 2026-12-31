@@ -9,6 +9,7 @@ import { implicitScopeOptions, scopesNeeded } from './scopes.js'
 import { ConnectionCount } from './connection-count.js'
 import { eventsBackOnAlert, eventsOffAlert, extraConnectionAlert, missedMessagesAlert } from './live-alerts.js'
 import { IN_FLIGHT_MS, type AutoEnable, type SwitchOn } from './auto-enable-events.js'
+import { EVENTS_OFF_AFTER_PASSES, MissedPasses } from './missed-passes.js'
 import { extraConnectionKey, PostedOnce, type ToldScopes } from './told-scopes.js'
 import { POST_TIMEOUT_MS } from './outcome.js'
 import { linkPreviewsOff } from '../../shared/link-previews.js'
@@ -70,12 +71,6 @@ export const CATCH_UP_STALE_AFTER_MS = CATCH_UP_INTERVAL_MS * 2.5
 /** An owed message that two catch-up passes have not delivered is stuck: `hydra health` lists it with its cause. */
 export const OWED_LATE_AFTER_MS = CATCH_UP_INTERVAL_MS * 2
 const MISSED_LIVE_ALERT_EVERY_MS = 60 * 60_000
-/**
- * Periodic passes that find messages the socket never delivered, while it held and with no live event since, before the
- * connector says Slack has switched the app's events off. One such pass is a quiet stretch of a split stream as often as not;
- * three are at least half an hour of messages that all came by catch-up and none live.
- */
-export const EVENTS_OFF_AFTER_PASSES = 3
 /** The longest a message waits to learn which apps are in its channel. */
 export const MEMBERSHIP_WAIT_MS = 5_000
 
@@ -190,8 +185,8 @@ export type ListenerDeps = {
   hydra: () => HydraConfig
   /** The scopes already said to be missing, kept across restarts so a boot does not say them again. Absent: remembered for this listener's life only. */
   told?: ToldScopes
-  /** Turns live events back on. Null: the operator is asked to. */
-  autoEnable: AutoEnable | null
+  /** Turns live events back on. */
+  autoEnable: AutoEnable
   /** The tokens of one app, read from the variables it names. */
   tokens: (app: SlackApp) => { app?: string; bot?: string; user?: string }
   createApp: (tokens: { app: string; bot: string; user?: string }) => SlackAppLike
@@ -286,10 +281,8 @@ export class SlackListener {
   private readonly counted: ConnectionCount
   /** Slack's id for this app, from the same `hello` as the count. */
   private slackAppId: string | undefined
-  /** When the socket last delivered an event (a message, a reaction, a rename or a membership change). */
-  private lastLiveAt = 0
-  /** Passes since the last live event that found messages the socket never delivered while it held: the evidence that Slack switched this app's events off. */
-  private silentPasses = 0
+  /** Passes that found messages the socket never delivered while it held: the evidence that Slack switched this app's events off. */
+  private readonly missed = new MissedPasses()
   private identity: { botUserId: string; botId?: string; botHandle?: string; workspaceUrl?: string } | null = null
   private readonly directory = new Directory()
   private directoryRead = false
@@ -565,7 +558,7 @@ export class SlackListener {
     // The socket's own view, ahead of every Bolt filter: told apart from `heard` below, it says whether a lost DM never arrived or was dropped after.
     app.onWire?.((raw, via) => {
       if (gen !== this.generation) return
-      this.heardLive()   // the bot's own messages too, which Bolt drops: a message on the socket shows events are on
+      this.heardLive(this.isOwn(raw.message ?? raw.previous_message ?? raw))   // the bot's own too, which Bolt drops; an edit or a delete is its message's author's
       if (!raw.channel || !(isDm(raw.channel) || raw.channel_type === 'im' || raw.channel_type === 'mpim')) return
       this.d.log(`daemon: slack connector: ${this.id} socket received message in ${raw.channel} (${raw.ts ?? '-'}) from ${raw.user ?? '-'} subtype=${raw.subtype ?? '-'} bot_id=${raw.bot_id ?? '-'} via ${via} token\n`)
     })
@@ -711,13 +704,15 @@ export class SlackListener {
     return dms ? { ...api, dms: async () => { const list = await dms.call(api); for (const d of list) this.botDms.add(d.channel); return list } } : api
   }
 
+  private isOwn(m: RawMessage): boolean { return !!this.identity && (m.user === this.identity.botUserId || (!!m.bot_id && m.bot_id === this.identity.botId)) }
+
   private ingest(raw: RawEvent): void {
     try {
       if (!raw.channel) return
       const ev = toEvent(raw.channel, raw)
       if (!ev) { if (isDm(raw.channel)) this.d.log(`daemon: slack connector: dropped ${raw.channel}: the event has no timestamp\n`); return }
       // The bot posting in a DM proves it is the bot's; the event says when a channel is a group DM.
-      if (isDm(raw.channel) && this.identity && (raw.user === this.identity.botUserId || (!!raw.bot_id && raw.bot_id === this.identity.botId))) this.botDms.add(raw.channel)
+      if (isDm(raw.channel) && this.isOwn(raw)) this.botDms.add(raw.channel)
       if (raw.channel_type === 'mpim') this.groupDms.add(raw.channel)
       this.w.handle(ev)
     } catch (err) {
@@ -832,22 +827,19 @@ export class SlackListener {
   private missedLive(windowStart: number, accepted: number, newest: number): void {
     const r = this.counted.latest
     const facts = { late: CATCH_UP_INTERVAL_MS / 60_000, now: this.now(), reading: r?.sure ? r : null }
-    if (this.lastLiveAt >= windowStart) {
-      if (this.now() - this.lastMissedLiveAlertAt <= MISSED_LIVE_ALERT_EVERY_MS) return
-      this.lastMissedLiveAlertAt = this.now()
-      this.d.alert(missedMessagesAlert(this.appSuffix(), accepted, facts))
-      return
-    }
-    const passes = ++this.silentPasses
-    if (this.alerted.eventsOff === 'failed' || (passes < EVENTS_OFF_AFTER_PASSES && !this.d.autoEnable?.waiting(this.slackAppId))) return
-    void this.eventsAreOff(passes, newest, facts)
+    const verdict = this.missed.found(windowStart, this.d.autoEnable.waiting(this.slackAppId))
+    if (verdict === 'off' && this.alerted.eventsOff !== 'failed') void this.eventsAreOff(this.missed.silent, newest, facts)
+    if (verdict !== 'lost') return
+    if (this.now() - this.lastMissedLiveAlertAt <= MISSED_LIVE_ALERT_EVERY_MS) return
+    this.lastMissedLiveAlertAt = this.now()
+    this.d.alert(missedMessagesAlert(this.appSuffix(), accepted, facts))
   }
 
   /** Has the app's events turned back on where hydra may, and tells the operator when it needs them: again only if what they were told changes, as when they make a token. */
   private async eventsAreOff(passes: number, missedAt: number, facts: Parameters<typeof eventsOffAlert>[3]): Promise<void> {
-    const sure = this.counted.lastSure, stillOff = () => this.started && this.silentPasses > 0
-    const did = await this.d.autoEnable?.shutoff({ appId: this.slackAppId, connections: sure?.count ?? null, missedAt, lastChance: passes >= 2 * EVENTS_OFF_AFTER_PASSES, stillOff }) ?? { did: 'not-set-up' as const }
-    if (did.did === 'waiting' && this.d.autoEnable?.waiting(this.slackAppId)) this.alerted.eventsOff = null   // what comes of the try is news
+    const sure = this.counted.lastSure, stillOff = () => this.started && this.missed.silent > 0
+    const did = await this.d.autoEnable.shutoff({ appId: this.slackAppId, connections: sure?.count ?? null, missedAt, lastChance: passes >= 2 * EVENTS_OFF_AFTER_PASSES, stillOff })
+    if (did.did === 'waiting' && this.d.autoEnable.waiting(this.slackAppId)) this.alerted.eventsOff = null   // what comes of the try is news
     if (did.did === 'waiting' || !stillOff() || did.did === this.alerted.eventsOff) return
     this.alerted.eventsOff = did.did
     this.d.alert(eventsOffAlert(appName(this.declaredApps(), this.id), this.slackAppId, passes, did.did === 'extra-connection' ? { ...facts, reading: sure } : facts, did))
@@ -856,14 +848,14 @@ export class SlackListener {
   /**
    * The socket delivered an event: live events are on. After passes that found it silent, the stream has just come back, so
    * what it missed until now is a gap's, for the next pass to fill, not a sign of a split. Ends an episode of them off, and says so.
+   * `own`: the app's own message. It shows the switch is on, not that people's messages arrive, so passes that missed those still count.
    */
-  private heardLive(): void {
-    this.lastLiveAt = this.now()
-    if (this.silentPasses > 0) this.noteGap()
-    this.silentPasses = 0
-    const said = this.alerted.eventsOff !== null
+  private heardLive(own = false): void {
+    const said = this.alerted.eventsOff !== null, proven = this.d.autoEnable.heardLive(this.slackAppId)
+    if (this.missed.silent >= (own && !said && !proven ? EVENTS_OFF_AFTER_PASSES : 1)) this.noteGap()
+    this.missed.heard(own, this.now())
     this.alerted.eventsOff = null
-    if (this.d.autoEnable?.heardLive(this.slackAppId) && !said) this.d.alert(eventsBackOnAlert(appName(this.declaredApps(), this.id)))
+    if (proven && !said) this.d.alert(eventsBackOnAlert(appName(this.declaredApps(), this.id)))
     else if (said) this.d.alert(`✅ Live events are arriving again for ${appName(this.declaredApps(), this.id)}.`)
   }
 
@@ -900,8 +892,8 @@ export class SlackListener {
       lastActivityAgeMin: s ? min(now - s.lastActivityAt) : null,
       catchUp: this.lastCatchUp ? { ageMin: min(now - this.lastCatchUp.at), ok: this.lastCatchUp.result.complete, accepted: this.lastCatchUp.result.accepted, ...(this.lastCatchUp.result.reason && { reason: this.lastCatchUp.result.reason }) } : null,
       lastOkCatchUpAgeMin: this.lastOkCatchUpAt === null ? null : min(now - this.lastOkCatchUpAt),
-      eventsOff: this.alerted.eventsOff !== null || this.silentPasses >= EVENTS_OFF_AFTER_PASSES,
-      eventsSwitchedOn: this.d.autoEnable?.waiting(this.slackAppId) ?? false,
+      eventsOff: this.alerted.eventsOff !== null || this.missed.silent >= EVENTS_OFF_AFTER_PASSES,
+      eventsSwitchedOn: this.d.autoEnable.waiting(this.slackAppId),
       connectionCount: this.counted.latest && { count: this.counted.latest.count, ageMin: min(now - this.counted.latest.at), sure: this.counted.latest.sure },
       missingScopes: this.missingScopes,
     }

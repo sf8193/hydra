@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
-import { MAX_TRIES_A_DAY, SETTLE_MS, type Shutoff } from '../auto-enable-events.js'
+import { dirname } from 'path'
+import { atomicWriteFileSync } from '../../../infra/atomic-write.js'
+import { nowMs } from '../../../shared/clock.js'
+import { autoEnableIn, MAX_TRIES_A_DAY, SETTLE_MS, type Shutoff } from '../auto-enable-events.js'
+import { callSlack, configTokenPath } from '../config-token.js'
 import { MANIFEST, rig as makeRig, type Rig } from './fake-slack-config.js'
 
 const APP = 'A0ACME'
@@ -61,6 +65,16 @@ describe('switching live events back on', () => {
     expect(existsSync(r.files.record)).toBe(false) // no try was used
   })
 
+  test('an export with no settings in it is said as that, and says which setting to turn on when one is off', async () => {
+    const r = rig()
+    r.slack.manifest = undefined
+    expect(await off(r)).toEqual({ did: 'failed', why: 'Slack returned no settings for the app' })
+    r.slack.manifest = { settings: { socket_mode_enabled: true } }
+    expect(await off(r)).toMatchObject({ turnOn: 'events' })
+    r.slack.manifest = { settings: { ...MANIFEST.settings, socket_mode_enabled: false } }
+    expect(await off(r)).toMatchObject({ turnOn: 'socket-mode' })
+  })
+
   test('an event that arrives while it asks Slack stops it before the update', async () => {
     const r = rig()
     let live = false
@@ -98,6 +112,26 @@ describe('a try is proven only by a live event', () => {
     expect(await off(r, { missedAt: sentAt + SETTLE_MS })).toMatchObject({ did: 'failed', why: expect.stringContaining('nothing has arrived live since') })
     expect(r.slack.of('apps.manifest.update')).toHaveLength(1)
     expect(r.on.heardLive(APP)).toBe(false) // whoever turned them on after that, it was not this try
+  })
+
+  for (const [answer, says] of [['ratelimited', 'Slack answered "ratelimited" to apps.manifest.update'], ['429', 'Slack answered HTTP 429 to apps.manifest.update']]) test(`an update Slack rate-limits (${answer}) was not a try: the next pass sends it again, and the last says why`, async () => {
+    const r = rig()
+    r.slack.fail['apps.manifest.update'] = answer
+    for (let n = 0; n < 3; n++) expect(await off(r)).toEqual({ did: 'waiting' })
+    expect(read(r.files.record)).toEqual({ [APP]: { tries: [], lastTry: null } })
+    expect(r.on.waiting(APP)).toBe(false)
+    expect(await off(r, { lastChance: true })).toEqual({ did: 'failed', why: says })
+    delete r.slack.fail['apps.manifest.update']
+    expect(await off(r)).toEqual({ did: 'waiting' })
+    expect(r.on.waiting(APP)).toBe(true)
+  })
+
+  test('an event during an update Slack then refuses ends the shutoff: nothing is held against the app', async () => {
+    const r = rig()
+    r.slack.fail['apps.manifest.update'] = 'app_edit_disabled'
+    r.slack.during = m => { if (m === 'apps.manifest.update') r.on.heardLive(APP) }
+    expect(await off(r)).toEqual({ did: 'waiting' })
+    expect(read(r.files.record)[APP].lastTry).toBeNull()
   })
 
   test('an update with no clear answer is a try like any other; one Slack refused is not waited for', async () => {
@@ -175,11 +209,38 @@ describe('the token', () => {
     expect(r.slack.of('tooling.tokens.rotate').map(c => c.fields.refresh_token)).toEqual(['xoxe-1-FIRST', 'xoxe-1-NEXT1'])
   })
 
-  test('lost in a crash between renewing and saving: the next try is refused, says so, and asks Slack no more', async () => {
+  test('a failed save keeps the renewed token in memory: this try goes on, the next renewal starts from it and saves', async () => {
+    const r = rig()
+    r.dies.add(r.files.token)
+    expect(await off(r)).toEqual({ did: 'waiting' })
+    expect(r.slack.of('apps.manifest.update')).toHaveLength(1)
+    expect(read(r.files.token)).toMatchObject({ refreshToken: 'xoxe-1-FIRST' })
+    expect(r.on.tokenHealth()).toEqual({ renewedAt: r.now(), refused: false })
+    expect(r.logs.join('')).toContain('saving the renewed Slack configuration token failed')
+    expect(r.logs.join('')).not.toMatch(/xox|FIRST|NEXT|ACCESS/)
+    r.on.heardLive(APP)
+    r.dies.clear()
+    expect(await off(r)).toEqual({ did: 'waiting' })
+    expect(r.slack.of('tooling.tokens.rotate').at(-1)!.fields.refresh_token).toBe('xoxe-1-NEXT1')
+    expect(read(r.files.token)).toMatchObject({ refreshToken: 'xoxe-1-NEXT2' })
+  })
+
+  test('a token handed over after a failed save stands over the one in memory', async () => {
     const r = rig()
     r.dies.add(r.files.token)
     await off(r)
-    expect(r.slack.calls.map(c => c.method)).toEqual(['tooling.tokens.rotate']) // the unsaved pair was not used
+    r.dies.clear()
+    r.on.heardLive(APP)
+    r.write(r.files.token, JSON.stringify({ refreshToken: 'xoxe-1-THEIRS', renewedAt: 5 }), 0o600)
+    await off(r)
+    expect(r.slack.of('tooling.tokens.rotate').at(-1)!.fields.refresh_token).toBe('xoxe-1-THEIRS')
+  })
+
+  test('lost when the daemon restarts before a save works: the next try is refused, says so, and asks Slack no more', async () => {
+    const r = rig()
+    r.dies.add(r.files.token)
+    await off(r)
+    r.on.heardLive(APP)
     r.dies.clear()
     r.restart()
     expect(await off(r)).toEqual({ did: 'token-refused' })
@@ -210,16 +271,19 @@ describe('the token', () => {
       expect(await off(r)).toEqual({ did: 'waiting' })
       expect(read(r.files.token)).toMatchObject({ refreshToken: 'xoxe-1-FIRST' })
     }
-    writeFileSync(r.files.token, 'xoxe-1-PASTED')
-    expect(r.on.tokenHealth()).toMatchObject({ refused: true })
+    for (const nonsense of ['xoxe-1-PASTED', '"xoxe-1-PASTED"', '{}', 'null', '[]', '{"refreshToken":7,"renewedAt":1}', '{"refreshToken":"xoxe-1-PASTED"}']) {
+      writeFileSync(r.files.token, nonsense)
+      expect(r.on.tokenHealth()).toEqual({ refused: true, renewedAt: expect.any(Number) })
+    }
     expect(await off(r)).toEqual({ did: 'token-refused' })
   })
 
-  test('two apps off at once share one renewal', async () => {
+  test('two apps off at once are done one after the other, each with its own access token', async () => {
     const r = rig()
     await Promise.all([off(r), off(r, { appId: 'A0OTHER' })])
-    expect(r.slack.of('tooling.tokens.rotate')).toHaveLength(1)
-    expect(r.slack.of('apps.manifest.update')).toHaveLength(2)
+    expect(r.slack.calls.map(c => `${c.method.split('.').at(-1)} ${c.fields.app_id ?? ''} ${c.bearer?.split('-').at(-1) ?? ''}`)).toEqual([
+      'rotate  ', `export ${APP} ACCESS1`, `update ${APP} ACCESS1`, 'rotate  ', 'export A0OTHER ACCESS2', 'update A0OTHER ACCESS2',
+    ])
     expect(Object.keys(read(r.files.record)).sort()).toEqual([APP, 'A0OTHER'])
   })
 
@@ -248,5 +312,35 @@ describe('the token', () => {
       expect(r.logs.length).toBeGreaterThan(0)
       expect(JSON.stringify(did) + r.logs.join('')).not.toMatch(/xox|FIRST|NEXT|ACCESS/)
     }
+  })
+})
+
+describe('as the daemon makes it', () => {
+  test('its files are in the state folder, readable by the user only, in folders it makes', async () => {
+    const r = rig()
+    const on = autoEnableIn(r.dir, atomicWriteFileSync, l => r.logs.push(l), r.slack.fetch)
+    expect(await on.shutoff({ appId: APP, connections: 1, missedAt: nowMs(), lastChance: false, stillOff: () => true })).toEqual({ did: 'waiting' })
+    for (const f of [configTokenPath(r.dir), r.files.record, r.files.manifest(APP)]) expect(statSync(f).mode & 0o777).toBe(0o600)
+    expect(statSync(dirname(r.files.manifest(APP))).mode & 0o777).toBe(0o700)
+    expect(on.waiting(APP)).toBe(true)
+  })
+
+  test('a failure of its own that names a token is said without it', async () => {
+    const r = rig()
+    const on = autoEnableIn(r.dir, f => { throw new Error(`cannot write ${f} xoxe-1-SECRET`) }, l => r.logs.push(l), r.slack.fetch)
+    const did = await on.shutoff({ appId: APP, connections: 1, missedAt: nowMs(), lastChance: false, stillOff: () => true })
+    expect(did).toMatchObject({ did: 'failed', why: expect.stringContaining('cannot write') })
+    expect(JSON.stringify(did) + r.logs.join('')).not.toContain('SECRET')
+  })
+})
+
+describe('a call to Slack', () => {
+  test('gives up after a while', async () => {
+    let signal: AbortSignal | null | undefined
+    await callSlack(async (_u, init) => { signal = init.signal; return Response.json({ ok: true }) }, 'x', {})
+    expect(signal).toBeInstanceOf(AbortSignal)
+  })
+  test('an HTTP error is no answer, whatever its body says', async () => {
+    expect(await callSlack(async () => Response.json({ ok: true }, { status: 503 }), 'x', {})).toEqual({ ok: false, sure: false, error: 'Slack answered HTTP 503 to x' })
   })
 })

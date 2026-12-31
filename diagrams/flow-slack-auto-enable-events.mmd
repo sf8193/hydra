@@ -1,6 +1,6 @@
 %%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryBorderColor":"#6b7280","primaryTextColor":"#1f2937","lineColor":"#374151","clusterBkg":"#ffffff","clusterBorder":"#d1d5db"},"flowchart":{"wrappingWidth":420,"useMaxWidth":false}}}%%
 %% When Slack has switched an app's live events off, does hydra switch them back on, and what is the operator told?
-%% Noticed: SlackListener.missedLive, connectors/slack/listener.ts. Decided and sent: AutoEnable.shutoff, connectors/slack/auto-enable-events.ts.
+%% Noticed: SlackListener.missedLive, connectors/slack/listener.ts; counted by MissedPasses, connectors/slack/missed-passes.ts. Decided and sent: AutoEnable.shutoff, connectors/slack/auto-enable-events.ts.
 %% The token: SlackConfigToken.renew, connectors/slack/config-token.ts. The words: connectors/slack/live-alerts.ts.
 flowchart TD
   pass(["a catch-up pass finds messages<br/>the socket never delivered,<br/>though it stayed connected"])
@@ -14,8 +14,11 @@ flowchart TD
   g6{"6. events listed and<br/>Socket Mode on?"}
   send["count the try,<br/>send the same settings back"]
   wait["waiting for proof"]
+  nretry2["rate-limited: not counted,<br/>again at the next pass"]
   nwait["survives a restart;<br/>an update with no clear answer waits too"]
-  nretry["no answer from Slack:<br/>again at the next pass,<br/>by hand after the sixth;<br/>a live event meanwhile: nothing is sent"]
+  nown["only the app's own messages came live,<br/>and three passes missed people's:<br/>alert that some are lost, no switch-on"]
+  queue["one app at a time,<br/>from here to the send"]
+  nretry["no answer, or rate-limited:<br/>again at the next pass,<br/>by hand after the sixth;<br/>a live event meanwhile: nothing is sent"]
 
   none(["nothing yet"])
   today(["today's alert, with how to set this up;<br/>once a token is made, the next pass tries"])
@@ -26,6 +29,7 @@ flowchart TD
 
   pass --> g1
   g1 -->|no| none
+  none -.- nown
   g1 -->|yes| g2
   g2 -->|no| today
   g2 -->|yes| g3
@@ -39,6 +43,8 @@ flowchart TD
   renew --> export --> g6
   renew -.- nretry
   export -.- nretry
+  send -.- nretry2
+  renew -.- queue
   g6 -->|no| hand
   g6 -->|yes| send
   send -->|Slack refused| hand
@@ -56,4 +62,4 @@ flowchart TD
   class back done
   class wait,none wait
   class today,extra,hand,newtoken stop
-  class nwait,nretry note
+  class nwait,nretry,nretry2,nown,queue note

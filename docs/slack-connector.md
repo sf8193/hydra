@@ -213,7 +213,9 @@ Slack can switch off an app's live events, for instance after a laptop slept thr
 - A live event arrives: "Live events are back on".
 - Only catch-up finds a message posted 2 minutes or more after that: "hydra couldn't turn them back on", with why and what to click.
 
-**Limits.** One try per shutoff, and two in 24 hours for each app. After that hydra asks you, because whatever makes Slack switch events off is still there. It never sends settings that list no events or have Socket Mode off.
+If only the app's own messages come live while three passes find people's messages missed, events are on and something else is losing them: hydra says so and doesn't touch the settings.
+
+**Limits.** One try per shutoff, and two in 24 hours for each app. A try Slack turns away for its rate limit doesn't count, and is sent again at the next pass. After that hydra asks you, because whatever makes Slack switch events off is still there. It never sends settings that list no events or have Socket Mode off.
 
 **What it keeps**, in the state folder, readable only by you: `slack-config-token.json` (the refresh token; Slack gives a new one at each use), `slack-auto-enable-events.json` (when it tried) and `slack-manifests/<app id>.json` (the settings it last exported). `hydra health` says when the token was last renewed, or that it no longer works. Slack doesn't document whether an unused refresh token expires, so an old one may turn out dead at the next shutoff: hydra then says so and asks for a new one.
 

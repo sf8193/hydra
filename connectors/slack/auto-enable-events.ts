@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { nowMs } from '../../shared/clock.js'
 import { redactSlackSecrets } from '../../shared/slack-secrets.js'
-import { callSlack, configTokenPath, SlackConfigToken, type Fetch, type TokenHealth } from './config-token.js'
+import { callSlack, configTokenPath, RATE_LIMITED, SlackConfigToken, type Fetch, type TokenHealth } from './config-token.js'
 
 export type { TokenHealth }
 
@@ -18,7 +18,7 @@ export const SETTLE_MS = 2 * 60_000
 export const IN_FLIGHT_MS = 60_000
 
 /**
- * What is remembered of one app, across restarts. `tries`: when each switch-on was sent. `lastTry`: `sent`, it waits for a live event to prove it;
+ * What is remembered of one app, across restarts. `tries`: when each switch-on was sent, but for one Slack turned away unread. `lastTry`: `sent`, it waits for a live event to prove it;
  * `failed`, with why, so the operator is needed; null, nothing has been tried since events last came live.
  */
 type AppRecord = { tries: number[]; lastTry: 'sent' | { failed: string } | null }
@@ -29,7 +29,8 @@ export type SwitchOn =
   | { did: 'not-set-up' }
   | { did: 'extra-connection' }
   | { did: 'token-refused' }
-  | { did: 'failed'; why: string }
+  /** `turnOn`: the setting to turn on first, without which switching events on does nothing. */
+  | { did: 'failed'; why: string; turnOn?: 'events' | 'socket-mode' }
 
 export type Shutoff = {
   /** Slack's id for the app, from the `hello` of its connection. */
@@ -47,10 +48,11 @@ export type Shutoff = {
 type Manifest = { settings?: { event_subscriptions?: { bot_events?: string[]; user_events?: string[] }; socket_mode_enabled?: boolean } }
 
 /** Why these settings are not to be sent back: sending them would not turn events on. */
-export function manifestRefusal(m: Manifest): string | null {
+function manifestRefusal(m: Manifest | undefined): Extract<SwitchOn, { did: 'failed' }> | null {
+  if (!m) return { did: 'failed', why: 'Slack returned no settings for the app' }
   const events = m.settings?.event_subscriptions
-  if (!events?.bot_events?.length && !events?.user_events?.length) return 'the app\'s settings list no events to subscribe to'
-  return m.settings?.socket_mode_enabled === true ? null : 'Socket Mode is off in the app\'s settings'
+  if (!events?.bot_events?.length && !events?.user_events?.length) return { did: 'failed', why: 'the app\'s settings list no events to subscribe to', turnOn: 'events' }
+  return m.settings?.socket_mode_enabled === true ? null : { did: 'failed', why: 'Socket Mode is off in the app\'s settings', turnOn: 'socket-mode' }
 }
 
 export type AutoEnableDeps = {
@@ -67,6 +69,8 @@ export type AutoEnableDeps = {
 
 export class AutoEnable {
   private records: Record<string, AppRecord> | null = null
+  /** The latest ask. They run one after another: Slack may end one app's access token as another renews. */
+  private last: Promise<unknown> = Promise.resolve()
   constructor(private readonly d: AutoEnableDeps) {}
 
   private all(): Record<string, AppRecord> { return this.records ??= existsSync(this.d.file()) ? JSON.parse(readFileSync(this.d.file(), 'utf8')) as Record<string, AppRecord> : {} }
@@ -97,7 +101,14 @@ export class AutoEnable {
   }
 
   /** Live events look off for an app: turns them on where it may, and answers what the operator should be told. */
-  async shutoff(s: Shutoff): Promise<SwitchOn> {
+  shutoff(s: Shutoff): Promise<SwitchOn> {
+    const mine = this.last.then(() => this.answer(s))
+    this.last = mine
+    return mine
+  }
+
+  /** Never rejects. */
+  private async answer(s: Shutoff): Promise<SwitchOn> {
     try {
       const r = await this.decide(s)
       this.d.log(`daemon: slack connector: live events off for ${s.appId ?? 'an app with no id'}: ${r.did}${r.did === 'failed' ? ` (${r.why})` : ''}\n`)
@@ -115,7 +126,7 @@ export class AutoEnable {
     if (!health) return { did: 'not-set-up' }
     if (!s.appId) return { did: 'failed', why: 'Slack did not say which app this is' }
     const r = this.of(s.appId)
-    if (r.lastTry === 'sent') return s.missedAt < r.tries.at(-1)! + SETTLE_MS ? { did: 'waiting' } : this.tryFailed(s.appId, 'hydra sent Slack the switch-on, and nothing has arrived live since')
+    if (r.lastTry === 'sent') return s.missedAt < r.tries.at(-1)! + SETTLE_MS ? { did: 'waiting' } : this.tryFailed(s.appId, 'hydra tried to switch them on, and nothing has arrived live since')
     if (r.lastTry !== null) return { did: 'failed', why: r.lastTry.failed }
     if (s.connections !== null && s.connections > 1) return { did: 'extra-connection' }
     const tries = r.tries.filter(t => this.d.now() - t < DAY_MS)
@@ -132,16 +143,20 @@ export class AutoEnable {
     const notYet = (why: string): SwitchOn => s.lastChance ? { did: 'failed', why } : { did: 'waiting' }
     const token = await this.d.token.renew()
     if (!token.ok) return token.why === 'later' ? notYet(token.error) : { did: token.why === 'none' ? 'not-set-up' : 'token-refused' }
-    const got = await callSlack<{ manifest: Manifest }>(this.d.fetch, 'apps.manifest.export', { app_id: appId }, token.accessToken)
+    const got = await callSlack<{ manifest?: Manifest }>(this.d.fetch, 'apps.manifest.export', { app_id: appId }, token.accessToken)
     if (!got.ok) return got.sure ? { did: 'failed', why: got.error } : notYet(got.error)
     const refusal = manifestRefusal(got.body.manifest)
-    if (refusal) return { did: 'failed', why: refusal }
+    if (refusal) return refusal
     const manifest = JSON.stringify(got.body.manifest)
     this.d.write(this.d.manifestFile(appId), manifest + '\n')
     if (!s.stillOff()) return { did: 'waiting' }
     // Counted before it is sent: a crash in between uses up a try, and never makes one more.
     this.save(appId, { tries: [...tries, this.d.now()], lastTry: 'sent' })
     const sent = await callSlack(this.d.fetch, 'apps.manifest.update', { app_id: appId, manifest }, token.accessToken)
+    if (!sent.ok && sent.code === RATE_LIMITED) {
+      this.save(appId, { tries, lastTry: null })   // Slack did not carry it out: not a try
+      return notYet(sent.error)
+    }
     // With no clear answer it may have been carried out: a live event, or its absence, tells.
     if (sent.ok || !sent.sure || !this.waiting(appId)) return { did: 'waiting' }
     return this.tryFailed(appId, sent.error)
@@ -151,7 +166,7 @@ export class AutoEnable {
 /** The daemon's own: its files in `stateDir`, written by `write`, and Slack itself. */
 export function autoEnableIn(stateDir: string, write: (file: string, text: string, mode: number) => void, log: (line: string) => void, fetch: Fetch = globalThis.fetch): AutoEnable {
   return new AutoEnable({
-    token: new SlackConfigToken({ file: () => configTokenPath(stateDir), write, fetch, now: nowMs }),
+    token: new SlackConfigToken({ file: () => configTokenPath(stateDir), write, fetch, now: nowMs, log }),
     fetch, log, now: nowMs,
     file: () => join(stateDir, 'slack-auto-enable-events.json'),
     manifestFile: appId => join(stateDir, 'slack-manifests', `${appId}.json`),
