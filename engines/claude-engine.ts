@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import type { SessionInfo, SessionMetadata } from '../sessions/registry.js'
 import { CLAUDE_LOGIN, detectBlockingState as detectBlockingStateFn } from './claude-blocking.js'
-import type { BlockingState, LoginFallback, SessionChat, LogRecord } from './engine-adapter.js'
+import type { BlockingState, LoginFallback, SessionChat, LogRecord, RunningModelRecord } from './engine-adapter.js'
 import { notKnownDead, type SessionLiveness } from '../shared/host-protocol.js'
 import { hosts } from '../infra/host/pool.js'
 import type {
@@ -20,9 +20,10 @@ import { withoutIntents } from './engine-adapter.js'
 import type { BridgeTransport } from '../sessions/bridge-transport.js'
 import { parseContextFooter, safeSend, type ContextFooter } from '../infra/util.js'
 import { tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
+import { claude } from '../shared/engines/claude.js'
 import { claudeConfigDir, contextWindowOf, isKnownModel } from '../shared/constants.js'
 import { claudeSignIn, describeSignIn, fallbackToken, noteLoginLapsed, signInSteps as signInStepsFor } from '../infra/claude-signin.js'
-import { projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
+import { baseModel, lastContextTurn, projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
 import { answeredSince, claudeTurnOutcome, readLoginFailedTurn, readPendingWakeup, type LoginFailedTurn } from './claude-transcript.js'
 import { readClaudeStatus, withOneStatusRead } from './claude-status.js'
 import { readChat, readClosing } from './claude-chat.js'
@@ -640,6 +641,12 @@ export class ClaudeEngine implements EngineAdapter {
   }
 
   withOneRead<T>(fn: () => T): T { return withOneStatusRead(fn) }
+
+  runningModel(record: RunningModelRecord): string | undefined {
+    const path = record.live ? this.logPath({ tmuxName: record.tmuxName, claudeSessionId: record.claudeSessionId }) : transcriptPathFor(record.claudeSessionId)
+    const now = path ? lastContextTurn(path)?.model : undefined
+    return now?.startsWith(claude.idPrefix!) && (!record.model || baseModel(now) !== baseModel(record.model)) ? now : undefined
+  }
 
   turnEndedAt(info: Pick<SessionInfo, 'tmuxName'>): number | undefined {
     const status = readClaudeStatus(info.tmuxName)

@@ -188,16 +188,48 @@ test('the panel shows the running model alias or known-prefix raw id for live se
     expect(override).toHaveBeenCalledWith({ sessionId: 'wp', model: 'gemini-4-hydrogen-high' })
   } finally { override.mockRestore() }
 
+  const running = spyOn(resolveEngine('claude'), 'runningModel')
+  try {
+    running.mockReturnValue('claude-opus-5-6')
+    expect(live('claude', 'claude-sonnet-5-6[1m]')).toBe('opus')
+    running.mockReturnValue(undefined)
+    expect(live('claude', 'claude-sonnet-5-6[1m]')).toBe('sonnet')
+    expect(running).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: 'wp', live: true, tmuxName: 'wp', model: 'claude-sonnet-5-6[1m]' }))
+    running.mockClear()
+    running.mockReturnValue('claude-opus-5-6')
+    expect(ended('claude-sonnet-5-6[1m]', { engine: 'claude', claudeSessionId: 'conv-1' })).toBe('opus')
+    expect(running.mock.calls[0]![0]).toMatchObject({ sessionId: 'wp', live: false, claudeSessionId: 'conv-1', model: 'claude-sonnet-5-6[1m]' })
+    expect(running.mock.calls[0]![0]).not.toHaveProperty('tmuxName')
+    running.mockClear()
+    seed('alive', { engine: 'claude', host: 'elsewhere', sessionMetadata: { model: 'claude-sonnet-5-6[1m]' } })
+    expect((panelOf(THREAD) as PanelResponse).model).toBe('sonnet')
+    expect(running).not.toHaveBeenCalled()
+  } finally { running.mockRestore() }
+
   const alive = spyOn(claudeEngine, 'liveness').mockReturnValue('alive'), tmux = withFakeTmux()
   tmux.activity('-t', 7)
   try {
     expect((panelOf(DEFAULT_SESSION_CHANNEL) as PanelResponse).model).toBeUndefined()
     writeMainRecord(STATE_DIR, { model: 'claude-opus-5-5[1m]' })
     expect((panelOf(DEFAULT_SESSION_CHANNEL) as PanelResponse).model).toBe('opus-5-5')
+    const mainRunning = spyOn(claudeEngine, 'runningModel').mockReturnValue('claude-sonnet-5-6')
+    try {
+      expect((panelOf(DEFAULT_SESSION_CHANNEL) as PanelResponse).model).toBe('sonnet')
+      expect(mainRunning).toHaveBeenCalledWith({ sessionId: 'main', live: true, tmuxName: mainTmux(), model: 'claude-opus-5-5[1m]' })
+    } finally { mainRunning.mockRestore() }
   } finally { alive.mockRestore(); tmux.restore() }
 
   expect([ended('gemini-helium-high'), ended('codex-default'), ended()]).toEqual(['helium', undefined, undefined])
   ended('gemini-helium-high')
   threadRegistry.get(THREAD)!.sessionHistory.push({ sessionId: 'ph', tmuxName: 'ph', originType: 'resurrect', startedAt: 2, engine: 'claude', model: 'codex-default', messageCount: 0 })
   expect((panelOf(THREAD) as PanelResponse).model).toBe('helium')
+})
+
+test('the panel reads the status folder once, however many lookups it makes', () => {
+  seed('alive', { engine: 'claude' })
+  const wrap = spyOn(claudeEngine, 'withOneRead')
+  try {
+    panelOf(THREAD)
+    expect(wrap).toHaveBeenCalledTimes(1)
+  } finally { wrap.mockRestore() }
 })

@@ -282,6 +282,9 @@ export type SessionChat = { messages: ChatMessage[]; edits: { id: string; text: 
 /** What a session said, at `at` (ms), it was on, in the progress a reply or set_progress carried and hydra took. */
 export type SaidProgress = { at: number; doing: string }
 
+/** `live`: a session runs under `tmuxName`. An ended one has none, since its tmux name may be reused. */
+export type RunningModelRecord = Omit<Partial<LogRecord>, 'tmuxName'> & { sessionId: string; model?: string } & ({ live: true; tmuxName: string } | { live: false; tmuxName?: never })
+
 export interface EngineAdapter {
   readonly provider: ProviderId
   // How the session's tools and traffic reach it: 'bridge' = the daemon bridge
@@ -355,6 +358,8 @@ export interface EngineAdapter {
   limits?(): Limit[]
   /** Another model than `model` (the one hydra launched the session with), read from persisted engine state if present (running or ended). */
   otherModel?(record: { sessionId: string; model?: string }): ChatResponse['otherModel']
+  /** The id of the model its latest turn runs on when a mid-session /model switch changed it from `model`, the launch one; undefined: show the launch model. */
+  runningModel?(record: RunningModelRecord): string | undefined
   /** The id of the conversation a running session is in now, which a /clear changes. */
   conversationNow?(info: Pick<SessionInfo, 'tmuxName'>): string | undefined
   /** Runs `fn` with one read of what this engine looks up for every session (Claude: its status folder), dropped when `fn` returns.

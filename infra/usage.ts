@@ -125,7 +125,7 @@ function readLastContextTurn(path: string): ContextTurn | null {
 }
 
 // Window suffix and a trailing date stripped: `claude-x-5-20260101` and `claude-x-5[1m]` are the model `claude-x-5`.
-const baseModel = (id: string): string => id.replace(/\[1m\]$/, '').replace(/-\d{8}$/, '')
+export const baseModel = (id: string): string => id.replace(/\[1m\]$/, '').replace(/-\d{8}$/, '')
 
 export type TranscriptContext = {
   usedTokens: number

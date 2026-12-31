@@ -10,7 +10,8 @@ import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
 import { recoveryEntry, recoveryModel } from '../infra/recovery-selection.js'
 import { emojiOf } from '../sessions/anchor-state.js'
-import { claudeEngine, resolveEngine } from '../sessions/engine-instances.js'
+import { claudeEngine, resolveEngine, withOneReadPerEngine } from '../sessions/engine-instances.js'
+import type { EngineAdapter, RunningModelRecord } from '../engines/engine-adapter.js'
 import { mainAlive, mainCreatedAt, mainLaunchModel, mainSubject, mainTmux } from '../sessions/main.js'
 import { occupied, paneProbe } from '../sessions/occupancy.js'
 import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
@@ -65,7 +66,7 @@ function ownerOf(thread: string): Running | undefined {
       id: created === undefined ? undefined : `main-${created}`,
       host: hosts.local,
       pane: { tmuxName: mainTmux(), exact: true },
-      facts: () => ({ talks: talksOf(undefined), watcher: 'main', startedAt: created, memory: claudeEngine.usage(mainSubject())?.percent, model: mainLaunchModel() }),
+      facts: () => ({ talks: talksOf(undefined), watcher: 'main', startedAt: created, memory: claudeEngine.usage(mainSubject())?.percent, model: runningModelOf(claudeEngine, { sessionId: 'main', live: true, tmuxName: mainTmux(), model: mainLaunchModel() }) }),
     }
   }
   const s = liveOccupant(thread)
@@ -85,7 +86,7 @@ function runningOf(s: SessionInfo, thread: string): Running {
       startedAt: threadRegistry.get(thread)?.sessionHistory[0]?.startedAt ?? s.createdAt,
       // usage() reads this machine's tmux, synchronously: not asked of a session on another one.
       memory: hosts.of(s) === hosts.local ? engine.usage(s)?.percent : undefined,
-      model: runningModelOf(s.engine, s.sessionId, s.sessionMetadata?.model),
+      model: hosts.of(s) === hosts.local ? runningModelOf(engine, { ...s, live: true, model: s.sessionMetadata?.model }) : s.sessionMetadata?.model,
       artifacts: s.artifacts,
       contextLinks: s.contextLinks,
       progress: standingProgress(s),
@@ -94,7 +95,7 @@ function runningOf(s: SessionInfo, thread: string): Running {
 }
 
 export function panelOf(thread: string): PanelResponse | { unread: string } | undefined {
-  const facts = running(thread)?.facts() ?? keptFacts(thread)
+  const facts = withOneReadPerEngine(() => running(thread)?.facts() ?? keptFacts(thread))
   if (!facts) return undefined
   const { talks, watcher, startedAt, memory, progress } = facts
   // With the ended sessions' of the thread, so a resumed chat does not lose them.
@@ -135,11 +136,12 @@ function keptFacts(thread: string): ReturnType<Running['facts']> | undefined {
   const meta = threadRegistry.get(thread)
   if (!meta || (!meta.links && !meta.plan)) return undefined
   const last = recoveryEntry(meta.sessionHistory)
-  return { talks: [], watcher: '', startedAt: meta.sessionHistory[0]?.startedAt ?? meta.createdAt, model: last && runningModelOf(last.engine, last.sessionId, last.model) }
+  const { tmuxName: _reusable, ...ended } = last ?? {}
+  return { talks: [], watcher: '', startedAt: meta.sessionHistory[0]?.startedAt ?? meta.createdAt, model: last && runningModelOf(resolveEngine(last.engine), { ...ended, sessionId: last.sessionId, live: false }) }
 }
 
-const runningModelOf = (engine: SessionInfo['engine'], sessionId: string, model: string | undefined): string | undefined =>
-  resolveEngine(engine).otherModel?.({ sessionId, model })?.running ?? model
+const runningModelOf = (adapter: EngineAdapter, record: RunningModelRecord): string | undefined =>
+  adapter.runningModel?.(record) ?? adapter.otherModel?.({ sessionId: record.sessionId, model: record.model })?.running ?? record.model
 
 const modelLabel = (raw: string | undefined): string | undefined => {
   const id = recoveryModel(raw?.trim())
