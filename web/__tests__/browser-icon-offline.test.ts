@@ -19,7 +19,7 @@ describe.if(!!chrome)('the icon beside the name, with hydra down', () => {
     const up = () => {
       const server = Bun.serve({ port, hostname: '127.0.0.1', idleTimeout: 0, fetch: async req => {
         const { pathname, search } = new URL(req.url)
-        if (pathname === '/') return new Response(withLook(html, { name: 'hydra', iconVersion: upload ?? '' }), { headers: { 'content-type': 'text/html; charset=utf-8' } })
+        if (pathname === '/') return new Response(withLook(html, { name: 'hydra', iconVersion: upload ?? '', builtIn: upload ? null : 'minimal' }), { headers: { 'content-type': 'text/html; charset=utf-8' } })
         if (pathname === '/icon-192.png') return new Response(upload ? new Uint8Array(UPLOADS[upload]) : Bun.file(iconFile(pathname)!), { headers: { 'content-type': 'image/png' } })
         return fetch(`${fake.url}${pathname}${search}`, { method: req.method, headers: { 'content-type': req.headers.get('content-type') ?? '' }, body: req.body })
       } })

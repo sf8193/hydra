@@ -75,9 +75,9 @@ const SETTINGS_CHECK = `((isPhone, expectIcon) => {
   const midY = el => { const r = el.getBoundingClientRect(); return r.top + r.height / 2 }
   if (iconRow) {
     const img = iconRow.querySelector('img.app-icon')
-    const pick = [...iconRow.querySelectorAll('button.btn')].find(b => b.textContent === 'Choose icon')
+    const pick = [...iconRow.querySelectorAll('button.btn')].find(b => b.textContent === 'Upload image')
     if (expectIcon && !img) issues.push('missing .settings .app-icon')
-    if (!pick) issues.push('missing Choose icon in .settings .icon-row')
+    if (!pick) issues.push('missing Upload image in .settings .icon-row')
     if (img) {
       if (!(img.complete && img.naturalWidth > 0)) issues.push('icon image did not load')
       if (getComputedStyle(img).borderRadius === '0px') issues.push('icon border-radius is 0px')
