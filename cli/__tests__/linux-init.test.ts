@@ -179,8 +179,8 @@ for (const os of ['darwin', 'linux']) test(`the hydra command runs the pinned bu
   expect(hydra()).toBe(`shim ${repo}/cli/hydra.ts a b\n`)
 })
 
-test('a Homebrew bun is run by its link on PATH, not by the versioned path an upgrade removes', () => {
-  expect(hydraCommand('/opt/homebrew/Cellar/bun/9.9.9/bin/bun', '/repo/cli/hydra.ts')).toBe(`#!/bin/sh\nexec bun '/repo/cli/hydra.ts' "$@"\n`)
+test('a Homebrew bun is run by its link, not by the versioned path an upgrade removes', () => {
+  expect(hydraCommand('/opt/homebrew/Cellar/bun/9.9.9/bin/bun', '/repo/cli/hydra.ts')).toBe(`#!/bin/sh\nPATH='/opt/homebrew/bin':"$PATH"\nexport PATH\nexec bun '/repo/cli/hydra.ts' "$@"\n`)
 })
 
 /** One watchdog tick over a tmux that only remembers its sessions. */

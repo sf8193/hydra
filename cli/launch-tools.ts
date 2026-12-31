@@ -31,12 +31,13 @@ export function launchConfig(platform: string, stateDirOpt?: string): HydraConfi
 }
 
 /**
- * The script behind the `hydra` command. The pinned bun leads PATH, for hydra and everything it starts: an asdf shim picks bun by the
+ * The script behind the `hydra` command. The pinned bun leads PATH, for hydra and what it starts: an asdf shim picks bun by the
  * caller's folder, and fails where its .tool-versions names none. Only an install writes this script; once that bun is uninstalled, the
- * next one on PATH runs. A Homebrew Cellar path is left out: an install would write it into a plist, and `brew upgrade` removes it.
+ * next one on PATH runs. For Homebrew's bun it is the folder of its link: `brew upgrade` removes the versioned Cellar path.
  */
 export function hydraCommand(bun: string, cliEntry: string): string {
-  const lead = bun.includes('/') && !bun.includes('/Cellar/') ? `PATH=${shq(dirname(bun))}:"$PATH"\nexport PATH\n` : ''
+  const dir = dirname(bun).replace(/\/Cellar\/.*/, '/bin')
+  const lead = bun.includes('/') ? `PATH=${shq(dir)}:"$PATH"\nexport PATH\n` : ''
   return `#!/bin/sh\n${lead}exec bun ${shq(cliEntry)} "$@"\n`
 }
 
