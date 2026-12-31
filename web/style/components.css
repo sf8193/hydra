@@ -157,7 +157,7 @@ a{color:var(--link)}a:hover{color:var(--text)}
 .side :focus-visible{outline-color:var(--frame-text)}
 /* The office is a picture with its own colours; it only dims at night. */
 :root[data-theme=dark] .stage .layer{filter:brightness(.78)}@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .stage .layer{filter:brightness(.78)}}
-@media(prefers-reduced-motion:no-preference){.app .btn,.app .row,.line,.app .ico{transition:background-color .15s ease-out,border-color .15s ease-out}}
+@media(prefers-reduced-motion:no-preference){.app .btn,.app .row,.line,.app .ico,.app button.pvcard{transition:background-color .15s ease-out,border-color .15s ease-out}}
 /* Black glass. Every size here comes from --glass-blur and every strength from --glass, so a theme without them is solid and flat.
    The middle is dense and the rim is clear, as in thick glass, so it stays black on a white page.
    What shows through is the session's own state: its colour, as a soft light that drifts as the chat scrolls. */

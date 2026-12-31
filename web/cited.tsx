@@ -50,8 +50,6 @@ export function CitedFile({ thread, message, n, close }: { thread: string; messa
   const line = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     let left = false
-    setGot(undefined)
-    setMode(undefined)
     hydra.call<CitedFileResponse>(chatPath(thread, `/cited/${encodeURIComponent(message)}/${n}`))
       .then(r => { if (!left) setGot(r) }, e => { if (!left) setGot({ refused: e instanceof Error ? e.message : 'it could not be loaded' }) })
     return () => { left = true }
@@ -59,7 +57,7 @@ export function CitedFile({ thread, message, n, close }: { thread: string; messa
   const file = got && 'text' in got ? got : undefined
   const kind = file ? previewKind(file.name) : undefined
   const renderable = !!file && ((kind === 'words' && file.text.length <= MAX_WORDS) || kind === 'drawing')
-  const view: 'source' | 'rendered' = !renderable ? 'source' : mode ?? (file!.line !== undefined ? 'source' : 'rendered')
+  const view: 'source' | 'rendered' = !renderable ? 'source' : mode ?? (file?.line !== undefined ? 'source' : 'rendered')
   useLayoutEffect(() => { if (view === 'source') line.current?.scrollIntoView({ block: 'center' }) }, [got, view])
   const lines = useMemo(() => file && view === 'source' ? linesOf(file.text.replace(/\n$/, ''), file.name) : undefined, [file, view])
   return <section class="pv" aria-label="Preview">
@@ -75,12 +73,12 @@ export function CitedFile({ thread, message, n, close }: { thread: string; messa
     {!got ? <p class="pvs mute" role="status">Loading…</p>
       : 'refused' in got ? <p class="pvs mute" role="status">Not shown: {got.refused}.</p>
       : <>
-        <p class="pvs mute sm">As it is now.{view === 'source' && got.line !== undefined && got.line > lines!.length && ` It has ${lines!.length} lines, not ${got.line}.`}</p>
-        {view === 'rendered'
-          ? kind === 'drawing'
+        <p class="pvs mute sm">As it is now.{lines && got.line !== undefined && got.line > lines.length && ` It has ${lines.length} lines, not ${got.line}.`}</p>
+        {lines
+          ? <div class="pvc"><pre>{lines.map((l, i) => <span key={i} ref={i + 1 === got.line ? line : undefined} class={i + 1 === got.line ? 'ln at' : 'ln'}><i aria-hidden="true">{i + 1}</i>{l}{'\n'}</span>)}</pre></div>
+          : kind === 'drawing'
             ? <SvgPreview text={got.text} name={got.name} />
-            : <div class="pvw"><Text text={got.text} /></div>
-          : <div class="pvc"><pre>{lines!.map((l, i) => <span key={i} ref={i + 1 === got.line ? line : undefined} class={i + 1 === got.line ? 'ln at' : 'ln'}><i aria-hidden="true">{i + 1}</i>{l}{'\n'}</span>)}</pre></div>}
+            : <div class="pvw"><Text text={got.text} /></div>}
       </>}
   </section>
 }
