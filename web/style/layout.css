@@ -7,9 +7,9 @@
 /* The frame: sidebar, page */
 .app{display:flex;height:100vh;overflow:hidden}
 .side{flex:0 0 248px;display:flex;flex-direction:column;padding:16px 10px;overflow-y:auto}
-.brand{padding:0 0 8px 10px;display:flex;align-items:center;justify-content:space-between}
+.brand{padding:0 0 8px 10px;display:flex;align-items:center;gap:8px}.brand span{flex:1;min-width:0;overflow-wrap:anywhere}.brand img{flex:none}
 .side.slim{flex-basis:60px;padding-inline:8px}
-.slim .brand{padding-left:2px}
+.slim .brand{padding-left:0;flex-direction:column}
 .app .row{padding-left:calc(var(--_depth,0)*18px + 10px)}
 .main{flex:1;display:flex;flex-direction:column}
 /* The views, above the sessions. On a desk the number is a button of its own; on a phone's panel it stays in Home's row. */

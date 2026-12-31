@@ -2,6 +2,8 @@
 // goes to hydra as before. Normal opens show the kept page at once and refresh it behind the screen; reloads and checks ask the network first.
 
 const CACHE = 'hydra-page'
+/** Where the icon is that the page draws, whatever its version. */
+const ICON = '/icon-192.png'
 /** How long a weak signal is waited on before the kept page is shown instead. */
 const SLOW_MS = 4000
 /** Monotonic watermark so an older response cannot overwrite a newer write or repopulate after a 403 delete. */
@@ -11,9 +13,32 @@ const fetchMode = req => req.mode !== 'navigate' ? 'sync'
   : req.isReloadNavigation || req.cache === 'reload' || req.cache === 'no-cache' || req.cache === 'no-store' ? 'reload' : 'swr'
 const canWrite = id => id > latest
 
+/** Keeps the icon a kept page names, in place of the last one. Where it does not come, the last one stays. */
+async function keepIcon(cache, html, current = () => true) {
+  const named = /<meta name="hydra-icon" content="([^"]+)">/.exec(html)?.[1]
+  if (!named || await cache.match(named)) return
+  const res = await fetch(named)
+  if (!res.ok || !current()) return
+  const last = (await cache.keys()).filter(req => { const { pathname, search } = new URL(req.url); return pathname === ICON && pathname + search !== named })
+  // Again, as a newer page may have kept its icon meanwhile.
+  if (!current()) return
+  await cache.put(named, res)
+  await Promise.all(last.map(req => cache.delete(req)))
+}
+/** The kept icon of this version, else hydra's, else the last one kept. */
+async function icon(req) {
+  const kept = await caches.match(req).catch(() => undefined)
+  if (kept) return kept
+  const last = () => caches.match(req, { ignoreSearch: true }).catch(() => undefined)
+  try { const res = await fetch(req); return res.ok ? res : await last() ?? res } catch { return await last() ?? Response.error() }
+}
+
 self.addEventListener('install', e => {
   self.skipWaiting()
-  e.waitUntil(caches.open(CACHE).then(c => c.add('/')))
+  e.waitUntil(caches.open(CACHE).then(async c => {
+    await c.add('/')
+    await keepIcon(c, await (await c.match('/')).text()).catch(() => {})
+  }))
 })
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()))
 
@@ -32,6 +57,7 @@ self.addEventListener('notificationclick', e => {
 })
 self.addEventListener('fetch', e => {
   const { pathname } = new URL(e.request.url)
+  if (e.request.method === 'GET' && pathname === ICON) { e.respondWith(icon(e.request)); return }
   if (e.request.method !== 'GET' || pathname !== '/') return
   const id = ++seq, mode = fetchMode(e.request)
   const came = fetch(e.request)
@@ -54,7 +80,9 @@ self.addEventListener('fetch', e => {
     const headers = new Headers(copy.headers)
     headers.delete('content-encoding')
     headers.delete('content-length')
-    return c.put(pathname, new Response(bytes, { status: copy.status, statusText: copy.statusText, headers }))
+    await c.put(pathname, new Response(bytes, { status: copy.status, statusText: copy.statusText, headers }))
+    // Not waited for by the page: a reload must not wait on a picture.
+    e.waitUntil(keepIcon(c, new TextDecoder().decode(bytes), () => latest === id).catch(() => {}))
   }).catch(() => {})
   e.waitUntil(stored)
   const kept = () => caches.match(pathname).catch(() => undefined)

@@ -694,6 +694,21 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await open()
   }, 20_000)
 
+  // Guards: an icon changed in another tab shown as the old one beside buttons that go by the new one.
+  test('the settings screen draws the icon in use now, not the one the page loaded with', async () => {
+    const beside = await js(`document.querySelector('.brand img').src`)
+    await js(`location.hash = '#/home'; const real = window.fetch; window.fetch = async (path, o) => {
+      const res = await real(path, o)
+      if (!String(path).endsWith('/api/settings')) return res
+      const said = await res.json()
+      return Response.json({ ...said, look: { ...said.look, iconVersion: 'another' } })
+    }; location.hash = '#/settings'`)
+    await until(`document.querySelector('.settings .app-icon')?.src.endsWith('/icon-192.png?v=another')`)
+    expect(await js(`document.querySelector('.brand img').src`)).toBe(beside)
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await open()
+  }, 20_000)
+
   // Guards: the settings of a hydra that predates the name and icon, which another hydra's page shows, throwing instead of drawing the rest.
   test('draws the rest of the settings when the hydra sends no name and icon', async () => {
     h.fake.unlooked()

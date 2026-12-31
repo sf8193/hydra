@@ -1,4 +1,4 @@
-// The browser tab's icon: the mark the page's link names (the built-in favicon.png, or the icon set on the settings screen), with a dot while a session needs the operator.
+// The browser tab's icon: the mark the page's link names (the built-in one, or the icon set on the settings screen), with a dot while a session needs the operator.
 
 const SIZE = 64
 
@@ -9,7 +9,7 @@ export function tabIcon(dot: boolean): void {
   // The page's own HTML names it (build.ts).
   const link = document.querySelector<HTMLLinkElement>('link[rel=icon]')!
   link.dataset.dot = String(dot)
-  // As the page named it: the settings screen's icon carries a version.
+  // As the page named it, version and all.
   const plain = link.dataset.plain ??= link.getAttribute('href')!
   if (!dot) { link.href = plain; return }
   const icon = new Image()

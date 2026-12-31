@@ -52,7 +52,7 @@ import { alertsFile, startAlerts } from './web-alerts.js'
 import { oncePerKey, UNHEARD, webSends } from './web-sends.js'
 import { openPages } from './web-streams.js'
 import { daemonPastOrphanGrace } from '../sessions/occupancy.js'
-import { FAVICON, framePolicy, ICON, manifestOf, WORKER, withHydras, withLook } from '../web/build.js'
+import { framePolicy, iconFile, manifestOf, WORKER, withHydras, withLook } from '../web/build.js'
 import { panelOf, screenOf } from './web-panel.js'
 import { interruptTurn, workingIn } from './web-interrupt.js'
 import { keysRequest, typeKeys } from './session-keys.js'
@@ -281,9 +281,8 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
     // The door let this host in, so it is one of hydra's own names.
     if (route === 'GET /') return new Response(html(), { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': framePolicy(`${device === undefined ? 'http' : 'https'}://${req.headers.get('host')}`, device === undefined ? {} : remote?.hydras) } })
     if (route === 'GET /manifest.webmanifest') { const look = deps.look(), icon = look.icon(); return new Response(manifestOf({ ...look, iconSize: icon && pngWidth(icon) }), { headers: { 'content-type': 'application/manifest+json' } }) }
-    if (route === 'GET /icon.png') return iconOf(deps.look().icon(), ICON)
-    // The second is asked for by browsers on their own.
-    if (route === 'GET /favicon.png' || route === 'GET /favicon.ico') return iconOf(deps.look().icon(), FAVICON)
+    const builtIn = req.method === 'GET' && url ? iconFile(url.pathname) : undefined
+    if (builtIn) return iconOf(deps.look().icon(), builtIn)
     if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' } })
     if (route === 'GET /api/board') return Response.json({ ...await deps.board(), page: markOf(html()) })
     if (route === 'GET /api/events') { const stream = pages.open(who); follow(); return stream }

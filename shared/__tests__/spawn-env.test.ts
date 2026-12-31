@@ -436,8 +436,9 @@ test('no real credential from a state-dir .env appears anywhere in the repo', ()
   expect(tracked, 'the secret scan must be looking at THIS repo').toContain('shared/__tests__/spawn-env.test.ts')
   const offenders: string[] = []
   for (const f of tracked) {
-    let body: string
-    try { body = readFileSync(join(ROOT, f), 'utf8') } catch { continue }
+    // As bytes: decoding the brand's images as text took longer than the test may.
+    let body: Buffer
+    try { body = readFileSync(join(ROOT, f)) } catch { continue }
     for (const { name, value } of secrets) {
       if (body.includes(value)) offenders.push(`${f} contains the live value of ${name}`)
     }
