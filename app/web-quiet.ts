@@ -22,7 +22,7 @@ export function quietRequest(body: unknown, now = nowMs()): QuietRequest | undef
   }
   if (kind === 'unmute') return { kind, thread }
   if (kind === 'done') return { kind, thread }
-  if (kind === 'mute' && (until === null || (typeof until === 'number' && isQuietTime(until, now)))) return { kind, thread, until: until === null ? null : until }
+  if (kind === 'mute' && (until === null || (typeof until === 'number' && isQuietTime(until, now)))) return { kind, thread, until }
   if (kind === 'later' && time !== undefined && Array.isArray(asks) && asks.every(a => typeof a === 'string')) return { kind, thread, asks, until: time }
   return undefined
 }

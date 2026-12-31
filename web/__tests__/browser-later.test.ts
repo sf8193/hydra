@@ -13,8 +13,14 @@ describeBrowser('Later custom time picker in a browser', (h) => {
     const el = document.querySelector('.later-at')
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, val)
     el.dispatchEvent(new Event('input', { bubbles: true }))
-    return { val, ms: Date.parse(val), weekday: d.toLocaleString([], { weekday: 'short' }) }
-  })()`) as Promise<{ val: string; ms: number; weekday: string }>
+    return { ms: Date.parse(val), weekday: d.toLocaleString([], { weekday: 'short' }) }
+  })()`) as Promise<{ ms: number; weekday: string }>
+  const openPicker = async (scope: string) => {
+    await click(`${scope} .btn`, 'Later')
+    await until(`document.querySelector(${JSON.stringify(scope)}).textContent.includes('Pick time…')`)
+    await click(`${scope} .btn`, 'Pick time…')
+    await until(`document.activeElement === document.querySelector(${JSON.stringify(`${scope} .later-at`)})`)
+  }
   const spyQuiet = () => js(`(() => {
     window.quiets = []
     const real = fetch
@@ -47,10 +53,7 @@ describeBrowser('Later custom time picker in a browser', (h) => {
     await spyQuiet()
 
     // Cancel from picking closes without posting.
-    await click('.remind .btn', 'Later')
-    await until(`!!document.querySelector('.remind .btn') && document.querySelector('.remind').textContent.includes('Pick time…')`)
-    await click('.remind .btn', 'Pick time…')
-    await until(`document.activeElement === document.querySelector('.later-at')`)
+    await openPicker('.remind')
     await click('.remind .btn', 'Cancel')
     await until(`!document.querySelector('.later-at')`)
     expect(await js(`quiets`)).toEqual([])
@@ -60,19 +63,13 @@ describeBrowser('Later custom time picker in a browser', (h) => {
     await until(`document.activeElement?.textContent === 'In 2 hours'`)
     await press('Escape', 27)
     await until(`!document.querySelector('.remind').textContent.includes('Pick time…')`)
-    await click('.remind .btn', 'Later')
-    await until(`document.querySelector('.remind').textContent.includes('Pick time…')`)
-    await click('.remind .btn', 'Pick time…')
-    await until(`document.activeElement === document.querySelector('.later-at')`)
+    await openPicker('.remind')
     await press('Escape', 27)
     await until(`!document.querySelector('.later-at')`)
     expect(await js(`quiets`)).toEqual([])
 
     // Past time and >7d ahead disable Set and ignore Enter.
-    await click('.remind .btn', 'Later')
-    await until(`document.querySelector('.remind').textContent.includes('Pick time…')`)
-    await click('.remind .btn', 'Pick time…')
-    await until(`!!document.querySelector('.later-at')`)
+    await openPicker('.remind')
     await setPickerAt(-60 * 60_000)
     await until(`document.querySelector('.later .btn.pri').disabled`)
     await press('Enter', 13)
@@ -106,6 +103,17 @@ describeBrowser('Later custom time picker in a browser', (h) => {
     await js(`fetch('/api/quiet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'later', thread: 'web-pixel', asks: ['External snooze check'], until: ${ext} }) })`)
     await until(`document.querySelector('.remind li')?.dataset.s === 'later'`)
     expect(await js(`document.activeElement === document.querySelector('.send textarea')`)).toBe(true)
+
+    // Direct Set button click submits a valid custom time.
+    await make('answered?id=pixel')
+    await make('ask?id=pixel&text=Direct+set+click')
+    await until(`document.querySelector('.remind')?.textContent.includes('Direct set click')`)
+    await openPicker('.remind')
+    const target2 = await setPickerAt(3 * 3600_000)
+    await until(`!document.querySelector('.later .btn.pri').disabled`)
+    await click('.remind .btn', 'Set')
+    await until(`document.querySelector('.remind li')?.dataset.s === 'later'`)
+    expect(await js(`quiets.at(-1)`)).toEqual({ kind: 'later', thread: 'web-pixel', asks: ['Direct set click'], until: target2.ms })
     await make('answered?id=pixel')
   }, 20_000)
 
@@ -119,14 +127,12 @@ describeBrowser('Later custom time picker in a browser', (h) => {
       await make('ask?id=pixel&text=Phone+remind+with+a+longer+title+to+wrap')
       await fresh('#/s/web-pixel')
       await until(`document.querySelectorAll('.remind li').length === 2`)
-      await click('.remind li:nth-child(2) .btn', 'Later')
-      await until(`document.querySelector('.remind li:nth-child(2)').textContent.includes('Pick time…')`)
-      await click('.remind li:nth-child(2) .btn', 'Pick time…')
-      await until(`!!document.querySelector('.remind li:nth-child(2) .later-at')`)
+      await openPicker('.remind li:nth-child(2)')
       expect(await phoneFits('.remind li:nth-child(2)')).toEqual({
         overflow: false, inpTall: true, inpInside: true, btnsTall: true, btnsInside: true, btnLabels: ['Set', 'Cancel'],
       })
-      expect(await js(`(() => { document.documentElement.dataset.keyboard = ''; const ok = document.querySelector('.remind li:nth-child(1)').offsetHeight === 0 && document.querySelector('.remind li:nth-child(2) .later-at').offsetHeight >= 44 && [...document.querySelectorAll('.remind li:nth-child(2) .later .btn')].every(b => b.offsetHeight >= 44); delete document.documentElement.dataset.keyboard; return ok })()`)).toBe(true)
+      expect(await js(`(() => { document.documentElement.dataset.keyboard = ''; const r = { row1Hidden: document.querySelector('.remind li:nth-child(1)').offsetHeight === 0, inpTall: document.querySelector('.remind li:nth-child(2) .later-at').offsetHeight >= 44, btnsTall: [...document.querySelectorAll('.remind li:nth-child(2) .later .btn')].every(b => b.offsetHeight >= 44) }; delete document.documentElement.dataset.keyboard; return r })()`))
+        .toEqual({ row1Hidden: true, inpTall: true, btnsTall: true })
 
       // 2. .pin (decision card: all 3 choices on one row at 390px, and [data-keyboard] keeps active picker visible and focused on tap)
       await make('answered?id=pixel')
@@ -141,7 +147,10 @@ describeBrowser('Later custom time picker in a browser', (h) => {
       expect(await phoneFits('.pin')).toEqual({
         overflow: false, inpTall: true, inpInside: true, btnsTall: true, btnsInside: true, btnLabels: ['Set', 'Cancel'],
       })
-      expect(await js(`(() => { document.documentElement.dataset.keyboard = ''; const p = document.querySelector('.pin'); const inp = p.querySelector('.later-at'); inp.click(); const ok = !p.classList.contains('full') && document.activeElement === inp && inp.offsetHeight >= 44 && [...p.querySelectorAll('.later .btn')].every(b => b.offsetHeight >= 44); delete document.documentElement.dataset.keyboard; return ok })()`)).toBe(true)
+      await js(`document.documentElement.dataset.keyboard = ''; document.querySelector('.pin .later-at').click()`)
+      await frames(2)
+      expect(await js(`(() => { const p = document.querySelector('.pin'); const inp = p.querySelector('.later-at'); const r = { folded: !p.classList.contains('full'), focused: document.activeElement === inp, inpTall: inp.offsetHeight >= 44, btnsTall: [...p.querySelectorAll('.later .btn')].every(b => b.offsetHeight >= 44) }; delete document.documentElement.dataset.keyboard; return r })()`))
+        .toEqual({ folded: true, focused: true, inpTall: true, btnsTall: true })
 
       // 3. Home expanded peek row (.pk .picks) and stale state reset on question change
       await make('answered?id=pixel')
@@ -151,10 +160,7 @@ describeBrowser('Later custom time picker in a browser', (h) => {
       await until(`!!document.querySelector('${row}')`)
       await click(row)
       await until(`!!document.querySelector('.pk .later .btn')`)
-      await click('.pk .later .btn', 'Later')
-      await until(`document.querySelector('.pk').textContent.includes('Pick time…')`)
-      await click('.pk .later .btn', 'Pick time…')
-      await until(`!!document.querySelector('.pk .later-at')`)
+      await openPicker('.pk')
       expect(await phoneFits('.pk')).toEqual({
         overflow: false, inpTall: true, inpInside: true, btnsTall: true, btnsInside: true, btnLabels: ['Set', 'Cancel'],
       })
@@ -171,13 +177,12 @@ describeBrowser('Later custom time picker in a browser', (h) => {
       await until(`document.querySelector('.turn .rest').textContent.includes('Pick time…')`)
       expect(await js(`getComputedStyle(document.querySelector('.turn .tochat')).display`)).toBe('none')
       await click('.turn .rest .btn', 'Pick time…')
-      await until(`!!document.querySelector('.turn .later-at')`)
+      await until(`document.activeElement === document.querySelector('.turn .later-at')`)
       expect(await js(`getComputedStyle(document.querySelector('.turn .tochat')).display`)).toBe('none')
       expect(await phoneFits('.turn .rest')).toEqual({
         overflow: false, inpTall: true, inpInside: true, btnsTall: true, btnsInside: true, btnLabels: ['Set', 'Cancel'],
       })
       // Letter shortcuts on #/turn do not steal focus or leave while in the input.
-      await until(`document.activeElement === document.querySelector('.turn .later-at')`)
       for (const k of ['s', 'd', 'l', 'o']) {
         await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: k, text: k, windowsVirtualKeyCode: k.toUpperCase().charCodeAt(0) })
         await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: k, windowsVirtualKeyCode: k.toUpperCase().charCodeAt(0) })

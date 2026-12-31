@@ -6,7 +6,7 @@ import type { Quiet, QuietRequest } from './web-api.js'
 /** The furthest ahead a time may be; past it a question would be as good as gone. */
 export const LATER_MAX_MS = 7 * 24 * 3600_000
 
-/** Whether a snooze or mute timestamp is finite, in the future, and within LATER_MAX_MS. */
+/** Whether a quiet timestamp is inside the allowed future snooze/mute window. */
 export const isQuietTime = (ms: number, now: number): boolean => Number.isFinite(ms) && ms > now && ms <= now + LATER_MAX_MS
 
 /** Whether Done clears this line: a plain reminder or hydra's bare call, never an item, a card or another state. */

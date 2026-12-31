@@ -278,14 +278,14 @@ html:has(.app.insession),body:has(.app.insession){overscroll-behavior-y:none}
 
 /* With the keyboard up there is no home bar, and the question shrinks to one row unless its picker is open. */
 [data-keyboard] .app .send{margin-bottom:8px}
-[data-keyboard] .pin:not(.full):not(:has(.later-at)) h2{-webkit-line-clamp:1}
+[data-keyboard] .pin:not(.full,:has(.later-at)) h2{-webkit-line-clamp:1}
 /* One row holds the question and its button: Later or a card beside them would take the whole width. */
-[data-keyboard] .pin:not(.full):not(:has(.later-at))>:not(:first-child,:last-child){display:none}
-[data-keyboard] .pin:not(.full):not(:has(.later-at)) :is(p,.about,.eyebrow){display:none}
-[data-keyboard] .pin:not(.full):not(:has(.later-at)){flex-flow:row;align-items:center;padding-block:6px}
-[data-keyboard] .pin:not(.full):not(:has(.later-at))>div:first-child{flex:1}
-[data-keyboard] .pin:not(.full):not(:has(.later-at)) .btn{display:none}
-[data-keyboard] .pin:not(.full):not(:has(.later-at)) .unfold{display:block}
+[data-keyboard] .pin:not(.full,:has(.later-at))>:not(:first-child,:last-child){display:none}
+[data-keyboard] .pin:not(.full,:has(.later-at)) :is(p,.about,.eyebrow){display:none}
+[data-keyboard] .pin:not(.full,:has(.later-at)){flex-flow:row;align-items:center;padding-block:6px}
+[data-keyboard] .pin:not(.full,:has(.later-at))>div:first-child{flex:1}
+[data-keyboard] .pin:not(.full,:has(.later-at)) .btn{display:none}
+[data-keyboard] .pin:not(.full,:has(.later-at)) .unfold{display:block}
 [data-keyboard] .remind:not(:has(.later-at)) li+li{display:none}
 [data-keyboard] .remind:has(.later-at) li:not(:has(.later-at)){display:none}
 }

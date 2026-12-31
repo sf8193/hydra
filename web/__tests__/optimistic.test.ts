@@ -253,13 +253,14 @@ test('the lines of what is waiting stay in step with its questions when one is p
 
 // Guards: isQuietTime accepting NaN/now/past/>7d timestamps, or clock omitting/adding the weekday on the wrong day.
 test('isQuietTime enforces (now, now + LATER_MAX_MS] and clock includes weekday only for other days', () => {
-  const now = Date.UTC(2026, 11, 30, 12, 0)
+  const base = new Date(2026, 11, 30, 12, 0)
+  const now = base.getTime()
   expect([isQuietTime(NaN, now), isQuietTime(now, now), isQuietTime(now - 1, now), isQuietTime(now + 1, now), isQuietTime(now + LATER_MAX_MS, now), isQuietTime(now + LATER_MAX_MS + 1, now)])
     .toEqual([false, false, false, true, true, false])
-  const base = new Date(now)
   const sameDay = clock(now + 2 * 3600_000, base)
   const nextDay = clock(now + 24 * 3600_000, base)
+  const todayWeekday = base.toLocaleString([], { weekday: 'short' })
   const nextWeekday = new Date(now + 24 * 3600_000).toLocaleString([], { weekday: 'short' })
-  expect(sameDay).not.toContain(nextWeekday)
+  expect(sameDay).not.toContain(todayWeekday)
   expect(nextDay).toContain(nextWeekday)
 })
