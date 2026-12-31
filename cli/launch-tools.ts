@@ -34,9 +34,9 @@ export function installCLILink(hydraDir: string, os = process.platform): void {
   const binDir = join(homedir(), '.local', 'bin')
   const linkPath = join(binDir, 'hydra')
   const cliEntry = join(hydraDir, 'cli', 'hydra.ts')
-  // An asdf shim may have no version outside the checkout.
-  const bun = os === 'linux' ? shq(pinnedBun(hydraDir).path) : 'bun'
-  const wrapper = `#!/bin/sh\nexec ${bun} ${shq(cliEntry)} "$@"\n`
+  // By full path: an asdf shim picks bun by the caller's folder, and fails where its .tool-versions names none. Only an install writes
+  // this file, so the path may since have been uninstalled: then the bun on PATH.
+  const wrapper = `#!/bin/sh\nbun=${shq(pinnedBun(hydraDir).path)}\n[ -x "$bun" ] || bun=bun\nexec "$bun" ${shq(cliEntry)} "$@"\n`
   if (os !== 'darwin') {
     mkdirSync(binDir, { recursive: true })
     // Rename over a legacy symlink without writing through it to cli/hydra.ts.
