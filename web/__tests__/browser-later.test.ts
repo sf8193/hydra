@@ -93,6 +93,18 @@ describeBrowser('Later custom time picker in a browser', (h) => {
     const backText = await js(`document.querySelector('.remind li').textContent`) as string
     expect(backText).toContain('Later, back')
     expect(backText).toContain(target.weekday)
+
+    // External snooze closes Later without stealing focus from the reply box.
+    await make('answered?id=pixel')
+    await make('ask?id=pixel&text=External+snooze+check')
+    await until(`document.querySelector('.remind')?.textContent.includes('External snooze check')`)
+    await click('.remind .btn', 'Later')
+    await until(`document.activeElement?.textContent === 'In 2 hours'`)
+    await js(`document.querySelector('.send textarea').focus()`)
+    const ext = await js(`Date.now() + 2 * 3600_000`) as number
+    await js(`fetch('/api/quiet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'later', thread: 'web-pixel', asks: ['External snooze check'], until: ${ext} }) })`)
+    await until(`document.querySelector('.remind li')?.dataset.s === 'later'`)
+    expect(await js(`document.activeElement === document.querySelector('.send textarea')`)).toBe(true)
     await make('answered?id=pixel')
   }, 20_000)
 
@@ -100,30 +112,49 @@ describeBrowser('Later custom time picker in a browser', (h) => {
   test('fits cleanly at 390px in remind, pin, and turn with 44px targets and safe Escape', async () => {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
     try {
-      // 1. .remind
+      // 1. .remind (including [data-keyboard] with picker open on row 2)
       await make('answered?id=pixel')
+      await make('ask?id=pixel&text=First+reminder')
       await make('ask?id=pixel&text=Phone+remind+with+a+longer+title+to+wrap')
       await fresh('#/s/web-pixel')
-      await until(`!!document.querySelector('.remind')`)
-      await click('.remind .btn', 'Later')
-      await until(`document.querySelector('.remind').textContent.includes('Pick time…')`)
-      await click('.remind .btn', 'Pick time…')
-      await until(`!!document.querySelector('.later-at')`)
-      expect(await phoneFits('.remind')).toEqual({
+      await until(`document.querySelectorAll('.remind li').length === 2`)
+      await click('.remind li:nth-child(2) .btn', 'Later')
+      await until(`document.querySelector('.remind li:nth-child(2)').textContent.includes('Pick time…')`)
+      await click('.remind li:nth-child(2) .btn', 'Pick time…')
+      await until(`!!document.querySelector('.remind li:nth-child(2) .later-at')`)
+      expect(await phoneFits('.remind li:nth-child(2)')).toEqual({
         overflow: false, inpTall: true, inpInside: true, btnsTall: true, btnsInside: true, btnLabels: ['Set', 'Cancel'],
       })
+      expect(await js(`(() => { document.documentElement.dataset.keyboard = ''; const ok = document.querySelector('.remind li:nth-child(2) .later-at').offsetHeight >= 44; delete document.documentElement.dataset.keyboard; return ok })()`)).toBe(true)
 
-      // 2. .pin (decision card)
+      // 2. .pin (decision card: all 3 choices on one row at 390px, and [data-keyboard] keeps active picker visible)
       await make('answered?id=pixel')
       await make('ask?id=pixel&text=Pick+an+option+now&card')
       await until(`!!document.querySelector('.pin .card')`)
       await click('.pin .btn', 'Later')
       await until(`document.querySelector('.pin').textContent.includes('Pick time…')`)
-      expect(await js(`(() => { const b = [...document.querySelectorAll('.pin .later .btn')]; return { overflow: document.querySelector('.pin').scrollWidth > document.querySelector('.pin').clientWidth || document.documentElement.scrollWidth > 390, labels: b.map(x => x.textContent), tall: b.every(x => x.getBoundingClientRect().height >= 44), inside: b.every(x => x.getBoundingClientRect().right <= 390) } })()`))
-        .toEqual({ overflow: false, labels: ['In 2 hours', 'Tomorrow 8:00', 'Pick time…'], tall: true, inside: true })
+      expect(await js(`(() => { const b = [...document.querySelectorAll('.pin .later .btn')]; return { overflow: document.querySelector('.pin').scrollWidth > document.querySelector('.pin').clientWidth || document.documentElement.scrollWidth > 390, labels: b.map(x => x.textContent), sameRow: b.every(x => x.offsetTop === b[0].offsetTop), tall: b.every(x => x.getBoundingClientRect().height >= 44), inside: b.every(x => x.getBoundingClientRect().right <= 390) } })()`))
+        .toEqual({ overflow: false, labels: ['In 2 hours', 'Tomorrow 8:00', 'Pick time…'], sameRow: true, tall: true, inside: true })
       await click('.pin .btn', 'Pick time…')
       await until(`!!document.querySelector('.pin .later-at')`)
       expect(await phoneFits('.pin')).toEqual({
+        overflow: false, inpTall: true, inpInside: true, btnsTall: true, btnsInside: true, btnLabels: ['Set', 'Cancel'],
+      })
+      expect(await js(`(() => { document.documentElement.dataset.keyboard = ''; const p = document.querySelector('.pin'); const ok = p.querySelector('.later-at').offsetHeight >= 44 && [...p.querySelectorAll('.later .btn')].every(b => b.offsetHeight >= 44); delete document.documentElement.dataset.keyboard; return ok })()`)).toBe(true)
+
+      // 3. Home expanded peek row (.pk .picks)
+      await make('answered?id=pixel')
+      await make('ask?id=pixel&text=Peek+snooze+check')
+      await fresh('#/home')
+      const row = `[aria-label$="details for pixel"]`
+      await until(`!!document.querySelector('${row}')`)
+      await click(row)
+      await until(`!!document.querySelector('.pk .later .btn')`)
+      await click('.pk .later .btn', 'Later')
+      await until(`document.querySelector('.pk').textContent.includes('Pick time…')`)
+      await click('.pk .later .btn', 'Pick time…')
+      await until(`!!document.querySelector('.pk .later-at')`)
+      expect(await phoneFits('.pk')).toEqual({
         overflow: false, inpTall: true, inpInside: true, btnsTall: true, btnsInside: true, btnLabels: ['Set', 'Cancel'],
       })
 

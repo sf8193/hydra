@@ -133,6 +133,8 @@
 .pk .picks:has(>.done){display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px}
 .ans .btn{flex:1 1 auto;height:auto;min-height:48px;padding:11px 14px;white-space:normal}.ans .card .acts .btn{min-height:48px}
 .rest{flex:none;display:flex;flex-wrap:wrap;gap:0 14px;align-items:center;padding:4px 6px}.rest .acts{margin:0;padding:0}.rest .later:has(.later-at){gap:8px;align-items:center}
+/* Keep picker buttons alongside Done inside .remind and .pk on both desk and phone. */
+.remind .later,.pk .picks:has(>.done) .later{display:contents}
 .turn kbd{margin-right:8px}
 .nth+h2{margin-top:-6px}.ctx:empty{display:none}
 .clear{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px 24px 15vh;text-align:center}
@@ -218,7 +220,7 @@ html:has(.app.insession),body:has(.app.insession){overscroll-behavior-y:none}
 /* The answers are at the bottom, by the thumb. */
 .deck{flex:1 1 auto}.qa{padding-top:14px}.ans{margin-top:auto}.ans .btn{min-width:40%}
 .app .rest{justify-content:space-between;gap:0;padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px))}
-.app .rest:has(.later-at){padding-bottom:max(12px,calc(6px + env(safe-area-inset-bottom,0px)))}
+.app .rest:has(.later-at){gap:4px 0;padding-bottom:max(12px,calc(6px + env(safe-area-inset-bottom,0px)))}
 /* The times to put it off to need its room. */
 .rest:has(.later .btn+.btn) .tochat{display:none}
 .later:has(.later-at){flex:1 1 100%;max-width:100%}.later-at{flex:1 1 100%}
@@ -258,10 +260,11 @@ html:has(.app.insession),body:has(.app.insession){overscroll-behavior-y:none}
    When folding hides words, its answers hide too, so nobody taps an answer they could not read. */
 .pin{margin:0 12px 6px;padding:12px 14px;gap:8px}
 .pin .acts{flex-wrap:nowrap}
-.pin .later{flex-wrap:wrap;margin-block:-4px -6px}
-.pin .later:has(.later-at){margin-block:0}
+.pin .later{flex-wrap:wrap;gap:6px;margin-block:-4px -6px}
+.pin .later:has(.later-at){gap:8px;margin-block:0}
 .pin:where(:not(.full)) .acts .btn{display:block;line-height:42px;flex:1 1 0;padding-inline:10px;overflow:hidden;text-overflow:ellipsis}
-.pin:where(:not(.full)) .later .btn{display:inline-flex;flex:0 1 auto}
+.pin:where(:not(.full)) .later .btn{display:inline-flex;flex:1 1 auto;padding-inline:8px}
+.pin:where(:not(.full)) .later:has(.later-at) .btn{flex:0 1 auto;padding-inline:18px}
 .pin:not(.full) h2,.pin:not(.full) p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 /* A PR's description holds lists and headings, so it folds as one block. */
 .pin:not(.full) .merge .about{max-height:2lh;overflow:hidden}
@@ -273,15 +276,16 @@ html:has(.app.insession),body:has(.app.insession){overscroll-behavior-y:none}
 .pin.full .unfold{display:block;align-self:flex-start}
 .pin.full{overflow-y:auto}.pin.full .acts{flex-flow:column}.pin.full .acts .btn{flex:none;height:auto;min-height:44px;padding-block:9px;white-space:normal}
 
-/* With the keyboard up there is no home bar, and the question shrinks to one row. */
+/* With the keyboard up there is no home bar, and the question shrinks to one row unless its picker is open. */
 [data-keyboard] .app .send{margin-bottom:8px}
-[data-keyboard] .pin:not(.full) h2{-webkit-line-clamp:1}
+[data-keyboard] .pin:not(.full):not(:has(.later-at)) h2{-webkit-line-clamp:1}
 /* One row holds the question and its button: Later or a card beside them would take the whole width. */
-[data-keyboard] .pin:not(.full)>:not(:first-child,:last-child){display:none}
-[data-keyboard] .pin:not(.full) :is(p,.about,.eyebrow){display:none}
-[data-keyboard] .pin:not(.full){flex-flow:row;align-items:center;padding-block:6px}
-[data-keyboard] .pin:not(.full)>div:first-child{flex:1}
-[data-keyboard] .pin:not(.full) .btn{display:none}
-[data-keyboard] .pin:not(.full) .unfold{display:block}
-[data-keyboard] .remind li+li{display:none}
+[data-keyboard] .pin:not(.full):not(:has(.later-at))>:not(:first-child,:last-child){display:none}
+[data-keyboard] .pin:not(.full):not(:has(.later-at)) :is(p,.about,.eyebrow){display:none}
+[data-keyboard] .pin:not(.full):not(:has(.later-at)){flex-flow:row;align-items:center;padding-block:6px}
+[data-keyboard] .pin:not(.full):not(:has(.later-at))>div:first-child{flex:1}
+[data-keyboard] .pin:not(.full):not(:has(.later-at)) .btn{display:none}
+[data-keyboard] .pin:not(.full):not(:has(.later-at)) .unfold{display:block}
+[data-keyboard] .remind:not(:has(.later-at)) li+li{display:none}
+[data-keyboard] .remind:has(.later-at) li:not(:has(.later-at)){display:none}
 }

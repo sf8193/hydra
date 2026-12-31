@@ -82,7 +82,6 @@
 .remind .ends{display:flex;flex:0 1 auto;min-width:0;max-width:100%;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;margin-left:auto}
 .remind .ends:empty{display:none}
 .remind .acts{margin:0;padding:0;align-items:center}
-.remind .later{display:contents}
 .remind li[data-s=later],.remind li[data-s=later] a{color:var(--text-muted)}
 @media(max-width:800px){.remind{margin:0 12px 6px}.remind ul{max-height:calc(var(--_view,100dvh)*.4)}.remind li,.remind a,.remind .btn{min-height:44px}}
 /* A desk has the room to show a card whole. */

@@ -3,7 +3,7 @@
 import { markOperatorDismissed } from '../infra/home-status.js'
 import { answeredLater, changeQuiet } from '../infra/web-quiet.js'
 import { nowMs } from '../shared/clock.js'
-import { LATER_MAX_MS } from '../shared/quiet.js'
+import { isQuietTime, LATER_MAX_MS } from '../shared/quiet.js'
 import { isWebThread } from '../shared/specialist-name.js'
 import { registry } from '../sessions/registry.js'
 import { routeThreadId } from '../sessions/thread-route.js'
@@ -22,7 +22,7 @@ export function quietRequest(body: unknown, now = nowMs()): QuietRequest | undef
   }
   if (kind === 'unmute') return { kind, thread }
   if (kind === 'done') return { kind, thread }
-  if (kind === 'mute' && (until === null || (time !== undefined && time > now))) return { kind, thread, until: until === null ? null : time! }
+  if (kind === 'mute' && (until === null || (time !== undefined && isQuietTime(time, now)))) return { kind, thread, until: until === null ? null : time! }
   if (kind === 'later' && time !== undefined && Array.isArray(asks) && asks.every(a => typeof a === 'string')) return { kind, thread, asks, until: time }
   return undefined
 }
