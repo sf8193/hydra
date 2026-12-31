@@ -17,9 +17,9 @@ export type Fetch = (url: string, init: RequestInit) => Promise<Response>
 /** `sure`: Slack answered no. Not sure: no answer came, or one that says to try later. `code`: Slack's own error, when it gave one. */
 export type SlackRefusal = { ok: false; sure: boolean; error: string; code?: string }
 
-/** Slack's own trouble, and its rate limit: said as an error, but not about the call. */
 /** Slack's rate limit: the call was turned away, not carried out. */
 export const RATE_LIMITED = 'ratelimited'
+/** Slack's own trouble, and its rate limit: said as an error, but not about the call. */
 const TRY_LATER = /^(?:ratelimited|internal_error|fatal_error|service_unavailable|request_timeout)$/
 /** The token itself is no good. Any other refusal of a renewal (an address or network Slack does not allow, a workspace being moved) says nothing against it. */
 const TOKEN_DEAD = /^(?:invalid_refresh_token|token_revoked|token_expired|account_inactive)$/

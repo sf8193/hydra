@@ -558,7 +558,7 @@ export class SlackListener {
     // The socket's own view, ahead of every Bolt filter: told apart from `heard` below, it says whether a lost DM never arrived or was dropped after.
     app.onWire?.((raw, via) => {
       if (gen !== this.generation) return
-      this.heardLive(this.isOwn(raw.message ?? raw.previous_message ?? raw))   // the bot's own too, which Bolt drops; an edit or a delete is its message's author's
+      this.heardLive(this.isOwn(raw))   // the bot's own too, most of which Bolt drops
       if (!raw.channel || !(isDm(raw.channel) || raw.channel_type === 'im' || raw.channel_type === 'mpim')) return
       this.d.log(`daemon: slack connector: ${this.id} socket received message in ${raw.channel} (${raw.ts ?? '-'}) from ${raw.user ?? '-'} subtype=${raw.subtype ?? '-'} bot_id=${raw.bot_id ?? '-'} via ${via} token\n`)
     })
@@ -621,7 +621,7 @@ export class SlackListener {
   private onMessage(raw: RawEvent): void {
     try {
       this.sup?.touch()
-      this.heardLive()
+      this.heardLive(this.isOwn(raw))
       const channel = raw.channel
       if (!channel) { this.d.log(`daemon: slack connector: dropped: event with no channel (type=${raw.type ?? '-'} subtype=${raw.subtype ?? '-'} ts=${raw.ts ?? '-'})\n`); return }
       // A DM's arrival is said, so a message that is later passed over (`dropped …`) or never arrives is told apart.
@@ -704,7 +704,11 @@ export class SlackListener {
     return dms ? { ...api, dms: async () => { const list = await dms.call(api); for (const d of list) this.botDms.add(d.channel); return list } } : api
   }
 
-  private isOwn(m: RawMessage): boolean { return !!this.identity && (m.user === this.identity.botUserId || (!!m.bot_id && m.bot_id === this.identity.botId)) }
+  /** Whether the app's bot wrote the message an event is about: an edit or a delete is its message's author's. */
+  private isOwn(raw: RawMessage): boolean {
+    const m = raw.message ?? raw.previous_message ?? raw
+    return !!this.identity && (m.user === this.identity.botUserId || (!!m.bot_id && m.bot_id === this.identity.botId))
+  }
 
   private ingest(raw: RawEvent): void {
     try {

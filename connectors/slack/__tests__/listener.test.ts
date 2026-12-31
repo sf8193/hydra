@@ -976,7 +976,9 @@ describe('catch-up', () => {
     for (let n = 1; n <= 4; n++) { // sparse: a message is missed, the bot answers live, a quiet pass follows
       await missedPass(t, n)
       t.apps[0].wire(botsOwn(`400${n}.000001`))
-      t.apps[0].wire({ channel: 'D0OP', channel_type: 'im', subtype: 'message_changed', ts: `400${n}.000002`, message: { ts: `400${n}.000001`, bot_id: 'BBOT' } }) // its own edit
+      const edit: RawEvent = { channel: 'D0OP', channel_type: 'im', subtype: 'message_changed', ts: `400${n}.000002`, message: { ts: `400${n}.000001`, bot_id: 'BBOT' } }
+      t.apps[0].wire(edit)
+      t.apps[0].handler(edit) // Bolt hands on the bot's own edit: only the message inside names the bot
       t.tick(10 * 60_000)
       await t.listener.runCatchUp(true, 'periodic')
       expect(t.alerts).toHaveLength(n < EVENTS_OFF_AFTER_PASSES ? 0 : 1)
