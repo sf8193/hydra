@@ -9,7 +9,7 @@ import type { Act } from '../shared/acts.js'
 import type { FixRequest, PageEvent, PostRequest, PushRequest, SpawnRequest, KeysRequest, Activity } from '../shared/web-api.js'
 import type { FleetResponse, Turn } from '../shared/web-fleet.js'
 import type { SettingsResponse } from '../shared/web-settings.js'
-import { buildPage, FAVICON, framePolicy, withHydras, WORKER } from '../web/build.js'
+import { buildPage, framePolicy, iconFile, manifestOf, withHydras, WORKER } from '../web/build.js'
 import { citedIn, type CitedFileResponse } from '../shared/cited.js'
 import { previewAt, previewHeaders } from '../shared/web-files.js'
 import { readerWrite } from '../app/web-reader.js'
@@ -223,8 +223,9 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /api/push' && alertKey) { subscribed.push(await req.json() as PushRequest); return Response.json({}) }
       // A picture, a document, and a picture deleted since.
       if (route === 'POST /_fake/files') { say(thread, { ...message({ who: 'session' }, 'The chart, and the numbers behind it.'), files: ['chart.png', 'numbers.csv', 'gone.png'] }); return Response.json({}) }
-      if (route === 'GET /icon.png') return new Response(Bun.file(new URL('../web/icon.png', import.meta.url)))
-      if (route === 'GET /favicon.png' || route === 'GET /favicon.ico') return new Response(Bun.file(FAVICON))
+      const icon = req.method === 'GET' ? iconFile(url.pathname) : undefined
+      if (icon) return new Response(Bun.file(icon))
+      if (route === 'GET /manifest.webmanifest') return new Response(manifestOf({ name: 'hydra', iconVersion: '' }), { headers: { 'content-type': 'application/manifest+json' } })
       if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript' } })
       if (route === 'POST /_fake/slowpanel') { panelDelayMs = Number(url.searchParams.get('ms')); return Response.json({}) }
       if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }
@@ -507,7 +508,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       const file = /^\/api\/chats\/([^/]+)\/files\/([^/]+)\/(\d+)$/.exec(url.pathname)
       if (file) {
         const path = chats.get(file[1]!)?.find(m => m.id === file[2])?.files[Number(file[3])] ?? ''
-        const data = path === 'gone.png' ? undefined : (path.endsWith('.png') ? undefined : made.get(file[2]!)) ?? [...uploads.values()].find(u => u.name === path)?.data ?? Bun.file(new URL('../web/icon.png', import.meta.url))
+        const data = path === 'gone.png' ? undefined : (path.endsWith('.png') ? undefined : made.get(file[2]!)) ?? [...uploads.values()].find(u => u.name === path)?.data ?? Bun.file(iconFile('/icon.png')!)
         return data ? new Response(data) : new Response('no such file', { status: 404 })
       }
       if (req.method === 'POST' && url.pathname.endsWith('/fork')) { forks.push((await req.json() as { message: string }).message); await Bun.sleep(400); return Response.json({ threadId: 'web-pixel' }) }

@@ -394,7 +394,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     try {
       await h.fresh('#/s/web-otter')
       await until(`document.title.startsWith('(')`)
-      expect(await js(`[${icon}.getAttribute('href'), ${icon}.dataset.dot ?? null]`)).toEqual(['/favicon.png', null])
+      expect(await js(`[${icon}.getAttribute('href'), ${icon}.dataset.dot ?? null]`)).toEqual([expect.stringMatching(/^\/favicon\.png\?v=/), null])
     } finally {
       await h.cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
     }

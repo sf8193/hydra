@@ -7,12 +7,13 @@ import { liveDeps, startWebServer } from '../../app/web-server.js'
 import { WebGateway } from '../../gateways/web.js'
 import { pngWidth, readLook, writeLook } from '../../infra/web-look.js'
 import { DEFAULT_WEB_NAME } from '../../shared/constants.js'
-import { buildPage, FAVICON, ICON, manifestOf, withLook } from '../../web/build.js'
+import { buildPage, iconFile, manifestOf, withLook } from '../../web/build.js'
 
 const dir = mkdtempSync(join(tmpdir(), 'hydra-look-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('pixels')])
-const PAGE = '<!doctype html><meta name="hydra-page" content="abc123">\n<title>hydra</title><link rel="icon" href="/favicon.png"><link rel="apple-touch-icon" href="/icon.png">'
+const PAGE = '<!doctype html><meta name="hydra-page" content="abc123">\n<title>hydra</title><link rel="icon" href="/favicon.png?v=built1n"><link rel="apple-touch-icon" href="/apple-touch-icon.png?v=built1n">'
+const PLACES = ['/favicon.png', '/favicon.ico', '/icon.png', '/icon-192.png', '/icon-maskable.png', '/icon-maskable-192.png', '/apple-touch-icon.png']
 
 describe('the name and icon files', () => {
   test('are hydra and the built-in mark until set, and set and cleared one at a time', () => {
@@ -94,7 +95,28 @@ describe('the page under a name and icon', () => {
 
   test('is untouched by the defaults', () => {
     expect(withLook(PAGE, { name: 'hydra', iconVersion: '' })).toBe(PAGE)
-    expect(manifestOf({ name: 'hydra', iconVersion: '' })).toContain('"src":"/icon.png"')
+  })
+
+  // Guards: a browser keeping the last built-in icon after an update, since the address stayed the same; and a name set alone losing the version.
+  test('names the built-in icon by its version, in the page and the manifest alike', async () => {
+    const page = await buildPage()
+    const version = /href="\/favicon\.png\?v=(\w{8})"/.exec(page)![1]
+    for (const html of [page, withLook(page, { name: 'Russell', iconVersion: '' })]) for (const link of [`<link rel="icon" href="/favicon.png?v=${version}">`, `<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=${version}">`]) expect(html).toContain(link)
+    expect(manifestOf({ name: 'hydra', iconVersion: '' })).toContain(`/icon.png?v=${version}`)
+  })
+
+  // Guards: the manifest offering a picture under a size or a purpose it does not have, so an installed app is blurred or has its heads cut off.
+  test('offers the built-in icon at 192 and 512 px, plain and maskable, each a file of that size', () => {
+    const { icons, theme_color } = JSON.parse(manifestOf({ name: 'hydra', iconVersion: '' })) as { icons: { src: string; sizes: string; purpose: string }[]; theme_color: string }
+    expect(icons.map(i => `${i.sizes} ${i.purpose}`)).toEqual(['192x192 any', '512x512 any', '192x192 maskable', '512x512 maskable'])
+    for (const { src, sizes, purpose } of icons) {
+      const path = src.split('?')[0]!
+      expect([path, pngWidth(readFileSync(iconFile(path)!))]).toEqual([path, Number(sizes.split('x')[0])])
+      expect([path, path.includes('maskable')]).toEqual([path, purpose === 'maskable'])
+    }
+    expect(theme_color).toBe('#14130F')
+    // Guards: someone's own pale icon opening on the built-in one's near-black.
+    expect(manifestOf({ name: 'hydra', iconVersion: '1', iconSize: 512 })).not.toContain('_color')
   })
 
   // Guards: a name written into the HTML as markup or as a replacement pattern, and an open page not loading again.
@@ -103,9 +125,9 @@ describe('the page under a name and icon', () => {
     expect(html).toContain('<title>&lt;b&gt;$&amp;Rus&lt;/b&gt;</title>')
     expect(html).toContain('<meta name="hydra-name" content="&lt;b&gt;$&amp;Rus&lt;/b&gt;">')
     expect(html).toContain('href="/favicon.png?v=77"')
-    expect(html).toContain('href="/icon.png?v=77"')
+    expect(html).toContain('href="/apple-touch-icon.png?v=77"')
     expect(/content="(\w+)">/.exec(html)![1]).not.toBe('abc123')
-    expect(JSON.parse(manifestOf({ name: 'Russell', iconVersion: '77' }))).toMatchObject({ name: 'Russell', short_name: 'Russell', icons: [{ src: '/icon.png?v=77' }] })
+    expect(JSON.parse(manifestOf({ name: 'Russell', iconVersion: '77', iconSize: 512 }))).toMatchObject({ name: 'Russell', short_name: 'Russell', icons: [{ src: '/icon.png?v=77' }] })
   })
 })
 
@@ -145,8 +167,11 @@ describe('what the server answers', () => {
       const base = `http://127.0.0.1:${server.port}`
       expect(await (await fetch(`${base}/`)).text()).toContain('<title>hydra</title>')
       expect((await (await fetch(`${base}/favicon.png`)).arrayBuffer()).byteLength).toBeGreaterThan(PNG.length)
-      expect([...new Uint8Array(await (await fetch(`${base}/favicon.png`)).arrayBuffer())]).toEqual([...new Uint8Array(readFileSync(FAVICON))])
-      expect([...new Uint8Array(await (await fetch(`${base}/icon.png`)).arrayBuffer())]).toEqual([...new Uint8Array(readFileSync(ICON))])
+      for (const path of PLACES) {
+        const res = await fetch(`${base}${path}`)
+        expect([path, res.headers.get('content-type'), Buffer.from(await res.arrayBuffer()).equals(readFileSync(iconFile(path)!))]).toEqual([path, 'image/png', true])
+      }
+      expect(new Set(PLACES.map(iconFile)).size).toBe(PLACES.length - 1)
       const set = mkdtempSync(join(dir, 'y-'))
       writeLook(set, { name: 'Russell', icon: PNG })
       look = readLook(set)
@@ -158,7 +183,7 @@ describe('what the server answers', () => {
       expect((await (await fetch(`${base}/api/board`)).json() as { page: string }).page).toBe(/hydra-page" content="(\w+)"/.exec(html)![1])
       expect((await (await fetch(`${base}/favicon.png`)).headers.get('x-content-type-options'))).toBe('nosniff')
       expect(JSON.parse(await (await fetch(`${base}/manifest.webmanifest`)).text())).toMatchObject({ name: 'Russell', icons: [{ src: `/icon.png?v=${look.iconVersion}` }] })
-      for (const path of ['/icon.png', '/favicon.png', '/favicon.ico']) {
+      for (const path of PLACES) {
         const res = await fetch(`${base}${path}?v=1`)
         expect([res.headers.get('content-type'), Buffer.from(await res.arrayBuffer())]).toEqual(['image/png', PNG])
       }

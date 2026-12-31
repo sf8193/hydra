@@ -7,8 +7,9 @@ import type { ComputersRequest, SettingsResponse } from '../shared/web-settings.
 import { Copy } from './copy.js'
 import { HOME, useHydra, type Hydra } from './hydra.js'
 import { squareIcon } from './icon-file.js'
-import { NAME_MAX, versioned } from '../shared/web-look.js'
+import { NAME_MAX } from '../shared/web-look.js'
 import { Look } from './look.js'
+import { ICON } from './name.js'
 import { reloadNow } from './newer.js'
 import type { useAlerts } from './alerts.js'
 
@@ -107,7 +108,7 @@ function Identity({ shown, hydra, identity }: { shown: ReturnType<typeof useSett
       <button class="btn pri" disabled={!typed.trim() || typed.trim() === name} onClick={() => void change({ name: typed.trim() })}>Save</button>
     </div>
     <div class="line2 icon-row">
-      {hydra.home && <button type="button" class="icon-btn" tabIndex={-1} aria-hidden="true" onMouseDown={e => e.preventDefault()} onClick={() => fileRef.current?.click()}><img class="app-icon" src={versioned('/icon.png', iconVersion)} alt="" width="48" height="48" /></button>}
+      {hydra.home && <button type="button" class="icon-btn" tabIndex={-1} aria-hidden="true" onMouseDown={e => e.preventDefault()} onClick={() => fileRef.current?.click()}><img class="app-icon" src={ICON} alt="" width="48" height="48" /></button>}
       <button type="button" class="btn" onClick={() => fileRef.current?.click()}>Choose icon</button>
       {(name !== DEFAULT_WEB_NAME || iconVersion) && <button class="btn" onClick={() => void change({ name: null, icon: null })}>Use the default</button>}
     </div>

@@ -25,7 +25,7 @@ Use steps 1–6 below if you are setting up manually or scripting a headless mac
 
 Go to the [Discord Developer Portal](https://discord.com/developers/applications) → **New Application**. Give it a name.
 
-Navigate to **Bot** in the sidebar. Give your bot a username.
+Navigate to **Bot** in the sidebar. Give your bot a username. For its picture, you can upload hydra's: [avatar-512.png](../brand/social/minimal/avatar-512.png).
 
 Scroll to **Privileged Gateway Intents** and enable **Message Content Intent** — without this the bot receives messages with empty content.
 

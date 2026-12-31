@@ -953,7 +953,7 @@ test('names a tab icon in its HTML and serves it', async () => {
   const { base } = serve()
   // And the name a browser asks for unprompted.
   const [icon, unasked] = [await fetch(`${base}/favicon.png`), await fetch(`${base}/favicon.ico`)]
-  expect([(await buildPage()).includes('<link rel="icon" href="/favicon.png">'), icon.headers.get('content-type'), unasked.headers.get('content-type')]).toEqual([true, 'image/png', 'image/png'])
+  expect([(await buildPage()).includes('<link rel="icon" href="/favicon.png?v='), icon.headers.get('content-type'), unasked.headers.get('content-type')]).toEqual([true, 'image/png', 'image/png'])
 })
 
 // Guards: a step that shows late or only at the next 15 s read, and a quiet log read over and over.

@@ -1,4 +1,9 @@
-# Hydra
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/logos/minimal/lockups/hydra-horizontal-on-dark.svg">
+  <img src="brand/logos/minimal/lockups/hydra-horizontal-on-light.svg" alt="Hydra" width="300">
+</picture>
+</h1>
 
 Talk to many Claude Code/Codex/AGY sessions from Slack or Discord. Each session gets its own thread and its own tmux window, so you can read it in chat or attach to the terminal.
 

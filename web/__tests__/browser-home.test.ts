@@ -319,8 +319,13 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
 
       // A folded sidebar has lines, not labels, and hides no session.
       await click('.hgrp-head', 'Trading')
+      // The icon beside the name, loaded, and still there, clear of the button, once the name is folded away.
+      const icon = `(() => { const at = document.querySelector('.brand img'), i = at.getBoundingClientRect(), b = document.querySelector('.brand button').getBoundingClientRect(), side = document.querySelector('.side').getBoundingClientRect()
+        return at.naturalWidth === 192 && i.width === 28 && i.height === 28 && i.left >= side.left && i.right <= side.right && (i.right <= b.left || i.bottom <= b.top) })()`
+      await until(icon)
       await click('.brand button')
       await until(`!!document.querySelector('.side.slim .grp-line')`)
+      expect(await js(icon)).toBe(true)
       expect(await js(`[document.querySelectorAll('.grp-head').length, document.querySelectorAll('.grp-line').length, document.querySelectorAll('.side .srow').length > 3]`)).toEqual([0, 3, true])
       await click('.brand button')
 

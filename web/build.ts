@@ -1,5 +1,6 @@
 // The page as one HTML file: script, styles and fonts inline, so serving it is one route and it loads nothing from anywhere else.
 
+import { readFileSync } from 'fs'
 import { join } from 'path'
 import { DEFAULT_WEB_NAME } from '../shared/constants.js'
 import { versioned } from '../shared/web-look.js'
@@ -19,11 +20,33 @@ const LOOK = `{const look=()=>{try{document.documentElement.dataset.theme=JSON.p
 
 const file = (path: string) => Bun.file(join(import.meta.dir, path))
 
-/** The Home Screen: what a phone needs to open the page like an app. */
-export const ICON = join(import.meta.dir, 'icon.png')
-export const manifestOf = ({ name, iconVersion, iconSize = 512 }: { name: string; iconVersion: string; iconSize?: number }) => JSON.stringify({ name, short_name: name, start_url: '/', display: 'standalone', icons: [{ src: versioned('/icon.png', iconVersion), sizes: `${iconSize}x${iconSize}`, type: 'image/png' }] })
-/** The browser tab's: heavier, on its own dark tile, to read at 16 px on a light tab and a dark one. */
-export const FAVICON = join(import.meta.dir, 'favicon.png')
+/** Each address an icon is asked for at, and the brand's file made for that place. */
+const ICON_FILES: Readonly<Record<string, string>> = {
+  // The tab's: a closer crop on the three heads than the rest, to read at 16 px on a light tab and a dark one. Browsers ask for the .ico on their own.
+  '/favicon.png': 'tab-icon.png', '/favicon.ico': 'tab-icon.png',
+  '/icon.png': 'icon-512.png', '/icon-192.png': 'icon-192.png', '/icon-maskable.png': 'maskable-512.png', '/icon-maskable-192.png': 'maskable-192.png',
+  '/apple-touch-icon.png': 'apple-touch-icon.png',
+}
+/** The built-in icon's file for an address. Undefined: not an icon's address. */
+export const iconFile = (path: string): string | undefined => ICON_FILES[path] && join(import.meta.dir, '../brand/icons/minimal/web', ICON_FILES[path])
+
+let builtInVersion: string | undefined
+/** Changes when the built-in icon's files do, so that a browser that kept an older one asks again. */
+function builtIn(): string {
+  if (builtInVersion) return builtInVersion
+  const hash = new Bun.CryptoHasher('sha256')
+  for (const path of Object.keys(ICON_FILES)) hash.update(readFileSync(iconFile(path)!))
+  return builtInVersion = hash.digest('hex').slice(0, 8)
+}
+
+/** The kit's obsidian, the colour around the built-in icon, so the app opens on it. An icon set on the settings screen may be any colour, so it names none. */
+const TILE = '#14130F'
+/** What a browser needs to install the page as an app. `iconSize`: the width of the icon set on the settings screen, which is one picture for every place. */
+export function manifestOf({ name, iconVersion, iconSize }: { name: string; iconVersion: string; iconSize?: number }): string {
+  const icon = (path: string, size: number, purpose: 'any' | 'maskable' = 'any') => ({ src: versioned(path, iconVersion || builtIn()), sizes: `${size}x${size}`, type: 'image/png', purpose })
+  const icons = iconSize ? [icon('/icon.png', iconSize)] : [icon('/icon-192.png', 192), icon('/icon.png', 512), icon('/icon-maskable-192.png', 192, 'maskable'), icon('/icon-maskable.png', 512, 'maskable')]
+  return JSON.stringify({ name, short_name: name, start_url: '/', display: 'standalone', ...(!iconSize && { theme_color: TILE, background_color: TILE }), icons })
+}
 
 /** Keeps the page for when there is no signal. */
 export const WORKER = join(import.meta.dir, 'sw.js')
@@ -34,7 +57,7 @@ export function withLook(html: string, { name, iconVersion, nameVersion = '' }: 
   const mark = new Bun.CryptoHasher('sha256').update(`${name}\n${nameVersion}\n${iconVersion}`).digest('hex').slice(0, 8)
   return html.replace(/(<meta name="hydra-page" content="\w+)">/, (_, at) => `${at}${mark}">\n<meta name="hydra-name" content="${Bun.escapeHTML(name)}">`)
     .replace(`<title>${DEFAULT_WEB_NAME}</title>`, () => `<title>${Bun.escapeHTML(name)}</title>`)
-    .replace('href="/icon.png"', () => `href="${versioned('/icon.png', iconVersion)}"`).replace('href="/favicon.png"', () => `href="${versioned('/favicon.png', iconVersion)}"`)
+    .replaceAll(/(<link rel="(?:icon|apple-touch-icon)" href="[^"?]+)\?v=\w+"/g, (_, link) => `${link}?v=${iconVersion || builtIn()}"`)
 }
 
 /** The page of a hydra that also shows others: it is told who they are, and may reach them and no one else. */
@@ -68,7 +91,7 @@ export async function buildPage(): Promise<string> {
   const hashOf = (code: string) => `'sha256-${new Bun.CryptoHasher('sha256').update(code).digest('base64')}'`
   // The second guard behind markdown.tsx and cited blob SVGs (web/cited.tsx): only these two scripts run, nothing loads from another origin, and same-origin blob: URLs opened top-level inherit this policy.
   const policy = `default-src 'none'; script-src ${hashOf(script)} ${hashOf(LOOK)}; style-src 'unsafe-inline'; font-src data:; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'`
-  const mark = new Bun.CryptoHasher('sha256').update(LOOK + script + styles.join()).digest('hex').slice(0, 16)
+  const mark = new Bun.CryptoHasher('sha256').update(LOOK + script + styles.join() + builtIn()).digest('hex').slice(0, 16)
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -78,8 +101,8 @@ export async function buildPage(): Promise<string> {
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>${DEFAULT_WEB_NAME}</title>
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
-<link rel="apple-touch-icon" href="/icon.png">
-<link rel="icon" href="/favicon.png">
+<link rel="apple-touch-icon" href="${versioned('/apple-touch-icon.png', builtIn())}">
+<link rel="icon" href="${versioned('/favicon.png', builtIn())}">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <script>${LOOK}</script>
 <style>${fonts.join('')}${styles.join('\n')}</style>

@@ -147,7 +147,7 @@ With [several hydras in one app](../README.md#several-hydras-in-one-app), if a r
 
 ## Name and icon
 
-The gear under the sessions has a Name and icon section. Type a name and choose an image: the name becomes the browser tab's title, the sidebar's brand and the app's name, and the image becomes the app's icon and the tab's, with the dot that shows a session needs you drawn over it (not in Safari, which reads the tab's icon once). Both apply at once, with no restart, and are kept in hydra's state folder, not in `hydra.toml`. The image is cropped to its middle square. **Use the default** puts back "hydra" and the built-in mark. An app already added to a Home Screen may keep its old name and icon until it is added again.
+The gear under the sessions has a Name and icon section. Type a name and choose an image: the name becomes the browser tab's title, the sidebar's brand and the app's name, and the image becomes the app's icon and the tab's, with the dot that shows a session needs you drawn over it (not in Safari, which reads the tab's icon once). Both apply at once, with no restart, and are kept in hydra's state folder, not in `hydra.toml`. The image is cropped to its middle square. **Use the default** puts back "hydra" and the built-in icon, hydra's three-headed mark, which has a file of its own for each place: the tab, the Dock or Home Screen, and the sidebar ([brand/](../brand/README.md)). An app already added to a Home Screen may keep its old name and icon until it is added again.
 
 ## Update, stop, remove
 
