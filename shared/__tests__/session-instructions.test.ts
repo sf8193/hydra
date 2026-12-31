@@ -128,6 +128,18 @@ describe('buildSessionInstructions (#908)', () => {
     expect(owner).toContain('reply accepts file paths')
   })
 
+  test('only Web sessions with file attachments are told about the Preview pane', () => {
+    const webOwner = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'web' })
+    expect(webOwner).toContain('opens Preview beside chat')
+    expect(webOwner).toContain('`.html`')
+    expect(webOwner).toContain('`.svg`')
+    expect(webOwner).toContain('`.md`')
+
+    expect(buildSessionInstructions({ tools: BASE_TOOLS.restricted, platform: 'web', replyAcceptsFiles: false })).not.toContain('opens Preview beside chat')
+    expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord' })).not.toContain('Preview')
+    expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'slack' })).not.toContain('Preview')
+  })
+
   test('access guidance points to /hydra:access on Discord (with real mod/skills/access/SKILL.md) and omits it on Slack', () => {
     const discordText = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord' })
     expect(discordText).toContain('/hydra:access')

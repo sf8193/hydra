@@ -10,6 +10,7 @@ import type { FixRequest, PageEvent, PostRequest, PushRequest, SpawnRequest, Key
 import type { FleetResponse, Turn } from '../shared/web-fleet.js'
 import type { SettingsResponse } from '../shared/web-settings.js'
 import { buildPage, FAVICON, framePolicy, withHydras, WORKER } from '../web/build.js'
+import { citedIn, type CitedFileResponse } from '../shared/cited.js'
 import { previewAt, previewHeaders } from '../shared/web-files.js'
 import { readerWrite } from '../app/web-reader.js'
 import { pageChatBefore, sliceChat } from '../app/web-chat.js'
@@ -17,6 +18,12 @@ import { apply, differs, type Reader } from '../shared/web-reader.js'
 
 /** What makes one of several: the others its page shows, the pages it answers, that it lets no device in, the key it signs alerts with, or whether voice dictation is enabled. */
 type Among = { hydras?: Record<string, string>; pages?: () => string[]; refuses?: boolean; alertKey?: string; voice?: boolean }
+
+const CITED_FIXTURES: Readonly<Record<string, Omit<CitedFileResponse, 'line'>>> = {
+  'web/chat.tsx': { name: 'hydra/web/chat.tsx', text: 'const one = 1\n<b>two</b>\n', cursor: 'cursor://file/x/web/chat.tsx:2' },
+  'design.md': { name: 'docs/design.md', text: '## Design Plan\n\nShip **Preview** wins cleanly.\n\nLine three detail.\n', cursor: 'cursor://file/x/docs/design.md' },
+  'flow.svg': { name: 'diagrams/flow.svg', text: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120" width="240" height="120"><script>parent.postMessage("svg-xss","*")</script><rect x="8" y="8" width="224" height="104" rx="12" fill="#e8eef7" stroke="#2c5282" stroke-width="2"/><text x="120" y="64" text-anchor="middle" font-family="system-ui" font-size="16" fill="#1a365d">Hydra Flow</text></svg>' },
+}
 
 /** Routes served by the fake server and the DOM selector proving each screen has loaded. */
 export const UI_SCREENS = [
@@ -361,9 +368,15 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /_fake/fail') { failNext = true; return Response.json({}) }
       if (route === 'POST /_fake/lose') { loseNext = true; return Response.json({}) }
       if (route === 'POST /_fake/toolong') { tooLong = true; return Response.json({}) }
-      // A session's messages that name `web/chat.tsx:2` and `gone.ts`: the first opens.
-      if (url.pathname.endsWith('/cited')) return Response.json({ open: Object.fromEntries((chats.get(url.pathname.split('/')[3]!) ?? []).filter(m => m.text.includes('`web/chat.tsx:2`')).map(m => [m.id, ['web/chat.tsx:2']])) })
-      if (url.pathname.includes('/cited/')) return Response.json({ name: 'hydra/web/chat.tsx', line: 2, text: 'const one = 1\n<b>two</b>\n', cursor: 'cursor://file/x/web/chat.tsx:2' })
+      // A session's messages that name known fixtures open in Preview; `gone.ts` stays plain words.
+      if (url.pathname.endsWith('/cited')) return Response.json({ open: Object.fromEntries((chats.get(url.pathname.split('/')[3]!) ?? []).flatMap(m => { const found = citedIn(m.text).filter(c => c.path in CITED_FIXTURES).map(c => c.span); return found.length ? [[m.id, found]] : [] })) })
+      if (url.pathname.includes('/cited/')) {
+        const [, , , thr, , mid, idx] = url.pathname.split('/')
+        const msg = (chats.get(thr!) ?? []).find(m => m.id === decodeURIComponent(mid!))
+        const cite = msg && citedIn(msg.text)[Number(idx)]
+        const fix = cite && CITED_FIXTURES[cite.path]
+        return fix ? Response.json({ ...fix, ...(cite.line !== undefined && { line: cite.line }) }) : Response.json({ ...CITED_FIXTURES['web/chat.tsx'], line: 2 })
+      }
       if (route === 'POST /_fake/reply') { say(thread, message({ who: 'session' }, url.searchParams.get('text') ?? 'A reply that arrives while you read.')); return Response.json({}) }
       if (route === 'POST /_fake/evil') { say(thread, message({ who: 'session' }, '<img src=x onerror="document.title=\'pwned\'"> <script>document.title="pwned"</script> [click me](javascript:document.title="pwned") ![remote](https://example.com/x.png)')); return Response.json({}) }
       if (route === 'POST /_fake/reread') { chats.get(thread)!.push(message({ who: 'session' }, 'Only the log had this.')); emit({ type: 'reread', thread }); return Response.json({}) }

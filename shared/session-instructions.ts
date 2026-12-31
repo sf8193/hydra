@@ -109,6 +109,9 @@ export function buildSessionInstructions(opts: SessionInstructionsOptions): stri
   const messageToolParts: string[] = []
   if (tools.has('reply') && replyAcceptsFiles) {
     messageToolParts.push('reply accepts file paths (files: ["/abs/path.png"]) for attachments.')
+    if (profile.drawsChats) {
+      messageToolParts.push('On Web, attaching `.html` (mocks), `.svg` (diagrams), or `.md` (plans) opens Preview beside chat; use it over long docs or ASCII diagrams.')
+    }
   }
   const actions: string[] = []
   if (tools.has('react') && postsReactions) actions.push('react to add emoji reactions')
