@@ -143,8 +143,9 @@ describe('the page under a name and icon', () => {
     const of = (builtIn: BuiltInIcon, iconVersion: string) => { const html = withLook(page, { name: 'hydra', iconVersion, builtIn }); return [/favicon\.png\?v=(\w+)/.exec(html)![1], /hydra-page" content="(\w+)"/.exec(html)![1]] }
     const seen = [of('minimal', ''), of('engraved', '1'), of('sculptural', '1')]
     expect(new Set(seen.map(s => s[0])).size).toBe(3)
+    expect(new Set(seen.map(s => s[1])).size).toBe(3)
     // Set again later, it is a new mark on the same address.
-    expect([of('engraved', '2')[0] === seen[1]![0], of('engraved', '2')[1] === seen[1]![1], seen[1]![1] === seen[0]![1]]).toEqual([true, false, false])
+    expect([of('engraved', '2')[0] === seen[1]![0], of('engraved', '2')[1] === seen[1]![1]]).toEqual([true, false])
   })
 
   test('is untouched by the defaults', () => {

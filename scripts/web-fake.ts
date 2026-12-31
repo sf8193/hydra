@@ -228,7 +228,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /_fake/files') { say(thread, { ...message({ who: 'session' }, 'The chart, and the numbers behind it.'), files: ['chart.png', 'numbers.csv', 'gone.png'] }); return Response.json({}) }
       const picture = req.method === 'GET' ? choiceFile(url.pathname) ?? iconFile(url.pathname, icon.builtIn ?? undefined) : undefined
       if (picture) return new Response(Bun.file(picture))
-      if (route === 'GET /manifest.webmanifest') return new Response(manifestOf({ name: 'hydra', iconVersion: '', builtIn: DEFAULT_ICON }), { headers: { 'content-type': 'application/manifest+json' } })
+      if (route === 'GET /manifest.webmanifest') return new Response(manifestOf({ name: 'hydra', builtIn: DEFAULT_ICON, ...icon }), { headers: { 'content-type': 'application/manifest+json' } })
       if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript' } })
       if (route === 'POST /_fake/slowpanel') { panelDelayMs = Number(url.searchParams.get('ms')); return Response.json({}) }
       if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }
@@ -419,7 +419,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /api/settings/look') {
         const asked = await req.json() as { icon?: string | { builtIn: BuiltInIcon } | null }
         looks.push(asked)
-        if (asked.icon !== undefined) icon = typeof asked.icon === 'string' ? { iconVersion: '1', builtIn: null } : { iconVersion: '', builtIn: asked.icon?.builtIn ?? DEFAULT_ICON }
+        if (asked.icon !== undefined) icon = typeof asked.icon === 'string' ? { iconVersion: '1', builtIn: null } : { iconVersion: (asked.icon?.builtIn ?? DEFAULT_ICON) === DEFAULT_ICON ? '' : '1', builtIn: asked.icon?.builtIn ?? DEFAULT_ICON }
         return Response.json({})
       }
       if (route.startsWith('POST /api/settings/')) return route.endsWith('restart') ? Response.json({ error: 'a review is running' }, { status: 409 }) : Response.json({})

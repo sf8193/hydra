@@ -723,6 +723,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
       await press('Enter', 13)
       await is('Engraved', 'Minimal', 'Engraved', 'Sculptural')
       expect(h.fake.looks.slice(before)).toEqual([{ name: 'Russell', icon: { builtIn: 'engraved' } }])
+      await until(`[...document.querySelectorAll('.icon-row button')].some(b => b.textContent === 'Use the default')`)
       h.fake.wears({ iconVersion: '7', builtIn: null })
       await settings()
       await is('Yours', 'Minimal', 'Engraved', 'Sculptural', 'Yours')

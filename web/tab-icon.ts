@@ -1,4 +1,4 @@
-// The browser tab's icon: the mark the page's link names (the built-in one, or the icon set on the settings screen), with a dot while a session needs the operator.
+// The browser tab's icon: the mark the page's link names (a built-in one, or the uploaded icon), with a dot while a session needs the operator.
 
 const SIZE = 64
 

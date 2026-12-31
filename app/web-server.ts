@@ -189,8 +189,8 @@ async function fields<K extends string>(req: Request, ...names: K[]): Promise<Re
   return ok ? body as Record<K, string> : undefined
 }
 
-/** The icon set on the settings screen, else the built-in file. */
-const iconOf = (set: Buffer | undefined, builtIn: string): Response => new Response(set ? new Uint8Array(set) : Bun.file(builtIn), { headers: { 'content-type': 'image/png', 'x-content-type-options': 'nosniff' } })
+/** The uploaded icon, else the built-in one's file. */
+const iconOf = (uploaded: Buffer | undefined, file: string): Response => new Response(uploaded ? new Uint8Array(uploaded) : Bun.file(file), { headers: { 'content-type': 'image/png', 'x-content-type-options': 'nosniff' } })
 
 /** `html` is the page (web/build.ts), built before the server starts so that a page that does not build stops the boot. */
 export function startWebServer(page: PageLink, port: number, html: string, deps: typeof liveDeps = liveDeps, remote?: RemoteDoor): { port: number; remotePort?: number; stop(): void } {

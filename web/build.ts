@@ -48,9 +48,9 @@ function builtInVersion(icon: BuiltInIcon): string {
 type IconInUse = { iconVersion: string; builtIn: BuiltInIcon | null }
 const addressVersion = ({ iconVersion, builtIn }: IconInUse): string => builtIn ? builtInVersion(builtIn) : iconVersion
 
-/** The kit's obsidian, the background of the built-in maskable and Apple icons, so an installed app opens on its icon's colour. An icon set on the settings screen may be any colour, so it names none. */
+/** The kit's obsidian, the background of the built-in maskable and Apple icons, so an installed app opens on its icon's colour. An uploaded icon may be any colour, so it names none. */
 const TILE = '#14130F'
-/** What a browser needs to install the page as an app. `iconSize`: the width of the icon set on the settings screen, which is one picture for every place. */
+/** What a browser needs to install the page as an app. `iconSize`: the width of an uploaded icon, which is one picture for every place. */
 export function manifestOf({ name, iconSize, ...inUse }: { name: string; iconSize?: number } & IconInUse): string {
   const icon = (path: string, size: number, purpose: 'any' | 'maskable' = 'any') => ({ src: versioned(path, addressVersion(inUse)), sizes: `${size}x${size}`, type: 'image/png', purpose })
   const icons = iconSize ? [icon('/icon.png', iconSize)] : [icon('/icon-192.png', 192), icon('/icon.png', 512), icon('/icon-maskable-192.png', 192, 'maskable'), icon('/icon-maskable.png', 512, 'maskable')]
@@ -62,11 +62,12 @@ export const WORKER = join(import.meta.dir, 'sw.js')
 
 /** The page under the name and icon set on the settings screen. Its mark changes with them, so an open page loads again. */
 export function withLook(html: string, { name, iconVersion, builtIn, nameVersion = '' }: { name: string; nameVersion?: string } & IconInUse): string {
-  if (name === DEFAULT_WEB_NAME && !iconVersion) return html
-  const mark = new Bun.CryptoHasher('sha256').update(`${name}\n${nameVersion}\n${iconVersion}`).digest('hex').slice(0, 8)
+  if (name === DEFAULT_WEB_NAME && builtIn === DEFAULT_ICON && !iconVersion) return html
+  const address = addressVersion({ iconVersion, builtIn })
+  const mark = new Bun.CryptoHasher('sha256').update(`${name}\n${nameVersion}\n${iconVersion}\n${address}`).digest('hex').slice(0, 8)
   return html.replace(/(<meta name="hydra-page" content="\w+)">/, (_, at) => `${at}${mark}">\n<meta name="hydra-name" content="${Bun.escapeHTML(name)}">`)
     .replace(`<title>${DEFAULT_WEB_NAME}</title>`, () => `<title>${Bun.escapeHTML(name)}</title>`)
-    .replaceAll(/(<(?:link rel="(?:icon|apple-touch-icon)" href|meta name="hydra-icon" content)="[^"?]+)\?v=\w+"/g, (_, at) => `${at}?v=${addressVersion({ iconVersion, builtIn })}"`)
+    .replaceAll(/(<(?:link rel="(?:icon|apple-touch-icon)" href|meta name="hydra-icon" content)="[^"?]+)\?v=\w+"/g, (_, at) => `${at}?v=${address}"`)
 }
 
 /** The page of a hydra that also shows others: it is told who they are, and may reach them and no one else. */
