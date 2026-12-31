@@ -46,7 +46,7 @@ export function Question({ asks, call, stuck, later, fix, children }: { /** A ca
   const putAway = () => (document.activeElement as HTMLElement).blur()
   const openUp = (e: MouseEvent) => {
     // A button does its own thing: the click reaches here after it, when "Show less" has already folded the card.
-    if (full || !keyboardUp() || (e.target as Element).closest('button')) return
+    if (full || !keyboardUp() || (e.target as Element).closest('button, input')) return
     putAway()
     setFull(true)
   }
