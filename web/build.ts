@@ -3,7 +3,7 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { DEFAULT_WEB_NAME } from '../shared/constants.js'
-import { versioned } from '../shared/web-look.js'
+import { BUILT_IN_ICONS, choicePath, DEFAULT_ICON, versioned, type BuiltInIcon } from '../shared/web-look.js'
 import { PREVIEW_PATH } from '../shared/web-files.js'
 import { deviceKey } from './stored.js'
 
@@ -27,23 +27,32 @@ const ICON_FILES: Readonly<Record<string, string>> = {
   '/icon.png': 'icon-512.png', '/icon-192.png': 'icon-192.png', '/icon-maskable.png': 'maskable-512.png', '/icon-maskable-192.png': 'maskable-192.png',
   '/apple-touch-icon.png': 'apple-touch-icon.png',
 }
-/** The built-in icon's file for an address. Undefined: not an icon's address. */
-export const iconFile = (path: string): string | undefined => ICON_FILES[path] && join(import.meta.dir, '../brand/icons/minimal/web', ICON_FILES[path])
+const brandFile = (icon: BuiltInIcon, file: string) => join(import.meta.dir, '../brand/icons', icon, 'web', file)
+/** A built-in icon's file for an address. Undefined: not an icon's address. */
+export const iconFile = (path: string, icon: BuiltInIcon = DEFAULT_ICON): string | undefined => ICON_FILES[path] && brandFile(icon, ICON_FILES[path])
+/** The file the settings screen shows a built-in icon as, for its address. */
+export const choiceFile = (path: string): string | undefined => { const icon = BUILT_IN_ICONS.find(i => choicePath(i) === path); return icon && brandFile(icon, 'icon-192.png') }
 
-let builtInVersion: string | undefined
-/** Changes when the built-in icon's files do, so that a browser that kept an older one asks again. */
-function builtIn(): string {
-  if (builtInVersion) return builtInVersion
+const versions = new Map<BuiltInIcon, string>()
+/** Differs for each built-in icon and changes when its files do, so that a browser that kept another asks again. */
+function builtInVersion(icon: BuiltInIcon): string {
+  const known = versions.get(icon)
+  if (known) return known
   const hash = new Bun.CryptoHasher('sha256')
-  for (const path of new Set(Object.keys(ICON_FILES).map(iconFile))) hash.update(readFileSync(path!))
-  return builtInVersion = hash.digest('hex').slice(0, 8)
+  for (const path of new Set(Object.keys(ICON_FILES).map(p => iconFile(p, icon)))) hash.update(readFileSync(path!))
+  const version = hash.digest('hex').slice(0, 8)
+  versions.set(icon, version)
+  return version
 }
+/** The icon in use: `builtIn`, or an uploaded one of this `iconVersion`. */
+type IconInUse = { iconVersion: string; builtIn: BuiltInIcon | null }
+const addressVersion = ({ iconVersion, builtIn }: IconInUse): string => builtIn ? builtInVersion(builtIn) : iconVersion
 
-/** The kit's obsidian, the background of the built-in maskable and Apple icons, so an installed app opens on its icon's colour. An icon set on the settings screen may be any colour, so it names none. */
+/** The kit's obsidian, the background of the built-in maskable and Apple icons, so an installed app opens on its icon's colour. An uploaded icon may be any colour, so it names none. */
 const TILE = '#14130F'
-/** What a browser needs to install the page as an app. `iconSize`: the width of the icon set on the settings screen, which is one picture for every place. */
-export function manifestOf({ name, iconVersion, iconSize }: { name: string; iconVersion: string; iconSize?: number }): string {
-  const icon = (path: string, size: number, purpose: 'any' | 'maskable' = 'any') => ({ src: versioned(path, iconVersion || builtIn()), sizes: `${size}x${size}`, type: 'image/png', purpose })
+/** What a browser needs to install the page as an app. `iconSize`: the width of an uploaded icon, which is one picture for every place. */
+export function manifestOf({ name, iconSize, ...inUse }: { name: string; iconSize?: number } & IconInUse): string {
+  const icon = (path: string, size: number, purpose: 'any' | 'maskable' = 'any') => ({ src: versioned(path, addressVersion(inUse)), sizes: `${size}x${size}`, type: 'image/png', purpose })
   const icons = iconSize ? [icon('/icon.png', iconSize)] : [icon('/icon-192.png', 192), icon('/icon.png', 512), icon('/icon-maskable-192.png', 192, 'maskable'), icon('/icon-maskable.png', 512, 'maskable')]
   return JSON.stringify({ name, short_name: name, start_url: '/', display: 'standalone', ...(!iconSize && { theme_color: TILE, background_color: TILE }), icons })
 }
@@ -52,12 +61,13 @@ export function manifestOf({ name, iconVersion, iconSize }: { name: string; icon
 export const WORKER = join(import.meta.dir, 'sw.js')
 
 /** The page under the name and icon set on the settings screen. Its mark changes with them, so an open page loads again. */
-export function withLook(html: string, { name, iconVersion, nameVersion = '' }: { name: string; iconVersion: string; nameVersion?: string }): string {
-  if (name === DEFAULT_WEB_NAME && !iconVersion) return html
-  const mark = new Bun.CryptoHasher('sha256').update(`${name}\n${nameVersion}\n${iconVersion}`).digest('hex').slice(0, 8)
+export function withLook(html: string, { name, iconVersion, builtIn, nameVersion = '' }: { name: string; nameVersion?: string } & IconInUse): string {
+  if (name === DEFAULT_WEB_NAME && builtIn === DEFAULT_ICON && !iconVersion) return html
+  const address = addressVersion({ iconVersion, builtIn })
+  const mark = new Bun.CryptoHasher('sha256').update(`${name}\n${nameVersion}\n${iconVersion}\n${address}`).digest('hex').slice(0, 8)
   return html.replace(/(<meta name="hydra-page" content="\w+)">/, (_, at) => `${at}${mark}">\n<meta name="hydra-name" content="${Bun.escapeHTML(name)}">`)
     .replace(`<title>${DEFAULT_WEB_NAME}</title>`, () => `<title>${Bun.escapeHTML(name)}</title>`)
-    .replaceAll(/(<(?:link rel="(?:icon|apple-touch-icon)" href|meta name="hydra-icon" content)="[^"?]+)\?v=\w+"/g, (_, at) => `${at}?v=${iconVersion || builtIn()}"`)
+    .replaceAll(/(<(?:link rel="(?:icon|apple-touch-icon)" href|meta name="hydra-icon" content)="[^"?]+)\?v=\w+"/g, (_, at) => `${at}?v=${address}"`)
 }
 
 /** The page of a hydra that also shows others: it is told who they are, and may reach them and no one else. */
@@ -91,7 +101,7 @@ export async function buildPage(): Promise<string> {
   const hashOf = (code: string) => `'sha256-${new Bun.CryptoHasher('sha256').update(code).digest('base64')}'`
   // The second guard behind markdown.tsx and cited blob SVGs (web/cited.tsx): only these two scripts run, nothing loads from another origin, and same-origin blob: URLs opened top-level inherit this policy.
   const policy = `default-src 'none'; script-src ${hashOf(script)} ${hashOf(LOOK)}; style-src 'unsafe-inline'; font-src data:; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'`
-  const mark = new Bun.CryptoHasher('sha256').update(LOOK + script + styles.join() + builtIn()).digest('hex').slice(0, 16)
+  const mark = new Bun.CryptoHasher('sha256').update(LOOK + script + styles.join() + builtInVersion(DEFAULT_ICON)).digest('hex').slice(0, 16)
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -100,10 +110,10 @@ export async function buildPage(): Promise<string> {
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>${DEFAULT_WEB_NAME}</title>
-<meta name="hydra-icon" content="${versioned('/icon-192.png', builtIn())}">
+<meta name="hydra-icon" content="${versioned('/icon-192.png', builtInVersion(DEFAULT_ICON))}">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
-<link rel="apple-touch-icon" href="${versioned('/apple-touch-icon.png', builtIn())}">
-<link rel="icon" href="${versioned('/favicon.png', builtIn())}">
+<link rel="apple-touch-icon" href="${versioned('/apple-touch-icon.png', builtInVersion(DEFAULT_ICON))}">
+<link rel="icon" href="${versioned('/favicon.png', builtInVersion(DEFAULT_ICON))}">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <script>${LOOK}</script>
 <style>${fonts.join('')}${styles.join('\n')}</style>

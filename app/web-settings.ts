@@ -5,6 +5,7 @@ import { ENV_FILE, PLATFORM, STATE_DIR } from '../infra/config.js'
 import { currentHydraConfig, hydraLoadEnv, reloadHydraConfig } from '../infra/hydra-config.js'
 import { watchdogLoaded } from '../infra/watchdog-loaded.js'
 import { readLook, writeLook, type LookChange, type WebLook } from '../infra/web-look.js'
+import { isBuiltInIcon, type BuiltInIcon } from '../shared/web-look.js'
 import { changeComputers, writeSpawnModel } from '../infra/web-settings.js'
 import type { ComputersRequest, SettingsResponse } from '../shared/web-settings.js'
 import { restartInBackground, restartRefusal } from './commands/global.js'
@@ -18,6 +19,12 @@ function computersRequest(body: unknown): ComputersRequest | undefined {
   const { add, remove } = (body ?? {}) as { add?: { name?: unknown; address?: unknown }; remove?: unknown }
   if (text(add?.name) && text(add.address)) return { add: { name: add.name.trim(), address: add.address.trim() } }
   return text(remove) ? { remove } : undefined
+}
+
+/** The built-in icon a request's `icon` names. */
+function builtInOf(icon: unknown): BuiltInIcon | undefined {
+  const { builtIn } = (icon ?? {}) as { builtIn?: unknown }
+  return isBuiltInIcon(builtIn) ? builtIn : undefined
 }
 
 export const liveSettings = {
@@ -36,12 +43,12 @@ export function webSettings(built: Readonly<Record<string, string>> | undefined,
   const version = git.success ? git.stdout.toString().trim() : undefined
 
   const read = async (): Promise<SettingsResponse> => {
-    const config = currentHydraConfig(), name = await machine(), { name: lookName, iconVersion } = look()
+    const config = currentHydraConfig(), name = await machine(), { name: lookName, iconVersion, builtIn } = look()
     return {
       computers: Object.entries(config.hydras ?? {}).map(([name, address]) => ({ name, address })),
       restartNeeded: !!built && !Bun.deepEquals({ ...config.hydras }, { ...built }),
       ...(name && { here: `https://${name}` }), devices: config.tailscaleDevices ?? [], ...(config.tailscaleLogin && { login: config.tailscaleLogin }),
-      look: { name: lookName, iconVersion },
+      look: { name: lookName, iconVersion, builtIn },
       model: { now: defaultModelName(), choices: modelChoices() },
       ...(version && { version }), since, watched: watchdogLoaded(PLATFORM),
     }
@@ -61,9 +68,9 @@ export function webSettings(built: Readonly<Record<string, string>> | undefined,
     }
     if (route === 'POST /api/settings/look') {
       const { name, icon } = (body ?? {}) as { name?: unknown; icon?: unknown }
-      const named = name === null || typeof name === 'string', pictured = icon === null || typeof icon === 'string'
-      if ((name !== undefined && !named) || (icon !== undefined && !pictured) || (name === undefined && icon === undefined)) return refuse(400, 'send {"name"?: string | null, "icon"?: base64 PNG | null}')
-      const why = deps.setLook({ ...(name !== undefined && { name: name as string | null }), ...(icon !== undefined && { icon: icon === null ? null : Buffer.from(icon as string, 'base64') }) })
+      const named = name === null || typeof name === 'string', chosen = builtInOf(icon), pictured = icon === null || typeof icon === 'string' || !!chosen
+      if ((name !== undefined && !named) || (icon !== undefined && !pictured) || (name === undefined && icon === undefined)) return refuse(400, 'send {"name"?: string | null, "icon"?: base64 PNG | {"builtIn": name} | null}')
+      const why = deps.setLook({ ...(name !== undefined && { name: name as string | null }), ...(icon !== undefined && { icon: icon === null ? null : chosen ?? Buffer.from(icon as string, 'base64') }) })
       return why === undefined ? Response.json({}) : refuse(422, why)
     }
     if (route === 'POST /api/settings/model') {

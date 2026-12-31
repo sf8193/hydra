@@ -4,8 +4,11 @@
 .settings section:first-child{border-top:0;padding-top:0}
 .settings h2{font-size:var(--text-size);font-weight:var(--weight-strong)}
 .settings .line2{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.settings .line2>span{flex:1;min-width:0;overflow-wrap:anywhere}
-.settings .icon-row{gap:12px}
-.settings .icon-btn{display:flex;flex:none}
+.settings .icon-row{gap:12px;align-items:flex-start;padding-top:6px}
+.settings .icons{display:flex;flex-wrap:wrap;gap:8px}
+.settings .icon-btn{display:flex;flex-direction:column;align-items:center;gap:6px;flex:none;width:64px;color:var(--text-muted)}
+.settings .icon-btn[aria-pressed=true]{color:var(--text);font-weight:var(--weight-strong)}
+.settings .icon-btn[aria-pressed=true] .app-icon{outline:2px solid var(--text);outline-offset:2px}
 .settings .icon-btn:hover .app-icon{border-color:var(--border-control)}
 .settings .name-row{flex-wrap:nowrap}
 .settings .app-icon{width:48px;height:48px;flex:none;border-radius:calc(var(--radius)*1.2);object-fit:cover;border:1px solid var(--border);background:var(--surface-raised)}

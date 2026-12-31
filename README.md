@@ -121,7 +121,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | [Checklist](docs/web.md#checklist) ("3 of 6" on a web chat and on Home) | you want to see how much of a session's work is left; nothing to set up | read its replies |
 | [Preview](docs/web.md#preview) (beside a web chat) | you want to see the page, plan, drawing or code a session made | download the file from the chat |
 | [Groups](docs/web.md#groups) (`[groups.<id>]`, the web app's session list and Home) | you want the sessions in sections by project, fewer to look through | one flat list, starred sessions on top |
-| [Web app settings](#web-app-settings) (the gear under the sessions) | you want to rename the web app and give it your own icon, add a computer, send a test alert, change the default model or restart without a terminal | edit `hydra.toml` and `.env` |
+| [Web app settings](#web-app-settings) (the gear under the sessions) | you want to rename the web app, pick its icon or give it your own, add a computer, send a test alert, change the default model or restart without a terminal | edit `hydra.toml` and `.env` |
 | [Linux watchdog](#linux-startup) (automatic with user systemd) | you want Hydra to recover after a crash | start it with `hydra up <platform>` |
 | A teammate in a place's `allow` ([ACCESS.md](ACCESS.md)) | they should drive sessions in that channel | 👍 the bot's "Stranger danger" prompt: that one person, in that one thread (they may still need to tag the bot) |
 | A session bound to a thread ([ACCESS.md](ACCESS.md#binding-a-session-to-a-thread)) | a session started elsewhere should follow a channel thread | — |

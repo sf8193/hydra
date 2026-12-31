@@ -7,7 +7,7 @@ import type { ComputersRequest, SettingsResponse } from '../shared/web-settings.
 import { Copy } from './copy.js'
 import { HOME, useHydra, type Hydra } from './hydra.js'
 import { squareIcon } from './icon-file.js'
-import { NAME_MAX, versioned } from '../shared/web-look.js'
+import { BUILT_IN_ICONS, choicePath, NAME_MAX, versioned, type BuiltInIcon } from '../shared/web-look.js'
 import { Look } from './look.js'
 import { reloadNow } from './newer.js'
 import type { useAlerts } from './alerts.js'
@@ -84,7 +84,7 @@ function Computers({ own, here }: { own: ReturnType<typeof useSettings>; here: b
 
 /** The name and icon the app shows for the hydra on screen. On the page's own hydra the page loads again after a change, as its title, sidebar and tab icon are set at load. */
 function Identity({ shown, hydra, identity }: { shown: ReturnType<typeof useSettings>; hydra: Hydra; identity: NonNullable<SettingsResponse['look']> }) {
-  const { name, iconVersion } = identity
+  const { name, iconVersion, builtIn } = identity
   const [typed, setTyped] = useState(name)
   const [failed, setFailed] = useState<string>()
   const [saved, setSaved] = useState(false)
@@ -97,9 +97,11 @@ function Identity({ shown, hydra, identity }: { shown: ReturnType<typeof useSett
     if (hydra.home) reloadNow()
     else setSaved(true)
   }
+  /** The page loads again after it, so a name typed and not yet saved goes with it. */
+  const setIcon = (icon: string | { builtIn: BuiltInIcon }) => change({ ...(typed.trim() && typed.trim() !== name && { name: typed.trim() }), icon })
   const pick = async (file: File | undefined) => {
     clear()
-    if (file) try { await change({ icon: await squareIcon(file) }) } catch (e) { setFailed((e as Error).message) }
+    if (file) try { await setIcon(await squareIcon(file)) } catch (e) { setFailed((e as Error).message) }
   }
   return <section><h2>Name and icon{!hydra.home && `, on ${hydra.name}`}</h2>
     <div class="line2 name-row">
@@ -107,13 +109,20 @@ function Identity({ shown, hydra, identity }: { shown: ReturnType<typeof useSett
       <button class="btn pri" disabled={!typed.trim() || typed.trim() === name} onClick={() => void change({ name: typed.trim() })}>Save</button>
     </div>
     <div class="line2 icon-row">
-      {hydra.home && <button type="button" class="icon-btn" tabIndex={-1} aria-hidden="true" onMouseDown={e => e.preventDefault()} onClick={() => fileRef.current?.click()}><img class="app-icon" src={versioned('/icon-192.png', iconVersion)} alt="" width="48" height="48" /></button>}
-      <button type="button" class="btn" onClick={() => fileRef.current?.click()}>Choose icon</button>
+      {/* Buttons, not radios: an arrow key would set each one it passes, and load the page again. A hydra that names none in use takes none. */}
+      {builtIn !== undefined && <div class="icons" role="group" aria-label="Icon">
+        {BUILT_IN_ICONS.map(icon => <button key={icon} type="button" class="icon-btn" aria-pressed={builtIn === icon} onClick={() => void setIcon({ builtIn: icon })}>
+          <img class="app-icon" src={choicePath(icon)} alt="" width="48" height="48" /><span class="sm">{icon[0]!.toUpperCase() + icon.slice(1)}</span></button>)}
+        {builtIn === null && <button type="button" class="icon-btn" aria-pressed title="Upload another image" onClick={() => fileRef.current?.click()}>
+          <img class="app-icon" src={hydra.url(versioned('/icon.png', iconVersion))} alt="" width="48" height="48" /><span class="sm">Yours</span></button>}
+      </div>}
+      <button type="button" class="btn" onClick={() => fileRef.current?.click()}>Upload image</button>
       {(name !== DEFAULT_WEB_NAME || iconVersion) && <button class="btn" onClick={() => void change({ name: null, icon: null })}>Use the default</button>}
     </div>
     <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void pick(file) }} />
     {failed && <p class="failed sm" role="alert">{failed}</p>}
     {saved && <p class="sm" role="status">Saved.</p>}
+    {builtIn === null && <p class="mute sm">Picking one of hydra's icons removes yours.</p>}
     <p class="mute sm">The icon is also the browser tab's. An app already on a Home Screen may keep its old name and icon until it is added again.{!hydra.home && ` A name set here shows on ${hydra.name}'s own page.`}</p>
   </section>
 }

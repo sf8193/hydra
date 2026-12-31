@@ -654,19 +654,16 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await cdp('Page.navigate', { url: 'about:blank' })
     await cdp('Page.navigate', { url: `${h.fake.url}/#/settings` })
     await until(`!!document.querySelector('input[type=file]')`)
-    // Clicking either Choose icon or the preview icon delegates to the hidden file input, and mousedown on the aria-hidden preview is cancelled.
+    // Upload image opens the file picker.
     expect(await js(`(() => {
       const input = document.querySelector('input[type=file]')
       let clicks = 0
       input.click = () => { clicks++ }
       try {
-        [...document.querySelectorAll('.icon-row button')].find(b => b.textContent === 'Choose icon').click()
-        const iconBtn = document.querySelector('.icon-row .icon-btn')
-        const focusAllowed = iconBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
-        iconBtn.click()
-        return [clicks, focusAllowed]
+        [...document.querySelectorAll('.icon-row button')].find(b => b.textContent === 'Upload image').click()
+        return clicks
       } finally { delete input.click }
-    })()`)).toEqual([2, false])
+    })()`)).toBe(1)
     await js(`(async () => { const c = Object.assign(document.createElement('canvas'), { width: 300, height: 200 }); const g = c.getContext('2d'); g.fillStyle = '#f00'; g.fillRect(0, 0, 100, 200); g.fillStyle = '#0f0'; g.fillRect(100, 0, 100, 200); g.fillStyle = '#00f'; g.fillRect(200, 0, 100, 200)
       const blob = await new Promise(done => c.toBlob(done)), data = new DataTransfer(), input = document.querySelector('input[type=file]')
       data.items.add(new File([blob], 'wide.png', { type: 'image/png' })); input.files = data.files; input.dispatchEvent(new Event('change', { bubbles: true })) })()`)
@@ -701,12 +698,45 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
       const res = await real(path, o)
       if (!String(path).endsWith('/api/settings')) return res
       const said = await res.json()
-      return Response.json({ ...said, look: { ...said.look, iconVersion: 'another' } })
+      return Response.json({ ...said, look: { ...said.look, iconVersion: 'another', builtIn: null } })
     }; location.hash = '#/settings'`)
-    await until(`document.querySelector('.settings .app-icon')?.src.endsWith('/icon-192.png?v=another')`)
+    await until(`document.querySelector('.settings [aria-pressed=true] .app-icon')?.src.endsWith('/icon.png?v=another')`)
     expect(await js(`document.querySelector('.brand img').src`)).toBe(beside)
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
+  }, 20_000)
+
+  // Guards: the icon in use not marked, a choice sent as anything but one name, the uploaded picture not shown as one, and a choice offered to a hydra that would refuse it.
+  test('offers the built-in icons with the one in use marked, by keyboard too', async () => {
+    const shown = `JSON.stringify([...document.querySelectorAll('.icons button')].map(b => [b.textContent, b.ariaPressed === 'true', b.querySelector('img').complete && b.querySelector('img').naturalWidth > 0]))`
+    const settings = async () => { await cdp('Page.navigate', { url: 'about:blank' }); await cdp('Page.navigate', { url: `${h.fake.url}/#/settings` }) }
+    const is = (used: string, ...names: string[]) => until(`${shown} === ${JSON.stringify(JSON.stringify(names.map(n => [n, n === used, true])))}`)
+    const before = h.fake.looks.length
+    try {
+      h.fake.wears({ iconVersion: '', builtIn: 'minimal' })
+      await settings()
+      await is('Minimal', 'Minimal', 'Engraved', 'Sculptural')
+      // Guards: a name typed and not saved lost as the page loads again after the pick.
+      await js(`(() => { const i = document.querySelector('.name-row input'); i.value = 'Russell'; i.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+      await until(`document.querySelector('.name-row button').disabled === false`)
+      await js(`document.querySelectorAll('.icons button')[1].focus()`)
+      await press('Enter', 13)
+      await is('Engraved', 'Minimal', 'Engraved', 'Sculptural')
+      expect(h.fake.looks.slice(before)).toEqual([{ name: 'Russell', icon: { builtIn: 'engraved' } }])
+      await until(`[...document.querySelectorAll('.icon-row button')].some(b => b.textContent === 'Use the default')`)
+      h.fake.wears({ iconVersion: '7', builtIn: null })
+      await settings()
+      await is('Yours', 'Minimal', 'Engraved', 'Sculptural', 'Yours')
+      expect(await js(`document.querySelector('.settings').textContent.includes("removes yours")`)).toBe(true)
+      h.fake.wears({ iconVersion: '' })
+      await settings()
+      await until(`[...document.querySelectorAll('.icon-row button')].some(b => b.textContent === 'Upload image')`)
+      expect(await js(`document.querySelectorAll('.icons').length`)).toBe(0)
+    } finally {
+      h.fake.wears({ iconVersion: '', builtIn: 'minimal' })
+      await cdp('Page.navigate', { url: 'about:blank' })
+      await open()
+    }
   }, 20_000)
 
   // Guards: the settings of a hydra that predates the name and icon, which another hydra's page shows, throwing instead of drawing the rest.

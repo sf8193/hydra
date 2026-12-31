@@ -9,7 +9,8 @@ import type { Act } from '../shared/acts.js'
 import type { FixRequest, PageEvent, PostRequest, PushRequest, SpawnRequest, KeysRequest, Activity } from '../shared/web-api.js'
 import type { FleetResponse, Turn } from '../shared/web-fleet.js'
 import type { SettingsResponse } from '../shared/web-settings.js'
-import { buildPage, framePolicy, iconFile, manifestOf, withHydras, WORKER } from '../web/build.js'
+import { DEFAULT_ICON, type BuiltInIcon } from '../shared/web-look.js'
+import { buildPage, choiceFile, framePolicy, iconFile, manifestOf, withHydras, WORKER } from '../web/build.js'
 import { citedIn, type CitedFileResponse } from '../shared/cited.js'
 import { previewAt, previewHeaders } from '../shared/web-files.js'
 import { readerWrite } from '../app/web-reader.js'
@@ -104,6 +105,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   const looks: unknown[] = []
   /** Answers settings as a hydra that predates the name and icon does: with no `look`. */
   let unlooked = false
+  /** The icon in use, as the settings screen last set it. A hydra from before the built-in icons names none. */
+  let icon: { iconVersion: string; builtIn?: BuiltInIcon | null } = { iconVersion: '', builtIn: DEFAULT_ICON }
   /** The message of every fork asked for. */
   const forks: string[] = []
   /** Every subscription taken for alerts. */
@@ -223,9 +226,9 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /api/push' && alertKey) { subscribed.push(await req.json() as PushRequest); return Response.json({}) }
       // A picture, a document, and a picture deleted since.
       if (route === 'POST /_fake/files') { say(thread, { ...message({ who: 'session' }, 'The chart, and the numbers behind it.'), files: ['chart.png', 'numbers.csv', 'gone.png'] }); return Response.json({}) }
-      const icon = req.method === 'GET' ? iconFile(url.pathname) : undefined
-      if (icon) return new Response(Bun.file(icon))
-      if (route === 'GET /manifest.webmanifest') return new Response(manifestOf({ name: 'hydra', iconVersion: '' }), { headers: { 'content-type': 'application/manifest+json' } })
+      const picture = req.method === 'GET' ? choiceFile(url.pathname) ?? iconFile(url.pathname, icon.builtIn ?? undefined) : undefined
+      if (picture) return new Response(Bun.file(picture))
+      if (route === 'GET /manifest.webmanifest') return new Response(manifestOf({ name: 'hydra', builtIn: DEFAULT_ICON, ...icon }), { headers: { 'content-type': 'application/manifest+json' } })
       if (route === 'GET /sw.js') return new Response(Bun.file(WORKER), { headers: { 'content-type': 'text/javascript' } })
       if (route === 'POST /_fake/slowpanel') { panelDelayMs = Number(url.searchParams.get('ms')); return Response.json({}) }
       if (route === 'POST /_fake/slowboard') { boardDelayMs = 1500; return Response.json({}) }
@@ -412,8 +415,13 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         if (fix[1] === 'main' && main >= 0) { asked.splice(main, 1); emit({ type: 'board' }) }
         return Response.json({})
       }
-      if (route === 'GET /api/settings') return Response.json({ computers: [{ name: 'Mac mini', address: 'https://mini.tail1234.ts.net' }], restartNeeded: true, ...(unlooked ? {} : { look: { name: 'hydra', iconVersion: '' } }), here: 'https://studio.tail1234.ts.net', devices: ['100.101.102.103'], login: 'sam@example.com', model: { now: 'sonnet', choices: [{ engine: 'Claude', models: ['opus', 'sonnet', 'haiku'] }, { engine: 'Codex', models: ['sol'] }, { engine: 'omp', models: ['omp-sonnet'] }, { engine: 'Antigravity', models: ['neon'] }] }, version: '1a2b3c4d', since: 1_767_225_600_000, watched: true } satisfies SettingsResponse)
-      if (route === 'POST /api/settings/look') { looks.push(await req.json()); return Response.json({}) }
+      if (route === 'GET /api/settings') return Response.json({ computers: [{ name: 'Mac mini', address: 'https://mini.tail1234.ts.net' }], restartNeeded: true, ...(unlooked ? {} : { look: { name: 'hydra', ...icon } }), here: 'https://studio.tail1234.ts.net', devices: ['100.101.102.103'], login: 'sam@example.com', model: { now: 'sonnet', choices: [{ engine: 'Claude', models: ['opus', 'sonnet', 'haiku'] }, { engine: 'Codex', models: ['sol'] }, { engine: 'omp', models: ['omp-sonnet'] }, { engine: 'Antigravity', models: ['neon'] }] }, version: '1a2b3c4d', since: 1_767_225_600_000, watched: true } satisfies SettingsResponse)
+      if (route === 'POST /api/settings/look') {
+        const asked = await req.json() as { icon?: string | { builtIn: BuiltInIcon } | null }
+        looks.push(asked)
+        if (asked.icon !== undefined) icon = typeof asked.icon === 'string' ? { iconVersion: '1', builtIn: null } : { iconVersion: (asked.icon?.builtIn ?? DEFAULT_ICON) === DEFAULT_ICON ? '' : '1', builtIn: asked.icon?.builtIn ?? DEFAULT_ICON }
+        return Response.json({})
+      }
       if (route.startsWith('POST /api/settings/')) return route.endsWith('restart') ? Response.json({ error: 'a review is running' }, { status: 409 }) : Response.json({})
       if (route === 'GET /api/fleet') return Response.json(fleet())
       if (route === 'GET /api/since') return Response.json({ changes: demo ? [] : [{ kind: 'session', name: 'otter', thread: 'web-otter', text: 'Needs you: Merge PR 212?', at: Date.now() - 8 * 60_000 }, { kind: 'pr', name: '#1452', text: 'merged: Web: page long chats with tail loads', at: Date.now() - 5 * 60_000, url: 'https://github.com/o/r/pull/1452' }, { kind: 'session', name: 'pixel', thread: 'web-pixel', text: 'Checks passed, ready for review', at: Date.now() - 2 * 60_000 }], more: 0 })
@@ -557,7 +565,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       return res
     },
   })
-  return { transcriptions, strays, looks, unlooked: (on = true) => { unlooked = on }, forks, acts, posts, writtenTo, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => { transcribeGate?.resolve(); transcribeGate = undefined; server.stop(true) } }
+  return { transcriptions, strays, looks, unlooked: (on = true) => { unlooked = on }, wears: (now: typeof icon) => { icon = now }, forks, acts, posts, writtenTo, subscribed, broken: (on = true) => { broken = on }, front: () => front, sleep: () => { asleep = new Promise(done => { wake = () => { asleep = undefined; done() } }) }, wake: () => wake(), url: `http://127.0.0.1:${server.port}`, keys, fixed, reads, typedKeys, mostTyping: () => mostTyping, listeners: () => streams.size, stop: () => { transcribeGate?.resolve(); transcribeGate = undefined; server.stop(true) } }
 }
 
 if (import.meta.main) console.log(`fake hydra on ${(await startFake(Number(process.env.FAKE_PORT ?? 7641))).url}`)
