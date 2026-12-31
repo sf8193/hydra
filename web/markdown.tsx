@@ -2,6 +2,7 @@
 // nodes: no HTML is parsed, no image is loaded, and a link is followed only to the web or a mail address.
 
 import type { ComponentChildren } from 'preact'
+import { useMemo } from 'preact/hooks'
 import { parsePrUrl } from '../shared/pr-url.js'
 import { NO_REFS, type ChatRefs } from './chatrefs.js'
 import { Copy } from './copy.js'
@@ -142,4 +143,9 @@ export function markdown(source: string, refs: ChatRefs = NO_REFS): ComponentChi
   }
   flush()
   return out
+}
+
+/** Parsed once per text and what it can link to, not on every keystroke in the box below. */
+export function Text({ text, refs = NO_REFS }: { text: string; refs?: ChatRefs }) {
+  return <div class="tx">{useMemo(() => markdown(text, refs), [text, refs.key])}</div>
 }

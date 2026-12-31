@@ -7,7 +7,7 @@ import type { ChatMessage } from '../shared/chat-entry.js'
 import { PREVIEW_PATH, type PreviewKind } from '../shared/web-files.js'
 import { ago } from './age.js'
 import { CitedFile } from './cited.js'
-import { Text } from './chat.js'
+import { Text } from './markdown.js'
 import { linesOf, MAX_WORDS } from './highlight.js'
 import { filePath, useHydra } from './hydra.js'
 import type { Entry } from './store.js'
@@ -25,8 +25,8 @@ export const previewsIn = (entries: readonly Entry[]): Shown[] => entries.flatMa
 /** The newest version of each, the newest first. */
 export const newestOf = (all: readonly Shown[]): Shown[] => all.filter((f, i) => all.findIndex(o => o.name === f.name) === i)
 
-/** A row this wide has the chat's words in full and most of what Preview starts at beside them (preview.css), so it may open by itself. */
-const ROOM_PX = 1440
+/** A row this wide (~1208px window with the 248px sidebar) fits the chat's 560px column plus 400px for Preview (preview.css), so it may open by itself. */
+const ROOM_PX = 960
 /** Chats whose choices are kept. */
 const KEPT = 200
 
@@ -90,7 +90,7 @@ export function Preview({ thread, preview }: { thread: string; preview: ReturnTy
   const [ran, setRan] = useState<string>()
   useLayoutEffect(() => setRan(undefined), [shown?.key])
   const hydra = useHydra()
-  if (cited) return <CitedFile key={`${cited.message}/${cited.n}`} thread={thread} message={cited.message} n={cited.n} close={closeNamed} />
+  if (cited) return <CitedFile key={`${thread}/${cited.message}/${cited.n}`} thread={thread} message={cited.message} n={cited.n} close={closeNamed} />
   if (!shown) return null
   const at = hydra.url(filePath(thread, shown.message, shown.index))
   const listed = files.includes(shown) ? files : [shown, ...files]

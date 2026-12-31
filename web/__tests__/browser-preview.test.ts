@@ -35,8 +35,62 @@ describeBrowser('Preview in a browser', (h) => {
       .toEqual(['hydra/web/chat.tsx', '2<b>two</b>\n', false, 'cursor://file/x/web/chat.tsx:2'])
     // A coloured word stays in its line, and the numbers are not copied.
     expect(await js(`[...['.pvc .sx-k', '.pvc .ln'].map(s => getComputedStyle(document.querySelector(s)).display), getComputedStyle(document.querySelector('.pvc i')).userSelect]`)).toEqual(['inline', 'block', 'none'])
+    // Plain source files get no Source/Rendered toggle button.
+    expect(await js(`[...document.querySelectorAll('.pvh .btn')].map(b => b.textContent)`)).toEqual(['Open in Cursor', 'Close'])
     await click('.pvh .btn', 'Close')
     await until(`!document.querySelector('.pvc')`)
+  }, 20_000)
+
+  // Guards: cited Markdown/SVG opening as raw text instead of rendered, pinned .md:N losing its off-screen line jump, blob URLs leaking, and cited SVG executing scripts.
+  test('renders cited Markdown and SVG with a Source toggle, and respects line pins', async () => {
+    await width(1280)
+    await fresh('#/s/web-otter')
+    await until(`!!document.querySelector('.msgs .m')`)
+    await js(`(() => { window.svgXss = []; window.revoked = []; window.onmessage = e => { if (e.data === 'svg-xss') window.svgXss.push(e.data) }; window.realRevoke = URL.revokeObjectURL; URL.revokeObjectURL = u => { window.revoked.push(u); return window.realRevoke.call(URL, u) } })()`)
+    try {
+      await h.make('reply?text=' + encodeURIComponent('Read `design.md`, jump to `design.md:45`, past end `design.md:999`, or inspect `flow.svg`.'))
+      const tap = (name: string) => js(`[...document.querySelectorAll('.filelink')].find(b => b.textContent === ${JSON.stringify(name)}).click()`)
+      await until(`['design.md', 'design.md:45', 'design.md:999', 'flow.svg'].every(n => [...document.querySelectorAll('.filelink')].some(b => b.textContent === n))`)
+
+      // Unpinned .md defaults to Rendered Markdown, toggles to Source and back.
+      await tap('design.md')
+      await until(`!!document.querySelector('.pvw :is(h2, h3, h4)')`)
+      expect(await js(`[document.querySelector('.pvw :is(h2, h3, h4)').textContent, document.querySelector('.pvw b').textContent, document.querySelector('.pvh .btn').textContent]`)).toEqual(['Design Plan', 'Preview', 'Source'])
+      await click('.pvh .btn', 'Source')
+      await until(`!!document.querySelector('.pvc pre')`)
+      expect(await js(`[document.querySelector('.pvc pre').textContent.includes('## Design Plan'), document.querySelector('.pvh .btn').textContent]`)).toEqual([true, 'Rendered'])
+      await click('.pvh .btn', 'Rendered')
+      await until(`!!document.querySelector('.pvw :is(h2, h3, h4)')`)
+
+      // Pinned .md:45 defaults to Source scrolled down to off-screen line 45, and re-scrolls after Rendered -> Source.
+      await tap('design.md:45')
+      await until(`document.querySelector('.pvc .ln.at')?.textContent?.startsWith('45') && document.querySelector('.pvc').scrollTop > 0`)
+      expect(await js(`document.querySelector('.pvh .btn').textContent`)).toBe('Rendered')
+      await click('.pvh .btn', 'Rendered')
+      await until(`!!document.querySelector('.pvw :is(h2, h3, h4)')`)
+      await click('.pvh .btn', 'Source')
+      await until(`document.querySelector('.pvc .ln.at')?.textContent?.startsWith('45') && document.querySelector('.pvc').scrollTop > 0`)
+
+      // Past-EOF warning appears in Source and hides in Rendered.
+      await tap('design.md:999')
+      await until(`document.querySelector('.pvs')?.textContent?.includes('not 999')`)
+      await click('.pvh .btn', 'Rendered')
+      await until(`!!document.querySelector('.pvw :is(h2, h3, h4)')`)
+      expect(await js(`document.querySelector('.pvs').textContent`)).toBe('As it is now.')
+
+      // Cited .svg defaults to Zoom blob <img> with zero script/onload/foreignObject execution, toggles to highlighted XML, and revokes its blob URL on unmount.
+      await tap('flow.svg')
+      await until(`!!document.querySelector('.zoom img')?.naturalWidth`)
+      const svgUrl = await js(`document.querySelector('.zoom img').src`)
+      expect([svgUrl.startsWith('blob:'), await js(`[window.svgXss.length, document.querySelector('.pvh .btn').textContent]`)]).toEqual([true, [0, 'Source']])
+      await click('.pvh .btn', 'Source')
+      await until(`!!document.querySelector('.pvc pre .sx-k') && window.revoked.includes(${JSON.stringify(svgUrl)})`)
+      expect(await js(`[document.querySelector('.pvc pre').textContent.includes('<svg'), window.svgXss.length, document.querySelector('.pvh .btn').textContent]`)).toEqual([true, 0, 'Rendered'])
+      await click('.pvh .btn', 'Close')
+      await until(`!document.querySelector('.pv')`)
+    } finally {
+      await js(`if (window.realRevoke) { URL.revokeObjectURL = window.realRevoke; delete window.realRevoke }`)
+    }
   }, 20_000)
 
   // Guards: a page a session sent, which can hold text from anywhere, reading or pressing anything in hydra or reaching any server.
@@ -131,7 +185,8 @@ describeBrowser('Preview in a browser', (h) => {
     await until(`[...document.querySelectorAll('button.file')].some(e => e.textContent.includes('more.md'))`)
     expect(await js(`[${open}, ${mark}]`)).toEqual([false, true])
     // Tapped in the chat, it opens at that file; another view is one tap away, at its own width, and leaves Preview shut.
-    await click('button.file', 'flow.svg')
+    expect(await js(`!!document.querySelector('button.pvcard svg')`)).toBe(true)
+    await click('button.pvcard', 'flow.svg')
     await until(`!!document.querySelector('.work .zoom img')?.naturalWidth && ${shown} === 'flow.svg'`)
     await click('.ptabs button', 'Terminal')
     await until(`!!document.querySelector('.term') && !${open} && ${still}`)
@@ -139,15 +194,19 @@ describeBrowser('Preview in a browser', (h) => {
     await send('typed.md', 'x', 'web-pixel')
     await js(`location.hash = '#/s/web-pixel'`)
     await until(open)
-    // Where there is no room it waits, and one sent after the panel is shut on it is marked.
-    await width(1200)
-    await click('.ico.flip')
-    await until(`!document.querySelector('.work')`)
-    await send('typed.md', 'y', 'web-pixel')
+    // Exact ROOM_PX = 960 boundary (sidebar = 248px) on un-shut chats: 1207px (.cols = 959px) waits, 1208px (.cols = 960px) auto-opens.
+    await width(1207)
+    await js(`location.hash = '#/s/web-birch'`)
+    await until(`document.querySelector('.msgs')?.getAttribute('aria-label') === 'Messages with birch'`)
+    await send('narrow.md', '# Narrow', 'web-birch')
     await until(mark)
     expect(await js(open)).toBe(false)
-    await click('.pvbtn')
-    await until(open)
+    await width(1208)
+    await send('laptop.md', '# Laptop Preview', 'web-sparrow')
+    await js(`location.hash = '#/s/web-sparrow'`)
+    await until(`${open} && ${shown} === 'laptop.md'`)
+    await js(`location.hash = '#/s/web-pixel'`)
+    await until(`document.querySelector('.msgs')?.getAttribute('aria-label') === 'Messages with pixel' && ${open}`)
     await click('[aria-label="Full screen"]')
     await until(`!!document.querySelector('dialog.pv[open]')`)
     await press('Escape', 27)

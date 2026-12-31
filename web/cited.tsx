@@ -3,9 +3,12 @@
 import { createContext } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { citedIn, type CitedFileResponse, type CitedResponse } from '../shared/cited.js'
-import { linesOf } from './highlight.js'
+import { previewKind } from '../shared/web-files.js'
+import { linesOf, MAX_WORDS } from './highlight.js'
 import { chatPath, useHydra } from './hydra.js'
+import { Text } from './markdown.js'
 import type { Entry } from './store.js'
+import { Zoom } from './zoom.js'
 
 /** The names of each message that open, and the way to open one. */
 export const Cited = createContext<{ open: CitedResponse['open']; show: (message: string, n: number) => void } | undefined>(undefined)
@@ -28,33 +31,54 @@ export function useCited(thread: string, entries: readonly Entry[]): CitedRespon
   return got?.thread === thread ? got.open : {}
 }
 
-/** The file as it is now, at the line named. */
+/** Draws a cited SVG snapshot via a blob URL inside Zoom's <img> so scripts/fetches stay off and Rendered matches Source; if opened in a new tab, it inherits web/build.ts's CSP (no scripts, default-src 'none'). */
+function SvgPreview({ text, name }: { text: string; name: string }) {
+  const [url, setUrl] = useState<string>()
+  useEffect(() => {
+    const next = URL.createObjectURL(new Blob([text], { type: 'image/svg+xml' }))
+    setUrl(next)
+    return () => URL.revokeObjectURL(next)
+  }, [text])
+  return url ? <Zoom src={url} name={name} /> : null
+}
+
+/** The file as it is now: rendered by default for unpinned Markdown/SVG, else source scrolled to the named line. */
 export function CitedFile({ thread, message, n, close }: { thread: string; message: string; n: number; close: () => void }) {
   const hydra = useHydra()
   const [got, setGot] = useState<CitedFileResponse | { refused: string }>()
+  const [mode, setMode] = useState<'source' | 'rendered'>()
   const line = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     let left = false
-    setGot(undefined)
     hydra.call<CitedFileResponse>(chatPath(thread, `/cited/${encodeURIComponent(message)}/${n}`))
       .then(r => { if (!left) setGot(r) }, e => { if (!left) setGot({ refused: e instanceof Error ? e.message : 'it could not be loaded' }) })
     return () => { left = true }
   }, [thread, message, n])
-  useLayoutEffect(() => line.current?.scrollIntoView({ block: 'center' }), [got])
   const file = got && 'text' in got ? got : undefined
-  const lines = useMemo(() => file && linesOf(file.text.replace(/\n$/, ''), file.name), [file])
+  const kind = file ? previewKind(file.name) : undefined
+  const renderable = !!file && ((kind === 'words' && file.text.length <= MAX_WORDS) || kind === 'drawing')
+  const view: 'source' | 'rendered' = !renderable ? 'source' : mode ?? (file?.line !== undefined ? 'source' : 'rendered')
+  useLayoutEffect(() => { if (view === 'source') line.current?.scrollIntoView({ block: 'center' }) }, [got, view])
+  const lines = useMemo(() => file && view === 'source' ? linesOf(file.text.replace(/\n$/, ''), file.name) : undefined, [file, view])
   return <section class="pv" aria-label="Preview">
-    <header class="pvh">
+    <header class="pvh pvhc">
       <b title={file?.name}>{file?.name ?? 'File'}</b>
-      {/* Only for a file of the hydra this page came from, on its own computer: hydra says so by sending the address. */}
-      {file?.cursor && hydra.home && <a class="btn" href={file.cursor}>Open in Cursor</a>}
-      <button class="btn" onClick={close}>Close</button>
+      <div class="pva">
+        {renderable && <button class="btn" onClick={() => setMode(view === 'rendered' ? 'source' : 'rendered')}>{view === 'rendered' ? 'Source' : 'Rendered'}</button>}
+        {/* Only for a file of the hydra this page came from, on its own computer: hydra says so by sending the address. */}
+        {file?.cursor && hydra.home && <a class="btn" href={file.cursor}>Open in Cursor</a>}
+        <button class="btn" onClick={close}>Close</button>
+      </div>
     </header>
     {!got ? <p class="pvs mute" role="status">Loading…</p>
       : 'refused' in got ? <p class="pvs mute" role="status">Not shown: {got.refused}.</p>
       : <>
-        <p class="pvs mute sm">As it is now.{got.line !== undefined && got.line > lines!.length && ` It has ${lines!.length} lines, not ${got.line}.`}</p>
-        <div class="pvc"><pre>{lines!.map((l, i) => <span key={i} ref={i + 1 === got.line ? line : undefined} class={i + 1 === got.line ? 'ln at' : 'ln'}><i aria-hidden="true">{i + 1}</i>{l}{'\n'}</span>)}</pre></div>
+        <p class="pvs mute sm">As it is now.{lines && got.line !== undefined && got.line > lines.length && ` It has ${lines.length} lines, not ${got.line}.`}</p>
+        {lines
+          ? <div class="pvc"><pre>{lines.map((l, i) => <span key={i} ref={i + 1 === got.line ? line : undefined} class={i + 1 === got.line ? 'ln at' : 'ln'}><i aria-hidden="true">{i + 1}</i>{l}{'\n'}</span>)}</pre></div>
+          : kind === 'drawing'
+            ? <SvgPreview text={got.text} name={got.name} />
+            : <div class="pvw"><Text text={got.text} /></div>}
       </>}
   </section>
 }

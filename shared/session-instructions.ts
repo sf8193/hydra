@@ -128,6 +128,11 @@ export function buildSessionInstructions(opts: SessionInstructionsOptions): stri
     'Format replies in standard (GitHub-flavored) Markdown — it renders natively in the chat. Bold is **double asterisks**; italic is *single asterisk* or _underscores_. Do NOT use single-asterisk for bold (that renders as italic). The full palette renders: `inline code`, ```fenced code blocks```, > blockquotes, "- "/"1." lists (nesting ok), | tables |, --- dividers, [links](url), and :emoji:/unicode. How much structure to use is your judgment; whatever you choose, lead with the answer to what was asked, in the reader\'s words, and use this syntax so it renders.',
   )
 
+  // Placed after the lead-with-the-answer paragraph so continued Web sessions never push it further past Claude Code's 4096-char cut.
+  if (tools.has('reply') && replyAcceptsFiles && profile.drawsChats) {
+    paragraphs.push(`On ${profile.label}, attach \`.html\`/\`.svg\`/\`.md\` to open Preview beside chat instead of long inline docs or ASCII.`)
+  }
+
   if (tools.has('create_thread')) {
     paragraphs.push(
       'create_thread creates a thread — either on a specific message (pass message_id) or standalone (omit message_id). It returns a thread_id you can use as chat_id in subsequent reply calls. Use threads to organize multi-part responses or keep detailed output from cluttering the main channel.',
