@@ -19,7 +19,9 @@ async function keepIcon(cache, html, current = () => true) {
   if (!named || await cache.match(named)) return
   const res = await fetch(named)
   if (!res.ok || !current()) return
-  const last = (await cache.keys()).filter(req => new URL(req.url).pathname === ICON)
+  const last = (await cache.keys()).filter(req => { const { pathname, search } = new URL(req.url); return pathname === ICON && pathname + search !== named })
+  // Again, as a newer page may have kept its icon meanwhile.
+  if (!current()) return
   await cache.put(named, res)
   await Promise.all(last.map(req => cache.delete(req)))
 }

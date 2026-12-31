@@ -323,6 +323,10 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
       const icon = `(() => { const at = document.querySelector('.brand img'), i = at.getBoundingClientRect(), b = document.querySelector('.brand button').getBoundingClientRect(), side = document.querySelector('.side').getBoundingClientRect()
         return at.naturalWidth === 192 && i.width === 28 && i.height === 28 && i.left >= side.left && i.right <= side.right && (i.right <= b.left || i.bottom <= b.top) })()`
       await until(icon)
+      // A long name with no break in it stays clear of the button too, and does not make the sidebar scroll sideways.
+      expect(await js(`(() => { const name = document.querySelector('.brand span'), was = name.textContent, side = document.querySelector('.side'), text = document.createRange()
+        name.textContent = 'W'.repeat(30); text.selectNodeContents(name)
+        try { return text.getBoundingClientRect().right <= document.querySelector('.brand button').getBoundingClientRect().left && side.scrollWidth <= side.clientWidth } finally { name.textContent = was } })()`)).toBe(true)
       await click('.brand button')
       await until(`!!document.querySelector('.side.slim .grp-line')`)
       expect(await js(icon)).toBe(true)

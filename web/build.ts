@@ -35,7 +35,7 @@ let builtInVersion: string | undefined
 function builtIn(): string {
   if (builtInVersion) return builtInVersion
   const hash = new Bun.CryptoHasher('sha256')
-  for (const path of Object.keys(ICON_FILES)) hash.update(readFileSync(iconFile(path)!))
+  for (const path of new Set(Object.keys(ICON_FILES).map(iconFile))) hash.update(readFileSync(path!))
   return builtInVersion = hash.digest('hex').slice(0, 8)
 }
 

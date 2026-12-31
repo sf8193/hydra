@@ -7,7 +7,7 @@
 /* The frame: sidebar, page */
 .app{display:flex;height:100vh;overflow:hidden}
 .side{flex:0 0 248px;display:flex;flex-direction:column;padding:16px 10px;overflow-y:auto}
-.brand{padding:0 0 8px 10px;display:flex;align-items:center;gap:8px}.brand span{flex:1;min-width:0}.brand img{flex:none}
+.brand{padding:0 0 8px 10px;display:flex;align-items:center;gap:8px}.brand span{flex:1;min-width:0;overflow-wrap:anywhere}.brand img{flex:none}
 .side.slim{flex-basis:60px;padding-inline:8px}
 .slim .brand{padding-left:0;flex-direction:column}
 .app .row{padding-left:calc(var(--_depth,0)*18px + 10px)}

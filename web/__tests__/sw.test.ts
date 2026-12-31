@@ -10,7 +10,8 @@ function loadSw(opts: {
   onFetch?: (req: Request) => Promise<Response>
   onTimer?: (fn: () => void, ms: number, id: number) => void
   onOpen?: () => Promise<void>
-  onPut?: (res: Response) => Promise<void>
+  onPut?: (res: Response, key: string) => Promise<void>
+  onKeys?: () => Promise<void>
   onDelete?: () => Promise<void>
   onMatch?: () => Promise<void>
   /** An icon of another version is kept, as `icon`. */
@@ -20,7 +21,12 @@ function loadSw(opts: {
   const store = opts.cached ?? new Map<string, Response>()
   const cleared: number[] = []
   let deleted = 0, nextTimer = 0
-  const cache = { put: async (key: string, res: Response) => { await opts.onPut?.(res); store.set(key, res) } }
+  const cache = {
+    put: async (key: string, res: Response) => { await opts.onPut?.(res, key); store.set(key, res) },
+    match: async (key: string) => store.get(key)?.clone(),
+    keys: async () => { await opts.onKeys?.(); return [...store.keys()].map(key => ({ url: `https://hydra.test${key}` })) },
+    delete: async (req: { url: string }) => store.delete(req.url.slice('https://hydra.test'.length)),
+  }
   const caches = {
     open: async () => { await opts.onOpen?.(); return cache },
     match: async (key: string, how?: { ignoreSearch?: boolean }) => { await opts.onMatch?.(); return store.get(how?.ignoreSearch && opts.iconKept ? 'icon' : key)?.clone() },
@@ -292,4 +298,44 @@ test('answers the icon with the last one kept while hydra does not answer', asyn
     const { dispatch } = loadSw({ onFetch, cached, iconKept: true })
     expect(await (await dispatch({ url: 'https://hydra.test/icon-192.png?v=new', mode: 'no-cors' }).response).text()).toBe('last')
   }
+})
+
+/** Two page loads whose work on the icon overlaps, the older page naming `older` and the newer one `newer`. */
+function overlapping(older: string, newer: string, held: Parameters<typeof loadSw>[0]) {
+  const pages = [older, newer], cached = new Map<string, Response>()
+  const sw = loadSw({ ...held, cached, onFetch: async req => new Response(typeof req === 'string' ? req : `<meta name="hydra-icon" content="/icon-192.png?v=${pages.shift()}">`) })
+  const load = async () => { const { response, waitAll } = sw.dispatch({ mode: 'cors' }); await response; return waitAll }
+  return { load, icons: () => [...cached.keys()].filter(key => key !== '/') }
+}
+
+// Guards: an older page load, held up while it looks for the last icon, putting its own in place of the newer page's.
+test('an older page load does not put its icon in place of a newer one', async () => {
+  const looking = deferred<void>(), gate = deferred<void>()
+  let looks = 0
+  const { load, icons } = overlapping('1', '2', { onKeys: async () => { if (++looks === 1) { looking.resolve(); await gate.promise } } })
+  const older = await load()
+  await looking.promise
+  await (await load())()
+  gate.resolve()
+  await older()
+  expect(icons()).toEqual(['/icon-192.png?v=2'])
+})
+
+// Guards: two page loads that name one icon leaving none, as the newer takes the older's for the last one and deletes it.
+test('two page loads that name one icon keep it', async () => {
+  const putting = deferred<void>(), put = deferred<void>(), looking = deferred<void>(), look = deferred<void>()
+  let puts = 0, looks = 0
+  const { load, icons } = overlapping('1', '1', {
+    onPut: async (_res, key) => { if (key !== '/' && ++puts === 1) { putting.resolve(); await put.promise } },
+    onKeys: async () => { if (++looks === 2) { looking.resolve(); await look.promise } },
+  })
+  const older = await load()
+  await putting.promise
+  const newer = await load()
+  await looking.promise
+  put.resolve()
+  await older()
+  look.resolve()
+  await newer()
+  expect(icons()).toEqual(['/icon-192.png?v=1'])
 })
