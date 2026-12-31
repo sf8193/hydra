@@ -83,10 +83,11 @@ describeBrowser('Later custom time picker in a browser', (h) => {
     await frames(2)
     expect(await js(`quiets`)).toEqual([])
 
-    // Valid time 2 days ahead posts exact timestamp and shows weekday in "Later, back ...".
+    // Valid time 2 days ahead submits on Enter, posts exact timestamp, and shows weekday in "Later, back ...".
     const target = await setPickerAt(2 * 24 * 3600_000)
     await until(`!document.querySelector('.later .btn.pri').disabled`)
-    await click('.remind .btn', 'Set')
+    await js(`document.querySelector('.later-at').focus()`)
+    await press('Enter', 13)
     await until(`document.querySelector('.remind li')?.dataset.s === 'later'`)
     const sent = await js(`quiets`)
     expect(sent).toEqual([{ kind: 'later', thread: 'web-pixel', asks: ['Review custom snooze'], until: target.ms }])
@@ -125,9 +126,9 @@ describeBrowser('Later custom time picker in a browser', (h) => {
       expect(await phoneFits('.remind li:nth-child(2)')).toEqual({
         overflow: false, inpTall: true, inpInside: true, btnsTall: true, btnsInside: true, btnLabels: ['Set', 'Cancel'],
       })
-      expect(await js(`(() => { document.documentElement.dataset.keyboard = ''; const ok = document.querySelector('.remind li:nth-child(2) .later-at').offsetHeight >= 44; delete document.documentElement.dataset.keyboard; return ok })()`)).toBe(true)
+      expect(await js(`(() => { document.documentElement.dataset.keyboard = ''; const ok = document.querySelector('.remind li:nth-child(1)').offsetHeight === 0 && document.querySelector('.remind li:nth-child(2) .later-at').offsetHeight >= 44 && [...document.querySelectorAll('.remind li:nth-child(2) .later .btn')].every(b => b.offsetHeight >= 44); delete document.documentElement.dataset.keyboard; return ok })()`)).toBe(true)
 
-      // 2. .pin (decision card: all 3 choices on one row at 390px, and [data-keyboard] keeps active picker visible)
+      // 2. .pin (decision card: all 3 choices on one row at 390px, and [data-keyboard] keeps active picker visible and focused on tap)
       await make('answered?id=pixel')
       await make('ask?id=pixel&text=Pick+an+option+now&card')
       await until(`!!document.querySelector('.pin .card')`)
@@ -136,13 +137,13 @@ describeBrowser('Later custom time picker in a browser', (h) => {
       expect(await js(`(() => { const b = [...document.querySelectorAll('.pin .later .btn')]; return { overflow: document.querySelector('.pin').scrollWidth > document.querySelector('.pin').clientWidth || document.documentElement.scrollWidth > 390, labels: b.map(x => x.textContent), sameRow: b.every(x => x.offsetTop === b[0].offsetTop), tall: b.every(x => x.getBoundingClientRect().height >= 44), inside: b.every(x => x.getBoundingClientRect().right <= 390) } })()`))
         .toEqual({ overflow: false, labels: ['In 2 hours', 'Tomorrow 8:00', 'Pick time…'], sameRow: true, tall: true, inside: true })
       await click('.pin .btn', 'Pick time…')
-      await until(`!!document.querySelector('.pin .later-at')`)
+      await until(`document.activeElement === document.querySelector('.pin .later-at')`)
       expect(await phoneFits('.pin')).toEqual({
         overflow: false, inpTall: true, inpInside: true, btnsTall: true, btnsInside: true, btnLabels: ['Set', 'Cancel'],
       })
-      expect(await js(`(() => { document.documentElement.dataset.keyboard = ''; const p = document.querySelector('.pin'); const ok = p.querySelector('.later-at').offsetHeight >= 44 && [...p.querySelectorAll('.later .btn')].every(b => b.offsetHeight >= 44); delete document.documentElement.dataset.keyboard; return ok })()`)).toBe(true)
+      expect(await js(`(() => { document.documentElement.dataset.keyboard = ''; const p = document.querySelector('.pin'); const inp = p.querySelector('.later-at'); inp.click(); const ok = !p.classList.contains('full') && document.activeElement === inp && inp.offsetHeight >= 44 && [...p.querySelectorAll('.later .btn')].every(b => b.offsetHeight >= 44); delete document.documentElement.dataset.keyboard; return ok })()`)).toBe(true)
 
-      // 3. Home expanded peek row (.pk .picks)
+      // 3. Home expanded peek row (.pk .picks) and stale state reset on question change
       await make('answered?id=pixel')
       await make('ask?id=pixel&text=Peek+snooze+check')
       await fresh('#/home')
@@ -157,8 +158,11 @@ describeBrowser('Later custom time picker in a browser', (h) => {
       expect(await phoneFits('.pk')).toEqual({
         overflow: false, inpTall: true, inpInside: true, btnsTall: true, btnsInside: true, btnLabels: ['Set', 'Cancel'],
       })
+      await make('answered?id=pixel')
+      await make('ask?id=pixel&text=New+peek+question')
+      await until(`document.querySelector('.pk')?.textContent.includes('New peek question') && !document.querySelector('.pk .later-at')`)
 
-      // 3. #/turn (.rest) — since=-999 puts pixel ahead of the fake server's birch crash item.
+      // 4. #/turn (.rest) — since=-999 puts pixel ahead of the fake server's birch crash item.
       await make('answered?id=pixel')
       await make('ask?id=pixel&text=Review+custom+snooze+on+turn&since=-999')
       await fresh('#/turn')

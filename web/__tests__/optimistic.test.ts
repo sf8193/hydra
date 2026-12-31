@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test'
 import type { BoardNeed } from '../../shared/home-board.js'
+import { isQuietTime, LATER_MAX_MS } from '../../shared/quiet.js'
 import type { BoardResponse } from '../../shared/web-api.js'
 import { boardOf } from '../board.js'
 import { withOptimistic } from '../optimistic.js'
+import { clock } from '../quiet.js'
 import type { Waiting } from '../tree.js'
 
 const session = (id: string) => ({ sessionId: id, name: id, emoji: '', description: '', url: '', age: '', links: [], holds: true, activeAt: 0, status: { state: 'needs_you', actionable: false, url: '' },
@@ -247,4 +249,17 @@ test('the lines of what is waiting stay in step with its questions when one is p
   res.quiet = { later: { 'web-1': { 'first?': 10 } }, muted: {} }
   const [w] = boardOf(res).waiting
   expect([w!.asks, w!.lines.map(l => l.text)]).toEqual([['second?'], ['second?']])
+})
+
+// Guards: isQuietTime accepting NaN/now/past/>7d timestamps, or clock omitting/adding the weekday on the wrong day.
+test('isQuietTime enforces (now, now + LATER_MAX_MS] and clock includes weekday only for other days', () => {
+  const now = Date.UTC(2026, 11, 30, 12, 0)
+  expect([isQuietTime(NaN, now), isQuietTime(now, now), isQuietTime(now - 1, now), isQuietTime(now + 1, now), isQuietTime(now + LATER_MAX_MS, now), isQuietTime(now + LATER_MAX_MS + 1, now)])
+    .toEqual([false, false, false, true, true, false])
+  const base = new Date(now)
+  const sameDay = clock(now + 2 * 3600_000, base)
+  const nextDay = clock(now + 24 * 3600_000, base)
+  const nextWeekday = new Date(now + 24 * 3600_000).toLocaleString([], { weekday: 'short' })
+  expect(sameDay).not.toContain(nextWeekday)
+  expect(nextDay).toContain(nextWeekday)
 })

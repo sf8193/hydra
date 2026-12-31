@@ -42,13 +42,15 @@ export const clock = (ms: number, from = nowDate()): string => {
 export function Later({ board, thread, asks: only, about, set, letter }: { board: Board; thread: string; /** What the buttons are for, said aloud where several share a screen. */ about?: string; /** Just these questions; absent, all the chat's. */ asks?: readonly string[]; set: (change: QuietRequest) => void; /** The key that presses it. */ letter?: string }) {
   const [mode, setMode] = useState<Mode>('closed')
   const [picked, setPicked] = useState('')
+  const [, bump] = useState(0)
   const box = useRef<HTMLDivElement>(null)
   const focusFor = useRef<Mode | undefined>(undefined)
   const asks = board.puttableIn(thread, only)
+  const asksKey = asks.join('\n')
   const until = asks.length ? board.laterIn(thread, only) : undefined
-  // An external snooze closes the picker without stealing focus from elsewhere.
-  useEffect(() => { if (until) setMode('closed') }, [!!until])
-  const go = (next: Mode) => { focusFor.current = next; setMode(next) }
+  // An external snooze or changed question closes the picker without stealing focus from elsewhere.
+  useEffect(() => { if (until || mode !== 'closed') setMode('closed'); setPicked('') }, [!!until, asksKey])
+  const go = (next: Mode) => { if (next !== mode) focusFor.current = next; setMode(next) }
   // Only user actions inside Later move focus to the picker, first choice, or back to Later.
   useEffect(() => {
     if (focusFor.current !== mode) return
@@ -59,9 +61,9 @@ export function Later({ board, thread, asks: only, about, set, letter }: { board
   if (!asks.length) return null
   const label = (what: string) => about ? `${what}: ${about}` : what
   const put = (at: number) => { go('closed'); set({ kind: 'later', thread, asks, until: at }) }
-  const submit = () => { const ms = validPick(picked); if (ms !== undefined) put(ms) }
+  const submit = () => { const ms = validPick(picked); if (ms !== undefined) put(ms); else bump(n => n + 1) }
   const onKey = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape' || mode === 'closed' || document.querySelector('dialog[open]')) return
+    if (e.key !== 'Escape' || mode === 'closed' || document.querySelector('dialog[open], .more > div, [popover]:popover-open')) return
     e.preventDefault(); e.stopPropagation(); go('closed')
   }
   const now = mode === 'picking' ? nowMs() : 0
@@ -69,7 +71,7 @@ export function Later({ board, thread, asks: only, about, set, letter }: { board
   return <div class="acts later" ref={box} onKeyDown={onKey}>
     {until ? <><span class="sm">Later, back {clock(until)}</span><button key="back" class="btn" aria-label={about && label('Bring back')} onClick={() => put(0)}>Bring back</button></>
       : mode === 'picking' ? <>
-        <input key="at" type="datetime-local" class="later-at" aria-label={label('Remind at')} min={toLocalInput(now + MIN_LEAD_MS)} max={toLocalInput(now + LATER_MAX_MS)} value={picked} onInput={e => setPicked(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); submit() } }} />
+        <input key="at" type="datetime-local" class="later-at" aria-label={label('Remind at')} min={toLocalInput(Math.ceil((now + MIN_LEAD_MS) / MIN_LEAD_MS) * MIN_LEAD_MS)} max={toLocalInput(now + LATER_MAX_MS)} value={picked} onInput={e => setPicked(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); submit() } }} />
         <button key="set" class="btn pri" aria-label={about && label('Set time')} disabled={!ok} onClick={submit}>Set</button>
         <button key="cancel" class="btn" aria-label={about && label('Cancel')} onClick={() => go('closed')}>Cancel</button>
       </> : mode === 'choices' ? <>
