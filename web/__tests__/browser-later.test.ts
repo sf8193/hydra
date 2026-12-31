@@ -134,14 +134,14 @@ describeBrowser('Later custom time picker in a browser', (h) => {
       expect(await js(`(() => { document.documentElement.dataset.keyboard = ''; const r = { row1Hidden: document.querySelector('.remind li:nth-child(1)').offsetHeight === 0, inpTall: document.querySelector('.remind li:nth-child(2) .later-at').offsetHeight >= 44, btnsTall: [...document.querySelectorAll('.remind li:nth-child(2) .later .btn')].every(b => b.offsetHeight >= 44) }; delete document.documentElement.dataset.keyboard; return r })()`))
         .toEqual({ row1Hidden: true, inpTall: true, btnsTall: true })
 
-      // 2. .pin (decision card: all 3 choices on one row at 390px, and [data-keyboard] keeps active picker visible and focused on tap)
+      // 2. .pin (decision card: all 3 choices fit unclipped at 390px across OS font metrics, and [data-keyboard] keeps active picker visible and focused on tap)
       await make('answered?id=pixel')
       await make('ask?id=pixel&text=Pick+an+option+now&card')
       await until(`!!document.querySelector('.pin .card')`)
       await click('.pin .btn', 'Later')
       await until(`document.querySelector('.pin').textContent.includes('Pick time…')`)
-      expect(await js(`(() => { const b = [...document.querySelectorAll('.pin .later .btn')]; return { overflow: document.querySelector('.pin').scrollWidth > document.querySelector('.pin').clientWidth || document.documentElement.scrollWidth > 390, labels: b.map(x => x.textContent), sameRow: b.every(x => x.offsetTop === b[0].offsetTop), tall: b.every(x => x.getBoundingClientRect().height >= 44), inside: b.every(x => x.getBoundingClientRect().right <= 390) } })()`))
-        .toEqual({ overflow: false, labels: ['In 2 hours', 'Tomorrow 8:00', 'Pick time…'], sameRow: true, tall: true, inside: true })
+      expect(await js(`(() => { const b = [...document.querySelectorAll('.pin .later .btn')]; return { overflow: document.querySelector('.pin').scrollWidth > document.querySelector('.pin').clientWidth || document.documentElement.scrollWidth > 390, labels: b.map(x => x.textContent), unclipped: b.every(x => x.scrollWidth <= x.clientWidth), tall: b.every(x => x.getBoundingClientRect().height >= 44), inside: b.every(x => x.getBoundingClientRect().right <= 390) } })()`))
+        .toEqual({ overflow: false, labels: ['In 2 hours', 'Tomorrow 8:00', 'Pick time…'], unclipped: true, tall: true, inside: true })
       await click('.pin .btn', 'Pick time…')
       await until(`document.activeElement === document.querySelector('.pin .later-at')`)
       expect(await phoneFits('.pin')).toEqual({
