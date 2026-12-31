@@ -81,7 +81,9 @@ const SETTINGS_CHECK = `((isPhone, expectIcon) => {
     if (img) {
       if (!(img.complete && img.naturalWidth > 0)) issues.push('icon image did not load')
       if (getComputedStyle(img).borderRadius === '0px') issues.push('icon border-radius is 0px')
-      if (pick && Math.abs(midY(img) - midY(pick)) > 6) issues.push('icon-row misaligned')
+      // Level with the icons, or wholly below them where the machine's font leaves no room beside them.
+      const below = pick && pick.getBoundingClientRect().top >= iconRow.querySelector('.icons').getBoundingClientRect().bottom
+      if (pick && !below && Math.abs(midY(img) - midY(pick)) > 6) issues.push('icon-row misaligned')
     }
   }
   const input = nameRow.querySelector('input')
@@ -138,6 +140,24 @@ describeBrowser('layout geometry invariants across all screens', (h) => {
       expect(failures).toEqual([])
     }, 30_000)
   }
+
+  // Guards: a check that passes or fails by the width of the machine's font, as the button just fits beside the icons on some and not on others.
+  test('takes Upload image beside the icons or below them on a phone, and nowhere between', async () => {
+    const phone = UI_VIEWPORTS.find(vp => vp.mobile)!
+    await cdp('Emulation.setDeviceMetricsOverride', { width: phone.width, height: phone.height, deviceScaleFactor: 1, mobile: true })
+    await js(`location.hash = '#/settings'`)
+    await until(`document.querySelector('.settings .icons img.app-icon')?.complete`)
+    // Room for the button in any font, then room for the three icons alone. `moved`: how far the button is pushed out of its place.
+    const seen = (width: number, moved = 0) => js(`(() => {
+      const row = document.querySelector('.settings .icon-row'), pick = [...row.querySelectorAll('button.btn')].find(b => b.textContent === 'Upload image')
+      row.style.width = '${width}px'; pick.style.transform = 'translateY(${moved}px)'
+      try { return [pick.getBoundingClientRect().left >= row.querySelector('.icons').getBoundingClientRect().right ? 'beside' : 'below', ...${SETTINGS_CHECK}(true, true)] } finally { row.style.width = pick.style.transform = '' }
+    })()`)
+    expect(await seen(600)).toEqual(['beside'])
+    expect(await seen(230)).toEqual(['below'])
+    expect(await seen(600, 20)).toEqual(['beside', 'icon-row misaligned'])
+    expect(await seen(230, -30)).toEqual(['below', 'icon-row misaligned'])
+  }, 20_000)
 
   // Guards: .away-head wrapping, clipping, overlapping, or sub-44px Got it/link targets on phone.
   test('keeps Since you left heading and Got it inline without overlap on phone and desktop', async () => {
