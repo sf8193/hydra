@@ -38,9 +38,9 @@
 .pvc i{display:inline-block;width:5ch;margin-right:12px;text-align:right;font-style:normal;color:var(--text-muted);user-select:none;-webkit-user-select:none}
 .pvh>.btn:not(:first-child){flex:none;margin-left:6px}
 .pvh.pvhc{flex-wrap:wrap;row-gap:6px;column-gap:8px}
-.pvh.pvhc>b{flex:1 1 160px;min-width:120px}
-.pva{display:flex;align-items:center;gap:6px;flex:none;margin-left:auto}
-.app .pva>.btn{padding-inline:12px}
+.pvh.pvhc>b{flex:1 1 11ch;min-width:0}
+.pva{display:flex;align-items:center;gap:6px;flex:none}
+.app .pva>.btn{padding-inline:10px}
 .app .filelink{display:inline;padding:0;border:0;background:none;cursor:pointer;font:inherit}.filelink code{color:var(--link);text-decoration:underline;text-underline-offset:2px}
 .app .pvh a.btn{text-decoration:none}
 /* Code's colours, in a cited file and an attached one (highlight.tsx). */

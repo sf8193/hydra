@@ -7,7 +7,7 @@ import type { ChatMessage } from '../shared/chat-entry.js'
 import { PREVIEW_PATH, type PreviewKind } from '../shared/web-files.js'
 import { ago } from './age.js'
 import { CitedFile } from './cited.js'
-import { Text } from './chat.js'
+import { Text } from './markdown.js'
 import { linesOf, MAX_WORDS } from './highlight.js'
 import { filePath, useHydra } from './hydra.js'
 import type { Entry } from './store.js'
@@ -90,7 +90,7 @@ export function Preview({ thread, preview }: { thread: string; preview: ReturnTy
   const [ran, setRan] = useState<string>()
   useLayoutEffect(() => setRan(undefined), [shown?.key])
   const hydra = useHydra()
-  if (cited) return <CitedFile key={`${thread}/${cited.message}/${cited.n}`} thread={thread} message={cited.message} n={cited.n} close={closeNamed} renderWords={text => <Text text={text} />} />
+  if (cited) return <CitedFile key={`${thread}/${cited.message}/${cited.n}`} thread={thread} message={cited.message} n={cited.n} close={closeNamed} />
   if (!shown) return null
   const at = hydra.url(filePath(thread, shown.message, shown.index))
   const listed = files.includes(shown) ? files : [shown, ...files]

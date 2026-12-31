@@ -1,7 +1,7 @@
 // One chat: the messages, oldest first, and the box to write in.
 
 import { Fragment, type ComponentChildren } from 'preact'
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { citedIn } from '../shared/cited.js'
 import { nowDate, nowMs } from '../shared/clock.js'
 import { Cited } from './cited.js'
@@ -13,7 +13,7 @@ import { Copy } from './copy.js'
 import { ForkHere } from './fork.js'
 import { chatScreen, useHydra } from './hydra.js'
 import { touch } from './keyboard.js'
-import { markdown } from './markdown.js'
+import { Text } from './markdown.js'
 import { appendWords, Mic } from './mic.js'
 import { OtherDraft, useDraft, type ReaderHandle } from './reader.js'
 import { useNewLine } from './seen.js'
@@ -32,11 +32,6 @@ const NEAR_TOP_PX = 120
 const SCROLL_SETTLE_MS = 150
 /** How lately a message must have been sent to fade in: one read after a time away, or after the connection dropped, is older. */
 const FRESH_MS = 10_000
-
-/** Parsed once per text and what it can link to, not on every keystroke in the box below. */
-export function Text({ text, refs = NO_REFS }: { text: string; refs?: ChatRefs }) {
-  return <div class="tx">{useMemo(() => markdown(text, refs), [text, refs.key])}</div>
-}
 
 /** The first line's plain words, for a folded message. */
 const gist = (text: string) => text.trim().split('\n')[0]!.replace(/[*_`#>]/g, '')

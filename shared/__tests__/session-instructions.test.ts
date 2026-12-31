@@ -130,12 +130,12 @@ describe('buildSessionInstructions (#908)', () => {
 
   test('only Web sessions with file attachments are told about the Preview pane', () => {
     const webOwner = buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'web' })
-    expect(webOwner).toContain('opens Preview beside chat')
+    expect(webOwner).toContain('to open Preview beside chat')
     expect(webOwner).toContain('`.html`')
     expect(webOwner).toContain('`.svg`')
     expect(webOwner).toContain('`.md`')
 
-    expect(buildSessionInstructions({ tools: BASE_TOOLS.restricted, platform: 'web', replyAcceptsFiles: false })).not.toContain('opens Preview beside chat')
+    expect(buildSessionInstructions({ tools: BASE_TOOLS.restricted, platform: 'web', replyAcceptsFiles: false })).not.toContain('open Preview beside chat')
     expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'discord' })).not.toContain('Preview')
     expect(buildSessionInstructions({ tools: BASE_TOOLS.thread_owner, platform: 'slack' })).not.toContain('Preview')
   })

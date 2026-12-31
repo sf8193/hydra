@@ -66,7 +66,7 @@ export async function buildPage(): Promise<string> {
   const fonts = await Promise.all(FONTS.filter(([family]) => used.includes(family)).map(async ([family, name]) =>
     `@font-face{font-family:'${family}';font-weight:100 900;font-display:swap;src:url(data:font/woff2;base64,${Buffer.from(await file(`fonts/${name}-latin-wght-normal.woff2`).arrayBuffer()).toString('base64')}) format('woff2')}`))
   const hashOf = (code: string) => `'sha256-${new Bun.CryptoHasher('sha256').update(code).digest('base64')}'`
-  // The second guard behind markdown.tsx: only these two scripts run, and nothing is loaded from another origin.
+  // The second guard behind markdown.tsx and cited blob SVGs (web/cited.tsx): only these two scripts run, nothing loads from another origin, and same-origin blob: URLs opened top-level inherit this policy.
   const policy = `default-src 'none'; script-src ${hashOf(script)} ${hashOf(LOOK)}; style-src 'unsafe-inline'; font-src data:; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'`
   const mark = new Bun.CryptoHasher('sha256').update(LOOK + script + styles.join()).digest('hex').slice(0, 16)
   return `<!doctype html>

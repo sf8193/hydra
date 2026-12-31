@@ -110,7 +110,7 @@ export function buildSessionInstructions(opts: SessionInstructionsOptions): stri
   if (tools.has('reply') && replyAcceptsFiles) {
     messageToolParts.push('reply accepts file paths (files: ["/abs/path.png"]) for attachments.')
     if (profile.drawsChats) {
-      messageToolParts.push('On Web, attaching `.html` (mocks), `.svg` (diagrams), or `.md` (plans) opens Preview beside chat; use it over long docs or ASCII diagrams.')
+      messageToolParts.push(`On ${profile.label}, attach \`.html\`/\`.svg\`/\`.md\` to open Preview beside chat instead of long inline docs or ASCII.`)
     }
   }
   const actions: string[] = []

@@ -1,11 +1,12 @@
 // A file a session names in chat: which of the names open, and the file as Preview shows it.
 
-import { createContext, type ComponentChildren } from 'preact'
+import { createContext } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { citedIn, type CitedFileResponse, type CitedResponse } from '../shared/cited.js'
 import { previewKind } from '../shared/web-files.js'
 import { linesOf, MAX_WORDS } from './highlight.js'
 import { chatPath, useHydra } from './hydra.js'
+import { Text } from './markdown.js'
 import type { Entry } from './store.js'
 import { Zoom } from './zoom.js'
 
@@ -30,7 +31,7 @@ export function useCited(thread: string, entries: readonly Entry[]): CitedRespon
   return got?.thread === thread ? got.open : {}
 }
 
-/** Draws an SVG file via a blob URL inside Zoom's <img> so scripts and external fetches stay disabled. */
+/** Draws a cited SVG snapshot via a blob URL inside Zoom's <img> so scripts/fetches stay off and Rendered matches Source; if opened in a new tab, it inherits web/build.ts's CSP (no scripts, default-src 'none'). */
 function SvgPreview({ text, name }: { text: string; name: string }) {
   const [url, setUrl] = useState<string>()
   useEffect(() => {
@@ -42,7 +43,7 @@ function SvgPreview({ text, name }: { text: string; name: string }) {
 }
 
 /** The file as it is now: rendered by default for unpinned Markdown/SVG, else source scrolled to the named line. */
-export function CitedFile({ thread, message, n, close, renderWords }: { thread: string; message: string; n: number; close: () => void; renderWords: (text: string) => ComponentChildren }) {
+export function CitedFile({ thread, message, n, close }: { thread: string; message: string; n: number; close: () => void }) {
   const hydra = useHydra()
   const [got, setGot] = useState<CitedFileResponse | { refused: string }>()
   const [mode, setMode] = useState<'source' | 'rendered'>()
@@ -78,7 +79,7 @@ export function CitedFile({ thread, message, n, close, renderWords }: { thread: 
         {view === 'rendered'
           ? kind === 'drawing'
             ? <SvgPreview text={got.text} name={got.name} />
-            : <div class="pvw">{renderWords(got.text)}</div>
+            : <div class="pvw"><Text text={got.text} /></div>
           : <div class="pvc"><pre>{lines!.map((l, i) => <span key={i} ref={i + 1 === got.line ? line : undefined} class={i + 1 === got.line ? 'ln at' : 'ln'}><i aria-hidden="true">{i + 1}</i>{l}{'\n'}</span>)}</pre></div>}
       </>}
   </section>
