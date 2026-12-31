@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 
 import { spawnSync } from 'child_process'
-import { webKeyCommand } from './web-key.js'
-import { webAllowed, webPhone } from './web-phone.js'
+import { removeMacApp } from './web-app.js'
+import { webCommand } from './web.js'
 import { randomUUID } from 'crypto'
 import { join, resolve } from 'path'
 import { resolveConfig, resolveSocket, discoverSockets, pickSocket, sendRequest, printResponse, SPAWNING_REQUEST_TIMEOUT_MS } from './helpers.js'
@@ -56,9 +56,10 @@ Setup:
   hydra install <platform>             Install bridge, CLI and watchdog (launchd or systemd), run preflight
     --cwd <path>                       Working directory for spawned sessions
     --config-dir <path>                Claude config dir (default: ~/.claude)
-  hydra uninstall <platform>           Remove the watchdog
+  hydra uninstall <platform>           Remove the watchdog (and, for web, the app \`hydra web app\` made)
 
   hydra web phone                      What is still missing before the web app opens on a phone (changes nothing)
+  hydra web app                        Put a Hydra app in ~/Applications on this Mac: it opens the web app in a window of its own
   hydra web key | ssh <other> hydra web key --set
                                        Give another web hydra this one's alert key, so one phone hears from both
 
@@ -444,7 +445,10 @@ async function main(): Promise<void> {
         await lifecycleInstall(platform, installOpts)
         break
       }
-      case 'uninstall': lifecycleUninstall(platform); break
+      case 'uninstall':
+        lifecycleUninstall(platform)
+        if (platform === 'web' && removeMacApp()) console.log('removed the Hydra app from ~/Applications')
+        break
       case 'up': await lifecycleUp(platform); break
       case 'down': await lifecycleDown(platform); break
       case 'restart': await lifecycleRestart(platform, { validate: !filtered.includes('--fast'), dryRun: filtered.includes('--dry-run'), force: filtered.includes('--force') }); break
@@ -731,12 +735,7 @@ async function main(): Promise<void> {
       break
     }
 
-    case 'web': {
-      const web = resolveConfig('web', stateDirOpt)
-      if (filtered[1] === 'phone') process.exit(await webPhone(webAllowed(web)) ? 0 : 1)
-      if (filtered[1] !== 'key') { console.error('usage: hydra web phone | hydra web key [--set]'); process.exit(64) }
-      process.exit(await webKeyCommand(web.stateDir, filtered.includes('--set')))
-    }
+    case 'web': process.exit(await webCommand(filtered.slice(1), stateDirOpt))
 
     case 'route': {
       const flags = routeFlags(filtered)

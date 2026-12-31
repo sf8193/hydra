@@ -149,6 +149,20 @@ With [several hydras in one app](../README.md#several-hydras-in-one-app), if a r
 
 The gear under the sessions has a Name and icon section. Type a name, and pick one of hydra's three icons (Minimal, Engraved or Sculptural) or upload an image of your own: the name becomes the browser tab's title, the sidebar's brand and the app's name, and the icon becomes the app's, the sidebar's and the tab's, with the dot that shows a session needs you drawn over it (not in Safari, which reads the tab's icon once). Both apply at once, with no restart, and are kept in hydra's state folder, not in `hydra.toml`. Your image is cropped to its middle square, and picking one of hydra's icons removes it. **Use the default** puts back "hydra" and Minimal. Each of hydra's icons has a file of its own for each place: the tab, the Dock or Home Screen, and the sidebar ([brand/](../brand/README.md)). An app already added to a Home Screen may keep its old name and icon until it is added again.
 
+## A Hydra app on this Mac
+
+```bash
+hydra web app
+```
+
+This puts an app called Hydra in `~/Applications`, the Applications folder of your home folder. Open it from Spotlight or drag it to the Dock. It shows this computer's web app in a window of its own, under its own icon in the Dock. Links to other sites open in your usual browser, **Open in Cursor** opens Cursor, and files you download ask where to go. While hydra is down the window shows the page as it last was, marked offline, or says that hydra isn't answering and keeps trying.
+
+The app is built on your Mac when you run the command, which needs Apple's command line tools (`xcode-select --install`). Without them the app opens a window of Chrome, Edge or Brave instead, whichever it finds first, or your usual browser, and the Dock may show that browser's icon. The command tells you when it does this.
+
+The app is a browser of its own, so it starts with none of what your usual one keeps: choose the look again. Alerts do not reach it. The first time you record, macOS asks whether Hydra may use the microphone.
+
+**Run the command again** after you change the icon in [Name and icon](#name-and-icon), change `HYDRA_WEB_PORT`, or update hydra. Quit the app first. macOS may then ask about the microphone again. The app is always called Hydra, whatever name you set. `hydra uninstall web` removes it, and neither command touches another app called Hydra. What its window kept, recent chats included, stays in `~/Library/WebKit/hydra.web.app` until you delete that folder.
+
 ## Update, stop, remove
 
 From the `hydra` folder:
