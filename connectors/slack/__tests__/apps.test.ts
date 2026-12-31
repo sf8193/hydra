@@ -1,3 +1,4 @@
+import { noToken } from './fake-slack-config.js'
 import { describe, test, expect, afterEach, beforeEach } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -69,7 +70,7 @@ function setup(toml: string, over: { members?: Record<string, string[]>; probeEr
   for (const id of ['default', SALES]) {
     const f: Fake = { handler: () => {}, stopped: false, calls: [], history: [], threads: {}, members: new Set(over.members?.[id] ?? []), probes: [], ...(over.probeError?.[id] && { probeError: over.probeError[id] }), ...(over.scopes?.[id] && { scopes: over.scopes[id] }), ...(over.historyError?.[id] && { historyError: over.historyError[id] }) }
     fakes[id] = f
-    const l = new SlackListener({
+    const l = new SlackListener({ autoEnable: noToken(),
       app: id, apps: shared, watcher, hydra: () => h, now: () => now, resumes, log: x => logs.push(x), alert: async t => { alerts.push(t); return true },
       fetch: async () => ({ ok: true }), ...(over.membershipWaitMs !== undefined && { membershipWaitMs: over.membershipWaitMs }), firstRetryBaseMs: over.firstRetryBaseMs ?? 3_600_000,
       tokens: () => ({ app: `xapp-${id}`, bot: `xoxb-${id}` }),

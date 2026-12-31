@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test'
-import { slackHealthLines } from '../helpers.js'
+import { slackHealthLines } from '../slack-health.js'
 
 const up = { state: 'up', downMin: null, lastActivityAgeMin: 1, catchUp: { ok: true, ageMin: 3 }, missingScopes: [], tokens: { ok: true } }
 const totals = { conversations: 14, readAsOperator: 0, owed: 0, oldestOwedAgeMin: null }
@@ -34,6 +34,15 @@ describe('hydra health, Slack lines', () => {
       .toEqual(['slack connector: up · catch-up ok 3 min ago · live events probably off: turn Enable Events back on · 14 conversations · 0 owed'])
     expect(slackHealthLines({ apps: { sales: { ...up, name: 'Sales desk', eventsOff: true } }, ...totals }).at(-1))
       .toBe('  Sales desk: up · last event 1 min ago · catch-up ok 3 min ago · live events probably off: turn Enable Events back on · scopes ok')
+  })
+
+  test('events hydra switched back on, and the token it does that with', () => {
+    expect(slackHealthLines({ listener: { ...up, eventsOff: true, eventsSwitchedOn: true }, apps: {}, ...totals, configToken: { renewedAt: Date.UTC(2026, 11, 30), refused: false } })).toEqual([
+      'slack connector: up · catch-up ok 3 min ago · live events switched back on by hydra, waiting for one to arrive · 14 conversations · 0 owed',
+      '  live events: hydra turns them back on if Slack switches them off · token last renewed 2026-12-30',
+    ])
+    expect(slackHealthLines({ listener: up, apps: {}, ...totals, configToken: { renewedAt: 0, refused: true } }).at(-1))
+      .toBe('  live events: hydra can\'t turn them back on, its token no longer works · fix: hydra slack auto-enable-events')
   })
 
   test('Slack\'s count of an app\'s connections is on its line', () => {

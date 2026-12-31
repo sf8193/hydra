@@ -1,0 +1,65 @@
+%%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryBorderColor":"#6b7280","primaryTextColor":"#1f2937","lineColor":"#374151","clusterBkg":"#ffffff","clusterBorder":"#d1d5db"},"flowchart":{"wrappingWidth":420,"useMaxWidth":false}}}%%
+%% When Slack has switched an app's live events off, does hydra switch them back on, and what is the operator told?
+%% Noticed: SlackListener.missedLive, connectors/slack/listener.ts; counted by MissedPasses, connectors/slack/missed-passes.ts. Decided and sent: AutoEnable.shutoff, connectors/slack/auto-enable-events.ts.
+%% The token: SlackConfigToken.renew, connectors/slack/config-token.ts. The words: connectors/slack/live-alerts.ts.
+flowchart TD
+  pass(["a catch-up pass finds messages<br/>the socket never delivered,<br/>though it stayed connected"])
+  g1{"1. the third such pass<br/>with nothing live between?"}
+  g2{"2. a token kept?"}
+  g3{"3. already tried<br/>in this shutoff?"}
+  g4{"4. Slack surely counts<br/>an extra connection?"}
+  g5{"5. two tries<br/>in 24 hours?"}
+  renew["renew the token,<br/>save the new one"]
+  export["export the app's settings,<br/>keep a copy"]
+  g6{"6. events listed and<br/>Socket Mode on?"}
+  send["count the try,<br/>send the same settings back"]
+  wait["waiting for proof"]
+  nretry2["rate-limited: not counted,<br/>again at the next pass"]
+  nwait["survives a restart;<br/>an update with no clear answer waits too"]
+  nown["only the app's own messages came live,<br/>and three passes missed people's:<br/>alert that some are lost, no switch-on"]
+  queue["one app at a time,<br/>from here to the send"]
+  nretry["no answer, or rate-limited:<br/>again at the next pass,<br/>by hand after the sixth;<br/>a live event meanwhile: nothing is sent"]
+
+  none(["nothing yet"])
+  today(["today's alert, with how to set this up;<br/>once a token is made, the next pass tries"])
+  extra(["alert: stop the other connection first"])
+  hand(["alert: switch it on by hand, and why"])
+  newtoken(["alert: switch it on by hand,<br/>and make a new token"])
+  back(["alert: live events are back on"])
+
+  pass --> g1
+  g1 -->|no| none
+  none -.- nown
+  g1 -->|yes| g2
+  g2 -->|no| today
+  g2 -->|yes| g3
+  g3 -->|yes| hand
+  g3 -->|no| g4
+  g4 -->|yes| extra
+  g4 -->|no| g5
+  g5 -->|yes| hand
+  g5 -->|no| renew
+  renew -->|Slack refused it| newtoken
+  renew --> export --> g6
+  renew -.- nretry
+  export -.- nretry
+  send -.- nretry2
+  renew -.- queue
+  g6 -->|no| hand
+  g6 -->|yes| send
+  send -->|Slack refused| hand
+  send --> wait
+  wait -.- nwait
+  wait -->|a live event| back
+  wait -->|"a pass finds a message posted<br/>2 minutes or more after the try"| hand
+
+  classDef gate fill:#fff7ed,stroke:#f97316,color:#1f2937
+  classDef stop fill:#fef2f2,stroke:#ef4444,color:#1f2937
+  classDef wait fill:#f3f4f6,stroke:#9ca3af,color:#1f2937
+  classDef done fill:#ecfdf5,stroke:#10b981,color:#1f2937
+  classDef note fill:#f9fafb,stroke:#d1d5db,color:#4b5563
+  class g1,g2,g3,g4,g5,g6 gate
+  class back done
+  class wait,none wait
+  class today,extra,hand,newtoken stop
+  class nwait,nretry,nretry2,nown,queue note

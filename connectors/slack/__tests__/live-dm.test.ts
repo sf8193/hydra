@@ -1,5 +1,6 @@
 // The operator's DMs on the LIVE socket path, end to end through the real listener and watcher, for each app shape.
 // Uses only the repo's public harness (SlackListener, ConversationTable, slack-config), so it runs unchanged across commits.
+import { noToken } from './fake-slack-config.js'
 import { describe, test, expect, afterEach } from 'bun:test'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
@@ -63,7 +64,7 @@ function setup(appName: string, userToken: boolean, extra = '', lists: { dms: { 
     dms: async () => lists.dms,
     async replies() { return { messages: [] } },
   }
-  listener = new SlackListener({
+  listener = new SlackListener({ autoEnable: noToken(),
     watcher, hydra: () => h, app: appName, apps: shared,
     tokens: () => ({ app: 'xapp-S', bot: 'xoxb-S', ...(userToken && { user: 'xoxp-S' }) }),
     now: () => now, log: l => logs.push(l), alert: async () => true,

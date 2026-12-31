@@ -111,17 +111,17 @@ test('a client that was not stopped still reconnects by itself', async () => {
   expect(s.socks).toHaveLength(1)
 })
 
-test('only a hello carries the count, and only a disconnect frame says Slack is closing the connection', () => {
+test('only a hello carries the count and the app\'s id, and only a disconnect frame says Slack is closing the connection', () => {
   let feed: (...a: unknown[]) => void = () => {}
-  const counts: number[] = []
+  const counts: [number, string | undefined][] = []
   let closing = 0
-  onConnectionNotices({ on: (_e, fn) => { feed = fn } }, { counted: n => counts.push(n), closing: () => { closing++ } })
+  onConnectionNotices({ on: (_e, fn) => { feed = fn } }, { counted: (n, appId) => counts.push([n, appId]), closing: () => { closing++ } })
   feed(Buffer.from(JSON.stringify({ type: 'events_api', num_connections: 9, payload: { text: 'num_connections', type: 'disconnect' } })), false)
   expect(closing).toBe(0)
   feed(Buffer.from(JSON.stringify({ type: 'disconnect', reason: 'refresh_requested' })), false)
   expect(closing).toBe(1)
-  feed(Buffer.from(JSON.stringify({ type: 'hello', num_connections: 3 })), false)
-  expect(counts).toEqual([3])
+  feed(Buffer.from(JSON.stringify({ type: 'hello', num_connections: 3, connection_info: { app_id: 'A0ACME' } })), false)
+  expect(counts).toEqual([[3, 'A0ACME']])
   feed(Buffer.from('{"type":"disconnect"'), false) // cut short: ignored, as the SDK ignores it
   expect(closing).toBe(1)
 })

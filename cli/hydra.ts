@@ -26,6 +26,7 @@ import { configProposeCommand, configVoidCommand } from './config-propose.js'
 import { progressCommand } from './progress.js'
 import { configCheckCommand } from './config-check.js'
 import { slackCommand } from './slack.js'
+import { AUTO_ENABLE_EVENTS } from '../connectors/slack/config-token.js'
 import { attachArgv } from '../infra/host/ssh-argv.js'
 import { eventsCommand } from './events.js'
 import { progressLogCommand } from './progress-log.js'
@@ -184,6 +185,9 @@ Config:
                                        left out when there is one app. Paste it at api.slack.com/apps → Create New App → From a
                                        manifest, install the app, and put its tokens in the variables the app names
                                        (bot_token_env, socket_token_env, operator_token_env)
+  hydra slack ${AUTO_ENABLE_EVENTS}
+                                       let hydra turn a Slack app's live events back on when Slack switches them off: asks once for a
+                                       token you make at api.slack.com/apps. To turn this off, delete <state>/slack-config-token.json
 
 Specialists (named addresses that refill themselves):
   hydra specialist set <name> [--channel <id>] [--thread <id>] [--kickoff <text> | --kickoff-file <path>] [--model <id>] [--idle <30m|4h|1d>]
@@ -362,7 +366,7 @@ async function main(): Promise<void> {
   }
 
   if (command === 'slack') {
-    if (daemonName && filtered[1] !== 'connect') { console.error('error: slack takes --state-dir <dir>, not --daemon'); process.exit(1) }
+    if (daemonName && filtered[1] !== 'connect' && filtered[1] !== AUTO_ENABLE_EVENTS) { console.error('error: slack takes --state-dir <dir>, not --daemon'); process.exit(1) }
     process.exit(await slackCommand(filtered.slice(1), stateDirOpt, daemonName))
   }
 

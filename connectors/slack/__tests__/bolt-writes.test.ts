@@ -103,3 +103,15 @@ describe('the real client reads a thread the bot is not in as the operator only 
     expect(reads).toEqual(['xoxb-BOT', 'xoxp-OPERATOR'])
   })
 })
+
+test('the real client hands over every message its socket gets, the bot’s own included, and nothing else', () => {
+  const a = boltApp(TOKENS)
+  const got: unknown[] = []
+  a.onWire!((e, via) => got.push([e.ts, e.user, via]))
+  const client = a.emitter() as unknown as { emit(e: string, x: unknown): void }
+  const hear = (type: string, event: object) => client.emit('slack_event', { ack: async () => {}, body: { type, event, authorizations: [{ is_bot: true }] } })
+  hear('event_callback', { type: 'message', ts: '1.000001', user: 'UBOT', channel: 'C1' })
+  hear('event_callback', { type: 'reaction_added', ts: '2.000001', user: 'UB' })
+  hear('slash_commands', { type: 'message', ts: '3.000001', user: 'UB' })
+  expect(got).toEqual([['1.000001', 'UBOT', 'bot']])
+})

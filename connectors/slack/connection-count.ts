@@ -17,6 +17,7 @@ export class ConnectionCount {
   private readonly open = new Map<object, boolean>()
   private ownGoneAt: number
   latest: CountReading | null = null
+  lastSure: CountReading | null = null
 
   /** How the socket of the daemon this one replaced ended is not known, so the start counts as a drop. */
   constructor(private readonly now: () => number) { this.ownGoneAt = now() + DROPPED_MS }
@@ -34,6 +35,8 @@ export class ConnectionCount {
   read(socket: object, count: number): CountReading {
     const at = this.now()
     const sure = count <= 1 || (![...this.open.keys()].some(s => s !== socket) && at >= this.ownGoneAt)
-    return this.latest = { count, at, sure }
+    this.latest = { count, at, sure }
+    if (sure) this.lastSure = this.latest
+    return this.latest
   }
 }

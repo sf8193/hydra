@@ -35,8 +35,8 @@ export function neverConnectOnceStopped(client: SocketClient & { disconnect(): P
   client.on('connected', () => { if (stopped) void client.disconnect() })
 }
 
-/** What Slack says of a connection itself: `counted`, how many the app has open, in the `hello` that opens each one; `closing`, that Slack is about to close this one. */
-export type ConnectionNotices = { counted(count: number): void; closing(): void }
+/** What Slack says of a connection itself: `counted`, how many the app has open and Slack's id for the app, in the `hello` that opens each one; `closing`, that Slack is about to close this one. */
+export type ConnectionNotices = { counted(count: number, appId?: string): void; closing(): void }
 
 /** Hands over Slack's connection notices, read from the raw frames: the SDK drops the count, and keeps the `disconnect` to itself. */
 export function onConnectionNotices(client: SocketClient, to: ConnectionNotices): void {
@@ -44,9 +44,9 @@ export function onConnectionNotices(client: SocketClient, to: ConnectionNotices)
     if (isBinary) return
     const text = String(data)
     if (!text.includes('num_connections') && !text.includes('"disconnect"')) return
-    let frame: { type?: string; num_connections?: unknown }
+    let frame: { type?: string; num_connections?: unknown; connection_info?: { app_id?: string } }
     try { frame = JSON.parse(text) } catch { return } // the SDK ignores a frame it cannot parse, and logs it
-    if (frame.type === 'hello' && typeof frame.num_connections === 'number') to.counted(frame.num_connections)
+    if (frame.type === 'hello' && typeof frame.num_connections === 'number') to.counted(frame.num_connections, frame.connection_info?.app_id)
     if (frame.type === 'disconnect') to.closing()
   })
 }

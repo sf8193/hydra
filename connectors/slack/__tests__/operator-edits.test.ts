@@ -1,5 +1,6 @@
 // Operator edits to their own messages in already-bound Slack threads (live-only contract):
 // Rule: an edit never changes how its original is delivered (one exception: an original still in the coalescing window has its text updated in place).
+import { noToken } from './fake-slack-config.js'
 import { discord } from '../../../shared/gateways/discord.js'
 import { describe, test, expect, afterEach } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync } from 'fs'
@@ -641,7 +642,7 @@ describe('coalescing, in-window exception, 24h expiry, listener, and revert walk
       now: () => NOW, file, log: () => {}, config: () => listener.view(),
       deliver: async (t, m, key, fromOperator) => { sent.push({ to: t.to, msg: m, key, fromOperator }); return LANDED },
     })
-    listener = new SlackListener({
+    listener = new SlackListener({ autoEnable: noToken(),
       watcher, hydra: () => cfg.hydra, tokens: () => ({ app: 'xapp-1', bot: 'xoxb-1' }),
       createApp: () => fakeApp, alert: async () => true, log: () => {}, now: () => NOW,
     })
@@ -703,7 +704,7 @@ describe('round-3 review probes', () => {
       now: () => NOW, file: join(dir, 'w.json'), log: () => {}, config: () => listener.view(),
       deliver: async (t, m, key) => { if (fail) return refused('down'); sent.push({ to: t.to, msg: m, key }); return LANDED },
     })
-    listener = new SlackListener({
+    listener = new SlackListener({ autoEnable: noToken(),
       watcher: w, hydra: () => cfg.hydra, tokens: () => ({ app: 'xapp-1', bot: 'xoxb-1' }),
       createApp: () => fakeApp, alert: async () => true, log: () => {}, now: () => NOW,
     })

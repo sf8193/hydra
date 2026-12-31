@@ -43,6 +43,7 @@ import { checkUploads, postThenFiles, type Upload, type UploadResult, type Reply
 import { BROADCAST_UNKEYED, BroadcastNotInChannel, KEYED_TOP_LEVEL, onceSlack, postOnce, reusedLine, type OneMessage } from './post-once.js'
 import { checkHeld, heldSlack, heldStore, type HeldCalls } from './held.js'
 import { toldScopesIn } from './told-scopes.js'
+import { autoEnableIn, type TokenHealth } from './auto-enable-events.js'
 import { checkBind, declaredApp, type BindPlan } from './bind-check.js'
 import { formatBindResult, readThreadFromApi, replyBoundNote, resolveThreadRead, resolveThreadSoft, UNCHECKED_REPLY_NOTE, type SoftResolve, type ThreadRead } from './thread-root.js'
 import { bindToTargetSession, fullSession, holderLabel, isAboveHolder, otherAppChildIds, releaseChildBinding, unbindOwedNote, type BindCaller } from './child-bind.js'
@@ -51,7 +52,6 @@ import { outcomeUnknown, deadline, POST_BACKSTOP_MS } from './outcome.js'
 import { nowMs } from '../../shared/clock.js'
 
 const log = (line: string) => { process.stderr.write(line) }
-
 
 /**
  * Test seams: one app's view of hydra.toml (that app's listener's, once it has connected), and posting to Slack through
@@ -259,6 +259,7 @@ const newSharedApps = () => {
 }
 
 const scopesTold = toldScopesIn(() => join(STATE_DIR, 'slack-scopes-told.json'), log)
+const autoEnable = autoEnableIn(STATE_DIR, atomicWriteFileSync, log)
 
 /** The daemon's Slack connections: one listener per declared app, what they share, and each app's record. */
 const connections = new SlackConnections({
@@ -270,7 +271,7 @@ const connections = new SlackConnections({
     apps: shared,
     watcher: getConversationTable(),
     hydra: hydraConfig,
-    told: scopesTold,
+    told: scopesTold, autoEnable,
     tokens: slackTokens,
     createApp: boltApp,
     log,
@@ -963,7 +964,7 @@ export function formatConversationsFor(caller: Partial<Pick<SessionInfo, 'thread
  * `apps` is every declared app's health by id (its listener's, `off` when it has none, with its tokens and connection);
  * `listener` is the same fact for the app `default` (else the first connected), kept as an alias.
  */
-export function slackConversationHealth(now = nowMs()): ({ places: { place: string; to: string; note?: string }[]; conversations: number; readAsOperator: number; owed: number; oldestOwedAgeMin: number | null; owedLate: LateOwed[]; owedLateAfterMin: number; listener?: AppHealth; apps: Record<string, AppHealth> } & ConversationStats) | null {
+export function slackConversationHealth(now = nowMs()): ({ places: { place: string; to: string; note?: string }[]; conversations: number; readAsOperator: number; owed: number; oldestOwedAgeMin: number | null; owedLate: LateOwed[]; owedLateAfterMin: number; configToken: TokenHealth | null; listener?: AppHealth; apps: Record<string, AppHealth> } & ConversationStats) | null {
   const h = hydraConfig()
   if (!slackConfigured(h)) return null
   const entries = getConversationTable().list()
@@ -993,7 +994,7 @@ export function slackConversationHealth(now = nowMs()): ({ places: { place: stri
     owedLateAfterMin: OWED_LATE_AFTER_MS / 60_000,
     ...getConversationTable().stats(),
     ...(alias && { listener: apps[alias] }),
-    apps,
+    apps, configToken: autoEnable.tokenHealth(),
   }
 }
 
