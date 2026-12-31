@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { atomicWriteFileSync } from '../infra/atomic-write.js'
 import { pathWithBun, pinnedBun, resolveConfig, shq, type HydraConfig } from './helpers.js'
 
@@ -30,13 +30,21 @@ export function launchConfig(platform: string, stateDirOpt?: string): HydraConfi
   return cfg
 }
 
+/**
+ * The script behind the `hydra` command. The pinned bun leads PATH, for hydra and everything it starts: an asdf shim picks bun by the
+ * caller's folder, and fails where its .tool-versions names none. Only an install writes this script; once that bun is uninstalled, the
+ * next one on PATH runs. A Homebrew Cellar path is left out: an install would write it into a plist, and `brew upgrade` removes it.
+ */
+export function hydraCommand(bun: string, cliEntry: string): string {
+  const lead = bun.includes('/') && !bun.includes('/Cellar/') ? `PATH=${shq(dirname(bun))}:"$PATH"\nexport PATH\n` : ''
+  return `#!/bin/sh\n${lead}exec bun ${shq(cliEntry)} "$@"\n`
+}
+
 export function installCLILink(hydraDir: string, os = process.platform): void {
   const binDir = join(homedir(), '.local', 'bin')
   const linkPath = join(binDir, 'hydra')
   const cliEntry = join(hydraDir, 'cli', 'hydra.ts')
-  // By full path: an asdf shim picks bun by the caller's folder, and fails where its .tool-versions names none. Only an install writes
-  // this file, so the path may since have been uninstalled: then the bun on PATH.
-  const wrapper = `#!/bin/sh\nbun=${shq(pinnedBun(hydraDir).path)}\n[ -x "$bun" ] || bun=bun\nexec "$bun" ${shq(cliEntry)} "$@"\n`
+  const wrapper = hydraCommand(pinnedBun(hydraDir).path, cliEntry)
   if (os !== 'darwin') {
     mkdirSync(binDir, { recursive: true })
     // Rename over a legacy symlink without writing through it to cli/hydra.ts.

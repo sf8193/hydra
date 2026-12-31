@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync,
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import type { HydraConfig } from '../helpers.js'
-import { linuxToolIssue } from '../launch-tools.js'
+import { hydraCommand, linuxToolIssue } from '../launch-tools.js'
 import { watchdogPaths } from '../lifecycle.js'
 import { timerActive, unitPaths, userUnits } from '../../infra/watchdog-loaded.js'
 import { controlTimer, installTimer, lingerWarning } from '../systemd-watchdog.js'
@@ -166,7 +166,7 @@ for (const os of ['darwin', 'linux']) test(`the hydra command runs the pinned bu
   const pinned = join(home, '.asdf/installs/bun/9.9.9/bin')
   for (const d of [repo, bin, pinned]) mkdirSync(d, { recursive: true })
   writeFileSync(join(repo, '.tool-versions'), 'bun 9.9.9\n')
-  writeFileSync(join(pinned, 'bun'), '#!/bin/sh\necho pinned "$@"\n', { mode: 0o755 })
+  writeFileSync(join(pinned, 'bun'), '#!/bin/sh\necho pinned "$(command -v bun)" "$@"\n', { mode: 0o755 })
   writeFileSync(join(bin, 'bun'), '#!/bin/sh\necho shim "$@"\n', { mode: 0o755 })
   const env = { HOME: home, PATH: `${home}/.local/bin:${bin}:/usr/bin:/bin` }
   const script = `
@@ -174,9 +174,13 @@ for (const os of ['darwin', 'linux']) test(`the hydra command runs the pinned bu
     installCLILink(${JSON.stringify(repo)}, ${JSON.stringify(os)})`
   expect(Bun.spawnSync([process.execPath, '-e', script], { env, cwd: home }).exitCode).toBe(0)
   const hydra = () => Bun.spawnSync([join(home, '.local/bin/hydra'), 'a b'], { env, cwd: home }).stdout.toString()
-  expect(hydra()).toBe(`pinned ${repo}/cli/hydra.ts a b\n`)
+  expect(hydra()).toBe(`pinned ${pinned}/bun ${repo}/cli/hydra.ts a b\n`)   // what it starts gets the same bun
   rmSync(pinned, { recursive: true })
   expect(hydra()).toBe(`shim ${repo}/cli/hydra.ts a b\n`)
+})
+
+test('a Homebrew bun is run by its link on PATH, not by the versioned path an upgrade removes', () => {
+  expect(hydraCommand('/opt/homebrew/Cellar/bun/9.9.9/bin/bun', '/repo/cli/hydra.ts')).toBe(`#!/bin/sh\nexec bun '/repo/cli/hydra.ts' "$@"\n`)
 })
 
 /** One watchdog tick over a tmux that only remembers its sessions. */
