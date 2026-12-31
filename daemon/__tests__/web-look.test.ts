@@ -101,7 +101,7 @@ describe('the page under a name and icon', () => {
   test('names the built-in icon by its version, in the page and the manifest alike', async () => {
     const page = await buildPage()
     const version = /href="\/favicon\.png\?v=(\w{8})"/.exec(page)![1]
-    for (const html of [page, withLook(page, { name: 'Russell', iconVersion: '' })]) for (const link of [`<link rel="icon" href="/favicon.png?v=${version}">`, `<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=${version}">`]) expect(html).toContain(link)
+    for (const html of [page, withLook(page, { name: 'Russell', iconVersion: '' })]) for (const link of [`<link rel="icon" href="/favicon.png?v=${version}">`, `<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=${version}">`, `<meta name="hydra-icon" content="/icon-192.png?v=${version}">`]) expect(html).toContain(link)
     expect(manifestOf({ name: 'hydra', iconVersion: '' })).toContain(`/icon.png?v=${version}`)
   })
 

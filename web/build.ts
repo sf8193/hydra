@@ -39,7 +39,7 @@ function builtIn(): string {
   return builtInVersion = hash.digest('hex').slice(0, 8)
 }
 
-/** The kit's obsidian, the colour around the built-in icon, so the app opens on it. An icon set on the settings screen may be any colour, so it names none. */
+/** The kit's obsidian, the background of the built-in maskable and Apple icons, so an installed app opens on its icon's colour. An icon set on the settings screen may be any colour, so it names none. */
 const TILE = '#14130F'
 /** What a browser needs to install the page as an app. `iconSize`: the width of the icon set on the settings screen, which is one picture for every place. */
 export function manifestOf({ name, iconVersion, iconSize }: { name: string; iconVersion: string; iconSize?: number }): string {
@@ -57,7 +57,7 @@ export function withLook(html: string, { name, iconVersion, nameVersion = '' }: 
   const mark = new Bun.CryptoHasher('sha256').update(`${name}\n${nameVersion}\n${iconVersion}`).digest('hex').slice(0, 8)
   return html.replace(/(<meta name="hydra-page" content="\w+)">/, (_, at) => `${at}${mark}">\n<meta name="hydra-name" content="${Bun.escapeHTML(name)}">`)
     .replace(`<title>${DEFAULT_WEB_NAME}</title>`, () => `<title>${Bun.escapeHTML(name)}</title>`)
-    .replaceAll(/(<link rel="(?:icon|apple-touch-icon)" href="[^"?]+)\?v=\w+"/g, (_, link) => `${link}?v=${iconVersion || builtIn()}"`)
+    .replaceAll(/(<(?:link rel="(?:icon|apple-touch-icon)" href|meta name="hydra-icon" content)="[^"?]+)\?v=\w+"/g, (_, at) => `${at}?v=${iconVersion || builtIn()}"`)
 }
 
 /** The page of a hydra that also shows others: it is told who they are, and may reach them and no one else. */
@@ -100,6 +100,7 @@ export async function buildPage(): Promise<string> {
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>${DEFAULT_WEB_NAME}</title>
+<meta name="hydra-icon" content="${versioned('/icon-192.png', builtIn())}">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="apple-touch-icon" href="${versioned('/apple-touch-icon.png', builtIn())}">
 <link rel="icon" href="${versioned('/favicon.png', builtIn())}">

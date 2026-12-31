@@ -13,6 +13,8 @@ function loadSw(opts: {
   onPut?: (res: Response) => Promise<void>
   onDelete?: () => Promise<void>
   onMatch?: () => Promise<void>
+  /** An icon of another version is kept, as `icon`. */
+  iconKept?: boolean
 } = {}) {
   const heard: Record<string, (e: unknown) => void> = {}
   const store = opts.cached ?? new Map<string, Response>()
@@ -21,7 +23,7 @@ function loadSw(opts: {
   const cache = { put: async (key: string, res: Response) => { await opts.onPut?.(res); store.set(key, res) } }
   const caches = {
     open: async () => { await opts.onOpen?.(); return cache },
-    match: async (key: string) => { await opts.onMatch?.(); return store.get(key)?.clone() },
+    match: async (key: string, how?: { ignoreSearch?: boolean }) => { await opts.onMatch?.(); return store.get(how?.ignoreSearch && opts.iconKept ? 'icon' : key)?.clone() },
     delete: async () => { deleted++; await opts.onDelete?.(); store.clear(); return true },
   }
   const fetch = (req: Request) => opts.onFetch!(req)
@@ -281,4 +283,13 @@ test('cached response copies immutable headers and strips content-encoding and c
   expect(stored.headers.get('content-encoding')).toBeNull()
   expect(stored.headers.get('content-length')).toBeNull()
   expect(stored.headers.get('content-type')).toBe('text/html')
+})
+
+// Guards: an icon that did not come (hydra went down just after the page did) losing the one kept before it.
+test('answers the icon with the last one kept while hydra does not answer', async () => {
+  const cached = new Map([['icon', new Response('last')]])
+  for (const onFetch of [async () => { throw new Error('down') }, async () => new Response('bad gateway', { status: 502 })]) {
+    const { dispatch } = loadSw({ onFetch, cached, iconKept: true })
+    expect(await (await dispatch({ url: 'https://hydra.test/icon-192.png?v=new', mode: 'no-cors' }).response).text()).toBe('last')
+  }
 })

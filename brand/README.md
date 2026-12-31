@@ -16,6 +16,8 @@ The addresses the web app serves them at are in [web/build.ts](../web/build.ts).
 
 **`tab-icon` is not from the original kit.** At 16 px the kit's favicons close up: the necks and the knot run together. `tab-icon` is a closer crop on the three heads, with the gaps between them widened, the ivory a shade lighter and the fine lines left out. Most of the knot is outside it, at this one size only. Minimal's and Engraved's are drawn from their vectors (`tab-icon.svg`); Sculptural has no vector, so its is a crop of the master.
 
+**The maskable and Apple icons are redrawn too** (`maskable-192.png`, `maskable-512.png`, `apple-touch-icon.png`). The kit's put its rounded tile on a square of a slightly different black, which showed as a faint second tile once a phone or the Dock cut its own shape. These are the mark on one flat obsidian.
+
 ## Which file for which use
 
 | Usage | Recommended asset |
@@ -96,4 +98,4 @@ The lowercase wordmark is an optional, simple sans-serif lockup made to match th
 `social/engraved/` and `social/minimal/` contain square 512 px avatars, 1200 × 630 Open Graph previews and 1500 × 500 banners. The banners are supplied as SVG and PNG, ready for use or further refinement.
 GitHub shows a link to this repo with the picture set in its settings (**Settings → General → Social preview**): upload `social/minimal/open-graph-1200x630.png`.
 
-**Validation:** Raster files and bundle dimensions were inspected, ICO and ICNS files were decoded, and the logo SVGs were rendered on light and dark backgrounds. Actual native Dock appearance was not tested on macOS. The PNGs were then made smaller without changing a pixel.
+**Validation:** Raster files and bundle dimensions were inspected, ICO and ICNS files were decoded, and the logo SVGs were rendered on light and dark backgrounds. Actual native Dock appearance was not tested on macOS. The PNGs were then made smaller without changing a pixel, apart from those redrawn above.

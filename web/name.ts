@@ -4,5 +4,5 @@ import { DEFAULT_WEB_NAME } from '../shared/constants.js'
 
 export const NAME = globalThis.document?.querySelector<HTMLMetaElement>('meta[name=hydra-name]')?.content || DEFAULT_WEB_NAME
 
-/** The app's icon as the page draws it, beside the name and on the settings screen. */
-export const ICON = `/icon-192.png${/\?.*$/.exec(globalThis.document?.querySelector('link[rel=apple-touch-icon]')?.getAttribute('href') ?? '')?.[0] ?? ''}`
+/** The app's icon as the page draws it, beside the name and on the settings screen. The worker keeps this one for when hydra is down (sw.js). */
+export const ICON = globalThis.document?.querySelector<HTMLMetaElement>('meta[name=hydra-icon]')?.content
