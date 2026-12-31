@@ -283,7 +283,7 @@ export type SessionChat = { messages: ChatMessage[]; edits: { id: string; text: 
 export type SaidProgress = { at: number; doing: string }
 
 /** `live`: a session runs under `tmuxName`. An ended one has none, since its tmux name may be reused. */
-export type RunningModelRecord = Omit<Partial<LogRecord>, 'tmuxName'> & { sessionId: string; model?: string } & ({ live: true; tmuxName: string } | { live: false })
+export type RunningModelRecord = Omit<Partial<LogRecord>, 'tmuxName'> & { sessionId: string; model?: string } & ({ live: true; tmuxName: string } | { live: false; tmuxName?: never })
 
 export interface EngineAdapter {
   readonly provider: ProviderId

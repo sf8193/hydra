@@ -169,7 +169,7 @@ describe('ClaudeEngine.usage', () => {
   })
 
   const ran = (model: string | undefined, over: { live: true; tmuxName: string; claudeSessionId?: string } | { live: false; claudeSessionId?: string } = { live: true, tmuxName: name, claudeSessionId: SID }) => engines.claude.runningModel!({ sessionId: 's1', model, ...over })
-  test('runningModel: the latest of several turns, as written; none without a turn, a transcript or a change', () => {
+  test('runningModel: the latest of several turns, as written; none without a transcript or a change', () => {
     expect(ran('claude-sonnet-5')).toBeUndefined()
     transcript(SID, turn({ input_tokens: 1 }, {}, 'claude-sonnet-5') + turn({ input_tokens: 1 }, {}, 'claude-opus-5-6-20260101'))
     expect(ran('claude-sonnet-5')).toBe('claude-opus-5-6-20260101')

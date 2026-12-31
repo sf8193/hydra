@@ -224,3 +224,12 @@ test('the panel shows the running model alias or known-prefix raw id for live se
   threadRegistry.get(THREAD)!.sessionHistory.push({ sessionId: 'ph', tmuxName: 'ph', originType: 'resurrect', startedAt: 2, engine: 'claude', model: 'codex-default', messageCount: 0 })
   expect((panelOf(THREAD) as PanelResponse).model).toBe('helium')
 })
+
+test('the panel reads the status folder once, however many lookups it makes', () => {
+  seed('alive', { engine: 'claude' })
+  const wrap = spyOn(claudeEngine, 'withOneRead')
+  try {
+    panelOf(THREAD)
+    expect(wrap).toHaveBeenCalledTimes(1)
+  } finally { wrap.mockRestore() }
+})
