@@ -93,7 +93,7 @@ export const ALLOWED_SPAWNS: Readonly<Record<string, number>> = {
   'daemon/__tests__/write-confinement-keychain.live.test.ts': 9,
   'cli/__tests__/linux-init.test.ts': 9,
   // A Mac app is what the compiler, codesign and plutil say it is.
-  'cli/__tests__/web-app.test.ts': 6,
+  'cli/__tests__/mac-app.test.ts': 6,
   'daemon/__tests__/codex-key-replacement.tmux.test.ts': 5,
   'daemon/__tests__/codex-launch-surface.tmux.test.ts': 5,
   'shared/__tests__/spawn-env.test.ts': 5,

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import { spawnSync } from 'child_process'
-import { removeMacApp } from './web-app.js'
+import { removeMacApp } from './mac-app.js'
 import { webCommand } from './web.js'
 import { randomUUID } from 'crypto'
 import { join, resolve } from 'path'

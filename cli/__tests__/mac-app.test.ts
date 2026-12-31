@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { BUILT_IN_ICONS } from '../../shared/web-look.js'
-import { macAppPath, makeMacApp, removeMacApp, swiftCompiler } from '../web-app.js'
+import { macAppPath, makeMacApp, removeMacApp, swiftCompiler } from '../mac-app.js'
 
 const root = mkdtempSync(join(tmpdir(), 'hydra-app-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -76,6 +76,14 @@ describe('the Hydra app on a Mac', () => {
     expect(readFileSync(join(app, 'Contents/MacOS/Hydra'), 'utf8')).toStartWith('#!/bin/sh')
   })
 
+  // Guards: the compiler's whole output, thousands of lines, put in one sentence of what the command says.
+  test('gives only the first error where the compiler gives many', () => {
+    const swiftc = join(app, '../../swiftc')
+    writeFileSync(swiftc, `#!/bin/sh\ncat >&2 <<'END'\n77 |   func a(withError error: Error) {\n/a b/mac-app.swift:58:3: error: the first\n58 | code\n/a b/mac-app.swift:60:3: error: the second\nEND\nexit 1\n`)
+    chmodSync(swiftc, 0o755)
+    expect(makeMacApp({ builtIn: 'minimal', ...none }, URL, app, swiftc).browser).toBe('the Swift compiler refused it: /a b/mac-app.swift:58:3: error: the first')
+  })
+
   // Guards: Swift that no longer compiles, or a bundle macOS would not trust with a microphone answer.
   test.if(process.platform === 'darwin' && !!swiftCompiler())('is a signed program of its own', () => {
     expect(makeMacApp({ builtIn: 'minimal', ...none }, URL, app, swiftCompiler())).toEqual({})
@@ -87,7 +95,7 @@ describe('the Hydra app on a Mac', () => {
   const swiftc = process.platform === 'darwin' ? swiftCompiler() : Bun.which('swiftc')
   test.if(!!swiftc)('sends each address to the window, outside it or nowhere', () => {
     const check = join(root, 'check')
-    const built = spawnSync(swiftc!, ['-D', 'CHECK', join(import.meta.dir, '../web-app.swift'), '-o', check], { encoding: 'utf8' })
+    const built = spawnSync(swiftc!, ['-D', 'CHECK', join(import.meta.dir, '../mac-app.swift'), '-o', check], { encoding: 'utf8' })
     expect(built.stderr).not.toContain('error:')
     const cases = [
       ['page', `${URL}#/home`, 'here'], ['page', 'about:blank', 'here'], ['page', 'https://example.com/', 'outside'], ['page', 'http://127.0.0.1:5000/', 'outside'],

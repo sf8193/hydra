@@ -1,5 +1,5 @@
 // `hydra web app`: a small Hydra app in ~/Applications, for Spotlight and the Dock, that opens this computer's web app in a window of its own
-// (web-app.swift, compiled here), or in a browser's where this Mac can't compile it. It wears the icon in use in the web app's settings, and
+// (mac-app.swift, compiled here), or in a browser's where this Mac can't compile it. It wears the icon in use in the web app's settings, and
 // opens the address in use, as they were when the command ran: run it again after a change.
 
 import { spawnSync } from 'child_process'
@@ -49,7 +49,10 @@ export function swiftCompiler(): string | undefined {
 
 function run(command: string, args: string[], failed: string): void {
   const ran = spawnSync(command, args, { encoding: 'utf8' })
-  if (ran.status !== 0) throw new Error(`${failed}: ${(ran.stderr || ran.stdout || '').trim() || ran.error?.message || (ran.signal ? `killed by ${ran.signal}` : `exit code ${ran.status}`)}`)
+  const said = (ran.stderr || ran.stdout || '').trim()
+  // The compiler's first error is one line of many; the code it quotes can hold the word too.
+  const first = /^(?:.*:\d+: )?error: .*$/m.exec(said)?.[0]
+  if (ran.status !== 0) throw new Error(`${failed}: ${first || said || ran.error?.message || (ran.signal ? `killed by ${ran.signal}` : `exit code ${ran.status}`)}`)
 }
 
 /** An uploaded picture as the Mac's icon format. */
@@ -78,7 +81,7 @@ export function makeMacApp(look: Pick<WebLook, 'builtIn' | 'icon'>, url: string,
     if (uploaded) icnsOf(uploaded, icon)
     else cpSync(join(import.meta.dir, '../brand/icons', look.builtIn ?? DEFAULT_ICON, 'macos', 'Hydra.icns'), icon)
     let browser = swiftc ? undefined : "this Mac has no Swift compiler (`xcode-select --install` gets it)"
-    if (swiftc) try { run(swiftc, [join(import.meta.dir, 'web-app.swift'), '-o', program], 'the Swift compiler refused it') } catch (err) { browser = (err as Error).message }
+    if (swiftc) try { run(swiftc, [join(import.meta.dir, 'mac-app.swift'), '-o', program], 'the Swift compiler refused it') } catch (err) { browser = (err as Error).message }
     if (browser) { writeFileSync(program, launcher(url)); chmodSync(program, 0o755) }
     writeFileSync(join(contents, 'Info.plist'), plist(url, !browser))
     chmodSync(work, 0o755)
@@ -102,7 +105,7 @@ export function removeMacApp(app: string = macAppPath(), forget: (app: string) =
   return true
 }
 
-export async function webApp(stateDir: string, say: (line: string) => void = console.log): Promise<boolean> {
+export async function macApp(stateDir: string, say: (line: string) => void = console.log): Promise<boolean> {
   if (process.platform !== 'darwin') { say('`hydra web app` puts a Hydra app in ~/Applications on a Mac, and this is not a Mac.'); return false }
   // The name docs/web.md gives: a browser keeps what it stores apart for each name.
   const url = `http://localhost:${webPorts().local}/`, app = macAppPath()

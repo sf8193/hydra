@@ -1,4 +1,4 @@
-// The window of the Hydra app `hydra web app` makes (web-app.ts): hydra's own page and nothing else, in an app of its own, so the Dock and the app
+// The window of the Hydra app `hydra web app` makes (mac-app.ts): hydra's own page and nothing else, in an app of its own, so the Dock and the app
 // switcher show Hydra and not a browser. WebKit draws the page; what is here is what it leaves to an app. Compiled on the Mac it runs on.
 
 import Foundation
@@ -27,7 +27,8 @@ for i in stride(from: 1, to: given.count, by: 2) { print(opens(URL(string: given
 import AppKit
 import WebKit
 
-final class Hydra: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+// The main actor is named here, and assumed below, for the macOS 14 SDK: later ones work it out from AppKit.
+@MainActor final class Hydra: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
   let own = URL(string: Bundle.main.object(forInfoDictionaryKey: "HydraAddress") as! String)!
   let page = WKWebView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
   let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -85,7 +86,7 @@ final class Hydra: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDe
       page.loadHTMLString("<meta name='color-scheme' content='light dark'><body style='font:16px -apple-system;display:grid;place-content:center;height:90vh;text-align:center'><h1 style='font-size:20px'>Hydra isn't answering</h1><p>Nothing answers at \(own.absoluteString). Start it with <code>hydra up web</code>.<p>This window keeps trying.", baseURL: nil)
     }
     next?.invalidate()
-    next = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { _ in self.load() }
+    next = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { _ in MainActor.assumeIsolated { self.load() } }
   }
   func webViewWebContentProcessDidTerminate(_ view: WKWebView) { load() }
 
@@ -128,7 +129,7 @@ final class Hydra: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDe
 }
 
 /// The keys a Mac app has only through its menus.
-func menus(_ hydra: Hydra) -> NSMenu {
+@MainActor func menus(_ hydra: Hydra) -> NSMenu {
   let bar = NSMenu()
   func menu(_ title: String, _ items: [(String, Selector, String)?]) {
     let menu = NSMenu(title: title)
@@ -144,9 +145,9 @@ func menus(_ hydra: Hydra) -> NSMenu {
   return bar
 }
 
-let hydra = Hydra()
+let hydra = MainActor.assumeIsolated { Hydra() }
 NSApplication.shared.delegate = hydra
 NSApp.setActivationPolicy(.regular)
-NSApp.mainMenu = menus(hydra)
+MainActor.assumeIsolated { NSApp.mainMenu = menus(hydra) }
 NSApp.run()
 #endif

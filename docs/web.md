@@ -159,9 +159,9 @@ This puts an app called Hydra in `~/Applications`, the Applications folder of yo
 
 The app is built on your Mac when you run the command, which needs Apple's command line tools (`xcode-select --install`). Without them the app opens a window of Chrome, Edge or Brave instead, whichever it finds first, or your usual browser, and the Dock may show that browser's icon. The command tells you when it does this.
 
-The app is a browser of its own, so it starts with none of what your usual one keeps: choose the look again. Alerts do not reach it. The first time you record, macOS asks whether Hydra may use the microphone.
+The app is a browser of its own, so it starts with none of what your usual one keeps: choose the look again. Alerts do not reach it. macOS should ask whether Hydra may use the microphone the first time you record.
 
-**Run the command again** after you change the icon in [Name and icon](#name-and-icon), change `HYDRA_WEB_PORT`, or update hydra. Quit the app first. macOS may then ask about the microphone again. The app is always called Hydra, whatever name you set. `hydra uninstall web` removes it, and neither command touches another app called Hydra. What its window kept, recent chats included, stays in `~/Library/WebKit/hydra.web.app` until you delete that folder.
+**Run the command again** after you change the icon in [Name and icon](#name-and-icon), change `HYDRA_WEB_PORT`, or update hydra. Quit the app first. macOS may then ask about the microphone again. The app is always called Hydra, whatever name you set. `hydra uninstall web` removes it, and neither command touches another app called Hydra. What its window kept, recent chats included, stays in `~/Library/WebKit/hydra.web.app` and `~/Library/Caches/hydra.web.app` until you delete those two folders.
 
 ## Update, stop, remove
 
