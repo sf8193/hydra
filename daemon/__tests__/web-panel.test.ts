@@ -192,13 +192,14 @@ test('the panel shows the running model alias or known-prefix raw id for live se
   try {
     running.mockReturnValue('claude-opus-5-6')
     expect(live('claude', 'claude-sonnet-5-6[1m]')).toBe('opus')
-    running.mockReturnValue('arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123')
+    running.mockReturnValue(undefined)
     expect(live('claude', 'claude-sonnet-5-6[1m]')).toBe('sonnet')
-    expect(running).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: 'wp', tmuxName: 'wp', model: 'claude-sonnet-5-6[1m]' }))
+    expect(running).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: 'wp', live: true, tmuxName: 'wp', model: 'claude-sonnet-5-6[1m]' }))
     running.mockClear()
     running.mockReturnValue('claude-opus-5-6')
     expect(ended('claude-sonnet-5-6[1m]', { engine: 'claude', claudeSessionId: 'conv-1' })).toBe('opus')
-    expect(running.mock.calls[0]![0] as object).toEqual({ sessionId: 'wp', claudeSessionId: 'conv-1', model: 'claude-sonnet-5-6[1m]' })
+    expect(running.mock.calls[0]![0]).toMatchObject({ sessionId: 'wp', live: false, claudeSessionId: 'conv-1', model: 'claude-sonnet-5-6[1m]' })
+    expect(running.mock.calls[0]![0]).not.toHaveProperty('tmuxName')
     running.mockClear()
     seed('alive', { engine: 'claude', host: 'elsewhere', sessionMetadata: { model: 'claude-sonnet-5-6[1m]' } })
     expect((panelOf(THREAD) as PanelResponse).model).toBe('sonnet')
@@ -214,7 +215,7 @@ test('the panel shows the running model alias or known-prefix raw id for live se
     const mainRunning = spyOn(claudeEngine, 'runningModel').mockReturnValue('claude-sonnet-5-6')
     try {
       expect((panelOf(DEFAULT_SESSION_CHANNEL) as PanelResponse).model).toBe('sonnet')
-      expect(mainRunning).toHaveBeenCalledWith({ sessionId: 'main', tmuxName: mainTmux(), model: 'claude-opus-5-5[1m]' })
+      expect(mainRunning).toHaveBeenCalledWith({ sessionId: 'main', live: true, tmuxName: mainTmux(), model: 'claude-opus-5-5[1m]' })
     } finally { mainRunning.mockRestore() }
   } finally { alive.mockRestore(); tmux.restore() }
 

@@ -168,19 +168,26 @@ describe('ClaudeEngine.usage', () => {
     expect(captures()).toBe(1)
   })
 
-  const ran = (model: string | undefined, over: { tmuxName?: string; claudeSessionId?: string } = { tmuxName: name, claudeSessionId: SID }) => engines.claude.runningModel!({ sessionId: 's1', model, ...over })
+  const ran = (model: string | undefined, over: { live: true; tmuxName: string; claudeSessionId?: string } | { live: false; claudeSessionId?: string } = { live: true, tmuxName: name, claudeSessionId: SID }) => engines.claude.runningModel!({ sessionId: 's1', model, ...over })
   test('runningModel: the latest of several turns, as written; none without a turn, a transcript or a change', () => {
     expect(ran('claude-sonnet-5')).toBeUndefined()
     transcript(SID, turn({ input_tokens: 1 }, {}, 'claude-sonnet-5') + turn({ input_tokens: 1 }, {}, 'claude-opus-5-6-20260101'))
     expect(ran('claude-sonnet-5')).toBe('claude-opus-5-6-20260101')
     expect(ran(undefined)).toBe('claude-opus-5-6-20260101')
-    expect(ran('claude-sonnet-5', { tmuxName: name, claudeSessionId: undefined })).toBeUndefined()
-    expect(ran('claude-sonnet-5', { claudeSessionId: SID })).toBe('claude-opus-5-6-20260101')
+    expect(ran('claude-sonnet-5', { live: true, tmuxName: name, claudeSessionId: undefined })).toBeUndefined()
+    expect(ran('claude-sonnet-5', { live: false, claudeSessionId: SID })).toBe('claude-opus-5-6-20260101')
+    expect(ran('claude-sonnet-5', { live: false, claudeSessionId: undefined })).toBeUndefined()
   })
   test('runningModel: a session that never switched has none, whatever the form of the two ids', () => {
     for (const [launch, now] of [['claude-haiku-4-5-20251001', 'claude-haiku-4-5-20251001'], ['claude-opus-4-5-20251101', 'claude-opus-4-5-20251101'], ['claude-opus-4-5-20251101', 'claude-opus-4-5'], ['claude-sonnet-5-6[1m]', 'claude-sonnet-5-6'], ['claude-opus-5-6[1m]', 'claude-opus-5-6-20260101']] as const) {
       transcript(SID, turn({ input_tokens: 1 }, {}, now))
       expect(ran(launch)).toBeUndefined()
+    }
+  })
+  test('runningModel: an id that is not Claude\'s (a Bedrock ARN, us.anthropic.*) is none', () => {
+    for (const id of ['arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123', 'us.anthropic.claude-sonnet-5']) {
+      transcript(SID, turn({ input_tokens: 1 }, {}, id))
+      expect(ran('claude-sonnet-5')).toBeUndefined()
     }
   })
   test('runningModel: a dated id is returned whole, so haiku maps to its alias', () => {
