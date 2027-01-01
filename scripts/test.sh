@@ -61,6 +61,8 @@ if [ -z "${HYDRA_TEST_STATE_DIR:-}" ]; then
   dir="$run_tmp/t"
   mkdir -p "$dir" || { rm -rf "$run_tmp"; exit 1; }
   export TMPDIR="$run_tmp"
+  # Cache buildPage() once per ephemeral run dir (deleted on exit; lazy-populated on first web test call).
+  export HYDRA_TEST_PAGE_CACHE="$run_tmp/built-page.html"
 else
   # A private socket alone isn't enough: a personal tmux.conf can load plugins
   # and use an inherited TMUX_SOCKET to change the user's running server.

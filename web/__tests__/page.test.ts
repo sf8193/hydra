@@ -8,7 +8,8 @@ import { typed } from '../keys.js'
 import { ansiRuns } from '../ansi.js'
 import { contrast, mix, type Paper, type Rgb } from '../shade.js'
 import { describe, expect, it, test } from 'bun:test'
-import { readdirSync, readFileSync } from 'fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
 import { join } from 'path'
 import type { VNode } from 'preact'
 import type { BoardSession, HomeBoard, HomeStatus } from '../../shared/home-board.js'
@@ -285,6 +286,32 @@ describe('page', () => {
     // The Home Screen's two links and the tab icon's are this server's own.
     expect(html).not.toMatch(/<link (?!rel="(manifest|apple-touch-icon|icon)" href="\/[a-z])|<script src=|url\(["']?https?:/)
     expect(html).toContain("font-family:'Geist Mono';")
+  })
+
+  // Guards: HYDRA_TEST_PAGE_CACHE failing to write/reuse the cached HTML or leaking into unset production builds.
+  it('writes and reuses HYDRA_TEST_PAGE_CACHE when set, and ignores it when unset', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'page-cache-'))
+    const cache = join(dir, 'built-page.html')
+    const prev = process.env.HYDRA_TEST_PAGE_CACHE
+    try {
+      process.env.HYDRA_TEST_PAGE_CACHE = cache
+      const built = await buildPage()
+      expect(existsSync(cache)).toBe(true)
+      expect(readFileSync(cache, 'utf8')).toBe(built)
+      expect(readdirSync(dir)).toEqual(['built-page.html'])
+
+      const sentinel = '<!doctype html><title>cached-sentinel</title>'
+      writeFileSync(cache, sentinel)
+      expect(await buildPage()).toBe(sentinel)
+
+      delete process.env.HYDRA_TEST_PAGE_CACHE
+      expect(await buildPage()).toBe(built)
+      expect(readFileSync(cache, 'utf8')).toBe(sentinel)
+    } finally {
+      if (prev === undefined) delete process.env.HYDRA_TEST_PAGE_CACHE
+      else process.env.HYDRA_TEST_PAGE_CACHE = prev
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   // Guards: a theme that makes the page unreadable, or a colour written into the page where a theme cannot change it.
