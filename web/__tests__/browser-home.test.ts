@@ -363,6 +363,63 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
     }
   }, 30_000)
 
+  // Guards: a row that doesn't say what its session is on, or says it twice or with an empty line; a few words cut short; a long description
+  // wrapping or widening the panel; a tap on its words starring or folding the session; a long name pushing the muted bell over the status mark; the folded sidebar's emoji off centre.
+  test('says under each session\'s name what it is on, in one line', async () => {
+    const row = (name: string) => `[...document.querySelectorAll('.side .srow > .row')].find(e => e.querySelector('.sid').textContent === '${name}')`
+    const long = 'Ship every one of the relaunch fixes before the release goes out on Friday'
+    const push = (text: string) => make(`pushboard?text=${encodeURIComponent(text)}`)
+    const fits = `(side => side.scrollWidth <= side.clientWidth && document.documentElement.scrollWidth <= innerWidth)(document.querySelector('.side'))`
+    const tasks = `Object.fromEntries([...document.querySelectorAll('.side .srow > .row')].map(e => [e.querySelector('.sid').textContent, e.querySelector('.task')?.textContent ?? '']))`
+    let was: string | undefined
+    try {
+      for (const [width, height, mobile, tall] of [[1440, 900, false, 40], [390, 844, true, 44]] as const) {
+        await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile })
+        await fresh('#/home')
+        await until(`${row('otter')}?.querySelector('.task')?.textContent === 'Fix the flaky relaunch test'`)
+        if (mobile) { await click('.menubtn'); await until(`document.querySelector('.side').getBoundingClientRect().left === 0`) }
+        expect(await js(`(() => { const r = ${row('otter')}, at = r.querySelector('.task'), sid = r.querySelector('.sid'), name = sid.textContent, dot = r.querySelector('.dot').getBoundingClientRect()
+          const under = at.getBoundingClientRect().top >= Math.max(dot.bottom, sid.getBoundingClientRect().bottom)
+          const bell = Object.assign(document.createElement('span'), { className: 'muted', textContent: '🔕' })
+          sid.textContent = 'verylongsessionnamewithnobreak'; sid.after(bell)
+          const words = document.createRange(); words.selectNodeContents(bell)
+          try { return { whole: at.scrollWidth <= at.clientWidth, under, tall: r.offsetHeight >= ${tall}, bell: words.getBoundingClientRect().right <= dot.left, fits: ${fits} } }
+          finally { sid.textContent = name; bell.remove() } })()`)).toEqual({ whole: true, under: true, tall: true, bell: true, fits: true })
+        // A tap on the words is the row's, and one on the star's or the fold's icon is still theirs.
+        expect(await js(`[...document.querySelectorAll('.side .task, .side .srow > :is(.starbtn, .fold)')].filter(at => {
+          const words = at.matches('.task'), a = (words ? at : at.querySelector('svg')).getBoundingClientRect(), x = words ? a.right - 2 : a.left + a.width / 2
+          return (words ? [a.top + 1, a.bottom - 1] : [a.top + a.height / 2]).some(y => !at.contains(document.elementFromPoint(x, y)))
+        }).map(at => at.textContent || at.className)`)).toEqual([])
+
+        // The fake pushes to the board's first session, which another test may have added.
+        const before = await js(tasks) as Record<string, string>
+        was ??= before[Object.keys(before).find(n => n === 'wasp') ?? 'lead']
+        await push(long)
+        await until(`Object.values(${tasks}).includes(${JSON.stringify(long)})`)
+        const name = Object.entries(await js(tasks) as Record<string, string>).find(([, task]) => task === long)![0]
+        expect(await js(`(at => { const a = at.getBoundingClientRect(); return { cut: at.scrollWidth > at.clientWidth, oneLine: at.offsetHeight < 2 * parseFloat(getComputedStyle(at).fontSize),
+          tap: document.elementFromPoint(a.right - 2, a.top + a.height / 2) === at, fits: ${fits} } })(${row(name)}.querySelector('.task'))`)).toEqual({ cut: true, oneLine: true, tap: true, fits: true })
+        await push('')
+        await until(`!${row(name)}.querySelector('.task')`)
+        await push(long)
+        await until(`!!${row(name)}.querySelector('.task')`)
+        await push(` ${name} `)
+        await until(`!${row(name)}.querySelector('.task')`)
+        await push(was!)
+      }
+      await size(1100)
+      await until(`!document.querySelector('.menubtn')?.offsetParent`)
+      await click('.brand button')
+      await until(`!!document.querySelector('.side.slim')`)
+      expect(await js(`(() => { const r = ${row('otter')}, b = r.getBoundingClientRect(), e = r.querySelector('.em').getBoundingClientRect()
+        return { task: !!r.querySelector('.task'), centred: Math.abs((b.left + b.right) - (e.left + e.right)) <= 2 } })()`)).toEqual({ task: false, centred: true })
+      await click('.brand button')
+    } finally {
+      await size(1100)
+      if (was !== undefined) await push(was)
+    }
+  }, 20_000)
+
   // Guards: a child offered a move that would split its tree, and a move that doesn't reach the server or redraw.
   test('moves a root session between groups from its menu, and no child', async () => {
     const menu = `[...document.querySelectorAll('.more > div button')].map(b => b.textContent)`

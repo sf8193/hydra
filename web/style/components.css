@@ -13,9 +13,9 @@ a{color:var(--link)}a:hover{color:var(--text)}
 .app .btn{display:inline-flex;align-items:center;justify-content:center;flex:none;height:44px;padding:0 18px;border-radius:var(--radius);border:1px solid color-mix(in oklab,var(--border-control) 70%,var(--surface-page));background:var(--surface-raised);font-weight:calc((var(--weight-regular) + var(--weight-strong))/2);white-space:nowrap;text-align:center}
 .app .btn:hover{border-color:var(--text)}
 .app .btn.pri{background:var(--action);border-color:var(--action);color:var(--action-text)}.app .btn.pri:hover{background:color-mix(in oklab,var(--action) 82%,var(--action-text));border-color:color-mix(in oklab,var(--action) 82%,var(--action-text))}
-.side{background:var(--surface-frame);color:var(--frame-text)}
+.side{--_dim:color-mix(in oklab,var(--frame-text) 74%,var(--surface-frame));background:var(--surface-frame);color:var(--frame-text)}
 .brand{font-weight:var(--weight-strong);font-size:20px;letter-spacing:-.02em}
-.app .brand button{width:40px;height:40px;display:grid;place-items:center;color:color-mix(in oklab,var(--frame-text) 74%,var(--surface-frame));border-radius:calc(var(--radius)*.85)}.app .brand button:hover{background:color-mix(in oklab,var(--frame-text) 5%,var(--surface-frame))}
+.app .brand button{width:40px;height:40px;display:grid;place-items:center;color:var(--_dim);border-radius:calc(var(--radius)*.85)}.app .brand button:hover{background:color-mix(in oklab,var(--frame-text) 5%,var(--surface-frame))}
 .slim .brand span{display:none}.slim .views .toturn .count{min-width:16px;padding:0 4px;font-size:11px;line-height:15px;box-shadow:0 0 0 2px var(--surface-frame)}.app .slim .row{position:relative;padding:0!important;justify-content:center}.slim .sid{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.slim .dot.end{position:absolute;right:4px;bottom:6px;box-shadow:0 0 0 2px var(--surface-frame);background:var(--surface-frame)}
 .app .row{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:0 10px;border-radius:calc(var(--radius)*.85);font-weight:calc((var(--weight-regular) + var(--weight-strong))/2)}
 .app .row:hover{background:color-mix(in oklab,var(--frame-text) 5%,var(--surface-frame))}.app .row.on{background:var(--frame-selected)}
@@ -177,7 +177,8 @@ a{color:var(--link)}a:hover{color:var(--text)}
 /* Groups: a quiet label over its sessions, never a box. */
 .hgrp-head,.grp-head{font-size:calc(var(--text-size)*.8);font-weight:var(--weight-strong);text-transform:uppercase;letter-spacing:.06em}
 .hgrp-head{color:var(--text-muted);border-bottom:1px solid var(--border)}
-.grp-head{color:color-mix(in oklab,var(--frame-text) 74%,var(--surface-frame));border-radius:calc(var(--radius)*.85)}
+.grp-head{color:var(--_dim);border-radius:calc(var(--radius)*.85)}
+.srow .task{font-size:calc(var(--text-size)*.8);font-weight:var(--weight-regular);color:var(--_dim)}
 @media(hover:hover){.app .hgrp-head:hover{background:var(--surface-sunken)}.app .grp-head:hover{background:color-mix(in oklab,var(--frame-text) 5%,var(--surface-frame))}}
 .grp-need{text-transform:none;letter-spacing:normal}.hgrp-head .grp-need{color:var(--text)}
 .grp-line{border:0;border-top:1px solid color-mix(in oklab,var(--frame-text) 24%,var(--surface-frame))}

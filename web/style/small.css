@@ -14,13 +14,24 @@
 .app .away li{padding-block:10px;line-height:1.4}
 .app .away li button,.app .away li a{display:inline-flex;align-items:center;min-width:44px;min-height:44px;margin-block:-10px}}
 /* A sidebar row's star and fold, in columns at its end. */
-.srow{position:relative;display:flex;flex:none;align-items:center}.srow>.row{flex:1;min-width:0}.app .srow>.row{padding-right:66px}
-.srow .sid{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.srow{position:relative;isolation:isolate;display:flex;flex:none;align-items:center}.srow>.row{flex:1;min-width:0}
+.srow .sid,.srow .task{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.srow .named{display:flex;gap:10px;overflow:hidden}.srow .muted{flex:none}
+/* Folded, its name is out of the flow: a box left empty would push the emoji off centre. */
+.slim .srow .named{display:contents}
+/* The emoji, then the name with the row's mark after it, over what the session is on, which has its line to the row's end. */
+.app .side:not(.slim) .srow>.row{display:grid;grid-template:auto auto/auto minmax(0,1fr) auto;gap:2px 10px;align-content:center;line-height:1.3}
+.srow .em{grid-row:1/-1}.side:not(.slim) .srow .dot{margin-right:56px}
+/* Over the star and the fold, so a tap on its words opens the session; only as wide as they are, to leave those the rest. */
+.srow .task{grid-area:2/2/3/-1;justify-self:start;max-width:100%;position:relative;z-index:1}
+.app .srow>.row:has(.task){padding-block:4px}.srow:has(.task)>:is(.starbtn,.fold){align-self:flex-start}
 .app .srow>.fold,.app .srow>.starbtn{position:absolute;right:2px;display:grid;place-items:center;width:28px;height:28px;color:var(--text-muted)}
 .app .srow>.starbtn{right:30px;opacity:0}
 .srow:hover>.starbtn,.srow:has(:focus-visible)>.starbtn,.app .srow>.starbtn[aria-pressed=true]{opacity:1}
 .app .slim .srow>.fold,.app .slim .srow>.starbtn{display:none}
-@media(max-width:800px){.app .srow>.fold,.app .srow>.starbtn{width:44px;height:44px}.app .srow>.starbtn{right:46px;opacity:.5}.app .srow>.starbtn[aria-pressed=true]{opacity:1}.app .srow>.row{padding-right:96px}}
+@media(max-width:800px){.app .srow>.fold,.app .srow>.starbtn{width:44px;height:44px}.app .srow>.starbtn{right:46px;opacity:.5}.app .srow>.starbtn[aria-pressed=true]{opacity:1}.side:not(.slim) .srow .dot{margin-right:86px}
+/* Lifts the icon to the name's line, in a button as tall as the row. */
+.app .srow:has(.task)>:is(.starbtn,.fold){padding-bottom:16px}}
 /* The message box's list. */
 .suggest{flex:none;max-height:min(264px,40vh);overflow-y:auto;margin:0 28px 6px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-raised)}
 .app .suggest button{display:block;width:100%;min-height:36px;padding:6px 12px}.app .suggest button[aria-selected=true],.app .suggest button:hover{background:var(--surface-sunken)}
