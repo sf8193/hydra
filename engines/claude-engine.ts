@@ -26,7 +26,7 @@ import { tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
 import { claude } from '../shared/engines/claude.js'
 import { claudeConfigDir, contextWindowOf, isKnownModel } from '../shared/constants.js'
 import { claudeSignIn, describeSignIn, fallbackToken, noteLoginLapsed, signInSteps as signInStepsFor } from '../infra/claude-signin.js'
-import { lastContextTurn, projectDirName, projectsRoot, readTail, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
+import { lastContextTurn, projectDirName, projectsRoot, readTail, sessionTranscriptPath, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
 import { answeredSince, claudeTurnOutcome, readLoginFailedTurn, readPendingWakeup, type LoginFailedTurn } from './claude-transcript.js'
 import { readClaudeStatus, withOneStatusRead } from './claude-status.js'
 import { readChat, readClosing } from './claude-chat.js'
@@ -679,6 +679,7 @@ export class ClaudeEngine implements EngineAdapter {
   // The transcript says whether the last turn failed on a login that is still lapsed; the pane's wording answers only
   // when the transcript cannot be read.
   detectBlockingState(info: ClaudeSubject, tailText: string): BlockingState | null {
+    if (!isLocalHost(info)) return detectBlockingStateFn(tailText, { turnFailedOnLogin: null })
     const path = this.transcriptOf(info)
     return detectBlockingStateFn(tailText, { turnFailedOnLogin: path ? stillFailedOnLogin(readLoginFailedTurn(path, readTail)) : null })
   }
@@ -689,25 +690,24 @@ export class ClaudeEngine implements EngineAdapter {
   }
 
   chat(record: Pick<SessionInfo, 'claudeSessionId' | 'host'> & { main?: true }, chatId: string, aliases?: readonly string[]): SessionChat | null {
-    if (!isLocalHost(record)) return null
-    const path = transcriptPathFor(record.claudeSessionId)
+    const path = sessionTranscriptPath(record.claudeSessionId, record.host)
     return path ? readChat(path, aliases?.length ? new Set([chatId, ...aliases]) : chatId, !record.main) : null
   }
 
   logPath(record: Pick<SessionInfo, 'claudeSessionId' | 'tmuxName' | 'host'>): string | undefined {
-    if (!isLocalHost(record)) return undefined
-    return transcriptPathFor(this.conversationNow(record) ?? record.claudeSessionId)
+    return sessionTranscriptPath(this.conversationNow(record) ?? record.claudeSessionId, record.host)
   }
 
   withOneRead<T>(fn: () => T): T { return withOneStatusRead(fn) }
 
   runningModel(record: RunningModelRecord): string | undefined {
     let now: string | undefined
-    if (!isLocalHost(record)) {
-      if (!record.live) return undefined
+    if (!isLocalHost(record) && record.live) {
       now = remoteStatus(record)?.runningModel
     } else {
-      const path = record.live ? this.logPath({ tmuxName: record.tmuxName, claudeSessionId: record.claudeSessionId, host: record.host }) : transcriptPathFor(record.claudeSessionId)
+      const path = record.live
+        ? this.logPath({ tmuxName: record.tmuxName, claudeSessionId: record.claudeSessionId, host: record.host })
+        : sessionTranscriptPath(record.claudeSessionId, record.host)
       now = path ? lastContextTurn(path)?.model : undefined
     }
     return changedClaudeModel(now, record.model)
@@ -723,9 +723,8 @@ export class ClaudeEngine implements EngineAdapter {
     return readClaudeStatus(info.tmuxName)?.sessionId
   }
 
-  closingTurn(record: LogRecord & { host?: HostName }, chatId: string) {
-    if (!isLocalHost(record)) return null
-    const path = transcriptPathFor(record.claudeSessionId)
+  closingTurn(record: LogRecord, chatId: string) {
+    const path = sessionTranscriptPath(record.claudeSessionId, record.host)
     return path ? readClosing(path, chatId, !record.main, readTail) : null
   }
 
@@ -736,9 +735,10 @@ export class ClaudeEngine implements EngineAdapter {
 
   // The status file's transcript id follows /clear; the registry's is the fallback (as claudeTurnOutcome reads it).
   private transcriptOf(info: ClaudeSubject): string | undefined {
-    if (!isLocalHost(info)) return undefined
-    const id = readClaudeStatus(info.tmuxName)?.sessionId ?? info.claudeSessionId
-    return id ? transcriptPathFor(id) : undefined
+    const id = isLocalHost(info)
+      ? (readClaudeStatus(info.tmuxName)?.sessionId ?? info.claudeSessionId)
+      : (this.conversationNow(info) ?? info.claudeSessionId)
+    return id ? sessionTranscriptPath(id, info.host) : undefined
   }
 
   async reconnect(_info: SessionInfo): Promise<boolean> {

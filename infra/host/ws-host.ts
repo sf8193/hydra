@@ -14,7 +14,7 @@ import type {
 import {
   DAEMON_ID_RE, MAX_RPC_REASSEMBLED_BYTES, MAX_WS_PAYLOAD_BYTES, RpcChunkAssembler, WIRE_VERSION, WS_CLOSE_CODE,
   decodeRpcValue, encodeFrame, encodeRpcArgs, encodeRpcFrames, parseHostFrame, type DaemonToHostFrame,
-  type HostIdentity, type HostToDaemonFrame, type RpcChunkFrame, type WireArgs, type WireOp, type WireSnapshot, type WireValue,
+  type HostIdentity, type HostToDaemonFrame, type RpcChunkFrame, type TranscriptCursor, type WireArgs, type WireOp, type WireSnapshot, type WireValue,
 } from '../../shared/host-wire.js'
 import { capturedSpawnVars } from '../../shared/spawn-env.js'
 import { mergeClaudeStatus, type VitalsSnapshot } from '../../shared/vitals-types.js'
@@ -251,10 +251,8 @@ export class WsHost implements Host {
     if (stateDir !== undefined) this.pinnedStateDir = stateDir
   }
 
-  get bridgeEndpoint(): string | undefined {
-    const dir = this.identity?.stateDir ?? this.config.expectedStateDir ?? this.pinnedStateDir
-    return dir ? join(dir, `bridge-${this.daemonId}.sock`) : undefined
-  }
+  stateDir(): string | undefined { return this.identity?.stateDir ?? this.config.expectedStateDir ?? this.pinnedStateDir }
+  get bridgeEndpoint(): string | undefined { const dir = this.stateDir(); return dir ? join(dir, `bridge-${this.daemonId}.sock`) : undefined }
 
   sshTarget(): string | undefined { return this.config.ssh }
 
@@ -282,7 +280,7 @@ export class WsHost implements Host {
   }
 
   /** Attaches an authenticated socket after identity pinning passes, superseding any prior socket with code `4009`. */
-  attachSocket(ws: RemoteSocket, identity: HostIdentity, snapshot: WireSnapshot): void {
+  attachSocket(ws: RemoteSocket, identity: HostIdentity, snapshot: WireSnapshot, transcriptOffsets?: Record<string, TranscriptCursor>): void {
     const prev = this.active
     if (prev && prev !== ws) {
       this.detachSocket(prev, 'superseded', false)
@@ -296,7 +294,7 @@ export class WsHost implements Host {
     this.sendQueue.length = 0
     this.backpressured = false
     this.applySnapshot(snapshot, this.now(), this.epoch, this.changeSeq)
-    this.sendFrame(ws, { v: WIRE_VERSION, type: 'hello_ack', daemonId: this.daemonId })
+    this.sendFrame(ws, { v: WIRE_VERSION, type: 'hello_ack', daemonId: this.daemonId, ...(transcriptOffsets && { transcriptOffsets }) })
   }
 
   /** Detaches `ws` only if it is still the active socket, rejecting pending RPCs and closing all virtual bridges. */
@@ -612,6 +610,7 @@ export type WsHostHubOptions = {
   onHostDisconnected?: (host: HostName) => void
   onPushStatus?: (host: HostName, snapshot: WireSnapshot) => void
   onPushTranscript?: (host: HostName, frame: Extract<HostToDaemonFrame, { type: 'push_transcript' }>) => void
+  transcriptOffsetsFor?: (host: HostName) => Record<string, TranscriptCursor>
   resolveToken?: (tokenEnv: string) => string | undefined
   helloDeadlineMs?: number
   log?: (line: string) => void
@@ -642,12 +641,8 @@ function clearHelloTimer(ws: RemoteSocket): void {
 
 /** Handles one incoming frame on a `WsHostHub` socket, enforcing pre-auth `hello` + identity pinning before dispatching post-auth frames. */
 function handleHubFrame(
-  ws: RemoteSocket,
-  host: WsHost,
-  frame: HostToDaemonFrame,
-  identitiesFile: string,
-  opts: WsHostHubOptions,
-  log: (line: string) => void,
+  ws: RemoteSocket, host: WsHost, frame: HostToDaemonFrame, identitiesFile: string,
+  opts: WsHostHubOptions, log: (line: string) => void,
 ): void {
   if (!ws.data.authenticated) {
     if (frame.type !== 'hello') { ws.close(WS_CLOSE_CODE.PROTOCOL_ERROR, 'expected hello frame'); return }
@@ -667,7 +662,7 @@ function handleHubFrame(
       return
     }
     ws.data.authenticated = true
-    host.attachSocket(ws, frame.identity, frame.snapshot)
+    host.attachSocket(ws, frame.identity, frame.snapshot, opts.transcriptOffsetsFor?.(host.name))
     opts.onHostConnected?.(host.name)
     return
   }

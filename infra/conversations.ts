@@ -6,11 +6,12 @@ import { join } from 'path'
 import { atomicWriteFileSync } from './atomic-write.js'
 import { STATE_DIR } from './config.js'
 import type { ProviderId } from '../engines/engine-adapter.js'
+import type { HostName } from '../shared/host-protocol.js'
 
 const path = join(STATE_DIR, 'web-conversations.json')
 
 /** A session that replied in a chat that is not its own: what its history takes to read, kept since the session may end. */
-export type Visitor = { sessionId: string; tmuxName: string; engine: ProviderId; codexHomeName?: string }
+export type Visitor = { sessionId: string; tmuxName: string; engine: ProviderId; codexHomeName?: string; host?: HostName }
 type Saved = { conversations?: Record<string, string[]>; visitors?: Record<string, Visitor[]> }
 
 const log = (what: string): void => { process.stderr.write(`daemon: web chats: ${what}\n`) }

@@ -2,8 +2,11 @@ import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from
 import { join } from 'path'
 import { claudeConfigDir, contextWindowOf } from '../shared/constants.js'
 import { resolveClaudeContext } from '../shared/context-footer.js'
+import { LOCAL_HOST, type HostName } from '../shared/host-protocol.js'
+import { isSafeClaudeSessionId } from '../shared/host-wire.js'
 import { metered } from '../shared/loop-watch.js'
 import { isUnder } from './path-containment.js'
+import { remoteTranscriptPathFor } from './remote-transcript-path.js'
 import { keepRecent, unchangedRead } from './unchanged-read.js'
 
 export function projectDirName(cwd: string): string {
@@ -17,10 +20,6 @@ export const projectsRoot = (): string => join(claudeConfigDir(), 'projects')
 export function projectDirNames(root = projectsRoot()): string[] {
   return readdirSync(root)
 }
-
-// A session id becomes a path segment here, and it arrives from the bridge as
-// an unvalidated cast — so `..` would otherwise resolve out of the root.
-const SESSION_ID_SHAPE = /^[A-Za-z0-9_-]{1,128}$/
 
 /** A file's size; undefined when there is no file to look at. */
 export function bytesOf(path: string | undefined): number | undefined {
@@ -39,7 +38,7 @@ const isTranscriptIn = (path: string, root: string): boolean => existsSync(path)
  * `root`: another config dir's `projects`, for a copy between two (infra/move-transcript.ts).
  */
 export function transcriptPathFor(claudeSessionId: string | undefined, root = projectsRoot()): string | undefined {
-  if (!claudeSessionId || !SESSION_ID_SHAPE.test(claudeSessionId)) return undefined
+  if (!isSafeClaudeSessionId(claudeSessionId)) return undefined
   return metered('transcript path', () => {
     const key = join(root, claudeSessionId), last = foundAt.get(key)
     const path = last && isTranscriptIn(last, root) ? last : findTranscriptPath(claudeSessionId, root)
@@ -47,6 +46,13 @@ export function transcriptPathFor(claudeSessionId: string | undefined, root = pr
     else foundAt.delete(key)
     return path
   })
+}
+
+/** Resolves a session's transcript on its owning host: local `~/.claude/projects/` for local, mirrored `<stateDir>/remote-transcripts/<host>/` for remote. */
+export function sessionTranscriptPath(claudeSessionId: string | undefined, host?: HostName): string | undefined {
+  return host && host !== LOCAL_HOST
+    ? remoteTranscriptPathFor(host, claudeSessionId)
+    : transcriptPathFor(claudeSessionId)
 }
 
 function findTranscriptPath(claudeSessionId: string, root: string): string | undefined {

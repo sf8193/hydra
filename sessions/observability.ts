@@ -11,7 +11,7 @@ import { formatDuration } from '../infra/util.js'
 import { PLATFORM } from '../infra/config.js'
 import { CRASH_LOG_TAIL_LINES, DEBUG_LOG_TAIL_LINES, STDERR_LOG_TAIL_LINES, frontTrim, trimSpawnLog } from '../infra/log-trim.js'
 export { trimSpawnLog }
-import { transcriptPathFor } from '../infra/usage.js'
+import { sessionTranscriptPath } from '../infra/usage.js'
 import { sampleCpu, type CpuSample, type CpuVitals } from './cpu-watch.js'
 import { formatPct, formatPressure, type SystemPressure } from '../infra/cpu-spin.js'
 import { vitalsPruners, type PaneVitals } from '../infra/vitals-snapshot.js'
@@ -59,7 +59,7 @@ function dur(ms: number): string {
 export function logCorrelation(info: SessionInfo): void {
   if (correlatedSessions.has(info.sessionId)) return
   correlatedSessions.add(info.sessionId)
-  const transcript = hosts.of(info) === hosts.local ? transcriptPathFor(info.claudeSessionId) : undefined
+  const transcript = sessionTranscriptPath(info.claudeSessionId, info.host)
   process.stderr.write(
     `daemon: correlate ${info.tmuxName}: hydra=${info.sessionId} ` +
     `claude=${info.claudeSessionId ?? '?'} ` +
@@ -163,7 +163,7 @@ export type AutopsyExtras = {
 
 export function buildAutopsy(info: SessionInfo, reason: string, blackBoxTail: string[], now: number, sample: VitalsSample | undefined, extras?: AutopsyExtras): string {
   const { exitFileLines, stderrTail, debugTail } = extras ?? {}
-  const transcript = hosts.of(info) === hosts.local ? transcriptPathFor(info.claudeSessionId) : undefined
+  const transcript = sessionTranscriptPath(info.claudeSessionId, info.host)
   const rss = sample ? `${sample.rssMB}MB (${dur(now - sample.at)} before death)` : 'never sampled'
   const lines = [
     `daemon: ═══ AUTOPSY ${info.tmuxName} ═══`,

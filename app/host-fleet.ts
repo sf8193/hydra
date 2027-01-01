@@ -1,10 +1,13 @@
 import type { HostConfig, HostServerConfig } from '../config/types.js'
 import { PLATFORM, STATE_DIR } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
+import { conversationsOf } from '../infra/conversations.js'
 import { daemonIdFor, WsHost, WsHostHub, type WsHostHubOptions } from '../infra/host/ws-host.js'
-import { registry } from '../sessions/registry.js'
+import { createTranscriptCatchup, remoteTranscriptCursorsFor, setRemoteTranscriptStateDir, type TranscriptCatchup } from '../infra/remote-transcripts.js'
+import { registry, threadRegistry } from '../sessions/registry.js'
 import { requeueRemoteGuestKill, takePendingRemoteGuestKills } from '../sessions/run-store.js'
 import { occupancy } from '../sessions/session-reachability.js'
+import { nowMs } from '../shared/clock.js'
 import type { HostName } from '../shared/host-protocol.js'
 import { checkSessionDeath, serveBridgeConnection } from './bridge-server.js'
 
@@ -44,8 +47,64 @@ export function drainPendingRemoteGuestKills(name: HostName): void {
 
 let hostRecoveryHandler: ((name: HostName) => Promise<void>) | undefined
 let hostResumeRunsHandler: ((name: HostName) => Promise<void>) | undefined
+let activeCatchup: TranscriptCatchup | undefined
 const pendingHosts = new Set<HostName>()
 const bootRecoveryDone = new Set<HostName>()
+
+/** Pure read-only lookup of live conversation IDs on `name` (no disk writes). */
+function liveTranscriptIdsOn(name: HostName): Set<string> {
+  const ids = new Set<string>()
+  for (const s of registry.values()) {
+    if (hosts.nameOf(s) !== name || occupancy(s) === 'dead') continue
+    if (s.claudeSessionId) ids.add(s.claudeSessionId)
+    const cs = hosts.of(s).cachedSnapshot()?.claudeStatus?.[s.tmuxName]
+    const nowId = cs?.status?.sessionId ?? cs?.claudeSessionId
+    if (nowId) ids.add(nowId)
+    for (const id of conversationsOf(s.sessionId)) ids.add(id)
+  }
+  return ids
+}
+
+/** Pure read-only conversation IDs: live sessions plus `threadRegistry` entries on `name` (optionally bounded by `sinceMs`). */
+function transcriptIdsOn(name: HostName, sinceMs?: number): Set<string> {
+  const ids = liveTranscriptIdsOn(name)
+  for (const thread of threadRegistry.values()) {
+    for (const h of thread.sessionHistory) {
+      if (h.host !== name || (sinceMs !== undefined && h.endedAt !== undefined && h.endedAt < sinceMs)) continue
+      if (h.claudeSessionId) ids.add(h.claudeSessionId)
+      for (const id of conversationsOf(h.sessionId)) ids.add(id)
+    }
+  }
+  return ids
+}
+
+/** Pure read-only lookup of the owning sessionId for `(host, tmuxName)` (live first, then recent history within 24h). */
+function sessionIdForTmuxOn(name: HostName, tmuxName: string): string | undefined {
+  for (const s of registry.values()) {
+    if (hosts.nameOf(s) === name && s.tmuxName === tmuxName && occupancy(s) !== 'dead') return s.sessionId
+  }
+  const cutoff = nowMs() - 24 * 60 * 60_000
+  let latest: { sessionId: string; at: number } | undefined
+  for (const thread of threadRegistry.values()) {
+    for (const h of thread.sessionHistory) {
+      if (h.host !== name || h.tmuxName !== tmuxName) continue
+      const at = h.endedAt ?? h.startedAt
+      if (h.endedAt !== undefined && h.endedAt < cutoff) continue
+      if (!latest || at >= latest.at) latest = { sessionId: h.sessionId, at }
+    }
+  }
+  return latest?.sessionId
+}
+
+/** Persists newly observed `conversationNow` IDs during `push_status` (the state-update path, never inside auth checks). */
+function recordHostConversations(name: HostName): void {
+  for (const s of registry.values()) {
+    if (hosts.nameOf(s) !== name || occupancy(s) === 'dead') continue
+    const cs = hosts.of(s).cachedSnapshot()?.claudeStatus?.[s.tmuxName]
+    const nowId = cs?.status?.sessionId ?? cs?.claudeSessionId
+    if (s.claudeSessionId || nowId) conversationsOf(s.sessionId, s.claudeSessionId, nowId)
+  }
+}
 
 const runResumeRuns = (name: HostName) =>
   hostResumeRunsHandler && void hostResumeRunsHandler(name).catch(err => process.stderr.write(`daemon: host ${name} run resume failed: ${err instanceof Error ? err.message : err}\n`))
@@ -59,6 +118,7 @@ function runHostRecovery(name: HostName): void {
 function markDisconnected(name: HostName): void {
   answering.delete(name)
   pendingHosts.delete(name)
+  activeCatchup?.cancelHost(name)
 }
 
 /** Binds post-gateway run-resume (every reconnect) and one-shot boot recovery per host, draining queued work. */
@@ -128,9 +188,20 @@ export function startHosts(
     return undefined
   }
   const stateDir = deps.stateDir ?? STATE_DIR
+  setRemoteTranscriptStateDir(stateDir)
   const daemonId = deps.daemonId ?? daemonIdFor(stateDir, PLATFORM)
   const remote = configs.map(config => new WsHost({ config, daemonId }))
   hosts.configure(remote)
+  const transcriptCatchup = createTranscriptCatchup({
+    stateDir,
+    isAllowed: (name, id, tmuxName) => transcriptIdsOn(name).has(id) || (tmuxName !== undefined && sessionIdForTmuxOn(name, tmuxName) !== undefined),
+    onAttributed: (name, tmuxName, id) => {
+      if (transcriptIdsOn(name).has(id)) return
+      const sessionId = sessionIdForTmuxOn(name, tmuxName)
+      if (sessionId) conversationsOf(sessionId, id)
+    },
+  })
+  activeCatchup = transcriptCatchup
 
   const createHub = deps.createHub ?? (opts => new WsHostHub(opts))
   const hub = createHub({
@@ -138,6 +209,16 @@ export function startHosts(
     hosts: remote,
     stateDir,
     daemonId,
+    transcriptOffsetsFor: name => remoteTranscriptCursorsFor(name, transcriptIdsOn(name, nowMs() - 24 * 60 * 60_000), stateDir),
+    onPushTranscript: (name, frame) => {
+      const host = hosts.of({ host: name })
+      if (host !== hosts.local) transcriptCatchup.handlePush(name, host, frame)
+    },
+    onPushStatus: name => {
+      recordHostConversations(name)
+      const host = hosts.of({ host: name })
+      if (host !== hosts.local) transcriptCatchup.onStatusUpdated(name, host)
+    },
     onBridgeOpen: (host, sock) => serveBridgeConnection(sock, host),
     onHostConnected: markAnswering,
     onHostDisconnected: markDisconnected,
@@ -165,6 +246,8 @@ export function stopHosts(): void {
   answering.clear()
   pendingHosts.clear()
   bootRecoveryDone.clear()
+  activeCatchup?.stop()
+  activeCatchup = undefined
   hostRecoveryHandler = undefined
   hostResumeRunsHandler = undefined
 }

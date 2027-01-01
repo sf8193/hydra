@@ -1,6 +1,8 @@
 import { registry, type AutoHandoffMarks, type SessionInfo } from '../sessions/registry.js'
 import { isToolAllowed } from '../sessions/tool-surface.js'
 import { autoHandoffOn, envPercent } from '../infra/config.js'
+import { hosts } from '../infra/host/pool.js'
+import type { Host } from '../shared/host-protocol.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { isSessionWorking } from '../sessions/session-activity.js'
 import { getProtocolContext } from './protocol-runner.js'
@@ -119,6 +121,16 @@ function restartFresh(info: SessionInfo, pct: number, line: 'full' | 'cache'): v
   ).catch(() => {})
 }
 
+async function shouldSkipRemoteRetry(host: Host, letter: string): Promise<boolean> {
+  try {
+    const res = await host.runTask({ kind: 'stat', path: letter })
+    // Skip retry when the letter already has bytes, or when the host refused / could not stat (avoid spamming).
+    return !res.ok || (res.exists && res.size > 0)
+  } catch {
+    return true
+  }
+}
+
 function askHandoff(info: SessionInfo, pct: number, line: 'full' | 'cache'): void {
   const trigger = line === 'cache' ? 'auto-cache' : 'auto-full'
   const ask = (retry = false) => requestHandoff(info, { channelId: info.threadId, threadId: info.threadId, trigger, contextPct: pct, retry })
@@ -129,8 +141,21 @@ function askHandoff(info: SessionInfo, pct: number, line: 'full' | 'cache'): voi
   setTimeout(() => {
     // A handed-off session has left the registry; a newer request (a manual `handoff`) owns the session now; a session that wrote its letter is already on its way;
     // one that marked itself complete has nothing to hand off; one that was messaged or called a hydra tool since the ask is not ignoring it.
-    if (registry.get(info.sessionId) !== info || info.handoffArtifact !== letter || Bun.file(letter).size > 0 || info.lastActive > askedAt || isSessionComplete(info) || !canAskHandoff(info)) return
-    try { ask(true) } catch (err) { process.stderr.write(`daemon: auto-handoff retry failed for ${info.tmuxName}: ${err}\n`) }
+    const stillEligible = () => registry.get(info.sessionId) === info && info.handoffArtifact === letter && info.lastActive <= askedAt && !isSessionComplete(info) && canAskHandoff(info)
+    const retry = () => {
+      try { ask(true) } catch (err) { process.stderr.write(`daemon: auto-handoff retry failed for ${info.tmuxName}: ${err}\n`) }
+    }
+    if (!stillEligible()) return
+    const host = hosts.of(info)
+    // Keep the local check synchronous so retry timing does not gain an extra microtask.
+    if (host === hosts.local) {
+      if (Bun.file(letter).size > 0) return
+      retry()
+      return
+    }
+    void shouldSkipRemoteRetry(host, letter).then(skip => {
+      if (!skip && stillEligible()) retry()
+    })
   }, HANDOFF_RETRY_MS)
 }
 

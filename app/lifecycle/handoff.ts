@@ -1,7 +1,10 @@
 import { existsSync, mkdirSync, realpathSync } from 'fs'
 import { defuseAt } from '../../shared/text.js'
-import { join, resolve as resolvePath } from 'path'
-import { gateway, STATE_DIR } from '../../infra/config.js'
+import { join, posix, resolve as resolvePath } from 'path'
+import { gateway } from '../../infra/config.js'
+import { handoffsDirOf } from '../../infra/state-dir.js'
+import { hosts } from '../../infra/host/pool.js'
+import type { HostName } from '../../shared/host-protocol.js'
 import { safeSend } from '../../infra/util.js'
 import { declaredEngineOf, sessionSpecialist, withThreadLock } from '../../sessions/specialists.js'
 import { registry, threadRegistry } from '../../sessions/registry.js'
@@ -11,7 +14,7 @@ import type { SessionEnd } from '../parent-notice.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import { engineProfile } from '../../shared/engines/index.js'
 import { formatContextPercent, type ProviderId } from '../../engines/engine-adapter.js'
-import { engineProgramRefusal } from '../../engines/engine-program.js'
+import { successorEligibilityRefusal } from '../placement.js'
 import { readHandoffTemplate } from '../handoff-templates.js'
 import { carryOver, predecessorOf, READ_ONLY_DISALLOWED_TOOLS } from './channel.js'
 import { preHandoffRefusal, sessionDir, type PreHandoffAnswer } from '../../infra/hooks.js'
@@ -41,8 +44,12 @@ export function beginWorkerHandoff(info: SessionInfo, artifact: string): { fate:
   return { fate: handoffNoteFate(info, artifact), recordId }
 }
 
-/** Same file, however each side spelled it (/var vs /private/var). */
-function sameLetter(a: string, b: string): boolean {
+/** Same file, however each side spelled it (/var vs /private/var). Remote hosts compare normalized POSIX absolute paths without local realpathSync/resolve. */
+function sameLetter(a: string, b: string, host?: HostName): boolean {
+  if (host && host !== hosts.localName) {
+    return posix.isAbsolute(a) && posix.isAbsolute(b)
+      && posix.normalize(a).replace(/\/+$/, '') === posix.normalize(b).replace(/\/+$/, '')
+  }
   const canon = (p: string) => { try { return realpathSync(p) } catch { return resolvePath(p) } }
   return a === b || canon(a) === canon(b)
 }
@@ -56,7 +63,7 @@ export type HandoffNoteFate =
 export function handoffNoteFate(info: SessionInfo, artifact: string): HandoffNoteFate {
   const note = info.handoffNote
   if (!note) return { kind: 'none' }
-  return sameLetter(note.artifact, artifact) ? { kind: 'carried', text: note.text } : { kind: 'dropped', requested: note.artifact }
+  return sameLetter(note.artifact, artifact, hosts.nameOf(info)) ? { kind: 'carried', text: note.text } : { kind: 'dropped', requested: note.artifact }
 }
 
 
@@ -84,6 +91,8 @@ function successorSelection(info: SessionInfo): { model?: string; engine: Provid
 /** Spawn opts for the successor: same thread/label/worktree and carried deliverables; model+engine from `successorSelection`. */
 export function handoffSpawnOpts(info: SessionInfo, artifact: string): SpawnOpts {
   const { model, engine } = successorSelection(info)
+  const host = hosts.nameOf(info)
+  const isLocal = host === hosts.localName
   const predecessor = predecessorOf(info)
   const fate = handoffNoteFate(info, artifact)
   const reuseWorktree = info.worktree
@@ -98,6 +107,7 @@ export function handoffSpawnOpts(info: SessionInfo, artifact: string): SpawnOpts
     ...(fate.kind === 'carried' && { handoffNote: fate.text }),
     model,
     engine,
+    host,
     inheritedLabel: info.label,
     // An ephemeral session's successor ends the same way, and is told it may post [done] (withDoneNotice).
     ...(info.ephemeral && { ephemeral: true, idleTtlMs: info.idleTtlMs }),
@@ -108,8 +118,8 @@ export function handoffSpawnOpts(info: SessionInfo, artifact: string): SpawnOpts
     carryOver: { ...carryOver(info), predecessor: undefined, disallowedTools: withoutReadOnly(info.disallowedTools) },
     ...(reuseWorktree && { preserveWorktree: true, reuseWorktree }),
     // The successor starts where its predecessor launched (a specialist's workdir, a fork's source dir), while
-    // that folder is still there; a kept worktree wins.
-    ...(info.launchCwd && existsSync(info.launchCwd) && { cwd: info.launchCwd }),
+    // that folder is still there (on remote hosts, skip local existsSync); a kept worktree wins.
+    ...(info.launchCwd && (!isLocal || existsSync(info.launchCwd)) && { cwd: info.launchCwd }),
   }
 }
 
@@ -129,8 +139,8 @@ export async function handOff(info: SessionInfo, artifact: string, recordId?: st
       if (registry.get(info.sessionId) !== info) throw new Error(`${info.tmuxName} is already handing off (or gone)`)
       const opts = handoffSpawnOpts(info, artifact)
       // Before the old session ends: a successor that cannot start would leave the thread with nothing.
-      const missingProgram = engineProgramRefusal(opts.engine, opts.model)
-      if (missingProgram) throw new HandoffNotStarted(missingProgram, successorSelection(info).configuredBy)
+      const refusal = successorEligibilityRefusal(opts.host ?? hosts.nameOf(info), opts.engine, opts.model)
+      if (refusal) throw new HandoffNotStarted(refusal, successorSelection(info).configuredBy)
       await handoffIO.killSession(info, 'handed off', { skipWorktreeDestroy: true, keepWatches: true, ended: 'handed off' })
       const r = await restoreIfNotStarted(info, () => handoffIO.doSpawnSession(info.topic, undefined, undefined, opts), 'handoff')
       repointChildren(info, r.sessionId)  // its children now answer to the successor
@@ -213,8 +223,14 @@ export function handoffRequest(artifact: string, requester: string | undefined, 
  */
 export function requestHandoff(info: SessionInfo, { channelId, msgId, threadId, requester, options, trigger, contextPct, retry }: { channelId: string; msgId?: string; threadId: string; requester?: string; options?: { selection?: { model: string; engine: ProviderId }; note?: string }; trigger?: HandoffTrigger; contextPct?: number | null; retry?: boolean }): string {
   const { selection, note } = options ?? {}
-  const artifact = join(STATE_DIR, 'handoffs', `${info.tmuxName}-${nowMs()}.md`)
-  mkdirSync(join(STATE_DIR, 'handoffs'), { recursive: true })
+  const host = hosts.of(info)
+  const baseStateDir = host.stateDir()
+  if (!baseStateDir) {
+    throw new Error(`cannot start handoff for ${info.tmuxName}: remote host ${hosts.nameOf(info)} has no known state dir yet`)
+  }
+  const handoffsDir = handoffsDirOf(baseStateDir)
+  const artifact = join(handoffsDir, `${info.tmuxName}-${nowMs()}.md`)
+  if (host === hosts.local) mkdirSync(handoffsDir, { recursive: true })
   info.handoffArtifact = artifact
   if (options) {
     info.handoffSelection = selection

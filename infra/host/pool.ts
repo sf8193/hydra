@@ -11,6 +11,7 @@ import { HostUnreachableError } from './errors.js'
 class UnknownHost implements Host {
   /** Nothing starts here: `start` answers unreachable before the command is run. */
   readonly bridgeEndpoint = undefined
+  stateDir(): undefined { return undefined }
   constructor(private readonly name: string) {}
   view(): HostView { return { liveness: (): SessionLiveness => 'unreachable' } }
   reading(): undefined { return undefined }

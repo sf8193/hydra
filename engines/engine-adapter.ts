@@ -275,7 +275,7 @@ export type ForkPlan = NonNullable<SpawnOpts['forkFrom']> & { host?: HostName }
 // ---------------------------------------------------------------------------
 
 /** Which of a session's logs to read, and how. */
-export type LogRecord = Pick<SessionInfo, 'sessionId' | 'claudeSessionId' | 'codexThreadId' | 'codexHomeName' | 'tmuxName'> & { main?: true }
+export type LogRecord = Pick<SessionInfo, 'sessionId' | 'claudeSessionId' | 'codexThreadId' | 'codexHomeName' | 'tmuxName' | 'host'> & { main?: true }
 
 /** What one session said and was told in its chat. `edits` and `deletes` may name an earlier session's messages. */
 export type SessionChat = { messages: ChatMessage[]; edits: { id: string; text: string }[]; deletes: string[]; activity?: Activity[]; said?: SaidProgress[]; /** The log's own word that a turn ended with no answer, and why. */ stopped?: ChatResponse['stopped']; /** The closing words of the last turn that ended in this chat, if nothing was said to it since. */ closing?: ClosingTurn }
@@ -361,12 +361,12 @@ export interface EngineAdapter {
   /** The id of the model its latest turn runs on when a mid-session /model switch changed it from `model`, the launch one; undefined: show the launch model. */
   runningModel?(record: RunningModelRecord): string | undefined
   /** The id of the conversation a running session is in now, which a /clear changes. */
-  conversationNow?(info: Pick<SessionInfo, 'tmuxName'>): string | undefined
+  conversationNow?(info: Pick<SessionInfo, 'tmuxName' | 'host'>): string | undefined
   /** Runs `fn` with one read of what this engine looks up for every session (Claude: its status folder), dropped when `fn` returns.
    *  For a pass that only reports; a check made before acting on a session reads afresh. Absent: every lookup reads afresh anyway. */
   withOneRead?<T>(fn: () => T): T
   /** When a running session's last turn ended, while it is not in another; a change means a turn ended. */
-  turnEndedAt(info: Pick<SessionInfo, 'tmuxName' | 'sessionId'>): number | undefined
+  turnEndedAt(info: Pick<SessionInfo, 'tmuxName' | 'sessionId' | 'host'>): number | undefined
   /** The second sign-in this session's launches take when its login is gone (Claude: the fallback token); null when it has none. */
   loginFallback?(info: SessionInfo): LoginFallback | null
   /** The engine's live conversation id (Claude: from its status file, which changes on `/clear`). Absent when the engine does not track one. Delivery watches this to repeat holds; an engine with only `conversationNow` is not watched. */

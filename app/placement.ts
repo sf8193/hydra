@@ -1,5 +1,6 @@
 import { LOCAL_HOST, type HostName } from '../shared/host-protocol.js'
 import { engineProfile, type EngineName } from '../shared/engines/index.js'
+import { engineProgramRefusal } from '../engines/engine-program.js'
 import type { SpawnOpts } from '../sessions/registry.js'
 import { registry } from '../sessions/registry.js'
 import { hosts } from '../infra/host/pool.js'
@@ -77,13 +78,24 @@ function trackPending(host: HostName): () => void {
  * that machine answers now, so it is never started a second time elsewhere. A fork starts where its parent's conversation is. An explicit `opts.cwd` without `opts.host`
  * names a local directory and stays on `local`. Anything else is placed.
  */
+/** Single owner of remote-host engine eligibility refusal. */
+export const remoteEngineRefusal = (host: HostName, engine: EngineName | undefined): string | undefined =>
+  host !== LOCAL_HOST && !engineProfile(engine).runsOnOtherHost
+    ? `${engineProfile(engine).label} runs only on ${LOCAL_HOST}; this session's work is on ${host}`
+    : undefined
+
+/** Single owner of handoff successor eligibility across `handoff` command and `handOff()`. */
+export const successorEligibilityRefusal = (host: HostName, engine: EngineName | undefined, model?: string): string | undefined =>
+  remoteEngineRefusal(host, engine) ?? (host === LOCAL_HOST ? engineProgramRefusal(engine, model) : undefined)
+
 export function hostForSpawn(opts: SpawnOpts | undefined, engine: EngineName, confined = false): SpawnHost {
   const parent = opts?.forkFrom ? registry.findByName(opts.forkFrom.parentName) : undefined
   const stays = opts?.host ?? opts?.carryOver?.host ?? (parent && hosts.nameOf(parent)) ?? (opts?.cwd ? LOCAL_HOST : undefined)
   if (stays) {
     if (confined && stays !== LOCAL_HOST) return { refused: `confined specialists run only on ${LOCAL_HOST}; this session's work is on ${stays}` }
     // Only Claude's session can live on another machine, and a handoff may change the engine: it cannot take its work elsewhere.
-    if (stays !== LOCAL_HOST && !engineProfile(engine).runsOnOtherHost) return { refused: `${engineProfile(engine).label} runs only on ${LOCAL_HOST}; this session's work is on ${stays}` }
+    const engineRefusal = remoteEngineRefusal(stays, engine)
+    if (engineRefusal) return { refused: engineRefusal }
     if (stays !== LOCAL_HOST && hosts.of({ host: stays }).reading() === undefined) {
       return { refused: `host ${stays} is not answering; cannot start a session there` }
     }

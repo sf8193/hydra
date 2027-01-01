@@ -115,6 +115,7 @@ Most setups need only the first row. Add a row when you hit its "Add it when".
 | [A Hydra app on this Mac](docs/web.md#a-hydra-app-on-this-mac) (`hydra web app`) | you want to open hydra from Spotlight or the Dock, in a window of its own | open its address in a browser |
 | [Web app on a phone](#web-app-on-a-phone) (`hydra web phone`) | you want the web app away from this Mac | open it on this Mac |
 | [Several hydras in one app](#several-hydras-in-one-app) (`[gateways.web] hydras` and `pages`, `hydra web key`) | you run web hydras on more than one computer and want one app for all | open each at its own address |
+| [Remote hosts](#remote-hosts) (`[host_server]`, `[hosts.<name>]`, `hydra host connect`) | you want Claude sessions to run on another machine and show up in this hydra's threads and web app | sessions run on this machine |
 | [Move a chat between hydras](docs/web.md#move-a-chat-here) (`hydra move`) | you want a session from one hydra on this computer in another | keep it where it is |
 | [Alerts on the phone](#alerts-on-the-phone) | you want to hear that a session needs you without opening the app | open the app and look |
 | [Hands-free](#hands-free) (an iPhone Shortcut) | you want to hear what needs you and answer by voice | open the app and look |
@@ -237,6 +238,34 @@ Put cloud API keys in the state directory's `.env` under the variable named by `
 ### Web app settings
 
 The gear under the sessions sets the name and icon the web app shows (the icon is also the browser tab's, and both apply at once, with no restart; they live in the state folder, not hydra.toml, and a Home Screen app already installed may keep its old name and icon until it is added again), adds and removes the other computers (`[gateways.web] hydras`), turns this phone's alerts on or off and sends a test, sets `HYDRA_MODEL` in the state `.env`, and restarts hydra. It never changes who may come in.
+
+## Remote hosts
+
+Run Claude sessions on another machine while keeping all threads, web chat history, attachments, and handoffs in this hydra. The remote worker dials out to your daemon over WebSocket, so the remote machine needs no Discord or Slack tokens. Transcripts mirror back to this daemon so chat history stays readable even after the remote host disconnects.
+
+On the daemon machine, add `[host_server]` and one `[hosts.<name>]` table per remote machine to `hydra.toml`:
+
+```toml
+[host_server]
+port = 7440
+# hostname = "127.0.0.1"      # default; expose via Tailscale or a reverse proxy for WSS
+
+[hosts.mini]
+# token_env = "HYDRA_HOST_TOKEN_MINI"   # default env var name (daemon .env + worker shell)
+# max_sessions = 4
+# spawn_cwd = "/Users/you/projects"
+# ssh = "you@mini.tail1234.ts.net"      # optional, enables `hydra attach <name>`
+# expected_hostname = "mini.local"      # optional; pinned on first connect otherwise
+# expected_state_dir = "/Users/you/.hydra/host/mini"
+```
+
+Put a shared bearer token in the daemon state `.env` under `token_env` (default `HYDRA_HOST_TOKEN_<HOST>`), restart the daemon, then connect from the remote machine:
+
+```bash
+HYDRA_HOST_TOKEN_MINI="..." hydra host connect wss://daemon.example.ts.net/ws --host mini
+```
+
+Pass `--spawn-cwd <dir>` or `--token-env <VAR>` to override defaults. On the first connect, hydra pins the remote machine's hostname and state dir in `<state dir>/host-identities.json` and refuses mismatches afterward. If `ssh` is set, `hydra attach <name>` opens a terminal straight onto the remote session's tmux pane.
 
 ## Docs
 
