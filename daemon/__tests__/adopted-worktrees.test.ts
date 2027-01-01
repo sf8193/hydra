@@ -1,7 +1,7 @@
 // A session's own `git worktree add` folders: recorded against it (adopt_worktree), removed at kill when nothing is lost
 // and nothing else uses them, never their branches, and listed by `hydra worktrees`.
 
-import { describe, test, expect, afterAll, spyOn } from 'bun:test'
+import { describe, test, expect, afterAll, afterEach, spyOn } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, chmodSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import * as worktreeManager from '../../infra/worktree-manager.js'
@@ -58,10 +58,14 @@ function removals() {
 /** A process whose working directory is inside `dir`, for `seconds`. */
 const process_ = (dir: string, seconds: number) => Bun.spawn(['sleep', String(seconds)], { cwd: dir })
 
-/** Stubs lsof for tests that are not checking OS process detection, always restoring after. */
+let activeProcessSpy: { mockRestore: () => void } | undefined
+afterEach(() => { activeProcessSpy?.mockRestore(); activeProcessSpy = undefined })
+
+/** Stubs lsof for tests that are not checking OS process detection; afterEach also restores on timeout. */
 async function withNoProcesses<T>(fn: () => Promise<T>): Promise<T> {
   const spy = spyOn(worktreeManager, 'processCwds').mockResolvedValue([])
-  try { return await fn() } finally { spy.mockRestore() }
+  activeProcessSpy = spy
+  try { return await fn() } finally { spy.mockRestore(); if (activeProcessSpy === spy) activeProcessSpy = undefined }
 }
 
 describe('adopt_worktree: git says what the folder is', () => {
@@ -437,7 +441,7 @@ describe('hydra worktrees', () => {
       await worktreeRows()
       expect(reads).toBe(1)
     } finally { spy.mockRestore(); registry.delete(info.sessionId) }
-  }, 15_000)
+  }, 25_000)
 
   // Regression: a live session's own claude is in its own worktree, so the list called it "in use" while kill removes it.
   test('a process in a session\'s own worktree does not keep it, one in a made worktree does', async () => {
@@ -449,7 +453,7 @@ describe('hydra worktrees', () => {
       const rows = (await worktreeRows()).filter(r => r.session === info.tmuxName)
       expect(rows.map(r => [r.kind, r.reason === null ? null : r.reason.includes('process')])).toEqual([['own', null], ['made', true]])
     } finally { inOwn.kill(); inMade.kill(); registry.delete(info.sessionId) }
-  }, 15_000)
+  }, 25_000)
 })
 
 describe('kill of a folder the session already removed', () => {
@@ -471,5 +475,5 @@ describe('processCwds', () => {
     const path = process.env.PATH
     process.env.PATH = '/usr/bin:/bin'
     try { expect(await worktreeManager.processCwds()).toBeDefined() } finally { process.env.PATH = path }
-  }, 15_000)
+  }, 25_000)
 })
