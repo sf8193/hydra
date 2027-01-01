@@ -98,7 +98,7 @@ A bold name in these pictures is one of the [core abstractions](../docs/concepts
 | Fate | What does routing decide? | deliver, refused, unrouted or ignored: a decision the connector then acts on. |
 | Guard | May this sender's message go through? | The optional command that judges a message from anyone but the operator before it is sent. |
 | Catch-up | What did the live stream miss? | A pass, per app, that rereads Slack from each cursor and hands what it finds on as if it came live. |
-| Cursor | Where has hydra read up to? | Per app and channel (or a thread a session listens in), the newest message read; held while a catch-up pass is incomplete. |
+| Cursor | Where has hydra read up to? | Per app, one for each channel and one for each conversation's thread. Only a catch-up read moves it; a message heard live never does, since one before it may have been lost. |
 | Owed | What does hydra still owe a session? | A message accepted and not yet delivered or dropped, saved so catch-up replays it. |
 | Drop | Why will an accepted message never arrive? | A message given up for one named kind: logged, counted, and alerted unless its kind is exempt. |
 | Alert | Who is told that something went wrong? | A plain post, not a session turn, to the specialist it concerns, else the app's Slack specialists, else main, else the daemon log. |

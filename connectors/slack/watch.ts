@@ -9,13 +9,13 @@ import { appKey, appName } from './app.js'
 import { conversationId, appOfEntry, TOP_LEVEL } from '../../shared/slack-conversation.js'
 import { isLive, isSessionThread } from '../../routing/route.js'
 import { spelledBare } from '../../shared/target-kind.js'
-import { BOUND_BY, type BoundBy, type SlackActions, SLACK_LIMITS, type ConversationEntry, type ConversationDeps, type BindingEvent, type Removal, type SlackMessageEvent, type SlackReactionEvent, type HandleOutcome, type ReactionOutcome, type LateOwed, type ConversationStats } from './conversation-types.js'
+import { type BoundBy, type SlackActions, SLACK_LIMITS, type ConversationEntry, type ConversationDeps, type BindingEvent, type Removal, type SlackMessageEvent, type SlackReactionEvent, type HandleOutcome, type ReactionOutcome, type LateOwed, type ConversationStats } from './conversation-types.js'
 import { isDm, placeName, routedChannels, hearsDms, cantRead, channelInSlack, listenerOf, operatorReaders } from './places.js'
-import { clearWaitIfDone, cmpTs, hasOwed, keyOf, markSeen, owedEditCount, watchKey, oneOff, noteTalk } from './entries.js'
+import { clearWaitIfDone, cmpTs, hasOwed, openedByBind, skewedTs, keyOf, markSeen, owedEditCount, watchKey, oneOff, noteTalk } from './entries.js'
 import { Notices } from './notices.js'
 import { Delivery } from './delivery.js'
 import { Intake } from './intake.js'
-import { Cursors } from './cursors.js'
+import { Cursors, type StoredCursors } from './cursors.js'
 
 /**
  * Slack conversations: the Slack connector's side of routing (routing/route.ts).
@@ -47,9 +47,6 @@ const AMBIENT_IDLE_MS = 86_400_000
 const EVICT_QUIET_MS = 3600_000
 /** How long a message delivered and not yet answered keeps its conversation from being let go: a session may work on one for hours. Bounded, so a specialist that never answers does not hold a place for the week. */
 const REPLY_WAIT_MS = 24 * 3600_000
-const isBoundBy = (x: unknown): x is BoundBy => (BOUND_BY as readonly unknown[]).includes(x)
-/** Opened by a bind (`mentionedBy` names who), not by a message: its history starts at the bind. */
-export const openedByBind = (e: ConversationEntry): boolean => isBoundBy(e.mentionedBy)
 /** A conversation a session holds by its own hand: what `TOOL_BIND_MAX` counts. */
 export const heldBySession = (e: ConversationEntry): boolean => e.boundBy === 'tool' || e.boundBy === 'home'
 /** The longest a conversation waits for a session of its own before its messages are dropped, alerted. */
@@ -68,7 +65,7 @@ export const FILE_KEEP_MS = 7 * 86_400_000
 /** A store written before `boundBy` was the one record of who holds a conversation: a conversation opened by a bind, or bound to a session's thread, is held by the opener. Once: the marker (`Store.holds`) is written with the next save, so a hold released since is not given back. */
 function holdsFromOpener(e: ConversationEntry): void {
   if (e.boundBy !== undefined) return
-  if (isBoundBy(e.mentionedBy)) e.boundBy = e.mentionedBy
+  if (openedByBind(e)) e.boundBy = e.mentionedBy
   else if (e.specialist && isSessionThread(e.specialist)) e.boundBy = 'tool'
 }
 
@@ -81,6 +78,17 @@ function readOldNames(e: ConversationEntry): void {
   delete e.heldSince
   delete e.notNowSince
 }
+
+/**
+ * Where a conversation begins and has been read up to, for a store an older build wrote last: it kept neither (or kept what this one had written, out of date
+ * since). Read from where that build would have: the channel cursor, or the newest message delivered where there is none or a bind is later than it.
+ */
+function readFromOlder(e: ConversationEntry, channelCursor: string | undefined): void {
+  e.openedTs = skewedTs(e.createdAt)
+  const last = e.delivered?.[e.delivered.length - 1]
+  const own = last && cmpTs(last, e.openedTs) > 0 ? last : e.openedTs
+  e.cursor = channelCursor && !(openedByBind(e) && cmpTs(channelCursor, own) < 0) ? channelCursor : own
+}
 /** A span in the unit a person reads it in: `a day`, `7 days`, `6 hours`. */
 const spanText = (ms: number): string => {
   const h = Math.round(ms / 3_600_000)
@@ -90,10 +98,10 @@ const spanText = (ms: number): string => {
 }
 
 /**
- * `taggedIn`: the scoped keys (as `channelCursors`) of channels where an app was tagged, each with the ts of the last tag. An older store wrote the keys alone, as an array: their time is unknown.
+ * The cursors' fields are `CursorsSnapshot`'s. `taggedIn`: the scoped keys (as `channelCursors`) of channels where an app was tagged, each with the ts of the last tag. An older store wrote the keys alone, as an array: their time is unknown.
  * `holds`: the store's entries carry `boundBy` as the one record of who holds a conversation. A store without it is read once under the older shape (`holdsFromOpener`).
  */
-type Store = { entries: ConversationEntry[]; channelCursors: Record<string, string>; taggedIn?: Record<string, string> | string[]; holds?: true }
+type Store = { entries: ConversationEntry[]; holds?: true } & StoredCursors
 
 export class ConversationTable {
   private readonly entries = new Map<string, ConversationEntry>()
@@ -110,7 +118,7 @@ export class ConversationTable {
   private readonly intake: Intake
 
   constructor(private readonly deps: ConversationDeps) {
-    this.cursors = new Cursors({ deps, persist: () => this.persist(), list: () => this.list() })
+    this.cursors = new Cursors({ deps, persist: () => this.persist(), list: () => this.list(), heardFull: (channel, upTo, app) => this.notices.heardFull(channel, upTo, app) })
     this.notices = new Notices({ deps, actions: this.actions, appName: app => this.appName(app) })
     this.delivery = new Delivery({
       deps, entries: this.entries, actions: this.actions,
@@ -119,7 +127,8 @@ export class ConversationTable {
     this.intake = new Intake({
       deps, cursors: this.cursors, botIds: this.botIds, actions: this.actions,
       get: (channel, threadTs, app) => this.get(channel, threadTs, app), list: () => this.list(),
-      watch: (channel, threadTs, specialist, mentionedBy, app, evict, ambientCap) => this.watch(channel, threadTs, specialist, mentionedBy, app, evict, ambientCap),
+      wasHeard: (channel, ts, app) => this.wasHeard(channel, ts, app), owes: (channel, ts, app) => this.owes(channel, ts, app),
+      watch: (channel, threadTs, specialist, mentionedBy, app, evict, ambientCap, openedTs) => this.watch(channel, threadTs, specialist, mentionedBy, app, evict, ambientCap, openedTs),
       setBinding: (entry, to, hand, event) => this.setBinding(entry, to, hand, event), isHosted: (channel, threadTs) => this.isHosted(channel, threadTs),
       appName: app => this.appName(app), persist: () => this.persist(),
       notices: this.notices, delivery: this.delivery,
@@ -137,7 +146,7 @@ export class ConversationTable {
       for (const e of raw.entries ?? []) { readOldNames(e); if (!raw.holds) holdsFromOpener(e); this.entries.set(keyOf(e), e) }
       if (!raw.holds && this.entries.size) this.dirty = true
       // A store from before the times were kept holds keys alone; a damaged one holds neither shape: what cannot be read is left out, the rest loads.
-      this.cursors.load(raw.channelCursors, raw.taggedIn)
+      if (!this.cursors.load(raw)) for (const e of this.list()) readFromOlder(e, this.channelCursor(e.channel, e.app))
     } catch (err) {
       this.deps.log(`daemon: slack connector: load failed: ${err}\n`)
     }
@@ -232,8 +241,9 @@ export class ConversationTable {
    * quiet the longest (`evict`), which only an inbound message asks for; `bind` never does, so a deliberate bind into a full table is refused.
    * `'ambient'`: untagged chatter opening one may let go only of another opened by chatter, so the half kept for tags and DMs stays theirs.
    * `ambientCap`: the most conversations chatter may hold at once (the half of the table kept for tags and DMs); a second capacity beside the table's, let go of the same way.
+   * `openedTs`: the message that opens it; a bind's starts just before now.
    */
-  watch(channel: string, threadTs: string, specialist: string, mentionedBy?: string, app?: string, evict: false | 'any' | 'ambient' = false, ambientCap?: number): ConversationEntry | undefined {
+  watch(channel: string, threadTs: string, specialist: string, mentionedBy?: string, app?: string, evict: false | 'any' | 'ambient' = false, ambientCap?: number, openedTs = skewedTs(this.deps.now())): ConversationEntry | undefined {
     if (this.isHosted(channel, threadTs)) return undefined
     const now = this.deps.now()
     const existing = this.get(channel, threadTs, app)
@@ -251,7 +261,7 @@ export class ConversationTable {
       const limit = overChatter >= overTable ? `conversations opened by untagged chatter already hold half the conversation table (${ambientCap} of ${cap})` : `the conversation table is full (${cap})`
       if (!(evict && this.evict(held, Math.max(overTable, overChatter), limit, now, conversationId({ app, channel, threadTs }), evict === 'ambient'))) return undefined
     }
-    const entry: ConversationEntry = { ...(appOfEntry({ app }) !== DEFAULT_SLACK_APP && { app }), channel, threadTs, specialist, ...(mentionedBy && { mentionedBy }), createdAt: now, lastEventAt: now }
+    const entry: ConversationEntry = { ...(appOfEntry({ app }) !== DEFAULT_SLACK_APP && { app }), channel, threadTs, specialist, ...(mentionedBy && { mentionedBy }), createdAt: now, openedTs, cursor: openedTs, lastEventAt: now }
     this.entries.set(keyOf(entry), entry)
     this.deps.onChange?.()
     this.persist()
@@ -469,6 +479,7 @@ export class ConversationTable {
     }
     this.cursors.pruneDmCursors(now, idleExpiryMs)
     this.cursors.pruneTagged()
+    this.cursors.pruneHeard(now)
     this.sweepFiles(now)
     return n
   }
@@ -491,7 +502,13 @@ export class ConversationTable {
 
   // -- catch-up support (the listener drives this) ---------------------------
 
-  /** Newest ts seen in a channel before the current gap; where a catch-up scan starts. */
+  /** Whether this message was handled before, live or by a pass: reading it again is no news. One still owed was. */
+  wasHeard(channel: string, ts: string, app?: string): boolean { return this.cursors.wasHeard(channel, ts, app) || this.owes(channel, ts, app) }
+  /** The newest message heard in a channel (`Cursors.newestHeard`). */
+  newestHeard(channel: string, app?: string): string | undefined { return this.cursors.newestHeard(channel, app) }
+  private owes(channel: string, ts: string, app?: string): boolean { return this.list().some(e => e.channel === channel && appOfEntry(e) === appOfEntry({ app }) && !!e.owed?.includes(ts)) }
+
+  /** The channel's history has been read up to here; where a catch-up scan starts. */
   channelCursor(channel: string, app?: string): string | undefined { return this.cursors.channelCursor(channel, app) }
 
   /** Where each thread with owed messages needs refetching from. Waiters first, the oldest first: it takes the next freed place. Of one app's, when given. */
@@ -581,15 +598,24 @@ export class ConversationTable {
     this.notices.alertOnce('operator-token', undefined, `⚠️ ${why[0].toUpperCase()}${why.slice(1)}: threads read as the operator are not being read. Put a valid operator token in the variable the ${appKey(this.deps.apps?.() ?? {}, id, 'operator_token_env')} names (in \`.env\`), and restart the daemon.`, id)
   }
 
-  /** While catching up, live events must not move the cursor past the gap being filled. */
-  beginCatchUp(channels: string[], app?: string): void { this.cursors.beginCatchUp(channels, app) }
-  endCatchUp(channel: string, newestTs?: string, app?: string): void { this.cursors.endCatchUp(channel, newestTs, app) }
+  /** Catch-up reads a channel from `ts` on, where it has no cursor yet. */
+  startChannel(channel: string, ts: string, app?: string): void { this.cursors.start(channel, ts, app) }
+  /** Catch-up has read a channel's history up to `ts`, and every thread it had to read because of it. */
+  channelRead(channel: string, ts: string, app?: string): void { this.cursors.moveTo(channel, ts, app) }
+  /** Catch-up has read a thread up to `ts`. */
+  threadRead(channel: string, threadTs: string, ts: string, app?: string): void {
+    const e = this.get(channel, threadTs, app)
+    if (!e || cmpTs(ts, e.cursor) <= 0) return
+    e.cursor = ts
+    this.persist()
+  }
+  /** Slack refused to let catch-up read a channel. */
+  channelUnreadable(channel: string, app?: string): void { this.cursors.noteUnreadable(channel, app) }
+  /** An app's pass is over: what it heard and no read will bring back is forgotten. Its own alone: another app's pass may be half way. */
+  passDone(app?: string): void { this.cursors.pruneHeard(this.deps.now(), appOfEntry({ app })) }
 
   /** Catch-up read only the newest `read` messages since `cursor` and moved on: counted and alerted like a drop (notices.ts). */
   catchUpGap(channel: string, cursor: string, oldestRead: string | undefined, read: number, app?: string): void { this.notices.catchUpGap(channel, cursor, oldestRead, read, app) }
-
-  /** A conversation catch-up has read in full and found empty: its cursor can move at once, whatever the rest of the pass does. */
-  markRead(channel: string, ts: string, app?: string): void { this.cursors.markRead(channel, ts, app) }
 
   // -- events --------------------------------------------------------------
 
@@ -653,9 +679,13 @@ export class AppConversations {
   dropOwedEdit(channel: string, threadTs: string, ts: string, editedTs: string, why: string): void { this.w.dropOwedEdit(channel, threadTs, ts, editedTs, why, this.app) }
   dmChannels(): string[] { return this.w.dmChannels(this.app) }
   taggedChannels(): string[] { return this.w.taggedChannels(this.app) }
-  beginCatchUp(channels: string[]): void { this.w.beginCatchUp(channels, this.app) }
-  endCatchUp(channel: string, newestTs?: string): void { this.w.endCatchUp(channel, newestTs, this.app) }
-  markRead(channel: string, ts: string): void { this.w.markRead(channel, ts, this.app) }
+  wasHeard(channel: string, ts: string): boolean { return this.w.wasHeard(channel, ts, this.app) }
+  newestHeard(channel: string): string | undefined { return this.w.newestHeard(channel, this.app) }
+  startChannel(channel: string, ts: string): void { this.w.startChannel(channel, ts, this.app) }
+  channelRead(channel: string, ts: string): void { this.w.channelRead(channel, ts, this.app) }
+  threadRead(channel: string, threadTs: string, ts: string): void { this.w.threadRead(channel, threadTs, ts, this.app) }
+  channelUnreadable(channel: string): void { this.w.channelUnreadable(channel, this.app) }
+  passDone(): void { this.w.passDone(this.app) }
   catchUpGap(channel: string, cursor: string, oldestRead: string | undefined, read: number): void { this.w.catchUpGap(channel, cursor, oldestRead, read, this.app) }
   setVia(channel: string, threadTs: string, via: 'bot' | 'user'): void { this.w.setVia(channel, threadTs, via, this.app) }
   threadGone(channel: string, threadTs: string, why: string): void { this.w.threadGone(channel, threadTs, why, this.app) }
@@ -667,4 +697,4 @@ export class AppConversations {
 }
 
 /** What a catch-up pass needs of the watcher: the whole watcher (the app `default`), or one app's side of it. */
-export type CatchUpConversations = Pick<ConversationTable, 'handle' | 'list' | 'channelCursor' | 'owedHints' | 'owedEditHints' | 'retryOwedEdit' | 'dropOwedEdit' | 'dmChannels' | 'taggedChannels' | 'beginCatchUp' | 'endCatchUp' | 'markRead' | 'catchUpGap' | 'setVia' | 'threadGone' | 'operatorTokenRefused'>
+export type CatchUpConversations = Pick<ConversationTable, 'handle' | 'list' | 'channelCursor' | 'owedHints' | 'owedEditHints' | 'retryOwedEdit' | 'dropOwedEdit' | 'dmChannels' | 'taggedChannels' | 'wasHeard' | 'newestHeard' | 'startChannel' | 'channelRead' | 'channelUnreadable' | 'threadRead' | 'passDone' | 'catchUpGap' | 'setVia' | 'threadGone' | 'operatorTokenRefused'>

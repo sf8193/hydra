@@ -102,6 +102,10 @@ export type ConversationEntry = {
   /** Who opened it: the tagger's user id, `tool`, `home`, `cli` or `router` when a bind opened it, nothing for the bot's own post. Never changes. */
   mentionedBy?: string
   createdAt: number
+  /** Where the conversation begins: the ts of the message that opened it, or just before its bind. A lost message found later that would have opened it sooner moves it back to itself; a bind's never moves. An older message is not part of it: it is heard only if it would be with no conversation here. */
+  openedTs: string
+  /** Where catch-up has read this thread up to, and so where the next read starts: `openedTs` until a read gets further. Each thread has its own, so one that could not be read, or not to its end, holds back no other. Only a read moves it: a message heard live says nothing of one lost before it. Unused for a DM's top level, which the channel cursor covers. */
+  cursor: string
   /** Last matching event, delivered or not: the idle clock. */
   lastEventAt: number
   /** The last thing said here, by a person heard or the session answering, and the people heard: shown beside the session's web chat. */
@@ -164,6 +168,8 @@ export type SlackMessageEdit = { user: string; ts: string }
 
 /** The fields of a Slack `message` event this module reads. */
 export type SlackMessageEvent = {
+  /** Read back by a catch-up pass, not heard live: it may be older than what has happened here since. */
+  reread?: true
   /** The app whose connection delivered it. Absent: `default`. */
   app?: string
   channel: string

@@ -143,6 +143,15 @@ export class Notices {
     this.host.deps.alert?.(text, to, app)
   }
 
+  /** More was heard in a channel between two finished reads than hydra remembers (`HEARD_KEEP`): what lies up to `upTo` is not read again, so that nothing is delivered twice. Counted and alerted like any drop. */
+  heardFull(channel: string, upTo: string, app?: string): void {
+    this.stats_.dropped['catch-up-gap'] = (this.stats_.dropped['catch-up-gap'] ?? 0) + 1
+    const line = `so much was heard in ${channel} since catch-up last read it that it no longer looks for messages posted there up to ${upTo}; one the live stream lost before then was not delivered`
+    this.host.deps.log(`daemon: slack connector: ${line}\n`)
+    const to = listenerOf(this.host.deps.config(app), channel)
+    this.alertOnce(`catch-up-gap:${to ?? '-'}`, to, `⚠️ Slack: ${line}.`, appOfEntry({ app }))
+  }
+
   /**
    * Catch-up could not read everything since a channel's cursor in one pass: it read `read` messages, the oldest at
    * `oldestRead`, and moved on. What lies between the old cursor and that is not replayed. Counted and alerted like any drop.

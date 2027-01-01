@@ -1,66 +1,145 @@
-import { appOfEntry, unscopeKey } from '../../shared/slack-conversation.js'
+import { appOfEntry, TOP_LEVEL, unscopeKey } from '../../shared/slack-conversation.js'
 import type { ConversationDeps, ConversationEntry } from './conversation-types.js'
 import { isDm, routedChannels } from './places.js'
-import { TS_RE, cmpTs, scoped } from './entries.js'
+import { TS_RE, cmpTs, dayBefore, scoped } from './entries.js'
 
 /** The time of a tag in a store that kept none: older than any. */
 const UNKNOWN_TS = '0.000000'
 /** How many channels no rule names catch-up reads for an app, the ones it was tagged in most recently: the bound on the extra history reads. */
 export const TAGGED_CHANNELS_MAX = 20
 
+/** How many heard messages one channel remembers: about eight a second between two passes ten minutes apart. */
+export const HEARD_KEEP = 5000
+/** How many of the oldest go at once when it is full, so a channel that stays full says so now and then, not at every message. */
+const HEARD_CUT = 500
+
+/** The messages heard in a channel. `upTo`: all up to here count as heard, because the list was full and the ones it held there were let go. */
+type Heard = { upTo?: string; ts: Set<string> }
+type StoredHeard = { upTo?: string; ts: string[] }
+
 /** What cursors need of the table: where a write is persisted, each app's live config, and the conversations held. */
 export type CursorsHost = {
   deps: Pick<ConversationDeps, 'config'>
   persist(): void
   list(): ConversationEntry[]
+  /** A channel's list of heard messages was full: one lost up to `upTo` is not looked for any more. */
+  heardFull(channel: string, upTo: string, app?: string): void
 }
 
-/** The two persisted fields of the store this owns, in the order the store writes them. */
-export type CursorsSnapshot = { channelCursors: Record<string, string>; taggedIn: Record<string, string> }
+/**
+ * The persisted fields of the store this owns, in the order the store writes them. `channelCursors` is for an older build alone, in the meaning
+ * it had there (the newest message heard); `readCursors` is the cursor. A store without `readCursors` was last written by such a build.
+ */
+export type CursorsSnapshot = { channelCursors: Record<string, string>; taggedIn: Record<string, string>; readCursors: Record<string, string>; heard: Record<string, StoredHeard> }
+/** A store's fields as read: any may be missing (an older build's) or damaged. */
+export type StoredCursors = { channelCursors?: Record<string, string>; taggedIn?: unknown; readCursors?: unknown; heard?: unknown }
+
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+const isTs = (v: unknown): v is string => typeof v === 'string' && TS_RE.test(v)
+const newer = (a: string, b: string | undefined): string => !b || cmpTs(a, b) > 0 ? a : b
+const older = (a: string, b: string): string => cmpTs(a, b) < 0 ? a : b
 
 /**
  * Where Slack has been read, per channel: the one owner of the cursor of each scoped channel key, the channels where an app was tagged
- * (a tagged channel and its cursor are forgotten together), and the channels a catch-up pass has yet to read.
+ * (a tagged channel and its cursor are forgotten together), and the messages heard that a read may bring back.
+ * Reading and hearing are kept apart. Only a finished read moves a cursor: the live stream loses messages out of order, so one heard says
+ * nothing of those before it. What was heard is remembered by its ts instead, so reading it again does nothing twice.
  */
 export class Cursors {
   private readonly channelCursors: Record<string, string> = {}
   /** Scoped channel key to the ts of the last tag of the app there. Not the channel cursor, which means "last read": a quiet channel read in full moves it to now. */
   private readonly taggedIn = new Map<string, string>()
-  // Channels a catch-up pass has yet to read. Live events never move these cursors: a cursor moved past a gap the pass
-  // has not read would leave that gap unread for good. A pass releases each channel as it finishes reading it.
-  private readonly held = new Set<string>()
+  /** Scoped keys of channels catch-up was last refused: nothing can be found there, so a full list is said only once one can be read. */
+  private readonly unreadable = new Set<string>()
+  /** Scoped channel key to the ts of every message handled there, live or by a pass, that a later read may bring back (not a reply passed over for want of a conversation: `Intake.handle`). */
+  private readonly heard = new Map<string, Heard>()
 
   constructor(private readonly host: CursorsHost) {}
 
-  /** Reads the store's two fields. `taggedIn` is keys alone (an older store, their time unknown) or key to ts. A damaged one is left out where it cannot be read, the rest loads. */
-  load(rawCursors: Record<string, string> | undefined, rawTagged: unknown): void {
-    Object.assign(this.channelCursors, rawCursors ?? {})
-    if (Array.isArray(rawTagged)) for (const k of rawTagged) { if (typeof k === "string") this.taggedIn.set(k, UNKNOWN_TS) }
-    else if (rawTagged && typeof rawTagged === "object") for (const [k, v] of Object.entries(rawTagged)) if (typeof v === "string" && TS_RE.test(v)) this.taggedIn.set(k, v)
+  /**
+   * Reads the store's fields. `taggedIn` is keys alone (an older store, their time unknown) or key to ts. A damaged one is left out where it cannot be read, the rest loads.
+   * False when an older build wrote the store last: its cursors are then where this one starts, and what the store says of each conversation's reading is out of date.
+   */
+  load({ channelCursors, taggedIn, readCursors, heard }: StoredCursors): boolean {
+    const current = isRecord(readCursors)
+    if (current) { for (const [k, v] of Object.entries(readCursors)) if (isTs(v)) this.channelCursors[k] = v }
+    else Object.assign(this.channelCursors, channelCursors ?? {})
+    if (current && isRecord(heard)) for (const [k, v] of Object.entries(heard)) if (isRecord(v) && Array.isArray(v.ts)) this.heard.set(k, { ...(isTs(v.upTo) && { upTo: v.upTo }), ts: new Set(v.ts.filter(isTs)) })
+    if (Array.isArray(taggedIn)) for (const k of taggedIn) { if (typeof k === "string") this.taggedIn.set(k, UNKNOWN_TS) }
+    else if (isRecord(taggedIn)) for (const [k, v] of Object.entries(taggedIn)) if (isTs(v)) this.taggedIn.set(k, v)
+    return current
   }
 
-  /** What the store keeps of both. */
-  snapshot(): CursorsSnapshot { return { channelCursors: { ...this.channelCursors }, taggedIn: Object.fromEntries(this.taggedIn) } }
+  /** What the store keeps of them. */
+  snapshot(): CursorsSnapshot {
+    const newestHeard = Object.fromEntries(Object.entries(this.channelCursors).map(([k, c]) => [k, [...this.heard.get(k)?.ts ?? []].reduce((a, ts) => newer(ts, a), c)]))
+    return { channelCursors: newestHeard, taggedIn: Object.fromEntries(this.taggedIn), readCursors: { ...this.channelCursors }, heard: Object.fromEntries([...this.heard].map(([k, h]) => [k, { ...(h.upTo && { upTo: h.upTo }), ts: [...h.ts] }])) }
+  }
 
-  /** Newest ts seen in a channel before the current gap; where a catch-up scan starts. */
+  /** The channel's history has been read up to here; where a catch-up scan starts. */
   channelCursor(channel: string, app?: string): string | undefined { return this.channelCursors[scoped(app, channel)] }
 
-  /** Cursors are kept per app: the app `default`'s under the bare channel id, as they always were, any other's under `<app>:<channel>`. */
-  advance(channel: string, ts: string, app?: string): void {
+  /** The channel is first heard of: catch-up reads it from `ts` on. Kept as it is where there is a cursor. */
+  start(channel: string, ts: string, app?: string): void { if (!this.channelCursor(channel, app)) this.moveTo(channel, ts, app) }
+
+  /** A read got to `ts` with nothing left unread before it. Cursors are kept per app: the app `default`'s under the bare channel id, as they always were, any other's under `<app>:<channel>`. */
+  moveTo(channel: string, ts: string, app?: string): void {
     const key = scoped(app, channel)
+    // Readable again: what a list that filled up meanwhile will not find is said now.
+    const upTo = this.heard.get(key)?.upTo
+    if (this.unreadable.delete(key) && upTo) this.host.heardFull(channel, upTo, app)
     const cur = this.channelCursors[key]
     if (!cur || cmpTs(ts, cur) > 0) { this.channelCursors[key] = ts; this.host.persist() }
   }
 
-  /** While catching up, live events must not move the cursor past the gap being filled. */
-  beginCatchUp(channels: string[], app?: string): void { for (const c of channels) this.held.add(scoped(app, c)) }
-  endCatchUp(channel: string, newestTs?: string, app?: string): void {
-    this.held.delete(scoped(app, channel))
-    if (newestTs) this.advance(channel, newestTs, app)
+  /** Slack refused to let a channel be read. */
+  noteUnreadable(channel: string, app?: string): void { this.unreadable.add(scoped(app, channel)) }
+
+  /** A message was handled, whatever came of it. Kept only where a read may bring it back: a channel with a cursor or a conversation in it, or a DM with the bot (`botDm`), which is read back a day once it has one. */
+  noteHeard(channel: string, ts: string, app?: string, botDm = false): void {
+    const key = scoped(app, channel)
+    if (!botDm && !this.channelCursors[key] && !this.conversationsIn(key).length) return
+    const h: Heard = this.heard.get(key) ?? { ts: new Set() }
+    if (h.ts.has(ts)) return
+    h.ts.add(ts)
+    this.heard.set(key, h)
+    // Full: a message let go here could be handled twice if it were read again, so nothing up to it is. A lost one among them stays lost, and that is said.
+    if (h.ts.size > HEARD_KEEP) {
+      const gone = [...h.ts].sort(cmpTs).slice(0, h.ts.size - HEARD_KEEP + HEARD_CUT)
+      for (const old of gone) h.ts.delete(old)
+      h.upTo = newer(gone[gone.length - 1], h.upTo)
+      if (!this.unreadable.has(key)) this.host.heardFull(channel, h.upTo, app)
+    }
+    this.host.persist()
   }
-  /** A conversation catch-up has read in full and found empty: its cursor can move at once, whatever the rest of the pass does. */
-  markRead(channel: string, ts: string, app?: string): void { this.held.delete(scoped(app, channel)); this.advance(channel, ts, app) }
-  isHeld(channel: string, app?: string): boolean { return this.held.has(scoped(app, channel)) }
+  /** The newest message heard in a channel. A read asked for after it was heard covers it, so one that finds nothing new has read at least that far. */
+  newestHeard(channel: string, app?: string): string | undefined { return [...this.heard.get(scoped(app, channel))?.ts ?? []].reduce<string | undefined>((a, ts) => newer(ts, a), undefined) }
+  wasHeard(channel: string, ts: string, app?: string): boolean {
+    const h = this.heard.get(scoped(app, channel))
+    return !!h && (h.ts.has(ts) || (h.upTo !== undefined && cmpTs(ts, h.upTo) <= 0))
+  }
+
+  private conversationsIn(key: string): ConversationEntry[] { return this.host.list().filter(e => scoped(e.app, e.channel) === key) }
+
+  /** Forgets the heard messages of an app (all apps when none is given) that no read will bring back: those before every place a read of their channel starts (its cursor, each conversation's, the oldest message owed). A thread's first message comes back with every read of it, so it is kept. */
+  pruneHeard(now: number, only?: string): void {
+    for (const [key, h] of this.heard) {
+      const { app, rest: channel } = unscopeKey(key)
+      if (only !== undefined && appOfEntry({ app }) !== only) continue
+      const here = this.conversationsIn(key)
+      const cursor = this.channelCursors[key]
+      const starts = [...(cursor ? [cursor] : isDm(channel) ? [dayBefore(now)] : []), ...here.flatMap(e => [...(e.threadTs === TOP_LEVEL ? [] : [e.cursor]), ...(e.owed?.slice(0, 1) ?? [])])]
+      const roots = new Set(here.map(e => e.threadTs))
+      const from = starts.length ? starts.reduce(older) : undefined
+      const gone = [...h.ts].filter(ts => !roots.has(ts) && (!from || cmpTs(ts, from) < 0))
+      const passed = h.upTo !== undefined && (!from || cmpTs(h.upTo, from) < 0)
+      if (!gone.length && !passed) continue
+      for (const ts of gone) h.ts.delete(ts)
+      if (passed) delete h.upTo
+      if (!h.ts.size && !h.upTo) this.heard.delete(key)
+      this.host.persist()
+    }
+  }
 
   /** A tag of this app was heard in `channel`: its time is kept if it is the newest. */
   noteTagged(channel: string, ts: string, app?: string): void {

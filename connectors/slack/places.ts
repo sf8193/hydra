@@ -45,7 +45,7 @@ export function namedChannels(h: HydraConfig, app?: string): Place[] {
 const channelIdOf = (cfg: Pick<ConversationConfig, 'directory'>, place: Place): string | undefined =>
   isChannelName(place) ? cfg.directory.idOf(place.ref.slice(1)) : place.ref
 
-/** The channels hydra.toml names that this config's app can reach, by id: what catch-up scans and the listener holds. A `#name` not yet resolved is left out. */
+/** The channels hydra.toml names that this config's app can reach, by id: what catch-up scans. A `#name` not yet resolved is left out. */
 export function routedChannels(cfg: Pick<ConversationConfig, 'hydra' | 'directory' | 'app'> | null | undefined): string[] {
   if (!cfg) return []
   return [...new Set(namedChannels(cfg.hydra, cfg.app).flatMap(p => channelIdOf(cfg, p) ?? []))]

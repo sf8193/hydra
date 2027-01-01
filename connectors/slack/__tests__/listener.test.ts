@@ -200,7 +200,7 @@ describe('diagnosing a refused token', () => {
     await t.listener.start()
     await t.watcher.flush()
     expect(t.sent.some(m => m.includes('sent while down'))).toBe(true)
-    expect(t.watcher.channelCursor(CH)).toBe('1100.000001')
+    expect(t.watcher.channelCursor(CH)).toBe('1090.000001')
   })
 
   test('a channel no rule names, where the app was tagged before, is held and read from its cursor like a routed one', async () => {

@@ -550,8 +550,8 @@ describe('catching up, one pass per app', () => {
     expect(t.fakes.default.calls.some(c => c.startsWith('history:'))).toBe(true)
     expect(t.fakes[SALES].calls.some(c => c.startsWith('history:'))).toBe(true)
     // Cursors are kept apart: the app `default`'s under the bare channel id, as before, the other's under its id.
-    expect(t.watcher.channelCursor(CH)).toBe('1060.000001')
-    expect(t.watcher.channelCursor(CH, SALES)).toBe('1050.000001')
+    expect(t.watcher.channelCursor(CH)).toBe('1050.000001')
+    expect(t.watcher.channelCursor(CH, SALES)).toBe('1040.000001')
     await t.watcher.flush()
     const stored = JSON.parse(readFileSync(t.file, 'utf8'))
     expect(Object.keys(stored.channelCursors).sort()).toEqual([CH, `${SALES}:${CH}`])
@@ -955,7 +955,7 @@ describe('health is per app: catch-up', () => {
     expect(refused).toHaveLength(1)
     expect(refused[0]).toContain('for sales')
     expect(t.watcher.channelCursor(CH, SALES)).toBe('1000.000001')
-    expect(t.watcher.channelCursor(CH)).toBe('1060.000001')
+    expect(t.watcher.channelCursor(CH)).toBe('1050.000001')
   })
 
   test('a slow pass of one app does not hold the other’s', async () => {
@@ -1009,7 +1009,7 @@ describe('a two-app config routes, replies and catches up per app', () => {
     expect(t.fakes[SALES].calls.filter(c => c.startsWith('post:'))).toEqual([`post:${CH}:1200.000001:answer`])
     expect(t.fakes.default.calls.filter(c => c.startsWith('post:'))).toEqual([`post:${CH}:1100.000001:answer`])
     // Catch-up: each app’s cursor is its own.
-    expect(t.watcher.channelCursor(CH, SALES)).toBe('1200.000001')
+    expect(t.watcher.channelCursor(CH, SALES)).toBe('1040.000001')   // what its pass read: the live ones since move nothing
     expect(t.watcher.channelCursor(CH)).toBeDefined()   // `default`’s own, under the bare channel id
   })
 })

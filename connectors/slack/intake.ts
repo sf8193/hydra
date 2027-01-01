@@ -7,7 +7,7 @@ import { spelledBare } from '../../shared/target-kind.js'
 import { ROUTED_REACTION, MENTION_WINDOW_MS, type BindingEvent, type ConversationConfig, type ConversationDeps, type ConversationEntry, type HandleOutcome, type ReactionOutcome, type SlackActions, type SlackMessageEvent, type SlackReactionEvent } from './conversation-types.js'
 import { placesOf, placeName, routedChannels, namedPlace, addressOf, placeOptions, listenerOf, isDm, mentionedApps, tagRe } from './places.js'
 import type { Item } from './items.js'
-import { TS_RE, clearWaitIfDone, cmpTs, hasDeliveredEdit, keyOf, markSeen, oneOff, scoped, watchKey } from './entries.js'
+import { TS_RE, clearWaitIfDone, dayBefore, openedByBind, cmpTs, hasDeliveredEdit, keyOf, markSeen, oneOff, scoped, watchKey } from './entries.js'
 import type { Cursors } from './cursors.js'
 import type { Notices } from './notices.js'
 import type { Delivery } from './delivery.js'
@@ -15,12 +15,14 @@ import type { Delivery } from './delivery.js'
 /** What intake needs of the table: its entries by lookup, the cursor state a heard message moves, the shared state it reads, and the table calls it makes. */
 export type IntakeHost = {
   deps: ConversationDeps
-  cursors: Pick<Cursors, 'noteTagged' | 'isHeld' | 'advance'>
+  cursors: Pick<Cursors, 'noteTagged' | 'start' | 'noteHeard'>
   botIds: ReadonlyMap<string, string>
   actions: ReadonlyMap<string, SlackActions>
   get(channel: string, threadTs: string, app?: string): ConversationEntry | undefined
   list(): ConversationEntry[]
-  watch(channel: string, threadTs: string, specialist: string, mentionedBy?: string, app?: string, evict?: false | 'any' | 'ambient', ambientCap?: number): ConversationEntry | undefined
+  wasHeard(channel: string, ts: string, app?: string): boolean
+  owes(channel: string, ts: string, app?: string): boolean
+  watch(channel: string, threadTs: string, specialist: string, mentionedBy?: string, app?: string, evict?: false | 'any' | 'ambient', ambientCap?: number, openedTs?: string): ConversationEntry | undefined
   setBinding(entry: ConversationEntry, to: string, hand: ConversationEntry['boundBy'], event?: BindingEvent): void
   isHosted(channel: string, threadTs: string): boolean
   appName(app: string | undefined): string
@@ -59,9 +61,12 @@ export class Intake {
     const lost = (why: () => string): HandleOutcome => { if (isDm(ev.channel)) this.host.deps.log(`daemon: slack connector: dropped ${ev.channel} ${ev.ts} from ${ev.user ?? ev.botId ?? 'unknown'} (${this.host.appName(ev.app)}): ${why()}\n`); return 'ignored' }
     if (!cfg) return lost(() => 'the app has no live view of hydra.toml (not connected, or no longer declared)')
     if (!TS_RE.test(ev.ts) || (ev.threadTs !== undefined && !TS_RE.test(ev.threadTs))) return lost(() => `its timestamp ${ev.ts} is not one Slack writes`)
-    const outcome = this.classify(ev, cfg)
-    // Live `message_changed` edits never move channel cursors or taggedIn.
-    if (ev.subtype === 'message_changed') return outcome
+    // Live `message_changed` edits never touch channel cursors, taggedIn or what was heard.
+    if (ev.subtype === 'message_changed') return this.classifyEdit(ev, cfg)
+    // Handled before, live or by a pass, and read again: nothing is said, counted or delivered twice. One still owed is the exception: reading it again is its retry.
+    if (ev.reread && this.host.wasHeard(ev.channel, ev.ts, ev.app) && !this.host.owes(ev.channel, ev.ts, ev.app)) return 'ignored'
+    const judged = this.classify(ev, cfg)
+    const outcome = judged === 'no-conversation' ? 'ignored' : judged
     // A cursor is kept only where catch-up scans: the channels hydra.toml names, and DM conversations once someone
     // admitted has written in them. A stranger's refused DM must not cost a history read on every pass.
     // A tag of this app in a channel no rule names keeps one too (`taggedChannels`): a tag missed there while the app was down is then caught up.
@@ -70,8 +75,17 @@ export class Intake {
     if (tagHeard) {
       this.host.cursors.noteTagged(ev.channel, ev.ts, ev.app)
     }
-    if (scanned && !this.host.cursors.isHeld(ev.channel, ev.app)) this.host.cursors.advance(ev.channel, ev.ts, ev.app)
+    // Hearing a message starts a cursor where there is none, and never moves one: what was lost before it is still unread.
+    if (scanned) this.host.cursors.start(ev.channel, isDm(ev.channel) ? this.dmStart(ev) : ev.ts, ev.app)
+    // A reply passed over only because no conversation is open had no effect to repeat, and is judged again if it is read again: the tag before it may have been lost, and found since.
+    if (judged !== 'no-conversation') this.host.cursors.noteHeard(ev.channel, ev.ts, ev.app, isDm(ev.channel) && placesOf(cfg, ev.channel).some(isDmPlace))
     return outcome
+  }
+
+  /** A DM first heard live may not be the first one sent: it is read back a day, as catch-up reads one it finds itself, but never from before a bind. */
+  private dmStart(ev: SlackMessageEvent): string {
+    const entry = this.host.get(ev.channel, TOP_LEVEL, ev.app)
+    return entry && openedByBind(entry) ? entry.openedTs : dayBefore(Number(ev.ts) * 1000)
   }
 
   /**
@@ -135,10 +149,10 @@ export class Intake {
     return order.filter(a => this.host.get(channel, threadTs, a)).sort((a, b) => this.host.get(channel, threadTs, b)!.lastEventAt - this.host.get(channel, threadTs, a)!.lastEventAt || order.indexOf(a) - order.indexOf(b))
   }
 
-  private classify(ev: SlackMessageEvent, cfg: ConversationConfig): HandleOutcome {
+  /** `no-conversation`: an untagged reply passed over because its thread has no conversation in it. */
+  private classify(ev: SlackMessageEvent, cfg: ConversationConfig): HandleOutcome | 'no-conversation' {
     // A message dropped before anything is counted or logged is said for a DM, and where `say`, where silence reads as a lost message (channels carry far too many to name).
     const skip = (why: () => string, say = false): HandleOutcome => { if (say || isDm(ev.channel) || cfg.directory.isGroupDm?.(ev.channel)) this.host.deps.log(`daemon: slack connector: dropped ${ev.channel} ${ev.ts} from ${ev.user ?? ev.botId ?? 'unknown'} (${this.host.appName(ev.app)}): ${why()}\n`); return 'ignored' }
-    if (ev.subtype === 'message_changed') return this.classifyEdit(ev, cfg)
     if (!PLAIN_SUBTYPES.has(ev.subtype)) return skip(() => `the message has subtype ${ev.subtype}, which is not heard`)
 
     const app = appOfEntry(cfg)
@@ -204,7 +218,10 @@ export class Intake {
     // rule, `[places]` entry or open conversation names is nobody's, passed over before it opens, counts, reacts to or owes
     // anything. The bot's own DM is the one place that needs no name (the operator's goes to `main`). A tag in a channel still gets its
     // answer, as it would without the token; a DM with a person or a group DM never does, since nothing there asked the bot.
-    if (!existing && !at.some(isDmPlace) && !namedPlace(cfg, at, app) && (inNoBotDm || (!tagged && cfg.hydra.slackApps[app]?.operatorTokenEnv))) return skip(() => `no rule, [places] entry or open conversation names this place, and it is not a DM with the bot`)
+    if (!existing && !at.some(isDmPlace) && !namedPlace(cfg, at, app) && (inNoBotDm || (!tagged && cfg.hydra.slackApps[app]?.operatorTokenEnv))) {
+      const passed = skip(() => `no rule, [places] entry or open conversation names this place, and it is not a DM with the bot`)
+      return isReply && !tagged && !dm ? 'no-conversation' : passed
+    }
 
     if (own) {
       // The bot's own top-level post opens a conversation, bound to whoever hears there. Its replies are not echoed back.
@@ -213,7 +230,7 @@ export class Intake {
       if (existing?.delivered?.includes(ev.ts)) return skip(() => `it was already delivered`)
       const to = listenerOf(cfg, ev.channel)
       if (!to) return skip(() => `no one listens where the bot posted`)
-      const entry = this.host.watch(ev.channel, threadTs, to, undefined, app, 'ambient')   // a scheduled post never pushes out a person's thread
+      const entry = this.host.watch(ev.channel, threadTs, to, undefined, app, 'ambient', undefined, ev.ts)   // a scheduled post never pushes out a person's thread
       if (!entry) {
         this.host.notices.drop('table-full', { app, channel: ev.channel, threadTs, specialist: to }, [ev.ts], `the conversation table is full (${cfg.maxConversations}), so the bot's own post opens no conversation and replies to it will not be delivered`)
         return 'ignored'
@@ -226,6 +243,9 @@ export class Intake {
     // A DM is addressed to the bot by being one, and so is every message in a conversation whose binding still holds (route decides that).
     const addressed = dm || tagged || (!!existing && !existing.specialist)
     if (existing?.delivered?.includes(ev.ts)) return skip(() => `it was already delivered`)
+    // Posted before its conversation opened, and read only now: the conversation does not let it in. It is heard if it would have been then, with no conversation here.
+    if (ev.reread && existing && !tagged && !dm && !existing.owed?.includes(ev.ts) && cmpTs(ev.ts, existing.openedTs) < 0
+      && route(cfg.hydra, { from: addressOf(ev.user), at, addressed: false, app }).fate !== 'deliver') return skip(() => `it was posted before its conversation opened`)
     // A person's tag in a thread bound to a session is for whoever answers a fresh one here, when someone does: they take the thread, and the session is told.
     // Another app's tag does not: it is delivered to the session like any message in the thread, so two apps cannot trade a thread between sessions by tagging.
     // A catch-all and a router take only what nothing is bound to, so neither takes a thread from a session: the fresh route is read without them.
@@ -252,7 +272,8 @@ export class Intake {
       // A tag of an app that can't hear it, with nothing here to answer it instead: counted, logged and reacted to, never silent.
       if (unheard.length) this.host.notices.noRoute(ev, app, threadTs)
       if (unheard.length) this.host.notices.refuse({ ...ev, app }, threadTs, `it tags ${unheard.map(a => this.host.appName(a)).join(', ')}, whose bot is not in this channel and which has no operator token, so no app can take it: invite that bot to the channel`, 'unrouted', true)
-      return skip(() => `routing ignored it: ${d.trace.filter(t => !t.matched).map(t => t.why).join('; ') || 'no reason given'}`)
+      const passed = skip(() => `routing ignored it: ${d.trace.filter(t => !t.matched).map(t => t.why).join('; ') || 'no reason given'}`)
+      return isReply && !existing && !unheard.length ? 'no-conversation' : passed
     }
     // Refused or unrouted before anything is counted, watched or owed: a sender `reachable_by` does not admit costs nothing.
     // Only a mention or a DM gets the 🚫: chatter in a bound thread by someone not allowed is passed over quietly.
@@ -275,7 +296,7 @@ export class Intake {
     // A conversation opened by untagged chatter may take only half the table: the rest stays free for mentions and DMs.
     const ambient = !existing && !tagged && !dm
     const half = Math.floor(cfg.maxConversations / 2)
-    const entry = existing ?? this.host.watch(ev.channel, threadTs, d.to, ev.user, app, ambient ? 'ambient' : 'any', ambient ? half : undefined)
+    const entry = existing ?? this.host.watch(ev.channel, threadTs, d.to, ev.user, app, ambient ? 'ambient' : 'any', ambient ? half : undefined, ev.ts)
     if (!entry) {
       const chatterFull = ambient && this.host.list().filter(e => e.ambient && !oneOff(e)).length >= half
       const why = chatterFull ? `conversations opened by untagged chatter already hold half the conversation table (${half} of ${cfg.maxConversations}) and none has been quiet an hour with nothing owed; a tag still opens one`
@@ -284,6 +305,8 @@ export class Intake {
       if (this.host.notices.drop('table-full', { app, channel: ev.channel, threadTs, specialist: d.to }, [ev.ts], why) && asksBot) { this.host.notices.noRoute(ev, app, threadTs, 'table-full', tagged); this.host.notices.turnedAway({ ...ev, app }) }
       return 'ignored'
     }
+    // Found late, and it would have opened the conversation sooner: the replies since that are read with it are part of it too.
+    if (ev.reread && !openedByBind(entry) && cmpTs(ev.ts, entry.openedTs) < 0) { entry.openedTs = ev.ts; this.host.persist() }
     if (ambient) { entry.ambient = true; this.host.persist() }
     // A new conversation, one whose specialist is gone (routed anew), or a rename through `renamed_from`: the binding takes the current id.
     // A rename keeps whoever holds it by hand; a specialist that is gone took its hold with it.
