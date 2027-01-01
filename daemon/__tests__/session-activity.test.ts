@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { isSessionWorking, isSessionWorkingAsync, sessionLiveAsync } from '../../sessions/session-activity.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { CLAUDE_WORKING_SILENCE_S } from '../../engines/claude-engine.js'
-import { CODEX_WORKING_STALE_MS, defaultTurnSources, isCodexWorking, noteCodexTurnState } from '../../engines/codex-observation.js'
+import { CODEX_WORKING_STALE_MS, isCodexWorking, noteCodexTurnState } from '../../engines/codex-observation.js'
+import { defaultClaudeTurnSources } from '../../engines/claude-transcript.js'
 import { liveStateOf } from '../../engines/claude-status.js'
 import { fakeAdapter } from './test-harness.js'
 import { codexHomeDir } from '../../engines/codex-process.js'
@@ -95,10 +96,10 @@ describe('adapter live state', () => {
   })
   test('claude: read from the status file, null when unreadable, lazily', () => {
     const fake = withFakeTmux(); fake.activity('cedar', Math.floor(Date.now() / 1000))
-    const saved = { ...defaultTurnSources }
+    const saved = { ...defaultClaudeTurnSources }
     let reads = 0
     let status: { sessionId: string; status: string } | null = { sessionId: 'c', status: 'busy' }
-    Object.assign(defaultTurnSources, { readClaudeStatus: (n: string) => { reads++; return n === 'cedar' ? status : null } })
+    Object.assign(defaultClaudeTurnSources, { readClaudeStatus: (n: string) => { reads++; return n === 'cedar' ? status : null } })
     try {
       const info = { sessionId: 's1', tmuxName: 'cedar' } as SessionInfo
       const t = engines.claude.turn(info, 0)
@@ -110,12 +111,12 @@ describe('adapter live state', () => {
       expect(engines.claude.turn(info, 0).live).toBeNull()
       status = { sessionId: 'c', status: 'shell' }
       expect(engines.claude.turn(info, 0).live).toBeNull()
-    } finally { Object.assign(defaultTurnSources, saved); fake.restore() }
+    } finally { Object.assign(defaultClaudeTurnSources, saved); fake.restore() }
   })
   test('claude shell (idle with a background shell): working only while the pane was active in the last 60s', async () => {
     const fake = withFakeTmux()
-    const saved = { ...defaultTurnSources }
-    Object.assign(defaultTurnSources, { readClaudeStatus: (n: string) => n === 'cedar' ? { sessionId: 'c', status: 'shell' } : null })
+    const saved = { ...defaultClaudeTurnSources }
+    Object.assign(defaultClaudeTurnSources, { readClaudeStatus: (n: string) => n === 'cedar' ? { sessionId: 'c', status: 'shell' } : null })
     try {
       const info = { sessionId: 's1', tmuxName: 'cedar', adapter: engines.claude } as unknown as SessionInfo
       const now = Math.floor(Date.now() / 1000)
@@ -125,30 +126,30 @@ describe('adapter live state', () => {
       fake.activity('cedar', now - 120)
       expect(isSessionWorking(info)).toBe(false)
       expect(await isSessionWorkingAsync(info)).toBe(false)
-    } finally { Object.assign(defaultTurnSources, saved); fake.restore() }
+    } finally { Object.assign(defaultClaudeTurnSources, saved); fake.restore() }
   })
   test('claude: live reports working from the status file alone; the engine advertises the silence limit', () => {
     const fake = withFakeTmux()
-    const saved = { ...defaultTurnSources }
-    Object.assign(defaultTurnSources, { readClaudeStatus: (n: string) => n === 'cedar' ? { sessionId: 'c', status: 'busy' } : null })
+    const saved = { ...defaultClaudeTurnSources }
+    Object.assign(defaultClaudeTurnSources, { readClaudeStatus: (n: string) => n === 'cedar' ? { sessionId: 'c', status: 'busy' } : null })
     try {
       fake.activity('cedar', Math.floor(Date.now() / 1000) - CLAUDE_WORKING_SILENCE_S - 60) // pane silent past the limit
       const t = engines.claude.turn({ sessionId: 's1', tmuxName: 'cedar' } as SessionInfo, 0)
       expect(t.live).toBe('working') // no tmux in the adapter: isSessionWorking bounds it
       expect(t.workingSilenceLimitS).toBe(CLAUDE_WORKING_SILENCE_S)
       expect(fake.calls().filter(c => c.startsWith('display'))).toEqual([])
-    } finally { Object.assign(defaultTurnSources, saved); fake.restore() }
+    } finally { Object.assign(defaultClaudeTurnSources, saved); fake.restore() }
   })
   test('claude: live shares the outcome snapshot with confirmedComplete (one status read per turn object)', () => {
     const fake = withFakeTmux(); fake.activity('cedar', Math.floor(Date.now() / 1000))
-    const saved = { ...defaultTurnSources }
+    const saved = { ...defaultClaudeTurnSources }
     let reads = 0
-    Object.assign(defaultTurnSources, { readClaudeStatus: () => { reads++; return { sessionId: 'c', status: 'busy' } } })
+    Object.assign(defaultClaudeTurnSources, { readClaudeStatus: () => { reads++; return { sessionId: 'c', status: 'busy' } } })
     try {
       const t = engines.claude.turn({ sessionId: 's1', tmuxName: 'cedar' } as SessionInfo, 0)
       expect([t.live, t.confirmedComplete, t.live]).toEqual(['working', false, 'working'])
       expect(reads).toBe(1)
-    } finally { Object.assign(defaultTurnSources, saved); fake.restore() }
+    } finally { Object.assign(defaultClaudeTurnSources, saved); fake.restore() }
   })
   test('codex: closed boundary wins over a fresh flag; otherwise fresh flag = working, stale/absent = unknown', () => {
     const ev = (type: string) => JSON.stringify({ type: 'event_msg', payload: { type } })

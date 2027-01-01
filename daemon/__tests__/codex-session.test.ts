@@ -1,0 +1,153 @@
+import { describe, expect, test, afterEach, setSystemTime } from 'bun:test'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { codexModel, codexState, codexStateDir, codexStateFile, codexTurn } from '../../engines/codex-session.js'
+import { codexContextUsageAtPath } from '../../engines/codex-rollout.js'
+
+const HOOK = join(import.meta.dir, '..', '..', 'engines', 'codex-hook.ts')
+const temps: string[] = []
+const stateIds: string[] = []
+function tempDir(): string {
+  const d = mkdtempSync(join(tmpdir(), 'codex-session-test-'))
+  temps.push(d)
+  return d
+}
+afterEach(() => {
+  setSystemTime()
+  while (temps.length) rmSync(temps.pop()!, { recursive: true, force: true })
+  while (stateIds.length) rmSync(codexStateFile(stateIds.pop()!), { force: true })
+})
+
+function runHook(stateFile: string, event: string, stdin: string): string {
+  const r = Bun.spawnSync(['bun', HOOK, event], {
+    stdin: Buffer.from(stdin),
+    stdout: 'pipe',
+    stderr: 'pipe',
+    env: { ...process.env, HYDRA_CODEX_STATE: stateFile },
+  })
+  expect(r.exitCode).toBe(0)
+  return r.stdout.toString()
+}
+
+describe('codex-hook.ts', () => {
+  test('answers {} first even on invalid JSON or missing fields and writes nothing', () => {
+    const dir = tempDir()
+    const file = join(dir, 's1.json')
+    expect(runHook(file, 'Stop', 'not-json')).toBe('{}')
+    expect(runHook(file, 'Stop', JSON.stringify({ session_id: 'th-1' }))).toBe('{}')
+    expect(() => readFileSync(file, 'utf8')).toThrow()
+  })
+
+  test('tracks working/idle for one owner process, ignores PostToolUse and unknown events, and drops child pids', () => {
+    const dir = tempDir()
+    const file = join(dir, 'owner.json')
+    const base = { session_id: 'th-1', transcript_path: join(dir, 'rollout.jsonl'), model: 'gpt-5.6-luna' }
+    // SessionStart must start idle and omit non-string/empty model.
+    expect(runHook(file, 'SessionStart', JSON.stringify({ ...base, model: '' }))).toBe('{}')
+    const afterStart = JSON.parse(readFileSync(file, 'utf8'))
+    expect(afterStart.live).toBe('idle')
+    expect(afterStart.model).toBeUndefined()
+    rmSync(file, { force: true })
+
+    const driver = `
+      const hook = process.argv[1], file = process.argv[2], base = JSON.parse(process.argv[3]);
+      const run = (ev, extra = {}) => Bun.spawn(['bun', hook, ev], { stdin: Buffer.from(JSON.stringify({ ...base, ...extra })), env: { ...process.env, HYDRA_CODEX_STATE: file }, stdout: 'pipe' }).exited;
+      await run('SessionStart');
+      await run('UserPromptSubmit');
+      await run('Stop', { last_assistant_message: 'IGNORED-BY-HOOK' });
+      await run('PostToolUse');
+      await run('UnknownEvent');
+    `
+    expect(Bun.spawnSync(['bun', '-e', driver, HOOK, file, JSON.stringify(base)]).exitCode).toBe(0)
+    const saved = JSON.parse(readFileSync(file, 'utf8'))
+    expect(saved.threadId).toBe('th-1')
+    expect(saved.transcriptPath).toBe(base.transcript_path)
+    expect(saved.live).toBe('idle')
+    expect(saved.model).toBe('gpt-5.6-luna')
+    // Rollout owns answers and timestamps; hook stores neither.
+    expect(saved.lastAssistantMessage).toBeUndefined()
+    expect(saved.endedAt).toBeUndefined()
+
+    // A separate process (different ppid, simulating child `codex exec`) cannot overwrite owner state.
+    expect(runHook(file, 'UserPromptSubmit', JSON.stringify({ session_id: 'child-thread', transcript_path: '/tmp/child.jsonl' }))).toBe('{}')
+    expect(JSON.parse(readFileSync(file, 'utf8')).threadId).toBe('th-1')
+
+    // PostToolUse never touches the file mtime.
+    const beforePost = statSync(file).mtimeMs
+    expect(runHook(file, 'PostToolUse', JSON.stringify(base))).toBe('{}')
+    expect(statSync(file).mtimeMs).toBe(beforePost)
+  })
+})
+
+describe('codex-session.ts', () => {
+  const writeState = (sid: string, state: Record<string, unknown>, mtimeMs: number) => {
+    stateIds.push(sid)
+    mkdirSync(codexStateDir(), { recursive: true })
+    const file = codexStateFile(sid)
+    writeFileSync(file, JSON.stringify(state))
+    utimesSync(file, mtimeMs / 1000, mtimeMs / 1000)
+  }
+
+  test('codexState returns null before first event and flips working -> idle only on newer rollout close', () => {
+    expect(codexState('never-seen-codex')).toBeNull()
+    const dir = tempDir()
+    const rollout = join(dir, 'r1.jsonl')
+    const t0 = Date.parse('2027-01-01T12:00:00.000Z')
+    const tAbort = Date.parse('2027-01-01T12:00:05.000Z')
+    writeFileSync(rollout, [
+      JSON.stringify({ timestamp: new Date(t0).toISOString(), type: 'event_msg', payload: { type: 'task_started' } }),
+      JSON.stringify({ timestamp: new Date(tAbort).toISOString(), type: 'event_msg', payload: { type: 'turn_aborted', reason: 'interrupted' } }),
+    ].join('\n') + '\n')
+
+    writeState('esc-newer', { threadId: 'th-1', transcriptPath: rollout, live: 'working', model: 'gpt-5.6-luna' }, t0 + 1000)
+    expect(codexState('esc-newer')).toMatchObject({ live: 'idle', endedAt: tAbort })
+    expect(codexModel('esc-newer')).toBe('gpt-5.6-luna')
+
+    // Hook updated after the old abort: still working.
+    writeState('esc-older', { threadId: 'th-1', transcriptPath: rollout, live: 'working' }, tAbort + 5000)
+    expect(codexState('esc-older')?.live).toBe('working')
+  })
+
+  test('codexTurn requires idle state and a closed rollout boundary at or after sinceMs', () => {
+    const dir = tempDir()
+    const rollout = join(dir, 'r2.jsonl')
+    const tAsk = Date.parse('2027-01-01T12:00:00.000Z')
+    const tDone = Date.parse('2027-01-01T12:00:03.000Z')
+    writeFileSync(rollout, JSON.stringify({
+      timestamp: new Date(tDone).toISOString(),
+      type: 'event_msg',
+      payload: { type: 'task_complete', last_agent_message: 'from-rollout' },
+    }) + '\n')
+
+    // When idle and rollout has a closed boundary, endedAt comes from the rollout timestamp, not the file mtime.
+    writeState('turn-ok', { threadId: 'th-2', transcriptPath: rollout, live: 'idle' }, tDone + 5000)
+    expect(codexState('turn-ok')?.endedAt).toBe(tDone)
+    expect(codexTurn('turn-ok', tAsk)).toEqual({ complete: true, text: 'from-rollout' })
+    expect(codexTurn('turn-ok', tDone + 1000)).toEqual({ complete: false, text: null })
+
+    // Still working (even with an older closed rollout boundary): not complete.
+    writeState('turn-working', { threadId: 'th-2', transcriptPath: rollout, live: 'working' }, tDone + 2000)
+    expect(codexTurn('turn-working', tAsk)).toEqual({ complete: false, text: null })
+  })
+})
+
+describe('codexContextUsageAtPath', () => {
+  test('parses latest valid token_count, rejects negative/zero values, caches unchanged files, and refreshes on change', () => {
+    const dir = tempDir()
+    const rollout = join(dir, 'tok.jsonl')
+    const ev = (used: number, win: number) => JSON.stringify({
+      type: 'event_msg',
+      payload: { type: 'token_count', info: { last_token_usage: { total_tokens: used }, model_context_window: win } },
+    })
+    writeFileSync(rollout, [ev(50000, 200000), ev(-50, 200000), ev(100, 0)].join('\n') + '\n')
+    const settled = Math.ceil(statSync(rollout).ctimeMs) + 2_000
+    setSystemTime(settled)
+    const first = codexContextUsageAtPath(rollout)
+    expect(first).toEqual({ usedTokens: 50000, contextWindow: 200000, percent: 25 })
+    expect(codexContextUsageAtPath(rollout)).toBe(first)
+
+    writeFileSync(rollout, [ev(50000, 200000), ev(250000, 200000)].join('\n') + '\n')
+    expect(codexContextUsageAtPath(rollout)).toEqual({ usedTokens: 250000, contextWindow: 200000, percent: 100 })
+  })
+})

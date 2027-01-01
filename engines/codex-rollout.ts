@@ -3,6 +3,8 @@
 
 import { closeSync, fstatSync, openSync, readdirSync, readSync } from 'fs'
 import { join } from 'path'
+import { unchangedRead } from '../infra/unchanged-read.js'
+import { metered } from '../shared/loop-watch.js'
 
 const TAIL_CHUNK_BYTES = 64 * 1024
 
@@ -42,35 +44,85 @@ export type TurnBoundary = 'open' | 'closed'
 // null for an open boundary, an abort, or a line without them.
 // ponytail: one 64KB tail; a turn whose latest boundary is further back reads null (5 of 190 real files), which
 // is the safe direction. A growing backwards walk would fix that if it ever matters.
-export type CodexLastTurn = { boundary: TurnBoundary; answer: string | null; at: number | null }
+export type CodexLastTurn = { boundary: TurnBoundary; answer: string | null; at: number | null; turnId?: string }
 
 export function codexLastTurn(homeDir: string, threadId: string): CodexLastTurn | null {
   const path = findRollout(homeDir, threadId)
-  if (!path) return null
+  return path ? codexLastTurnAtPath(path) : null
+}
+
+function readRolloutTailLines(path: string): string[] | null {
   let fd: number | undefined
   try {
     fd = openSync(path, 'r')
     const size = fstatSync(fd).size
     const buf = Buffer.alloc(Math.min(size, TAIL_CHUNK_BYTES))
     readSync(fd, buf, 0, buf.length, size - buf.length)
-    const lines = buf.toString('utf8').split('\n')
+    return buf.toString('utf8').split('\n')
+  } catch { return null } finally { if (fd !== undefined) try { closeSync(fd) } catch {} }
+}
+
+/** Latest turn boundary at an explicit rollout path (used by both codex-session and findRollout callers). */
+export function codexLastTurnAtPath(path: string): CodexLastTurn | null {
+  return metered('codex rollout tail', () => {
+    const lines = readRolloutTailLines(path)
+    if (!lines) return null
     for (let i = lines.length - 1; i >= 0; i--) {
       if (!lines[i].includes('"event_msg"')) continue
       let raw: unknown
       try { raw = JSON.parse(lines[i]) } catch { continue }
       if (!raw || typeof raw !== 'object') continue
-      const m = raw as { type?: unknown; timestamp?: unknown; payload?: { type?: unknown; last_agent_message?: unknown } }
+      const m = raw as { type?: unknown; timestamp?: unknown; payload?: { type?: unknown; turn_id?: unknown; last_agent_message?: unknown } }
       const type = m.type === 'event_msg' ? m.payload?.type : undefined
       if (type !== 'task_started' && type !== 'task_complete' && type !== 'turn_aborted') continue
       const at = typeof m.timestamp === 'string' ? Date.parse(m.timestamp) : NaN
       const text = type === 'task_complete' ? m.payload?.last_agent_message : undefined
+      const turnId = typeof m.payload?.turn_id === 'string' && m.payload.turn_id ? m.payload.turn_id : undefined
       return {
         boundary: type === 'task_started' ? 'open' : 'closed',
         answer: typeof text === 'string' && text.trim() ? text : null,
         at: Number.isFinite(at) ? at : null,
+        ...(turnId && { turnId }),
       }
     }
     return null
-  } catch { return null } finally { if (fd !== undefined) try { closeSync(fd) } catch {} }
+  })
+}
+
+export type CodexContextUsage = { usedTokens: number; contextWindow: number; percent: number }
+
+const readContextUsageCached = unchangedRead((path: string): CodexContextUsage | null =>
+  metered('codex context usage', () => {
+    const lines = readRolloutTailLines(path)
+    if (!lines) return null
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i].includes('"token_count"')) continue
+      let raw: unknown
+      try { raw = JSON.parse(lines[i]) } catch { continue }
+      if (!raw || typeof raw !== 'object') continue
+      const m = raw as {
+        type?: unknown
+        payload?: { type?: unknown; info?: { model_context_window?: unknown; last_token_usage?: { total_tokens?: unknown } } }
+      }
+      if (m.type !== 'event_msg' || m.payload?.type !== 'token_count') continue
+      const contextWindow = m.payload.info?.model_context_window
+      const usedTokens = m.payload.info?.last_token_usage?.total_tokens
+      if (typeof contextWindow !== 'number' || !Number.isFinite(contextWindow) || contextWindow <= 0) continue
+      if (typeof usedTokens !== 'number' || !Number.isFinite(usedTokens) || usedTokens < 0) continue
+      return { usedTokens, contextWindow, percent: Math.min(100, Math.max(0, Math.round(usedTokens * 100 / contextWindow))) }
+    }
+    return null
+  }),
+)
+
+/** Latest context usage from a rollout path, re-read only when the file changes. */
+export function codexContextUsageAtPath(path: string): CodexContextUsage | null {
+  return readContextUsageCached(path)
+}
+
+/** Latest context usage for a Codex thread inside `homeDir`. */
+export function codexContextUsage(homeDir: string, threadId: string): CodexContextUsage | null {
+  const path = findRollout(homeDir, threadId)
+  return path ? codexContextUsageAtPath(path) : null
 }
 

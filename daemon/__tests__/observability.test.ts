@@ -4,7 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { trimSpawnLog, trimDaemonLog, buildCrashNotice, buildAutopsy, vitalsHeader } from '../../sessions/observability.js'
 import { readConversationForensics, type ConversationForensics } from '../../engines/conversation-forensics.js'
-import { claudeTurnOutcome } from '../../engines/claude-transcript.js'
+import { claudeTurnOutcome, defaultClaudeTurnSources } from '../../engines/claude-transcript.js'
 import { codexTurnOutcome, defaultTurnSources, type TurnSources } from '../../engines/codex-observation.js'
 import { engines } from '../../sessions/engine-instances.js'
 import type { SessionInfo } from '../../sessions/registry.js'
@@ -601,8 +601,10 @@ describe('turnOutcome composition', () => {
   // gives exactly what the exported function returns over the swapped sources.
   test('delegation: adapters answer as their exported function over swapped defaultTurnSources', () => {
     const saved = { ...defaultTurnSources }
+    const savedClaude = { ...defaultClaudeTurnSources }
     const swapped = src({ flag: true })
     Object.assign(defaultTurnSources, swapped)
+    Object.assign(defaultClaudeTurnSources, swapped)
     try {
       const infos = [codex, { ...codex, claudeSessionId: 'claude-abc' }, claude, { ...claude, claudeSessionId: undefined }]
       for (const [provider, fn] of [['claude', claudeTurnOutcome], ['codex', codexTurnOutcome]] as const) {
@@ -614,32 +616,35 @@ describe('turnOutcome composition', () => {
       // the swap is visible (not both reading the live, empty sources)
       expect(engines.codex.turn(codex, T).answer()).toBe('codex answer')
       expect(engines.claude.turn(claude, T).answer()).toBe('transcript answer')
-    } finally { Object.assign(defaultTurnSources, saved) }
+    } finally { Object.assign(defaultTurnSources, saved); Object.assign(defaultClaudeTurnSources, savedClaude) }
   })
 
   // answer() stays lazy: turn() reads no transcript or Codex message until asked.
   // The poller builds turn() every 20s per pending session just for activityAt: no status/transcript reads then.
   test('claude adapter: turn().activityAt reads no status file; confirmedComplete does', () => {
-    const saved = { ...defaultTurnSources }
+    const saved = { ...defaultClaudeTurnSources }
     let statusReads = 0
-    Object.assign(defaultTurnSources, { ...src(), readClaudeStatus: () => { statusReads++; return null } })
+    Object.assign(defaultClaudeTurnSources, { ...src(), readClaudeStatus: () => { statusReads++; return null } })
     try {
       const t = engines.claude.turn({ ...claude, tmuxName: 'cedar' } as SessionInfo, T)
       void t.activityAt
       expect(statusReads).toBe(0)
       void t.confirmedComplete
       expect(statusReads).toBe(1)
-    } finally { Object.assign(defaultTurnSources, saved) }
+    } finally { Object.assign(defaultClaudeTurnSources, saved) }
   })
 
   test('adapters: turn() reads nothing until answer() is called', () => {
     const saved = { ...defaultTurnSources }
+    const savedClaude = { ...defaultClaudeTurnSources }
     let reads = 0
-    Object.assign(defaultTurnSources, {
+    const swapped = {
       ...src({ flag: true }),
       readConversationForensics: () => { reads++; return null },
       getLastCodexMessage: () => { reads++; return null },
-    })
+    }
+    Object.assign(defaultTurnSources, swapped)
+    Object.assign(defaultClaudeTurnSources, swapped)
     try {
       for (const [provider, info] of [['claude', claude], ['codex', claude], ['codex', codex]] as const) {
         reads = 0
@@ -648,7 +653,7 @@ describe('turnOutcome composition', () => {
         t.answer()
         expect(reads).toBe(1)
       }
-    } finally { Object.assign(defaultTurnSources, saved) }
+    } finally { Object.assign(defaultTurnSources, saved); Object.assign(defaultClaudeTurnSources, savedClaude) }
   })
 })
 
