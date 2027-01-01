@@ -12,6 +12,7 @@ Minimal is the default. Picking Engraved or Sculptural in the web app's settings
 | Installed web app (Dock, Home Screen) | `icon-192.png`, `icon-512.png`, `maskable-192.png`, `maskable-512.png` and `apple-touch-icon.png` in `icons/minimal/web/` |
 | Web app's sidebar | `icons/minimal/web/icon-192.png` |
 | The choices in the web app's settings | `icon-192.png` in each `icons/<variant>/web/` |
+| The Mac app `hydra web app` makes | `icons/minimal/macos/Hydra.icns` (an uploaded image is converted to this format) |
 | The repo's README | `logos/minimal/lockups/hydra-horizontal-on-dark.svg` and `-on-light.svg` |
 | A picture for a new bot ([Discord](../docs/discord.md), [Slack](../docs/slack.md)) | `social/minimal/avatar-512.png` |
 
