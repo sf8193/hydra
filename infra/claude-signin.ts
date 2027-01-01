@@ -1,13 +1,15 @@
-// Carrying out a Claude launch's sign-in (the choice is shared/claude-signin.ts decideSignIn). With no fallback token
-// set, nothing here runs and a launch is what it always was. With one set, each launch reads the login's status, with no
-// token in the probe's environment, and either unsets CLAUDE_CODE_OAUTH_TOKEN (the login; a token a tmux server was
-// started with must not outrank it) or hands it the fallback, by a 0600 file, never on a command line. Main's launch
-// (cli/main-signin.ts), every unconfined Claude session's (engines/claude-engine.ts) and an ask_predecessor fork's take the same choice.
+// Carrying out a Claude launch's sign-in, on the machine that runs the session: its API key, else the login or the fallback token
+// (shared/claude-signin.ts decideSignIn). With neither a key nor a fallback set, a launch is left as it is. A key is handed to the
+// pane by a 0600 file, because a running tmux server keeps the environment it started with. With a fallback set, each launch reads
+// the login's status, with no token in the probe's environment, and either unsets CLAUDE_CODE_OAUTH_TOKEN (the login; a token a tmux
+// server was started with must not outrank it) or hands it the fallback, by file too. Main's launch (cli/main-signin.ts), every Claude
+// session's (engines/claude-engine.ts, and host/local-launch.ts on a remote machine) and an ask_predecessor fork's take the same choice.
+// Must NOT import infra/config.ts: `hydra host connect` runs without chat tokens.
 
 import { execFile, execFileSync } from 'child_process'
 import { promisify } from 'util'
 import { CLAUDE_OAUTH_TOKEN_VAR } from '../shared/constants.js'
-import { decideSignIn, FALLBACK_TOKEN_VAR, parseLoginStatus, type ClaudeLoginStatus, type ClaudeSignIn } from '../shared/claude-signin.js'
+import { API_KEY_VAR, decideSignIn, FALLBACK_TOKEN_VAR, parseLoginStatus, type ClaudeLoginStatus, type ClaudeSignIn } from '../shared/claude-signin.js'
 import { capturedSpawnVars, scrubbedSpawnEnv } from '../shared/spawn-env.js'
 import { nowMs } from '../shared/clock.js'
 
@@ -23,6 +25,13 @@ export const STATUS_TTL_MS = 60_000
 export function fallbackToken(): string | undefined {
   return capturedSpawnVars()[FALLBACK_TOKEN_VAR]?.trim() || undefined
 }
+
+/** This machine's Anthropic API key. Not scrubbed from spawns, so it is read from the environment itself. */
+export const apiKeyFromEnv = (env: NodeJS.ProcessEnv = process.env): string | undefined => env[API_KEY_VAR]?.trim() || undefined
+
+export const hasOwnClaudeFallback = (): boolean => Boolean(fallbackToken())
+/** Whether this machine signs a launch in without the login: an API key or a fallback token of its own. */
+export const hasOwnClaudeAuth = (env?: NodeJS.ProcessEnv): boolean => Boolean(apiKeyFromEnv(env)) || hasOwnClaudeFallback()
 
 /** The probe's environment: this process's, scrubbed, for `configDir`, and with no token Claude would sign in with instead of the login. */
 export function statusEnv(configDir: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -75,42 +84,75 @@ export async function noteLoginLapsed(configDir: string, now: number = nowMs()):
   lapsedLogin = (await readStatus(configDir, now))?.loginExpiresAt ?? null
 }
 
-/** This launch's sign-in, or null when no fallback token is available (the launch is unchanged). */
-export async function claudeSignIn(configDir: string, now: number = nowMs(), externalFallback?: string): Promise<ClaudeSignIn | null> {
-  if (!fallbackToken() && !externalFallback?.trim()) return null
+/** A launch's sign-in with the secret it hands over. */
+export type LaunchSignIn =
+  | (Extract<ClaudeSignIn, { via: 'api-key' }> & { key: string })
+  | Extract<ClaudeSignIn, { via: 'login' }>
+  | (Extract<ClaudeSignIn, { via: 'fallback' }> & { token: string })
+
+async function decideFromStatus(configDir: string, now: number): Promise<ReturnType<typeof decideSignIn>> {
   const fresh = cached && cached.configDir === configDir && now - cached.at < STATUS_TTL_MS
   return decideSignIn(fresh ? cached!.status : await readStatus(configDir, now), now, lapsedLogin)
 }
 
+/** What a launch here would sign in with, were a fallback token at hand: the API key, else what the login's status (read at most once a minute) decides. */
+export async function probeClaudeSignIn(configDir: string, now: number = nowMs()): Promise<ClaudeSignIn> {
+  if (apiKeyFromEnv()) return { via: 'api-key' }
+  return decideFromStatus(configDir, now)
+}
+
+const withToken = (signIn: ReturnType<typeof decideSignIn>, token: string): LaunchSignIn => signIn.via === 'login' ? signIn : { ...signIn, token }
+
+export type SignInOpts = {
+  /** The daemon's fallback token, sent to a remote machine. */
+  externalFallback?: string
+  /** False for a confined launch: it may hold the API key, never the fallback token. */
+  allowFallback?: boolean
+  /** The daemon asked, heard that this machine's login holds, and kept its token: the login is the choice, not read again. */
+  loginHolds?: boolean
+}
+
+/** This launch's sign-in, or null when there is neither an API key nor a fallback token it may take (the launch is unchanged). */
+export async function claudeSignIn(configDir: string, now: number = nowMs(), opts: SignInOpts = {}): Promise<LaunchSignIn | null> {
+  const key = apiKeyFromEnv()
+  if (key) return { via: 'api-key', key }
+  const token = opts.allowFallback === false ? undefined : fallbackToken() ?? (opts.externalFallback?.trim() || undefined)
+  if (!token) return opts.loginHolds ? { via: 'login', until: null } : null
+  return withToken(await decideFromStatus(configDir, now), token)
+}
+
 /** The same, read now, for a one-shot process (the CLI starting main, preflight). */
-export function claudeSignInSync(configDir: string, now: number = nowMs()): ClaudeSignIn | null {
-  if (!fallbackToken()) return null
-  return decideSignIn(loginStatusIO.readSync(configDir), now)
+export function claudeSignInSync(configDir: string, now: number = nowMs()): LaunchSignIn | null {
+  const key = apiKeyFromEnv()
+  if (key) return { via: 'api-key', key }
+  const token = fallbackToken()
+  return token ? withToken(decideSignIn(loginStatusIO.readSync(configDir), now), token) : null
 }
 
-/**
- * A launch line's sign-in steps: on the login, the unset of a token the pane may have inherited; on the fallback, the step that
- * exports the token from the file `stage` writes. `stage` gets the value and returns that step; only the fallback calls it.
- */
-export function signInSteps(signIn: ClaudeSignIn, stage: (token: string) => string, externalFallback?: string): string[] {
-  if (signIn.via === 'login') return [`unset ${CLAUDE_OAUTH_TOKEN_VAR}`]
-  // The fallback is chosen only when a local or external token is set (claudeSignIn).
-  return [stage(fallbackToken() ?? externalFallback!.trim())]
+/** Writes a secret to a file and returns the step that exports it. */
+export type SignInStage = { oauth: (token: string) => string; apiKey: (key: string) => string }
+
+/** A launch line's sign-in steps. The API key and the login unset a token the pane may have inherited; the key and the fallback are exported from the file `stage` writes. */
+export function signInSteps(signIn: LaunchSignIn, stage: SignInStage): string[] {
+  if (signIn.via === 'fallback') return [stage.oauth(signIn.token)]
+  const unset = `unset ${CLAUDE_OAUTH_TOKEN_VAR}`
+  return signIn.via === 'api-key' ? [unset, stage.apiKey(signIn.key)] : [unset]
 }
 
-/** The same choice for a process hydra starts directly, not in a pane (an ask_predecessor fork): its environment. */
-export function signInEnv(signIn: ClaudeSignIn | null, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+/** The same choice for a process hydra starts directly, not in a pane (an ask_predecessor fork): its environment, which holds the API key already. */
+export function signInEnv(signIn: LaunchSignIn | null, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   if (!signIn) return env
   const out = { ...env }
-  if (signIn.via === 'login') delete out[CLAUDE_OAUTH_TOKEN_VAR]
-  else out[CLAUDE_OAUTH_TOKEN_VAR] = fallbackToken()!
+  if (signIn.via === 'fallback') out[CLAUDE_OAUTH_TOKEN_VAR] = signIn.token
+  else delete out[CLAUDE_OAUTH_TOKEN_VAR]
   return out
 }
 
 /** One line for a log or a notice: which sign-in, and until when or why. Never the token. */
 export function describeSignIn(signIn: ClaudeSignIn): string {
+  if (signIn.via === 'api-key') return API_KEY_VAR
   if (signIn.via === 'fallback') return `the fallback token (${signIn.why})`
-  return signIn.until ? `the claude.ai login (until ${signIn.until})` : 'the claude.ai login (its status could not be read)'
+  return signIn.until ? `the claude.ai login (until ${signIn.until})` : 'the claude.ai login (until when is not known)'
 }
 
 export function _resetSignInForTesting(): void { cached = null; lapsedLogin = undefined }

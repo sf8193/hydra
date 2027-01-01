@@ -13,6 +13,23 @@ With a fallback token set, hydra does not wait for a sign-in. The login stays fi
 - **When a session on the fallback stops on its sign-in**, the fallback failed (the token was revoked or has ended), not the login. Hydra records each session's sign-in at its launch, so it alerts for that session, saying the fallback did not sign in, and neither moves it nor treats the login as lapsed. When every session in the alert stopped on the fallback, the alert's first line says the fallback token did not sign in, not that the login expired. Once the login is back, hydra relaunches that session onto it as above.
 - **When the move fails** (the relaunch fails, or a session moved back onto the login stops again within 30 minutes of its move), hydra alerts as it does without a fallback, and says why.
 
+## An API key comes first
+
+If `ANTHROPIC_API_KEY` is set where hydra runs (the state `.env` or the daemon's environment), every Claude launch signs in with it, and neither the login nor the fallback is used. That is the order Claude Code itself follows. Restricted and write-confined specialists get it too: it is on the allowlist, where the fallback token is not. Hydra hands the key to each session by a 0600 file, so a tmux server that was already running does not matter. A session on the key that stops on its sign-in alerts, saying the API key did not sign in; it is not moved to the fallback.
+
+## Remote machines
+
+A [remote host](../README.md#remote-hosts) has a Claude login of its own. A session there signs in with the first of these that it can:
+
+1. that machine's `ANTHROPIC_API_KEY`;
+2. that machine's claude.ai login, while it holds;
+3. that machine's `HYDRA_FALLBACK_OAUTH_TOKEN`;
+4. the daemon's `HYDRA_FALLBACK_OAUTH_TOKEN`. The daemon asks the machine first, and sends the token only when it has neither a key nor a token of its own and its login does not hold.
+
+Set the first and third in that machine's shell or in its state `.env` (`~/.hydra/host/<name>/.env`), and restart `hydra host connect`. A variable set in the shell wins over the file.
+
+A lapse on one machine is that machine's alone. The alerts and notes name it (`Claude login on mini2 expired`), only its sessions move to the fallback, and they move back when its own login is renewed.
+
 ## What a session on the fallback goes without
 
 - **claude.ai connectors** (Gmail, Drive, Slack and the like set up on claude.ai). MCP servers set up locally (`.mcp.json`, `claude mcp add`, hydra.toml) still work.

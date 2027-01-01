@@ -5,8 +5,11 @@
 import { readFileSync, rmSync } from 'fs'
 import { join } from 'path'
 import { atomicWriteFileSync } from './atomic-write.js'
+import type { LaunchSignInVia } from '../shared/host-protocol.js'
 
-export type MainRecord = { model: string }
+/** `signInVia`: absent when its launch chose none. */
+export type MainRecord = { model: string; signInVia?: LaunchSignInVia }
+const isVia = (v: unknown): v is LaunchSignInVia => v === 'api-key' || v === 'login' || v === 'fallback'
 
 const path = (stateDir: string) => join(stateDir, 'main.json')
 
@@ -21,6 +24,6 @@ export function clearMainRecord(stateDir: string): void {
 export function readMainRecord(stateDir: string): MainRecord | null {
   try {
     const d = JSON.parse(readFileSync(path(stateDir), 'utf8'))
-    return typeof d?.model === 'string' && d.model ? { model: d.model } : null
+    return typeof d?.model === 'string' && d.model ? { model: d.model, ...(isVia(d.signInVia) && { signInVia: d.signInVia }) } : null
   } catch { return null }
 }

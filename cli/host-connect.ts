@@ -6,6 +6,8 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, unlinkSync, watch, type FS
 import { createServer, type Server, type Socket } from 'net'
 import { homedir, hostname } from 'os'
 import { join } from 'path'
+import { hasOwnClaudeAuth, hasOwnClaudeFallback } from '../infra/claude-signin.js'
+import { sourceEnvFiles } from '../infra/env-files.js'
 import { LocalHost } from '../infra/host/local-host.js'
 import { readWindowActivities } from '../infra/host/remote-claude-status.js'
 import { TranscriptMirror } from '../infra/host/transcript-mirror.js'
@@ -345,10 +347,12 @@ function validateConnectOpts(opts: HostConnectOptions, token: string | undefined
 
 /**
  * Starts the outbound WSS worker loop against `opts.url`.
- * Throws synchronously, with `opts.env` untouched, if an option is refused or `opts.tokenEnv` is missing/empty in `opts.env` (fails closed).
- * Takes every token variable out of `opts.env` BEFORE creating `LocalHost` or listeners (`takeToken`).
+ * With no `opts.env` (the CLI), fills variables `process.env` leaves unset or blank from `<stateDir>/.env` first, so this machine's tokens and API key can live there.
+ * Throws synchronously, with no token taken out of the environment, if an option is refused or `opts.tokenEnv` is missing/empty (fails closed).
+ * Takes every token variable out of the environment BEFORE creating `LocalHost` or listeners (`takeToken`).
  */
 export function connectHost(opts: HostConnectOptions): HostConnectHandle {
+  if (!opts.env) sourceEnvFiles([join(opts.stateDir, '.env')])
   const env = opts.env ?? process.env
   validateConnectOpts(opts, env[opts.tokenEnv])
   const token = takeToken(opts.tokenEnv, env)
@@ -379,6 +383,8 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
     ...(opts.spawnCwd && { spawnCwd: opts.spawnCwd }),
     claudeConfigDir: configDir,
     platform: process.platform,
+    hasOwnAuth: hasOwnClaudeAuth(env),
+    hasOwnFallback: hasOwnClaudeFallback(),
   }
   const mirrorRef: { current: TranscriptMirror | undefined } = { current: undefined }
   const statusEpoch: StatusEpoch = { n: 0 }

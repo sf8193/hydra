@@ -10,7 +10,7 @@ import { nowMs } from '../../shared/clock.js'
 import { MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
 import { MAX_CITED_BYTES } from '../../shared/host-protocol.js'
 import type {
-  ClaudeLaunchAnswer, ClaudeLaunchSpec, Host, HostName, HostTask, HostTaskAnswer, HostView, InteractAction, PaneTarget, PullAnswer, PullRequest,
+  AuthCapabilities, ClaudeLaunchAnswer, ClaudeLaunchSpec, Host, HostName, HostTask, HostTaskAnswer, HostView, InteractAction, PaneTarget, PullAnswer, PullRequest,
   PutAnswer, PutRequest, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp,
 } from '../../shared/host-protocol.js'
 import {
@@ -140,6 +140,7 @@ export class WsHost implements Host {
   get bridgeEndpoint(): string | undefined { const dir = this.stateDir(); return dir ? join(dir, `bridge-${this.daemonId}.sock`) : undefined }
 
   sshTarget(): string | undefined { return this.config.ssh }
+  authCapabilities(): AuthCapabilities { return { hasOwnAuth: this.identity?.hasOwnAuth ?? false, hasOwnFallback: this.identity?.hasOwnFallback ?? false } }
 
   view(): HostView {
     return { liveness: tmuxName => this.liveness(tmuxName) }

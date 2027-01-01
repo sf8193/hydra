@@ -8,7 +8,7 @@ import { join } from 'path'
 import type { SessionInfo, SessionMetadata } from '../sessions/registry.js'
 import { CLAUDE_LOGIN, detectBlockingState as detectBlockingStateFn } from './claude-blocking.js'
 import type { BlockingState, LoginFallback, SessionChat, LogRecord, RunningModelRecord } from './engine-adapter.js'
-import { notKnownDead, type ClaudeLaunchMode, type HostName, type SessionLiveness } from '../shared/host-protocol.js'
+import { notKnownDead, type ClaudeLaunchMode, type ClaudeLaunchSpec, type Host, type HostName, type SessionLiveness } from '../shared/host-protocol.js'
 import type { RemoteClaudeStatus } from '../shared/vitals-types.js'
 import { buildInnerLaunchCommand, buildUnconfinedClaudeArgs, buildUnconfinedClaudeEnv, spawnLogPaths } from '../infra/claude-launch-cmd.js'
 import { hosts } from '../infra/host/pool.js'
@@ -38,7 +38,7 @@ import { BRIDGE_CHANNEL_FLAG, BRIDGE_MCP_SERVER_KEY, BRIDGE_PLUGIN_ID, BRIDGE_TO
 import { type LaunchPolicy, PolicyRefusal, remedy, type RestrictedPolicy } from '../shared/launch-policy.js'
 import { RESTRICTED_MODS, serverToolRule } from './claude-names.js'
 import { verifyConfinement as verifyConfinementLoaded, verifyLaunch as verifyLoaded, type Verdict } from './claude-verify.js'
-import { removeTokenFiles, removeSpawnPrompt, shq, writeClaudeOAuthToken, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
+import { removeTokenFiles, removeSpawnPrompt, shq, signInStage, writeSessionToken, writeSpawnPrompt } from '../infra/launch-files.js'
 import { makeServerTmpDirs, removeRestrictedFiles, serverTmpDir, serverTmpRoot, writeRestrictedFiles } from '../infra/restricted-files.js'
 import { sandboxedServer, sandboxIssues } from '../config/server-sandbox.js'
 import { currentHydraConfig, decisionsEnabled, hydraLoadEnv } from '../infra/hydra-config.js'
@@ -267,6 +267,22 @@ const CLAUDE_FALLBACK: LoginFallback = {
   loginBack: async () => (await claudeSignIn(CLAUDE_CONFIG))?.via === 'login',
 }
 
+/** The same move on a remote machine, whose login is its own: it records the lapse and says when its login is back. */
+const remoteFallback = (host: Host): LoginFallback => ({
+  goesWithout: CLAUDE_FALLBACK.goesWithout,
+  loginLapsed: async () => { await host.runTask({ kind: 'claude_auth', action: 'mark_lapsed' }) },
+  loginBack: async () => (await host.runTask({ kind: 'claude_auth', action: 'status' })).status === 'login',
+})
+
+/** What a remote launch is told of the daemon's fallback token: the token itself only when the launch may take it and that machine can neither use its login nor a sign-in of its own. */
+async function fallbackToSend(host: Host, policy: LaunchPolicy | undefined): Promise<Pick<ClaudeLaunchSpec, 'fallbackOAuthToken' | 'loginHolds'>> {
+  const token = takesFallback(policy) ? fallbackToken() : undefined
+  if (!token || host.authCapabilities().hasOwnAuth) return {}
+  const auth = await host.runTask({ kind: 'claude_auth', action: 'status' })
+  if (auth.status === 'login') return { loginHolds: true }
+  return auth.status === 'needs-fallback' && !auth.hasOwnFallback ? { fallbackOAuthToken: token } : {}
+}
+
 // The pane is read for the transcript cross-check at most this often per session; only a `ctx:` footer is compared.
 // A failed turn stops the session only while the login is still lapsed: once any session has answered since the
 // failure, the login is back (renewed anywhere, by anyone) and the failure is history. A failure known to be history
@@ -300,7 +316,11 @@ export class ClaudeEngine implements EngineAdapter {
   readonly channel = 'bridge' as const
   readonly login = CLAUDE_LOGIN
   readonly toolsFixedAtLaunch = true as const
-  loginFallback(info: SessionInfo): LoginFallback | null { return isLocalHost(info) && fallbackToken() && takesFallback(info.policy) ? CLAUDE_FALLBACK : null }
+  loginFallback(info: SessionInfo): LoginFallback | null {
+    const host = hosts.of(info)
+    if (!takesFallback(info.policy) || !(fallbackToken() || host.authCapabilities().hasOwnFallback)) return null
+    return host === hosts.local ? CLAUDE_FALLBACK : remoteFallback(host)
+  }
   constructor(private readonly transport: BridgeTransport) {}
 
   // Resume relaunches with --resume and is confirmed when the bridge registers.
@@ -428,7 +448,7 @@ export class ClaudeEngine implements EngineAdapter {
         : isResume
           ? { kind: 'resume', resumeClaudeSessionId: resumeId! }
           : { kind: 'fresh', assignedClaudeSessionId, prompt }
-      const fallback = takesFallback(input.policy) ? fallbackToken() : undefined
+      const fallback = await fallbackToSend(hosts.of(input), input.policy)
       const res = await hosts.of(input).launch({
         tmuxName, sessionId, model, platform: PLATFORM, mode,
         ...(input.threadId ? { threadId: input.threadId } : {}),
@@ -436,7 +456,7 @@ export class ClaudeEngine implements EngineAdapter {
         ...(effectiveCwd && !input.hostDefaultCwd ? { cwd: effectiveCwd } : {}),
         ...(worktreePath ? { worktreePath } : {}),
         ...(input.sessionToken ? { sessionToken: input.sessionToken } : {}),
-        ...(fallback ? { fallbackOAuthToken: fallback } : {}),
+        ...fallback,
         ...(decisionsEnabled() ? { decisionsEnabled: true } : {}),
         ...(input.continuation ? { continued: true } : {}),
         ...(input.ownTimers ? { ownTimers: true } : {}),
@@ -461,10 +481,10 @@ export class ClaudeEngine implements EngineAdapter {
     const promptFile = isResume ? null : writeSpawnPrompt(tmuxName, sessionId, prompt)
     // Its token, by file too: what the daemon checks when the session's shell runs the hydra CLI (cli-caller.ts).
     const tokenFile = input.sessionToken ? writeSessionToken(tmuxName, sessionId, input.sessionToken) : null
-    // Its sign-in, when a fallback token is set and the launch is not confined: the claude.ai login while it holds, else the fallback,
-    // by file (infra/claude-signin.ts). Otherwise no step.
-    const signIn = takesFallback(input.policy) ? await claudeSignIn(CLAUDE_CONFIG) : null
-    const signInSteps = signIn ? signInStepsFor(signIn, token => writeClaudeOAuthToken(tmuxName, sessionId, token).load) : []
+    // Its sign-in: the API key when there is one; else, when a fallback token is set and the launch is not confined, the claude.ai login
+    // while it holds, else the fallback. Secrets go by file (infra/claude-signin.ts). Otherwise no step.
+    const signIn = await claudeSignIn(CLAUDE_CONFIG, nowMs(), { allowFallback: takesFallback(input.policy) })
+    const signInSteps = signIn ? signInStepsFor(signIn, signInStage(tmuxName, sessionId)) : []
     if (signIn) process.stderr.write(`daemon: spawn ${tmuxName}: signs in with ${describeSignIn(signIn)}\n`)
     const channelFlag = BRIDGE_CHANNEL_FLAG
     const disallowed = denied.length ? ` --disallowedTools ${shq(denied.join(','))}` : ''
