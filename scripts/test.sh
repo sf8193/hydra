@@ -55,12 +55,24 @@ find /tmp/ -maxdepth 1 -type d -user "$uid" -name 'ht-??????' -mtime +0 2>/dev/n
   kill_run_tmux "$stale"
   rm -rf "$stale"
 done
+# Capture and validate optional shard count up front so it does not leak into bun test or spawned children.
+shard_total="${HYDRA_TEST_SHARD_TOTAL:-}"
+unset HYDRA_TEST_SHARD_TOTAL
+if [ -n "$shard_total" ]; then
+  case "$shard_total" in
+    *[!0-9]*|0*) echo "scripts/test.sh: HYDRA_TEST_SHARD_TOTAL must be a positive integer, got '$shard_total'" >&2; exit 1 ;;
+  esac
+fi
+# Never inherit a caller's page cache path (e.g. when HYDRA_TEST_STATE_DIR is set).
+unset HYDRA_TEST_PAGE_CACHE
 run_tmp=""
 if [ -z "${HYDRA_TEST_STATE_DIR:-}" ]; then
   run_tmp=$(mktemp -d /tmp/ht-XXXXXX) || exit 1
   dir="$run_tmp/t"
   mkdir -p "$dir" || { rm -rf "$run_tmp"; exit 1; }
   export TMPDIR="$run_tmp"
+  # Cache buildPage() once per ephemeral run dir (deleted on exit; lazy-populated on first web test call).
+  export HYDRA_TEST_PAGE_CACHE="$run_tmp/built-page.html"
 else
   # A private socket alone isn't enough: a personal tmux.conf can load plugins
   # and use an inherited TMUX_SOCKET to change the user's running server.
@@ -112,8 +124,13 @@ else
   TMUX_TMPDIR=$dir HYDRA_NO_LAUNCHD=1 bun test ${extra:+"$extra"} "$@"
 fi
 status=$?
-if [ "$status" -eq 0 ] && [ "$#" -eq 0 ]; then
-  bun "$root/scripts/check-test-speed.ts" --elapsed-sec "$(($(date +%s) - t0))"
-  status=$?
+if [ "$status" -eq 0 ]; then
+  if [ "$#" -eq 0 ]; then
+    bun "$root/scripts/check-test-speed.ts" --elapsed-sec "$(($(date +%s) - t0))"
+    status=$?
+  elif [ -n "$shard_total" ]; then
+    bun "$root/scripts/check-test-speed.ts" --elapsed-sec "$(($(date +%s) - t0))" --total "$shard_total"
+    status=$?
+  fi
 fi
 exit $status

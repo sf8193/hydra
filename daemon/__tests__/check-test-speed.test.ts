@@ -83,23 +83,31 @@ describe('scripts/check-test-speed.ts', () => {
     expect(res.some(v => v.includes('app/__tests__/deleted.test.ts: file no longer exists'))).toBe(true)
   })
 
-  // Regression guarded: local runs warn only (never fail on host load), while CI warns > 135s and fails > 180s.
-  test('timingViolations warns locally and enforces total cap only in CI', () => {
+  // Regression guarded: local runs warn only (never fail on host load), while CI enforces full-suite and per-shard caps.
+  test('timingViolations warns locally and enforces full-suite and shard caps only in CI', () => {
     expect(timingViolations(55, false)).toEqual({ errors: [], warnings: [] })
     expect(timingViolations(200, false)).toEqual({ errors: [], warnings: ['full test suite took 200s (target <= 60s)'] })
 
     expect(timingViolations(110, true)).toEqual({ errors: [], warnings: [] })
     expect(timingViolations(140, true)).toEqual({ errors: [], warnings: ['full test suite took 140s (CI target <= 135s)'] })
     expect(timingViolations(185, true)).toEqual({ errors: ['full test suite took 185s (CI max 180s)'], warnings: [] })
+
+    expect(timingViolations(55, true, 4)).toEqual({ errors: [], warnings: [] })
+    expect(timingViolations(65, true, 4)).toEqual({ errors: [], warnings: ['test shard (4-way) took 65s (CI target <= 60s)'] })
+    expect(timingViolations(95, true, 4)).toEqual({ errors: ['test shard (4-way) took 95s (CI max 90s)'], warnings: [] })
+    expect(() => timingViolations(10, true, 0)).toThrow()
   })
 
   // Regression guarded: malformed CLI flags must fail loudly instead of silently exiting 0.
-  test('parseCliArgs rejects malformed flags and accepts --list or --elapsed-sec', () => {
+  test('parseCliArgs rejects malformed flags and accepts --list, --elapsed-sec, and --total', () => {
     expect(parseCliArgs(['--elapsed-sec']).mode).toBe('error')
     expect(parseCliArgs(['--elapsed-sec', 'abc']).mode).toBe('error')
     expect(parseCliArgs(['--elapsed-sec', '-5']).mode).toBe('error')
+    expect(parseCliArgs(['--elapsed-sec', '42', '--total', '0']).mode).toBe('error')
+    expect(parseCliArgs(['--total', '4']).mode).toBe('error')
     expect(parseCliArgs(['--bogus']).mode).toBe('error')
-    expect(parseCliArgs(['--elapsed-sec', '42'])).toEqual({ mode: 'elapsed', elapsedSec: 42 })
+    expect(parseCliArgs(['--elapsed-sec', '42'])).toEqual({ mode: 'elapsed', elapsedSec: 42, totalShards: 1 })
+    expect(parseCliArgs(['--elapsed-sec', '42', '--total', '4'])).toEqual({ mode: 'elapsed', elapsedSec: 42, totalShards: 4 })
     expect(parseCliArgs(['--list'])).toEqual({ mode: 'static', list: true })
     expect(parseCliArgs([])).toEqual({ mode: 'static', list: false })
   })

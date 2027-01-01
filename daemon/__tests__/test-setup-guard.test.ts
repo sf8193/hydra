@@ -1,8 +1,9 @@
 import { describe, test, expect } from 'bun:test'
 import { isForbiddenStateDir, FORBIDDEN_STATE_DIR_PREFIX, sweepStaleTestDirs, testStateDirRefusal, TEST_DIR_PREFIX, killPrivateTmux, childTmuxEnv, tmuxIsolationRefusal } from '../../test-setup.js'
-import { chmodSync, existsSync, lutimesSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { homedir, tmpdir } from 'os'
+import { buildPage } from '../../web/build.js'
 
 // Pure-predicate unit test — no subprocess, no bun-test-under-bun-test. Round 2
 // of the review flagged that the runtime guard itself (isForbiddenStateDir)
@@ -211,5 +212,35 @@ describe('tmux isolation', () => {
 
   test('a TMUX_TMPDIR outside the temp dir is refused', () => {
     expect(tmuxIsolationRefusal({ TMUX: '', TMUX_TMPDIR: '/Users/someone/tmux' }, tmp)).toBeDefined()
+  })
+})
+
+describe('hydra-test-page-cache plugin', () => {
+  // Guards: the test-setup.ts plugin failing to write atomically, reuse HYDRA_TEST_PAGE_CACHE, bypass it when unset, or throw on write error.
+  test('writes and reuses HYDRA_TEST_PAGE_CACHE when set, ignores when unset, and throws on write failure', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'page-cache-'))
+    const cache = join(dir, 'built-page.html')
+    const prev = process.env.HYDRA_TEST_PAGE_CACHE
+    try {
+      process.env.HYDRA_TEST_PAGE_CACHE = cache
+      const built = await buildPage()
+      expect(readFileSync(cache, 'utf8')).toBe(built)
+      expect(readdirSync(dir)).toEqual(['built-page.html'])
+
+      const sentinel = '<!doctype html><title>cached-sentinel</title>'
+      writeFileSync(cache, sentinel)
+      expect(await buildPage()).toBe(sentinel)
+
+      delete process.env.HYDRA_TEST_PAGE_CACHE
+      expect(await buildPage()).toBe(built)
+      expect(readFileSync(cache, 'utf8')).toBe(sentinel)
+
+      process.env.HYDRA_TEST_PAGE_CACHE = join(dir, 'missing-dir', 'built-page.html')
+      await expect(buildPage()).rejects.toThrow()
+    } finally {
+      if (prev === undefined) delete process.env.HYDRA_TEST_PAGE_CACHE
+      else process.env.HYDRA_TEST_PAGE_CACHE = prev
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
