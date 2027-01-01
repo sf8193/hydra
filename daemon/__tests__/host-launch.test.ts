@@ -320,7 +320,11 @@ describe('Step 3 remote worktree, Host.launch, far-auth-first, and cleanup', () 
     _resetSignInForTesting()
     const recLogin = join(farState, 'rec-login.json')
     process.env.FAKE_CLAUDE_RECORD = recLogin
-    try { tmuxSync(['set-environment', '-g', 'FAKE_CLAUDE_RECORD', recLogin]) } catch {}
+    // The daemon keeps its token back from a login that holds; a token the tmux server started with must still not outrank that login.
+    tmuxNames.push('s3-seed2')
+    expect(await host.start({ tmuxName: 's3-seed2', command: 'sleep 30' })).toBe('alive')
+    tmuxSync(['set-environment', '-g', 'FAKE_CLAUDE_RECORD', recLogin])
+    tmuxSync(['set-environment', '-g', 'CLAUDE_CODE_OAUTH_TOKEN', 'stale-tmux-oauth'])
     tmuxNames.push('s3-login')
     try {
       const rLogin = await host.launch({
@@ -330,7 +334,7 @@ describe('Step 3 remote worktree, Host.launch, far-auth-first, and cleanup', () 
         platform: 'discord',
         mode: { kind: 'fresh', prompt: 'hi' },
         cwd: farSpawnCwd,
-        fallbackOAuthToken: 'oauth-must-not-stage',
+        loginHolds: true,
       })
       if (!rLogin.ok) throw new Error(rLogin.reason)
       expect(rLogin.signInVia).toBe('login')
@@ -340,7 +344,7 @@ describe('Step 3 remote worktree, Host.launch, far-auth-first, and cleanup', () 
       expect(await host.stop('s3-login')).toBe('stopped')
       await host.cleanLaunchFiles({ tmuxName: 's3-login', sessionId: '33333333-3333-4333-8333-333333333333' })
     } finally {
-      try { tmuxSync(['set-environment', '-gu', 'FAKE_CLAUDE_RECORD']) } catch {}
+      for (const v of ['CLAUDE_CODE_OAUTH_TOKEN', 'FAKE_CLAUDE_RECORD']) { try { tmuxSync(['set-environment', '-gu', v]) } catch {} }
     }
   })
 
@@ -372,7 +376,7 @@ describe('Step 3 remote worktree, Host.launch, far-auth-first, and cleanup', () 
     })).rejects.toBeInstanceOf(PolicyRefusal)
 
     // Real redaction path: launchClaudeOnHost returns { ok: false, reason } containing secrets (no monkey-patch).
-    const { host, farState, farSpawnCwd } = await setupRemote()
+    const { host, farState, farSpawnCwd, farClaudeConfig } = await setupRemote()
     const refused = await host.launch({
       tmuxName: 's3-err',
       sessionId: '66666666-6666-4666-8666-666666666666',
@@ -420,6 +424,7 @@ describe('Step 3 remote worktree, Host.launch, far-auth-first, and cleanup', () 
       },
       {
         stateDir: farState,
+        configDir: farClaudeConfig,
         spawnCwd: farSpawnCwd,
         bridgeEndpoint: join(farState, 'b.sock'),
         start: async () => {

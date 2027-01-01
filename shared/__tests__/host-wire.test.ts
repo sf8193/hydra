@@ -90,6 +90,7 @@ test('decodeRpcRequest refuses invalid shapes, extra keys, and prototype ops', (
     ['pull', { kind: 'cited_read', folders: { worktrees: [] }, path: 'a.ts' }],
     ['task', { kind: 'shell', cwd: '/' }],
     ['task', { kind: 'pre_handoff', subject: {} }],
+    ['task', { kind: 'claude_auth', action: 'token' }],
   ]
   for (const [op, args] of bad) expect(decodeRpcRequest(op, args).ok, `${op}: ${JSON.stringify(args)}`).toBe(false)
   expect(decodeRpcRequest('screen', { target: { tmuxName: 's', exact: true }, opts: { lines: 20 } }).ok).toBe(true)
@@ -124,6 +125,8 @@ test('decodeRpcValue refuses wrong shapes per op and kind', () => {
     ['pull', { ok: true, name: 'a', text: 'b' }, 'cited_read'],
     ['pull', { ok: false, reason: 'no' }, 'cited_read'],
     ['task', { ok: true }, 'ask_fork'],
+    ['task', { status: 'fallback', hasOwnFallback: false }, 'claude_auth'],
+    ['task', { status: 'login', hasOwnFallback: false, token: 't' }, 'claude_auth'],
     ['task', { ok: false, kind: 'hook' }, 'pre_handoff'],
     ['worktree', 'gone', 'reattach'],
     ['worktree', '3', 'unpushed'],

@@ -16,7 +16,7 @@ const registryEntries = new Map<string, any>()
 const transportMessages: Array<{ sessionId: string; msg: any }> = []
 const connectedSessions = new Set<string>()
 
-import { _setLoginOutageIO, _resetLoginOutageIO, bindProbeSeams } from '../../app/login-outage.js'
+import { _openOutagesForTesting, _setLoginOutageIO, _resetLoginOutageIO, bindProbeSeams } from '../../app/login-outage.js'
 import { reportUsage, _setUsageAlertsIO, _resetUsageAlertsIO, type UsageReading } from '../../app/usage-alerts.js'
 import {
   probeAllSessions,
@@ -42,6 +42,9 @@ import {
   paneProbeSeams,
 } from '../../app/pane-probe.js'
 import { currentStuckState } from '../../app/stuck-reading.js'
+import { clearMainRecord, writeMainRecord } from '../../infra/main-record.js'
+import { STATE_DIR } from '../../infra/state-dir.js'
+import { mainSignInVia } from '../../sessions/main.js'
 bindProbeSeams(paneProbeSeams)
 import { CLAUDE_LOGIN, detectBlockingState } from '../../engines/claude-blocking.js'
 import type { BlockingState } from '../../engines/engine-adapter.js'
@@ -239,7 +242,7 @@ const pasted: Array<{ tmuxName: string; text: string }> = []
 const edits: Array<{ channelId: string; messageId: string; text: string }> = []
 // The login alert in main: its first post, as edited since.
 const loginAlert = () => {
-  const i = sentMessages.findIndex(m => m.channelId === 'root-channel-123' && /Claude (login|fallback token)/.test(m.text))
+  const i = sentMessages.findIndex(m => m.channelId === 'root-channel-123' && /Claude (login|fallback token|API key)/.test(m.text))
   if (i < 0) return null
   return edits.filter(e => e.messageId === `msg-${i + 1}`).at(-1)?.text ?? sentMessages[i].text
 }
@@ -282,7 +285,7 @@ function makeTestIO(): PaneProbeIO {
 // Records carry an adapter, as in production (SessionInfo.adapter is required).
 const claudeAdapter = { channel: 'bridge', login: CLAUDE_LOGIN, detectBlockingState: (_i: unknown, tail: string) => detectBlockingState(tail) } as any
 const codexAdapter = { channel: 'engine', detectBlockingState: () => null } as any
-function addSession(sessionId: string, opts: { tmuxName: string; threadId: string; deadAt?: number; engine?: string; threadUrl?: string; signInVia?: 'login' | 'fallback' }) {
+function addSession(sessionId: string, opts: { tmuxName: string; threadId: string; deadAt?: number; engine?: string; threadUrl?: string; signInVia?: 'login' | 'fallback'; host?: string }) {
   const adapter = opts.engine === 'codex' ? codexAdapter : claudeAdapter
   registryEntries.set(sessionId, { sessionId, ...opts, adapter, createdAt: T0, lastActive: T0, listening: true })
 }
@@ -519,6 +522,53 @@ describe('probeAllSessions', () => {
     expect(lapses).toBe(0)
     expect(loginAlert()).toContain('Claude fallback token did not sign in · paused: **vale**')
     expect(loginAlert()).toContain('**vale** signs in with the fallback, and the fallback did not sign in')
+  })
+
+  // Guards: a login seen failing or expiring on another machine, told (and so renewed) as this machine's.
+  it('a login that fails or is about to end on another machine is told as that machine\'s', async () => {
+    windowActivity.set('discord-byte', Math.floor(T0 / 1000) - 5)
+    addSession('s1', { tmuxName: 'fern', threadId: 'thread-1', host: 'mini2' })
+    addSession('s2', { tmuxName: 'moss', threadId: 'thread-2', host: 'mini3' })
+    paneTails.set('fern', '⏺ Login reached its time limit · Please run /login\n\n────\n❯\n────\n  ctx: 26%')
+    paneTails.set('moss', LOGIN_EXPIRING_TAIL)
+    for (const n of ['fern', 'moss']) windowActivity.set(n, Math.floor(T0 / 1000) - 60)
+    await probeAllSessions(T0); await flush()
+    await probeAllSessions(T0 + 60_000); await flush()
+    const said = sentMessages.map(m => m.text).join('\n')
+    expect(said).toContain('Claude login on mini2 expired · paused: **fern**')
+    expect(said).toContain('Claude login on mini3 expires soon (seen in **moss**)')
+    for (const n of ['fern', 'moss']) paneTails.set(n, 'all good\n────\n❯\n────\n  ctx: 3%')
+    await probeAllSessions(T0 + 120_000); await flush()
+    expect(_openOutagesForTesting()).toBe(0)
+  })
+
+  it('with HYDRA_AUTO_LOGIN, a renewal is typed on the machine whose login failed; one finished by hand closes that machine\'s alert', async () => {
+    windowActivity.set('discord-byte', Math.floor(T0 / 1000) - 5)
+    addSession('s1', { tmuxName: 'fern', threadId: 'thread-1', host: 'mini2' })
+    windowActivity.set('fern', Math.floor(T0 / 1000) - 60)
+    paneTails.set('fern', '⏺ Login reached its time limit · Please run /login\n\n────\n❯\n────\n  ctx: 26%')
+    const saved = process.env.HYDRA_AUTO_LOGIN
+    process.env.HYDRA_AUTO_LOGIN = '1'
+    _setLoginOutageIO({ sleep: async () => { paneTails.delete('fern') } })   // the screen goes: the renewal gives up at once
+    try { await probeAllSessions(T0); await flush() } finally { if (saved === undefined) delete process.env.HYDRA_AUTO_LOGIN; else process.env.HYDRA_AUTO_LOGIN = saved }
+    expect(keysSent).toContainEqual({ tmuxName: 'fern', keys: '/login Enter' })
+    expect(_openOutagesForTesting()).toBe(1)
+    paneTails.set('fern', LOGIN_SUCCESS_TAIL)
+    await probeAllSessions(T0 + 60_000); await flush()
+    expect(_openOutagesForTesting()).toBe(0)
+  })
+
+  // Guards: main's failed API key told as an expired login, and a /login typed for it.
+  it('main launched on an API key that fails: the alert says the key, and no /login is typed', async () => {
+    const was = process.env.HYDRA_AUTO_LOGIN
+    process.env.HYDRA_AUTO_LOGIN = '1'
+    writeMainRecord(STATE_DIR, { model: 'claude-opus-5-5[1m]', signInVia: 'api-key' })
+    _setIO({ ...makeTestIO(), main: { detect: detectBlockingState, login: CLAUDE_LOGIN, lostTurn: () => null, get signInVia() { return mainSignInVia() } } })
+    paneTails.set('discord-byte', '⏺ Failed to authenticate. API Error: 401 invalid x-api-key\n\n────\n❯\n────\n  ctx: 26%')
+    windowActivity.set('discord-byte', Math.floor(T0 / 1000) - 60)
+    try { await probeAllSessions(T0); await flush() } finally { clearMainRecord(STATE_DIR); if (was === undefined) delete process.env.HYDRA_AUTO_LOGIN; else process.env.HYDRA_AUTO_LOGIN = was }
+    expect(loginAlert()).toContain('Claude API key did not sign in · paused: **discord-byte**')
+    expect(keysSent).toEqual([])
   })
 
   it('a session whose engine gives it no fallback (a confined one) waits for a renewal as before', async () => {

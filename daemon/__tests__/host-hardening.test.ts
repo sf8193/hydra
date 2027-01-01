@@ -126,7 +126,7 @@ describe('where a remote session starts', () => {
     const trusted = () => Object.keys(JSON.parse(readFileSync(join(config, '.claude.json'), 'utf8')).projects)
     const launch = (cwd?: string) => launchClaudeOnHost(
       { tmuxName: 'hard', sessionId: 's-1', model: 'claude-opus-4-1', platform: 'discord', mode: { kind: 'fresh', prompt: 'hi' }, ...(cwd && { cwd }) },
-      { stateDir: state, spawnCwd: home, bridgeEndpoint: join(state, 'b.sock'), start: async () => 'dead' })
+      { stateDir: state, configDir: config, spawnCwd: home, bridgeEndpoint: join(state, 'b.sock'), start: async () => 'dead' })
     try {
       expect(await launch()).toMatchObject({ ok: true, launchCwd: home })
       expect(trusted()).toEqual([])
@@ -140,6 +140,12 @@ describe('where a remote session starts', () => {
       const project = join(home, 'project'); mkdirSync(project)
       expect(await launch(project)).toMatchObject({ ok: true, launchCwd: project })
       expect(trusted()).toContain(project)
+      // The host's own config dir, the one claude_auth reads, not this process's.
+      const other = tmpDir('hard-cc2-'); writeFileSync(join(other, '.claude.json'), '{"projects":{}}')
+      const host = new LocalHost({ stateDir: state, spawnCwd: home, bridgeEndpoint: join(state, 'b.sock'), claudeConfigDir: () => other })
+      host.start = async () => 'dead'
+      expect(await host.launch({ tmuxName: 'hard', sessionId: 's-2', model: 'claude-opus-4-1', platform: 'discord', mode: { kind: 'fresh', prompt: 'hi' }, cwd: project })).toMatchObject({ ok: true })
+      expect(Object.keys(JSON.parse(readFileSync(join(other, '.claude.json'), 'utf8')).projects)).toContain(project)
     } finally { for (const [k, v] of Object.entries(was)) { if (v === undefined) delete process.env[k]; else process.env[k] = v } }
   })
 

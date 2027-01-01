@@ -4,10 +4,10 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { decideSignIn, FALLBACK_TOKEN_VAR, LOGIN_MARGIN_MS, parseLoginStatus } from '../claude-signin.js'
+import { API_KEY_VAR, decideSignIn, FALLBACK_TOKEN_VAR, LOGIN_MARGIN_MS, parseLoginStatus } from '../claude-signin.js'
 import { CLAUDE_OAUTH_TOKEN_VAR } from '../constants.js'
 import { _resetScrubbedForTesting, captureSpawnVars } from '../spawn-env.js'
-import { _resetSignInForTesting, claudeSignIn, loginStatusIO, noteLoginLapsed, signInSteps, STATUS_TTL_MS, statusEnv } from '../../infra/claude-signin.js'
+import { _resetSignInForTesting, claudeSignIn, claudeSignInSync, describeSignIn, hasOwnClaudeAuth, loginStatusIO, noteLoginLapsed, signInEnv, signInSteps, STATUS_TTL_MS, statusEnv } from '../../infra/claude-signin.js'
 import { byteAuthExport, mainSignInVerdict, signInReport } from '../../cli/main-signin.js'
 import { sourceStateDirEnv } from '../../cli/helpers.js'
 
@@ -48,6 +48,7 @@ test('parseLoginStatus reads the fields it needs and nothing else; anything else
 })
 
 describe('reading the login', () => {
+  const KEY_ENV = { [API_KEY_VAR]: 'sk-key' }
   const realRead = loginStatusIO.read
   const realSync = loginStatusIO.readSync
   let reads = 0
@@ -63,6 +64,7 @@ describe('reading the login', () => {
   })
 
   test('no fallback set: no choice and no read', async () => {
+    expect([hasOwnClaudeAuth({}), hasOwnClaudeAuth(KEY_ENV)]).toEqual([false, true])
     expect(await claudeSignIn(T, NOW)).toBeNull()
     expect(reads).toBe(0)
   })
@@ -86,7 +88,7 @@ describe('reading the login', () => {
     expect((await claudeSignIn(T, NOW))?.via).toBe('login')
     await noteLoginLapsed(T, NOW + 1)
     expect(reads).toBe(2)
-    expect(await claudeSignIn(T, NOW + 2)).toEqual({ via: 'fallback', why: 'the login stopped a session; it has not been renewed since' })
+    expect(await claudeSignIn(T, NOW + 2)).toEqual({ via: 'fallback', token: FALLBACK, why: 'the login stopped a session; it has not been renewed since' })
     expect(reads).toBe(2)   // the lapse's own read serves the relaunch that follows it
     expect((await claudeSignIn(T, NOW + 2 + STATUS_TTL_MS))?.via).toBe('fallback')
     loginStatusIO.read = async () => { reads++; return login('2027-03-01T00:00:00Z') }
@@ -105,9 +107,39 @@ describe('reading the login', () => {
   test('the steps: the login unsets an inherited token; the fallback is staged, never written into the step', () => {
     captureSpawnVars({ [FALLBACK_TOKEN_VAR]: FALLBACK })
     const staged: string[] = []
-    expect(signInSteps({ via: 'login', until: 'x' }, t => { staged.push(t); return 'S' })).toEqual([`unset ${CLAUDE_OAUTH_TOKEN_VAR}`])
-    expect(signInSteps({ via: 'fallback', why: 'y' }, t => { staged.push(t); return 'S' })).toEqual(['S'])
-    expect(staged).toEqual([FALLBACK])
+    const stage = { oauth: (t: string) => { staged.push(`oauth ${t}`); return 'S' }, apiKey: (k: string) => { staged.push(`key ${k}`); return 'K' } }
+    expect(signInSteps({ via: 'login', until: 'x' }, stage)).toEqual([`unset ${CLAUDE_OAUTH_TOKEN_VAR}`])
+    expect(signInSteps({ via: 'fallback', why: 'y', token: FALLBACK }, stage)).toEqual(['S'])
+    expect(signInSteps({ via: 'api-key', key: 'sk-key' }, stage)).toEqual([`unset ${CLAUDE_OAUTH_TOKEN_VAR}`, 'K'])
+    expect(staged).toEqual([`oauth ${FALLBACK}`, 'key sk-key'])
+  })
+
+  // Guards: a launch that says it is on the login or the fallback while Claude signs in with the key; a confined launch given the fallback.
+  test('an API key comes first, with no read of the login, and is the one sign-in a confined launch may be handed', async () => {
+    captureSpawnVars({ [FALLBACK_TOKEN_VAR]: FALLBACK })
+    try {
+      process.env[API_KEY_VAR] = ' sk-key '
+      for (const allowFallback of [true, false]) expect(await claudeSignIn(T, NOW, { externalFallback: 'external', allowFallback })).toEqual({ via: 'api-key', key: 'sk-key' })
+      loginStatusIO.readSync = () => { throw new Error('read') }
+      expect(claudeSignInSync(T, NOW)).toEqual({ via: 'api-key', key: 'sk-key' })
+      process.env[API_KEY_VAR] = '  '   // blank is unset
+      expect(await claudeSignIn(T, NOW, { externalFallback: 'external', allowFallback: false })).toBeNull()
+      expect(reads).toBe(0)
+      expect((await claudeSignIn(T, NOW))?.via).toBe('login')
+    } finally { delete process.env[API_KEY_VAR] }
+  })
+
+  test('the daemon said the login holds and kept its token: that login, not read again', async () => {
+    loginStatusIO.read = async () => login(null, false, 'none')   // gone since: the session stops on it and is moved
+    expect(await claudeSignIn(T, NOW, { loginHolds: true })).toEqual({ via: 'login', until: null })
+  })
+
+  test('a forked process: the key and the login drop an inherited token, the fallback sets it; the log line never holds a secret', () => {
+    const env = { ...KEY_ENV, [CLAUDE_OAUTH_TOKEN_VAR]: 'inherited' }
+    expect(signInEnv({ via: 'api-key', key: 'sk-key' }, env)).toEqual(KEY_ENV)
+    expect(signInEnv({ via: 'login', until: null }, env)).toEqual(KEY_ENV)
+    expect(signInEnv({ via: 'fallback', why: 'y', token: FALLBACK }, {})).toEqual({ [CLAUDE_OAUTH_TOKEN_VAR]: FALLBACK })
+    expect(describeSignIn({ via: 'api-key' })).toBe(API_KEY_VAR)
   })
 
   describe('main, started by the CLI, takes the same choice', () => {
@@ -138,6 +170,15 @@ describe('reading the login', () => {
       expect(readFileSync(join(stateDir, '.byte-token'), 'utf8')).toBe(FALLBACK)
       expect(statSync(join(stateDir, '.byte-token')).mode & 0o777).toBe(0o600)
     })
+    test('an API key: main unsets the token and exports the key from the 0600 file', () => {
+      process.env[API_KEY_VAR] = 'sk-key'
+      try {
+        const file = join(stateDir, '.byte-token')
+        expect(byteAuthExport(cfg())).toMatchObject({ step: `unset ${CLAUDE_OAUTH_TOKEN_VAR} && ${API_KEY_VAR}=$(cat '${file}') && export ${API_KEY_VAR} && rm -f '${file}'`, signIn: { via: 'api-key' } })
+        expect(readFileSync(file, 'utf8')).toBe('sk-key')
+        expect(statSync(file).mode & 0o777).toBe(0o600)
+      } finally { delete process.env[API_KEY_VAR] }
+    })
     // Regression: the persona swarm kept the token in the checkout's .env, which the daemon reads and the CLI did not, so a
     // never-signed-in main came up "Not logged in" while every session the daemon spawned signed in with the token.
     test("a never-signed-in config takes the fallback token from the checkout's .env, as the daemon's sessions do", () => {
@@ -146,7 +187,7 @@ describe('reading the login', () => {
       writeFileSync(join(checkout, '.env'), `${FALLBACK_TOKEN_VAR}=${FALLBACK}\n`)
       sourceStateDirEnv(stateDir, checkout)
       loginStatusIO.readSync = () => login(null, false, 'none')
-      expect(byteAuthExport(cfg()).signIn).toEqual({ via: 'fallback', why: 'no claude.ai login' })
+      expect(byteAuthExport(cfg()).signIn).toMatchObject({ via: 'fallback', why: 'no claude.ai login' })
       expect(readFileSync(join(stateDir, '.byte-token'), 'utf8')).toBe(FALLBACK)
     })
   })
@@ -164,6 +205,7 @@ describe('preflight', () => {
       expect(mainSignInVerdict(cfg, { via: 'login', until: '2027-01-02T00:00:00Z' }, never)).toBe('signed-in')
       expect(mainSignInVerdict(cfg, { via: 'fallback', why: 'the login ended' }, never)).toBe('signed-in')
       expect(mainSignInVerdict(cfg, { via: 'login', until: null }, never)).toBe('unknown')
+      expect(mainSignInVerdict(cfg, { via: 'api-key' }, never)).toBe('signed-in')
       // No fallback: the login alone decides.
       expect(mainSignInVerdict(cfg, null, () => login('2027-01-02T00:00:00Z'))).toBe('signed-in')
       expect(mainSignInVerdict(cfg, null, () => login(null, false, 'none'))).toBe('not-signed-in')
@@ -172,6 +214,7 @@ describe('preflight', () => {
       expect(mainSignInVerdict(cfg, null, never)).toBe('signed-in')
     } finally { if (saved === undefined) delete process.env[CLAUDE_OAUTH_TOKEN_VAR]; else process.env[CLAUDE_OAUTH_TOKEN_VAR] = saved }
   })
+  test('on an API key: one line, no warning', () => expect(signInReport({ via: 'api-key' }, NOW, false, '/cfg')).toEqual([['ok', expect.stringContaining(API_KEY_VAR)]]))
   test('no fallback: no lines', () => expect(signInReport(null, NOW, false, '/cfg')).toEqual([]))
   test('the login with a status that could not be read: a warning that says what launches do', () => {
     expect(signInReport({ via: 'login', until: null }, NOW, false, '/cfg')).toEqual([['wrn', expect.stringContaining('its status could not be read')]])

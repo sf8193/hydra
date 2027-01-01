@@ -4,7 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import {
   _openOutagesForTesting, _resetLoginOutageForTesting, _resetLoginOutageIO, _setLoginOutageIO,
-  continueNotice, fallbackNotice, FALLBACK_REPEAT_MS, forgetDelivered, noteDelivered, noteLoginClear, noteLoginExpiring, noteLoginLost, noteLoginRenewedElsewhere, renewLogin, returnToLogin, takeLoginWord,
+  continueNotice, fallbackNotice, FALLBACK_REPEAT_MS, forgetDelivered, noteDelivered, noteLoginClear, noteLoginExpiring, noteLoginLost, noteLoginRenewedElsewhere, REMOTE_SETTLE_MS, renewLogin, returnToLogin, takeLoginWord,
   type Delivery, type FallbackSession, type SessionRef, type SignInRelaunch, type PausedSession,
 } from '../../app/login-outage.js'
 import { CLAUDE_LOGIN, detectBlockingState, OAUTH_URL_RE } from '../../engines/claude-blocking.js'
@@ -12,6 +12,7 @@ import type { LoginFallback, LoginRenewal } from '../../engines/engine-adapter.j
 import { stillFailedOnLogin } from '../../engines/claude-engine.js'
 import { claudeEngine } from '../../sessions/engine-instances.js'
 import { readTail } from '../../infra/usage.js'
+import type { HostName } from '../../shared/host-protocol.js'
 import { loginFailedTurn, readLoginFailedTurn, type LoginFailedTurn } from '../../engines/claude-transcript.js'
 
 // ---------------------------------------------------------------------------
@@ -263,6 +264,109 @@ beforeEach(() => {
 afterEach(() => { _resetLoginOutageIO(); _resetLoginOutageForTesting() })
 
 describe('login outage', () => {
+  // Guards: one machine's lapse or renewal taken for another's, or a /login typed into a session whose login is not the one that lapsed.
+  describe('each machine has its own login', () => {
+    const MINI2 = 'mini2' as HostName
+    const onMini2 = (tmuxName: string, sessionId: string, threadId: string): PausedSession => {
+      const p = addSession(tmuxName, sessionId, threadId)
+      sessions.set(tmuxName, { ...sessions.get(tmuxName), host: MINI2 })
+      return { ...p, host: MINI2 }
+    }
+    it('a lapse on each: two alerts, the other machine named; a renewal by hand there recovers only its sessions', async () => {
+      await noteLoginLost(addSession('vale', 's1', 't1'))
+      await noteLoginLost(onMini2('fern', 's2', 't2'))
+      await noteLoginLost(onMini2('moss', 's3', 't3'))
+      expect(sent.map(m => m.text.split('\n')[0])).toEqual(['> 🔑 <@op-1> Claude login expired · paused: **vale**', '> 🔑 <@op-1> Claude login on mini2 expired · paused: **fern**'])
+      expect(alert()).toContain('paused: **fern**, **moss**')
+      expect(await noteLoginRenewedElsewhere('fern', CLAUDE_LOGIN, MINI2)).toBe(true)
+      expect(notified.map(n => n.sessionId)).toEqual(['s3'])
+      expect(alert()).toContain('Claude login on mini2 renewed (in **fern**)')
+      expect(_openOutagesForTesting()).toBe(1)
+      expect(await noteLoginRenewedElsewhere('fern', CLAUDE_LOGIN, MINI2)).toBe(false)
+    })
+    it('"login" renews every open one, each in a session of its own machine', async () => {
+      await noteLoginLost(addSession('vale', 's1', 't1'))
+      await noteLoginLost(onMini2('fern', 's2', 't2'))
+      for (const n of ['vale', 'fern']) panes.set(n, [TURN_FAILED_TAIL, SUCCESS_TAIL])
+      const reacted = Promise.withResolvers<string>()
+      expect(takeLoginWord(MAIN, 'login', reacted.resolve)).toBe(true)
+      expect(await reacted.promise).toBe('✅')
+      expect(keys.filter(k => k.keys.startsWith('/login')).map(k => k.tmuxName).sort()).toEqual(['fern', 'vale'])
+      expect(outageOpen()).toBe(false)
+    })
+    it('a warning on each: one does not silence the other', async () => {
+      await noteLoginExpiring('vale', CLAUDE_LOGIN)
+      onMini2('fern', 's2', 't2')
+      await noteLoginExpiring('fern', CLAUDE_LOGIN, MINI2)
+      await noteLoginExpiring('fern', CLAUDE_LOGIN, MINI2)
+      expect(sent).toHaveLength(2)
+      expect(alert()).toContain('Claude login on mini2 expires soon (seen in **fern**)')
+    })
+    it('a name that now belongs to a session here, or to none, gets no keys for the other machine\'s login', async () => {
+      await noteLoginLost(onMini2('fern', 's2', 't2'))
+      await noteLoginLost(onMini2('moss', 's3', 't3'))
+      for (const n of ['fern', 'moss']) panes.set(n, [TURN_FAILED_TAIL, SUCCESS_TAIL])
+      addSession('fern', 's9', 't9')   // ended there, its name taken here
+      sessions.delete('moss')
+      expect(await renewLogin(CLAUDE_LOGIN, MINI2)).toBe(false)
+      expect(keys).toEqual([])
+    })
+    it('a /login does not replace an API key: none is typed into a session on one, and "login" goes to main as any message does', async () => {
+      await noteLoginLost({ ...addSession('vale', 's1', 't1'), signInVia: 'api-key' })
+      panes.set('vale', [TURN_FAILED_TAIL, SUCCESS_TAIL])
+      expect(await renewLogin(CLAUDE_LOGIN)).toBe(false)
+      expect(takeLoginWord(MAIN, 'login', () => {})).toBe(false)
+      expect(keys).toEqual([])
+    })
+    it('a stopped session whose name was taken on another machine is not recovered there', async () => {
+      await noteLoginLost(onMini2('fern', 's2', 't2'))
+      await noteLoginLost(onMini2('moss', 's3', 't3'))
+      addSession('moss', 's9', 't9')
+      panes.set('moss', [MENU_TAIL])
+      await noteLoginRenewedElsewhere('fern', CLAUDE_LOGIN, MINI2)
+      expect([keys, notified]).toEqual([[], []])
+    })
+    it('nor is the session renewed in, when its name was taken before its retry is checked', async () => {
+      await noteLoginLost(onMini2('fern', 's2', 't2'))
+      failed.set('fern', { id: 'x', at: null, didWork: false, messageId: null })
+      addSession('fern', 's9', 't9')
+      await noteLoginRenewedElsewhere('fern', CLAUDE_LOGIN, MINI2)
+      await new Promise(r => setTimeout(r, 0))
+      expect(notified).toEqual([])
+    })
+    it('a login and an API key that fail on one machine are two outages: each alert, answer and recovery is its own', async () => {
+      await noteLoginLost({ ...addSession('comet', 's1', 't1'), signInVia: 'api-key' })
+      await noteLoginLost({ ...addSession('cedar', 's2', 't2'), signInVia: 'api-key' })
+      await noteLoginLost(addSession('vale', 's3', 't3'))
+      expect(sent).toHaveLength(2)
+      expect(alert()).toContain('Claude login expired · paused: **vale**')
+      noteLoginClear('comet')   // the key works there: says nothing of the login, nor of cedar
+      await new Promise(r => setTimeout(r, 0))
+      expect(notified).toEqual([])
+      expect(edits.at(-1)).toMatchObject({ messageId: 'id-1', text: expect.stringContaining('paused: **cedar**') })
+      for (const n of ['cedar', 'vale']) panes.set(n, [TURN_FAILED_TAIL, SUCCESS_TAIL])
+      expect(await renewLogin()).toBe(true)
+      expect(keys.filter(k => k.keys.startsWith('/login')).map(k => k.tmuxName)).toEqual(['vale'])
+      noteLoginClear('cedar')
+      await new Promise(r => setTimeout(r, 0))
+      expect(edits.at(-1)!.text).toBe('> ✅ Claude: no session is stopped on the API key now')
+      expect(outageOpen()).toBe(false)
+      expect(notified).toEqual([])
+    })
+    it('a name taken here since: its clear screen does not end the other machine\'s outage, and its own failure is not one already handled', async () => {
+      await noteLoginLost(onMini2('fern', 's2', 't2'))
+      await noteLoginLost(onMini2('moss', 's3', 't3'))
+      noteLoginClear('fern')
+      expect(notified).toEqual([])
+      expect(outageOpen()).toBe(true)
+      noteLoginClear('fern', MINI2)   // the real one: mini2's login is back
+      await new Promise(r => setTimeout(r, 0))
+      expect(notified.map(n => n.sessionId)).toEqual(['s3'])
+      await noteLoginLost(addSession('moss', 's9', 't9'))
+      expect(alert()).toContain('Claude login expired · paused: **moss**')
+    })
+  })
+
   it('one alert in main for every paused session: later ones are added by editing it', async () => {
     await noteLoginLost(addSession('vale', 's1', 't1'))
     await noteLoginLost(addSession('comet', 's2', 't2'))
@@ -795,6 +899,58 @@ describe('login outage with a fallback sign-in', () => {
     expect(ontos).toEqual(['login'])
   })
 
+  // Guards: an API key's failure read as the login's: the login marked lapsed, every later launch put on the fallback.
+  it('a session on an API key that stops: an alert that says so, no move, the login not marked lapsed', async () => {
+    await lost({ ...withFallback(addSession('comet', 's2', 't2')), signInVia: 'api-key' })
+    expect(relaunched).toEqual([])
+    expect(lapses).toBe(0)
+    expect(alert()).toContain('> 🔑 <@op-1> Claude API key did not sign in · paused: **comet**')
+    expect(alert()).not.toContain('Reply `login`')
+  })
+
+  // Guards: the line a remote session was moved for, still on its screen, told as the fallback's failure; or a real one never told.
+  it('a session moved on another machine: the old line on its screen is not a new failure; one still there later is', async () => {
+    const host = 'mini2' as HostName
+    await lost({ ...withFallback(addSession('fern', 's2', 't2')), host })
+    clock += 60_000
+    await lost({ ...movedStop('fern', 's2-new', 't2'), host })
+    expect(outageOpen()).toBe(false)
+    clock += REMOTE_SETTLE_MS
+    await lost({ ...movedStop('fern', 's2-new', 't2'), host })
+    expect(alert()).toContain('Claude fallback token on mini2 did not sign in')
+  })
+
+  it('a lapse on another machine marks and moves only there, in a note of its own, and returns when that login is back', async () => {
+    const MINI2 = 'mini2' as HostName
+    let farLapses = 0, farBack = false
+    const far: LoginFallback = { ...fallback, loginLapsed: async () => { farLapses++ }, loginBack: async () => farBack }
+    await lost(withFallback(addSession('vale', 's1', 't1')))
+    await lost({ ...addSession('fern', 's2', 't2'), fallback: far, host: MINI2 })
+    onIt.set('t2', { tmuxName: 'fern', sessionId: 's2-new', threadId: 't2', login: CLAUDE_LOGIN, fallback: far, host: MINI2 })
+    expect([lapses, farLapses]).toEqual([1, 1])
+    expect(sent).toHaveLength(2)
+    expect(sent[1].text).toContain('Claude login on mini2 lapsed · moved to the fallback sign-in: **fern** (resumed)')
+    farBack = true
+    await returnToLogin()
+    expect(relaunched).toEqual(['vale', 'fern', 'fern'])
+    expect(sent.at(-1)!.text).toBe('> 🔑 Claude login on mini2 is back · relaunched on it: **fern** (resumed)')
+    // A session here that took the name of one paused there returns to this login: the other machine's alert stays.
+    await lost({ ...addSession('moss', 's3', 't3'), host: MINI2 })
+    launchedOnFallback('moss', 's9', 't9')
+    loginBack = true
+    await returnToLogin()
+    expect(relaunched.at(-1)).toBe('moss')
+    expect(outageOpen()).toBe(true)
+  })
+
+  // Guards: a machine that dropped off as its session stopped: the session left paused with nothing said.
+  it('a machine that cannot be told of the lapse: the session waits in the alert, not relaunched', async () => {
+    const far: LoginFallback = { ...fallback, loginLapsed: () => Promise.reject(new Error('host mini2: not connected')) }
+    await lost({ ...addSession('fern', 's2', 't2'), fallback: far, host: 'mini2' as HostName })
+    expect(relaunched).toEqual([])
+    expect(alert()).toContain('could not be relaunched on the fallback sign-in: host mini2: not connected.')
+  })
+
   it('with no fallback (main never has one, nor a confined session), nothing changes', async () => {
     await lost(MAIN_PAUSED())
     await lost(addSession('vale', 's1', 't1'))
@@ -814,12 +970,13 @@ it('the sessions on the fallback are read from the registry: live records whose 
   const adapter = (fallback: LoginFallback | null) => ({ login: CLAUDE_LOGIN, loginFallback: () => fallback, liveness: () => 'alive', isConnected: () => true }) as any
   const rec = (id: string, extra: object) => registry.set(id, { sessionId: id, tmuxName: `fb-${id}`, threadId: `fb-t-${id}`, createdAt: Date.now(), lastActive: Date.now(), listening: true, adapter: adapter(fb), ...extra } as any)
   rec('fb1', { signInVia: 'fallback' })
+  rec('fb6', { signInVia: 'fallback', host: 'mini2', adapter: adapter({ ...fb, loginBack: async () => false }) })   // another machine, whose login is not back
   rec('fb2', { signInVia: 'login' })
   rec('fb3', { signInVia: 'fallback', deadAt: 1, adapter: { ...adapter(fb), liveness: () => 'dead', isConnected: () => false } })   // ended
   rec('fb4', { signInVia: 'fallback', adapter: adapter(null) })   // its token since removed, or confined
   rec('fb5', {})                                                  // launched with no fallback set
   const ontos: string[] = []
   _setLoginOutageIO({ relaunch: async (s, onto) => { ontos.push(`${s.tmuxName}:${onto}`); return { ok: false, reason: 'test' } }, send: async () => [] })
-  try { await returnToLogin() } finally { for (const id of ['fb1', 'fb2', 'fb3', 'fb4', 'fb5']) registry.delete(id) }
+  try { await returnToLogin() } finally { for (const id of ['fb1', 'fb2', 'fb3', 'fb4', 'fb5', 'fb6']) registry.delete(id) }
   expect(ontos).toEqual(['fb-fb1:login'])
 })

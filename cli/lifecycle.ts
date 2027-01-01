@@ -118,7 +118,7 @@ export async function startByte(cfg: HydraConfig): Promise<void> {
 
   // The daemon reads main's context on its launch model's window from this; without it, from the pane footer.
   // A failed write must not keep the byte from starting, nor leave an earlier launch's model in place.
-  try { writeMainRecord(cfg.stateDir, { model }) } catch (err) {
+  try { writeMainRecord(cfg.stateDir, { model, ...(signIn && { signInVia: signIn.via }) }) } catch (err) {
     clearMainRecord(cfg.stateDir)
     appendLog(cfg.byteLog, `main record not written (context % falls back to the pane footer): ${err}`)
   }

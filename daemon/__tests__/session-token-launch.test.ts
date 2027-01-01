@@ -16,7 +16,7 @@ import { policyIdFor } from '../../app/restricted.js'
 import { _setLoadEnvForTesting } from '../../infra/hydra-config.js'
 import { callerClaim, SESSION_TOKEN_VAR } from '../../shared/caller.js'
 import { _resetScrubbedForTesting, captureSpawnVars, codexSpawnEnv, scrubbedSpawnEnv, scrubbedSpawnVars, SESSION_IDENTITY_VARS } from '../../shared/spawn-env.js'
-import { FALLBACK_TOKEN_VAR } from '../../shared/claude-signin.js'
+import { API_KEY_VAR, FALLBACK_TOKEN_VAR } from '../../shared/claude-signin.js'
 import { _resetSignInForTesting, loginStatusIO } from '../../infra/claude-signin.js'
 import { CLAUDE_OAUTH_TOKEN_VAR } from '../../shared/constants.js'
 import { macLike } from './sandbox-host.js'
@@ -126,6 +126,28 @@ describe('Claude: the fallback sign-in, chosen at each launch', () => {
     expect((await launch()).signInVia).toBe('fallback')
     expect((await launch({ policy: restricted })).signInVia).toBeUndefined()
   })
+
+  // Guards: a key set after the tmux server started, which the pane would not inherit, and a launch recorded as on the login while on the key.
+  for (const [kind, extra] of [['an operator session', {}], ['a restricted specialist', { policy: restricted }]] as const) {
+    test(`an API key: ${kind} exports it from a 0600 file that ends with the session, and is recorded as on it`, async () => {
+      setFallback(); status = LOGIN_ENDED
+      const keyFile = join(sessionTokenDir(), `tok-t-${SID}.anthropic-key`)
+      process.env[API_KEY_VAR] = 'sk-local-key'
+      try {
+        const launched = await new ClaudeEngine({} as any).launch({ ...base, ...extra } as any)
+        const cmd = fake.calls().findLast(c => c.startsWith('new-session'))!
+        expect(launched.signInVia).toBe('api-key')
+        expect(cmd).toContain(`unset ${CLAUDE_OAUTH_TOKEN_VAR} && ${API_KEY_VAR}=$(cat '${keyFile}') && export ${API_KEY_VAR} && rm -f '${keyFile}'`)
+        expect(cmd).not.toContain('sk-local-key')
+        expect(readFileSync(keyFile, 'utf8')).toBe('sk-local-key')
+        expect(statSync(keyFile).mode & 0o777).toBe(0o600)
+        expect(existsSync(oauthFile)).toBe(false)
+        writeClaudeOAuthToken('tok-t', SID, FALLBACK)
+        removeLaunchFiles({ tmuxName: 'tok-t', sessionId: SID })
+        for (const f of [keyFile, oauthFile, tokenFile]) expect(existsSync(f)).toBe(false)
+      } finally { delete process.env[API_KEY_VAR] }
+    })
+  }
 
   test('the engine offers the fallback move only to an unconfined session, and only with a token set', () => {
     const engine = new ClaudeEngine({} as any)

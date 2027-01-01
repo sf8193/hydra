@@ -11,6 +11,7 @@ import { GATEWAY_PLATFORMS } from './gateways/index.js'
 import { isSafeClaudeSessionId, isValidBase64, isValidTranscriptGen, MAX_TRANSCRIPT_B64_CHARS, MAX_TRANSCRIPT_CHUNK_BYTES, type TranscriptCursor } from './transcript-wire.js'
 export { CLAUDE_SESSION_ID_RE, DEFAULT_TRANSCRIPT_PULL_BYTES, isSafeClaudeSessionId, isValidBase64, MAX_TRANSCRIPT_B64_CHARS, MAX_TRANSCRIPT_CHUNK_BYTES, transcriptGenOf, type TranscriptCursor } from './transcript-wire.js'
 import type { ProcStat, RemoteClaudeStatus, SystemPressure, VitalsSnapshot } from './vitals-types.js'
+import { byKind, checkClaudeStatusMap, field, fields, isNonEmptyStr, isObject, isProcTuples, isRootTuples, kinded, okOrRefused, oneOf, type Check, type Shape } from './host-wire-checks.js'
 
 export const WIRE_VERSION = 1
 
@@ -40,7 +41,10 @@ export type HostIdentity = {
   spawnCwd?: string
   claudeConfigDir?: string
   platform?: string
+  /** It signs Claude launches in without its login: an API key or a fallback token of its own. */
   hasOwnAuth?: boolean
+  /** It has a fallback token of its own. */
+  hasOwnFallback?: boolean
 }
 
 /** What `snapshot` says as data: `VitalsSnapshot` without its derived readers (`snapshotFrom` rebuilds them), and who answered. */
@@ -158,90 +162,6 @@ const valueFromJson: { [K in WireOp]: (j: unknown, kind?: string) => WireValue[K
   },
 }
 
-type Field = 'string' | 'number' | 'boolean' | 'array' | 'object' | 'strings' | 'files'
-type Shape = Record<string, Field>
-type Check = (v: unknown, kind?: string) => string | undefined
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-const IS: Record<Field, (v: unknown) => boolean> = {
-  string: v => typeof v === 'string',
-  number: v => typeof v === 'number' && Number.isFinite(v),
-  boolean: v => typeof v === 'boolean',
-  array: Array.isArray,
-  object: isObject,
-  strings: v => Array.isArray(v) && v.every(x => typeof x === 'string'),
-  files: v => Array.isArray(v) && v.every(f => isObject(f) && typeof f.name === 'string' && typeof f.data === 'string'),
-}
-const fields = (shape: Shape, mode: readonly string[] | 'open' = []): Check => v => {
-  if (!isObject(v)) return 'is not an object'
-  const named = new Set(Object.keys(shape).map(k => k.replace(/\?$/, '')))
-  for (const k of Object.keys(shape)) {
-    const name = k.replace(/\?$/, '')
-    if (v[name] === undefined && k.endsWith('?')) continue
-    if (!IS[shape[k]!](v[name])) return `${name} is ${k.endsWith('?') ? 'not' : 'missing or not'} a ${shape[k]}`
-  }
-  if (mode === 'open') return undefined
-  const unknown = Object.keys(v).find(k => !named.has(k) && !mode.includes(k))
-  return unknown && `${unknown} is not a field here`
-}
-const kinded = (shapes: Record<string, Shape>): Check => v => {
-  if (!isObject(v)) return 'is not an object'
-  const kind = v.kind
-  if (typeof kind !== 'string' || !Object.hasOwn(shapes, kind)) return `kind ${String(kind)} is not one of ${Object.keys(shapes).join(', ')}`
-  return fields(shapes[kind]!, ['kind'])(v)
-}
-const byKind = (checks: Record<string, Check>): Check => (v, kind) =>
-  kind !== undefined && Object.hasOwn(checks, kind) ? checks[kind]!(v) : `has no check for kind ${String(kind)}`
-const oneOf = (...allowed: string[]): Check => v => (typeof v === 'string' && allowed.includes(v) ? undefined : `${JSON.stringify(v)} is not one of ${allowed.join(', ')}`)
-const field = (v: unknown, k: string): unknown => (isObject(v) ? v[k] : undefined)
-const okOrRefused = (shape: Shape): Check => v =>
-  field(v, 'ok') === true ? fields({ ok: 'boolean', ...shape }, 'open')(v) : field(v, 'ok') === false ? fields({ ok: 'boolean', reason: 'string' }, 'open')(v) : 'ok is not a boolean'
-
-const isNonEmptyStr = (v: unknown): boolean => typeof v === 'string' && v.trim().length > 0
-const isRootTuples = (v: unknown): boolean =>
-  Array.isArray(v) && v.every(e => Array.isArray(e) && e.length === 2 && typeof e[0] === 'string' && typeof e[1] === 'number' && Number.isFinite(e[1]))
-const isProcTuples = (v: unknown): boolean =>
-  Array.isArray(v) && v.every(e => Array.isArray(e) && e.length === 2 && typeof e[0] === 'number' && Number.isFinite(e[0]) && isObject(e[1]))
-
-const CLAUDE_LIVE_STATUS = fields({
-  sessionId: 'string',
-  status: 'string',
-  'statusUpdatedAt?': 'number',
-  'waitingFor?': 'string',
-  'cwd?': 'string',
-})
-
-const CONTEXT_FOOTER = fields({ percent: 'number', shape: 'string' })
-const REMOTE_CLAUDE_STATUS: Check = v => {
-  const bad = fields({
-    'claudeSessionId?': 'string',
-    'status?': 'object',
-    'windowActivitySec?': 'number',
-    'contextPct?': 'number',
-    'contextTokens?': 'number',
-    'contextFooter?': 'object',
-    'runningModel?': 'string',
-  })(v)
-  if (bad) return bad
-  const st = field(v, 'status')
-  if (st !== undefined) { const err = CLAUDE_LIVE_STATUS(st); if (err) return err }
-  const ft = field(v, 'contextFooter')
-  if (ft !== undefined) {
-    const err = CONTEXT_FOOTER(ft) ?? oneOf('ctx', 'bar')(field(ft, 'shape'))
-    if (err) return `contextFooter: ${err}`
-  }
-  return undefined
-}
-
-const checkClaudeStatusMap = (v: unknown): string | undefined => {
-  if (v === undefined) return undefined
-  if (!isObject(v)) return 'claudeStatus is not an object'
-  for (const [name, entry] of Object.entries(v)) {
-    const err = REMOTE_CLAUDE_STATUS(entry)
-    if (err) return `claudeStatus.${name}: ${err}`
-  }
-  return undefined
-}
-
 const IDENTITY_CHECK: Check = v =>
   fields({
     hostname: 'string',
@@ -250,6 +170,7 @@ const IDENTITY_CHECK: Check = v =>
     'claudeConfigDir?': 'string',
     'platform?': 'string',
     'hasOwnAuth?': 'boolean',
+    'hasOwnFallback?': 'boolean',
   }, 'open')(v)
   ?? (!isNonEmptyStr(field(v, 'hostname')) ? 'hostname is empty'
     : !isNonEmptyStr(field(v, 'stateDir')) ? 'stateDir is empty'
@@ -286,6 +207,7 @@ const TASK = kinded({
   cut_fork: { from: 'string', at: 'string', cwd: 'string', 'model?': 'string' },
   drop_cut: { id: 'string' },
   stat: { path: 'string' },
+  claude_auth: { action: 'string' },
 })
 
 const SAFE_FILE_PART_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/
@@ -374,6 +296,7 @@ const LAUNCH_SPEC: Check = v =>
     'worktreePath?': 'string',
     'sessionToken?': 'string',
     'fallbackOAuthToken?': 'string',
+    'loginHolds?': 'boolean',
     'decisionsEnabled?': 'boolean',
     'continued?': 'boolean',
     'ownTimers?': 'boolean',
@@ -443,7 +366,14 @@ const ARG_CHECKS: { [K in WireOp]: Check } = {
     }
     return undefined
   },
-  task: v => TASK(v) ?? (field(v, 'kind') === 'pre_handoff' ? SUBJECT(field(v, 'subject')) : undefined),
+  task: v => {
+    const bad = TASK(v)
+    if (bad) return bad
+    const kind = field(v, 'kind')
+    if (kind === 'pre_handoff') return SUBJECT(field(v, 'subject'))
+    if (kind === 'claude_auth') return oneOf('status', 'mark_lapsed')(field(v, 'action'))
+    return undefined
+  },
 }
 
 /** Per op, why an answer value is refused, or undefined. */
@@ -533,6 +463,7 @@ const VALUE_CHECKS: { [K in WireOp]: Check } = {
     cut_fork: okOrRefused({ id: 'string', at: 'string' }),
     drop_cut: v => (field(v, 'ok') === true ? undefined : 'ok is not true'),
     stat: okOrRefused({ exists: 'boolean', size: 'number', isFile: 'boolean' }),
+    claude_auth: v => fields({ status: 'string', hasOwnFallback: 'boolean' })(v) ?? oneOf('api-key', 'login', 'needs-fallback')(field(v, 'status')),
   }),
 }
 

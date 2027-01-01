@@ -5,13 +5,12 @@ import { existsSync, mkdirSync } from 'fs'
 import { join, resolve } from 'path'
 import { clearNeedsAuthEntry, describeSetAt, NEEDS_AUTH_CLEARED_NOTE } from '../../engines/claude-needs-auth.js'
 import { nowMs } from '../../shared/clock.js'
-import { CLAUDE_OAUTH_TOKEN_VAR, claudeConfigDir } from '../../shared/constants.js'
-import type { ClaudeLaunchAnswer, ClaudeLaunchSpec, LaunchSignInVia, SessionLiveness, StartSpec } from '../../shared/host-protocol.js'
+import type { ClaudeLaunchAnswer, ClaudeLaunchSpec, SessionLiveness, StartSpec } from '../../shared/host-protocol.js'
 import { withRaisedFdLimit } from '../../shared/spawn-env.js'
 import { BRIDGE_SYNC_LAUNCH_WAIT_MS, buildInnerLaunchCommand, buildUnconfinedClaudeArgs, buildUnconfinedClaudeEnv, spawnLogPaths } from '../claude-launch-cmd.js'
 import { claudeSignIn, describeSignIn, signInSteps as signInStepsFor } from '../claude-signin.js'
 import { onDiskSpelling, preApproveClaudeTrust } from '../claude-trust.js'
-import { removeLaunchFiles, shq, writeAnthropicApiKey, writeClaudeOAuthToken, writeSessionToken, writeSpawnPrompt } from '../launch-files.js'
+import { removeLaunchFiles, shq, signInStage, writeSessionToken, writeSpawnPrompt } from '../launch-files.js'
 import { modsExport } from '../mods.js'
 import { BRIDGE_MCP_SERVER_KEY, syncHydraBridge } from '../plugin-manifest.js'
 import { tmuxSync } from '../tmux.js'
@@ -20,6 +19,7 @@ const HYDRA_DIR = join(import.meta.dir, '..', '..')
 
 export type LocalLaunchContext = {
   stateDir: string
+  configDir: string
   spawnCwd: string | undefined
   bridgeEndpoint: string | undefined
   start: (spec: StartSpec) => Promise<SessionLiveness>
@@ -53,8 +53,7 @@ export async function launchClaudeOnHost(spec: ClaudeLaunchSpec, ctx: LocalLaunc
   if (!existsSync(launchCwd)) return { ok: false, reason: `launch directory ${launchCwd} does not exist` }
   if (!Bun.which('claude')) return { ok: false, reason: 'claude binary not found on PATH' }
 
-  const configDir = claudeConfigDir()
-  const { stateDir } = ctx
+  const { stateDir, configDir } = ctx
   const spawnLogsDir = join(stateDir, 'spawn-logs')
 
   try {
@@ -80,25 +79,10 @@ export async function launchClaudeOnHost(spec: ClaudeLaunchSpec, ctx: LocalLaunc
       process.stderr.write(`host: spawn ${spec.tmuxName}: bridge sync skipped (non-fatal): ${reasonOf(err)}\n`)
     }
 
-    // Far-auth-first: API key -> far login -> far/daemon 0600 OAuth fallback unlinked before claude execs.
-    let signInVia: LaunchSignInVia | undefined
-    let signInSteps: string[] = []
-    const farApiKey = process.env.ANTHROPIC_API_KEY?.trim()
-    if (farApiKey) {
-      signInVia = 'api-key'
-      // Forward via 0600 file unlinked before claude execs because a running tmux server freezes its initial env.
-      signInSteps = [
-        `unset ${CLAUDE_OAUTH_TOKEN_VAR}`,
-        writeAnthropicApiKey(spec.tmuxName, spec.sessionId, farApiKey, stateDir).load,
-      ]
-    } else {
-      const signIn = await claudeSignIn(configDir, nowMs(), spec.fallbackOAuthToken)
-      if (signIn) {
-        signInVia = signIn.via
-        signInSteps = signInStepsFor(signIn, token => writeClaudeOAuthToken(spec.tmuxName, spec.sessionId, token, stateDir).load, spec.fallbackOAuthToken)
-        process.stderr.write(`host: spawn ${spec.tmuxName}: signs in with ${describeSignIn(signIn)}\n`)
-      }
-    }
+    // This machine's own sign-in first; the daemon's fallback token only when it has none and its login does not hold.
+    const signIn = await claudeSignIn(configDir, nowMs(), { externalFallback: spec.fallbackOAuthToken, loginHolds: spec.loginHolds })
+    const signInSteps = signIn ? signInStepsFor(signIn, signInStage(spec.tmuxName, spec.sessionId, stateDir)) : []
+    if (signIn) process.stderr.write(`host: spawn ${spec.tmuxName}: signs in with ${describeSignIn(signIn)}\n`)
 
     const promptFile = spec.mode.kind === 'resume' ? null : writeSpawnPrompt(spec.tmuxName, spec.sessionId, spec.mode.prompt, stateDir)
     const tokenFile = spec.sessionToken ? writeSessionToken(spec.tmuxName, spec.sessionId, spec.sessionToken, stateDir) : null
@@ -154,7 +138,7 @@ export async function launchClaudeOnHost(spec: ClaudeLaunchSpec, ctx: LocalLaunc
       stderrLogPath: logs.stderrLog,
       debugLogPath: logs.debugLog,
       ...(claudeSessionId ? { claudeSessionId } : {}),
-      ...(signInVia ? { signInVia } : {}),
+      ...(signIn ? { signInVia: signIn.via } : {}),
       ...(cleared ? { channelNote: NEEDS_AUTH_CLEARED_NOTE } : {}),
     }
   } catch (err) {

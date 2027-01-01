@@ -14,6 +14,7 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import { registry } from '../sessions/registry.js'
 import { hosts } from '../infra/host/pool.js'
+import type { HostName } from '../shared/host-protocol.js'
 import { tmuxAsync } from '../infra/tmux.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import { gateway, PLATFORM, DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
@@ -28,7 +29,7 @@ import { reportUsage, type UsageReading } from './usage-alerts.js'
 import { sessionTranscriptPath } from '../infra/usage.js'
 import { _resetLoginOutageForTesting, type ProbeSeams, isRenewing, noteLoginClear, noteLoginExpiring, noteLoginLost, noteLoginRenewedElsewhere, renewLogin } from './login-outage.js'
 import { claudeEngine } from '../sessions/engine-instances.js'
-import { mainSubject } from '../sessions/main.js'
+import { mainSignInVia, mainSubject } from '../sessions/main.js'
 import { nowMs } from '../shared/clock.js'
 
 // ---------------------------------------------------------------------------
@@ -90,7 +91,7 @@ export type PaneProbeIO = {
   // Edit a sent message; optional so tests need not fake it (the login alert grows by edits).
   editMessage?: (channelId: string, messageId: string, text: string) => Promise<void>
   // Main's engine, read through its record as main-handoff reads it; optional: tests without it read main's pane alone.
-  main?: { detect: (tail: string) => BlockingState | null; login: LoginRenewal; lostTurn: () => LoginFailedTurn | null }
+  main?: { detect: (tail: string) => BlockingState | null; login: LoginRenewal; lostTurn: () => LoginFailedTurn | null; signInVia?: SignInVia }
 }
 
 const hostOfTmux = (t: string) => { const s = findSession(t); return s ? hosts.of(s) : hosts.local }
@@ -149,14 +150,14 @@ const defaultIO: PaneProbeIO = {
   },
   getMessageUrl: (channelId, messageId) => gateway.getMessageUrl(channelId, messageId),
   get defaultChannel() { return DEFAULT_SESSION_CHANNEL },
-  main: { detect: (tail) => claudeEngine.detectBlockingState(mainSubject(), tail), login: claudeEngine.login, lostTurn: () => claudeEngine.loginFailedTurn(mainSubject()) },
+  main: { detect: (tail) => claudeEngine.detectBlockingState(mainSubject(), tail), login: claudeEngine.login, lostTurn: () => claudeEngine.loginFailedTurn(mainSubject()), get signInVia() { return mainSignInVia() } },
 }
 const mainEngine = () => io.main ?? { detect: (tail: string) => detectBlockingState(tail), login: CLAUDE_LOGIN, lostTurn: () => null }
-// The session's engine renewal, lost-turn reader, fallback sign-in (none for main: only its next start chooses again) and the sign-in its launch took; null for an engine whose login hydra does not renew.
-function loginOf(entry: ProbeEntry): { login: LoginRenewal; lostTurn: () => LoginFailedTurn | null; fallback?: LoginFallback; signInVia?: SignInVia } | null {
-  if (entry.isMain) return mainEngine()
+// The session's engine renewal and the host whose login it is, lost-turn reader, fallback sign-in (none for main: only its next start chooses again) and the sign-in its launch took; null for an engine whose login hydra does not renew.
+function loginOf(entry: ProbeEntry): { login: LoginRenewal; host: HostName; lostTurn: () => LoginFailedTurn | null; fallback?: LoginFallback; signInVia?: SignInVia } | null {
+  if (entry.isMain) return { ...mainEngine(), host: hosts.localName }
   const info = findSession(entry.tmuxName)
-  return info?.adapter.login ? { login: info.adapter.login, lostTurn: () => info.adapter.loginFailedTurn?.(info) ?? null, fallback: info.adapter.loginFallback?.(info) ?? undefined, signInVia: info.signInVia } : null
+  return info?.adapter.login ? { login: info.adapter.login, host: hosts.nameOf(info), lostTurn: () => info.adapter.loginFailedTurn?.(info) ?? null, fallback: info.adapter.loginFallback?.(info) ?? undefined, signInVia: info.signInVia } : null
 }
 
 let io: PaneProbeIO = defaultIO
@@ -625,16 +626,16 @@ async function notifyLoginRequired(entry: ProbeEntry, now: number): Promise<void
       const engine = loginOf(entry)
       if (isRenewing(name) || !engine) return
       const sessionId = entry.isMain ? 'main' : findSession(name)?.sessionId
-      if (stage === 'expiring') await noteLoginExpiring(name, engine.login)
+      if (stage === 'expiring') await noteLoginExpiring(name, engine.login, engine.host)
       else if (sessionId) await noteLoginLost({ tmuxName: name, sessionId, threadId: channelId, isMain: entry.isMain, ...engine })
-      if (autoLoginEnabled()) void renewLogin(engine.login)
+      if (autoLoginEnabled()) void renewLogin(engine.login, engine.host)
       return
     }
 
     if (stage === 'success') {
       // A login finished by hand renews every session of the engine (this one retries its own turn).
       const engine = loginOf(entry)
-      if (engine) await noteLoginRenewedElsewhere(name, engine.login)
+      if (engine) await noteLoginRenewedElsewhere(name, engine.login, engine.host)
       const dismissed = await confirmAndDismissLoginSuccess(name)
       lines = [
         `> ✅ **${name}** — login successful.`,
@@ -788,7 +789,7 @@ export async function probeAllSessions(now?: number): Promise<void> {
     }
 
     if (!detected) {
-      noteLoginClear(key)
+      noteLoginClear(key, hosts.nameOf(sessionInfo ?? {}))
       clearState(key, t, 'cleared') // no detection — genuine leave; reset latch
       setVerdict(key, { verdict: 'clean' }, t)
       continue

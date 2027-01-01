@@ -1,4 +1,4 @@
-import { LOCAL_HOST, type ClaudeLaunchAnswer, type Host, type HostName, type HostView, type InboxFile, type InboxTarget, type PaneTarget, type SessionLiveness, type StopOutcome } from '../../shared/host-protocol.js'
+import { LOCAL_HOST, type AuthCapabilities, type ClaudeLaunchAnswer, type Host, type HostName, type HostView, type InboxFile, type InboxTarget, type PaneTarget, type SessionLiveness, type StopOutcome } from '../../shared/host-protocol.js'
 import type { VitalsSnapshot } from '../../shared/vitals-types.js'
 import { CLAUDE_CONFIG } from '../config.js'
 import { LocalHost } from './local-host.js'
@@ -17,6 +17,7 @@ class UnknownHost implements Host {
   reading(): undefined { return undefined }
   cachedSnapshot(): undefined { return undefined }
   sshTarget(): undefined { return undefined }
+  authCapabilities(): AuthCapabilities { return { hasOwnAuth: false, hasOwnFallback: false } }
   private down(): Promise<never> { return Promise.reject(new HostUnreachableError(this.name, 'not declared in hydra.toml')) }
   snapshot(): Promise<VitalsSnapshot> { return this.down() }
   start(): Promise<SessionLiveness> { return Promise.resolve('unreachable') }

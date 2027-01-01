@@ -1,5 +1,5 @@
-// Login outage: an engine's login is one credential for every session of that engine, so when it lapses every session
-// that starts a turn stops on the same failure. This module turns those into one alert per engine in the operator's
+// Login outage: an engine's login is one credential for every session of that engine on one machine, so when it lapses every session
+// there that starts a turn stops on the same failure. This module turns those into one alert per engine and machine in the operator's
 // main channel, renews the login from one session when the operator answers it, and then recovers the sessions whose
 // turns were lost. It knows no engine: each supplies its LoginRenewal (engine-adapter), and engines without one are
 // never part of an outage.
@@ -11,8 +11,8 @@
 // With a fallback sign-in set up (LoginFallback: Claude's fallback token), a paused session is not held for a renewal: it is
 // relaunched, and its launch takes the fallback (resumed where it can be, fresh where not), and one note in main says so.
 // Main is not relaunched (the CLI starts it); nor is a session moved once already that stops again soon after: both alert as before.
-// A session whose launch took the fallback (SessionInfo.signInVia) that stops has failed on the fallback, not the login: it alerts,
-// and the login is not marked lapsed. Once the login is back, every session on the fallback, moved or launched there, is relaunched
+// A session whose launch took the fallback or an API key (SessionInfo.signInVia) that stops has failed on that, not the login: it
+// alerts, and the login is not marked lapsed. Once the login is back, every session on the fallback, moved or launched there, is relaunched
 // onto it at a moment it is not in a turn, and one line in main names them.
 //
 // Why one renewal is enough (Claude, 2026-12-03): a session that never ran /login answered its next turn after another
@@ -23,12 +23,14 @@
 
 import { operatorIds } from '../sessions/access.js'
 import { DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
+import { hosts } from '../infra/host/pool.js'
 import { safeEdit, safeSend } from '../infra/util.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { registry, type SessionInfo } from '../sessions/registry.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import type { LoginFailedTurn, LoginFallback, LoginRenewal, SignInVia } from '../engines/engine-adapter.js'
 import { nowDate, nowMs } from '../shared/clock.js'
+import { LOCAL_HOST, type HostName } from '../shared/host-protocol.js'
 
 // ---------------------------------------------------------------------------
 // Seams
@@ -60,8 +62,8 @@ export type LoginOutageIO = {
 
 /** A session in its thread, as a relaunch names it. */
 export type SessionRef = { tmuxName: string; sessionId: string; threadId: string }
-/** A session on the fallback, with its engine's login and fallback. */
-export type FallbackSession = SessionRef & { login: LoginRenewal; fallback: LoginFallback }
+/** A session on the fallback, with its engine's login and fallback on its `host` (absent: local). */
+export type FallbackSession = SessionRef & { login: LoginRenewal; fallback: LoginFallback; host?: HostName }
 
 /** What a relaunch for the sign-in did: which tier ran and the session it started, or why it could not (busy: not now, later). */
 export type SignInRelaunch = { ok: true; method: 'resumed' | 'forked' | 'respawned'; sessionId: string; tmuxName: string } | { ok: false; reason: string; busy?: true; tornDown?: true; dropped?: number; unconnected?: true }
@@ -119,7 +121,7 @@ const defaultIO: LoginOutageIO = {
   relaunch: (s, onto) => relauncher ? relauncher(s, onto) : Promise.resolve({ ok: false, reason: 'no relaunch is bound' }),
   onFallback: () => [...registry.values()].flatMap(info => {
     const fallback = info.signInVia === 'fallback' && live(info) ? info.adapter.loginFallback?.(info) : null
-    return fallback && info.adapter.login ? [{ tmuxName: info.tmuxName, sessionId: info.sessionId, threadId: info.threadId, login: info.adapter.login, fallback }] : []
+    return fallback && info.adapter.login ? [{ tmuxName: info.tmuxName, sessionId: info.sessionId, threadId: info.threadId, login: info.adapter.login, fallback, host: hosts.nameOf(info) }] : []
   }),
 }
 
@@ -133,7 +135,7 @@ export function _resetLoginOutageIO(): void { io = defaultIO }
 
 /**
  * A session whose turn the login stopped. `sessionId` is 'main' for the main session. `login` is its engine's renewal,
- * which keys the outage it joins; `lostTurn` reads its last turn's login failure from the engine's record (whether or
+ * which with its `host` (absent: local) keys the outage it joins; `lostTurn` reads its last turn's login failure from the engine's record (whether or
  * not the login has come back since).
  */
 export type PausedSession = {
@@ -142,12 +144,15 @@ export type PausedSession = {
   lostTurn: () => LoginFailedTurn | null
   fallback?: LoginFallback
   signInVia?: SignInVia   // the sign-in its launch took
+  host?: HostName
 }
 
-// One per engine credential. 'expiring' is the early warning (the engine says the login lapses soon); it closes when
+// One per engine credential: an engine's login on one machine. 'expiring' is the early warning (the engine says the login lapses soon); it closes when
 // the warning goes away, and a real lapse always opens with a new post, so it pings.
 type Outage = {
   login: LoginRenewal
+  host: HostName
+  apiKey: boolean          // the API key failed, not the login
   paused: Map<string, PausedSession>
   alertId: string | null
   reason: 'expired' | 'expiring'
@@ -158,12 +163,21 @@ type Outage = {
   note: string | null      // the alert's last line while renewing or after a failed try
 }
 
-const outages = new Map<LoginRenewal, Outage>()
-const warnedAt = new Map<LoginRenewal, number>()
+// An API key is a credential of its own, which no /login renews: its failures are never in the login's outage.
+const outageKey = (login: LoginRenewal, host: HostName = LOCAL_HOST, apiKey = false): string => `${login.name}\0${host}\0${apiKey}`
+const keyOf = (o: Outage): string => outageKey(o.login, o.host, o.apiKey)
+const isRemote = (o: { host?: HostName }): boolean => (o.host ?? LOCAL_HOST) !== LOCAL_HOST
+/** ' on <host>' for a login of another machine, for the texts; nothing for this one's. */
+const onHost = (o: { host?: HostName }): string => isRemote(o) ? ` on ${o.host}` : ''
+
+// Both by outageKey.
+const outages = new Map<string, Outage>()
+const warnedAt = new Map<string, number>()
 const lastDelivery = new Map<string, Delivery>()
 // Sessions a renewal already handled, with the failure it handled (null when there is no record to name it). Until
 // the probe sees one clear, its old failure is not a new outage: a session told to continue still ends on that failure.
-const handledFailures = new Map<string, string | null>()
+const handledFailures = new Map<string, string | null>()   // by paneKey
+const paneKey = (tmuxName: string, host: HostName = LOCAL_HOST): string => `${host}\0${tmuxName}`
 const failureId = (p: PausedSession): string | null => io.loginFailedTurn(p)?.id ?? null
 
 const EXPIRING_REALERT_MS = 24 * 60 * 60_000
@@ -202,24 +216,27 @@ function bold(names: Iterable<string>): string {
   return all.length > MAX_NAMES ? `${shown} and ${all.length - MAX_NAMES} more` : shown
 }
 
+const attachCommand = (o: Outage, tmuxName: string): string => `${isRemote(o) ? 'hydra attach' : 'tmux attach -t'} ${tmuxName}`
+
 function alertText(o: Outage): string {
   const mention = io.operator() ? `<@${io.operator()}> ` : ''
-  const name = o.login.name
+  const name = o.login.name, on = onHost(o)
   // Every session paused here was launched on the fallback: the token failed, not the login. One alert mixing both keeps the
   // login's head, and each fallback session's note says what failed for it.
   const fallbackOnly = o.reason === 'expired' && [...o.paused.values()].every(p => p.signInVia === 'fallback')
-  const head = o.reason === 'expiring'
-    ? `> 🔑 ${mention}${name} login expires soon (seen in **${o.expiringIn}**) · renew now so it does not stop a session mid-work`
-    : fallbackOnly
-      ? `> 🔑 ${mention}${name} fallback token did not sign in · paused: ${bold(o.paused.keys())} · renew it (docs/claude-token.md)`
-      : `> 🔑 ${mention}${name} login expired · paused: ${bold(o.paused.keys())}`
-  const lines = [head]
+  const pausedHere = `paused: ${bold(o.paused.keys())}`
+  let head: string
+  if (o.reason === 'expiring') head = `${name} login${on} expires soon (seen in **${o.expiringIn}**) · renew now so it does not stop a session mid-work`
+  else if (o.apiKey) head = `${name} API key${on} did not sign in · ${pausedHere} · replace it (docs/claude-token.md)`
+  else if (fallbackOnly) head = `${name} fallback token${on} did not sign in · ${pausedHere} · renew it (docs/claude-token.md)`
+  else head = `${name} login${on} expired · ${pausedHere}`
+  const lines = [`> 🔑 ${mention}${head}`]
   if (o.renewing) {
-    lines.push(`> Typed \`${o.login.keys[0]}\` into **${o.renewing}**. Sign in with the browser that opened on hydra's machine.`)
-    if (o.oauthUrl) lines.push(`> Browser didn't open? ${o.oauthUrl} (if it shows a code, paste it in: \`tmux attach -t ${o.renewing}\`)`)
+    lines.push(`> Typed \`${o.login.keys[0]}\` into **${o.renewing}**. Sign in with the browser that opened on ${isRemote(o) ? o.host : "hydra's machine"}.`)
+    if (o.oauthUrl) lines.push(`> Browser didn't open? ${o.oauthUrl} (if it shows a code, paste it in: \`${attachCommand(o, o.renewing)}\`)`)
   } else if (fallbackOnly) {
     lines.push(`> Or reply \`${LOGIN_WORD}\` here to sign in with the login: once it holds, hydra moves them onto it.`)
-  } else {
+  } else if (!o.apiKey) {
     lines.push(`> Reply \`${LOGIN_WORD}\` here to renew it.`)
   }
   if (o.note) lines.push(`> ${o.note}`)
@@ -253,23 +270,27 @@ async function writeAlert(o: Outage, text: string): Promise<void> {
 
 /** A session's turn stopped on the login. The first one opens its engine's alert; later ones are added to it. */
 export async function noteLoginLost(p: PausedSession): Promise<void> {
-  if (outages.get(p.login)?.paused.has(p.tmuxName) || moving.has(p.threadId)) return
-  if (handledFailures.has(p.tmuxName)) {
-    const handled = handledFailures.get(p.tmuxName)
+  if (outages.get(outageKey(p.login, p.host, p.signInVia === 'api-key'))?.paused.has(p.tmuxName) || moving.has(p.threadId)) return
+  const pane = paneKey(p.tmuxName, p.host)
+  if (handledFailures.has(pane)) {
+    const handled = handledFailures.get(pane)
     const id = failureId(p)
     if (handled === null || id === null || id === handled) return
-    handledFailures.delete(p.tmuxName)
+    handledFailures.delete(pane)
   }
+  const movedAt = moved.get(p.threadId)
+  // A session elsewhere has no failure record here, so a continued one can show the line it was moved for. The probe reports it again
+  // after its cooldown: a fallback that did fail is told then.
+  if (movedAt !== undefined && isRemote(p) && p.signInVia === 'fallback' && io.now() - movedAt < REMOTE_SETTLE_MS) return
   // The alert stands in for the reply guard's relay of the error line.
   io.clearPendingReply(p.sessionId, p.threadId)
   // With a fallback sign-in, the session is relaunched onto it instead of waiting, in the background so the probe goes on with
-  // the rest. One launched on the fallback failed on it, not on the login: it alerts, saying so, and the login is not marked
-  // lapsed. One moved within FALLBACK_REPEAT_MS that stops again is not moved again: it alerts too. A relaunch that fails alerts
+  // the rest. One launched on the fallback or an API key failed on that, not on the login: it alerts, saying so, and the login is
+  // not marked lapsed. One moved within FALLBACK_REPEAT_MS that stops again is not moved again: it alerts too. A relaunch that fails alerts
   // as well. (Main has no fallback here: the CLI starts it, pane-probe loginOf.)
-  const onIt = p.signInVia === 'fallback'
-  const movedAt = moved.get(p.threadId)
+  const onIt = p.signInVia === 'fallback', onKey = p.signInVia === 'api-key'
   const again = movedAt !== undefined && io.now() - movedAt < FALLBACK_REPEAT_MS
-  if (p.fallback && !onIt && !again) {
+  if (p.fallback && !onIt && !onKey && !again) {
     moving.add(p.threadId)
     void moveToFallback(p, p.fallback)
       .catch(err => process.stderr.write(`daemon: login-outage: moving ${p.tmuxName} to the fallback sign-in failed: ${err}\n`))
@@ -278,36 +299,40 @@ export async function noteLoginLost(p: PausedSession): Promise<void> {
   }
   await pauseInAlert(p, onIt
     ? `**${p.tmuxName}** signs in with the fallback, and the fallback did not sign in: renew it (docs/claude-token.md).`
+    : onKey ? `**${p.tmuxName}** signs in with an API key, and the key did not sign in: replace it (docs/claude-token.md).`
     : again && p.fallback ? `**${p.tmuxName}** stopped on the login again soon after its move: it is not moved again.` : null)
 }
 
 /** Adds a stopped session to its engine's alert (opening it), with a note for the alert's last line. */
 async function pauseInAlert(p: PausedSession, note: string | null): Promise<void> {
-  let o = outages.get(p.login)
+  const apiKey = p.signInVia === 'api-key'
+  const key = outageKey(p.login, p.host, apiKey)
+  let o = outages.get(key)
   if (!o) {
-    o = { login: p.login, paused: new Map(), alertId: null, reason: 'expired', renewing: null, typedKeys: false, oauthUrl: null, note: null }
-    outages.set(p.login, o)
+    o = { login: p.login, host: p.host ?? LOCAL_HOST, apiKey, paused: new Map(), alertId: null, reason: 'expired', renewing: null, typedKeys: false, oauthUrl: null, note: null }
+    outages.set(key, o)
   } else if (o.reason === 'expiring') {
     // The lapse gets its own post, which pings; an edit to the warning far up the channel would notify no one. Changed
     // in place: a renewal already running holds this object and must see what it becomes.
     const warning = o.alertId
     o.alertId = null
     o.reason = 'expired'
-    if (warning) void chained(() => io.edit(io.defaultChannel(), warning, `> ${o!.login.name} login expired: see below.`).catch(() => {}))
+    if (warning) void chained(() => io.edit(io.defaultChannel(), warning, `> ${o!.login.name} login${onHost(o!)} expired: see below.`).catch(() => {}))
   }
   o.paused.set(p.tmuxName, p)
   if (note) o.note = note
-  process.stderr.write(`daemon: login-outage: ${p.tmuxName} paused on ${p.login.name} login (${o.paused.size} paused)\n`)
+  process.stderr.write(`daemon: login-outage: ${p.tmuxName} paused on ${p.login.name} ${apiKey ? 'API key' : 'login'}${onHost(p)} (${o.paused.size} paused)\n`)
   await postOrEdit(o)
 }
 
-/** The engine warns that its login lapses soon: one early alert a day, while no outage of that engine is open. */
-export async function noteLoginExpiring(tmuxName: string, login: LoginRenewal): Promise<void> {
-  const at = warnedAt.get(login)
-  if (outages.has(login) || (at !== undefined && io.now() - at < EXPIRING_REALERT_MS)) return
-  warnedAt.set(login, io.now())
-  const o: Outage = { login, paused: new Map(), alertId: null, reason: 'expiring', expiringIn: tmuxName, renewing: null, typedKeys: false, oauthUrl: null, note: null }
-  outages.set(login, o)
+/** The engine warns that its login on `host` lapses soon: one early alert a day, while no outage of that login is open. */
+export async function noteLoginExpiring(tmuxName: string, login: LoginRenewal, host: HostName = LOCAL_HOST): Promise<void> {
+  const key = outageKey(login, host)
+  const at = warnedAt.get(key)
+  if (outages.has(key) || (at !== undefined && io.now() - at < EXPIRING_REALERT_MS)) return
+  warnedAt.set(key, io.now())
+  const o: Outage = { login, host, apiKey: false, paused: new Map(), alertId: null, reason: 'expiring', expiringIn: tmuxName, renewing: null, typedKeys: false, oauthUrl: null, note: null }
+  outages.set(key, o)
   await postOrEdit(o)
 }
 
@@ -316,24 +341,25 @@ export async function noteLoginExpiring(tmuxName: string, login: LoginRenewal): 
  * stopped session that reads clear means the login is back (renewed where hydra did not see it), so the rest recover;
  * a warning that is gone means the login was renewed, so the early alert closes.
  */
-export function noteLoginClear(tmuxName: string): void {
-  handledFailures.delete(tmuxName)
+export function noteLoginClear(tmuxName: string, host: HostName = LOCAL_HOST): void {
+  handledFailures.delete(paneKey(tmuxName, host))
   for (const o of outages.values()) {
-    if (o.renewing) continue
+    if (o.renewing || o.host !== host) continue
+    if (o.apiKey) { leave(o, tmuxName); continue }   // nothing was renewed: the others still wait
     if (o.reason === 'expired' && o.paused.has(tmuxName)) void finish(o, tmuxName)
     else if (o.reason === 'expiring' && o.expiringIn === tmuxName) {
-      outages.delete(o.login)
-      void postOrEdit(o, `> ✅ ${o.login.name} login renewed (the warning in **${tmuxName}** is gone)`)
+      outages.delete(keyOf(o))
+      void postOrEdit(o, `> ✅ ${o.login.name} login${onHost(o)} renewed (the warning in **${tmuxName}** is gone)`)
     }
   }
 }
 
 /**
  * A login finished in a pane hydra was not driving (someone renewed it by hand): the credential is back for every
- * session of that engine. False when no outage of that engine was open.
+ * session of that engine on `host`. False when no outage of that login was open.
  */
-export async function noteLoginRenewedElsewhere(tmuxName: string, login: LoginRenewal): Promise<boolean> {
-  const o = outages.get(login)
+export async function noteLoginRenewedElsewhere(tmuxName: string, login: LoginRenewal, host: HostName = LOCAL_HOST): Promise<boolean> {
+  const o = outages.get(outageKey(login, host))
   if (!o) return false
   if (!o.renewing) await finish(o, tmuxName)
   return true
@@ -344,24 +370,28 @@ export async function noteLoginRenewedElsewhere(tmuxName: string, login: LoginRe
 // ---------------------------------------------------------------------------
 
 /**
- * The operator's answer in main: "login" while an alert is open renews every open one. Returns true when the message
+ * The operator's answer in main: "login" while an alert a login can answer is open renews every such one. Returns true when the message
  * was that answer (the caller then does not deliver it anywhere).
  */
 export function takeLoginWord(channelId: string, content: string, react: (emoji: string) => void): boolean {
-  if (!outages.size || channelId !== io.defaultChannel() || content.trim().toLowerCase() !== LOGIN_WORD) return false
-  void Promise.all([...outages.keys()].map(l => renewLogin(l))).then(oks => react(oks.every(Boolean) ? '✅' : '❌'))
+  if (channelId !== io.defaultChannel() || content.trim().toLowerCase() !== LOGIN_WORD) return false
+  const open = [...outages.values()].filter(o => !o.apiKey)
+  if (!open.length) return false
+  void Promise.all(open.map(o => renewLogin(o.login, o.host))).then(oks => react(oks.every(Boolean) ? '✅' : '❌'))
   return true
 }
 
 // Main first (the operator's own session, which then retries its own turn), then the paused sessions, then the one
 // that showed the warning: the first that has been quiet MIN_IDLE_S and whose current screen is the login flow or a
-// ready prompt. Keys never go into a session that is working, and scrollback never counts.
+// ready prompt. Keys never go into a session that is working, and scrollback never counts. A name can since belong to a session on
+// another machine, whose login this is not: that one is passed over. A name with no session is a pane here (main).
 /** The session to renew in, with the screen it was chosen on. */
 async function pickTarget(o: Outage): Promise<{ name: string; tail: string } | null> {
   const paused = [...o.paused.values()]
   const names = [...paused.filter(p => p.isMain), ...paused.filter(p => !p.isMain)].map(p => p.tmuxName)
   if (o.expiringIn && !names.includes(o.expiringIn)) names.push(o.expiringIn)
   for (const name of names) {
+    if (hosts.nameOf(io.findSession(name) ?? {}) !== o.host) continue
     const idle = await io.idleSeconds(name)
     if (idle === null || idle < MIN_IDLE_S) continue
     const tail = await io.capturePaneTail(name, PANE_LINES)
@@ -371,11 +401,11 @@ async function pickTarget(o: Outage): Promise<{ name: string; tail: string } | n
 }
 
 /**
- * Renew an engine's login (the first open outage's when none is named) from one session and drive it to success;
+ * Renew an engine's login on `host` (the first open outage's when no login is named) from one session and drive it to success;
  * then recover the others. False when it did not finish.
  */
-export async function renewLogin(login?: LoginRenewal): Promise<boolean> {
-  const o = login ? outages.get(login) : outages.values().next().value
+export async function renewLogin(login?: LoginRenewal, host: HostName = LOCAL_HOST): Promise<boolean> {
+  const o = login ? outages.get(outageKey(login, host)) : [...outages.values()].find(o => !o.apiKey)
   if (!o || o.renewing) return false
   const L = o.login
   o.renewing = '…'   // held while the target is chosen, so a second "login" does not start another
@@ -464,12 +494,14 @@ function deliverLost(p: PausedSession): 'resent' | 'told' {
 export const FALLBACK_REPEAT_MS = 30 * 60_000
 /** Moves within this of the note's last edit are added to it; later ones start a new note. */
 const FALLBACK_NOTE_MS = 30 * 60_000
+/** How long a remote session's screen may still show the failure it was moved for. Shorter than the probe's NOTIFY_COOLDOWN_MS. */
+export const REMOTE_SETTLE_MS = 5 * 60_000
 const moved = new Map<string, number>()   // threadId → when it was last moved
 const moving = new Set<string>()          // threadIds being relaunched: the probe sees them stopped until the relaunch ends them
 const notReturned = new Set<string>()     // sessionIds a move back to the login refused for good (gone from its thread): not tried again
 let returning = false
 type FallbackNote = { id: string | null; at: number; by: Map<string, string> }
-const fallbackNotes = new Map<LoginRenewal, FallbackNote>()
+const fallbackNotes = new Map<string, FallbackNote>()   // by outageKey
 
 /** What a session relaunched on the fallback is told when its lost message cannot be delivered again. */
 export const fallbackNotice = (engine: string, goesWithout: string) => `[system] ${engine}'s login lapsed, so this session was relaunched on its fallback sign-in: ${goesWithout} are off until the login is renewed. Your last turn stopped before it finished; continue where you left off. If you no longer know what was asked, say so where you were asked.`
@@ -478,9 +510,10 @@ const TIER_LABEL: Record<Extract<SignInRelaunch, { ok: true }>['method'], string
   resumed: 'resumed', forked: 'resumed from a fork', respawned: 'fresh: its conversation could not be resumed, it reads the thread',
 }
 
-function fallbackNoteText(login: LoginRenewal, f: LoginFallback, n: FallbackNote): string {
+function fallbackNoteText(p: PausedSession, f: LoginFallback, n: FallbackNote): string {
+  const on = onHost(p)
   const moves = [...n.by].map(([name, how]) => `**${name}** (${how})`).join(', ')
-  return `> 🔑 ${login.name} login lapsed · moved to the fallback sign-in: ${moves}\n> ${f.goesWithout} are off for them. Run \`${login.keys[0]}\` in any session to sign in again; once the login is back, hydra moves them back onto it.`
+  return `> 🔑 ${p.login.name} login${on} lapsed · moved to the fallback sign-in: ${moves}\n> ${f.goesWithout} are off for them. Run \`${p.login.keys[0]}\` in any session${on} to sign in again; once the login is back, hydra moves them back onto it.`
 }
 
 /** Relaunches a stopped session onto the fallback and re-sends its lost turn; a relaunch that fails puts it in the alert. */
@@ -488,8 +521,8 @@ async function moveToFallback(p: PausedSession, f: LoginFallback): Promise<void>
   // Read before the relaunch ends the session whose record says what was lost.
   const delivery = resendable(p)
   const failure = failureId(p)
-  await f.loginLapsed()
-  const r = await io.relaunch(p, 'fallback').catch((err): SignInRelaunch => ({ ok: false, reason: err instanceof Error ? err.message : String(err) }))
+  // A remote machine that cannot be told leaves the session in the alert, as a relaunch that fails does.
+  const r = await f.loginLapsed().then(() => io.relaunch(p, 'fallback')).catch((err): SignInRelaunch => ({ ok: false, reason: err instanceof Error ? err.message : String(err) }))
   if (!r.ok) {
     process.stderr.write(`daemon: login-outage: ${p.tmuxName} not moved to the fallback sign-in: ${r.reason}\n`)
     await pauseInAlert(p, `**${p.tmuxName}** could not be relaunched on the fallback sign-in: ${r.reason}.`)
@@ -499,21 +532,21 @@ async function moveToFallback(p: PausedSession, f: LoginFallback): Promise<void>
   moved.set(p.threadId, io.now())
   // A continued conversation still ends on the failure it was moved for: that one is handled, and only a new one is a new stop.
   // Not when the failure has no record to name it (any later stop would read as handled) nor for a fresh start (its own transcript).
-  if (failure !== null && r.method !== 'respawned') handledFailures.set(r.tmuxName, failure)
+  if (failure !== null && r.method !== 'respawned') handledFailures.set(paneKey(r.tmuxName, p.host), failure)
   // A fresh start reads its thread, the lost message with it; a continued conversation gets the message again, or is told to go on.
   if (r.method !== 'respawned') {
     if (delivery) io.redeliver(r.sessionId, delivery)
     else io.notify(r.sessionId, p.threadId, fallbackNotice(p.login.name, f.goesWithout))
   }
-  const prior = fallbackNotes.get(p.login)
+  const prior = fallbackNotes.get(outageKey(p.login, p.host))
   const n = prior && io.now() - prior.at < FALLBACK_NOTE_MS ? prior : { id: null, at: 0, by: new Map<string, string>() }
-  fallbackNotes.set(p.login, n)
+  fallbackNotes.set(outageKey(p.login, p.host), n)
   n.at = io.now()
   n.by.set(r.tmuxName, TIER_LABEL[r.method])
   await chained(async () => {
     const channel = io.defaultChannel()
     if (!channel) return
-    const text = fallbackNoteText(p.login, f, n)
+    const text = fallbackNoteText(p, f, n)
     if (n.id) await io.edit(channel, n.id, text).catch(err => process.stderr.write(`daemon: login-outage: fallback note edit failed: ${err}\n`))
     else n.id = (await io.send(channel, text).catch(() => [] as string[]))[0] ?? null
   })
@@ -531,40 +564,52 @@ export async function returnToLogin(): Promise<void> {
   if (!on.length) return
   returning = true
   try {
-    const back = new Map<LoginFallback, boolean>()
-    const byLogin = new Map<LoginRenewal, string[]>()
+    // Both by outageKey: each login is asked once a pass.
+    const back = new Map<string, boolean>()
+    const byLogin = new Map<string, { label: string; names: string[] }>()
     for (const s of on) {
-      if (!back.has(s.fallback)) back.set(s.fallback, await s.fallback.loginBack().catch(() => false))
-      if (!back.get(s.fallback)) continue
+      const key = outageKey(s.login, s.host)
+      if (!back.has(key)) back.set(key, await s.fallback.loginBack().catch(() => false))
+      if (!back.get(key)) continue
       const r = await io.relaunch(s, 'login').catch((err): SignInRelaunch => ({ ok: false, reason: err instanceof Error ? err.message : String(err) }))
       if (!r.ok && r.busy) continue
       moved.delete(s.threadId)
       if (!r.ok) { notReturned.add(s.sessionId); process.stderr.write(`daemon: login-outage: ${s.tmuxName} not moved back to the login: ${r.reason}\n`); continue }
       process.stderr.write(`daemon: login-outage: ${s.tmuxName} moved back to the login as ${r.tmuxName} (${r.method})\n`)
-      leaveAlert(s.tmuxName)
-      byLogin.set(s.login, [...(byLogin.get(s.login) ?? []), `**${r.tmuxName}** (${TIER_LABEL[r.method]})`])
+      leaveAlert(s.tmuxName, s.host)
+      const line = byLogin.get(key) ?? { label: `${s.login.name} login${onHost(s)}`, names: [] }
+      line.names.push(`**${r.tmuxName}** (${TIER_LABEL[r.method]})`)
+      byLogin.set(key, line)
     }
     const channel = io.defaultChannel()
-    for (const [login, names] of byLogin) {
-      if (channel) await chained(() => io.send(channel, `> 🔑 ${login.name} login is back · relaunched on it: ${names.join(', ')}`).then(() => {}, () => {}))
+    for (const { label, names } of byLogin.values()) {
+      if (channel) await chained(() => io.send(channel, `> 🔑 ${label} is back · relaunched on it: ${names.join(', ')}`).then(() => {}, () => {}))
     }
   } finally { returning = false }
 }
 
 // A session relaunched onto the login is no longer paused (one whose fallback failed waits in an alert): it leaves the alert, and an
 // alert left with none closes, keeping its last note. One a renewal is driving is the renewal's to finish.
-function leaveAlert(tmuxName: string): void {
-  for (const o of outages.values()) {
-    if (o.renewing || !o.paused.delete(tmuxName)) continue
-    if (o.paused.size) { void postOrEdit(o); continue }
-    outages.delete(o.login)
-    void postOrEdit(o, [`> ✅ ${o.login.name}: every paused session was relaunched on the login`, ...(o.note ? [`> ${o.note}`] : [])].join('\n'))
-  }
+function leaveAlert(tmuxName: string, host: HostName = LOCAL_HOST): void {
+  for (const o of outages.values()) if (!o.renewing && o.host === host) leave(o, tmuxName)
+}
+function leave(o: Outage, tmuxName: string): void {
+  if (!o.paused.delete(tmuxName)) return
+  if (o.paused.size) { void postOrEdit(o); return }
+  outages.delete(keyOf(o))
+  void postOrEdit(o, [`> ✅ ${o.login.name}${onHost(o)}: ${o.apiKey ? 'no session is stopped on the API key now' : 'every paused session was relaunched on the login'}`, ...(o.note && !o.apiKey ? [`> ${o.note}`] : [])].join('\n'))
+}
+
+// Ended since, or its name taken on another machine: its pane is not this session's to read or type into.
+function gone(o: Outage, p: PausedSession): boolean {
+  if (p.isMain) return false
+  const s = io.findSession(p.tmuxName)
+  return !s || hosts.nameOf(s) !== o.host
 }
 
 /** A paused session other than the one renewed in, once the login is back. */
 async function recover(o: Outage, p: PausedSession): Promise<Recovered> {
-  if (!p.isMain && !io.findSession(p.tmuxName)) return 'running'
+  if (gone(o, p)) return 'running'
   // A session stopped on an older login screen (the method menu) is backed out of it first; one that stays there
   // needs a hand.
   const tail = await io.capturePaneTail(p.tmuxName, PANE_LINES)
@@ -578,9 +623,10 @@ async function recover(o: Outage, p: PausedSession): Promise<Recovered> {
 
 // The session renewed in retries its own failed turn (seen with Claude). Checked, not assumed: while it is still on
 // that failure once it has gone quiet, it is recovered like the others. Busy means it is retrying.
-async function confirmRetried(p: PausedSession, failure: string | null): Promise<Recovered> {
+async function confirmRetried(o: Outage, p: PausedSession, failure: string | null): Promise<Recovered> {
   for (let i = 0; i < RETRY_CHECKS; i++) {
     await io.sleep(RETRY_CHECK_MS)
+    if (gone(o, p)) return 'running'
     const lost = io.loginFailedTurn(p)
     if (!lost || lost.id !== failure) return 'running'
     const idle = await io.idleSeconds(p.tmuxName)
@@ -591,30 +637,30 @@ async function confirmRetried(p: PausedSession, failure: string | null): Promise
 
 function summary(o: Outage, renewedIn: string, by: Map<string, Recovered>): string {
   const of = (r: Recovered) => [...by].filter(([, v]) => v === r).map(([n]) => n)
-  const parts = [`> ✅ ${o.login.name} login renewed (in **${renewedIn}**)`]
+  const parts = [`> ✅ ${o.login.name} login${onHost(o)} renewed (in **${renewedIn}**)`]
   if (of('resent').length) parts.push(`re-sent to ${bold(of('resent'))}`)
   if (of('told').length) parts.push(`told ${bold(of('told'))} to continue`)
   const stuck = of('stuck')
-  if (stuck.length) parts.push(`still on the login screen, needs a hand: ${bold(stuck)} (\`tmux attach -t ${stuck[0]}\`)`)
+  if (stuck.length) parts.push(`still on the login screen, needs a hand: ${bold(stuck)} (\`${attachCommand(o, stuck[0]!)}\`)`)
   return parts.join(' · ')
 }
 
 async function finish(o: Outage, renewedIn: string): Promise<void> {
-  if (outages.get(o.login) !== o) return
-  outages.delete(o.login)
+  if (outages.get(keyOf(o)) !== o) return
+  outages.delete(keyOf(o))
   const by = new Map<string, Recovered>()
   // Every stopped session is marked handled before the first await, so a probe in between cannot open a new alert.
-  for (const p of o.paused.values()) handledFailures.set(p.tmuxName, failureId(p))
+  for (const p of o.paused.values()) handledFailures.set(paneKey(p.tmuxName, o.host), failureId(p))
   for (const p of o.paused.values()) {
     if (p.tmuxName === renewedIn) continue
     // A recovery that failed part-way still tells the session, so none is left waiting.
     by.set(p.tmuxName, await recover(o, p).catch(() => { io.notify(p.sessionId, p.threadId, continueNotice(o.login.name)); return 'told' as const }))
   }
-  process.stderr.write(`daemon: login-outage: ${o.login.name} renewed in ${renewedIn}; ${[...by].map(([n, r]) => `${n}=${r}`).join(' ')}\n`)
+  process.stderr.write(`daemon: login-outage: ${o.login.name}${onHost(o)} renewed in ${renewedIn}; ${[...by].map(([n, r]) => `${n}=${r}`).join(' ')}\n`)
   await postOrEdit(o, summary(o, renewedIn, by))
   const self = o.paused.get(renewedIn)
   if (!self) return
-  void confirmRetried(self, handledFailures.get(renewedIn) ?? null).then(async r => {
+  void confirmRetried(o, self, handledFailures.get(paneKey(renewedIn, o.host)) ?? null).then(async r => {
     if (r === 'running') return
     by.set(renewedIn, r)
     process.stderr.write(`daemon: login-outage: ${renewedIn} did not retry its turn; ${r}\n`)

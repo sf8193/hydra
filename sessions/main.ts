@@ -15,6 +15,8 @@ import { nowMs } from '../shared/clock.js'
 export const mainTmux = (): string => byteTmuxName(PLATFORM)
 /** The model `hydra up` launched main on ([main] model, else the spawn default); undefined when no record was written. */
 export const mainLaunchModel = (): string | undefined => readMainRecord(STATE_DIR)?.model
+/** The sign-in main's launch took. */
+export const mainSignInVia = () => readMainRecord(STATE_DIR)?.signInVia
 export const mainSubject = () => {
   const model = mainLaunchModel()
   return { tmuxName: mainTmux(), ...(model ? { sessionMetadata: { model } } : {}) }

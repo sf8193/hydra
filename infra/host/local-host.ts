@@ -3,12 +3,13 @@ import { mkdtemp, rm, writeFile } from 'fs/promises'
 import { randomUUID } from 'crypto'
 import { tmpdir } from 'os'
 import { basename, dirname, isAbsolute, join } from 'path'
-import { CITED_NOT_FOUND, MAX_CITED_RESOLVE_PATHS, type ClaudeLaunchAnswer, type ClaudeLaunchSpec, type Host, type HostTask, type HostTaskAnswer, type HostView, type LocalInteractAction, type PaneTarget, type PullAnswer, type PullRequest, type PutAnswer, type PutRequest, type ScreenOpts, type SessionLiveness, type StartSpec, type StopOutcome, type WorktreeAnswer, type WorktreeOp } from '../../shared/host-protocol.js'
+import { CITED_NOT_FOUND, MAX_CITED_RESOLVE_PATHS, type AuthCapabilities, type ClaudeLaunchAnswer, type ClaudeLaunchSpec, type Host, type HostTask, type HostTaskAnswer, type HostView, type LocalInteractAction, type PaneTarget, type PullAnswer, type PullRequest, type PutAnswer, type PutRequest, type ScreenOpts, type SessionLiveness, type StartSpec, type StopOutcome, type WorktreeAnswer, type WorktreeOp } from '../../shared/host-protocol.js'
 import { DEFAULT_TRANSCRIPT_PULL_BYTES, isSafeClaudeSessionId, MAX_TRANSCRIPT_CHUNK_BYTES, transcriptGenOf } from '../../shared/host-wire.js'
 import { readClaudeStatus, withOneStatusRead } from '../../engines/claude-status.js'
 import { snapshotConfinedFiles } from '../../engines/write-confinement.js'
 import { claudeConfigDir } from '../../shared/constants.js'
 import { askForkArgv, claudeLaunchCwd, cutConversation, dropCut, runFork } from '../claude-fork.js'
+import { hasOwnClaudeAuth, hasOwnClaudeFallback, noteLoginLapsed, probeClaudeSignIn } from '../claude-signin.js'
 import { claudeTrusts, preApproveClaudeTrust } from '../claude-trust.js'
 import { atomicWriteFileSync } from '../atomic-write.js'
 import { isContainedNoParentSymlinks } from '../remote-transcript-path.js'
@@ -200,6 +201,7 @@ export class LocalHost implements Host {
   }
 
   sshTarget(): undefined { return undefined }
+  authCapabilities(): AuthCapabilities { return { hasOwnAuth: hasOwnClaudeAuth(), hasOwnFallback: hasOwnClaudeFallback() } }
   private lastSnapshot: VitalsSnapshot | undefined
   reading(): { freeRamMB?: number } {
     const free = this.lastSnapshot?.pressure.freeRamMB
@@ -259,6 +261,7 @@ export class LocalHost implements Host {
       stateDir: this.hostStateDir,
       spawnCwd: this.spawnCwd,
       bridgeEndpoint: this.bridgeEndpoint,
+      configDir: this.configDirSource(),
       start: s => this.start(s),
     })
     if (res.ok) this.recordHydraSession(spec.tmuxName, res.claudeSessionId)
@@ -498,6 +501,12 @@ const taskAnswers: { [K in HostTask['kind']]: (task: Extract<HostTask, { kind: K
       if (code === 'ENOENT' || code === 'ENOTDIR') return { ok: true, exists: false, size: 0, isFile: false }
       return { ok: false, reason: reasonOf(err) }
     }
+  },
+  claude_auth: async (task, _stateDir, configDirFn) => {
+    const configDir = configDirFn()
+    if (task.action === 'mark_lapsed') await noteLoginLapsed(configDir)
+    const { via } = await probeClaudeSignIn(configDir)
+    return { status: via === 'fallback' ? 'needs-fallback' : via, hasOwnFallback: hasOwnClaudeFallback() }
   },
 }
 

@@ -130,6 +130,8 @@ export type ClaudeLaunchSpec = {
   worktreePath?: string
   sessionToken?: string
   fallbackOAuthToken?: string
+  /** The daemon keeps its fallback token back, because the host said its login holds: launch on that login. */
+  loginHolds?: boolean
   decisionsEnabled?: boolean
   continued?: boolean
   ownTimers?: boolean
@@ -294,6 +296,7 @@ export type PullAnswer = {
  * `ask_fork`: one question to a read-only fork of a finished Claude conversation, run in `cwd` (the fork has no Hydra identity).
  * `detect_pr`: the open PR of the branch checked out in `cwd`. `pre_handoff`: the handoff letter's checks and the user's pre-handoff hook on the
  * session's machine; `letter` is the path the session named (relative means the session's dir).
+ * `claude_auth`: what a Claude launch there would sign in with now. `mark_lapsed` first records that its login stopped a session.
  */
 export type HostTask =
   | { kind: 'ask_fork'; claudeSessionId: string; cwd: string; question: string; model?: string; timeoutMs: number }
@@ -303,6 +306,7 @@ export type HostTask =
   | { kind: 'cut_fork'; from: string; at: string; cwd: string; model?: string }
   | { kind: 'drop_cut'; id: string }
   | { kind: 'stat'; path: string }
+  | { kind: 'claude_auth'; action: 'status' | 'mark_lapsed' }
 
 /** Why `inspect_fork` refused a conversation on the owning host's disk. */
 export type InspectForkErrorKind = 'no_transcript' | 'no_cwd' | 'cwd_missing'
@@ -313,6 +317,7 @@ export type InspectForkErrorKind = 'no_transcript' | 'no_cwd' | 'cwd_missing'
  * or the hook says no (a hook that gives no verdict is `ok`: it fails open).
  * `inspect_fork`: transcript + cwd + trust state on the host's disk, or typed failure kind. `cut_fork`: new cut conversation id & timestamp. `drop_cut`: best-effort removal.
  * `stat`: metadata-only existence/size check for an absolute path contained under `<stateDir>/handoffs/` (rejects symlinks; never returns file bytes).
+ * `claude_auth`: 'needs-fallback' when its login does not hold (and it has no API key); never a secret.
  */
 export type HostTaskAnswer = {
   ask_fork: { ok: true; text: string } | Refused
@@ -322,7 +327,11 @@ export type HostTaskAnswer = {
   cut_fork: { ok: true; id: string; at: string } | Refused
   drop_cut: { ok: true }
   stat: { ok: true; exists: boolean; size: number; isFile: boolean } | Refused
+  claude_auth: { status: 'api-key' | 'login' | 'needs-fallback'; hasOwnFallback: boolean }
 }
+
+/** What a host can sign a Claude launch in with besides its login. `hasOwnAuth`: an API key or a fallback token of its own; `hasOwnFallback`: the token. */
+export type AuthCapabilities = { hasOwnAuth: boolean; hasOwnFallback: boolean }
 
 /**
  * A machine that runs sessions. `LocalHost` is the one the daemon runs on; `WsHost` drives another over a multiplexed WSS link. Every answer is one a caller can act on
@@ -334,6 +343,8 @@ export interface Host {
   /** This host's Hydra state dir on its own disk, or undefined when not yet known. */
   stateDir(): string | undefined
   view(): HostView
+  /** As the host last said it; both false for one that has not connected since the daemon started. */
+  authCapabilities(): AuthCapabilities
   /** What the ssh destination is for attaching a terminal to a session on this host (`hydra attach`); undefined for `local`, undeclared hosts, and declared remote hosts without `ssh`. */
   sshTarget(): string | undefined
   /** What the host's last good snapshot said about its free RAM, while that snapshot is fresh; undefined when the host is not known to be answering (`local` always answers). */
