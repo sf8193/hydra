@@ -9,8 +9,7 @@ import { HostProtocolError, HostUnreachableError, InvalidSshTargetError, SNAPSHO
 import { PLATFORM } from '../../infra/config.js'
 import { attachArgv } from '../../infra/host/ssh-argv.js'
 import { INTERACT_TIMEOUT_MS, KILL_TIMEOUT_MS, SCREEN_TIMEOUT_MS } from '../../infra/host/local-host.js'
-import { NEW_SESSION_TIMEOUT_MS } from '../../infra/tmux-session.js'
-import { TMUX_TIMEOUT_MS } from '../../infra/tmux.js'
+import { CREATE_SESSION_TIMEOUT_MS, TMUX_TIMEOUT_MS } from '../../infra/tmux.js'
 import { WATCH_ERRORS } from '../../infra/detect-pr.js'
 import { WIRE_SENTINEL, encodeResponse, type WireOp, type WireValue } from '../../shared/host-wire.js'
 import { localRemote } from './host-remote.js'
@@ -282,7 +281,7 @@ describe('timeouts and stderr', () => {
     seen.length = 0
     await host.start({ tmuxName: 's', command: 'x' }).catch(() => {})
     await host.stop('s').catch(() => {})
-    expect(seen.map(([op, ms]) => [op, ms])).toEqual([['start', NEW_SESSION_TIMEOUT_MS + 3 * TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS], ['stop', KILL_TIMEOUT_MS + TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS]])
+    expect(seen.map(([op, ms]) => [op, ms])).toEqual([['start', CREATE_SESSION_TIMEOUT_MS + TRANSPORT_MARGIN_MS], ['stop', KILL_TIMEOUT_MS + TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS]])
   })
 
   // Regression: "exit 1" alone leaves nobody knowing why; the far side's last words go into the reason, behind the host's name.

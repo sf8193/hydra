@@ -8,8 +8,7 @@ import { MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
 import { PLATFORM, STATE_DIR } from '../config.js'
 import { FAR_PATH, HOST_KEY_FLAGS, SSH_BIN } from './ssh-argv.js'
 import { snapshotFrom } from '../vitals-snapshot.js'
-import { NEW_SESSION_TIMEOUT_MS } from '../tmux-session.js'
-import { TMUX_TIMEOUT_MS } from '../tmux.js'
+import { CREATE_SESSION_TIMEOUT_MS, TMUX_TIMEOUT_MS } from '../tmux.js'
 import { INTERACT_TIMEOUT_MS, KILL_TIMEOUT_MS, SCREEN_TIMEOUT_MS } from './local-host.js'
 import { PaneQueue, paneName } from './pane-queue.js'
 import { nowMs } from '../../shared/clock.js'
@@ -51,7 +50,7 @@ const TIMEOUT_MS: { [K in WireOp]: (args: WireArgs[K]) => number } = {
   snapshot: () => 5_000,
   screen: () => SCREEN_TIMEOUT_MS + TRANSPORT_MARGIN_MS,
   interact: args => interactFarMs(args.action.kind, args.target.exact) + TRANSPORT_MARGIN_MS,
-  start: () => NEW_SESSION_TIMEOUT_MS + 3 * TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS,
+  start: () => CREATE_SESSION_TIMEOUT_MS + TRANSPORT_MARGIN_MS,
   stop: () => KILL_TIMEOUT_MS + TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS,
   worktree: args => (args.kind === 'audit' ? 30_000 : 20_000),
   put: () => 30_000,

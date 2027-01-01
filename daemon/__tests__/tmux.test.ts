@@ -3,6 +3,7 @@
 import { describe, test, expect, afterEach, spyOn } from 'bun:test'
 import { execFileSync } from 'child_process'
 import { hasFreeze, tmuxCreateSession, tmuxSessionState, tmuxServerState, tmuxProbeHang, tmuxSync, tmuxWindowActivity, _setTmuxForTesting, TMUX_TIMEOUT_MS, TMUX_HOLD_MS } from '../../infra/tmux.js'
+import { TmuxEnvSweepError } from '../../infra/tmux-session.js'
 
 describe('tmuxSync and the hold', () => {
   afterEach(() => _setTmuxForTesting())
@@ -165,6 +166,16 @@ describe('tmuxSync and the hold', () => {
     try {
       expect(() => tmuxCreateSession('lost', ['sleep 60'])).toThrow('ETIMEDOUT')
       expect(f.calls.map(c => c[0])).toEqual(['set-environment', 'new-session', 'display-message', 'kill-session'])
+    } finally { f.done() }
+  })
+
+  // Regression (#1016): a sweep timeout happens before new-session runs, so tmuxCreateSession must not probe or kill a session under that name.
+  test('create: a sweep timeout fails closed without calling new-session, display-message, or kill-session', () => {
+    const f = fake(args => { if (args[0] === 'set-environment') timeout(); return args[0] === 'display-message' ? `${NOW_S}\n` : '' })
+    f.clock.now = NOW_S * 1000
+    try {
+      expect(() => tmuxCreateSession('existing', ['sleep 60'])).toThrow(TmuxEnvSweepError)
+      expect(f.calls.map(c => c[0])).toEqual(['set-environment'])
     } finally { f.done() }
   })
 
