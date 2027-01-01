@@ -1191,17 +1191,15 @@ describe('expiry, cursors and persistence', () => {
     expect(w.owedHints()).toHaveLength(0)
   })
 
-  test('the channel cursor follows live events in a channel hydra.toml names, holds still during catch-up, and moves on when it ends', () => {
+  test('a live message starts the cursor of a channel hydra.toml names and never moves it: only a read does', () => {
     const { w } = setup()
     w.handle(ev({ ts: '1000.000001', text: 'chat' }))
     w.handle(ev({ ts: '1002.000001', text: 'chat' }))
-    expect(w.channelCursor(CH)).toBe('1002.000001')
-    w.beginCatchUp([CH])
-    w.handle(ev({ ts: '1010.000001', text: 'live during catch-up' }))
-    expect(w.channelCursor(CH)).toBe('1002.000001')
-    w.endCatchUp(CH, '1010.000001')
+    w.handle(ev({ ts: '1010.000001', text: 'chat' }))
+    expect(w.channelCursor(CH)).toBe('1000.000001')
+    w.channelRead(CH, '1010.000001')
     expect(w.channelCursor(CH)).toBe('1010.000001')
-    w.handle(ev({ ts: '1005.000001', text: 'older never moves it back' }))
+    w.channelRead(CH, '1005.000001') // an older read never moves it back
     expect(w.channelCursor(CH)).toBe('1010.000001')
     w.handle(ev({ channel: 'C0ELSE', ts: '1011.000001', text: 'a channel nobody hears keeps no cursor' }))
     expect(w.channelCursor('C0ELSE')).toBeUndefined()

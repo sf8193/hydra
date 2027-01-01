@@ -174,7 +174,7 @@ describe('catchUp: a bind takes only what comes after it', () => {
     sent.length = 0                                                              // forget the failed attempts
     const r = await catchUp(w, parentAlways([parent, m2, m3]), cfg, opts({ deep: true }))
     await w.flush()
-    expect(r.accepted).toBe(2)                                                   // the two owed, not the parent
+    expect(r).toMatchObject({ handled: 2, accepted: 0 })                         // the two owed, not the parent; both came live, so neither counts as missed
     expect(sent).toHaveLength(1)
     expect(sent[0]).not.toContain('posted before the bind')
     expect(sent[0].indexOf('m2')).toBeGreaterThan(-1)
@@ -216,7 +216,7 @@ describe('catchUp', () => {
     const r = await catchUp(w, api, cfg, opts())
     expect(r).toMatchObject({ complete: true, calls: 0 })
     expect(calls).toHaveLength(0)
-    expect(w.channelCursor(CH)).toBe('1793000000.000000')
+    expect(w.channelCursor(CH)).toBe('1792999990.000000')   // BIND_SKEW_S early: Slack's clock and ours differ a little
   })
 
   test('a tag in a brand-new thread during the gap is found by the channel scan and delivered', async () => {
@@ -232,7 +232,7 @@ describe('catchUp', () => {
     expect(calls[0].args.oldest).toBe('1000.000001')
     expect(sent).toHaveLength(1)
     expect(sent[0]).toContain('address="slack:UB"]')
-    expect(w.channelCursor(CH)).toBe('1010.000001')
+    expect(w.channelCursor(CH)).toBe('1000.000001')
   })
 
   test('owed messages are refetched from their thread and delivered once; delivered ones are not repeated', async () => {
@@ -362,7 +362,7 @@ describe('catchUp', () => {
     await w.flush()
     expect(r3.complete).toBe(true)
     expect(sent).toHaveLength(1)
-    expect(w.channelCursor(CH)).toBe('1010.000001')
+    expect(w.channelCursor(CH)).toBe('1490.000001')   // READ_LAG_S short of the newest heard before this read
   })
 })
 
@@ -371,7 +371,7 @@ test("a thread Slack says isn't there (a made-up ts) is skipped and logged; the 
   const logs: string[] = []
   w.handle({ channel: CH, ts: '1000.000001', user: 'UA', text: 'chat' })
   w.bind(CH, '1.000001', 'helper', 'tool') // made up
-  w.watch(CH, '1001.000001', 'helper')
+  w.watch(CH, '1001.000001', 'helper', undefined, undefined, false, undefined, '1001.000001')
   const api: SlackApi = {
     history: async () => ({ messages: [] }),
     replies: async a => { if (a.ts === '1.000001') throw new Error('An API error occurred: thread_not_found'); return { messages: [{ ts: '1002.000001', thread_ts: '1001.000001', user: 'UA', text: 'missed reply' }] } },
@@ -433,7 +433,7 @@ target = "specialist:ops"
     expect(await catchUp(w, api, routed, opts())).toMatchObject({ complete: true, accepted: 2 })
     await w.flush()
     expect(sent.sort()).toEqual(['food', 'ops'])
-    expect(w.channelCursor('C0OPS')).toBe('1006.000001')
+    expect(w.channelCursor('C0OPS')).toBe('1000.000001')
   })
 })
 
@@ -450,7 +450,7 @@ describe('catch-up where the app was tagged, though no rule names the channel', 
     expect(calls.map(c => c.args.channel)).toEqual([ELSE])
     expect(calls[0].args.oldest).toBe('1000.000001')
     expect(w.stats().unrouted).toBe(2)
-    expect(w.channelCursor(ELSE)).toBe('1010.000001')
+    expect(w.channelCursor(ELSE)).toBe('1000.000001')
   })
 
   test('chatter that does not tag the app opens no cursor there: nothing is read, as before', async () => {
@@ -499,7 +499,7 @@ describe("tagged channels: when the app was tagged, not when the channel was las
     const { w } = setup()
     for (let i = 0; i < TAGGED_CHANNELS_MAX; i++) w.handle({ channel: name(i), ts: `${1000 + i}.000001`, user: "UA", text: mention })
     expect((await catchUp(w, fakeApi({}).api, cfg, opts())).complete).toBe(true)
-    expect(w.channelCursor(name(0))).toBe("1793000000.000000")
+    expect(w.channelCursor(name(0))).toBe("1792999990.000000")
     w.handle({ channel: name(TAGGED_CHANNELS_MAX), ts: "1500.000001", user: "UA", text: mention })
     w.sweep()
     expect(w.taggedChannels()).toContain(name(TAGGED_CHANNELS_MAX))
@@ -604,7 +604,7 @@ test('a message the guard put off (exit 75) is refetched by catch-up and judged 
   const thread = { [`${CH}:${T}`]: [{ ts: T, user: 'UA', text: mention }] }
   const r = await catchUp(w, fakeApi({ [CH]: [] }, thread).api, guarded, opts())
   await w.flush()
-  expect(r.accepted).toBe(1)
+  expect(r).toMatchObject({ handled: 1, accepted: 0 })   // read again, and not counted as one the live stream missed
   expect(sent).toHaveLength(1)
   expect(w.owedHints()).toEqual([])
 })
@@ -631,7 +631,7 @@ describe('catch-up for DMs and files', () => {
     expect(sent.map(x => x.to)).toEqual(['assistant', 'assistant'])
     expect(sent[1].msg).toContain('[dm ')
     expect(calls.some(c => c.kind === 'replies')).toBe(false) // a DM has no thread of its own to read
-    expect(w.channelCursor(DM)).toBe('1005.000001')
+    expect(w.channelCursor(DM)).toBe('995.000001')
   })
 
   test('an owed DM is refetched from just before it, by history', async () => {
@@ -641,11 +641,21 @@ describe('catch-up for DMs and files', () => {
     w.handle({ channel: DM, ts: '1010.000001', user: 'UA', text: 'later' })
     await w.flush()
     fail = false
-    const { api, calls } = fakeApi({ [CH]: [], [DM]: [{ ts: '1000.000001', user: 'UA', text: 'owed' }, { ts: '1010.000001', user: 'UA', text: 'later' }] })
+    const { api } = fakeApi({ [CH]: [], [DM]: [{ ts: '1000.000001', user: 'UA', text: 'owed' }, { ts: '1010.000001', user: 'UA', text: 'later' }] })
     await catchUp(w, api, dmCfg, opts())
     await w.flush()
-    expect(calls.find(c => c.kind === 'history' && c.args.channel === DM)?.args.oldest).toBe('1000.000000')
-    expect(sent.at(-1)!.msg).toContain('ts="1000.000001"')
+    const again = fakeApi({ [CH]: [], [DM]: [] })   // once the DM's cursor is past it, the owed one still decides
+    fail = true
+    w.handle({ channel: DM, ts: '1020.000001', user: 'UA', text: 'owed too' })
+    await w.flush()
+    w.channelRead(DM, '1030.000001')
+    await catchUp(w, again.api, dmCfg, opts())
+    expect(again.calls.find(c => c.kind === 'history' && c.args.channel === DM)?.args.oldest).toBe('1020.000000')
+    fail = false
+    await catchUp(w, fakeApi({ [CH]: [], [DM]: [{ ts: '1020.000001', user: 'UA', text: 'owed too' }] }).api, dmCfg, opts())
+    await w.flush()
+    expect(sent.some(x => x.msg.includes('ts="1000.000001"'))).toBe(true)
+    expect(sent.at(-1)!.msg).toContain('ts="1020.000001"')
     expect(w.owedHints()).toEqual([])
   })
 
@@ -678,7 +688,7 @@ describe('catch-up for DMs and files', () => {
     await w.flush()
     expect(sent.map(x => x.to)).toEqual(['assistant'])
     expect(calls.some(c => c.kind === 'history' && c.args.channel === 'D0STRANGE')).toBe(false)
-    expect(w.channelCursor('D0NEW0001')).toBe('1792999500.000001')
+    expect(w.channelCursor('D0NEW0001')).toBe('1792999490.000001')
   })
 
   test('listing DMs failing (no im:read) costs a log line once an hour, not the pass', async () => {
@@ -765,7 +775,7 @@ describe('catch-up for DMs and files', () => {
     for (let pass = 0; pass < 3; pass++) expect(await catchUp(w, api, dmCfg, opts())).toMatchObject({ complete: true })
     // the read back a day happens once per conversation; later passes read from its cursor
     expect(calls.filter(c => c.kind === 'history' && c.args.channel === 'D0QUIET000' && c.args.oldest.startsWith('1792913600')).length).toBe(1)
-    expect(w.channelCursor('D0QUIET000')).toBe('1793000000.000000')
+    expect(w.channelCursor('D0QUIET000')).toBe('1792999990.000000')
   })
 
   test('files on messages found by catch-up are carried like live ones', async () => {
@@ -795,7 +805,7 @@ describe('catch-up never passes over a gap', () => {
       async replies(a) { return { messages: replies.filter(m => a.inclusive ? !after(a.oldest, m.ts!) : after(m.ts!, a.oldest)) } },
     }
     await catchUp(w, api, cfg, opts())
-    expect(w.channelCursor(CH)).toBe('1005.000001')
+    expect(w.channelCursor(CH)).toBe('1000.000001')
     await catchUp(w, api, cfg, opts({ deep: true }))
     await w.flush()
     expect(sent.some(m => m.includes('a cart please'))).toBe(true)
@@ -818,7 +828,7 @@ describe('catch-up never passes over a gap', () => {
       hist.push({ ts: t, user: 'UA', text: 'live' })
       w.handle({ channel: CH, ts: t, user: 'UA', text: 'live' })
     }
-    expect(w.channelCursor(CH)).toBe('5003.000001')
+    expect(w.channelCursor(CH)).toBe('4992.000001')   // the last one came after the last pass
     expect(w.stats().dropped['catch-up-gap']).toBe(1)
     expect(alerts.join()).toContain('catch-up read the newest 1000 messages in C0FOOD since 1000.000001')
   })

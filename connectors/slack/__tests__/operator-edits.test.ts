@@ -255,6 +255,7 @@ describe('toEvent, whose edits, where, and what counts', () => {
     let fail = false
     const toml = oneListener(CH, 'helper', '["role:anyone"]', PEOPLE)
     const { w, sent } = setup(view(toml, { coalesceMs: 5 }), { deliver: () => fail ? refused('down') : LANDED })
+    w.handle({ channel: DM, ts: '4999.000001', user: 'UOP', text: 'older dm' })
     w.handle({ channel: DM, ts: '5000.000001', user: 'UOP', text: 'dm v1' })
     await w.flush(); sent.length = 0
     fail = true

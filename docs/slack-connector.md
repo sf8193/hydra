@@ -22,7 +22,7 @@ The Slack connector (`connectors/slack/`) routes what Slack apps hear to special
 
 **Voice clips.** An audio file gets a `[voice transcript]` block in the message: Slack's own transcript when it is finished and whole, else the voice sidecar on the saved file (`HYDRA_TRANSCRIBE_URL`), else none and the clip stays an attachment. Hydra never waits on Slack. The block has its own cap, 3,000 bytes (about three minutes of English; bytes, because a delivery is bounded in bytes), and says so where it is cut. A message offered again (owed) is transcribed again, and a sidecar that stalls holds that thread up to `HYDRA_TRANSCRIBE_TIMEOUT_MS` per clip, two messages at a time. `HYDRA_TRANSCRIBE_ENABLED=0` turns both sources off. A place with `files = false`, and a thread read with the operator's token (the file is never fetched), gets no transcript from either source: nothing from the file reaches the session but its name and why it was not downloaded.
 
-**Catch-up.** Slack replays nothing missed while disconnected, so a pass reads channel history and every owed thread after boot, after each reconnect and every 10 minutes. It cannot recover a tagged reply posted while disconnected in an older thread no conversation was open in.
+**Catch-up.** Slack replays nothing missed while disconnected, and its live stream loses a message now and then, so a pass reads channel history and every owed or watched thread after boot, after each reconnect and every 10 minutes. It cannot recover a tagged reply (in a DM, any reply) missed in an older thread no conversation was open in.
 
 ## Apps in hydra.toml
 
@@ -190,7 +190,7 @@ slack connector: 2 apps · 14 conversations · 0 owed
 | `off`, a key named | The token variable is empty: put it in `.env` and restart. |
 | `down` or `exhausted` | Check both tokens and the app's Socket Mode setting. Hydra retries (10 s doubling to 5 min) until it connects. |
 | `missing <scope>` | `hydra slack manifest <app>`, add it, reinstall, restart. |
-| `catch-up failing (…)` | A budget or rate limit resumes from the held cursor on the next pass; a permanent error says what to do. |
+| `catch-up failing (…)` | A budget or rate limit resumes on the next pass from where this one stopped; a permanent error says what to do. |
 | `live events probably off` | Slack switched the app's events off after too many failed deliveries: turn **Enable Events** back on in its Event Subscriptions, or let hydra do it ([below](#turning-live-events-back-on)). |
 | `live events switched back on by hydra, waiting for one to arrive` | Nothing. The next message to the app settles it. |
 | `hydra can't turn them back on, its token no longer works` | Run `hydra slack auto-enable-events` with a new token. |

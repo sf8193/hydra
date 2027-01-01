@@ -102,6 +102,10 @@ export type ConversationEntry = {
   /** Who opened it: the tagger's user id, `tool`, `home`, `cli` or `router` when a bind opened it, nothing for the bot's own post. Never changes. */
   mentionedBy?: string
   createdAt: number
+  /** Where the conversation begins: the ts of the message that opened it, or just before its bind. A lost message found later that would have opened it sooner moves it back to itself; a bind's never moves. An older message is not part of it: it is heard only if it would be with no conversation here. */
+  openedTs: string
+  /** Where catch-up has read this thread up to, and so where the next read starts: `openedTs` until a read gets further. Each thread has its own, so one that could not be read, or not to its end, holds back no other. Only a read moves it: a message heard live says nothing of one lost before it. Unused for a DM's top level, which the channel cursor covers. */
+  cursor: string
   /** Last matching event, delivered or not: the idle clock. */
   lastEventAt: number
   /** The last thing said here, by a person heard or the session answering, and the people heard: shown beside the session's web chat. */
@@ -116,6 +120,8 @@ export type ConversationEntry = {
    *  overwrites it; a binding moved by routing (a tag taking a thread from a session) clears it. Absent: routing's alone. Held: never evicted,
    *  and a session's (`tool`, `home`) counts toward its `TOOL_BIND_MAX` (`heldBySession`). */
   boundBy?: BoundBy
+  /** Since when it has been bound as it is (our clock, as `createdAt`): a tag posted before that, and found only now, does not take it from a session. Every bind by hand sets it, and every change of specialist. Absent: bound since `createdAt`, or moved by a build that did not keep this, and then a tag lost between the two still takes it, as it did there. */
+  boundAt?: number
   /** When the last message delivered to its specialist went, while no reply has followed (`touch` clears it): within `REPLY_WAIT_MS` the conversation is busy, not quiet, and is not let go. Not kept for chatter, which a specialist may rightly leave unanswered. */
   unansweredAt?: number
   /** When the guard first said deferred (exit 75) to an owed ts: `owed_max` counts from here. */
@@ -164,6 +170,8 @@ export type SlackMessageEdit = { user: string; ts: string }
 
 /** The fields of a Slack `message` event this module reads. */
 export type SlackMessageEvent = {
+  /** Read back by a catch-up pass, not heard live: it may be older than what has happened here since. */
+  reread?: true
   /** The app whose connection delivered it. Absent: `default`. */
   app?: string
   channel: string

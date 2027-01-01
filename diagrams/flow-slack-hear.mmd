@@ -6,8 +6,8 @@ flowchart TD
   app(["each <b>App</b> hydra.toml declares"])
   g1{"1. both tokens set?"}
   skip(["skipped, and said once"])
-  conn["connect: who the bot is, channel names,<br/>whose each DM is; then hold the cursors"]
-  nconn["held: every named channel and known DM<br/>DM lists: only with the operator's token<br/>once up: scopes checked, if Slack lists them"]
+  conn["connect: who the bot is, channel names,<br/>whose each DM is"]
+  nconn["DM lists: only with the operator's token<br/>once up: scopes checked, if Slack lists them"]
   g2{"2. socket up<br/>within 30 s?"}
   retry["retry: 10 s, doubling to 5 min"]
   boot(["a boot <b>Catch-up</b> pass:<br/>flow-slack-catchup"])
@@ -15,7 +15,7 @@ flowchart TD
   g3{"3. must it wait?"}
   n3["it waits while it is not yet known<br/>whose DM it is, or which apps are in its channel,<br/>or while one ahead of it in its channel waits;<br/>learning the apps: at most 5 s"]
   g4{"4. an app still joining,<br/>in a named channel?"}
-  held(["not handled now; its <b>Cursor</b> held,<br/>so catch-up reads it"])
+  held(["not handled now; not heard yet,<br/>so catch-up reads it"])
   hand(["to the connector:<br/>flow-slack-accept"])
 
   app --> g1

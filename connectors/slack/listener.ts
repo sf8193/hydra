@@ -1,7 +1,7 @@
 import { LogLevel } from '@slack/bolt'
 import { WebClient } from '@slack/web-api'
 import { SocketSupervisor, START_TIMEOUT_MS, type SocketEmitter } from '../../infra/socket-supervisor.js'
-import { catchUp, retryOwedEdits, toEvent, BIND_SKEW_S, type CatchUpResult, type RawMessage, type SlackApi, readReplies } from './catchup.js'
+import { catchUp, retryOwedEdits, toEvent, type CatchUpResult, type RawMessage, type SlackApi, readReplies } from './catchup.js'
 import { downloadSlackFile, uploadSlackFiles, SLACK_UPLOAD_TIMEOUT_MS, type Upload, type UploadResult } from './files.js'
 import type { OneMessage } from './post-once.js'
 import { boltHeldCalls, type HeldCalls } from './held.js'
@@ -17,6 +17,7 @@ import { routedChannels, hearsDms, unresolvedPlaces, isDm, mentionedApps } from 
 import { type SlackReactionEvent, NO_DIRECTORY, SLACK_LIMITS, type DmOtherParty, type SlackDirectory, type ConversationConfig } from './conversation-types.js'
 import type { AppConversations, ConversationTable } from './watch.js'
 import { DEFAULT_SLACK_APP, placeKey, type HydraConfig, type SlackApp } from '../../config/types.js'
+import { BIND_SKEW_S, skewedTs } from './entries.js'
 import { SLACK_APP_NEEDS, NO_SLACK_APP, appKey, appName, appSuffix, type Apps, type ScopeNeed } from './app.js'
 import { ConnectedApps } from './apps.js'
 import { timed } from '../../shared/loop-watch.js'
@@ -590,10 +591,6 @@ export class SlackListener {
     await stale(app)
     // With the operator's token, whose each DM is: known before the first event and the first catch-up read.
     if (this.hasOperatorToken()) { await Promise.all([this.botDmList.read(), this.userDmList.read()]); await stale(app) }
-    // Hold every cursor before the socket opens: a live message must not move a cursor past the downtime gap the
-    // catch-up pass that follows has yet to read. Each pass releases what it reads.
-    const view = this.view()
-    this.w.beginCatchUp([...routedChannels(view), ...this.w.taggedChannels(), ...(hearsDms(view) ? this.w.dmChannels() : [])])
     await app.start()
     await stale(app)
     const needed = scopesNeeded(h, this.id)
@@ -616,7 +613,7 @@ export class SlackListener {
    * With one app connected a message is handled at once. With several, which of them is in its channel decides who answers, so
    * a message in a channel where that is not known waits (a few seconds at most) for it, queued behind the earlier ones of that
    * channel only: a DM, or a channel that is settled, never waits on another. A message still undecidable because a started app
-   * has not joined is not answered: its channel's cursor is held and a catch-up pass reads it once the app has joined.
+   * has not joined is not answered: it is not heard yet, and a catch-up pass reads it once the app has joined.
    */
   private onMessage(raw: RawEvent): void {
     try {
@@ -651,11 +648,11 @@ export class SlackListener {
     return this.apps.several() ? mentionedApps(this.apps.identities(), text).filter(a => a !== this.id) : []
   }
 
-  /** Handle a message, or, when an app that was started has not yet joined, leave it unanswered: held (the cursor stays) and read again by a catch-up pass once it has. */
+  /** Handle a message, or, when an app that was started has not yet joined, leave it unanswered: held (it is not heard yet) and read again by a catch-up pass once it has. */
   private ingestOrHold(raw: RawEvent, channel: string): void {
     if (this.apps.isJoining() && routedChannels(this.view()).includes(channel)) {
       this.d.log(`daemon: slack connector: held ${channel} ${raw.ts}: an app is still joining, so who answers is not known; a catch-up pass reads it once every app has joined\n`)
-      this.w.beginCatchUp([channel])
+      if (raw.ts) this.w.startChannel(channel, skewedTs(Number(raw.ts) * 1000))   // with no cursor yet, the pass would start from now, past it
       void this.apps.allJoined().then(() => this.runCatchUp(false, 'apps joined'))
       return
     }

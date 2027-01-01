@@ -1,6 +1,6 @@
 %%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryBorderColor":"#6b7280","primaryTextColor":"#1f2937","lineColor":"#374151","clusterBkg":"#ffffff","clusterBorder":"#d1d5db"},"flowchart":{"wrappingWidth":420,"useMaxWidth":false}}}%%
 %% What does a catch-up pass read, and when does it hold or give up?
-%% SlackListener.runCatchUp, connectors/slack/listener.ts:811; catchUp, connectors/slack/catchup.ts:130.
+%% SlackListener.runCatchUp, connectors/slack/listener.ts; catchUp, connectors/slack/catchup.ts.
 %% Next: flow-slack-accept.
 flowchart TD
   trig(["a <b>Catch-up</b> trigger"])
@@ -10,14 +10,14 @@ flowchart TD
   g2{"2. a pass<br/>already running?"}
   again(["runs once more when it ends"])
   pass["one pass, in order:<br/>0. new bot DMs<br/>1. threads with <b>Owed</b> messages<br/>2. every watched thread, if deep<br/>3. channel and DM history<br/>4. thread replies"]
-  npass["0: read back 24 h, if routing would deliver<br/>1: from the first owed message;<br/>a DM's owed are read in 3<br/>3: named channels, then DMs, least read first;<br/>no cursor yet: from now, no backfill<br/>4: the threads 1 to 3 found; never moves a cursor"]
-  nbud["budget: 2 calls per watch, 1 per known DM,<br/>1 per new DM, plus 20; at least 60, at most 400<br/>a page read as the operator: 1 more<br/>pages: at most 5 per channel or thread<br/>a DM that starts near the budget's end: skipped"]
+  npass["0: read back 24 h, if routing would deliver<br/>1: from the first owed message;<br/>a DM's owed are read in 3<br/>2: each from its own cursor<br/>3: named channels, then DMs, least read first;<br/>no cursor yet: from now, no backfill<br/>4: the threads 1 to 3 found, in turns:<br/>owed, watched, then each channel's, oldest first<br/>a message heard before: passed over, unless owed"]
+  nbud["budget: 2 calls per watch, 1 per known DM,<br/>1 per new DM, 1 per thread a channel turns up,<br/>plus 20; at least 60, at most 400<br/>a page read as the operator: 1 more<br/>pages: at most 5 per channel or watched thread<br/>a DM that starts near the budget's end: skipped"]
   hand(["each message it finds:<br/>flow-slack-accept"])
   skipt["a thread Slack says is gone,<br/>or refused to the operator's token:<br/>skipped; the pass goes on"]
   gap(["a channel past 5 pages: catch-up-gap<br/>the older rest is dropped, alerted"])
   g3{"3. how did<br/>the pass end?"}
-  ok(["complete: each <b>Cursor</b> moves<br/>to the newest message read;<br/>a DM skipped for budget stays held"])
-  inc(["incomplete: cursors held,<br/>except a DM read empty: now;<br/>a retry in 60 s, unless one is pending"])
+  ok(["complete: each <b>Cursor</b> moves to the newest<br/>message read,<br/>or heard before the read, less 10 s;<br/>a DM skipped for budget keeps its own"])
+  inc(["incomplete: what was read keeps its move;<br/>a channel stops before its first unread thread;<br/>a retry in 60 s, unless one is pending"])
 
   trig -.- ntrig
   trig --> g1
