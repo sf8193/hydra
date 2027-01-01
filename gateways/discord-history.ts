@@ -8,14 +8,18 @@ export const DISCORD_PAGE_SIZE = 100
 /** Discord's answer for a message id that does not exist in the channel. */
 const UNKNOWN_MESSAGE = 10008
 
+/** Discord's type of a message sent with Reply. A forward, a pin notice and a thread's starter carry a reference too, and answer nothing. */
+const REPLY_TYPE = 19
+
 /** What reading needs of a text channel: discord.js returns its messages newest first. */
 type Readable = { messages: {
   fetch(opts: { limit: number; before?: string }): Promise<{ values(): IterableIterator<Message> }>
-  fetch(id: string): Promise<Message>
+  fetch(opts: { message: string; force: true }): Promise<Message>
 } }
 
 export function fetchedFromDiscord(m: Message): FetchedMessage {
-  return { id: m.id, authorId: m.author.id, authorUsername: m.author.username, content: m.content, attachmentCount: m.attachments.size, createdAt: m.createdAt }
+  return { id: m.id, authorId: m.author.id, authorUsername: m.author.username, content: m.content, attachmentCount: m.attachments.size, createdAt: m.createdAt,
+    ...(m.editedAt && { editedAt: m.editedAt }), ...(m.type === REPLY_TYPE && m.reference?.messageId && { repliesTo: m.reference.messageId }) }
 }
 
 /** A page Discord returned newest first. A short page is the history's start, and so is a page reaching back past
@@ -37,10 +41,16 @@ export async function readDiscordPage(channel: Promise<Readable>, cursor?: strin
   return discordMessagePage([...(await (await channel).messages.fetch({ limit: DISCORD_PAGE_SIZE, ...(cursor ? { before: cursor } : {}) })).values()], since)
 }
 
-/** One message, or null when Discord says it is not there. */
+/** The newest `limit` messages before `id`, oldest first. Discord's own notices (a rename, a pin) are left out: nobody wrote them. */
+export async function readDiscordBefore(channel: Promise<Readable>, id: string, limit: number): Promise<{ messages: FetchedMessage[]; older: boolean }> {
+  const read = [...(await (await channel).messages.fetch({ limit, before: id })).values()]
+  return { messages: read.filter(m => !m.system).reverse().map(fetchedFromDiscord), older: read.length === limit }
+}
+
+/** One message, or null when Discord says it is not there. Read from Discord each time: discord.js's own copy can be from before an edit. */
 export async function readDiscordMessage(channel: Promise<Readable>, id: string): Promise<FetchedMessage | null> {
   try {
-    return fetchedFromDiscord(await (await channel).messages.fetch(id))
+    return fetchedFromDiscord(await (await channel).messages.fetch({ message: id, force: true }))
   } catch (err) {
     if ((err as { code?: unknown })?.code === UNKNOWN_MESSAGE) return null
     throw err

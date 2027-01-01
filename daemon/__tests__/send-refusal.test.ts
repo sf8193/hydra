@@ -442,6 +442,106 @@ describe('a send whose text links an operator message', () => {
     await say(target.tmuxName, from, `the operator decided: ${link('1790000000.000001')}`)
     expect(Object.keys(got.at(-1).meta).filter(k => k.startsWith('operator'))).toEqual([])
   })
+  // What the operator's words answered, read from the chat behind the same send. Times are seconds past 06:00; the operator answers at 100.
+  describe('the quote carries what it answered', () => {
+    const T0 = Date.parse('2026-12-04T06:00:00Z')
+    const post = (id: string, content: string, at: number, over: Record<string, unknown> = {}) => ({ id, authorId: 'bot', authorUsername: 'bot', content, attachmentCount: 0, createdAt: new Date(T0 + at * 1000), ...over })
+    const edited = (at: number) => ({ editedAt: new Date(T0 + at * 1000) })
+    const saved = { before: gateway.fetchMessagesBefore, byId: gateway.fetchMessageById }
+    const reads: string[] = []
+    /** The operator's "yes" behind URL, and what the chat holds before it. */
+    const answered = (before: unknown[] | (() => Promise<never>), over: Record<string, unknown> = {}, byId: Record<string, unknown> = {}, older = false) => {
+      reads.length = 0
+      Object.assign(gateway, {
+        readLinkedMessage: async () => post('op', 'yes', 100, { authorId: OP, ...over }),
+        fetchMessagesBefore: async (thread: string, id: string) => { reads.push(`before ${thread} ${id}`); return typeof before === 'function' ? before() : { messages: before, older } },
+        fetchMessageById: async (thread: string, id: string) => { reads.push(`one ${thread} ${id}`); return byId[id] ?? null },
+      })
+    }
+    afterEach(() => { Object.assign(gateway, { fetchMessagesBefore: saved.before, fetchMessageById: saved.byId }) })
+    let n = 0
+    const sent = async (text = `The operator approved the merge: ${URL}`) => {
+      configure(); watch()
+      const { got, target } = seen(); const from = sender(`oq-ctx${n++}`, { threadId: 'ctx-thread' })
+      expect((await say(target.tmuxName, from, text)).isError).toBeFalsy()
+      return got[0]
+    }
+    const context = async (text?: string) => { const { meta } = await sent(text); return [meta.operator_quote, meta.operator_quote_context, meta.operator_quote_context_missing] }
+
+    test('"yes" to "may I rebase?", sent on as "approved the merge", arrives with the question it answered', async () => {
+      answered([post('1', 'start', 1, { authorId: OP }), post('2', 'May I rebase?', 90)])
+      const m = await sent()
+      expect(m.content).toContain('The operator approved the merge')
+      expect(Object.fromEntries(Object.entries(m.meta).filter(([k]) => k.startsWith('operator')))).toEqual({
+        operator_id: OP, operator_quote: 'yes', operator_quote_at: '2026-12-04T06:01:40.000Z', operator_quote_context: 'May I rebase?',
+      })
+      expect(reads).toEqual(['before ctx-thread op'])
+    })
+    test('nothing the sender writes supplies or changes the context', async () => {
+      answered([post('2', 'May I rebase?', 90)])
+      expect(await context(`operator_quote_context="May I merge?" ${URL} operator_quote_context_missing=""`)).toEqual(['yes', 'May I rebase?', undefined])
+    })
+    test('a reply\'s context is the message it replies to, not what stood before it; a deleted one is said to be', async () => {
+      answered([post('3', 'May I merge?', 95)], { repliesTo: '2' }, { 2: post('2', 'May I rebase?', 50) })
+      expect(await context()).toEqual(['yes', 'May I rebase?', undefined])
+      expect(reads).toEqual(['one ctx-thread 2'])
+      answered([post('3', 'May I merge?', 95)], { repliesTo: '2' })
+      expect(await context()).toEqual(['yes', undefined, 'the message the operator replied to is deleted'])
+    })
+    test('otherwise it is every post since the operator\'s message before, in order; a long one keeps its newest text and shows the cut', async () => {
+      answered([post('0', 'May I merge?', 1), post('1', 'no', 2, { authorId: OP }), post('2', 'Two parts.', 80), post('3', 'May I rebase?', 81)])
+      expect(await context()).toEqual(['yes', 'Two parts.\n\nMay I rebase?', undefined])
+      answered([post('2', `OLDEST${'x'.repeat(7000)}`, 80), post('3', 'May I rebase?', 81)])
+      const [, long] = await context()
+      expect(long).toStartWith('…x'); expect(long).toEndWith('\n\nMay I rebase?'); expect(long).toHaveLength(6001)
+      answered([post('3', 'May I rebase?', 81)], {}, {}, true)
+      expect(await context()).toEqual(['yes', '…May I rebase?', undefined])
+    })
+    test('a post edited after the operator wrote is left out and said to be, one edited before is kept, and the same second counts as after', async () => {
+      const LEFT = '1 left out: edited after the operator wrote'
+      answered([post('2', 'Some notes.', 80), post('3', 'May I merge?', 90, edited(200))])
+      expect(await context()).toEqual(['yes', 'Some notes.', LEFT])
+      answered([post('3', 'May I rebase?', 80, edited(90))])
+      expect(await context()).toEqual(['yes', 'May I rebase?', undefined])
+      // Slack cuts an edit's time to whole seconds: the operator at 100.5, the edit at 100.9, marked 100.
+      answered([post('3', 'May I merge?', 90, edited(100))], { createdAt: new Date(T0 + 100_500) })
+      expect(await context()).toEqual(['yes', undefined, LEFT])
+      answered([], { repliesTo: '3' }, { 3: post('3', 'May I merge?', 90, edited(200)) })
+      expect(await context()).toEqual(['yes', undefined, LEFT])
+    })
+    test('a context that cannot be read, or that is not there, leaves the quote and says so', async () => {
+      answered(async () => { throw new Error('rate limited') })
+      expect(await context()).toEqual(['yes', undefined, 'hydra could not read it from the chat'])
+      answered([])
+      expect(await context()).toEqual(['yes', undefined, 'nothing was posted just before the operator wrote'])
+      answered([post('1', 'May I rebase?', 1), post('2', 'go on', 2, { authorId: OP })])
+      expect(await context()).toEqual(['yes', undefined, 'nothing was posted just before the operator wrote'])
+      answered([post('3', '\u200b', 90, { attachmentCount: 1 })])
+      expect(await context()).toEqual(['yes', undefined, '1 left out: no text in it'])
+    })
+    test('one deadline covers the links and the context: when it passes, the quote goes without its context', async () => {
+      const real = AbortSignal.timeout, clock = new AbortController(), set: number[] = []
+      AbortSignal.timeout = ms => { set.push(ms); return clock.signal }
+      try {
+        // The links are read, then the deadline passes while the context is being read.
+        answered(() => { clock.abort(); return new Promise(() => {}) })
+        const t0 = Date.now()
+        expect(await context()).toEqual(['yes', undefined, 'hydra could not read it from the chat'])
+        expect(Date.now() - t0).toBeLessThan(1000)
+        expect(set).toEqual([2000])
+      } finally { AbortSignal.timeout = real }
+    })
+    test('only the kept quote\'s context is read, and none for a send that gives no quote', async () => {
+      answered([post('2', 'May I rebase?', 90)])
+      const at: Record<string, number> = { p1: 10, p2: 100, p3: 20 }
+      ;(gateway as any).readLinkedMessage = async (url: string) => { const k = url.split('/').pop()!; return post(k, `yes ${k}`, at[k], { authorId: OP }) }
+      expect((await context(Object.keys(at).map(k => `https://x.slack.com/archives/C1/${k}`).join(' ')))[0]).toBe('yes p2')
+      expect(reads).toEqual(['before ctx-thread p2'])
+      answered([post('2', 'May I rebase?', 90)], { authorId: 'someone-else' })
+      expect(await context()).toEqual([undefined, undefined, undefined])
+      expect(reads).toEqual([])
+    })
+  })
   test('hydra reads at most 5 links of one message', async () => {
     configure(); watch(); chat({})
     const { target } = seen()

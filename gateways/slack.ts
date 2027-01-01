@@ -22,7 +22,7 @@ import { archiveUrl } from '../shared/slack-conversation.js'
 import { SlackEventDedupe } from './slack-event-dedupe.js'
 import { deleteSlackMessage, handleSlackMessageDeleted, slackThreadExists } from './slack-delete.js'
 import { readSlackLink } from './slack-link.js'
-import { fetchedFromSlack, readSlackMessage, slackMessagePage } from './slack-history.js'
+import { fetchedFromSlack, readSlackBefore, readSlackMessage, slackMessagePage } from './slack-history.js'
 import type {
   ChatGateway,
   EditOptions,
@@ -594,6 +594,12 @@ export class SlackGateway implements ChatGateway {
     if (!this.app) throw new Error('not connected')
     const { channel, threadTs } = this.parseChannelId(channelId)
     return readSlackMessage(this.app.client, channel, threadTs, messageId)
+  }
+
+  async fetchMessagesBefore(channelId: string, messageId: string, limit: number) {
+    if (!this.visualApi) throw new Error('not connected')
+    const { channel, threadTs } = this.parseChannelId(channelId)
+    return readSlackBefore(this.visualApi, channel, threadTs, messageId, limit)
   }
 
   readLinkedMessage(url: string, within: string) { return this.visualApi ? readSlackLink(this.visualApi, url, this.parseChannelId(within)) : Promise.resolve(undefined) }
