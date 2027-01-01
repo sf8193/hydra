@@ -7,7 +7,7 @@ import { _resetSourcedEnvNamesForTesting, parseEnvLine } from '../env-parse.js'
 import { sourceEnvFiles } from '../../infra/env-files.js'
 import { scrubTokenVarsNamedIn } from '../../config/token-vars.js'
 import { STATE_ENV_KEEP, STATE_ENV_KEEP_PREFIXES, SCRUBBED_SPAWN_VARS, TMUX_PANE_FD_LIMIT, NEVER_SCRUBBED, NEVER_SCRUBBED_PREFIXES, _resetScrubbedForTesting, capturedSpawnVars, stateEnvUnsets, captureSpawnVars, codexSpawnEnv, registerSpawnVars, scrubbedSpawnEnv, scrubbedSpawnVars, tokenVarRefusal, withRaisedFdLimit } from '../spawn-env.js'
-import { NEW_SESSION_TIMEOUT_MS, tmuxNewSession } from '../../infra/tmux-session.js'
+import { NEW_SESSION_TIMEOUT_MS, TmuxEnvSweepError, tmuxNewSession } from '../../infra/tmux-session.js'
 
 function withEnv(vars: Record<string, string | undefined>, fn: () => void): void {
   const saved = Object.fromEntries(Object.keys(vars).map(k => [k, process.env[k]]))
@@ -190,7 +190,7 @@ test.each([
 ])('a sweep failure other than cold start refuses to create the session: %s', (_label, err, expected) => {
   const { warned, spawned, thrown } = sweepFailing(err)
   expect(spawned).toBe(false)
-  expect(thrown).toBeInstanceOf(Error)
+  expect(thrown).toBeInstanceOf(TmuxEnvSweepError)
   expect((thrown as Error).cause).toBe(err)
   const msg = (thrown as Error).message
   expect(msg).toContain(expected)

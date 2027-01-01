@@ -3,6 +3,7 @@
 import { describe, test, expect, afterEach, spyOn } from 'bun:test'
 import { execFileSync } from 'child_process'
 import { hasFreeze, tmuxCreateSession, tmuxSessionState, tmuxServerState, tmuxProbeHang, tmuxSync, tmuxWindowActivity, _setTmuxForTesting, TMUX_TIMEOUT_MS, TMUX_HOLD_MS } from '../../infra/tmux.js'
+import { TmuxEnvSweepError } from '../../infra/tmux-session.js'
 
 describe('tmuxSync and the hold', () => {
   afterEach(() => _setTmuxForTesting())
@@ -173,7 +174,7 @@ describe('tmuxSync and the hold', () => {
     const f = fake(args => { if (args[0] === 'set-environment') timeout(); return args[0] === 'display-message' ? `${NOW_S}\n` : '' })
     f.clock.now = NOW_S * 1000
     try {
-      expect(() => tmuxCreateSession('existing', ['sleep 60'])).toThrow('tmux env sweep failed')
+      expect(() => tmuxCreateSession('existing', ['sleep 60'])).toThrow(TmuxEnvSweepError)
       expect(f.calls.map(c => c[0])).toEqual(['set-environment'])
     } finally { f.done() }
   })

@@ -21,6 +21,9 @@ type ExecFn = typeof childProcess.execFileSync
 
 type TmuxOpts = Omit<childProcess.ExecFileSyncOptions, 'env'> & { env?: NodeJS.ProcessEnv }
 
+/** Thrown when the secret env sweep fails before `new-session` runs, so no session was created. */
+export class TmuxEnvSweepError extends Error {}
+
 export function tmuxNewSession(
   args: string[],
   opts: TmuxOpts = {},
@@ -42,8 +45,7 @@ export function tmuxNewSession(
         .filter(Boolean).join(' ')
       const msg = `hydra: tmux env sweep failed (${cause}) — refusing to create session; a pane may inherit ${scrubbedSpawnVars().join(', ')}`
       process.stderr.write(`${msg}\n`)
-      // Wrap instead of rethrowing raw ETIMEDOUT: new-session never ran, so tmuxCreateSession must not probe or kill.
-      throw new Error(msg, { cause: err })
+      throw new TmuxEnvSweepError(msg, { cause: err })
     }
   }
   // A running server's PATH may predate setup, or resolve bun through a directory-specific shim.

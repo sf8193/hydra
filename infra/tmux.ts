@@ -5,7 +5,7 @@
 // The async window-activity reads live here too, outside the hold by design: they never block the loop.
 
 import { execFileSync, execFile } from 'child_process'
-import { tmuxNewSession } from './tmux-session.js'
+import { NEW_SESSION_TIMEOUT_MS, TmuxEnvSweepError, tmuxNewSession } from './tmux-session.js'
 import type { SessionLiveness } from '../shared/host-protocol.js'
 import { nowMs } from '../shared/clock.js'
 import { metered } from '../shared/loop-watch.js'
@@ -131,12 +131,15 @@ export function tmuxLiveness(name: string, opts: { ignoreHold?: boolean } = {}):
  * under the name is not ours. Anything else is killed, best effort, so no pane outlives its failed spawn, and
  * the timeout is thrown.
  */
+/** Worst-case time for tmuxCreateSession: env sweep, new-session, and timeout probe + kill. */
+export const CREATE_SESSION_TIMEOUT_MS = 2 * NEW_SESSION_TIMEOUT_MS + 2 * TMUX_TIMEOUT_MS
+
 export function tmuxCreateSession(name: string, args: string[], opts?: Parameters<typeof tmuxNewSession>[1]): SessionLiveness {
   const since = Math.floor(tmuxNow() / 1000)
   try {
     tmuxNewSession(['-d', '-s', name, ...args], opts, tmuxExec)
   } catch (err) {
-    if (!tmuxTimedOut(err)) throw err
+    if (err instanceof TmuxEnvSweepError || !tmuxTimedOut(err)) throw err
     if (createdSince(name, since)) return 'alive'
     try { tmuxSync(['kill-session', '-t', exactSession(name)]) } catch {}
     throw err
