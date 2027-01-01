@@ -27,6 +27,20 @@ type Rule = {
   why: string
 }
 
+// Every tmux command that takes a `-t`, with its short name (`man tmux`), and the programs whose own `-t` must not be taken for one.
+const NOT_TARGETING = 'ssh SSH_BIN gh docker attach new-session new'.split(' ')
+const TMUX_TARGETING = new RegExp(`(?<![\\w./-])(?:${[...NOT_TARGETING, ...`
+  attach-session has-session has kill-session rename-session rename lock-session locks switch-client switchc detach-client detach list-clients
+  lsc refresh-client refresh suspend-client suspendc list-windows lsw select-window selectw kill-window killw move-window movew swap-window
+  swapw link-window linkw unlink-window unlinkw new-window neww rename-window renamew split-window splitw respawn-window respawnw resize-window
+  resizew rotate-window rotatew last-window next-window previous-window select-layout selectl next-layout previous-layout list-panes lsp
+  select-pane selectp kill-pane killp move-pane movep swap-pane swapp join-pane joinp break-pane breakp capture-pane capturep pipe-pane pipep
+  respawn-pane respawnp resize-pane resizep last-pane lastp display-panes displayp display-message display display-popup popup display-menu
+  menu choose-tree choose-client choose-buffer clear-history clearhist clock-mode set-option set set-window-option setw show-options show
+  show-window-options showw set-environment setenv show-environment showenv set-hook show-hooks send-keys send send-prefix paste-buffer pasteb
+  copy-mode if-shell run-shell
+`.trim().split(/\s+/)].join('|')})(?![\\w./-])`, 'g')
+
 export const RULES: Rule[] = [
   {
     name: 'tmux kill-server without -S',
@@ -161,17 +175,16 @@ export const RULES: Rule[] = [
   },
   {
     name: 'tmux target by a bare name',
-    // Each `-t` (and a `-s` that names a window or pane to take) whose nearest command before it is a tmux one. It must be followed
-    // by exactTarget(...), a name that says it holds one (exact..., paneId), or, in a shell script, a literal `=name:`.
-    // Not seen: a `-t` more than 200 characters after its command, a target joined into the same string or variable as its `-t`, a
-    // name `exact...` that lies, and `tmux attach -t`, which is how hydra writes the command it prints for a person to type (code
-    // that runs it says attach-session). Tests are out of scope: they run on a private server.
-    pattern: /(?<=\s)-[ts]\s(?!(?:\$ )?(?:shq )?(?:(?:\w+\.)*(?:exact\w*|paneId)\b|=[^ ]+:))/g,
+    // Each `-t` (and a `-s` that names a window or pane to take) whose nearest command before it is a tmux one, by its full or its
+    // short name. It must be followed by exactTarget(...), a name that says it holds one (exact..., paneId), or a literal `=name:`.
+    // Not seen: a `-t` more than 200 characters after its command, or after a command held in a variable; a target joined into the
+    // same string or variable as its `-t`; a name `exact...` that lies; and `attach -t`, which is how hydra writes the command it
+    // prints for a person to type (code that runs it says attach-session). Tests are out of scope: they run on a private server.
+    pattern: /(?<=\s)-[ts]\s(?!(?:\$ )?(?:shq )?(?:(?:\w+\.)*(?:exact\w*|paneId)\b|=(?:\$ )?[^ ]+ ?:))/g,
     okAt: (flat, i) => {
-      const before = flat.slice(Math.max(0, i - 200), i)
-      const command = [...before.matchAll(/(?<![\w-])(?:ssh|SSH_BIN|attach|new-session|(?:has|kill|rename|attach)-session|switch-client|(?:list|select|kill|move|swap|link|unlink|new|rename|split|respawn|resize)-windows?|(?:list|select|kill|move|swap|join|break|capture|pipe|respawn|resize|split)-panes?|display-message|(?:set|show)(?:-window)?-options?|send-keys|paste-buffer|copy-mode)(?![\w-])/g)].at(-1)?.[0]
-      if (!command || /^(?:ssh|SSH_BIN|attach|new-session)$/.test(command)) return true
-      return flat[i + 1] === 's' && !/^(?:link|move|swap|join|break)-/.test(command)
+      const command = [...flat.slice(Math.max(0, i - 200), i).matchAll(TMUX_TARGETING)].at(-1)?.[0]
+      if (!command || NOT_TARGETING.includes(command)) return true
+      return flat[i + 1] === 's' && !/^(?:link|move|swap|join|break)/.test(command)
     },
     allowed: [], tests: false, ts: false,
     why: 'wrap the target in exactTarget() (infra/tmux-target.ts): tmux takes a bare name for any session that starts with it',

@@ -81,7 +81,10 @@ export function withFakeTmux(opts?: { subprocess?: boolean }): FakeTmux {
   const fakeExec = ((_cmd: string, args: string[]) => {
       recorded.push(args.join(' '))
       const sub = args[0] ?? ''
-      const target = namedBy(args[args.indexOf('-t') + 1]) ?? ''
+      const given = args.includes('-t') ? args[args.indexOf('-t') + 1] : undefined
+      const target = namedBy(given) ?? ''
+      // Loud, where tmux would pick another session: no code under test may ask by a bare name. A pane id is exact as it is.
+      if (given !== undefined && !target && !given.startsWith('%')) reject(`fake tmux: ${sub} -t ${given} is not an exact target`)
       if (failures.has(sub)) {
         const stderr = failures.get(sub)!
         reject(stderr || `tmux ${sub} failed`, stderr)

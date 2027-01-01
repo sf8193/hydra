@@ -59,7 +59,7 @@ export interface HostView {
 }
 
 /** A pane: a session's tmux name, and a window of it when the engine keeps its chat in one (Codex's `hydra-chat`). */
-/** `exact`: a write to it first leaves tmux's scrollback view. (A host from before every target was exact also reads it as this session only, not one whose name starts with it.) */
+/** `exact`: an old name, kept for the wire. Every target is exact now (infra/tmux-target.ts); this one also has a queued write, so not an `interrupt`, leave tmux's scrollback view first. A host on older code needs it to match this session only. */
 export type PaneTarget = { tmuxName: string; window?: string; exact?: boolean }
 
 /** `lines`: that many lines of scrollback above the visible screen. `ansi`: keep colors. `joinWrapped`: rejoin wrapped lines. */

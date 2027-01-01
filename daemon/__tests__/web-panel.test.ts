@@ -77,7 +77,7 @@ test('a Codex session is read from its chat window, and main\'s chat reads main'
   seed('alive', { engine: 'codex' })
   await screenOf(THREAD)
   const alive = spyOn(claudeEngine, 'liveness').mockReturnValue('alive'), tmux = withFakeTmux()
-  tmux.activity('-t', 7)   // main's session_created, in seconds: the fake keys display-message by its third argument
+  tmux.activity(mainTmux(), 7)   // main's session_created, in seconds
   try {
     // main's id changes when its tmux session is made again, so keys aimed at the old one are refused
     expect(await screenOf(DEFAULT_SESSION_CHANNEL)).toEqual({ text: 'x', session: 'main-7000' })
@@ -208,7 +208,7 @@ test('the panel shows the running model alias or known-prefix raw id for live se
   } finally { running.mockRestore() }
 
   const alive = spyOn(claudeEngine, 'liveness').mockReturnValue('alive'), tmux = withFakeTmux()
-  tmux.activity('-t', 7)
+  tmux.activity(mainTmux(), 7)
   try {
     expect((panelOf(DEFAULT_SESSION_CHANNEL) as PanelResponse).model).toBeUndefined()
     writeMainRecord(STATE_DIR, { model: 'claude-opus-5-5[1m]' })

@@ -16,6 +16,7 @@ import { registry } from '../sessions/registry.js'
 import { hosts } from '../infra/host/pool.js'
 import type { HostName } from '../shared/host-protocol.js'
 import { tmuxAsync } from '../infra/tmux.js'
+import { exactTarget } from '../infra/tmux-target.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import { gateway, PLATFORM, DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { operatorIds } from '../sessions/access.js'
@@ -104,7 +105,7 @@ const defaultIO: PaneProbeIO = {
   async getWindowActivity(tmuxName) {
     const host = hostOfTmux(tmuxName)
     if (host !== hosts.local) return host.cachedSnapshot()?.claudeStatus?.[tmuxName]?.windowActivitySec ?? null
-    try { return parseInt((await tmuxAsync(['display', '-t', tmuxName, '-p', '#{window_activity}'], 2000)).trim(), 10) || null } catch { return null }
+    try { return parseInt((await tmuxAsync(['display-message', '-t', exactTarget(tmuxName), '-p', '#{window_activity}'], 2000)).trim(), 10) || null } catch { return null }
   },
 
   async sendKeys(tmuxName, ...keys) {

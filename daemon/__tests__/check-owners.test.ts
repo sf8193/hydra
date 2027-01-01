@@ -272,6 +272,8 @@ describe('check-owners: a tmux target is exact', () => {
     expect(hits('cli/helpers.ts', "execFileSync('tmux', ['list-panes', '-t', name, '-F', '#{pane_pid}'])")).toHaveLength(1)
     expect(hits('cli/peek.ts', 'tmux(`tmux set-option -u -t ${shq(session.name)} window-size`)')).toHaveLength(1)
     expect(hits('x.sh', 'if tmux has-session -t "$SESSION" 2>/dev/null; then')).toHaveLength(1)
+    expect(hits('app/x.ts', "tmuxAsync(['display', '-t', tmuxName, '-p', '#{window_activity}'], 2_000)")).toHaveLength(1)   // tmux's short name
+    expect(hits('app/x.ts', "tmuxSync(['capturep', '-p', '-t', tmuxName])", "tmuxSync(['clear-history', '-t', tmuxName])")).toHaveLength(2)
     expect(hits('sessions/x.ts', "run(['send-keys',", "  '-t',", '  pane])')).toHaveLength(1)
     expect(hits('sessions/x.ts', "tmuxSync(['new-window', '-t', `=${name}`])")).toHaveLength(1)
     expect(hits('cli/peek.ts', 'tmux(`tmux link-window -s ${shq(s.name)} -t ${exactPeek()}`)')).toHaveLength(1)
@@ -280,12 +282,13 @@ describe('check-owners: a tmux target is exact', () => {
   test('an exact target, a name that says it holds one, and a pane id are fine', () => {
     expect(hits('sessions/x.ts', "tmuxSync(['kill-session', '-t', exactTarget(info.tmuxName)])", "run(['send-keys', '-t', exactPane, 'Escape'])", "run(['send-keys', '-t', pinned.paneId, 'Enter'])")).toEqual([])
     expect(hits('cli/peek.ts', 'tmux(`tmux link-window -s ${shq(exactTarget(s.name))} -t ${exactPeek()}`)')).toEqual([])
-    expect(hits('x.sh', 'tmux has-session -t "=$SESSION:"')).toEqual([])
+    expect(hits('x.sh', 'tmux has-session -t "=$SESSION:"', 'tmux has-session -t "=${SESSION}:"')).toEqual([])
   })
   test('other uses of -t and -s are not tmux targets', () => {
     expect(hits('sessions/x.ts', "tmuxSync(['has-session', '-t', exactTarget(n)])", "spawn(SSH_BIN, ['-t', via])")).toEqual([])
     expect(hits('sessions/x.ts', "tmuxSync(['kill-session', '-t', exactTarget(n)])", "tmuxNewSession(['new-session', '-d', '-s', n])")).toEqual([])
     expect(hits('app/x.ts', 'const reply = `View in any terminal: \\`tmux attach -t ${name}\\``')).toEqual([])
+    expect(hits('app/x.ts', "tmuxSync(['has-session', '-t', exactTarget(n)])", "execFileSync('gh', ['api', '-t', template])")).toEqual([])
     expect(hits('mod/x.ts', "const FLAGS = new Set(['-q', '-t', '--template'])")).toEqual([])
   })
 })

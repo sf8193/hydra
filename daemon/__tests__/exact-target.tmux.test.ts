@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:tes
 import { execFileSync, spawnSync } from 'child_process'
 import { mkdtempSync, rmSync } from 'fs'
 import { join } from 'path'
+import { paneProbeSeams } from '../../app/pane-probe.js'
 import { tmuxExists, tmuxKill, tmuxPanePid, tmuxSessionAge } from '../../cli/helpers.js'
 import { LocalHost } from '../../infra/host/local-host.js'
 import { tmuxLiveness, tmuxWindowActivity } from '../../infra/tmux.js'
@@ -105,8 +106,10 @@ describe.skipIf(!available)('only `work-local` is running, and `work` is asked f
     expect(sessions()).toEqual(['work-local'])
   })
 
-  test('window activity: none is read from `work-local`', () => {
+  test('window activity: none is read from `work-local`, so the blocked-prompt check takes `work` as gone', async () => {
     expect(tmuxWindowActivity('work')).toBe(0)
+    expect(await paneProbeSeams.idleSeconds('work')).toBeNull()
+    expect(await paneProbeSeams.idleSeconds('work-local')).toBeGreaterThanOrEqual(0)
     expect(tmuxWindowActivity('work-local')).toBeGreaterThan(0)
   })
 })
