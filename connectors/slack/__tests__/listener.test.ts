@@ -1,4 +1,4 @@
-import { describe, test, expect, afterEach } from 'bun:test'
+import { describe, test, expect, afterEach, spyOn } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, dirname } from 'path'
@@ -14,13 +14,13 @@ import { SlackListener, DM_LIST_BACKOFF_MS, postPayload, DOWN_ALERT_AFTER_MS, CA
 import { implicitScopeOptions, scopesNeeded } from '../scopes.js'
 import { readReplies, type SlackApi, type RawMessage } from '../catchup.js'
 import type { ToldScopes } from '../told-scopes.js'
-import type { SocketEmitter } from '../../../infra/socket-supervisor.js'
+import { STALE_THRESHOLD_MS, START_TIMEOUT_MS, type SocketEmitter, type SocketSupervisor } from '../../../infra/socket-supervisor.js'
 import { createResumeDetector, type LastSleep } from '../../../shared/resume.js'
 import { slackHealthLines } from '../../../cli/slack-health.js'
 import { route } from '../../../routing/route.js'
 import { LANDED } from './outcomes.js'
 import { UNSURE_COUNT } from '../../../shared/constants.js'
-import { EVENTS_OFF_AFTER_PASSES } from '../missed-passes.js'
+import { EVENTS_OFF_AFTER_PASSES, type MissedPasses } from '../missed-passes.js'
 import type { AutoEnable } from '../auto-enable-events.js'
 import { noToken, rig as autoEnableRig } from './fake-slack-config.js'
 
@@ -52,7 +52,7 @@ function setup(over: { tokens?: { app?: string; bot?: string }; toml?: string | 
   const logs: string[] = []
   const alerts: string[] = []
   const apps: { handler: (e: RawEvent) => void; wire: (e: RawEvent) => void; react: (e: SlackReactionEvent) => void; client: FakeClient; slack: ConnectionNotices; stopped: boolean; started: number; apiCalls: string[] }[] = []
-  const state = { failStart: !!over.failStart, historyError: over.historyError as string | undefined, history: over.history ?? [], threads: over.threads ?? {}, nameLookups: [] as string[], duringHistory: undefined as (() => void) | undefined, network: true, lastSleep: null as Awaited<ReturnType<LastSleep>> }
+  const state = { failStart: !!over.failStart, startGate: undefined as Promise<void> | undefined, historyGate: undefined as Promise<void> | undefined, historyError: over.historyError as string | undefined, history: over.history ?? [], threads: over.threads ?? {}, nameLookups: [] as string[], duringHistory: undefined as (() => void) | undefined, network: true, lastSleep: null as Awaited<ReturnType<LastSleep>> }
   const resumes = createResumeDetector({ now: () => now, lastSleep: async () => state.lastSleep, log: l => logs.push(l) })
   // Before it has connected, the watcher sees the same file through a stand-in view, so setup can lay down a cursor.
   let listener: SlackListener | undefined
@@ -81,7 +81,7 @@ function setup(over: { tokens?: { app?: string; bot?: string }; toml?: string | 
       const rec = { handler: (_: RawEvent) => {}, wire: (_: RawEvent) => {}, react: (_: SlackReactionEvent) => {}, client: new FakeClient(), slack: { counted() {}, closing() {} } as ConnectionNotices, stopped: false, started: 0, apiCalls: [] as string[] }
       apps.push(rec)
       const api: SlackApi = {
-        async history(a) { rec.apiCalls.push(`history:${a.oldest}`); state.duringHistory?.(); if (state.historyError) throw new Error(state.historyError); return { messages: state.history.filter(m => parseFloat(m.ts!) > parseFloat(a.oldest)) } },
+        async history(a) { rec.apiCalls.push(`history:${a.oldest}`); state.duringHistory?.(); if (state.historyError) throw new Error(state.historyError); const messages = state.history.filter(m => parseFloat(m.ts!) > parseFloat(a.oldest)); await state.historyGate; return { messages } },
         ...(over.otherParties && { otherParties: lister('otherParties', rec.apiCalls, over.otherParties) }),
         ...(over.dms && { dms: lister('dms', rec.apiCalls, over.dms) }),
         async replies(a) {
@@ -101,7 +101,7 @@ function setup(over: { tokens?: { app?: string; bot?: string }; toml?: string | 
         onRename: () => {},
         onConnectionNotices: to => { rec.slack = to },
         channels: async () => { if (over.channelsError) throw new Error(over.channelsError); return over.channels ?? [] },
-        start: async () => { rec.started++; if (state.failStart) throw new Error('invalid_auth'); rec.client.emit('connecting'); over.duringStart?.(rec.handler); rec.client.emit('connected') },
+        start: async () => { rec.started++; await state.startGate; if (state.failStart) throw new Error('invalid_auth'); rec.client.emit('connecting'); over.duringStart?.(rec.handler); rec.client.emit('connected') },
         stop: async () => { rec.stopped = true },
         emitter: () => rec.client,
         authTest: async () => ({ botId: 'BBOT', userId: BOT, url: 'https://x.slack.com/', ...(over.scopes && { scopes: over.scopes }) }),
@@ -322,6 +322,159 @@ describe('starting', () => {
     await until(() => t.listener.health().state === 'up' && t.listener.health().catchUp !== null)
     expect(t.listener.health()).toMatchObject({ state: 'up', catchUp: { ok: true, accepted: 1 } })
     expect(t.apps.length).toBeGreaterThan(1)
+  })
+
+  describe('the boot catch-up runs once, whichever try makes the first connection', () => {
+    const until = async (ok: () => boolean) => { for (let i = 0; i < 200 && !ok(); i++) await Bun.sleep(5) }
+    const passes = (t: ReturnType<typeof setup>) => t.logs.flatMap(l => /catch-up \((\w+)/.exec(l)?.[1] ?? [])
+    const supervisor = (t: ReturnType<typeof setup>) => (t.listener as unknown as { sup: SocketSupervisor }).sup
+    /** The first try fails with its socket down, then a message is posted that no live stream delivers. */
+    const failedFirst = async (firstRetryBaseMs: number) => {
+      const t = setup({ failStart: true, firstRetryBaseMs })
+      await t.listener.start()
+      expect(passes(t)).toEqual([])
+      t.apps[0].client.emit('close')
+      t.state.history = [{ ts: '1050.000001', user: 'UB', text: mention }]
+      t.state.failStart = false
+      return t
+    }
+    /** The first try hangs past START_TIMEOUT_MS, so it is given up on, and then connects when `open` is called. */
+    const slowFirst = async () => {
+      const t = setup({ firstRetryBaseMs: 60_000 })
+      let open!: () => void
+      t.state.startGate = new Promise<void>(resolve => { open = resolve })
+      const real = globalThis.setTimeout
+      const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => real(fn, ms === START_TIMEOUT_MS ? 5 : ms)) as typeof setTimeout)
+      try { await t.listener.start() } finally { timers.mockRestore() }
+      expect(t.logs.join()).toContain('first connection failed, will keep trying: start() timed out')
+      expect(passes(t)).toEqual([])
+      return { t, open }
+    }
+    const bootOnly = async (t: ReturnType<typeof setup>) => {
+      await until(() => passes(t).length > 0)
+      await Bun.sleep(50)   // long enough for a second pass, had one been asked for
+      expect(passes(t)).toEqual(['boot'])
+      await t.watcher.flush()
+      expect(t.sent).toHaveLength(1)
+      expect(t.sent[0]).toContain('name="Bea B"]')
+    }
+
+    test('the supervisor connects before the retry timer fires', async () => {
+      const t = await failedFirst(40)
+      t.tick(STALE_THRESHOLD_MS + 1)
+      await supervisor(t).tick()
+      expect(t.listener.health().state).toBe('up')
+      await bootOnly(t)   // outlives the retry timer, which finds the app connected
+      expect(t.apps).toHaveLength(2)
+    })
+
+    test('the retry timer connects before the supervisor looks', async () => {
+      const t = await failedFirst(5)
+      await bootOnly(t)
+      t.tick(STALE_THRESHOLD_MS + 1)
+      await supervisor(t).tick()
+      expect(t.apps).toHaveLength(2)
+      expect(passes(t)).toEqual(['boot'])
+    })
+
+    test('both try at once: the retry timer fires while the supervisor is connecting', async () => {
+      const t = await failedFirst(5)
+      let open!: () => void
+      t.state.startGate = new Promise<void>(resolve => { open = resolve })
+      t.tick(STALE_THRESHOLD_MS + 1)
+      const ticking = supervisor(t).tick()
+      await Bun.sleep(40)   // the timer has fired, more than once
+      expect(passes(t)).toEqual([])
+      open()
+      await ticking
+      await bootOnly(t)
+      expect(t.apps).toHaveLength(2)
+    })
+
+    test('a wake from sleep makes the first connection', async () => {
+      const t = await failedFirst(60_000)
+      t.sleep(60 * 60_000)
+      await bootOnly(t)
+    })
+
+    test('a wake from sleep replaces a first try that is still opening', async () => {
+      const t = setup({ firstRetryBaseMs: 60_000, history: [{ ts: '1050.000001', user: 'UB', text: mention }] })
+      t.state.startGate = new Promise<void>(() => {})   // never opens
+      const real = globalThis.setTimeout
+      const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => real(fn, ms === START_TIMEOUT_MS ? 40 : ms)) as typeof setTimeout)
+      try {
+        const starting = t.listener.start()
+        await until(() => t.apps[0]?.started === 1)
+        t.state.startGate = undefined
+        expect(t.logs.join()).not.toContain('first connection failed')   // the wake comes first
+        t.sleep(60 * 60_000)
+        await starting
+      } finally { timers.mockRestore() }
+      await bootOnly(t)
+      expect(t.apps).toHaveLength(2)
+    })
+
+    test('a pass already running when it connects is followed by one more', async () => {
+      const t = await failedFirst(60_000)
+      t.state.history = []
+      t.tick(STALE_THRESHOLD_MS + 1)
+      let connecting: Promise<void> | undefined
+      t.state.duringHistory = () => { t.state.duringHistory = undefined; connecting = supervisor(t).tick() }
+      let release!: () => void
+      t.state.historyGate = new Promise<void>(resolve => { release = resolve })
+      const running = t.listener.runCatchUp(true, 'periodic')
+      await until(() => connecting !== undefined)
+      await connecting
+      t.state.history = [{ ts: '1050.000001', user: 'UB', text: mention }]   // after the running pass's read was asked for
+      release()
+      await running
+      await until(() => passes(t).length > 1)
+      await Bun.sleep(20)
+      expect(passes(t)).toEqual(['periodic', 'queued'])
+      await t.watcher.flush()
+      expect(t.sent).toHaveLength(1)
+    })
+
+    test('the first try connects after it was given up on', async () => {
+      const { t, open } = await slowFirst()
+      t.state.history = [{ ts: '1050.000001', user: 'UB', text: mention }]
+      open()
+      await bootOnly(t)
+      expect(t.apps).toHaveLength(1)
+    })
+
+    test('the first try connects', async () => {
+      const t = setup({ history: [{ ts: '1050.000001', user: 'UB', text: mention }] })
+      await t.listener.start()
+      await bootOnly(t)
+    })
+
+    test('a later drop is an ordinary reconnect', async () => {
+      const t = await failedFirst(5)
+      await bootOnly(t)
+      t.apps[1].client.emit('close')
+      t.apps[1].client.emit('connected')
+      await until(() => passes(t).length > 1)
+      expect(passes(t)).toEqual(['boot', 'reconnected'])
+    })
+
+    test('what was posted before the first connection is not called lost by the live stream', async () => {
+      const { t, open } = await slowFirst()
+      await t.listener.runCatchUp(true, 'periodic')   // Slack's web API answers though the socket is down
+      t.tick(5 * 60_000)
+      const posted = `${Math.floor(t.now() / 1000)}.000001`
+      t.tick(5 * 60_000)
+      t.state.historyError = 'ratelimited'
+      open()                                          // the boot pass cannot read, so the next one finds the message
+      await until(() => passes(t).length > 1)
+      t.state.historyError = undefined
+      t.state.history = [{ ts: posted, user: 'UB', text: mention }]
+      t.tick(5 * 60_000)
+      const live = (t.listener as unknown as { missed: MissedPasses }).missed
+      await t.listener.runCatchUp(true, 'periodic')
+      expect(t.listener.health().catchUp).toMatchObject({ ok: true, accepted: 1 })
+      expect(live.silent).toBe(0)
+    })
   })
 
   test('the bot user id, bot id and workspace come from auth.test; channel names from conversations.list', async () => {

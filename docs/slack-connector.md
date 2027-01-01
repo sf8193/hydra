@@ -22,7 +22,7 @@ The Slack connector (`connectors/slack/`) routes what Slack apps hear to special
 
 **Voice clips.** An audio file gets a `[voice transcript]` block in the message: Slack's own transcript when it is finished and whole, else the voice sidecar on the saved file (`HYDRA_TRANSCRIBE_URL`), else none and the clip stays an attachment. Hydra never waits on Slack. The block has its own cap, 3,000 bytes (about three minutes of English; bytes, because a delivery is bounded in bytes), and says so where it is cut. A message offered again (owed) is transcribed again, and a sidecar that stalls holds that thread up to `HYDRA_TRANSCRIBE_TIMEOUT_MS` per clip, two messages at a time. `HYDRA_TRANSCRIBE_ENABLED=0` turns both sources off. A place with `files = false`, and a thread read with the operator's token (the file is never fetched), gets no transcript from either source: nothing from the file reaches the session but its name and why it was not downloaded.
 
-**Catch-up.** Slack replays nothing missed while disconnected, and its live stream loses a message now and then, so a pass reads channel history and every owed or watched thread after boot, after each reconnect and every 10 minutes. It cannot recover a tagged reply (in a DM, any reply) missed in an older thread no conversation was open in.
+**Catch-up.** Slack replays nothing missed while disconnected, and its live stream loses a message now and then, so a pass reads channel history and every owed or watched thread at boot (once the app first connects, however many tries that takes), after each reconnect and every 10 minutes. It cannot recover a tagged reply (in a DM, any reply) missed in an older thread no conversation was open in.
 
 ## Apps in hydra.toml
 
