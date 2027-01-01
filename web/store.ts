@@ -12,7 +12,7 @@ export type Entry = ChatMessage | Notice
 export type Chat = { entries: Entry[]; /** As of the last read: no event carries it. */ activity: Activity[]; pending: PageEvent[] | null; loaded: boolean; /** Older timeline items on the server before what is loaded. */ more?: number; /** No session runs here: writing brings it back. */ ended?: true; /** As of the last read (ChatResponse.working). */ working?: string; stopped?: ChatResponse['stopped']; otherModel?: ChatResponse['otherModel']; wait?: ChatResponse['wait'] }
 export type Chats = Record<string, Chat>
 /** A message this page sent. `key` goes with every try, so the server sends it once; `id` is known once it has. `failed`: hydra refused it. `unsure`: no answer came, so it may have arrived. `waiting`: hydra could not be reached, so it goes when it can be. `offWindow`: confirmed sent but absent from a windowed tail read, kept only while it stands for open asks. */
-export type Outgoing = { key: string; thread: string; text: string; /** When it last went out, or was tapped, ms. */ at?: number; /** Uploads, by id. */ files?: { id: string; name: string }[]; state: 'held' | 'sending' | 'sent' | 'failed' | 'unsure' | 'waiting'; /** Something tapped, not typed: it goes to /act and is never drawn as a message. */ act?: Act; /** While held: when it goes, ms. */ goAt?: number; id?: string; error?: string; /** The session in the chat, and the questions open under it, when it was written. */ session?: WrittenTo; asks?: string[]; /** The key of the message before it under the same questions. */ after?: string; /** From the menu: never sent again by itself, since by then the chat may hold another session. */ command?: true; offWindow?: true }
+export type Outgoing = { key: string; thread: string; text: string; /** When it last went out, or was tapped, ms. */ at?: number; /** Uploads, by id. */ files?: { id: string; name: string }[]; state: 'held' | 'sending' | 'sent' | 'failed' | 'unsure' | 'waiting'; /** Something tapped, not typed: it goes to /act and is never drawn as a message. */ act?: Act; /** While held: when it goes, ms. */ goAt?: number; id?: string; error?: string; /** The session in the chat, and the questions open under it, when it was written. */ session?: WrittenTo; asks?: string[]; /** PostRequest.about. */ about?: string; /** The decision card it was typed under: it stands for that card, not for all of `asks`, which other cards may share. */ card?: string; /** The key of the message before it under the same questions. */ after?: string; /** From the menu: never sent again by itself, since by then the chat may hold another session. */ command?: true; offWindow?: true }
 
 /** Whether a tapped act that could not be sent waits and goes later. Only an answer: anything else would act on what the operator saw long ago. */
 export const waits = (act: Act): boolean => act.kind === 'answer'
@@ -143,7 +143,7 @@ export const settle = (outbox: Outgoing[], messages: (ChatMessage & { key?: stri
   // By id: after a restart hydra no longer knows which key a message in a log had.
   if (o.act || !sent?.has(o.key)) return [o]
   if (messages.some(m => m.id === o.id)) return [o.offWindow ? { ...o, offWindow: undefined } : o]
-  return windowed && o.asks?.length ? [{ ...o, offWindow: true }] : []
+  return windowed && (o.asks?.length || o.card) ? [{ ...o, offWindow: true }] : []
 })
 
 /** The newest entry that can be waiting for a session: hydra answers a command itself. */
@@ -175,13 +175,21 @@ const standsUntil = (o: Outgoing) => (o.at ?? 0) + STANDS_MS
 
 /** When the next answer that arrived stops standing, ms: its question then waits again, which changes nothing else. */
 export const nextLapse = (outbox: Outgoing[]): number | undefined => {
-  const ends = outbox.filter(o => o.state === 'sent' && o.asks?.length).map(standsUntil).filter(t => t > nowMs())
+  const ends = outbox.filter(o => o.state === 'sent' && (o.asks?.length || o.card || o.act?.kind === 'answer')).map(standsUntil).filter(t => t > nowMs())
   return ends.length ? Math.min(...ends) : undefined
 }
 
-/** Of a chat's questions, those with no answer on its way. */
+/** An answer on its way, or so lately sent that the board may not say so yet. */
+export const stands = (o: Outgoing) => o.state === 'sent' ? standsUntil(o) > nowMs() : o.state !== 'failed' && o.state !== 'unsure'
+
+/** The decision cards with an answer on its way. */
+export const tappedCards = (outbox: Outgoing[]): Set<string> => new Set(outbox.flatMap(o => o.act?.kind === 'answer' && stands(o) ? o.act.id : []))
+
+/** Those, and the ones answered in words, which closes no card. */
+export const answeredCards = (outbox: Outgoing[]): Set<string> => new Set([...tappedCards(outbox), ...outbox.flatMap(o => o.card && stands(o) ? o.card : [])])
+
+/** Of a chat's questions, those with no answer on its way; a card's are its own to say (answeredCards). */
 export function unanswered(outbox: Outgoing[], thread: string | undefined, asks: string[]): string[] {
-  const stands = (o: Outgoing) => o.state === 'sent' ? standsUntil(o) > nowMs() : o.state !== 'failed' && o.state !== 'unsure'
-  const answered = new Set(outbox.flatMap(o => o.thread === thread && stands(o) ? o.asks ?? [] : []))
+  const answered = new Set(outbox.flatMap(o => o.thread === thread && !o.card && stands(o) ? o.asks ?? [] : []))
   return asks.filter(a => !answered.has(a))
 }

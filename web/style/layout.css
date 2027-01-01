@@ -86,7 +86,7 @@
 .else:empty{display:none}
 .else{display:flex;flex-wrap:wrap;gap:0 14px;align-items:center;padding:0 28px;min-height:34px}
 .pin{margin:0 28px 10px;padding:14px 16px;gap:10px}
-.pin .eyebrow{margin-bottom:4px}.pin .card .acts{flex-direction:column;margin-top:8px}.pin .merge .acts{margin-top:8px}
+.pin .eyebrow{margin-bottom:4px}.pin .merge .acts{margin-top:8px}
 .pin>*{flex:none}
 .pin .acts{margin:0;padding:0}
 .pin{overflow-y:auto}
@@ -136,7 +136,7 @@
 /* Later, or Bring back, sits beside Done; the open snooze times are a row of their own. */
 :is(.remind,.pk .picks:has(>.done)) .later:not(:has(.snooze)){display:contents}
 .pk .picks:has(>.done) .later:has(.snooze){flex:1 1 100%}
-.turn kbd{margin-right:8px}
+.turn kbd{margin-right:8px}.turn .card kbd{margin-right:0}
 .nth+h2{margin-top:-6px}.ctx:empty{display:none}
 .clear{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px 24px 15vh;text-align:center}
 
@@ -259,7 +259,10 @@ html:has(.app.insession),body:has(.app.insession){overscroll-behavior-y:none}
 .wgrid{padding-bottom:calc(28px + env(safe-area-inset-bottom,0px))}
 
 /* An open question folds to two lines each, and never takes more than half the view.
-   When folding hides words, its answers hide too, so nobody taps an answer they could not read. */
+   When folding hides words, its answers hide too, so nobody taps an answer they could not read. A card is one question, whole: only
+   its context folds, and it may take a little more. Its answers are then in sight, but for a very long question with its context on a
+   short phone, which scrolls to them. */
+.dock>.pin:has(>.card){max-height:calc(var(--_view,100dvh)*.6)}
 .pin{margin:0 12px 6px;padding:12px 14px;gap:8px}
 .pin .acts{flex-wrap:nowrap}
 .pin .later{flex-wrap:wrap;gap:6px;margin-block:-4px -6px}
@@ -268,13 +271,17 @@ html:has(.app.insession),body:has(.app.insession){overscroll-behavior-y:none}
 .pin:where(:not(.full)) .later .btn{display:inline-flex;flex:1 1 auto;padding-inline:8px}
 .pin:where(:not(.full)) .later:has(.later-at) .btn{flex:0 1 auto;padding-inline:18px}
 .pin:not(.full) h2,.pin:not(.full) p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+/* A card's question is whole, but with the keyboard up (below), and its context gets a third line. */
+.pin:not(.full):has(>.card) h2{-webkit-line-clamp:none}.pin:not(.full) .context{-webkit-line-clamp:3}
 /* A PR's description holds lists and headings, so it folds as one block. */
 .pin:not(.full) .merge .about{max-height:2lh;overflow:hidden}
 /* Its margins would take room from the two lines. */
 .pin:not(.full) .about>*{margin:0!important}
 .pin .card .acts .btn{display:flex;line-height:inherit;flex:none;padding-inline:14px}
 .pin.long .unfold{display:block}
-.pin.long:not(.full) .btn:not(.unfold){display:none}
+/* A card's is a link under its context, still as tall as a finger. */
+.pin:has(>.card) .acts .unfold{flex:none;height:44px;min-height:44px;padding:0;margin-block:-12px -8px}
+.pin.long:not(.full,:has(>.card)) .btn:not(.unfold),.pin.long:not(.full) .merge .btn{display:none}
 .pin.full .unfold{display:block;align-self:flex-start}
 .pin.full{overflow-y:auto}.pin.full .acts{flex-flow:column}.pin.full .acts .btn{flex:none;height:auto;min-height:44px;padding-block:9px;white-space:normal}
 
@@ -282,12 +289,12 @@ html:has(.app.insession),body:has(.app.insession){overscroll-behavior-y:none}
 [data-keyboard] .app .send{margin-bottom:8px}
 [data-keyboard] .pin:not(.full,:has(.later-at)) h2{-webkit-line-clamp:1}
 /* One row holds the question and its button: Later or a card beside them would take the whole width. */
-[data-keyboard] .pin:not(.full,:has(.later-at))>:not(:first-child,:last-child){display:none}
-[data-keyboard] .pin:not(.full,:has(.later-at)) :is(p,.about,.eyebrow){display:none}
+[data-keyboard] .pin:not(.full,:has(.later-at))>:not(:first-child,:has(>.unfold)){display:none}
+[data-keyboard] .pin:not(.full,:has(.later-at)) :is(p,.about,.asked,.eyebrow){display:none}
 [data-keyboard] .pin:not(.full,:has(.later-at)){flex-flow:row;align-items:center;padding-block:6px}
 [data-keyboard] .pin:not(.full,:has(.later-at))>div:first-child{flex:1}
 [data-keyboard] .pin:not(.full,:has(.later-at)) .btn{display:none}
-[data-keyboard] .pin:not(.full,:has(.later-at)) .unfold{display:block}
+[data-keyboard] .pin:not(.full,:has(.later-at)) .unfold{display:block;margin-block:0}
 [data-keyboard] .remind:not(:has(.later-at)) li+li{display:none}
 [data-keyboard] .remind:has(.later-at) li:not(:has(.later-at)){display:none}
 }

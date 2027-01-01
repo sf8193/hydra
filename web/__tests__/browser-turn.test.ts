@@ -27,14 +27,24 @@ describeBrowser('the question screen in a browser', (h) => {
     await until(`!!document.querySelector('.send textarea') && document.querySelector('.views .toturn .count')?.textContent === '5'`)
     await jump()
     await until(`${who} === 'pixel' && ${ready}`)
-    expect(await js(`[${asks}, [...document.querySelectorAll('.nth')].map(e => e.textContent).join()]`)).toEqual(['Ship it when?|Tell the docs when?', '1 of 2,2 of 2'])
+    const at = `document.querySelector('.qa .cardnav span')?.textContent`
+    expect(await js(`[${asks}, ${at}]`)).toEqual(['Ship it when?', '1 of 2'])
+    // A letter answers the card stepped to, and Undo brings that one back.
+    await click('[aria-label="Next decision"]')
+    await until(`${asks} === 'Tell the docs when?' && ${at} === '2 of 2' && ${ready}`)
+    await hit('b')
+    await until(`${asks} === 'Ship it when?' && document.querySelector('.undo').textContent.includes('To pixel: Monday')`)
+    await click('.undo .btn', 'Undo')
+    await until(`${asks} === 'Tell the docs when?' && ${at} === '2 of 2' && ${ready}`)
+    await click('[aria-label="Previous decision"]')
+    await until(`${asks} === 'Ship it when?' && ${ready}`)
     const before = h.fake.acts.length
     await hit('a')
     await until(`${asks} === 'Tell the docs when?' && document.querySelector('.nth').textContent === '2 of 2'`)
     await hit('b')
     expect(await js(`document.querySelectorAll('.undo .unsent').length`)).toBe(1)
     await click('.undo .btn', 'Undo')
-    await until(`${asks} === 'Ship it when?|Tell the docs when?' && !document.querySelector('.undo .unsent') && ${ready}`)
+    await until(`${asks} === 'Ship it when?' && !document.querySelector('.undo .unsent') && ${ready}`)
     expect(h.fake.acts.length).toBe(before)
     // Each answered, the next session comes; the last answer can still be taken back from there.
     await hit('a')
@@ -79,7 +89,7 @@ describeBrowser('the question screen in a browser', (h) => {
     await type('.turn input.reply', 'we ')
     const before = h.fake.acts.length
     await ask('lead', 'And which day?', '&since=-89')
-    await until(`${asks} === 'Which hall?|And which day?'`)
+    await until(`${asks} === 'Which hall?' && document.querySelector('.qa .others li')?.textContent === 'And which day?'`)
     for (const k of 'have') await hit(k)
     expect(await js(`[document.activeElement.value, ${who}, !!document.querySelector('.undo .unsent')]`)).toEqual(['we have', 'lead', false])
     // Its questions close elsewhere: it stays under the typing, and goes once that is sent.
@@ -229,10 +239,10 @@ describeBrowser('the question screen in a browser', (h) => {
       await ask('pixel', 'Swipe me?', '&since=-50&card')
       await ask('pixel', 'And first?', '&since=-51&card')
       await fresh('#/turn')
-      await until(`${who} === 'pixel' && document.querySelector('.ans')?.textContent.includes('And first?') && ${ready}`)
+      await until(`${who} === 'pixel' && ${asks} === 'Swipe me?' && ${ready}`)
       // Undo comes and goes with nothing moved or covered: a tap meant for one button must not land on another.
-      await js(`[...document.querySelectorAll('.ans .card')].find(e => e.textContent.includes('And first?')).querySelector('.btn').click()`)
-      await until(`!${asks}.includes('And first?') && !!document.querySelector('.undo .unsent')`)
+      await js(`document.querySelector('.ans .card .btn').click()`)
+      await until(`${asks} === 'And first?' && !!document.querySelector('.undo .unsent')`)
       const place = () => js(`document.querySelector('.ans .card .btn').getBoundingClientRect().y`)
       const during = await place()
       expect(await js(`document.querySelector('.deck').getBoundingClientRect().bottom <= document.querySelector('.undo').getBoundingClientRect().top`)).toBe(true)

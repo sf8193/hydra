@@ -3,7 +3,7 @@
 // names must still wait on the board. Words only: no card is tapped and nothing is merged by voice.
 
 import { createHash, randomUUID } from 'crypto'
-import type { BoardResponse, PostRequest, WrittenTo } from '../shared/web-api.js'
+import { answerTo, type BoardResponse, type PostRequest, type WrittenTo } from '../shared/web-api.js'
 import { boardOf, type Board } from '../web/board.js'
 import { nowDate } from '../shared/clock.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
@@ -125,7 +125,7 @@ export async function answerBrief(body: unknown, deps: BriefDeps): Promise<strin
   // A followed session's own turn is listed under its parent's item, not with it, and a reply ends that too.
   const followed = res.board.onYou?.needs.some(n => held.some(w => w.name.toLowerCase() === n.chip?.name.toLowerCase()) && n.text !== ask)
   const words = text.trim(), alone = held.every(w => w.answers.length === 1) && !followed && !isTypedCommand(words, { liveThread: false })
-  const outcome = await deps.send(thread, { key, text: alone ? words : `You asked "${ask}" I say: ${words}`, asks: [ask], ...(session !== null && { session }) })
+  const outcome = await deps.send(thread, { key, text: alone ? words : answerTo(ask, words), asks: [ask], ...(session !== null && { session }) })
   return saidOf(outcome, name)
 }
 

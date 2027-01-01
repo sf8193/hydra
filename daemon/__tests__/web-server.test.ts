@@ -334,6 +334,14 @@ test('a sent message is in the chat before any log holds it', async () => {
   expect([...pending.keys()]).toEqual(['2'])
 })
 
+// Guards: an answer that reaches the session with nothing to say which of its questions it is for, and a command typed there no longer run.
+test('names the question an answer is for, but not over a command', async () => {
+  const { base, post } = serve()
+  for (const [key, text] of [['k1', 'the blue one'], ['k2', 'kill']]) await post(`/api/chats/${thread}/messages`, { key, text, about: 'Which?' })
+  const chat = await (await fetch(`${base}/api/chats/${thread}`)).json() as { messages: { text: string }[] }
+  expect(chat.messages.map(m => m.text)).toEqual(['You asked "Which?" I say: the blue one', 'kill'])
+})
+
 // Guards: an unchanged chat sent whole again; a changed one answered 304; the cursor not reaching the route.
 test('a read that says what it holds is answered 304, or with what is new', async () => {
   const { base, post } = serve()

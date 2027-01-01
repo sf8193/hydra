@@ -54,7 +54,8 @@ export function boardOf(whole: BoardResponse) {
   /** What waits on the operator in a chat: its own session's, and any guest's. */
   const needsIn = (thread: string) => all.filter(w => res.threads[w.id] === thread)
   /** The board's lines a card is for: its own, or an item's it is filed under. */
-  const askingFor = (thread: string, id: string) => needsIn(thread).flatMap(w => w.lines.filter(n => n.decision === id || n.cards?.includes(id)))
+  const isFor = (n: BoardNeed, id: string) => n.decision === id || !!n.cards?.includes(id)
+  const askingFor = (thread: string, id: string) => needsIn(thread).flatMap(w => w.lines.filter(n => isFor(n, id)))
   /** When a chat's questions come back, if every one that can be put off is; `only`: counting just these. */
   const laterIn = (thread: string, only?: readonly string[]): number | undefined => {
     const mine = needsIn(thread), counted = (a: string) => !only || only.includes(a), off = mine.flatMap(held).filter(counted)
@@ -62,8 +63,9 @@ export function boardOf(whole: BoardResponse) {
   }
   /** Whether Done clears all that waits there. */
   const canDoneIn = (thread: string): boolean => plainIn(thread) && needsIn(thread).every(w => !carried(w) && w.lines.every(doneClears))
+  const mergesIn = (thread: string): boolean => !!res.merges?.some(m => m.thread === thread)
   /** Whether the chat has a decision card or a merge to choose. */
-  const callIn = (thread: string): boolean => !!res.cards?.[thread]?.length || !!res.merges?.some(m => m.thread === thread)
+  const callIn = (thread: string): boolean => !!res.cards?.[thread]?.length || mergesIn(thread)
   /** What waits there is only reminders: nothing to choose, and nothing stuck to restart. */
   const plainIn = (thread: string): boolean => {
     const mine = needsIn(thread)
@@ -105,7 +107,7 @@ export function boardOf(whole: BoardResponse) {
       return [drawn(starred), drawn(rest)]
     },
     laterIn,
-    callIn, plainIn,
+    callIn, mergesIn,
     canDoneIn,
     /** Everything waiting in the chat is put off, so its block may read as quiet. */
     quietIn: (thread: string): boolean => {
@@ -142,11 +144,23 @@ export function boardOf(whole: BoardResponse) {
     stillOpen: (thread: string, asks: readonly string[]) => needsIn(thread).some(w => w.asks.some(a => asks.includes(a))),
     /** The questions a tap in this chat answers. */
     answeredBy: (thread: string, act: Act): string[] => act.kind === 'answer'
-      // An item several cards are filed under is still asked by the rest.
+      // An item several cards are filed under is still asked by the rest: withoutTapped.
       ? askingFor(thread, act.id).filter(n => n.cards === undefined || n.cards.length === 1).map(n => n.text)
       : res.merges?.filter(m => m.thread === thread && m.need === act.need).flatMap(m => m.ask ?? []) ?? [],
     /** The questions a card is for. */
     askedByCard: (thread: string, id: string): string[] => askingFor(thread, id).map(n => n.text),
+    /** Of a session's questions, those left once these cards are answered: an item goes when every card filed under it has. */
+    withoutTapped: (w: Waiting, cards: ReadonlySet<string>): string[] => {
+      const gone = w.lines.filter(n => { const of = n.cards ?? (n.decision ? [n.decision] : []); return of.length > 0 && of.every(id => cards.has(id)) }).map(n => n.text)
+      return w.asks.filter(a => !gone.includes(a))
+    },
+    /** Of a session's questions, those no decision card in its chat asks. */
+    besideCards: (w: Waiting): string[] => {
+      const cards = res.cards?.[res.threads[w.id]!] ?? []
+      // By its words: a stuck session's asks are not in step with its lines.
+      const ofCards = new Set(all.find(x => x.id === w.id)?.lines.filter(n => cards.some(c => isFor(n, c.id))).map(n => n.text))
+      return w.asks.filter(a => !ofCards.has(a))
+    },
     /** What a session said as it asked each of its questions: that reply's id, or for a card when it was posted (ms). Undefined where hydra doesn't know. */
     askedWith: (w: Waiting): AskedWith[] => w.asks.filter(a => w.answers.includes(a)).map(a => {
       const line = w.lines.find(n => n.text === a && !n.state)

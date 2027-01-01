@@ -1,7 +1,7 @@
 // a, b, c (d): the open card's answer from a desk's keyboard. Never while the operator types anywhere.
 
 import type { RefObject } from 'preact'
-import { useEffect } from 'preact/hooks'
+import { useLayoutEffect } from 'preact/hooks'
 
 export type Pressed = { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; repeat: boolean; isComposing: boolean; defaultPrevented: boolean }
 
@@ -18,7 +18,8 @@ export const elsewhere = (target: EventTarget | null): boolean =>
 
 /** Calls `pick` with the letter pressed while `box` is on screen; `on` false takes no key. */
 export function useLetters(box: RefObject<HTMLElement | null>, on: boolean, pick: (letter: string) => void) {
-  useEffect(() => {
+  // With the card itself: a frame late, a key would answer the card that was just left.
+  useLayoutEffect(() => {
     if (!on) return
     const press = (e: KeyboardEvent) => {
       // A card behind the open panel is not one the operator is looking at.

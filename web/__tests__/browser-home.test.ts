@@ -467,4 +467,26 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
       await make('groups?off')
     }
   }, 30_000)
+
+  // Guards: Home's open row stacking every card again, or saying a card's question and the plain asks as lines over it.
+  test('steps through a session\'s decision cards in its open row', async () => {
+    try {
+      await make('answered?id=pixel')
+      for (const q of ['Peek one?', 'Peek two?']) await make(`ask?id=pixel&text=${encodeURIComponent(q)}&card`)
+      await make('ask?id=pixel&text=Read+it')
+      await fresh('#/home')
+      await until(`!!document.querySelector('[aria-label="Show details for pixel"]')`)
+      await show('pixel')
+      const row = `[document.querySelector('.pk h2')?.textContent, document.querySelector('.pk .cardnav span')?.textContent, document.querySelectorAll('.pk .card').length, document.querySelectorAll('.pk p').length]`
+      await until(`!!document.querySelector('.pk .card')`)
+      expect(await js(row)).toEqual(['Peek one?', '1 of 2', 1, 0])
+      await click('.pk [aria-label="Next decision"]')
+      await until(`document.querySelector('.pk h2').textContent === 'Peek two?'`)
+      await click('.pk .card .btn', 'Monday')
+      await until(`document.querySelector('.pk h2').textContent === 'Peek one?' && !document.querySelector('.pk .cardnav')`)
+      // The last answered: its question goes at once. Pressed until taken: a press right after an answer is dropped.
+      await until(`(document.querySelector('.pk .card .btn')?.click(), !document.querySelector('.pk .card'))`)
+      expect(await js(`[...document.querySelectorAll('.pk h2, .pk>p')].map(e => e.textContent)`)).toEqual(['Read it'])
+    } finally { await make('answered?id=pixel') }
+  }, 20_000)
 })

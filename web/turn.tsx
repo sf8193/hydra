@@ -3,8 +3,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { Fragment, type ComponentChildren } from 'preact'
-import { nowMs } from '../shared/clock.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
+import { Asked, Others, SETTLE_MS, type Deck } from './cards.js'
 import { Text } from './markdown.js'
 import { Files } from './files.js'
 import { asksQuestions, commandOf } from './finder.js'
@@ -16,13 +16,10 @@ import type { useOutbox } from './outbox.js'
 import { Over } from './preview.js'
 import { Eyebrow } from './question.js'
 import { useHasDraft, type ReaderHandle } from './reader.js'
-import { askedBy, nextLapse, unanswered } from './store.js'
+import { answeredCards, askedBy, unanswered, type Outgoing } from './store.js'
 import { useSwipe } from './swipe.js'
 import { OpenPreview } from './to-preview.js'
 import type { Waiting } from './tree.js'
-
-/** A press this soon after a question came was meant for the one before it. */
-const SETTLE_MS = 500
 
 /** A session with the questions it has now: a new one makes it another, so a skipped session comes back with it. */
 const questionsKey = (w: Waiting) => `${w.id} ${w.asks.join(' ')}`
@@ -48,7 +45,7 @@ function Said({ thread, message }: { thread: string; message: ChatMessage }) {
   </section>
 }
 
-export function Turn({ place, queue, stale, unsent, home, leave, open, live, outbox, nameOf, reader, controls, later, done }: {
+export function Turn({ place, queue, stale, unsent, home, leave, open, live, outbox, nameOf, reader, controls, deckOf, later, done }: {
   /** Whose questions, where the page shows another hydra. */
   place: string
   /** Undefined until the board has been read. */
@@ -66,10 +63,12 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   nameOf: (thread: string) => string
   /** Holds drafts so a closed question advances as soon as its box clears, even offline. */
   reader: ReaderHandle
-  /** The answers, the box and the restart button for it. `early`: a press on one was meant for what was there before. `closed`: its chat, once nothing waits there: only the box. */
-  controls: (w: Waiting, early: boolean, closed: string | undefined) => ComponentChildren
+  /** The answers, the box and the restart button for it. `deck`: its cards, as its heading has them. `early`: a press on one was meant for what was there before. `closed`: its chat, once nothing waits there: only the box. */
+  controls: (w: Waiting, deck: Deck | undefined, early: boolean, closed: string | undefined) => ComponentChildren
+  /** Its open decision cards. */
+  deckOf: (w: Waiting) => Deck | undefined
   /** The button that puts it off. */
-  later: (w: Waiting) => ComponentChildren
+  later: (w: Waiting, deck: Deck | undefined) => ComponentChildren
   /** Clears its plain reminders; absent where it would clear nothing. */
   done: (w: Waiting) => (() => void) | undefined
 }) {
@@ -78,7 +77,8 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   const [held, setHeld] = useState<string>()
   const threadOf = (w: Waiting) => live.board?.threadOf(w.id)
   // An answer on its way has answered: its question goes now, not when the board next says so.
-  const waiting = queue?.flatMap(w => { const asks = unanswered(outbox.all, threadOf(w), w.asks); return asks.length ? [{ ...w, asks }] : [] })
+  const answering = answeredCards(outbox.all)
+  const waiting = queue?.flatMap(w => { const asks = unanswered(outbox.all, threadOf(w), live.board!.withoutTapped(w, answering)); return asks.length ? [{ ...w, asks }] : [] })
   const left = waiting?.filter(w => !skipped.has(questionsKey(w)))
   // Nor may one take its place because its question closed elsewhere: words half typed would go on as keys.
   const box = useRef<HTMLDivElement>(null), deck = useRef<HTMLDivElement>(null), shown = useRef<{ w: Waiting; thread: string | undefined } | undefined>(undefined)
@@ -103,7 +103,7 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   const said = q && askedBy(live.board!.askedWith(q), live.chats[chatOf!])
 
   // A second press of a letter or a tap must not answer the question that has just come.
-  const cards = q && live.data?.cards?.[chatOf!]?.filter(c => !outbox.all.some(o => o.act?.kind === 'answer' && o.act.id === c.id && o.state !== 'failed')).map(c => c.id).join()
+  const stack = q && !closed ? deckOf(q) : undefined, cards = stack?.open.map(c => c.id).join()
   const [early, setEarly] = useState(false), [moved, setMoved] = useState(0), opened = useRef(false)
   useLayoutEffect(() => {
     if (!opened.current) return void (opened.current = true)
@@ -120,14 +120,6 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
     return () => sized.disconnect()
   }, [key])
 
-  // The clock alone brings back a question whose answer has stood long enough.
-  const lapse = nextLapse(outbox.all)
-  useEffect(() => {
-    if (lapse === undefined) return
-    const wait = setTimeout(() => redraw(n => n + 1), lapse - nowMs() + 50)
-    return () => clearTimeout(wait)
-  }, [lapse])
-
   // The chat on screen and the next one's are read, once a question, and no other.
   const read = useRef(new Set<string>())
   useEffect(() => {
@@ -139,6 +131,10 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
     }
   }, [key, after && questionsKey(after)])
 
+  const nth = (ask: string | undefined) => all.length > 1 && ask !== undefined && all.includes(ask) && <span class="nth sm mute">{all.indexOf(ask) + 1} of {all.length}</span>
+  /** The board's words for the card on screen, where it is counted among `all`. */
+  const cardAsk = stack && live.board!.askedByCard(chatOf!, stack.card.id).find(a => all.includes(a))
+  const eyebrow = q && <Eyebrow mark={q.mark} call={!!live.board?.callIn(chatOf!)} />
   const chat = q && open(q), clear = !closed && q && done(q)
   const again = () => setSkipped(new Set())
   /** Out of the reply box, where it has the focus. */
@@ -190,6 +186,14 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
   /** The last answer tapped, while it is on its way; before it a merge, which nothing takes back later. */
   const going = outbox.all.filter(o => o.act && (o.state === 'held' || o.state === 'sending'))
   const tapped = going.findLast(o => o.act!.kind === 'merge') ?? going.at(-1)
+  /** Takes it back, and returns to the session it was for. */
+  const undo = (o: Outgoing) => {
+    outbox.dismiss(o)
+    // A kept tap is drawn before the board is read.
+    const asks = o.act?.kind === 'answer' ? live.board?.askedByCard(o.thread, o.act.id) : o.asks
+    const there = queue?.filter(w => threadOf(w) === o.thread) ?? []
+    setHeld((there.find(w => w.asks.some(a => asks?.includes(a))) ?? there[0])?.id)
+  }
   // Not a guest's: no merge is drawn under it, so its links stay.
   const merges = q && live.board!.owns(q.id) ? live.data?.merges?.filter(m => m.thread === chatOf).map(m => m.url) : undefined
   return <div class="turn" ref={box} onTouchStart={e => { e.stopPropagation(); onTouchStart(e) }}>
@@ -204,7 +208,8 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
         {/* Nor the second tap of one that closed a viewer. */}
         <div class="qa" key={key} onCloseCapture={() => setMoved(n => n + 1)}>
           <div class="who"><span class="em" aria-hidden="true">{q.row?.s.emoji}</span><span>{q.name}</span><span class="on sm mute">{q.work}</span><span class="mute sm">{q.row?.s.age}</span></div>
-          <section class="ask" data-s={q.mark}><Eyebrow mark={q.mark} call={!!live.board?.callIn(chatOf!)} />{q.asks.map(a => <>{all.length > 1 && all.includes(a) && <span class="nth sm mute">{all.indexOf(a) + 1} of {all.length}</span>}<h2>{a}</h2></>)}</section>
+          <section class="ask" data-s={q.mark}>{stack ? <><Asked deck={stack}>{eyebrow}{stack.open.length === 1 && nth(cardAsk)}</Asked><Others asks={live.board!.besideCards(q)} open={q.mark === 'stuck'} /></>
+            : <>{eyebrow}{q.asks.map(a => <>{nth(a)}<h2>{a}</h2></>)}</>}</section>
           {/* By the message: a viewer left open, or scripts let run, must not pass to another's file. */}
           {said && <Said key={said.id} thread={chatOf!} message={said} />}
           {q.row && <dl class="ctx"><PrLinks s={q.row.s} but={merges} /></dl>}
@@ -214,14 +219,14 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
           // An answer tapped is no typing on, though an iPhone leaves the box its focus.
           onClickCapture={e => { if ((e.target as Element).closest('.picks button')) leaveBox() }}>
           {closed && <p class="sm mute" role="status">This no longer waits. What you send still goes to {q.name}.</p>}
-          {controls(q, early, closed)}
+          {controls(q, stack, early, closed)}
         </div>
       </div>
       <div class="rest" key={`rest ${q.id}`}>
         <button aria-keyshortcuts="s" onClick={skip}><kbd aria-hidden="true">s</kbd>Skip for now</button>
         {/* Not while early: the second of a double press must not clear the next one's. */}
         {clear && <button aria-keyshortcuts="d" onClick={() => { if (early) return; leaveBox(); clear() }}><kbd aria-hidden="true">d</kbd>Done</button>}
-        <Fragment key={key}>{later(q)}</Fragment>
+        <Fragment key={key}>{later(q, stack)}</Fragment>
         {chat && <button class="tochat" aria-keyshortcuts="o" onClick={chat}><kbd aria-hidden="true">o</kbd>Open chat</button>}
       </div>
     </> : <div class="clear">
@@ -230,6 +235,6 @@ export function Turn({ place, queue, stale, unsent, home, leave, open, live, out
       <button class="btn" onClick={home}>All sessions</button>
     </div>}
     {/* The answer before, while it can be taken back: its question comes back with it. */}
-    <div class="undo"><Held nameOf={nameOf} outbox={tapped ? [tapped] : []} undo={o => { outbox.dismiss(o); const there = queue?.filter(w => threadOf(w) === o.thread) ?? []; setHeld((there.find(w => w.asks.some(a => o.asks?.includes(a))) ?? there[0])?.id) }} /></div>
+    <div class="undo"><Held nameOf={nameOf} outbox={tapped ? [tapped] : []} undo={undo} /></div>
   </div>
 }

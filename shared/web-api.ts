@@ -113,9 +113,12 @@ export type TranscribeResponse = { text: string }
  * POST /api/chats/:thread/messages. `key` is the page's own: the same key again to that chat sends nothing and returns the first id.
  * `files`: uploads by id, and `text` may then be empty. `session`: the one running in the chat when it was written, or `crashed`, the one that had crashed there, which it brings back. `asks`: the
  * questions it was written under. Sent only while both still hold. `after`: the key of an earlier message written under the same
- * questions: once that one went, it is what closed them, and this one still follows it.
+ * questions: once that one went, it is what closed them, and this one still follows it. `about`: the one question of several open that it
+ * answers, which the session is told; not where the text is a command.
  */
-export type PostRequest = { key: string; text: string; files?: string[]; session?: WrittenTo; asks?: string[]; after?: string }
+export type PostRequest = { key: string; text: string; files?: string[]; session?: WrittenTo; asks?: string[]; about?: string; after?: string }
+/** An answer as its session reads it, where it has more than one question open. */
+export const answerTo = (ask: string, words: string): string => `You asked "${ask}" I say: ${words}`
 export type WrittenTo = string | { crashed: string }
 export type PostResponse = { id: string }
 export type SentFrom = 'phone' | 'computer'

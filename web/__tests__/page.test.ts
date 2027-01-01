@@ -19,10 +19,11 @@ import { chatRefs } from '../chatrefs.js'
 import { markdown } from '../markdown.js'
 import { newestOf, previewsIn } from '../preview.js'
 import { firstNew } from '../seen.js'
-import { apply, askedBy, atWork, whyStopped, finishLoad, kept, prependChat, settle, startLoad, timeline, unanswered, unshown, wholeChat, finishUnchanged } from '../store.js'
+import { answeredCards, apply, askedBy, atWork, whyStopped, finishLoad, kept, prependChat, settle, startLoad, timeline, unanswered, unshown, wholeChat, finishUnchanged } from '../store.js'
 import { boardOf } from '../board.js'
 import type { Act, BoardResponse } from '../../shared/web-api.js'
 import { grouped, rows, waiting } from '../tree.js'
+import { cardAt } from '../cards.js'
 import { zoomed } from '../zoom.js'
 // @ts-expect-error the two checks are plain scripts that also run under node
 import { check } from '../style/check-theme.mjs'
@@ -230,7 +231,12 @@ describe('page', () => {
     const tap = (id: string) => ({ kind: 'answer' as const, id, choice: 'a' })
     const both = b({}, need('One', { key: 'K', cards: ['c1'] }), need('Two', { key: 'L', cards: ['c2', 'c3'] }))
     expect([both.answeredBy('t', tap('c1')), both.answeredBy('t', tap('c2'))]).toEqual([['One'], []])
+    // An item goes with the last of its cards, and is back once any of them is.
+    expect([['c2'], ['c2', 'c3'], ['c3']].map(ids => both.withoutTapped(both.waiting[0]!, new Set(ids)))).toEqual([['One', 'Two'], ['One'], ['One', 'Two']])
     expect(both.askedByCard('t', 'c3')).toEqual(['Two'])
+    // Words under one card of a shared item answer that card; the item waits on for the other.
+    const typed = [{ key: 'k', thread: 't', text: 'x', state: 'sending' as const, asks: ['Two'], card: 'c2' }]
+    expect([[...answeredCards(typed)], unanswered(typed, 't', both.withoutTapped(both.waiting[0]!, answeredCards(typed)))]).toEqual([['c2'], ['One', 'Two']])
     expect(both.answeredBy('t', { kind: 'merge', need: 'n' } as Act)).toEqual(['Merge?'])
   })
 
@@ -335,6 +341,14 @@ test('leaves Cmd, Ctrl and Shift+Tab to the browser', () => {
   expect([press('c', { ctrlKey: true }), press('d', { ctrlKey: true }), press('v', { metaKey: true }), press('Tab', { shiftKey: true }), press('Shift'), press('F5')]).toEqual(Array(6).fill(undefined))
   expect([press('Enter', { shiftKey: true }), press('Enter', { altKey: true }), press('ArrowLeft', { altKey: true })]).toEqual(Array(3).fill(undefined))
   expect([press('a'), press(' '), press('@', { ctrlKey: true, altKey: true }), press('Tab'), press('ArrowDown')]).toEqual([{ text: 'a' }, { text: ' ' }, { text: '@' }, { key: 'Tab' }, { key: 'Down' }])
+})
+
+// Guards: a card answered elsewhere, or a new one, changing the card under the operator's finger, and an answer that leads back or nowhere.
+test('keeps the decision card on screen, and goes to the next once it is answered', () => {
+  const open = (ids: string) => [...ids].map(id => ({ id, question: id, options: [] }))
+  const at = (ids: string, spot?: { id: string; before: string[] }) => cardAt(open(ids), spot)?.id
+  const c = { id: 'c', before: ['a', 'b'] }
+  expect([at('abcd'), at('abcd', c), at('bcde', c), at('abd', c), at('bde', c), at('ab', c), at('', c)]).toEqual(['a', 'c', 'c', 'd', 'd', 'b', undefined])
 })
 
 // Guards: a status line, or a message about something else, passed off as what a session said when it asked.

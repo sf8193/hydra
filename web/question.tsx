@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { actFace } from '../shared/acts.js'
 import type { BoardNeed } from '../shared/home-board.js'
 import { Restart, type Fix } from './act.js'
+import { Asked, Others, type Deck } from './cards.js'
 
 /** Plain reminders, with no card or merge to choose: a slim line each, with its own Later and Done, so it is not taken for a decision with its buttons missing. */
 export function Reminder({ items, later }: { items: { text: string; /** The board's line for it, where it lists one. */ line: BoardNeed | undefined; /** Its Later. */ put: ComponentChildren; /** It is put off. */ off: boolean; /** Absent where it would clear nothing. */ done: (() => void) | undefined }[]; /** Every one is put off. */ later: boolean }) {
@@ -25,9 +26,13 @@ const CALLED = { you: 'Needs your call', stuck: 'Stuck', later: 'Put off' }
 const calledAs = (mark: keyof typeof CALLED, call: boolean): string => mark === 'you' && !call ? 'Action needed' : CALLED[mark]
 export const Eyebrow = ({ mark, call }: { mark: keyof typeof CALLED; call: boolean }) => <span class="eyebrow">{calledAs(mark, call)}</span>
 
-/** On a phone each question folds to two lines (layout.css). Its caller keys it by the questions, so new ones start folded. */
-export function Question({ asks, call, stuck, later, fix, children }: { /** A card or a merge here is for the operator to choose. */ call: boolean; /** Every question here is put off. */ later?: boolean; children?: ComponentChildren; asks: string[]; stuck: boolean; /** Main's: every other session is restarted from Home, or by writing to it. */ fix: Fix | undefined }) {
-  const [full, setFull] = useState(false)
+/** On a phone each question folds to two lines; under a card only its context folds, to three (layout.css). New ones start folded: its caller keys it by the questions, and
+ *  a card unfolds only itself. */
+export function Question({ deck, asks, call, stuck, later, fix, children }: { /** A card or a merge here is for the operator to choose. */ call: boolean; /** Every question here is put off. */ later?: boolean; children?: ComponentChildren; /** The card to answer. */ deck: Deck | undefined; /** What waits, without what the cards ask. */ asks: string[]; stuck: boolean; /** Main's: every other session is restarted from Home, or by writing to it. */ fix: Fix | undefined }) {
+  const card = deck?.card.id ?? ''
+  /** The card it was unfolded on, so the next one starts folded. */
+  const [fullOn, setFullOn] = useState<string>()
+  const full = fullOn === card, setFull = (on: boolean) => setFullOn(on ? card : undefined)
   /** Folding cut some words, so there is something to unfold. */
   const [long, setLong] = useState(false)
   const box = useRef<HTMLElement>(null)
@@ -38,7 +43,7 @@ export function Question({ asks, call, stuck, later, fix, children }: { /** A ca
     const resized = new ResizeObserver(measure)
     resized.observe(box.current!)
     return () => resized.disconnect()
-  }, [full])
+  }, [full, card])
   const mark = stuck ? 'stuck' : later ? 'later' : 'you'
   // With a phone's keyboard up this is one line: a tap on it puts the keyboard away and opens the whole. Its answers are hidden until then,
   // so the same tap cannot choose one.
@@ -50,10 +55,15 @@ export function Question({ asks, call, stuck, later, fix, children }: { /** A ca
     putAway()
     setFull(true)
   }
+  const unfold = <div class="acts"><button class="btn unfold" aria-expanded={full} onClick={() => { if (!full && keyboardUp()) putAway(); setFull(!full) }}>{full ? 'Show less' : deck ? 'Show more' : 'Read and answer'}</button></div>
   return <section ref={box} class={`ask pin${long ? ' long' : ''}${full ? ' full' : ''}`} data-s={mark} aria-label={calledAs(mark, call)} onClick={openUp}>
-    <div><Eyebrow mark={mark} call={call} />{asks.map(a => <h2>{a}</h2>)}</div>
+    <div>{deck ? <Asked deck={deck}><Eyebrow mark={mark} call={call} /></Asked> : <><Eyebrow mark={mark} call={call} />{asks.map(a => <h2>{a}</h2>)}</>}</div>
+    {/* By the words it unfolds. */}
+    {deck && unfold}
     {fix && <Restart fix={fix} />}
     {children}
-    <div class="acts"><button class="btn unfold" aria-expanded={full} onClick={() => { if (!full && keyboardUp()) putAway(); setFull(!full) }}>{full ? 'Show less' : 'Read and answer'}</button></div>
+    {/* What is stuck is never only counted. */}
+    {deck && <Others asks={asks} open={stuck} />}
+    {!deck && unfold}
   </section>
 }

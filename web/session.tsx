@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useMemo } from 'preact/ho
 import type { QuietRequest } from '../shared/web-api.js'
 import type { Fix } from './act.js'
 import type { Board } from './board.js'
+import type { Deck } from './cards.js'
 import { ChatView } from './chat.js'
 import { chatRefs } from './chatrefs.js'
 import { Cited, useCited } from './cited.js'
@@ -118,13 +119,13 @@ function useSessionKey(thread: string, board: Board | undefined): string {
   return drawn && (!drawn.owner || drawn.owner.id === owner) ? thread : `${thread} ${owner}`
 }
 
-export function Session({ place, thread, reader, live, outbox, send, panel, sessions, known, restart, star, hush, laterOf, done, cards, open, questions, move }: {
+export function Session({ place, thread, reader, live, outbox, send, panel, sessions, known, restart, star, hush, laterOf, done, deck, under, cards, open, questions, move }: {
   /** Whose session, where the page shows another hydra. */
   place: string
   thread: string
   live: ReturnType<typeof useLive>
   outbox: ReturnType<typeof useOutbox>
-  send: (text: string, about: Pick<Outgoing, 'asks' | 'command' | 'files'>) => void
+  send: (text: string, about: Pick<Outgoing, 'asks' | 'about' | 'card' | 'command' | 'files'>) => void
   panel: ReturnType<typeof usePanel>
   /** The phone's list of sessions, which covers the chat. */
   sessions: { open: boolean; show: () => void }
@@ -137,8 +138,12 @@ export function Session({ place, thread, reader, live, outbox, send, panel, sess
   laterOf: (ask: string, about: string) => ComponentChildren
   /** Clears one reminder; absent where it would clear nothing. */
   done: (w: Waiting, ask: string, line: BoardNeed | undefined) => (() => void) | undefined
-  /** The buttons under these questions. */
-  cards: (asks: string[]) => ComponentChildren
+  /** Its open decision cards. */
+  deck: Deck | undefined
+  /** What words typed under its card are for. */
+  under: Pick<Outgoing, 'asks' | 'about' | 'card'> | undefined
+  /** The buttons under the questions. */
+  cards: ComponentChildren
   reader: ReaderHandle
   open: (row: Row) => void
   /** Goes to the question screen. */
@@ -156,18 +161,19 @@ export function Session({ place, thread, reader, live, outbox, send, panel, sess
   const gone = offBoard ? { name: offBoard.name, description: offBoard.work } : known
   const name = board?.nameOf(thread) ?? gone?.name ?? 'session'
   // A guest's under its name: an answer typed here goes to the session.
-  const asks = needs.flatMap(w => w.asks.map(a => w.id === owner ? a : `${w.name}: ${a}`))
-  // The board's line behind each of `asks`, in step with it: two may say the same words.
-  const lines = needs.flatMap(w => w.asks.map((_, i) => w.lines[i]))
-  /** Each of `asks` as its session put it, and whose it is. */
-  const raw = needs.flatMap(w => w.asks.map(ask => ({ w, ask })))
+  // A card's is left to the card, also once it is tapped and the board still lists it.
+  const items = needs.flatMap(w => {
+    const beside = board!.besideCards(w)
+    // Each with the board's line behind it: two may say the same words.
+    return w.asks.map((ask, i) => ({ w, ask, line: w.lines[i], text: w.id === owner ? ask : `${w.name}: ${ask}` })).filter(n => beside.includes(n.ask))
+  })
+  const asks = items.map(n => n.text)
   const { command, mute } = sessionActions(thread, live, panel, send, hush)
   const call = !!board?.callIn(thread), stuck = needs.some(w => w.mark === 'stuck'), later = !!board?.quietIn(thread)
   const fix = needs.filter(w => w.id === 'main').map(restart)[0]
   // The framed card is for something to press: a choice, a merge, a restart.
-  const plain = !!board?.plainIn(thread)
-  // Without the guests' names: a card knows its question as asked.
-  const buttons = () => cards(needs.flatMap(w => w.asks))
+  const merging = !!board?.mergesIn(thread)
+  const onlyReminders = asks.length > 0 && !deck && !merging && !stuck
   /** Every session's name and the address of its chat, for the names a message puts in code. */
   const chats = new Map(board?.every.flatMap(r => { const to = board.threadOf(r.s.sessionId); return to ? [[r.s.name, hydra.hash(chatScreen(to))]] : [] }))
   const cols = useRef<HTMLDivElement>(null)
@@ -196,10 +202,10 @@ export function Session({ place, thread, reader, live, outbox, send, panel, sess
         live={!lost && live.fresh} interrupt={!lost && live.fresh && chat?.working && <Interrupt key={chat.working} thread={thread} session={chat.working} name={name} reread={() => live.reread(thread)} />}
         question={<>
           <div class="tapped"><Held thread={thread} outbox={outbox.all} undo={outbox.dismiss} chat /></div>
-          {plain ? <Reminder key={asks.join('\n')} later={later} items={asks.map((text, i) => ({ text, line: lines[i], put: laterOf(raw[i]!.ask, text), off: !!board?.putOff(thread, raw[i]!.ask), done: done(raw[i]!.w, raw[i]!.ask, lines[i]) }))} />
-            : (asks.length > 0 || data?.cards?.[thread]) && <Question key={asks.join('\n')} asks={asks} call={call} stuck={stuck} later={later} fix={fix}>{buttons()}</Question>}
+          {onlyReminders ? <Reminder key={asks.join('\n')} later={later} items={items.map(({ w, ask, text, line }) => ({ text, line, put: laterOf(ask, text), off: !!board?.putOff(thread, ask), done: done(w, ask, line) }))} />
+            : (asks.length > 0 || deck || merging) && <Question key={deck ? 'deck' : asks.join('\n')} deck={deck} asks={asks} call={call} stuck={stuck} later={later} fix={fix}>{cards}</Question>}
         </>}
-        send={(text, files) => send(text, { asks: asks.length ? needs.flatMap(w => w.answers) : undefined, files })} retry={outbox.retry} dismiss={outbox.dismiss} />
+        send={(text, files) => send(text, { ...under, asks: under?.asks ?? (needs.some(w => w.asks.length) ? needs.flatMap(w => w.answers) : undefined), files })} retry={outbox.retry} dismiss={outbox.dismiss} />
       {beside && !panel.covers && <Divider width={sizes.width} setWidth={sizes.setWidth} chatMin={preview.open ? CHAT_BESIDE_PREVIEW_PX : undefined} close={panel.close} />}
       {(beside || panel.drawn) && <Panel key={ofSession} box={panel.box} inert={!beside} phone={panel.covers} thread={thread} name={name} mark={row?.mark}
         view={panel.view}
