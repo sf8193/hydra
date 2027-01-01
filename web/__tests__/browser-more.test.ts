@@ -42,7 +42,8 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     // The scroll that following it made can land once the message has grown.
     await js(`[...document.querySelectorAll('.m')].at(-1).style.paddingBottom = '80px'; ${log}.dispatchEvent(new Event('scroll'))`)
     await make('reply')
-    await Bun.sleep(300)
+    await until(`${log}.textContent.includes('A reply that arrives while you read.')`)
+    await frames(2)
     expect(await js(end)).toBe(true)
   }, 20_000)
 
@@ -92,7 +93,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await mouse('mousePressed')
     for (const d of [10, 30, 60]) await mouse('mouseMoved', d, d)
     await mouse('mouseReleased', 60, 60)
-    await Bun.sleep(300)
+    await frames(3)
     expect(await js(`document.querySelectorAll('.held .file').length`)).toBe(0)
   }, 20_000)
 
@@ -129,7 +130,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await press('ArrowRight', 39)
     await until(`document.querySelector('.large img').alt === 'b.png'`)
     await press('ArrowRight', 39)
-    await Bun.sleep(100)
+    await until(`document.querySelector('.large img').alt === 'a.png'`)
     expect(await shown()).toBe('a.png')
   }, 20_000)
 
@@ -153,7 +154,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     const type = async (words: string) => {
       await js(`(() => { const t = document.querySelector('.send textarea'); t.focus(); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })) })()`)
       await cdp('Input.insertText', { text: words })
-      await Bun.sleep(100)
+      await frames(2)
     }
     const offered = () => js(`document.querySelectorAll('.suggest button').length`)
     const value = () => js(`document.querySelector('.send textarea').value`)
@@ -253,7 +254,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await until(`${finder}.open`)
     const picked = `${finder}.querySelector('[aria-selected=true] b').textContent`
     for (let i = 0; i < 3; i++) await press('ArrowDown', 40)
-    await Bun.sleep(200)
+    await frames(2)
     const mine = await js(picked)
     await make('ask?id=lead&text=And+me&since=1')
     await until(`[...${finder}.querySelectorAll('li')].find(e => e.querySelector('b').textContent === 'lead').querySelector('.dot')`)
@@ -421,7 +422,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     })()`)).toBeLessThanOrEqual(1)
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 420, deviceScaleFactor: 1, mobile: false })
     await js(`(() => { const tall = document.createElement('div'); tall.style.cssText = 'height:600px;flex:none'; document.querySelector('.dock>.remind ul').append(tall) })()`)
-    await Bun.sleep(200)
+    await frames(2)
     const fits = await js(`(() => { const chat = document.querySelector('.chat').getBoundingClientRect(); return [document.querySelector('.dock').getBoundingClientRect().top >= chat.top - 1, document.querySelector('.send').getBoundingClientRect().bottom <= chat.bottom + 1] })()`)
     // The framed card gives way the same.
     await make('ask?id=pixel&text=Ship+it%3F&card')
@@ -446,7 +447,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await js(`document.head.append(Object.assign(document.createElement('style'), { textContent: '.msgs::-webkit-scrollbar{width:${bar}px}' }))`)
     await js(`location.hash = '#/s/web-quiet'`)
     await until(`parseFloat(${log}?.style.getPropertyValue('--_dock')) > 0 && ${log}.getAttribute('aria-label').includes('session') && ${log}.scrollHeight <= ${log}.clientHeight && document.querySelector('.dock').style.right === '0px'`)
-    await Bun.sleep(200)
+    await frames(2)
     await js(`(() => { const tall = document.createElement('div'); tall.id = 'tall'; tall.style.cssText = 'height:2000px;flex:none'; ${log}.append(tall) })()`)
     await until(`${log}.offsetWidth - ${log}.clientWidth === ${bar} && parseFloat(document.querySelector('.dock').style.right) === ${bar}`)
     const hit = await js(`(() => { const r = ${log}.getBoundingClientRect(); return ${log}.contains(document.elementFromPoint(r.right - 4, r.bottom - 10)) })()`)
@@ -463,7 +464,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await make('running')
     await js(`location.hash = '#/s/web-pixel'`)
     await until(`!!document.querySelector('.interrupt button') && !!document.querySelector('.doing .step')`)
-    await Bun.sleep(200)
+    await frames(2)
     expect(await js(`(() => {
       const button = document.querySelector('.interrupt button'), box = document.querySelector('.send textarea')
       document.querySelector('.doing .step').textContent = 'a long step '.repeat(40)
@@ -577,7 +578,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await find('hand off')
     await until(`${acts}.length > 0`)
     await press('Enter', 13)
-    await Bun.sleep(300)
+    await frames(3)
     expect(await js(`[document.querySelector('.finder').open, ${sent}]`)).toEqual([true, was])
     await command()
     await js(`window.fetch = window.real`)
@@ -598,7 +599,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await until(`location.hash === '#/home' && document.activeElement === document.querySelector('main .box')`)
     // No chat open, none of a chat's actions.
     await find('hand off')
-    await Bun.sleep(200)
+    await frames(3)
     expect(await js(acts)).toEqual([])
     await command()
     await find('restart')
@@ -607,7 +608,7 @@ describeBrowser('the page in a browser: files, finder and layout', (h) => {
     await js(`window.posted = []; const real = window.fetch; window.fetch = (u, o) => (window.posted.push(String(u)), real(u, o))`)
     await press('Enter', 13)
     await press('Enter', 13)
-    await Bun.sleep(300)
+    await frames(3)
     expect(await js(`window.posted.filter(u => u.includes('restart'))`)).toEqual([])
     await open()
   }, 30_000)

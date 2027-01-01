@@ -1,12 +1,12 @@
 // Shared Chrome + fake-server harness for the split web/__tests__/browser-*.test.ts files.
-// Each file calling describeBrowser() spawns its own headless Chrome, profile dir, and fake server on a random port.
+// Each file calling describeBrowser() runs on its own fake server and isolated CDP context (shared Chrome via HYDRA_TEST_CHROME_WS, or its own Chrome when standalone/unpaced).
 import { afterAll, afterEach, beforeAll, describe, expect } from 'bun:test'
 import { startFake } from '../../scripts/web-fake.js'
-import { findChrome, openBrowserPage } from '../../scripts/web-browser.js'
+import { envIsCI, findChrome, openBrowserPage } from '../../scripts/web-browser.js'
 
 const chrome = findChrome()
 // CI's runner has Chrome, so there its absence is a failure; a machine without it skips.
-if (!chrome && process.env.CI) throw new Error('no Chrome found: set CHROME')
+if (!chrome && envIsCI()) throw new Error('no Chrome found: set CHROME')
 
 /**
  * `unpaced`: frames drawn as soon as asked for, not at a screen's rate, so every touch Chrome answers is that much sooner. Opt-in: specs
@@ -42,6 +42,43 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `for (const [name, waits] of ${JSON.stringify([['setTimeout', timeouts], ['setInterval', intervals]])}) { const real = window[name].bind(window); window[name] = (f, ms, ...rest) => real(f, waits[ms] ?? ms, ...rest) }` })
       let undone = false
       return async () => { if (undone) return; undone = true; await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier }) }
+    }
+    /** Intercepts `window.fetch` for matching URLs until the returned idempotent undo runs. */
+    const watchFetch = async (match: string, { method, bodyIncludes, onNewDocument = false }: { method?: string; bodyIncludes?: string; onNewDocument?: boolean } = {}) => {
+      const id = `__wf_${Math.random().toString(36).slice(2)}`
+      const wantMethod = method?.toUpperCase() ?? null
+      const source = `(() => {
+        const prev = window.fetch
+        const rec = window[${JSON.stringify(id)}] = { prev, started: [], done: [] }
+        window.fetch = async (u, o) => {
+          const url = String(u)
+          const hit = url.includes(${JSON.stringify(match)}) && (${JSON.stringify(wantMethod)} === null || (o?.method ?? 'GET').toUpperCase() === ${JSON.stringify(wantMethod)})
+          if (hit) rec.started.push(url)
+          let body = ''
+          try {
+            const r = await prev(u, o)
+            if (hit) body = await r.clone().text().catch(() => '')
+            return r
+          } finally {
+            if (hit && (${JSON.stringify(bodyIncludes ?? null)} === null || body.includes(${JSON.stringify(bodyIncludes ?? '')}))) rec.done.push(url)
+          }
+        }
+      })()`
+      const doc = onNewDocument ? await cdp('Page.addScriptToEvaluateOnNewDocument', { source }) : undefined
+      if (!onNewDocument) await js(source)
+      let undone = false
+      const expr = (field: 'started' | 'done', sub = '') =>
+        sub ? `Boolean(window.${id}?.${field}.some(u => u.includes(${JSON.stringify(sub)})))` : `Boolean(window.${id}?.${field}.length)`
+      return {
+        started: (sub = '') => expr('started', sub),
+        done: (sub = '') => expr('done', sub),
+        undo: async () => {
+          if (undone) return
+          undone = true
+          if (doc) await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: doc.identifier })
+          await js(`if (window.${id}) { window.fetch = window.${id}.prev; delete window.${id} }`)
+        },
+      }
     }
     const log = `document.querySelector('.msgs')`
     const mine = (text: string) => `[...document.querySelectorAll('.m.mine')].filter(e => e.textContent.includes(${JSON.stringify(text)})).length`
@@ -176,7 +213,7 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       fake?.stop()
     })
 
-    register({ get fake() { return fake }, thrown, cdp, js, until, waitFor, settledRect, log, mine, send, click, press, say, make, open, show, type, fresh, hide, asked, panel, term, chat, size, wide, dragTo, reopen, hit, clickIn, focused, arrived, waitTyped, terminal, frames, flick, hurry })
+    register({ get fake() { return fake }, thrown, cdp, js, until, waitFor, settledRect, log, mine, send, click, press, say, make, open, show, type, fresh, hide, asked, panel, term, chat, size, wide, dragTo, reopen, hit, clickIn, focused, arrived, waitTyped, terminal, frames, flick, hurry, watchFetch })
   })
 }
 
@@ -217,4 +254,5 @@ export type BrowserHarness = {
   frames: (n?: number) => Promise<any>
   flick: (from: readonly [number, number], to: readonly [number, number]) => Promise<any>
   hurry: (timeouts: Record<number, number>, intervals?: Record<number, number>) => Promise<() => Promise<any>>
+  watchFetch: (match: string, opts?: { method?: string; bodyIncludes?: string; onNewDocument?: boolean }) => Promise<{ started: (sub?: string) => string; done: (sub?: string) => string; undo: () => Promise<void> }>
 }

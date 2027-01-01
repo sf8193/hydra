@@ -179,6 +179,12 @@ describe.skipIf(!HAVE)('under the real sandbox-exec', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  const waitReady = async (p: ReturnType<typeof Bun.spawn>) => {
+    const reader = (p.stdout as ReadableStream<Uint8Array>).getReader()
+    try { if ((await reader.read()).done) throw new Error('process exited before printing ready') }
+    finally { reader.releaseLock() }
+  }
+
   test('a connect to the daemon\'s socket is refused under the profile and succeeds without it', async () => {
     const control = await run(['bun', '-e', connectScript(sock)], false)
     expect(control.out.trim()).toBe('connected')
@@ -247,8 +253,8 @@ describe.skipIf(!HAVE)('under the real sandbox-exec', () => {
     const readerTs = join(dir, 'reader.ts')
     const readerPy = join(dir, 'reader.py')
     beforeAll(async () => {
-      victim = Bun.spawn([process.execPath, '-e', 'setTimeout(()=>{},120000)'], { env: { ...clean, SECRET_VICTIM: 'topsecret' }, stdout: 'ignore', stderr: 'ignore' })
-      await Bun.sleep(300)
+      victim = Bun.spawn([process.execPath, '-e', 'console.log("ready"); setTimeout(()=>{},120000)'], { env: { ...clean, SECRET_VICTIM: 'topsecret' }, stdout: 'pipe', stderr: 'ignore' })
+      await waitReady(victim)
       // KERN_PROCARGS2 is what `ps eww` reads; proc_pidpath and proc_pidinfo are the process-info calls.
       writeFileSync(readerTs, `import { dlopen, FFIType, ptr } from 'bun:ffi'
 const pid = Number(process.argv[2])
@@ -308,10 +314,15 @@ console.log('own=' + own + ' other=' + other)`
       expect(() => process.kill(decoy.pid, 0)).not.toThrow()
       decoy.kill()
       // An outside SIGTERM (Claude ending the session) still stops a sandboxed server.
-      const server = Bun.spawn([SANDBOX_EXEC, '-p', profile(), 'bun', '-e', 'setTimeout(()=>{},120000)'], { stdout: 'ignore', stderr: 'ignore' })
-      await Bun.sleep(500)
+      const server = Bun.spawn([SANDBOX_EXEC, '-p', profile(), 'bun', '-e', 'console.log("ready"); setTimeout(()=>{},120000)'], { stdout: 'pipe', stderr: 'ignore' })
+      await waitReady(server)
       server.kill('SIGTERM')
-      expect(await Promise.race([server.exited, Bun.sleep(5000).then(() => 'still running')])).not.toBe('still running')
+      let stopTimer: ReturnType<typeof setTimeout> | undefined
+      const timedOut = new Promise<string>(r => {
+        stopTimer = setTimeout(() => r('still running'), 5000).unref()
+      })
+      const outcome = await Promise.race([server.exited, timedOut]).finally(() => clearTimeout(stopTimer))
+      expect(outcome).not.toBe('still running')
     })
   })
 
@@ -489,12 +500,12 @@ const rc = lib.symbols.sysctl(ptr(mib), 3, ptr(buf), ptr(size), null as any, 0n)
 console.log(rc === 0 && Buffer.from(buf.subarray(0, Number(size[0]))).toString('latin1').includes('${SECRET}') ? 'secret=READ' : 'secret=no')
 `)
       // Its own session and process group: not the server's, as the daemon and the tmux server are not.
-      loneVictim = Bun.spawn([process.execPath, '-e', 'setTimeout(()=>{},120000)'], { env: secretEnv, detached: true, stdout: 'ignore', stderr: 'ignore' })
+      loneVictim = Bun.spawn([process.execPath, '-e', 'console.log("ready"); setTimeout(()=>{},120000)'], { env: secretEnv, detached: true, stdout: 'pipe', stderr: 'ignore' })
       if (haveTmux) {
         Bun.spawnSync(`tmux -S ${privSock} new-session -d`.split(' ').concat('sleep 120'), { env: tmuxEnv })
         tmuxPid = Number(Bun.spawnSync(`tmux -S ${privSock} display-message -p`.split(' ').concat('#{pid}'), { env: tmuxEnv }).stdout.toString().trim()) || 0
       }
-      await Bun.sleep(300)
+      await waitReady(loneVictim)
     })
     afterAll(() => {
       loneVictim?.kill()
@@ -562,9 +573,9 @@ console.log(r.stdout.toString().trim())
 
     test.skipIf(!Bun.which('pgrep'))('`pgrep -fl` shows another process\'s command line to the control and not under the profile', async () => {
       const mark = `HYDRA_ARGV_MARKER_${process.pid}_${Date.now()}`
-      const victim = Bun.spawn([process.execPath, '-e', `setTimeout(()=>{},60000) // ${mark}`], { stdout: 'ignore', stderr: 'ignore' })
+      const victim = Bun.spawn([process.execPath, '-e', `console.log("ready"); setTimeout(()=>{},60000) // ${mark}`], { stdout: 'pipe', stderr: 'ignore' })
       try {
-        await Bun.sleep(300)
+        await waitReady(victim)
         expect((await run(['/usr/bin/pgrep', '-fl', mark], false)).out).toContain('setTimeout')
         expect((await run(['/usr/bin/pgrep', '-fl', mark])).out).not.toContain('setTimeout')
       } finally { victim.kill() }

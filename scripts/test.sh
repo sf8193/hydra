@@ -63,8 +63,8 @@ if [ -n "$shard_total" ]; then
     *[!0-9]*|0*) echo "scripts/test.sh: HYDRA_TEST_SHARD_TOTAL must be a positive integer, got '$shard_total'" >&2; exit 1 ;;
   esac
 fi
-# Never inherit a caller's page cache path (e.g. when HYDRA_TEST_STATE_DIR is set).
-unset HYDRA_TEST_PAGE_CACHE
+# Never inherit a caller's page cache or shared Chrome socket (e.g. when HYDRA_TEST_STATE_DIR is set).
+unset HYDRA_TEST_PAGE_CACHE HYDRA_TEST_CHROME_WS
 run_tmp=""
 if [ -z "${HYDRA_TEST_STATE_DIR:-}" ]; then
   run_tmp=$(mktemp -d /tmp/ht-XXXXXX) || exit 1
@@ -78,7 +78,16 @@ else
   # and use an inherited TMUX_SOCKET to change the user's running server.
   dir=$(mktemp -d "${TMPDIR:-/tmp}/hydra-tmux-XXXXXX") || exit 1
 fi
+chrome_pid=""
+stop_chrome() {
+  if [ -n "$chrome_pid" ]; then
+    kill "$chrome_pid" 2>/dev/null || true
+    wait "$chrome_pid" 2>/dev/null || true
+    chrome_pid=""
+  fi
+}
 cleanup() {
+  stop_chrome
   if [ -n "$run_tmp" ]; then
     kill_run_tmux "$run_tmp"
     rm -rf "$run_tmp"
@@ -90,6 +99,72 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# Parse flags once (honoring mandatory-value flags) for both shared-Chrome gating and parallel/timings defaults.
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
+t0=$(date +%s)
+need_chrome=0
+has_targets=0
+has_parallel=0
+has_timings=0
+skip_next=0
+for arg in "$@"; do
+  if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi
+  case "$arg" in
+    --parallel|--parallel=*) has_parallel=1 ;;
+    --timings=*) has_timings=1 ;;
+    --timings) has_timings=1; skip_next=1 ;;
+    -t|--test-name-pattern|--preload|--timeout|--max-concurrency|--shard|--rerun-each|--seed|--retry|--parallel-delay|--reporter|--reporter-outfile|--coverage-reporter|--coverage-dir|--path-ignore-patterns) skip_next=1 ;;
+    -*) ;;
+    .|./|*browser-*|web|./web|web/|./web/|web/__tests__|./web/__tests__|web/__tests__/|./web/__tests__/) need_chrome=1; has_targets=1 ;;
+    *) has_targets=1 ;;
+  esac
+done
+unset skip_next
+[ "$has_targets" -eq 0 ] && need_chrome=1
+# Uses a function so `set --` preserves the script's "$@" without word-splitting spaces inside Chrome paths.
+launch_shared_chrome() {
+  _cdir="${run_tmp:-$dir}/chrome-profile"
+  _clog="${run_tmp:-$dir}/chrome.log"
+  if ! _argv=$(bun "$root/scripts/web-browser.ts" --print-launch "$_cdir"); then
+    echo "scripts/test.sh: warning: web-browser.ts --print-launch failed; falling back to per-file Chrome" >&2
+    unset _argv _cdir _clog
+    return 0
+  fi
+  if [ -z "$_argv" ]; then
+    unset _argv _cdir _clog
+    return 0
+  fi
+  mkdir -p "$_cdir" || exit 1
+  _ifs_set=${IFS+1}
+  _old_ifs=${IFS-}
+  _noglob=0
+  case "$-" in *f*) _noglob=1 ;; esac
+  IFS='
+'
+  set -f
+  set -- $_argv
+  if [ -n "$_ifs_set" ]; then IFS=$_old_ifs; else unset IFS; fi
+  [ "$_noglob" -eq 0 ] && set +f
+  "$@" </dev/null >/dev/null 2>"$_clog" &
+  chrome_pid=$!
+  ws_url=""
+  _i=0
+  while [ "$_i" -lt 100 ]; do
+    ws_url=$(grep -Eo 'ws://127\.0\.0\.1:[0-9]+/devtools/browser/[^[:space:]]+' "$_clog" 2>/dev/null | head -n 1)
+    [ -n "$ws_url" ] && break
+    kill -0 "$chrome_pid" 2>/dev/null || break
+    sleep 0.05
+    _i=$((_i + 1))
+  done
+  if [ -n "$ws_url" ]; then
+    export HYDRA_TEST_CHROME_WS="$ws_url"
+  else
+    echo "scripts/test.sh: warning: shared Chrome did not report DevTools URL; falling back to per-file Chrome" >&2
+    stop_chrome
+  fi
+  unset _i _ifs_set _old_ifs _noglob _argv _cdir _clog ws_url
+}
+[ "$need_chrome" -eq 1 ] && launch_shared_chrome
 unset TMUX TMUX_PANE TMUX_SOCKET TMUX_PROGRAM TMUX_CONF TMUX_CONF_LOCAL TMUX_PLUGIN_MANAGER_PATH
 if tmux_bin=$(command -v tmux); then
   ln -s "$tmux_bin" "$dir/tmux.real" || exit 1
@@ -102,22 +177,12 @@ fi
 # file's mocks or module state leak into the next). Cap default workers at 6 to avoid macOS exec-scan contention on
 # busy hosts while still running the suite in parallel; override via HYDRA_TEST_WORKERS or explicit --parallel=N.
 # --timings: start the slowest files (e.g. server-sandbox.test.ts) at t=0 so no straggler extends the tail.
-root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
-has_parallel=0
-has_timings=0
-for arg in "$@"; do
-  case "$arg" in
-    --parallel|--parallel=*) has_parallel=1 ;;
-    --timings|--timings=*) has_timings=1 ;;
-  esac
-done
 extra=""
 if [ "$has_parallel" -eq 0 ]; then
   workers=${HYDRA_TEST_WORKERS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 4)}
   if [ -z "${HYDRA_TEST_WORKERS:-}" ] && [ "$workers" -gt 6 ] 2>/dev/null; then workers=6; fi
   extra="--parallel=$workers"
 fi
-t0=$(date +%s)
 if [ "$has_timings" -eq 0 ] && [ -f "$root/scripts/test-timings.json" ]; then
   TMUX_TMPDIR=$dir HYDRA_NO_LAUNCHD=1 bun test ${extra:+"$extra"} --timings="$root/scripts/test-timings.json" "$@"
 else

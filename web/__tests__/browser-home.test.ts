@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: home, turn and screen', (h) => {
-  const { thrown, cdp, js, until, click, press, make, open, show, type, fresh, hide, asked, panel, term, chat, size } = h
+  const { thrown, cdp, js, until, click, press, make, open, show, type, fresh, hide, asked, panel, term, chat, size, hurry, watchFetch } = h
   // Guards: an answer to one question shown under the next, or under another session; a failed one disappearing; drafts shared.
   test('keeps each answer with its chat and its question, and every failure until dismissed', async () => {
     await fresh('#/home')
@@ -48,9 +48,15 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
     await until(`!!document.querySelector('.qa')`)
     const who = `document.querySelector('.qa .who span:nth-child(2)').textContent`
     const first = await js(who)
-    await make('ask?id=sparrow&text=waiting+longest&since=-5')
-    await make('ask?id=sparrow&text=and+another&since=-4')
-    await Bun.sleep(300)
+    const board = await watchFetch('/api/board', { bodyIncludes: 'and another' })
+    try {
+      await make('ask?id=sparrow&text=waiting+longest&since=-5')
+      await make('ask?id=sparrow&text=and+another&since=-4')
+      await until(board.done())
+      await h.frames(2)
+    } finally {
+      await board.undo()
+    }
     expect(await js(who)).toBe(first)
     await click('.rest button', 'Skip for now')
     await until(`${who} === 'sparrow'`)
@@ -81,17 +87,24 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
   test('shows only the current search, its failure, and no verdict before it answers', async () => {
     await fresh('#/home')
     await until(`!!document.querySelector('input.box')`)
-    await type('input.box', 'setup d')
-    await Bun.sleep(400)
-    await type('input.box', 'zzz')
-    await until(`document.querySelector('.home').textContent.includes('No session matches')`)
-    await Bun.sleep(700)
-    expect(await js(`!!document.querySelector('[aria-label="Ended sessions"]')`)).toBe(false)
-    await type('input.box', 'slow')
-    await Bun.sleep(350)
-    expect(await js(`document.querySelector('.home').textContent.includes('No session matches')`)).toBe(false)
-    await type('input.box', 'broken')
-    await until(`document.querySelector('.home [role=alert]')?.textContent.includes('the history could not be read')`)
+    const ended = await watchFetch('/api/ended')
+    try {
+      await type('input.box', 'setup d')
+      await until(ended.started('setup'))
+      await type('input.box', 'zzz')
+      await until(`document.querySelector('.home').textContent.includes('No session matches')`)
+      await until(ended.done('setup'))
+      await h.frames(2)
+      expect(await js(`!!document.querySelector('[aria-label="Ended sessions"]')`)).toBe(false)
+      await type('input.box', 'slow')
+      await until(ended.started('slow'))
+      await h.frames(2)
+      expect(await js(`document.querySelector('.home').textContent.includes('No session matches')`)).toBe(false)
+      await type('input.box', 'broken')
+      await until(`document.querySelector('.home [role=alert]')?.textContent.includes('the history could not be read')`)
+    } finally {
+      await ended.undo()
+    }
   }, 20_000)
 
   // Guards: a word with no break in it, or a long answer, pushing the question or Skip off a phone.
@@ -158,33 +171,35 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
 
   // Guards: a closed or hidden page asking for the screen for ever, or asks piling up on a slow host.
   test('asks for the screen only while it is shown, one at a time', async () => {
-    await cdp('Page.enable')
-    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = setTimeout; window.setTimeout = (fn, ms, ...a) => real(fn, ms === 1000 ? 150 : ms, ...a) }` })
-    await cdp('Page.navigate', { url: 'about:blank' })
-    await open()
-    await click('.ptabs button', 'Terminal')
-    await until(`!!${term}`)
-    const quiet = async () => { await Bun.sleep(120); const n = asked('/screen'); await Bun.sleep(450); return asked('/screen') - n }
-    // Counted in the page: the browser itself holds back a second request for one address.
-    await js(`window.asks = 0; const real = window.fetch; window.fetch = (url, init) => { if (String(url).endsWith('/screen')) window.asks++; return real(url, init) }`)
-    await make('hold')
-    await Bun.sleep(350)
-    const held = await js(`window.asks`)
-    await Bun.sleep(450)
-    expect(await js(`window.asks`)).toBe(held)
-    await make('let')
-    const n = asked('/screen')
-    for (let w = 0; w < 2000 && asked('/screen') <= n; w += 15) await Bun.sleep(15)
-    expect(asked('/screen')).toBeGreaterThan(n)
-    await hide(true)
-    expect(await quiet()).toBe(0)
-    await hide(false)
-    await click('.ico.flip')
-    await until(`!${panel}`)
-    expect(await quiet()).toBe(0)
-    await click('.ico.flip')
-    await until(`!!${term}`)
-    await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+    const unhurry = await hurry({ 1000: 100 })
+    try {
+      await cdp('Page.navigate', { url: 'about:blank' })
+      await open()
+      await click('.ptabs button', 'Terminal')
+      await until(`!!${term}`)
+      const quiet = async () => { await Bun.sleep(100); const n = asked('/screen'); await Bun.sleep(300); return asked('/screen') - n }
+      // Counted in the page: the browser itself holds back a second request for one address.
+      await js(`window.asks = 0; const real = window.fetch; window.fetch = (url, init) => { if (String(url).endsWith('/screen')) window.asks++; return real(url, init) }`)
+      await make('hold')
+      await h.waitFor(() => h.fake.screenHeld(), 'a held screen read')
+      const held = await js(`window.asks`)
+      await Bun.sleep(300)
+      expect(await js(`window.asks`)).toBe(held)
+      await make('let')
+      const n = asked('/screen')
+      for (let w = 0; w < 2000 && asked('/screen') <= n; w += 15) await Bun.sleep(15)
+      expect(asked('/screen')).toBeGreaterThan(n)
+      await hide(true)
+      expect(await quiet()).toBe(0)
+      await hide(false)
+      await click('.ico.flip')
+      await until(`!${panel}`)
+      expect(await quiet()).toBe(0)
+      await click('.ico.flip')
+      await until(`!!${term}`)
+    } finally {
+      await unhurry()
+    }
   }, 30_000)
 
   // Guards: wrapped lines breaking the screen's menus and rules, and its prompt cut off below the panel.
@@ -207,7 +222,7 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
     await until(`!!${term}?.textContent`)
     // A reader who scrolled up stays there.
     await js(`${term}.scrollTop = 0`)
-    await Bun.sleep(200)
+    await h.frames(2)
     await make('handoff?thread=web-otter')
     await until(`${term}.textContent === 'a fresh session'`)
     await make('tall')

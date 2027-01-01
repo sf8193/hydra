@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: chat and home basics', (h) => {
-  const { cdp, js, until, waitFor, log, mine, send, click, press, make, open, size } = h
+  const { cdp, js, until, waitFor, log, mine, send, click, press, make, open, size, frames, watchFetch } = h
   // Guards: a refused send looking sent, a retry sending twice, or the page forgetting a failed message on reload.
   test('a refused send says so, survives a reload, and is tried again under the same key', async () => {
     await make('fail')
@@ -19,11 +19,16 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
 
   // Guards: a message hydra took showing as not sent, or twice, when only the answer was lost.
   test('a send whose answer is lost is settled by the echo under its key', async () => {
-    await make('lose')
-    await send('answer lost')
-    await until(`${mine('answer lost')} === 1 && !${log}.textContent.includes('Sending…')`)
-    await Bun.sleep(500)
-    expect(await js(`${log}.textContent.includes('Not sent') || ${log}.textContent.includes("Couldn't confirm")`)).toBe(false)
+    const post = await watchFetch('/messages')
+    try {
+      await make('lose')
+      await send('answer lost')
+      await until(`${mine('answer lost')} === 1 && !${log}.textContent.includes('Sending…') && ${post.done()}`)
+      await frames(2)
+      expect(await js(`${log}.textContent.includes('Not sent') || ${log}.textContent.includes("Couldn't confirm")`)).toBe(false)
+    } finally {
+      await post.undo()
+    }
   }, 20_000)
 
   // Guards: with no panel, a scrollbar beside the words instead of at the window's edge, one that pushes them off centre, or empty sides
@@ -57,11 +62,11 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       const was = await js(steps)
       await make(`work?thread=web-otter&running${as}`)
       await until(`${steps} > ${was}`)
-      await drawn()
+      await frames(2)
     }
     await step()
     await js(`(() => { document.querySelector('.msgs details').open = true; ${log}.scrollTop = 0; getSelection().selectAllChildren(document.querySelector('.msgs .m.session .tx')) })()`)
-    await drawn()
+    await frames(2)
     const state = () => js(`[document.querySelector('.msgs details').open, getSelection().toString(), ${log}.scrollTop]`)
     const before = await state()
     expect(before[1].length).toBeGreaterThan(0)
@@ -87,14 +92,14 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       await until(`${log}.textContent.includes('heard them')`)
     } finally { await make('release-chat') }
     await until(`reads.back === 2`)
-    await drawn()
+    await frames(2)
     expect(await js(`reads.out`)).toBe(2)
   }, 20_000)
 
   // Guards: a new message yanking someone who is reading further up.
   test('does not move a reader who scrolled up, and offers the new messages', async () => {
     await js(`${log}.scrollTop = 0`)
-    await Bun.sleep(100)
+    await frames(2)
     await make('reply')
     await until(`!!document.querySelector('.newer')`)
     expect(await js(`${log}.scrollTop`)).toBe(0)
@@ -102,16 +107,13 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await until(`!document.querySelector('.newer') && ${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight < 40`)
   }, 20_000)
 
-  /** Two frames on: a scroll is told to the page with the next one. */
-  const drawn = () => js(`new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`)
-
   // Guards: a scroll up in the instant the chat grows being taken for the growth's own, which moves the reader back to the end. The page hears of
   // the scroll a frame late, so the growth can be seen first (a picture's load) or with it.
   test.each([['with the scroll', ''], ['before the scroll', `grown.dispatchEvent(new Event('load'));`]])('does not move a reader who scrolls up as the chat grows, seen %s', async (_, seen) => {
     await js(`${log}.scrollTop = ${log}.scrollHeight`)
-    await drawn()
+    await frames(2)
     await js(`(() => { const grown = document.createElement('div'); grown.id = 'grown'; grown.style.height = '60px'; ${log}.append(grown); ${log}.scrollTop = 0; ${seen} })()`)
-    await drawn()
+    await frames(2)
     const top = await js(`${log}.scrollTop`)
     await js(`document.querySelector('#grown').remove(); ${log}.scrollTop = ${log}.scrollHeight`)
     expect(top).toBe(0)
@@ -120,10 +122,10 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
   // Guards: the floating box growing in the frame the reader scrolls up (a step appears, a question arrives), which moves them back to the end.
   test('does not move a reader who scrolls up as the floating box grows', async () => {
     await js(`${log}.scrollTop = ${log}.scrollHeight`)
-    await Bun.sleep(100)
+    await frames(2)
     // In a frame callback, so the box's new height is seen before the scroll is told.
     await js(`new Promise(done => requestAnimationFrame(() => { const grown = document.createElement('div'); grown.id = 'grown'; grown.style.height = '60px'; grown.style.flex = 'none'; document.querySelector('.dock').append(grown); ${log}.scrollTop -= 300; done() }))`)
-    await Bun.sleep(100)
+    await frames(2)
     const below = await js(`${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight`)
     await js(`document.querySelector('#grown').remove(); ${log}.scrollTop = ${log}.scrollHeight`)
     expect(below).toBeGreaterThan(200)
@@ -133,15 +135,15 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
   // something above the screen going as a message comes (an old status, a deleted message).
   const fromEnd = `${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight`
   test('keeps a reader at the end when a phone is turned', async () => {
-    const size = async (width: number, height: number) => { await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await until(`innerWidth === ${width}`); await drawn() }
+    const size = async (width: number, height: number) => { await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await until(`innerWidth === ${width}`); await frames(2) }
     await size(390, 780)
     await js(`${log}.scrollTop = ${log}.scrollHeight`)
-    await drawn()
+    await frames(2)
     await size(780, 390)
     const left = await js(fromEnd)
     await size(1100, 700)
     await js(`${log}.scrollTop = ${log}.scrollHeight`)
-    await drawn()
+    await frames(2)
     expect(left).toBeLessThan(2)
   }, 20_000)
   // Guards: a phone composer on the glass's bottom edge where iOS reports no safe area or far above the keyboard, and `/` `@` spread wide beside `+`.
@@ -169,9 +171,9 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
   test('keeps a reader at the end when something above goes as a message comes', async () => {
     const block = (id: string, height: number) => `const ${id} = document.createElement('div'); ${id}.id = '${id}'; ${id}.style.cssText = 'flex:none;height:${height}px';`
     await js(`(() => { ${block('above', 100)} ${block('long', 2000)} ${log}.prepend(above, long); ${log}.scrollTop = ${log}.scrollHeight })()`)
-    await drawn()
+    await frames(2)
     await js(`(() => { ${block('below', 122)} document.querySelector('#above').remove(); ${log}.append(below); below.dispatchEvent(new Event('load')) })()`)
-    await drawn()
+    await frames(2)
     const left = await js(fromEnd)
     await js(`document.querySelector('#below').remove(); document.querySelector('#long').remove(); ${log}.scrollTop = ${log}.scrollHeight`)
     expect(left).toBeLessThan(2)
@@ -180,10 +182,10 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
   // Guards: the browser's own move up, as the log gets taller, taken for a scroll up when a message is drawn before the page has looked.
   test('keeps a reader at the end when the log gets taller as a message comes', async () => {
     await js(`${log}.scrollTop = ${log}.scrollHeight`)
-    await drawn()
+    await frames(2)
     // The height is read between the two, so the browser has moved the log before it grows.
     await js(`(() => { const el = ${log}; el.style.marginTop = '-100px'; void el.scrollTop; const came = document.createElement('div'); came.id = 'came'; came.style.cssText = 'flex:none;height:120px'; el.append(came); came.dispatchEvent(new Event('load')) })()`)
-    await drawn()
+    await frames(2)
     const left = await js(fromEnd)
     await js(`document.querySelector('#came').remove(); ${log}.style.marginTop = ''; ${log}.scrollTop = ${log}.scrollHeight`)
     expect(left).toBeLessThan(2)
@@ -301,9 +303,15 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await click('.peek .btn', 'Restart')
     await until(`document.querySelector('.peek').textContent.includes('Restarting')`)
     // A board read while it starts must not take the word away: the answer does.
-    await make('work?thread=web-otter&running')
-    await fetch(`${h.fake.url}/_fake/board`, { method: 'POST' })
-    await Bun.sleep(150)
+    const board = await watchFetch('/api/board')
+    try {
+      await make('work?thread=web-otter&running')
+      await fetch(`${h.fake.url}/_fake/board`, { method: 'POST' })
+      await until(board.done())
+      await frames(2)
+    } finally {
+      await board.undo()
+    }
     expect(await js(`document.querySelector('.peek').textContent.includes('Restarting')`)).toBe(true)
     await until(`!document.querySelector('.peek').textContent.includes('Restarting')`)
     await waitFor(() => h.fake.fixed.length >= 2, 'fold-out restarts')

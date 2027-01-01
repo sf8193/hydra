@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
-  const { say, hide, thrown, cdp, js, until, waitFor, log, click, press, make, open, fresh, panel, chat, size, wide, dragTo, reopen, frames, hurry } = h
+  const { say, hide, thrown, cdp, js, until, waitFor, log, click, press, make, open, fresh, panel, chat, size, wide, dragTo, reopen, frames, hurry, watchFetch } = h
   // Guards: hydra's notices showing their Markdown as written.
   test('draws a notice as Markdown', async () => {
     await open()
@@ -167,7 +167,7 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     await until(`document.querySelector('.remind li:last-child span')?.textContent.startsWith('a long')`)
     // The block shrinks the messages, and a scroll already on its way can land before the page hears of the new size.
     await js(`${log}.style.maxHeight = '200px'; ${log}.dispatchEvent(new Event('scroll'))`)
-    await Bun.sleep(300)
+    await frames(2)
     expect(await js(`${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight < 2`)).toBe(true)
     await make('guest')
     await js(`location.hash = '#/s/web-quiet'`)
@@ -194,10 +194,15 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     await say('Second while away')
     await fresh('#/s/web-otter')
     await until(`${after}?.includes('First while away')`)
-    await fresh('#/s/web-otter')
-    await until(`${log}?.getAttribute('aria-busy') === 'false'`)
-    await Bun.sleep(300)
-    expect(await js(`!!document.querySelector('.m.new')`)).toBe(false)
+    const reader = await watchFetch('/api/reader', { method: 'GET', onNewDocument: true })
+    try {
+      await fresh('#/s/web-otter')
+      await until(`${log}?.getAttribute('aria-busy') === 'false' && ${reader.done()}`)
+      await frames(2)
+      expect(await js(`!!document.querySelector('.m.new')`)).toBe(false)
+    } finally {
+      await reader.undo()
+    }
     await hide(true)
     await say('While hidden')
     await hide(false)
@@ -259,28 +264,31 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
   // Guards: a working session's line appearing only when its turn ends, and a hidden or idle page reading for ever.
   test('reads a working chat again while it is seen, and no other', async () => {
     const read = (name: string) => h.fake.reads.filter(p => p === `/api/chats/web-${name}`).length
-    // The page's 15 s between reads, as 1 s.
-    const unhurry = await hurry({}, { 15000: 1000 })
+    // The page's 15 s between reads, as 600 ms.
+    const unhurry = await hurry({}, { 15000: 600 })
     await make('ask?id=otter&text=Which+one&since=5')
     await fresh('#/home')
     await until(`!!document.querySelector('.item')`)
     await unhurry()
     await chat('pixel')
-    await Bun.sleep(300)
+    await until(`${log}?.getAttribute('aria-busy') === 'false'`)
+    await frames(2)
     let n = read('pixel')
     await waitFor(() => read('pixel') > n, 'a read of a working chat')
     // Half the gap between reads: a second one by now is one too many.
     await Bun.sleep(300)
     expect(read('pixel')).toBe(n + 1)
     await hide(true)
+    await Bun.sleep(50)
     n = read('pixel')
-    await Bun.sleep(1200)
+    await Bun.sleep(900)
     expect(read('pixel')).toBe(n)
     await hide(false)
     await chat('birch')   // crashed
-    await Bun.sleep(300)
+    await until(`${log}?.getAttribute('aria-busy') === 'false'`)
+    await Bun.sleep(50)
     n = read('birch')
-    await Bun.sleep(1200)
+    await Bun.sleep(900)
     expect(read('birch')).toBe(n)
   }, 20_000)
 
