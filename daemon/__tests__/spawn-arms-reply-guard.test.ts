@@ -97,7 +97,7 @@ test('a resume keeps the progress with its original time, and when the operator 
   for (const [o, want] of runs) {
     const r = await doSpawnSession('t', undefined, undefined, o as any)
     expect(registry.get(r.sessionId)!.progress).toEqual(want as any)
-    expect(registry.get(r.sessionId)!.lastOperatorMessageAt).toBe(want ? 7 : 0)   // 0: a record of this build, never answered by anyone's message
+    expect(registry.get(r.sessionId)!.lastOperatorMessageAt).toBe(want ? 7 : 0)   // 0: not a resume, so it starts unanswered
     registry.delete(r.sessionId)
     registry.deleteThread(o.existingThreadId)
   }
@@ -106,19 +106,6 @@ test('a resume keeps the progress with its original time, and when the operator 
   expect(registry.get(resumed.sessionId)!.progress).toEqual(progress)
   expect(registry.get(resumed.sessionId)!.lastOperatorMessageAt).toBe(7)
   registry.delete(resumed.sessionId); registry.deleteThread('thread-c'); registry.delete('old-1')
-})
-
-// Guards: a record an older build saved (no lastOperatorMessageAt) resumed after the upgrade, showing again a need answered before it.
-test("a resumed record from an older build carries its last message from anyone as the operator's answer", async () => {
-  registry.set('old-2', { sessionId: 'old-2', tmuxName: 'oldname2', threadId: 'thread-o', topic: 't', createdAt: 0, lastActive: 0, listening: false, engine: 'claude', sessionType: 'thread_owner', lastUserMessageAt: 9, adapter: fakeClaude } as any)
-  const old = registry.get('old-2')!
-  const viaRecovery = await doSpawnSession('t', undefined, undefined, { resumeFrom: 'C-old', existingThreadId: 'thread-o2', carryOver: recoveryCarry(old) })
-  expect(registry.get(viaRecovery.sessionId)!.lastOperatorMessageAt).toBe(9)
-  registry.delete(viaRecovery.sessionId); registry.deleteThread('thread-o2')
-  registry.setThread('thread-o', 'old-2')
-  const inPlace = await doSpawnSession('t', undefined, undefined, { resumeFrom: 'C-old', existingThreadId: 'thread-o' })
-  expect(registry.get(inPlace.sessionId)!.lastOperatorMessageAt).toBe(9)
-  registry.delete(inPlace.sessionId); registry.deleteThread('thread-o'); registry.delete('old-2')
 })
 
 // Guards: a need hydra raised (attentionAt) vanishing from the board on recovery although the operator never answered.

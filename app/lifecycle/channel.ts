@@ -14,7 +14,6 @@ import { decisionsEnabled } from '../../infra/hydra-config.js'
 import { readHandoffTemplate } from '../handoff-templates.js'
 import { transcriptPathFor } from '../../infra/usage.js'
 import { claudeLaunchCwd } from '../../infra/claude-fork.js'
-import { answeredAt } from '../../infra/home-status.js'
 import { channelListen, defaultListenOf } from '../../sessions/access.js'
 import { takeEarlyBridgeRegistered } from '../../sessions/cli-caller.js'
 import { transport } from '../../sessions/bridge-transport.js'
@@ -239,7 +238,7 @@ export function carryOver(dead: SessionInfo): NonNullable<SpawnOpts['carryOver']
  * when the operator last answered it and when hydra last called for them, which doSpawnSession keeps only on a resume (the same conversation).
  */
 export const recoveryCarry = (dead: SessionInfo): NonNullable<SpawnOpts['carryOver']> =>
-  ({ ...carryOver(dead), progress: dead.progress, ...(dead.lastWorkAt !== undefined ? { lastWorkAt: dead.lastWorkAt } : {}), ...(dead.autoHandoff ? { autoHandoff: { ...dead.autoHandoff } } : {}), lastOperatorMessageAt: answeredAt(dead), attentionAt: dead.attentionAt })
+  ({ ...carryOver(dead), progress: dead.progress, ...(dead.lastWorkAt !== undefined ? { lastWorkAt: dead.lastWorkAt } : {}), ...(dead.autoHandoff ? { autoHandoff: { ...dead.autoHandoff } } : {}), lastOperatorMessageAt: dead.lastOperatorMessageAt, attentionAt: dead.attentionAt })
 
 /** The successor's local arrival text (<STATE_DIR>/actions/handoff/arriving.md), filled for this handoff; undefined → built-in prompt only. */
 export function handoffArrival(opts: SpawnOpts, vars: { from: string; session: string; cwd: string; worktree: string; branch: string }): string | undefined {

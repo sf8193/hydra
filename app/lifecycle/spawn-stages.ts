@@ -12,7 +12,6 @@ import { confinementRefusal, describePolicy, endVerifying, macosRefusal, resolve
 import { PolicyRefusal, remedy, type LaunchPolicy } from '../../shared/launch-policy.js'
 import { refusalNoticeKey, threadNotices } from '../../shared/notice-limit.js'
 import { notifyOperator } from '../../sessions/access.js'
-import { answeredAt } from '../../infra/home-status.js'
 import { authorityId, ownerHoldsOf, ownerWaitsOf, registry, threadRegistry } from '../../sessions/registry.js'
 import type { AdoptedWorktree, Predecessor, SessionConversation, SessionInfo, SessionWorktree, SpawnOpts } from '../../sessions/registry.js'
 import type { SessionType } from '../../shared/constants.js'
@@ -332,7 +331,7 @@ export async function resolveOrCreateThread(
           carry.progress ??= existing.progress
           carry.lastWorkAt ??= existing.lastWorkAt
           carry.autoHandoff ??= existing.autoHandoff ? { ...existing.autoHandoff } : undefined
-          carry.lastOperatorMessageAt ??= answeredAt(existing)
+          carry.lastOperatorMessageAt ??= existing.lastOperatorMessageAt
           carry.attentionAt ??= existing.attentionAt
         }
         // Recovery reuses the existing worktree in place; skip destruction so unpushed

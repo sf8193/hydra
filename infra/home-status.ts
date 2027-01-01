@@ -167,14 +167,10 @@ export function markAttention(info: ReplyFields, chatId: string, now = nowMs()):
   return true
 }
 
-type WaitFields = { progress?: { needsYou: string[]; at: number; next?: string; holder?: OverviewHolder; overview?: ProgressOverview }; attentionAt?: number; lastOperatorMessageAt?: number; lastUserMessageAt?: number }
+type WaitFields = { progress?: { needsYou: string[]; at: number; next?: string; holder?: OverviewHolder; overview?: ProgressOverview }; attentionAt?: number; lastOperatorMessageAt?: number }
 
-/**
- * When the operator last answered the session. Every record this build makes carries `lastOperatorMessageAt` (0 until they write), so
- * only one saved by an older build has none: it falls back to its last message from anyone, so a need answered before the upgrade
- * does not show again. A resume carries this, not the raw field.
- */
-export const answeredAt = (info: WaitFields): number => info.lastOperatorMessageAt ?? info.lastUserMessageAt ?? 0
+/** When the operator last answered the session: their last message to it. A message from anyone else answers nothing. */
+export const answeredAt = (info: WaitFields): number => info.lastOperatorMessageAt ?? 0
 
 /**
  * The progress as the board reads it. A declared turn of "you" ends when the operator answers, as a `needs_you` line does (openLines):
