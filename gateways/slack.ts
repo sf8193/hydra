@@ -573,7 +573,10 @@ export class SlackGateway implements ChatGateway {
     if (!this.app) return true
     const { channel, threadTs } = this.parseChannelId(threadId)
     try {
-      if (threadTs) await this.app.client.conversations.replies({ channel, ts: threadTs, limit: 1 })
+      if (threadTs) {
+        const res = await this.app.client.conversations.replies({ channel, ts: threadTs, limit: 1 })
+        return (res.messages?.find(m => m.ts === threadTs) as { subtype?: string } | undefined)?.subtype !== 'tombstone'
+      }
       else await this.app.client.conversations.info({ channel })
       return true
     } catch (err) {

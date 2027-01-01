@@ -45,7 +45,9 @@ const ECHO_MAX_AGE_MS = 3_600_000
 const forgetOldEchoes = (now: number): void => { for (const [id, at] of destroyEchoes) if (now - at > ECHO_MAX_AGE_MS) destroyEchoes.delete(id) }
 /** Threads being destroyed now: a second destroy of one waits for nothing and does nothing, so one thread's cleanup runs once. */
 const destroying = new Set<string>()
-export const _clearDestroyEchoesForTesting = (): void => { destroyEchoes.clear(); destroying.clear() }
+/** Threads `onThreadDeleted` is cleaning up now: deduplicates concurrent `delete()` + echo or duplicate echoes without colliding with `destroyIn`'s pre-delete fetches. */
+const cleaningUp = new Set<string>()
+export const _clearDestroyEchoesForTesting = (): void => { destroyEchoes.clear(); destroying.clear(); cleaningUp.clear() }
 
 export async function destroyThread(threadId: string, by: string, onProceed?: () => void, opts?: { keepAnchor?: boolean }): Promise<DestroyOutcome> {
   const refused = destroyRefusal(threadId)
@@ -260,7 +262,7 @@ function endSessionOfDeletedThread(threadId: string): void {
 export function onThreadDeleted(threadId: string): void {
   if (!decisionsEnabled()) return endSessionOfDeletedThread(threadId)
   if (destroyEchoes.delete(threadId)) return // the echo of a delete `destroyThread` made: it cleans up (once) as it goes
-  if (destroying.has(threadId)) return // a delete (outbound call or platform echo) is already cleaning up this thread
+  if (cleaningUp.has(threadId)) return
   const sessionId = registry.getByThread(threadId)
   const info = sessionId ? registry.get(sessionId) : undefined
   const thread = threadRegistry.get(threadId)
@@ -269,8 +271,8 @@ export function onThreadDeleted(threadId: string): void {
   const lastSession = info?.tmuxName ?? thread?.sessionHistory.at(-1)?.tmuxName
   // The parent channel is told what was withdrawn: the thread's own record of it, else its session's anchor channel.
   const parentChannelId = thread?.parentChannelId ?? info?.anchorChannelId
-  const finish = () => { threadRegistry.delete(threadId); unwatchThread(threadId); destroying.delete(threadId) }
-  destroying.add(threadId)
+  const finish = () => { threadRegistry.delete(threadId); unwatchThread(threadId); cleaningUp.delete(threadId) }
+  cleaningUp.add(threadId)
   emit('thread:destroyed', { threadId, ...(parentChannelId && { parentChannelId }), ...(droppedHolds ? { droppedHolds } : {}), ...(lastSession ? { lastSession } : {}) })
   if (!info) return finish()
   process.stderr.write(`daemon: thread ${threadId} deleted, ${occupancy(info) === 'dead' ? 'ending the dead session' : 'killing session'} ${info.tmuxName}\n`)
