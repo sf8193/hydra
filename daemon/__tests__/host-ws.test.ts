@@ -309,6 +309,8 @@ describe('End-to-end WsHostHub + connectHost + multiplexed bridges', () => {
     const persistent = connect(host.bridgeEndpoint!)
     const persistentClosed = deferred()
     persistent.on('error', () => {})
+    // Drain the `registered` reply so paused Readable buffering cannot suppress 'close' on EOF on Linux.
+    persistent.resume()
     persistent.on('close', () => persistentClosed.resolve())
     await new Promise<void>(r => persistent.once('connect', () => r()))
     persistent.write(JSON.stringify({ type: 'register', sessionId: valid.info.sessionId, sessionToken: valid.token }) + '\n')

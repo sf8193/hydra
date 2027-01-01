@@ -51,7 +51,8 @@ export async function launchClaudeOnHost(spec: ClaudeLaunchSpec, ctx: LocalLaunc
   if (!bridgeEndpoint) return { ok: false, reason: 'host has no active bridge socket' }
   const launchCwd = spec.cwd ?? ctx.spawnCwd ?? process.cwd()
   if (!existsSync(launchCwd)) return { ok: false, reason: `launch directory ${launchCwd} does not exist` }
-  if (!Bun.which('claude')) return { ok: false, reason: 'claude binary not found on PATH' }
+  // An explicit PATH: Bun.which would otherwise search the PATH bun started with, not runtime edits.
+  if (!Bun.which('claude', { PATH: process.env.PATH ?? '' })) return { ok: false, reason: 'claude binary not found on PATH' }
 
   const { stateDir, configDir } = ctx
   const spawnLogsDir = join(stateDir, 'spawn-logs')

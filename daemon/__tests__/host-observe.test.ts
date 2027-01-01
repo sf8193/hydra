@@ -72,6 +72,7 @@ function setupPair(opts: { farHost?: LocalHost; claudeConfigDir?: string; status
 
   const connected = deferred()
   const workerReady = deferred()
+  const firstPush = deferred()
   const wsHost = new WsHost({ config: { name: MINI, tokenEnv: TOKEN_ENV }, daemonId: DAEMON_ID })
   const hub = new WsHostHub({
     server: { port: 0, hostname: '127.0.0.1' },
@@ -81,6 +82,7 @@ function setupPair(opts: { farHost?: LocalHost; claudeConfigDir?: string; status
     resolveToken: env => (env === TOKEN_ENV ? TOKEN : undefined),
     onBridgeOpen: (h, sock) => serveBridgeConnection(sock, h),
     onHostConnected: () => connected.resolve(),
+    onPushStatus: () => firstPush.resolve(),
     log: () => {},
   })
   hubs.push(hub)
@@ -100,7 +102,7 @@ function setupPair(opts: { farHost?: LocalHost; claudeConfigDir?: string; status
   })
   workers.push(worker)
   hosts.configure([wsHost])
-  return { wsHost, hub, localHost, worker, farState, farConfig, connected: Promise.all([connected.promise, workerReady.promise]) }
+  return { wsHost, hub, localHost, worker, farState, farConfig, connected: Promise.all([connected.promise, workerReady.promise, firstPush.promise]) }
 }
 
 function makeSession(overrides: Partial<SessionInfo> & { sessionId: string; tmuxName: string; threadId: string }): SessionInfo {
@@ -406,26 +408,15 @@ describe('Step 5 remote observation, status & death diagnostics', () => {
     expect(_pendingForTesting().get(`${noAdapterInfo.sessionId}:obs-t-na`)?.activitySeenAfterDelivery).toBe(true)
 
     // File-watch push_status triggers when a status JSON changes in far <claudeConfigDir>/sessions.
-    const gotInitial = deferred()
     const gotWatchPush = deferred()
-    let armedWatch = false
     const origApply = wsHost.applyPushStatus.bind(wsHost)
     wsHost.applyPushStatus = snap => {
       const ok = origApply(snap)
-      if (ok) {
-        if (!armedWatch) gotInitial.resolve()
-        else gotWatchPush.resolve()
-      }
+      if (ok) gotWatchPush.resolve()
       return ok
     }
     let watchTimer: ReturnType<typeof setTimeout> | undefined
     try {
-      await Promise.race([
-        gotInitial.promise,
-        new Promise((_, rej) => { watchTimer = setTimeout(() => rej(new Error('initial push timed out')), 3000).unref() }),
-      ])
-      if (watchTimer !== undefined) clearTimeout(watchTimer)
-      armedWatch = true
       const statusFile = join(farConfig, 'sessions', '99999.json')
       writeFileSync(statusFile, JSON.stringify({ pid: process.pid, tmux: 'obs-watch:@0.%0', sessionId: 's-watch', status: 'idle' }))
       await Promise.race([
@@ -434,6 +425,7 @@ describe('Step 5 remote observation, status & death diagnostics', () => {
       ])
     } finally {
       if (watchTimer !== undefined) clearTimeout(watchTimer)
+      wsHost.applyPushStatus = origApply
     }
 
     // push_activity must NOT bump snapshot freshness (cached.at).
