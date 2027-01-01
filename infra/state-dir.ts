@@ -24,3 +24,8 @@ export const STATE_DIR = process.env.HYDRA_STATE_DIR
  * importing must never write live state: it once stamped every live session dead.
  */
 export const STATE_WRITABLE = ['daemon.ts', 'daemon.js'].includes(basename(Bun.main)) || ![join(homedir(), '.claude', 'channels'), ...GATEWAY_PLATFORMS.map(platformStateDir)].some(live => isUnder(STATE_DIR, live, { realpath: true }))
+
+/** Where each launch's stderr and spawn logs go. */
+export const SPAWN_LOGS_DIR = join(STATE_DIR, 'spawn-logs')
+export const SOCK_PATH = join(STATE_DIR, 'daemon.sock')
+export const INBOX_DIR = join(STATE_DIR, 'inbox')

@@ -474,8 +474,8 @@ function answerBridgeMessage(conn: BridgeConn, msg: BridgeToDaemonMessage): void
     }
 
     case 'cli': {
-      // A host's own listener never speaks as the operator: only a session of that host, by its token.
-      const gate = isRemoteConn(conn) ? remoteCliGate({ caller: msg.caller }, conn.sourceHost) : undefined
+      // A host's own listener never speaks as the operator: only an allowed command from a session of that host, by its token.
+      const gate = isRemoteConn(conn) ? remoteCliGate({ command: msg.command, caller: msg.caller }, conn.sourceHost) : undefined
       if (gate && !gate.ok) {
         process.stderr.write(`daemon: cli from ${conn.sourceHost} refused (${gate.reason})\n`)
         conn.socket.write(JSON.stringify({ type: 'cli-response', id: typeof msg.id === 'string' ? msg.id : '', ok: false, error: `refused: ${gate.reason}` }) + '\n')

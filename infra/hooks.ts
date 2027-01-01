@@ -2,7 +2,7 @@ import { spawn } from 'child_process'
 import { accessSync, constants as fsConstants, existsSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 import { isAbsolute, join, resolve as resolvePath } from 'path'
-import { STATE_DIR } from './config.js'
+import { STATE_DIR } from './state-dir.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import type { HookSubject, PreHandoffAnswer } from '../shared/host-protocol.js'
 export type { HookSubject, PreHandoffAnswer }

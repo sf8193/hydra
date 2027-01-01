@@ -260,8 +260,9 @@ describe('a listed server whose token variable the state .env does not set (a wa
 
 describe('a server\'s token_env and the variables hydra keeps from sessions', () => {
   const server = (name: string) => `${BASE}\n[mcp_servers.x]\ncommand = "bun"\ntoken_env = ["${name}"]\n`
-  test('a server never gets the chat gateway\'s own token, on either platform', () => {
+  test('a server never gets the chat gateway\'s own token or a remote host token, on either platform', () => {
     for (const v of ['DISCORD_BOT_TOKEN', 'SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN']) expect(errorsOf(server(v)).join('\n'), v).toMatch(new RegExp(`mcp_servers\\.x\\.token_env\\[0\\]: "${v}" is the token variable of .*: a server never gets hydra's own tokens`))
+    expect(errorsOf(server('HYDRA_HOST_TOKEN_MINI')).join('\n')).toContain('mcp_servers.x.token_env[0]: "HYDRA_HOST_TOKEN_MINI" is reserved for remote host tokens (HYDRA_HOST_TOKEN_*): a server never gets hydra\'s own tokens')
   })
   test('a variable sessions need loads with a warning: the server gets it and so does every session', () => {
     const r = ok(server('GH_TOKEN'))

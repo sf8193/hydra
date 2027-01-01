@@ -118,7 +118,7 @@ function writeRestrictedConfig(policy: RestrictedPolicy, tmuxName: string, sessi
   }
   try {
     const { env: load, roots } = sandboxInputs()
-    const { settings, mcp } = restrictedConfig({ policy, env: process.env, held: capturedSpawnVars(), sessionName: tmuxName, load, roots, tmpRoot: serverTmpRoot(), tmp: server => serverTmpDir(tmuxName, sessionId, server), builtins: claudeBuiltins.list() })
+    const { settings, mcp } = restrictedConfig({ policy, env: process.env, held: capturedSpawnVars(), sessionName: tmuxName, load, roots, tmpRoot: serverTmpRoot(), tmp: server => serverTmpDir(tmuxName, sessionId, server), builtins: claudeBuiltins.list(CLAUDE_CONFIG) })
     return writeRestrictedFiles(tmuxName, sessionId, { settings, mcp })
   } catch (err) {
     removeRestrictedFiles({ tmuxName, sessionId }, true)   // a refused launch leaves no folder behind
@@ -138,7 +138,7 @@ function writeConfinementConfig(w: NonNullable<LaunchPolicy['canOnlyWriteTo']>, 
   // The bridge is allowed by the exact command it runs, one per synced plugin folder: with none, the session could never reach its thread, so nothing starts.
   const bridgeCommands = bridgeServerCommands(CLAUDE_CONFIG)
   if (bridgeCommands.length === 0) throw new PolicyRefusal(`specialist ${specialist}: hydra's bridge plugin is not synced under ${CLAUDE_CONFIG}/plugins/cache/claude-plugins-official/discord/, so a session's server allowlist could not admit it and it would have no way to its thread. No session starts until the daemon has synced it (it does at boot); then ${remedy(tmuxName)}`)
-  const settings = confinementSettings({ ...policy, bridgeCommands, builtins: claudeBuiltins.list() })
+  const settings = confinementSettings({ ...policy, bridgeCommands, builtins: claudeBuiltins.list(CLAUDE_CONFIG) })
   // An entry Claude Code's schema rejects makes it stop at an interactive "Settings Warning" and never start: refused here, never written.
   const invalid = claudeSettingsProblems(settings as { allowedMcpServers?: unknown })
   if (invalid.length) throw new PolicyRefusal(`specialist ${specialist}: the launch settings hold an entry Claude Code would reject (${invalid.join('; ')}), which stops it at a dialog and never starts the session, so no session starts. ${remedy(tmuxName)}`)

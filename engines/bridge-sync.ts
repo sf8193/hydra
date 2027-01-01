@@ -4,7 +4,8 @@
  */
 import { join } from 'path'
 import { claudeConfigDir } from '../shared/constants.js'
-import { PLATFORM, SOCK_PATH } from '../infra/config.js'
+import { PLATFORM } from '../infra/config.js'
+import { SOCK_PATH } from '../infra/state-dir.js'
 import { syncHydraBridge, type BridgeSyncResult } from '../infra/plugin-manifest.js'
 
 const HYDRA_DIR = join(import.meta.dir, '..')

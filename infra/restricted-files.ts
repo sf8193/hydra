@@ -6,7 +6,7 @@
 import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { STATE_DIR, STATE_WRITABLE } from './config.js'
+import { STATE_DIR, STATE_WRITABLE } from './state-dir.js'
 import { UUID } from '../shared/constants.js'
 
 export const restrictedDir = () => join(STATE_DIR, 'restricted')

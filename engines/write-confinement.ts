@@ -16,7 +16,7 @@ import { basename, join } from 'path'
 import { browserDownloadDir, browserProfileDir, fileRefusal, fileSendDecision, fillProfile, readDenyRule } from '../config/write-confinement.js'
 import { CONFINED_TOOLS, MAX_ATTACHMENT_BYTES } from '../shared/constants.js'
 import { UNIVERSAL_TOOLS } from '../shared/tool-definitions.js'
-import { CLAUDE_CONFIG, STATE_DIR } from '../infra/config.js'
+import { STATE_DIR } from '../infra/state-dir.js'
 import { expectedServerNames } from './claude-verify.js'
 import { bridgeCommand, builtinPluginsOff, ownServersOffSettings } from '../infra/plugin-manifest.js'
 import { readdirSync, readFileSync } from 'fs'
@@ -113,11 +113,11 @@ export const claudeVersion = {
 }
 
 /**
- * The built-in plugins (`name@builtin`) of the Claude Code a launch will run, from `claude plugin list --json`. Kept per `claude` file on PATH
- * and the version it reports (`claude --version`, ~50 ms, asked at every policy launch): an auto-update swaps the binary under a running daemon,
- * and a wrapper script first on PATH keeps its path when Claude Code updates behind it, so the path alone would keep a stale list. A list that
- * cannot be read is empty for that launch and read again at the next, which leaves the known tool servers off and nothing else (builtinPluginsOff).
- * A test seam: `claudeBuiltins.list`, `claudeBuiltins.binary`.
+ * The built-in plugins (`name@builtin`) of the Claude Code a launch will run, from `claude plugin list --json`. Kept per `claude` file on PATH,
+ * the version it reports (`claude --version`, ~50 ms, asked at every policy launch), and `configDir` (which built-ins Claude Code lists depends on it):
+ * an auto-update swaps the binary under a running daemon, and a wrapper script first on PATH keeps its path when Claude Code updates behind it, so the
+ * path alone would keep a stale list. A list that cannot be read is empty for that launch and read again at the next, which leaves the known tool
+ * servers off and nothing else (builtinPluginsOff). A test seam: `claudeBuiltins.list`, `claudeBuiltins.binary`.
  */
 export const claudeBuiltins = {
   cache: undefined as { key: string; ids: string[] } | undefined,
@@ -128,16 +128,16 @@ export const claudeBuiltins = {
     }
     return ''
   },
-  list(): string[] {
+  list(configDir: string): string[] {
     // In the launch's own config folder: which built-ins Claude Code lists depends on it (2.1.332 left easel out of a fresh folder's list).
-    const env = { ...process.env, CLAUDE_CONFIG_DIR: CLAUDE_CONFIG }
+    const env = { ...process.env, CLAUDE_CONFIG_DIR: configDir }
     const bin = this.binary()
     if (!bin) { process.stderr.write(`daemon: no \`claude\` on PATH to list Claude Code's built-in plugins (only the known tool servers are turned off in this launch)\n`); return [] }
     // The very file the key names runs both commands, so the list and its key always describe the same Claude Code. Both block the daemon:
     // --version answers in ~50 ms, so 2 s bounds a hung one; the list runs only when the version is new.
     const version = /\d+\.\d+\.\d+/.exec(spawnSync(bin, ['--version'], { encoding: 'utf8', timeout: 2_000, env }).stdout ?? '')?.[0]
     if (!version) { process.stderr.write(`daemon: ${bin} --version gave no version, so its built-in plugins are not listed (only the known tool servers are turned off in this launch)\n`); return [] }
-    const key = `${bin} ${version}`
+    const key = `${bin} ${version} ${configDir}`
     if (this.cache?.key === key) return this.cache.ids
     // Only a list that was read is kept (as claudeVersion.read): a failed or timed-out one is tried again at the next launch.
     try {

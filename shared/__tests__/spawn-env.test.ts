@@ -6,7 +6,7 @@ import { dirname, join } from 'path'
 import { _resetSourcedEnvNamesForTesting, parseEnvLine } from '../env-parse.js'
 import { sourceEnvFiles } from '../../infra/env-files.js'
 import { scrubTokenVarsNamedIn } from '../../config/token-vars.js'
-import { STATE_ENV_KEEP, STATE_ENV_KEEP_PREFIXES, SCRUBBED_SPAWN_VARS, TMUX_PANE_FD_LIMIT, NEVER_SCRUBBED, NEVER_SCRUBBED_PREFIXES, _resetScrubbedForTesting, capturedSpawnVars, stateEnvUnsets, captureSpawnVars, codexSpawnEnv, registerSpawnVars, scrubbedSpawnEnv, scrubbedSpawnVars, tokenVarRefusal, withRaisedFdLimit } from '../spawn-env.js'
+import { HOST_TOKEN_PREFIX, STATE_ENV_KEEP, STATE_ENV_KEEP_PREFIXES, SCRUBBED_SPAWN_VARS, TMUX_PANE_FD_LIMIT, NEVER_SCRUBBED, NEVER_SCRUBBED_PREFIXES, _resetScrubbedForTesting, capturedSpawnVars, defaultHostTokenEnv, isReservedTokenVar, stateEnvUnsets, captureSpawnVars, codexSpawnEnv, registerSpawnVars, scrubbedSpawnEnv, scrubbedSpawnVars, tokenVarRefusal, withRaisedFdLimit } from '../spawn-env.js'
 import { NEW_SESSION_TIMEOUT_MS, TmuxEnvSweepError, tmuxNewSession } from '../../infra/tmux-session.js'
 
 function withEnv(vars: Record<string, string | undefined>, fn: () => void): void {
@@ -238,11 +238,11 @@ function runScrub(sh: string, withTmuxShim: boolean): { out: string; code: numbe
   const log = join(dir, 'tmux.log')
   let path = '/usr/bin:/bin'
   if (withTmuxShim) {
-    writeFileSync(join(dir, 'tmux'), `#!/bin/sh\necho "$@" >> '${log}'\n`, { mode: 0o755 })
+    writeFileSync(join(dir, 'tmux'), `#!/bin/sh\necho "$@" >> '${log}'\n[ "$1" = show-environment ] && printf 'HYDRA_HOST_TOKEN_FROZEN=old\\nHYDRA_HOST_TOKEN_mini_2=old\\n'\n`, { mode: 0o755 })
     path = `${dir}:${path}`
   }
   const seeded = Object.fromEntries(SCRUBBED_SPAWN_VARS.map(v => [v, 'seeded']))
-  const proc = Bun.spawnSync([sh, '-c', '. ./scrub.sh; env'], { cwd: dir, env: { PATH: path, ...seeded } })
+  const proc = Bun.spawnSync([sh, '-c', "AA_NON_UTF8=$(printf '\\377'); export AA_NON_UTF8; HYDRA_HOST_TOKEN_AFTER_BAD=secret; export HYDRA_HOST_TOKEN_AFTER_BAD; . ./scrub.sh; env"], { cwd: dir, env: { PATH: path, ...(process.env.LANG ? { LANG: process.env.LANG } : {}), ...seeded } })
   let swept = ''
   try { swept = readFileSync(log, 'utf8') } catch {}
   return { out: new TextDecoder().decode(proc.stdout), code: proc.exitCode, swept }
@@ -252,13 +252,19 @@ test.each(SHELLS)('scrub-secrets.sh unsets under %s, with tmux absent', (sh) => 
   const { out, code } = runScrub(sh, false)
   expect(code, `${sh} exit`).toBe(0)
   expect(out, `${sh} produced no env`).toContain('PATH=')
-  for (const v of SCRUBBED_SPAWN_VARS) expect(out, `${sh}/${v}`).not.toContain(`${v}=`)
+  for (const v of [...SCRUBBED_SPAWN_VARS, 'HYDRA_HOST_TOKEN_AFTER_BAD']) expect(out, `${sh}/${v}`).not.toContain(`${v}=`)
 })
 
 test.each(SHELLS)('scrub-secrets.sh sweeps an already-running server under %s', (sh) => {
   const { swept } = runScrub(sh, true)
   const lines = swept.trim().split('\n').filter(Boolean).sort()
-  expect(lines).toEqual(SCRUBBED_SPAWN_VARS.map(v => `set-environment -gr ${v}`).sort())
+  expect(lines).toEqual([
+    ...SCRUBBED_SPAWN_VARS.map(v => `set-environment -gr ${v}`),
+    'set-environment -gr HYDRA_HOST_TOKEN_AFTER_BAD',
+    'set-environment -gr HYDRA_HOST_TOKEN_FROZEN',
+    'set-environment -gr HYDRA_HOST_TOKEN_mini_2',
+    'show-environment -g',
+  ].sort())
 })
 
 // A token variable hydra.toml names under any name is unset by the shell entrypoints too: the script asks the CLI which names the file declares.
@@ -267,8 +273,8 @@ function runScrubWith(sh: string, toml: string | null, extraEnv: Record<string, 
   try {
     copyFileSync(join(ROOT, 'scrub-secrets.sh'), join(dir, 'scrub.sh'))
     if (toml !== null) writeFileSync(join(dir, 'hydra.toml'), toml)
-    // A tmux that does nothing: the script's sweep must never reach a real server.
-    writeFileSync(join(dir, 'tmux'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    // A tmux that fails noisily (like no server running): the script's sweep must never reach a real server or leak stderr.
+    writeFileSync(join(dir, 'tmux'), '#!/bin/sh\necho "no server running" >&2\nexit 1\n', { mode: 0o755 })
     if (opts.shimBun !== undefined) writeFileSync(join(dir, 'bun'), opts.shimBun, { mode: 0o755 })
     const path = opts.shimBun !== undefined ? `${dir}:/usr/bin:/bin` : `${dir}:${dirname(process.execPath)}:/usr/bin:/bin`
     const proc = Bun.spawnSync([sh, '-c', '. ./scrub.sh; env'], { cwd: dir, env: { PATH: path, STATE_DIR: dir, SCRIPT_DIR: ROOT, ...extraEnv } })
@@ -294,23 +300,25 @@ test.each(SHELLS)('a hydra.toml that names PATH, HOME, TMUX or HYDRA_* as token 
 })
 
 test.each(SHELLS)('even if the lookup printed a variable sessions need, the shell refuses to unset it, under %s', (sh) => {
-  const bun = '#!/bin/sh\nprintf "PATH\\nHOME\\nHYDRA_X\\nACME_BOT\\nHYDRA_SLACK_FOO\\nlower\\n"\n'
-  const r = runScrubWith(sh, '', { HOME: '/home/op', HYDRA_X: 'x', ACME_BOT: 'b', HYDRA_SLACK_FOO: 'f', lower: 'l' }, { shimBun: bun })
+  const bun = '#!/bin/sh\nprintf "PATH\\nHOME\\nHYDRA_X\\nACME_BOT\\nHYDRA_SLACK_FOO\\nHYDRA_HOST_TOKEN_FOO\\nlower\\n"\n'
+  const r = runScrubWith(sh, '', { HOME: '/home/op', HYDRA_X: 'x', ACME_BOT: 'b', HYDRA_SLACK_FOO: 'f', HYDRA_HOST_TOKEN_FOO: 'h', lower: 'l' }, { shimBun: bun })
   expect(r.out).toContain('HOME=/home/op')
   expect(r.out).toContain('HYDRA_X=x')
   expect(r.out).toContain('PATH=')
   expect(r.out).toContain('lower=l')
   expect(r.out).not.toContain('ACME_BOT=')
   expect(r.out).not.toContain('HYDRA_SLACK_FOO=')
+  expect(r.out).not.toContain('HYDRA_HOST_TOKEN_FOO=')
 })
 
 test.each(SHELLS)('when the lookup cannot run, one line on stderr says custom variables were not scrubbed, and the fixed names still go, under %s', (sh) => {
-  const failing = runScrubWith(sh, '', { ACME_BOT: 'b', SLOPBOT_SLACK_BOT_TOKEN: 'k' }, { shimBun: '#!/bin/sh\nexit 1\n' })
+  const failing = runScrubWith(sh, '', { ACME_BOT: 'b', SLOPBOT_SLACK_BOT_TOKEN: 'k', HYDRA_HOST_TOKEN_UNLISTED: 'h' }, { shimBun: '#!/bin/sh\nexit 1\n' })
   expect(failing.code).toBe(0)
   expect(failing.err.trim().split('\n')).toHaveLength(1)
   expect(failing.err).toContain('were not scrubbed')
   expect(failing.out).toContain('ACME_BOT=')
   expect(failing.out).not.toContain('SLOPBOT_SLACK_BOT_TOKEN=')
+  expect(failing.out).not.toContain('HYDRA_HOST_TOKEN_UNLISTED=')
   // No state dir at all: the same one line, and the same exit.
   const bare = runScrubWith(sh, null, { STATE_DIR: '', SLOPBOT_SLACK_BOT_TOKEN: 'k' })
   expect(bare.code).toBe(0)
@@ -477,6 +485,7 @@ test.each([
   ['the Discord token is set', { DISCORD_BOT_TOKEN: 'x' }, 1, false],
   ['a Slack bot token is set', { SLACK_BOT_TOKEN: 'x' }, 1, false],
   ['a HYDRA_SLACK_ var is set', { HYDRA_SLACK_USER_TOKEN: 'x' }, 1, false],
+  ['a HYDRA_HOST_TOKEN_ var is set', { HYDRA_HOST_TOKEN_MINI: 'x' }, 1, false],
   ['no token var is set', {}, 0, true],
 ])('a missing scrub with %s exits %p', (_label, env, code, reachesSpawn) => {
   const dir = mkdtempSync(join(tmpdir(), 'rd-guard-'))
@@ -599,5 +608,30 @@ test('a variable sessions need is never a token variable; the names hydra has al
   for (const v of [...NEVER_SCRUBBED, 'HYDRA_SESSION_ID', 'CLAUDE_CONFIG_DIR', 'LC_ALL', 'XDG_CONFIG_HOME']) expect(tokenVarRefusal(v), v).toBe('is a variable sessions need')
   for (const v of ['ANTHROPIC_API_KEY', 'GH_TOKEN', 'SSH_AUTH_SOCK', 'LOGNAME', 'PATH']) expect(NEVER_SCRUBBED.has(v)).toBe(true)
   expect(NEVER_SCRUBBED_PREFIXES).toEqual(['HYDRA_', 'CLAUDE_', 'LC_', 'XDG_'])
-  for (const v of [...SCRUBBED_SPAWN_VARS, 'HYDRA_SLACK_SALES_BOT', 'SLACK_BOT_TOKEN', 'ACME_X']) expect(tokenVarRefusal(v), v).toBeUndefined()
+  for (const v of [...SCRUBBED_SPAWN_VARS, 'HYDRA_SLACK_SALES_BOT', `${HOST_TOKEN_PREFIX}MINI_2`, 'SLACK_BOT_TOKEN', 'ACME_X']) expect(tokenVarRefusal(v), v).toBeUndefined()
+})
+
+test('HYDRA_HOST_TOKEN_* is reserved, captured into the sweep, stripped from spawns, and unset from restricted state .env', () => {
+  _resetScrubbedForTesting()
+  try {
+    expect(defaultHostTokenEnv('mini-2')).toBe('HYDRA_HOST_TOKEN_MINI_2')
+    expect(isReservedTokenVar('HYDRA_HOST_TOKEN_MINI_2')).toBe(true)
+
+    const env: NodeJS.ProcessEnv = { HYDRA_HOST_TOKEN_MINI_2: 'secret-mini', HYDRA_HOST_TOKEN_lower: 'secret-lower', HYDRA_HOST_TOKEN_UNDEF: undefined, PATH: '/bin' }
+    expect(captureSpawnVars(env)).toEqual({ HYDRA_HOST_TOKEN_MINI_2: 'secret-mini', HYDRA_HOST_TOKEN_lower: 'secret-lower' })
+    expect(env).toEqual({ HYDRA_HOST_TOKEN_UNDEF: undefined, PATH: '/bin' })
+    expect(capturedSpawnVars()).toMatchObject({ HYDRA_HOST_TOKEN_MINI_2: 'secret-mini', HYDRA_HOST_TOKEN_lower: 'secret-lower' })
+    expect(scrubbedSpawnVars()).toContain('HYDRA_HOST_TOKEN_MINI_2')
+    expect(scrubbedSpawnVars()).not.toContain('HYDRA_HOST_TOKEN_lower')
+    expect(scrubbedSpawnVars()).not.toContain('HYDRA_HOST_TOKEN_UNDEF')
+
+    const base: NodeJS.ProcessEnv = { HYDRA_HOST_TOKEN_UNREGISTERED: 'secret-other', HYDRA_MODEL: 'm' }
+    expect(scrubbedSpawnEnv(base)).toEqual({ HYDRA_MODEL: 'm' })
+    expect(base.HYDRA_HOST_TOKEN_UNREGISTERED).toBe('secret-other')
+    expect(codexSpawnEnv({ HYDRA_HOST_TOKEN_CODEX: 'secret-codex' }).HYDRA_HOST_TOKEN_CODEX).toBeUndefined()
+
+    expect(stateEnvUnsets(['HYDRA_HOST_TOKEN_MINI_2', 'HYDRA_SLACK_BOT_TOKEN', 'HYDRA_MODEL'])).toEqual(['HYDRA_HOST_TOKEN_MINI_2', 'HYDRA_SLACK_BOT_TOKEN'])
+  } finally {
+    _resetScrubbedForTesting()
+  }
 })

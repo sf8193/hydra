@@ -7,8 +7,8 @@ import { GATEWAY_SETUP } from '../gateways/setup.js'
 import { sourceEnvFiles, sourceFallbackToken } from './env-files.js'
 import { captureSpawnVars, capturedSpawnVars } from '../shared/spawn-env.js'
 import { scrubTokenVarsInFile } from './token-vars-file.js'
-import { claudeConfigDir, platformStateDir } from '../shared/constants.js'
-import { STATE_DIR, STATE_WRITABLE } from './state-dir.js'
+import { claudeConfigDir } from '../shared/constants.js'
+import { INBOX_DIR, SOCK_PATH, SPAWN_LOGS_DIR, STATE_DIR, STATE_WRITABLE } from './state-dir.js'
 import { GATEWAY_PLATFORMS, gatewayProfile, isChatPlatform } from '../shared/gateways/index.js'
 import type { ChatPlatform } from '../config/types.js'
 
@@ -16,15 +16,11 @@ import type { ChatPlatform } from '../config/types.js'
 // Paths & env
 // ---------------------------------------------------------------------------
 
-export { STATE_DIR, STATE_WRITABLE }
-/** Where each launch's stderr and spawn logs go. */
-export const SPAWN_LOGS_DIR = join(STATE_DIR, 'spawn-logs')
+export { INBOX_DIR, SOCK_PATH, SPAWN_LOGS_DIR, STATE_DIR, STATE_WRITABLE }
 /** A session this young may still be in its engine's startup (Claude Code's, or agy's boot, login and folder-trust screens). */
 export const FRESH_START_MS = 120_000
 
 export const ENV_FILE = join(STATE_DIR, '.env')
-export const SOCK_PATH = join(STATE_DIR, 'daemon.sock')
-export const INBOX_DIR = join(STATE_DIR, 'inbox')
 
 const LOCAL_ENV_FILE = join(import.meta.dir, '..', '.env')
 for (const envFile of [LOCAL_ENV_FILE, ENV_FILE]) {
@@ -34,7 +30,7 @@ sourceFallbackToken(join(import.meta.dir, '..'), STATE_DIR)
 // The checkout's .env backfills; the state dir's .env wins over stale ambient/tmux values for every non-caller-wins var.
 sourceEnvFiles([LOCAL_ENV_FILE])
 sourceEnvFiles([ENV_FILE], { override: true })
-// Names hydra.toml declares as tokens (Slack apps, the Discord gateway, each server's token_env) join the scrubbed set before anything is captured, so no session can inherit them.
+// Names hydra.toml declares as tokens (Slack apps, the Discord gateway, [hosts.*], each server's token_env) join the scrubbed set before anything is captured, so no session can inherit them.
 scrubTokenVarsInFile(join(STATE_DIR, 'hydra.toml'))
 // What is scrubbed from the environment is kept for the daemon's own use (capturedSpawnVars): the gateway's tokens and every token hydra.toml names.
 captureSpawnVars()

@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto'
 import { existsSync, readFileSync, rmSync } from 'fs'
 import { SESSION_IDENTITY_VARS, scrubbedSpawnEnv } from '../shared/spawn-env.js'
 import type { HostTaskAnswer } from '../shared/host-protocol.js'
-import { CLAUDE_CONFIG } from './config.js'
+import { claudeConfigDir } from '../shared/constants.js'
 import { claudeSignIn, signInEnv } from './claude-signin.js'
 import { transcriptPathFor } from './usage.js'
 
@@ -25,7 +25,7 @@ export function askForkArgv(claudeSessionId: string, question: string, model?: s
 export function askForkEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env = scrubbedSpawnEnv(base)
   for (const v of [...SESSION_IDENTITY_VARS, 'HYDRA_ROLE', 'DAEMON_SOCK', 'TMUX', 'TMUX_PANE']) delete env[v]
-  return { ...env, CLAUDE_CONFIG_DIR: CLAUDE_CONFIG }
+  return { ...env, CLAUDE_CONFIG_DIR: claudeConfigDir() }
 }
 
 /** Injectable for tests: the real one runs `claude`, detached so a timeout can kill its whole process group (rg, hooks). */
@@ -52,7 +52,7 @@ export async function runFork(args: string[], cwd: string, timeoutMs: number): P
   // Otherwise spawn's ENOENT reads as "claude is not installed".
   if (!existsSync(cwd)) return { ok: false, reason: `the predecessor's directory ${cwd} no longer exists` }
   // Signed in as a session's launch is: the login while it holds, else the fallback (infra/claude-signin.ts). In its environment, not its arguments.
-  const env = signInEnv(await claudeSignIn(CLAUDE_CONFIG), askForkEnv())
+  const env = signInEnv(await claudeSignIn(claudeConfigDir()), askForkEnv())
   return new Promise(resolve => {
     const child = claudeForkProcess.spawn(args, { cwd, env })
     let out = '', err = ''
