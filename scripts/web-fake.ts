@@ -138,6 +138,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   /** While set, a chat's read waits for it. */
   let gate: PromiseWithResolvers<void> | undefined
   const work = new Map<string, Activity[]>()
+  /** Active `wait_for` timers by thread: POST /_fake/wait?thread=&in=&why= (no `in` clears). */
+  const waits = new Map<string, { at: number; why: string }>()
   /** Every restart asked for. */
   const fixed: string[] = []
   /** What each message sent was written to: its session, and the questions over it. */
@@ -391,6 +393,13 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /_fake/reply') { say(thread, message({ who: 'session' }, url.searchParams.get('text') ?? 'A reply that arrives while you read.')); return Response.json({}) }
       if (route === 'POST /_fake/evil') { say(thread, message({ who: 'session' }, '<img src=x onerror="document.title=\'pwned\'"> <script>document.title="pwned"</script> [click me](javascript:document.title="pwned") ![remote](https://example.com/x.png)')); return Response.json({}) }
       if (route === 'POST /_fake/reread') { chats.get(thread)!.push(message({ who: 'session' }, 'Only the log had this.')); emit({ type: 'reread', thread }); return Response.json({}) }
+      if (route === 'POST /_fake/wait') {
+        const inMs = url.searchParams.get('in')
+        if (inMs === null) waits.delete(thread)
+        else waits.set(thread, { at: Date.now() + Number(inMs), why: url.searchParams.get('why') ?? '' })
+        emit({ type: 'reread', thread })
+        return Response.json({})
+      }
       // Said on the stream and in no log, then word that the chat has more, unless `alone`.
       if (route === 'POST /_fake/unkept') { emit({ type: 'message', thread, message: message({ who: 'session' }, 'No log has this.') }); if (!url.searchParams.has('alone')) emit({ type: 'reread', thread }); return Response.json({}) }
       if (route === 'POST /_fake/drop') {
@@ -524,7 +533,8 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (chat && !chat[2]) reads.push(url.pathname)
       if (chat && !chat[2]) await gate?.promise
       if (chat && !chat[2]) {
-        const full = { activity: work.get(chat[1]!) ?? [], ...(chat[1] === 'web-pixel' && !turnOver && { working: 'pixel' }), messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true as const }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] }
+        const wait = waits.get(chat[1]!)
+        const full = { activity: work.get(chat[1]!) ?? [], ...(chat[1] === 'web-pixel' && !turnOver && { working: 'pixel' }), ...(wait && { wait }), messages: chats.get(chat[1]!) ?? [], ...(chat[1] === 'web-cedar' && { ended: true as const }), notices: chat[1] === 'web-otter' ? [{ id: 'n1', at: '2026-01-01T00:00:00.500Z', text: '**otter** was handed off to a fresh session' }] : [] }
         const before = url.searchParams.get('before')
         if (before !== null) {
           const page = pageChatBefore(full, before, url.searchParams.get('limit'))

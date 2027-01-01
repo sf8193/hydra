@@ -9,7 +9,7 @@ import type { AskedWith } from './board.js'
 export type Notice = { notice: true } & ChatResponse['notices'][number]
 export type Entry = ChatMessage | Notice
 /** `pending` holds the events that arrived while a read was out, so the read cannot undo them; null when none is out. */
-export type Chat = { entries: Entry[]; /** As of the last read: no event carries it. */ activity: Activity[]; pending: PageEvent[] | null; loaded: boolean; /** Older timeline items on the server before what is loaded. */ more?: number; /** No session runs here: writing brings it back. */ ended?: true; /** As of the last read (ChatResponse.working). */ working?: string; stopped?: ChatResponse['stopped']; otherModel?: ChatResponse['otherModel'] }
+export type Chat = { entries: Entry[]; /** As of the last read: no event carries it. */ activity: Activity[]; pending: PageEvent[] | null; loaded: boolean; /** Older timeline items on the server before what is loaded. */ more?: number; /** No session runs here: writing brings it back. */ ended?: true; /** As of the last read (ChatResponse.working). */ working?: string; stopped?: ChatResponse['stopped']; otherModel?: ChatResponse['otherModel']; wait?: ChatResponse['wait'] }
 export type Chats = Record<string, Chat>
 /** A message this page sent. `key` goes with every try, so the server sends it once; `id` is known once it has. `failed`: hydra refused it. `unsure`: no answer came, so it may have arrived. `waiting`: hydra could not be reached, so it goes when it can be. `offWindow`: confirmed sent but absent from a windowed tail read, kept only while it stands for open asks. */
 export type Outgoing = { key: string; thread: string; text: string; /** When it last went out, or was tapped, ms. */ at?: number; /** Uploads, by id. */ files?: { id: string; name: string }[]; state: 'held' | 'sending' | 'sent' | 'failed' | 'unsure' | 'waiting'; /** Something tapped, not typed: it goes to /act and is never drawn as a message. */ act?: Act; /** While held: when it goes, ms. */ goAt?: number; id?: string; error?: string; /** The session in the chat, and the questions open under it, when it was written. */ session?: WrittenTo; asks?: string[]; /** The key of the message before it under the same questions. */ after?: string; /** From the menu: never sent again by itself, since by then the chat may hold another session. */ command?: true; offWindow?: true }
@@ -39,7 +39,7 @@ function change(entries: Entry[], event: PageEvent): Entry[] {
   }
 }
 
-export const startLoad = (chat: Chat | undefined): Chat => ({ entries: chat?.entries ?? [], activity: chat?.activity ?? [], pending: [], loaded: chat?.loaded ?? false, more: chat?.more, ended: chat?.ended, working: chat?.working, stopped: chat?.stopped, otherModel: chat?.otherModel })
+export const startLoad = (chat: Chat | undefined): Chat => ({ entries: chat?.entries ?? [], activity: chat?.activity ?? [], pending: [], loaded: chat?.loaded ?? false, more: chat?.more, ended: chat?.ended, working: chat?.working, stopped: chat?.stopped, otherModel: chat?.otherModel, wait: chat?.wait })
 
 export const apply = (chat: Chat, event: PageEvent): Chat => ({ ...chat, entries: change(chat.entries, event), pending: chat.pending && [...chat.pending, event] })
 
@@ -52,14 +52,14 @@ export function wholeChat(held: ChatResponse | undefined, got: ChatResponse | Ch
 }
 
 /** The read replaces the live tail (from `keepOlder.beforeAt` forward when older `?before=` pages are already loaded), keeping live notices. */
-export function finishLoad(chat: Chat, { messages, notices, activity, more, ended, struck, working, stopped, otherModel }: ChatResponse, keepOlder?: { beforeAt: number; more?: number }): Chat {
+export function finishLoad(chat: Chat, { messages, notices, activity, more, ended, struck, working, stopped, otherModel, wait }: ChatResponse, keepOlder?: { beforeAt: number; more?: number }): Chat {
   const gone = new Set(struck)
   const olderMsgs = keepOlder ? chat.entries.filter(e => !('notice' in e) && Date.parse(e.at) < keepOlder.beforeAt) : []
   const kept = [...chat.entries.filter(e => 'notice' in e), ...notices.map(n => ({ ...n, notice: true as const }))].reduce(place, [...olderMsgs, ...messages] as Entry[])
   const haveAct = new Set(activity.map(a => a.id))
   const mergedAct = keepOlder ? [...chat.activity.filter(a => Date.parse(a.from) < keepOlder.beforeAt && !haveAct.has(a.id)), ...activity] : activity
   const left = keepOlder ? keepOlder.more : more
-  return { entries: (chat.pending ?? []).reduce(change, kept).filter(e => !gone.has(e.id)), activity: mergedAct, pending: null, loaded: true, ...(left ? { more: left } : {}), ended, working, stopped, otherModel }
+  return { entries: (chat.pending ?? []).reduce(change, kept).filter(e => !gone.has(e.id)), activity: mergedAct, pending: null, loaded: true, ...(left ? { more: left } : {}), ended, working, stopped, otherModel, wait }
 }
 
 /** Prepends an older `?before=` page onto the chat in oldest-first order without disturbing live events or newer state. */

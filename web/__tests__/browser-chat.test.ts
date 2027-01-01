@@ -524,4 +524,51 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
     }
   }, 20_000)
+
+  // Guards: wait countdown missing when idle, showing while working, lighting the working ring, staying stale after clear, missing past-due text, or overflowing on 390px mobile.
+  test('shows the quiet wait countdown when idle, hides while working or cleared, flips when due, and clamps cleanly on mobile', async () => {
+    const note = `document.querySelector('.doing .wait-note')`
+    try {
+      await h.fresh('#/s/web-maple')
+      await until(`!!document.querySelector('.send textarea')`)
+      await js(`window.__sr = document.querySelector('.doing .vh[role="status"]')`)
+      await make('wait?thread=web-maple&in=300000&why=check+CI+status')
+      await until(`${note}?.textContent.startsWith('Checks again in 5m (') && ${note}.textContent.endsWith('— check CI status')`)
+      expect(await js(`!!document.querySelector('.doing .waits')`)).toBe(false)
+      expect(await js(`window.__sr === document.querySelector('.doing .vh[role="status"]') && window.__sr.textContent.startsWith('Checks again at ')`)).toBe(true)
+
+      await make('wait?thread=web-maple&in=45000&why=check+CI+status')
+      await until(`/^Checks again in \\d+s \\(/.test(${note}?.textContent ?? '')`)
+      expect(await js(`getComputedStyle(${note}).fontVariantNumeric`)).toBe('tabular-nums')
+      const secs = await js(`Number(${note}.textContent.match(/in (\\d+)s/)[1])`)
+      await until(`Number(${note}?.textContent.match(/in (\\d+)s/)?.[1]) < ${secs}`)
+
+      await make('wait?thread=web-maple&in=-5000&why=check+CI+status')
+      await until(`${note}?.textContent === 'Checking… — check CI status'`)
+      expect(await js(`window.__sr === document.querySelector('.doing .vh[role="status"]') && window.__sr.textContent === 'Checking, check CI status'`)).toBe(true)
+
+      // Long reason clamps to 2 lines without horizontal overflow on mobile.
+      const longWhy = 'waiting for a very long CI check and review cycle to settle across every platform and engine '.repeat(4).trim()
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+      await make(`wait?thread=web-maple&in=300000&why=${encodeURIComponent(longWhy)}`)
+      await until(`${note}?.textContent.includes('waiting for a very long CI check')`)
+      await frames(2)
+      expect(await js(`(() => { const el = ${note}, d = document.querySelector('.dock'), h = el.getBoundingClientRect().height; return [el.scrollWidth <= el.clientWidth + 1, d.scrollWidth <= d.clientWidth + 1, h > 0 && h <= 48] })()`)).toEqual([true, true, true])
+
+      await make('wait?thread=web-maple')
+      await until(`!${note}`)
+      expect(await js(`window.__sr === document.querySelector('.doing .vh[role="status"]') && window.__sr.textContent === ''`)).toBe(true)
+
+      // Hidden while a session is actively working.
+      await make('wait?thread=web-pixel&in=300000&why=should+stay+hidden')
+      await js(`location.hash = '#/s/web-pixel'`)
+      await until(`!!document.querySelector('.doing .waits')`)
+      await frames(2)
+      expect(await js(`!!${note}`)).toBe(false)
+    } finally {
+      await make('wait?thread=web-maple')
+      await make('wait?thread=web-pixel')
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    }
+  }, 20_000)
 })

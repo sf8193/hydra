@@ -1,9 +1,12 @@
 // One chat: the messages, oldest first, and the box to write in.
 
 import { Fragment, type ComponentChildren } from 'preact'
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { citedIn } from '../shared/cited.js'
 import { nowDate, nowMs } from '../shared/clock.js'
+import { formatDuration } from '../shared/duration.js'
+import { waitClock } from '../shared/wait-text.js'
+import type { ChatResponse } from '../shared/web-api.js'
 import { Cited } from './cited.js'
 import { cancellable, Go, wordsFor } from './act.js'
 import { Quick, useSuggest } from './suggest.js'
@@ -32,6 +35,34 @@ const NEAR_TOP_PX = 120
 const SCROLL_SETTLE_MS = 150
 /** How lately a message must have been sent to fade in: one read after a time away, or after the connection dropped, is older. */
 const FRESH_MS = 10_000
+/** Calm refresh step while more than a minute remains; final minute ticks live each second. */
+const WAIT_TICK_MS = 15_000, MINUTE_MS = 60_000, SECOND_MS = 1000
+
+/** Milliseconds until the next render: 15s until the 60s mark, whole-second aligned for <= 60s, undefined once due. */
+export const nextWaitDelay = (left: number): number | undefined =>
+  left <= 0 ? undefined : left <= MINUTE_MS ? (left % SECOND_MS || SECOND_MS) : Math.min(WAIT_TICK_MS, left - MINUTE_MS)
+
+/** One quiet countdown line for a thread's active `wait_for` reminder. Pure. */
+export function waitCountdown(wait: NonNullable<ChatResponse['wait']>, now = nowMs()): string {
+  const left = wait.at - now
+  const tail = wait.why ? ` — ${wait.why}` : ''
+  if (left <= 0) return `Checking…${tail}`
+  // Switch to seconds at 59s so ceil(left/1000) never flashes "60s" after "1m".
+  const rem = left <= MINUTE_MS - SECOND_MS ? `${Math.ceil(left / SECOND_MS)}s` : formatDuration(Math.ceil(left / MINUTE_MS) * MINUTE_MS)
+  return `Checks again in ${rem} (${waitClock(wait.at, now)})${tail}`
+}
+
+/** Owns the countdown timer so ticks re-render only this line and notify the parent once when due. */
+function WaitNote({ wait, onDue }: { wait: NonNullable<ChatResponse['wait']>; onDue: (at: number) => void }) {
+  const [tick, setTick] = useState(0)
+  const now = nowMs(), due = wait.at <= now
+  useEffect(() => {
+    if (due) { onDue(wait.at); return }
+    const id = setTimeout(() => setTick(n => n + 1), nextWaitDelay(wait.at - nowMs()) ?? 0)
+    return () => clearTimeout(id)
+  }, [wait.at, due, tick])
+  return <div class="m mute sm wait-note">{waitCountdown(wait, now)}</div>
+}
 
 /** The first line's plain words, for a folded message. */
 const gist = (text: string) => text.trim().split('\n')[0]!.replace(/[*_`#>]/g, '')
@@ -177,7 +208,16 @@ export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, nam
   // A page that may be behind says nothing of what runs now.
   // Whoever can be interrupted is at work, by the same read: the row never offers Interrupt alone.
   const working = live && (!!chat?.working || isAtWork({ running, waits }))
+  const wait = live && !working ? chat?.wait : undefined
+  const [dueAt, setDueAt] = useState<number>()
   const onIt = `${name} is on it`
+  const waitDue = !!wait && dueAt === wait.at
+  const status = useMemo(() => {
+    if (working) return onIt
+    if (!wait) return ''
+    const now = nowMs()
+    return `${wait.at <= now || waitDue ? 'Checking' : `Checks again at ${waitClock(wait.at, now)}`}${wait.why ? `, ${wait.why}` : ''}`
+  }, [working, onIt, wait?.at, wait?.why, waitDue])
   const doing = running?.now ? `${name}: ${running.now}` : onIt
   // What arrives just now, after the chat is drawn, fades in: not what it was opened with, nor what was sent while the reader was away.
   // Decided once for each, so a send tried again does not fade again.
@@ -413,8 +453,9 @@ export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, nam
     {/* What the session is doing now, and the way to stop it, over the box. */}
     <div class="doing">
       {working && <div class="m mute waits"><i class="live" data-s="working" /><span class="step">{doing}</span></div>}
-      {/* A screen reader hears that work began, not each step and second of it. */}
-      <span class="vh" role="status">{working ? onIt : ''}</span>
+      {wait && <WaitNote wait={wait} onDue={setDueAt} />}
+      {/* A screen reader hears when work begins or a wait changes/comes due — not each tick or midnight flip. */}
+      <span class="vh" role="status">{status}</span>
       {interrupt}
     </div>
     {question}
