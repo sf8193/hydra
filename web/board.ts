@@ -1,7 +1,7 @@
 // What the board says once its lists are put together: whose a chat is, what it needs, who runs in it. The page and the server both ask
 // here, so neither joins the lists itself. Pure.
 
-import type { Act, BoardResponse, WrittenTo } from '../shared/web-api.js'
+import type { Act, BoardResponse, ShownItem, WrittenTo } from '../shared/web-api.js'
 import { itemAskKey, lineAskKey, type BoardNeed } from '../shared/home-board.js'
 import { doneClears } from '../shared/quiet.js'
 import { everyRow, hoist, rows, waiting, type Row, type Waiting } from './tree.js'
@@ -18,9 +18,9 @@ export function writtenTo(board: BoardResponse, thread: string): WrittenTo | und
 
 export type AskedWith = { id: string } | { near: number } | undefined
 export type Board = ReturnType<typeof boardOf>
-/** Whether Done cleared this line, and its session has not asked again since. */
+/** Whether Done cleared this plain line, and its session has not asked again since. A cleared item is off the board hydra sends. */
 const isCleared = (res: BoardResponse, n: BoardNeed): boolean => {
-  const mine = n.session && doneClears(n) ? res.quiet?.done?.[res.threads[n.session.sessionId]!]?.[n.session.sessionId] : undefined
+  const mine = n.session && !n.key && doneClears(n) ? res.quiet?.done?.[res.threads[n.session.sessionId]!]?.[n.session.sessionId] : undefined
   return !!mine && Object.hasOwn(mine, n.text) && n.since <= mine[n.text]!
 }
 
@@ -31,6 +31,12 @@ function withoutCleared(res: BoardResponse): BoardResponse {
   const hidden = new Set(needs.filter(n => isCleared(res, n)))
   const kept = needs.filter(n => !hidden.has(n) || !needs.some(m => !hidden.has(m) && m.session?.sessionId === n.session?.sessionId))
   return kept.length === needs.length ? res : { ...res, board: { ...res.board, onYou: { ...res.board.onYou!, needs: kept } } }
+}
+
+/** The overview items among what waits, for a Done to name: no `items` where there are none. */
+export const itemsShown = (ws: readonly Waiting[]): { items?: ShownItem[] } => {
+  const items = ws.flatMap(w => w.lines.flatMap(n => n.key ? [{ session: w.id, key: n.key, ask: n.text }] : []))
+  return items.length ? { items } : {}
 }
 
 export function boardOf(whole: BoardResponse) {
@@ -108,12 +114,14 @@ export function boardOf(whole: BoardResponse) {
       return mine.length > 0 && mine.every(w => w.asks.every(a => held(w).includes(a)))
     },
     puttableIn: (thread: string, only?: readonly string[]): string[] => needsIn(thread).flatMap(puttable).filter(a => !only || only.includes(a)),
-    /** What Done does for one reminder, given the board's line for it (none for a bare "Needs you"): 'chat' for the chat's own, 'last' for its session's last reminder (closing the turn), 'ask' for just it, none where it would clear nothing or leave its session counted. */
-    doneOf: (thread: string, w: Waiting, ask: string, line: BoardNeed | undefined): 'chat' | 'last' | 'ask' | undefined => {
+    /** What Done does for one reminder, given the board's line for it (none for a bare "Needs you"): 'chat' for the chat's own, 'last' for its session's last reminder (closing the turn), its key for just that overview item, 'ask' for just those words, none where it would clear nothing or leave its session counted. */
+    doneOf: (thread: string, w: Waiting, ask: string, line: BoardNeed | undefined): 'chat' | 'last' | 'ask' | { key: string } | undefined => {
       if (carried(w) || (line && !doneClears(line))) return undefined
-      if (needsIn(thread).length === 1 && needsIn(thread).flatMap(n => n.asks).every(a => a === ask) && canDoneIn(thread)) return 'chat'
+      // Two items may say the same words, and each is its own; plain lines that do are one.
+      const same = (l: BoardNeed) => l.text === ask && l.key === line?.key
+      if (needsIn(thread).length === 1 && w.asks.every(a => a === ask) && w.lines.every(same) && canDoneIn(thread)) return 'chat'
       const last = plainIn(thread) && w.lines.every(doneClears) ? 'last' : undefined
-      return w.lines.every(l => l.text === ask || isCleared(whole, l)) ? last : 'ask'
+      return w.lines.every(l => same(l) || isCleared(whole, l)) ? last : line?.key ? { key: line.key } : 'ask'
     },
     putOff: (thread: string, question: string): boolean => needsIn(thread).some(w => held(w).includes(question)),
     mutedIn: (thread: string): number | null | undefined => muted[thread],

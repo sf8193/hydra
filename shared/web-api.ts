@@ -184,8 +184,10 @@ export type Act = { kind: 'answer'; id: string; choice: string } | { kind: 'merg
 
 /** What the operator put off or muted, by chat. `later`: a question's words, and until when (ms). `muted`: until when, null until turned on. */
 export type Quiet = { later: Record<string, Record<string, number>>; muted: Record<string, number | null>; /** Reminders cleared one by one: when (ms), by chat, session and question. */ done?: Record<string, Record<string, Record<string, number>>> }
-/** POST /api/quiet. A `later` time not ahead brings the questions back; `done` clears what waits there, or only `asks`, sending nothing. */
-export type QuietRequest = { thread: string } & ({ kind: 'later'; asks: string[]; until: number } | { kind: 'mute'; until: number | null } | { kind: 'unmute' } | { kind: 'done' } | { kind: 'clear'; /** The session these reminders are of. */ session: string; /** These reminders. */ asks: [string, ...string[]]; /** They are the session's last: its turn closes, and nothing is recorded. */ last?: true })
+/** An overview item as the page showed it: its session, its key and its words. */
+export type ShownItem = { session: string; key: string; ask: string }
+/** POST /api/quiet. A `later` time not ahead brings the questions back; `done` clears what waits there, or only `asks`, sending nothing. `items`: the overview items the page showed, the only ones cleared with the rest; an older page sends none. */
+export type QuietRequest = { thread: string } & ({ kind: 'later'; asks: string[]; until: number } | { kind: 'mute'; until: number | null } | { kind: 'unmute' } | { kind: 'done'; items?: ShownItem[] } | { kind: 'clear'; /** The session these reminders are of. */ session: string; /** These reminders. */ asks: [string, ...string[]]; /** They are the session's last: its turn closes, and nothing is recorded. */ last?: true; items?: ShownItem[] } | { /** Clears one item of the session's overview. */ kind: 'clear-item' } & ShownItem)
 
 /**
  * GET /api/events, one per `data:` line. A message's id is the same here and in the chat, so the page keeps one of each. Nothing is kept: after a lost connection, read the board and the open chat again.

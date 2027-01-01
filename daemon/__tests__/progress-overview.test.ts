@@ -1,7 +1,9 @@
 // A reply's `progress.overview` (a lead and items, each held by you, me or someone else): parsed, bounded, kept, cleared, derived.
 import { expect, test } from 'bun:test'
 import { parseProgress, recordProgress } from '../../app/progress.js'
-import { moreText, boardOverview, cutGroups, fitOverview, itemsFollowing, linesAreNeeds, heldOf, linkLabel, needMark, OLD_NEED_MS, onYouOf as onYouAt, overviewGroups, waitMark, type ProgressOverview } from '../../shared/home-board.js'
+import { mergeAsks } from '../../app/web-merge.js'
+import { doneClears } from '../../shared/quiet.js'
+import { moreText, boardOverview, cutGroups, fitOverview, itemsFollowing, itemsOf, linesAreNeeds, heldOf, linkLabel, needMark, OLD_NEED_MS, onYouOf as onYouAt, overviewGroups, waitMark, type ProgressOverview } from '../../shared/home-board.js'
 import { homeStatus, needsOperator, openLines, openNeed } from '../../infra/home-status.js'
 import type { SessionInfo, SessionProgress } from '../../sessions/registry.js'
 
@@ -31,6 +33,63 @@ test('absent keeps the last overview, null clears it', () => {
   expect(set(parseProgress({ ...base, overview: null }, 5, prog(STORED))).progress.overview).toBeUndefined()
   expect(set(parseProgress(base, 5)).progress.overview).toBeUndefined()
   expect('overview' in set(parseProgress(base, 5)).progress).toBe(false)
+})
+
+// Guards: a cleared item back each time its session sends its list again, or one asked anew (other words, a newer time, another holder first) staying hidden.
+test('an item the operator cleared stays cleared until it is asked anew', () => {
+  const at = T0 + 1000, was = prog({ at: 5, items: [{ key: 'A', move: 'do A', holder: 'you', seen: 5, since: T0, dismissed: at }] })
+  const open = (over: Record<string, unknown>, prior = was) => openNeed({ progress: set(parseProgress({ ...base, overview: { items: [item('A', 'you', over)] } } as any, at + 5000, prior)).progress })
+  const iso = (ms: number) => new Date(ms).toISOString()
+  expect([open({}), open({ since: iso(T0) }), open({ move: 'Do  a' })]).toEqual([false, false, false])
+  expect([open({ since: iso(at + 1) }), open({ move: 'do A again' })]).toEqual([true, true])
+  const mine = set(parseProgress({ ...base, overview: { items: [item('A', 'me')] } } as any, at + 1, was)).progress
+  expect(open({}, mine)).toBe(true)
+  // Cleared, an item named as its session no longer stands in for the session's own line.
+  expect(itemsOf({ name: 'a', url: '', openLines: false, progress: { ...was, inFlight: 'on it' } }).self?.move).toBe('on it')
+})
+
+// Guards: a cleared review hiding the merge that follows it under the same words, or the same words about another PR or page.
+test('an item the operator cleared comes back with another act or link', () => {
+  const pr = (n: number) => `https://github.com/o/r/pull/${n}`, review = { verb: 'review', via: 'pr' }
+  const send = (over: Record<string, unknown>, prior?: SessionProgress) => set(parseProgress({ ...base, overview: { items: [{ key: 'PR-1', move: 'the login fix', holder: 'you', act: review, url: 'https://example.com/case', move_url: pr(1), ...over }] } } as any, T0, prior)).progress
+  const cleared = (over: Record<string, unknown>) => { const p = send(over); p.overview!.items[0]!.dismissed = T0; return p }
+  const was = cleared({}), login = cleared({ act: { verb: 'login', via: 'page' } })
+  const open = (over: Record<string, unknown>, prior = was) => openNeed({ progress: send(over, prior) })
+  expect(open({})).toBe(false)
+  expect([{ act: { verb: 'merge', via: 'pr' } }, { act: null }, { move_url: pr(2) }, { url: 'https://example.com/other' }].map(o => open(o))).toEqual([true, true, true, true])
+  expect(open({ act: { verb: 'check', via: 'page' } }, login)).toBe(true)
+  expect(asked(send({ act: { verb: 'merge', via: 'pr' } }, was)).merges).toEqual([pr(1)])
+})
+
+// What a progress puts before the operator: the merge cards, and whether Done is offered on each line.
+const asked = (progress: SessionProgress) => {
+  const { onYou } = onYouOf([{ sessionId: 's1', name: 's1', url: '', openLines: false, progress }], () => true)
+  return { merges: mergeAsks({ onYou } as never, { s1: 'web-1' }, () => undefined).map(m => m.url), done: onYou.needs.map(doneClears) }
+}
+
+// Guards: a merge whose `url` is the PR too, which drops its `move_url`, losing its card and taking a Done.
+test('a merge item whose url is its PR has a merge card and no Done', () => {
+  const url = 'https://github.com/o/r/pull/1'
+  const { progress } = set(parseProgress({ ...base, overview: { items: [item('PR-1', 'you', { act: { verb: 'merge', via: 'pr' }, url, move_url: url })] } } as any, T0))
+  expect(asked(progress)).toEqual({ merges: [url], done: [false] })
+})
+
+// Guards: an item waiting since a later time than the one cleared staying hidden because that time is before the press.
+test('a cleared item comes back with a later since than it had, even one before the press', () => {
+  const at = (hhmm: string) => `2026-12-17T${hhmm}:00Z`
+  const was = prog({ at: 5, items: [{ key: 'A', move: 'do A', holder: 'you', seen: 5, since: Date.parse(at('09:00')), dismissed: Date.parse(at('10:02')) }] })
+  const send = (since?: string, prior = was) => set(parseProgress({ ...base, overview: { items: [item('A', 'you', since ? { since: at(since) } : {})] } } as any, T0, prior)).progress
+  const open = (since: string, prior = was) => openNeed({ progress: send(since, prior) })
+  expect([open('09:00'), open('10:00')]).toEqual([false, true])
+  // Sent once without a since, or with an earlier one, in between.
+  expect([open('09:00', send()), open('10:00', send()), open('09:00', send('08:00'))]).toEqual([false, true, false])
+})
+
+// Guards: a card filed under another session's item of the same key, which leaves the item it decides open to Done.
+test('a decision card folds into its own session\'s item when another has the same key', () => {
+  const row = (id: string, more: object = {}) => ({ sessionId: id, name: id, url: '', openLines: false, progress: prog(ovOf([{ key: 'A', move: `do ${id}`, holder: 'you', seen: 1 }])), ...more })
+  const { onYou } = onYouOf([row('s1'), row('s2', { decisions: [{ id: 'c1', question: 'Which?', since: 1, case: 'a' }] })], () => true)
+  expect(onYou.needs.map(n => [n.session!.sessionId, n.cards])).toEqual([['s1', undefined], ['s2', ['c1']]])
 })
 
 // Guards: a bad overview failing the reply or the rest of the progress, or dropping silently.

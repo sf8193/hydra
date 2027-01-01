@@ -4,7 +4,7 @@
 
 import { stillOut } from '../shared/stop-error.js'
 import { drawsChats, gateway, PLATFORM } from '../infra/config.js'
-import { boardOverview, type BuilderTurn, carriedText, itemMark, itemsFollowing, itemsOf, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, needMark, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, type BoardDecision, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type OwnItem, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
+import { boardOverview, type BoardNeed, type BuilderTurn, carriedText, itemMark, itemsFollowing, itemsOf, openItems, turnsUnder, type TurnLender, LONG_IDLE_MS, heldOf, selfListedKey, needsOf, needMark, onYouOf, inTrouble, QUIET_STATUSES, rollUp, waitMark, type BoardDecision, type BoardKid, type BoardSession, type HomeBoard, type HomeStatus, type OwnItem, type TurnFact, type OnYouFits, type OverviewContext, type OverviewDraw } from '../shared/home-board.js'
 import { waitStatusText } from '../shared/wait-text.js'
 import { filterBoardWho, holdersOf } from '../shared/home-who.js'
 import { authorityId, ownerHoldsOf, registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
@@ -372,7 +372,7 @@ function foldRows(rows: SessionRow[], own?: string, tree?: { root: string; insid
     const up = into.get(id)
     if (!up) return undefined
     const root = home(up) ?? up
-    const kid = byId.get(id)!, named = byId.get(root)!.progress!.overview?.items.some(i => i.builder?.toLowerCase() === kid.name.toLowerCase())
+    const kid = byId.get(id)!, named = openItems(byId.get(root)!.progress!.overview).some(i => i.builder?.toLowerCase() === kid.name.toLowerCase())
     return !keepLongIdle && isLongIdle(kid) && !named ? undefined : root
   }
   for (const id of into.keys()) {
@@ -565,18 +565,14 @@ function homeBoards(probe: Probe = sessionStatus): (channelId: string, all: bool
 export const homeBoardFor = homeBoards()
 
 /**
- * Distinct holders currently holding items in this scope, purely from in-memory state (zero tmux or liveness calls):
- * for Discord `/action_items who` autocomplete. Uses sessions the daemon holds in memory (connected, or not closed
- * in thread history); a slightly stale suggestion is preferred over blocking the daemon on tmux probes per keystroke.
+ * The board's rows purely from in-memory state (zero tmux or liveness calls): the sessions the daemon holds in memory (connected, or not
+ * closed in thread history), each at the status hydra knows without reading its screen.
  */
-export async function homeHoldersFor(channelId: string, all: boolean): Promise<string[]> {
-  const now = nowMs()
-  const scope = all ? null : homeScope(channelId)
-  const own = scope ? registry.getByThread(channelId) : undefined
+function rowsHeld(now: number, include: (sessionId: string) => boolean = () => true): SessionRow[] {
   const cards = readCards(now)
   const ended = new Set([...threadRegistry.values()].flatMap(t => t.sessionHistory.filter(h => h.endedAt != null).map(h => h.sessionId)))
-  const live = [...registry.values()].filter(s => (transport.has(s.sessionId) || !ended.has(s.sessionId)) && (!scope || scope.has(s.sessionId)))
-  const rows: SessionRow[] = live.map(s => {
+  const live = [...registry.values()].filter(s => (transport.has(s.sessionId) || !ended.has(s.sessionId)) && include(s.sessionId))
+  return live.map((s): SessionRow => {
     const { own: ownCards, waits } = cardsAndWaits(cards, s)
     const status: HomeStatus = confirmedStatus(s) ?? (waits ? 'needs_you' : 'working')
     const turn = effectiveTurnOf(s, status, now)
@@ -607,6 +603,19 @@ export async function homeHoldersFor(channelId: string, all: boolean): Promise<s
       ...(host && host !== s.sessionId ? { hostId: host } : {}),
     }
   })
+}
+
+/** What waits on the operator, as the board lists it, from `rowsHeld` alone. */
+export const needsHeld = (now = nowMs()): BoardNeed[] => onYouOf(withBuilderTurns(rowsHeld(now)), () => true, now, undefined, true).onYou?.needs ?? []
+
+/**
+ * Distinct holders currently holding items in this scope, for Discord `/action_items who` autocomplete: from `rowsHeld`, since a slightly stale suggestion is preferred over blocking the daemon on tmux probes per keystroke.
+ */
+export async function homeHoldersFor(channelId: string, all: boolean): Promise<string[]> {
+  const now = nowMs()
+  const scope = all ? null : homeScope(channelId)
+  const own = scope ? registry.getByThread(channelId) : undefined
+  const rows = rowsHeld(now, id => !scope || scope.has(id))
   const board = buildBoard(rows, 0, [], {
     at: now,
     fits: () => true,

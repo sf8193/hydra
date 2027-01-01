@@ -3,7 +3,7 @@ import type { BlockingKind, BlockingState } from '../engines/engine-adapter.js'
 import { HOME_STATUS_ACTION_PREFIX } from '../shared/constants.js'
 import type { Act } from '../shared/acts.js'
 import type { Phase } from '../shared/phases.js'
-import { holderNeed, linesAreNeeds, youKeys, type HomeStatus, type OverviewHolder, type ProgressOverview, type TurnFact } from '../shared/home-board.js'
+import { type BoardNeed, holderNeed, linesAreNeeds, youKeys, type HomeStatus, type OverviewHolder, type ProgressOverview, type TurnFact } from '../shared/home-board.js'
 import { openDecisions, type Asked, type Entry } from './decision-log.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import { nowMs } from '../shared/clock.js'
@@ -138,6 +138,11 @@ export function markOperatorDismissed(info: OperatorMarkTarget, now = nowMs()): 
   markAnswered(info, now, { dismissed: true })
 }
 
+/** The operator cleared these overview items (Done), by the board's lines for them: one asked in other words since stays. */
+export function markItemsDismissed(info: OperatorMarkTarget, lines: readonly Pick<BoardNeed, 'key' | 'text'>[], now = nowMs()): void {
+  for (const i of info.progress?.overview?.items ?? []) if (i.holder === 'you' && lines.some(l => l.key?.toLowerCase() === i.key.toLowerCase() && l.text === i.move)) i.dismissed = now
+}
+
 function markAnswered(info: OperatorMarkTarget, now: number, how: { message?: string; dismissed?: never } | { dismissed: true }): void {
   const p = info.progress
   const waited = waitsForAnswer(info)
@@ -256,7 +261,7 @@ export const openLines = (info: WaitFields): boolean => !!info.progress?.needsYo
 
 /**
  * A need the session named in its Progress: an overview item held by "you", which stays open for as long as the session still sends it
- * (the operator writing to the session does not move the item), an open `needs_you` line that counts (linesAreNeeds, openLines), or a
+ * (the operator writing to the session does not move the item) and the operator has not cleared it (Done), an open `needs_you` line that counts (linesAreNeeds, openLines), or a
  * declared turn of "you" (holderNeed) that the operator has not answered.
  */
 export const openNeed = (info: WaitFields): boolean =>

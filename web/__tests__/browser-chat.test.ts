@@ -454,6 +454,30 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     }
   }, 20_000)
 
+  // Guards: an overview item with no Done, one Done taking its neighbour, even one of the same words, or the last leaving the chat waiting.
+  test('Done clears one overview item, and the last one the chat', async () => {
+    const items = `[...document.querySelectorAll('.remind li')].map(li => li.querySelector('a').href)`
+    const item = (n: number, text = 'the fix') => make(`ask?id=pixel&text=${encodeURIComponent(text)}&act=review/pr&key=PR-${n}&move=https://example.com/pr/${n}`)
+    try {
+      await make('answered?id=pixel')
+      await item(1)
+      await item(2)
+      await h.fresh('#/s/web-pixel')
+      await until(`${items}.length === 2`)
+      await js(`(() => { window.posts = []; const real = fetch; window.fetch = (u, o) => { if (String(u).endsWith('/api/quiet')) posts.push(JSON.parse(o.body)); return real(u, o) } })()`)
+      await click('.remind li:first-child .btn', 'Done')
+      await until(`${items}.join() === 'https://example.com/pr/2'`)
+      await until(`posts.length === 1`)
+      await click('.remind .btn', 'Done')
+      await until(`!document.querySelector('.remind')`)
+      await until(`posts.length === 2`)
+      expect(await js(`posts`)).toEqual([{ kind: 'clear-item', thread: 'web-pixel', session: 'pixel', key: 'PR-1', ask: 'the fix' }, { kind: 'done', thread: 'web-pixel', items: [{ session: 'pixel', key: 'PR-2', ask: 'the fix' }] }])
+      // Asked anew, it is back.
+      await item(2, 'the fix, rebased')
+      await until(`${items}.length === 1`)
+    } finally { await make('answered?id=pixel') }
+  }, 20_000)
+
   // Guards: a plain reminder drawn as a decision card with its buttons missing, its act or link dropped, a script address made a link,
   // a card losing its frame to the reminder line, or the line too small for a finger or wider than a phone.
   test('draws each plain reminder as a line with its link, Later and Done, and keeps the card for a choice', async () => {

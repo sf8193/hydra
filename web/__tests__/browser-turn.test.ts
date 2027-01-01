@@ -293,15 +293,16 @@ describeBrowser('the question screen in a browser', (h) => {
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
     }
     await ask('lead', 'Move the case', '&since=-996&key=c1')
-    for (const name of ['lead', 'sparrow']) {
-      await skipTo(name)
-      expect(await js(done)).toBe(0)
-    }
+    await skipTo('lead')
+    expect(await js(done)).toBe(1)
+    await skipTo('sparrow')
+    expect(await js(done)).toBe(0)
     await make('answered?id=lead')
     // Gone first, or the skip lands on what it asked before.
     await until(`${who} !== 'lead'`)
     await ask('lead', 'Which day?', '&since=-996&card')
     await skipTo('lead')
+    await until(`${asks} === 'Which day?'`)
     expect(await js(done)).toBe(0)
     await make('answered?id=lead')
     // Its ask may be the item that names it as builder, listed under another's line.

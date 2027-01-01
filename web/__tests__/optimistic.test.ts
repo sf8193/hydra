@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
 import type { BoardNeed } from '../../shared/home-board.js'
 import { isQuietTime, LATER_MAX_MS } from '../../shared/quiet.js'
-import type { BoardResponse } from '../../shared/web-api.js'
-import { boardOf } from '../board.js'
+import type { BoardResponse, QuietRequest } from '../../shared/web-api.js'
+import { boardOf, itemsShown } from '../board.js'
 import { withOptimistic } from '../optimistic.js'
 import { clock } from '../quiet.js'
 import type { Waiting } from '../tree.js'
@@ -112,14 +112,50 @@ test('Done for a session clears only that session\'s reminders', () => {
   expect([done.quiet!.later, done.quiet!.done]).toEqual([{ 'web-1': { B: 10 }, 'web-2': { A: 10 } }, {}])
 })
 
-// Guards: a bare "Needs you" losing its Done, a keyed item cleared by words it shares with a plain reminder, or the wrong line judged when two share words.
-test('Done is offered for a bare "Needs you", and not for words a keyed item shares', () => {
+// Guards: a bare "Needs you" losing its Done, or an item and a plain reminder of the same words cleared as one.
+test('Done is offered for a bare "Needs you", and tells an item from a plain reminder of the same words', () => {
   const bare = board([])
   const b = boardOf(bare), w = b.needsIn('web-1')[0]!
   expect(b.doneOf('web-1', w, w.asks[0]!, undefined)).toBe('chat')
   const keyed = board([need('s1', 'Merge PR'), need('s1', 'Merge PR', { key: 'k' })])
   const k = boardOf(keyed), kw = k.needsIn('web-1')[0]!
-  expect([k.doneOf('web-1', kw, 'Merge PR', kw.lines[0]), k.doneOf('web-1', kw, 'Merge PR', kw.lines[1])]).toEqual([undefined, undefined])
+  expect([k.doneOf('web-1', kw, 'Merge PR', kw.lines[0]), k.doneOf('web-1', kw, 'Merge PR', kw.lines[1])]).toEqual(['ask', { key: 'k' }])
+  const plain = withOptimistic(keyed, [{ kind: 'clear', thread: 'web-1', session: 's1', asks: ['Merge PR'] }], 5)
+  expect(boardOf(plain).needsIn('web-1')[0]!.lines.map(l => l.key)).toEqual(['k'])
+  const item = withOptimistic(keyed, [{ kind: 'clear-item', thread: 'web-1', session: 's1', key: 'k', ask: 'Merge PR' }], 5)
+  expect(boardOf(item).needsIn('web-1')[0]!.lines.map(l => l.key)).toEqual([undefined])
+})
+
+// Guards: Done on one of two items taking both, the last one not closing the chat, or Done on what a card, a builder or a child's own item decides.
+test('Done is offered for an overview item, unless a card, a merge, a builder or a child holds it', () => {
+  const two = board([need('s1', 'Review PR', { key: 'a' }), need('s1', 'Review PR', { key: 'b' })])
+  const b = boardOf(two), w = b.needsIn('web-1')[0]!
+  expect([b.doneOf('web-1', w, 'Review PR', w.lines[0]), b.canDoneIn('web-1')]).toEqual([{ key: 'a' }, true])
+  const left = withOptimistic(two, [{ kind: 'clear-item', thread: 'web-1', session: 's1', key: 'a', ask: 'Review PR' }], 5)
+  const one = boardOf(left), lw = one.needsIn('web-1')[0]!
+  expect([lw.lines.map(l => l.key), doneOf(one, lw, 'Review PR')]).toEqual([['b'], 'chat'])
+  expect(boardOf(withOptimistic(left, [{ kind: 'done', thread: 'web-1', ...itemsShown([lw]) }], 6)).needsIn('web-1')).toEqual([])
+  // One its session added since the press stays, as hydra leaves it.
+  const added = { ...left, board: { ...left.board, onYou: { ...left.board.onYou!, needs: [...left.board.onYou!.needs, need('s1', 'approve the wire', { key: 'NEW' })] } } }
+  for (const op of [{ kind: 'done', thread: 'web-1' }, { kind: 'clear', thread: 'web-1', session: 's1', last: true, asks: ['Review PR'] }] as const)
+    expect(boardOf(withOptimistic(added, [{ ...op, ...itemsShown([lw]) } as QuietRequest], 6)).needsIn('web-1')[0]!.lines.map(l => l.key)).toEqual(['NEW'])
+  // The page thought another item was left.
+  expect(boardOf(withOptimistic(left, [{ kind: 'clear-item', thread: 'web-1', session: 's1', key: 'b', ask: 'Review PR' }], 6)).needsIn('web-1')).toEqual([])
+  for (const more of [{ cards: ['1'] }, { follows: true as const }, { state: true as const }, { act: { verb: 'merge', via: 'pr' } as const, moveUrl: 'https://github.com/o/r/pull/1' }, { folded: [need('s2', 'x', { key: 'a' })] }]) {
+    const held = boardOf(board([need('s1', 'Review PR', { key: 'a', ...more })])), hw = held.needsIn('web-1')[0]!
+    expect([doneOf(held, hw, 'Review PR'), held.canDoneIn('web-1')]).toEqual([undefined, false])
+  }
+})
+
+// Guards: the page closing a turn hydra leaves open when the item is already gone, or bringing back from Later an item of the same words.
+test('Done on an item changes nothing when it is gone, and keeps another of its words put off', () => {
+  const op: QuietRequest = { kind: 'clear-item', thread: 'web-1', session: 's1', key: 'a', ask: 'Review PR' }
+  const gone = board([need('s2', 'Review PR', { key: 'a' })])
+  expect(withOptimistic(gone, [op], 5).board).toEqual(gone.board)
+  const two = { ...board([need('s1', 'Review PR', { key: 'a' }), need('s1', 'Review PR', { key: 'b' })]), quiet: { later: { 'web-1': { 'Review PR': 10 } }, muted: {} } }
+  const one = withOptimistic(two, [op], 5)
+  expect(one.quiet!.later).toEqual(two.quiet.later)
+  expect(withOptimistic(one, [{ ...op, key: 'b' }], 5).quiet!.later).toEqual({})
 })
 
 // Guards: a Done that changes nothing, or none offered at all, when a session's own lines share words while the chat holds others.
@@ -229,7 +265,7 @@ test('Done clears only that chat\'s plain reminders', () => {
   const done = withOptimistic(board([need('s1', 'ship it?'), need('s2', 'other?')]), [{ kind: 'done', thread: 'web-1' }], 1)
   expect([rowOf(done, 'web-1').mark, rowOf(done, 'web-1').asks]).toEqual(['others', []])
   expect(rowOf(done, 'web-2').asks).toEqual(['other?'])
-  const kept = [need('s1', 'item', { key: 'k' }), need('s1', 'card', { decision: '1' }), need('s1', 'log in', { state: true }), need('s1', 'folded', { cards: ['1'] })]
+  const kept = [need('s1', 'item', { key: 'k', follows: true }), need('s1', 'card', { decision: '1' }), need('s1', 'log in', { state: true }), need('s1', 'folded', { cards: ['1'] })]
   const after = withOptimistic(board([need('s1', 'ship it?'), ...kept]), [{ kind: 'done', thread: 'web-1' }], 1)
   expect(rowOf(after, 'web-1').asks).toEqual(['item', 'card', 'log in', 'folded'])
   // A session whose own item is listed under another's line is still held.

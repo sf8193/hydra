@@ -2,7 +2,7 @@ import { readPhase } from '../shared/phases.js'
 import { registry, threadRegistry, type SessionInfo, type SessionProgress } from '../sessions/registry.js'
 import { PROGRESS_IGNORED, type ReplyProgress } from '../shared/tool-args.js'
 import { readAct } from '../shared/acts.js'
-import { ITEM_LABEL_MAX, ITEM_NAME_MAX, itemAskKey, lineAskKey, linkKey, type OverviewHolder, type ProgressOverview, type SentItem } from '../shared/home-board.js'
+import { ITEM_LABEL_MAX, ITEM_NAME_MAX, itemAskKey, lineAskKey, linkKey, mergePrUrl, openItems, plain, type OverviewHolder, type ProgressOverview, type SentItem } from '../shared/home-board.js'
 import { deadAsk, readNotes, turnNotes, type Backing } from '../shared/overview-reads.js'
 import { answeredAt, cardsOf, turnSeenOf } from '../infra/home-status.js'
 import { formatDuration } from '../infra/util.js'
@@ -79,6 +79,11 @@ function parseWaitUntil(v: unknown): { ok: true; ms?: number } | { ok: false } {
 const sameItem = (a: { key: string; holder?: OverviewHolder; notStarted?: true }, b: { key: string; holder?: OverviewHolder; notStarted?: true }): boolean =>
   a.key.toLowerCase() === b.key.toLowerCase() && Boolean(a.notStarted) === Boolean(b.notStarted) && JSON.stringify(a.holder) === JSON.stringify(b.holder)
 
+/** Whether an item the operator cleared is a new ask: other words, another act or link, or a later `since` than it had (than the press, when it had none). A merge always is. */
+const askedAnew = (was: SentItem, now: SentItem, dismissed: number): boolean =>
+  plain(was.move) !== plain(now.move) || was.act?.verb !== now.act?.verb || was.act?.via !== now.act?.via || was.moveUrl !== now.moveUrl || was.url !== now.url
+  || !!mergePrUrl(now) || (now.since !== undefined && now.since > (was.since ?? dismissed))
+
 /** The overview a reply carries: cut to the bounds and its bad links and times dropped (both said in `note`), or refused whole (`why`). */
 function parseOverview(raw: unknown, at: number, prior: ProgressOverview | undefined, resolveLink: ProgressFrom['resolveLink'], backing: (key: string, move: string) => Backing): { overview: ProgressOverview; note: string } | { why: string } {
   const o = record(raw)
@@ -134,6 +139,11 @@ function parseOverview(raw: unknown, at: number, prior: ProgressOverview | undef
     if (dead) return { why: `item ${itemKey}: ${dead}` }
     const before = prior?.items.find(p => sameItem(p, nextItem))
     if (before) nextItem.seen = before.seen
+    if (before?.dismissed && !askedAnew(before, nextItem, before.dismissed)) {
+      nextItem.dismissed = before.dismissed
+      // Left out or earlier in one send, the time it was cleared with is still what a later one is compared to.
+      if (before.since !== undefined) nextItem.since = before.since
+    }
     items.push(nextItem)
   }
   // Key and holder are an item's identity (the board keeps the first of two that share them), so a second one is an ask that never shows: the session is told, and the overview is kept as sent.
@@ -238,7 +248,7 @@ export function parseProgress(progress: ReplyProgress | null | undefined, at: nu
   const choices = from.decisions ? fresh.filter(a => a.ask && readsAsChoice(a.text)) : []
   if (choices.length) note = [note, `${choices.map(c => `"${firstChars(c.text, 40).trimEnd()}"`).slice(0, 2).join(', ')}${choices.length > 2 ? ` and ${choices.length - 2} more` : ''} read${choices.length === 1 ? 's' : ''} as a choice: put a choice to the operator with the decision tool (one call per question), not as a line`].filter(Boolean).join('; ')
   // The turn moved and the overview was not sent again: the board still draws the steps the session last sent, which may ask the operator for what is done.
-  if (prior?.overview && holder && progress.overview === undefined && !sameTurn(prior, { holder, next }) && !prior.overview.items.some(i => JSON.stringify(i.holder) === JSON.stringify(holder) && plain(i.move) === plain(next)))
+  if (prior?.overview && holder && progress.overview === undefined && !sameTurn(prior, { holder, next }) && !openItems(prior.overview).some(i => JSON.stringify(i.holder) === JSON.stringify(holder) && plain(i.move) === plain(next)))
     note = [note, 'your turn changed but your overview did not: re-send the overview so the board\'s steps match'].filter(Boolean).join('; ')
   // The same holder with the same next step (wording and case apart: for someone else's turn the holder alone), sent again, is the same turn: it keeps the time hydra first saw it (an item that follows this session counts its wait from it).
   const turnSeen = prior && sameTurn(prior, { holder, next }) ? turnSeenOf(prior) : at
@@ -252,9 +262,6 @@ export const storedParts = (p: SessionProgress): string => ['in_flight', 'next',
 
 /** The refusal, leading, then what was stored anyway (including applied hold changes, if any): one wording for a script's stderr, set_progress's error and a reply's first line. */
 export const refusalLead = (r: Extract<ProgressResult, { kind: 'set' }>): string => `${r.refused}\nstored anyway: ${storedParts(r.progress)}${r.holdsNote ? ` (${r.holdsNote})` : ''}`
-
-/** A move as compared: case and spacing apart. */
-const plain = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ').trim()
 
 /** Whether two declared turns are one: the same holder and, unless it is someone else's (a wait the operator tracks by who), the same next step, case apart (needsSeen). */
 const sameTurn = (a: { holder?: OverviewHolder; next: string }, b: { holder?: OverviewHolder; next: string }): boolean =>
