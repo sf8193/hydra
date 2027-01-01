@@ -1,13 +1,6 @@
 import type { App } from '@slack/bolt'
 import { gatewayProfile } from '../shared/gateways/index.js'
 
-/** Thread id for a Slack message delete (composite for threads/anchors, bare id for DMs, undefined for plain channels). */
-function slackDeleteThreadId(channel: string | undefined, threadTs?: string): string | undefined {
-  if (!channel) return undefined
-  if (threadTs) return `${channel}:${threadTs}`
-  return gatewayProfile('slack').isDmId(channel) ? channel : undefined
-}
-
 type SlackDeleteEvent = {
   channel?: string
   subtype?: string
@@ -60,6 +53,6 @@ export async function deleteSlackMessage(
     onThreadDelete?.(`${parsed.channel}:${messageId}`)
     return
   }
-  const tid = slackDeleteThreadId(parsed.channel, parsed.threadTs)
+  const tid = parsed.threadTs ? `${parsed.channel}:${parsed.threadTs}` : gatewayProfile('slack').isDmId(parsed.channel) ? parsed.channel : undefined
   if (tid) onDelete?.(messageId, tid)
 }
