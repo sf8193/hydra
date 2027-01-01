@@ -548,8 +548,19 @@ export type Vitals = {
 /** `[main]`. `model` as written (an alias, or a full ID); whatever starts main resolves it as a specialist's `model` is. */
 export type MainOptions = { model: string }
 
-/** `[hosts.<name>]`: another machine that runs sessions, reached over SSH. `maxSessions`: how many sessions placement puts there; absent, no cap. `command`: the far side's `hydra` (a path, since ssh's PATH is short); absent, `hydra`. */
-export type HostConfig = { name: HostName; ssh: string; maxSessions?: number; command?: string }
+/** `[host_server]`: the daemon's localhost WSS hub that remote hosts connect to. `hostname` defaults to `'127.0.0.1'`. */
+export type HostServerConfig = { port: number; hostname: string }
+
+/** `[hosts.<name>]`: another machine that runs sessions, connected outbound to the daemon's WSS hub. `tokenEnv` names the bearer-token env var; `maxSessions` caps placement; `spawnCwd` overrides default cwd; `ssh` is strictly for `hydra attach`. */
+export type HostConfig = {
+  name: HostName
+  tokenEnv: string
+  maxSessions?: number
+  spawnCwd?: string
+  ssh?: string
+  expectedHostname?: string
+  expectedStateDir?: string
+}
 
 /** `[standards.<name>]`: a file of the operator's (an absolute path) that a Claude session is shown before its first use, each day, of a tool it applies to. */
 export type Standard = { name: string; file: string; appliesTo: readonly string[] }
@@ -644,6 +655,8 @@ export type HydraConfig = {
   agyLinkClaude?: boolean
   /** `[feeds.<id>]`: where changes of sessions' state are posted, and whose, by id (no prototype). Absent when none is declared: nothing is posted. */
   feeds?: Record<string, Feed>
+  /** `[host_server]`: WSS hub settings for remote hosts. Required when `[hosts.*]` declares any remote host. */
+  hostServer?: HostServerConfig
   /** `[hosts.<name>]`, by name (no prototype). Absent when none is declared: every session runs on `local`. */
   hosts?: Record<HostName, HostConfig>
   guard?: Guard

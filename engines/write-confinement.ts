@@ -216,7 +216,11 @@ export type ConfinedFiles = { files: string[]; cleanup: () => void } | { refusal
  * A file with more than one name (st_nlink > 1) is refused: a hardlink in the workdir to a file outside it cannot be told from the file by its path. The sandboxed shell cannot make one to a place it may not read (`ln` is denied, shown live in write-confinement-escape.live.test.ts), but a browser, an MCP server or an earlier write could.
  * Not covered: a shell that swaps a folder of the path outward before the open, back before the second decision, and outward again before the comparison (three swaps, microseconds apart; a race-free check needs the open file's own path, F_GETPATH, which Node and Bun do not expose without a native call).
  */
-export function snapshotConfinedFiles(w: NonNullable<LaunchPolicy['canOnlyWriteTo']>, files: readonly unknown[]): ConfinedFiles {
+export function snapshotConfinedFiles(
+  w: NonNullable<LaunchPolicy['canOnlyWriteTo']>,
+  files: readonly unknown[],
+  inboxDir: string = join(STATE_DIR, 'inbox'),
+): ConfinedFiles {
   const env = { workdir: w.workdir, tmpDir: confinedTemp.dir(), deny: w.cannotRead, realpath: realpathSync }
   let dir: string | undefined
   const cleanup = () => { if (dir) rmSync(dir, { recursive: true, force: true }); dir = undefined }
@@ -236,7 +240,7 @@ export function snapshotConfinedFiles(w: NonNullable<LaunchPolicy['canOnlyWriteT
       if (!open.isFile() || open.nlink > 1 || again.path !== d.path) return refuse(f)
       const there = statSync(d.path)
       if (there.ino !== open.ino || there.dev !== open.dev) return refuse(f)
-      if (!dir) { const root = join(STATE_DIR, 'inbox'); mkdirSync(root, { recursive: true, mode: 0o700 }); dir = mkdtempSync(join(root, 'confined-send-')) }
+      if (!dir) { mkdirSync(inboxDir, { recursive: true, mode: 0o700 }); dir = mkdtempSync(join(inboxDir, 'confined-send-')) }
       if (open.size > MAX_ATTACHMENT_BYTES) return refuse(f)
       snapshotHooks.afterStat()
       const copy = join(dir, `${out.length}-${basename(d.path)}`)

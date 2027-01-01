@@ -13,13 +13,14 @@ const DISCORD_TABLE = /^gateways\.discord$/
 const SERVER_TABLE = /^mcp_servers\.[^.\s]+$/
 const VOICE_TABLE = /^voice$/
 
-/** Every variable a loaded config reads a token from: its Slack apps', the Discord gateway's, its servers', and voice. */
-export function tokenEnvNames(config: Pick<HydraConfig, 'slackApps' | 'gateways' | 'mcpServers' | 'voice'>): string[] {
+/** Every variable a loaded config reads a token from: its Slack apps', the Discord gateway's, its servers', voice, and remote hosts. */
+export function tokenEnvNames(config: Pick<HydraConfig, 'slackApps' | 'gateways' | 'mcpServers' | 'voice' | 'hosts'>): string[] {
   const names = [
     ...Object.values(config.slackApps).flatMap(a => [a.botTokenEnv, a.socketTokenEnv, a.operatorTokenEnv]),
     config.gateways?.discord?.botTokenEnv,
     ...Object.values(config.mcpServers ?? {}).flatMap(s => s.tokenEnv),
     config.voice?.apiKeyEnv,
+    ...Object.values(config.hosts ?? {}).map(h => h.tokenEnv),
   ]
   return [...new Set(names.filter((v): v is string => !!v))]
 }
@@ -53,7 +54,7 @@ export function scanTokenEnvNames(text: string): string[] {
       if (header) {
         const name = header[1].trim()
         if (name.startsWith('hosts.')) {
-          const hostName = name.slice('hosts.'.length)
+          const hostName = name.slice('hosts.'.length).replace(/^(["'])(.*)\1$/, '$2')
           if (hostName !== LOCAL_HOST && HOST_NAME_RE.test(hostName)) {
             table = 'host'
             take(defaultHostTokenEnv(hostName))

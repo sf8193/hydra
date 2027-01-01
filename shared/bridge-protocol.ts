@@ -4,6 +4,18 @@
 
 export type ConnectionRole = 'session' | 'control'
 
+/** Minimal socket contract shared by Unix domain `net.Socket`s and virtual multiplexed WSS bridge sockets. */
+export interface BridgeSocket {
+  readonly destroyed: boolean
+  readonly writableEnded: boolean
+  write(data: string): boolean
+  end(): void
+  destroy(err?: Error): void
+  on(event: 'data', listener: (data: Buffer | string) => void): unknown
+  on(event: 'end', listener: () => void): unknown
+  on(event: 'error', listener: (err: Error) => void): unknown
+}
+
 export type BridgeToolContent = {
   type: string
   text: string

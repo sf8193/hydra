@@ -1,6 +1,6 @@
 import { readFileSync, unlinkSync } from 'fs'
 import { join } from 'path'
-import type { Socket } from 'net'
+import type { BridgeSocket } from '../shared/bridge-protocol.js'
 import { STATE_DIR } from '../infra/config.js'
 import { ownerHoldsOf, ownerWaitsOf, registry, type SessionInfo } from './registry.js'
 import { formatHoldsMeta } from '../shared/holds.js'
@@ -20,9 +20,9 @@ import { timed } from '../shared/loop-watch.js'
 
 export type BridgeConn = {
   sessionId: string
-  socket: Socket
+  socket: BridgeSocket
   buf: string
-  /** The host whose listener accepted this connection: set once by that listener, never read from the wire. Every listener tags what it accepts (`serveConnection` is the only constructor). */
+  /** The host whose listener accepted this connection: set once by that listener, never read from the wire. Every listener tags what it accepts (`serveBridgeConnection` is the only constructor). */
   readonly sourceHost: HostName
   /** Link heartbeat (app/bridge-heartbeat.ts): pings sent, pings since the last pong, and whether this bridge ever answered one. */
   pingSeq?: number

@@ -104,7 +104,7 @@ export const TOP: Record<keyof HydraConfig, Class> = {
   // Whose words stop a session's call, and which calls.
   standards: 'loud',
   // Which machines run sessions, and how many each takes.
-  hosts: 'loud',
+  hostServer: 'loud', hosts: 'loud',
   // Who can read what sessions say of their work.
   feeds: 'loud', latestStatus: 'loud', voice: 'loud',
 }

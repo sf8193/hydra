@@ -1,0 +1,449 @@
+// `hydra host connect`: far-side worker connecting outbound to the daemon's WSS hub (`WsHostHub`, infra/host/ws-host.ts).
+// Must NOT import infra/config.ts so it runs on remote machines without Discord/Slack gateway tokens.
+// Deletes the host bearer token from `process.env` before instantiating `LocalHost` or accepting local bridge sockets.
+
+import { chmodSync, lstatSync, mkdirSync, unlinkSync } from 'fs'
+import { createServer, type Server, type Socket } from 'net'
+import { homedir, hostname } from 'os'
+import { join } from 'path'
+import { LocalHost } from '../infra/host/local-host.js'
+import { claudeConfigDir } from '../shared/constants.js'
+import { HOST_NAME_RE, LOCAL_HOST } from '../shared/host-protocol.js'
+import {
+  MAX_RPC_REASSEMBLED_BYTES, RpcChunkAssembler, WIRE_VERSION, WS_CLOSE_CODE, decodeRpcRequest, encodeFrame, encodeRpcFrames, encodeRpcValue, parseDaemonFrame, snapshotToWire,
+  type DaemonToHostFrame, type HostIdentity, type HostToDaemonFrame, type WireArgs, type WireOp, type WireValue,
+} from '../shared/host-wire.js'
+import { defaultHostTokenEnv, ENV_NAME_RE } from '../shared/spawn-env.js'
+
+const INITIAL_BACKOFF_MS = 1_000
+const MAX_BACKOFF_MS = 30_000
+const TERMINAL_CLOSE_CODES: ReadonlySet<number> = new Set([WS_CLOSE_CODE.UNAUTHORIZED, WS_CLOSE_CODE.IDENTITY_MISMATCH])
+
+export type HostConnectOptions = {
+  url: string
+  host: string
+  stateDir: string
+  tokenEnv: string
+  spawnCwd?: string
+  env?: NodeJS.ProcessEnv
+  localHost?: LocalHost
+  log?: (line: string) => void
+  onFatal?: (code: number) => void
+  onStateChange?: (state: 'connected' | 'disconnected' | 'terminal', detail?: string) => void
+  initialBackoffMs?: number
+  maxBackoffMs?: number
+}
+
+export type HostConnectHandle = {
+  stop: () => void
+  readonly localBridgeSock: string | undefined
+}
+
+type RpcHandlers = { [K in WireOp]: (args: WireArgs[K]) => Promise<WireValue[K]> }
+
+function makeHandlers(host: LocalHost, identity: HostIdentity): RpcHandlers {
+  return {
+    snapshot: async () => snapshotToWire(await host.snapshot(), identity),
+    start: args => host.start(args),
+    stop: args => host.stop(args.tmuxName),
+    screen: args => host.screen(args.target, args.opts),
+    interact: async args => { await host.interact(args.target, args.action); return null },
+    worktree: args => host.worktree(args),
+    put: args => host.put(args),
+    pull: args => host.pull(args),
+    task: args => host.runTask(args),
+  }
+}
+
+function ensureStateDir(dir: string): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  chmodSync(dir, 0o700)
+}
+
+function redactLaunchError(err: unknown, command?: string): string {
+  const message = err instanceof Error ? err.message : String(err)
+  return command ? message.split(command).join('<launch command>') : message
+}
+
+/** Owns the far host's `0700` Unix bridge socket listener and inode-guarded teardown. */
+class LocalBridgeMux {
+  private server: Server | undefined
+  private sockPath: string | undefined
+  private sockIno: number | undefined
+  private nextConnId = 1
+  private readonly sockets = new Map<number, Socket>()
+
+  constructor(private readonly stateDir: string, private readonly log: (line: string) => void) {}
+
+  get path(): string | undefined { return this.sockPath }
+
+  listen(
+    daemonId: string,
+    active: () => boolean,
+    sendFrame: (frame: HostToDaemonFrame) => boolean,
+    onListening: () => void,
+    onListenError: (err: Error) => void,
+  ): void {
+    this.teardown()
+    ensureStateDir(this.stateDir)
+    const sockPath = join(this.stateDir, `bridge-${daemonId}.sock`)
+    try { unlinkSync(sockPath) } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+    }
+    const server = createServer((socket: Socket) => {
+      if (!active()) { try { socket.destroy() } catch {} return }
+      const connId = this.nextConnId++
+      this.sockets.set(connId, socket)
+      sendFrame({ v: WIRE_VERSION, type: 'bridge_open', connId })
+      let buf = ''
+      let closed = false
+      const closeOnce = (reason?: string) => {
+        if (closed) return
+        closed = true
+        if (this.sockets.get(connId) === socket) this.sockets.delete(connId)
+        sendFrame({ v: WIRE_VERSION, type: 'bridge_close', connId, ...(reason !== undefined && { reason }) })
+      }
+      socket.setEncoding('utf8')
+      socket.on('data', (chunk: string | Buffer) => {
+        buf += chunk.toString()
+        let nl: number
+        while ((nl = buf.indexOf('\n')) !== -1) {
+          const line = buf.slice(0, nl).replace(/\r$/, '')
+          buf = buf.slice(nl + 1)
+          if (line.length > 0) sendFrame({ v: WIRE_VERSION, type: 'bridge_msg', connId, line })
+        }
+      })
+      socket.on('end', () => closeOnce('end'))
+      socket.on('error', err => closeOnce(err.message))
+      socket.on('close', () => closeOnce('close'))
+    })
+    server.on('error', err => {
+      this.log(`hydra host connect: bridge listener error: ${err.message}\n`)
+      onListenError(err)
+    })
+    server.listen(sockPath, () => {
+      if (this.server !== server) return
+      try {
+        chmodSync(sockPath, 0o700)
+        this.sockIno = lstatSync(sockPath).ino
+      } catch {}
+      onListening()
+    })
+    this.server = server
+    this.sockPath = sockPath
+  }
+
+  write(connId: number, line: string): void {
+    const local = this.sockets.get(connId)
+    if (local && !local.destroyed && !local.writableEnded) local.write(line + '\n')
+  }
+
+  close(connId: number): void {
+    const local = this.sockets.get(connId)
+    if (!local) return
+    this.sockets.delete(connId)
+    try { local.destroy() } catch {}
+  }
+
+  teardown(): void {
+    for (const sock of [...this.sockets.values()]) {
+      try { sock.destroy() } catch {}
+    }
+    this.sockets.clear()
+    if (this.server) {
+      try { this.server.close() } catch {}
+      this.server = undefined
+    }
+    if (this.sockPath) {
+      try {
+        if (this.sockIno !== undefined && lstatSync(this.sockPath).ino === this.sockIno) unlinkSync(this.sockPath)
+      } catch {}
+      this.sockPath = undefined
+      this.sockIno = undefined
+    }
+  }
+}
+
+async function runRpcFrame(
+  handlers: RpcHandlers,
+  id: string,
+  op: WireOp,
+  args: unknown,
+  sendRaw: (encoded: string) => boolean,
+): Promise<void> {
+  const decoded = decodeRpcRequest(op, args)
+  if (!decoded.ok) {
+    sendRaw(encodeFrame({ v: WIRE_VERSION, type: 'rpc_res', id, ok: false, error: decoded.reason, kind: 'protocol' }))
+    return
+  }
+  const { request } = decoded
+  try {
+    const value = await (handlers[op] as (a: typeof request.args) => Promise<WireValue[WireOp]>)(request.args)
+    const encoded = encodeFrame({ v: WIRE_VERSION, type: 'rpc_res', id, ok: true, value: encodeRpcValue(op, value) })
+    const bytes = Buffer.byteLength(encoded, 'utf8')
+    if (bytes > MAX_RPC_REASSEMBLED_BYTES) {
+      sendRaw(encodeFrame({ v: WIRE_VERSION, type: 'rpc_res', id, ok: false, error: `response payload (${bytes} bytes) exceeds ${MAX_RPC_REASSEMBLED_BYTES}-byte limit`, kind: 'protocol' }))
+      return
+    }
+    for (const f of encodeRpcFrames(id, encoded)) {
+      if (!sendRaw(f)) break
+    }
+  } catch (err) {
+    const command = request.op === 'start' ? request.args.command : undefined
+    sendRaw(encodeFrame({ v: WIRE_VERSION, type: 'rpc_res', id, ok: false, error: redactLaunchError(err, command), kind: 'protocol' }))
+  }
+}
+
+type DispatchContext = {
+  mux: LocalBridgeMux
+  chunks: RpcChunkAssembler
+  handlers: RpcHandlers
+  isActive: () => boolean
+  sendRaw: (encoded: string) => boolean
+  onConnected: (daemonId: string) => void
+  closeProtocol: (reason: string) => void
+  log: (line: string) => void
+}
+
+function dispatchDaemonFrame(frame: DaemonToHostFrame, ctx: DispatchContext): void {
+  switch (frame.type) {
+    case 'hello_ack':
+      try {
+        ctx.mux.listen(
+          frame.daemonId,
+          ctx.isActive,
+          f => ctx.sendRaw(encodeFrame(f)),
+          () => ctx.onConnected(frame.daemonId),
+          () => ctx.closeProtocol('bridge socket failed'),
+        )
+      } catch (err) {
+        ctx.log(`hydra host connect: failed to open local bridge socket: ${err instanceof Error ? err.message : String(err)}\n`)
+        ctx.closeProtocol('bridge socket failed')
+      }
+      break
+    case 'rpc_req':
+      void runRpcFrame(ctx.handlers, frame.id, frame.op, frame.args, ctx.sendRaw)
+      break
+    case 'rpc_chunk': {
+      const pushed = ctx.chunks.push(frame)
+      if (!pushed.ok) { ctx.log(`hydra host connect: invalid chunk (${pushed.reason})\n`); ctx.closeProtocol(pushed.reason.slice(0, 120)); break }
+      if (pushed.raw === undefined) break
+      const parsed = parseDaemonFrame(pushed.raw)
+      if (!parsed.ok || parsed.frame.type !== 'rpc_req') {
+        const why = parsed.ok ? `chunked frame type ${parsed.frame.type} is not rpc_req` : parsed.reason
+        ctx.log(`hydra host connect: ${why}\n`); ctx.closeProtocol(why.slice(0, 120)); break
+      }
+      void runRpcFrame(ctx.handlers, parsed.frame.id, parsed.frame.op, parsed.frame.args, ctx.sendRaw)
+      break
+    }
+    case 'bridge_msg': ctx.mux.write(frame.connId, frame.line); break
+    case 'bridge_close': ctx.mux.close(frame.connId); break
+    case 'ping': ctx.sendRaw(encodeFrame({ v: WIRE_VERSION, type: 'pong', seq: frame.seq })); break
+    case 'pong': break
+  }
+}
+
+function validateConnectOpts(opts: HostConnectOptions, token: string | undefined): void {
+  if (!token || token.trim() === '') throw new Error(`host token env ${opts.tokenEnv} is missing or empty`)
+  if (!HOST_NAME_RE.test(opts.host) || opts.host === LOCAL_HOST) throw new Error(`invalid remote host name "${opts.host}"`)
+  let parsedUrl: URL
+  try { parsedUrl = new URL(opts.url) } catch { throw new Error(`invalid WebSocket URL "${opts.url}"`) }
+  if (parsedUrl.protocol !== 'wss:' && parsedUrl.protocol !== 'ws:') {
+    throw new Error(`WebSocket URL must use wss:// or ws://, got "${parsedUrl.protocol}"`)
+  }
+}
+
+/**
+ * Starts the outbound WSS worker loop against `opts.url`.
+ * Throws synchronously if `opts.tokenEnv` is missing/empty in `opts.env` (fails closed).
+ * Immediately deletes `opts.tokenEnv` from `opts.env` BEFORE creating `LocalHost` or listeners.
+ */
+export function connectHost(opts: HostConnectOptions): HostConnectHandle {
+  const env = opts.env ?? process.env
+  const token = env[opts.tokenEnv]
+  delete env[opts.tokenEnv]
+  validateConnectOpts(opts, token)
+
+  ensureStateDir(opts.stateDir)
+  // Set HYDRA_STATE_DIR only after the bearer token has been removed from env, for child processes spawned on the far host.
+  env.HYDRA_STATE_DIR = opts.stateDir
+  const localHost = opts.localHost ?? new LocalHost(opts.stateDir)
+  const identity: HostIdentity = {
+    hostname: hostname(),
+    stateDir: opts.stateDir,
+    ...(opts.spawnCwd && { spawnCwd: opts.spawnCwd }),
+    claudeConfigDir: claudeConfigDir(),
+    platform: process.platform,
+  }
+  const handlers = makeHandlers(localHost, identity)
+  const log = opts.log ?? (line => process.stderr.write(line))
+  const mux = new LocalBridgeMux(opts.stateDir, log)
+  const initialBackoff = opts.initialBackoffMs ?? INITIAL_BACKOFF_MS
+  const maxBackoff = opts.maxBackoffMs ?? MAX_BACKOFF_MS
+
+  let stopped = false
+  let backoff = initialBackoff
+  let reconnectTimer: ReturnType<typeof setTimeout> | undefined
+  let ws: WebSocket | undefined
+
+  const sendRaw = (sock: WebSocket, encoded: string): boolean => {
+    if (sock.readyState !== WebSocket.OPEN) return false
+    try {
+      sock.send(encoded)
+      return true
+    } catch (err) {
+      log(`hydra host connect: send failed: ${err instanceof Error ? err.message : String(err)}\n`)
+      try { sock.close(WS_CLOSE_CODE.PROTOCOL_ERROR, 'send failed') } catch {}
+      return false
+    }
+  }
+
+  const scheduleReconnect = (): void => {
+    if (stopped) return
+    const wait = backoff
+    backoff = Math.min(backoff * 2, maxBackoff)
+    reconnectTimer = setTimeout(() => { reconnectTimer = undefined; dial() }, wait)
+    reconnectTimer.unref()
+  }
+
+  const dial = (): void => {
+    if (stopped) return
+    // Bun's WebSocket accepts custom upgrade headers via the second argument.
+    const socket = new WebSocket(opts.url, {
+      headers: { 'X-Hydra-Host': opts.host, Authorization: `Bearer ${token}` },
+    } as unknown as string[])
+    ws = socket
+    const isActive = () => ws === socket && socket.readyState === WebSocket.OPEN && !stopped
+    const send = (encoded: string) => sendRaw(socket, encoded)
+    const chunks = new RpcChunkAssembler()
+
+    socket.addEventListener('open', () => {
+      if (ws !== socket || stopped) { try { socket.close() } catch {} return }
+      void localHost.snapshot().then(
+        snap => {
+          if (ws !== socket || stopped) return
+          send(encodeFrame({ v: WIRE_VERSION, type: 'hello', identity, snapshot: snapshotToWire(snap, identity) }))
+        },
+        err => {
+          log(`hydra host connect: initial snapshot failed: ${err instanceof Error ? err.message : String(err)}\n`)
+          try { socket.close(WS_CLOSE_CODE.PROTOCOL_ERROR, 'snapshot failed') } catch {}
+        },
+      )
+    })
+
+    socket.addEventListener('message', event => {
+      if (ws !== socket || stopped) return
+      if (typeof event.data !== 'string') {
+        try { socket.close(WS_CLOSE_CODE.PROTOCOL_ERROR, 'binary frame refused') } catch {}
+        return
+      }
+      const parsed = parseDaemonFrame(event.data)
+      if (!parsed.ok) {
+        log(`hydra host connect: invalid daemon frame (${parsed.reason})\n`)
+        try { socket.close(WS_CLOSE_CODE.PROTOCOL_ERROR, parsed.reason.slice(0, 120)) } catch {}
+        return
+      }
+      dispatchDaemonFrame(parsed.frame, {
+        mux, chunks, handlers, isActive, sendRaw: send,
+        onConnected: daemonId => { backoff = initialBackoff; opts.onStateChange?.('connected', daemonId) },
+        closeProtocol: reason => { try { socket.close(WS_CLOSE_CODE.PROTOCOL_ERROR, reason) } catch {} },
+        log,
+      })
+    })
+
+    socket.addEventListener('error', () => { if (ws === socket) { chunks.clear(); mux.teardown() } })
+    socket.addEventListener('close', event => {
+      if (ws !== socket) return
+      ws = undefined
+      chunks.clear()
+      mux.teardown()
+      if (TERMINAL_CLOSE_CODES.has(event.code)) {
+        stopped = true
+        log(`hydra host connect: refused by daemon (code ${event.code}: ${event.reason || 'unauthorized or identity mismatch'}); stopping\n`)
+        opts.onStateChange?.('terminal', `${event.code}:${event.reason}`)
+        opts.onFatal?.(1)
+        return
+      }
+      opts.onStateChange?.('disconnected', `${event.code}:${event.reason}`)
+      if (!stopped) scheduleReconnect()
+    })
+  }
+
+  dial()
+  return {
+    stop: () => {
+      stopped = true
+      if (reconnectTimer !== undefined) { clearTimeout(reconnectTimer); reconnectTimer = undefined }
+      mux.teardown()
+      if (ws) {
+        const current = ws
+        ws = undefined
+        try { current.close(1000, 'stopped') } catch {}
+      }
+    },
+    get localBridgeSock() { return mux.path },
+  }
+}
+
+const USAGE = 'usage: hydra [--state-dir <dir>] host connect <wss-url> --host <name> [--spawn-cwd <dir>] [--token-env <VAR>]'
+
+export function parseConnectArgs(
+  argv: string[],
+  stateDir?: string,
+): { ok: true; opts: Omit<HostConnectOptions, 'env' | 'localHost' | 'log' | 'onFatal' | 'onStateChange'> } | { ok: false; error: string } {
+  if (argv[0] !== 'connect') return { ok: false, error: USAGE }
+  const url = argv[1]
+  if (!url || url.startsWith('-')) return { ok: false, error: USAGE }
+  let host: string | undefined
+  let spawnCwd: string | undefined
+  let tokenEnv: string | undefined
+  for (let i = 2; i < argv.length; i++) {
+    const flag = argv[i]
+    const val = argv[++i]
+    if (val === undefined) return { ok: false, error: `missing value for ${flag}\n${USAGE}` }
+    if (flag === '--host') host = val
+    else if (flag === '--spawn-cwd') spawnCwd = val
+    else if (flag === '--token-env') tokenEnv = val
+    else return { ok: false, error: `unknown flag ${flag}\n${USAGE}` }
+  }
+  if (!host) return { ok: false, error: `--host is required\n${USAGE}` }
+  if (!HOST_NAME_RE.test(host) || host === LOCAL_HOST) return { ok: false, error: `invalid host name "${host}"` }
+  const resolvedTokenEnv = tokenEnv ?? defaultHostTokenEnv(host)
+  if (!ENV_NAME_RE.test(resolvedTokenEnv)) return { ok: false, error: `invalid token env var "${resolvedTokenEnv}"` }
+  return {
+    ok: true,
+    opts: {
+      url,
+      host,
+      stateDir: stateDir ?? join(homedir(), '.hydra', 'host', host),
+      tokenEnv: resolvedTokenEnv,
+      ...(spawnCwd && { spawnCwd }),
+    },
+  }
+}
+
+export async function hostCommand(argv: string[], stateDir?: string): Promise<number> {
+  const parsed = parseConnectArgs(argv, stateDir)
+  if (!parsed.ok) {
+    process.stderr.write(`hydra host: ${parsed.error}\n`)
+    return 2
+  }
+  let handle: HostConnectHandle
+  return new Promise<number>(resolve => {
+    const finish = (code: number) => {
+      process.off('SIGINT', onSignal)
+      process.off('SIGTERM', onSignal)
+      resolve(code)
+    }
+    const onSignal = () => { handle.stop(); finish(0) }
+    try {
+      handle = connectHost({ ...parsed.opts, onFatal: code => finish(code) })
+    } catch (err) {
+      process.stderr.write(`hydra host: ${err instanceof Error ? err.message : String(err)}\n`)
+      finish(2)
+      return
+    }
+    process.on('SIGINT', onSignal)
+    process.on('SIGTERM', onSignal)
+  })
+}

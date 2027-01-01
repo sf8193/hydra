@@ -36,7 +36,7 @@ import { bridgeLifePath, describeBridgeExit } from '../shared/bridge-life.js'
 import { pidAlive, pruneBridgeLife, readBridgeLife } from '../infra/bridge-life-file.js'
 import type { ButtonDef } from '../gateways/gateway.js'
 import { engineProfile } from '../shared/engines/index.js'
-import { parseBridgeToDaemonMessage, type BridgeToDaemonMessage } from '../shared/bridge-protocol.js'
+import { parseBridgeToDaemonMessage, type BridgeSocket, type BridgeToDaemonMessage } from '../shared/bridge-protocol.js'
 import { timed } from '../shared/loop-watch.js'
 import { bridgeRegistrationPolicy, isRemoteConn, remoteCliGate, remoteRegisterGate, verifyBridgeRegistration } from '../sessions/cli-caller.js'
 import { dropsNotificationsNow, landsAsTurn } from './delivery-expectation.js'
@@ -91,10 +91,10 @@ function trackRegistration(sessionId: string): boolean {
 // detected (see main-guard.ts). 'main' is exempt from the kill path above, so the
 // guard holds the incumbent instead.
 let duplicateMainCooldownUntil = 0
-let duplicateMainIncumbentSocket: import('net').Socket | undefined
+let duplicateMainIncumbentSocket: BridgeSocket | undefined
 
 // The same hold for spawned sessions: the incumbent socket we are keeping, until when.
-const incumbentHolds = new Map<string, { until: number; socket: import('net').Socket }>()
+const incumbentHolds = new Map<string, { until: number; socket: BridgeSocket }>()
 
 // ---------------------------------------------------------------------------
 // Bridge protocol handler
@@ -595,10 +595,11 @@ export async function checkSessionDeath(sessionId: string): Promise<void> {
 
 /** A bridge server whose every connection is tagged `sourceHost` here, by the listener, never by anything a connection sends. */
 export function makeBridgeServer(sourceHost: HostName): Server {
-  return createServer((socket: Socket) => serveConnection(socket, sourceHost))
+  return createServer((socket: Socket) => serveBridgeConnection(socket, sourceHost))
 }
 
-function serveConnection(socket: Socket, sourceHost: HostName): void {
+/** Serves one bridge connection (real Unix `net.Socket` or virtual WSS `BridgeSocket`), tagged with `sourceHost`. */
+export function serveBridgeConnection(socket: BridgeSocket, sourceHost: HostName): void {
   const conn: BridgeConn = {
     sessionId: '',
     socket,
@@ -606,7 +607,7 @@ function serveConnection(socket: Socket, sourceHost: HostName): void {
     sourceHost,
   }
 
-  socket.on('data', (data: Buffer) => {
+  socket.on('data', (data: Buffer | string) => {
     conn.buf += data.toString()
     let nl: number
     while ((nl = conn.buf.indexOf('\n')) !== -1) {
@@ -658,29 +659,6 @@ function serveConnection(socket: Socket, sourceHost: HostName): void {
 
 /** The daemon's own socket: every connection on it is the local machine's. */
 export const socketServer = makeBridgeServer(hosts.localName)
-
-/**
- * The socket one host's bridges reach the daemon through (forwarded over that host's SSH link): `sockPath`, in a 0700 directory made here.
- * Connections on it are tagged with `host` and held to the remote gates (sessions/cli-caller.ts). A host's start-up (the SSH-host slice) is to call it once per host; nothing does yet, since
- * no second host exists.
- */
-export function startHostBridgeListener(host: HostName, sockPath: string): Server {
-  const dir = dirname(sockPath)
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
-  chmodSync(dir, 0o700)
-  try { unlinkSync(sockPath) } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
-  }
-  const server = makeBridgeServer(host)
-  server.on('error', err => process.stderr.write(`daemon: host listener ${host}: ${err}\n`))
-  server.listen(sockPath, () => {
-    try { chmodSync(sockPath, 0o700) } catch (err) {
-      process.stderr.write(`daemon: host listener ${host}: failed to chmod socket: ${err}\n`)
-    }
-    process.stderr.write(`daemon: listening for host ${host} on ${sockPath}\n`)
-  })
-  return server
-}
 
 export function startBridgeServer(): void {
   // Clean up stale socket and ensure state dir exists — must happen here

@@ -88,7 +88,7 @@ declare const hostNameBrand: unique symbol
  * `hosts.of` answers for a name the config no longer has.
  */
 export type HostName = string & { readonly [hostNameBrand]: true }
-/** What ssh may be given as a destination: a host name or `user@host`, no leading `-` (an option), no whitespace or control characters. The one check, for the config loader and for `SshHost`. */
+/** What ssh may be given as a destination: a host name or `user@host`, no leading `-` (an option), no whitespace or control characters. The one check, for the config loader and `hydra attach`. */
 export const isValidSshTarget = (t: string): boolean => /^[^\s\x00-\x1f\x7f-][^\s\x00-\x1f\x7f]*$/.test(t)
 
 export const LOCAL_HOST = 'local' as HostName
@@ -193,14 +193,14 @@ export type HostTaskAnswer = {
 }
 
 /**
- * A machine that runs sessions. `LocalHost` is the one the daemon runs on; `SshHost` drives another over SSH. Every answer is one a caller can act on
+ * A machine that runs sessions. `LocalHost` is the one the daemon runs on; `WsHost` drives another over a multiplexed WSS link. Every answer is one a caller can act on
  * whichever host gave it, and a host that cannot answer says so in the kind's own terms ('unreachable') or rejects (`HostUnreachableError`), never as 'dead' or empty.
  */
 export interface Host {
-  /** Where a session on this host reaches the daemon (its `DAEMON_SOCK`): a path on that host's own disk. */
-  readonly bridgeEndpoint: string
+  /** Where a session on this host reaches the daemon (its `DAEMON_SOCK`): a path on that host's own disk, or undefined when not yet known. */
+  readonly bridgeEndpoint: string | undefined
   view(): HostView
-  /** What the ssh destination is for attaching a terminal to a session on this host (`hydra attach`); undefined for `local` and for a host hydra.toml does not declare. */
+  /** What the ssh destination is for attaching a terminal to a session on this host (`hydra attach`); undefined for `local`, undeclared hosts, and declared remote hosts without `ssh`. */
   sshTarget(): string | undefined
   /** What the host's last good snapshot said about its free RAM, while that snapshot is fresh; undefined when the host is not known to be answering (`local` always answers). */
   reading(): { freeRamMB?: number } | undefined

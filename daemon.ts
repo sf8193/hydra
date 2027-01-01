@@ -373,7 +373,7 @@ export async function boot(): Promise<void> {
   }
 
   step('starting the hosts')
-  startHosts(currentHydraConfig().hosts ?? {})
+  startHosts(currentHydraConfig().hosts ?? {}, currentHydraConfig().hostServer)
   step('starting the PR watcher')
   startPrWatcher({
     deliver: deliverToTarget,

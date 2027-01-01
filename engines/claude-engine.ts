@@ -155,6 +155,12 @@ function writeConfinementConfig(w: NonNullable<LaunchPolicy['canOnlyWriteTo']>, 
 //   strip:        byte-only (HYDRA_ROLE), kept from leaking into sessions
 //   lineage:      the Claude session a fork continues, for hooks keyed on Claude's session_id (fresh: unset)
 //   unset:        a restricted or write-confined launch keeps only the allowlisted part of the state .env (stateEnvUnsets)
+function requireBridgeEndpoint(input: LaunchInput): string {
+  const endpoint = hosts.of(input).bridgeEndpoint
+  if (!endpoint) throw new Error(`host ${hosts.nameOf(input)} has no known bridge socket yet (not yet connected)`)
+  return endpoint
+}
+
 function buildSpawnEnv(input: LaunchInput): string[] {
   const forkedFromClaudeSessionId = input.continuation?.kind === 'fork-claude' ? input.continuation.claudeSessionId : undefined
   const dropped = isRestrictedPolicy(input.policy) || input.policy?.canOnlyWriteTo ? stateEnvUnsets() : []
@@ -174,7 +180,7 @@ function buildSpawnEnv(input: LaunchInput): string[] {
     // Transition, with OLD_TIMERS in shared/session-instructions.ts: a continued conversation may still have a cron from before its timers were blocked.
     ...(input.continuation ? ['export HYDRA_CONTINUED=1'] : []),
     ...(input.ownTimers ? ['export HYDRA_OWN_TIMERS=1'] : []),
-    `export DAEMON_SOCK=${shq(hosts.of(input).bridgeEndpoint)}`,   // the machine's own endpoint: on a mini, the end of the SSH forward
+    `export DAEMON_SOCK=${shq(requireBridgeEndpoint(input))}`,   // the machine's own endpoint
     `export CLAUDE_CONFIG_DIR=${shq(CLAUDE_CONFIG)}`,
     `export CHAT_PLATFORM=${shq(PLATFORM)}`,
     modsExport(STATE_DIR, isRestricted(input) ? RESTRICTED_MODS : undefined),

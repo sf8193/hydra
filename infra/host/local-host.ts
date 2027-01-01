@@ -36,8 +36,16 @@ const tmuxTarget = (t: PaneTarget): string => (t.exact ? exactSessionPane(t.tmux
 
 /** This machine. Asks tmux directly on every call: local liveness must never be a cached answer. */
 export class LocalHost implements Host {
-  readonly bridgeEndpoint = SOCK_PATH
+  readonly bridgeEndpoint: string
+  private readonly stateDir: string
+  private readonly inboxDir: string
   private readonly panes = new PaneQueue()
+
+  constructor(stateDir?: string) {
+    this.stateDir = stateDir ?? STATE_DIR
+    this.inboxDir = stateDir ? join(stateDir, 'inbox') : INBOX_DIR
+    this.bridgeEndpoint = stateDir ? join(stateDir, 'daemon.sock') : SOCK_PATH
+  }
 
   sshTarget(): undefined { return undefined }
   private freeRamMB: number | undefined
@@ -87,17 +95,17 @@ export class LocalHost implements Host {
 
   /** Writes on this disk (the kinds and their answers: PutRequest, PutAnswer). Outside input that is refused comes back as `{ ok: false, reason }`, never thrown. */
   async put<R extends PutRequest>(req: R): Promise<PutAnswer[R['kind']]> {
-    return (putAnswers[req.kind] as unknown as (r: R) => Promise<PutAnswer[R['kind']]>)(req)
+    return (putAnswers[req.kind] as unknown as (r: R, stateDir: string, inboxDir: string) => Promise<PutAnswer[R['kind']]>)(req, this.stateDir, this.inboxDir)
   }
 
   /** Reads files on this disk (PullRequest, PullAnswer). Read-only: the copies the confined checks make are removed before the answer. */
   async pull<R extends PullRequest>(req: R): Promise<PullAnswer[R['kind']]> {
-    return (pullAnswers[req.kind] as unknown as (r: R) => Promise<PullAnswer[R['kind']]>)(req)
+    return (pullAnswers[req.kind] as unknown as (r: R, inboxDir: string) => Promise<PullAnswer[R['kind']]>)(req, this.inboxDir)
   }
 
   /** Runs a bounded job on this machine (the kinds and their answers: HostTask, HostTaskAnswer). A failure of the job comes back as the answer its kind defines; a throw is a bug. */
   async runTask<T extends HostTask>(task: T): Promise<HostTaskAnswer[T['kind']]> {
-    return (taskAnswers[task.kind] as unknown as (t: T) => Promise<HostTaskAnswer[T['kind']]>)(task)
+    return (taskAnswers[task.kind] as unknown as (t: T, stateDir: string) => Promise<HostTaskAnswer[T['kind']]>)(task, this.stateDir)
   }
 
   /** A pane's text as tmux prints it (callers trim); `lines` unset or 0 is the visible screen. Rejects when tmux fails or does not answer in time. */
@@ -144,13 +152,13 @@ const worktreeAnswers: { [K in WorktreeOp['kind']]: (op: Extract<WorktreeOp, { k
 
 const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-/** One answer per kind, each typed to its `PutAnswer`. */
-const putAnswers: { [K in PutRequest['kind']]: (req: Extract<PutRequest, { kind: K }>) => Promise<PutAnswer[K]> } = {
-  inbox_batch: async req => {
+/** One answer per kind, each typed to its `PutAnswer`: a handler returning the wrong kind does not compile. */
+const putAnswers: { [K in PutRequest['kind']]: (req: Extract<PutRequest, { kind: K }>, stateDir: string, inboxDir: string) => Promise<PutAnswer[K]> } = {
+  inbox_batch: async (req, _stateDir, inboxDir) => {
     const saved: string[] = []
     try {
       const confined = req.target.mode === 'confined' ? req.target : undefined
-      const dir = confined ? prepareConfinedInbox(confined.workdir) : INBOX_DIR
+      const dir = confined ? prepareConfinedInbox(confined.workdir) : inboxDir
       for (const f of req.files) saved.push(writeInboxFile(dir, f.name, f.data, confined?.limits))
       return { ok: true, paths: saved }
     } catch (err) {
@@ -158,27 +166,27 @@ const putAnswers: { [K in PutRequest['kind']]: (req: Extract<PutRequest, { kind:
       return { ok: false, reason: reasonOf(err) }
     }
   },
-  text_file: async req => {
+  text_file: async (req, stateDir) => {
     try {
-      return { ok: true, ...spillIfLong(req.text, join(STATE_DIR, 'messages'), req.from, req.to) }
+      return { ok: true, ...spillIfLong(req.text, join(stateDir, 'messages'), req.from, req.to) }
     } catch (err) { return { ok: false, reason: reasonOf(err) } }
   },
 }
 
-const pullAnswers: { [K in PullRequest['kind']]: (req: Extract<PullRequest, { kind: K }>) => Promise<PullAnswer[K]> } = {
-  confined: async req => {
+const pullAnswers: { [K in PullRequest['kind']]: (req: Extract<PullRequest, { kind: K }>, inboxDir: string) => Promise<PullAnswer[K]> } = {
+  confined: async (req, inboxDir) => {
     if (req.files.length > req.maxFiles) return { ok: false, reason: `at most ${req.maxFiles} ${req.maxFiles === 1 ? "file" : "files"} can be attached to one message` }
-    const snap = snapshotConfinedFiles(req.policy, req.files)
+    const snap = snapshotConfinedFiles(req.policy, req.files, inboxDir)
     if ('refusal' in snap) return { ok: false, reason: snap.refusal }
     try { return { ok: true, files: snap.files.map(path => ({ name: basename(path), data: readFileSync(path) })) } } finally { snap.cleanup() }
   },
 }
 
 /** One handler per kind, each typed to its `HostTaskAnswer`. */
-const taskAnswers: { [K in HostTask['kind']]: (task: Extract<HostTask, { kind: K }>) => Promise<HostTaskAnswer[K]> } = {
+const taskAnswers: { [K in HostTask['kind']]: (task: Extract<HostTask, { kind: K }>, stateDir: string) => Promise<HostTaskAnswer[K]> } = {
   ask_fork: task => runFork(askForkArgv(task.claudeSessionId, task.question, task.model), task.cwd, task.timeoutMs),
   detect_pr: task => detectPrUrl(task.cwd),
-  pre_handoff: task => preHandoffTask(task.subject, task.letter),
+  pre_handoff: (task, stateDir) => preHandoffTask(task.subject, task.letter, join(stateDir, 'hooks', 'pre-handoff')),
 }
 
 async function perform(pane: string, action: Exclude<LocalInteractAction, { kind: 'interrupt' }>): Promise<void> {

@@ -6,12 +6,13 @@ describe('tokenEnvNames', () => {
   test('every token variable a loaded app names: bot, socket and operator', () => {
     expect(tokenEnvNames({ slackApps: { x: app }, gateways: {} }).sort()).toEqual(['A', 'B', 'C'])
   })
-  test('and the Discord gateway\'s, and each server\'s token_env, once each', () => {
+  test('and the Discord gateway\'s, each server\'s token_env, and each host\'s tokenEnv, once each', () => {
     const server = (name: string, tokenEnv: string[]) => ({ name, command: '/bin/x', tokenEnv, tools: [] })
     expect(tokenEnvNames({
       slackApps: { x: app }, gateways: { discord: { botTokenEnv: 'G' } },
       mcpServers: { dd: server('dd', ['DD_KEY', 'SHARED']), gh: server('gh', ['SHARED', 'GH_KEY']) },
-    }).sort()).toEqual(['A', 'B', 'C', 'DD_KEY', 'G', 'GH_KEY', 'SHARED'])
+      hosts: { ['mini2' as never]: { name: 'mini2' as never, tokenEnv: 'HYDRA_HOST_TOKEN_MINI2' } },
+    }).sort()).toEqual(['A', 'B', 'C', 'DD_KEY', 'G', 'GH_KEY', 'HYDRA_HOST_TOKEN_MINI2', 'SHARED'])
   })
 })
 
@@ -87,12 +88,14 @@ broken = = =
 token_env = 'BOX_SINGLE'
 [hosts.other]
 token_env = "OTHER_DOUBLE"
+[hosts."quoted-host"]
+token_env = "QUOTED_TOK"
 [hosts.local]
 token_env = "IGNORED_LOCAL"
 [hosts.Bad_Name]
 token_env = "IGNORED_BAD"
 [people.op]
 token_env = "IGNORED_OTHER"
-`).sort()).toEqual(['BOX_SINGLE', 'HYDRA_HOST_TOKEN_BOX', 'HYDRA_HOST_TOKEN_MINI_2', 'HYDRA_HOST_TOKEN_OTHER', 'OTHER_DOUBLE'])
+`).sort()).toEqual(['BOX_SINGLE', 'HYDRA_HOST_TOKEN_BOX', 'HYDRA_HOST_TOKEN_MINI_2', 'HYDRA_HOST_TOKEN_OTHER', 'HYDRA_HOST_TOKEN_QUOTED_HOST', 'OTHER_DOUBLE', 'QUOTED_TOK'])
   })
 })

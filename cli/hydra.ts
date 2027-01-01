@@ -28,6 +28,7 @@ import { configCheckCommand } from './config-check.js'
 import { slackCommand } from './slack.js'
 import { AUTO_ENABLE_EVENTS } from '../connectors/slack/config-token.js'
 import { attachArgv } from '../infra/host/ssh-argv.js'
+import { hostCommand } from './host-connect.js'
 import { eventsCommand } from './events.js'
 import { progressLogCommand } from './progress-log.js'
 import { deliverCommand } from './deliver.js'
@@ -345,10 +346,9 @@ async function main(): Promise<void> {
     process.exit(await browserMain(filtered.slice(2), stateDirOpt))
   }
 
-  // The far side of an SSH host call: stdin in, one answer line out. Loaded here and not at the top: it reaches infra/config.ts, which refuses to load without the
-  // platform's token, and no other command may need one.
   if (command === 'host') {
-    process.exit(await (await import('./host-cli.js')).hostCommand(filtered.slice(1)))
+    if (daemonName) { console.error('error: host takes --state-dir <dir>, not --daemon'); process.exit(1) }
+    process.exit(await hostCommand(filtered.slice(1), stateDirOpt))
   }
 
   if (command === 'people') {

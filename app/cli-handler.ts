@@ -211,7 +211,7 @@ function handleStatus(req: CLIRequestFor<'status'>): CLIResponse {
   const info = sessionByName(name)
   if (!info) return respond(req, false, `session "${name}" not found`)
   const host = hosts.of(info)
-  if (attach === true && host !== hosts.local && host.sshTarget() === undefined) return respond(req, false, `session "${name}" is on host ${hosts.nameOf(info)}, which hydra.toml does not declare`)
+  if (attach === true && host !== hosts.local && host.sshTarget() === undefined) return respond(req, false, `session "${name}" is on host ${hosts.nameOf(info)}, which ${hosts.all().some(h => h.name === hosts.nameOf(info)) ? 'has no ssh target configured for hydra attach' : 'hydra.toml does not declare'}`)
 
   return respond(req, true, {
     name: info.tmuxName,
