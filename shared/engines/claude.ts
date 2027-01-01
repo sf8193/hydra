@@ -4,6 +4,8 @@ export const claude: EngineProfile = {
   label: 'Claude', limitsAccess: true, forkable: true, enforcesReadOnly: true, takesTemplates: true,
   defaultModel: 'spawn', recordsClaudeSessionId: true, dropsNotificationsAtStart: true, reportsTurnEnd: true, judgesOwnDeath: false,
   hasHourPromptCache: true, losesFirstTurnToExpiredLogin: true, waitsOutLongTools: true, runsOnOtherHost: true, runsHydraMod: true, distrustsMidTurnChannel: true, ownTimersBlocked: true,
+  // Measured on Claude Code 2.1.358: server instructions past this length are cut with "[truncated]".
+  maxInstructionChars: 4096,
   aliases: {
     'sonnet': 'claude-sonnet-5-6[1m]',
     'sonnet-5-6': 'claude-sonnet-5-6[1m]',

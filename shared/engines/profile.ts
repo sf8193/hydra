@@ -39,6 +39,8 @@ export type EngineProfile = {
   runsOnOtherHost: boolean
   /** The engine loads hydra's Claude Code mod (`mod/`), which runs in-session tool hooks (like the legibility gate) itself. False: the daemon runs the legibility gate at tool dispatch instead. */
   runsHydraMod: boolean
+  /** Character limit after which the engine truncates MCP server `instructions`. Absent: no measured cap. */
+  maxInstructionChars?: number
   /** Present when no specialist can run on this engine: why, as the end of the sentence "<label> ..." (the config loader refuses a specialist that names it). */
   specialistRefusal?: string
   /** The program a session of this engine runs, which the daemon needs on its PATH before it starts one. Absent: the daemon's own runtime (Claude). `envVar` names the variable that points at a copy elsewhere; `install` is how to get it, as the end of "Install it (...)". `runsIn` is where it is launched: the daemon's own process (so its PATH decides) or a tmux pane (so the tmux server's PATH does). */
