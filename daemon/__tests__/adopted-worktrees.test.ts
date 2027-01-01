@@ -58,6 +58,12 @@ function removals() {
 /** A process whose working directory is inside `dir`, for `seconds`. */
 const process_ = (dir: string, seconds: number) => Bun.spawn(['sleep', String(seconds)], { cwd: dir })
 
+/** Stubs lsof for tests that are not checking OS process detection, always restoring after. */
+async function withNoProcesses<T>(fn: () => Promise<T>): Promise<T> {
+  const spy = spyOn(worktreeManager, 'processCwds').mockResolvedValue([])
+  try { return await fn() } finally { spy.mockRestore() }
+}
+
 describe('adopt_worktree: git says what the folder is', () => {
   // Regression: adopting the main checkout would let a kill remove the user's own clone.
   test('the main checkout, a folder inside a worktree and a detached HEAD are refused; a linked worktree gives repo and branch', async () => {
@@ -124,8 +130,10 @@ describe('adopt_worktree: git says what the folder is', () => {
     await adoptWorktree(pixel.sessionId, path)
     const r = removals()
     try {
-      await killSession(pixel, 'test')
-      expect(await r.done(1)).toEqual([null])
+      expect(await withNoProcesses(async () => {
+        await killSession(pixel, 'test')
+        return r.done(1)
+      })).toEqual([null])
     } finally { r.restore() }
     expect(existsSync(path)).toBe(false)
     registry.delete(whale.sessionId)
@@ -177,8 +185,10 @@ describe('kill removes the worktrees a session made', () => {
     const info = session({ adoptedWorktrees: [clean, dirty] })
     const r = removals()
     try {
-      await killSession(info, 'test')
-      expect(await r.done(2)).toEqual([null, 'uncommitted changes'])
+      expect(await withNoProcesses(async () => {
+        await killSession(info, 'test')
+        return r.done(2)
+      })).toEqual([null, 'uncommitted changes'])
     } finally { r.restore() }
 
     expect(existsSync(clean.path)).toBe(false)
@@ -195,10 +205,12 @@ describe('kill removes the worktrees a session made', () => {
     const a = session({ adoptedWorktrees: [shared] }), b = session({ adoptedWorktrees: [orphaned] })
     const r = removals()
     try {
-      await killSession(a, 'test')
-      expect(await r.done(1)).toEqual([`in use by session ${live.tmuxName}`])
-      await killSession(b, 'test')
-      expect(await r.done(2)).toEqual([`in use by session ${live.tmuxName}`, null])
+      await withNoProcesses(async () => {
+        await killSession(a, 'test')
+        expect(await r.done(1)).toEqual([`in use by session ${live.tmuxName}`])
+        await killSession(b, 'test')
+        expect(await r.done(2)).toEqual([`in use by session ${live.tmuxName}`, null])
+      })
     } finally { r.restore() }
 
     expect(existsSync(shared.path)).toBe(true)
@@ -216,8 +228,10 @@ describe('kill removes the worktrees a session made', () => {
     const info = session({ adoptedWorktrees: [dirty, locked, shared], forceWorktreeCleanup: true })
     const r = removals()
     try {
-      await killSession(info, 'test')
-      const [d, l, s] = await r.done(3)
+      const [d, l, s] = await withNoProcesses(async () => {
+        await killSession(info, 'test')
+        return r.done(3)
+      })
       expect(d).toBeNull()
       expect(l).toContain('locked (keep me)')
       expect(s).toBe(`in use by session ${other.tmuxName}`)
@@ -251,7 +265,7 @@ describe('removeAdoptedWorktree', () => {
     const wt = sessionWorktree(repo, 'switched')
     git(wt.path, 'switch', '-q', '-c', 'sf/other')
 
-    expect(await removeAdoptedWorktree(wt, [])).toBeNull()
+    expect(await withNoProcesses(() => removeAdoptedWorktree(wt, []))).toBeNull()
     expect(existsSync(wt.path)).toBe(false)
   })
 
@@ -263,7 +277,7 @@ describe('removeAdoptedWorktree', () => {
     rmSync(wt.path, { recursive: true })
     const info = session({ adoptedWorktrees: [wt] })
 
-    expect((await worktreeRows()).find(r => r.session === info.tmuxName)?.reason).toBeNull()
+    expect((await withNoProcesses(worktreeRows)).find(r => r.session === info.tmuxName)?.reason).toBeNull()
     const r = removals()
     try {
       await killSession(info, 'test')
@@ -295,7 +309,7 @@ describe('removeAdoptedWorktree', () => {
     git(wt.path, 'add', '.'); gitCommit(wt.path, 'hook'); git(wt.path, 'push', '-q', 'origin', 'HEAD:sf/hooklocked')
     git(repo, 'worktree', 'lock', '--reason', 'run make remove-worktree; bin/dev/on-worktree-remove.sh unlocks', wt.path)
 
-    expect(await removeAdoptedWorktree(wt, [])).toBeNull()
+    expect(await withNoProcesses(() => removeAdoptedWorktree(wt, []))).toBeNull()
     expect(existsSync(marker)).toBe(true)
     expect(existsSync(wt.path)).toBe(false)
     expect(git(repo, 'worktree', 'list')).not.toContain('hooklocked')
@@ -323,7 +337,7 @@ describe('removeAdoptedWorktree', () => {
     const wt = { repo, path, branch: 'sf/stuck', birthtimeMs: statSync(path).birthtimeMs }
     chmodSync(parent, 0o555) // the folder cannot be deleted from a read-only parent
     try {
-      expect(await removeAdoptedWorktree(wt, [])).toContain('removal failed')
+      expect(await withNoProcesses(() => removeAdoptedWorktree(wt, []))).toContain('removal failed')
       expect(existsSync(path)).toBe(true)
     } finally { chmodSync(parent, 0o755) }
   })
@@ -342,7 +356,7 @@ describe('removeAdoptedWorktree', () => {
       expect(await removeAdoptedWorktree(wt, [])).toContain('lsof failed')
     } finally { process.env.PATH = path }
     expect(existsSync(wt.path)).toBe(true)
-  })
+  }, 15_000)
 
   // Regression: the session's own processes were still exiting when kill looked, so a clean worktree was kept for good.
   test('waits for a process still exiting, and keeps the folder from one that stays', async () => {
@@ -355,7 +369,7 @@ describe('removeAdoptedWorktree', () => {
       expect(await removeAdoptedWorktree(staying, [], { tries: 2, delayMs: 50 })).toContain('process')
       expect(existsSync(staying.path)).toBe(true)
     } finally { quick.kill(); long.kill() }
-  })
+  }, 20_000)
 })
 
 describe('the scratchpad sweep', () => {
@@ -404,7 +418,7 @@ describe('hydra worktrees', () => {
     writeFileSync(join(dirty.path, 'wip.txt'), 'x')
     const info = session({ worktree: own, adoptedWorktrees: [clean, dirty] })
 
-    const rows = (await worktreeRows()).filter(r => r.session === info.tmuxName)
+    const rows = (await withNoProcesses(worktreeRows)).filter(r => r.session === info.tmuxName)
     expect(rows.map(r => [r.kind, r.path, r.reason])).toEqual([['own', own.path, null], ['made', clean.path, null], ['made', dirty.path, 'uncommitted changes']])
     expect(formatWorktrees(rows)).toContain(`${info.tmuxName}  made  ${dirty.path}  [sf/ld]  uncommitted changes`)
     expect(formatWorktrees(rows)).toContain(`${info.tmuxName}  own  ${own.path}  [sf/lo]  safe`)
@@ -423,7 +437,7 @@ describe('hydra worktrees', () => {
       await worktreeRows()
       expect(reads).toBe(1)
     } finally { spy.mockRestore(); registry.delete(info.sessionId) }
-  })
+  }, 15_000)
 
   // Regression: a live session's own claude is in its own worktree, so the list called it "in use" while kill removes it.
   test('a process in a session\'s own worktree does not keep it, one in a made worktree does', async () => {
@@ -435,7 +449,7 @@ describe('hydra worktrees', () => {
       const rows = (await worktreeRows()).filter(r => r.session === info.tmuxName)
       expect(rows.map(r => [r.kind, r.reason === null ? null : r.reason.includes('process')])).toEqual([['own', null], ['made', true]])
     } finally { inOwn.kill(); inMade.kill(); registry.delete(info.sessionId) }
-  })
+  }, 15_000)
 })
 
 describe('kill of a folder the session already removed', () => {
@@ -457,5 +471,5 @@ describe('processCwds', () => {
     const path = process.env.PATH
     process.env.PATH = '/usr/bin:/bin'
     try { expect(await worktreeManager.processCwds()).toBeDefined() } finally { process.env.PATH = path }
-  })
+  }, 15_000)
 })

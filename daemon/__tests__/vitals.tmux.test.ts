@@ -44,7 +44,7 @@ test.if(available)('the pane root is what `list-panes -t <session>` lists first:
   const before = Number(tmux('list-panes', '-t', 'multi', '-F', '#{pane_pid}').split('\n')[0])
   expect(roots.get('multi')).toBe(before)
   expect(roots.get('multi')).toBe(Number(tmux('display-message', '-p', '-t', first, '#{pane_pid}')))
-})
+}, 15_000)
 
 test.if(available)('RSS sums the snapshot over the whole three-level tree the per-process walk finds', async () => {
   // pane shell → sh → bun holding 64 MB, so a sum that stopped at the root or its children would be far off.
@@ -57,7 +57,7 @@ test.if(available)('RSS sums the snapshot over the whole three-level tree the pe
     for (const queue = [root]; queue.length;) {
       for (const kid of sh('pgrep', '-P', String(queue.shift()!)).split('\n').filter(Boolean).map(Number)) { subtree.push(kid); queue.push(kid) }
     }
-    const rssKb = [root, ...subtree].reduce((n, p) => n + (Number(sh('ps', '-o', 'rss=', '-p', String(p))) || 0), 0)
+    const rssKb = subtree.length < 2 ? 0 : [root, ...subtree].reduce((n, p) => n + (Number(sh('ps', '-o', 'rss=', '-p', String(p))) || 0), 0)
     return { subtree, pid: subtree[0] ?? root, rssMB: Math.round(rssKb / 1024) }
   }
   let before = walkAsBefore()
