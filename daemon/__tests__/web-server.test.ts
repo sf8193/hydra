@@ -10,7 +10,10 @@ import type { SessionChat } from '../../engines/engine-adapter.js'
 import { runHomeSpawnAction, runHomeStatusAction } from '../../app/home-actions.js'
 import * as lifecycle from '../../app/session-lifecycle.js'
 import { filesOf } from '../../infra/web-files.js'
-import { needsOperator } from '../../infra/home-status.js'
+import { appendLog, DECISIONS_LOG } from '../../infra/decision-log.js'
+import { _setHydraConfigForTesting, currentHydraConfig } from '../../infra/hydra-config.js'
+import { needsOperator, openNeed, standingProgress } from '../../infra/home-status.js'
+import { parseProgress } from '../../app/progress.js'
 import { answeredLater, changeQuiet, readQuiet } from '../../infra/web-quiet.js'
 import { webSends } from '../../app/web-sends.js'
 import { buildPage } from '../../web/build.js'
@@ -18,7 +21,7 @@ import { compressed, liveDeps, startWebServer, TURN_END_MS, withRealButtons } fr
 import { liveSettings } from '../../app/web-settings.js'
 import { boardThreads, endedTurns, grownLogs, sessionsOf, ownThreads, startingSessions, taskOf } from '../../app/web-sessions.js'
 import { claudeConfigDir } from '../../shared/constants.js'
-import { onYouOf } from '../../shared/home-board.js'
+import { itemsOf, onYouOf, youKeys } from '../../shared/home-board.js'
 import { mainTmux } from '../../sessions/main.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 import { WebGateway } from '../../gateways/web.js'
@@ -812,6 +815,110 @@ test('Done on named reminders keeps them cleared without closing the session\'s 
     expect(Object.keys(readQuiet().done![mine]!['done-2']!)).toEqual(['Reply'])
     expect(needsOperator(info, [])).toBe(true)
   } finally { registry.delete('done-2') }
+})
+
+// Guards: Done on one overview item closing another, one asked anew since, a builder's, or one a card or a child's own item has come to since the page was read; the last one leaving the session waiting; or a bad body taken.
+test('Done on an overview item clears just that one, and the chat\'s Done the rest', async () => {
+  const mine = 'web-00000000-0000-4000-8000-000000000085'
+  const items = [{ key: 'PR-1', move: 'the fix', holder: 'you', seen: 1 }, { key: 'PR-2', move: 'the docs', holder: 'you', seen: 1 }, { key: 'PR-3', move: 'build it', builder: 'kid', seen: 1 }, { key: 'PR-4', move: 'pick', holder: 'you', seen: 1 }, { key: 'PR-5', move: 'sign', holder: 'you', builder: 'child5', seen: 1 }, { key: 'PR-6', move: 'send it', holder: 'you', seen: 1 }]
+  const info = { sessionId: 'done-5', tmuxName: 'done5', engine: 'claude', threadId: mine, sessionType: 'thread_owner', createdAt: 1, parentId: 'over-5', progress: { inFlight: '', needsYou: [], holder: 'you' as const, next: 'Send it', at: 5, overview: { at: 5, items } } }
+  registry.set('done-5', info as never)
+  const persist = spyOn(registry, 'persist').mockImplementation(() => {})
+  const drawn = () => itemsOf({ name: 'done5', url: '', openLines: false, progress: info.progress as never }).items.map(i => i.key)
+  registry.set('child-5', { ...info, sessionId: 'child-5', tmuxName: 'child5', threadId: 'web-00000000-0000-4000-8000-000000000086', progress: { ...info.progress, overview: { at: 5, items: [{ key: 'PR-5', move: 'sign it', holder: 'you', seen: 1 }] } } } as never)
+  // Its item PR-6 follows done5, whose turn is the operator's: done5's own PR-6 is listed under it.
+  registry.set('over-5', { ...info, sessionId: 'over-5', tmuxName: 'over5', threadId: 'web-00000000-0000-4000-8000-000000000087', progress: { ...info.progress, overview: { at: 5, items: [{ key: 'PR-6', move: 'wait', builder: 'done5', seen: 1 }] } } } as never)
+  _setHydraConfigForTesting({ ...currentHydraConfig(), decisions: { enabled: true } } as never)
+  appendLog(STATE_DIR, { event: 'asked', kind: 'ask', id: 'done-card', session: 'done5', thread: mine, messageId: 'm1', question: 'Which?', options: ['x', 'y'], pick: 'a', case: 'PR-4', at: new Date().toISOString() } as never)
+  const clear = (more: object) => ({ kind: 'clear-item', thread: mine, session: 'done-5', key: 'PR-1', ask: 'the fix', ...more })
+  try {
+    const { post } = serve()
+    for (const bad of [{ session: '' }, { key: 7 }, { key: '' }, { ask: undefined }]) expect((await post('/api/quiet', clear(bad))).status).toBe(400)
+    expect((await post('/api/quiet', clear({ ask: 'the old words' }))).status).toBe(200)
+    expect(drawn()).toEqual(['PR-1', 'PR-2', 'PR-3', 'PR-4', 'PR-5', 'PR-6'])
+    for (const held of [{ key: 'PR-4', ask: 'pick' }, { key: 'PR-5', ask: 'sign' }, { key: 'PR-6', ask: 'send it' }]) expect((await post('/api/quiet', clear(held))).status).toBe(200)
+    expect((await post('/api/quiet', clear({}))).status).toBe(200)
+    expect([drawn(), needsOperator(info as never, [])]).toEqual([['PR-2', 'PR-3', 'PR-4', 'PR-5', 'PR-6'], true])
+    expect(persist).toHaveBeenCalled()
+    const all = items.map(i => ({ session: 'done-5', key: i.key, ask: i.move }))
+    expect((await post('/api/quiet', { kind: 'done', thread: mine, items: all })).status).toBe(200)
+    expect(drawn()).toEqual(['PR-3', 'PR-4', 'PR-5', 'PR-6'])
+  } finally { persist.mockRestore(); _setHydraConfigForTesting(undefined); rmSync(join(STATE_DIR, DECISIONS_LOG)); registry.delete('done-5'); registry.delete('child-5'); registry.delete('over-5') }
+})
+
+// Guards: Done taking an item its session added after the page was drawn, one the page did not name (an older page names none), or a bad list.
+test.each([['done', {}], ['clear', { session: 'done-7', last: true, asks: ['the fix'] }]])('%s clears only the overview items the page showed', async (kind, more) => {
+  const mine = 'web-00000000-0000-4000-8000-000000000089'
+  const info = { sessionId: 'done-7', tmuxName: 'done7', engine: 'claude', threadId: mine, sessionType: 'thread_owner', createdAt: 1, progress: { inFlight: '', needsYou: [], holder: 'you' as const, next: 'Review it', at: 5, overview: { at: 5, items: [{ key: 'PR-1', move: 'the fix', holder: 'you' as const, seen: 1 }, { key: 'NEW', move: 'approve the wire', holder: 'you' as const, seen: 2 }] } } }
+  registry.set('done-7', info as never)
+  const persist = spyOn(registry, 'persist').mockImplementation(() => {})
+  const drawn = () => itemsOf({ name: 'done7', url: '', openLines: false, progress: info.progress as never }).items.map(i => i.key)
+  try {
+    const { post } = serve(), press = async (list: object) => (await post('/api/quiet', { kind, thread: mine, ...more, ...list })).status
+    for (const items of [null, 7, [{ session: 'done-7', key: 'PR-1' }]]) expect(await press({ items })).toBe(400)
+    expect([await press({}), drawn()]).toEqual([200, ['PR-1', 'NEW']])
+    expect([await press({ items: [{ session: 'done-7', key: 'PR-1', ask: 'The  fix' }] }), drawn()]).toEqual([200, ['NEW']])
+    expect(needsOperator(info as never, [])).toBe(true)
+  } finally { persist.mockRestore(); registry.delete('done-7') }
+})
+
+// Guards: Done on a session's last item closing its turn while a decision card still waits in its thread.
+test('Done on an item leaves the turn open while a card waits', async () => {
+  const mine = 'web-00000000-0000-4000-8000-00000000008c'
+  const info = { sessionId: 'done-10', tmuxName: 'done10', engine: 'claude', threadId: mine, sessionType: 'thread_owner', createdAt: 1, progress: { inFlight: '', needsYou: [], holder: 'you' as const, next: 'Review it', at: 5, overview: { at: 5, items: [{ key: 'PR-1', move: 'the fix', holder: 'you' as const, seen: 1 }] } } }
+  registry.set('done-10', info as never)
+  const persist = spyOn(registry, 'persist').mockImplementation(() => {})
+  _setHydraConfigForTesting({ ...currentHydraConfig(), decisions: { enabled: true } } as never)
+  appendLog(STATE_DIR, { event: 'asked', kind: 'ask', id: 'done-card-2', session: 'done10', thread: mine, messageId: 'm2', question: 'Which?', options: ['x', 'y'], pick: 'a', at: new Date().toISOString() } as never)
+  try {
+    expect((await serve().post('/api/quiet', { kind: 'clear-item', thread: mine, session: 'done-10', key: 'PR-1', ask: 'the fix' })).status).toBe(200)
+    expect([youKeys(info.progress.overview), standingProgress(info as never)?.holder]).toEqual([[], 'you'])
+  } finally { persist.mockRestore(); _setHydraConfigForTesting(undefined); rmSync(join(STATE_DIR, DECISIONS_LOG)); registry.delete('done-10') }
+})
+
+// Guards: Done on one of two items of the same words, or a repeat of it, bringing the other back from Later; or the last leaving its words put off.
+test('Done on an item leaves another of the same words put off', async () => {
+  const mine = 'web-00000000-0000-4000-8000-00000000008d'
+  registry.set('done-11', { sessionId: 'done-11', tmuxName: 'done11', engine: 'claude', threadId: mine, sessionType: 'thread_owner', createdAt: 1, progress: { inFlight: '', needsYou: [], holder: 'you', next: 'Review', at: 5, overview: { at: 5, items: ['PR-1', 'PR-2'].map(key => ({ key, move: 'the fix', holder: 'you', seen: 1 })) } } } as never)
+  const persist = spyOn(registry, 'persist').mockImplementation(() => {})
+  try {
+    const { post } = serve()
+    changeQuiet({ kind: 'later', thread: mine, asks: ['the fix'], until: Date.now() + 60_000 })
+    const putOff = async (key: string) => { await post('/api/quiet', { kind: 'clear-item', thread: mine, session: 'done-11', key, ask: 'the fix' }); return !!readQuiet().later[mine] }
+    expect([await putOff('PR-1'), await putOff('PR-1'), await putOff('PR-2')]).toEqual([true, true, false])
+  } finally { persist.mockRestore(); registry.delete('done-11') }
+})
+
+// Guards: a second press on a cleared item closing its session's turn because another session has an item of the same key and words.
+test('a repeat Done on an item leaves the turn alone when only another session has that item', async () => {
+  const mine = 'web-00000000-0000-4000-8000-00000000008a'
+  const progress = (items: object[]) => ({ inFlight: '', needsYou: [], holder: 'you' as const, next: 'Look', at: 5, overview: { at: 5, items } })
+  const info = { sessionId: 'done-8', tmuxName: 'done8', engine: 'claude', threadId: mine, sessionType: 'thread_owner', createdAt: 1, progress: progress([]) }
+  registry.set('done-8', info as never)
+  registry.set('done-9', { ...info, sessionId: 'done-9', tmuxName: 'done9', threadId: 'web-00000000-0000-4000-8000-00000000008b', progress: progress([{ key: 'PR-1', move: 'the fix', holder: 'you', seen: 1 }]) } as never)
+  try {
+    expect((await serve().post('/api/quiet', { kind: 'clear-item', thread: mine, session: 'done-8', key: 'PR-1', ask: 'the fix' })).status).toBe(200)
+    expect(standingProgress(info as never)?.holder).toBe('you')
+  } finally { registry.delete('done-8'); registry.delete('done-9') }
+})
+
+// Guards: a session's last item cleared by a page that thought it had more, its turn still saying "On you"; or one dated ahead of the clock back on the next send.
+test('Done on an item closes the turn when nothing else waits, and holds whatever the item\'s own date', async () => {
+  const mine = 'web-00000000-0000-4000-8000-000000000088', since = Date.now() + 3600_000
+  const info = { sessionId: 'done-6', tmuxName: 'done6', engine: 'claude', threadId: mine, sessionType: 'thread_owner', createdAt: 1, progress: { inFlight: '', needsYou: [], holder: 'you' as const, next: 'Review it', at: 5, overview: { at: 5, items: [{ key: 'PR-1', move: 'it', holder: 'you' as const, seen: 1, since }] } } }
+  registry.set('done-6', info as never)
+  const persist = spyOn(registry, 'persist').mockImplementation(() => {})
+  try {
+    const { post } = serve(), clear = (ask: string) => post('/api/quiet', { kind: 'clear-item', thread: mine, session: 'done-6', key: 'PR-1', ask })
+    expect((await clear('it')).status).toBe(200)
+    expect(standingProgress(info)?.holder).toBeUndefined()
+    // Pressed again on a page behind: nothing matches, so its turn stays.
+    Object.assign(info, { lastOperatorMessageAt: 1 })
+    expect((await clear('it, as it was')).status).toBe(200)
+    expect(standingProgress(info)?.holder).toBe('you')
+    const again = parseProgress({ in_flight: '', next: 'Wait', needs_you: [], holder: 'me', overview: { items: [{ key: 'PR-1', move: 'it', holder: 'you', since: new Date(since).toISOString() }] } } as never, Date.now(), info.progress as never)
+    expect(again.kind === 'set' && openNeed(again)).toBe(false)
+  } finally { persist.mockRestore(); registry.delete('done-6') }
 })
 
 // Guards: Done for a session closing another session's turn in the same chat, or an empty session id clearing the chat.

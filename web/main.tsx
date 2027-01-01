@@ -3,10 +3,11 @@
 import { render, type ComponentChildren } from 'preact'
 import { flushSync } from 'preact/compat'
 import { useEffect, useErrorBoundary, useRef, useState } from 'preact/hooks'
-import type { Act, Card, EndedResponse } from '../shared/web-api.js'
+import type { Act, Card, EndedResponse, QuietRequest } from '../shared/web-api.js'
 import { Reply, Restart, Unsent } from './act.js'
 import { useAlerts, useAlertsFrom, useClearResolvedAlerts } from './alerts.js'
 import { useAway } from './away.js'
+import { itemsShown } from './board.js'
 import { Cards } from './cards.js'
 import { Later, morning } from './quiet.js'
 import { Merges } from './merge.js'
@@ -194,7 +195,7 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
     {!inTurn && later(to)}
   </>
   /** Done for a chat's plain reminders: absent where it would clear nothing, and while the page may be behind. */
-  const doneIn = (thread: string) => !lost && live.fresh && board?.canDoneIn(thread) ? () => live.hush({ kind: 'done', thread }) : undefined
+  const doneIn = (thread: string) => !lost && live.fresh && board?.canDoneIn(thread) ? () => live.hush({ kind: 'done', thread, ...itemsShown(board.needsIn(thread)) }) : undefined
   /** The same under what waits, but not under a guest's. */
   const doneFor = (w: Waiting) => { const to = threadOf(w.id); return to && board!.owns(w.id) ? doneIn(to) : undefined }
   /** Done for one reminder: the chat's own where it is the last, or just that one. Absent where it would clear nothing, and while the page may be behind. */
@@ -202,7 +203,11 @@ function App({ hydra, shown, route, show, panelChoice, slimmed: [slim, setSlim],
     const to = threadOf(w.id)
     const how = to && board?.doneOf(to, w, ask, line)
     if (!to || !how || lost || !live.fresh) return undefined
-    return () => live.hush(how === 'chat' ? { kind: 'done', thread: to } : how === 'last' ? { kind: 'clear', thread: to, session: w.id, last: true, asks: [ask, ...w.asks.filter(a => a !== ask)] } : { kind: 'clear', thread: to, session: w.id, asks: [ask] })
+    const change: QuietRequest = how === 'chat' ? { kind: 'done', thread: to, ...itemsShown([w]) }
+      : how === 'last' ? { kind: 'clear', thread: to, session: w.id, last: true, asks: [ask, ...w.asks.filter(a => a !== ask)], ...itemsShown([w]) }
+      : how === 'ask' ? { kind: 'clear', thread: to, session: w.id, asks: [ask] }
+      : { kind: 'clear-item', thread: to, session: w.id, key: how.key, ask }
+    return () => live.hush(change)
   }
   /** `early`: too soon after they came for a press to be meant for them. The box takes words at any time. `closed`: its chat, once nothing waits there. */
   const controls = (w: Waiting, early = false, closed?: string) => {

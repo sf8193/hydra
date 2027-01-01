@@ -14,6 +14,7 @@ import type { FeedState } from '../shared/feed.js'
 import type { Hold, HoldEvent } from '../shared/holds.js'
 import { answeredChange, followedItemsFor, holdChange, progressChanges, type FollowedRef, type ProgressSessionMeta } from '../shared/progress-log.js'
 import { nowMs } from '../shared/clock.js'
+import { openItems } from '../shared/home-board.js'
 
 let unsubs: (() => void)[] = []
 
@@ -65,7 +66,7 @@ function onHoldsChanged(info: SessionInfo, events: readonly HoldEvent[], at: num
     // Ancestor lifted an unkeyed hold of a child thread: tag with the child's name and any matching `for` item on the caller.
     const childKey = ev.of_session ?? ev.of_thread
     const callerItem = ev.of_session
-      ? info.progress?.overview?.items.find(i => i.builder?.toLowerCase() === ev.of_session!.toLowerCase())
+      ? openItems(info.progress?.overview).find(i => i.builder?.toLowerCase() === ev.of_session!.toLowerCase())
       : undefined
     return holdChange(childKey, false, ev, callerItem ? [{ session: info.tmuxName, key: callerItem.key }] : undefined)
   })

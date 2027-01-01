@@ -6,7 +6,8 @@ import type { ChatMessage } from '../shared/chat-entry.js'
 import type { BoardGroup } from '../shared/session-group.js'
 import type { BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
 import type { Act } from '../shared/acts.js'
-import type { FixRequest, PageEvent, PostRequest, PushRequest, SpawnRequest, KeysRequest, Activity } from '../shared/web-api.js'
+import { clearsItem } from '../shared/quiet.js'
+import type { FixRequest, PageEvent, PostRequest, PushRequest, ShownItem, SpawnRequest, KeysRequest, Activity } from '../shared/web-api.js'
 import type { FleetResponse, Turn } from '../shared/web-fleet.js'
 import type { SettingsResponse } from '../shared/web-settings.js'
 import { DEFAULT_ICON, type BuiltInIcon } from '../shared/web-look.js'
@@ -340,15 +341,19 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (route === 'POST /_fake/one') { sessions.splice(0, sessions.length, session('otter', '🦦', 'Fix the flaky relaunch test', 'working')); emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /_fake/board') { emit({ type: 'board' }); return Response.json({}) }
       if (route === 'POST /api/quiet') {
-        const { kind, thread: at, asks: put, until, session: who } = await req.json() as { kind: string; thread: string; asks: string[]; until: number; session?: string }
+        const { kind, thread: at, asks: put, until, session: who, key, ask, items } = await req.json() as { kind: string; thread: string; asks: string[]; until: number; session?: string; key?: string; ask?: string; items?: ShownItem[] }
+        const clears = (n: (typeof asked)[number]) => !n.key || clearsItem(n, items ?? [])
         if (kind === 'later') { const kept = { ...later[at] }; for (const a of put) if (until) kept[a] = until; else delete kept[a]; later[at] = kept }
         if (kind === 'clear') {
-          for (let i = asked.length; i--;) if (threads.get(asked[i]!.session.sessionId) === at && put.includes(asked[i]!.text) && !asked[i]!.key && !asked[i]!.decision && (!who || asked[i]!.session.sessionId === who)) asked.splice(i, 1)
+          for (let i = asked.length; i--;) if (threads.get(asked[i]!.session.sessionId) === at && put.includes(asked[i]!.text) && clears(asked[i]!) && !asked[i]!.decision && (!who || asked[i]!.session.sessionId === who)) asked.splice(i, 1)
           later[at] = Object.fromEntries(Object.entries(later[at] ?? {}).filter(([a]) => !put.includes(a)))
+        } else if (kind === 'clear-item') {
+          for (let i = asked.length; i--;) if (clearsItem(asked[i]!, [{ session: who!, key: key!, ask: ask! }])) asked.splice(i, 1)
+          delete later[at]?.[ask!]
         } else if (kind === 'done') {
           const mine = flat(sessions).filter(s => threads.get(s.sessionId) === at)
           for (const s of mine) Object.assign(s, { holds: false, progress: undefined })
-          for (let i = asked.length; i--;) if (threads.get(asked[i]!.session.sessionId) === at) asked.splice(i, 1)
+          for (let i = asked.length; i--;) if (threads.get(asked[i]!.session.sessionId) === at && clears(asked[i]!)) asked.splice(i, 1)
           delete later[at]
         }
         emit({ type: 'board' })

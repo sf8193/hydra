@@ -6,7 +6,7 @@ import { nextWait } from '../shared/waits.js'
 import { listedHolds, toBoardHolds, type ListedHold } from '../shared/holds.js'
 import { sessionUrl } from '../sessions/anchor-state.js'
 import { effectiveTurn, homeStatusMove, standingProgress, turnSeenOf, type EffectiveTurn } from '../infra/home-status.js'
-import { itemsFollowing, itemsOf, turnsUnder, type HomeStatus, type OverviewItem, type TurnLender } from '../shared/home-board.js'
+import { itemsFollowing, itemsOf, openItems, turnsUnder, type HomeStatus, type OverviewItem, type TurnLender } from '../shared/home-board.js'
 import { occupied } from '../sessions/occupancy.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { owesReply } from './reply-guard.js'
@@ -72,7 +72,7 @@ export const lendersOf = (ss: readonly SessionInfo[], statuses: readonly (HomeSt
 /** What a session says it carries, as `hydra list --json` reads it: its last overview, `at` when it was sent, with each item as the board draws it: one that follows its builder (it sent no holder) has that session's effective turn. Absent for a session that has sent none. */
 export const overviewOf = (info: SessionInfo, lenders: readonly TurnLender[]): { overview?: { lead?: string; items: OverviewItem[]; at: number } } => {
   const overview = info.progress?.overview
-  return overview ? { overview: { ...overview, items: itemsFollowing(overview.items, { sessionId: info.sessionId, name: info.tmuxName, turns: turnsUnder(info.sessionId, lenders) }).map(f => f.item) } } : {}
+  return overview ? { overview: { ...overview, items: itemsFollowing(openItems(overview), { sessionId: info.sessionId, name: info.tmuxName, turns: turnsUnder(info.sessionId, lenders) }).map(f => f.item) } } : {}
 }
 
 /** The names the board knows as live sessions, as it builds them (a session that is occupied: not dead, not gone): the holders that read as `me`. */
