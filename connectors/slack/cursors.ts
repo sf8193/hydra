@@ -188,7 +188,7 @@ export class Cursors {
   }
 
   /**
-   * Forgets the cursor of a channel catch-up no longer reads (taken out of hydra.toml, no tag of the app there): put back, it is read from then on, not from
+   * Forgets the cursor of a channel catch-up no longer reads (taken out of hydra.toml, or renamed in Slack before hydra.toml was; no tag of the app there): put back, it is read from then on, not from
    * where it was left. Not while the channel's name is unknown and a `#name` in hydra.toml is unresolved: it may be that one.
    */
   pruneUnread(app?: string): void {

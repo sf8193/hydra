@@ -278,6 +278,13 @@ describe('what a pass costs, and what stays quiet', () => {
     expect(s.w.stats().dropped).toEqual({ 'catch-up-gap': 1 })
   })
 
+  test("a quiet DM that ends with the bot's own message goes on from now, not from that message on every pass", async () => {
+    const s = setup(DMS)
+    s.post(0, 'hello', { channel: DM }); s.post(20, 'an answer', { channel: DM, user: BOT })
+    await s.w.flush(); await s.pass(); s.now += 600_000; await s.pass()
+    expect(Number(s.w.channelCursor(DM))).toBe(s.now / 1000 - 10)
+  })
+
   test('many watched threads and many DMs in one pass still finish', async () => {
     const s = setup(DMS, { maxConversations: 1000, maxMentionsPer10Min: 1000 })
     for (let i = 0; i < 300; i++) s.post(i, tag)
@@ -506,14 +513,12 @@ describe('two apps in one channel', () => {
 
 describe('when there is too much', () => {
   test('a pass that reads more than the list of heard messages holds loses none of it', async () => {
-    const s = setup(), threads = 7, each = 900
+    const s = setup(undefined, { maxMentionsPer10Min: 100 }), threads = 45, each = 120   // many short threads: a long owed list is slow to keep in order
     for (let t = 0; t < threads; t++) s.post(t, tag)
     await s.w.flush(); await s.pass()
     for (let t = 0; t < threads; t++) for (let i = 0; i < each; i++) s.post(100 + i * threads + t, `r${t}-${i}.`, { thread: t, live: false })
     for (let p = 0; p < 3; p++) expect((await s.pass()).complete).toBe(true)
-    const all = s.sent.join('\n')
-    let got = 0
-    for (let t = 0; t < threads; t++) for (let i = 0; i < each; i++) if (all.includes(`r${t}-${i}.`)) got++
+    const got = new Set(s.sent.join('\n').match(/r\d+-\d+\./g)).size
     expect([got, s.w.stats().dropped]).toEqual([threads * each, {}])
   })
 
