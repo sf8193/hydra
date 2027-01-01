@@ -3,6 +3,7 @@
 // the source only once this answers ok, so every failure must leave no live session behind.
 
 import { existsSync } from 'fs'
+import { LOCAL_HOST } from '../shared/host-protocol.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { cliCaller } from '../sessions/cli-caller.js'
@@ -90,7 +91,7 @@ export async function handleImport(req: CLIRequestFor<'import'>, deps = importDe
   let result
   try {
     result = await deps.doSpawnSession(title, undefined, undefined, {
-      initiator: 'operator', trigger: 'CLI', resumeFrom: claudeSessionId, launchCwd: cwd, engine,
+      initiator: 'operator', trigger: 'CLI', resumeFrom: claudeSessionId, launchCwd: cwd, engine, host: LOCAL_HOST,
       ...(reuseName && { reuseName }), ...(model && { model }), ...(worktree && { reuseWorktree: worktree }),
       carryOver: {
         ...(description && { description }),

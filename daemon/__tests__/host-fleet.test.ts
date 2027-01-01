@@ -1,7 +1,7 @@
 // A host that stops answering and then answers again: its sessions are neither declared dead while it is silent nor revived before it speaks.
 // On its return the snapshot is taken first, and only what the host then says is dead gets the usual death handling.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { observeHosts, startHosts, stopHosts } from '../../app/host-fleet.js'
+import { observeHosts, setHostRecoveryHandler, startHosts, stopHosts } from '../../app/host-fleet.js'
 import { gateway } from '../../infra/config.js'
 import { HostUnreachableError } from '../../infra/host/errors.js'
 import { hosts, type DeclaredHost } from '../../infra/host/pool.js'
@@ -38,7 +38,7 @@ function seed(id: string) {
   return info
 }
 
-beforeEach(() => { ;(gateway as any).send = async () => ({ id: 'm' }); (gateway as any).react = async () => {} })
+beforeEach(() => { ;(gateway as any).send = async () => ({ id: 'm' }); (gateway as any).react = async () => {}; setHostRecoveryHandler(async () => {}) })
 afterEach(() => {
   hosts.configure([]); stopHosts()
   for (const id of ids.splice(0)) { registry.delete(id); transport.bridges.delete(id) }

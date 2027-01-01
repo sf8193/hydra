@@ -21,7 +21,9 @@ import { persistRun } from './persist.js'
 import { cleanupRun, setRunTools } from './tools.js'
 import { armDeferredFallback, canDeferFallback, canFallbackOnDeath } from './fallback-rules.js'
 import { beginRun, cancelRun, capLeftMs, enterFallbackPhase, onRunDisconnect, resetTimeout, resumeParticipant, startHealthMonitor } from './transitions.js'
+import { hosts } from '../../infra/host/pool.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
+import type { HostName } from '../../shared/host-protocol.js'
 
 /** How long after boot a participant's bridge has to be back before its absence is handled as a disconnect (the 3 s auto-resume, then the grace timer). */
 const RECONNECT_WINDOW_MS = 30_000
@@ -29,7 +31,7 @@ const RECONNECT_WINDOW_MS = 30_000
 const PROTOCOLS: Record<string, Protocol> = Object.fromEntries([reviewProto, spikeProto].map(p => [p.name, p]))
 
 /** What a participant's session is at boot: running (re-attach it), or gone (resume it from its Claude session id, if the file has one). */
-export type GuestState = { role: string; sessionId: string; claudeSessionId?: string; running: boolean }
+export type GuestState = { role: string; sessionId: string; claudeSessionId?: string; host?: HostName; running: boolean }
 
 export type ResumePlan =
   | { kind: 'resume'; proto: Protocol; guests: GuestState[] }
@@ -53,7 +55,7 @@ export function planResume(rec: RunRecord, protocols: Record<string, Protocol> =
   const guests = rec.participants.filter(p => p.sessionId !== rec.ownerSessionId).map(p => {
     const info = registry.get(p.sessionId)
     // The id the session holds now; else the one its record held at boot (a guest resumed since the file was written got its id only when its bridge connected); else the file's.
-    return { ...p, claudeSessionId: info?.claudeSessionId ?? savedClaudeId(p.sessionId) ?? p.claudeSessionId, running: !!info && info.sessionType === 'thread_guest' && occupied(occupancy(info)) }
+    return { ...p, claudeSessionId: info?.claudeSessionId ?? savedClaudeId(p.sessionId) ?? p.claudeSessionId, host: hosts.nameOf({ host: info?.host ?? p.host }), running: !!info && info.sessionType === 'thread_guest' && occupied(occupancy(info)) }
   })
   const removed = guests.find(g => !g.running && !heldAtBoot(g.sessionId))
   if (removed) return { kind: 'end', why: `${proto.roles[removed.role] ?? removed.role} was ended after the run was last saved` }
@@ -93,10 +95,37 @@ async function endGuestsOfUnreadableRuns(): Promise<void> {
   }
 }
 
+const runsWaitingForHost = new Map<HostName, Map<string, RunRecord>>()
+
+/** Retries protocol runs whose gone remote guests waited for `host` to connect at boot. */
+export async function resumeWaitingRunsForHost(host: HostName): Promise<void> {
+  const waiting = runsWaitingForHost.get(host)
+  if (!waiting || waiting.size === 0) return
+  runsWaitingForHost.delete(host)
+  for (const rec of waiting.values()) {
+    try { await resumeRun(rec) } catch (err) {
+      const half = runs.get(rec.id)
+      if (half) { clearTimers(half); cleanupRun(half) }
+      process.stderr.write(`daemon: run ${rec.id} (${rec.protocol}) could not be taken up after ${host} connected: ${err instanceof Error ? err.stack ?? err.message : err}\n`)
+      await endRun(rec, `hydra could not take it up after restarting (${err instanceof Error ? err.message : err})`).catch(() => {})
+    }
+  }
+}
+
 async function resumeRun(rec: RunRecord): Promise<void> {
   const plan = planResume(rec)
   if (plan.kind === 'end') return endRun(rec, plan.why)
   const { proto, guests } = plan
+  const waitingGuest = guests.find(g => !g.running && g.host && g.host !== hosts.localName && hosts.of({ host: g.host }).reading() === undefined)
+  if (waitingGuest?.host) {
+    // Keep running sibling guests marked claimed so endGuestsOfUnreadableRuns will not reap them while deferred.
+    for (const g of guests) if (g.running) sessionToRun.set(g.sessionId, rec.id)
+    const bucket = runsWaitingForHost.get(waitingGuest.host) ?? new Map<string, RunRecord>()
+    bucket.set(rec.id, rec)
+    runsWaitingForHost.set(waitingGuest.host, bucket)
+    process.stderr.write(`daemon: ${proto.name} run ${rec.id}: waiting for host ${waitingGuest.host} to resume ${waitingGuest.role}\n`)
+    return
+  }
 
   const run: ProtocolRun = {
     id: rec.id, protocol: proto, threadId: rec.threadId, ownerSessionId: rec.ownerSessionId,
@@ -135,7 +164,7 @@ async function resumeRun(rec: RunRecord): Promise<void> {
     for (const g of gone) {
       try {
         if (!g.claudeSessionId) throw new Error('no session id to resume it from')
-        await resumeParticipant(run, g.role, g.sessionId, g.claudeSessionId)
+        await resumeParticipant(run, g.role, g.sessionId, g.claudeSessionId, g.host)
       } catch (err) {
         const why = `${proto.roles[g.role] ?? g.role} could not be resumed after hydra restarted (${err instanceof Error ? err.message : err})`
         run.participants.set(g.role, g.sessionId)
@@ -194,6 +223,7 @@ async function announceResumed(run: ProtocolRun): Promise<void> {
 /** A run that cannot go on: its guests are ended with a record, its thread is told what was lost and how to start it again, its file is removed. */
 async function endRun(rec: RunRecord, why: string): Promise<void> {
   for (const p of rec.participants) {
+    if (sessionToRun.get(p.sessionId) === rec.id) sessionToRun.delete(p.sessionId)
     if (p.sessionId === rec.ownerSessionId) continue
     const info = registry.get(p.sessionId)
     if (info?.sessionType === 'thread_guest' && info.threadId === rec.threadId) await runnerLifecycle.killSession(info, `the run it belonged to could not go on: ${why}`, { ended: 'killed by hydra' }).catch(err => process.stderr.write(`daemon: ending ${p.sessionId} failed: ${err}\n`))

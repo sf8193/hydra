@@ -2,15 +2,17 @@
 
 import { existsSync } from 'fs'
 import { registry, threadRegistry, type Predecessor, type SessionInfo, type ThreadSessionEntry } from '../sessions/registry.js'
-import { CLAUDE_CONFIG } from '../infra/config.js'
-import { claudeTrusts } from '../infra/claude-trust.js'
+import { hosts } from '../infra/host/pool.js'
 import { shq } from '../infra/exported-file.js'
-import { transcriptPathFor } from '../infra/usage.js'
+import type { HostName, InspectForkErrorKind } from '../shared/host-protocol.js'
 import { resolveEngine } from '../sessions/engine-instances.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { UUID } from '../shared/constants.js'
 import { ENGINE_PROFILES, type EngineName } from '../shared/engines/index.js'
 import { claudeLaunchCwd, predecessorOf } from './session-lifecycle.js'
+
+/** Fork source with `host` normalized via `hosts.nameOf(...)` so `SpawnOpts.host` is never ambiguously undefined. */
+export type ResolvedForkSource = Predecessor & { host: HostName }
 
 /** What a session is looked up by, kept both on its record and in thread history. */
 type SessionKeys = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'claudeSessionId' | 'codexThreadId'>
@@ -34,15 +36,38 @@ function findSession(matches: (s: SessionKeys) => boolean): { record: SessionInf
 
 const goneError = (name: string) => new Error(`fork_from: no transcript found for ${name} — its conversation is gone; spawn fresh with read_thread instead`)
 
+const inspectFailure = (name: string, res: { kind: InspectForkErrorKind; reason: string }): Error =>
+  res.kind === 'cwd_missing' ? new Error(`cannot fork: ${res.reason}`) : goneError(name)
+
+const noIdError = (name: string) => new Error(`fork_from: ${name} has no conversation id to fork — spawn fresh with read_thread instead`)
+
+async function inspectForkOrThrow(host: HostName, name: string, claudeSessionId: string, cwd?: string): Promise<string> {
+  const inspected = await hosts.of({ host }).runTask({ kind: 'inspect_fork', claudeSessionId, ...(cwd !== undefined && { cwd }) })
+  if (!inspected.ok) throw inspectFailure(name, inspected)
+  return inspected.cwd
+}
+
 /** A fork source rebuilt from a history entry, whose record is gone. History keeps no cwd: a Claude transcript names it. */
-function forkSourceOfHistory(h: ThreadSessionEntry): Predecessor | undefined {
+async function forkSourceOfHistory(h: ThreadSessionEntry): Promise<{ source: ResolvedForkSource; inspectedRemote?: true } | undefined> {
   const { engine } = h
   const fork = resolveEngine(engine).recoveryPlan({ tmuxName: h.tmuxName, claudeSessionId: h.claudeSessionId, codexThreadId: h.codexThreadId, codexHomeName: h.codexHomeName }).fork
   if (!fork) return undefined
-  // An engine that cannot fork is refused before this, so its missing cwd never matters.
-  const cwd = fork.claudeSessionId ? claudeLaunchCwd(fork.claudeSessionId) : process.env.SPAWN_CWD
+  const host = hosts.nameOf(h)
+  const isLocal = host === hosts.localName
+  let cwd: string | undefined
+  let inspectedRemote: true | undefined
+  if (fork.claudeSessionId) {
+    if (isLocal) {
+      cwd = claudeLaunchCwd(fork.claudeSessionId)
+    } else {
+      cwd = await inspectForkOrThrow(host, h.tmuxName, fork.claudeSessionId)
+      inspectedRemote = true
+    }
+  } else {
+    cwd = process.env.SPAWN_CWD
+  }
   if (!cwd) throw goneError(h.tmuxName)
-  return { engine, fork, cwd, ...(h.model ? { model: h.model } : {}) }
+  return { source: { engine, fork, cwd, host, ...(h.model ? { model: h.model } : {}) }, inspectedRemote }
 }
 
 /** Throws when the engine's profile says its sessions cannot be forked. */
@@ -52,12 +77,17 @@ function refuseUnforkable(engine: EngineName, name: string): void {
 }
 
 /** A found session's fork source. Its engine is asked first: one that cannot fork has no plan, and "no conversation id" would blame the wrong thing. */
-function forkSourceOf(found: NonNullable<ReturnType<typeof findSession>>): Predecessor {
+async function forkSourceOf(found: NonNullable<ReturnType<typeof findSession>>): Promise<{ source: ResolvedForkSource; inspectedRemote?: true }> {
   const { engine, tmuxName } = 'record' in found ? found.record : found.history
   refuseUnforkable(engine, tmuxName)
-  const source = 'record' in found ? predecessorOf(found.record) : forkSourceOfHistory(found.history)
-  if (!source) throw new Error(`fork_from: ${tmuxName} has no conversation id to fork — spawn fresh with read_thread instead`)
-  return source
+  if ('record' in found) {
+    const raw = predecessorOf(found.record)
+    if (!raw) throw noIdError(tmuxName)
+    return { source: { ...raw, host: hosts.nameOf(raw) } }
+  }
+  const built = await forkSourceOfHistory(found.history)
+  if (!built) throw noIdError(tmuxName)
+  return built
 }
 
 /** The exact form of a Claude conversation's sessionId: fork_from reads a value in it as an id, never as a name. */
@@ -70,22 +100,22 @@ function sessionNowIn(id: string): { record: SessionInfo } | undefined {
 }
 
 /** The fork source of one Claude conversation: hydra's own record of it, else its transcript, which names the folder but no session or model. */
-function forkSourceOfConversation(id: string): Predecessor {
+async function forkSourceOfConversation(id: string): Promise<ResolvedForkSource> {
   const found = findSession(s => s.claudeSessionId === id) ?? sessionNowIn(id)
   if (found) {
-    const source = forkSourceOf(found)
-    // A record outlives its transcript, and the launch would resume a file that is not there.
-    if (!transcriptPathFor(id)) throw goneError(source.fork.parentName)
+    const { source, inspectedRemote } = await forkSourceOf(found)
+    if (!inspectedRemote) await inspectForkOrThrow(source.host, source.fork.parentName, id, source.cwd)
     return source
   }
-  const cwd = claudeLaunchCwd(id)
-  if (cwd) {
+  const inspected = await hosts.local.runTask({ kind: 'inspect_fork', claudeSessionId: id })
+  if (inspected.ok) {
     // A launch marks its folder as trusted for good, which lets the folder's own Claude settings and hooks run: a copy must not be what grants that.
-    if (existsSync(cwd) && !claudeTrusts(cwd, CLAUDE_CONFIG)) {
-      throw new Error(`fork_from: hydra has no record of conversation ${id}, and Claude does not trust the folder it ran in, ${cwd} — a fork would trust it for good. If it should be trusted, the operator runs \`CLAUDE_CONFIG_DIR=${shq(CLAUDE_CONFIG)} claude\` there once and accepts the trust question`)
+    if (!inspected.trusted) {
+      throw new Error(`fork_from: hydra has no record of conversation ${id}, and Claude does not trust the folder it ran in, ${inspected.cwd} — a fork would trust it for good. If it should be trusted, the operator runs \`CLAUDE_CONFIG_DIR=${shq(inspected.claudeConfigDir)} claude\` there once and accepts the trust question`)
     }
-    return { engine: 'claude', fork: { claudeSessionId: id, parentName: `conversation ${id.slice(0, 8)}` }, cwd }
+    return { engine: 'claude', fork: { claudeSessionId: id, parentName: `conversation ${id.slice(0, 8)}` }, cwd: inspected.cwd, host: hosts.localName }
   }
+  if (inspected.kind === 'cwd_missing') throw new Error(`cannot fork: ${inspected.reason}`)
   const other = findSession(s => s.sessionId === id || s.codexThreadId === id)
   if (other) {
     const { engine, tmuxName } = 'record' in other ? other.record : other.history
@@ -103,21 +133,30 @@ function forkSourceOfConversation(id: string): Predecessor {
  * fork grants no new information access. Control of the fork (kill, peek, death notice)
  * belongs to the spawner — see isParentOf.
  */
-export function resolveForkSource(from: string, callerSessionId: string | undefined): Predecessor {
-  let source: Predecessor | undefined
+export async function resolveForkSource(from: string, callerSessionId: string | undefined): Promise<ResolvedForkSource> {
+  let source: ResolvedForkSource
+  let inspectedRemote = false
   if (from === 'predecessor') {
     const caller = callerSessionId ? registry.get(callerSessionId) : undefined
-    source = caller?.predecessor
-    if (!source) throw new Error(`fork_from="predecessor": ${caller?.tmuxName ?? 'this session'} has no predecessor — only a session that took over by handoff has one`)
-    refuseUnforkable(source.engine, source.fork.parentName)
+    const raw = caller?.predecessor
+    if (!raw) throw new Error(`fork_from="predecessor": ${caller?.tmuxName ?? 'this session'} has no predecessor — only a session that took over by handoff has one`)
+    refuseUnforkable(raw.engine, raw.fork.parentName)
+    source = { ...raw, host: hosts.nameOf(raw) }
   } else if (CONVERSATION_ID.test(from)) {
-    source = forkSourceOfConversation(from.toLowerCase())
+    return forkSourceOfConversation(from.toLowerCase())
   } else {
     const found = findSession(s => s.tmuxName === from)
     if (!found) throw new Error(`fork_from: no session named "${from}" — call list_sessions for live names`)
-    source = forkSourceOf(found)
+    const built = await forkSourceOf(found)
+    source = built.source
+    inspectedRemote = !!built.inspectedRemote
   }
-  // Checked here, before doSpawnSession creates a thread; its own check is the backstop for resumes.
-  if (!existsSync(source.cwd)) throw new Error(`cannot fork: the source's launch directory ${source.cwd} no longer exists`)
+  // Checked on the owning host before doSpawnSession creates a thread; Spawn Stage 3 / Host.launch backstop resumes.
+  if (inspectedRemote) return source
+  if (source.host !== hosts.localName && source.fork.claudeSessionId) {
+    await inspectForkOrThrow(source.host, source.fork.parentName, source.fork.claudeSessionId, source.cwd)
+  } else if (source.host === hosts.localName && !existsSync(source.cwd)) {
+    throw new Error(`cannot fork: the source's launch directory ${source.cwd} no longer exists`)
+  }
   return source
 }

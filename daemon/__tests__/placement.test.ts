@@ -38,9 +38,14 @@ test('a host with little free memory is still chosen when it has the most: there
   expect(pick([h('local', { freeRamMB: 1 * GB }), h('mini2', { freeRamMB: 1.5 * GB })])).toEqual({ host: MINI2 })
 })
 
-// Regression: a record naming a declared remote host (carried over by a revive, recovery or handoff) must not launch there while launch writes to the daemon's disk.
-test('a session carried over from a remote host is refused: remote launch is not built', () => {
-  expect(hostForSpawn({ carryOver: { host: MINI2 } } as never, 'claude')).toMatchObject({ refused: expect.stringContaining('remote launch is not built') })
+test('a session carried over from an unanswering remote host is refused clearly; from a live one stays pinned there', () => {
+  expect(hostForSpawn({ carryOver: { host: MINI2 } } as never, 'claude')).toMatchObject({ refused: expect.stringContaining('host mini2 is not answering') })
+  const mini = { name: MINI2, bridgeEndpoint: '/x', maxSessions: 4, view: () => ({ liveness: () => 'alive' }), reading: () => ({ freeRamMB: 64 * GB }) } as unknown as DeclaredHost
+  hosts.configure([mini])
+  try {
+    expect(hostForSpawn({ carryOver: { host: MINI2 } } as never, 'claude')).toMatchObject({ host: MINI2 })
+    expect(hostForSpawn({ carryOver: { host: MINI2 } } as never, 'claude', true)).toMatchObject({ refused: expect.stringContaining('confined specialists run only on local') })
+  } finally { hosts.configure([]) }
 })
 
 test('with no host configured it is local, and when no host answers or has a free session slot the answer is a refusal that names each', () => {
@@ -49,12 +54,15 @@ test('with no host configured it is local, and when no host answers or has a fre
   expect(refused).toMatchObject({ refused: expect.stringContaining('mini2: not answering; mini3: at its 4 sessions') })
 })
 
-test('a spawn is placed on local even when a reachable remote has the most free memory', () => {
+test('an unconfined Claude spawn spreads to the reachable remote with the most free memory; confined stays on local', () => {
   const mini = { name: MINI2, bridgeEndpoint: '/x', maxSessions: 4, view: () => ({ liveness: () => 'alive' }), reading: () => ({ freeRamMB: 64 * GB }) } as unknown as DeclaredHost
   hosts.configure([mini])
   try {
     const placed = hostForSpawn(undefined, 'claude')
-    expect(placed).toMatchObject({ host: LOCAL_HOST })
+    expect(placed).toMatchObject({ host: MINI2 })
     if ('started' in placed) placed.started()
+    const confined = hostForSpawn(undefined, 'claude', true)
+    expect(confined).toMatchObject({ host: LOCAL_HOST })
+    if ('started' in confined) confined.started()
   } finally { hosts.configure([]) }
 })

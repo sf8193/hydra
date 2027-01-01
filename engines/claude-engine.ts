@@ -311,8 +311,8 @@ export class ClaudeEngine implements EngineAdapter {
   async askFork(plan: ForkPlan, cwd: string, question: string, timeoutMs: number, model?: string): Promise<string> {
     // Narrows the shared ForkPlan type: Claude's recoveryPlan only yields a fork that has the id.
     if (!plan.claudeSessionId) throw new Error(`ask_predecessor: ${plan.parentName} has no Claude session id to fork`)
-    // the predecessor's host (Predecessor records none yet)
-    const answer = await hosts.local.runTask({ kind: 'ask_fork', claudeSessionId: plan.claudeSessionId, cwd, question, model, timeoutMs })
+    // Route to the predecessor's host (defaults to local when absent).
+    const answer = await hosts.of({ host: plan.host }).runTask({ kind: 'ask_fork', claudeSessionId: plan.claudeSessionId, cwd, question, model, timeoutMs })
     if (!answer.ok) throw new Error(`ask_predecessor: ${answer.reason}`)
     return answer.text
   }
@@ -412,7 +412,7 @@ export class ClaudeEngine implements EngineAdapter {
         tmuxName, sessionId, model, platform: PLATFORM, mode,
         ...(input.threadId ? { threadId: input.threadId } : {}),
         ...(input.sessionType ? { sessionType: input.sessionType } : {}),
-        cwd: spawnCd,
+        ...(spawnCd ? { cwd: spawnCd } : {}),
         ...(worktreePath ? { worktreePath } : {}),
         ...(input.sessionToken ? { sessionToken: input.sessionToken } : {}),
         ...(fallback ? { fallbackOAuthToken: fallback } : {}),

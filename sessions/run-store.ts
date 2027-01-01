@@ -11,11 +11,12 @@ import { join } from 'path'
 import { STATE_DIR, STATE_WRITABLE } from '../infra/config.js'
 import { tmuxSync } from '../infra/tmux.js'
 import { atomicWriteFileSync } from '../infra/util.js'
+import { LOCAL_HOST, type HostName } from '../shared/host-protocol.js'
 
 export const RUN_FILE_VERSION = 1
 
 /** One non-owner participant as the run knew it. `claudeSessionId`: what a resume continues when its session is gone. */
-export type RunParticipantRecord = { role: string; sessionId: string; claudeSessionId?: string }
+export type RunParticipantRecord = { role: string; sessionId: string; claudeSessionId?: string; host?: HostName }
 
 export type RunRecord = {
   v: typeof RUN_FILE_VERSION
@@ -118,16 +119,73 @@ export const savedClaudeId = (sessionId: string): string | undefined => guestsAt
 /** A run's guest that sessions.json held at this boot. One it did not hold was ended after the run was saved (by a hydra rolled back in between, or by a kill): the run is over. */
 export const heldAtBoot = (sessionId: string): boolean => guestsAtBoot.has(sessionId)
 
+/** Remote orphan guests whose kill was deferred during synchronous boot load until their host connects. */
+export type PendingRemoteGuestKill = { tmuxName: string; host: HostName }
+const pendingKillsFile = () => join(STATE_DIR, 'pending-remote-guest-kills.json')
+let pendingKillsLoaded = false
+const pendingRemoteGuestKills: PendingRemoteGuestKill[] = []
+
+function pushIfMissing(kill: PendingRemoteGuestKill): boolean {
+  if (pendingRemoteGuestKills.some(x => x.host === kill.host && x.tmuxName === kill.tmuxName)) return false
+  pendingRemoteGuestKills.push(kill)
+  return true
+}
+
+function loadPendingRemoteGuestKills(): void {
+  if (pendingKillsLoaded) return
+  pendingKillsLoaded = true
+  try {
+    const raw = JSON.parse(readFileSync(pendingKillsFile(), 'utf8')) as PendingRemoteGuestKill[]
+    if (Array.isArray(raw)) {
+      for (const g of raw) {
+        if (g && typeof g.tmuxName === 'string' && typeof g.host === 'string') pushIfMissing(g)
+      }
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') process.stderr.write(`daemon: pending remote guest kills load failed: ${err}\n`)
+  }
+}
+
+function savePendingRemoteGuestKills(): void {
+  if (!STATE_WRITABLE) return
+  try {
+    if (pendingRemoteGuestKills.length === 0) unlinkSync(pendingKillsFile())
+    else { mkdirSync(STATE_DIR, { recursive: true }); atomicWriteFileSync(pendingKillsFile(), JSON.stringify(pendingRemoteGuestKills) + '\n') }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') process.stderr.write(`daemon: pending remote guest kills save failed: ${err}\n`)
+  }
+}
+
+export function requeueRemoteGuestKill(kill: PendingRemoteGuestKill): void {
+  loadPendingRemoteGuestKills()
+  if (pushIfMissing(kill)) savePendingRemoteGuestKills()
+}
+
+/** Returns and clears queued orphan guest kills waiting on `host`. */
+export function takePendingRemoteGuestKills(host: HostName): PendingRemoteGuestKill[] {
+  loadPendingRemoteGuestKills()
+  const due: PendingRemoteGuestKill[] = []
+  for (let i = pendingRemoteGuestKills.length - 1; i >= 0; i--) {
+    if (pendingRemoteGuestKills[i]!.host === host) due.push(...pendingRemoteGuestKills.splice(i, 1))
+  }
+  if (due.length > 0) savePendingRemoteGuestKills()
+  return due.reverse()
+}
+
 /**
  * Whether a guest in sessions.json keeps running through boot: one a run file names, on a tmux that is not gone; or, while some run
  * file cannot be read, any guest still running (resume.ts ends it in the open once it knows no run claims it). Any other is ended here
- * (its tmux killed). Only the state's owner kills: a one-off script importing the registry must not touch live sessions.
+ * (its tmux killed locally, or persisted & queued for async `hosts.of(g).stop` on remote hosts). Only the state's owner kills.
  */
-export function keepGuest(info: { sessionId: string; tmuxName: string; claudeSessionId?: string }, tmuxGone: boolean): boolean {
+export function keepGuest(info: { sessionId: string; tmuxName: string; claudeSessionId?: string; host?: HostName }, tmuxGone: boolean): boolean {
   const { records, unreadable } = scanRuns()
   const mine = records.some(r => r.participants.some(p => p.sessionId === info.sessionId && p.sessionId !== r.ownerSessionId))
   if (mine) guestsAtBoot.set(info.sessionId, info.claudeSessionId)
   if ((mine || unreadable.length > 0) && !tmuxGone) return true
+  if (info.host && info.host !== LOCAL_HOST) {
+    if (STATE_WRITABLE) requeueRemoteGuestKill({ tmuxName: info.tmuxName, host: info.host })
+    return false
+  }
   // Raw on purpose: this runs inside the registry's synchronous boot load (its rewrite is open as #1189), where no host call can be awaited.
   if (STATE_WRITABLE) try { tmuxSync(['kill-session', '-t', info.tmuxName]) } catch {}
   return false

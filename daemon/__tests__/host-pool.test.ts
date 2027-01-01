@@ -76,14 +76,16 @@ describe('a successor stays on its predecessor\'s machine', () => {
   test('carryOver names the host (local for a record that names none), and a spawn that carries it is not placed', () => {
     expect(carryOver({ host: MINI } as SessionInfo).host).toBe(MINI)
     expect(carryOver({} as SessionInfo).host).toBe(hosts.localName)
-    // mini2 is not declared and not answering: the revive still names it, and nothing starts elsewhere (it is refused: remote launch is not built).
-    expect(hostForSpawn({ carryOver: carryOver({ host: MINI } as SessionInfo) }, 'claude')).toMatchObject({ refused: expect.stringContaining('remote launch is not built') })
+    // mini2 is not declared and not answering: the revive still names it, and nothing starts elsewhere.
+    expect(hostForSpawn({ carryOver: carryOver({ host: MINI } as SessionInfo) }, 'claude')).toMatchObject({ refused: expect.stringContaining('host mini2 is not answering') })
   })
 
   test('a handoff to an engine that only runs on local is refused when the work is on another machine', () => {
     const carried = { carryOver: carryOver({ host: MINI } as SessionInfo) }
     for (const engine of ['codex', 'agy', 'omp'] as const) expect(hostForSpawn(carried, engine)).toEqual({ refused: expect.stringContaining(`runs only on local; this session's work is on mini2`) })
-    expect(hostForSpawn({ carryOver: carryOver({} as SessionInfo) }, 'codex')).toMatchObject({ host: hosts.localName })
+    const localCodex = hostForSpawn({ carryOver: carryOver({} as SessionInfo) }, 'codex')
+    expect(localCodex).toMatchObject({ host: hosts.localName })
+    if ('started' in localCodex) localCodex.started()
   })
 })
 

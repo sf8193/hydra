@@ -25,6 +25,7 @@ import { HostProtocolError, HostUnreachableError } from './errors.js'
 import { checkAndPinHostIdentity, readPinnedIdentity } from './host-identities.js'
 import { INTERACT_TIMEOUT_MS, KILL_TIMEOUT_MS, SCREEN_TIMEOUT_MS } from './local-host.js'
 import { BRIDGE_SYNC_LAUNCH_WAIT_MS } from '../claude-launch-cmd.js'
+import { CUT_TIMEOUT_MS } from '../claude-fork.js'
 import { PaneQueue, paneName } from './pane-queue.js'
 
 /** A snapshot older than this says nothing about liveness: the vitals tick is a minute apart, so two ticks and a margin. */
@@ -65,7 +66,7 @@ const TIMEOUT_MS: { [K in WireOp]: (args: WireArgs[K]) => number } = {
   worktree: args => WORKTREE_TIMEOUT_MS[args.kind],
   put: () => 30_000,
   pull: () => 30_000,
-  task: args => (args.kind === 'ask_fork' ? args.timeoutMs + TRANSPORT_MARGIN_MS : TASK_DEFAULT_MS),
+  task: args => (args.kind === 'ask_fork' ? args.timeoutMs + TRANSPORT_MARGIN_MS : args.kind === 'cut_fork' ? CUT_TIMEOUT_MS + TRANSPORT_MARGIN_MS : TASK_DEFAULT_MS),
 }
 
 const sha256 = (s: string): Buffer => createHash('sha256').update(s, 'utf8').digest()

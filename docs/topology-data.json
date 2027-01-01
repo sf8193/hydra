@@ -669,10 +669,6 @@
       "infra_tmux"
     ],
     [
-      "app_bridge-server",
-      "sessions_idle-limit"
-    ],
-    [
       "sessions_protocol-registry",
       "sessions_registry"
     ],
@@ -1095,6 +1091,14 @@
     [
       "app_lifecycle_channel",
       "sessions_access"
+    ],
+    [
+      "app_lifecycle_channel",
+      "sessions_bridge-transport"
+    ],
+    [
+      "app_lifecycle_channel",
+      "sessions_tool-surface"
     ],
     [
       "app_recovery",

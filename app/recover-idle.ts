@@ -71,3 +71,31 @@ export function leftIdleLines(left: LeftIdle[]): string[] {
 /** A bare `recover`'s line for the sessions it does not bring back: those left dead as idle at a boot. */
 export const leftIdleNote = (left: SessionInfo[]): string =>
   `💤 ${left.length} left dead as idle at a boot, not revived by a bare \`recover\`: ${left.map(i => `\`${i.tmuxName}\``).join(', ')}. \`recover idle\` brings them back, \`recover <name>\` one.`
+
+/** Human-readable elapsed gap string for boot recovery notices. */
+export function formatRecoveryGap(ms: number): string {
+  const hrs = Math.floor(ms / 3_600_000)
+  const mins = Math.floor((ms % 3_600_000) / 60_000)
+  return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`
+}
+
+export type RecoverResult =
+  | { name: string; threadUrl?: string; displayName?: string; method: 'resumed' | 'forked' | 'resurrected'; newName: string }
+  | { name: string; threadUrl?: string; displayName?: string; method: 'already-live'; liveAs: string }
+  | { name: string; threadUrl?: string; displayName?: string; method: 'failed'; reason: string }
+
+/** Formats the operator-facing boot auto-recovery summary message. */
+export function formatAutoRecoverySummary(results: readonly RecoverResult[], gapMs?: number, leftIdle: LeftIdle[] = []): string {
+  const recovered = results.filter((r): r is Extract<RecoverResult, { newName: string }> => r.method === 'resumed' || r.method === 'forked' || r.method === 'resurrected')
+  const live = results.filter((r): r is Extract<RecoverResult, { method: 'already-live' }> => r.method === 'already-live')
+  const failed = results.filter((r): r is Extract<RecoverResult, { method: 'failed' }> => r.method === 'failed')
+
+  const gapStr = gapMs ? ` — ${formatRecoveryGap(gapMs)} gap` : ''
+  const lines = [results.length ? `🔮 **Fleet recovered**${gapStr}` : `💤 **Boot recovery: nothing revived**${gapStr}`, '']
+  for (const r of recovered) lines.push(`${r.method === 'resumed' ? '✅' : '🔁'} ${r.threadUrl ? `[${r.newName}](${r.threadUrl})` : `\`${r.newName}\``}${r.displayName ? ` — ${r.displayName}` : ''} (${r.method})`)
+  for (const r of live) lines.push(`☑️ ${r.threadUrl ? `[${r.name}](${r.threadUrl})` : `\`${r.name}\``}${r.displayName ? ` — ${r.displayName}` : ''} (already live as \`${r.liveAs}\`: filled before recovery reached it)`)
+  for (const r of failed) lines.push(`❌ ${r.threadUrl ? `[${r.name}](${r.threadUrl})` : `\`${r.name}\``}${r.displayName ? ` — ${r.displayName}` : ''} (${r.reason})`)
+  if (recovered.length > 0) lines.push('', '_Recovered sessions re-reading thread context._')
+  lines.push(...leftIdleLines(leftIdle))
+  return lines.join('\n')
+}

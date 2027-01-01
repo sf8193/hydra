@@ -150,7 +150,6 @@ graph TD
   app_bridge-server --> app_main-guard
   app_bridge-server --> infra_util
   app_bridge-server --> infra_tmux
-  app_bridge-server --> sessions_idle-limit
   sessions_protocol-registry --> sessions_registry
   app_protocol-runner --> sessions_registry
   app_protocol-runner --> infra_util
@@ -257,6 +256,8 @@ graph TD
   app_lifecycle_channel --> shared_constants
   app_lifecycle_channel --> infra_usage
   app_lifecycle_channel --> sessions_access
+  app_lifecycle_channel --> sessions_bridge-transport
+  app_lifecycle_channel --> sessions_tool-surface
   app_recovery --> infra_config
   app_recovery --> sessions_registry
   app_recovery --> sessions_anchor-state

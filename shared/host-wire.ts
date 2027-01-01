@@ -197,6 +197,9 @@ const TASK = kinded({
   ask_fork: { claudeSessionId: 'string', cwd: 'string', question: 'string', 'model?': 'string', timeoutMs: 'number' },
   detect_pr: { cwd: 'string' },
   pre_handoff: { subject: 'object', 'letter?': 'string' },
+  inspect_fork: { claudeSessionId: 'string', 'cwd?': 'string' },
+  cut_fork: { from: 'string', at: 'string', cwd: 'string', 'model?': 'string' },
+  drop_cut: { id: 'string' },
 })
 
 const SAFE_FILE_PART_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/
@@ -337,6 +340,13 @@ const VALUE_CHECKS: { [K in WireOp]: Check } = {
     pre_handoff: v => field(v, 'ok') === true ? fields({ path: 'string' }, 'open')(v)
       : field(v, 'kind') === 'letter' ? fields({ 'path?': 'string' }, 'open')(v)
         : field(v, 'kind') === 'hook' ? fields({ output: 'string' }, 'open')(v) : 'is not a pre-handoff answer',
+    inspect_fork: v => field(v, 'ok') === true
+      ? fields({ ok: 'boolean', cwd: 'string', trusted: 'boolean', claudeConfigDir: 'string' }, 'open')(v)
+      : field(v, 'ok') === false
+        ? fields({ ok: 'boolean', kind: 'string', reason: 'string' }, 'open')(v) ?? oneOf('no_transcript', 'no_cwd', 'cwd_missing')(field(v, 'kind'))
+        : 'ok is not a boolean',
+    cut_fork: okOrRefused({ id: 'string', at: 'string' }),
+    drop_cut: v => (field(v, 'ok') === true ? undefined : 'ok is not true'),
   }),
 }
 
