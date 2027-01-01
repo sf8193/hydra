@@ -2,13 +2,15 @@
 // death report to the daemon log. A crashed spawn otherwise leaves no cause, no
 // stderr, and no link to its transcript.
 
-import { readFileSync, statSync, fstatSync, openSync, readSync, closeSync, writeFileSync } from 'fs'
+import { readFileSync } from 'fs'
 import { occupancy } from './session-reachability.js'
 import { execFileSync } from 'child_process'
 import { markDead, registry } from './registry.js'
 import type { SessionInfo } from './registry.js'
 import { formatDuration } from '../infra/util.js'
 import { PLATFORM } from '../infra/config.js'
+import { CRASH_LOG_TAIL_LINES, DEBUG_LOG_TAIL_LINES, STDERR_LOG_TAIL_LINES, frontTrim, trimSpawnLog } from '../infra/log-trim.js'
+export { trimSpawnLog }
 import { transcriptPathFor } from '../infra/usage.js'
 import { sampleCpu, type CpuSample, type CpuVitals } from './cpu-watch.js'
 import { formatPct, formatPressure, type SystemPressure } from '../infra/cpu-spin.js'
@@ -32,14 +34,6 @@ const VITALS_INTERVAL_MS = 60_000
 // the same loop had it back to 4.8GB by 2026-09-10 because nothing capped it.
 const DAEMON_LOG_MAX_BYTES = 512 * 1024 * 1024
 const DAEMON_LOG_KEEP_BYTES = 64 * 1024 * 1024
-
-const SPAWN_LOG_MAX_BYTES = 5 * 1024 * 1024
-const SPAWN_LOG_KEEP_BYTES = 2 * 1024 * 1024
-
-// How much pane tail the autopsy reads into the daemon log (PRESERVE, hardware-only).
-// The channel crash notice gets a LINK to the log, never the bytes — so there is no
-// channel-excerpt shaping to configure.
-const CRASH_LOG_TAIL_LINES = 30
 
 export type VitalsSample = { rssMB: number; at: number }
 
@@ -65,7 +59,7 @@ function dur(ms: number): string {
 export function logCorrelation(info: SessionInfo): void {
   if (correlatedSessions.has(info.sessionId)) return
   correlatedSessions.add(info.sessionId)
-  const transcript = transcriptPathFor(info.claudeSessionId)
+  const transcript = hosts.of(info) === hosts.local ? transcriptPathFor(info.claudeSessionId) : undefined
   process.stderr.write(
     `daemon: correlate ${info.tmuxName}: hydra=${info.sessionId} ` +
     `claude=${info.claudeSessionId ?? '?'} ` +
@@ -81,13 +75,6 @@ export function sessionVitalsLine(info: SessionInfo, now: number, isConnected: (
   return `${info.tmuxName} pid=${v.pid ?? '?'} rss=${v.rssMB ?? '?'}MB${cpuPart} up=${dur(now - info.createdAt)} idle=${dur(now - info.lastActive)}${conn}`
 }
 
-// Truncate an over-cap spawn log in place, keeping the last SPAWN_LOG_KEEP_BYTES
-// (the inode-preservation rationale is at the writeFileSync call below). Best-effort
-// — a few bytes appended during the read→write window may be lost; only over the cap.
-export function trimSpawnLog(path: string): void {
-  frontTrim(path, SPAWN_LOG_MAX_BYTES, SPAWN_LOG_KEEP_BYTES, 'spawn-log')
-}
-
 /**
  * Cap the daemon's own log, on the same principle as a spawn log.
  *
@@ -99,34 +86,6 @@ export function trimDaemonLog(): void {
   const path = process.env.HYDRA_LOG
   if (!path) return
   frontTrim(path, DAEMON_LOG_MAX_BYTES, DAEMON_LOG_KEEP_BYTES, 'daemon-log')
-}
-
-function frontTrim(path: string, maxBytes: number, keepBytes: number, label: string): void {
-  let size: number
-  try { size = statSync(path).size } catch { return }
-  if (size <= maxBytes) return
-  try {
-    const fd = openSync(path, 'r')
-    let kept: Buffer
-    try {
-      const buf = Buffer.alloc(keepBytes)
-      const read = readSync(fd, buf, 0, keepBytes, size - keepBytes)
-      const sub = buf.subarray(0, read)
-      // Drop the partial first line so the file starts on a clean boundary.
-      const nl = sub.indexOf(0x0a)
-      kept = nl >= 0 ? sub.subarray(nl + 1) : sub
-    } finally {
-      closeSync(fd) // always, even if readSync throws
-    }
-    // writeFileSync's 'w' flag is O_TRUNC — it truncates this inode in place, it
-    // does NOT unlink/recreate. So pipe-pane's O_APPEND fd keeps writing to the
-    // same inode and capture continues past the trim (locked by the inode-identity
-    // test in observability.test.ts).
-    writeFileSync(path, kept)
-    process.stderr.write(`daemon: ${label} front-trimmed ${path} (${Math.round(size / 1048576)}MB -> kept ${Math.round(keepBytes / 1048576)}MB tail)\n`)
-  } catch (err) {
-    process.stderr.write(`daemon: ${label} trim failed ${path}: ${err}\n`)
-  }
 }
 
 /** `alert` reaches the operator (the daemon passes `notifyOperator`): host health speaks through it. */
@@ -156,8 +115,10 @@ async function vitalsTick(isConnected: (id: string) => boolean, host: HostHealth
   for (const prune of vitalsPruners) prune(goneOrDead)
   for (const id of correlatedSessions) if (goneOrDead(id)) correlatedSessions.delete(id)
   const live = [...registry.values()].filter(s => occupancy(s) !== 'dead')
-  for (const s of live) if (s.spawnLogPath) trimSpawnLog(s.spawnLogPath)
-  for (const s of live) if (s.debugLogPath) trimSpawnLog(s.debugLogPath)
+  for (const s of live) if (hosts.of(s) === hosts.local) {
+    if (s.spawnLogPath) trimSpawnLog(s.spawnLogPath)
+    if (s.debugLogPath) trimSpawnLog(s.debugLogPath)
+  }
   // Ahead of the empty-fleet return: a runaway can outlive every session.
   trimDaemonLog()
   const snap = await hosts.local.snapshot()
@@ -165,14 +126,18 @@ async function vitalsTick(isConnected: (id: string) => boolean, host: HostHealth
   // Ahead of the empty-fleet return: the host can be in trouble with no session running.
   // Like CPU sampling: a failure here must not cost the RSS line.
   try { host.tick(snap, now) } catch (err) { process.stderr.write(`daemon: host health failed: ${err}\n`) }
-  const panes = new Map(live.map(s => [s.sessionId, snap.pane(s.tmuxName)]))
+  const panes = new Map(live.map(s => [
+    s.sessionId,
+    hosts.of(s) === hosts.local ? snap.pane(s.tmuxName) : (hosts.of(s).cachedSnapshot()?.pane(s.tmuxName) ?? {}),
+  ]))
   let cpu: CpuSample = { sessions: new Map(), orphans: [] }
   // CPU is an addition to the line: a sampling failure must not cost the RSS line.
   // Also ahead of the empty-fleet return: an orphaned bridge can outlive every session.
   // Main has no registry record; byte's pane pid is its Claude, the fallback when its bridge has no record.
   const mainTmux = byteTmuxName(PLATFORM)
   const main = { tmuxName: mainTmux, pid: snap.root(mainTmux) }
-  try { cpu = await sampleCpu(snap.procs, live, id => panes.get(id), pressure, main) } catch (err) { process.stderr.write(`daemon: cpu sample failed: ${err}\n`) }
+  const localLive = live.filter(s => hosts.of(s) === hosts.local)
+  try { cpu = await sampleCpu(snap.procs, localLive, id => panes.get(id), pressure, main) } catch (err) { process.stderr.write(`daemon: cpu sample failed: ${err}\n`) }
   if (live.length === 0 && cpu.orphans.length === 0 && !cpu.main) return
   const lines = live.map(s => '  ' + sessionVitalsLine(s, now, isConnected, panes.get(s.sessionId)!, cpu.sessions.get(s.sessionId)))
   if (cpu.main) lines.push(`  ${mainTmux} (main) cpu=${formatPct(cpu.main.claudePct)} bridge=${cpu.main.bridgePid ?? '?'}/${formatPct(cpu.main.bridgePct)}${cpu.main.spinning ? ` [spinning: ${cpu.main.spinning}]` : ''}`)
@@ -198,7 +163,7 @@ export type AutopsyExtras = {
 
 export function buildAutopsy(info: SessionInfo, reason: string, blackBoxTail: string[], now: number, sample: VitalsSample | undefined, extras?: AutopsyExtras): string {
   const { exitFileLines, stderrTail, debugTail } = extras ?? {}
-  const transcript = transcriptPathFor(info.claudeSessionId)
+  const transcript = hosts.of(info) === hosts.local ? transcriptPathFor(info.claudeSessionId) : undefined
   const rss = sample ? `${sample.rssMB}MB (${dur(now - sample.at)} before death)` : 'never sampled'
   const lines = [
     `daemon: ═══ AUTOPSY ${info.tmuxName} ═══`,
@@ -285,20 +250,22 @@ export function tailSpawnLog(path: string, maxLines: number = CRASH_LOG_TAIL_LIN
 
 export function recordSessionDeath(info: SessionInfo, reason: string, protocolContext?: AutopsyExtras['protocolContext']): void {
   let tail: string[] = []
-  if (info.spawnLogPath) {
-    try { tail = tailSpawnLog(info.spawnLogPath) } catch {}
-  }
   let exitFileLines: string[] | undefined
-  if (info.exitFilePath) {
-    try { exitFileLines = readFileSync(info.exitFilePath, 'utf8').split('\n').filter(Boolean) } catch {}
-  }
   let stderrTail: string[] | undefined
-  if (info.stderrLogPath) {
-    try { const s = tailSpawnLog(info.stderrLogPath, 5); if (s.length > 0) stderrTail = s } catch {}
-  }
   let debugTail: string[] | undefined
-  if (info.debugLogPath) {
-    try { const d = tailSpawnLog(info.debugLogPath, 10); if (d.length > 0) debugTail = d } catch {}
+  if (hosts.of(info) === hosts.local) {
+    if (info.spawnLogPath) {
+      try { tail = tailSpawnLog(info.spawnLogPath) } catch {}
+    }
+    if (info.exitFilePath) {
+      try { exitFileLines = readFileSync(info.exitFilePath, 'utf8').split('\n').filter(Boolean) } catch {}
+    }
+    if (info.stderrLogPath) {
+      try { const s = tailSpawnLog(info.stderrLogPath, STDERR_LOG_TAIL_LINES); if (s.length > 0) stderrTail = s } catch {}
+    }
+    if (info.debugLogPath) {
+      try { const d = tailSpawnLog(info.debugLogPath, DEBUG_LOG_TAIL_LINES); if (d.length > 0) debugTail = d } catch {}
+    }
   }
   process.stderr.write(buildAutopsy(info, reason, tail, nowMs(), getVitalsSample(info.sessionId), { exitFileLines, stderrTail, debugTail, protocolContext, resumeCount: info.resumeCount }) + '\n')
   markDead(info, 'died from crash')

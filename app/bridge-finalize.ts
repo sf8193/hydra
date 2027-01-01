@@ -6,8 +6,8 @@ import { dispatchReconnect } from '../sessions/protocol-registry.js'
 import { resumeIdleLimit } from '../sessions/idle-limit.js'
 import { refreshSessionVisual } from '../sessions/anchor-state.js'
 import { emit } from '../infra/event-bus.js'
-import { hosts } from '../infra/host/pool.js'
 import { engineProfile } from '../shared/engines/index.js'
+import type { HostName } from '../shared/host-protocol.js'
 import { notePendingFromQueue } from './reply-guard.js'
 import { dropsNotificationsNow, landsAsTurn } from './delivery-expectation.js'
 import { logCorrelation } from '../sessions/observability.js'
@@ -15,10 +15,10 @@ import { logCorrelation } from '../sessions/observability.js'
 function recordRegisteredClaudeId(
   info: SessionInfo,
   claudeSessionId: string | undefined,
-  discover?: (tmuxName: string) => string | null | undefined,
+  discover?: (tmuxName: string, host?: HostName) => string | null | undefined,
 ): void {
   if (!engineProfile(info.engine).recordsClaudeSessionId) return
-  const resolved = claudeSessionId || (hosts.nameOf(info) === hosts.localName ? discover?.(info.tmuxName) : undefined)
+  const resolved = claudeSessionId || discover?.(info.tmuxName, info.host)
   if (resolved) {
     if (!info.holdsToldConvId) info.holdsToldConvId = info.claudeSessionId || resolved
     info.claudeSessionId = resolved
@@ -36,7 +36,7 @@ function recordRegisteredClaudeId(
 export function finalizeBridgeRegistration(
   sessionId: string,
   info: SessionInfo,
-  opts: { claudeSessionId?: string; discover?: (tmuxName: string) => string | null | undefined } = {},
+  opts: { claudeSessionId?: string; discover?: (tmuxName: string, host?: HostName) => string | null | undefined } = {},
 ): void {
   recordRegisteredClaudeId(info, opts.claudeSessionId, opts.discover)
   notePendingFromQueue(sessionId, transport.messageQueues.get(sessionId))

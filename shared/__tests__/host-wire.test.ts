@@ -13,9 +13,9 @@ test('bytes round trip through rpc put args and pull value', () => {
   if (!decoded.ok || decoded.request.op !== 'put' || decoded.request.args.kind !== 'inbox_batch') throw new Error('not decoded')
   expect(decoded.request.args.files[0]!.data).toEqual(everyByte)
 
-  const valJson = encodeRpcValue('pull', { ok: true, files: [{ name: '0-a.bin', data: everyByte }] })
+  const valJson = encodeRpcValue('pull', { ok: true, files: [{ name: '0-a.bin', data: everyByte }] }, 'confined')
   const answer = decodeRpcValue('pull', valJson, 'confined')
-  if (!answer.ok || !answer.value.ok) throw new Error('not decoded')
+  if (!answer.ok || !answer.value.ok || !('files' in answer.value)) throw new Error('not decoded')
   expect(answer.value.files[0]!.data).toEqual(everyByte)
 })
 

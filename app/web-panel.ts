@@ -84,9 +84,8 @@ function runningOf(s: SessionInfo, thread: string): Running {
       watcher: s.sessionId,
       talks: talksOf(s),
       startedAt: threadRegistry.get(thread)?.sessionHistory[0]?.startedAt ?? s.createdAt,
-      // usage() reads this machine's tmux, synchronously: not asked of a session on another one.
-      memory: hosts.of(s) === hosts.local ? engine.usage(s)?.percent : undefined,
-      model: hosts.of(s) === hosts.local ? runningModelOf(engine, { ...s, live: true, model: s.sessionMetadata?.model }) : s.sessionMetadata?.model,
+      memory: engine.usage(s)?.percent,
+      model: runningModelOf(engine, { ...s, live: true, model: s.sessionMetadata?.model }),
       artifacts: s.artifacts,
       contextLinks: s.contextLinks,
       progress: standingProgress(s),

@@ -102,7 +102,7 @@ describe('Step 4: placement & fast remote bridge race', () => {
     expect(choosePlacement({ engine: 'claude', hosts: fleet, pendingSpawnMB: PENDING_SPAWN_MB })).toEqual({ host: MINI })
     expect(choosePlacement({ engine: 'claude', hosts: fleet, pendingSpawnMB: PENDING_SPAWN_MB, confined: true })).toEqual({ host: LOCAL_HOST })
 
-    const remote = { name: MINI, bridgeEndpoint: '/s', view: () => ({ liveness: () => 'alive' }), reading: () => ({ freeRamMB: 4096 }) } as unknown as DeclaredHost
+    const remote = { name: MINI, bridgeEndpoint: '/s', view: () => ({ liveness: () => 'alive' }), reading: () => ({ freeRamMB: 4096 }), cachedSnapshot: () => undefined } as unknown as DeclaredHost
     hosts.configure([remote])
     const pinned = hostForSpawn({ host: MINI }, 'claude')
     expect(pinned).toMatchObject({ host: MINI })
@@ -188,6 +188,7 @@ describe('Step 4: host persistence & critic co-location', () => {
       bridgeEndpoint: '/s',
       view: () => ({ liveness: () => 'alive' }),
       reading: () => ({ freeRamMB: 4096 }),
+      cachedSnapshot: () => undefined,
       runTask: async (task: unknown) => { askCalls.push(task); return { ok: true, text: 'from-remote' } },
     } as unknown as DeclaredHost
     hosts.configure([remote])
@@ -268,7 +269,7 @@ describe('Step 4: host persistence & critic co-location', () => {
         // While MINI is not yet answering, resumeRuns defers instead of failing/cancelling the run.
         await resumeRuns()
         expect(spawned).toEqual([])
-        hosts.configure([{ name: MINI, bridgeEndpoint: '/s', view: () => ({ liveness: () => 'alive' }), reading: () => ({ freeRamMB: 4096 }) } as unknown as DeclaredHost])
+        hosts.configure([{ name: MINI, bridgeEndpoint: '/s', view: () => ({ liveness: () => 'alive' }), reading: () => ({ freeRamMB: 4096 }), cachedSnapshot: () => undefined } as unknown as DeclaredHost])
         await resumeWaitingRunsForHost(MINI)
       } finally {
         ;(gateway as any).send = origSend
@@ -348,6 +349,7 @@ describe('Step 4: remote fork tasks, worktrees, deferred kills & boot recovery',
       bridgeEndpoint: '/s',
       view: () => ({ liveness: () => 'dead' }),
       reading: () => ({ freeRamMB: 8192 }),
+      cachedSnapshot: () => undefined,
       stop: async (name: string) => { stopped.push(name); return stopOutcome },
       snapshot: async () => { throw new Error('offline') },
     } as unknown as DeclaredHost

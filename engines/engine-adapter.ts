@@ -252,7 +252,7 @@ export type LaunchResult = {
 // Recovery
 // ---------------------------------------------------------------------------
 
-export type RecoverySource = { tmuxName: string; sessionId?: string; claudeSessionId?: string; codexThreadId?: string; codexHomeName?: string }
+export type RecoverySource = { tmuxName: string; host?: HostName; sessionId?: string; claudeSessionId?: string; codexThreadId?: string; codexHomeName?: string }
 export type RecoveryPlan = {
   // May the neutral recoverOne cascade (manual recover, boot auto-recover) act
   // on this record? Claude, agy, omp: yes. Codex: no — a Codex record live at boot is
@@ -283,7 +283,7 @@ export type SessionChat = { messages: ChatMessage[]; edits: { id: string; text: 
 export type SaidProgress = { at: number; doing: string }
 
 /** `live`: a session runs under `tmuxName`. An ended one has none, since its tmux name may be reused. */
-export type RunningModelRecord = Omit<Partial<LogRecord>, 'tmuxName'> & { sessionId: string; model?: string } & ({ live: true; tmuxName: string } | { live: false; tmuxName?: never })
+export type RunningModelRecord = Omit<Partial<LogRecord>, 'tmuxName'> & { sessionId: string; host?: HostName; model?: string } & ({ live: true; tmuxName: string } | { live: false; tmuxName?: never })
 
 export interface EngineAdapter {
   readonly provider: ProviderId

@@ -95,6 +95,13 @@ export function defaultTurnOutcome(info: SessionInfo, sinceMs: number): ReturnTy
   return info.adapter.turn(info, sinceMs)
 }
 
+const findLiveByName = (tmuxName: string): SessionInfo | undefined => {
+  for (const s of deps.registryValues()) {
+    if (s.tmuxName === tmuxName && deps.occupancy(s) !== 'dead') return s
+  }
+  return undefined
+}
+
 const defaultDeps: ReplyGuardDeps = {
   registryGet: (id) => registry.get(id),
   registryValues: () => registry.values(),
@@ -107,7 +114,12 @@ const defaultDeps: ReplyGuardDeps = {
   capturePaneText: (tmuxName, lines) => capturePaneText(tmuxName, lines),
   turnOutcome: (info, sinceMs) => defaultTurnOutcome(info, sinceMs),
   isWorking: (info) => isSessionWorking(info),
-  blockedReason: (tmuxName) => blockedReason(readClaudeStatus(tmuxName)),
+  blockedReason: (tmuxName) => {
+    const info = findLiveByName(tmuxName)
+    const host = info ? hosts.of(info) : hosts.local
+    const status = host === hosts.local ? readClaudeStatus(tmuxName) : (host.cachedSnapshot()?.claudeStatus?.[tmuxName]?.status ?? null)
+    return blockedReason(status)
+  },
   persist: () => registry.debouncedPersist(),
   parentOf: (info) => parentSessionOf(info),
   threadOf: (info) => routeThreadId(info),
@@ -410,7 +422,8 @@ export function sessionsWithPendingReplies(): Set<string> {
 
 async function capturePaneText(tmuxName: string, lines = 80): Promise<string | null> {
   try {
-    return (await hosts.local.screen({ tmuxName }, { lines })).trimEnd()
+    const info = findLiveByName(tmuxName)
+    return (await hosts.of(info ?? {}).screen({ tmuxName }, { lines })).trimEnd()
   } catch { return null }
 }
 
@@ -418,7 +431,8 @@ async function capturePaneScreenshot(tmuxName: string): Promise<string | null> {
   if (!hasFreeze()) return null
   const outPath = join(tmpdir(), `hydra-pane-${tmuxName}-${nowMs()}.png`)
   try {
-    renderPaneScreenshot(await hosts.local.screen({ tmuxName }, { ansi: true }), outPath)
+    const info = findLiveByName(tmuxName)
+    renderPaneScreenshot(await hosts.of(info ?? {}).screen({ tmuxName }, { ansi: true }), outPath)
     return outPath
   } catch {
     return null
@@ -747,7 +761,7 @@ export type PollActivityDeps = {
 
 const defaultPollDeps: PollActivityDeps = {
   windowActivity: tmuxWindowActivity,
-  findByName: (name) => registry.findByName(name),
+  findByName: (name) => findLiveByName(name),
 }
 
 export function pollActivityOnce(nowSec: number, pollDeps: PollActivityDeps = defaultPollDeps): void {
@@ -761,6 +775,8 @@ export function pollActivityOnce(nowSec: number, pollDeps: PollActivityDeps = de
     let lastActivitySec: number | null
     if (info?.adapter) {
       lastActivitySec = info.adapter.turn(info, 0).activityAt
+    } else if (info && hosts.of(info) !== hosts.local) {
+      lastActivitySec = hosts.of(info).cachedSnapshot()?.claudeStatus?.[queryTarget]?.windowActivitySec ?? null
     } else {
       try { lastActivitySec = pollDeps.windowActivity(queryTarget) } catch { continue }
     }
@@ -772,7 +788,7 @@ export function pollActivityOnce(nowSec: number, pollDeps: PollActivityDeps = de
       // Claude's own status says the turn is over: relay now instead of waiting for pane silence.
       // Only an engine that reportsTurnEnd: Codex's confirmedComplete is a flag that can be stale between turns
       // (PINNED R15 in observability.test.ts), so it must not act while the pane is active.
-      if (info && engineProfile(info.engine).reportsTurnEnd) handleSilenceEvent(tmuxName, nowMs(), true)
+      if (info?.adapter && engineProfile(info.engine).reportsTurnEnd) handleSilenceEvent(tmuxName, nowMs(), true)
     } else {
       handleSilenceEvent(tmuxName)
     }

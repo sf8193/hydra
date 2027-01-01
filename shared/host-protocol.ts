@@ -1,5 +1,6 @@
 import type { ChatPlatform } from '../config/types.js'
 import type { InboxLimits } from '../config/write-confinement.js'
+import type { BridgeLifeEvent } from './bridge-life.js'
 import type { SessionType } from './constants.js'
 import type { EngineName } from './engines/index.js'
 import type { LaunchPolicy } from './launch-policy.js'
@@ -230,10 +231,39 @@ export type PutAnswer = {
  */
 /** A file as the session's tool call named it: not trusted here, checked by the host that reads it (`snapshotConfinedFiles`). */
 export type RequestedFile = unknown
-export type PullRequest = { kind: 'confined'; policy: NonNullable<LaunchPolicy['canOnlyWriteTo']>; files: readonly RequestedFile[]; maxFiles: number }
+export type DiagnosticsRequest = {
+  kind: 'diagnostics'
+  sessionId: string
+  pid?: number
+  /** Explicit opt-in for `reportBridgeExit`: deletes the bridge-life file when the pid is dead. Default false keeps `pull` read-only and idempotent. */
+  unlinkDeadBridgeLife?: boolean
+  spawnLogPath?: string
+  exitFilePath?: string
+  stderrLogPath?: string
+  debugLogPath?: string
+}
+export type DiagnosticsAnswer =
+  | {
+      ok: true
+      tail: string[]
+      exitFileExists?: boolean
+      exitFileLines?: string[]
+      stderrTail?: string[]
+      debugTail?: string[]
+      bridgeLife?: BridgeLifeEvent[]
+      pidAlive?: boolean
+      bridgeLifePath?: string
+    }
+  | Refused
+export type PullRequest =
+  | { kind: 'confined'; policy: NonNullable<LaunchPolicy['canOnlyWriteTo']>; files: readonly RequestedFile[]; maxFiles: number }
+  | DiagnosticsRequest
 
 /** `confined`: each file's bytes and the name to send it as, or the refusal's text. Names are unique within one answer: the host owns that (locally, the snapshot's `${i}-` prefix). */
-export type PullAnswer = { confined: { ok: true; files: { name: string; data: Uint8Array }[] } | Refused }
+export type PullAnswer = {
+  confined: { ok: true; files: { name: string; data: Uint8Array }[] } | Refused
+  diagnostics: DiagnosticsAnswer
+}
 
 /**
  * A bounded job the host runs on its own machine. One kind per job and never a shell string; `HostTaskAnswer` types each answer.
@@ -279,6 +309,8 @@ export interface Host {
   sshTarget(): string | undefined
   /** What the host's last good snapshot said about its free RAM, while that snapshot is fresh; undefined when the host is not known to be answering (`local` always answers). */
   reading(): { freeRamMB?: number } | undefined
+  /** Synchronous access to the host's latest fresh snapshot (`undefined` when disconnected or stale on remote hosts). */
+  cachedSnapshot(): VitalsSnapshot | undefined
   snapshot(): Promise<VitalsSnapshot>
   start(spec: StartSpec): Promise<SessionLiveness>
   launch(spec: ClaudeLaunchSpec): Promise<ClaudeLaunchAnswer>

@@ -22,9 +22,11 @@ import {
   linkedWorktreeAt, processCwds, reattachWorktree, removeAdoptedWorktree, sessionScratchpads, staleReason, workAtRisk,
 } from '../worktree-manager.js'
 import { vitalsSnapshot } from '../vitals-snapshot.js'
-import type { VitalsSnapshot } from '../../shared/vitals-types.js'
+import { mergeClaudeStatus, type VitalsSnapshot } from '../../shared/vitals-types.js'
+import { pullDiagnostics } from './diagnostics.js'
 import { launchClaudeOnHost } from './local-launch.js'
 import { PaneQueue, paneName } from './pane-queue.js'
+import { collectClaudeStatus } from './remote-claude-status.js'
 
 /** A pane's text may be large (a long `-J` tail on a loaded machine): it keeps the 5 s the pane probe always gave it. */
 export const SCREEN_TIMEOUT_MS = 5_000
@@ -79,18 +81,40 @@ export class LocalHost implements Host {
   get bridgeEndpoint(): string | undefined { return this.bridgeEndpointSource() }
 
   sshTarget(): undefined { return undefined }
-  private freeRamMB: number | undefined
-  reading(): { freeRamMB?: number } { return this.freeRamMB === undefined ? {} : { freeRamMB: this.freeRamMB } }
+  private lastSnapshot: VitalsSnapshot | undefined
+  reading(): { freeRamMB?: number } {
+    const free = this.lastSnapshot?.pressure.freeRamMB
+    return free === undefined ? {} : { freeRamMB: free }
+  }
+  cachedSnapshot(): VitalsSnapshot | undefined { return this.lastSnapshot }
 
   view(): HostView {
     return { liveness: tmuxName => tmuxLiveness(tmuxName) }
   }
 
-  /** One async read of this machine's processes, panes and pressure: the vitals tick's reading, asked of the host. */
+  private commitSnapshot(snap: VitalsSnapshot, incoming: VitalsSnapshot['claudeStatus']): VitalsSnapshot {
+    const claudeStatus = mergeClaudeStatus(snap.roots, incoming, this.lastSnapshot?.claudeStatus)
+    const full = claudeStatus !== undefined ? { ...snap, claudeStatus } : snap
+    this.lastSnapshot = full
+    return full
+  }
+
+  /** One async read of this machine's processes, panes and pressure (no `capture-pane`). Returns the same merged snapshot it caches. */
   async snapshot(): Promise<VitalsSnapshot> {
+    return this.commitSnapshot(await vitalsSnapshot(), undefined)
+  }
+
+  /** Full vitals + per-tmux Claude status (for `push_status`). Omits `claudeStatus` when `roots` failed so cached status is preserved. */
+  async statusSnapshot(prevActivities?: ReadonlyMap<string, number>): Promise<VitalsSnapshot> {
     const snap = await vitalsSnapshot()
-    this.freeRamMB = snap.pressure.freeRamMB
-    return snap
+    const collected = await collectClaudeStatus(
+      snap.roots,
+      this.configDirSource(),
+      tmuxName => tmuxAsync(['capture-pane', '-t', exactSessionPane(tmuxName), '-p'], 2_000),
+      this.lastSnapshot?.claudeStatus,
+      prevActivities,
+    )
+    return this.commitSnapshot(snap, collected)
   }
 
   /**
@@ -149,9 +173,9 @@ export class LocalHost implements Host {
     return (putAnswers[req.kind] as unknown as (r: R, stateDir: string, inboxDir: string) => Promise<PutAnswer[R['kind']]>)(req, this.stateDir, this.inboxDir)
   }
 
-  /** Reads files on this disk (PullRequest, PullAnswer). Read-only: the copies the confined checks make are removed before the answer. */
+  /** Reads files or diagnostics on this disk (PullRequest, PullAnswer). Read-only unless `unlinkDeadBridgeLife: true` is set (`reportBridgeExit`). */
   async pull<R extends PullRequest>(req: R): Promise<PullAnswer[R['kind']]> {
-    return (pullAnswers[req.kind] as unknown as (r: R, inboxDir: string) => Promise<PullAnswer[R['kind']]>)(req, this.inboxDir)
+    return (pullAnswers[req.kind] as unknown as (r: R, stateDir: string, inboxDir: string, bridgeEndpoint: string | undefined) => Promise<PullAnswer[R['kind']]>)(req, this.stateDir, this.inboxDir, this.bridgeEndpoint)
   }
 
   /** Runs a bounded job on this machine (the kinds and their answers: HostTask, HostTaskAnswer). A failure of the job comes back as the answer its kind defines; a throw is a bug. */
@@ -248,13 +272,14 @@ const putAnswers: { [K in PutRequest['kind']]: (req: Extract<PutRequest, { kind:
   },
 }
 
-const pullAnswers: { [K in PullRequest['kind']]: (req: Extract<PullRequest, { kind: K }>, inboxDir: string) => Promise<PullAnswer[K]> } = {
-  confined: async (req, inboxDir) => {
+const pullAnswers: { [K in PullRequest['kind']]: (req: Extract<PullRequest, { kind: K }>, stateDir: string, inboxDir: string, bridgeEndpoint: string | undefined) => Promise<PullAnswer[K]> } = {
+  confined: async (req, _stateDir, inboxDir) => {
     if (req.files.length > req.maxFiles) return { ok: false, reason: `at most ${req.maxFiles} ${req.maxFiles === 1 ? "file" : "files"} can be attached to one message` }
     const snap = snapshotConfinedFiles(req.policy, req.files, inboxDir)
     if ('refusal' in snap) return { ok: false, reason: snap.refusal }
     try { return { ok: true, files: snap.files.map(path => ({ name: basename(path), data: readFileSync(path) })) } } finally { snap.cleanup() }
   },
+  diagnostics: async (req, stateDir, _inboxDir, bridgeEndpoint) => pullDiagnostics(req, stateDir, bridgeEndpoint),
 }
 
 /** One handler per kind, each typed to its `HostTaskAnswer`. */

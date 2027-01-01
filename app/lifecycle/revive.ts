@@ -1,5 +1,6 @@
 import { existsSync } from 'fs'
 import { safeSend } from '../../infra/util.js'
+import { hosts } from '../../infra/host/pool.js'
 import { hasSession } from '../../infra/host/session-presence.js'
 import { occupancy } from '../../sessions/session-reachability.js'
 import { markDead, ownerHoldsOf, ownerWaitsOf, registry } from '../../sessions/registry.js'
@@ -105,9 +106,26 @@ export async function tryResume(dead: {
       const info = registry.get(result.sessionId)
       if (!info) return null
 
+      const host = hosts.of(info)
+      const hasExitMarker = info.exitFilePath
+        ? (host === hosts.local
+          ? existsSync(info.exitFilePath)
+          : await host.pull({ kind: 'diagnostics', sessionId: info.sessionId, exitFilePath: info.exitFilePath })
+            .then(
+              r => {
+                if (r.ok) return r.exitFileExists === true
+                process.stderr.write(`daemon: resume ${info.tmuxName}: exit-file check refused (${r.reason})\n`)
+                return false
+              },
+              err => {
+                process.stderr.write(`daemon: resume ${info.tmuxName}: exit-file check failed (${err instanceof Error ? err.message : String(err)})\n`)
+                return false
+              },
+            ))
+        : false
       const verdict = classifyResumeFailure({
         tmuxAlive: hasSession(info),
-        hasExitMarker: !!(info.exitFilePath && existsSync(info.exitFilePath)),
+        hasExitMarker,
         hasExitFilePath: !!info.exitFilePath,
       })
 

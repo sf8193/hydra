@@ -13,7 +13,7 @@ import {
   createHostIdleMeter, parseMeminfoSwap, parseMemoryPressure, parsePs, parseRam, parseSwapUsage,
   type SwapUsage,
 } from './cpu-spin.js'
-import type { MemoryPressure, PaneVitals, ProcStat, SystemPressure, VitalsSnapshot } from '../shared/vitals-types.js'
+import type { MemoryPressure, PaneVitals, ProcStat, RemoteClaudeStatus, SystemPressure, VitalsSnapshot } from '../shared/vitals-types.js'
 export type { PaneVitals, VitalsSnapshot }
 
 const execFileP = promisify(execFile)
@@ -125,11 +125,17 @@ export async function systemPressure(): Promise<SystemPressure> {
 }
 
 /** A snapshot from the tick's reads; a read that failed is undefined. */
-export function snapshotFrom(procs: Map<number, ProcStat> | undefined, roots: Map<string, number> | undefined, pressure: SystemPressure): VitalsSnapshot {
+export function snapshotFrom(
+  procs: Map<number, ProcStat> | undefined,
+  roots: Map<string, number> | undefined,
+  pressure: SystemPressure,
+  claudeStatus?: Record<string, RemoteClaudeStatus>,
+): VitalsSnapshot {
   const root = (tmuxName: string) => roots?.get(tmuxName)
-  if (!procs || !roots) return { procs, root, pane: () => ({}), roots, pressure }
+  const extra = claudeStatus !== undefined ? { claudeStatus } : {}
+  if (!procs || !roots) return { procs, root, pane: () => ({}), roots, pressure, ...extra }
   const kids = childrenIndex(procs)
-  return { procs, root, pane: tmuxName => paneVitals(procs, kids, root(tmuxName)), roots, pressure }
+  return { procs, root, pane: tmuxName => paneVitals(procs, kids, root(tmuxName)), roots, pressure, ...extra }
 }
 
 /** The tick's one read of the machine. A failed `ps` or `tmux` read is logged and left undefined. */

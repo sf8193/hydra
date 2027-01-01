@@ -8,7 +8,8 @@ import { join } from 'path'
 import type { SessionInfo, SessionMetadata } from '../sessions/registry.js'
 import { CLAUDE_LOGIN, detectBlockingState as detectBlockingStateFn } from './claude-blocking.js'
 import type { BlockingState, LoginFallback, SessionChat, LogRecord, RunningModelRecord } from './engine-adapter.js'
-import { notKnownDead, type ClaudeLaunchMode, type SessionLiveness } from '../shared/host-protocol.js'
+import { notKnownDead, type ClaudeLaunchMode, type HostName, type SessionLiveness } from '../shared/host-protocol.js'
+import type { RemoteClaudeStatus } from '../shared/vitals-types.js'
 import { buildInnerLaunchCommand, buildUnconfinedClaudeArgs, buildUnconfinedClaudeEnv, spawnLogPaths } from '../infra/claude-launch-cmd.js'
 import { hosts } from '../infra/host/pool.js'
 import type {
@@ -19,12 +20,13 @@ import type {
 } from './engine-adapter.js'
 import { withoutIntents } from './engine-adapter.js'
 import type { BridgeTransport } from '../sessions/bridge-transport.js'
-import { parseContextFooter, safeSend, type ContextFooter } from '../infra/util.js'
+import { baseModel, parseContextFooter, resolveClaudeContext, type ContextFooter } from '../shared/context-footer.js'
+import { safeSend } from '../infra/util.js'
 import { tmuxSync, tmuxWindowActivity } from '../infra/tmux.js'
 import { claude } from '../shared/engines/claude.js'
 import { claudeConfigDir, contextWindowOf, isKnownModel } from '../shared/constants.js'
 import { claudeSignIn, describeSignIn, fallbackToken, noteLoginLapsed, signInSteps as signInStepsFor } from '../infra/claude-signin.js'
-import { baseModel, lastContextTurn, projectDirName, projectsRoot, readTail, transcriptContext, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
+import { lastContextTurn, projectDirName, projectsRoot, readTail, transcriptPathFor, transcriptsModifiedSince } from '../infra/usage.js'
 import { answeredSince, claudeTurnOutcome, readLoginFailedTurn, readPendingWakeup, type LoginFailedTurn } from './claude-transcript.js'
 import { readClaudeStatus, withOneStatusRead } from './claude-status.js'
 import { readChat, readClosing } from './claude-chat.js'
@@ -213,7 +215,18 @@ export function buildWorktreePromptAppend(isFork: boolean, worktreePath: string 
 // Claude session ID discovery
 // ---------------------------------------------------------------------------
 
-export function discoverClaudeSessionId(tmuxName: string): string | null {
+const remoteStatus = (info: { host?: HostName; tmuxName: string }): RemoteClaudeStatus | undefined =>
+  hosts.of(info) === hosts.local ? undefined : hosts.of(info).cachedSnapshot()?.claudeStatus?.[info.tmuxName]
+
+const changedClaudeModel = (now: string | undefined, launch: string | undefined): string | undefined =>
+  now?.startsWith(claude.idPrefix!) && (!launch || baseModel(now) !== baseModel(launch)) ? now : undefined
+
+const isLocalHost = (info: { host?: HostName }): boolean => hosts.of(info) === hosts.local
+
+export function discoverClaudeSessionId(tmuxName: string, host?: HostName): string | null {
+  if (!isLocalHost({ host })) {
+    return remoteStatus({ host, tmuxName })?.claudeSessionId ?? null
+  }
   try {
     const panePid = tmuxSync(['list-panes', '-t', tmuxName, '-F', '#{pane_pid}']).trim()
     if (!panePid) return null
@@ -287,7 +300,7 @@ export class ClaudeEngine implements EngineAdapter {
   readonly channel = 'bridge' as const
   readonly login = CLAUDE_LOGIN
   readonly toolsFixedAtLaunch = true as const
-  loginFallback(info: SessionInfo): LoginFallback | null { return fallbackToken() && takesFallback(info.policy) ? CLAUDE_FALLBACK : null }
+  loginFallback(info: SessionInfo): LoginFallback | null { return isLocalHost(info) && fallbackToken() && takesFallback(info.policy) ? CLAUDE_FALLBACK : null }
   constructor(private readonly transport: BridgeTransport) {}
 
   // Resume relaunches with --resume and is confirmed when the bridge registers.
@@ -303,7 +316,7 @@ export class ClaudeEngine implements EngineAdapter {
   // Learn a missing claudeSessionId from the running pane and set it on the record.
   private discover(s: RecoverySource): string | null {
     if (s.claudeSessionId) return null
-    const discovered = discoverClaudeSessionId(s.tmuxName)
+    const discovered = discoverClaudeSessionId(s.tmuxName, s.host)
     if (discovered) s.claudeSessionId = discovered
     return discovered
   }
@@ -322,10 +335,19 @@ export class ClaudeEngine implements EngineAdapter {
   }
 
   turn(info: SessionInfo, sinceMs: number): Turn {
-    const outcome = claudeTurnOutcome(info, sinceMs, defaultTurnSources)
+    const local = isLocalHost(info)
+    const sources = local ? defaultTurnSources : {
+      transcriptPathFor: () => undefined,
+      readConversationForensics: () => null,
+      readClaudeStatus: (name: string) => hosts.of(info).cachedSnapshot()?.claudeStatus?.[name]?.status ?? null,
+    }
+    const outcome = claudeTurnOutcome(info, sinceMs, sources)
     return {
       get confirmedComplete() { return outcome.confirmedComplete }, answer: outcome.answer,
-      get activityAt() { try { return tmuxWindowActivity(info.tmuxName) } catch { return null } },
+      get activityAt() {
+        if (!local) return remoteStatus(info)?.windowActivitySec ?? null
+        try { return tmuxWindowActivity(info.tmuxName) } catch { return null }
+      },
       get live() { return outcome.live },
       get backgroundWork() { return outcome.backgroundWork },
       get liveSince() { return outcome.liveSince },
@@ -605,25 +627,33 @@ export class ClaudeEngine implements EngineAdapter {
   // transcript cannot give (a `/model` switch, see transcriptContext) reads its `ctx:` footer on every call instead: it is the reading.
   usage(info: ClaudeSubject): ContextUsage | null {
     const launch = info.sessionMetadata?.model
+    const host = hosts.of(info)
+    if (host !== hosts.local) {
+      const rs = host.cachedSnapshot()?.claudeStatus?.[info.tmuxName]
+      if (!rs) return null
+      const turn = rs.contextTokens !== undefined && rs.runningModel ? { tokens: rs.contextTokens, model: rs.runningModel } : null
+      const r = resolveClaudeContext(launch, turn, rs.contextFooter ?? null, contextWindowOf)
+      if (r) return { usedTokens: r.usedTokens, contextWindow: r.contextWindow, percent: r.percent }
+      return rs.contextPct === undefined ? null : { usedTokens: 0, contextWindow: 0, percent: rs.contextPct }
+    }
     const path = contextWindowOf(launch) ? transcriptPathFor(readClaudeStatus(info.tmuxName)?.sessionId ?? info.claudeSessionId) : undefined
-    const t = path ? transcriptContext(path, launch) : null
-    if (!t) {
+    const turn = path ? lastContextTurn(path) : null
+    if (!turn) {
       const pane = this.paneFooter(info)
       return pane === null ? null : { usedTokens: 0, contextWindow: 0, percent: pane.percent }
     }
     const now = nowMs()
     const due = now - (lastContextCheckAt.get(info.tmuxName) ?? 0) >= CONTEXT_CHECK_EVERY_MS
-    // After a `/model` switch the transcript cannot name the window; Claude Code's own `ctx: N%` can, so it is the reading.
-    const pane = t.switched || due ? this.paneFooter(info) : null
+    const base = resolveClaudeContext(launch, turn, null, contextWindowOf)
+    const pane = base?.switched || due ? this.paneFooter(info) : null
     if (due) lastContextCheckAt.set(info.tmuxName, now)
-    if (t.switched && pane?.shape === 'ctx') {
-      if (due) process.stderr.write(`daemon: context %: ${info.tmuxName} switched model (launched ${launch}); reading the pane's ctx ${pane.percent}% (transcript floor ${t.percent}%)\n`)
-      return { usedTokens: 0, contextWindow: 0, percent: pane.percent }
+    const r = resolveClaudeContext(launch, turn, pane, contextWindowOf)!
+    if (r.switched && pane?.shape === 'ctx' && due) {
+      process.stderr.write(`daemon: context %: ${info.tmuxName} switched model (launched ${launch}); reading the pane's ctx ${r.percent}% (transcript floor ${base!.percent}%)\n`)
+    } else if (due && r.diverged && pane) {
+      process.stderr.write(`daemon: context %: ${info.tmuxName} transcript says ${r.percent}% (${r.usedTokens}/${r.contextWindow}), pane says ${pane.percent}%\n`)
     }
-    if (due && pane?.shape === 'ctx' && Math.abs(pane.percent - t.percent) >= 2) {
-      process.stderr.write(`daemon: context %: ${info.tmuxName} transcript says ${t.percent}% (${t.usedTokens}/${t.contextWindow}), pane says ${pane.percent}%\n`)
-    }
-    return { usedTokens: t.usedTokens, contextWindow: t.contextWindow, percent: t.percent }
+    return { usedTokens: r.usedTokens, contextWindow: r.contextWindow, percent: r.percent }
   }
 
   private paneFooter(info: ClaudeSubject): ContextFooter | null {
@@ -658,33 +688,43 @@ export class ClaudeEngine implements EngineAdapter {
     return path ? readPendingWakeup(path, readTail) : 'unknown'
   }
 
-  chat(record: Pick<SessionInfo, 'claudeSessionId'> & { main?: true }, chatId: string, aliases?: readonly string[]): SessionChat | null {
+  chat(record: Pick<SessionInfo, 'claudeSessionId' | 'host'> & { main?: true }, chatId: string, aliases?: readonly string[]): SessionChat | null {
+    if (!isLocalHost(record)) return null
     const path = transcriptPathFor(record.claudeSessionId)
     return path ? readChat(path, aliases?.length ? new Set([chatId, ...aliases]) : chatId, !record.main) : null
   }
 
-  logPath(record: Pick<SessionInfo, 'claudeSessionId' | 'tmuxName'>): string | undefined {
+  logPath(record: Pick<SessionInfo, 'claudeSessionId' | 'tmuxName' | 'host'>): string | undefined {
+    if (!isLocalHost(record)) return undefined
     return transcriptPathFor(this.conversationNow(record) ?? record.claudeSessionId)
   }
 
   withOneRead<T>(fn: () => T): T { return withOneStatusRead(fn) }
 
   runningModel(record: RunningModelRecord): string | undefined {
-    const path = record.live ? this.logPath({ tmuxName: record.tmuxName, claudeSessionId: record.claudeSessionId }) : transcriptPathFor(record.claudeSessionId)
-    const now = path ? lastContextTurn(path)?.model : undefined
-    return now?.startsWith(claude.idPrefix!) && (!record.model || baseModel(now) !== baseModel(record.model)) ? now : undefined
+    let now: string | undefined
+    if (!isLocalHost(record)) {
+      if (!record.live) return undefined
+      now = remoteStatus(record)?.runningModel
+    } else {
+      const path = record.live ? this.logPath({ tmuxName: record.tmuxName, claudeSessionId: record.claudeSessionId, host: record.host }) : transcriptPathFor(record.claudeSessionId)
+      now = path ? lastContextTurn(path)?.model : undefined
+    }
+    return changedClaudeModel(now, record.model)
   }
 
-  turnEndedAt(info: Pick<SessionInfo, 'tmuxName'>): number | undefined {
-    const status = readClaudeStatus(info.tmuxName)
+  turnEndedAt(info: Pick<SessionInfo, 'tmuxName' | 'host'>): number | undefined {
+    const status = isLocalHost(info) ? readClaudeStatus(info.tmuxName) : (remoteStatus(info)?.status ?? null)
     return status && status.status !== 'busy' ? status.statusUpdatedAt : undefined
   }
 
-  conversationNow(info: Pick<SessionInfo, 'tmuxName'>): string | undefined {
+  conversationNow(info: Pick<SessionInfo, 'tmuxName' | 'host'>): string | undefined {
+    if (!isLocalHost(info)) return remoteStatus(info)?.status?.sessionId ?? remoteStatus(info)?.claudeSessionId
     return readClaudeStatus(info.tmuxName)?.sessionId
   }
 
-  closingTurn(record: LogRecord, chatId: string) {
+  closingTurn(record: LogRecord & { host?: HostName }, chatId: string) {
+    if (!isLocalHost(record)) return null
     const path = transcriptPathFor(record.claudeSessionId)
     return path ? readClosing(path, chatId, !record.main, readTail) : null
   }
@@ -696,6 +736,7 @@ export class ClaudeEngine implements EngineAdapter {
 
   // The status file's transcript id follows /clear; the registry's is the fallback (as claudeTurnOutcome reads it).
   private transcriptOf(info: ClaudeSubject): string | undefined {
+    if (!isLocalHost(info)) return undefined
     const id = readClaudeStatus(info.tmuxName)?.sessionId ?? info.claudeSessionId
     return id ? transcriptPathFor(id) : undefined
   }

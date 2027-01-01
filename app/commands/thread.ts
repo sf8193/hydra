@@ -17,7 +17,7 @@ import { fallbackDescription, formatDuration, reportError, safeSend } from '../.
 import { hasFreeze, renderPaneScreenshot } from '../../infra/tmux.js'
 import { hosts } from '../../infra/host/pool.js'
 import { hasSession } from '../../infra/host/session-presence.js'
-import { notKnownDead } from '../../shared/host-protocol.js'
+import { notKnownDead, type Host } from '../../shared/host-protocol.js'
 import { destroyThread } from '../destroy.js'
 import { emit } from "../../infra/event-bus.js"
 import { getTemplate, buildTemplateSpawnOpts } from '../templates.js'
@@ -483,7 +483,7 @@ export async function handlePeekIntercept(msg: InboundMessage, targetName?: stri
   }
 
   const adapter = adapterFor(info)
-  await sendPeek(msg, name, adapter.surface(info), () => {
+  await sendPeek(msg, name, adapter.surface(info), hosts.of(info), () => {
     const model = info.sessionMetadata?.model ?? info.engine ?? '?'
     return `📸 **${name}** · \`${model}\` · ${formatContextPercent(adapter, info)} · ${countsOf(info)} · ${formatDuration(nowMs() - info.createdAt)}`
   })
@@ -492,12 +492,12 @@ export async function handlePeekIntercept(msg: InboundMessage, targetName?: stri
 // Main has no registry record: no message count or model, only what its pane and tmux can say.
 async function peekMain(msg: InboundMessage): Promise<void> {
   const name = mainTmux()
-  await sendPeek(msg, name, claudeEngine.surface(mainSubject()), () =>
+  await sendPeek(msg, name, claudeEngine.surface(mainSubject()), hosts.local, () =>
     `📸 **${name}** · main · ${mainContext() ?? '?'} · ${formatDuration(nowMs() - mainStartedAt())}`)
 }
 
 /** The pane screenshot (or text) of a session, under a header. target is the tmux surface, or null when there is none. */
-async function sendPeek(msg: InboundMessage, name: string, target: string | null, header: () => string): Promise<void> {
+async function sendPeek(msg: InboundMessage, name: string, target: string | null, host: Host, header: () => string): Promise<void> {
   if (target === null) {
     void gateway.react(msg.channelId, msg.id, '❌').catch(() => {})
     void safeSend(msg.channelId, `**${name}** interactive surface unavailable`, { replyTo: msg.id })
@@ -508,7 +508,6 @@ async function sendPeek(msg: InboundMessage, name: string, target: string | null
   const head = header()
   const [tmuxName, window] = target.split(':')   // a tmux session name holds no ':'
   const pane = { tmuxName: tmuxName!, window }
-  const host = hosts.local
 
   if (hasFreeze()) {
     const outPath = join(tmpdir(), `hydra-peek-${name}-${nowMs()}.png`)

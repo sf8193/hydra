@@ -2,11 +2,13 @@
 // Must NOT import infra/config.ts so it runs on remote machines without Discord/Slack gateway tokens.
 // Deletes the host bearer token from `process.env` before instantiating `LocalHost` or accepting local bridge sockets.
 
-import { chmodSync, existsSync, lstatSync, mkdirSync, unlinkSync } from 'fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, unlinkSync, watch, type FSWatcher } from 'fs'
 import { createServer, type Server, type Socket } from 'net'
 import { homedir, hostname } from 'os'
 import { join } from 'path'
 import { LocalHost } from '../infra/host/local-host.js'
+import { readWindowActivities } from '../infra/host/remote-claude-status.js'
+import { trimSpawnLogsInDir } from '../infra/log-trim.js'
 import { syncMods } from '../infra/mods.js'
 import { claudeConfigDir } from '../shared/constants.js'
 import { HOST_NAME_RE, LOCAL_HOST } from '../shared/host-protocol.js'
@@ -18,6 +20,10 @@ import { defaultHostTokenEnv, ENV_NAME_RE } from '../shared/spawn-env.js'
 
 const INITIAL_BACKOFF_MS = 1_000
 const MAX_BACKOFF_MS = 30_000
+const STATUS_DEBOUNCE_MS = 500
+const ACTIVITY_TICK_MS = 15_000
+const STATUS_TICK_MS = 60_000
+const TRIM_TICK_MS = 5 * 60_000
 const TERMINAL_CLOSE_CODES: ReadonlySet<number> = new Set([WS_CLOSE_CODE.UNAUTHORIZED, WS_CLOSE_CODE.IDENTITY_MISMATCH])
 
 export type HostConnectOptions = {
@@ -26,6 +32,7 @@ export type HostConnectOptions = {
   stateDir: string
   tokenEnv: string
   spawnCwd?: string
+  claudeConfigDir?: string
   env?: NodeJS.ProcessEnv
   localHost?: LocalHost
   log?: (line: string) => void
@@ -33,6 +40,10 @@ export type HostConnectOptions = {
   onStateChange?: (state: 'connected' | 'disconnected' | 'terminal', detail?: string) => void
   initialBackoffMs?: number
   maxBackoffMs?: number
+  statusDebounceMs?: number
+  activityTickMs?: number
+  statusTickMs?: number
+  trimTickMs?: number
 }
 
 export type HostConnectHandle = {
@@ -42,9 +53,13 @@ export type HostConnectHandle = {
 
 type RpcHandlers = { [K in WireOp]: (args: WireArgs[K]) => Promise<WireValue[K]> }
 
+const vitalsToWire = (snap: Parameters<typeof snapshotToWire>[0], identity: HostIdentity) =>
+  snapshotToWire({ ...snap, claudeStatus: undefined }, identity)
+
 function makeHandlers(host: LocalHost, identity: HostIdentity): RpcHandlers {
   return {
-    snapshot: async () => snapshotToWire(await host.snapshot(), identity),
+    // Vitals-only RPC: never echo LocalHost's carried-over claudeStatus onto the wire (receiver merges its own cache).
+    snapshot: async () => vitalsToWire(await host.snapshot(), identity),
     start: args => host.start(args),
     launch: async args => {
       const res = await host.launch(args)
@@ -207,7 +222,8 @@ async function runRpcFrame(
   const secrets = secretsForRequest(request)
   try {
     const value = await (handlers[op] as (a: typeof request.args) => Promise<WireValue[WireOp]>)(request.args)
-    const encoded = encodeFrame({ v: WIRE_VERSION, type: 'rpc_res', id, ok: true, value: encodeRpcValue(op, value) })
+    const requestKind = (request.args as { kind?: string }).kind
+    const encoded = encodeFrame({ v: WIRE_VERSION, type: 'rpc_res', id, ok: true, value: encodeRpcValue(op, value, requestKind) })
     const bytes = Buffer.byteLength(encoded, 'utf8')
     if (bytes > MAX_RPC_REASSEMBLED_BYTES) {
       sendRaw(encodeFrame({ v: WIRE_VERSION, type: 'rpc_res', id, ok: false, error: `response payload (${bytes} bytes) exceeds ${MAX_RPC_REASSEMBLED_BYTES}-byte limit`, kind: 'protocol' }))
@@ -302,10 +318,12 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
   } catch (err) {
     log(`hydra host connect: mods sync skipped (non-fatal): ${err instanceof Error ? err.message : String(err)}\n`)
   }
+  const configDir = opts.claudeConfigDir ?? claudeConfigDir()
   const mux = new LocalBridgeMux(opts.stateDir, log)
   const localHost = opts.localHost ?? new LocalHost({
     stateDir: opts.stateDir,
     spawnCwd: opts.spawnCwd,
+    claudeConfigDir: () => configDir,
     bridgeEndpoint: () => mux.path,
     writable: true,
   })
@@ -313,17 +331,24 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
     hostname: hostname(),
     stateDir: opts.stateDir,
     ...(opts.spawnCwd && { spawnCwd: opts.spawnCwd }),
-    claudeConfigDir: claudeConfigDir(),
+    claudeConfigDir: configDir,
     platform: process.platform,
   }
   const handlers = makeHandlers(localHost, identity)
   const initialBackoff = opts.initialBackoffMs ?? INITIAL_BACKOFF_MS
   const maxBackoff = opts.maxBackoffMs ?? MAX_BACKOFF_MS
+  const statusDebounceMs = opts.statusDebounceMs ?? STATUS_DEBOUNCE_MS
+  const activityTickMs = opts.activityTickMs ?? ACTIVITY_TICK_MS
+  const statusTickMs = opts.statusTickMs ?? STATUS_TICK_MS
+  const trimTickMs = opts.trimTickMs ?? TRIM_TICK_MS
+  const spawnLogsDir = join(opts.stateDir, 'spawn-logs')
+  const sessionsDir = join(configDir, 'sessions')
 
   let stopped = false
   let backoff = initialBackoff
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
   let ws: WebSocket | undefined
+  let cleanupStatusPush: (() => void) | undefined
 
   const sendRaw = (sock: WebSocket, encoded: string): boolean => {
     if (sock.readyState !== WebSocket.OPEN) return false
@@ -361,7 +386,8 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
       void localHost.snapshot().then(
         snap => {
           if (ws !== socket || stopped) return
-          send(encodeFrame({ v: WIRE_VERSION, type: 'hello', identity, snapshot: snapshotToWire(snap, identity) }))
+          // Initial hello sends pure machine vitals; startStatusPush immediately sends collected claudeStatus.
+          send(encodeFrame({ v: WIRE_VERSION, type: 'hello', identity, snapshot: vitalsToWire(snap, identity) }))
         },
         err => {
           log(`hydra host connect: initial snapshot failed: ${err instanceof Error ? err.message : String(err)}\n`)
@@ -369,6 +395,116 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
         },
       )
     })
+
+    const startStatusPush = (): void => {
+      cleanupStatusPush?.()
+      let running = false
+      let needStatus = false
+      let needActivity = false
+      let activitySeq = 0
+      let lastPushedRoots = new Set<string>()
+      const lastActivities = new Map<string, number>()
+      let debounceTimer: ReturnType<typeof setTimeout> | undefined
+      let watcher: FSWatcher | undefined
+
+      const runStatus = async (): Promise<boolean> => {
+        try {
+          const snap = await localHost.statusSnapshot(lastActivities)
+          if (!isActive()) return false
+          if (snap.roots) {
+            lastPushedRoots = new Set(snap.roots.keys())
+            lastActivities.clear()
+            if (snap.claudeStatus) {
+              for (const [name, st] of Object.entries(snap.claudeStatus)) {
+                if (lastPushedRoots.has(name) && st.windowActivitySec !== undefined) lastActivities.set(name, st.windowActivitySec)
+              }
+            }
+          }
+          send(encodeFrame({ v: WIRE_VERSION, type: 'push_status', snapshot: snapshotToWire(snap, identity) }))
+          return snap.roots !== undefined
+        } catch (err) {
+          log(`hydra host connect: push_status failed: ${err instanceof Error ? err.message : String(err)}\n`)
+          return false
+        }
+      }
+
+      const runActivity = async (): Promise<void> => {
+        try {
+          const activities = await readWindowActivities()
+          if (!activities || !isActive()) return
+          const delta: Record<string, number> = {}
+          for (const [name, sec] of activities) {
+            if (!lastPushedRoots.has(name)) continue
+            if (lastActivities.get(name) !== sec) {
+              delta[name] = sec
+              lastActivities.set(name, sec)
+            }
+          }
+          if (Object.keys(delta).length > 0) {
+            send(encodeFrame({ v: WIRE_VERSION, type: 'push_activity', seq: ++activitySeq, activities: delta }))
+          }
+        } catch {}
+      }
+
+      // Single-flight coalesced pump: statusSnapshot supersedes activity; prevents queue pile-up during tmux stalls.
+      const pump = (): void => {
+        if (running || !isActive()) return
+        running = true
+        const doStatus = needStatus
+        needStatus = false
+        if (!doStatus) needActivity = false
+        void (doStatus ? runStatus() : runActivity().then(() => false)).then(statusOk => {
+          if (doStatus && statusOk) needActivity = false
+        }).finally(() => {
+          running = false
+          if (isActive() && (needStatus || needActivity)) pump()
+        })
+      }
+
+      const requestStatus = (): void => { needStatus = true; pump() }
+      const requestActivity = (): void => { needActivity = true; pump() }
+
+      const scheduleDebouncedPush = (): void => {
+        if (debounceTimer !== undefined) clearTimeout(debounceTimer)
+        debounceTimer = setTimeout(() => { debounceTimer = undefined; requestStatus() }, statusDebounceMs)
+        debounceTimer.unref()
+      }
+
+      const ensureWatcher = (): void => {
+        if (watcher) return
+        try {
+          if (existsSync(sessionsDir)) {
+            watcher = watch(sessionsDir, () => scheduleDebouncedPush())
+            watcher.on('error', () => { try { watcher?.close() } catch {}; watcher = undefined })
+          }
+        } catch {}
+      }
+
+      ensureWatcher()
+      requestStatus()
+
+      const activityTimer = setInterval(requestActivity, activityTickMs)
+      activityTimer.unref()
+
+      const tickTimer = setInterval(() => {
+        ensureWatcher()
+        requestStatus()
+      }, statusTickMs)
+      tickTimer.unref()
+
+      const trimTimer = setInterval(() => {
+        trimSpawnLogsInDir(spawnLogsDir)
+      }, trimTickMs)
+      trimTimer.unref()
+
+      cleanupStatusPush = () => {
+        if (debounceTimer !== undefined) { clearTimeout(debounceTimer); debounceTimer = undefined }
+        clearInterval(activityTimer)
+        clearInterval(tickTimer)
+        clearInterval(trimTimer)
+        if (watcher) { try { watcher.close() } catch {}; watcher = undefined }
+      }
+    }
 
     socket.addEventListener('message', event => {
       if (ws !== socket || stopped) return
@@ -384,16 +520,18 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
       }
       dispatchDaemonFrame(parsed.frame, {
         mux, chunks, handlers, isActive, sendRaw: send,
-        onConnected: daemonId => { backoff = initialBackoff; opts.onStateChange?.('connected', daemonId) },
+        onConnected: daemonId => { backoff = initialBackoff; startStatusPush(); opts.onStateChange?.('connected', daemonId) },
         closeProtocol: reason => { try { socket.close(WS_CLOSE_CODE.PROTOCOL_ERROR, reason) } catch {} },
         log,
       })
     })
 
-    socket.addEventListener('error', () => { if (ws === socket) { chunks.clear(); mux.teardown() } })
+    socket.addEventListener('error', () => { if (ws === socket) { cleanupStatusPush?.(); cleanupStatusPush = undefined; chunks.clear(); mux.teardown() } })
     socket.addEventListener('close', event => {
       if (ws !== socket) return
       ws = undefined
+      cleanupStatusPush?.()
+      cleanupStatusPush = undefined
       chunks.clear()
       mux.teardown()
       if (TERMINAL_CLOSE_CODES.has(event.code)) {
@@ -413,6 +551,8 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
     stop: () => {
       stopped = true
       if (reconnectTimer !== undefined) { clearTimeout(reconnectTimer); reconnectTimer = undefined }
+      cleanupStatusPush?.()
+      cleanupStatusPush = undefined
       mux.teardown()
       if (ws) {
         const current = ws

@@ -8,14 +8,13 @@
 // Injectable seams: capturePaneTail, getWindowActivity, sendKeys, readFile
 // are replaceable for testing.
 
-import { execFile } from 'child_process'
 import { occupancy } from '../sessions/session-reachability.js'
 import { type Occupancy } from '../sessions/occupancy.js'
-import { promisify } from 'util'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { registry } from '../sessions/registry.js'
 import { hosts } from '../infra/host/pool.js'
+import { tmuxAsync } from '../infra/tmux.js'
 import type { SessionInfo } from '../sessions/registry.js'
 import { gateway, PLATFORM, DEFAULT_SESSION_CHANNEL } from '../infra/config.js'
 import { operatorIds } from '../sessions/access.js'
@@ -31,8 +30,6 @@ import { _resetLoginOutageForTesting, type ProbeSeams, isRenewing, noteLoginClea
 import { claudeEngine } from '../sessions/engine-instances.js'
 import { mainSubject } from '../sessions/main.js'
 import { nowMs } from '../shared/clock.js'
-
-const execFileAsync = promisify(execFile)
 
 // ---------------------------------------------------------------------------
 // Types
@@ -96,28 +93,21 @@ export type PaneProbeIO = {
   main?: { detect: (tail: string) => BlockingState | null; login: LoginRenewal; lostTurn: () => LoginFailedTurn | null }
 }
 
+const hostOfTmux = (t: string) => { const s = findSession(t); return s ? hosts.of(s) : hosts.local }
+
 const defaultIO: PaneProbeIO = {
   async capturePaneTail(tmuxName, lines) {
-    try {
-      return (await hosts.local.screen({ tmuxName }, { lines, joinWrapped: true })).trimEnd()
-    } catch { return null }
+    try { return (await hostOfTmux(tmuxName).screen({ tmuxName }, { lines, joinWrapped: true })).trimEnd() } catch { return null }
   },
 
   async getWindowActivity(tmuxName) {
-    try {
-      const { stdout } = await execFileAsync(
-        'tmux', ['display', '-t', tmuxName, '-p', '#{window_activity}'],
-        { timeout: 2000 },
-      )
-      return parseInt(stdout.trim(), 10) || null
-    } catch { return null }
+    const host = hostOfTmux(tmuxName)
+    if (host !== hosts.local) return host.cachedSnapshot()?.claudeStatus?.[tmuxName]?.windowActivitySec ?? null
+    try { return parseInt((await tmuxAsync(['display', '-t', tmuxName, '-p', '#{window_activity}'], 2000)).trim(), 10) || null } catch { return null }
   },
 
   async sendKeys(tmuxName, ...keys) {
-    try {
-      await hosts.local.interact({ tmuxName }, { kind: 'keys', keys })
-      return true
-    } catch { return false }
+    try { await hostOfTmux(tmuxName).interact({ tmuxName }, { kind: 'keys', keys }); return true } catch { return false }
   },
 
   readFile(path) {
@@ -125,6 +115,7 @@ const defaultIO: PaneProbeIO = {
   },
 
   lastAssistantText(info) {
+    if (hosts.of(info) !== hosts.local) return null
     const path = transcriptPathFor(info.claudeSessionId)
     const raw = path ? this.readFile(path) : null
     const line = raw?.split('\n').findLast(l => l.includes('"type":"assistant"'))
@@ -138,7 +129,7 @@ const defaultIO: PaneProbeIO = {
 
   async pastePrompt(tmuxName, text) {
     try {
-      const host = hosts.local
+      const host = hostOfTmux(tmuxName)
       await host.interact({ tmuxName }, { kind: 'paste', text })
       await host.interact({ tmuxName }, { kind: 'keys', keys: ['Enter'] })
       return true
@@ -153,7 +144,10 @@ const defaultIO: PaneProbeIO = {
   occupancy: (info) => occupancy(info),
   transportSendOrQueue: (sessionId, msg) => transport.sendOrQueue(sessionId, msg),
   platform: PLATFORM,
-  claudeStatus: (tmuxName) => readClaudeStatus(tmuxName),
+  claudeStatus: (tmuxName) => {
+    const host = hostOfTmux(tmuxName)
+    return host === hosts.local ? readClaudeStatus(tmuxName) : (host.cachedSnapshot()?.claudeStatus?.[tmuxName]?.status ?? null)
+  },
   getMessageUrl: (channelId, messageId) => gateway.getMessageUrl(channelId, messageId),
   get defaultChannel() { return DEFAULT_SESSION_CHANNEL },
   main: { detect: (tail) => claudeEngine.detectBlockingState(mainSubject(), tail), login: claudeEngine.login, lostTurn: () => claudeEngine.loginFailedTurn(mainSubject()) },
@@ -542,7 +536,7 @@ async function notifyPlanMode(entry: ProbeEntry, now: number): Promise<void> {
   entry.notifying = true
 
   try {
-    const planSummary = readPlanSummary(entry.state.planPath)
+    const planSummary = (entry.isMain || (findSession(entry.tmuxName) && hostOfTmux(entry.tmuxName) === hosts.local)) ? readPlanSummary(entry.state.planPath) : null
     const name = entry.tmuxName
     const channelId = entry.threadId
 
