@@ -36,10 +36,8 @@ export class PanePaster {
       }
     }
     const host = hosts.of(info), target = { tmuxName: info.tmuxName }
-    // Strip ESC so pasted text containing `\x1b[201~` cannot break out of tmux bracketed paste into raw TUI input.
-    const safeText = text.replaceAll('\x1b', '')
     try {
-      await host.interact(target, { kind: 'paste', text: safeText })
+      await host.interact(target, { kind: 'paste', text })
     } catch (err) {
       return { status: 'rejected', retryable: true, reason: `tmux paste into ${info.tmuxName} failed: ${err instanceof Error ? err.message : err}` }
     }

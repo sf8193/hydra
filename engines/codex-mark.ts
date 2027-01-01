@@ -49,7 +49,7 @@ export function markForCodex(text: string, meta: Record<string, string> = {}): s
 /** Strip the bare `<hydra-message>…</hydra-message>` paste wrapper so callers like `isWake` inspect the real leading text. */
 export function unwrapBareMark(text: string): string {
   const m = /^<hydra-message>\n([\s\S]*)\n<\/hydra-message>$/.exec(text)
-  return m ? m[1]! : text
+  return m && !m[1]!.includes('</hydra-message>') ? m[1]! : text
 }
 
 /** The last mark in an item: what rides ahead of it (kept-back PR notices) and after it (reply and attachment lines) is hydra's. */

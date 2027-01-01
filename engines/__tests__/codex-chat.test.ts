@@ -61,11 +61,17 @@ describe('a Codex rollout as a chat', () => {
     expect(chat.said!.map(s => s.doing)).toEqual(['fixing'])
   })
 
-  test('recognises a wait wake-up inside the bare <hydra-message> paste wrapper', () => {
+  test('recognises a wait wake-up inside the bare <hydra-message> paste wrapper and never spans across two blocks', () => {
     const chat = codexChatFrom(turn(
       sent('w', '<hydra-message>\n[hydra] A wait of this thread is due:\ncheck CI\n</hydra-message>'),
       item('AgentMessage', 'z', { content: [{ text: 'Checked.' }] }),
     ), 'web-1')
     expect(chat.closing?.timer).toBe(true)
+
+    const mixed = codexChatFrom(turn(
+      sent('m', '<hydra-message>\n[hydra] A wait of this thread is due:\ncheck CI\n</hydra-message>\n\n---\n\n<hydra-message operator="true" chat_id="web-1">\nreal\n</hydra-message>'),
+      item('AgentMessage', 'z2', { content: [{ text: 'Done.' }] }),
+    ), 'web-1')
+    expect(mixed.closing?.timer).toBeUndefined()
   })
 })

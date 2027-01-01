@@ -52,8 +52,8 @@ export type TurnBoundary = 'open' | 'closed'
 // The latest turn boundary in the thread's rollout tail, or null when unknown (no file, no boundary in view).
 // `answer`/`at` are the boundary line's own: a task_complete's last_agent_message and its timestamp (epoch ms);
 // null for an open boundary, an abort, or a line without them.
-// ponytail: one 64KB tail; a turn whose latest boundary is further back reads null (5 of 190 real files), which
-// is the safe direction. A growing backwards walk would fix that if it ever matters.
+// Latest boundary is searched in the last 64 KB (returning null if none is in view); once a closed boundary is found,
+// the backwards walk widens up to MAX_TAIL_BYTES (16 MB) to locate its task_started / user message.
 export type CodexLastTurn = { boundary: TurnBoundary; answer: string | null; at: number | null; startedAt?: number | null; userAt?: number | null; turnId?: string }
 
 export function codexLastTurn(homeDir: string, threadId: string): CodexLastTurn | null {

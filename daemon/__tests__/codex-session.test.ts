@@ -156,8 +156,8 @@ describe('codex-session.ts', () => {
     ].join('\n') + '\n')
     writeState('turn-big', { threadId: 'th-2', transcriptPath: big, live: 'idle' }, tDone + 1000)
     expect(codexTurn('turn-big', tAsk)).toMatchObject({ complete: true, text: 'big-answer' })
-    // 5 ms clock skew within the same second still matches (matching agy's whole-second floor).
-    expect(codexTurn('turn-big', tAsk + 5)).toMatchObject({ complete: true, text: 'big-answer' })
+    // Codex rollout timestamps are millisecond-precision: an unsent message 700 ms later in the same second must NOT be credited with turn A's answer.
+    expect(codexTurn('turn-big', tAsk + 700)).toMatchObject({ complete: false, text: null })
 
     // Injected <subagent_notification> and <turn_aborted> role="user" items must not count as a user message.
     const injected = join(dir, 'r2-injected.jsonl')
@@ -169,6 +169,15 @@ describe('codex-session.ts', () => {
     ].join('\n') + '\n')
     writeState('turn-inj', { threadId: 'th-2', transcriptPath: injected, live: 'idle' }, tDone + 1000)
     expect(codexTurn('turn-inj', tSub)).toMatchObject({ complete: false, text: null })
+
+    const abortedItem = join(dir, 'r2-aborted-item.jsonl')
+    writeFileSync(abortedItem, [
+      JSON.stringify({ timestamp: new Date(tAsk).toISOString(), type: 'event_msg', payload: { type: 'task_started' } }),
+      JSON.stringify({ timestamp: new Date(tSub).toISOString(), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<turn_aborted>interrupted</turn_aborted>' }] } }),
+      JSON.stringify({ timestamp: new Date(tDone).toISOString(), type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'answer-to-a' } }),
+    ].join('\n') + '\n')
+    writeState('turn-inj-abort', { threadId: 'th-2', transcriptPath: abortedItem, live: 'idle' }, tDone + 1000)
+    expect(codexTurn('turn-inj-abort', tSub)).toMatchObject({ complete: false, text: null })
 
     // Still working (even with an older closed rollout boundary): not complete.
     writeState('turn-working', { threadId: 'th-2', transcriptPath: rollout, live: 'working' }, tDone + 2000)
