@@ -4,6 +4,9 @@ import { Fragment, type ComponentChildren } from 'preact'
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { citedIn } from '../shared/cited.js'
 import { nowDate, nowMs } from '../shared/clock.js'
+import { formatDuration } from '../shared/duration.js'
+import type { ChatResponse } from '../shared/web-api.js'
+import { clock } from './quiet.js'
 import { Cited } from './cited.js'
 import { cancellable, Go, wordsFor } from './act.js'
 import { Quick, useSuggest } from './suggest.js'
@@ -32,6 +35,17 @@ const NEAR_TOP_PX = 120
 const SCROLL_SETTLE_MS = 150
 /** How lately a message must have been sent to fade in: one read after a time away, or after the connection dropped, is older. */
 const FRESH_MS = 10_000
+/** Calm client-side refresh step for an active wait countdown; no extra server polling. */
+const WAIT_TICK_MS = 15_000
+
+/** One quiet countdown line for a thread's active `wait_for` reminder. Pure. */
+export function waitCountdown(wait: NonNullable<ChatResponse['wait']>, now = nowMs()): string {
+  const left = wait.at - now
+  const tail = wait.why ? ` — ${wait.why}` : ''
+  if (left <= 0) return `Checking…${tail}`
+  const rem = left < 60_000 ? '<1m' : formatDuration(Math.ceil(left / 60_000) * 60_000)
+  return `Checks again in ${rem} (${clock(wait.at, new Date(now))})${tail}`
+}
 
 /** The first line's plain words, for a folded message. */
 const gist = (text: string) => text.trim().split('\n')[0]!.replace(/[*_`#>]/g, '')
@@ -177,6 +191,14 @@ export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, nam
   // A page that may be behind says nothing of what runs now.
   // Whoever can be interrupted is at work, by the same read: the row never offers Interrupt alone.
   const working = live && (!!chat?.working || isAtWork({ running, waits }))
+  const wait = live && !working ? chat?.wait : undefined
+  const [, setWaitTick] = useState(0)
+  useEffect(() => {
+    if (!wait) return
+    const id = setInterval(() => setWaitTick(n => n + 1), WAIT_TICK_MS)
+    return () => clearInterval(id)
+  }, [wait?.at, wait?.why])
+  const waitNow = wait ? nowMs() : 0
   const onIt = `${name} is on it`
   const doing = running?.now ? `${name}: ${running.now}` : onIt
   // What arrives just now, after the chat is drawn, fades in: not what it was opened with, nor what was sent while the reader was away.
@@ -413,8 +435,9 @@ export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, nam
     {/* What the session is doing now, and the way to stop it, over the box. */}
     <div class="doing">
       {working && <div class="m mute waits"><i class="live" data-s="working" /><span class="step">{doing}</span></div>}
-      {/* A screen reader hears that work began, not each step and second of it. */}
-      <span class="vh" role="status">{working ? onIt : ''}</span>
+      {wait && <div class="m mute sm wait-note">{waitCountdown(wait, waitNow)}</div>}
+      {/* A screen reader hears that work began or a wait changed, not each countdown tick. */}
+      <span class="vh" role="status">{working ? onIt : wait ? `${wait.at <= waitNow ? 'Checking' : `Checks again at ${clock(wait.at, new Date(waitNow))}`}${wait.why ? `, ${wait.why}` : ''}` : ''}</span>
       {interrupt}
     </div>
     {question}

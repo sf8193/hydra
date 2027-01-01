@@ -16,6 +16,7 @@ import { dedupeHints, transcribeAudio, transcribeMaxBytes, transcribeTooLargeErr
 import { areWaiting, named, pruneWebFiles, saveWaiting } from '../infra/web-files.js'
 import { throughDoor, type RemoteDoor, type Visitor } from './web-door.js'
 import { nowMs } from '../shared/clock.js'
+import { nextWait } from '../shared/waits.js'
 import { timed } from '../shared/loop-watch.js'
 import { citedReader, fromThisComputer } from './web-cited.js'
 import { fileResponse, isBinaryWrite, isTranscribe, postRequest, previewResponse, uploadTo, isFileIds } from './web-files.js'
@@ -126,7 +127,8 @@ export const liveDeps = {
     const read = withRunPosts(chatOf(thread, sessionsOf(thread), resolveEngine, taskOf(thread), pending, latestStatusEnabled() ? (read, r) => shownClosing(thread, r.sessionId, r.visitor, read) : undefined, record?.formerThreadIds), runPosts(thread))
     const from = record?.forkedFrom, name = record?.sessionHistory[0]?.originFrom
     const origin = from && name ? [{ id: 'forked', at: new Date(0).toISOString(), text: `Forked from ${name}`, fork: { ...from, name } }] : []
-    return { ...read, notices: [...origin, ...read.notices, ...cardLines(thread)], ...(chatState(thread) === 'ended' && { ended: true as const }) }
+    const wait = nextWait(record?.waits)
+    return { ...read, notices: [...origin, ...read.notices, ...cardLines(thread)], ...(chatState(thread) === 'ended' && { ended: true as const }), ...(wait && { wait: { at: wait.at, why: wait.why } }) }
   },
   /** Brings the chat's session back where it has to be before `text` can reach it; a string says why it can't be. */
   revive: async (thread: string, user: string, text: string): Promise<string | undefined> => {
@@ -254,6 +256,7 @@ export function startWebServer(page: PageLink, port: number, html: string, deps:
   const reread = ({ threadId }: { threadId: string }) => tell({ type: 'reread', thread: threadId })
   const subscribed = [on('main:bridge-registered', () => tell({ type: 'board' }), 'web: main is back'), on('session:bridge-registered', ({ threadId }) => { if (pages.any()) follow([threadId]) }, 'web: a chat has its session'), on('session:death', reread, 'web: a chat lost its session'),
     on('session:marked-dead', ({ sessionId }) => { const threadId = boardThreads()[sessionId]; if (threadId) reread({ threadId }) }, 'web: a chat\'s session crashed'),
+    on('waits:changed', reread, 'web: a chat\'s waits changed'),
     // Groups and [voice] live in hydra.toml, so an edit redraws them.
     onHydraConfigLoad(() => tell({ type: 'board' }))]
   const sends = webSends(page, deps)

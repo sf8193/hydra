@@ -28,6 +28,7 @@ import { emit, on } from '../../infra/event-bus.js'
 import { answeredChange } from '../../shared/progress-log.js'
 import * as access from '../../sessions/access.js'
 import { registry, ThreadRegistry, threadRegistry } from '../../sessions/registry.js'
+import { removeWaits, storeWaits } from '../../sessions/waits.js'
 import { hosts } from '../../infra/host/pool.js'
 import { resolveEngine } from '../../sessions/engine-instances.js'
 import type { ChatMessage } from '../../shared/chat-entry.js'
@@ -1030,5 +1031,39 @@ test('shows and types into a chat\'s own terminals only', async () => {
     interact.mockRestore()
     for (const id of ['t-owner', 't-critic', 't-ended', 't-foreign']) registry.delete(id)
     registry.deleteThread(mine)
+  }
+})
+
+// Guards: a chat missing its soonest wait, returning a stale 304 after a wait changes or clears, or failing to push SSE reread on wait changes.
+test('exposes the soonest wait on ChatResponse, invalidates cursor rev on wait changes, and pushes reread over SSE', async () => {
+  const waitThread = 'web-00000000-0000-4000-8000-0000000000f1'
+  const baseChat: ChatResponse = { messages: [said('1', 1)], notices: [], activity: [] }
+  const first = sliceChat(baseChat, new URLSearchParams())!
+  const withWait = sliceChat({ ...baseChat, wait: { at: at(2), why: 'check CI' } }, new URLSearchParams(first.cursor))!
+  expect([withWait.incremental, withWait.wait]).toEqual([true, { at: at(2), why: 'check CI' }])
+  const changed = sliceChat({ ...baseChat, wait: { at: at(3), why: 'retry' } }, new URLSearchParams(withWait.cursor))!
+  expect([changed.incremental, changed.wait]).toEqual([true, { at: at(3), why: 'retry' }])
+  expect(sliceChat({ ...baseChat, wait: { at: at(3), why: 'retry' } }, new URLSearchParams(changed.cursor))).toBeUndefined()
+  const cleared = sliceChat(baseChat, new URLSearchParams(changed.cursor))!
+  expect([cleared.incremental, cleared.wait]).toEqual([true, undefined])
+
+  const { base } = serve()
+  const { events, close } = await heardBy(base)
+  threadRegistry.recordSpawn(waitThread, { topic: 'wait test', respawnCount: 0, sessionId: 'w-1', tmuxName: 'wren', originType: 'spawn', engine: 'claude', label: undefined, initiator: 'sam' })
+  try {
+    const later = { id: 'w-late', at: at(3), why: 'later', note: 'secret', setAt: at(1), setBy: 'wren' }
+    const sooner = { id: 'w-soon', at: at(2), why: 'check CI', note: 'secret', setAt: at(1), setBy: 'wren' }
+    storeWaits(waitThread, [later, sooner])
+    expect(liveDeps.chat(waitThread, new Map()).wait).toEqual({ at: at(2), why: 'check CI' })
+    await until(() => events.some(e => e.type === 'reread' && e.thread === waitThread))
+    removeWaits(waitThread, [sooner])
+    expect(liveDeps.chat(waitThread, new Map()).wait).toEqual({ at: at(3), why: 'later' })
+    await until(() => events.filter(e => e.type === 'reread' && e.thread === waitThread).length >= 2)
+    removeWaits(waitThread, [later])
+    expect(liveDeps.chat(waitThread, new Map()).wait).toBeUndefined()
+    await until(() => events.filter(e => e.type === 'reread' && e.thread === waitThread).length >= 3)
+  } finally {
+    await close()
+    threadRegistry.delete(waitThread)
   }
 })

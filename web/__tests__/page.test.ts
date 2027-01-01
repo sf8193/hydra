@@ -13,6 +13,8 @@ import { join } from 'path'
 import type { VNode } from 'preact'
 import type { BoardSession, HomeBoard, HomeStatus } from '../../shared/home-board.js'
 import { buildPage } from '../build.js'
+import { waitCountdown } from '../chat.js'
+import { clock } from '../quiet.js'
 import { PrLinks, prsOf } from '../links.js'
 import { chatRefs } from '../chatrefs.js'
 import { markdown } from '../markdown.js'
@@ -489,4 +491,26 @@ test('groups a tree by its root, and counts what a folded group holds', () => {
   expect(of(b.every, b.every.map(r => ({ ...r, later: 1 })))).toEqual([['a', ['lead', 'kid'], 2, 0], ['other', ['free'], 1, 0]])
   const [starred, rest] = b.starredSplit(['tk'], new Set())
   expect([starred.map(r => r.s.name), of(rest, rest)]).toEqual([['kid'], [['a', ['lead'], 1, 0], ['other', ['free'], 1, 0]]])
+})
+
+// Guards: a countdown reading 4m a second after setting a 5m wait, sticking on 60m instead of 1h, omitting the past-due state, or leaving a stale wait after a delta clears it.
+test('formats the quiet wait countdown and clears stale waits on delta merge', () => {
+  const now = Date.UTC(2026, 0, 1, 12, 0, 0)
+  const at = (ms: number) => now + ms
+  const c = (ms: number) => clock(at(ms), new Date(now))
+  expect(waitCountdown({ at: at(30_000), why: 'check CI' }, now)).toBe(`Checks again in <1m (${c(30_000)}) — check CI`)
+  expect(waitCountdown({ at: at(60_000), why: '' }, now)).toBe(`Checks again in 1m (${c(60_000)})`)
+  expect(waitCountdown({ at: at(5 * 60_000 - 1_000), why: 'poll PR' }, now)).toBe(`Checks again in 5m (${c(5 * 60_000 - 1_000)}) — poll PR`)
+  expect(waitCountdown({ at: at(59 * 60_000 + 1_000), why: 'retry' }, now)).toBe(`Checks again in 1h (${c(59 * 60_000 + 1_000)}) — retry`)
+  expect(waitCountdown({ at: at(90 * 60_000), why: 'deploy' }, now)).toBe(`Checks again in 1h 30m (${c(90 * 60_000)}) — deploy`)
+  expect(waitCountdown({ at: at(25 * 3_600_000), why: 'follow up' }, now)).toBe(`Checks again in 1d 1h (${c(25 * 3_600_000)}) — follow up`)
+  expect(waitCountdown({ at: now, why: 'check CI' }, now)).toBe('Checking… — check CI')
+  expect(waitCountdown({ at: at(-5_000), why: '' }, now)).toBe('Checking…')
+
+  const wait = { at: at(300_000), why: 'check CI' }
+  const held = { messages: [msg('1', '1')], notices: [], activity: [], wait, cursor: { after: '1', afterAct: '', prefix: 'p', rev: 'r1' } }
+  const loaded = finishLoad(startLoad(undefined), held)
+  expect(loaded.wait).toEqual(wait)
+  const cleared = finishLoad(loaded, wholeChat(held, { messages: [], notices: [], activity: [], cursor: { after: '1', afterAct: '', prefix: 'p', rev: 'r2' }, incremental: true }))
+  expect(cleared.wait).toBeUndefined()
 })
