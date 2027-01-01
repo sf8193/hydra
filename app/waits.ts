@@ -11,7 +11,6 @@ import { on } from '../infra/event-bus.js'
 import { activeBackoff, clearBackoff, recordFailure } from '../infra/recovery-backoff.js'
 import { safeSend } from '../infra/util.js'
 import { recordDeliveredWaits } from '../infra/wait-log.js'
-import { paneProbe, WAITING_ON } from '../sessions/occupancy.js'
 import { occupancy } from '../sessions/session-reachability.js'
 import { transport } from '../sessions/bridge-transport.js'
 import { sessionLiveAsync } from '../sessions/session-activity.js'
@@ -94,8 +93,6 @@ function tellStuck(threadId: string, batch: readonly Wait[], reason: string, now
 
 /** Why a due wait did not reach its session, for the operator: a delivery's own `reason` speaks to a script that sends again. */
 function whyStuck(info: SessionInfo | undefined, r: Extract<DeliverOutcome, { ok: false }>): string {
-  const stuck = info && paneProbe.stuckState(info.tmuxName)
-  if (stuck) return `it is waiting on ${WAITING_ON[stuck.kind]}`
   switch (info && occupancy(info)) {
     case 'unreachable': return 'its host is not answering'
     case 'orphaned': return 'it runs but is not connected to hydra (type `resume` here to reconnect it)'

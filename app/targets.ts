@@ -13,7 +13,7 @@ import { transport, deliverToAdapter } from '../sessions/bridge-transport.js'
 import { gateway } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
 import { occupancy } from '../sessions/session-reachability.js'
-import { occupied, ORPHAN_GRACE_MS, bridgeWaitMs, paneProbe, senderRefusal } from '../sessions/occupancy.js'
+import { occupied, ORPHAN_GRACE_MS, bridgeWaitMs, senderRefusal } from '../sessions/occupancy.js'
 import type { DeliveryResult } from '../engines/engine-adapter.js'
 import { checkIdempotency, clearIdempotency, registerIdempotency, DELIVER_IDEMPOTENCY_TTL_MS } from '../infra/idempotency.js'
 import { DELIVER_MAX_MESSAGE_BYTES, parseIdleTtl } from '../shared/constants.js'
@@ -25,7 +25,7 @@ import { untilKilled } from './session-lifecycle.js'
 import { aboutToRevive, currentRecoveryDeps, reviveThreadForDelivery } from './recovery.js'
 import { noteHeard } from './recover-idle.js'
 import { readTarget, spelledTo, TARGET_FORMS, type TargetValue } from '../shared/target-kind.js'
-import { STUCK_PREFIX, WITHDRAWN } from '../shared/exit-codes.js'
+import { WITHDRAWN } from '../shared/exit-codes.js'
 import { markOperatorWrote } from '../infra/home-status.js'
 import { SESSION_NAMES } from '../shared/session-catalog.js'
 import { sessionNameForms } from '../shared/session-name.js'
@@ -148,10 +148,6 @@ export async function deliverToSession(info: SessionInfo, text: string, opts: { 
       : `session ${info.tmuxName} waits for ${host}: that host is not answering, so nothing is known of the session; retry later; do not kill or revive it` }
   }
   if ((occ === 'starting' && !mayWait) || (opts.whenConnected && transport.isSettling(info.sessionId))) return { ok: false, exit: 5, reason: `${info.tmuxName} is still booting — retry in ~${Math.max(1, Math.ceil((ORPHAN_GRACE_MS - bridgeWaitMs(info.createdAt)) / 1000))}s` }
-  if (occ === 'connected') {
-    const stuck = paneProbe.stuckState(info.tmuxName)
-    if (stuck) return { ok: false, exit: 5, reason: `${STUCK_PREFIX} ${stuck.kind}` }
-  }
 
   const notification = {
     type: 'notification' as const, content: text,

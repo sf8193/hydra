@@ -167,7 +167,7 @@ describe('the landing', () => {
     paneProbe.stuckState = (name: string) => name === live.tmuxName ? { kind: 'unknown_dialog' } as any : null
     expect(await deliverToTarget({ to: 'tg-stuck' }, 'm', opts)).toEqual({ ok: false, exit: 8, reason: 'no such specialist: tg-stuck' }) // not all digits
     const name = specialist('tg-stuck')
-    expect(await deliverToTarget({ to: name }, 'm', { ...opts, idempotencyKey: `tg-k-${++n}` })).toEqual({ ok: false, exit: 5, reason: 'stuck: unknown_dialog' })
+    expect(await deliverToTarget({ to: name }, 'm', { ...opts, idempotencyKey: `tg-k-${++n}` })).toEqual({ ok: false, exit: 5, reason: `stuck: unknown_dialog — ${live.tmuxName} is waiting on a dialog: answer it in its pane or as its thread says; do not kill it`, cause: 'it is waiting on a dialog' })
     expect(written).toBe(0)
     paneProbe.stuckState = () => null
     expect(await deliverToTarget({ to: name }, 'm', opts)).toMatchObject({ ok: true, status: 'delivered' })

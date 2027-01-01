@@ -379,7 +379,7 @@ describe('cli-handler: deliver (Z2)', () => {
     const was = paneProbe.stuckState
     paneProbe.stuckState = () => ({ kind: 'unknown_dialog' }) as never
     try {
-      expect(await deliver(info.sessionId, {})).toMatchObject({ ok: false, exitCode: 5, error: 'stuck: unknown_dialog', result: 'failed' })
+      expect(await deliver(info.sessionId, {})).toMatchObject({ ok: false, exitCode: 5, error: `stuck: unknown_dialog — ${info.tmuxName} is waiting on a dialog: answer it in its pane or as its thread says; do not kill it`, result: 'failed' })
     } finally { paneProbe.stuckState = was }
   })
 
