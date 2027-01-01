@@ -19,12 +19,16 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
 
   // Guards: a message hydra took showing as not sent, or twice, when only the answer was lost.
   test('a send whose answer is lost is settled by the echo under its key', async () => {
-    await js(`window.__postDone = false; const real = window.fetch; window.fetch = (u, o) => { const p = real(u, o); if (String(u).endsWith('/messages')) p.finally(() => { window.__postDone = true }); return p }`)
-    await make('lose')
-    await send('answer lost')
-    await until(`${mine('answer lost')} === 1 && !${log}.textContent.includes('Sending…') && window.__postDone`)
-    await drawn()
-    expect(await js(`${log}.textContent.includes('Not sent') || ${log}.textContent.includes("Couldn't confirm")`)).toBe(false)
+    await js(`window.__postDone = false; window.__origFetch = window.fetch; window.fetch = async (u, o) => { const m = String(u).endsWith('/messages'); try { const r = await window.__origFetch(u, o); if (m) await r.clone().text().catch(() => ''); return r } finally { if (m) window.__postDone = true } }`)
+    try {
+      await make('lose')
+      await send('answer lost')
+      await until(`${mine('answer lost')} === 1 && !${log}.textContent.includes('Sending…') && window.__postDone`)
+      await drawn()
+      expect(await js(`${log}.textContent.includes('Not sent') || ${log}.textContent.includes("Couldn't confirm")`)).toBe(false)
+    } finally {
+      await js(`if (window.__origFetch) { window.fetch = window.__origFetch; delete window.__origFetch } delete window.__postDone`)
+    }
   }, 20_000)
 
   // Guards: with no panel, a scrollbar beside the words instead of at the window's edge, one that pushes them off centre, or empty sides
@@ -302,7 +306,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await click('.peek .btn', 'Restart')
     await until(`document.querySelector('.peek').textContent.includes('Restarting')`)
     // A board read while it starts must not take the word away: the answer does.
-    await js(`window.__boardDone = false; window.__origFetch = window.fetch; window.fetch = (u, o) => { const p = window.__origFetch(u, o); if (String(u).endsWith('/api/board')) p.finally(() => { window.__boardDone = true }); return p }`)
+    await js(`window.__boardDone = false; window.__origFetch = window.fetch; window.fetch = async (u, o) => { const m = String(u).endsWith('/api/board'); try { const r = await window.__origFetch(u, o); if (m) await r.clone().text().catch(() => ''); return r } finally { if (m) window.__boardDone = true } }`)
     try {
       await make('work?thread=web-otter&running')
       await fetch(`${h.fake.url}/_fake/board`, { method: 'POST' })

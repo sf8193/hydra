@@ -1,5 +1,5 @@
 // Shared headless Chrome/CDP helper and screen/viewport table for browser tests and scripts/capture-ui.ts.
-import { accessSync, constants, mkdtempSync, rmSync } from 'fs'
+import { accessSync, constants, mkdtempSync, rmSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -10,12 +10,18 @@ export const UI_VIEWPORTS = [
   { name: 'desktop', width: 1440, height: 900, deviceScaleFactor: 1, mobile: false },
 ] as const
 
-const isExecutable = (p: string): boolean => {
-  try { accessSync(p, constants.X_OK); return true } catch { return false }
+const isExecutableFile = (p: string): boolean => {
+  try {
+    if (!statSync(p).isFile()) return false
+    accessSync(p, constants.X_OK)
+    return true
+  } catch { return false }
 }
 
+const envIsCI = () => Boolean(process.env.CI && process.env.CI !== '0' && process.env.CI !== 'false')
+
 export const findChrome = () =>
-  [process.env.CHROME, '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && isExecutable(p))
+  [process.env.CHROME, '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && isExecutableFile(p))
 
 /** Shared headless Chrome argv owner for both `scripts/test.sh` and standalone `openBrowserPage` launches. */
 export function chromeArgs(profile: string, { unpaced = false } = {}): string[] {
@@ -30,14 +36,14 @@ export function chromeArgs(profile: string, { unpaced = false } = {}): string[] 
     ...(unpaced ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : []),
     '--remote-debugging-port=0',
     `--user-data-dir=${profile}`,
-    ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : []),
+    ...(envIsCI() ? ['--no-sandbox', '--disable-gpu'] : []),
     'about:blank',
   ]
 }
 
 /**
  * Opens a headless Chrome page controlled over CDP.
- * Reuses `HYDRA_SHARED_CHROME_WS` when paced via an isolated browser context, or spawns Chrome.
+ * Reuses `HYDRA_TEST_CHROME_WS` when paced via an isolated browser context, or spawns Chrome.
  * `unpaced`: frames drawn as soon as asked for, not at a screen's rate.
  */
 export async function openBrowserPage({ chrome, unpaced = false, onException }: {
@@ -45,7 +51,7 @@ export async function openBrowserPage({ chrome, unpaced = false, onException }: 
   unpaced?: boolean
   onException?: (message: string) => void
 }) {
-  const sharedWsUrl = unpaced ? undefined : process.env.HYDRA_SHARED_CHROME_WS
+  const sharedWsUrl = unpaced ? undefined : process.env.HYDRA_TEST_CHROME_WS
   const profile = sharedWsUrl ? undefined : mkdtempSync(join(tmpdir(), 'hydra-page-'))
   const browser = profile
     ? Bun.spawn([chrome, ...chromeArgs(profile, { unpaced })], { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' })

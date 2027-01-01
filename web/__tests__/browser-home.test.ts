@@ -87,7 +87,7 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
   test('shows only the current search, its failure, and no verdict before it answers', async () => {
     await fresh('#/home')
     await until(`!!document.querySelector('input.box')`)
-    await js(`window.__ended = []; window.__endedDone = []; window.__origFetch = window.fetch; window.fetch = (u, o) => { const s = String(u), p = window.__origFetch(u, o); if (s.includes('/api/ended')) { window.__ended.push(s); p.finally(() => window.__endedDone.push(s)) } return p }`)
+    await js(`window.__ended = []; window.__endedDone = []; window.__origFetch = window.fetch; window.fetch = async (u, o) => { const s = String(u), m = s.includes('/api/ended'); if (m) window.__ended.push(s); try { const r = await window.__origFetch(u, o); if (m) await r.clone().text().catch(() => ''); return r } finally { if (m) window.__endedDone.push(s) } }`)
     try {
       await type('input.box', 'setup d')
       await until(`window.__ended.some(u => u.includes('setup'))`)
@@ -172,18 +172,19 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
   // Guards: a closed or hidden page asking for the screen for ever, or asks piling up on a slow host.
   test('asks for the screen only while it is shown, one at a time', async () => {
     await cdp('Page.enable')
-    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = setTimeout; window.setTimeout = (fn, ms, ...a) => real(fn, ms === 1000 ? 80 : ms, ...a) }` })
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = setTimeout; window.setTimeout = (fn, ms, ...a) => real(fn, ms === 1000 ? 100 : ms, ...a) }` })
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
     await click('.ptabs button', 'Terminal')
     await until(`!!${term}`)
-    const quiet = async () => { await Bun.sleep(50); const n = asked('/screen'); await Bun.sleep(240); return asked('/screen') - n }
+    const quiet = async () => { await Bun.sleep(100); const n = asked('/screen'); await Bun.sleep(300); return asked('/screen') - n }
     // Counted in the page: the browser itself holds back a second request for one address.
     await js(`window.asks = 0; const real = window.fetch; window.fetch = (url, init) => { if (String(url).endsWith('/screen')) window.asks++; return real(url, init) }`)
     await make('hold')
-    await Bun.sleep(160)
+    const prevAsks = await js(`window.asks`)
+    await until(`window.asks > ${prevAsks}`)
     const held = await js(`window.asks`)
-    await Bun.sleep(240)
+    await Bun.sleep(300)
     expect(await js(`window.asks`)).toBe(held)
     await make('let')
     const n = asked('/screen')

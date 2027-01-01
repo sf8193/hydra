@@ -195,8 +195,8 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     await fresh('#/s/web-otter')
     await until(`${after}?.includes('First while away')`)
     await fresh('#/s/web-otter')
-    await until(`${log}?.getAttribute('aria-busy') === 'false'`)
-    await frames(3)
+    await until(`${log}?.getAttribute('aria-busy') === 'false' && performance.getEntriesByType('resource').some(e => e.name.endsWith('/api/reader') && e.responseEnd > 0)`)
+    await frames(2)
     expect(await js(`!!document.querySelector('.m.new')`)).toBe(false)
     await hide(true)
     await say('While hidden')
@@ -259,28 +259,31 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
   // Guards: a working session's line appearing only when its turn ends, and a hidden or idle page reading for ever.
   test('reads a working chat again while it is seen, and no other', async () => {
     const read = (name: string) => h.fake.reads.filter(p => p === `/api/chats/web-${name}`).length
-    // The page's 15 s between reads, as 400 ms.
-    const unhurry = await hurry({}, { 15000: 400 })
+    // The page's 15 s between reads, as 600 ms.
+    const unhurry = await hurry({}, { 15000: 600 })
     await make('ask?id=otter&text=Which+one&since=5')
     await fresh('#/home')
     await until(`!!document.querySelector('.item')`)
     await unhurry()
     await chat('pixel')
     await until(`${log}?.getAttribute('aria-busy') === 'false'`)
+    await frames(2)
     let n = read('pixel')
     await waitFor(() => read('pixel') > n, 'a read of a working chat')
     // Half the gap between reads: a second one by now is one too many.
-    await Bun.sleep(150)
+    await Bun.sleep(300)
     expect(read('pixel')).toBe(n + 1)
     await hide(true)
+    await Bun.sleep(50)
     n = read('pixel')
-    await Bun.sleep(600)
+    await Bun.sleep(900)
     expect(read('pixel')).toBe(n)
     await hide(false)
     await chat('birch')   // crashed
     await until(`${log}?.getAttribute('aria-busy') === 'false'`)
+    await Bun.sleep(50)
     n = read('birch')
-    await Bun.sleep(600)
+    await Bun.sleep(900)
     expect(read('birch')).toBe(n)
   }, 20_000)
 

@@ -64,7 +64,7 @@ if [ -n "$shard_total" ]; then
   esac
 fi
 # Never inherit a caller's page cache or shared Chrome socket (e.g. when HYDRA_TEST_STATE_DIR is set).
-unset HYDRA_TEST_PAGE_CACHE HYDRA_SHARED_CHROME_WS
+unset HYDRA_TEST_PAGE_CACHE HYDRA_TEST_CHROME_WS
 run_tmp=""
 if [ -z "${HYDRA_TEST_STATE_DIR:-}" ]; then
   run_tmp=$(mktemp -d /tmp/ht-XXXXXX) || exit 1
@@ -100,27 +100,35 @@ root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 t0=$(date +%s)
 need_chrome=0
 has_targets=0
+skip_next=0
 for arg in "$@"; do
+  if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi
   case "$arg" in
+    -t|--test-name-pattern|--timings|--preload|--timeout|--max-concurrency) skip_next=1 ;;
     -*) ;;
-    *browser-*|web|./web|web/__tests__|./web/__tests__|web/__tests__/|./web/__tests__/) need_chrome=1; has_targets=1 ;;
+    .|./|*browser-*|web|./web|web/|./web/|web/__tests__|./web/__tests__|web/__tests__/|./web/__tests__/) need_chrome=1; has_targets=1 ;;
     *) has_targets=1 ;;
   esac
 done
+unset skip_next
 [ "$has_targets" -eq 0 ] && need_chrome=1
 # Uses a function so `set --` preserves the script's "$@" without word-splitting spaces inside Chrome paths.
 launch_shared_chrome() {
   _cdir="${run_tmp:-$dir}/chrome-profile"
   _clog="${run_tmp:-$dir}/chrome.log"
-  _argv=$(bun "$root/scripts/web-browser.ts" --print-launch "$_cdir")
+  if ! _argv=$(bun "$root/scripts/web-browser.ts" --print-launch "$_cdir"); then
+    echo "scripts/test.sh: warning: web-browser.ts --print-launch failed; falling back to per-file Chrome" >&2
+    return 0
+  fi
   [ -n "$_argv" ] || return 0
   mkdir -p "$_cdir" || exit 1
-  _old_ifs=$IFS
+  _ifs_set=${IFS+1}
+  _old_ifs=${IFS-}
   IFS='
 '
   set -f
   set -- $_argv
-  IFS=$_old_ifs
+  if [ -n "$_ifs_set" ]; then IFS=$_old_ifs; else unset IFS; fi
   set +f
   "$@" </dev/null >/dev/null 2>"$_clog" &
   chrome_pid=$!
@@ -133,9 +141,9 @@ launch_shared_chrome() {
     sleep 0.05
     _i=$((_i + 1))
   done
-  unset _i _old_ifs _argv _cdir _clog
+  unset _i _ifs_set _old_ifs _argv _cdir _clog
   if [ -n "$ws_url" ]; then
-    export HYDRA_SHARED_CHROME_WS="$ws_url"
+    export HYDRA_TEST_CHROME_WS="$ws_url"
   else
     echo "scripts/test.sh: warning: shared Chrome did not report DevTools URL; falling back to per-file Chrome" >&2
     kill "$chrome_pid" 2>/dev/null || true

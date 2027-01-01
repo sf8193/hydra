@@ -9,8 +9,8 @@ const chrome = findChrome()
 const UPLOADS = { first: readFileSync(iconFile('/apple-touch-icon.png')!), second: readFileSync(iconFile('/icon.png')!) }
 
 describe.if(!!chrome)('the icon beside the name, with hydra down', () => {
-  const stops: (() => void)[] = []
-  afterAll(() => { for (const stop of stops) stop() })
+  const stops: (() => unknown)[] = []
+  afterAll(async () => { for (const stop of [...stops].reverse()) await stop() })
 
   /** A hydra that wears an icon and can go down and come back at one address: the fake one behind it answers the rest. */
   async function wearing() {
