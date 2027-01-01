@@ -10,6 +10,8 @@ import { LocalHost } from '../../infra/host/local-host.js'
 import { tmuxLiveness, tmuxWindowActivity } from '../../infra/tmux.js'
 import { exactTarget } from '../../infra/tmux-target.js'
 import { tmuxNewSession } from '../../infra/tmux-session.js'
+import { engines } from '../../sessions/engine-instances.js'
+import type { SessionInfo } from '../../sessions/registry.js'
 import { keepGuest } from '../../sessions/run-store.js'
 import type { LocalInteractAction } from '../../shared/host-protocol.js'
 
@@ -107,7 +109,8 @@ describe.skipIf(!available)('only `work-local` is running, and `work` is asked f
   })
 
   test('window activity: none is read from `work-local`, so the blocked-prompt check takes `work` as gone', async () => {
-    expect(tmuxWindowActivity('work')).toBe(0)
+    expect(() => tmuxWindowActivity('work')).toThrow('no window activity')   // not 0, which reads as last active in 1970
+    for (const engine of Object.values(engines)) expect(engine.turn({ sessionId: 'w', tmuxName: 'work' } as SessionInfo, 0).activityAt).toBeNull()
     expect(await paneProbeSeams.idleSeconds('work')).toBeNull()
     expect(await paneProbeSeams.idleSeconds('work-local')).toBeGreaterThanOrEqual(0)
     expect(tmuxWindowActivity('work-local')).toBeGreaterThan(0)

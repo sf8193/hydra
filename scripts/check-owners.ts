@@ -27,7 +27,7 @@ type Rule = {
   why: string
 }
 
-// Every tmux command that takes a `-t`, with its short name (`man tmux`), and the programs whose own `-t` must not be taken for one.
+// The tmux commands that take a `-t` and that hydra runs or might, with their short names (`man tmux`), and the programs whose own `-t` must not be taken for one.
 const NOT_TARGETING = 'ssh SSH_BIN gh docker attach new-session new'.split(' ')
 const TMUX_TARGETING = new RegExp(`(?<![\\w./-])(?:${[...NOT_TARGETING, ...`
   attach-session has-session has kill-session rename-session rename lock-session locks switch-client switchc detach-client detach list-clients
@@ -177,7 +177,7 @@ export const RULES: Rule[] = [
     name: 'tmux target by a bare name',
     // Each `-t` (and a `-s` that names a window or pane to take) whose nearest command before it is a tmux one, by its full or its
     // short name. It must be followed by exactTarget(...), a name that says it holds one (exact..., paneId), or a literal `=name:`.
-    // Not seen: a `-t` more than 200 characters after its command, or after a command held in a variable; a target joined into the
+    // Not seen: a `-t` joined to other flags (`-pt`; shell's own `-lt` looks the same), one more than 200 characters after its command, or after a command held in a variable; a target joined into the
     // same string or variable as its `-t`; a name `exact...` that lies; and `attach -t`, which is how hydra writes the command it
     // prints for a person to type (code that runs it says attach-session). Tests are out of scope: they run on a private server.
     pattern: /(?<=\s)-[ts]\s(?!(?:\$ )?(?:shq )?(?:(?:\w+\.)*(?:exact\w*|paneId)\b|=(?:\$ )?[^ ]+ ?:))/g,

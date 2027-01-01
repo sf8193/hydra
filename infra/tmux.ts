@@ -178,18 +178,17 @@ export function renderPaneScreenshot(ansi: string, outPath: string): void {
 
 const windowActivityArgs = (target: string) => ['display-message', '-t', exactTarget(target), '-p', '#{window_activity}']
 
-/** tmux window_activity (epoch seconds) of a target; 0 if unparsable. Throws if tmux fails. */
+/** tmux window_activity (epoch seconds) of a target. Throws if tmux fails, or answers with no time, which is how it answers for a session that is not there. */
 export function tmuxWindowActivity(target: string): number {
-  return parseInt(tmuxSync(windowActivityArgs(target)).trim()) || 0
+  const epoch = parseInt(tmuxSync(windowActivityArgs(target)).trim(), 10)
+  if (isNaN(epoch)) throw new Error(`tmux gave no window activity for ${target}`)
+  return epoch
 }
 
 // window_activity epoch (seconds) of a tmux target, or null when tmux could not answer (error,
 // timeout, unparsable). Callers decide what "unknown" means.
 function windowActivitySync(name: string): number | null {
-  try {
-    const epoch = parseInt(tmuxSync(windowActivityArgs(name)).trim(), 10)
-    return isNaN(epoch) ? null : epoch
-  } catch { return null }
+  try { return tmuxWindowActivity(name) } catch { return null }
 }
 
 /**
