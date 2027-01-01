@@ -260,6 +260,8 @@ export class SlackListener {
   private startedAt = 0
   private generation = 0
   private everConnected = false
+  /** The boot pass, asked for by the first connection, whichever try made it. `start()` waits for it if it has been asked for by then. */
+  private bootPass: Promise<unknown> | undefined
   /** The latest moment the live stream was known not to be delivering: a drop, or the reconnect that ended one. */
   private lastGapAt = 0
   /** A resume asked for a fresh socket: the catch-up pass that follows is the resume's, whether a socket came up or not. */
@@ -495,7 +497,7 @@ export class SlackListener {
       ;(timer as { unref?: () => void }).unref?.()
       this.timers.push(timer)
     }
-    if (this.app && this.sup.state.connected) await this.runCatchUp(true, 'boot')
+    await this.bootPass
     return true
   }
 
@@ -521,8 +523,9 @@ export class SlackListener {
   }
 
   /**
-   * The supervisor only steps in once a connection that was up goes down, so a first connection
-   * that never came up is retried here, with its backoff and network check, until one succeeds.
+   * A first connection that never came up is retried here until one succeeds, through the supervisor's own reconnect (its
+   * network check, and one try at a time). The supervisor may make that connection first, by its own check on a socket
+   * long down, so it is the connection, not this timer, that asks for the boot pass (`connect`).
    */
   private scheduleFirstRetry(): void {
     if (!this.started || this.everConnected || this.firstTimer) return
@@ -532,8 +535,7 @@ export class SlackListener {
       void (async () => {
         if (!this.started || this.everConnected || !this.sup) return
         await this.sup.reconnect()
-        if (this.sup.state.connected) void this.runCatchUp(true, 'boot')
-        else this.scheduleFirstRetry()
+        this.scheduleFirstRetry()
       })()
     }, delay)
     ;(this.firstTimer as { unref?: () => void }).unref?.()
@@ -573,10 +575,13 @@ export class SlackListener {
     app.onConnectionNotices?.({ counted: (n, appId) => { if (gen === this.generation) { this.slackAppId = appId; this.heardCount(app, n) } }, closing: () => this.counted.closingBySlack(app) })
     app.emitter()?.on('connected', () => {
       if (gen !== this.generation) return
-      const was = this.everConnected
+      const first = !this.everConnected
       this.everConnected = true
-      // Every connection after the first follows a gap, however short: Slack replays nothing.
-      if (was) { this.noteGap(); void this.runCatchUp(true, this.takeResumePass() ? 'resumed' : 'reconnected') }
+      // Every connection follows a gap, however short: Slack replays nothing. One pass fills it, a resume's included.
+      this.noteGap()
+      const resumed = this.takeResumePass()
+      const pass = this.runCatchUp(true, first ? 'boot' : resumed ? 'resumed' : 'reconnected')
+      if (first) this.bootPass = pass
     })
     // Who the bot is and what the channels are called, before the socket opens: routing needs both for the first event.
     const auth = await app.authTest().catch(err => { this.d.log(`daemon: slack connector: auth.test failed: ${err}\n`); return {} as { botId?: string; userId?: string; handle?: string; url?: string; scopes?: string[] } })
@@ -740,7 +745,7 @@ export class SlackListener {
    * yet, and Slack replays nothing: record the gap, ask the supervisor to replace the socket (it waits for the network),
    * and catch up. The new socket's `connected` runs that pass; if none came up, it runs anyway, and retries until one
    * completes. A reconnect already in flight is not replaced: its own `connected` may then run a second pass
-   * (`reconnected`) after this one, which is harmless: a pass reads only what the cursors have not.
+   * (`reconnected`, or `boot` for a first connection) after this one, which is harmless: a pass reads only what the cursors have not.
    */
   onResume(): void {
     if (!this.started || !this.sup) return
@@ -796,7 +801,7 @@ export class SlackListener {
     } finally {
       this.catching = false
     }
-    // Not awaited: a pass (the boot one is awaited by start) never waits on the check's reads and posts; held.ts runs one key at a time.
+    // Not awaited: a pass (start may await the boot one) never waits on the check's reads and posts; held.ts runs one key at a time.
     if (this.sup?.state.connected) void this.d.afterCatchUp?.().catch(err => this.d.log(`daemon: slack connector: the held-post check crashed: ${err instanceof Error ? err.stack ?? err.message : err}\n`))
     if (this.started && this.view() && this.app) void retryOwedEdits(this.w, this.catchUpApi(), { log: this.d.log }).catch(err => this.d.log(`daemon: slack connector: owed edit retry crashed: ${err instanceof Error ? err.stack ?? err.message : err}\n`))
     if (!result?.complete && !this.retryTimer) {
