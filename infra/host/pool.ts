@@ -1,7 +1,7 @@
 import { LOCAL_HOST, type Host, type HostName, type HostView, type PaneTarget, type SessionLiveness, type StopOutcome } from '../../shared/host-protocol.js'
 import type { VitalsSnapshot } from '../../shared/vitals-types.js'
 import { LocalHost } from './local-host.js'
-import { HostUnreachableError } from './ssh-host.js'
+import { HostUnreachableError } from './errors.js'
 
 /**
  * The host a record names when hydra.toml does not declare that name (a host removed from the file, a record from another state dir). It cannot say anything about the
@@ -9,7 +9,7 @@ import { HostUnreachableError } from './ssh-host.js'
  */
 class UnknownHost implements Host {
   /** Nothing starts here: `start` answers unreachable before the command is run. */
-  readonly bridgeEndpoint = ''
+  readonly bridgeEndpoint = undefined
   constructor(private readonly name: string) {}
   view(): HostView { return { liveness: (): SessionLiveness => 'unreachable' } }
   reading(): undefined { return undefined }

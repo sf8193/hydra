@@ -1,4 +1,5 @@
-// `[hosts.<name>]`: the only door a host name enters through. `local` is implicit, so declaring it is a load error; a name or target ssh would misread is refused.
+// `[host_server]` and `[hosts.<name>]`: the only door a remote host name enters through.
+// `local` is implicit; remote hosts require `[host_server]` and carry a validated `token_env` (with optional `ssh` for `hydra attach`).
 import { describe, expect, test } from 'bun:test'
 import { loadHydraConfig } from '../load.js'
 import { testLoadEnv } from './load-env.js'
@@ -6,8 +7,8 @@ import type { HostName } from '../../shared/host-protocol.js'
 import type { HydraConfig } from '../types.js'
 
 const H = (s: string) => s as HostName
-
 const BASE = `operator = "op"\n[people.op]\naddresses = ["slack:U0OP"]\n`
+const SERVER = `[host_server]\nport = 8443\n`
 const load = (text: string) => loadHydraConfig(`${BASE}${text}`, testLoadEnv())
 const errorsOf = (text: string): string[] => {
   const r = load(text)
@@ -15,39 +16,45 @@ const errorsOf = (text: string): string[] => {
   return r.errors.map(e => `${e.path}: ${e.message}`)
 }
 
-describe('[hosts.<name>]', () => {
-  test('a declared host carries its ssh target and cap; no table means no hosts', () => {
-    const r = load(`[hosts.mini2]\nssh = "user@mini2.local"\nmax_sessions = 8\n[hosts.mini3]\nssh = "mini3"\n`)
+describe('[host_server] and [hosts.<name>]', () => {
+  test('parses host_server defaults and host entries with default/explicit token_env and optional ssh', () => {
+    const r = load(`${SERVER}[hosts.mini-2]\nmax_sessions = 8\nspawn_cwd = "/work"\n[hosts.mini3]\ntoken_env = "MINI3_TOKEN"\nssh = "user@mini3.local"\nexpected_hostname = "mini3.lan"\nexpected_state_dir = "/state/mini3"\n`)
     if (!r.ok) throw new Error(JSON.stringify(r.errors))
-    expect(r.config.hosts).toEqual({ mini2: { name: H('mini2'), ssh: 'user@mini2.local', maxSessions: 8 }, mini3: { name: H('mini3'), ssh: 'mini3' } } as HydraConfig['hosts'])
+    expect(r.config.hostServer).toEqual({ port: 8443, hostname: '127.0.0.1' })
+    expect(r.config.hosts).toEqual({
+      'mini-2': { name: H('mini-2'), tokenEnv: 'HYDRA_HOST_TOKEN_MINI_2', maxSessions: 8, spawnCwd: '/work' },
+      mini3: { name: H('mini3'), tokenEnv: 'MINI3_TOKEN', ssh: 'user@mini3.local', expectedHostname: 'mini3.lan', expectedStateDir: '/state/mini3' },
+    } as HydraConfig['hosts'])
     const none = load('')
     expect(none.ok && none.config.hosts).toBeUndefined()
+    expect(none.ok && none.config.hostServer).toBeUndefined()
   })
 
-  test('`local` is always there, so declaring it is refused', () => {
-    expect(errorsOf(`[hosts.local]\nssh = "me"\n`)[0]).toContain('hosts.local: "local" is the machine the daemon runs on')
+  test('remote hosts without [host_server] fail closed', () => {
+    expect(errorsOf(`[hosts.mini2]\n`)).toContain('host_server: is required when [hosts.*] declares remote hosts: set port (and optional hostname)')
   })
 
-  test('a name that cannot be part of a socket path is refused', () => {
-    expect(errorsOf(`[hosts."Mini 2"]\nssh = "m"\n`)[0]).toContain('is not a valid host name')
-    expect(errorsOf(`[hosts.${'a'.repeat(25)}]\nssh = "m"\n`)[0]).toContain('is not a valid host name')
+  test('validates [host_server] port bounds and hostname whitespace', () => {
+    expect(errorsOf(`[host_server]\nport = 0\n`)[0]).toContain('host_server.port')
+    expect(errorsOf(`[host_server]\nport = 70000\n`)[0]).toContain('host_server.port')
+    expect(errorsOf(`[host_server]\nport = 8443\nhostname = "127.0.0.1 bad"\n`)[0]).toContain('host_server.hostname')
+    const ok = load(`[host_server]\nport = 8443\nhostname = "0.0.0.0"\n`)
+    expect(ok.ok && ok.config.hostServer).toEqual({ port: 8443, hostname: '0.0.0.0' })
   })
 
-  test('an ssh target is required, and one ssh would read as an option or as two words is refused', () => {
-    expect(errorsOf(`[hosts.mini2]\nmax_sessions = 2\n`)).toContain('hosts.mini2.ssh: is required: what ssh connects to, like "mini2" or "user@mini2.local"')
-    expect(errorsOf(`[hosts.mini2]\nssh = "-oProxyCommand=x"\n`)[0]).toContain('no leading "-"')
-    expect(errorsOf(`[hosts.mini2]\nssh = "a b"\n`)[0]).toContain('no spaces')
-    expect(errorsOf(`[hosts.mini2]\nssh = "a\\u0007b"\n`)[0]).toContain('control characters')
-  })
-
-  test('command is a program name or path; anything the remote shell would read as syntax is refused', () => {
-    const r = load(`[hosts.mini2]\nssh = "m"\ncommand = "/usr/local/bin/hydra"\n`)
-    expect(r.ok && r.config.hosts!['mini2' as HostName]!.command).toBe('/usr/local/bin/hydra')
-    for (const bad of ['hydra; rm -rf ~', '-x', '$(id)', 'a b']) expect(errorsOf(`[hosts.mini2]\nssh = "m"\ncommand = "${bad}"\n`)[0]).toContain('hosts.mini2.command')
-  })
-
-  test('an unknown key and a zero cap are refused', () => {
-    expect(errorsOf(`[hosts.mini2]\nssh = "m"\nport = 22\n`)).toContain('hosts.mini2.port: unknown key "port"')
-    expect(errorsOf(`[hosts.mini2]\nssh = "m"\nmax_sessions = 0\n`)[0]).toContain('hosts.mini2.max_sessions')
+  test('rejects local, invalid host names, bad token_env, bad ssh target, and removed command key', () => {
+    expect(errorsOf(`${SERVER}[hosts.local]\n`)[0]).toContain('hosts.local: "local" is the machine the daemon runs on')
+    expect(errorsOf(`${SERVER}[hosts."Mini 2"]\n`)[0]).toContain('is not a valid host name')
+    expect(errorsOf(`${SERVER}[hosts.${'a'.repeat(25)}]\n`)[0]).toContain('is not a valid host name')
+    expect(errorsOf(`${SERVER}[hosts.mini2]\ntoken_env = "lower"\n`)[0]).toContain('hosts.mini2.token_env')
+    expect(errorsOf(`${SERVER}[hosts.mini2]\ntoken_env = "PATH"\n`)[0]).toContain('hosts.mini2.token_env')
+    expect(errorsOf(`${SERVER}[hosts.mini2]\ntoken_env = "DISCORD_BOT_TOKEN"\n`)[0]).toContain('built-in daemon token variable')
+    expect(errorsOf(`${SERVER}[hosts.mini2]\ntoken_env = "SLACK_BOT_TOKEN"\n`)[0]).toContain('built-in daemon token variable')
+    expect(errorsOf(`${SERVER}[mcp_servers.dd]\ncommand = "/bin/sh"\ntoken_env = ["SHARED_KEY"]\n[hosts.mini2]\ntoken_env = "SHARED_KEY"\n`)[0]).toContain('mcp_servers.dd.token_env')
+    expect(errorsOf(`${SERVER}[hosts.mini2]\ntoken_env = "DUP_HOST_TOK"\n[hosts.mini3]\ntoken_env = "DUP_HOST_TOK"\n`)[0]).toContain('hosts.mini2.token_env')
+    expect(errorsOf(`${SERVER}[hosts.mini2]\nssh = "-oProxyCommand=x"\n`)[0]).toContain('no leading "-"')
+    expect(errorsOf(`${SERVER}[hosts.mini2]\nssh = "a b"\n`)[0]).toContain('no spaces')
+    expect(errorsOf(`${SERVER}[hosts.mini2]\ncommand = "/usr/local/bin/hydra"\n`)).toContain('hosts.mini2.command: unknown key "command"')
+    expect(errorsOf(`${SERVER}[hosts.mini2]\nmax_sessions = 0\n`)[0]).toContain('hosts.mini2.max_sessions')
   })
 })

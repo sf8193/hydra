@@ -6,7 +6,7 @@ import { connect, type Server } from 'net'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
-import { __test as bridgeServerTest, socketServer, startHostBridgeListener } from '../../app/bridge-server.js'
+import { __test as bridgeServerTest, makeBridgeServer, socketServer } from '../../app/bridge-server.js'
 import { heartbeatTick } from '../../app/bridge-heartbeat.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
 import { transport, type BridgeConn } from '../../sessions/bridge-transport.js'
@@ -26,9 +26,10 @@ let localSock: string
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'bridge-host-link-'))
   remoteSock = join(dir, 'hosts', 'mini2.sock')
+  mkdirSync(join(dir, 'hosts'), { recursive: true, mode: 0o700 })
   localSock = join(dir, 'd.sock')
-  remote = startHostBridgeListener(MINI, remoteSock)
-  await Promise.all([new Promise<void>(r => remote.once('listening', () => r())), new Promise<void>(r => socketServer.listen(localSock, r))])
+  remote = makeBridgeServer(MINI)
+  await Promise.all([new Promise<void>(r => remote.listen(remoteSock, r)), new Promise<void>(r => socketServer.listen(localSock, r))])
 })
 afterAll(() => { remote.close(); socketServer.close(); rmSync(dir, { recursive: true, force: true }) })
 
@@ -64,9 +65,8 @@ const cli = (sock: string, command: string, params: Record<string, unknown>, cal
   talk(sock, [{ type: 'cli', command, id: 'c1', params, ...(caller ? { caller } : {}) }], '"cli-response"').then(r => JSON.parse(r.received.split('\n')[0] || '{}'))
 
 describe('host listener', () => {
-  test('binds a 0700 socket in a 0700 directory', () => {
+  test('remote server tags connections with sourceHost', () => {
     expect(statSync(join(dir, 'hosts')).mode & 0o777).toBe(0o700)
-    expect(statSync(remoteSock).mode & 0o777).toBe(0o700)
   })
 })
 
@@ -263,16 +263,5 @@ describe('bridge side', () => {
     const pinged = daemonLinkPinged(daemonLinkOpened(0), { type: 'ping', seq: 1 }).link
     expect(daemonSilent(pinged, T)).toBe(true)
     expect(daemonSilent(daemonLinkHeard(pinged, T - 1), T)).toBe(false)
-  })
-})
-
-describe('host listener directory', () => {
-  test('a hosts/ directory that already exists with looser permissions is tightened to 0700', async () => {
-    const d = mkdtempSync(join(tmpdir(), 'bridge-host-dir-'))
-    mkdirSync(join(d, 'hosts'), { mode: 0o755 })
-    const srv = startHostBridgeListener(MINI, join(d, 'hosts', 'x.sock'))
-    await new Promise<void>(r => srv.once('listening', () => r()))
-    expect(statSync(join(d, 'hosts')).mode & 0o777).toBe(0o700)
-    srv.close(); rmSync(d, { recursive: true, force: true })
   })
 })

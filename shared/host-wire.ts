@@ -1,19 +1,43 @@
-// How a `Host` call crosses a machine: one JSON request on the far side's stdin, one sentinel line of JSON on its stdout (`hydra host <op>`, cli/host-cli.ts, and
-// `SshHost`, infra/host/ssh-host.ts). Everything here is data and pure functions; the two ends only run what these tables name. A request holds secrets
-// (a launch command carries tokens), so it travels on stdin and never in argv.
+// Versioned multiplexed WSS wire protocol between the daemon's `WsHostHub` (infra/host/ws-host.ts) and a far-side worker (`hydra host connect`, cli/host-connect.ts).
+// Pure Tier-0 module: data types, validation tables, and non-throwing JSON encode/decode only (zero I/O).
 
 import type {
   HostTask, HostTaskAnswer, InteractAction, PaneTarget, PullAnswer, PullRequest, PutAnswer, PutRequest, Refused, ScreenOpts, SessionLiveness, StartSpec, StopOutcome,
   WorktreeAnswer, WorktreeOp,
 } from './host-protocol.js'
+import { MAX_ATTACHMENT_BYTES } from './constants.js'
 import type { ProcStat, SystemPressure, VitalsSnapshot } from './vitals-types.js'
 
 export const WIRE_VERSION = 1
-/** The line the answer starts with: anything else the far side prints (a login banner) is ignored. */
-export const WIRE_SENTINEL = '__HYDRA_HOST_JSON__:'
 
-/** Which machine and state dir answered a snapshot: a login that reaches another tmux server answers a valid snapshot without our sessions. */
-export type HostIdentity = { hostname: string; stateDir: string }
+/** Maximum WebSocket frame payload (36 MiB): accommodates a single 25 MiB attachment base64-encoded (~33.3 MiB) plus envelope overhead. */
+export const MAX_WS_PAYLOAD_BYTES = 36 * 1024 * 1024
+/** UTF-16 code-unit chunk size when splitting an oversized RPC frame (at most 30 MiB UTF-8, guaranteeing < 36 MiB frame ceiling). */
+export const RPC_CHUNK_BYTES = 10 * 1024 * 1024
+/** Maximum total reassembled RPC size: 10 × 25 MiB base64-encoded + 1 MiB envelope margin (matches prior `SSH_STDOUT_CAP`). */
+export const MAX_RPC_REASSEMBLED_BYTES = Math.ceil(10 * MAX_ATTACHMENT_BYTES * 4 / 3) + 1024 * 1024
+
+/** Pattern for daemon IDs embedded in remote Unix socket paths (`<farStateDir>/bridge-<daemonId>.sock`). */
+export const DAEMON_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/
+
+/** Application WebSocket close codes shared between `WsHostHub` and `hydra host connect`. */
+export const WS_CLOSE_CODE = {
+  UNAUTHORIZED: 4001,
+  PROTOCOL_ERROR: 4002,
+  IDENTITY_MISMATCH: 4003,
+  OVERSIZED: 4008,
+  SUPERSEDED: 4009,
+} as const
+
+/** Which machine and state dir answered, plus optional worker metadata reported at `hello`. */
+export type HostIdentity = {
+  hostname: string
+  stateDir: string
+  spawnCwd?: string
+  claudeConfigDir?: string
+  platform?: string
+  hasOwnAuth?: boolean
+}
 
 /** What `snapshot` says as data: `VitalsSnapshot` without its derived readers (`snapshotFrom` rebuilds them), and who answered. */
 export type WireSnapshot = HostIdentity & { procs?: [number, ProcStat][]; roots?: [string, number][]; pressure: SystemPressure }
@@ -62,9 +86,7 @@ const filesFromWire = (files: readonly WireFile[]) => files.map(f => ({ name: f.
 const asIs = <T>() => (j: unknown): T => j as T
 const identity = (v: unknown): unknown => v
 
-/**
- * Converting between memory and JSON. The shape of a body is checked before these run (`ARG_CHECKS`, `VALUE_CHECKS`), not inside them.
- */
+/** Converting between memory and JSON. Shape validation runs before these (`ARG_CHECKS`, `VALUE_CHECKS`). */
 const argsToJson: { [K in WireOp]: (a: WireArgs[K]) => unknown } = {
   snapshot: identity, start: identity, stop: identity, screen: identity, interact: identity, worktree: identity, pull: identity, task: identity,
   put: a => (a.kind === 'inbox_batch' ? { ...a, files: filesToWire(a.files) } : a),
@@ -89,19 +111,18 @@ const valueFromJson: { [K in WireOp]: (j: unknown) => WireValue[K] } = {
 }
 
 type Field = 'string' | 'number' | 'boolean' | 'array' | 'object' | 'strings' | 'files'
-/** A field's name and type; a name ending in `?` is optional (absent is fine, a wrong type is not). */
 type Shape = Record<string, Field>
 type Check = (v: unknown, kind?: string) => string | undefined
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const IS: Record<Field, (v: unknown) => boolean> = {
-  string: v => typeof v === 'string', number: v => typeof v === 'number', boolean: v => typeof v === 'boolean', array: Array.isArray, object: isObject,
+  string: v => typeof v === 'string',
+  number: v => typeof v === 'number' && Number.isFinite(v),
+  boolean: v => typeof v === 'boolean',
+  array: Array.isArray,
+  object: isObject,
   strings: v => Array.isArray(v) && v.every(x => typeof x === 'string'),
   files: v => Array.isArray(v) && v.every(f => isObject(f) && typeof f.name === 'string' && typeof f.data === 'string'),
 }
-/**
- * The body is an object whose named fields have those types. A request is closed: a key the shape does not name (nor `extra`) is refused, so nothing the type
- * cannot carry (`pinned`) crosses. An answer is `open`: a newer far side may add keys.
- */
 const fields = (shape: Shape, mode: readonly string[] | 'open' = []): Check => v => {
   if (!isObject(v)) return 'is not an object'
   const named = new Set(Object.keys(shape).map(k => k.replace(/\?$/, '')))
@@ -114,21 +135,51 @@ const fields = (shape: Shape, mode: readonly string[] | 'open' = []): Check => v
   const unknown = Object.keys(v).find(k => !named.has(k) && !mode.includes(k))
   return unknown && `${unknown} is not a field here`
 }
-/** The body's `kind` is one of the closed set, and its fields are those that kind names. */
 const kinded = (shapes: Record<string, Shape>): Check => v => {
   if (!isObject(v)) return 'is not an object'
   const kind = v.kind
   if (typeof kind !== 'string' || !Object.hasOwn(shapes, kind)) return `kind ${String(kind)} is not one of ${Object.keys(shapes).join(', ')}`
   return fields(shapes[kind]!, ['kind'])(v)
 }
-/** The check of an answer whose shape depends on the request's kind, which the answer does not carry. */
 const byKind = (checks: Record<string, Check>): Check => (v, kind) =>
   kind !== undefined && Object.hasOwn(checks, kind) ? checks[kind]!(v) : `has no check for kind ${String(kind)}`
 const oneOf = (...allowed: string[]): Check => v => (typeof v === 'string' && allowed.includes(v) ? undefined : `${JSON.stringify(v)} is not one of ${allowed.join(', ')}`)
 const field = (v: unknown, k: string): unknown => (isObject(v) ? v[k] : undefined)
-/** `{ ok: true, ...shape }` or the refusal `{ ok: false, reason }`. */
 const okOrRefused = (shape: Shape): Check => v =>
   field(v, 'ok') === true ? fields({ ok: 'boolean', ...shape }, 'open')(v) : field(v, 'ok') === false ? fields({ ok: 'boolean', reason: 'string' }, 'open')(v) : 'ok is not a boolean'
+
+const isNonEmptyStr = (v: unknown): boolean => typeof v === 'string' && v.trim().length > 0
+const isRootTuples = (v: unknown): boolean =>
+  Array.isArray(v) && v.every(e => Array.isArray(e) && e.length === 2 && typeof e[0] === 'string' && typeof e[1] === 'number' && Number.isFinite(e[1]))
+const isProcTuples = (v: unknown): boolean =>
+  Array.isArray(v) && v.every(e => Array.isArray(e) && e.length === 2 && typeof e[0] === 'number' && Number.isFinite(e[0]) && isObject(e[1]))
+
+const IDENTITY_CHECK: Check = v =>
+  fields({
+    hostname: 'string',
+    stateDir: 'string',
+    'spawnCwd?': 'string',
+    'claudeConfigDir?': 'string',
+    'platform?': 'string',
+    'hasOwnAuth?': 'boolean',
+  }, 'open')(v)
+  ?? (!isNonEmptyStr(field(v, 'hostname')) ? 'hostname is empty'
+    : !isNonEmptyStr(field(v, 'stateDir')) ? 'stateDir is empty'
+      : undefined)
+
+const SNAPSHOT_CHECK: Check = v =>
+  fields({
+    hostname: 'string',
+    stateDir: 'string',
+    pressure: 'object',
+    'procs?': 'array',
+    'roots?': 'array',
+  }, 'open')(v)
+  ?? (!isNonEmptyStr(field(v, 'hostname')) ? 'hostname is empty'
+    : !isNonEmptyStr(field(v, 'stateDir')) ? 'stateDir is empty'
+      : (field(v, 'roots') !== undefined && !isRootTuples(field(v, 'roots'))) ? 'roots must be [string, number] tuples'
+        : (field(v, 'procs') !== undefined && !isProcTuples(field(v, 'procs'))) ? 'procs must be [number, object] tuples'
+          : undefined)
 
 const TARGET = fields({ tmuxName: 'string', 'window?': 'string', 'exact?': 'boolean' })
 const ACTION = kinded({ keys: { keys: 'strings' }, literal: { text: 'string', 'trailingKey?': 'string' }, paste: { text: 'string' }, interrupt: {} })
@@ -137,7 +188,6 @@ const SUBJECT = fields({
   'sessionType?': 'string', 'policy?': 'object', 'worktree?': 'object', 'sessionMetadata?': 'object',
 })
 const SCREEN_OPTS = fields({ 'lines?': 'number', 'ansi?': 'boolean', 'joinWrapped?': 'boolean' })
-/** Each field of a body checked by its own check, after the body's own shape. */
 const nested = (shape: Shape, checks: Record<string, Check>): Check => v => fields(shape)(v) ?? Object.keys(checks).map(k => checks[k]!(field(v, k))).find(r => r !== undefined)
 const TASK = kinded({
   ask_fork: { claudeSessionId: 'string', cwd: 'string', question: 'string', 'model?': 'string', timeoutMs: 'number' },
@@ -145,7 +195,7 @@ const TASK = kinded({
   pre_handoff: { subject: 'object', 'letter?': 'string' },
 })
 
-/** Per op, why a request's args are refused, or undefined. Outside input crosses here: a body a handler would throw on is refused before anything runs. */
+/** Per op, why a request's args are refused, or undefined. Outside input crosses here before anything runs. */
 const ARG_CHECKS: { [K in WireOp]: Check } = {
   snapshot: () => undefined,
   start: fields({ tmuxName: 'string', command: 'string' }),
@@ -158,9 +208,9 @@ const ARG_CHECKS: { [K in WireOp]: Check } = {
   task: v => TASK(v) ?? (field(v, 'kind') === 'pre_handoff' ? SUBJECT(field(v, 'subject')) : undefined),
 }
 
-/** The same for an answer: what a caller reads is there, whatever the far side says. */
+/** Per op, why an answer value is refused, or undefined. */
 const VALUE_CHECKS: { [K in WireOp]: Check } = {
-  snapshot: v => fields({ hostname: 'string', stateDir: 'string', pressure: 'object', 'procs?': 'array', 'roots?': 'array' }, 'open')(v),
+  snapshot: SNAPSHOT_CHECK,
   start: oneOf('alive', 'dead', 'unreachable'),
   stop: oneOf('stopped', 'unreachable', 'still running'),
   screen: v => (typeof v === 'string' ? undefined : 'is not text'),
@@ -168,7 +218,7 @@ const VALUE_CHECKS: { [K in WireOp]: Check } = {
   worktree: byKind({
     reattach: oneOf('present', 'attached', 'branch-gone', 'failed'),
     adopt: okOrRefused({ worktree: 'object' }),
-    unpushed: v => (typeof v === 'number' ? undefined : 'is not a number'),
+    unpushed: v => (typeof v === 'number' && Number.isFinite(v) ? undefined : 'is not a number'),
     audit: v => (Array.isArray(v) && v.every(x => x === null || typeof x === 'string') ? undefined : 'is not a list of text or null'),
   }),
   put: byKind({ inbox_batch: okOrRefused({ paths: 'strings' }), text_file: okOrRefused({ text: 'string', 'path?': 'string' }) }),
@@ -184,40 +234,236 @@ const VALUE_CHECKS: { [K in WireOp]: Check } = {
 
 export type WireRequest = { [K in WireOp]: { op: K; args: WireArgs[K] } }[WireOp]
 
-export const encodeRequest = <K extends WireOp>(op: K, args: WireArgs[K]): string =>
-  JSON.stringify({ v: WIRE_VERSION, op, args: (argsToJson[op] as (a: WireArgs[K]) => unknown)(args) })
+export const encodeRpcArgs = <K extends WireOp>(op: K, args: WireArgs[K]): unknown =>
+  (argsToJson[op] as (a: WireArgs[K]) => unknown)(args)
 
-/** The request on stdin, or why it is refused (not JSON, wrong version, an op outside the set, no `args`). */
-export function decodeRequest(text: string): { ok: true; request: WireRequest } | Refused {
-  let body: { v?: unknown; op?: unknown; args?: unknown }
-  try { body = JSON.parse(text) } catch { return { ok: false, reason: 'request is not JSON' } }
-  if (typeof body !== 'object' || body === null) return { ok: false, reason: 'request is not an object' }
-  if (body.v !== WIRE_VERSION) return { ok: false, reason: `request version ${String(body.v)} is not ${WIRE_VERSION}` }
-  if (typeof body.op !== 'string' || !isWireOp(body.op)) return { ok: false, reason: `unknown op ${String(body.op)}` }
-  if (typeof body.args !== 'object' || body.args === null) return { ok: false, reason: 'request has no args' }
-  const bad = ARG_CHECKS[body.op](body.args)
-  if (bad) return { ok: false, reason: `args of ${body.op}: ${bad}` }
-  try { return { ok: true, request: { op: body.op, args: argsFromJson[body.op](body.args) } as WireRequest } } catch (err) {
-    return { ok: false, reason: `args of ${body.op} are malformed: ${err instanceof Error ? err.message : String(err)}` }
+export function decodeRpcRequest(op: unknown, args: unknown): { ok: true; request: WireRequest } | Refused {
+  if (typeof op !== 'string' || !isWireOp(op)) return { ok: false, reason: `unknown op ${String(op)}` }
+  if (!isObject(args)) return { ok: false, reason: 'request has no args' }
+  const bad = ARG_CHECKS[op](args)
+  if (bad) return { ok: false, reason: `args of ${op}: ${bad}` }
+  try {
+    return { ok: true, request: { op, args: argsFromJson[op](args) } as WireRequest }
+  } catch (err) {
+    return { ok: false, reason: `args of ${op} are malformed: ${err instanceof Error ? err.message : String(err)}` }
   }
 }
 
-/** The answer line: the sentinel and one JSON object. */
-export const encodeResponse = <K extends WireOp>(op: K, value: WireValue[K]): string =>
-  `${WIRE_SENTINEL}${JSON.stringify({ v: WIRE_VERSION, ok: true, value: (valueToJson[op] as (v: WireValue[K]) => unknown)(value) })}`
+export const encodeRpcValue = <K extends WireOp>(op: K, value: WireValue[K]): unknown =>
+  (valueToJson[op] as (v: WireValue[K]) => unknown)(value)
 
-/** The answer in the far side's stdout (its last sentinel line), or why there is none. `kind`: the request's, for the ops whose answer depends on it. */
-export function decodeResponse<K extends WireOp>(op: K, stdout: string, kind?: string): { ok: true; value: WireValue[K] } | Refused {
-  const line = stdout.split('\n').findLast(l => l.startsWith(WIRE_SENTINEL))
-  if (line === undefined) return { ok: false, reason: 'no answer line' }
-  let body: { v?: unknown; ok?: unknown; value?: unknown }
-  try { body = JSON.parse(line.slice(WIRE_SENTINEL.length)) } catch { return { ok: false, reason: 'answer is not JSON' } }
-  if (typeof body !== 'object' || body === null) return { ok: false, reason: 'answer is not an object' }
-  if (body.v !== WIRE_VERSION) return { ok: false, reason: `answer version ${String(body.v)} is not ${WIRE_VERSION}` }
-  if (body.ok !== true) return { ok: false, reason: 'answer is not ok' }
-  const bad = VALUE_CHECKS[op](body.value, kind)
+export function decodeRpcValue<K extends WireOp>(op: K, value: unknown, kind?: string): { ok: true; value: WireValue[K] } | Refused {
+  const bad = VALUE_CHECKS[op](value, kind)
   if (bad) return { ok: false, reason: `answer of ${op}: ${bad}` }
-  try { return { ok: true, value: valueFromJson[op](body.value) } } catch (err) {
+  try {
+    return { ok: true, value: valueFromJson[op](value) }
+  } catch (err) {
     return { ok: false, reason: `answer of ${op} is malformed: ${err instanceof Error ? err.message : String(err)}` }
+  }
+}
+
+export type RpcErrorKind = 'protocol' | 'unreachable'
+
+export type RpcChunkFrame = { v: typeof WIRE_VERSION; type: 'rpc_chunk'; id: string; seq: number; total: number; data: string }
+
+export type HostToDaemonFrame =
+  | { v: typeof WIRE_VERSION; type: 'hello'; identity: HostIdentity; snapshot: WireSnapshot }
+  | { v: typeof WIRE_VERSION; type: 'rpc_res'; id: string; ok: true; value: unknown }
+  | { v: typeof WIRE_VERSION; type: 'rpc_res'; id: string; ok: false; error: string; kind?: RpcErrorKind }
+  | RpcChunkFrame
+  | { v: typeof WIRE_VERSION; type: 'bridge_open'; connId: number }
+  | { v: typeof WIRE_VERSION; type: 'bridge_msg'; connId: number; line: string }
+  | { v: typeof WIRE_VERSION; type: 'bridge_close'; connId: number; reason?: string }
+  | { v: typeof WIRE_VERSION; type: 'push_status'; snapshot: WireSnapshot }
+  | { v: typeof WIRE_VERSION; type: 'push_transcript'; claudeSessionId: string; offset: number; bytesB64: string; reset?: boolean }
+  | { v: typeof WIRE_VERSION; type: 'ping'; seq: number }
+  | { v: typeof WIRE_VERSION; type: 'pong'; seq: number }
+
+export type DaemonToHostFrame =
+  | { v: typeof WIRE_VERSION; type: 'hello_ack'; daemonId: string }
+  | { v: typeof WIRE_VERSION; type: 'rpc_req'; id: string; op: WireOp; args: unknown }
+  | RpcChunkFrame
+  | { v: typeof WIRE_VERSION; type: 'bridge_msg'; connId: number; line: string }
+  | { v: typeof WIRE_VERSION; type: 'bridge_close'; connId: number; reason?: string }
+  | { v: typeof WIRE_VERSION; type: 'ping'; seq: number }
+  | { v: typeof WIRE_VERSION; type: 'pong'; seq: number }
+
+export const encodeFrame = (frame: HostToDaemonFrame | DaemonToHostFrame): string => JSON.stringify(frame)
+
+/** Splits an oversized encoded RPC JSON frame into `rpc_chunk` frames; returns `[encoded]` unchanged when it fits in one frame. */
+export function encodeRpcFrames(id: string, encoded: string, maxFrameBytes = MAX_WS_PAYLOAD_BYTES, chunkBytes = RPC_CHUNK_BYTES): string[] {
+  if (Buffer.byteLength(encoded, 'utf8') <= maxFrameBytes) return [encoded]
+  const parts: string[] = []
+  let offset = 0
+  while (offset < encoded.length) {
+    let end = Math.min(offset + chunkBytes, encoded.length)
+    // Avoid splitting a UTF-16 surrogate pair across chunk boundaries.
+    if (end < encoded.length && encoded.charCodeAt(end - 1) >= 0xd800 && encoded.charCodeAt(end - 1) <= 0xdbff) end--
+    parts.push(encoded.slice(offset, end))
+    offset = end
+  }
+  return parts.map((data, seq) => encodeFrame({ v: WIRE_VERSION, type: 'rpc_chunk', id, seq, total: parts.length, data }))
+}
+
+const MAX_CHUNK_COUNT = Math.ceil(MAX_RPC_REASSEMBLED_BYTES / RPC_CHUNK_BYTES) + 2
+const MAX_INCOMPLETE_CHUNKS = 8
+
+/** Accumulates incoming `rpc_chunk` frames in sequence order, rejecting out-of-order, mismatched, or oversized payloads. */
+export class RpcChunkAssembler {
+  private readonly pending = new Map<string, { parts: string[]; total: number; bytes: number }>()
+
+  push(frame: RpcChunkFrame): { ok: true; raw: string | undefined } | Refused {
+    if (frame.total < 1 || frame.total > MAX_CHUNK_COUNT || frame.seq < 0 || frame.seq >= frame.total) {
+      this.pending.delete(frame.id)
+      return { ok: false, reason: 'rpc_chunk seq/total out of range' }
+    }
+    const existing = this.pending.get(frame.id)
+    if (!existing && this.pending.size >= MAX_INCOMPLETE_CHUNKS) {
+      return { ok: false, reason: `too many concurrent incomplete chunked RPCs (${MAX_INCOMPLETE_CHUNKS})` }
+    }
+    const cur = existing ?? { parts: [], total: frame.total, bytes: 0 }
+    if (cur.total !== frame.total || frame.seq !== cur.parts.length) {
+      this.pending.delete(frame.id)
+      return { ok: false, reason: 'rpc_chunk out of order or mismatched total' }
+    }
+    const nextBytes = cur.bytes + Buffer.byteLength(frame.data, 'utf8')
+    if (nextBytes > MAX_RPC_REASSEMBLED_BYTES) {
+      this.pending.delete(frame.id)
+      return { ok: false, reason: `reassembled RPC exceeds ${MAX_RPC_REASSEMBLED_BYTES} bytes` }
+    }
+    cur.parts.push(frame.data)
+    cur.bytes = nextBytes
+    if (cur.parts.length === cur.total) {
+      this.pending.delete(frame.id)
+      return { ok: true, raw: cur.parts.join('') }
+    }
+    this.pending.set(frame.id, cur)
+    return { ok: true, raw: undefined }
+  }
+
+  clear(): void {
+    this.pending.clear()
+  }
+}
+
+const isConnId = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+
+function checkRpcChunk(b: Record<string, unknown>): string | undefined {
+  if (typeof b.id !== 'string' || b.id.length === 0) return 'rpc_chunk id missing or empty'
+  if (typeof b.seq !== 'number' || !Number.isSafeInteger(b.seq) || b.seq < 0) return 'rpc_chunk seq invalid'
+  if (typeof b.total !== 'number' || !Number.isSafeInteger(b.total) || b.total < 1) return 'rpc_chunk total invalid'
+  if (typeof b.data !== 'string') return 'rpc_chunk data invalid'
+  return undefined
+}
+
+function parseEnvelope(raw: string): { ok: true; body: Record<string, unknown> } | Refused {
+  let parsed: unknown
+  try { parsed = JSON.parse(raw) } catch { return { ok: false, reason: 'frame is not JSON' } }
+  if (!isObject(parsed)) return { ok: false, reason: 'frame is not an object' }
+  if (parsed.v !== WIRE_VERSION) return { ok: false, reason: `frame version ${String(parsed.v)} is not ${WIRE_VERSION}` }
+  if (typeof parsed.type !== 'string') return { ok: false, reason: 'frame has no type' }
+  return { ok: true, body: parsed }
+}
+
+type SharedFrame =
+  | RpcChunkFrame
+  | { v: typeof WIRE_VERSION; type: 'bridge_msg'; connId: number; line: string }
+  | { v: typeof WIRE_VERSION; type: 'bridge_close'; connId: number; reason?: string }
+  | { v: typeof WIRE_VERSION; type: 'ping'; seq: number }
+  | { v: typeof WIRE_VERSION; type: 'pong'; seq: number }
+
+function parseSharedFrame(b: Record<string, unknown>): { ok: true; frame: SharedFrame } | Refused | undefined {
+  switch (b.type) {
+    case 'rpc_chunk': {
+      const bad = checkRpcChunk(b)
+      return bad ? { ok: false, reason: bad } : { ok: true, frame: b as RpcChunkFrame }
+    }
+    case 'bridge_msg':
+      return !isConnId(b.connId) || typeof b.line !== 'string'
+        ? { ok: false, reason: 'bridge_msg invalid' }
+        : { ok: true, frame: b as SharedFrame }
+    case 'bridge_close':
+      return !isConnId(b.connId) || (b.reason !== undefined && typeof b.reason !== 'string')
+        ? { ok: false, reason: 'bridge_close invalid' }
+        : { ok: true, frame: b as SharedFrame }
+    case 'ping':
+    case 'pong':
+      return typeof b.seq !== 'number' || !Number.isSafeInteger(b.seq)
+        ? { ok: false, reason: `${b.type} seq invalid` }
+        : { ok: true, frame: b as SharedFrame }
+    default:
+      return undefined
+  }
+}
+
+/** Strict non-throwing parser for frames arriving at the daemon from a remote host worker. */
+export function parseHostFrame(raw: string): { ok: true; frame: HostToDaemonFrame } | Refused {
+  const env = parseEnvelope(raw)
+  if (!env.ok) return env
+  const b = env.body
+  const shared = parseSharedFrame(b)
+  if (shared) return shared
+  switch (b.type) {
+    case 'hello': {
+      const idBad = IDENTITY_CHECK(b.identity)
+      if (idBad) return { ok: false, reason: `hello identity: ${idBad}` }
+      const snapBad = SNAPSHOT_CHECK(b.snapshot)
+      if (snapBad) return { ok: false, reason: `hello snapshot: ${snapBad}` }
+      return { ok: true, frame: b as HostToDaemonFrame }
+    }
+    case 'rpc_res': {
+      if (typeof b.id !== 'string' || b.id.length === 0) return { ok: false, reason: 'rpc_res id missing or empty' }
+      if (b.ok === true) {
+        if (!Object.hasOwn(b, 'value')) return { ok: false, reason: 'rpc_res missing value' }
+        return { ok: true, frame: b as HostToDaemonFrame }
+      }
+      if (b.ok === false) {
+        if (typeof b.error !== 'string') return { ok: false, reason: 'rpc_res error is not a string' }
+        if (b.kind !== undefined && b.kind !== 'protocol' && b.kind !== 'unreachable') {
+          return { ok: false, reason: `rpc_res kind ${String(b.kind)} is invalid` }
+        }
+        return { ok: true, frame: b as HostToDaemonFrame }
+      }
+      return { ok: false, reason: 'rpc_res ok is not a boolean' }
+    }
+    case 'bridge_open':
+      if (!isConnId(b.connId)) return { ok: false, reason: 'bridge_open connId invalid' }
+      return { ok: true, frame: b as HostToDaemonFrame }
+    case 'push_status': {
+      const snapBad = SNAPSHOT_CHECK(b.snapshot)
+      if (snapBad) return { ok: false, reason: `push_status snapshot: ${snapBad}` }
+      return { ok: true, frame: b as HostToDaemonFrame }
+    }
+    case 'push_transcript':
+      if (
+        typeof b.claudeSessionId !== 'string' || b.claudeSessionId.length === 0
+        || typeof b.offset !== 'number' || !Number.isSafeInteger(b.offset) || b.offset < 0
+        || typeof b.bytesB64 !== 'string'
+        || (b.reset !== undefined && typeof b.reset !== 'boolean')
+      ) return { ok: false, reason: 'push_transcript invalid' }
+      return { ok: true, frame: b as HostToDaemonFrame }
+    default:
+      return { ok: false, reason: `unknown host frame type ${b.type}` }
+  }
+}
+
+/** Strict non-throwing parser for frames arriving at a remote host worker from the daemon. */
+export function parseDaemonFrame(raw: string): { ok: true; frame: DaemonToHostFrame } | Refused {
+  const env = parseEnvelope(raw)
+  if (!env.ok) return env
+  const b = env.body
+  const shared = parseSharedFrame(b)
+  if (shared) return shared
+  switch (b.type) {
+    case 'hello_ack':
+      if (typeof b.daemonId !== 'string' || !DAEMON_ID_RE.test(b.daemonId)) return { ok: false, reason: 'hello_ack daemonId invalid' }
+      return { ok: true, frame: b as DaemonToHostFrame }
+    case 'rpc_req':
+      if (typeof b.id !== 'string' || b.id.length === 0) return { ok: false, reason: 'rpc_req id missing or empty' }
+      if (typeof b.op !== 'string' || !isWireOp(b.op)) return { ok: false, reason: `unknown op ${String(b.op)}` }
+      if (!isObject(b.args)) return { ok: false, reason: 'rpc_req args is not an object' }
+      return { ok: true, frame: b as DaemonToHostFrame }
+    default:
+      return { ok: false, reason: `unknown daemon frame type ${b.type}` }
   }
 }

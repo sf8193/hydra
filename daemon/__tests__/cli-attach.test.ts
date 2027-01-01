@@ -12,7 +12,8 @@ import { engines } from '../../sessions/engine-instances.js'
 import { fakeCodexAdapter } from './test-harness.js'
 import { withFakeTmux, type FakeTmux } from './fake-tmux.js'
 import { hosts } from '../../infra/host/pool.js'
-import { SshHost } from '../../infra/host/ssh-host.js'
+import { WsHost } from '../../infra/host/ws-host.js'
+import { attachArgv } from '../../infra/host/ssh-argv.js'
 import type { HostName } from '../../shared/host-protocol.js'
 
 const CLI = join(import.meta.dir, '..', '..', 'cli', 'hydra.ts')
@@ -110,7 +111,7 @@ describe('hydra attach (Z1)', () => {
   // Regression: a session whose tmux is on another machine is attached over ssh to that machine; the local tmux is never asked for it.
   test('a session on a declared remote host → ssh -t to that host runs tmux attach there', async () => {
     const MINI = 'mini2' as HostName
-    hosts.configure([new SshHost({ name: MINI, target: 'u@mini2', run: async () => ({ code: 255, signal: null, stdout: '' }) })])
+    hosts.configure([new WsHost({ config: { name: MINI, tokenEnv: 'HYDRA_HOST_TOKEN_MINI2', ssh: 'u@mini2' }, daemonId: 'test-d' })])
     try {
       const name = seed('claude', { host: MINI })
       const bin = join(home, 'sshbin'), out = join(home, 'ssh-args.txt'); mkdirSync(bin)
@@ -119,6 +120,18 @@ describe('hydra attach (Z1)', () => {
       expect(r.code).toBe(0)
       expect(r.attached).toEqual([])
       expect((await Bun.file(out).text()).trim().split('\n')).toEqual(['-t', '-o', 'StrictHostKeyChecking=yes', '--', 'u@mini2', 'env', 'PATH=/opt/homebrew/bin:/usr/local/bin:$PATH', 'tmux', 'attach', '-t', `'${name}'`])
+    } finally { hosts.configure([]) }
+  }, 15000)
+
+  // Regression: a declared remote host without `ssh` says no ssh target is configured (distinct from an undeclared host).
+  test('a session on a declared remote host without ssh → exit 1 naming missing ssh target', async () => {
+    const MINI = 'mini-nossh' as HostName
+    hosts.configure([new WsHost({ config: { name: MINI, tokenEnv: 'HYDRA_HOST_TOKEN_MINI_NOSSH' }, daemonId: 'test-d' })])
+    try {
+      const name = seed('claude', { host: MINI })
+      const r = await attach(name)
+      expect(r.code).toBe(1)
+      expect(r.stderr).toContain('no ssh target configured')
     } finally { hosts.configure([]) }
   }, 15000)
 
@@ -138,5 +151,10 @@ describe('hydra attach (Z1)', () => {
     writeFileSync(join(bin, 'tmux'), '#!/bin/sh\nkill -9 $$\n'); chmodSync(join(bin, 'tmux'), 0o755)
     const r = await attach(name, `${bin}:${process.env.PATH}`)
     expect(r.code).toBe(1)
+  })
+
+  // Regression: the far login shell re-reads the attach command line, so a tmux name is quoted, not trusted to be tame.
+  test('attachArgv quotes the tmux name for the far shell', () => {
+    expect(attachArgv('u@h', "a b;c'd").at(-1)).toBe(`'a b;c'\\''d'`)
   })
 })

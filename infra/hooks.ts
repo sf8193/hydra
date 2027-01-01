@@ -141,12 +141,12 @@ export async function runPreHandoffHook(
   })
 }
 
-export async function preHandoffTask(info: HookSubject, letter: string | undefined): Promise<PreHandoffAnswer> {
+export async function preHandoffTask(info: HookSubject, letter: string | undefined, hookPath = PRE_HANDOFF_HOOK_PATH): Promise<PreHandoffAnswer> {
   // One absolute path for every reader: a relative one means the session's dir, not the daemon's.
   const path = letter && (isAbsolute(letter) ? letter : resolvePath(sessionDir(info) ?? process.cwd(), letter))
   let size = 0
   try { size = path ? statSync(path).size : 0 } catch {}
   if (!path || size === 0) return { ok: false, kind: 'letter', path }
-  const verdict = await runPreHandoffHook(info, path)
+  const verdict = await runPreHandoffHook(info, path, hookPath)
   return verdict.ok ? { ok: true, path } : { ok: false, kind: 'hook', output: verdict.output }
 }

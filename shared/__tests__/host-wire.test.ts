@@ -1,104 +1,125 @@
 import { expect, test } from 'bun:test'
-import { WIRE_SENTINEL, WIRE_VERSION, decodeRequest, decodeResponse, encodeRequest, encodeResponse, isWireOp } from '../host-wire.js'
+import {
+  MAX_RPC_REASSEMBLED_BYTES, RpcChunkAssembler, WIRE_VERSION, decodeRpcRequest, decodeRpcValue, encodeFrame,
+  encodeRpcArgs, encodeRpcFrames, encodeRpcValue, isWireOp, parseDaemonFrame, parseHostFrame,
+} from '../host-wire.js'
 
-// Regression: files cross as base64, so every byte value (a PNG, a null, a high bit) must come back as it went, in a put request and in a pull answer.
 const everyByte = new Uint8Array(256).map((_, i) => i)
 
-test('bytes round trip through a put request and a pull answer', () => {
-  const decoded = decodeRequest(encodeRequest('put', { kind: 'inbox_batch', target: { mode: 'shared' }, files: [{ name: 'a.bin', data: everyByte }] }))
+// Regression: binary attachments cross WSS as base64; every byte value (0..255) must survive both put args and pull values.
+test('bytes round trip through rpc put args and pull value', () => {
+  const argsJson = encodeRpcArgs('put', { kind: 'inbox_batch', target: { mode: 'shared' }, files: [{ name: 'a.bin', data: everyByte }] })
+  const decoded = decodeRpcRequest('put', argsJson)
   if (!decoded.ok || decoded.request.op !== 'put' || decoded.request.args.kind !== 'inbox_batch') throw new Error('not decoded')
   expect(decoded.request.args.files[0]!.data).toEqual(everyByte)
 
-  const answer = decodeResponse('pull', encodeResponse('pull', { ok: true, files: [{ name: '0-a.bin', data: everyByte }] }), 'confined')
+  const valJson = encodeRpcValue('pull', { ok: true, files: [{ name: '0-a.bin', data: everyByte }] })
+  const answer = decodeRpcValue('pull', valJson, 'confined')
   if (!answer.ok || !answer.value.ok) throw new Error('not decoded')
   expect(answer.value.files[0]!.data).toEqual(everyByte)
 })
 
-// Regression: a login banner or motd before the answer must not read as a protocol failure, and the answer is the last sentinel line.
-test('the answer is the last sentinel line; text around it is ignored; no sentinel is no answer', () => {
-  const line = encodeResponse('screen', 'pane text')
-  expect(decodeResponse('screen', `Welcome to host\n${line}\n`)).toEqual({ ok: true, value: 'pane text' })
-  expect(decodeResponse('screen', `${encodeResponse('screen', 'old')}\n${line}\n`)).toEqual({ ok: true, value: 'pane text' })
-  expect(decodeResponse('screen', `Welcome\n${WIRE_SENTINEL.slice(0, 5)}\n`).ok).toBe(false)
-  expect(decodeResponse('screen', `${WIRE_SENTINEL}{nope`).ok).toBe(false)
-  expect(decodeResponse('screen', line.replace('"v":1', '"v":2')).ok).toBe(false)
+// Regression: malformed JSON, wrong version, unknown types, prototype keys, and bad daemonId must never throw or pass validation.
+test('parseHostFrame and parseDaemonFrame refuse malformed, wrong-version, and invalid envelopes', () => {
+  expect(parseHostFrame('{bad').ok).toBe(false)
+  expect(parseHostFrame(JSON.stringify({ v: 2, type: 'ping', seq: 1 })).ok).toBe(false)
+  expect(parseHostFrame(JSON.stringify({ v: WIRE_VERSION, type: 'unknown' })).ok).toBe(false)
+  expect(parseHostFrame(JSON.stringify({ v: WIRE_VERSION, type: 'hello', identity: { hostname: 'h' }, snapshot: {} })).ok).toBe(false)
+  expect(parseHostFrame(JSON.stringify({ v: WIRE_VERSION, type: 'hello', identity: { hostname: '', stateDir: '/s' }, snapshot: { hostname: 'h', stateDir: '/s', pressure: { load1: 0, cores: 1 } } })).ok).toBe(false)
+  expect(parseHostFrame(JSON.stringify({ v: WIRE_VERSION, type: 'push_status', snapshot: { hostname: 'h', stateDir: '/s', pressure: { load1: 0, cores: 1 }, roots: ['bad-tuple'] } })).ok).toBe(false)
+  expect(parseHostFrame(JSON.stringify({ v: WIRE_VERSION, type: 'rpc_res', id: '1', ok: true })).ok).toBe(false)
+  expect(parseHostFrame(JSON.stringify({ v: WIRE_VERSION, type: 'rpc_res', id: '1', ok: false, error: 'e', kind: 'weird' })).ok).toBe(false)
+  expect(parseHostFrame(JSON.stringify({ v: WIRE_VERSION, type: 'bridge_open', connId: -1 })).ok).toBe(false)
+  expect(parseHostFrame(JSON.stringify({ v: WIRE_VERSION, type: 'push_transcript', claudeSessionId: '', offset: 0, bytesB64: '' })).ok).toBe(false)
+
+  expect(parseHostFrame(encodeFrame({
+    v: WIRE_VERSION, type: 'hello',
+    identity: { hostname: 'mini2', stateDir: '/s', hasOwnAuth: true },
+    snapshot: { hostname: 'mini2', stateDir: '/s', pressure: { load1: 0, cores: 4 }, roots: [] },
+  })).ok).toBe(true)
+
+  expect(parseDaemonFrame(JSON.stringify({ v: WIRE_VERSION, type: 'hello_ack', daemonId: '../escape' })).ok).toBe(false)
+  expect(parseDaemonFrame(JSON.stringify({ v: WIRE_VERSION, type: 'rpc_req', id: '1', op: 'toString', args: {} })).ok).toBe(false)
+  expect(parseDaemonFrame(encodeFrame({ v: WIRE_VERSION, type: 'hello_ack', daemonId: 'discord-abc123' })).ok).toBe(true)
 })
 
-// Regression: a request a handler would throw on, or whose kind is outside the closed set, is refused at the entry: exit 2 and nothing ran, not a raw TypeError or a tmux call on `undefined`.
-test('a request with missing fields or a kind outside the set is refused', () => {
-  const req = (op: string, args: unknown) => JSON.stringify({ v: WIRE_VERSION, op, args })
-  const bad: [string, unknown][] = [
-    ['start', { command: 'sleep 100' }], ['start', {}], ['stop', {}], ['screen', { target: {}, opts: {} }], ['screen', { opts: {} }],
-    ['interact', { target: { tmuxName: 's' }, action: { kind: 'rm' } }], ['interact', { target: {}, action: { kind: 'interrupt' } }],
-    ['interact', { target: { tmuxName: 's' }, action: { kind: 'literal' } }], ['interact', { target: { tmuxName: 's' }, action: { kind: 'toString' } }],
-    ['worktree', { kind: 'rm' }], ['worktree', { kind: 'adopt' }], ['put', { kind: 'nope' }], ['pull', { kind: 'confined' }],
-    ['task', { kind: 'shell', cwd: '/' }], ['task', { kind: 'pre_handoff', subject: {} }],
-  ]
-  for (const [op, args] of bad) expect(decodeRequest(req(op, args)).ok).toBe(false)
-  expect(decodeRequest(req('start', { tmuxName: 's', command: 'sleep 1' })).ok).toBe(true)
-  expect(decodeRequest(req('interact', { target: { tmuxName: 's' }, action: { kind: 'interrupt' } })).ok).toBe(true)
-  // The web page's reads and writes name the exact session; a host that refused the field would have no terminal.
-  const target = { tmuxName: 's', exact: true }
-  expect([decodeRequest(req('screen', { target, opts: {} })).ok, decodeRequest(req('interact', { target, action: { kind: 'interrupt' } })).ok]).toEqual([true, true])
-})
-
-// Regression: names on every object (`toString`, `__proto__`, `constructor`) are not ops.
-test('an op name inherited from Object is not an op', () => {
+// Regression: requests with missing/extra/wrong-typed fields or inherited Object names are refused before handlers run.
+test('decodeRpcRequest refuses invalid shapes, extra keys, and prototype ops', () => {
   for (const name of ['toString', '__proto__', 'constructor', 'hasOwnProperty']) {
     expect(isWireOp(name)).toBe(false)
-    expect(decodeRequest(JSON.stringify({ v: WIRE_VERSION, op: name, args: {} })).ok).toBe(false)
+    expect(decodeRpcRequest(name, {}).ok).toBe(false)
   }
-})
-
-// Regression: an answer that is not what its op returns must come back as a refusal (SshHost: HostProtocolError), never as a null a caller then reads a field of.
-test('an answer of the wrong shape is a refusal, not a value', () => {
-  const answer = (value: unknown) => `${WIRE_SENTINEL}${JSON.stringify({ v: WIRE_VERSION, ok: true, value })}`
-  expect(decodeResponse('snapshot', answer(null)).ok).toBe(false)
-  expect(decodeResponse('snapshot', answer({ pressure: { load1: 0, cores: 1 }, roots: 'x' })).ok).toBe(false)
-  expect(decodeResponse('start', answer('maybe')).ok).toBe(false)
-  expect(decodeResponse('stop', answer('toString')).ok).toBe(false)
-  expect(decodeResponse('screen', answer(4)).ok).toBe(false)
-  expect(decodeResponse('pull', answer({ ok: true })).ok).toBe(false)
-  expect(decodeResponse('task', answer(null)).ok).toBe(false)
-  expect(decodeResponse('start', answer('dead')).ok).toBe(true)
-  expect(decodeResponse('stop', answer('still running')).ok).toBe(true)
-})
-
-// Regression: LocalHost typed the text and then failed on a key of the wrong type; an optional field of the wrong type, or a key no kind names (`pinned` cannot cross a host), is refused at the entry.
-test('a request with a wrong-typed optional field or a key the kind does not name is refused', () => {
-  const req = (op: string, args: unknown) => JSON.stringify({ v: WIRE_VERSION, op, args })
   const t = { tmuxName: 's' }
   const bad: [string, unknown][] = [
-    ['interact', { target: t, action: { kind: 'literal', text: 'hi', trailingKey: 5 } }],
+    ['start', { command: 'sleep 100' }],
+    ['start', { tmuxName: 's', command: 'x', env: {} }],
+    ['stop', {}],
+    ['screen', { target: {}, opts: {} }],
+    ['screen', { target: t, opts: { lines: '20' } }],
+    ['screen', { target: t, opts: { tail: 3 } }],
     ['interact', { target: t, action: { kind: 'literal', text: 'hi', pinned: {} } }],
     ['interact', { target: t, action: { kind: 'keys', keys: ['a', 5] } }],
     ['interact', { target: t, action: { kind: 'interrupt', extra: 1 } }],
-    ['interact', { target: { tmuxName: 's', window: 3 }, action: { kind: 'interrupt' } }],
-    ['screen', { target: t, opts: { lines: '20' } }], ['screen', { target: t, opts: { ansi: 1 } }], ['screen', { target: t, opts: { joinWrapped: 'y' } }],
-    ['screen', { target: t, opts: { tail: 3 } }],
-    ['start', { tmuxName: 's', command: 'x', env: {} }],
-    ['task', { kind: 'ask_fork', claudeSessionId: 'c', cwd: '/', question: 'q', timeoutMs: 1, model: 4 }],
-    ['task', { kind: 'pre_handoff', subject: { tmuxName: 's', sessionId: 'i', threadId: 1 }, letter: 'x' }],
-    ['task', { kind: 'pre_handoff', subject: { tmuxName: 's', sessionId: 'i' }, letter: 7 }],
+    ['worktree', { kind: 'adopt' }],
+    ['put', { kind: 'nope' }],
+    ['pull', { kind: 'confined' }],
+    ['task', { kind: 'shell', cwd: '/' }],
+    ['task', { kind: 'pre_handoff', subject: {} }],
   ]
-  for (const [op, args] of bad) expect(decodeRequest(req(op, args)).ok).toBe(false)
-  expect(decodeRequest(req('interact', { target: t, action: { kind: 'literal', text: 'hi', trailingKey: 'C-m' } })).ok).toBe(true)
-  expect(decodeRequest(req('screen', { target: { tmuxName: 's', window: 'w' }, opts: { lines: 20, ansi: true, joinWrapped: false } })).ok).toBe(true)
+  for (const [op, args] of bad) expect(decodeRpcRequest(op, args).ok, `${op}: ${JSON.stringify(args)}`).toBe(false)
+  expect(decodeRpcRequest('screen', { target: { tmuxName: 's', exact: true }, opts: { lines: 20 } }).ok).toBe(true)
+  expect(decodeRpcRequest('interact', { target: t, action: { kind: 'literal', text: 'hi', trailingKey: 'C-m' } }).ok).toBe(true)
 })
 
-// Regression: an answer that says `ok` but lacks what the caller reads gave the caller `undefined`; it is a protocol failure, per kind of request.
-test('an answer missing a field its request kind reads is refused', () => {
-  const line = (value: unknown) => `${WIRE_SENTINEL}${JSON.stringify({ v: WIRE_VERSION, ok: true, value })}`
-  const bad: [Parameters<typeof decodeResponse>[0], string, unknown][] = [
-    ['put', 'inbox_batch', { ok: true }], ['put', 'inbox_batch', { ok: true, paths: [1] }], ['put', 'text_file', { ok: true, paths: [] }], ['put', 'inbox_batch', { ok: false }],
-    ['pull', 'confined', { ok: true }], ['pull', 'confined', { ok: true, files: [{ name: 1, data: 'x' }] }],
-    ['task', 'ask_fork', { ok: true }], ['task', 'detect_pr', { ok: true }], ['task', 'pre_handoff', { ok: true }], ['task', 'pre_handoff', { ok: false, kind: 'hook' }],
-    ['worktree', 'reattach', 'gone'], ['worktree', 'adopt', { ok: true }], ['worktree', 'unpushed', '3'], ['worktree', 'audit', [1]],
+// Regression: malformed RPC answer values come back as refusals (HostProtocolError), never as undefined fields.
+test('decodeRpcValue refuses wrong shapes per op and kind', () => {
+  const bad: [Parameters<typeof decodeRpcValue>[0], unknown, string?][] = [
+    ['snapshot', null],
+    ['snapshot', { pressure: { load1: 0, cores: 1 }, roots: 'x' }],
+    ['start', 'maybe'],
+    ['stop', 'toString'],
+    ['screen', 4],
+    ['put', { ok: true }, 'inbox_batch'],
+    ['put', { ok: true, paths: [1] }, 'inbox_batch'],
+    ['pull', { ok: true }, 'confined'],
+    ['task', { ok: true }, 'ask_fork'],
+    ['task', { ok: false, kind: 'hook' }, 'pre_handoff'],
+    ['worktree', 'gone', 'reattach'],
+    ['worktree', '3', 'unpushed'],
   ]
-  for (const [op, kind, value] of bad) expect(decodeResponse(op, line(value), kind).ok).toBe(false)
-  const good: [Parameters<typeof decodeResponse>[0], string, unknown][] = [
-    ['put', 'inbox_batch', { ok: true, paths: ['/a'] }], ['put', 'text_file', { ok: true, text: 't' }], ['put', 'text_file', { ok: false, reason: 'full' }],
-    ['task', 'pre_handoff', { ok: false, kind: 'letter' }], ['task', 'detect_pr', { ok: false, reason: 'none' }], ['worktree', 'audit', ['x', null]], ['worktree', 'unpushed', -1],
-  ]
-  for (const [op, kind, value] of good) expect(decodeResponse(op, line(value), kind).ok).toBe(true)
+  for (const [op, value, kind] of bad) expect(decodeRpcValue(op, value, kind).ok, `${op}/${kind}`).toBe(false)
+  expect(decodeRpcValue('start', 'dead').ok).toBe(true)
+  expect(decodeRpcValue('stop', 'still running').ok).toBe(true)
+  expect(decodeRpcValue('worktree', -1, 'unpushed').ok).toBe(true)
+})
+
+// Regression: RPC frames exceeding MAX_WS_PAYLOAD_BYTES split into ordered rpc_chunk frames and reassemble cleanly, rejecting bad/oversized sequences.
+test('encodeRpcFrames and RpcChunkAssembler round-trip multi-chunk frames and reject bad sequences', () => {
+  const payload = 'hello-😀-world'.repeat(100)
+  const single = encodeRpcFrames('r1', payload, Buffer.byteLength(payload, 'utf8') + 10, 50)
+  expect(single).toEqual([payload])
+
+  const frames = encodeRpcFrames('r2', payload, 100, 120)
+  expect(frames.length).toBeGreaterThan(2)
+  const asm = new RpcChunkAssembler()
+  let out: string | undefined
+  for (const raw of frames) {
+    const parsed = parseHostFrame(raw)
+    if (!parsed.ok || parsed.frame.type !== 'rpc_chunk') throw new Error('expected rpc_chunk')
+    const r = asm.push(parsed.frame)
+    if (!r.ok) throw new Error(r.reason)
+    out = r.raw
+  }
+  expect(out).toBe(payload)
+
+  // Out-of-order and mismatched total fail closed.
+  expect(asm.push({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'bad', seq: 1, total: 2, data: 'x' }).ok).toBe(false)
+  expect(asm.push({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'm', seq: 0, total: 2, data: 'a' }).ok).toBe(true)
+  expect(asm.push({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'm', seq: 1, total: 3, data: 'b' }).ok).toBe(false)
+  // Excessively large total fails closed.
+  expect(asm.push({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'big', seq: 0, total: Math.ceil(MAX_RPC_REASSEMBLED_BYTES / 100) + 1000, data: 'a' }).ok).toBe(false)
+  // Concurrent incomplete chunk ID cap fails closed.
+  const capAsm = new RpcChunkAssembler()
+  for (let i = 0; i < 8; i++) expect(capAsm.push({ v: WIRE_VERSION, type: 'rpc_chunk', id: `c${i}`, seq: 0, total: 2, data: 'a' }).ok).toBe(true)
+  expect(capAsm.push({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'c8', seq: 0, total: 2, data: 'a' }).ok).toBe(false)
 })
