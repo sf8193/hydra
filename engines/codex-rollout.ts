@@ -9,15 +9,6 @@ import { metered } from '../shared/loop-watch.js'
 const TAIL_CHUNK_BYTES = 64 * 1024
 const MAX_TAIL_BYTES = 16 * 1024 * 1024
 
-const isInjectedUserItem = (content: unknown): boolean => {
-  const first = typeof content === 'string'
-    ? content
-    : Array.isArray(content)
-      ? content.map(c => (c && typeof c === 'object' && typeof (c as { text?: unknown }).text === 'string' ? (c as { text: string }).text : '')).join('')
-      : ''
-  return /^\s*<(?:subagent_notification|turn_aborted)\b/.test(first)
-}
-
 const rolloutMemo = new Map<string, string>()
 
 // <home>/sessions/YYYY/MM/DD/rollout-<ts>-<threadId>.jsonl. Only hits are memoized:
@@ -73,25 +64,26 @@ function readRolloutTailLines(path: string, maxBytes = TAIL_CHUNK_BYTES): { line
   } catch { return null } finally { if (fd !== undefined) try { closeSync(fd) } catch {} }
 }
 
-/** Latest turn boundary at an explicit rollout path; widens the tail (up to MAX_TAIL_BYTES) when a closed turn's start falls before 64 KB. */
-export function codexLastTurnAtPath(path: string): CodexLastTurn | null {
+function scanLastTurn(path: string, widen: boolean): CodexLastTurn | null {
   return metered('codex rollout tail', () => {
-    for (let maxBytes = TAIL_CHUNK_BYTES; ; maxBytes = Math.min(maxBytes * 4, MAX_TAIL_BYTES)) {
+    const cap = widen ? MAX_TAIL_BYTES : TAIL_CHUNK_BYTES
+    for (let maxBytes = TAIL_CHUNK_BYTES; ; maxBytes = Math.min(maxBytes * 4, cap)) {
       const tail = readRolloutTailLines(path, maxBytes)
       if (!tail) return null
       const { lines, size, read } = tail
       let closed: CodexLastTurn | null = null
       for (let i = lines.length - 1; i >= 0; i--) {
         const line = lines[i]
-        if (!line.includes('"event_msg"') && !(closed && line.includes('"response_item"'))) continue
+        if (!line.includes('"event_msg"')) continue
         let raw: unknown
         try { raw = JSON.parse(line) } catch { continue }
         if (!raw || typeof raw !== 'object') continue
-        const m = raw as { type?: unknown; timestamp?: unknown; payload?: { type?: unknown; role?: unknown; content?: unknown; turn_id?: unknown; last_agent_message?: unknown } }
+        const m = raw as { type?: unknown; timestamp?: unknown; payload?: { type?: unknown; item?: { type?: unknown }; turn_id?: unknown; last_agent_message?: unknown } }
+        if (m.type !== 'event_msg') continue
         const at = typeof m.timestamp === 'string' ? Date.parse(m.timestamp) : NaN
         const ts = Number.isFinite(at) ? at : null
+        const type = m.payload?.type
         if (!closed) {
-          const type = m.type === 'event_msg' ? m.payload?.type : undefined
           if (type !== 'task_started' && type !== 'task_complete' && type !== 'turn_aborted') continue
           const text = type === 'task_complete' ? m.payload?.last_agent_message : undefined
           const turnId = typeof m.payload?.turn_id === 'string' && m.payload.turn_id ? m.payload.turn_id : undefined
@@ -105,18 +97,31 @@ export function codexLastTurnAtPath(path: string): CodexLastTurn | null {
           closed = entry
           continue
         }
-        if (m.type === 'event_msg' && m.payload?.type === 'user_message' && closed.userAt == null) closed.userAt = ts
-        if (m.type === 'response_item' && m.payload?.type === 'message' && m.payload?.role === 'user' && !isInjectedUserItem(m.payload.content) && closed.userAt == null) closed.userAt = ts
-        if (m.type === 'event_msg' && m.payload?.type === 'task_started') {
+        // Only event_msg user records (matches codex-chat.ts): model-facing response_item carries injected context tags.
+        if (closed.userAt == null && (type === 'user_message' || (type === 'item_completed' && m.payload?.item?.type === 'UserMessage'))) {
+          closed.userAt = ts
+        }
+        if (type === 'task_started') {
           closed.startedAt = ts
           return closed
         }
         // Reached an earlier closed turn before seeing task_started: stop so we don't borrow the previous turn's start.
-        if (m.type === 'event_msg' && (m.payload?.type === 'task_complete' || m.payload?.type === 'turn_aborted')) return closed
+        if (type === 'task_complete' || type === 'turn_aborted') return closed
       }
-      if (!closed || read >= size || maxBytes >= MAX_TAIL_BYTES) return closed
+      if (!widen || !closed || read >= size || maxBytes >= cap) return closed
     }
   })
+}
+
+const readLastTurnTail = unchangedRead((path: string) => scanLastTurn(path, false))
+const readLastTurnWithStart = unchangedRead((path: string) => scanLastTurn(path, true))
+
+/**
+ * Latest turn boundary at an explicit rollout path (cached via `unchangedRead`).
+ * With `includeStart: true`, widens the backwards walk up to MAX_TAIL_BYTES (16 MB) when a closed boundary's start precedes 64 KB.
+ */
+export function codexLastTurnAtPath(path: string, opts?: { includeStart?: boolean }): CodexLastTurn | null {
+  return opts?.includeStart ? readLastTurnWithStart(path) : readLastTurnTail(path)
 }
 
 export type CodexContextUsage = { usedTokens: number; contextWindow: number; percent: number }
