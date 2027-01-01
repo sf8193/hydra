@@ -52,6 +52,9 @@ export function waitCountdown(wait: NonNullable<ChatResponse['wait']>, now = now
   return `Checks again in ${rem} (${waitClock(wait.at, now)})${tail}`
 }
 
+/** Decorative clock mark matching `to-preview.tsx`'s 1.5 stroke weight. */
+const WAIT_CLOCK = <svg width="13" height="13" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="6.75" /><path d="M9 5V9h3.5" /></svg>
+
 /** Owns the countdown timer so ticks re-render only this line and notify the parent once when due. */
 function WaitNote({ wait, onDue }: { wait: NonNullable<ChatResponse['wait']>; onDue: (at: number) => void }) {
   const [tick, setTick] = useState(0)
@@ -61,7 +64,7 @@ function WaitNote({ wait, onDue }: { wait: NonNullable<ChatResponse['wait']>; on
     const id = setTimeout(() => setTick(n => n + 1), nextWaitDelay(wait.at - nowMs()) ?? 0)
     return () => clearTimeout(id)
   }, [wait.at, due, tick])
-  return <div class="m mute sm wait-note">{waitCountdown(wait, now)}</div>
+  return <div class="m mute sm wait-note">{WAIT_CLOCK}<span>{waitCountdown(wait, now)}</span></div>
 }
 
 /** The first line's plain words, for a folded message. */

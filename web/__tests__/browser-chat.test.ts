@@ -553,7 +553,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       await make(`wait?thread=web-maple&in=300000&why=${encodeURIComponent(longWhy)}`)
       await until(`${note}?.textContent.includes('waiting for a very long CI check')`)
       await frames(2)
-      expect(await js(`(() => { const el = ${note}, d = document.querySelector('.dock'), h = el.getBoundingClientRect().height; return [el.scrollWidth <= el.clientWidth + 1, d.scrollWidth <= d.clientWidth + 1, h > 0 && h <= 48] })()`)).toEqual([true, true, true])
+      expect(await js(`(() => { const el = ${note}, er = el.getBoundingClientRect(), d = document.querySelector('.dock'), sr = el.querySelector('svg[aria-hidden="true"]')?.getBoundingClientRect(); return [el.scrollWidth <= el.clientWidth + 1, d.scrollWidth <= d.clientWidth + 1, er.height > 0 && er.height <= 48, !!sr && Math.round(sr.width) === 13 && Math.round(sr.height) === 13 && sr.top >= er.top && sr.bottom <= er.top + 20] })()`)).toEqual([true, true, true, true])
 
       await make('wait?thread=web-maple')
       await until(`!${note}`)
