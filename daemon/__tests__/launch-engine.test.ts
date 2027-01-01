@@ -1,7 +1,8 @@
 // The engine and model a session starts on, through the real path: hydra.toml text -> loader -> a specialist's recipe -> revive -> doSpawnSession.
 // Fake engines (one per provider) record what they were launched with; fake tmux and gateway, no daemon I/O.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { codexStateDir, codexStateFile } from '../../engines/codex-session.js'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { gateway } from '../../infra/config.js'
@@ -338,7 +339,11 @@ describe('a resume, on every engine', () => {
   const THREAD = '900000000000000053'
   const seedDead = (engine: ProviderId) => {
     const sessionId = `le-res-${engine}`
-    const ids = engine === 'claude' ? { claudeSessionId: 'C-res' } : engine === 'codex' ? { codexThreadId: 'thr-res', codexHomeName: 'quokka' } : {}
+    const ids = engine === 'claude' ? { claudeSessionId: 'C-res' } : engine === 'codex' ? { codexHomeName: 'quokka' } : {}
+    if (engine === 'codex') {
+      mkdirSync(codexStateDir(), { recursive: true, mode: 0o700 })
+      writeFileSync(codexStateFile(sessionId), JSON.stringify({ threadId: 'thr-res', homeName: 'quokka', transcriptPath: '/tmp/r.jsonl', live: 'idle' }))
+    }
     registry.set(sessionId, {
       sessionId, topic: 'topic', threadId: THREAD, createdAt: Date.now() - 1e6, lastActive: Date.now(), tmuxName: 'quokka', listening: false,
       engine, sessionType: 'thread_owner', deadAt: Date.now(), resumeCount: 1, adapter: fakeEngine(engine) as any, ...ids,
@@ -356,7 +361,7 @@ describe('a resume, on every engine', () => {
       const notices: string[] = []
       ;(transport as any).sendOrQueue = (_id: string, m: { content: string }) => { notices.push(m.content) }
       let out
-      try { out = await reviveThread({ thread: threadRegistry.get(THREAD)! }) } finally { (transport as any).sendOrQueue = () => {} }
+      try { out = await reviveThread({ thread: threadRegistry.get(THREAD)! }) } finally { (transport as any).sendOrQueue = () => {}; if (engine === 'codex') rmSync(codexStateFile(`le-res-${engine}`), { force: true }) }
       expect(out).toMatchObject({ ok: true, method: 'resumed' })
       expect(lastLaunch()).toMatchObject({ provider: engine, tmuxName: 'quokka' })
       expect(lastLaunch().continuation?.kind).toStartWith('resume-')
