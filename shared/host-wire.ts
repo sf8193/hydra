@@ -7,6 +7,7 @@ import {
   type WorktreeAnswer, type WorktreeOp,
 } from './host-protocol.js'
 import { MAX_ATTACHMENT_BYTES } from './constants.js'
+import { GATEWAY_PLATFORMS } from './gateways/index.js'
 import { isSafeClaudeSessionId, isValidBase64, isValidTranscriptGen, MAX_TRANSCRIPT_B64_CHARS, MAX_TRANSCRIPT_CHUNK_BYTES, type TranscriptCursor } from './transcript-wire.js'
 export { CLAUDE_SESSION_ID_RE, DEFAULT_TRANSCRIPT_PULL_BYTES, isSafeClaudeSessionId, isValidBase64, MAX_TRANSCRIPT_B64_CHARS, MAX_TRANSCRIPT_CHUNK_BYTES, transcriptGenOf, type TranscriptCursor } from './transcript-wire.js'
 import type { ProcStat, RemoteClaudeStatus, SystemPressure, VitalsSnapshot } from './vitals-types.js'
@@ -343,7 +344,9 @@ const WORKTREE_CHECK: Check = v => {
   const kind = field(v, 'kind')
   if (kind === 'create') return checkEach(field(v, 'claims'), 'claims', WORKTREE_CLAIM)
   if (kind === 'remove_adopted') return ADOPTED_WORKTREE(field(v, 'worktree'))
-  if (kind === 'clean_scratch') return checkEach(field(v, 'skipAdopted'), 'skipAdopted', ADOPTED_WORKTREE)
+  // Each id is joined into a scratchpad path that is then cleaned.
+  if (kind === 'clean_scratch') return checkEach(field(v, 'claudeSessionIds'), 'claudeSessionIds', id => (isSafeFilePart(id) ? undefined : 'must be a safe filename segment'))
+    ?? checkEach(field(v, 'skipAdopted'), 'skipAdopted', ADOPTED_WORKTREE)
   return undefined
 }
 
@@ -376,7 +379,7 @@ const LAUNCH_SPEC: Check = v =>
     'ownTimers?': 'boolean',
     'disallowedTools?': 'strings',
     'tools?': 'strings',
-  })(v) ?? checkFileKey(v) ?? LAUNCH_MODE(field(v, 'mode'))
+  })(v) ?? checkFileKey(v) ?? oneOf(...GATEWAY_PLATFORMS)(field(v, 'platform')) ?? LAUNCH_MODE(field(v, 'mode'))
 
 const LAUNCH_OK = okOrRefused({
   liveness: 'string',
@@ -641,6 +644,9 @@ export class RpcChunkAssembler {
     this.pending.set(frame.id, cur)
     return { ok: true, raw: undefined }
   }
+
+  /** A chunked frame has started to arrive and is not complete. */
+  get receiving(): boolean { return this.pending.size > 0 }
 
   clear(): void {
     this.pending.clear()

@@ -9,7 +9,7 @@ afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }) })
 const manifest = (toml?: string, ...app: string[]) => {
   dir = mkdtempSync(join(tmpdir(), 'slack-manifest-'))
   if (toml !== undefined) writeFileSync(join(dir, 'hydra.toml'), toml)
-  const p = Bun.spawnSync(['bun', join(root, 'cli', 'hydra.ts'), '--state-dir', dir, 'slack', 'manifest', ...app], { cwd: root })
+  const p = Bun.spawnSync(['bun', join(root, 'cli', 'hydra.ts'), '--state-dir', dir, 'slack', 'manifest', ...app], { cwd: root, env: process.env })
   return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString().replaceAll(dir, '$d') }
 }
 const OP = 'operator = "op"\n[people.op]\naddresses = ["slack:U0OP"]\n'
@@ -60,7 +60,7 @@ describe('hydra slack token-vars (hidden: what scrub-secrets.sh asks)', () => {
   const run = (toml?: string) => {
     dir = mkdtempSync(join(tmpdir(), 'slack-token-vars-'))
     if (toml !== undefined) writeFileSync(join(dir, 'hydra.toml'), toml)
-    const p = Bun.spawnSync(['bun', join(root, 'cli', 'hydra.ts'), '--state-dir', dir, 'slack', 'token-vars'], { cwd: root })
+    const p = Bun.spawnSync(['bun', join(root, 'cli', 'hydra.ts'), '--state-dir', dir, 'slack', 'token-vars'], { cwd: root, env: process.env })
     return { code: p.exitCode, names: p.stdout.toString().split('\n').filter(Boolean), err: p.stderr.toString() }
   }
   test('prints every token variable the Slack tables name, one per line, and nothing else', () => {

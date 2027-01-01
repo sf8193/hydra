@@ -265,7 +265,7 @@ Put a shared bearer token in the daemon state `.env` under `token_env` (default 
 HYDRA_HOST_TOKEN_MINI="..." hydra host connect wss://daemon.example.ts.net/ws --host mini
 ```
 
-Pass `--spawn-cwd <dir>` or `--token-env <VAR>` to override defaults. On the first connect, hydra pins the remote machine's hostname and state dir in `<state dir>/host-identities.json` and refuses mismatches afterward. If `ssh` is set, `hydra attach <name>` opens a terminal straight onto the remote session's tmux pane.
+Pass `--spawn-cwd <dir>` or `--token-env <VAR>` to override defaults. A plaintext `ws://` URL works only for this machine (`localhost`, `127.0.0.1`, `[::1]`): anywhere else it would send the token unencrypted, so it is refused unless you pass `--allow-insecure-ws` (for a link that is already encrypted, such as a tailnet address). On the first connect, hydra pins the remote machine's hostname and state dir in `<state dir>/host-identities.json` and refuses mismatches afterward. If `ssh` is set, `hydra attach <name>` opens a terminal straight onto the remote session's tmux pane.
 
 ## Docs
 

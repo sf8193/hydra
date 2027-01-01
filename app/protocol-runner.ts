@@ -15,8 +15,8 @@ import {
   formatAdvanceUsagePattern, getActiveRuns, getProtocolContext,
   getRunAndRole, getRunByThread, HEALTH_CHECK_INTERVAL_MS, IDLE_ESCALATE_MS,
   IDLE_NUDGE_MS, isTerminal, MAX_EXTENSIONS_PER_PHASE, pendingPrivateProtocolChildren,
-  privateProtocolChildren, protocolEvents, resetRunnerLifecycle, resolveAdvanceEvent, runs,
-  sessionToRun, setRunnerLifecycle, threadToRun, TOTAL_PHASE_CAP_FACTOR, transitioningRuns,
+  privateProtocolChildren, protocolEvents, protocolInThread, resetRunnerLifecycle, resolveAdvanceEvent, runs,
+  sessionToRun, setRunnerLifecycle, threadToRun, TOTAL_PHASE_CAP_FACTOR, transitioningRuns, waitingRuns,
   WARNING_BEFORE_TIMEOUT_MS, type ProtocolRun,
 } from './protocol/state.js'
 import {
@@ -37,6 +37,7 @@ import { nowMs } from '../shared/clock.js'
 export type { ProtocolRun } from './protocol/state.js'
 export { formatAdvanceUsagePattern, getActiveRuns, getProtocolContext, getRunByThread, protocolEvents, runsInProgress } from './protocol/state.js'
 export { cancelRun, onRunDisconnect } from './protocol/transitions.js'
+export { cancelWaitingRun } from './protocol/resume.js'
 
 export async function startProtocolRun(
   proto: Protocol,
@@ -518,13 +519,17 @@ function runnerHooks(name: string, protoName: string | readonly string[]) {
   const matches = (candidate: string) => typeof protoName === 'string' ? candidate === protoName : protoName.includes(candidate)
   registerProtocol(name, {
     getByThread: (threadId) => {
-      const run = getRunByThread(threadId)
-      return !!run && matches(run.protocol.name)
+      const held = protocolInThread(threadId)
+      return held !== undefined && matches(held)
     },
     isParticipant: (sessionId) => {
       const runId = sessionToRun.get(sessionId)
       const run = runId ? runs.get(runId) : undefined
       return !!run && matches(run.protocol.name)
+    },
+    isHeld: (sessionId) => {
+      const held = waitingRuns.get(sessionToRun.get(sessionId) ?? '')
+      return !!held && matches(held.rec.protocol)
     },
     onSessionContinued: (oldId, newId, newName) => {
       for (const run of runs.values()) if (matches(run.protocol.name) && run.starterSessionId === oldId) { run.starterSessionId = newId; run.starterName = newName }

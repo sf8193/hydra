@@ -36,7 +36,7 @@ const threads = new Set<string>()
 const orig: Record<string, any> = {}
 
 // Outcomes per executor. tryResume mirrors session-lifecycle.ts: no id → null.
-let resumeOutcome: 'ok' | 'orphan' | 'null' = 'ok'
+let resumeOutcome: 'ok' | 'orphan' | 'unknown' | 'null' = 'ok'
 let spawnFails: Array<'resume' | 'fork'> = []
 let respawnOk = true
 let reservedDuringSpawn: boolean[] = []
@@ -46,7 +46,7 @@ function stubDeps() {
     tryResume: async (dead: any) => {
       calls.push({ fn: 'tryResume', args: [dead] })
       if (!dead.claudeSessionId || resumeOutcome === 'null') return null
-      return { name: 'resumed-name', sessionId: 's-new', bridgeOrphan: resumeOutcome === 'orphan' } as any
+      return { name: 'resumed-name', sessionId: 's-new', ...((resumeOutcome === 'orphan' || resumeOutcome === 'unknown') && { bridge: resumeOutcome }) } as any
     },
     doSpawnSession: async (topic: string, chatId?: string, messageId?: string, opts?: any) => {
       calls.push({ fn: 'doSpawnSession', args: [topic, chatId, messageId, opts] })
@@ -172,7 +172,7 @@ describe('resume tier matrix — Claude', () => {
     expect(fns()).toEqual([])
   })
 
-  test('bridgeOrphan → says the bridge is not yet connected', async () => {
+  test('bridge not connected → says the bridge is not yet connected', async () => {
     resumeOutcome = 'orphan'
     seedHistory({ claudeSessionId: 'C-1' })
     await handleResumeIntercept(msg())
@@ -180,13 +180,22 @@ describe('resume tier matrix — Claude', () => {
     expect(sent.some(s => s.includes('full context restored'))).toBe(false)
   })
 
-  test('bridgeOrphan whose launch recorded a cause → the announcement names it', async () => {
+  test('bridge not connected, whose launch recorded a cause → the announcement names it', async () => {
     resumeOutcome = 'orphan'
     seedHistory({ claudeSessionId: 'C-1' })
     registry.set('s-new', { sessionId: 's-new', threadId: THREAD, tmuxName: 'resumed-name', engine: 'claude', adapter: engines.claude, sessionType: 'thread_owner', channelNote: 'Claude Code had the bridge marked needs-auth (cleared at launch)' } as any)
     seeded.add('s-new')
     await handleResumeIntercept(msg())
     expect(sent.some(s => s.includes('bridge not yet connected (may need a moment). Claude Code had the bridge marked needs-auth (cleared at launch)'))).toBe(true)
+  })
+
+  // Regression: the operator was told the context was restored when the session's machine had stopped answering.
+  test('a resume whose host cannot say whether it runs → says so', async () => {
+    resumeOutcome = 'unknown'
+    seedHistory({ claudeSessionId: 'C-1' })
+    await handleResumeIntercept(msg())
+    expect(sent.some(s => s.includes('its machine stopped answering'))).toBe(true)
+    expect(sent.some(s => s.includes('context restored'))).toBe(false)
   })
 
   test('tryResume fails → fork-from-dead with the Claude id', async () => {

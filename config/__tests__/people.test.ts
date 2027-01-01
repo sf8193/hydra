@@ -55,7 +55,7 @@ describe('hydra people add, concurrently and beside hand edits', () => {
     const d = at(MINE)
     const root = join(import.meta.dir, '..', '..')
     const runs = await Promise.all([2, 3, 4, 5, 6, 7].map(async n => {
-      const p = Bun.spawn(['bun', join(root, 'cli', 'hydra.ts'), '--state-dir', d, 'people', 'add', `p${n}`, `discord:10000000000000000${n}`], { cwd: root, stdout: 'pipe', stderr: 'pipe' })
+      const p = Bun.spawn(['bun', join(root, 'cli', 'hydra.ts'), '--state-dir', d, 'people', 'add', `p${n}`, `discord:10000000000000000${n}`], { cwd: root, stdout: 'pipe', stderr: 'pipe', env: process.env })
       return { n, code: await p.exited, out: await new Response(p.stdout).text(), err: await new Response(p.stderr).text() }
     }))
     const loaded = loadHydraConfig(readFileSync(join(d, 'hydra.toml'), 'utf8'), env)

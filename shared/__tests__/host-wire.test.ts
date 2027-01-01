@@ -69,6 +69,8 @@ test('decodeRpcRequest refuses invalid shapes, extra keys, and prototype ops', (
     ['worktree', { kind: 'create', repoName: 'r', branchName: 'b', dirSuffix: 'd', claims: [{ sessionName: 'a', ownPath: 123 }] }],
     ['worktree', { kind: 'remove_adopted', worktree: { repo: '/r', path: '/p', branch: 'b' }, usedBy: [] }],
     ['worktree', { kind: 'clean_scratch', claudeSessionIds: [1] }],
+    ['worktree', { kind: 'clean_scratch', claudeSessionIds: ['ok', '../../etc'] }],
+    ['launch', { tmuxName: 's', sessionId: 'id', model: 'm', platform: 'discord; rm -rf /', mode: { kind: 'fresh', prompt: 'hi' } }],
     ['worktree', { kind: 'clean_scratch', claudeSessionIds: [], skipAdopted: [{ repo: '/r', path: '/p', branch: 'b' }] }],
     ['launch', { tmuxName: 's', sessionId: 'id', model: 'm' }],
     ['launch', { tmuxName: 's', sessionId: 'id', model: 'm', platform: 'discord', mode: { kind: 'fresh', prompt: 'hi' }, command: 'rm -rf /' }],
@@ -152,8 +154,10 @@ test('encodeRpcFrames and RpcChunkAssembler round-trip multi-chunk frames and re
   const single = encodeRpcFrames('r1', payload, Buffer.byteLength(payload, 'utf8') + 10, 50)
   expect(single).toEqual([payload])
 
-  const frames = encodeRpcFrames('r2', payload, 100, 120)
+  // An odd size over a payload of 14-unit repeats puts some boundary inside the emoji's surrogate pair; a split pair does not survive UTF-8.
+  const frames = encodeRpcFrames('r2', payload, 100, 119)
   expect(frames.length).toBeGreaterThan(2)
+  for (const raw of frames) expect(JSON.parse(raw).data.isWellFormed()).toBe(true)
   const asm = new RpcChunkAssembler()
   let out: string | undefined
   for (const raw of frames) {
@@ -169,6 +173,16 @@ test('encodeRpcFrames and RpcChunkAssembler round-trip multi-chunk frames and re
   expect(asm.push({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'bad', seq: 1, total: 2, data: 'x' }).ok).toBe(false)
   expect(asm.push({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'm', seq: 0, total: 2, data: 'a' }).ok).toBe(true)
   expect(asm.push({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'm', seq: 1, total: 3, data: 'b' }).ok).toBe(false)
+  // A repeated seq is refused, and the half-received RPC is dropped with it.
+  expect(asm.push({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'dup', seq: 0, total: 2, data: 'a' }).ok).toBe(true)
+  expect(asm.push({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'dup', seq: 0, total: 2, data: 'a' }).ok).toBe(false)
+  expect(asm.receiving).toBe(false)
+  // A single-chunk RPC completes at once.
+  expect(asm.push({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'one', seq: 0, total: 1, data: 'whole' })).toEqual({ ok: true, raw: 'whole' })
+  // The reassembled size is capped however few the chunks are.
+  const quarter = 'x'.repeat(Math.ceil(MAX_RPC_REASSEMBLED_BYTES / 4) + 1)
+  for (let seq = 0; seq < 3; seq++) expect(asm.push({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'over', seq, total: 4, data: quarter }).ok).toBe(true)
+  expect(asm.push({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'over', seq: 3, total: 4, data: quarter }).ok).toBe(false)
   // Excessively large total fails closed.
   expect(asm.push({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'big', seq: 0, total: Math.ceil(MAX_RPC_REASSEMBLED_BYTES / 100) + 1000, data: 'a' }).ok).toBe(false)
   // Concurrent incomplete chunk ID cap fails closed.

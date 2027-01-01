@@ -1,6 +1,6 @@
 // `hydra host connect`: far-side worker connecting outbound to the daemon's WSS hub (`WsHostHub`, infra/host/ws-host.ts).
 // Must NOT import infra/config.ts so it runs on remote machines without Discord/Slack gateway tokens.
-// Deletes the host bearer token from `process.env` before instantiating `LocalHost` or accepting local bridge sockets.
+// Takes the host bearer token, and every other hydra token variable, out of `process.env` before instantiating `LocalHost` or accepting local bridge sockets.
 
 import { chmodSync, existsSync, lstatSync, mkdirSync, unlinkSync, watch, type FSWatcher } from 'fs'
 import { createServer, type Server, type Socket } from 'net'
@@ -18,10 +18,13 @@ import {
   MAX_RPC_REASSEMBLED_BYTES, RpcChunkAssembler, WIRE_VERSION, WS_CLOSE_CODE, decodeRpcRequest, encodeFrame, encodeRpcFrames, encodeRpcValue, parseDaemonFrame, snapshotToWire,
   type DaemonToHostFrame, type HostIdentity, type HostToDaemonFrame, type TranscriptCursor, type WireArgs, type WireOp, type WireValue,
 } from '../shared/host-wire.js'
-import { defaultHostTokenEnv, ENV_NAME_RE } from '../shared/spawn-env.js'
+import { captureSpawnVars, defaultHostTokenEnv, ENV_NAME_RE, registerSpawnVars } from '../shared/spawn-env.js'
 
 const INITIAL_BACKOFF_MS = 1_000
 const MAX_BACKOFF_MS = 30_000
+/** How long a connection must last before the next reconnect starts from the initial backoff again. */
+const STABLE_RESET_MS = 30_000
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
 const STATUS_DEBOUNCE_MS = 500
 const ACTIVITY_TICK_MS = 15_000
 const STATUS_TICK_MS = 60_000
@@ -33,6 +36,8 @@ export type HostConnectOptions = {
   host: string
   stateDir: string
   tokenEnv: string
+  /** Allow plaintext `ws://` to a host other than this machine: the bearer token and every session's traffic cross the network unencrypted. */
+  allowInsecureWs?: boolean
   spawnCwd?: string
   claudeConfigDir?: string
   env?: NodeJS.ProcessEnv
@@ -42,6 +47,7 @@ export type HostConnectOptions = {
   onStateChange?: (state: 'connected' | 'disconnected' | 'terminal', detail?: string) => void
   initialBackoffMs?: number
   maxBackoffMs?: number
+  stableResetMs?: number
   statusDebounceMs?: number
   activityTickMs?: number
   statusTickMs?: number
@@ -60,18 +66,30 @@ type RpcHandlers = { [K in WireOp]: (args: WireArgs[K]) => Promise<WireValue[K]>
 const vitalsToWire = (snap: Parameters<typeof snapshotToWire>[0], identity: HostIdentity) =>
   snapshotToWire({ ...snap, claudeStatus: undefined }, identity)
 
-function makeHandlers(host: LocalHost, identity: HostIdentity, mirrorRef: { current: TranscriptMirror | undefined }): RpcHandlers {
+/** Counts what makes a status read already under way out of date: see `superseding`. */
+type StatusEpoch = { n: number }
+
+/**
+ * Runs an op whose answer tells the daemon more than a status read that began before the op ended. Counted on both sides of it, so a
+ * read that began before or during the op is dropped rather than pushed after the answer.
+ */
+async function superseding<T>(epoch: StatusEpoch, act: () => Promise<T>): Promise<T> {
+  epoch.n++
+  try { return await act() } finally { epoch.n++ }
+}
+
+function makeHandlers(host: LocalHost, identity: HostIdentity, mirrorRef: { current: TranscriptMirror | undefined }, epoch: StatusEpoch): RpcHandlers {
   return {
     // Vitals-only RPC: never echo LocalHost's carried-over claudeStatus onto the wire (receiver merges its own cache).
-    snapshot: async () => vitalsToWire(await host.snapshot(), identity),
-    start: args => host.start(args),
+    snapshot: () => superseding(epoch, async () => vitalsToWire(await host.snapshot(), identity)),
+    start: args => superseding(epoch, () => host.start(args)),
     launch: async args => {
-      const res = await host.launch(args)
+      const res = await superseding(epoch, () => host.launch(args))
       return res.ok ? res : { ...res, reason: redactSecrets(res.reason, secretsForLaunch(args)) }
     },
     stop: async args => {
       mirrorRef.current?.flushForTmux(args.tmuxName)
-      const outcome = await host.stop(args.tmuxName)
+      const outcome = await superseding(epoch, () => host.stop(args.tmuxName))
       mirrorRef.current?.flushForTmux(args.tmuxName, { record: false })
       if (outcome === 'stopped') mirrorRef.current?.forgetTmux(args.tmuxName)
       return outcome
@@ -118,7 +136,7 @@ function secretsForRequest(request: Extract<ReturnType<typeof decodeRpcRequest>,
 }
 
 /** Owns the far host's `0700` Unix bridge socket listener and inode-guarded teardown. */
-class LocalBridgeMux {
+export class LocalBridgeMux {
   private server: Server | undefined
   private sockPath: string | undefined
   private sockIno: number | undefined
@@ -176,9 +194,13 @@ class LocalBridgeMux {
     server.listen(sockPath, () => {
       if (this.server !== server) return
       try {
-        chmodSync(sockPath, 0o700)
         this.sockIno = lstatSync(sockPath).ino
-      } catch {}
+        chmodSync(sockPath, 0o700)
+      } catch (err) {
+        this.teardown()   // now, not when the link's close comes round: it may be listening with open permissions
+        onListenError(err instanceof Error ? err : new Error(String(err)))
+        return
+      }
       onListening()
     })
     this.server = server
@@ -297,6 +319,16 @@ function dispatchDaemonFrame(frame: DaemonToHostFrame, ctx: DispatchContext): vo
   }
 }
 
+/** Takes the bearer token, and every other hydra token variable, out of `env`. A name that cannot hold a token (PATH) throws with `env` untouched. */
+function takeToken(tokenEnv: string, env: NodeJS.ProcessEnv): string | undefined {
+  const token = env[tokenEnv]
+  // Registered, not just deleted: tmuxNewSession() then also sweeps the name from a tmux server that was already running.
+  const { refused } = registerSpawnVars([tokenEnv], env)
+  if (refused[0]) throw new Error(`host token env ${tokenEnv} ${refused[0].reason}`)
+  captureSpawnVars(env)
+  return token
+}
+
 function validateConnectOpts(opts: HostConnectOptions, token: string | undefined): void {
   if (!token || token.trim() === '') throw new Error(`host token env ${opts.tokenEnv} is missing or empty`)
   if (!HOST_NAME_RE.test(opts.host) || opts.host === LOCAL_HOST) throw new Error(`invalid remote host name "${opts.host}"`)
@@ -305,17 +337,19 @@ function validateConnectOpts(opts: HostConnectOptions, token: string | undefined
   if (parsedUrl.protocol !== 'wss:' && parsedUrl.protocol !== 'ws:') {
     throw new Error(`WebSocket URL must use wss:// or ws://, got "${parsedUrl.protocol}"`)
   }
+  if (parsedUrl.protocol === 'ws:' && !LOOPBACK_HOSTS.has(parsedUrl.hostname) && !opts.allowInsecureWs) {
+    throw new Error(`refusing plaintext ws:// to ${parsedUrl.hostname}: it would send the host token unencrypted. Use wss://, or pass --allow-insecure-ws on a network you trust`)
+  }
 }
 
 /**
  * Starts the outbound WSS worker loop against `opts.url`.
  * Throws synchronously if `opts.tokenEnv` is missing/empty in `opts.env` (fails closed).
- * Immediately deletes `opts.tokenEnv` from `opts.env` BEFORE creating `LocalHost` or listeners.
+ * Takes every token variable out of `opts.env` BEFORE creating `LocalHost` or listeners (`takeToken`).
  */
 export function connectHost(opts: HostConnectOptions): HostConnectHandle {
   const env = opts.env ?? process.env
-  const token = env[opts.tokenEnv]
-  delete env[opts.tokenEnv]
+  const token = takeToken(opts.tokenEnv, env)
   validateConnectOpts(opts, token)
 
   ensureStateDir(opts.stateDir)
@@ -346,9 +380,11 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
     platform: process.platform,
   }
   const mirrorRef: { current: TranscriptMirror | undefined } = { current: undefined }
-  const handlers = makeHandlers(localHost, identity, mirrorRef)
+  const statusEpoch: StatusEpoch = { n: 0 }
+  const handlers = makeHandlers(localHost, identity, mirrorRef, statusEpoch)
   const initialBackoff = opts.initialBackoffMs ?? INITIAL_BACKOFF_MS
   const maxBackoff = opts.maxBackoffMs ?? MAX_BACKOFF_MS
+  const stableResetMs = opts.stableResetMs ?? STABLE_RESET_MS
   const statusDebounceMs = opts.statusDebounceMs ?? STATUS_DEBOUNCE_MS
   const activityTickMs = opts.activityTickMs ?? ACTIVITY_TICK_MS
   const statusTickMs = opts.statusTickMs ?? STATUS_TICK_MS
@@ -361,6 +397,7 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
   let stopped = false
   let backoff = initialBackoff
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
+  let stableTimer: ReturnType<typeof setTimeout> | undefined
   let ws: WebSocket | undefined
   let cleanupStatusPush: (() => void) | undefined
 
@@ -382,6 +419,14 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
     backoff = Math.min(backoff * 2, maxBackoff)
     reconnectTimer = setTimeout(() => { reconnectTimer = undefined; dial() }, wait)
     reconnectTimer.unref()
+  }
+
+  // Backoff resets only once a connection lasts: two workers with one host name supersede each other (4009) right after each hello_ack, and a
+  // reset on the ack would have them trade places every second.
+  const noteConnected = (): void => {
+    clearTimeout(stableTimer)
+    stableTimer = setTimeout(() => { backoff = initialBackoff }, stableResetMs)
+    stableTimer.unref()
   }
 
   const dial = (): void => {
@@ -423,8 +468,10 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
 
       const runStatus = async (): Promise<boolean> => {
         try {
+          const epoch = statusEpoch.n
           const snap = await localHost.statusSnapshot(lastActivities)
           if (!isActive()) return false
+          if (epoch !== statusEpoch.n) { needStatus = true; return false }
           if (snap.roots) {
             lastPushedRoots = new Set(snap.roots.keys())
             lastActivities.clear()
@@ -551,7 +598,7 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
       }
       dispatchDaemonFrame(parsed.frame, {
         mux, chunks, handlers, isActive, sendRaw: send,
-        onConnected: (daemonId, transcriptOffsets) => { backoff = initialBackoff; startStatusPush(transcriptOffsets); opts.onStateChange?.('connected', daemonId) },
+        onConnected: (daemonId, transcriptOffsets) => { noteConnected(); startStatusPush(transcriptOffsets); opts.onStateChange?.('connected', daemonId) },
         closeProtocol: reason => { try { socket.close(WS_CLOSE_CODE.PROTOCOL_ERROR, reason) } catch {} },
         log,
       })
@@ -561,6 +608,7 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
     socket.addEventListener('close', event => {
       if (ws !== socket) return
       ws = undefined
+      clearTimeout(stableTimer)
       cleanupStatusPush?.()
       cleanupStatusPush = undefined
       chunks.clear()
@@ -581,6 +629,7 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
   return {
     stop: () => {
       stopped = true
+      clearTimeout(stableTimer)
       if (reconnectTimer !== undefined) { clearTimeout(reconnectTimer); reconnectTimer = undefined }
       cleanupStatusPush?.()
       cleanupStatusPush = undefined
@@ -595,7 +644,7 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
   }
 }
 
-const USAGE = 'usage: hydra [--state-dir <dir>] host connect <wss-url> --host <name> [--spawn-cwd <dir>] [--token-env <VAR>]'
+const USAGE = 'usage: hydra [--state-dir <dir>] host connect <wss-url> --host <name> [--spawn-cwd <dir>] [--token-env <VAR>] [--allow-insecure-ws]'
 
 export function parseConnectArgs(
   argv: string[],
@@ -607,8 +656,10 @@ export function parseConnectArgs(
   let host: string | undefined
   let spawnCwd: string | undefined
   let tokenEnv: string | undefined
+  let allowInsecureWs = false
   for (let i = 2; i < argv.length; i++) {
     const flag = argv[i]
+    if (flag === '--allow-insecure-ws') { allowInsecureWs = true; continue }
     const val = argv[++i]
     if (val === undefined) return { ok: false, error: `missing value for ${flag}\n${USAGE}` }
     if (flag === '--host') host = val
@@ -628,6 +679,7 @@ export function parseConnectArgs(
       stateDir: stateDir ?? join(homedir(), '.hydra', 'host', host),
       tokenEnv: resolvedTokenEnv,
       ...(spawnCwd && { spawnCwd }),
+      ...(allowInsecureWs && { allowInsecureWs }),
     },
   }
 }

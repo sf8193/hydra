@@ -314,7 +314,7 @@ describe('a relaunch for the tools', () => {
     const parent = mk('rl-op')
     const s = mk('rl-orphan', { parentId: parent.sessionId, originType: 'spawn' }); inThread(s)
     const resume = resumeAs('rl-orphan-2', [])
-    _setRecoveryDeps({ tryResume: (async (dead: Record<string, unknown>) => ({ ...(await resume(dead)), bridgeOrphan: true })) as any })
+    _setRecoveryDeps({ tryResume: (async (dead: Record<string, unknown>) => ({ ...(await resume(dead)), bridge: 'orphan' })) as any })
     markDue(s)
     await relaunchWaiting()
     await until(() => sent.length >= 2)

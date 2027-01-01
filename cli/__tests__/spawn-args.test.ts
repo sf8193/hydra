@@ -66,7 +66,7 @@ describe('hydra spawn --specialist: what it requires', () => {
     expect(r.err).toContain('error: --idempotency-key <key> is required')
   }, 15_000)
   test('the usage line says what a specialist spawn needs', async () => {
-    const p = Bun.spawn([process.execPath, hydra, '--help'], { stdout: 'pipe', stderr: 'pipe' })
+    const p = Bun.spawn([process.execPath, hydra, '--help'], { env: process.env, stdout: 'pipe', stderr: 'pipe' })
     await p.exited
     const out = (await new Response(p.stdout).text()) + (await new Response(p.stderr).text())
     expect(out).toMatch(/spawn --specialist <name> --initiator <who> --idempotency-key <key>\n\s+Spawn the session for a declared specialist \(its kickoff, which it must have/)

@@ -9,8 +9,7 @@ import { isUnder } from './path-containment.js'
 // Under bun test the preload (test-setup.ts, found via bunfig.toml at the repo root)
 // points state at a temp dir. Run from a subdirectory, bun skips it and tests would read
 // and write the live daemon's state (it happened: Sep 28, 2026). Refuse instead.
-const isTestEntry = /\.(?:test|spec)\.[jt]sx?$/.test(Bun.main) || basename(Bun.main) === '[eval]'
-if (process.env.NODE_ENV === 'test' && process.env.HYDRA_TEST_PRELOADED !== '1' && isTestEntry) {
+if (process.env.NODE_ENV === 'test' && process.env.HYDRA_TEST_PRELOADED !== '1') {
   throw new Error('bun test without test-setup.ts preload: run it from the repo root so state is isolated')
 }
 

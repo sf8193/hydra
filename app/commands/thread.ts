@@ -342,9 +342,9 @@ async function resumeThread(msg: RecoveryAnchor, claudeSessionIdArg?: string): P
   const outcome = await reviveThread({ thread, entry, orphan, ...byHand(threadId) })
   if (outcome.ok) {
     const { result } = outcome
-    const note = result.bridgeOrphan ? registry.get(result.sessionId)?.channelNote : undefined
+    const note = result.bridge ? registry.get(result.sessionId)?.channelNote : undefined
     const [method, emoji] = outcome.method === 'resumed'
-      ? [result.bridgeOrphan
+      ? [result.bridge === 'unknown' ? 'resumed, but its machine stopped answering: whether the session runs is not known until it does' : result.bridge
         ? `resumed — context restored, but bridge not yet connected (may need a moment)${note ? `. ${note}` : ''}`
         : 'resumed — full context restored', '⏯️']
       : outcome.method === 'forked'

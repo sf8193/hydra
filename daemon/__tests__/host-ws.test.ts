@@ -6,13 +6,13 @@
 // 5. Supersede (4009) + delayed old-socket close guard (activeWs !== ws) + far-side bridge socket teardown.
 // 6. connectHost deletes host token from env before LocalHost runs and refuses missing/empty token.
 
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
+import { afterAll, afterEach, describe, expect, jest, test } from 'bun:test'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { connect } from 'net'
 import { hostname, tmpdir } from 'os'
 import { join } from 'path'
 import { serveBridgeConnection } from '../../app/bridge-server.js'
-import { connectHost, parseConnectArgs, type HostConnectHandle } from '../../cli/host-connect.js'
+import { connectHost, LocalBridgeMux, parseConnectArgs, type HostConnectHandle, type HostConnectOptions } from '../../cli/host-connect.js'
 import { INBOX_LIMITS } from '../../config/write-confinement.js'
 import { WATCH_ERRORS } from '../../infra/detect-pr.js'
 import { HostProtocolError, HostUnreachableError } from '../../infra/host/errors.js'
@@ -23,7 +23,8 @@ import { transport } from '../../sessions/bridge-transport.js'
 import { engines } from '../../sessions/engine-instances.js'
 import { registry, type SessionInfo } from '../../sessions/registry.js'
 import type { HostName } from '../../shared/host-protocol.js'
-import { WIRE_VERSION, WS_CLOSE_CODE, encodeFrame } from '../../shared/host-wire.js'
+import { WIRE_VERSION, WS_CLOSE_CODE, encodeFrame, encodeRpcFrames, encodeRpcValue } from '../../shared/host-wire.js'
+import { _resetScrubbedForTesting, scrubbedSpawnVars } from '../../shared/spawn-env.js'
 import './arm-gate.js'
 
 const origStderrWrite = process.stderr.write
@@ -541,5 +542,272 @@ describe('End-to-end WsHostHub + connectHost + multiplexed bridges', () => {
     await expect(host.pull({ kind: 'confined', policy: { workdir: '/w', denyCommands: [], cannotRead: [], servers: [] }, files: ['a', 'b'], maxFiles: 1 }))
       .rejects.toBeInstanceOf(HostProtocolError)
     ws.close()
+  })
+})
+
+const BOX = { hostname: 'box-a', stateDir: '/far-a' }
+const BOX_SNAP = { ...BOX, pressure: { load1: 0, cores: 1 }, roots: [] }
+
+/** A `WsHost` attached to a fake socket: `ret` is what its next sends answer, as Bun's do (0: not taken, -1: taken but backpressured). */
+function attached(opts: { maxSendQueueBytes?: number; now?: () => number } = {}) {
+  const host = new WsHost({ config: { name: MINI, tokenEnv: TOKEN_ENV }, daemonId: DAEMON_ID, ...opts })
+  const link = { ret: 1, sent: [] as string[], closed: [] as number[] }
+  const ws = {
+    send: (s: string) => { if (link.ret !== 0) link.sent.push(s); return link.ret },
+    close: (code: number) => { link.closed.push(code) },
+  } as never
+  expect(host.attachSocket(ws, BOX, BOX_SNAP)).toBe(true)
+  link.sent.length = 0
+  return { host, ws, link }
+}
+
+describe('send queue and backpressure', () => {
+  // Regression: a frame Bun did not take (0) was counted as sent, so a stalled link lost it.
+  test('a frame the socket does not take stays queued and goes out once, on drain', () => {
+    const { host, ws, link } = attached()
+    link.ret = 0
+    void host.screen({ tmuxName: 'a' }).catch(() => {})
+    expect(link.sent).toEqual([])
+    link.ret = 1
+    host.flushSendQueue(ws, true)
+    host.flushSendQueue(ws, true)
+    expect(link.sent).toHaveLength(1)
+    host.detachSocket(ws, 'done')
+  })
+
+  // Regression: a link that stops draining queued without bound. What already drained must not count against the cap.
+  test('a queue past its byte cap drops the link and rejects what waited; drained bytes are given back', async () => {
+    const { host, ws, link } = attached({ maxSendQueueBytes: 2_000 })
+    for (let i = 0; i < 30; i++) void host.screen({ tmuxName: 'a' }).catch(() => {})
+    expect(host.connected).toBe(true)
+
+    link.ret = 0
+    const waiting = host.screen({ tmuxName: 'b' }).catch(e => e)
+    expect(host.connected).toBe(true)
+    const over = host.put({ kind: 'text_file', text: 'x'.repeat(2_000), from: 'a', to: 'b' }).catch(e => e)
+    expect(await waiting).toBeInstanceOf(HostUnreachableError)
+    expect(await over).toBeInstanceOf(HostUnreachableError)
+    expect(host.connected).toBe(false)
+    expect(link.closed).toEqual([WS_CLOSE_CODE.PROTOCOL_ERROR])
+  })
+
+  // Regression: a message written to a bridge whose link was just lost was reported sent and dropped; one that is only waiting for the link must
+  // not be queued a second time.
+  test('a bridge write that loses the link is re-queued; one held by backpressure is not', () => {
+    const { host, ws, link } = attached()
+    const { info } = seedSession(MINI, 'ws-requeue')
+    let socket!: Parameters<typeof serveBridgeConnection>[0]
+    host.openBridge(ws, 1, (_h, s) => { socket = s })
+    const conn = { sessionId: info.sessionId, socket, buf: '', sourceHost: MINI }
+    try {
+      link.ret = -1
+      expect(socket.write('{"n":0}\n')).toBe(false)
+      expect(transport.sendToBridge(conn, { type: 'notification', content: 'held' })).toBe(true)
+      expect(transport.messageQueues.get(info.sessionId)).toBeUndefined()
+
+      link.ret = 1
+      host.flushSendQueue(ws, true)
+      expect(link.sent.at(-1)).toContain('held')
+      ;(ws as { send: unknown }).send = () => { throw new Error('link gone') }
+      expect(transport.sendToBridge(conn, { type: 'notification', content: 'lost' })).toBe(false)
+      expect(transport.messageQueues.get(info.sessionId)).toEqual([{ type: 'notification', content: 'lost' }])
+    } finally { transport.messageQueues.delete(info.sessionId); transport.persistQueues() }
+  })
+
+  // Regression: a snapshot queued behind a large transfer timed out at 5 s and took the whole link, and the transfer, down with it.
+  test('a snapshot timeout spares a link that is draining, and drops one that is idle or stalled', async () => {
+    const timeOut = async (during: (h: ReturnType<typeof attached>) => void) => {
+      jest.useFakeTimers()
+      try {
+        let at = 1_000
+        const h = attached({ now: () => at })
+        during(h)
+        const snap = h.host.snapshot().catch(e => e)
+        at += 4_000
+        if (h.link.ret === -1) { h.host.flushSendQueue(h.ws, true); void h.host.screen({ tmuxName: 'more' }).catch(() => {}) }
+        at += 1_000
+        jest.advanceTimersByTime(5_000)
+        expect(await snap).toBeInstanceOf(HostUnreachableError)
+        const { connected } = h.host
+        h.host.detachSocket(h.ws, 'done')
+        return { connected, closed: h.link.closed }
+      } finally { jest.useRealTimers() }
+    }
+    const fill = (ret: number) => (h: ReturnType<typeof attached>) => { h.link.ret = ret; void h.host.screen({ tmuxName: 'big' }).catch(() => {}) }
+    expect(await timeOut(fill(-1))).toEqual({ connected: true, closed: [] })
+    expect(await timeOut(fill(0))).toEqual({ connected: false, closed: [WS_CLOSE_CODE.PROTOCOL_ERROR] })
+    expect(await timeOut(() => {})).toEqual({ connected: false, closed: [WS_CLOSE_CODE.PROTOCOL_ERROR] })
+    // A large answer on its way in counts as a transfer too, while more of it keeps coming.
+    expect(await timeOut(h => { h.host.handleRpcChunk({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'big', seq: 0, total: 2, data: 'x' }) }))
+      .toEqual({ connected: false, closed: [WS_CLOSE_CODE.PROTOCOL_ERROR] })
+    expect(await timeOut(h => {
+      h.host.handleRpcChunk({ v: WIRE_VERSION, type: 'rpc_chunk', id: 'big', seq: 0, total: 2, data: 'x' })
+      setTimeout(() => h.host.noteProgress(h.ws), 4_000).unref()
+    })).toEqual({ connected: true, closed: [] })
+  })
+})
+
+describe('hub frames from the host', () => {
+  /** A raw worker that says hello and answers each RPC with `answer`. */
+  function rawWorker(url: string, answer: (msg: { id: string; op: string }, send: (s: string) => void) => void) {
+    const acked = deferred(), closed = deferred<number>()
+    const ws = new WebSocket(url, { headers: { 'X-Hydra-Host': MINI, Authorization: `Bearer ${TOKEN}` } } as unknown as string[])
+    ws.addEventListener('open', () => ws.send(encodeFrame({ v: WIRE_VERSION, type: 'hello', identity: BOX, snapshot: BOX_SNAP })))
+    ws.addEventListener('message', ev => {
+      const msg = JSON.parse(String(ev.data))
+      if (msg.type === 'hello_ack') acked.resolve()
+      if (msg.type === 'rpc_req') answer(msg, s => ws.send(s))
+    })
+    ws.addEventListener('close', ev => closed.resolve(ev.code))
+    return { ws, acked: acked.promise, closed: closed.promise }
+  }
+
+  // Regression: only daemon → host chunking was tested; a large file pulled from a host comes back in chunks too.
+  test('a chunked pull answer is reassembled, and a broken chunk sequence closes the link', async () => {
+    const { url, host } = makeHub({ stateDir: tmpDir('ws-chunk-'), token: TOKEN })
+    const data = new Uint8Array(5_000).map((_, i) => i % 251)
+    let broken = false
+    const w = rawWorker(url, (msg, send) => {
+      const frames = encodeRpcFrames(msg.id, encodeFrame({
+        v: WIRE_VERSION, type: 'rpc_res', id: msg.id, ok: true, value: encodeRpcValue('pull', { ok: true, file: { name: 'a.bin', data } }, 'file'),
+      }), 1_000, 700)
+      expect(frames.length).toBeGreaterThan(3)
+      for (const f of broken ? frames.slice(1, 2) : frames) send(f)
+    })
+    await w.acked
+    expect(await host.pull({ kind: 'file', path: '/a.bin', maxBytes: 10_000 })).toEqual({ ok: true, file: { name: 'a.bin', data } })
+    broken = true
+    // Awaited before expect(): `.rejects` would run the event loop from inside the socket's own message handler, which breaks Bun's frame parser.
+    const refused = await host.pull({ kind: 'file', path: '/a.bin', maxBytes: 10_000 }).catch(e => e)
+    expect(refused).toBeInstanceOf(HostUnreachableError)
+    expect(await w.closed).toBe(WS_CLOSE_CODE.PROTOCOL_ERROR)
+  })
+
+  // Regression: a host whose hello_ack could not be sent was announced as connected, and recovery ran against a link already closed.
+  test('a hello_ack that cannot be sent closes the link and announces no connection', async () => {
+    const connected: HostName[] = []
+    const host = new WsHost({ config: { name: MINI, tokenEnv: TOKEN_ENV }, daemonId: DAEMON_ID })
+    const hub = new WsHostHub({
+      server: { port: 0, hostname: '127.0.0.1' }, hosts: [host], stateDir: tmpDir('ws-ack-'), daemonId: DAEMON_ID, resolveToken: () => TOKEN,
+      onBridgeOpen: () => {}, onHostConnected: h => { connected.push(h) }, log: () => {},
+      transcriptOffsetsFor: () => ({ c1: { offset: 1n as unknown as number } }),   // JSON cannot carry a BigInt: the ack's own encoding throws
+    })
+    hubs.push(hub)
+    expect(await rawWorker(`ws://127.0.0.1:${hub.port}/ws`, () => {}).closed).toBe(WS_CLOSE_CODE.PROTOCOL_ERROR)
+    expect(connected).toEqual([])
+    expect(host.connected).toBe(false)
+  })
+})
+
+describe('connectHost: what it refuses, and how it reconnects', () => {
+  const opts = (over: Partial<HostConnectOptions>): HostConnectOptions =>
+    ({ url: 'ws://127.0.0.1:1/ws', host: MINI, stateDir: tmpDir('ws-opts-'), tokenEnv: TOKEN_ENV, env: { [TOKEN_ENV]: TOKEN }, log: () => {}, ...over })
+
+  // Regression: `--token-env PATH` deleted PATH before refusing, and a sibling host's token stayed in the environment every child inherits.
+  test('a variable sessions need is refused untouched; every host token leaves the environment and is swept from tmux', () => {
+    try {
+      const env: NodeJS.ProcessEnv = { PATH: '/bin', [TOKEN_ENV]: TOKEN }
+      expect(() => connectHost(opts({ tokenEnv: 'PATH', env }))).toThrow('variable sessions need')
+      expect(env).toEqual({ PATH: '/bin', [TOKEN_ENV]: TOKEN })
+
+      const mine: NodeJS.ProcessEnv = { PATH: '/bin', MY_TOKEN: TOKEN, HYDRA_HOST_TOKEN_OTHER: 'other' }
+      workers.push(connectHost(opts({ tokenEnv: 'MY_TOKEN', env: mine })))
+      expect(Object.keys(mine).sort()).toEqual(['HYDRA_STATE_DIR', 'PATH'])
+      expect(scrubbedSpawnVars()).toEqual(expect.arrayContaining(['MY_TOKEN', 'HYDRA_HOST_TOKEN_OTHER']))
+    } finally { _resetScrubbedForTesting() }
+  })
+
+  // Regression: a plaintext URL to another machine sent the bearer token in the clear.
+  test('plaintext ws:// is refused except to this machine or with --allow-insecure-ws', () => {
+    for (const url of ['ws://daemon.example/ws', 'ws://127.0.0.1.evil.example/ws', 'ws://10.0.0.5:7440/ws']) {
+      expect(() => connectHost(opts({ url })), url).toThrow('refusing plaintext')
+    }
+    for (const url of ['ws://localhost:1/ws', 'ws://[::1]:1/ws', 'wss://127.0.0.1:1/ws']) workers.push(connectHost(opts({ url })))
+    const parsed = parseConnectArgs(['connect', 'ws://127.0.0.2:1/ws', '--allow-insecure-ws', '--host', MINI], tmpDir('ws-flag-'))
+    if (!parsed.ok) throw new Error(parsed.error)
+    workers.push(connectHost({ ...parsed.opts, env: { [parsed.opts.tokenEnv]: TOKEN }, log: () => {} }))
+  })
+
+  /** A daemon that acks each hello, then closes it as `next` says: with a code, at once or after `ms`. */
+  function fakeDaemon(next: (n: number) => { code: number; ms?: number }) {
+    const dials: number[] = []
+    const server = Bun.serve({
+      port: 0, hostname: '127.0.0.1',
+      fetch: (req, s) => (s.upgrade(req) ? undefined : new Response('no', { status: 400 })),
+      websocket: {
+        message(ws, raw) {
+          if (JSON.parse(String(raw)).type !== 'hello') return
+          dials.push(performance.now())
+          const { code, ms = 0 } = next(dials.length)
+          ws.send(encodeFrame({ v: WIRE_VERSION, type: 'hello_ack', daemonId: DAEMON_ID }))
+          setTimeout(() => ws.close(code, 'test'), ms).unref()
+        },
+      },
+    })
+    return { dials, url: `ws://127.0.0.1:${server.port}/ws`, stop: () => server.stop(true) }
+  }
+  const quick = () => {
+    const dir = tmpDir('ws-quick-')
+    const localHost = new LocalHost({ stateDir: dir })
+    localHost.snapshot = localHost.statusSnapshot = async () => ({ pressure: { load1: 0, cores: 1 }, roots: new Map() }) as never
+    return { stateDir: dir, localHost }
+  }
+  const until = async (ok: () => boolean) => { for (let i = 0; i < 400 && !ok(); i++) await Bun.sleep(10) }
+
+  // Regression: the ack reset the backoff, so two workers with one name took the host from each other every second, forever.
+  test('reconnects back off while connections do not last, and start over once one does', async () => {
+    const daemon = fakeDaemon(n => ({ code: WS_CLOSE_CODE.SUPERSEDED, ms: n === 6 ? 50 : 0 }))
+    try {
+      workers.push(connectHost(opts({ url: daemon.url, ...quick(), initialBackoffMs: 30, maxBackoffMs: 60_000, stableResetMs: 30 })))
+      await until(() => daemon.dials.length >= 7)
+      const gaps = daemon.dials.slice(1).map((t, i) => t - daemon.dials[i]!)
+      expect(gaps[4]!).toBeGreaterThanOrEqual(450)   // the fifth wait: 30 ms doubled four times
+      expect(gaps[5]!).toBeLessThan(900)             // the sixth connection lasted: 30 ms again, not 960
+    } finally { daemon.stop() }
+  })
+
+  // Regression: a refused token or identity must end the worker, not have it dial forever.
+  test.each([WS_CLOSE_CODE.UNAUTHORIZED, WS_CLOSE_CODE.IDENTITY_MISMATCH])('close code %i is final', async code => {
+    const daemon = fakeDaemon(() => ({ code }))
+    try {
+      const fatal = deferred<number>()
+      workers.push(connectHost(opts({ url: daemon.url, ...quick(), initialBackoffMs: 1, onFatal: fatal.resolve })))
+      expect(await fatal.promise).toBe(1)
+      await Bun.sleep(40)
+      expect(daemon.dials).toHaveLength(1)
+    } finally { daemon.stop() }
+  })
+})
+
+describe('LocalBridgeMux listen', () => {
+  const listen = (mux: LocalBridgeMux) => new Promise<'listening' | 'failed'>(resolve =>
+    mux.listen(DAEMON_ID, () => true, () => true, () => resolve('listening'), () => resolve('failed')))
+
+  // Regression: a socket that could not be made private (0700) was announced as ready all the same.
+  test('a socket it cannot check fails the listen', async () => {
+    const dir = tmpDir('ws-mux-')
+    const mux = new LocalBridgeMux(dir, () => {})
+    const outcome = listen(mux)
+    rmSync(join(dir, `bridge-${DAEMON_ID}.sock`))
+    expect(await outcome).toBe('failed')
+    expect(mux.path).toBeUndefined()   // closed by then, not left open until the link's own close
+  })
+
+  // Regression: torn down before it was listening, it left its socket file; and the cleanup must not take a newer listener's.
+  test('a teardown before the listen completes leaves no file, and a relisten keeps its own', async () => {
+    const dir = tmpDir('ws-mux2-')
+    const sock = join(dir, `bridge-${DAEMON_ID}.sock`)
+    const mux = new LocalBridgeMux(dir, () => {})
+    void listen(mux)
+    mux.teardown()
+    await Bun.sleep(10)
+    expect(existsSync(sock)).toBe(false)
+
+    void listen(mux)
+    expect(await listen(mux)).toBe('listening')
+    await Bun.sleep(10)
+    expect(existsSync(sock)).toBe(true)
+    mux.teardown()
+    expect(existsSync(sock)).toBe(false)
   })
 })

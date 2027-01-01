@@ -216,6 +216,8 @@ export type LaunchInput = {
   readonly host: HostName
   readonly cwd: string
   readonly originalCwd: string
+  /** Nobody chose the folder: it is only this daemon's SPAWN_CWD, which means nothing on another machine, so a remote host starts the session in its own. */
+  readonly hostDefaultCwd?: true
   /** Absent: the engine picks its own default (Codex asks its app-server). Claude and omp are always given one. */
   readonly model?: string
   readonly prompt: string
@@ -234,6 +236,8 @@ export type LaunchInput = {
 export type LaunchResult = {
   readonly provider: ProviderId
   readonly model: string
+  /** The folder a remote host started it in, as that host says. */
+  readonly launchCwd?: string
   readonly spawnLogPath?: string
   readonly exitFilePath?: string
   readonly stderrLogPath?: string

@@ -136,7 +136,7 @@ export async function createWorktree(config: WorktreeConfig): Promise<WorktreeRe
     // session works in it (a killed session's worktree is kept then, and its name is free for reuse): step
     // aside to <name>-2, -3, … instead of touching it.
     let wtDir = '', branch = '', free = false, reusedHook: HookDecision | undefined
-    for (let n = 1; n <= 5 && !free; n++) {
+    for (let n = 1; n <= NAME_TRIES && !free; n++) {
       const suffix = n === 1 ? '' : `-${n}`
       wtDir = resolve(repoDir, '..', '.worktrees', dirSuffix + suffix)
       branch = branchName + suffix
@@ -146,7 +146,7 @@ export async function createWorktree(config: WorktreeConfig): Promise<WorktreeRe
       if (risk) process.stderr.write(`daemon: worktree: ${wtDir} (${branch}) kept from an earlier session (${risk}); trying the next name\n`)
       else { free = true; reusedHook = lock?.hook }
     }
-    if (!free) throw new Error(`worktree ${dirSuffix}: it and -2…-5 all hold kept work — remove some`)
+    if (!free) throw new Error(`worktree ${dirSuffix}: it and -2…-${NAME_TRIES} all hold kept work — remove some`)
     // A folder left at this path still holds its repo's resources (and the hook's lock): the hook frees both.
     if (existsSync(wtDir)) await runCleanupHook(repoDir, wtDir, reusedHook)
     try { await execAsync('git', ['-C', repoDir, 'worktree', 'remove', wtDir, ...(reusedHook?.kind === 'run' ? ['--force', '--force'] : ['--force'])], { timeout: 10_000 }) } catch (err) {
@@ -233,10 +233,20 @@ export async function reattachWorktree(repoDir: string, worktreePath: string, br
 // A hook stops and removes a docker database stack, which takes seconds; destroyWorktree holds the
 // repo lock meanwhile, so this bounds how long one kill can stall other spawns on the same repo.
 export const CLEANUP_HOOK_TIMEOUT_MS = 60_000
-/** Far-side wall-clock budgets for worktree RPCs; `WsHost` adds `TRANSPORT_MARGIN_MS` so the owning host times out first. */
-export const DESTROY_WORKTREE_BUDGET_MS = CLEANUP_HOOK_TIMEOUT_MS + 90_000
-export const CREATE_WORKTREE_BUDGET_MS = CLEANUP_HOOK_TIMEOUT_MS + 100_000
-export const REMOVE_ADOPTED_BUDGET_MS = DESTROY_WORKTREE_BUDGET_MS + 55_000
+
+// The longest each operation can take, every git call in it running to its own timeout: `WsHost` waits this long (plus a margin) for a remote
+// host's answer, so a slow host reports its own failure instead of finishing work the daemon has given up on. A new git call in a step below
+// adds its timeout here. Waiting behind another operation on the same repo is not counted.
+const LOCK_AND_HOOK_CHECK_MS = 10_000 + 50_000   // inspectLock's list, and cleanupHookDecision's ten reads (made once: for a locked tree in inspectLock, else in runCleanupHook)
+const WORK_AT_RISK_MS = 30_000 + 10_000          // its three reads, and checkUnpushedCommits' two
+const REMOVE_MS = 40_000                         // worktree remove, the re-read of its lock, rm -rf, prune, branch -D
+const RESOLVE_BASE_MS = 65_000                   // resolveBaseBranch: three fetches and seven reads
+const NAME_TRIES = 5
+export const DESTROY_WORKTREE_BUDGET_MS = WORK_AT_RISK_MS + LOCK_AND_HOOK_CHECK_MS + CLEANUP_HOOK_TIMEOUT_MS + REMOVE_MS
+export const CREATE_WORKTREE_BUDGET_MS = 15_000 + NAME_TRIES * (LOCK_AND_HOOK_CHECK_MS + WORK_AT_RISK_MS) + CLEANUP_HOOK_TIMEOUT_MS + REMOVE_MS + RESOLVE_BASE_MS + 15_000
+export const REATTACH_WORKTREE_BUDGET_MS = 35_000   // two reads, prune, worktree add, two reads
+export const ADOPT_WORKTREE_BUDGET_MS = 30_000      // linkedWorktreeAt's three reads
+/** When `cleanScratchWorktrees` stops starting on another folder; the one under way may still take a destroy's time. */
 export const CLEAN_SCRATCH_BUDGET_MS = 120_000
 /** A repo's own teardown script, run before its worktree is removed. A lock whose reason names it is lifted only when the hook is trusted and executable (`--force --force` runs only when `hook.kind === 'run'`); missing/skipped hooks keep the lock. */
 const CLEANUP_HOOK = 'bin/dev/on-worktree-remove.sh'
@@ -616,6 +626,8 @@ export function claimUsesWorktree(
 /** How long a process still exiting is waited for: `tries` reads of lsof, `delayMs` apart. A plain process dies on SIGHUP; a nohup'd one stays and keeps the folder. */
 export type Wait = { tries: number; delayMs: number }
 export const KILL_WAIT: Wait = Object.freeze({ tries: 3, delayMs: 1000 })
+/** removeAdoptedWorktree's longest: adoptedKeepReason's checks (each lsof read up to 15 s), then the destroy. */
+export const REMOVE_ADOPTED_BUDGET_MS = LOCK_AND_HOOK_CHECK_MS + KILL_WAIT.tries * (15_000 + KILL_WAIT.delayMs) + WORK_AT_RISK_MS + DESTROY_WORKTREE_BUDGET_MS
 
 /** `wait`: retry while the only reason is a process in the folder (kill passes one; a read-only list does not). An unreadable lsof or another session's record is never retried. */
 async function inUseNow(wt: AdoptedWorktree, usedBy: readonly string[], wait: Wait | undefined, cwdsOf: () => Promise<string[] | undefined>): Promise<string | null> {

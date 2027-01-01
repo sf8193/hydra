@@ -1,7 +1,7 @@
 import { gateway } from '../../infra/config.js'
 import { safeSend } from '../../infra/util.js'
 import { registry } from '../../sessions/registry.js'
-import { getRunByThread, cancelRun } from '../protocol-runner.js'
+import { getRunByThread, cancelRun, cancelWaitingRun } from '../protocol-runner.js'
 import { startReview } from '../review-start.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 import type { ProviderId } from '../../engines/engine-adapter.js'
@@ -25,6 +25,7 @@ export async function handleCancelReviewIntercept(msg: InboundMessage): Promise<
   const threadId = registry.resolveThreadId(msg)
   const run = getRunByThread(threadId)
 
+  if (!run && await cancelWaitingRun(threadId, 'review')) return
   if (!run || run.protocol.name !== 'review') {
     await safeSend(msg.channelId, `No review in progress in this thread.`, { replyTo: msg.id })
     return

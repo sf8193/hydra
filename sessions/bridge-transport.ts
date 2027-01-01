@@ -173,6 +173,13 @@ export class BridgeTransport {
     }
     try {
       const flushed = bridge.socket.write(JSON.stringify(msg) + '\n')
+      if (!flushed && bridge.socket.destroyed) {
+        // The write itself found the link gone (a remote host's, multiplexed), so nothing took the message. A false on a live socket is
+        // only backpressure: the message is buffered there, and queueing it as well would deliver it twice.
+        process.stderr.write(`daemon: bridge ${bridge.sessionId} link lost on write, ${queue ? 'queueing' : 'refusing'} type=${msg.type ?? 'unknown'}\n`)
+        if (queue) this.enqueue(bridge.sessionId, msg)
+        return false
+      }
       if (!flushed) {
         // Report the first stall on a connection and then go quiet. A socket that
         // stops draining stops draining for every subsequent write, so logging each

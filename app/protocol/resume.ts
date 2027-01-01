@@ -15,13 +15,14 @@ import { hasUnreadableRunFiles, heldAtBoot, readRunRecords, removeRunRecord, sav
 import type { Protocol } from '../../protocols/dsl.js'
 import reviewProto from '../../protocols/review.js'
 import spikeProto from '../../protocols/spike.js'
-import { clearTimers, formatAdvanceUsagePattern, getRunByThread, privateProtocolChildren, runnerLifecycle, runs, sessionToRun, threadToRun, transitioningRuns, whereRunStood, type ProtocolChildRecord, type ProtocolRun } from './state.js'
+import { clearTimers, formatAdvanceUsagePattern, getRunByThread, privateProtocolChildren, runnerLifecycle, runs, sessionToRun, threadToRun, transitioningRuns, waitingRuns, whereRunStood, type ProtocolChildRecord, type ProtocolRun } from './state.js'
 import { lostRunText, notifyParticipant } from './notify.js'
 import { persistRun } from './persist.js'
 import { cleanupRun, setRunTools } from './tools.js'
 import { armDeferredFallback, canDeferFallback, canFallbackOnDeath } from './fallback-rules.js'
 import { beginRun, cancelRun, capLeftMs, enterFallbackPhase, onRunDisconnect, resetTimeout, resumeParticipant, startHealthMonitor } from './transitions.js'
 import { hosts } from '../../infra/host/pool.js'
+import { hostReadable } from '../../infra/host/session-presence.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
 import type { HostName } from '../../shared/host-protocol.js'
 
@@ -95,14 +96,11 @@ async function endGuestsOfUnreadableRuns(): Promise<void> {
   }
 }
 
-const runsWaitingForHost = new Map<HostName, Map<string, RunRecord>>()
-
 /** Retries protocol runs whose gone remote guests waited for `host` to connect at boot. */
 export async function resumeWaitingRunsForHost(host: HostName): Promise<void> {
-  const waiting = runsWaitingForHost.get(host)
-  if (!waiting || waiting.size === 0) return
-  runsWaitingForHost.delete(host)
-  for (const rec of waiting.values()) {
+  const due = [...waitingRuns.values()].filter(w => w.host === host)
+  for (const { rec } of due) {
+    if (!waitingRuns.delete(rec.id)) continue   // cancelled, or taken up by a later call, while an earlier one resumed
     try { await resumeRun(rec) } catch (err) {
       const half = runs.get(rec.id)
       if (half) { clearTimers(half); cleanupRun(half) }
@@ -112,17 +110,25 @@ export async function resumeWaitingRunsForHost(host: HostName): Promise<void> {
   }
 }
 
+/** Ends the `protocol` run this thread holds for a host that has not answered; false when it holds none. */
+export async function cancelWaitingRun(threadId: string, protocol: string): Promise<boolean> {
+  const rec = waitingRuns.get(threadToRun.get(threadId) ?? '')?.rec
+  if (rec?.protocol !== protocol) return false
+  waitingRuns.delete(rec.id)
+  await endRun(rec, 'it was cancelled while it waited for its machine to answer')
+  return true
+}
+
 async function resumeRun(rec: RunRecord): Promise<void> {
   const plan = planResume(rec)
   if (plan.kind === 'end') return endRun(rec, plan.why)
   const { proto, guests } = plan
-  const waitingGuest = guests.find(g => !g.running && g.host && g.host !== hosts.localName && hosts.of({ host: g.host }).reading() === undefined)
+  const waitingGuest = guests.find(g => !g.running && g.host && g.host !== hosts.localName && !hostReadable(hosts.of({ host: g.host })))
   if (waitingGuest?.host) {
-    // Keep running sibling guests marked claimed so endGuestsOfUnreadableRuns will not reap them while deferred.
-    for (const g of guests) if (g.running) sessionToRun.set(g.sessionId, rec.id)
-    const bucket = runsWaitingForHost.get(waitingGuest.host) ?? new Map<string, RunRecord>()
-    bucket.set(rec.id, rec)
-    runsWaitingForHost.set(waitingGuest.host, bucket)
+    // Its sessions stay the run's while it waits, the gone ones too: nothing reaps, relaunches or disowns them.
+    for (const p of rec.participants) sessionToRun.set(p.sessionId, rec.id)
+    waitingRuns.set(rec.id, { rec, host: waitingGuest.host })
+    threadToRun.set(rec.threadId, rec.id)   // its thread stays taken: a second run started meanwhile would end this one
     process.stderr.write(`daemon: ${proto.name} run ${rec.id}: waiting for host ${waitingGuest.host} to resume ${waitingGuest.role}\n`)
     return
   }
@@ -222,6 +228,7 @@ async function announceResumed(run: ProtocolRun): Promise<void> {
 
 /** A run that cannot go on: its guests are ended with a record, its thread is told what was lost and how to start it again, its file is removed. */
 async function endRun(rec: RunRecord, why: string): Promise<void> {
+  if (threadToRun.get(rec.threadId) === rec.id) threadToRun.delete(rec.threadId)
   for (const p of rec.participants) {
     if (sessionToRun.get(p.sessionId) === rec.id) sessionToRun.delete(p.sessionId)
     if (p.sessionId === rec.ownerSessionId) continue

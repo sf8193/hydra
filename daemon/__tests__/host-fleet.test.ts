@@ -21,7 +21,8 @@ function fakeHost(roots: string[]) {
   const log: string[] = []
   const h = {
     name: MINI, bridgeEndpoint: '/x', up: false, fresh: false, log,
-    view: () => ({ liveness: (t: string): SessionLiveness => { log.push('liveness'); return !h.fresh ? 'unreachable' : roots.includes(t) ? 'alive' : 'dead' } }),
+    view: () => ({ liveness: (t: string): SessionLiveness => { if (t) log.push('liveness'); return !h.fresh ? 'unreachable' : roots.includes(t) ? 'alive' : 'dead' } }),
+    reading: () => (h.fresh ? { freeRamMB: 9000 } : undefined),
     snapshot: async () => {
       log.push('snapshot')
       h.fresh = h.up
@@ -38,7 +39,7 @@ function seed(id: string) {
   return info
 }
 
-beforeEach(() => { ;(gateway as any).send = async () => ({ id: 'm' }); (gateway as any).react = async () => {}; setHostRecoveryHandler(async () => {}) })
+beforeEach(() => { ;(gateway as any).send = async () => ({ id: 'm' }); (gateway as any).react = async () => {}; setHostRecoveryHandler(async () => true) })
 afterEach(() => {
   hosts.configure([]); stopHosts()
   for (const id of ids.splice(0)) { registry.delete(id); transport.bridges.delete(id) }

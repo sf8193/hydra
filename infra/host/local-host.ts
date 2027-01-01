@@ -211,20 +211,26 @@ export class LocalHost implements Host {
     return { liveness: tmuxName => tmuxLiveness(tmuxName) }
   }
 
-  private commitSnapshot(snap: VitalsSnapshot, incoming: VitalsSnapshot['claudeStatus']): VitalsSnapshot {
+  // Reads overlap (an RPC's and the status push's) and may finish out of order: each is numbered when it starts, and only a newer one replaces the cache.
+  private readsStarted = 0
+  private committedRead = 0
+
+  private commitSnapshot(read: number, snap: VitalsSnapshot, incoming: VitalsSnapshot['claudeStatus']): VitalsSnapshot {
     const claudeStatus = mergeClaudeStatus(snap.roots, incoming, this.lastSnapshot?.claudeStatus)
     const full = claudeStatus !== undefined ? { ...snap, claudeStatus } : snap
-    this.lastSnapshot = full
+    if (read > this.committedRead) { this.committedRead = read; this.lastSnapshot = full }
     return full
   }
 
-  /** One async read of this machine's processes, panes and pressure (no `capture-pane`). Returns the same merged snapshot it caches. */
+  /** One async read of this machine's processes, panes and pressure (no `capture-pane`). Returns the merged snapshot, which it caches unless a newer read already has. */
   async snapshot(): Promise<VitalsSnapshot> {
-    return this.commitSnapshot(await vitalsSnapshot(), undefined)
+    const read = ++this.readsStarted
+    return this.commitSnapshot(read, await vitalsSnapshot(), undefined)
   }
 
   /** Full vitals + per-tmux Claude status (for `push_status`). Omits `claudeStatus` when `roots` failed so cached status is preserved. */
   async statusSnapshot(prevActivities?: ReadonlyMap<string, number>): Promise<VitalsSnapshot> {
+    const read = ++this.readsStarted
     const snap = await vitalsSnapshot()
     const collected = await collectClaudeStatus(
       snap.roots,
@@ -233,7 +239,7 @@ export class LocalHost implements Host {
       this.lastSnapshot?.claudeStatus,
       prevActivities,
     )
-    return this.commitSnapshot(snap, collected)
+    return this.commitSnapshot(read, snap, collected)
   }
 
   /**
@@ -301,7 +307,10 @@ export class LocalHost implements Host {
 
   /** Reads files or diagnostics on this disk (PullRequest, PullAnswer). Read-only unless `unlinkDeadBridgeLife: true` is set (`reportBridgeExit`). */
   async pull<R extends PullRequest>(req: R): Promise<PullAnswer[R['kind']]> {
-    return (pullAnswers[req.kind] as unknown as (r: R, stateDir: string, inboxDir: string, bridgeEndpoint: string | undefined, configDir: () => string, ownsTranscript: (id: string) => boolean) => Promise<PullAnswer[R['kind']]>)(req, this.hostStateDir, this.inboxDir, this.bridgeEndpoint, this.configDirSource, id => this.ownsTranscriptId(id))
+    return (pullAnswers[req.kind] as unknown as (r: R, ctx: PullContext) => Promise<PullAnswer[R['kind']]>)(req, {
+      stateDir: this.hostStateDir, inboxDir: this.inboxDir, bridgeEndpoint: this.bridgeEndpoint, writable: this.writable,
+      configDir: this.configDirSource, ownsTranscript: id => this.ownsTranscriptId(id),
+    })
   }
 
   /** Runs a bounded job on this machine (the kinds and their answers: HostTask, HostTaskAnswer). A failure of the job comes back as the answer its kind defines; a throw is a bug. */
@@ -398,26 +407,32 @@ const putAnswers: { [K in PutRequest['kind']]: (req: Extract<PutRequest, { kind:
   },
 }
 
-const pullAnswers: { [K in PullRequest['kind']]: (req: Extract<PullRequest, { kind: K }>, stateDir: string, inboxDir: string, bridgeEndpoint: string | undefined, configDir: () => string, ownsTranscript: (id: string) => boolean) => Promise<PullAnswer[K]> } = {
-  confined: async (req, _stateDir, inboxDir) => {
+/** What a pull reads from the host that answers it. */
+type PullContext = {
+  stateDir: string; inboxDir: string; bridgeEndpoint: string | undefined; writable: boolean
+  configDir: () => string; ownsTranscript: (id: string) => boolean
+}
+
+const pullAnswers: { [K in PullRequest['kind']]: (req: Extract<PullRequest, { kind: K }>, ctx: PullContext) => Promise<PullAnswer[K]> } = {
+  confined: async (req, { inboxDir }) => {
     if (req.files.length > req.maxFiles) return { ok: false, reason: `at most ${req.maxFiles} ${req.maxFiles === 1 ? "file" : "files"} can be attached to one message` }
     const snap = snapshotConfinedFiles(req.policy, req.files, inboxDir)
     if ('refusal' in snap) return { ok: false, reason: snap.refusal }
     try { return { ok: true, files: snap.files.map(path => ({ name: basename(path), data: readFileSync(path) })) } } finally { snap.cleanup() }
   },
-  file: async (req, stateDir) => pullPlainFile(req.path, req.maxBytes, stateDir),
-  cited_resolve: async (req, stateDir) => {
+  file: async (req, { stateDir }) => pullPlainFile(req.path, req.maxBytes, stateDir),
+  cited_resolve: async (req, { stateDir }) => {
     if (req.paths.length > MAX_CITED_RESOLVE_PATHS) return { ok: false, reason: `at most ${MAX_CITED_RESOLVE_PATHS} cited paths per request` }
     const found = await resolveCited(req.paths.map(path => ({ path, span: path })), req.folders, stateDir)
     return { ok: true, resolved: found.map(f => f ?? null) }
   },
-  cited_read: async (req, stateDir) => {
+  cited_read: async (req, { stateDir }) => {
     const [found] = await resolveCited([{ path: req.path, span: req.path }], req.folders, stateDir)
     if (!found) return { ok: false, reason: 'it was not found, more than one file has that name, or hydra does not show it' }
     const got = await readCited(found, [...req.folders.worktrees, ...req.folders.launches], stateDir)
     return 'refused' in got ? { ok: false, reason: got.refused } : { ok: true, name: got.name, text: got.text, path: got.path }
   },
-  transcript: async (req, _stateDir, _inboxDir, _bridgeEndpoint, configDir, ownsTranscript) => {
+  transcript: async (req, { configDir, ownsTranscript }) => {
     if (!isSafeClaudeSessionId(req.claudeSessionId)) return { ok: false, reason: `invalid claudeSessionId "${req.claudeSessionId}"` }
     if (!Number.isSafeInteger(req.offset) || req.offset < 0) return { ok: false, reason: 'offset must be a non-negative integer' }
     if (!ownsTranscript(req.claudeSessionId)) return { ok: false, reason: `conversation ${req.claudeSessionId} does not belong to an active Hydra session on this host` }
@@ -442,7 +457,7 @@ const pullAnswers: { [K in PullRequest['kind']]: (req: Extract<PullRequest, { ki
       eof: readFrom + bytes.length >= st.size,
     }
   },
-  diagnostics: async (req, stateDir, _inboxDir, bridgeEndpoint) => pullDiagnostics(req, stateDir, bridgeEndpoint),
+  diagnostics: async (req, { stateDir, bridgeEndpoint, writable }) => pullDiagnostics(req, stateDir, bridgeEndpoint, writable),
 }
 
 /** One handler per kind, each typed to its `HostTaskAnswer`. */

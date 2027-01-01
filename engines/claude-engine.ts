@@ -428,13 +428,12 @@ export class ClaudeEngine implements EngineAdapter {
         : isResume
           ? { kind: 'resume', resumeClaudeSessionId: resumeId! }
           : { kind: 'fresh', assignedClaudeSessionId, prompt }
-      const spawnCd = resolveForkSpawnCwd(isFork, !!worktreeTarget, spawnCwd, effectiveCwd)
       const fallback = takesFallback(input.policy) ? fallbackToken() : undefined
       const res = await hosts.of(input).launch({
         tmuxName, sessionId, model, platform: PLATFORM, mode,
         ...(input.threadId ? { threadId: input.threadId } : {}),
         ...(input.sessionType ? { sessionType: input.sessionType } : {}),
-        ...(spawnCd ? { cwd: spawnCd } : {}),
+        ...(effectiveCwd && !input.hostDefaultCwd ? { cwd: effectiveCwd } : {}),
         ...(worktreePath ? { worktreePath } : {}),
         ...(input.sessionToken ? { sessionToken: input.sessionToken } : {}),
         ...(fallback ? { fallbackOAuthToken: fallback } : {}),
@@ -449,6 +448,7 @@ export class ClaudeEngine implements EngineAdapter {
         provider: 'claude', model,
         identity: (res.claudeSessionId ?? assignedClaudeSessionId ?? resumeId) ? { claudeSessionId: res.claudeSessionId ?? assignedClaudeSessionId ?? resumeId } : {},
         ...(res.signInVia ? { signInVia: res.signInVia } : {}),
+        launchCwd: res.launchCwd,
         spawnLogPath: res.spawnLogPath,
         exitFilePath: res.exitFilePath,
         stderrLogPath: res.stderrLogPath,

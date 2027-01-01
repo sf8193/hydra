@@ -9,6 +9,8 @@ import { registry } from './registry.js'
 type ProtocolHooks = {
   getByThread: (threadId: string) => boolean
   isParticipant: (sessionId: string) => boolean
+  /** It belongs to a run that waits to go on: no event of it is the run's to handle yet, and it is not to be ended or moved from under the run. */
+  isHeld?: (sessionId: string) => boolean
   onReply: (sessionId: string, text: string, chatId: string, sentIds: string[]) => void | Promise<void>
   onDisconnect: (sessionId: string) => void
   onReconnect: (sessionId: string) => void
@@ -123,8 +125,9 @@ export function registerProtocolChildResult(childSessionId: string, targetSessio
   return false
 }
 
+/** Whether a run has this session, going or waiting. Who handles the session's events is `isParticipant` alone. */
 export function isProtocolParticipant(sessionId: string): boolean {
-  for (const hooks of protocols.values()) if (hooks.isParticipant(sessionId)) return true
+  for (const hooks of protocols.values()) if (hooks.isParticipant(sessionId) || hooks.isHeld?.(sessionId)) return true
   return false
 }
 

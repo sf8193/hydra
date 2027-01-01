@@ -767,7 +767,7 @@ await jobsAttempt(JSON.parse(process.argv[2])); process.exit(0)\n`)
 import { attemptArgv } from ${JSON.stringify(join(repo, 'shared', 'jobs.ts'))}
 const args = [${JSON.stringify(join(repo, 'cli', 'hydra.ts'))}, ...attemptArgv({ platform: 'test', name: 'sweep', dispatch: 1, nonce: 'n', slot: 's', manual: false, stateDir: ${JSON.stringify(dir)} })]
 console.log(String(spawnAttempt(args, JSON.stringify({ name: 'sweep', schedule: '* * * * *', check: 'sleep 1; echo after-daemon-exit; echo more >&2', mode: 'none' }), ${JSON.stringify(join(jobsState, 'sweep.log'))})))\n`)
-    const p = Bun.spawn([process.execPath, daemon], { stdout: 'pipe', stderr: 'pipe' })
+    const p = Bun.spawn([process.execPath, daemon], { stdout: 'pipe', stderr: 'pipe', env: process.env })
     const attemptPid = Number((await new Response(p.stdout).text()).trim())
     expect(await p.exited).toBe(0)                  // the daemon is gone; the attempt runs on
     expect(alive(attemptPid)).toBe(true)
@@ -799,7 +799,7 @@ console.log(String(spawnAttempt(args, JSON.stringify({ name: 'sweep', schedule: 
 
   test('stdin that does not parse: the attempt exits without a result (the daemon records "ended without a result")', async () => {
     const p = Bun.spawn([process.execPath, join(repo, 'cli', 'hydra.ts'), 'jobs', 'attempt', 'test', 'sweep', '--dispatch', '1', '--nonce', 'n', '--slot', 's', '--state-dir', dir],
-      { stdin: new Blob(['not json']), stdout: 'ignore', stderr: 'pipe' })
+      { stdin: new Blob(['not json']), stdout: 'ignore', stderr: 'pipe', env: process.env })
     expect(await p.exited).toBe(1)
     expect(existsSync(resultFile(dir, 'sweep', 1, 'n'))).toBe(false)
   }, 15_000)
@@ -941,7 +941,7 @@ describe('jobs run', () => {
 
   // `schedules` is the name the CLI prints; `jobs` is the same command, kept because installed launchd entries run it.
   test.each(['schedules', 'jobs'])('hydra %s refuses --daemon and points to --state-dir, in the word schedules', async word => {
-    const p = Bun.spawn([process.execPath, join(repo, 'cli', 'hydra.ts'), '--daemon', 'discord', word, 'list', 'discord'], { stdout: 'pipe', stderr: 'pipe' })
+    const p = Bun.spawn([process.execPath, join(repo, 'cli', 'hydra.ts'), '--daemon', 'discord', word, 'list', 'discord'], { stdout: 'pipe', stderr: 'pipe', env: process.env })
     expect(await p.exited).toBe(1)
     expect(await new Response(p.stderr).text()).toContain('schedules commands take --state-dir <dir>, not --daemon')
   }, 15_000)
@@ -1011,17 +1011,17 @@ describe('jobs run', () => {
 
   test('--state-dir is a global address: any daemon command goes to <dir>/daemon.sock, and it excludes --daemon', async () => {
     rmSync(join(dir, 'daemon.sock'))
-    const health = Bun.spawn([process.execPath, join(repo, 'cli', 'hydra.ts'), '--state-dir', dir, 'health'], { stdout: 'pipe', stderr: 'pipe' })
+    const health = Bun.spawn([process.execPath, join(repo, 'cli', 'hydra.ts'), '--state-dir', dir, 'health'], { stdout: 'pipe', stderr: 'pipe', env: process.env })
     await health.exited
     expect(await new Response(health.stderr).text() + await new Response(health.stdout).text()).toContain(join(dir, 'daemon.sock'))
-    const both = Bun.spawn([process.execPath, join(repo, 'cli', 'hydra.ts'), '--state-dir', dir, '--daemon', 'discord', 'health'], { stdout: 'pipe', stderr: 'pipe' })
+    const both = Bun.spawn([process.execPath, join(repo, 'cli', 'hydra.ts'), '--state-dir', dir, '--daemon', 'discord', 'health'], { stdout: 'pipe', stderr: 'pipe', env: process.env })
     expect(await both.exited).toBe(1)
     expect(await new Response(both.stderr).text()).toContain('--daemon and --state-dir both name a daemon')
   }, 15_000)
 
   test('the real CLI entry: hydra jobs run with --state-dir and no daemon exits 1', async () => {
     rmSync(join(dir, 'daemon.sock'))
-    const p = Bun.spawn([process.execPath, join(repo, 'cli', 'hydra.ts'), 'jobs', 'run', 'test', 'sweep', '--state-dir', dir], { stdout: 'pipe', stderr: 'pipe' })
+    const p = Bun.spawn([process.execPath, join(repo, 'cli', 'hydra.ts'), 'jobs', 'run', 'test', 'sweep', '--state-dir', dir], { stdout: 'pipe', stderr: 'pipe', env: process.env })
     expect(await p.exited).toBe(1)
     expect(await new Response(p.stderr).text()).toContain('daemon not running')
   }, 15_000)
@@ -1267,7 +1267,7 @@ describe('jobs sync (CLI)', () => {
   test('the real CLI entry: jobs sync with no daemon exits 0 for a valid file and 1 for an invalid one', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'jobs-sync-real-'))
     const run = async () => {
-      const p = Bun.spawn([process.execPath, join(repo, 'cli', 'hydra.ts'), '--state-dir', dir, 'jobs', 'sync', 'test'], { stdout: 'pipe', stderr: 'pipe' })
+      const p = Bun.spawn([process.execPath, join(repo, 'cli', 'hydra.ts'), '--state-dir', dir, 'jobs', 'sync', 'test'], { stdout: 'pipe', stderr: 'pipe', env: process.env })
       return [await p.exited, await new Response(p.stdout).text() + await new Response(p.stderr).text()] as const
     }
     try {

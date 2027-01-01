@@ -113,7 +113,7 @@ export async function relaunchInThread(p: SessionRef, reason: string, when: Rela
         if (next && ownerHoldsOf(next)?.length) { next.holdsUntold = true; registry.persist() }
       }
       // Silent, nobody would hear of a launch that never connected: for the tools, that is a failure (what was queued waits for it to connect).
-      if (when === 'tools' && out.result.bridgeOrphan) {
+      if (when === 'tools' && out.result.bridge) {
         const waiting = transport.messageQueues.get(out.result.sessionId)?.filter(m => m.type === 'notification').length ?? 0
         return { ok: false, reason: 'its new launch has not connected to hydra', tornDown: true, unconnected: true, ...(waiting && { dropped: waiting }) }
       }

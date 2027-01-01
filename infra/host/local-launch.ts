@@ -2,7 +2,7 @@
 // Must NOT import infra/config.ts so remote `hydra host connect` runs without Discord/Slack tokens.
 
 import { existsSync, mkdirSync } from 'fs'
-import { join } from 'path'
+import { join, resolve } from 'path'
 import { clearNeedsAuthEntry, describeSetAt, NEEDS_AUTH_CLEARED_NOTE } from '../../engines/claude-needs-auth.js'
 import { nowMs } from '../../shared/clock.js'
 import { CLAUDE_OAUTH_TOKEN_VAR, claudeConfigDir } from '../../shared/constants.js'
@@ -58,7 +58,10 @@ export async function launchClaudeOnHost(spec: ClaudeLaunchSpec, ctx: LocalLaunc
   const spawnLogsDir = join(stateDir, 'spawn-logs')
 
   try {
-    const trusted = preApproveClaudeTrust([launchCwd, ...(spec.worktreePath ? [spec.worktreePath] : [])], configDir)
+    // Only a folder the spawn named, and never this host's default spawn dir, which a fork of a session started there does name: it may hold
+    // every project on the host, and trusting it would trust them all.
+    const broad = resolve(ctx.spawnCwd ?? process.cwd())
+    const trusted = preApproveClaudeTrust([spec.cwd, spec.worktreePath].filter((p): p is string => p !== undefined && resolve(p) !== broad), configDir)
     if (trusted.error) process.stderr.write(`host: spawn ${spec.tmuxName}: trust pre-approval skipped (${trusted.error})\n`)
 
     // Bounded wait so a slow npm install cannot push the launch past WsHost's RPC timeout.
