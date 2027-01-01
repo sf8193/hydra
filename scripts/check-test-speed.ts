@@ -28,17 +28,15 @@ export const CI_MAX_SHARD_SEC = 90
 
 /** Existing test/helper files with non-trivial real sleeps (count ceiling). Only shrinks. */
 export const ALLOWED_SLEEPS: Readonly<Record<string, number>> = {
-  'web/__tests__/browser-more.test.ts': 11,
-  'config/__tests__/server-sandbox.test.ts': 10,
-  'web/__tests__/browser-home.test.ts': 10,
-  'web/__tests__/browser-panel.test.ts': 7,
+  'config/__tests__/server-sandbox.test.ts': 5,
+  'web/__tests__/browser-home.test.ts': 4,
+  'web/__tests__/browser-panel.test.ts': 3,
   'daemon/__tests__/end-archive.test.ts': 7,
   'daemon/__tests__/codex-model.test.ts': 6,
   'daemon/__tests__/send-refusal.test.ts': 6,
   'gateways/__tests__/slack-event-dedupe.test.ts': 6,
   'connectors/slack/__tests__/parent-child-bind.test.ts': 5,
   'daemon/__tests__/rolling-notes.test.ts': 5,
-  'web/__tests__/browser-chat.test.ts': 5,
   'web/__tests__/browser-phone.test.ts': 1,
   'web/__tests__/browser-terminal.test.ts': 4,
   'web/__tests__/hydras.test.ts': 2,

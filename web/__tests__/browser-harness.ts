@@ -1,5 +1,5 @@
 // Shared Chrome + fake-server harness for the split web/__tests__/browser-*.test.ts files.
-// Each file calling describeBrowser() spawns its own headless Chrome, profile dir, and fake server on a random port.
+// Each file calling describeBrowser() runs on its own fake server and isolated CDP context (shared Chrome via HYDRA_SHARED_CHROME_WS, or its own Chrome when standalone/unpaced).
 import { afterAll, afterEach, beforeAll, describe, expect } from 'bun:test'
 import { startFake } from '../../scripts/web-fake.js'
 import { findChrome, openBrowserPage } from '../../scripts/web-browser.js'

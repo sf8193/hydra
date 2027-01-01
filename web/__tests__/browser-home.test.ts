@@ -48,9 +48,15 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
     await until(`!!document.querySelector('.qa')`)
     const who = `document.querySelector('.qa .who span:nth-child(2)').textContent`
     const first = await js(who)
-    await make('ask?id=sparrow&text=waiting+longest&since=-5')
-    await make('ask?id=sparrow&text=and+another&since=-4')
-    await Bun.sleep(300)
+    await js(`window.__gotAsks = false; window.__origFetch = window.fetch; window.fetch = async (u, o) => { const r = await window.__origFetch(u, o); if (String(u).endsWith('/api/board') && (await r.clone().text()).includes('and another')) window.__gotAsks = true; return r }`)
+    try {
+      await make('ask?id=sparrow&text=waiting+longest&since=-5')
+      await make('ask?id=sparrow&text=and+another&since=-4')
+      await until(`window.__gotAsks`)
+      await h.frames(2)
+    } finally {
+      await js(`if (window.__origFetch) { window.fetch = window.__origFetch; delete window.__origFetch } delete window.__gotAsks`)
+    }
     expect(await js(who)).toBe(first)
     await click('.rest button', 'Skip for now')
     await until(`${who} === 'sparrow'`)
@@ -81,17 +87,24 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
   test('shows only the current search, its failure, and no verdict before it answers', async () => {
     await fresh('#/home')
     await until(`!!document.querySelector('input.box')`)
-    await type('input.box', 'setup d')
-    await Bun.sleep(400)
-    await type('input.box', 'zzz')
-    await until(`document.querySelector('.home').textContent.includes('No session matches')`)
-    await Bun.sleep(700)
-    expect(await js(`!!document.querySelector('[aria-label="Ended sessions"]')`)).toBe(false)
-    await type('input.box', 'slow')
-    await Bun.sleep(350)
-    expect(await js(`document.querySelector('.home').textContent.includes('No session matches')`)).toBe(false)
-    await type('input.box', 'broken')
-    await until(`document.querySelector('.home [role=alert]')?.textContent.includes('the history could not be read')`)
+    await js(`window.__ended = []; window.__endedDone = []; window.__origFetch = window.fetch; window.fetch = (u, o) => { const s = String(u), p = window.__origFetch(u, o); if (s.includes('/api/ended')) { window.__ended.push(s); p.finally(() => window.__endedDone.push(s)) } return p }`)
+    try {
+      await type('input.box', 'setup d')
+      await until(`window.__ended.some(u => u.includes('setup'))`)
+      await type('input.box', 'zzz')
+      await until(`document.querySelector('.home').textContent.includes('No session matches')`)
+      await until(`window.__endedDone.some(u => u.includes('setup'))`)
+      await h.frames(2)
+      expect(await js(`!!document.querySelector('[aria-label="Ended sessions"]')`)).toBe(false)
+      await type('input.box', 'slow')
+      await until(`window.__ended.some(u => u.includes('slow'))`)
+      await h.frames(2)
+      expect(await js(`document.querySelector('.home').textContent.includes('No session matches')`)).toBe(false)
+      await type('input.box', 'broken')
+      await until(`document.querySelector('.home [role=alert]')?.textContent.includes('the history could not be read')`)
+    } finally {
+      await js(`if (window.__origFetch) { window.fetch = window.__origFetch; delete window.__origFetch } delete window.__ended; delete window.__endedDone`)
+    }
   }, 20_000)
 
   // Guards: a word with no break in it, or a long answer, pushing the question or Skip off a phone.
@@ -159,18 +172,18 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
   // Guards: a closed or hidden page asking for the screen for ever, or asks piling up on a slow host.
   test('asks for the screen only while it is shown, one at a time', async () => {
     await cdp('Page.enable')
-    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = setTimeout; window.setTimeout = (fn, ms, ...a) => real(fn, ms === 1000 ? 150 : ms, ...a) }` })
+    const { identifier } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = setTimeout; window.setTimeout = (fn, ms, ...a) => real(fn, ms === 1000 ? 80 : ms, ...a) }` })
     await cdp('Page.navigate', { url: 'about:blank' })
     await open()
     await click('.ptabs button', 'Terminal')
     await until(`!!${term}`)
-    const quiet = async () => { await Bun.sleep(120); const n = asked('/screen'); await Bun.sleep(450); return asked('/screen') - n }
+    const quiet = async () => { await Bun.sleep(50); const n = asked('/screen'); await Bun.sleep(240); return asked('/screen') - n }
     // Counted in the page: the browser itself holds back a second request for one address.
     await js(`window.asks = 0; const real = window.fetch; window.fetch = (url, init) => { if (String(url).endsWith('/screen')) window.asks++; return real(url, init) }`)
     await make('hold')
-    await Bun.sleep(350)
+    await Bun.sleep(160)
     const held = await js(`window.asks`)
-    await Bun.sleep(450)
+    await Bun.sleep(240)
     expect(await js(`window.asks`)).toBe(held)
     await make('let')
     const n = asked('/screen')
@@ -207,7 +220,7 @@ describeBrowser('the page in a browser: home, turn and screen', (h) => {
     await until(`!!${term}?.textContent`)
     // A reader who scrolled up stays there.
     await js(`${term}.scrollTop = 0`)
-    await Bun.sleep(200)
+    await h.frames(2)
     await make('handoff?thread=web-otter')
     await until(`${term}.textContent === 'a fresh session'`)
     await make('tall')

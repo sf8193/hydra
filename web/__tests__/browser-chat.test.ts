@@ -19,10 +19,11 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
 
   // Guards: a message hydra took showing as not sent, or twice, when only the answer was lost.
   test('a send whose answer is lost is settled by the echo under its key', async () => {
+    await js(`window.__postDone = false; const real = window.fetch; window.fetch = (u, o) => { const p = real(u, o); if (String(u).endsWith('/messages')) p.finally(() => { window.__postDone = true }); return p }`)
     await make('lose')
     await send('answer lost')
-    await until(`${mine('answer lost')} === 1 && !${log}.textContent.includes('Sending…')`)
-    await Bun.sleep(500)
+    await until(`${mine('answer lost')} === 1 && !${log}.textContent.includes('Sending…') && window.__postDone`)
+    await drawn()
     expect(await js(`${log}.textContent.includes('Not sent') || ${log}.textContent.includes("Couldn't confirm")`)).toBe(false)
   }, 20_000)
 
@@ -94,7 +95,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
   // Guards: a new message yanking someone who is reading further up.
   test('does not move a reader who scrolled up, and offers the new messages', async () => {
     await js(`${log}.scrollTop = 0`)
-    await Bun.sleep(100)
+    await drawn()
     await make('reply')
     await until(`!!document.querySelector('.newer')`)
     expect(await js(`${log}.scrollTop`)).toBe(0)
@@ -120,10 +121,10 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
   // Guards: the floating box growing in the frame the reader scrolls up (a step appears, a question arrives), which moves them back to the end.
   test('does not move a reader who scrolls up as the floating box grows', async () => {
     await js(`${log}.scrollTop = ${log}.scrollHeight`)
-    await Bun.sleep(100)
+    await drawn()
     // In a frame callback, so the box's new height is seen before the scroll is told.
     await js(`new Promise(done => requestAnimationFrame(() => { const grown = document.createElement('div'); grown.id = 'grown'; grown.style.height = '60px'; grown.style.flex = 'none'; document.querySelector('.dock').append(grown); ${log}.scrollTop -= 300; done() }))`)
-    await Bun.sleep(100)
+    await drawn()
     const below = await js(`${log}.scrollHeight - ${log}.scrollTop - ${log}.clientHeight`)
     await js(`document.querySelector('#grown').remove(); ${log}.scrollTop = ${log}.scrollHeight`)
     expect(below).toBeGreaterThan(200)
@@ -301,9 +302,15 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
     await click('.peek .btn', 'Restart')
     await until(`document.querySelector('.peek').textContent.includes('Restarting')`)
     // A board read while it starts must not take the word away: the answer does.
-    await make('work?thread=web-otter&running')
-    await fetch(`${h.fake.url}/_fake/board`, { method: 'POST' })
-    await Bun.sleep(150)
+    await js(`window.__boardDone = false; window.__origFetch = window.fetch; window.fetch = (u, o) => { const p = window.__origFetch(u, o); if (String(u).endsWith('/api/board')) p.finally(() => { window.__boardDone = true }); return p }`)
+    try {
+      await make('work?thread=web-otter&running')
+      await fetch(`${h.fake.url}/_fake/board`, { method: 'POST' })
+      await until(`window.__boardDone`)
+      await drawn()
+    } finally {
+      await js(`if (window.__origFetch) { window.fetch = window.__origFetch; delete window.__origFetch } delete window.__boardDone`)
+    }
     expect(await js(`document.querySelector('.peek').textContent.includes('Restarting')`)).toBe(true)
     await until(`!document.querySelector('.peek').textContent.includes('Restarting')`)
     await waitFor(() => h.fake.fixed.length >= 2, 'fold-out restarts')

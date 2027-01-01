@@ -63,8 +63,8 @@ if [ -n "$shard_total" ]; then
     *[!0-9]*|0*) echo "scripts/test.sh: HYDRA_TEST_SHARD_TOTAL must be a positive integer, got '$shard_total'" >&2; exit 1 ;;
   esac
 fi
-# Never inherit a caller's page cache path (e.g. when HYDRA_TEST_STATE_DIR is set).
-unset HYDRA_TEST_PAGE_CACHE
+# Never inherit a caller's page cache or shared Chrome socket (e.g. when HYDRA_TEST_STATE_DIR is set).
+unset HYDRA_TEST_PAGE_CACHE HYDRA_SHARED_CHROME_WS
 run_tmp=""
 if [ -z "${HYDRA_TEST_STATE_DIR:-}" ]; then
   run_tmp=$(mktemp -d /tmp/ht-XXXXXX) || exit 1
@@ -78,7 +78,12 @@ else
   # and use an inherited TMUX_SOCKET to change the user's running server.
   dir=$(mktemp -d "${TMPDIR:-/tmp}/hydra-tmux-XXXXXX") || exit 1
 fi
+chrome_pid=""
 cleanup() {
+  if [ -n "$chrome_pid" ]; then
+    kill "$chrome_pid" 2>/dev/null || true
+    wait "$chrome_pid" 2>/dev/null || true
+  fi
   if [ -n "$run_tmp" ]; then
     kill_run_tmux "$run_tmp"
     rm -rf "$run_tmp"
@@ -90,6 +95,56 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# Start one shared headless Chrome only when running browser tests (full run or args touching browser-/web tests).
+need_chrome=0
+has_targets=0
+for arg in "$@"; do
+  case "$arg" in
+    -*) ;;
+    *browser-*|web|./web|*web/__tests__*) need_chrome=1; has_targets=1 ;;
+    *) has_targets=1 ;;
+  esac
+done
+[ "$has_targets" -eq 0 ] && need_chrome=1
+if [ "$need_chrome" -eq 1 ]; then
+  chrome=""
+  for _c in "${CHROME:-}" "/usr/bin/google-chrome" "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; do
+    [ -n "$_c" ] && [ -x "$_c" ] && { chrome="$_c"; break; }
+  done
+  unset _c
+  if [ -n "$chrome" ]; then
+    chrome_dir="${run_tmp:-$dir}/chrome-profile"
+    chrome_log="${run_tmp:-$dir}/chrome.log"
+    mkdir -p "$chrome_dir" || exit 1
+    chrome_ci=""
+    [ -n "${CI:-}" ] && chrome_ci="--no-sandbox --disable-gpu"
+    # shellcheck disable=SC2086
+    "$chrome" --headless=new \
+      --blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4 \
+      --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows \
+      --remote-debugging-port=0 "--user-data-dir=$chrome_dir" $chrome_ci about:blank \
+      </dev/null >/dev/null 2>"$chrome_log" &
+    chrome_pid=$!
+    ws_url=""
+    _i=0
+    while [ "$_i" -lt 100 ]; do
+      ws_url=$(grep -Eo 'ws://127\.0\.0\.1:[0-9]+/devtools/browser/[^[:space:]]+' "$chrome_log" 2>/dev/null | head -n 1)
+      [ -n "$ws_url" ] && break
+      kill -0 "$chrome_pid" 2>/dev/null || break
+      sleep 0.05
+      _i=$((_i + 1))
+    done
+    unset _i
+    if [ -n "$ws_url" ]; then
+      export HYDRA_SHARED_CHROME_WS="$ws_url"
+    else
+      echo "scripts/test.sh: warning: shared Chrome did not report DevTools URL; falling back to per-file Chrome" >&2
+      kill "$chrome_pid" 2>/dev/null || true
+      wait "$chrome_pid" 2>/dev/null || true
+      chrome_pid=""
+    fi
+  fi
+fi
 unset TMUX TMUX_PANE TMUX_SOCKET TMUX_PROGRAM TMUX_CONF TMUX_CONF_LOCAL TMUX_PLUGIN_MANAGER_PATH
 if tmux_bin=$(command -v tmux); then
   ln -s "$tmux_bin" "$dir/tmux.real" || exit 1
