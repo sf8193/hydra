@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { describeBrowser } from './browser-harness.js'
 
 describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
-  const { say, hide, thrown, cdp, js, until, waitFor, log, click, press, make, open, fresh, panel, chat, size, wide, dragTo, reopen, frames, hurry } = h
+  const { say, hide, thrown, cdp, js, until, waitFor, log, click, press, make, open, fresh, panel, chat, size, wide, dragTo, reopen, frames, hurry, watchFetch } = h
   // Guards: hydra's notices showing their Markdown as written.
   test('draws a notice as Markdown', async () => {
     await open()
@@ -194,14 +194,14 @@ describeBrowser('the page in a browser: panel, menu and split drag', (h) => {
     await say('Second while away')
     await fresh('#/s/web-otter')
     await until(`${after}?.includes('First while away')`)
-    const { identifier: readerHook } = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `window.__readerRead = false; const __rf = window.fetch; window.fetch = async (u, o) => { const m = String(u).endsWith('/api/reader') && (o?.method ?? 'GET').toUpperCase() === 'GET'; try { const r = await __rf(u, o); if (m) await r.clone().text().catch(() => ''); return r } finally { if (m) window.__readerRead = true } }` })
+    const reader = await watchFetch('/api/reader', { method: 'GET', onNewDocument: true })
     try {
       await fresh('#/s/web-otter')
-      await until(`${log}?.getAttribute('aria-busy') === 'false' && window.__readerRead`)
+      await until(`${log}?.getAttribute('aria-busy') === 'false' && ${reader.done()}`)
       await frames(2)
       expect(await js(`!!document.querySelector('.m.new')`)).toBe(false)
     } finally {
-      await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: readerHook })
+      await reader.undo()
     }
     await hide(true)
     await say('While hidden')

@@ -16,6 +16,7 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import { fileURLToPath } from 'url'
 import { stripCommentsAndStrings } from './check-owners.js'
+import { envIsCI } from './web-browser.js'
 
 export const MAX_SLEEP_MS = 50
 export const LOCAL_WARN_TOTAL_SEC = 60
@@ -386,8 +387,6 @@ export function violations(
     ...checkRatchet('spawn', spawns, allowedSpawns, seen, 'ALLOWED_SPAWNS', 'avoid spawning subprocesses in unit tests; test in-process, or if the test really needs to start a program, add or raise its cap in ALLOWED_SPAWNS in scripts/check-test-speed.ts'),
   ]
 }
-
-const envIsCI = () => Boolean(process.env.CI && process.env.CI !== '0' && process.env.CI !== 'false')
 
 /** Total-suite or shard timing guard: warns locally (never fails on host load), warns and hard-fails only in CI. */
 export function timingViolations(

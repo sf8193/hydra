@@ -318,7 +318,10 @@ console.log('own=' + own + ' other=' + other)`
       await waitReady(server)
       server.kill('SIGTERM')
       let stopTimer: ReturnType<typeof setTimeout> | undefined
-      const outcome = await Promise.race([server.exited, new Promise<string>(r => { stopTimer = setTimeout(() => r('still running'), 5000).unref() })]).finally(() => clearTimeout(stopTimer))
+      const timedOut = new Promise<string>(r => {
+        stopTimer = setTimeout(() => r('still running'), 5000).unref()
+      })
+      const outcome = await Promise.race([server.exited, timedOut]).finally(() => clearTimeout(stopTimer))
       expect(outcome).not.toBe('still running')
     })
   })

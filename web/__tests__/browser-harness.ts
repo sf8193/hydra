@@ -43,6 +43,43 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       let undone = false
       return async () => { if (undone) return; undone = true; await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier }) }
     }
+    /** Intercepts `window.fetch` for matching URLs until the returned idempotent undo runs. */
+    const watchFetch = async (match: string, { method, bodyIncludes, onNewDocument = false }: { method?: string; bodyIncludes?: string; onNewDocument?: boolean } = {}) => {
+      const id = `__wf_${Math.random().toString(36).slice(2)}`
+      const wantMethod = method?.toUpperCase() ?? null
+      const source = `(() => {
+        const prev = window.fetch
+        const rec = window[${JSON.stringify(id)}] = { prev, started: [], done: [] }
+        window.fetch = async (u, o) => {
+          const url = String(u)
+          const hit = url.includes(${JSON.stringify(match)}) && (${JSON.stringify(wantMethod)} === null || (o?.method ?? 'GET').toUpperCase() === ${JSON.stringify(wantMethod)})
+          if (hit) rec.started.push(url)
+          let body = ''
+          try {
+            const r = await prev(u, o)
+            if (hit) body = await r.clone().text().catch(() => '')
+            return r
+          } finally {
+            if (hit && (${JSON.stringify(bodyIncludes ?? null)} === null || body.includes(${JSON.stringify(bodyIncludes ?? '')}))) rec.done.push(url)
+          }
+        }
+      })()`
+      const doc = onNewDocument ? await cdp('Page.addScriptToEvaluateOnNewDocument', { source }) : undefined
+      if (!onNewDocument) await js(source)
+      let undone = false
+      const expr = (field: 'started' | 'done', sub = '') =>
+        sub ? `Boolean(window.${id}?.${field}.some(u => u.includes(${JSON.stringify(sub)})))` : `Boolean(window.${id}?.${field}.length)`
+      return {
+        started: (sub = '') => expr('started', sub),
+        done: (sub = '') => expr('done', sub),
+        undo: async () => {
+          if (undone) return
+          undone = true
+          if (doc) await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: doc.identifier })
+          await js(`if (window.${id}) { window.fetch = window.${id}.prev; delete window.${id} }`)
+        },
+      }
+    }
     const log = `document.querySelector('.msgs')`
     const mine = (text: string) => `[...document.querySelectorAll('.m.mine')].filter(e => e.textContent.includes(${JSON.stringify(text)})).length`
     const send = async (text: string) => {
@@ -176,7 +213,7 @@ export function describeBrowser(name: string, register: (h: BrowserHarness) => v
       fake?.stop()
     })
 
-    register({ get fake() { return fake }, thrown, cdp, js, until, waitFor, settledRect, log, mine, send, click, press, say, make, open, show, type, fresh, hide, asked, panel, term, chat, size, wide, dragTo, reopen, hit, clickIn, focused, arrived, waitTyped, terminal, frames, flick, hurry })
+    register({ get fake() { return fake }, thrown, cdp, js, until, waitFor, settledRect, log, mine, send, click, press, say, make, open, show, type, fresh, hide, asked, panel, term, chat, size, wide, dragTo, reopen, hit, clickIn, focused, arrived, waitTyped, terminal, frames, flick, hurry, watchFetch })
   })
 }
 
@@ -217,4 +254,5 @@ export type BrowserHarness = {
   frames: (n?: number) => Promise<any>
   flick: (from: readonly [number, number], to: readonly [number, number]) => Promise<any>
   hurry: (timeouts: Record<number, number>, intervals?: Record<number, number>) => Promise<() => Promise<any>>
+  watchFetch: (match: string, opts?: { method?: string; bodyIncludes?: string; onNewDocument?: boolean }) => Promise<{ started: (sub?: string) => string; done: (sub?: string) => string; undo: () => Promise<void> }>
 }

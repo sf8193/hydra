@@ -79,11 +79,15 @@ else
   dir=$(mktemp -d "${TMPDIR:-/tmp}/hydra-tmux-XXXXXX") || exit 1
 fi
 chrome_pid=""
-cleanup() {
+stop_chrome() {
   if [ -n "$chrome_pid" ]; then
     kill "$chrome_pid" 2>/dev/null || true
     wait "$chrome_pid" 2>/dev/null || true
+    chrome_pid=""
   fi
+}
+cleanup() {
+  stop_chrome
   if [ -n "$run_tmp" ]; then
     kill_run_tmux "$run_tmp"
     rm -rf "$run_tmp"
@@ -95,16 +99,21 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-# Start one shared headless Chrome only when running browser tests (full run or browser/web directory targets).
+# Parse flags once (honoring mandatory-value flags) for both shared-Chrome gating and parallel/timings defaults.
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 t0=$(date +%s)
 need_chrome=0
 has_targets=0
+has_parallel=0
+has_timings=0
 skip_next=0
 for arg in "$@"; do
   if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi
   case "$arg" in
-    -t|--test-name-pattern|--timings|--preload|--timeout|--max-concurrency|--shard|--rerun-each|--seed|--retry|--parallel-delay|--reporter|--reporter-outfile|--coverage-reporter|--coverage-dir|--path-ignore-patterns) skip_next=1 ;;
+    --parallel|--parallel=*) has_parallel=1 ;;
+    --timings=*) has_timings=1 ;;
+    --timings) has_timings=1; skip_next=1 ;;
+    -t|--test-name-pattern|--preload|--timeout|--max-concurrency|--shard|--rerun-each|--seed|--retry|--parallel-delay|--reporter|--reporter-outfile|--coverage-reporter|--coverage-dir|--path-ignore-patterns) skip_next=1 ;;
     -*) ;;
     .|./|*browser-*|web|./web|web/|./web/|web/__tests__|./web/__tests__|web/__tests__/|./web/__tests__/) need_chrome=1; has_targets=1 ;;
     *) has_targets=1 ;;
@@ -118,18 +127,24 @@ launch_shared_chrome() {
   _clog="${run_tmp:-$dir}/chrome.log"
   if ! _argv=$(bun "$root/scripts/web-browser.ts" --print-launch "$_cdir"); then
     echo "scripts/test.sh: warning: web-browser.ts --print-launch failed; falling back to per-file Chrome" >&2
+    unset _argv _cdir _clog
     return 0
   fi
-  [ -n "$_argv" ] || return 0
+  if [ -z "$_argv" ]; then
+    unset _argv _cdir _clog
+    return 0
+  fi
   mkdir -p "$_cdir" || exit 1
   _ifs_set=${IFS+1}
   _old_ifs=${IFS-}
+  _noglob=0
+  case "$-" in *f*) _noglob=1 ;; esac
   IFS='
 '
   set -f
   set -- $_argv
   if [ -n "$_ifs_set" ]; then IFS=$_old_ifs; else unset IFS; fi
-  set +f
+  [ "$_noglob" -eq 0 ] && set +f
   "$@" </dev/null >/dev/null 2>"$_clog" &
   chrome_pid=$!
   ws_url=""
@@ -141,15 +156,13 @@ launch_shared_chrome() {
     sleep 0.05
     _i=$((_i + 1))
   done
-  unset _i _ifs_set _old_ifs _argv _cdir _clog
   if [ -n "$ws_url" ]; then
     export HYDRA_TEST_CHROME_WS="$ws_url"
   else
     echo "scripts/test.sh: warning: shared Chrome did not report DevTools URL; falling back to per-file Chrome" >&2
-    kill "$chrome_pid" 2>/dev/null || true
-    wait "$chrome_pid" 2>/dev/null || true
-    chrome_pid=""
+    stop_chrome
   fi
+  unset _i _ifs_set _old_ifs _noglob _argv _cdir _clog ws_url
 }
 [ "$need_chrome" -eq 1 ] && launch_shared_chrome
 unset TMUX TMUX_PANE TMUX_SOCKET TMUX_PROGRAM TMUX_CONF TMUX_CONF_LOCAL TMUX_PLUGIN_MANAGER_PATH
@@ -164,14 +177,6 @@ fi
 # file's mocks or module state leak into the next). Cap default workers at 6 to avoid macOS exec-scan contention on
 # busy hosts while still running the suite in parallel; override via HYDRA_TEST_WORKERS or explicit --parallel=N.
 # --timings: start the slowest files (e.g. server-sandbox.test.ts) at t=0 so no straggler extends the tail.
-has_parallel=0
-has_timings=0
-for arg in "$@"; do
-  case "$arg" in
-    --parallel|--parallel=*) has_parallel=1 ;;
-    --timings|--timings=*) has_timings=1 ;;
-  esac
-done
 extra=""
 if [ "$has_parallel" -eq 0 ]; then
   workers=${HYDRA_TEST_WORKERS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 4)}
