@@ -38,7 +38,7 @@ const FRESH_MS = 10_000
 /** Calm refresh step while more than a minute remains; final minute ticks live each second. */
 const WAIT_TICK_MS = 15_000, MINUTE_MS = 60_000, SECOND_MS = 1000
 
-/** Milliseconds until the next countdown render: 15s until the 60s handoff, 1s under 60s, undefined once due. */
+/** Milliseconds until the next render: 15s until the 60s mark, whole-second aligned for <= 60s, undefined once due. */
 export const nextWaitDelay = (left: number): number | undefined =>
   left <= 0 ? undefined : left <= MINUTE_MS ? (left % SECOND_MS || SECOND_MS) : Math.min(WAIT_TICK_MS, left - MINUTE_MS)
 
@@ -47,6 +47,7 @@ export function waitCountdown(wait: NonNullable<ChatResponse['wait']>, now = now
   const left = wait.at - now
   const tail = wait.why ? ` — ${wait.why}` : ''
   if (left <= 0) return `Checking…${tail}`
+  // Switch to seconds at 59s so ceil(left/1000) never flashes "60s" after "1m".
   const rem = left <= MINUTE_MS - SECOND_MS ? `${Math.ceil(left / SECOND_MS)}s` : formatDuration(Math.ceil(left / MINUTE_MS) * MINUTE_MS)
   return `Checks again in ${rem} (${waitClock(wait.at, now)})${tail}`
 }
@@ -56,7 +57,7 @@ function WaitNote({ wait, onDue }: { wait: NonNullable<ChatResponse['wait']>; on
   const [tick, setTick] = useState(0)
   const now = nowMs(), due = wait.at <= now
   useEffect(() => {
-    if (due) return onDue(wait.at)
+    if (due) { onDue(wait.at); return }
     const id = setTimeout(() => setTick(n => n + 1), nextWaitDelay(wait.at - nowMs()) ?? 0)
     return () => clearTimeout(id)
   }, [wait.at, due, tick])

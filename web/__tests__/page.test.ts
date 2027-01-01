@@ -513,7 +513,7 @@ test('formats the quiet wait countdown and clears stale waits on delta merge', (
     expect(waitCountdown({ at: at(14 * 86_400_000), why: 'renew cert' }, now)).toBe('Checks again in 14d (Thu Jan 15 12:00 PM) — renew cert')
     expect(waitCountdown({ at: now, why: 'check CI' }, now)).toBe('Checking… — check CI')
     expect(waitCountdown({ at: at(-5_000), why: '' }, now)).toBe('Checking…')
-    expect([nextWaitDelay(0), nextWaitDelay(-5_000), nextWaitDelay(45_230), nextWaitDelay(45_000), nextWaitDelay(59_999), nextWaitDelay(60_000), nextWaitDelay(60_001), nextWaitDelay(68_000), nextWaitDelay(120_000)]).toEqual([undefined, undefined, 230, 1_000, 999, 1_000, 1, 8_000, 15_000])
+    expect([nextWaitDelay(0), nextWaitDelay(-1), nextWaitDelay(1), nextWaitDelay(500), nextWaitDelay(45_230), nextWaitDelay(45_000), nextWaitDelay(59_000), nextWaitDelay(59_999), nextWaitDelay(60_000), nextWaitDelay(60_001), nextWaitDelay(68_000), nextWaitDelay(120_000)]).toEqual([undefined, undefined, 1, 500, 230, 1_000, 1_000, 999, 1_000, 1, 8_000, 15_000])
   } finally {
     process.env.TZ = prev.zone
     if (prev.env === undefined) delete process.env.TZ

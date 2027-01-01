@@ -557,6 +557,7 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
 
       await make('wait?thread=web-maple')
       await until(`!${note}`)
+      expect(await js(`window.__sr === document.querySelector('.doing .vh[role="status"]') && window.__sr.textContent === ''`)).toBe(true)
 
       // Hidden while a session is actively working.
       await make('wait?thread=web-pixel&in=300000&why=should+stay+hidden')
