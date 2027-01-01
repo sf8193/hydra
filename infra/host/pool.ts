@@ -1,4 +1,4 @@
-import { LOCAL_HOST, type ClaudeLaunchAnswer, type Host, type HostName, type HostView, type PaneTarget, type SessionLiveness, type StopOutcome } from '../../shared/host-protocol.js'
+import { LOCAL_HOST, type ClaudeLaunchAnswer, type Host, type HostName, type HostView, type InboxFile, type InboxTarget, type PaneTarget, type SessionLiveness, type StopOutcome } from '../../shared/host-protocol.js'
 import type { VitalsSnapshot } from '../../shared/vitals-types.js'
 import { CLAUDE_CONFIG } from '../config.js'
 import { LocalHost } from './local-host.js'
@@ -62,6 +62,32 @@ export const hosts = {
   configure: (declared: readonly DeclaredHost[]): void => {
     byName = new Map<HostName, PoolHost>([[LOCAL, local], ...declared.map(h => [h.name, h] as const)])
   },
+}
+
+/**
+ * Saves `files` into `target` on `host`. Local and write-confined batches stay atomic in one `inbox_batch` RPC.
+ * Remote `shared` uploads transfer one file per RPC so multi-file batches over 36 MiB never stall or close WSS;
+ * on failure of a later file, earlier files remain in the remote shared inbox and the error reports them.
+ */
+export async function putFilesToHost(host: Host, target: InboxTarget, files: readonly InboxFile[]): Promise<string[]> {
+  if (files.length === 0) return []
+  if (host === hosts.local || target.mode === 'confined') {
+    const saved = await host.put({ kind: 'inbox_batch', target, files })
+    if (!saved.ok) throw new Error(saved.reason)
+    return saved.paths
+  }
+  const paths: string[] = []
+  for (const file of files) {
+    try {
+      const saved = await host.put({ kind: 'inbox_batch', target, files: [file] })
+      if (!saved.ok) throw new Error(saved.reason)
+      paths.push(...saved.paths)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      throw new Error(paths.length ? `${msg} (${paths.length} of ${files.length} already saved: ${paths.join(', ')})` : msg)
+    }
+  }
+  return paths
 }
 
 /** Runs host-owned launch-file cleanup and logs unreachable hosts or failures in one place. */

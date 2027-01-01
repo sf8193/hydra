@@ -205,15 +205,24 @@ export type WorktreeAnswer = {
 /** A refusal of outside input (a full inbox, a link where a folder should be, a file over the limit, a path the session may not send): data, so no host call throws for it (an unexpected bug still throws). `reason` is the text a person is shown. */
 export type Refused = { ok: false; reason: string }
 
+/** A file transferred to or from a host's disk (`put` `inbox_batch`, `pull` `confined` / `file`). */
+export type InboxFile = { name: string; data: Uint8Array }
+
 /** Where an inbox batch lands: the shared inbox of the host's state folder, or a write-confined session's own `<workdir>/.inbox`, with the limits the host enforces on it. */
 export type InboxTarget = { mode: 'shared' } | { mode: 'confined'; workdir: string; limits: InboxLimits }
 
+/** The folders of a chat's sessions on one host: the worktrees they made, and where they were launched. */
+export type CitedFolders = { worktrees: string[]; launches: string[] }
+
+/** Maximum number of paths sent in one `cited_resolve` batch RPC. */
+export const MAX_CITED_RESOLVE_PATHS = 200
+
 /**
  * A write on the host's disk. One kind per thing written; `PutAnswer` types each answer. Bytes are `Uint8Array` here; they cross a wire as base64 (shared/host-wire.ts).
- * `inbox_batch`: a message's files, saved all or none (a refused file leaves no file of the batch behind). `text_file`: a long message saved for the recipient to read; the host owns where.
+ * `inbox_batch`: one RPC's files, saved all or none (a refused file leaves no file of that RPC behind). `putFilesToHost` sends one RPC per file for remote `shared` uploads, so earlier files stay saved if a later RPC fails. `text_file`: a long message saved for the recipient to read; the host owns where.
  */
 export type PutRequest =
-  | { kind: 'inbox_batch'; target: InboxTarget; files: readonly { name: string; data: Uint8Array }[] }
+  | { kind: 'inbox_batch'; target: InboxTarget; files: readonly InboxFile[] }
   | { kind: 'text_file'; text: string; from: string; to: string }
 
 /**
@@ -257,11 +266,17 @@ export type DiagnosticsAnswer =
   | Refused
 export type PullRequest =
   | { kind: 'confined'; policy: NonNullable<LaunchPolicy['canOnlyWriteTo']>; files: readonly RequestedFile[]; maxFiles: number }
+  | { kind: 'file'; path: string; maxBytes: number }
+  | { kind: 'cited_resolve'; folders: CitedFolders; paths: string[] }
+  | { kind: 'cited_read'; folders: CitedFolders; path: string }
   | DiagnosticsRequest
 
 /** `confined`: each file's bytes and the name to send it as, or the refusal's text. Names are unique within one answer: the host owns that (locally, the snapshot's `${i}-` prefix). */
 export type PullAnswer = {
-  confined: { ok: true; files: { name: string; data: Uint8Array }[] } | Refused
+  confined: { ok: true; files: InboxFile[] } | Refused
+  file: { ok: true; file: InboxFile } | Refused
+  cited_resolve: { ok: true; resolved: (string | null)[] } | Refused
+  cited_read: { ok: true; name: string; text: string; path: string } | Refused
   diagnostics: DiagnosticsAnswer
 }
 

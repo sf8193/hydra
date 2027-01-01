@@ -31,10 +31,8 @@ import { reportLinearTicket } from './ticket-report.js'
 import { parsePrUrl } from '../shared/pr-url.js'
 import { resolvePrUrl } from '../connectors/github/detect-pr.js'
 import { adoptWorktree } from './session-worktrees.js'
-import { fileArgTools } from '../engines/write-confinement.js'
 import { attachmentStore } from './attachment-target.js'
-import { stagePulled } from './pulled-files.js'
-import { fileRefusal } from '../config/write-confinement.js'
+import { prepareOutboundFiles } from './outbound-files.js'
 import { bindConversation, unbindConversation, formatConversationsFor, replyInConversation, editInConversation, deleteInConversation, fetchInConversation, ownConversationRefusal, type OwnUse } from '../connectors/slack/runtime.js'
 import { reactOrUnreact } from './react-message.js'
 import { parseArchiveUrl, conversationId, TOP_LEVEL } from '../shared/slack-conversation.js'
@@ -216,19 +214,10 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
       const refusal = ownPlaceRefusal(callerSessionId, name, args, 'a write-confined session')
       if (refusal) throw new Error(refusal)
     }
-    // The bridge posts with the daemon's file access, outside the sandbox that holds a write-confined session's own tools: what it names to attach is
-    // checked here, once, for every tool it holds that takes `files`; the gateway is given daemon-owned copies, never the session's paths. A session
-    // known to be confined only by its bridge's declaration (no record, so no policy) attaches nothing.
-    if (callerSessionId && isWriteConfinedSession(callerSessionId) && fileArgTools().includes(name) && args.files !== undefined) {
-      const record = registry.get(callerSessionId)
-      const w = record?.policy?.canOnlyWriteTo
-      if (!record || !w) throw new Error(`${name}: this session is write-confined but has no record to say which files it may read, so nothing is attached`)
-      if (!Array.isArray(args.files)) throw new Error(`${name}: ${fileRefusal(String(args.files))}`)
-      const pulled = await hosts.of(record).pull({ kind: 'confined', policy: w, files: args.files, maxFiles: gateway.maxAttachments })
-      if (!pulled.ok) throw new Error(`${name}: ${pulled.reason}`)
-      const checked = stagePulled(pulled.files)
-      cleanups.push(checked.cleanup)
-      args = { ...args, files: checked.files }
+    const staged = await prepareOutboundFiles(name, args, callerSessionId)
+    if (staged) {
+      cleanups.push(staged.cleanup)
+      args = { ...args, files: staged.files }
     }
     // A private protocol helper must not bypass send_to_thread's visibility
     // policy through another gateway-mutating tool. Keep this centralized so

@@ -8,7 +8,7 @@ import { join } from 'path'
 import { CLAUDE_CONFIG } from '../../infra/config.js'
 import { claudeTrustKeys, preApproveClaudeTrust } from '../../app/lifecycle/channel.js'
 import { claudeTrusts } from '../../infra/claude-trust.js'
-import { prepareSpawnWorkspace } from '../../app/lifecycle/spawn-stages.js'
+import { prepareSpawnWorkspace } from '../../app/lifecycle/spawn-workspace.js'
 
 process.stderr.write = (() => true) as any
 
