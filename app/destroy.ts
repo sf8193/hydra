@@ -257,21 +257,23 @@ function endSessionOfDeletedThread(threadId: string): void {
  *  edit or post to the deleted thread, and its held notices dropped. A session in it, live or dead (a crashed or idle one keeps its record
  *  mapped to the thread), is then ended by the one kill (its PR watches, worktrees, registry entries and launch files), told the thread is
  *  gone so it posts nothing there; and the thread's own watches and entry go as `destroy` clears them. */
-export function onThreadDeleted(threadId: string, opts?: { speculative?: boolean }): void {
+export function onThreadDeleted(threadId: string): void {
   if (!decisionsEnabled()) return endSessionOfDeletedThread(threadId)
   if (destroyEchoes.delete(threadId)) return // the echo of a delete `destroyThread` made: it cleans up (once) as it goes
+  if (destroying.has(threadId)) return // a delete (outbound call or platform echo) is already cleaning up this thread
   const sessionId = registry.getByThread(threadId)
   const info = sessionId ? registry.get(sessionId) : undefined
   const thread = threadRegistry.get(threadId)
-  if (opts?.speculative && !info && !thread) return
+  if (!info && !thread) return
   const droppedHolds = thread?.holds?.length ? [...thread.holds] : undefined
   const lastSession = info?.tmuxName ?? thread?.sessionHistory.at(-1)?.tmuxName
   // The parent channel is told what was withdrawn: the thread's own record of it, else its session's anchor channel.
   const parentChannelId = thread?.parentChannelId ?? info?.anchorChannelId
+  const finish = () => { threadRegistry.delete(threadId); unwatchThread(threadId); destroying.delete(threadId) }
+  destroying.add(threadId)
   emit('thread:destroyed', { threadId, ...(parentChannelId && { parentChannelId }), ...(droppedHolds ? { droppedHolds } : {}), ...(lastSession ? { lastSession } : {}) })
-  const forgetThread = () => { threadRegistry.delete(threadId); unwatchThread(threadId) }
-  if (!info) return forgetThread()
+  if (!info) return finish()
   process.stderr.write(`daemon: thread ${threadId} deleted, ${occupancy(info) === 'dead' ? 'ending the dead session' : 'killing session'} ${info.tmuxName}\n`)
   void killSession(info, 'thread deleted', { ended: 'killed & destroyed', threadGone: true })
-    .catch(err => process.stderr.write(`daemon: ending ${info.tmuxName} for its deleted thread ${threadId} failed: ${err}\n`)).finally(forgetThread)
+    .catch(err => process.stderr.write(`daemon: ending ${info.tmuxName} for its deleted thread ${threadId} failed: ${err}\n`)).finally(finish)
 }

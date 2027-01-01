@@ -18,14 +18,14 @@ type SlackDeleteEvent = {
 
 /**
  * Consumes a Slack `message_deleted` or tombstoned thread-root `message_changed` event.
- * Replies go to `onDelete`; confirmed roots (`thread_ts === ts`/`deleted_ts`) go to `onThreadDelete`.
- * Top-level deletes without `thread_ts` emit `onThreadDelete` with `{ speculative: true }` because Slack
- * omits thread metadata when no replies exist; bare DM deletes also notify `onDelete` to clear DM marks.
+ * Replies go to `onDelete`; thread roots and top-level deletes (which may anchor a thread with no
+ * replies yet) go to `onThreadDelete`. Bare DM deletes without `thread_ts` also notify `onDelete`
+ * so the DM conversation's latest-reply marks clear.
  */
 export function handleSlackMessageDeleted(
   message: unknown,
   onDelete: ((messageId: string, threadId: string) => void) | null,
-  onThreadDelete: ((threadId: string, opts?: { speculative?: boolean }) => void) | null,
+  onThreadDelete: ((threadId: string) => void) | null,
 ): boolean {
   const ev = message as SlackDeleteEvent
   if (ev.subtype === 'message_changed') {
@@ -42,12 +42,8 @@ export function handleSlackMessageDeleted(
     onDelete?.(deletedTs, `${channel}:${threadTs}`)
     return true
   }
-  if (threadTs) {
-    onThreadDelete?.(`${channel}:${deletedTs}`)
-    return true
-  }
-  onThreadDelete?.(`${channel}:${deletedTs}`, { speculative: true })
-  if (gatewayProfile('slack').isDmId(channel)) onDelete?.(deletedTs, channel)
+  onThreadDelete?.(`${channel}:${deletedTs}`)
+  if (!threadTs && gatewayProfile('slack').isDmId(channel)) onDelete?.(deletedTs, channel)
   return true
 }
 
@@ -57,7 +53,7 @@ export async function deleteSlackMessage(
   parsed: { channel: string; threadTs?: string },
   messageId: string,
   onDelete: ((messageId: string, threadId: string) => void) | null,
-  onThreadDelete: ((threadId: string, opts?: { speculative?: boolean }) => void) | null,
+  onThreadDelete: ((threadId: string) => void) | null,
 ): Promise<void> {
   await app.client.chat.delete({ channel: parsed.channel, ts: messageId })
   if (parsed.threadTs === messageId) {

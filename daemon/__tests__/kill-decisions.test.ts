@@ -583,24 +583,26 @@ test('an echo of a destroy that never arrives is forgotten after an hour', async
     events.length = 0
     onThreadDeleted('th-kb')   // an echo that comes in time is left to the destroy
     expect(events).toEqual([])
+    threadRegistry.threads.set('th-ka', { threadId: 'th-ka', sessionHistory: [] } as any)   // keep a tracked entry so the late echo proves destroyEchoes expired
     onThreadDeleted('th-ka')   // one that comes after the hour is cleaned up as any deleted thread is
     expect(events).toEqual(['th-ka'])
   } finally { off() }
 })
 
-// Guards: speculative Slack top-level deletes emitting thread:destroyed or rewriting threads.json for unknown IDs, or skipping known threads.
-test('speculative onThreadDeleted skips unknown threads with no emit or persist, and still cleans up known threads', async () => {
+// Guards: unknown thread deletes emitting thread:destroyed or rewriting threads.json, or duplicate delete/echo double-emitting while killSession is in flight.
+test('onThreadDeleted ignores unknown threads and deduplicates concurrent echoes for a known thread', async () => {
   const events: string[] = []
   const off = on('thread:destroyed', ({ threadId }) => { events.push(threadId) }, 'test')
   const persist = spyOn(threadRegistry, 'persist')
   try {
-    onThreadDeleted('C0NOPE:999.1', { speculative: true })
+    onThreadDeleted('C0NOPE:999.1')
     expect(events).toEqual([])
     expect(persist).not.toHaveBeenCalled()
     threadRegistry.delete('C0NOPE:999.2')
     expect(persist).not.toHaveBeenCalled()
     seed('spec', 'C0SPEC:1.1', { parentId: undefined })
-    onThreadDeleted('C0SPEC:1.1', { speculative: true })
+    onThreadDeleted('C0SPEC:1.1')
+    onThreadDeleted('C0SPEC:1.1')
     await flush()
     expect(events).toEqual(['C0SPEC:1.1'])
   } finally { off(); persist.mockRestore() }
