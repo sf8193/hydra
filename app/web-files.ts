@@ -12,12 +12,13 @@ export const isFileIds = (v: unknown): v is string[] => Array.isArray(v) && v.le
 /** A page's message, or undefined for anything else: words, files, or both. */
 export async function postRequest(req: Request): Promise<PostRequest & { files: string[] } | undefined> {
   const body = await req.json().catch(() => undefined) as Partial<Record<keyof PostRequest, unknown>> | null | undefined
-  const { key, text, files = [], session, asks, after } = body ?? {}
+  const { key, text, files = [], session, asks, about, after } = body ?? {}
   if (typeof key !== 'string' || !key.trim() || typeof text !== 'string') return undefined
   if (!isFileIds(files)) return undefined
   if (session !== undefined && !isWrittenTo(session) || after !== undefined && typeof after !== 'string') return undefined
+  if (about !== undefined && typeof about !== 'string') return undefined
   if (asks !== undefined && !(Array.isArray(asks) && asks.every(a => typeof a === 'string'))) return undefined
-  return text.trim() || files.length ? { key, text, files, session, asks, after } : undefined
+  return text.trim() || files.length ? { key, text, files, session, asks, about, after } : undefined
 }
 
 /** The chat a file is being sent to; undefined for any other request. */

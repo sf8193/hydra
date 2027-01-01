@@ -54,9 +54,9 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
         if (err instanceof Refused) reread(out.thread)
         return !later
       })
-    const { key, text, session, asks, after } = out
+    const { key, text, session, asks, about, after } = out
     const files = out.files?.map(f => f.id)
-    return call<PostResponse>(chatPath(out.thread, '/messages'), { key, text, files, session, asks, after }, AbortSignal.timeout(SEND_MS)).then(
+    return call<PostResponse>(chatPath(out.thread, '/messages'), { key, text, files, session, asks, about, after }, AbortSignal.timeout(SEND_MS)).then(
       // What waited behind it goes now.
       // One that was not going out as it was written (it waited, or was tried again) may have had no echo, so its chat is read.
       ({ id }) => { set({ state: 'sent', id }); if (out.state !== 'sending') reread(out.thread); setTimeout(pump); return true },
@@ -118,10 +118,10 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
   return {
     all,
     /** Sends a message, behind whatever of its chat has not arrived yet, so they arrive in the order written. */
-    send(thread: string, text: string, { session, asks, command, files }: Pick<Outgoing, 'session' | 'asks' | 'command' | 'files'>) {
+    send(thread: string, text: string, { session, asks, about, card, command, files }: Pick<Outgoing, 'session' | 'asks' | 'about' | 'card' | 'command' | 'files'>) {
       const behind = !command && mustWait(all, thread)
-      const before = asks && all.findLast(o => o.thread === thread && o.state !== 'failed' && sameAsks(o, asks))
-      const out: Outgoing = { key: newKey(), thread, text, state: behind ? 'waiting' : 'sending', asks, command, files, after: before?.key, session }
+      const before = asks?.length ? all.findLast(o => o.thread === thread && o.state !== 'failed' && sameAsks(o, asks)) : undefined
+      const out: Outgoing = { key: newKey(), thread, text, state: behind ? 'waiting' : 'sending', asks, about, card, command, files, after: before?.key, session }
       setAll(all => [...all, out])
       if (!behind) void post(out)
     },
@@ -129,8 +129,8 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
     tap: (thread: string, label: string, act: Act, asks: string[]) => setAll(all => [
       // An earlier row of the same PR would stay saying "not merged" beside what this one does.
       ...all.filter(o => !(act.kind === 'merge' && o.act?.kind === 'merge' && o.act.url === act.url)), { key: newKey(), at: nowMs(), thread, text: label, act, asks, state: 'held', goAt: nowMs() + UNDO_MS }]),
-    /** The newest send under exactly these questions, one that failed too. */
-    lastFor: (thread: string, asks: string[]) => all.findLast(o => o.thread === thread && sameAsks(o, asks)),
+    /** The newest send under exactly these questions and this card, one that failed too. */
+    lastFor: (thread: string, asks: string[], card?: string) => all.findLast(o => o.thread === thread && o.card === card && sameAsks(o, asks)),
     retry: (o: Outgoing) => void post(o),
     /** The sends of a chat marked sent by now: asked as a read of it begins. */
     sentIn: (thread: string) => new Set(now.current.filter(o => o.thread === thread && o.state === 'sent').map(o => o.key)),
@@ -152,7 +152,7 @@ export function useOutbox({ call, key: keyOf }: Hydra, reread: (thread?: string)
       }
       // A sent message whose questions the board no longer lists stops standing for them: the same words asked again are a new question.
       const closed = (o: Outgoing) => o.state === 'sent' && !!o.asks?.length && !what.board.stillOpen(o.thread, o.asks)
-      setAll(all => all.some(closed) ? all.map(o => closed(o) ? { ...o, asks: undefined } : o) : all)
+      setAll(all => all.some(closed) ? all.map(o => closed(o) ? { ...o, asks: undefined, card: undefined } : o) : all)
     },
   }
 }

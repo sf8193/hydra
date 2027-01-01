@@ -21,7 +21,7 @@ import { clock, Muted } from './quiet.js'
 const FOLD = <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
 const GUIDE = { pass: 'g', tee: 'g tee', last: 'g last' }
 
-export function Home({ away, alerts, unsent, rows, every, groups, shut, toggleGroup, rowless, waiting, unread, open, ahead, fold, folded, start, openThread, controls, search, openEnded }: {
+export function Home({ away, alerts, unsent, rows, every, groups, shut, toggleGroup, rowless, waiting, unread, open, ahead, fold, folded, start, openThread, details, search, openEnded }: {
   away: ReturnType<typeof useAway>
   alerts: { line?: ComponentChildren; link?: ComponentChildren }
   unsent: ComponentChildren
@@ -36,8 +36,8 @@ export function Home({ away, alerts, unsent, rows, every, groups, shut, toggleGr
   /** What needs the operator now: not what was put off. */
   waiting: Waiting[]
   openThread: (w: Waiting) => (() => void) | undefined
-  /** The answer box and the restart button of a session. */
-  controls: (w: Waiting) => ComponentChildren
+  /** What waits there and its controls, `links` between them. */
+  details: (w: Waiting, links?: ComponentChildren) => ComponentChildren
   search: (q: string) => Promise<EndedResponse>
   openEnded: (s: Ended) => void
   /** The board's sessions that got no row: idle over a day, and past its limit. */
@@ -98,9 +98,7 @@ export function Home({ away, alerts, unsent, rows, every, groups, shut, toggleGr
         {chevron(s.sessionId, s.name)}
       </div>
       {peek === s.sessionId && <div class="peek"><div class="pk">
-        {r.asks.map(a => <p>{a}</p>)}
-        <dl><PrLinks s={s} /></dl>
-        {controls(waitingOf(r))}
+        {details(waitingOf(r), <dl><PrLinks s={s} /></dl>)}
       </div></div>}
     </div>
   }
@@ -153,7 +151,7 @@ export function Home({ away, alerts, unsent, rows, every, groups, shut, toggleGr
           <span class="job"><span>{w.work}</span></span>
           <span class="need" data-s={w.mark}><i class="dot" data-s={w.mark} /><span><span class="vh">Needs you: </span>{w.asks.join(' · ')}</span></span>
         </Line>{chevron(w.id, w.name)}</div>
-        {peek === w.id && <div class="peek"><div class="pk">{w.asks.map(a => <p>{a}</p>)}{controls(w)}</div></div>}
+        {peek === w.id && <div class="peek"><div class="pk">{details(w)}</div></div>}
       </div>
     })}
     {!listed && unread && !every.length && !rowless.length && !unread.longIdle.length && <p class="mute none">No sessions yet. Type a task above and press Enter to start one.</p>}

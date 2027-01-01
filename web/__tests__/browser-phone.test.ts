@@ -87,7 +87,7 @@ describeBrowser('the page in a browser: phone', (h) => {
     const task = 'Run `hydra --daemon web slack connect` on the box, then paste the token it prints into the thread here'
     try {
       await make('answered?id=pixel')
-      await make(`ask?id=pixel&text=${encodeURIComponent(task)}&card`)
+      await make(`ask?id=pixel&text=${encodeURIComponent(task)}&card&context=${encodeURIComponent('A line of why.\n'.repeat(6))}`)
       await fresh('#/s/web-pixel')
       await until(`!!document.querySelector('.pin.long .unfold')`)
       expect(await js(`[document.querySelector('.pin .eyebrow').textContent, document.querySelector('.pin').textContent.split(${JSON.stringify(task)}).length - 1]`)).toEqual(['Needs your call', 1])
@@ -97,6 +97,175 @@ describeBrowser('the page in a browser: phone', (h) => {
       await make('answered?id=pixel')
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
     }
+  }, 20_000)
+
+  // Guards: every open card stacked over the message box, a question said twice, answers behind an unfold, "pick" broken over two lines, a
+  // double tap answering the next card, a read of the board sending the operator back to the first, and plain asks as headings over a card.
+  test('shows one decision card at a time, and steps through the rest', async () => {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+    const question = (n: number) => `Which of the two should number ${n} use from now on?`
+    const shown = `[[...document.querySelectorAll('.pin h2')].map(h => h.textContent).join('|'), document.querySelector('.pin .cardnav span')?.textContent]`
+    const on = (n: number, at: string) => until(`JSON.stringify(${shown}) === ${JSON.stringify(JSON.stringify([question(n), at]))}`)
+    try {
+      await make('answered?id=pixel')
+      for (let n = 1; n <= 8; n++) await make(`ask?id=pixel&since=${n}&text=${encodeURIComponent(question(n))}&card&context=Why+${n}&label=${encodeURIComponent('Keep the limit as it is today and look at it again once the release is out')}`)
+      await make('ask?id=pixel&since=9&text=Read+the+notes')
+      await make('ask?id=pixel&since=10&text=Check+the+page')
+      await fresh('#/s/web-pixel')
+      await on(1, '1 of 8')
+      expect(await js(`(() => {
+        const pin = document.querySelector('.pin'), box = pin.getBoundingClientRect(), pick = pin.querySelector('.pick')
+        const buttons = [...pin.querySelectorAll('.card .btn')].map(b => b.getBoundingClientRect())
+        return {
+          cards: pin.querySelectorAll('.card').length, said: pin.textContent.split(${JSON.stringify(question(1))}).length - 1, context: pin.querySelector('.context').textContent,
+          inSight: buttons.length === 2 && buttons.every(r => r.height >= 44 && r.top >= box.top && r.bottom <= box.bottom),
+          unfold: pin.querySelector('.unfold').checkVisibility(),
+          pickLines: Math.round(pick.clientHeight / parseFloat(getComputedStyle(pick).lineHeight)), pickCut: pick.scrollWidth > pick.clientWidth,
+          steps: [...pin.querySelectorAll('.cardnav button')].every(b => b.offsetWidth >= 44 && b.offsetHeight >= 44),
+          others: [pin.querySelector('.others').open, pin.querySelector('.others summary').textContent],
+          wide: document.documentElement.scrollWidth > 390 || pin.scrollWidth > pin.clientWidth,
+        }
+      })()`)).toEqual({ cards: 1, said: 1, context: 'Why 1', inSight: true, unfold: false, pickLines: 1, pickCut: false, steps: true, others: [false, '+ 2 other items'], wide: false })
+      await click('[aria-label="Previous decision"]')
+      await on(8, '8 of 8')
+      await click('[aria-label="Next decision"]')
+      await on(1, '1 of 8')
+      await click('[aria-label="Next decision"]')
+      await on(2, '2 of 8')
+      const before = h.fake.acts.length
+      await click('.pin .card .btn', 'Monday')
+      await on(3, '2 of 7')
+      // The second of a double tap.
+      await click('.pin .card .btn', 'Monday')
+      await frames()
+      expect(await js(shown)).toEqual([question(3), '2 of 7'])
+      // Sent, and the board read again without it: still on the third.
+      await waitFor(() => h.fake.acts.length > before, 'the answer arrived')
+      await until(`!document.querySelector('.tapped .unsent')`)
+      await make('ask?id=pixel&since=11&text=One+more')
+      await until(`document.querySelector('.pin .others summary').textContent === '+ 3 other items'`)
+      expect([await js(shown), h.fake.acts.length - before]).toEqual([[question(3), '2 of 7'], 1])
+      // The last answered: its question goes with it, and the rest are reminders at once, not headings, before the board is read again.
+      await make('answered?id=pixel')
+      await make(`ask?id=pixel&since=1&text=${encodeURIComponent(question(1))}&card`)
+      await make('ask?id=pixel&since=9&text=Read+the+notes')
+      await fresh('#/s/web-pixel')
+      await until(`!!document.querySelector('.pin .card')`)
+      await click('.pin .card .btn', 'Monday')
+      await until(`!!document.querySelector('.tapped .unsent')`)
+      expect(await js(`[!!document.querySelector('.pin'), [...document.querySelectorAll('.remind li a, .remind li>span')].map(e => e.textContent)]`)).toEqual([false, ['Read the notes']])
+    } finally {
+      await make('answered?id=pixel')
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false })
+    }
+  }, 20_000)
+
+  const threeCards = async (hash: string) => {
+    await make('answered?id=pixel')
+    for (const [i, q] of ['First?', 'Second?', 'Third?'].entries()) await make(`ask?id=pixel&since=${i - 99}&text=${encodeURIComponent(q)}&card`)
+    await fresh(hash)
+  }
+  const onCard = (box: string, question: string, at: string) => until(`JSON.stringify([document.querySelector('${box} h2')?.textContent, document.querySelector('${box} .cardnav span')?.textContent]) === ${JSON.stringify(JSON.stringify([question, at]))}`)
+
+  // Guards: a card hydra refused the answer to taking the screen back, so that a press meant for the next one answers it again.
+  test('a refused answer\'s card rejoins the count and leaves the one on screen', async () => {
+    try {
+      await threeCards('#/s/web-pixel')
+      await onCard('.pin', 'First?', '1 of 3')
+      await make('fail')
+      const before = h.fake.acts.length
+      await click('.pin .card .btn', 'Today')
+      await onCard('.pin', 'Second?', '1 of 2')
+      await waitFor(() => h.fake.acts.length > before, 'the refused answer')
+      await onCard('.pin', 'Second?', '2 of 3')
+      await click('.pin .card .btn', 'Monday')
+      await onCard('.pin', 'Third?', '2 of 2')
+      // Taken back, its own card comes up, and takes a press at once.
+      await click('.tapped .btn', 'Undo')
+      await onCard('.pin', 'Second?', '2 of 3')
+      await click('.pin .card .btn', 'Monday')
+      await onCard('.pin', 'Third?', '2 of 2')
+    } finally { await make('answered?id=pixel') }
+  }, 20_000)
+
+  // Guards: words typed under one card standing for cards not yet seen, or reaching the session with nothing to say which they answer.
+  test('words typed under a card answer that card alone, by name', async () => {
+    try {
+      for (const [hash, box, input] of [['#/turn', '.qa', '.turn input.reply'], ['#/s/web-pixel', '.pin', '.send textarea']] as const) {
+        await threeCards(hash)
+        await onCard(box, 'First?', '1 of 3')
+        const before = h.fake.posts.length
+        await type(input, 'the blue one')
+        await press('Enter', 13)
+        await waitFor(() => h.fake.posts.length > before, 'the reply')
+        expect([h.fake.posts.at(-1)!.text, h.fake.writtenTo.at(-1)!.asks]).toEqual(['You asked "First?" I say: the blue one', ['First?']])
+        // Words close no card, so the chat still shows it; the question screen goes on.
+        await (hash === '#/turn' ? onCard(box, 'Second?', '1 of 2') : onCard(box, 'First?', '1 of 3'))
+      }
+      await make('answered?id=pixel')
+      await make('ask?id=pixel&since=-99&text=First%3F&card')
+      await make('ask?id=pixel&since=-98&text=Read+it')
+      await fresh('#/turn')
+      await until(`document.querySelector('.qa h2')?.textContent === 'First?'`)
+      const before = h.fake.posts.length
+      await type('.turn input.reply', 'yes')
+      await press('Enter', 13)
+      await waitFor(() => h.fake.posts.length > before, 'the reply beside a reminder')
+      expect(h.fake.posts.at(-1)!.text).toBe('You asked "First?" I say: yes')
+      await until(`document.querySelector('.qa h2')?.textContent === 'Read it'`)
+    } finally { await make('answered?id=pixel') }
+  }, 20_000)
+
+  // Guards: the answer to one card refused because the answer to another, asked on the same line, closed that line first.
+  test('an answer follows the one before it on the same line, whichever card each was under', async () => {
+    try {
+      await make('answered?id=pixel')
+      for (const since of [-99, -98]) await make(`ask?id=pixel&since=${since}&text=Which%3F&card`)
+      await fresh('#/s/web-pixel')
+      await onCard('.pin', 'Which?', '1 of 2')
+      const before = h.fake.keys.length
+      await type('.send textarea', 'red')
+      await press('Enter', 13)
+      await waitFor(() => h.fake.keys.length > before, 'the first answer')
+      await click('[aria-label="Next decision"]')
+      await onCard('.pin', 'Which?', '2 of 2')
+      await type('.send textarea', 'blue')
+      await press('Enter', 13)
+      await waitFor(() => h.fake.keys.length > before + 1, 'the second answer')
+      expect(h.fake.writtenTo.at(-1)!.after).toBe(h.fake.keys[before])
+    } finally { await make('answered?id=pixel') }
+  }, 20_000)
+
+  // Guards: Later under one card putting off cards not yet seen.
+  test('Later under a card puts off that card alone, and the next comes up', async () => {
+    try {
+      for (const [hash, box, later] of [['#/turn', '.qa', '.rest'], ['#/s/web-pixel', '.pin', '.pin']] as const) {
+        await threeCards(hash)
+        await onCard(box, 'First?', '1 of 3')
+        await click(`${later} .btn`, 'Later')
+        await until(`document.querySelector('${later}').textContent.includes('In 2 hours')`)
+        await click(`${later} .btn`, 'In 2 hours')
+        await onCard(box, 'Second?', '1 of 2')
+        const { quiet } = await (await fetch(`${h.fake.url}/api/board`)).json() as { quiet: { later: Record<string, object> } }
+        expect(Object.keys(quiet.later['web-pixel']!)).toEqual(['First?'])
+        await fetch(`${h.fake.url}/api/quiet`, { method: 'POST', body: JSON.stringify({ kind: 'later', thread: 'web-pixel', asks: ['First?'], until: 0 }) })
+      }
+    } finally { await make('answered?id=pixel') }
+  }, 20_000)
+
+  // Guards: an answer by keyboard dropping the focus to the page, or onto an answer the next Enter would give.
+  test('Enter on an answer moves the focus to the next card\'s question', async () => {
+    try {
+      for (const [hash, box] of [['#/turn', '.qa'], ['#/s/web-pixel', '.pin']] as const) {
+        await threeCards(hash)
+        await onCard(box, 'First?', '1 of 3')
+        await until(`!document.querySelector('.picks')?.inert`)
+        await js(`document.querySelector('.card .btn').focus()`)
+        await press('Enter', 13)
+        await onCard(box, 'Second?', '1 of 2')
+        expect(await js(`[document.activeElement.tagName, document.activeElement.textContent]`)).toEqual(['H2', 'Second?'])
+      }
+    } finally { await make('answered?id=pixel') }
   }, 20_000)
 
   // Guards: a phone's header saying "Idle", which says nothing there.

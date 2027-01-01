@@ -11,8 +11,8 @@ import { withTargetLock } from '../sessions/specialists.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
 import { nowDate } from '../shared/clock.js'
 import { CHAT_KEPT_DAYS } from '../shared/constants.js'
-import type { Act, BoardResponse, PostRequest, SentFrom } from '../shared/web-api.js'
-import { hydraAnswers } from './typed-commands.js'
+import { answerTo, type Act, type BoardResponse, type PostRequest, type SentFrom } from '../shared/web-api.js'
+import { hydraAnswers, isTypedCommand } from './typed-commands.js'
 import type { MergeDeps } from './web-merge.js'
 import { boardOf } from '../web/board.js'
 
@@ -110,7 +110,7 @@ export function webSends(page: PageLink, deps: SendDeps) {
   /** One at a time in a chat, so they go in order. Its own lock: the revive takes the thread's. */
   const inOrder = <T>(thread: string, run: () => Promise<T>) => withTargetLock(`web-send ${thread}`, run)
 
-  async function deliver(thread: string, { key, text, files = [], session: to, asks, after }: PostRequest, sentFrom: SentFrom): Promise<Outcome> {
+  async function deliver(thread: string, { key, text: typed, files = [], session: to, asks, about, after }: PostRequest, sentFrom: SentFrom): Promise<Outcome> {
     try {
       const crashed = typeof to === 'object' ? to.crashed : undefined
       const session = crashed === undefined ? to : broughtBack.get(crashed) ?? to
@@ -119,11 +119,12 @@ export function webSends(page: PageLink, deps: SendDeps) {
       if (!areWaiting(files)) return { refused: `a file is no longer here: it was sent already, or attached over ${CHAT_KEPT_DAYS} days ago` }
       // Asked again here and before the post: the gateway may go off while this waits.
       if (!deps.takes(page.operator())) return { refused: UNHEARD }
-      const refused = await deps.revive(thread, page.operator(), text)
+      const refused = await deps.revive(thread, page.operator(), typed)
       if (refused !== undefined) return { refused }
       const revived = registry.getByThread(thread)
       if (crashed !== undefined && revived && revived !== crashed && !broughtBack.has(crashed)) broughtBack.set(crashed, revived)
       if (!deps.takes(page.operator())) return { refused: UNHEARD }
+      const text = about && !isTypedCommand(typed, { liveThread: !!revived }) ? answerTo(about, typed) : typed
       const command = hydraAnswers(text, { liveThread: !!revived }) || undefined
       const id = page.post(thread, text, key, sentFrom, files, command)
       answeredLater(thread)

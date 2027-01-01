@@ -7,7 +7,7 @@ import type { BoardGroup } from '../shared/session-group.js'
 import type { BoardSession, HomeBoard, HomeStatus } from '../shared/home-board.js'
 import type { Act } from '../shared/acts.js'
 import { clearsItem } from '../shared/quiet.js'
-import type { FixRequest, PageEvent, PostRequest, PushRequest, ShownItem, SpawnRequest, KeysRequest, Activity } from '../shared/web-api.js'
+import { answerTo, type FixRequest, type PageEvent, type PostRequest, type PushRequest, type ShownItem, type SpawnRequest, type KeysRequest, type Activity } from '../shared/web-api.js'
 import type { FleetResponse, Turn } from '../shared/web-fleet.js'
 import type { SettingsResponse } from '../shared/web-settings.js'
 import { DEFAULT_ICON, type BuiltInIcon } from '../shared/web-look.js'
@@ -120,7 +120,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   let failNext = false, loseNext = false, tooLong = false, downUntil = 0, boardDelayMs = 0, panelDelayMs = 0
   /** The key of every send that arrived, in order. */
   const keys: string[] = []
-  /** Questions added by hand: POST /_fake/ask?id=&text=&since=. `key`: an overview's item, `builder`: who it names. `said`: what its session says as it asks, with `files`. `card`: with a card to answer it. */
+  /** Questions added by hand: POST /_fake/ask?id=&text=&since=. `key`: an overview's item, `builder`: who it names. `said`: what its session says as it asks, with `files`. `card`: with a card to answer it, and its `context` and first `label`. */
   const asked: { session: { sessionId: string; name: string; url: string }; text: string; since: number; state?: true; key?: string; chip?: { name: string }; decision?: string; act?: Act; moveUrl?: string; direct?: { url: string; label: string } }[] = []
   /** Every screen and summary asked for, by path. */
   const reads: string[] = []
@@ -144,10 +144,10 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
   /** Every restart asked for. */
   const fixed: string[] = []
   /** What each message sent was written to: its session, and the questions over it. */
-  const writtenTo: Pick<PostRequest, 'session' | 'asks'>[] = []
+  const writtenTo: Pick<PostRequest, 'session' | 'asks' | 'about' | 'after'>[] = []
   const html = withHydras(await buildPage(), hydras)
   /** POST /_fake/card?thread= opens a decision card; `acts` is every tap that arrived. */
-  const cards: Record<string, { id: string; question: string; options: { choice: string; label: string; pick?: true }[] }[]> = {}
+  const cards: Record<string, { id: string; question: string; context?: string; options: { choice: string; label: string; pick?: true }[] }[]> = {}
   const acts: string[] = []
   /** What POST /api/quiet put off; mute is not faked. */
   const later: Record<string, Record<string, number>> = {}
@@ -241,7 +241,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         const m = words ? message({ who: 'session' }, words) : undefined
         // `files`: names its message carries, comma between; the request's body is what the ones that are no picture hold.
         if (m) { m.files = url.searchParams.get('files')?.split(',') ?? []; made.set(m.id, await req.text()); say(`web-${id}`, m); (askedIn[id] ??= {})[text.toLowerCase()] = m.id }
-        if (decision) (cards[`web-${id}`] ??= []).push({ id: decision, question: text, options: [{ choice: 'a', label: 'Today', pick: true }, { choice: 'b', label: 'Monday' }] })
+        if (decision) (cards[`web-${id}`] ??= []).push({ id: decision, question: text, context: url.searchParams.get('context') ?? undefined, options: [{ choice: 'a', label: url.searchParams.get('label') ?? 'Today', pick: true }, { choice: 'b', label: 'Monday' }] })
         const [verb, via] = url.searchParams.get('act')?.split('/') ?? [], moveUrl = url.searchParams.get('move'), direct = url.searchParams.get('direct'), page = url.searchParams.get('page'), key = url.searchParams.get('key'), builder = url.searchParams.get('builder')
         asked.push({ session: { sessionId: id, name: id, url: '' }, text, ...(verb && { act: { verb, via } as Act }), ...(moveUrl && { moveUrl }), ...(direct && { direct: { url: direct, label: 'PR' } }), ...(page && { url: page }), ...(key && { key }), ...(builder && { chip: { name: builder } }), since: Number(url.searchParams.get('since') ?? (m ? Date.parse(m.at) : 10)), ...(decision && { decision }) })
         emit({ type: 'board' })
@@ -375,6 +375,7 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
       if (tapped) {
         const { key, act } = await req.json() as { key: string; act: { choice: string; id?: string } }
         acts.push(`${key} ${act.choice}`)
+        if (failNext) { failNext = false; return Response.json({ error: 'the session is still ending' }, { status: 409 }) }
         // Taken, and the answer lost on the way back.
         if (loseNext) { loseNext = false; return new Response('gateway timeout', { status: 504 }) }
         const left = cards[tapped[1]!]?.filter(c => c.id !== act.id)
@@ -549,9 +550,10 @@ export async function startFake(port: number, { hydras = {}, pages = () => [], r
         return out ? Response.json(out) : new Response(null, { status: 304 })
       }
       if (chat) {
-        const { key, text, files = [], session, asks } = await req.json() as PostRequest
-        writtenTo.push({ session, asks })
+        const { key, text: typed, files = [], session, asks, about, after } = await req.json() as PostRequest
+        writtenTo.push({ session, asks, about, ...(after && { after }) })
         keys.push(key)
+        const text = about ? answerTo(about, typed) : typed
         posts.push({ thread: chat[1]!, text })
         await Bun.sleep(300)
         if (tooLong) { tooLong = false; return new Response(null, { status: 413 }) }
