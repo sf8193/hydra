@@ -21,7 +21,8 @@ import { bindDeliveryNotice } from '../../sessions/delivery-notice.js'
 import { OPERATOR_QUOTE_HOWTO } from '../../shared/tool-definitions.js'
 import { readDiscordLink } from '../../gateways/discord-link.js'
 import { readSlackLink } from '../../gateways/slack-link.js'
-import { _setDaemonStartedAtForTesting, paneProbe } from '../../sessions/occupancy.js'
+import { _setDaemonStartedAtForTesting, paneProbe, senderRefusal } from '../../sessions/occupancy.js'
+import type { BlockingKind } from '../../engines/engine-adapter.js'
 
 process.stderr.write = (() => true) as any
 
@@ -485,5 +486,47 @@ describe('a session waiting on a dialog before it connects', () => {
       paneProbe.stuckState = () => null
       expect(textOf(await send(target.tmuxName, sender('held-from2')))).toContain(`${target.tmuxName} is orphaned`)
     } finally { paneProbe.stuckState = was; _setDaemonStartedAtForTesting(undefined) }
+  })
+})
+
+// A connected session held by a dialog (plan approval, login, usage limit, resume prompt, unknown dialog) is refused by
+// send_to_thread with the same `stuck:` text as deliverToSession — nothing posted to the thread, written to the bridge, or queued.
+describe('a connected session held by a dialog', () => {
+  const kinds: BlockingKind[] = ['plan_mode', 'login_required', 'usage_limit', 'resume_prompt', 'unknown_dialog']
+
+  test.each(kinds)('send_to_thread refuses %s with senderRefusal text and posts or sends nothing', async (kind) => {
+    configure(); watch()
+    const target = session(`dlg-${kind}`)
+    const { conn, written } = bridgeConn(target.sessionId)
+    transport.bridges.set(target.sessionId, conn)
+    const was = paneProbe.stuckState
+    try {
+      paneProbe.stuckState = name => name === target.tmuxName ? { kind, planPath: null, loginStage: null, oauthUrl: null } : null
+      const expected = senderRefusal(target, 'connected')
+      expect(expected?.reason).toStartWith(`stuck: ${kind} — `)
+      const r = await send(target.tmuxName, sender(`dlg-from-${kind}`))
+      expect(r.isError).toBe(true)
+      expect(textOf(r)).toBe(`send_to_thread failed: nothing was posted or sent. ${expected!.reason}`)
+      expect(textOf(r)).toContain('do not kill it')
+      expect(textOf(r)).not.toContain('is starting')
+      expect(toThread(target.threadId)).toEqual([])
+      expect(written.filter(m => m.type === 'notification')).toEqual([])
+      expect(transport.messageQueues.get(target.sessionId) ?? []).toHaveLength(0)
+    } finally { paneProbe.stuckState = was }
+  })
+
+  test('control: a connected session with no dialog still receives send_to_thread', async () => {
+    configure(); watch()
+    const target = session('dlg-clear')
+    const { conn, written } = bridgeConn(target.sessionId)
+    transport.bridges.set(target.sessionId, conn)
+    const was = paneProbe.stuckState
+    try {
+      paneProbe.stuckState = () => null
+      const r = await send(target.tmuxName, sender('dlg-clear-from'))
+      expect(r.isError).toBeUndefined()
+      expect(textOf(r)).toMatch(/^(delivered|sent)/)
+      expect(written.filter(m => m.type === 'notification')).toHaveLength(1)
+    } finally { paneProbe.stuckState = was }
   })
 })

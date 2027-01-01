@@ -109,8 +109,8 @@ export const handoffWait = { ms: 500 }
  * delivery-notice.ts. Returns '' when it was accepted in time.
  *
  * This maps the adapter's DeliveryResult to the words an agent reads. targets.ts's `outcomeOf` maps it to a CLI exit code and advice
- * ("transient, retry") for a caller with an idempotency key, and deliverToSession adds occupancy refusals (stuck, gone) a send_to_thread
- * never had; neither fits here, so neither is reused.
+ * ("transient, retry") for a caller with an idempotency key; it does not fit here, so it is not reused. Occupancy and dialog refusals
+ * are shared through `senderRefusal`, which both `send_to_thread` and `deliverToSession` enforce before sending.
  */
 async function landed(target: string, delivery: Promise<DeliveryResult>, shown: 'text' | 'note' | 'nothing', taken: () => void): Promise<string> {
   const pending = Symbol('pending')
@@ -676,7 +676,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         // The delivery gate speaks before anything is posted or recorded: a refused message is neither shown in the thread nor counted as a protocol result.
         const refusal = deliveryRefusal(targetSession)
         if (refusal) throw new Error(`send_to_thread failed: nothing was posted or sent. ${refusal}`)
-        // A session that cannot take a message (orphaned or dead), or that a dialog holds before it connects, is refused here too, before the text lands in its thread.
+        // A session that cannot take a message (orphaned or dead), or that a dialog holds, is refused here too, before the text lands in its thread.
         const refused = senderRefusal(targetSession, occupancy(targetSession))
         if (refused) throw new Error(`send_to_thread failed: nothing was posted or sent. ${refused.reason}`)
         // Private delivery: child → its own parent only, straight to the parent's

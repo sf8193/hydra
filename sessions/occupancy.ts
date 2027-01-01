@@ -67,7 +67,7 @@ export type Occupancy =
   /**
    * Running, not connected since it started, and a dialog or prompt on its screen holds it. Waiting on a person:
    * answered, it connects on its own. Never torn down for being late. (A connected session on a dialog is still
-   * `connected`: its bridge is home, and delivery asks `paneProbe` itself.)
+   * `connected`: its bridge is home, and `senderRefusal` asks `paneProbe` itself.)
    */
   | 'stuck'
   /** Running, no bridge past the grace window (or after it was given up on), and no stuck start. Recoverable only after teardown. */
@@ -180,18 +180,27 @@ export function deliverable(o: Occupancy): Deliverability {
 /**
  * What a sender (`hydra deliver`, `send_to_thread`) is told before anything is sent, or undefined when it may send: a
  * session that cannot take a message (`deliverable`) is exit 3 (gone) or 4 (orphaned). A stuck one could (the queue holds
- * it), but the sender is told it waits on a person, not a timer: exit 5, `stuck:`, and never "kill it".
+ * it), and a connected one held by a dialog could take bytes on its bridge, but the sender is told it waits on a person,
+ * not a timer: exit 5, `stuck:`, and never "kill it".
  */
-export function senderRefusal(info: { tmuxName: string }, o: Occupancy): { exit: 3 | 4 | 5; reason: string } | undefined {
+export function senderRefusal(info: { tmuxName: string }, o: Occupancy): { exit: 3 | 4 | 5; reason: string; cause?: string } | undefined {
   const can = deliverable(o)
   if (!can.ok) return { exit: can.why === 'orphaned' ? 4 : 3, reason: `${info.tmuxName} is ${can.reason}` }
-  if (o !== 'stuck') return undefined
-  const kind = paneProbe.stuckState(info.tmuxName)?.kind ?? 'unknown_dialog'
-  return { exit: 5, reason: `${STUCK_PREFIX} ${kind} — ${info.tmuxName} is starting, but waiting on ${WAITING_ON[kind]}: answer it in its pane or as its thread says; it connects on its own; do not kill it` }
+  if (o !== 'stuck' && o !== 'connected') return undefined
+  const stuck = paneProbe.stuckState(info.tmuxName)
+  if (o === 'connected' && !stuck) return undefined
+  const kind = stuck?.kind ?? 'unknown_dialog'
+  const starting = o === 'stuck'
+  const cause = `it is waiting on ${WAITING_ON[kind]}`
+  return {
+    exit: 5,
+    reason: `${STUCK_PREFIX} ${kind} — ${info.tmuxName} is ${starting ? 'starting, but ' : ''}waiting on ${WAITING_ON[kind]}: answer it in its pane or as its thread says${starting ? '; it connects on its own' : ''}; do not kill it`,
+    cause,
+  }
 }
 
 /** What a stuck session waits on, in words. */
-export const WAITING_ON: Record<BlockingKind, string> = {
+const WAITING_ON: Record<BlockingKind, string> = {
   unknown_dialog: 'a dialog',
   login_required: 'a login screen',
   plan_mode: 'plan approval',
