@@ -25,14 +25,16 @@ export function assignShards(files: readonly string[], timings: Readonly<Record<
   return bins.map(b => b.files)
 }
 
-/** Discover tracked test files matching bunfig.toml's pathIgnorePatterns. */
+const TEST_FILE_RE = /[._](?:test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/
+
+/** Discover tracked test files matching Bun's filename rules and bunfig.toml's pathIgnorePatterns. */
 export function discoverTestFiles(cwd: string): string[] {
   const env = { ...process.env }
   for (const k of Object.keys(env)) if (k.startsWith('GIT_')) delete env[k]
-  const raw = execFileSync('git', ['ls-files', '*.test.ts', '*.test.tsx'], { cwd, env, encoding: 'utf8' })
+  const raw = execFileSync('git', ['ls-files'], { cwd, env, encoding: 'utf8' })
   const cfg = Bun.TOML.parse(readFileSync(join(cwd, 'bunfig.toml'), 'utf8')) as { test?: { pathIgnorePatterns?: string[] } }
   const ignores = (cfg.test?.pathIgnorePatterns ?? []).map(p => new Bun.Glob(p))
-  return raw.split('\n').filter(f => f && !ignores.some(g => g.match(f)))
+  return raw.split('\n').filter(f => f && TEST_FILE_RE.test(f) && !ignores.some(g => g.match(f)))
 }
 
 export function parseArgs(argv: readonly string[]): { shard: number; total: number } | { error: string } {
@@ -48,11 +50,14 @@ export function parseArgs(argv: readonly string[]): { shard: number; total: numb
   return shard > total ? { error: `--shard (${shard}) must be <= --total (${total})` } : { shard, total }
 }
 
+/** Format repo-relative paths with ./ so Bun matches exact files instead of substring filters. */
+export const formatShard = (files: readonly string[]): string => files.map(f => `./${f}`).join('\n')
+
 if (import.meta.main) {
   const parsed = parseArgs(process.argv.slice(2))
   if ('error' in parsed) { console.error(`shard-tests: ${parsed.error}`); process.exit(1) }
   const cwd = fileURLToPath(new URL('../', import.meta.url))
   const timings = (JSON.parse(readFileSync(join(cwd, 'scripts/test-timings.json'), 'utf8')) as { files: Record<string, number> }).files
   const shard = assignShards(discoverTestFiles(cwd), timings, parsed.total)[parsed.shard - 1]!
-  if (shard.length) console.log(shard.join('\n'))
+  if (shard.length) console.log(formatShard(shard))
 }

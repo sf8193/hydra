@@ -199,3 +199,27 @@ plugin({
     build.onLoad({ filter: new RegExp(`^${escapeRe(join(repoRoot, 'gateways', 'slack.ts'))}$`) }, ({ path }) => patchGateway('SlackGateway', path))
   },
 })
+
+// Cache buildPage() once per scripts/test.sh ephemeral run dir without adding a test hook to web/build.ts.
+const BUILD_PAGE_SIG = 'export async function buildPage(): Promise<string> {'
+plugin({
+  name: 'hydra-test-page-cache',
+  setup(build) {
+    build.onLoad({ filter: new RegExp(`^${escapeRe(join(repoRoot, 'web', 'build.ts'))}$`) }, ({ path }) => {
+      const src = readFileSync(path, 'utf8')
+      if (!src.includes(BUILD_PAGE_SIG)) throw new Error('test-setup: buildPage signature changed in web/build.ts')
+      return {
+        contents: src.replace(BUILD_PAGE_SIG, 'async function _buildPageRaw(): Promise<string> {')
+          + `\nimport { readFileSync as _pcRead, renameSync as _pcRename, rmSync as _pcRm, writeFileSync as _pcWrite } from 'fs'\n`
+          + `${BUILD_PAGE_SIG}\n`
+          + `  const p = process.env.HYDRA_TEST_PAGE_CACHE\n`
+          + `  if (p) { try { return _pcRead(p, 'utf8') } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e } }\n`
+          + `  const html = await _buildPageRaw()\n`
+          + `  if (p) { const tmp = \`\${p}.\${process.pid}.\${Math.random().toString(36).slice(2)}.tmp\`; try { _pcWrite(tmp, html); _pcRename(tmp, p) } catch (e) { _pcRm(tmp, { force: true }); throw e } }\n`
+          + `  return html\n`
+          + `}\n`,
+        loader: 'ts' as const,
+      }
+    })
+  },
+})

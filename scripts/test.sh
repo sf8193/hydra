@@ -55,6 +55,8 @@ find /tmp/ -maxdepth 1 -type d -user "$uid" -name 'ht-??????' -mtime +0 2>/dev/n
   kill_run_tmux "$stale"
   rm -rf "$stale"
 done
+# Never inherit a caller's page cache path (e.g. when HYDRA_TEST_STATE_DIR is set).
+unset HYDRA_TEST_PAGE_CACHE
 run_tmp=""
 if [ -z "${HYDRA_TEST_STATE_DIR:-}" ]; then
   run_tmp=$(mktemp -d /tmp/ht-XXXXXX) || exit 1

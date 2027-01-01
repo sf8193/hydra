@@ -307,6 +307,9 @@ describe('page', () => {
       delete process.env.HYDRA_TEST_PAGE_CACHE
       expect(await buildPage()).toBe(built)
       expect(readFileSync(cache, 'utf8')).toBe(sentinel)
+
+      process.env.HYDRA_TEST_PAGE_CACHE = join(dir, 'missing-dir', 'built-page.html')
+      await expect(buildPage()).rejects.toThrow()
     } finally {
       if (prev === undefined) delete process.env.HYDRA_TEST_PAGE_CACHE
       else process.env.HYDRA_TEST_PAGE_CACHE = prev

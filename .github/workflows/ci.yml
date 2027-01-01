@@ -95,4 +95,6 @@ jobs:
           IFS='
           '
           set -f
+          t0=$(date +%s)
           bun run test $files
+          bun scripts/check-test-speed.ts --elapsed-sec "$(( $(date +%s) - t0 ))"

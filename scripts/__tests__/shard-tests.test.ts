@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { assignShards, DEFAULT_WEIGHT_MS, discoverTestFiles, parseArgs } from '../shard-tests.ts'
+import { assignShards, DEFAULT_WEIGHT_MS, discoverTestFiles, formatShard, parseArgs } from '../shard-tests.ts'
 
 describe('scripts/shard-tests.ts', () => {
   // Guards: a test file dropped or run twice across CI shards.
@@ -62,5 +62,11 @@ describe('scripts/shard-tests.ts', () => {
     const files = discoverTestFiles(join(import.meta.dir, '../..'))
     expect(files.length).toBeGreaterThan(500)
     expect(files.some(f => f.startsWith('mod/') || f.startsWith('mods.local/'))).toBe(false)
+  })
+
+  // Guards: bare paths printed to Bun being matched as substrings across shards.
+  test('formatShard emits ./-prefixed paths covering every file once', () => {
+    const out = formatShard(['a/foo.test.ts', 'b/bar-foo.test.ts']).split('\n')
+    expect(out).toEqual(['./a/foo.test.ts', './b/bar-foo.test.ts'])
   })
 })

@@ -1,6 +1,6 @@
 // The page as one HTML file: script, styles and fonts inline, so serving it is one route and it loads nothing from anywhere else.
 
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
+import { readFileSync } from 'fs'
 import { join } from 'path'
 import { DEFAULT_WEB_NAME } from '../shared/constants.js'
 import { BUILT_IN_ICONS, choicePath, DEFAULT_ICON, versioned, type BuiltInIcon } from '../shared/web-look.js'
@@ -89,12 +89,6 @@ export const framePolicy = (own: string, hydras: Readonly<Record<string, string>
   `frame-ancestors 'none'; frame-src ${[own, ...Object.values(hydras)].map(o => o + PREVIEW_PATH).join(' ')}`
 
 export async function buildPage(): Promise<string> {
-  const cachePath = process.env.HYDRA_TEST_PAGE_CACHE
-  if (cachePath) {
-    try { return readFileSync(cachePath, 'utf8') } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
-    }
-  }
   const built = await Bun.build({ entrypoints: [join(import.meta.dir, 'main.tsx')], target: 'browser', minify: true, throw: false })
   if (!built.success) throw new Error(`the page did not build: ${built.logs.join('; ')}`)
   // A literal closing tag inside the script would end it early.
@@ -108,7 +102,7 @@ export async function buildPage(): Promise<string> {
   // The second guard behind markdown.tsx and cited blob SVGs (web/cited.tsx): only these two scripts run, nothing loads from another origin, and same-origin blob: URLs opened top-level inherit this policy.
   const policy = `default-src 'none'; script-src ${hashOf(script)} ${hashOf(LOOK)}; style-src 'unsafe-inline'; font-src data:; img-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'`
   const mark = new Bun.CryptoHasher('sha256').update(LOOK + script + styles.join() + builtInVersion(DEFAULT_ICON)).digest('hex').slice(0, 16)
-  const html = `<!doctype html>
+  return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -130,9 +124,4 @@ export async function buildPage(): Promise<string> {
 </body>
 </html>
 `
-  if (cachePath) {
-    const tmp = `${cachePath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
-    try { writeFileSync(tmp, html); renameSync(tmp, cachePath) } catch { rmSync(tmp, { force: true }) }
-  }
-  return html
 }
