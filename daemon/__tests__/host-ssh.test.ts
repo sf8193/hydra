@@ -282,7 +282,7 @@ describe('timeouts and stderr', () => {
     seen.length = 0
     await host.start({ tmuxName: 's', command: 'x' }).catch(() => {})
     await host.stop('s').catch(() => {})
-    expect(seen.map(([op, ms]) => [op, ms])).toEqual([['start', NEW_SESSION_TIMEOUT_MS + 3 * TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS], ['stop', KILL_TIMEOUT_MS + TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS]])
+    expect(seen.map(([op, ms]) => [op, ms])).toEqual([['start', 2 * NEW_SESSION_TIMEOUT_MS + 2 * TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS], ['stop', KILL_TIMEOUT_MS + TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS]])
   })
 
   // Regression: "exit 1" alone leaves nobody knowing why; the far side's last words go into the reason, behind the host's name.

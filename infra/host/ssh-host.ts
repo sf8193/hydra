@@ -51,7 +51,7 @@ const TIMEOUT_MS: { [K in WireOp]: (args: WireArgs[K]) => number } = {
   snapshot: () => 5_000,
   screen: () => SCREEN_TIMEOUT_MS + TRANSPORT_MARGIN_MS,
   interact: args => interactFarMs(args.action.kind, args.target.exact) + TRANSPORT_MARGIN_MS,
-  start: () => NEW_SESSION_TIMEOUT_MS + 3 * TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS,
+  start: () => 2 * NEW_SESSION_TIMEOUT_MS + 2 * TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS,
   stop: () => KILL_TIMEOUT_MS + TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS,
   worktree: args => (args.kind === 'audit' ? 30_000 : 20_000),
   put: () => 30_000,

@@ -6,10 +6,9 @@ import * as childProcess from 'child_process'
 import { scrubbedSpawnEnv, scrubbedSpawnVars } from '../shared/spawn-env.js'
 import { metered } from '../shared/loop-watch.js'
 
-const SWEEP_TIMEOUT_MS = 500
-
-// new-session is killed at this unless the caller names its own bound: the daemon creates sessions on its one
-// event loop, and a hung tmux server would otherwise hold it for good. Longer than a read: it forks a shell.
+// Both the env sweep and new-session are killed at this unless the caller names its own bound: the daemon creates
+// sessions on its one event loop, and a hung tmux server would otherwise hold it for good. Longer than a read:
+// new-session forks a shell, and a busy restart can queue several sweeps at once.
 export const NEW_SESSION_TIMEOUT_MS = 5_000
 
 // tmux exits 1 for a cold start and for a real error alike; only the text differs.
@@ -33,17 +32,18 @@ export function tmuxNewSession(
     // Metered here, where every new session passes, as tmuxSync meters the daemon's other tmux calls.
     metered('tmux set-environment', () => exec('tmux', sweepArgvFor(scrubbedSpawnVars()), {
       ...run,
-      timeout: run.timeout ? Math.min(run.timeout, SWEEP_TIMEOUT_MS) : SWEEP_TIMEOUT_MS,
+      timeout: run.timeout || NEW_SESSION_TIMEOUT_MS,
     }))
   } catch (err) {
-    const e = err as { stderr?: unknown; message?: string; status?: number; code?: string }
+    const e = err as { stderr?: unknown; message?: string; status?: number | null; code?: string }
     const stderr = String(e.stderr ?? '').trim()
-    if (e.code !== 'ENOENT' && !NO_SERVER.test(stderr)) {
-      const cause = [stderr, e.code, e.status === undefined ? '' : `exit ${e.status}`, e.message]
+    if (!(e.status === 1 && NO_SERVER.test(stderr))) {
+      const cause = [stderr, e.code, e.status == null ? '' : `exit ${e.status}`, e.message]
         .filter(Boolean).join(' ')
-      process.stderr.write(
-        `hydra: tmux env sweep failed (${cause}) — a pane may inherit ${scrubbedSpawnVars().join(', ')}\n`,
-      )
+      const msg = `hydra: tmux env sweep failed (${cause}) — refusing to create session; a pane may inherit ${scrubbedSpawnVars().join(', ')}`
+      process.stderr.write(`${msg}\n`)
+      // Wrap instead of rethrowing raw ETIMEDOUT: new-session never ran, so tmuxCreateSession must not probe or kill.
+      throw new Error(msg, { cause: err })
     }
   }
   // A running server's PATH may predate setup, or resolve bun through a directory-specific shim.
