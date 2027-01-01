@@ -153,7 +153,7 @@ delete process.env.DISCORD_STATE_DIR
 // operator's settings, not the defaults. Tests that need one set it.
 for (const k of Object.keys(process.env)) if (k.startsWith('AUTO_')) delete process.env[k]
 
-// Real processes too: a private tmux server and a throwaway Codex root (codex-process.ts refuses real starts).
+// Real processes too: a private tmux server and a throwaway Codex root (codex-engine-adapter.ts refuses real MCP adds).
 // The tmux server can't be chosen here: bun's child processes inherit the environment bun
 // started with, not edits to process.env, so a TMUX_TMPDIR set in this file reached only the
 // call sites that pass env explicitly. Every other `tmux kill-session -t drift` went to the

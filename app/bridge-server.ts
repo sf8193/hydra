@@ -168,8 +168,8 @@ function answerBridgeMessage(conn: BridgeConn, msg: BridgeToDaemonMessage): void
       const claudeSessionId = msg.claudeSessionId
       const info = registry.get(sessionId)
       // Existing Codex MCP processes may predate the explicit role field. Codex
-      // session traffic uses codexEngine, so daemon-socket registrations for a
-      // Codex record are control-plane connections by definition.
+      // delivers inbound traffic via tmux paste, so daemon-socket registrations
+      // for a Codex record are control-plane connections by definition.
       conn.connectionRole = connectionRoleFor(msg, info)
 
       // Decide flap/hold BEFORE anything below mutates the session (its claudeSessionId, thread history):

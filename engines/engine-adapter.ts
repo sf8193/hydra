@@ -259,8 +259,7 @@ export type LaunchResult = {
 export type RecoverySource = { tmuxName: string; host?: HostName; sessionId?: string; claudeSessionId?: string; codexThreadId?: string; codexHomeName?: string }
 export type RecoveryPlan = {
   // May the neutral recoverOne cascade (manual recover, boot auto-recover) act
-  // on this record? Claude, agy, omp: yes. Codex: no — a Codex record live at boot is
-  // its runtime's to reconnect or end (app/codex-runtime.ts), and a dead one waits for `resume`.
+  // on this record? True for Claude, Codex, agy, and omp.
   generic: boolean
   // Set only when { discover } learned the source's missing native id (and
   // wrote it onto the source); absent otherwise, never undefined.
@@ -297,8 +296,7 @@ export interface EngineAdapter {
   readonly channel: 'bridge' | 'engine'
 
   // Lifecycle
-  // Boot, once, over this provider's persisted records; never rejects. Claude:
-  // nothing to do. Codex: nothing here either; daemon.ts runs its reconnect sweep (app/codex-runtime.ts).
+  // Boot, once, over this provider's persisted records; never rejects.
   start(records: readonly SessionInfo[]): Promise<void>
   launch(input: LaunchInput): Promise<LaunchResult>
   /** A restricted launch's check, from the engine's own record of what it loaded: refuse (with the cause) or pass. Absent: the engine cannot say, so it cannot run a restricted session. */

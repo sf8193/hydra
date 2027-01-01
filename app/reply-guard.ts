@@ -18,9 +18,7 @@
 // restoring the old nudge-cooldown's magnitude so a session mid-tool-call
 // still gets real working time before anything lands in the user's chat.
 // Skipped entirely when the caller already has certainty (turnOutcome's
-// confirmedComplete) — codex-runtime.ts's turnCompleted handler calls handleSilenceEvent
-// directly, and by then there's no ambiguity left to wait out (round-2-of-
-// round-2 review caught this one).
+// confirmedComplete).
 //
 // The daemon polls tmux's window_activity timestamp every 20s to detect
 // idle sessions. No monitor-silence/activity options needed.
@@ -304,13 +302,7 @@ export function handleSilenceEvent(tmuxName: string, now: number = nowMs(), only
     // Grace window: no message sent, just a silent wait before the FIRST
     // escalation — restores the working-time budget the old nudge cooldown
     // happened to provide, without reintroducing the nudge message itself.
-    // Skipped entirely when the caller already has certainty the turn is
-    // over (codex-runtime.ts's turnCompleted handler calls
-    // handleSilenceEvent directly and synchronously — an entry only
-    // survives to see that call if `reply()` was never made during the now-
-    // finished turn, so there's no remaining ambiguity left to wait out;
-    // per round-2-of-round-2 review, waiting anyway just reintroduces the
-    // exact pointless-delay problem the nudge removal was fixing, for the
+    // Skipped entirely when the caller already has certainty the turn is over.
     // one signal that never needed it).
     // 'main' has no record: grace, and no relay (the codex flag is only ever
     // written for registry records).
