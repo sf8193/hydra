@@ -1,7 +1,7 @@
 import { gateway } from '../../infra/config.js'
 import { safeSend } from '../../infra/util.js'
 import { registry } from '../../sessions/registry.js'
-import { startProtocolRun, getRunByThread, cancelRun } from '../protocol-runner.js'
+import { startProtocolRun, getRunByThread, cancelRun, cancelWaitingRun } from '../protocol-runner.js'
 import { isThreadOccupied } from '../../sessions/protocol-registry.js'
 import type { InboundMessage } from '../../gateways/gateway.js'
 import type { ProviderId } from '../../engines/engine-adapter.js'
@@ -44,6 +44,7 @@ export async function handleCancelSpikeIntercept(msg: InboundMessage): Promise<v
   const threadId = registry.resolveThreadId(msg)
   const run = getRunByThread(threadId)
   if (!run) {
+    if (await cancelWaitingRun(threadId, 'spike')) return
     await safeSend(msg.channelId, `No spike in progress in this thread.`, { replyTo: msg.id })
     return
   }

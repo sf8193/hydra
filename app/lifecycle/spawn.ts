@@ -11,6 +11,7 @@ import { isSpecialistName, listSpecialists } from '../../sessions/specialists.js
 import { notifyParentOfEnd } from '../parent-notice.js'
 import type { SessionMetadata, SpawnOpts, SpawnResult } from '../../sessions/registry.js'
 import { clearPendingSessionToken, issueSessionToken, notePendingSessionToken, takeEarlyBridgeRegistered } from '../../sessions/cli-caller.js'
+import { transport } from '../../sessions/bridge-transport.js'
 import { clearPhaseBudget } from '../../sessions/phase-budget.js'
 import { clearIdleLimit } from '../../sessions/idle-limit.js'
 import { resolveSpawnTarget, modelAliasOf } from '../../shared/constants.js'
@@ -23,7 +24,7 @@ import { INBOX_LIMITS } from '../../config/write-confinement.js'
 import type { HostName } from '../../shared/host-protocol.js'
 import { hosts, putFilesToHost } from '../../infra/host/pool.js'
 import { LOCAL_HOST } from '../../shared/host-protocol.js'
-import { hostForSpawn } from '../placement.js'
+import { hostForSpawn, pinnedHost } from '../placement.js'
 import { emojiOf } from '../../sessions/anchor-state.js'
 import { formatThreadName } from '../../gateways/discord-thread-name.js'
 import { hasWaits } from '../../sessions/tool-surface.js'
@@ -61,8 +62,8 @@ export async function doSpawnSession(topic: string, chatId?: string, messageId?:
   // One place decides the engine and the model it runs: a caller's explicit engine, else the one its model alias names (a specialist's
   // `model`, `hydra spawn --model`, a recipe), else claude. Alias or full id: an explicit engine reads the alias in its own table.
   const { engine, model } = resolveSpawnTarget(opts?.model, opts?.engine)
-  // When targeting local or using a local-only engine, fail fast before creating a thread.
-  if (opts?.host === LOCAL_HOST || !engineProfile(engine).runsOnOtherHost) {
+  // When it can only run on local, fail fast before creating a thread.
+  if (pinnedHost(opts) === LOCAL_HOST || !engineProfile(engine).runsOnOtherHost) {
     const err = localSpawnError(engine, opts, false)
     if (err) throw err
   }
@@ -242,10 +243,12 @@ async function spawnOnHost(host: HostName, args: {
     }
   }
   const adapter = resolveEngine(engine)
+  // No folder was named: no launch dir, and no worktree, or one a fork is only told to `cd` to (it starts where its parent did).
+  const hostDefaultCwd = (!launchCwd && (!worktree || (isFork && !!worktreeTarget))) || undefined
   // Its token for the hydra CLI and bridge registration (cli-caller.ts): the session gets the token, its record only the hash.
   const issued = issueSessionToken()
   // Note hash and host before launch so a fast bridge connecting before registry.set() is authenticated without premature tools/flushes.
-  notePendingSessionToken(sessionId, issued.hash, host)
+  notePendingSessionToken(sessionId, issued.hash, host, tmuxName)
   let launched: Awaited<ReturnType<EngineAdapter['launch']>>
   let now: number
   let url: string
@@ -256,6 +259,7 @@ async function spawnOnHost(host: HostName, args: {
         sessionId, tmuxName, host, cwd: effectiveCwd, originalCwd: spawnCwd, model,
         prompt: restrictedPolicy ? `${RESTRICTED_PREAMBLE} ${prompt}` : prompt, sessionToken: issued.token,
         worktreePath: worktree?.path, forkFromOriginalCwd: !!worktreeTarget,
+        ...(hostDefaultCwd && { hostDefaultCwd }),
         tools: opts?.tools, disallowedTools: carry.disallowedTools,
         ...(continuation && { continuation }),
         threadId: thread.threadId, sessionType: spawnType, ...(policy && { policy }),
@@ -270,7 +274,7 @@ async function spawnOnHost(host: HostName, args: {
         role: 'worker' as const,
         tools: spawnToolNames(adapter, restrictedPolicy ? 'restricted' : spawnType),
         model: launched.model,
-        cwd: effectiveCwd,
+        cwd: hostDefaultCwd && !worktree ? launched.launchCwd ?? effectiveCwd : effectiveCwd,
         platform: PLATFORM,
       }
       url = await gateway.getThreadUrl(thread.threadId)
@@ -319,6 +323,8 @@ async function spawnOnHost(host: HostName, args: {
         adapter,
       })
     } finally {
+      // A bridge that registered before a launch that then failed belongs to no session: left connected, it would be taken for a thread owner's.
+      if (!registry.has(sessionId)) transport.disconnect(sessionId)
       clearPendingSessionToken(sessionId)
     }
 

@@ -5,11 +5,11 @@ import { hasSession } from '../../infra/host/session-presence.js'
 import { occupancy } from '../../sessions/session-reachability.js'
 import { markDead, ownerHoldsOf, ownerWaitsOf, registry } from '../../sessions/registry.js'
 import { notifyParentOfEnd } from '../parent-notice.js'
-import type { SessionConversation, SessionWorktree, SpawnOpts, SpawnResult } from '../../sessions/registry.js'
+import type { SessionConversation, SessionInfo, SessionWorktree, SpawnOpts, SpawnResult } from '../../sessions/registry.js'
 import { transport } from '../../sessions/bridge-transport.js'
 import type { SessionLabel } from '../../shared/constants.js'
 import { refreshSessionVisual } from '../../sessions/anchor-state.js'
-import { classifyResumeFailure } from '../../sessions/resume-health.js'
+import { classifyResumeFailure, type ExitMarker } from '../../sessions/resume-health.js'
 import { killSession } from './kill.js'
 import { doSpawnSession } from './spawn.js'
 import { buildResumedNotice, withDoneNotice } from '../../shared/prompts/session.js'
@@ -41,6 +41,24 @@ export function waitForBridge(sessionId: string, timeoutMs: number): Promise<boo
   })
 }
 
+/** Whether the session's spawn wrapper wrote its exit file, asked on the disk it is on. */
+async function exitMarkerOf(info: SessionInfo): Promise<ExitMarker> {
+  if (!info.exitFilePath) return 'unconfigured'
+  const host = hosts.of(info)
+  if (host === hosts.local) return existsSync(info.exitFilePath) ? 'present' : 'absent'
+  const unknown = (why: string): ExitMarker => {
+    process.stderr.write(`daemon: resume ${info.tmuxName}: exit-file check failed (${why})\n`)
+    return 'unknown'
+  }
+  try {
+    const r = await host.pull({ kind: 'diagnostics', sessionId: info.sessionId, exitFilePath: info.exitFilePath })
+    return !r.ok ? unknown(r.reason) : r.exitFileExists ? 'present' : 'absent'
+  } catch (err) { return unknown(err instanceof Error ? err.message : String(err)) }
+}
+
+/** A resume that started. `bridge`: absent when it connected; 'orphan' when it runs unconnected; 'unknown' when its host could not say whether it runs. */
+export type Resumed = SpawnResult & { bridge?: 'orphan' | 'unknown' }
+
 export async function tryResume(dead: {
   reuseName?: string
   /** A specialist's name, claimed rather than picked. */
@@ -67,7 +85,7 @@ export async function tryResume(dead: {
   phaseBudgetMs?: number
   /** A relaunch for the tools: no spawn line or title change, and no restart notice (it is told its new id on its next message). */
   quiet?: boolean
-}): Promise<(SpawnResult & { bridgeOrphan?: boolean }) | null> {
+}): Promise<Resumed | null> {
   if (!dead.claudeSessionId) return null
   try {
     const result = await doSpawnSession(dead.topic, undefined, undefined, {
@@ -106,27 +124,9 @@ export async function tryResume(dead: {
       const info = registry.get(result.sessionId)
       if (!info) return null
 
-      const host = hosts.of(info)
-      const hasExitMarker = info.exitFilePath
-        ? (host === hosts.local
-          ? existsSync(info.exitFilePath)
-          : await host.pull({ kind: 'diagnostics', sessionId: info.sessionId, exitFilePath: info.exitFilePath })
-            .then(
-              r => {
-                if (r.ok) return r.exitFileExists === true
-                process.stderr.write(`daemon: resume ${info.tmuxName}: exit-file check refused (${r.reason})\n`)
-                return false
-              },
-              err => {
-                process.stderr.write(`daemon: resume ${info.tmuxName}: exit-file check failed (${err instanceof Error ? err.message : String(err)})\n`)
-                return false
-              },
-            ))
-        : false
       const verdict = classifyResumeFailure({
+        exitMarker: await exitMarkerOf(info),
         tmuxAlive: hasSession(info),
-        hasExitMarker,
-        hasExitFilePath: !!info.exitFilePath,
       })
 
       if (verdict === 'kill') {
@@ -136,6 +136,13 @@ export async function tryResume(dead: {
         // explicitly, since this kill deletes the record).
         await killSession(info, 'resume health check failed', { ended: 'died from crash', skipWorktreeDestroy: true, keepWatches: true, ...(dead.quiet && { silent: true }) }).catch(() => {})
         return null
+      }
+
+      // Its host stopped answering: whether it runs is not known. It is left as it is (a kill could end a live session, and null would have the
+      // next tier start a second one); when the host answers again, its death check decides (app/host-fleet.ts reconcileReturned).
+      if (verdict === 'unknown') {
+        process.stderr.write(`daemon: resume ${info.tmuxName}: bridge timeout and host ${hosts.nameOf(info)} cannot say whether it exited — left as is until the host answers\n`)
+        return { ...result, bridge: 'unknown' }
       }
 
       // Orphan: Claude is running with restored context but the bridge hasn't
@@ -159,7 +166,7 @@ export async function tryResume(dead: {
         }
       }, 30_000)
 
-      return { ...result, bridgeOrphan: true }
+      return { ...result, bridge: 'orphan' }
     }
     return result
   } catch (err) {

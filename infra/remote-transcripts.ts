@@ -93,7 +93,7 @@ export function remoteTranscriptCursorsFor(
 /**
  * Applies a transcript byte chunk idempotently to the daemon's mirror file:
  * - Refuses symlink targets and chunks exceeding `MAX_TRANSCRIPT_CHUNK_BYTES`.
- * - Refuses non-reset chunks from a mismatched file generation (triggers catch-up instead of splicing).
+ * - Refuses non-reset chunks from a mismatched file generation, or onto held bytes of an unknown one (triggers catch-up instead of splicing).
  * - `reset: true` overwrites from offset 0 (refused when `offset !== 0`) and updates the `.gen` sidecar.
  * - Exact offset appends; overlapping offset (`< cur`) of the same generation skips held bytes and appends only any suffix.
  * - Gap (`> cur`) returns `{ ok: false, expectedOffset: cur, needCatchup: true }` without corrupting the file.
@@ -134,14 +134,14 @@ export function applyTranscriptChunk(
     return { ok: true, nextOffset: chunk.bytes.length }
   }
 
-  if (chunk.gen !== undefined && curGen !== undefined && chunk.gen !== curGen) {
+  if (chunk.gen !== undefined && cur > 0 && chunk.gen !== curGen) {
     return { ok: false, expectedOffset: 0, needCatchup: true }
   }
   if (chunk.offset > cur) return { ok: false, expectedOffset: cur, needCatchup: true }
   // Idempotent append: exact offset writes all bytes; overlap skips already-mirrored bytes and appends only any new suffix.
   const suffix = chunk.offset === cur ? chunk.bytes : chunk.bytes.subarray(cur - chunk.offset)
   if (suffix.length > 0) appendFileSync(path, suffix, { mode: 0o600 })
-  if (chunk.gen !== undefined && curGen === undefined && (cur > 0 || suffix.length > 0)) writeGenSidecar(path, chunk.gen)
+  if (chunk.gen !== undefined && cur === 0 && suffix.length > 0) writeGenSidecar(path, chunk.gen)
   return { ok: true, nextOffset: cur + suffix.length }
 }
 
@@ -182,6 +182,9 @@ export function createTranscriptCatchup(opts: {
       if (!isCurrent(hostName, epoch)) return
       rerun.delete(key)
       let cursor = remoteTranscriptState(hostName, claudeSessionId, stateDir)
+      // Held bytes of an unknown file generation cannot be added to: read it again from the start, over them.
+      let restart = cursor.offset > 0 && cursor.gen === undefined
+      if (restart) cursor = { offset: 0 }
       let finishedOk = false
       for (let i = 0; i < MAX_CATCHUP_CHUNKS; i++) {
         const startReset = resetSeq.get(key) ?? 0
@@ -205,9 +208,10 @@ export function createTranscriptCatchup(opts: {
         }
         const applied = applyTranscriptChunk(
           hostName,
-          { claudeSessionId, offset: res.offset, bytes: res.bytes, ...(res.gen !== undefined && { gen: res.gen }), ...(res.reset && { reset: true }) },
+          { claudeSessionId, offset: res.offset, bytes: res.bytes, ...(res.gen !== undefined && { gen: res.gen }), ...((res.reset || restart) && { reset: true }) },
           { stateDir, writable },
         )
+        restart = false
         if (!applied.ok) {
           log(`daemon: host ${hostName}: transcript catch-up apply failed for ${claudeSessionId} (expected ${applied.expectedOffset})\n`)
           return
@@ -222,11 +226,11 @@ export function createTranscriptCatchup(opts: {
     }
   }
 
-  const run = (hostName: HostName, host: Host, claudeSessionId: string): Promise<void> => {
+  const run = (hostName: HostName, host: Host, claudeSessionId: string, tmuxName?: string): Promise<void> => {
     if (stopped || !isSafeClaudeSessionId(claudeSessionId) || !HOST_NAME_RE.test(hostName) || hostName === LOCAL_HOST) {
       return Promise.resolve()
     }
-    if (isAllowed && !isAllowed(hostName, claudeSessionId)) return Promise.resolve()
+    if (isAllowed && !isAllowed(hostName, claudeSessionId, tmuxName)) return Promise.resolve()
     const key = `${hostName}:${claudeSessionId}`
     const existing = inFlight.get(key)
     if (existing) {
@@ -271,7 +275,6 @@ export function createTranscriptCatchup(opts: {
       return
     }
     const bytes = decodeBytes(frame.bytesB64)
-    if (frame.tmuxName) onAttributed?.(hostName, frame.tmuxName, frame.claudeSessionId)
     let res: ApplyTranscriptResult
     try {
       res = applyTranscriptChunk(
@@ -287,7 +290,8 @@ export function createTranscriptCatchup(opts: {
       const key = `${hostName}:${frame.claudeSessionId}`
       resetSeq.set(key, (resetSeq.get(key) ?? 0) + 1)
     }
-    if (!res.ok && res.needCatchup) void run(hostName, host, frame.claudeSessionId)
+    if (frame.tmuxName && writable && (res.ok || res.needCatchup)) onAttributed?.(hostName, frame.tmuxName, frame.claudeSessionId)
+    if (!res.ok && res.needCatchup) void run(hostName, host, frame.claudeSessionId, frame.tmuxName)
   }
 
   const onStatusUpdated = (hostName: HostName, host: Host): void => {

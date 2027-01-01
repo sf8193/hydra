@@ -216,6 +216,10 @@ export type CitedFolders = { worktrees: string[]; launches: string[] }
 
 /** Maximum number of paths sent in one `cited_resolve` batch RPC. */
 export const MAX_CITED_RESOLVE_PATHS = 200
+/** The largest cited file shown, in bytes. */
+export const MAX_CITED_BYTES = 400 * 1024
+/** What a person is shown when a cited name leads to no one file. Code tells it from other refusals by `kind`, never by these words. */
+export const CITED_NOT_FOUND = 'it was not found, more than one file has that name, or hydra does not show it'
 
 /**
  * A write on the host's disk. One kind per thing written; `PutAnswer` types each answer. Bytes are `Uint8Array` here; they cross a wire as base64 (shared/host-wire.ts).
@@ -272,12 +276,15 @@ export type PullRequest =
   | { kind: 'transcript'; claudeSessionId: string; offset: number; expectedGen?: string; maxBytes?: number }
   | DiagnosticsRequest
 
+/** Why `cited_read` shows nothing: the name leads to no one file, or to a file that is not shown. */
+export type CitedRefusalKind = 'not_found' | 'refused'
+
 /** `confined`: each file's bytes and the name to send it as, or the refusal's text. Names are unique within one answer: the host owns that (locally, the snapshot's `${i}-` prefix). */
 export type PullAnswer = {
   confined: { ok: true; files: InboxFile[] } | Refused
   file: { ok: true; file: InboxFile } | Refused
   cited_resolve: { ok: true; resolved: (string | null)[] } | Refused
-  cited_read: { ok: true; name: string; text: string; path: string } | Refused
+  cited_read: { ok: true; name: string; text: string; path: string } | (Refused & { kind: CitedRefusalKind })
   transcript: { ok: true; offset: number; nextOffset: number; bytes: Uint8Array; gen?: string; reset?: boolean; eof: boolean } | Refused
   diagnostics: DiagnosticsAnswer
 }

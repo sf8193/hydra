@@ -6,7 +6,7 @@ import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { randomUUID } from 'crypto'
 import { basename, join } from 'path'
 import { nowMs } from '../shared/clock.js'
-import { CHAT_KEPT_DAYS } from '../shared/constants.js'
+import { CHAT_KEPT_DAYS, CONFINED_SEND_PREFIX } from '../shared/constants.js'
 import { DAY_MS } from '../shared/day-files.js'
 import { isWebThread } from '../shared/specialist-name.js'
 import { STATE_DIR } from './state-dir.js'
@@ -17,7 +17,7 @@ const WAITING = join(ROOT, 'waiting')
 /** A waiting one's too: its message can wait on a phone with no signal. */
 const KEEP_MS = CHAT_KEPT_DAYS * DAY_MS
 /** The copies hydra sends for a session held to its folder are numbered (engines/write-confinement.ts). */
-const NUMBERED = /\/confined-send-[^/]+\/\d+-/
+const NUMBERED = new RegExp(`/${CONFINED_SEND_PREFIX}[^/]+/\\d+-`)
 /** In characters: at 4 bytes each still under a file system's 255. */
 const MAX_NAME = 60
 const ID = /^[\w-]+$/

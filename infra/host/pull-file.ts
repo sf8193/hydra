@@ -2,16 +2,27 @@
 // No infra/config.ts import so remote `hydra host connect` runs without Discord/Slack tokens.
 
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from 'fs'
-import { basename, isAbsolute } from 'path'
-import { MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
+import { basename, isAbsolute, relative, resolve, sep } from 'path'
+import { CONFINED_SEND_PREFIX, MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
 import type { PullAnswer } from '../../shared/host-protocol.js'
+import { onDiskSpelling } from '../claude-trust.js'
 import { isUnder } from '../path-containment.js'
 
 const MIN_CHUNK_BYTES = 4096
 const MAX_CHUNK_BYTES = 1024 * 1024
 
 /**
- * Reads one regular file strictly outside `stateDir` and within `min(maxBytes, MAX_ATTACHMENT_BYTES)`.
+ * Whether a session may name this file to send from this host: none of hydra's own state, but a file received into `<stateDir>/inbox/`, save the
+ * copies staged there for another session's send. Both paths as the disk spells them.
+ */
+function sendable(path: string, stateDir: string): boolean {
+  if (!isUnder(path, stateDir)) return true
+  const [top, ...rest] = relative(stateDir, path).split(sep)
+  return top === 'inbox' && !rest.slice(0, -1).some(dir => dir.startsWith(CONFINED_SEND_PREFIX))
+}
+
+/**
+ * Reads one regular file outside `stateDir`, or received into its inbox (`sendable`), and within `min(maxBytes, MAX_ATTACHMENT_BYTES)`.
  * Opens non-blocking (so FIFOs never hang), verifies `fstatSync().isFile()`, checks realpath `ino`/`dev`
  * against TOCTOU symlink swaps, and bounds bytes read from the open fd. Refuses outside input as data.
  */
@@ -36,7 +47,7 @@ export function pullPlainFile(path: string, maxBytes: number, stateDir: string):
     let resolved: string
     let nowSt: ReturnType<typeof statSync>
     try {
-      resolved = realpathSync(path)
+      resolved = realpathSync.native(path)
       nowSt = statSync(resolved)
     } catch {
       return { ok: false, reason: `${path} changed while it was being read` }
@@ -44,10 +55,7 @@ export function pullPlainFile(path: string, maxBytes: number, stateDir: string):
     if (nowSt.ino !== st.ino || nowSt.dev !== st.dev) {
       return { ok: false, reason: `${path} changed while it was being read` }
     }
-    // Deny the entire state dir unconditionally (protects .env, hydra.toml, tokens, spawn prompts, host identities).
-    if (isUnder(resolved, stateDir, { realpath: true })) {
-      return { ok: false, reason: `refusing to send channel state: ${path}` }
-    }
+    if (!sendable(resolved, onDiskSpelling(resolve(stateDir)))) return { ok: false, reason: `refusing to send channel state: ${path}` }
 
     const chunkSize = Math.min(Math.max(st.size, MIN_CHUNK_BYTES), MAX_CHUNK_BYTES, limit + 1)
     const scratch = Buffer.allocUnsafe(chunkSize)

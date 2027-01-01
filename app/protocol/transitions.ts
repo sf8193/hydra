@@ -50,7 +50,8 @@ export function onRunDisconnect(sessionId: string): void {
 
   if (role !== run.protocol.ownerRole) {
     const info = registry.get(sessionId)
-    const claudeSessionId = info?.claudeSessionId
+    // Read now: by the time the timer fires the record may be deleted, and the guest must come back on the machine its conversation is on.
+    const claudeSessionId = info?.claudeSessionId, host = info && hosts.nameOf(info)
     run.disconnectTimers.set(sessionId, setTimeout(async () => {
       if (isTerminal(run)) return
       const currentInfo = registry.get(sessionId)
@@ -65,7 +66,7 @@ export function onRunDisconnect(sessionId: string): void {
       if (decision === 'resume') {
         run._resumeAttempts = attempts + 1
         persistRun(run)
-        void resumeParticipant(run, role, sessionId, claudeSessionId!).catch(err => {
+        void resumeParticipant(run, role, sessionId, claudeSessionId!, host).catch(err => {
           process.stderr.write(`daemon: ${run.protocol.name} run: ${role} auto-resume failed: ${err}\n`)
           notifyDisconnect(run, role, 'auto-resume failed')
           if (canFallbackOnDeath(run, role)) void enterFallbackPhase(run, role)

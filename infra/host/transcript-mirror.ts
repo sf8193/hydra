@@ -129,17 +129,17 @@ export class TranscriptMirror {
         }
       }
     }
-    // One-shot reconnect flush for seeded IDs that `/clear`-rotated or exited while disconnected.
-    if (this.opts.ownsTranscriptId && this.seeded.size > 0) {
+    // One-shot reconnect flush for seeded IDs that `/clear`-rotated or exited while disconnected: only a failed send is tried again.
+    const { ownsTranscriptId } = this.opts
+    if (ownsTranscriptId && this.seeded.size > 0) withOneStatusRead(() => {
       for (const [id, cur] of [...this.seeded.entries()]) {
-        if (!this.opts.ownsTranscriptId(id)) continue
         const temp: TrackedFile = { path: '', offset: cur.offset, ...(cur.gen !== undefined && { gen: cur.gen }), tmuxName: '' }
-        if (this.flushState(id, temp)) this.seeded.delete(id)
+        if (!ownsTranscriptId(id) || this.flushState(id, temp)) this.seeded.delete(id)
       }
-    }
+    })
   }
 
-  /** Flushes every transcript associated with `tmuxName`. Pass `{ record: false }` after `stop` so ownership is never resurrected. */
+  /** Flushes every transcript associated with `tmuxName`. Pass `{ record: false }` around a `stop`: it names any tmux session, and must neither take one hydra does not own nor bring back one it ended. */
   flushForTmux(tmuxName: string, opts?: { record?: boolean }): void {
     if (this.stopped) return
     if (opts?.record !== false) this.recordTmuxStatus(tmuxName)

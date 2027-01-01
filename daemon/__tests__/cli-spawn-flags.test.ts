@@ -6,7 +6,7 @@ import { join } from 'path'
 const CLI = join(import.meta.dir, '..', '..', 'cli', 'hydra.ts')
 
 async function run(...args: string[]) {
-  const p = Bun.spawn(['bun', CLI, ...args], { stdout: 'pipe', stderr: 'pipe' })
+  const p = Bun.spawn(['bun', CLI, ...args], { stdout: 'pipe', stderr: 'pipe', env: process.env })
   const [code, stderr] = await Promise.all([p.exited, new Response(p.stderr).text()])
   return { code, stderr }
 }

@@ -9,7 +9,7 @@ afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }) })
 const check = (toml?: string, platform = 'discord') => {
   dir = mkdtempSync(join(tmpdir(), 'config-check-'))
   if (toml !== undefined) writeFileSync(join(dir, 'hydra.toml'), toml)
-  const p = Bun.spawnSync(['bun', join(root, 'cli', 'hydra.ts'), '--state-dir', dir, 'config', 'check', platform], { cwd: root })
+  const p = Bun.spawnSync(['bun', join(root, 'cli', 'hydra.ts'), '--state-dir', dir, 'config', 'check', platform], { cwd: root, env: process.env })
   return { code: p.exitCode, out: p.stdout.toString().replaceAll(dir, '$d') }
 }
 

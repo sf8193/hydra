@@ -1,3 +1,6 @@
+/** Whether the spawn wrapper's exit-marker file is there; 'unconfigured' when the session has no path for one, 'unknown' when its host could not be asked. */
+export type ExitMarker = 'present' | 'absent' | 'unconfigured' | 'unknown'
+
 /**
  * Discriminates two causes of a bridge timeout after resume:
  *
@@ -21,17 +24,17 @@
  * Both paths must preserve — if this predicate kills and that one preserves,
  * or vice versa, the incoherence is itself a bug.
  *
+ * A remote host's exit file is asked for over the network, and a host that cannot be asked
+ * says nothing about its session: neither verdict holds, so it is 'unknown' and the caller
+ * leaves the session alone until the host answers.
+ *
  * Pure so it can be unit-tested without the process layer.
  */
 export function classifyResumeFailure(opts: {
   /** tmux session for this spawn is still alive. */
   tmuxAlive: boolean
-  /** The spawn wrapper's exit-marker file exists on disk. */
-  hasExitMarker: boolean
-  /** Whether an exit-marker path was configured for this session. */
-  hasExitFilePath: boolean
-}): 'kill' | 'orphan' {
-  if (opts.hasExitMarker || !opts.tmuxAlive) return 'kill'
-  if (!opts.hasExitFilePath) return 'kill'
-  return 'orphan'
+  exitMarker: ExitMarker
+}): 'kill' | 'orphan' | 'unknown' {
+  if (opts.exitMarker === 'present' || opts.exitMarker === 'unconfigured' || !opts.tmuxAlive) return 'kill'
+  return opts.exitMarker === 'unknown' ? 'unknown' : 'orphan'
 }

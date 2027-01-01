@@ -828,27 +828,27 @@ describe('initPlatform end-to-end flow', () => {
 
   test('CLI wiring rejects invalid platform, --state-dir, duplicate flags, prototype keys, and flag-like option values', () => {
     const cli = join(import.meta.dir, '..', 'hydra.ts')
-    const badPlat = Bun.spawnSync(['bun', cli, 'init', 'teams'], { timeout: 10_000 })
+    const badPlat = Bun.spawnSync(['bun', cli, 'init', 'teams'], { timeout: 10_000, env: process.env })
     expect(badPlat.exitCode).toBe(1)
     expect(badPlat.stderr.toString()).toContain('platform must be discord or slack')
 
-    const badDir = Bun.spawnSync(['bun', cli, '--state-dir', '/tmp/s', 'init', 'discord'], { timeout: 10_000 })
+    const badDir = Bun.spawnSync(['bun', cli, '--state-dir', '/tmp/s', 'init', 'discord'], { timeout: 10_000, env: process.env })
     expect(badDir.exitCode).toBe(1)
     expect(badDir.stderr.toString()).toContain('--state-dir cannot apply')
 
-    const badDaemon = Bun.spawnSync(['bun', cli, '--daemon', 'foo', 'init', 'discord'], { timeout: 10_000 })
+    const badDaemon = Bun.spawnSync(['bun', cli, '--daemon', 'foo', 'init', 'discord'], { timeout: 10_000, env: process.env })
     expect(badDaemon.exitCode).toBe(1)
     expect(badDaemon.stderr.toString()).toContain('--daemon cannot apply')
 
-    const dup = Bun.spawnSync(['bun', cli, 'init', 'discord', '--operator', '111', '--operator', '222'], { timeout: 10_000 })
+    const dup = Bun.spawnSync(['bun', cli, 'init', 'discord', '--operator', '111', '--operator', '222'], { timeout: 10_000, env: process.env })
     expect(dup.exitCode).toBe(1)
     expect(dup.stderr.toString()).toContain('may only be given once')
 
-    const protoKey = Bun.spawnSync(['bun', cli, 'init', 'discord', 'constructor', 'x'], { timeout: 10_000 })
+    const protoKey = Bun.spawnSync(['bun', cli, 'init', 'discord', 'constructor', 'x'], { timeout: 10_000, env: process.env })
     expect(protoKey.exitCode).toBe(1)
     expect(protoKey.stderr.toString()).toContain('unknown option "constructor"')
 
-    const flagVal = Bun.spawnSync(['bun', cli, 'init', 'discord', '--cwd', '--operator'], { timeout: 10_000 })
+    const flagVal = Bun.spawnSync(['bun', cli, 'init', 'discord', '--cwd', '--operator'], { timeout: 10_000, env: process.env })
     expect(flagVal.exitCode).toBe(1)
     expect(flagVal.stderr.toString()).toContain('--cwd requires a value')
   })

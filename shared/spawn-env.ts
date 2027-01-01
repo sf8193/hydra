@@ -66,6 +66,10 @@ export function tokenVarRefusal(name: string): string | undefined {
   return undefined
 }
 
+/** Why `name` cannot be a token variable: its shape, or `tokenVarRefusal`. */
+export const spawnVarRefusal = (name: string): string | undefined =>
+  ENV_NAME_RE.test(name) ? tokenVarRefusal(name) : 'is not an environment variable name'
+
 // The one store of what is scrubbed. Invariant: names only accumulate for the life of the daemon; a name dropped from
 // hydra.toml stays scrubbed. `captured` is every value taken out of an environment, for the daemon's own use.
 const registered = new Set<string>()
@@ -111,7 +115,7 @@ export function registerSpawnVars(names: readonly string[], env: NodeJS.ProcessE
   const added: string[] = []
   const refused: SpawnVarRefusal[] = []
   for (const v of names) {
-    const reason = !ENV_NAME_RE.test(v) ? 'is not an environment variable name' : tokenVarRefusal(v)
+    const reason = spawnVarRefusal(v)
     if (reason) { refused.push({ name: v, reason }); continue }
     if (!(SCRUBBED_SPAWN_VARS as readonly string[]).includes(v) && !registered.has(v)) { registered.add(v); added.push(v) }
     if (env[v] !== undefined) { captured[v] = env[v]!; delete env[v] }

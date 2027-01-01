@@ -37,7 +37,7 @@ import { pruneBridgeLife } from '../infra/bridge-life-file.js'
 import type { ButtonDef } from '../gateways/gateway.js'
 import { parseBridgeToDaemonMessage, type BridgeSocket, type BridgeToDaemonMessage } from '../shared/bridge-protocol.js'
 import { timed } from '../shared/loop-watch.js'
-import { bridgeRegistrationPolicy, isRemoteConn, noteEarlyBridgeRegistered, pendingSession, remoteCliGate, remoteRegisterGate, takeEarlyBridgeRegistered, verifyBridgeRegistration } from '../sessions/cli-caller.js'
+import { bridgeRegistrationPolicy, hasEarlyBridgeRegistered, isRemoteConn, noteEarlyBridgeRegistered, pendingSession, remoteCliGate, remoteRegisterGate, verifyBridgeRegistration } from '../sessions/cli-caller.js'
 import { endOnDone } from './ephemeral-done.js'
 import { nowMs } from '../shared/clock.js'
 
@@ -307,14 +307,14 @@ function answerBridgeMessage(conn: BridgeConn, msg: BridgeToDaemonMessage): void
         if (r.kind === 'first') process.stderr.write('daemon: main bridge connected\n')
         else if (!r.throttled) process.stderr.write(formatReconnectLine(r) + '\n')
         emit('main:bridge-registered', {})
-      } else if (info) {
-        const early = takeEarlyBridgeRegistered(sessionId)
-        process.stderr.write(`daemon: bridge registered for session ${sessionId}\n`)
-        finalizeBridgeRegistration(sessionId, info, { claudeSessionId: claudeSessionId || early?.claudeSessionId, discover: discoverClaudeSessionId })
-      } else if (pending) {
-        // Defer queue flush, reconnect hooks, and tool push until registry.set() and Stage 5 verify pass.
+      } else if (pending || hasEarlyBridgeRegistered(sessionId)) {
+        // Defer queue flush, reconnect hooks, and tool push until registry.set() and Stage 5 verify pass: the spawn then finalizes it once
+        // (flushEarlyBridge). A bridge that came early and reconnects while Stage 5 still checks the launch waits the same way.
         noteEarlyBridgeRegistered(sessionId, claudeSessionId)
         process.stderr.write(`daemon: early bridge registered for pending session ${sessionId} (deferring flush & tools)\n`)
+      } else if (info) {
+        process.stderr.write(`daemon: bridge registered for session ${sessionId}\n`)
+        finalizeBridgeRegistration(sessionId, info, { claudeSessionId, discover: discoverClaudeSessionId })
       } else {
         notePendingFromQueue(sessionId, transport.messageQueues.get(sessionId))
         transport.flushQueue(sessionId)

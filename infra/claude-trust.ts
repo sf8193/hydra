@@ -37,7 +37,7 @@ export function claudeTrustKeys(path: string, home = homedir(), onDisk: (p: stri
 }
 
 /** The path as the disk spells it (case and links resolved), or the path itself when it cannot be read. */
-function onDiskSpelling(p: string): string {
+export function onDiskSpelling(p: string): string {
   try { return realpathSync.native(p) } catch { return p }
 }
 

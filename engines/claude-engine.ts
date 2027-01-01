@@ -428,13 +428,12 @@ export class ClaudeEngine implements EngineAdapter {
         : isResume
           ? { kind: 'resume', resumeClaudeSessionId: resumeId! }
           : { kind: 'fresh', assignedClaudeSessionId, prompt }
-      const spawnCd = resolveForkSpawnCwd(isFork, !!worktreeTarget, spawnCwd, effectiveCwd)
       const fallback = takesFallback(input.policy) ? fallbackToken() : undefined
       const res = await hosts.of(input).launch({
         tmuxName, sessionId, model, platform: PLATFORM, mode,
         ...(input.threadId ? { threadId: input.threadId } : {}),
         ...(input.sessionType ? { sessionType: input.sessionType } : {}),
-        ...(spawnCd ? { cwd: spawnCd } : {}),
+        ...(effectiveCwd && !input.hostDefaultCwd ? { cwd: effectiveCwd } : {}),
         ...(worktreePath ? { worktreePath } : {}),
         ...(input.sessionToken ? { sessionToken: input.sessionToken } : {}),
         ...(fallback ? { fallbackOAuthToken: fallback } : {}),
@@ -449,6 +448,7 @@ export class ClaudeEngine implements EngineAdapter {
         provider: 'claude', model,
         identity: (res.claudeSessionId ?? assignedClaudeSessionId ?? resumeId) ? { claudeSessionId: res.claudeSessionId ?? assignedClaudeSessionId ?? resumeId } : {},
         ...(res.signInVia ? { signInVia: res.signInVia } : {}),
+        launchCwd: res.launchCwd,
         spawnLogPath: res.spawnLogPath,
         exitFilePath: res.exitFilePath,
         stderrLogPath: res.stderrLogPath,
@@ -679,7 +679,6 @@ export class ClaudeEngine implements EngineAdapter {
   // The transcript says whether the last turn failed on a login that is still lapsed; the pane's wording answers only
   // when the transcript cannot be read.
   detectBlockingState(info: ClaudeSubject, tailText: string): BlockingState | null {
-    if (!isLocalHost(info)) return detectBlockingStateFn(tailText, { turnFailedOnLogin: null })
     const path = this.transcriptOf(info)
     return detectBlockingStateFn(tailText, { turnFailedOnLogin: path ? stillFailedOnLogin(readLoginFailedTurn(path, readTail)) : null })
   }
@@ -734,11 +733,10 @@ export class ClaudeEngine implements EngineAdapter {
   }
 
   // The status file's transcript id follows /clear; the registry's is the fallback (as claudeTurnOutcome reads it).
+  // None for a remote session: its mirror can be behind, and the callers act on what this says (resend a turn, relaunch).
   private transcriptOf(info: ClaudeSubject): string | undefined {
-    const id = isLocalHost(info)
-      ? (readClaudeStatus(info.tmuxName)?.sessionId ?? info.claudeSessionId)
-      : (this.conversationNow(info) ?? info.claudeSessionId)
-    return id ? sessionTranscriptPath(id, info.host) : undefined
+    if (!isLocalHost(info)) return undefined
+    return transcriptPathFor(readClaudeStatus(info.tmuxName)?.sessionId ?? info.claudeSessionId)
   }
 
   async reconnect(_info: SessionInfo): Promise<boolean> {

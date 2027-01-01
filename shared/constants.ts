@@ -497,6 +497,9 @@ export const DEFAULT_WEB_PORT = 7433
 /** The web server's second port, open only when `tailscale_login` is set: Tailscale Serve forwards to it, and all on it is remote. */
 export const DEFAULT_WEB_REMOTE_PORT = 7434
 
+/** Names the folders under an inbox that hold the copies staged for one send. */
+export const CONFINED_SEND_PREFIX = 'confined-send-'
+
 /** The largest file hydra takes in or sends on a session's behalf: attachments in, and a confined session's inbox. */
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 

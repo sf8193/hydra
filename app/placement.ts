@@ -88,9 +88,14 @@ export const remoteEngineRefusal = (host: HostName, engine: EngineName | undefin
 export const successorEligibilityRefusal = (host: HostName, engine: EngineName | undefined, model?: string): string | undefined =>
   remoteEngineRefusal(host, engine) ?? (host === LOCAL_HOST ? engineProgramRefusal(engine, model) : undefined)
 
-export function hostForSpawn(opts: SpawnOpts | undefined, engine: EngineName, confined = false): SpawnHost {
+/** The machine these options leave no choice about, or undefined when placement picks one. */
+export function pinnedHost(opts: SpawnOpts | undefined): HostName | undefined {
   const parent = opts?.forkFrom ? registry.findByName(opts.forkFrom.parentName) : undefined
-  const stays = opts?.host ?? opts?.carryOver?.host ?? (parent && hosts.nameOf(parent)) ?? (opts?.cwd ? LOCAL_HOST : undefined)
+  return opts?.host ?? opts?.carryOver?.host ?? (parent && hosts.nameOf(parent)) ?? (opts?.cwd ? LOCAL_HOST : undefined)
+}
+
+export function hostForSpawn(opts: SpawnOpts | undefined, engine: EngineName, confined = false): SpawnHost {
+  const stays = pinnedHost(opts)
   if (stays) {
     if (confined && stays !== LOCAL_HOST) return { refused: `confined specialists run only on ${LOCAL_HOST}; this session's work is on ${stays}` }
     // Only Claude's session can live on another machine, and a handoff may change the engine: it cannot take its work elsewhere.

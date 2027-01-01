@@ -1,9 +1,11 @@
 import type { HostConfig, HostServerConfig } from '../config/types.js'
 import { PLATFORM, STATE_DIR } from '../infra/config.js'
 import { hosts } from '../infra/host/pool.js'
+import { hostReadable } from '../infra/host/session-presence.js'
 import { conversationsOf } from '../infra/conversations.js'
 import { daemonIdFor, WsHost, WsHostHub, type WsHostHubOptions } from '../infra/host/ws-host.js'
 import { createTranscriptCatchup, remoteTranscriptCursorsFor, setRemoteTranscriptStateDir, type TranscriptCatchup } from '../infra/remote-transcripts.js'
+import { pendingSessionIdOn } from '../sessions/cli-caller.js'
 import { registry, threadRegistry } from '../sessions/registry.js'
 import { requeueRemoteGuestKill, takePendingRemoteGuestKills } from '../sessions/run-store.js'
 import { occupancy } from '../sessions/session-reachability.js'
@@ -32,8 +34,8 @@ export function drainPendingRemoteGuestKills(name: HostName): void {
   if (due.length === 0) return
   process.stderr.write(`daemon: host ${name} is answering: stopping ${due.length} orphan remote guest(s)\n`)
   for (const g of due) {
-    // Skip if a live session has since reused the same (host, tmuxName).
-    if ([...registry.values()].some(s => hosts.nameOf(s) === g.host && s.tmuxName === g.tmuxName && occupancy(s) !== 'dead')) continue
+    // Skip if another session has since taken the same (host, tmuxName).
+    if (sessionIdForTmuxOn(g.host, g.tmuxName) !== undefined) continue
     void hosts.of(g).stop(g.tmuxName).then(outcome => {
       if (outcome === 'stopped') return
       process.stderr.write(`daemon: orphan remote guest ${g.tmuxName} on ${name}: stop returned "${outcome}" (re-queued for next connect)\n`)
@@ -45,11 +47,16 @@ export function drainPendingRemoteGuestKills(name: HostName): void {
   }
 }
 
-let hostRecoveryHandler: ((name: HostName) => Promise<void>) | undefined
+/** Recovers a host's dead sessions; false when the host was not answering by the time it looked. */
+type HostRecovery = (name: HostName) => Promise<boolean>
+let hostRecoveryHandler: HostRecovery | undefined
 let hostResumeRunsHandler: ((name: HostName) => Promise<void>) | undefined
 let activeCatchup: TranscriptCatchup | undefined
 const pendingHosts = new Set<HostName>()
+/** Connected hosts that could not say what runs on them: their sessions are still to be checked. */
+const unchecked = new Set<HostName>()
 const bootRecoveryDone = new Set<HostName>()
+const bootRecoveryRunning = new Set<HostName>()
 
 /** Pure read-only lookup of live conversation IDs on `name` (no disk writes). */
 function liveTranscriptIdsOn(name: HostName): Set<string> {
@@ -78,22 +85,10 @@ function transcriptIdsOn(name: HostName, sinceMs?: number): Set<string> {
   return ids
 }
 
-/** Pure read-only lookup of the owning sessionId for `(host, tmuxName)` (live first, then recent history within 24h). */
+/** The session that holds `(host, tmuxName)` now: one being launched, else a live one. Never an ended one: names are reused, and its thread is not the new session's. */
 function sessionIdForTmuxOn(name: HostName, tmuxName: string): string | undefined {
-  for (const s of registry.values()) {
-    if (hosts.nameOf(s) === name && s.tmuxName === tmuxName && occupancy(s) !== 'dead') return s.sessionId
-  }
-  const cutoff = nowMs() - 24 * 60 * 60_000
-  let latest: { sessionId: string; at: number } | undefined
-  for (const thread of threadRegistry.values()) {
-    for (const h of thread.sessionHistory) {
-      if (h.host !== name || h.tmuxName !== tmuxName) continue
-      const at = h.endedAt ?? h.startedAt
-      if (h.endedAt !== undefined && h.endedAt < cutoff) continue
-      if (!latest || at >= latest.at) latest = { sessionId: h.sessionId, at }
-    }
-  }
-  return latest?.sessionId
+  return pendingSessionIdOn(name, tmuxName)
+    ?? [...registry.values()].find(s => hosts.nameOf(s) === name && s.tmuxName === tmuxName && occupancy(s) !== 'dead')?.sessionId
 }
 
 /** Persists newly observed `conversationNow` IDs during `push_status` (the state-update path, never inside auth checks). */
@@ -110,20 +105,26 @@ const runResumeRuns = (name: HostName) =>
   hostResumeRunsHandler && void hostResumeRunsHandler(name).catch(err => process.stderr.write(`daemon: host ${name} run resume failed: ${err instanceof Error ? err.message : err}\n`))
 
 function runHostRecovery(name: HostName): void {
-  if (!hostRecoveryHandler || bootRecoveryDone.has(name)) return
-  bootRecoveryDone.add(name)
-  void hostRecoveryHandler(name).catch(err => process.stderr.write(`daemon: host ${name} recovery failed: ${err instanceof Error ? err.message : err}\n`))
+  if (!hostRecoveryHandler || bootRecoveryDone.has(name) || bootRecoveryRunning.has(name)) return
+  bootRecoveryRunning.add(name)
+  void hostRecoveryHandler(name)
+    .then(looked => { if (looked) bootRecoveryDone.add(name) }, err => {
+      bootRecoveryDone.add(name)   // it looked, and failed: a retry on every reconnect would fail the same way
+      process.stderr.write(`daemon: host ${name} recovery failed: ${err instanceof Error ? err.message : err}\n`)
+    })
+    .finally(() => { bootRecoveryRunning.delete(name) })
 }
 
 function markDisconnected(name: HostName): void {
   answering.delete(name)
+  unchecked.delete(name)
   pendingHosts.delete(name)
   activeCatchup?.cancelHost(name)
 }
 
 /** Binds post-gateway run-resume (every reconnect) and one-shot boot recovery per host, draining queued work. */
 export function setHostRecoveryHandler(
-  fn: (name: HostName) => Promise<void>,
+  fn: HostRecovery,
   alreadyHandled?: ReadonlySet<HostName>,
   onResumeRuns?: (name: HostName) => Promise<void>,
 ): void {
@@ -142,6 +143,7 @@ export function setHostRecoveryHandler(
 function markAnswering(name: HostName): void {
   if (answering.has(name)) return
   answering.add(name)
+  if (!hostReadable(hosts.of({ host: name }))) unchecked.add(name)
   drainPendingRemoteGuestKills(name)
   if (!hostRecoveryHandler) { pendingHosts.add(name); return }
   reconcileReturned(name)
@@ -156,13 +158,20 @@ export async function observeHosts(): Promise<void> {
       await host.snapshot()
     } catch (err) {
       process.stderr.write(`daemon: host ${name} snapshot failed: ${err instanceof Error ? err.message : String(err)}\n`)
-      markDisconnected(name)
-      return
+      if (answering.has(name) && !hostReadable(host)) unchecked.add(name)
+      return   // not a disconnect: a late answer can leave the link up, and a link that went down says so itself (onHostDisconnected)
     }
-    markAnswering(name)
+    if (!answering.has(name)) markAnswering(name)
+    else if (!hostReadable(host)) unchecked.add(name)
+    else if (hostRecoveryHandler) {
+      if (unchecked.delete(name)) reconcileReturned(name)
+      // What could not read a host that never stopped answering (its snapshot was being renewed, or its tmux did not answer) has no return to wait for.
+      runResumeRuns(name)
+      runHostRecovery(name)
+    }
   }))
 }
-/** Hosts whose last snapshot answered: the edge from absent to present is a return. Placement and liveness read the host itself, never this. */
+/** Hosts that answered since their link came up; only the link going down takes one out. Being added is a return. Placement and liveness read the host itself, never this. */
 const answering = new Set<HostName>()
 
 export type StartHostsDeps = {
@@ -245,7 +254,9 @@ export function stopHosts(): void {
   for (const stop of stops.splice(0)) stop()
   answering.clear()
   pendingHosts.clear()
+  unchecked.clear()
   bootRecoveryDone.clear()
+  bootRecoveryRunning.clear()
   activeCatchup?.stop()
   activeCatchup = undefined
   hostRecoveryHandler = undefined

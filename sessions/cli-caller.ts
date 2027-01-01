@@ -23,14 +23,14 @@ export function verifySessionToken(token: string | undefined, expectedHash: stri
   return got.length === want.length && timingSafeEqual(got, want)
 }
 
-// Holds token hashes and hosts for sessions between adapter.launch() and registry.set()
-// so a fast bridge registering during startup is authenticated without getting premature tools or flushes.
-const pendingSessions = new Map<string, { hash: string; host: HostName }>()
+// Holds token hashes, hosts and tmux names for sessions between adapter.launch() and registry.set(), so a fast bridge registering during
+// startup is authenticated without getting premature tools or flushes, and a transcript pushed meanwhile is the new session's.
+const pendingSessions = new Map<string, { hash: string; host: HostName; tmuxName?: string }>()
 // Sessions whose bridge registered before registry.set() ran; finalizeBridgeRegistration drains this once.
 const earlyRegisteredSessions = new Map<string, { claudeSessionId?: string }>()
 
-export function notePendingSessionToken(sessionId: string, hash: string, host: HostName = hosts.localName): void {
-  pendingSessions.set(sessionId, { hash, host })
+export function notePendingSessionToken(sessionId: string, hash: string, host: HostName = hosts.localName, tmuxName?: string): void {
+  pendingSessions.set(sessionId, { hash, host, tmuxName })
 }
 
 export function clearPendingSessionToken(sessionId: string): void {
@@ -40,6 +40,12 @@ export function clearPendingSessionToken(sessionId: string): void {
 export function pendingSession(sessionId: string): { sessionTokenHash: string; host: HostName } | undefined {
   const entry = pendingSessions.get(sessionId)
   return entry ? { sessionTokenHash: entry.hash, host: entry.host } : undefined
+}
+
+/** The session being launched under `tmuxName` on `host`, before it has a record. */
+export function pendingSessionIdOn(host: HostName, tmuxName: string): string | undefined {
+  for (const [sessionId, p] of pendingSessions) if (p.host === host && p.tmuxName === tmuxName) return sessionId
+  return undefined
 }
 
 export function noteEarlyBridgeRegistered(sessionId: string, claudeSessionId?: string): void {

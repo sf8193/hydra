@@ -7,6 +7,8 @@ import type { Server, ServerWebSocket } from 'bun'
 import type { HostConfig, HostServerConfig } from '../../config/types.js'
 import type { BridgeSocket } from '../../shared/bridge-protocol.js'
 import { nowMs } from '../../shared/clock.js'
+import { MAX_ATTACHMENT_BYTES } from '../../shared/constants.js'
+import { MAX_CITED_BYTES } from '../../shared/host-protocol.js'
 import type {
   ClaudeLaunchAnswer, ClaudeLaunchSpec, Host, HostName, HostTask, HostTaskAnswer, HostView, InteractAction, PaneTarget, PullAnswer, PullRequest,
   PutAnswer, PutRequest, ScreenOpts, SessionLiveness, StartSpec, StopOutcome, WorktreeAnswer, WorktreeOp,
@@ -18,57 +20,26 @@ import {
 } from '../../shared/host-wire.js'
 import { capturedSpawnVars } from '../../shared/spawn-env.js'
 import { mergeClaudeStatus, type VitalsSnapshot } from '../../shared/vitals-types.js'
-import { CREATE_SESSION_TIMEOUT_MS, TMUX_TIMEOUT_MS } from '../tmux.js'
 import { snapshotFrom } from '../vitals-snapshot.js'
-import { CLEAN_SCRATCH_BUDGET_MS, CREATE_WORKTREE_BUDGET_MS, DESTROY_WORKTREE_BUDGET_MS, REMOVE_ADOPTED_BUDGET_MS } from '../worktree-manager.js'
 import { HostProtocolError, HostUnreachableError } from './errors.js'
 import { checkAndPinHostIdentity, readPinnedIdentity } from './host-identities.js'
-import { INTERACT_TIMEOUT_MS, KILL_TIMEOUT_MS, SCREEN_TIMEOUT_MS } from './local-host.js'
-import { BRIDGE_SYNC_LAUNCH_WAIT_MS } from '../claude-launch-cmd.js'
-import { CUT_TIMEOUT_MS } from '../claude-fork.js'
 import { PaneQueue, paneName } from './pane-queue.js'
+import { VirtualBridgeSocket } from './ws-bridge-socket.js'
+import { TIMEOUT_MS } from './ws-rpc-timeouts.js'
 
 /** A snapshot older than this says nothing about liveness: the vitals tick is a minute apart, so two ticks and a margin. */
 export const SNAPSHOT_FRESH_MS = 150_000
-/** Margin beyond a far-side op bound so the remote host times out first and reports why. */
-export const TRANSPORT_MARGIN_MS = 3_000
 /** Deadline for an upgraded WebSocket to deliver a valid `hello` frame before closing with 4002. */
 export const HELLO_DEADLINE_MS = 5_000
 /** Hard cap on simultaneous virtual bridge connections multiplexed over one remote host socket. */
 export const MAX_VIRTUAL_BRIDGES_PER_HOST = 64
+/**
+ * Hard cap on bytes waiting to go out to one host; past it the link is treated as stalled and dropped. Above the largest single RPC
+ * (attachments), so one of those never trips it, with room for what is sent while it drains.
+ */
+export const MAX_SEND_QUEUE_BYTES = MAX_RPC_REASSEMBLED_BYTES + 4 * MAX_WS_PAYLOAD_BYTES
 /** Idle deadline for a virtual bridge connection that opens and never sends any frame. */
 export const UNREGISTERED_BRIDGE_IDLE_MS = 15_000
-/** Default timeout for host tasks without an explicit caller timeout (`detect_pr`, `pre_handoff`). */
-const TASK_DEFAULT_MS = 30_000
-
-const interactFarMs = (kind: InteractAction['kind'], exact?: boolean): number =>
-  INTERACT_TIMEOUT_MS * ((kind === 'paste' ? 3 : kind === 'literal' ? 2 : 1) + (exact ? 1 : 0))
-
-const WORKTREE_TIMEOUT_MS: Record<WorktreeOp['kind'], number> = {
-  create: CREATE_WORKTREE_BUDGET_MS + TRANSPORT_MARGIN_MS,
-  destroy: DESTROY_WORKTREE_BUDGET_MS + TRANSPORT_MARGIN_MS,
-  remove_adopted: REMOVE_ADOPTED_BUDGET_MS + TRANSPORT_MARGIN_MS,
-  clean_scratch: CLEAN_SCRATCH_BUDGET_MS + DESTROY_WORKTREE_BUDGET_MS + TRANSPORT_MARGIN_MS,
-  audit: 30_000,
-  reattach: 20_000,
-  adopt: 20_000,
-  unpushed: 20_000,
-}
-
-const TIMEOUT_MS: { [K in WireOp]: (args: WireArgs[K]) => number } = {
-  snapshot: () => 5_000,
-  screen: () => SCREEN_TIMEOUT_MS + TRANSPORT_MARGIN_MS,
-  interact: args => interactFarMs(args.action.kind, args.target.exact) + TRANSPORT_MARGIN_MS,
-  start: () => CREATE_SESSION_TIMEOUT_MS + TRANSPORT_MARGIN_MS,
-  launch: () => CREATE_SESSION_TIMEOUT_MS + BRIDGE_SYNC_LAUNCH_WAIT_MS + 7_000 + TRANSPORT_MARGIN_MS,
-  stop: () => KILL_TIMEOUT_MS + TMUX_TIMEOUT_MS + TRANSPORT_MARGIN_MS,
-  clean_launch_files: () => 5_000,
-  worktree: args => WORKTREE_TIMEOUT_MS[args.kind],
-  put: () => 30_000,
-  pull: args => (args.kind === 'cited_resolve' || args.kind === 'cited_read' ? 15_000 + TRANSPORT_MARGIN_MS : 30_000),
-  task: args => (args.kind === 'ask_fork' ? args.timeoutMs + TRANSPORT_MARGIN_MS : args.kind === 'cut_fork' ? CUT_TIMEOUT_MS + TRANSPORT_MARGIN_MS : TASK_DEFAULT_MS),
-}
-
 const sha256 = (s: string): Buffer => createHash('sha256').update(s, 'utf8').digest()
 
 /** Constant-time bearer comparison (hashes both inputs first so length mismatches do not leak timing). */
@@ -105,105 +76,12 @@ type PendingRpc = {
   reject: (err: Error) => void
 }
 
-/** Virtual `BridgeSocket` multiplexed over a host's single WSS connection. */
-class VirtualBridgeSocket implements BridgeSocket {
-  private closed = false
-  private writeBuf = ''
-  private idleTimer: ReturnType<typeof setTimeout> | undefined
-  private readonly dataListeners: Array<(data: Buffer | string) => void> = []
-  private readonly endListeners: Array<() => void> = []
-  private readonly errorListeners: Array<(err: Error) => void> = []
-
-  constructor(
-    private readonly sendLine: (line: string) => void,
-    private readonly sendClose: (reason?: string) => void,
-    private readonly onRemoved: () => void,
-    idleMs: number,
-  ) {
-    this.idleTimer = setTimeout(() => {
-      if (!this.closed) this.destroy(new Error('virtual bridge idle timeout'))
-    }, idleMs)
-    this.idleTimer.unref()
-  }
-
-  get destroyed(): boolean { return this.closed }
-  get writableEnded(): boolean { return this.closed }
-
-  write(data: string): boolean {
-    if (this.closed) return false
-    this.writeBuf += data
-    let nl: number
-    while ((nl = this.writeBuf.indexOf('\n')) !== -1) {
-      const line = this.writeBuf.slice(0, nl)
-      this.writeBuf = this.writeBuf.slice(nl + 1)
-      if (line.length > 0) this.sendLine(line)
-    }
-    return true
-  }
-
-  end(): void {
-    if (this.closed) return
-    this.closeInternal(true, undefined, 'end')
-  }
-
-  destroy(err?: Error): void {
-    if (this.closed) return
-    this.closeInternal(true, err, err ? err.message : 'destroyed')
-  }
-
-  on(event: 'data', listener: (data: Buffer | string) => void): unknown
-  on(event: 'end', listener: () => void): unknown
-  on(event: 'error', listener: (err: Error) => void): unknown
-  on(event: 'data' | 'end' | 'error', listener: ((data: Buffer | string) => void) | (() => void) | ((err: Error) => void)): unknown {
-    if (event === 'data') this.dataListeners.push(listener as (data: Buffer | string) => void)
-    else if (event === 'end') this.endListeners.push(listener as () => void)
-    else this.errorListeners.push(listener as (err: Error) => void)
-    return this
-  }
-
-  receiveLine(line: string): void {
-    if (this.closed) return
-    if (line.trim().length > 0) this.clearIdle()
-    const buf = Buffer.from(line + '\n', 'utf8')
-    for (const fn of [...this.dataListeners]) fn(buf)
-  }
-
-  receiveClose(_reason?: string): void {
-    if (this.closed) return
-    this.closeInternal(false, undefined, undefined)
-  }
-
-  private clearIdle(): void {
-    if (this.idleTimer !== undefined) {
-      clearTimeout(this.idleTimer)
-      this.idleTimer = undefined
-    }
-  }
-
-  private closeInternal(notifyRemote: boolean, err: Error | undefined, reason: string | undefined): void {
-    this.closed = true
-    this.clearIdle()
-    this.onRemoved()
-    if (notifyRemote) {
-      try { this.sendClose(reason) } catch {}
-    }
-    // Match net.Socket's async close delivery so callers like bridge-server.ts can install a replacement
-    // via transport.set() right after existing.socket.end() without handleSocketClose treating it as owner.
-    queueMicrotask(() => {
-      if (err) {
-        for (const fn of [...this.errorListeners]) fn(err)
-      } else {
-        for (const fn of [...this.endListeners]) fn()
-      }
-    })
-  }
-}
-
 export type WsHostOptions = {
   config: HostConfig
   daemonId: string
   now?: () => number
   idleBridgeMs?: number
+  maxSendQueueBytes?: number
 }
 
 /** A remote machine connected outbound to `WsHostHub`. */
@@ -218,8 +96,14 @@ export class WsHost implements Host {
   private readonly pending = new Map<string, PendingRpc>()
   private readonly bridges = new Map<number, VirtualBridgeSocket>()
   private readonly chunks = new RpcChunkAssembler()
-  private readonly sendQueue: string[] = []
+  private readonly maxSendQueueBytes: number
+  private readonly sendQueue: Array<{ raw: string; bytes: number }> = []
+  private queuedBytes = 0
   private backpressured = false
+  /** When the socket last took bytes: attached, drained, or sent a queued frame. */
+  private lastDrainAt = 0
+  /** When a piece of a chunked answer was last accepted. */
+  private lastChunkAt = 0
   private active: RemoteSocket | undefined
   private identity: HostIdentity | undefined
   private pinnedStateDir: string | undefined
@@ -236,6 +120,7 @@ export class WsHost implements Host {
     this.daemonId = opts.daemonId
     this.now = opts.now ?? nowMs
     this.idleBridgeMs = opts.idleBridgeMs ?? UNREGISTERED_BRIDGE_IDLE_MS
+    this.maxSendQueueBytes = opts.maxSendQueueBytes ?? MAX_SEND_QUEUE_BYTES
   }
 
   get activeWs(): RemoteSocket | undefined { return this.active }
@@ -279,8 +164,8 @@ export class WsHost implements Host {
     return c.snapshot
   }
 
-  /** Attaches an authenticated socket after identity pinning passes, superseding any prior socket with code `4009`. */
-  attachSocket(ws: RemoteSocket, identity: HostIdentity, snapshot: WireSnapshot, transcriptOffsets?: Record<string, TranscriptCursor>): void {
+  /** Attaches an authenticated socket after identity pinning passes, superseding any prior socket with code `4009`. False when its `hello_ack` could not be sent: the socket is gone again. */
+  attachSocket(ws: RemoteSocket, identity: HostIdentity, snapshot: WireSnapshot, transcriptOffsets?: Record<string, TranscriptCursor>): boolean {
     const prev = this.active
     if (prev && prev !== ws) {
       this.detachSocket(prev, 'superseded', false)
@@ -290,11 +175,26 @@ export class WsHost implements Host {
     this.lastActivitySeq = -1
     this.active = ws
     this.identity = identity
-    this.chunks.clear()
-    this.sendQueue.length = 0
-    this.backpressured = false
+    this.resetLink()
+    this.lastDrainAt = this.now()
     this.applySnapshot(snapshot, this.now(), this.epoch, this.changeSeq)
     this.sendFrame(ws, { v: WIRE_VERSION, type: 'hello_ack', daemonId: this.daemonId, ...(transcriptOffsets && { transcriptOffsets }) })
+    return this.active === ws
+  }
+
+  private resetLink(): void {
+    this.chunks.clear()
+    this.sendQueue.length = 0
+    this.queuedBytes = 0
+    this.backpressured = false
+  }
+
+  /**
+   * A large transfer is under way and moved in its own direction within `snapMs`, a snapshot's deadline: a late answer is queued behind it, not
+   * lost. Other frames from the host say nothing about a stalled queue to it.
+   */
+  private transferring(now: number, snapMs: number): boolean {
+    return (this.backpressured && now - this.lastDrainAt < snapMs) || (this.chunks.receiving && now - this.lastChunkAt < snapMs)
   }
 
   /** Detaches `ws` only if it is still the active socket, rejecting pending RPCs and closing all virtual bridges. */
@@ -304,9 +204,7 @@ export class WsHost implements Host {
     this.lastActivitySeq = -1
     this.active = undefined
     this.cached = undefined
-    this.chunks.clear()
-    this.sendQueue.length = 0
-    this.backpressured = false
+    this.resetLink()
     for (const [id, entry] of this.pending) {
       clearTimeout(entry.timer)
       this.pending.delete(id)
@@ -324,6 +222,7 @@ export class WsHost implements Host {
   handleRpcChunk(frame: RpcChunkFrame): { ok: true } | { ok: false; reason: string } {
     const pushed = this.chunks.push(frame)
     if (!pushed.ok) return pushed
+    this.lastChunkAt = this.now()
     if (pushed.raw === undefined) return { ok: true }
     const parsed = parseHostFrame(pushed.raw)
     if (!parsed.ok || parsed.frame.type !== 'rpc_res') {
@@ -362,6 +261,7 @@ export class WsHost implements Host {
       line => this.sendFrame(ws, { v: WIRE_VERSION, type: 'bridge_msg', connId, line }),
       reason => this.sendFrame(ws, { v: WIRE_VERSION, type: 'bridge_close', connId, ...(reason !== undefined && { reason }) }),
       () => { this.bridges.delete(connId) },
+      () => this.backpressured,
       this.idleBridgeMs,
     )
     this.bridges.set(connId, sock)
@@ -439,7 +339,7 @@ export class WsHost implements Host {
       const cached = this.applySnapshot(wire, at, epoch, changeSeq)
       return cached ?? snapshotFrom(wire.procs && new Map(wire.procs), wire.roots && new Map(wire.roots), wire.pressure, wire.claudeStatus)
     } catch (err) {
-      if (epoch === this.epoch) {
+      if (epoch === this.epoch && !(err instanceof HostUnreachableError && this.transferring(this.now(), TIMEOUT_MS.snapshot({})))) {
         this.cached = undefined
         if (ws && err instanceof HostUnreachableError && this.active === ws) {
           this.detachSocket(ws, 'snapshot timed out')
@@ -507,6 +407,14 @@ export class WsHost implements Host {
     if (req.kind === 'cited_resolve' && answer.ok && 'resolved' in answer && answer.resolved.length !== req.paths.length) {
       throw new HostProtocolError(this.name, 'pull', `cited_resolve returned ${answer.resolved.length} entries for ${req.paths.length} paths`)
     }
+    if (req.kind === 'file' && answer.ok && 'file' in answer) {
+      const max = Math.min(req.maxBytes, MAX_ATTACHMENT_BYTES), got = answer.file.data.byteLength
+      if (got > max) throw new HostProtocolError(this.name, 'pull', `a file of ${got} bytes for a request of at most ${max}`)
+    }
+    if (req.kind === 'cited_read' && answer.ok && 'text' in answer) {
+      const got = Buffer.byteLength(answer.text, 'utf8')
+      if (got > MAX_CITED_BYTES) throw new HostProtocolError(this.name, 'pull', `a cited file of ${got} bytes, over the ${MAX_CITED_BYTES} shown`)
+    }
     return answer
   }
 
@@ -533,20 +441,25 @@ export class WsHost implements Host {
   /** Resumes queued outbound frames on Bun WebSocket `drain` so multi-chunk payloads never drop or bypass backpressure. */
   flushSendQueue(ws: RemoteSocket, drained = false): void {
     if (this.active !== ws) return
-    if (drained) this.backpressured = false
+    if (drained) { this.backpressured = false; this.lastDrainAt = this.now() }
     while (this.active === ws && !this.backpressured && this.sendQueue.length > 0) {
-      const ret = ws.send(this.sendQueue[0]!)
+      const ret = ws.send(this.sendQueue[0]!.raw)
       if (ret === 0) { this.backpressured = true; return }
-      this.sendQueue.shift()
+      this.queuedBytes -= this.sendQueue.shift()!.bytes
+      this.lastDrainAt = this.now()
       if (ret === -1) { this.backpressured = true; return }
     }
   }
 
   private enqueueRaw(ws: RemoteSocket, raw: string | readonly string[]): boolean {
     if (this.active !== ws) return false
-    if (typeof raw === 'string') this.sendQueue.push(raw)
-    else for (const frame of raw) this.sendQueue.push(frame)
+    for (const frame of typeof raw === 'string' ? [raw] : raw) {
+      const bytes = Buffer.byteLength(frame, 'utf8')
+      this.sendQueue.push({ raw: frame, bytes })
+      this.queuedBytes += bytes
+    }
     this.flushSendQueue(ws)
+    if (this.queuedBytes > this.maxSendQueueBytes) { this.failSend(ws); return false }
     return true
   }
 
@@ -662,8 +575,7 @@ function handleHubFrame(
       return
     }
     ws.data.authenticated = true
-    host.attachSocket(ws, frame.identity, frame.snapshot, opts.transcriptOffsetsFor?.(host.name))
-    opts.onHostConnected?.(host.name)
+    if (host.attachSocket(ws, frame.identity, frame.snapshot, opts.transcriptOffsetsFor?.(host.name))) opts.onHostConnected?.(host.name)
     return
   }
   if (host.activeWs !== ws) return

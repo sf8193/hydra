@@ -3,6 +3,8 @@ import type { StatusLineState } from '../../infra/util.js'
 import type { ProtocolChildSpawnMetadata } from '../../sessions/protocol-registry.js'
 import type { Protocol } from '../../protocols/dsl.js'
 import { registry } from '../../sessions/registry.js'
+import type { RunRecord } from '../../sessions/run-store.js'
+import type { HostName } from '../../shared/host-protocol.js'
 import type { RunInProgress } from '../../shared/run-in-progress.js'
 import { verdicts, type CompletionEvent, type PhaseChangeEvent } from '../../shared/protocol-types.js'
 import { doSpawnSession as _doSpawnSession, killSession as _killSession, waitForBridge as _waitForBridge } from '../session-lifecycle.js'
@@ -124,6 +126,8 @@ export const IDLE_ESCALATE_MS = 10 * 60 * 1000
 
 export const runs = new Map<string, ProtocolRun>()
 export const threadToRun = new Map<string, string>()
+/** Runs kept from before a restart that cannot go on until `host` answers, by run id. Each holds its thread in `threadToRun`, and is not in `runs`. */
+export const waitingRuns = new Map<string, WaitingRun>()
 export const sessionToRun = new Map<string, string>()
 export const transitioningRuns = new Set<string>()
 export const cancellingRuns = new Set<string>()
@@ -258,6 +262,17 @@ export function completionVia(run: ProtocolRun): 'normal' | 'fallback' | 'direct
 export function getRunByThread(threadId: string): ProtocolRun | undefined {
   const id = threadToRun.get(threadId)
   return id ? runs.get(id) : undefined
+}
+
+type WaitingRun = { rec: RunRecord; host: HostName }
+/** The run that holds the thread while it waits for its host. */
+export const getWaitingRunByThread = (threadId: string): WaitingRun | undefined => waitingRuns.get(threadToRun.get(threadId) ?? '')
+/** The run a session belongs to while that run waits for its host. */
+export const getWaitingRunBySession = (sessionId: string): WaitingRun | undefined => waitingRuns.get(sessionToRun.get(sessionId) ?? '')
+
+/** The name of the protocol holding the thread, whether its run is going or waits for a host. */
+export function protocolInThread(threadId: string): string | undefined {
+  return getRunByThread(threadId)?.protocol.name ?? getWaitingRunByThread(threadId)?.rec.protocol
 }
 
 export function getActiveRuns(): ProtocolRun[] {

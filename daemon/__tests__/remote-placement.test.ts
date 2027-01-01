@@ -1,11 +1,12 @@
 // Step 4 regression tests: fast remote bridge race, confined placement, critic co-location,
 // host persistence (history / predecessor / protocol runs), remote fork tasks, remote worktree
 // path normalization, deferred remote guest kills, and host-scoped boot recovery.
-import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { EventEmitter } from 'events'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { cancelWaitingRun, startProtocolRun } from '../../app/protocol-runner.js'
 import { __test as bridgeServerTest } from '../../app/bridge-server.js'
 import { drainPendingRemoteGuestKills, observeHosts, setHostRecoveryHandler, stopHosts } from '../../app/host-fleet.js'
 import { predecessorOf } from '../../app/lifecycle/channel.js'
@@ -15,7 +16,7 @@ import { choosePlacement, hostForSpawn, PENDING_SPAWN_MB } from '../../app/place
 import { snapshotRun } from '../../app/protocol/persist.js'
 import { resumeRuns, resumeWaitingRunsForHost } from '../../app/protocol/resume.js'
 import { spawnRole } from '../../app/protocol/spawn-role.js'
-import { runnerLifecycle, runs, sessionToRun, threadToRun, type ProtocolRun } from '../../app/protocol/state.js'
+import { runnerLifecycle, runs, sessionToRun, threadToRun, waitingRuns, type ProtocolRun } from '../../app/protocol/state.js'
 import { _resetRecoveryDeps, _setRecoveryDeps, autoRecoverAfterBoot, autoRecoverHost, bootHandledHosts } from '../../app/recovery.js'
 import { sessionsUsing, worktreeSuccession } from '../../app/session-worktrees.js'
 import { forkDeps, forkFrom } from '../../app/web-fork.js'
@@ -27,6 +28,7 @@ import reviewProto from '../../protocols/review.js'
 import { transport, type BridgeConn } from '../../sessions/bridge-transport.js'
 import { clearPendingSessionToken, issueSessionToken, notePendingSessionToken } from '../../sessions/cli-caller.js'
 import { engines } from '../../sessions/engine-instances.js'
+import { dispatchDisconnect, isProtocolParticipant, isThreadOccupied } from '../../sessions/protocol-registry.js'
 import { registry, threadRegistry, type SessionInfo } from '../../sessions/registry.js'
 import { keepGuest, removeRunRecord, RUN_FILE_VERSION, takePendingRemoteGuestKills, writeRunRecord } from '../../sessions/run-store.js'
 import { getToolsForSession, isToolAllowed, noteDeclaredRestrictions, predecessorAsker } from '../../sessions/tool-surface.js'
@@ -147,6 +149,12 @@ describe('Step 4: placement & fast remote bridge race', () => {
 
       seedSession(sid, { threadId: th, host: MINI, sessionTokenHash: hash, bridgeToken: true, createdAt: nowMs() - 120_000 })
       clearPendingSessionToken(sid)
+      // It reconnects while Stage 5 still checks the launch: recorded by now, but not yet to be flushed or told of.
+      const again = fakeConn(MINI)
+      bridgeServerTest!.handleBridgeMessage(again, JSON.stringify({ type: 'register', sessionId: sid, sessionToken: token }))
+      expect(transport.get(sid)).toBe(again)
+      expect(events).toEqual([])
+      expect(transport.messageQueues.get(sid)?.length).toBe(1)
       recordAndAnnounceSpawn({
         sessionId: sid, tmuxName: `${sid}-tmux`, topic: 't', engine: 'claude', adapter: engines.claude,
         launched: { provider: 'claude', model: 'claude-sonnet-4-6', identity: {} },
@@ -267,20 +275,149 @@ describe('Step 4: host persistence & critic co-location', () => {
       const origSend = (gateway as any).send
       ;(gateway as any).send = async () => ({ id: 'm' })
       try {
-        // While MINI is not yet answering, resumeRuns defers instead of failing/cancelling the run.
+        // While MINI cannot say what runs there (connected, but its tmux did not answer), resumeRuns defers instead of failing/cancelling the run.
+        hosts.configure([{ name: MINI, bridgeEndpoint: '/s', view: () => ({ liveness: () => 'unreachable' }), reading: () => ({}), cachedSnapshot: () => undefined } as unknown as DeclaredHost])
         await resumeRuns()
         expect(spawned).toEqual([])
+        // Its thread stays taken while it waits: a second run there would end this one when the host returns.
+        await expect(startProtocolRun(reviewProto, th, ownerId, {})).rejects.toThrow('already running')
+        // `destroy`, `pause`, a new spike and the cancel command all ask this first.
+        expect(isThreadOccupied(th)).toBe('review')
+        // Its owner is the run's still, not to be disowned or relaunched under a new id; but its death is not the run's to handle.
+        expect(isProtocolParticipant(ownerId)).toBe(true)
+        expect(dispatchDisconnect(ownerId)).toBe(false)
         hosts.configure([{ name: MINI, bridgeEndpoint: '/s', view: () => ({ liveness: () => 'alive' }), reading: () => ({ freeRamMB: 4096 }), cachedSnapshot: () => undefined } as unknown as DeclaredHost])
         await resumeWaitingRunsForHost(MINI)
+        expect(spawned[0]?.host).toBe(MINI)
+
+        // The operator can cancel one that waits: the thread is free again, and the host's return starts nothing.
+        const resumedRun = runs.get(runId)!
+        for (const t of [resumedRun.timeout, resumedRun._warningTimeout, resumedRun._totalTimeout]) clearTimeout(t)
+        clearInterval(resumedRun._healthMonitor)
+        runs.delete(runId); threadToRun.delete(th); registry.delete(guestId); sessionToRun.clear()
+        hosts.configure([])
+        await resumeRuns()
+        expect(threadToRun.get(th)).toBe(runId)
+        expect(await cancelWaitingRun(th, 'spike')).toBe(false)
+        expect(await cancelWaitingRun(th, 'review')).toBe(true)
+        expect(isThreadOccupied(th)).toBeNull()
+        expect(isProtocolParticipant(ownerId)).toBe(false)
+        spawned.length = 0
+        await resumeWaitingRunsForHost(MINI)
+        expect(spawned).toEqual([])
       } finally {
         ;(gateway as any).send = origSend
       }
-      expect(spawned[0]?.host).toBe(MINI)
     } finally {
       runnerLifecycle.doSpawnSession = origSpawn
       runnerLifecycle.waitForBridge = origWait
       cleanState([ownerId, guestId], [th], [runId])
     }
+  })
+})
+
+describe('runs that wait for a host', () => {
+  const host = (name: HostName, up: boolean) => ({ name, bridgeEndpoint: '/s', view: () => ({ liveness: () => (up ? 'dead' : 'unreachable') }), reading: () => ({ freeRamMB: 4096 }), cachedSnapshot: () => undefined }) as unknown as DeclaredHost
+  const ids = ['a1', 'a2'], spawned: string[] = []
+  const runId = (id: string) => `00000000-0000-4000-8000-0000000000${id}`   // a run file's id must be a UUID
+  const orig = { ...runnerLifecycle }, send = (gateway as any).send
+  let onSpawn: () => Promise<void> = async () => {}
+  /** A saved review whose critic, last on `criticHost`, is gone. */
+  const record = (id: string, criticHost = MINI, over: object = {}) => {
+    const owner = `${id}-owner`, critic = `${id}-critic`
+    seedSession(owner, { threadId: `${id}-th` })
+    transport.set(owner, fakeConn(LOCAL_HOST))
+    const rec = {
+      v: RUN_FILE_VERSION, id: runId(id), protocol: 'review', threadId: `${id}-th`, ownerSessionId: owner, phase: 'critic_turn', currentRound: 1, rounds: 1,
+      startedAt: nowMs(), savedAt: nowMs(), phaseStartedAt: nowMs(), begun: true, extensions: 0, params: {}, decisions: [], messageIds: [], statusHistory: [], strike: false,
+      participants: [{ role: 'owner', sessionId: owner, host: LOCAL_HOST }, { role: 'critic', sessionId: critic, claudeSessionId: `c-${id}`, host: criticHost }],
+    }
+    writeRunRecord(rec as never)
+    keepGuest({ sessionId: critic, tmuxName: `${critic}-t`, claudeSessionId: `c-${id}`, host: criticHost }, false)   // the boot saw it in the run's file
+    return { ...rec, ...over } as never
+  }
+  const wait = (id: string, rec: never) => { waitingRuns.set(runId(id), { rec, host: MINI }); threadToRun.set(`${id}-th`, runId(id)) }
+  beforeEach(() => {
+    spawned.length = 0; onSpawn = async () => {}
+    ;(gateway as any).send = async () => ({ id: 'm' })
+    runnerLifecycle.waitForBridge = async () => true
+    runnerLifecycle.doSpawnSession = (async (_t: string, _c: unknown, _m: unknown, o: { joinThread: string; host: HostName }) => {
+      spawned.push(o.joinThread); await onSpawn()
+      seedSession(`${o.joinThread}-new`, { threadId: o.joinThread, sessionType: 'thread_guest', host: o.host })
+      return { name: 'c', sessionId: `${o.joinThread}-new`, threadId: o.joinThread, url: '' }
+    }) as never
+  })
+  afterEach(() => {
+    for (const r of runs.values()) { for (const t of [r.timeout, r._warningTimeout, r._totalTimeout, ...r.disconnectTimers.values()]) clearTimeout(t); clearInterval(r._healthMonitor) }
+    Object.assign(runnerLifecycle, orig); (gateway as any).send = send
+    waitingRuns.clear(); sessionToRun.clear()
+    cleanState(ids.flatMap(i => [`${i}-owner`, `${i}-critic`, `${i}-th-new`]), ids.map(i => `${i}-th`), ids.map(runId))
+  })
+
+  // Regression: every due run stopped being "waiting" at once, so while the first resumed the second could not be cancelled and its thread read as free.
+  test('one can be cancelled while another resumes', async () => {
+    hosts.configure([host(MINI, true)])
+    for (const id of ids) wait(id, record(id))
+    let go!: () => void, began!: () => void
+    const gate = new Promise<void>(r => { go = r }), started = new Promise<void>(r => { began = r })
+    onSpawn = () => { began(); return gate }
+    const resuming = resumeWaitingRunsForHost(MINI)
+    await started
+    expect(isThreadOccupied('a2-th')).toBe('review')
+    expect(await cancelWaitingRun('a2-th', 'review')).toBe(true)
+    go()
+    await resuming
+    expect(spawned).toEqual(['a1-th'])
+    expect(isThreadOccupied('a2-th')).toBeNull()
+  })
+
+  // Regression: one run that cannot be taken up must be ended and must not keep the others from going on.
+  test('one that throws is ended, and the next still resumes', async () => {
+    hosts.configure([host(MINI, true)])
+    wait('a1', record('a1', MINI, { children: 5 })); wait('a2', record('a2'))
+    await resumeWaitingRunsForHost(MINI)
+    expect(isThreadOccupied('a1-th')).toBeNull()
+    expect(spawned).toEqual(['a2-th'])
+  })
+
+  test('one that needs a second host waits for that one next', async () => {
+    hosts.configure([host(MINI, true), host(OTHER, false)])
+    wait('a1', record('a1', OTHER))
+    await resumeWaitingRunsForHost(MINI)
+    expect(waitingRuns.get(runId('a1'))?.host).toBe(OTHER)
+    expect(spawned).toEqual([])
+  })
+
+  // Regression: a second saved run of one thread took the thread from the first, which then waited where nothing could find or cancel it.
+  test('of two saved runs in one thread the first waits and the second is ended', async () => {
+    hosts.configure([host(MINI, false)])
+    type Rec = { ownerSessionId: string; participants: object[] }
+    const first = record('a1') as Rec, second = record('a2') as Rec
+    writeRunRecord({ ...second, threadId: 'a1-th', ownerSessionId: first.ownerSessionId, participants: [first.participants[0], second.participants[1]], startedAt: nowMs() + 1_000 } as never)
+    await resumeRuns()
+    expect([...waitingRuns.keys()]).toEqual([runId('a1')])
+    expect(threadToRun.get('a1-th')).toBe(runId('a1'))
+    expect(await cancelWaitingRun('a1-th', 'review')).toBe(true)
+    expect(waitingRuns.size).toBe(0)
+  })
+
+  // Regression: beside a run file that cannot be read, a waiting run's gone critic was taken for that file's guest, ended, and its thread told the run was lost.
+  test('its gone guest is not ended for another run file that cannot be read', async () => {
+    hosts.configure([host(MINI, false)])
+    record('a1')
+    // Gone although its host is silent: a later session has its name.
+    seedSession('a1-critic', { tmuxName: 'reused', threadId: 'a1-th', sessionType: 'thread_guest', host: MINI, deadAt: nowMs(), createdAt: 1 })
+    seedSession('a1-th-new', { tmuxName: 'reused', host: MINI })
+    transport.set('a1-th-new', fakeConn(MINI))
+    const bad = join(STATE_DIR, 'runs', 'unreadable.json')
+    writeFileSync(bad, '{not json')
+    const ended: string[] = []
+    runnerLifecycle.killSession = (async (i: SessionInfo) => { ended.push(i.sessionId) }) as never
+    try {
+      await resumeRuns()
+      expect(waitingRuns.has(runId('a1'))).toBe(true)
+      expect(ended).toEqual([])
+    } finally { rmSync(bad, { force: true }); rmSync(`${bad}.bad`, { force: true }) }
   })
 })
 
@@ -361,6 +498,10 @@ describe('Step 4: remote fork tasks, worktrees, deferred kills & boot recovery',
     drainPendingRemoteGuestKills(MINI)
     await Bun.sleep(10)
     expect(stopped).toEqual(['orphan-g-tmux'])
+    // 'still running' put it back: the next connect tries again with nobody asking for it anew.
+    drainPendingRemoteGuestKills(MINI)
+    await Bun.sleep(10)
+    expect(stopped.splice(1)).toEqual(['orphan-g-tmux'])
     // Live session reusing (host, tmuxName) must be skipped instead of killed.
     const liveReuse = seedSession('s4-reuse-1', { host: MINI, tmuxName: 'orphan-g-tmux' })
     transport.set(liveReuse.sessionId, fakeConn(MINI))
@@ -376,11 +517,13 @@ describe('Step 4: remote fork tasks, worktrees, deferred kills & boot recovery',
     await Bun.sleep(10)
     expect(stopped).toEqual(['orphan-g-tmux', 'orphan-g-tmux'])
 
-    // Verify observeHosts failure clears pre-gateway queued state cleanly and resumeRuns callback is separate from bootRecoveryDone.
-    await observeHosts()
-    const resumed: HostName[] = []
-    setHostRecoveryHandler(async () => {}, new Set([MINI]), async name => { resumed.push(name) })
-    expect(resumed).toEqual([])
+    // Nor is one being launched under that name stopped, before it has a record.
+    keepGuest({ sessionId: 's4-orphan-g', tmuxName: 'orphan-g-tmux', host: MINI }, false)
+    notePendingSessionToken('s4-launching', 'hash', MINI, 'orphan-g-tmux')
+    drainPendingRemoteGuestKills(MINI)
+    clearPendingSessionToken('s4-launching')
+    await Bun.sleep(10)
+    expect(stopped).toHaveLength(2)
 
     // Dead remote worker recovers via autoRecoverAfterBoot and autoRecoverHost even when local SPAWN_CWD is unset.
     const savedAuto = process.env.HYDRA_AUTO_RECOVER
@@ -420,7 +563,7 @@ describe('Step 4: remote fork tasks, worktrees, deferred kills & boot recovery',
 
       // Verify setHostRecoveryHandler skips hosts already handled at boot.
       const seen: HostName[] = []
-      setHostRecoveryHandler(async name => { seen.push(name) }, bootHandledHosts())
+      setHostRecoveryHandler(async name => { seen.push(name); return true }, bootHandledHosts())
       expect(seen).toEqual([])
     } finally {
       notifySpy.mockRestore()

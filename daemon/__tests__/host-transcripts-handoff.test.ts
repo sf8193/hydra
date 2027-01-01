@@ -21,6 +21,7 @@ import { handoffArrival } from '../../app/lifecycle/channel.js'
 import { chatOf } from '../../app/web-chat.js'
 import { grownLogs, logTargets, sessionsOf } from '../../app/web-sessions.js'
 import { connectHost, type HostConnectHandle } from '../../cli/host-connect.js'
+import { readClaudeStatus } from '../../engines/claude-status.js'
 import { engineProgramRefusal, paneEnv } from '../../engines/engine-program.js'
 import { claude } from '../../shared/engines/claude.js'
 import { STATE_DIR } from '../../infra/config.js'
@@ -354,6 +355,73 @@ describe('Step 7: remote transcripts cache, wire checks, and stat task', () => {
     await catchup.run(MINI, freshHost, id)
     expect(freshCalled).toBe(true)
     catchup.stop()
+  })
+
+  // Guards: every id of the last 24 h asked about again each second, each time reading the whole sessions folder.
+  test('a seeded id hydra does not own is checked once, all in one read of the folder', () => {
+    const farConfig = tmpDir('tx-seed-'), sessions = join(farConfig, 'sessions')
+    mkdirSync(sessions, { recursive: true }); mkdirSync(join(farConfig, 'projects'))
+    const asked: string[] = [], seen: unknown[] = []
+    const mirror = new TranscriptMirror({
+      claudeConfigDir: farConfig, tmuxNames: () => [], send: () => true, pollMs: 60_000, debounceMs: 60_000,
+      ownsTranscriptId: id => {
+        asked.push(id)
+        seen.push(readClaudeStatus('otter', sessions))
+        writeFarSessionFile(farConfig, 'otter', 'later', '/far')   // a second read of the folder would find it
+        return false
+      },
+    })
+    mirror.start({ 'ended-1': { offset: 5 }, 'ended-2': { offset: 5 } })
+    mirror.flushAll()
+    mirror.stop()
+    expect(asked).toEqual(['ended-1', 'ended-2'])
+    expect(seen).toEqual([null, null])
+  })
+
+  // Guards: a refused push still recording its conversation as the session's.
+  test('a push is attributed only when it was written or is being caught up', () => {
+    const dir = tmpDir('tx-attr-'), told: string[] = []
+    const host = { pull: () => new Promise(() => {}) } as unknown as Host
+    const catchup = (writable: boolean) => createTranscriptCatchup({ stateDir: dir, writable, onAttributed: (_h, _t, id) => { told.push(id) }, log: () => {} })
+    const push = (c: ReturnType<typeof catchup>, claudeSessionId: string, offset = 0) =>
+      c.handlePush(MINI, host, { v: WIRE_VERSION, type: 'push_transcript', claudeSessionId, offset, bytesB64: 'aGk=', gen: '1:1', tmuxName: 'otter' })
+    const live = catchup(true)
+    push(live, 'written')
+    push(live, 'gap', 50)
+    symlinkSync(join(dir, 'elsewhere'), remoteTranscriptPath(MINI, 'linked', dir))
+    push(live, 'linked')
+    push(catchup(false), 'read-only')
+    expect(told).toEqual(['written', 'gap'])
+    live.stop()
+  })
+
+  // Guards: bytes added to a mirror whose file is unknown, and a catch-up that could never get past that.
+  test('a mirror with no generation on record is read again from the start', async () => {
+    const dir = tmpDir('tx-nogen-'), id = uniqueClaudeId('nogen'), far = Buffer.from('the far file, whole')
+    const path = remoteTranscriptPath(MINI, id, dir)
+    applyTranscriptChunk(MINI, { claudeSessionId: id, offset: 0, bytes: Buffer.from('other') }, { stateDir: dir })
+    expect(applyTranscriptChunk(MINI, { claudeSessionId: id, offset: 5, bytes: Buffer.from('x'), gen: '1:1' }, { stateDir: dir })).toEqual({ ok: false, expectedOffset: 0, needCatchup: true })
+    expect(readFileSync(path, 'utf8')).toBe('other')
+    const host = { pull: async ({ offset }: { offset: number }) => {
+      const bytes = new Uint8Array(far.subarray(offset, offset + 8))
+      return { ok: true, offset, nextOffset: offset + bytes.length, bytes, gen: '1:1', eof: offset + bytes.length >= far.length }
+    } } as unknown as Host
+    const catchup = createTranscriptCatchup({ stateDir: dir, writable: true, log: () => {} })
+    await catchup.run(MINI, host, id)
+    expect(readFileSync(path, 'utf8')).toBe(far.toString())
+    expect(remoteTranscriptState(MINI, id, dir)).toEqual({ offset: far.length, gen: '1:1' })
+    catchup.stop()
+  })
+
+  // Guards: a stop naming a Claude a person started in their own tmux making it, and its transcript, hydra's.
+  test('a stop does not take on a tmux session hydra does not own', async () => {
+    const { wsHost, localHost, farConfig, connected } = setupPair()
+    await connected
+    writeFarSessionFile(farConfig, 'mine', 'my-own-chat', '/far')
+    localHost.stop = async () => 'still running'
+    expect(await wsHost.stop('mine')).toBe('still running')
+    expect(localHost.hydraTmuxNames().has('mine')).toBe(false)
+    expect(localHost.ownsTranscriptId('my-own-chat')).toBe(false)
   })
 
   test('sessionTranscriptPath isolates remote hosts from local ~/.claude/projects/', () => {

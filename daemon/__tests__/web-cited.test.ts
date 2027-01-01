@@ -1,15 +1,17 @@
 // A file a session names in chat: what may be read, and that a name is never a guess.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, expect, spyOn, test } from 'bun:test'
 import { execFileSync } from 'child_process'
+import * as fs from 'fs'
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { citedReader, readCited, resolve, type Folders } from '../../app/web-cited.js'
 import { connectHost } from '../../cli/host-connect.js'
+import { HostUnreachableError } from '../../infra/host/errors.js'
 import { LocalHost } from '../../infra/host/local-host.js'
 import { pullPlainFile } from '../../infra/host/pull-file.js'
 import { WsHost, WsHostHub } from '../../infra/host/ws-host.js'
-import type { HostName } from '../../shared/host-protocol.js'
+import { CITED_NOT_FOUND, MAX_CITED_BYTES, type Host, type HostName, type PullRequest } from '../../shared/host-protocol.js'
 import { citedIn } from '../../shared/cited.js'
 import type { ChatMessage } from '../../shared/chat-entry.js'
 
@@ -27,7 +29,7 @@ put(join(repo, '.conf/x.ts'), 'x')
 put(join(repo, 'credentials.json'), '{}')
 put(join(repo, 'server.pem'), 'x')
 put(join(repo, 'notes.md'), '-----BEGIN OPENSSH PRIVATE KEY-----\nabc')
-put(join(repo, 'big.txt'), 'x'.repeat(400_001))
+put(join(repo, 'big.txt'), 'x'.repeat(MAX_CITED_BYTES + 1))
 put(join(repo, 'blob.txt'), new Uint8Array([0xff, 0xfe, 0, 1]))
 symlinkSync(join(outside, 'far.ts'), join(repo, 'link.ts'))
 symlinkSync(outside, join(repo, 'linked'))
@@ -182,4 +184,76 @@ test('pullPlainFile refuses a real FIFO without hanging and remote cited Preview
     worker.stop()
     hub.stop()
   }
+})
+
+/** A chat that names `paths`, whose sessions are on hosts `a` (this computer) and `b`; `answer` is what each pull gets. */
+function twoHosts(paths: string[], answer: (host: string, req: PullRequest) => unknown) {
+  const pulls: string[] = []
+  const reader = citedReader({
+    // A message names at most 40 files.
+    messages: () => Array.from({ length: Math.ceil(paths.length / 40) }, (_, i) => ({ id: `${i + 1}`, at: '2026-01-01T00:00:00Z', from: { who: 'session' }, text: paths.slice(i * 40, i * 40 + 40).map(p => `\`${p}\``).join(' '), files: [] })),
+    folders: () => ['a', 'b'].map(host => ({ host: host as HostName, folders: { worktrees: ['/w'], launches: [] } })),
+    hostFor: host => ({ pull: async (req: PullRequest) => { pulls.push(host); return answer(host, req) } }) as unknown as Host,
+    localHostName: 'a' as HostName,
+  })
+  return { reader, pulls }
+}
+const hit = (host: string) => ({ ok: true, name: 'r/x.ts', text: host, path: '/w/x.ts' })
+const no = (reason?: string) => ({ ok: false, kind: reason ? 'refused' : 'not_found', reason: reason ?? 'nothing by that name (an older wording)' })
+
+// Guards: every batch of names waiting out the timeout of a host that is not answering.
+test('a host that does not answer is asked once, and the other host still is', async () => {
+  const paths = Array.from({ length: 201 }, (_, i) => `f${i}.ts`)
+  const { reader, pulls } = twoHosts(paths, (host, req) => {
+    if (host === 'a') throw new HostUnreachableError('a')
+    return { ok: true, resolved: (req as { paths: string[] }).paths.map(() => '/w/x') }
+  })
+  expect(Object.values((await reader.list('t', 0)).open).flat()).toHaveLength(201)
+  expect(pulls).toEqual(['a', 'b', 'b'])
+})
+
+// Guards: one host's file shown, with a Cursor link to it, where the session may have meant the other's.
+test('a relative name two hosts have is refused and not offered; a full path is the first host\'s', async () => {
+  const both = (host: string, req: PullRequest) => req.kind === 'cited_resolve' ? { ok: true, resolved: req.paths.map(() => '/w/x.ts') } : hit(host)
+  const rel = twoHosts(['x.ts'], both)
+  expect(await rel.reader.file('t', '1', 0, true)).toEqual({ refused: CITED_NOT_FOUND })
+  expect(await rel.reader.list('t', 0)).toEqual({ open: { 1: [] } })
+  const full = twoHosts(['/w/x.ts'], both)
+  expect(await full.reader.file('t', '1', 0, true)).toMatchObject({ text: 'a', cursor: 'cursor://file/w/x.ts' })
+  expect(full.pulls).toEqual(['a'])
+  const second = twoHosts(['x.ts'], host => host === 'b' ? hit(host) : no())
+  expect(await second.reader.file('t', '1', 0, true)).toEqual({ name: 'r/x.ts', text: 'b' })
+})
+
+// Guards: "it was not found" from one host hiding why the other would not show the file, or that it did not answer.
+test('the refusal shown is the one that says most', async () => {
+  const refusal = async (a: () => unknown, b: () => unknown) => (await twoHosts(['x.ts'], host => host === 'a' ? a() : b()).reader.file('t', '1', 0, true) as { refused: string }).refused
+  const silent = () => { throw new HostUnreachableError('h') }
+  expect(await refusal(() => no('it is too large to show'), () => no())).toBe('it is too large to show')
+  expect(await refusal(silent, () => no())).toBe('host is unreachable')
+  expect(await refusal(silent, () => no('git ignores it'))).toBe('git ignores it')
+})
+
+// Guards: a host answering "not found" for a file it has and will not show, so the reason never reaches the person.
+test('a host says why it does not show a file that is there, and not found for a guess', async () => {
+  const local = new LocalHost({ stateDir: farState })
+  const read = (path: string) => local.pull({ kind: 'cited_read', folders, path })
+  for (const [path, reason] of [['app/big.txt', 'it is too large to show'], ['app/credentials.json', 'its name says it holds a secret'], ['app/ignored.ts', 'git ignores it']] as const)
+    expect(await read(path)).toEqual({ ok: false, kind: 'refused', reason })
+  for (const path of ['app/none.ts', 'web/both.ts']) expect(await read(path)).toEqual({ ok: false, kind: 'not_found', reason: CITED_NOT_FOUND })
+  const { reader } = twoHosts(['app/big.txt'], host => { if (host === 'b') throw new HostUnreachableError('b'); return read('app/big.txt') })
+  expect(await reader.file('t', '1', 0, true)).toEqual({ refused: 'it is too large to show' })
+})
+
+// Guards: one file deleted while it is read failing every name asked about with it.
+test('a file deleted while it is read is a refusal, not a throw', async () => {
+  const path = join(repo, 'web/chat.ts'), real = fs.statSync
+  const spy = spyOn(fs, 'statSync').mockImplementation(((p: string, o: never) => {
+    if (p === path) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+    return real(p, o)
+  }) as never)
+  try {
+    expect(await readCited(path, [launch])).toEqual({ refused: 'it changed while it was being read' })
+    expect(await resolve(citedIn('`web/chat.ts` `tokens.css`'), folders)).toEqual([undefined, join(repo, 'tokens.css')])
+  } finally { spy.mockRestore() }
 })

@@ -231,12 +231,12 @@ describe('Step 5 remote observation, status & death diagnostics', () => {
     const symRoot = join(tmpDir('obs-sym-wrap-'), 'link-state')
     symlinkSync(realRoot, symRoot)
     const missingExit = join(symRoot, 'spawn-logs', 'exit-missing.log')
-    const missingRes = pullDiagnostics({ kind: 'diagnostics', sessionId: 'sym-1', exitFilePath: missingExit }, symRoot, undefined)
+    const missingRes = pullDiagnostics({ kind: 'diagnostics', sessionId: 'sym-1', exitFilePath: missingExit }, symRoot, undefined, true)
     expect(missingRes).toMatchObject({ ok: true, exitFileExists: false })
     const dangling = join(realRoot, 'spawn-logs', 'dangling.log')
     symlinkSync('/etc/definitely-missing-hydra-target', dangling)
-    expect(pullDiagnostics({ kind: 'diagnostics', sessionId: 'sym-1', spawnLogPath: dangling }, symRoot, undefined)).toMatchObject({ ok: false })
-    expect(pullDiagnostics({ kind: 'diagnostics', sessionId: 'sym-1', spawnLogPath: join(symRoot, 'spawn-logs', '..', 'secret.txt') }, symRoot, undefined)).toMatchObject({ ok: false })
+    expect(pullDiagnostics({ kind: 'diagnostics', sessionId: 'sym-1', spawnLogPath: dangling }, symRoot, undefined, true)).toMatchObject({ ok: false })
+    expect(pullDiagnostics({ kind: 'diagnostics', sessionId: 'sym-1', spawnLogPath: join(symRoot, 'spawn-logs', '..', 'secret.txt') }, symRoot, undefined, true)).toMatchObject({ ok: false })
 
     // Remote buildAutopsy and logCorrelation must never read a colliding local transcript file.
     const collideId = `obs-collide-${nowMs()}`

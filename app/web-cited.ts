@@ -2,18 +2,21 @@
 // Routes every host (local and remote) through `Host.pull` (`cited_resolve` / `cited_read`); emits `cursor://` links only for local files.
 
 import { networkInterfaces } from 'os'
-import { MAX_BYTES, readCited, resolve, type Folders } from '../infra/cited-files.js'
+import { readCited, resolve, type Folders } from '../infra/cited-files.js'
 import { HostUnreachableError } from '../infra/host/errors.js'
 import { hosts } from '../infra/host/pool.js'
 import { citedIn, type Cite, type CitedFileResponse, type CitedResponse } from '../shared/cited.js'
 import type { ChatMessage } from '../shared/chat-entry.js'
-import { MAX_CITED_RESOLVE_PATHS, type Host, type HostName } from '../shared/host-protocol.js'
+import { CITED_NOT_FOUND, MAX_CITED_RESOLVE_PATHS, type Host, type HostName } from '../shared/host-protocol.js'
 import type { HostFolders } from './web-sessions.js'
 
-export { MAX_BYTES, readCited, resolve, type Folders }
+export { readCited, resolve, type Folders }
 
 /** How long whether a name opens is kept: a chat is asked again with each new message that names a file. */
 const KEPT_MS = 60_000
+
+/** Says where it starts (`/` or `~`), so it needs no search. */
+const rooted = (c: Cite): boolean => /^[~/]/.test(c.path)
 
 export type CitedDeps = {
   messages: (thread: string) => ChatMessage[]
@@ -55,13 +58,16 @@ export function citedReader(deps: CitedDeps) {
           }
         } catch (err) {
           if (!(err instanceof HostUnreachableError)) throw err
-          // Unreachable remote host: degrade gracefully without caching a negative hit so reconnect heals immediately.
+          break   // its other batches would time out too. Not kept as a miss, so that a reconnect heals at once.
         }
       }
     }
     const open: CitedResponse['open'] = {}
     for (const { id, cites } of citing) {
-      open[id] = cites.filter(c => groups.some(g => kept.get(keyOf(g, c))?.opens)).map(c => c.span)
+      open[id] = cites.filter(c => {
+        const on = groups.filter(g => kept.get(keyOf(g, c))?.opens).length
+        return rooted(c) ? on > 0 : on === 1   // as `file` answers: a name two hosts have opens nothing
+      }).map(c => c.span)
     }
     return { open }
   }
@@ -78,25 +84,28 @@ export function citedReader(deps: CitedDeps) {
     async file(thread: string, message: string, n: number, mine: boolean): Promise<CitedFileResponse | { refused: string }> {
       const cite = citingIn(deps.messages(thread)).find(c => c.id === message)?.cites[n]
       if (!cite) return { refused: 'that message names no such file' }
-      let lastRefusal: string | undefined
+      // A rooted path is the first host's that has it. A relative one is a guess when two hosts have it, so every host is asked.
+      const found: CitedFileResponse[] = []
+      let specific: string | undefined, unreachable: string | undefined
       for (const group of deps.folders(thread)) {
         try {
           const res = await hostFor(group.host).pull({ kind: 'cited_read', folders: group.folders, path: cite.path })
           if (res.ok) {
-            return {
+            found.push({
               name: res.name,
               text: res.text,
               ...(cite.line !== undefined && { line: cite.line }),
               ...(mine && group.host === localName && { cursor: `cursor://file${encodeURI(res.path)}${cite.line === undefined ? '' : `:${cite.line}`}` }),
-            }
-          }
-          lastRefusal = res.reason
+            })
+            if (rooted(cite) || found.length > 1) break
+          } else if (res.kind === 'refused') specific ??= res.reason
         } catch (err) {
           if (!(err instanceof HostUnreachableError)) throw err
-          lastRefusal = 'host is unreachable'
+          unreachable = 'host is unreachable'
         }
       }
-      return { refused: lastRefusal ?? 'it was not found, more than one file has that name, or hydra does not show it' }
+      if (found.length === 1) return found[0]!
+      return { refused: found.length ? CITED_NOT_FOUND : specific ?? unreachable ?? CITED_NOT_FOUND }
     },
   }
 }

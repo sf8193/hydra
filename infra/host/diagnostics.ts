@@ -3,7 +3,7 @@
 
 import { existsSync, lstatSync, realpathSync, unlinkSync } from 'fs'
 import { basename, dirname, join, resolve } from 'path'
-import { bridgeLifePath } from '../../shared/bridge-life.js'
+import { bridgeLifeDir, bridgeLifePath } from '../../shared/bridge-life.js'
 import type { DiagnosticsAnswer, DiagnosticsRequest } from '../../shared/host-protocol.js'
 import { pidAlive, readBridgeLife } from '../bridge-life-file.js'
 import { CRASH_LOG_TAIL_LINES, DEBUG_LOG_TAIL_LINES, STDERR_LOG_TAIL_LINES } from '../log-trim.js'
@@ -34,11 +34,12 @@ function resolveForContainment(p: string): string | null {
   }
 }
 
+/** `candidate` resolved, when it is strictly inside `root` (the root itself is refused). */
 function resolveContained(candidate: string, root: string): string | null {
   if (candidate.split(/[\\/]/).includes('..')) return null
   const realRoot = resolveForContainment(root)
   const realCandidate = resolveForContainment(candidate)
-  return realRoot !== null && realCandidate !== null && isUnder(realCandidate, realRoot) ? realCandidate : null
+  return realRoot !== null && realCandidate !== null && realCandidate !== realRoot && isUnder(realCandidate, realRoot) ? realCandidate : null
 }
 
 function readLastLines(path: string, maxLines: number): string[] {
@@ -59,12 +60,14 @@ function readExitLines(path: string): string[] | undefined {
 /**
  * Reads bounded crash/exit diagnostics strictly inside `<stateDir>/spawn-logs/` (fail closed on
  * any path outside that root after realpath resolution). Read-only and idempotent by default; only
- * unlinks a dead bridge-life record when `req.unlinkDeadBridgeLife === true` (`reportBridgeExit`).
+ * unlinks a dead bridge-life record when `req.unlinkDeadBridgeLife === true` (`reportBridgeExit`) and this process may write
+ * the host's state (`writable`).
  */
 export function pullDiagnostics(
   req: DiagnosticsRequest,
   stateDir: string,
   bridgeEndpoint: string | undefined,
+  writable: boolean,
 ): DiagnosticsAnswer {
   const logsRoot = join(stateDir, 'spawn-logs')
   const resolveLog = (label: string, p: string | undefined): { path?: string; error?: string } => {
@@ -94,14 +97,15 @@ export function pullDiagnostics(
   if (req.pid !== undefined) {
     const lifeRoot = bridgeEndpoint ? dirname(bridgeEndpoint) : stateDir
     const rawLifePath = bridgeLifePath(lifeRoot, req.sessionId, req.pid)
-    const resolvedLife = resolveContained(rawLifePath, lifeRoot)
+    const lifeDir = bridgeLifeDir(lifeRoot)
+    const resolvedLife = resolveContained(rawLifePath, lifeDir)
     if (resolvedLife === null) {
-      return { ok: false, reason: `bridge-life path is outside ${lifeRoot}` }
+      return { ok: false, reason: `bridge-life path is outside ${lifeDir}` }
     }
     lifePath = rawLifePath
     bridgeLife = readBridgeLife(resolvedLife)
     alive = pidAlive(req.pid)
-    if (!alive && req.unlinkDeadBridgeLife === true) {
+    if (!alive && writable && req.unlinkDeadBridgeLife === true) {
       try { unlinkSync(resolvedLife) } catch {}
     }
   }
