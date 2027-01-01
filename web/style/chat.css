@@ -53,7 +53,7 @@
 /* Room above the words for Interrupt's 44px target, which stays inside the row: a tap on a message must not stop the work. */
 .doing:has(>.interrupt){padding-top:calc(36px - 1lh)}
 .doing>.waits{flex:0 1 auto;min-width:0}
-.doing>.wait-note{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;flex:0 1 auto;min-width:0;max-width:100%;line-height:1.4;font-variant-numeric:tabular-nums}
+.doing>.wait-note{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;flex:0 1 auto;min-width:0;max-width:100%;line-height:1.4}
 @media(max-width:800px){.doing{padding-inline:16px}}
 
 /* What floats over the foot of the chat, which scrolls under it: light glass, half the theme's see-through so words on it stay

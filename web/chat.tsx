@@ -35,29 +35,44 @@ const NEAR_TOP_PX = 120
 const SCROLL_SETTLE_MS = 150
 /** How lately a message must have been sent to fade in: one read after a time away, or after the connection dropped, is older. */
 const FRESH_MS = 10_000
-/** Calm client-side refresh step for an active wait countdown; no extra server polling. */
+/** Calm refresh step while more than a minute remains; final minute ticks live each second. */
 const WAIT_TICK_MS = 15_000
+const MINUTE_MS = 60_000
+const SECOND_MS = 1000
+
+/** Milliseconds until the next countdown render: 15s until the 60s handoff, 1s under 60s, undefined once due. */
+export const nextWaitDelay = (left: number): number | undefined =>
+  left <= 0 ? undefined : left <= MINUTE_MS ? (left % SECOND_MS || SECOND_MS) : Math.min(WAIT_TICK_MS, left - MINUTE_MS)
 
 /** One quiet countdown line for a thread's active `wait_for` reminder. Pure. */
 export function waitCountdown(wait: NonNullable<ChatResponse['wait']>, now = nowMs()): string {
   const left = wait.at - now
   const tail = wait.why ? ` — ${wait.why}` : ''
   if (left <= 0) return `Checking…${tail}`
-  const rem = left < 60_000 ? '<1m' : formatDuration(Math.ceil(left / 60_000) * 60_000)
+  const rem = left < MINUTE_MS ? `${Math.ceil(left / SECOND_MS)}s` : formatDuration(Math.ceil(left / MINUTE_MS) * MINUTE_MS)
   return `Checks again in ${rem} (${waitClock(wait.at, now)})${tail}`
 }
 
-/** Owns the countdown timer so each 15s tick re-renders only this line, and stops ticking once due. */
+/** Owns the countdown timer and its `role="status"` text so ticks re-render only this line and stop once due. */
 function WaitNote({ wait }: { wait: NonNullable<ChatResponse['wait']> }) {
-  const [, setTick] = useState(0)
+  const [tick, setTick] = useState(0)
   const now = nowMs()
   const due = wait.at <= now
+  const status = useMemo(
+    () => `${due ? 'Checking' : `Checks again at ${waitClock(wait.at, now)}`}${wait.why ? `, ${wait.why}` : ''}`,
+    [due, wait.at, wait.why],
+  )
   useEffect(() => {
-    if (due) return
-    const id = setInterval(() => setTick(n => n + 1), WAIT_TICK_MS)
-    return () => clearInterval(id)
-  }, [wait.at, due])
-  return <div class="m mute sm wait-note">{waitCountdown(wait, now)}</div>
+    const delay = nextWaitDelay(wait.at - nowMs())
+    if (delay === undefined) return
+    const id = setTimeout(() => setTick(n => n + 1), delay)
+    return () => clearTimeout(id)
+  }, [wait.at, tick])
+  return <>
+    <div class="m mute sm wait-note">{waitCountdown(wait, now)}</div>
+    {/* A screen reader hears when the wait is set, changed, or due — not each countdown tick or midnight flip. */}
+    <span class="vh" role="status">{status}</span>
+  </>
 }
 
 /** The first line's plain words, for a folded message. */
@@ -206,11 +221,6 @@ export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, nam
   const working = live && (!!chat?.working || isAtWork({ running, waits }))
   const wait = live && !working ? chat?.wait : undefined
   const onIt = `${name} is on it`
-  // Memoized by wait identity so neither ticks nor midnight flips repeat announcements.
-  const statusText = useMemo(
-    () => working ? onIt : wait ? `${wait.at <= nowMs() ? 'Checking' : `Checks again at ${waitClock(wait.at, nowMs())}`}${wait.why ? `, ${wait.why}` : ''}` : '',
-    [working, onIt, wait?.at, wait?.why],
-  )
   const doing = running?.now ? `${name}: ${running.now}` : onIt
   // What arrives just now, after the chat is drawn, fades in: not what it was opened with, nor what was sent while the reader was away.
   // Decided once for each, so a send tried again does not fade again.
@@ -446,9 +456,7 @@ export function ChatView({ reader, live, interrupt, refs = NO_REFS, covered, nam
     {/* What the session is doing now, and the way to stop it, over the box. */}
     <div class="doing">
       {working && <div class="m mute waits"><i class="live" data-s="working" /><span class="step">{doing}</span></div>}
-      {wait && <WaitNote wait={wait} />}
-      {/* A screen reader hears that work began or a wait changed, not each countdown tick. */}
-      <span class="vh" role="status">{statusText}</span>
+      {wait ? <WaitNote wait={wait} /> : <span class="vh" role="status">{working ? onIt : ''}</span>}
       {interrupt}
     </div>
     {question}
