@@ -37,7 +37,9 @@ describeBrowser('Later custom time picker in a browser', (h) => {
     return {
       overflow: box.scrollWidth > box.clientWidth || document.documentElement.scrollWidth > 390,
       inpTall: ir.height >= 44,
-      inpInside: ir.left >= 0 && ir.right <= 390 && ir.width >= 180,
+      inpNamed: Math.abs(ir.top + ir.height / 2 - (s => s.top + s.height / 2)(box.querySelector('.snooze').getBoundingClientRect())) < 4,
+      paired: new Set(btns.map(b => b.getBoundingClientRect().top)).size === 1,
+      inpInside: ir.left >= 0 && ir.right <= 390 && ir.width >= 250,
       btnsTall: btns.every(b => b.getBoundingClientRect().height >= 44),
       btnsInside: btns.every(b => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= 390 }),
       btnLabels: btns.map(b => b.textContent),
@@ -117,6 +119,41 @@ describeBrowser('Later custom time picker in a browser', (h) => {
     await make('answered?id=pixel')
   }, 20_000)
 
+  // Guards: an item with only its own page drawn with nothing to tap, a put-off reminder's times running into the next reminder's words, and the snooze times read as the answers to a decision.
+  test('two reminders are ruled apart, and open snooze times are a named row under their own, at phone and desk width', async () => {
+    try {
+      for (const width of [390, 1100]) {
+        await cdp('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width === 390 })
+        await make('answered?id=pixel')
+        await make('ask?id=pixel&text=the+first+PR&act=review/pr&move=https://example.com/1')
+        await make('ask?id=pixel&text=the+sign-in+model+with+words+too+long+for+a+phone&act=approve/thread&page=https://example.com/page')
+        await fresh('#/s/web-pixel')
+        await until(`document.querySelectorAll('.remind li').length === 2`)
+        await click('.remind li:first-child .btn', 'Later')
+        await click('.remind li:first-child .btn', 'In 2 hours')
+        await until(`document.querySelector('.remind li').dataset.s === 'later'`)
+        await click('.remind li:last-child .btn', 'Later')
+        await until(`!!document.querySelector('.remind li:last-child .snooze')`)
+        expect(await js(`(() => {
+          const [one, two] = document.querySelectorAll('.remind li'), box = e => e.getBoundingClientRect()
+          const group = two.querySelector('.later'), times = [...group.querySelectorAll('.btn')], done = [...two.querySelectorAll('.btn')].at(-1)
+          return {
+            ruled: parseFloat(getComputedStyle(two).borderTopWidth) > 0 && !parseFloat(getComputedStyle(one).borderTopWidth),
+            apart: Math.max(...[...one.querySelectorAll('.btn')].map(b => box(b).bottom)) < box(two.querySelector('b')).top,
+            named: [group.getAttribute('aria-label'), group.querySelector('.snooze').textContent],
+            under: times.every(b => box(b).top >= box(two.querySelector('b')).bottom && box(b).top >= box(done).bottom),
+            quieter: times.every(b => getComputedStyle(b).color !== getComputedStyle(done).color),
+            opens: two.querySelector('a')?.href,
+            fits: document.querySelector('.remind ul').scrollWidth <= document.querySelector('.remind ul').clientWidth && times.every(b => box(b).height >= (innerWidth === 390 ? 44 : 30)),
+          }
+        })()`)).toEqual({ ruled: true, apart: true, named: ['Snooze: the sign-in model with words too long for a phone', 'Snooze:'], under: true, quieter: true, opens: 'https://example.com/page', fits: true })
+      }
+    } finally {
+      await make('answered?id=pixel')
+      await cdp('Emulation.clearDeviceMetricsOverride')
+    }
+  }, 20_000)
+
   // Guards: picker overflowing a 390px phone or crushing touch targets in .remind, .pin, or #/turn, or Escape leaving #/turn.
   test('fits cleanly at 390px in remind, pin, and turn with 44px targets and safe Escape', async () => {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
@@ -129,7 +166,7 @@ describeBrowser('Later custom time picker in a browser', (h) => {
       await until(`document.querySelectorAll('.remind li').length === 2`)
       await openPicker('.remind li:nth-child(2)')
       expect(await phoneFits('.remind li:nth-child(2)')).toEqual({
-        overflow: false, inpTall: true, inpInside: true, btnsTall: true, btnsInside: true, btnLabels: ['Set', 'Cancel'],
+        overflow: false, inpTall: true, inpNamed: true, paired: true, inpInside: true, btnsTall: true, btnsInside: true, btnLabels: ['Set', 'Cancel'],
       })
       expect(await js(`(() => { document.documentElement.dataset.keyboard = ''; const r = { row1Hidden: document.querySelector('.remind li:nth-child(1)').offsetHeight === 0, inpTall: document.querySelector('.remind li:nth-child(2) .later-at').offsetHeight >= 44, btnsTall: [...document.querySelectorAll('.remind li:nth-child(2) .later .btn')].every(b => b.offsetHeight >= 44) }; delete document.documentElement.dataset.keyboard; return r })()`))
         .toEqual({ row1Hidden: true, inpTall: true, btnsTall: true })
@@ -145,7 +182,7 @@ describeBrowser('Later custom time picker in a browser', (h) => {
       await click('.pin .btn', 'Pick time…')
       await until(`document.activeElement === document.querySelector('.pin .later-at')`)
       expect(await phoneFits('.pin')).toEqual({
-        overflow: false, inpTall: true, inpInside: true, btnsTall: true, btnsInside: true, btnLabels: ['Set', 'Cancel'],
+        overflow: false, inpTall: true, inpNamed: true, paired: true, inpInside: true, btnsTall: true, btnsInside: true, btnLabels: ['Set', 'Cancel'],
       })
       await js(`document.documentElement.dataset.keyboard = ''; document.querySelector('.pin .later-at').click()`)
       await frames(2)
@@ -160,9 +197,14 @@ describeBrowser('Later custom time picker in a browser', (h) => {
       await until(`!!document.querySelector('${row}')`)
       await click(row)
       await until(`!!document.querySelector('.pk .later .btn')`)
+      await click('.pk .btn', 'Later')
+      await until(`document.activeElement?.matches('.pk .snooze~.btn')`)
+      expect(await js(`getComputedStyle(document.querySelector('.pk .snooze~.btn')).color !== getComputedStyle(document.querySelector('.pk .done')).color`)).toBe(true)
+      await press('Escape', 27)
+      await until(`!document.querySelector('.pk .snooze')`)
       await openPicker('.pk')
       expect(await phoneFits('.pk')).toEqual({
-        overflow: false, inpTall: true, inpInside: true, btnsTall: true, btnsInside: true, btnLabels: ['Set', 'Cancel'],
+        overflow: false, inpTall: true, inpNamed: true, paired: true, inpInside: true, btnsTall: true, btnsInside: true, btnLabels: ['Set', 'Cancel'],
       })
       await make('answered?id=pixel')
       await make('ask?id=pixel&text=New+peek+question')
@@ -180,7 +222,7 @@ describeBrowser('Later custom time picker in a browser', (h) => {
       await until(`document.activeElement === document.querySelector('.turn .later-at')`)
       expect(await js(`getComputedStyle(document.querySelector('.turn .tochat')).display`)).toBe('none')
       expect(await phoneFits('.turn .rest')).toEqual({
-        overflow: false, inpTall: true, inpInside: true, btnsTall: true, btnsInside: true, btnLabels: ['Set', 'Cancel'],
+        overflow: false, inpTall: true, inpNamed: true, paired: true, inpInside: true, btnsTall: true, btnsInside: true, btnLabels: ['Set', 'Cancel'],
       })
       // Letter shortcuts on #/turn do not steal focus or leave while in the input.
       for (const k of ['s', 'd', 'l', 'o']) {

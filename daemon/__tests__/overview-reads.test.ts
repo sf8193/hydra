@@ -1,8 +1,15 @@
-// Pattern 25 (docs/session-state-language.md): an item the operator holds reads as an act: a name, a verb-first move of one ask, a link. The check warns, never refuses.
-import { describe, expect, test } from 'bun:test'
+// Pattern 25 (docs/session-state-language.md): an item the operator holds reads as an act: a name, a verb-first move of one ask, a link. The check warns; an item with nothing to tap is refused.
+import { afterEach, describe, expect, test } from 'bun:test'
+import { rmSync } from 'fs'
+import { join } from 'path'
 import { readNotes } from '../../shared/overview-reads.js'
 import { effectiveTurn, withTurn } from '../../infra/home-status.js'
-import { parseProgress } from '../../app/progress.js'
+import { applyProgress, parseProgress } from '../../app/progress.js'
+import { EMPTY_CONFIG } from '../../config/load.js'
+import { STATE_DIR } from '../../infra/config.js'
+import { appendLog, DECISIONS_LOG } from '../../infra/decision-log.js'
+import { _setHydraConfigForTesting } from '../../infra/hydra-config.js'
+import { asked } from './decision-fixtures.js'
 import { itemsFollowing, NO_TURN_YET, type SentItem } from '../../shared/home-board.js'
 import { actFace } from '../../shared/acts.js'
 import { linkFace } from '../../shared/link-icons.js'
@@ -235,5 +242,49 @@ describe('complete items held by me and waits without meanwhile draw notes, not 
     expect(youPlain.kind === 'set' && youPlain.note).toBeUndefined()
     const ok = parseProgress({ in_flight: 'waiting', next: 'check job', needs_you: [], holder: 'me', wait_until: '2026-12-25T17:45:00Z', meanwhile: 'idle, nothing else to do' }, 5)
     expect(ok.kind === 'set' && ok.note).toBeUndefined()
+  })
+})
+
+// Guards: "Approve …" on the operator's phone with no link, no card and only snooze buttons under it: an ask the operator could not answer, stored with a warning.
+describe('an item held by "you" with nothing to tap is refused, and the last overview stays', () => {
+  const APPROVE = { verb: 'approve', via: 'thread' }, DECIDE = { verb: 'decide', via: 'card' }
+  const body = (over: object) => ({ in_flight: 'x', next: 'y', needs_you: [], holder: 'me', overview: { items: [{ key: 'K-1', name: 'Sign-in model', move: 'the sign-in model', holder: 'you', ...over }] } }) as never
+  const refusal = (over: object, from = {}, prior?: Parameters<typeof parseProgress>[2]) => { const r = parseProgress(body(over), 5, prior, { decisions: true, ...from }); return r.kind === 'set' ? r.refused : r.kind }
+
+  test('approve/thread needs a move_url, a url or the reply that carries it; links, which On you does not draw, do not count', () => {
+    const prior = parseProgress(body({ act: APPROVE, move_url: PR }), 1)
+    const last = prior.kind === 'set' ? prior.progress : undefined
+    const r = parseProgress(body({ act: APPROVE }), 5, last, { decisions: true })
+    expect(r.kind === 'set' && r.refused).toMatch(/the last one stays: item K-1: approve\/thread.*move_url.*decision tool/)
+    expect(r.kind === 'set' && r.progress.overview).toEqual(last!.overview)
+    expect(refusal({ act: APPROVE, move_url: 'javascript:alert(1)' })).toContain('add a move_url')
+    expect(refusal({ act: APPROVE, links: [PR] })).toContain('add a move_url')
+    for (const over of [{ move_url: PR }, { url: PR }, { url: PR, move_url: PR }]) expect(refusal({ act: APPROVE, ...over })).toBeUndefined()
+    // The reply that carries it links it, and still does when the item is sent again with no message.
+    const replied = parseProgress(body({ act: APPROVE }), 1, undefined, { askUrl: 'https://x.test/reply' })
+    expect(replied.kind === 'set' && replied.refused).toBeUndefined()
+    expect(refusal({ act: APPROVE }, {}, replied.kind === 'set' ? replied.progress : undefined)).toBeUndefined()
+  })
+  test('decide/card needs a card: no link stands in for one, and a session is not sent to a tool that is off', () => {
+    expect(refusal({ act: DECIDE, move_url: PR }, { askUrl: 'https://x.test/reply' })).toContain('use the decision tool')
+    expect(refusal({ act: DECIDE }, { decisions: false })).not.toContain('decision tool')
+  })
+  test('what someone else holds, and any other act with no link, is not refused', () => {
+    expect(refusal({ act: APPROVE, holder: { external: 'legal' } })).toBeUndefined()
+    expect(refusal({ act: { verb: 'run', via: 'task' } })).toBeUndefined()
+  })
+
+  describe('through the session record', () => {
+    afterEach(() => { _setHydraConfigForTesting(undefined); rmSync(join(STATE_DIR, DECISIONS_LOG), { force: true }) })
+    // Guards: a card of another thread, or of another case, passing for this item's.
+    test('an open card of its own thread, filed under its key, backs the item', () => {
+      _setHydraConfigForTesting({ ...EMPTY_CONFIG, decisions: { enabled: true } })
+      const apply = () => { const r = applyProgress({ sessionId: 's-dead', tmuxName: 'otter', threadId: 't-dead', sessionType: 'thread_owner', createdAt: 1 } as never, body({ act: DECIDE })); return r.kind === 'set' ? r.refused : r.kind }
+      const card = (id: string, thread: string, of: string) => appendLog(STATE_DIR, { ...asked, id, thread, case: of, expiresAt: '2099-01-01T00:00:00Z' })
+      card('a000000001', 't-other', 'K-1'); card('a000000002', 't-dead', 'K-2')
+      expect(apply()).toContain('no open decision card')
+      card('a000000003', 't-dead', 'k-1')
+      expect(apply()).toBeUndefined()
+    })
   })
 })

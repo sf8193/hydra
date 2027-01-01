@@ -11,7 +11,7 @@ export const ACTS = [
   { verb: 'merge', via: 'pr', label: 'Merge PR', icon: '🔀' },
   { verb: 'review', via: 'pr', label: 'Review PR', icon: '👀' },
   { verb: 'decide', via: 'card', label: 'Decide', icon: '🗳️', word: 'card' },
-  { verb: 'approve', via: 'thread', label: 'Approve prod', icon: '✍️', word: 'thread' },
+  { verb: 'approve', via: 'thread', label: 'Approve', icon: '✍️', word: 'thread' },
   { verb: 'login', via: 'page', label: 'Log in', icon: '🔑', word: 'page' },
   { verb: 'check', via: 'page', label: 'Check', icon: '👁️', word: 'page' },
   // Hand work on a bank's or vendor's website: an upload, a setting flipped, a button pressed.

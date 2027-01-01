@@ -1,13 +1,13 @@
 /**
  * Whether an overview's items read as acts to someone who was not there (pattern 25, "A need reads as an act"): each item is a **name** (2 to 4 words), an
  * **act** (the `move`: what the holder does, verb first, one ask) and a **link** (`move_url`) where the operator does it. The schema text teaches this; this is the
- * check on what was sent. It warns and never refuses: the item is drawn as sent, and the result says how to fix each one. Pure: no I/O.
+ * check on what was sent. `readNotes` and `turnNotes` warn: the item is drawn as sent, and the result says how to fix each one. `deadAsk` refuses. Pure: no I/O.
  *
  * Only clear cases warn. A false warning teaches agents to ignore the true ones, so a miss is better than a misfire: there is no list of verbs (a verb the list lacks, or
  * another language, would misfire).
  */
 import type { SentItem } from './home-board.js'
-import { ACT_PAIRS } from './acts.js'
+import { ACT_PAIRS, isCardAct } from './acts.js'
 import { isCompletePhase } from './phases.js'
 
 /** A move that starts with a word that plainly is not an act: a wait, a possessive, an article, a conjunction. */
@@ -30,7 +30,7 @@ function problems(i: SentItem): string[] {
     // With an act its bold label is the verb ("**Send Slack** to Ops: the wire cancel answer"): the move is the act's object.
     if (!i.act && NOT_AN_ACT.test(move)) out.push('the move is not an act for the operator: start it with the verb the operator does ("approve the refund")')
     if (twoAsks(move)) out.push('the move holds two asks: one item per ask')
-    if (!i.moveUrl && !i.links?.length) out.push('no move_url: link where the operator does it (the PR to merge, the form, your thread)')
+    if (!i.moveUrl && !i.url && !i.links?.length) out.push('no move_url: link where the operator does it (the PR to merge, the form, your thread)')
     if (!i.name) out.push('no name: add 2 to 4 words that say what it is')
     if (!i.act) out.push(`no act: say what kind of act it is, act: { verb, via }, one of ${ACT_PAIRS}`)
   }
@@ -46,6 +46,19 @@ function problems(i: SentItem): string[] {
   const tracker = /^([A-Z][A-Z0-9]+)-\d+$/.exec(i.key)?.[1]
   for (const [k, prefix] of text.matchAll(TICKET)) if (prefix === tracker && i.key !== k && !linked.some(l => l.includes(k))) out.push(`${k} is named but not linked: put its URL in url or links`)
   return [...new Set(out)]
+}
+
+/** What backs an item: `card`, an open decision card of its thread filed under its key; `reply`, a link to the reply that carried it; `decisions`, whether the decision tool is on. */
+export type Backing = { card: () => boolean; reply: boolean; decisions: boolean }
+
+/** Why an item held by "you" gives the operator nothing to tap, or undefined when it does: an answer on a card that is not open, or an approval with no place to give it. */
+export function deadAsk(i: Pick<SentItem, 'holder' | 'act' | 'moveUrl' | 'url'>, { card, reply, decisions }: Backing): string | undefined {
+  if (i.holder !== 'you' || !i.act) return undefined
+  if (isCardAct(i.act)) return card() ? undefined : decisions
+    ? 'decide/card, but this thread has no open decision card whose case is this key: use the decision tool to ask for a choice (its card appears on the board by itself), and leave this item out'
+    : 'decide/card, but decision cards are turned off: send the act that fits, with a move_url where the operator does it'
+  if (i.act.via === 'thread' && !i.moveUrl && !i.url && !reply && !card()) return `${i.act.verb}/${i.act.via}, but nothing for the operator to open: add a move_url (http(s)) where they approve${decisions ? ', or use the decision tool to ask for the approval' : ''}`
+  return undefined
 }
 
 /** What reads badly in a session's own turn, each with how to fix it: for "you", an act and a verb-first next; for a step that waits (wait_until or an external holder), a meanwhile. */

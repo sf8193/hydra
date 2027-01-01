@@ -11,7 +11,7 @@ export function Reminder({ items, later }: { items: { text: string; /** The boar
   return <section class="remind" data-s={later ? 'later' : 'you'} aria-label={later ? CALLED.later : 'Reminder'}>
     <ul>{items.map(({ text, line, put, off, done }) => {
       // Where it is done, ahead of the message that says it. Only a web address is ever a link.
-      const url = [line?.direct?.url, line?.moveUrl].find(u => u && /^https?:\/\//i.test(u))
+      const url = [line?.direct?.url, line?.moveUrl, line?.url].find(u => u && /^https?:\/\//i.test(u))
       return <li data-s={off ? 'later' : 'you'}><b>{actFace(line?.act, '')?.label ?? (off ? CALLED.later : 'Reminder')}</b>
         {url ? <a href={url} target="_blank" rel="noreferrer noopener"><span>{text}</span> <span aria-hidden="true">↗</span></a> : <span>{text}</span>}
         <div class="ends">{put}{done && <button class="btn" aria-label={`Done: ${text}`} onClick={done}>Done</button>}</div></li>

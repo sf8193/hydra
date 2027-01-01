@@ -76,12 +76,19 @@ An item's `act` says what kind of thing its holder does, and where: a verb paire
 | `merge` / `pr` | **Merge PR** | 🔀 | the PR's number (`#10371`) |
 | `review` / `pr` | **Review PR** | 👀 | the PR's number |
 | `decide` / `card` | **Decide** | 🗳️ | `card` |
-| `approve` / `thread` | **Approve prod** | ✍️ | `thread` |
+| `approve` / `thread` | **Approve** | ✍️ | `thread` |
 | `login` / `page` | **Log in** | 🔑 | `page` |
 | `check` / `page` | **Check** | 👁️ | `page` |
 | `click` / `website` | **Click on website** | 🖱️ | `site` |
 
 `click` / `website` is hand work on a bank's or vendor's website: an upload, a setting flipped, a button pressed.
+
+An item held by `you` must give the operator somewhere to act, or the overview is refused (`deadAsk` in `shared/overview-reads.ts`; the last overview stays):
+
+- `decide` / `card` needs an open decision card in the session's thread whose `case` is the item's key. A card is on the board by itself, so most items like this are not needed.
+- `approve` / `thread` needs one of: a `move_url`, a `url` (Slack, and Discord for a named item, link the key to it, not the move), the reply that first carried the item (where the platform links messages; Web does not), or such a card. `links` do not count: On you does not draw them.
+
+Any other act with no link still draws only a warning.
 
 Drawn, in a hand-off feed and on the board alike:
 
@@ -181,7 +188,7 @@ The owner chooses, and nothing is guessed. An overview item that sends a `holder
 - **The builder's own needs are its own.** Its `needs_you` lines and its status are listed in 🫵 On you under the builder's name, as for any session; nothing an item does hides them. Where an item following the builder says the same need (its status move, or its declared turn of "you" with the same words as a `needs_you` line, case apart), that need is counted and listed once, under the item.
 - **The owner's row status** is what `needsOperator` says of its items as stored: an item that follows a builder is not read there, so an idle owner whose only need is a followed turn is Idle in the row and in `hydra list`, while its headline and the top 🫵 On you count that turn.
 - `hydra list --json` gives such an item the builder's effective turn in the listed overview, so the list agrees with the board.
-- `hydra list --json` also gives each session `items`: its overview items as the board reads them (the same function, `itemsOf`), for a script that checks them. Each is `{ key, name?, label?, phase?, holder?, not_started?, heldBy?, move, move_url?, since, links?, builder?, wait_until?, meanwhile?, woken_at? }`: `phase` is a list of strings when set; `holder` is `"you"`, `"me"` or `{ "external": name }` after the builder's turn is followed (absent when `not_started: true`); a step held by a live session (one the board would draw, not a dead or gone one) is `me` and `heldBy` names that session; `since` is epoch ms (when it began waiting, else when hydra first saw it); `wait_until` and `woken_at` are ISO 8601 strings; `move_url` links the reply that asked it when the session gave none. The field is left out when the session has no items, and a session's own lines and decision cards are not in it.
+- `hydra list --json` also gives each session `items`: its overview items as the board reads them (the same function, `itemsOf`), for a script that checks them. Each is `{ key, name?, label?, phase?, holder?, not_started?, heldBy?, move, move_url?, url?, since, links?, builder?, wait_until?, meanwhile?, woken_at? }`: `phase` is a list of strings when set; `holder` is `"you"`, `"me"` or `{ "external": name }` after the builder's turn is followed (absent when `not_started: true`); a step held by a live session (one the board would draw, not a dead or gone one) is `me` and `heldBy` names that session; `since` is epoch ms (when it began waiting, else when hydra first saw it); `wait_until` and `woken_at` are ISO 8601 strings; `move_url` links the reply that asked it when the session gave none; `url` is the item's own page, given alone when the session sent the same `move_url`. The field is left out when the session has no items, and a session's own lines and decision cards are not in it.
 
 ## How a session states it
 

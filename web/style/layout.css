@@ -133,8 +133,9 @@
 .pk .picks:has(>.done){display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px}
 .ans .btn{flex:1 1 auto;height:auto;min-height:48px;padding:11px 14px;white-space:normal}.ans .card .acts .btn{min-height:48px}
 .rest{flex:none;display:flex;flex-wrap:wrap;gap:0 14px;align-items:center;padding:4px 6px}.rest .acts{margin:0;padding:0}.rest .later:has(.later-at){gap:8px;align-items:center}
-/* Keep picker buttons alongside Done inside .remind and .pk on both desk and phone. */
-.remind .later,.pk .picks:has(>.done) .later{display:contents}
+/* Later, or Bring back, sits beside Done; the open snooze times are a row of their own. */
+:is(.remind,.pk .picks:has(>.done)) .later:not(:has(.snooze)){display:contents}
+.pk .picks:has(>.done) .later:has(.snooze){flex:1 1 100%}
 .turn kbd{margin-right:8px}
 .nth+h2{margin-top:-6px}.ctx:empty{display:none}
 .clear{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px 24px 15vh;text-align:center}
@@ -223,7 +224,8 @@ html:has(.app.insession),body:has(.app.insession){overscroll-behavior-y:none}
 .app .rest:has(.later-at){gap:4px 0;padding-bottom:max(12px,calc(6px + env(safe-area-inset-bottom,0px)))}
 /* The times to put it off to need its room. */
 .rest:has(.later .btn+.btn) .tochat{display:none}
-.later:has(.later-at){flex:1 1 100%;max-width:100%}.later-at{flex:1 1 100%}
+.later:has(.later-at){flex:1 1 100%;max-width:100%}/* The date shares a row with its label only: Set and Cancel stay together under it. */
+.later-at{flex:1 1 calc(100% - 80px)}
 /* What the swipe under way will do. */
 .turn[data-swiped]::after{position:absolute;top:210px}.turn[data-swiped=left]::after{content:'Skip';right:26px}.turn[data-swiped=right]::after{content:'Back';left:26px}
 /* Over the row under the answers: it moves none of them, now or as it goes, and hides none. */
