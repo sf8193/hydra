@@ -146,6 +146,7 @@ export class WebGateway implements ChatGateway {
   async fetchMessagePage(channelId: string): Promise<{ messages: FetchedMessage[] }> { return { messages: await this.fetchMessages(channelId, Infinity) } }
   // Not "deleted" (null): with no store, web cannot tell. So a save leaves in place what the chat no longer holds.
   async fetchMessageById(): Promise<never> { throw new Error('web keeps no messages') }
+  async fetchMessagesBefore(): Promise<never> { throw new Error('web keeps no messages') }
   async readTyped(channelId: string, messageId: string): Promise<FetchedMessage | null> {
     return (await this.fetchMessages(channelId, Infinity)).find(m => m.id === messageId) ?? null
   }

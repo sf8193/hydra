@@ -41,7 +41,7 @@ describe('readSlackLink', () => {
 })
 
 describe('readDiscordLink', () => {
-  const channelOf = async () => ({ messages: { fetch: async (id: string) => ({ id, author: { id: 'U1', username: 'op' }, content: 'go', attachments: { size: 0 }, createdAt: new Date(0) }) as any } })
+  const channelOf = async () => ({ messages: { fetch: async (o: { message: string; force: true }) => ({ id: o.force && o.message, author: { id: 'U1', username: 'op' }, content: 'go', attachments: { size: 0 }, createdAt: new Date(0) }) } }) as any
   test('reads a message link into the sender\'s own channel and no other', async () => {
     expect(await readDiscordLink('https://discord.com/channels/1/22/333', '22', channelOf)).toMatchObject({ id: '333', authorId: 'U1' })
     expect(await readDiscordLink('https://discord.com/channels/1/99/333', '22', channelOf)).toBeUndefined()

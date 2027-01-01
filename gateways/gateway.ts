@@ -81,6 +81,10 @@ export type FetchedMessage = {
   content: string
   attachmentCount: number
   createdAt: Date
+  /** When its text was last changed, as the platform marks it; absent when the platform marks no edit. */
+  editedAt?: Date
+  /** The id of the message it replies to, where the platform has a reply to one message (Discord; Slack has none). */
+  repliesTo?: string
 }
 
 /** One page of a channel's or thread's messages. `next` reads the following page; absent once the history is read to its end. */
@@ -342,7 +346,9 @@ export interface ChatGateway {
   readLinkedMessage(url: string, within: string): Promise<FetchedMessage | undefined>
   /** Reads a whole history a page at a time, in the platform's own paging order (newest first on Discord, oldest first in a Slack thread). Pass a page's `next` back as `cursor`. With `since`, no page reaches further back than that time. */
   fetchMessagePage(channelId: string, cursor?: string, since?: Date): Promise<MessagePage>
-  /** One message by id: null when the platform says it does not exist there; throws when it cannot tell. */
+  /** The newest `limit` messages people and bots posted before the message `messageId`, oldest first; `older`: the history goes further back. Throws when it cannot be read. */
+  fetchMessagesBefore(channelId: string, messageId: string, limit: number): Promise<{ messages: FetchedMessage[]; older: boolean }>
+  /** One message by id, as it is now: null when the platform says it does not exist there; throws when it cannot tell. */
   fetchMessageById(channelId: string, messageId: string): Promise<FetchedMessage | null>
   /** A message by id for reading a typed reply, where `fetchMessageById` cannot read (web). The caller checks whose it is. */
   readTyped?(channelId: string, messageId: string): Promise<FetchedMessage | null>

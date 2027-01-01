@@ -45,7 +45,7 @@ import { buttonRow, dmPayload, type Discord } from './discord-buttons.js'
 import { discordSubtext } from './discord-subtext.js'
 import { dispatchHomeInteraction, HOME_DRAWING, postHomePages, registerHomeCommand, registerHomeIn } from './discord-home.js'
 import { readDiscordLink, resolveDiscordLink } from './discord-link.js'
-import { readDiscordMessage, readDiscordPage, readDiscordRecent } from './discord-history.js'
+import { readDiscordBefore, readDiscordMessage, readDiscordPage, readDiscordRecent } from './discord-history.js'
 import { ThrottledQueue } from '../throttled-queue.js'
 import type { PermissionGap } from '../shared/permission-gaps.js'
 import { discordPermissionGaps, logPermissionGaps, pinRefusal } from './discord-permissions.js'
@@ -468,7 +468,7 @@ export class DiscordGateway implements ChatGateway {
   fetchMessages(channelId: string, limit: number): Promise<FetchedMessage[]> { return readDiscordRecent(this.fetchTextChannel(channelId), limit) }
   fetchMessagePage(channelId: string, cursor?: string, since?: Date): Promise<MessagePage> { return readDiscordPage(this.fetchTextChannel(channelId), cursor, since) }
   fetchMessageById(channelId: string, messageId: string): Promise<FetchedMessage | null> { return readDiscordMessage(this.fetchTextChannel(channelId), messageId) }
-
+  fetchMessagesBefore(channelId: string, messageId: string, limit: number) { return readDiscordBefore(this.fetchTextChannel(channelId), messageId, limit) }
   readLinkedMessage(url: string, within: string) { return readDiscordLink(url, within, id => this.fetchTextChannel(id)) }
   resolveLink(url: string, knownThreadUrl?: (id: string) => string | undefined) { return resolveDiscordLink(url, id => this.conn?.client.channels.cache.get(id), knownThreadUrl) }
   async createThread(channelId: string, name: string, opts?: {

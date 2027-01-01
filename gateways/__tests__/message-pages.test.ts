@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'bun:test'
-import { discordMessagePage, DISCORD_PAGE_SIZE, readDiscordMessage, readDiscordPage } from '../discord-history.js'
-import { readSlackMessage, slackMessagePage, SLACK_PAGE_SIZE } from '../slack-history.js'
+import { discordMessagePage, DISCORD_PAGE_SIZE, readDiscordBefore, readDiscordMessage, readDiscordPage } from '../discord-history.js'
+import { readSlackBefore, readSlackMessage, slackMessagePage, SLACK_PAGE_SIZE } from '../slack-history.js'
 
 const discordMessage = (id: string, at = new Date(0)) => ({ id, author: { id: 'u', username: 'name' }, content: id, attachments: { size: 0 }, createdAt: at }) as any
 
@@ -79,7 +79,7 @@ describe('reading one message', () => {
     const fails = (code: number) => ({ messages: { fetch: async () => { throw Object.assign(new Error('nope'), { code }) } } })
     expect(await readDiscordMessage(Promise.resolve(fails(10008) as any), '1')).toBeNull()
     await expect(readDiscordMessage(Promise.resolve(fails(50001) as any), '1')).rejects.toThrow('nope')
-    const ok = { messages: { fetch: async (id: unknown) => discordMessage(String(id)) } }
+    const ok = { messages: { fetch: async (o: { message: string; force: true }) => discordMessage(o.force && o.message) } }
     expect((await readDiscordMessage(Promise.resolve(ok as any), '7'))!.id).toBe('7')
   })
 
@@ -94,5 +94,46 @@ describe('reading one message', () => {
     expect(seen[0]).toEqual({ channel: 'C1', oldest: '1.000300', latest: '1.000300', inclusive: true, limit: 2, ts: '1.000000' })
     messages = [{ ts: '1.000000', user: 'U1', text: 'parent' }]
     expect(await readSlackMessage(c as any, 'C1', '1.000000', '1.000300')).toBeNull()
+  })
+})
+
+describe('reading what stood before a message', () => {
+  test('Discord: oldest first, with the edit and reply marks, without Discord\'s own notices; a full read says there is more', async () => {
+    const at = new Date(5), asks: unknown[] = []
+    const newestFirst = [
+      { ...discordMessage('9'), type: 19, reference: { messageId: '4' }, editedAt: at }, { ...discordMessage('8'), type: 4, system: true },
+      { ...discordMessage('7'), type: 0, reference: { messageId: '4' }, editedAt: null },
+    ]
+    const ch = Promise.resolve({ messages: { fetch: async (o: unknown) => { asks.push(o); return new Map(newestFirst.map((m, i) => [i, m])) } } } as any)
+    const r = await readDiscordBefore(ch, '10', 3)
+    expect(asks).toEqual([{ limit: 3, before: '10' }])
+    expect(r.messages.map(m => [m.id, m.repliesTo, m.editedAt])).toEqual([['7', undefined, undefined], ['9', '4', at]])
+    expect(r.older).toBe(true)
+    expect((await readDiscordBefore(ch, '10', 4)).older).toBe(false)
+  })
+
+  test('Slack thread: read forward to the message across pages, the newest kept, the parent once, an edit\'s time read', async () => {
+    const asks: any[] = [], root = { ts: '1.000000', user: 'U1', text: 'root' }
+    const reply = (n: number, over = {}) => ({ ts: `1.00000${n}`, bot_id: 'B1', text: `r${n}`, ...over })
+    const pages: Record<string, object> = {
+      '': { messages: [root, reply(1), reply(2)], response_metadata: { next_cursor: 'c' } },
+      c: { messages: [root, reply(3, { edited: { user: 'U', ts: '7.000000' } }), reply(4)], response_metadata: { next_cursor: '' } },
+    }
+    const c = { conversations: { replies: async (a: any) => { asks.push(a); return pages[a.cursor ?? ''] } } } as any
+    const r = await readSlackBefore(c, 'C1', '1.000000', '1.000004', 2)
+    expect(r.messages.map(m => [m.id, m.authorId, m.editedAt?.getTime()])).toEqual([['1.000002', 'B1', undefined], ['1.000003', 'B1', 7000]])
+    expect(r.older).toBe(true)
+    expect(asks.map(a => [a.ts, a.latest, a.cursor])).toEqual([['1.000000', '1.000004', undefined], ['1.000000', '1.000004', 'c']])
+    expect(await readSlackBefore(c, 'C1', '1.000000', '1.000004', 9)).toMatchObject({ messages: { length: 4 }, older: false })
+    const endless = { conversations: { replies: async () => ({ messages: [root], response_metadata: { next_cursor: 'again' } }) } } as any
+    await expect(readSlackBefore(endless, 'C1', '1.000000', '1.000004', 2)).rejects.toThrow('too long')
+  })
+
+  test('Slack channel: one read of its newest before the message, turned oldest first', async () => {
+    const asks: any[] = []
+    const c = { conversations: { history: async (a: any) => { asks.push(a); return { messages: [{ ts: '3.000000', user: 'U1' }, { ts: '2.000000', user: 'U1' }], has_more: true } } } } as any
+    const r = await readSlackBefore(c, 'D1', undefined, '4.000000', 2)
+    expect(r.messages.map(m => m.id)).toEqual(['2.000000', '3.000000']); expect(r.older).toBe(true)
+    expect(asks).toEqual([{ channel: 'D1', latest: '4.000000', limit: 2 }])
   })
 })
