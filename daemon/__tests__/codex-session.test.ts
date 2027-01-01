@@ -147,6 +147,16 @@ describe('codex-session.ts', () => {
     writeState('turn-steered', { threadId: 'th-2', transcriptPath: steered, live: 'idle' }, tDone + 1000)
     expect(codexTurn('turn-steered', tSteer)).toMatchObject({ complete: true, text: 'steered-answer' })
 
+    // A non-UserMessage item_completed (e.g. AgentMessage) inside turn A must NOT count as a user message.
+    const nonUserItem = join(dir, 'r2-non-user-item.jsonl')
+    writeFileSync(nonUserItem, [
+      JSON.stringify({ timestamp: new Date(tAsk).toISOString(), type: 'event_msg', payload: { type: 'task_started' } }),
+      JSON.stringify({ timestamp: new Date(tSteer).toISOString(), type: 'event_msg', payload: { type: 'item_completed', item: { type: 'AgentMessage', id: 'a-1', content: [{ text: 'thinking' }] } } }),
+      JSON.stringify({ timestamp: new Date(tDone).toISOString(), type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'answer-to-a' } }),
+    ].join('\n') + '\n')
+    writeState('turn-non-user', { threadId: 'th-2', transcriptPath: nonUserItem, live: 'idle' }, tDone + 1000)
+    expect(codexTurn('turn-non-user', tSteer)).toMatchObject({ complete: false, text: null })
+
     // A turn larger than 64 KB still finds task_started by widening the read.
     const big = join(dir, 'r2-big.jsonl')
     writeFileSync(big, [

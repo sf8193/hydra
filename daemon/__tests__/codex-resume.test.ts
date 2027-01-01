@@ -340,6 +340,18 @@ describe('handleResumeIntercept — Codex', () => {
     expect(launches[0].input.continuation).toEqual({ kind: 'resume-session', fromSessionId: dead.sessionId })
     expect(registry.reservedNames.has(home)).toBe(false)
   })
+
+  test('revive does not release a pre-existing external reservation matching the worktree base and codexHomeName', async () => {
+    const home = 'r16ext'
+    seedDead('codex', { tmuxName: home, codexHomeName: home, worktree: { repo: tmpdir(), path: tmpdir(), branch: `wt/${home}` } })
+    registry.reservedNames.add(home)
+    try {
+      await handleResumeIntercept(msg())
+      expect(registry.reservedNames.has(home)).toBe(true)
+    } finally {
+      registry.reservedNames.delete(home)
+    }
+  })
 })
 
 describe('handleResumeIntercept — omp', () => {

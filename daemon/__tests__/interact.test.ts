@@ -44,8 +44,8 @@ test('a paste of any length reaches the named pane through a buffer and a file t
 })
 
 test('a paste strips ESC so embedded paste-end sequences cannot break out of bracketed paste', async () => {
-  await host.interact({ tmuxName: 'esc' }, { kind: 'paste', text: 'hi\x1b[201~\r/quit\r' })
-  expect(paneLog('=esc:')).toBe('hi[201~\r/quit\r')
+  await host.interact({ tmuxName: 'esc' }, { kind: 'paste', text: 'hi\x1b[201~\r/quit\x1b[200~\r' })
+  expect(paneLog('=esc:')).toBe('hi[201~\r/quit[200~\r')
 })
 
 test('a paste that fails deletes its buffer', async () => {
