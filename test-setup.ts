@@ -202,23 +202,35 @@ plugin({
 
 // Cache buildPage() once per scripts/test.sh ephemeral run dir without adding a test hook to web/build.ts.
 // Invariant: buildPage() takes zero args and reads only static repo files, so one cache file is valid for a single run.
-const BUILD_PAGE_RE = /export\s+async\s+function\s+buildPage\s*\(\s*\)\s*:\s*Promise<\s*string\s*>\s*\{/
+const BUILD_PAGE_RE = /^export\s+async\s+function\s+buildPage\s*\(\s*\)\s*:\s*Promise<\s*string\s*>\s*\{/m
 plugin({
   name: 'hydra-test-page-cache',
   setup(build) {
     build.onLoad({ filter: new RegExp(`^${escapeRe(join(repoRoot, 'web', 'build.ts'))}$`) }, ({ path }) => {
       const src = readFileSync(path, 'utf8')
       if (!BUILD_PAGE_RE.test(src)) throw new Error('test-setup: buildPage signature changed in web/build.ts')
+      const wrapper = `
+import { readFileSync as _pcRead, renameSync as _pcRename, rmSync as _pcRm, writeFileSync as _pcWrite } from 'fs'
+export async function buildPage(): Promise<string> {
+  const p = process.env.HYDRA_TEST_PAGE_CACHE
+  if (p) {
+    try { return _pcRead(p, 'utf8') } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+    }
+  }
+  const html = await _buildPageRaw()
+  if (p) {
+    const tmp = \`\${p}.\${process.pid}.\${Math.random().toString(36).slice(2)}.tmp\`
+    try { _pcWrite(tmp, html); _pcRename(tmp, p) } catch (e) {
+      _pcRm(tmp, { force: true })
+      throw e
+    }
+  }
+  return html
+}
+`
       return {
-        contents: src.replace(BUILD_PAGE_RE, 'async function _buildPageRaw(): Promise<string> {')
-          + `\nimport { readFileSync as _pcRead, renameSync as _pcRename, rmSync as _pcRm, writeFileSync as _pcWrite } from 'fs'\n`
-          + `export async function buildPage(): Promise<string> {\n`
-          + `  const p = process.env.HYDRA_TEST_PAGE_CACHE\n`
-          + `  if (p) { try { return _pcRead(p, 'utf8') } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e } }\n`
-          + `  const html = await _buildPageRaw()\n`
-          + `  if (p) { const tmp = \`\${p}.\${process.pid}.\${Math.random().toString(36).slice(2)}.tmp\`; try { _pcWrite(tmp, html); _pcRename(tmp, p) } catch (e) { _pcRm(tmp, { force: true }); throw e } }\n`
-          + `  return html\n`
-          + `}\n`,
+        contents: src.replace(BUILD_PAGE_RE, 'async function _buildPageRaw(): Promise<string> {') + wrapper,
         loader: 'ts' as const,
       }
     })

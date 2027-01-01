@@ -224,7 +224,6 @@ describe('hydra-test-page-cache plugin', () => {
     try {
       process.env.HYDRA_TEST_PAGE_CACHE = cache
       const built = await buildPage()
-      expect(existsSync(cache)).toBe(true)
       expect(readFileSync(cache, 'utf8')).toBe(built)
       expect(readdirSync(dir)).toEqual(['built-page.html'])
 

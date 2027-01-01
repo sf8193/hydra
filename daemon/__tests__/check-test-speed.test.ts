@@ -93,8 +93,9 @@ describe('scripts/check-test-speed.ts', () => {
     expect(timingViolations(185, true)).toEqual({ errors: ['full test suite took 185s (CI max 180s)'], warnings: [] })
 
     expect(timingViolations(55, true, 4)).toEqual({ errors: [], warnings: [] })
-    expect(timingViolations(65, true, 4)).toEqual({ errors: [], warnings: ['test shard (1/4) took 65s (CI target <= 60s)'] })
-    expect(timingViolations(95, true, 4)).toEqual({ errors: ['test shard (1/4) took 95s (CI max 90s)'], warnings: [] })
+    expect(timingViolations(65, true, 4)).toEqual({ errors: [], warnings: ['test shard (4-way) took 65s (CI target <= 60s)'] })
+    expect(timingViolations(95, true, 4)).toEqual({ errors: ['test shard (4-way) took 95s (CI max 90s)'], warnings: [] })
+    expect(() => timingViolations(10, true, 0)).toThrow()
   })
 
   // Regression guarded: malformed CLI flags must fail loudly instead of silently exiting 0.

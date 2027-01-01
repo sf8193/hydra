@@ -55,6 +55,14 @@ find /tmp/ -maxdepth 1 -type d -user "$uid" -name 'ht-??????' -mtime +0 2>/dev/n
   kill_run_tmux "$stale"
   rm -rf "$stale"
 done
+# Capture and validate optional shard count up front so it does not leak into bun test or spawned children.
+shard_total="${HYDRA_TEST_SHARD_TOTAL:-}"
+unset HYDRA_TEST_SHARD_TOTAL
+if [ -n "$shard_total" ]; then
+  case "$shard_total" in
+    *[!0-9]*|0*) echo "scripts/test.sh: HYDRA_TEST_SHARD_TOTAL must be a positive integer, got '$shard_total'" >&2; exit 1 ;;
+  esac
+fi
 # Never inherit a caller's page cache path (e.g. when HYDRA_TEST_STATE_DIR is set).
 unset HYDRA_TEST_PAGE_CACHE
 run_tmp=""
@@ -120,8 +128,8 @@ if [ "$status" -eq 0 ]; then
   if [ "$#" -eq 0 ]; then
     bun "$root/scripts/check-test-speed.ts" --elapsed-sec "$(($(date +%s) - t0))"
     status=$?
-  elif [ -n "${HYDRA_TEST_SHARD_TOTAL:-}" ]; then
-    bun "$root/scripts/check-test-speed.ts" --elapsed-sec "$(($(date +%s) - t0))" --total "$HYDRA_TEST_SHARD_TOTAL"
+  elif [ -n "$shard_total" ]; then
+    bun "$root/scripts/check-test-speed.ts" --elapsed-sec "$(($(date +%s) - t0))" --total "$shard_total"
     status=$?
   fi
 fi

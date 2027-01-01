@@ -9,11 +9,11 @@ export const DEFAULT_WEIGHT_MS = 1000
 const cmpPath = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
 /** Assign files to `total` shards via LPT greedy bin-packing; each shard stays heaviest-first. */
-export function assignShards(files: readonly string[], timings: Readonly<Record<string, number>>, total: number, defaultWeightMs = DEFAULT_WEIGHT_MS): string[][] {
-  if (!Number.isInteger(total) || total < 1) throw new Error(`total must be a positive integer, got ${total}`)
+export function assignShards(files: readonly string[], timings: Readonly<Record<string, number>>, total: number): string[][] {
+  if (!Number.isSafeInteger(total) || total < 1) throw new Error(`total must be a positive safe integer, got ${total}`)
   const weighted = files.map(path => {
     const w = timings[path]
-    return { path, weight: typeof w === 'number' && Number.isFinite(w) && w >= 0 ? w : defaultWeightMs }
+    return { path, weight: typeof w === 'number' && Number.isFinite(w) && w >= 0 ? w : DEFAULT_WEIGHT_MS }
   }).sort((a, b) => b.weight - a.weight || cmpPath(a.path, b.path))
   const bins = Array.from({ length: total }, () => ({ load: 0, files: [] as string[] }))
   for (const { path, weight } of weighted) {
@@ -31,10 +31,10 @@ const TEST_FILE_RE = /[._](?:test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/
 export function discoverTestFiles(cwd: string): string[] {
   const env = { ...process.env }
   for (const k of Object.keys(env)) if (k.startsWith('GIT_')) delete env[k]
-  const raw = execFileSync('git', ['ls-files'], { cwd, env, encoding: 'utf8' })
+  const raw = execFileSync('git', ['ls-files', '-z'], { cwd, env, encoding: 'utf8' })
   const cfg = Bun.TOML.parse(readFileSync(join(cwd, 'bunfig.toml'), 'utf8')) as { test?: { pathIgnorePatterns?: string[] } }
   const ignores = (cfg.test?.pathIgnorePatterns ?? []).map(p => new Bun.Glob(p))
-  return raw.split('\n').filter(f => f && TEST_FILE_RE.test(f) && !ignores.some(g => g.match(f)))
+  return raw.split('\0').filter(f => f && TEST_FILE_RE.test(f) && !ignores.some(g => g.match(f)))
 }
 
 export function parseArgs(argv: readonly string[]): { shard: number; total: number } | { error: string } {
@@ -43,7 +43,7 @@ export function parseArgs(argv: readonly string[]): { shard: number; total: numb
     const arg = argv[i]!
     if (arg !== '--shard' && arg !== '--total') return { error: `unknown argument: ${arg}` }
     const val = argv[++i]
-    if (!val || !/^[1-9]\d*$/.test(val)) return { error: `${arg} must be a positive integer, got "${val ?? ''}"` }
+    if (!val || !/^[1-9]\d*$/.test(val) || !Number.isSafeInteger(Number(val))) return { error: `${arg} must be a positive integer, got "${val ?? ''}"` }
     if (arg === '--shard') shard = Number(val); else total = Number(val)
   }
   if (shard === undefined || total === undefined) return { error: 'usage: --shard <1..N> --total <N>' }

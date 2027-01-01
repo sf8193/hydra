@@ -6,8 +6,9 @@
 //      `*.test.ts(x)` and `__tests__/` helpers. Existing files sit in shrink-only maps below.
 //      Lexical, not proof — the structure is the answer.
 //   2. Total-suite timing guard (`bun scripts/check-test-speed.ts --elapsed-sec <n>`):
-//      called by `scripts/test.sh` after every full-suite pass. Warns locally (> 60s),
-//      warns in CI (> 135s), and fails only in CI (> 180s) so local host load never fails a green run.
+//      called by `scripts/test.sh` after every full-suite or sharded CI pass (--total <n> enforces
+//      the 4-way shard budget: 60s warn / 90s fail). Warns locally (> 60s), warns in CI (> 135s full
+//      / > 60s shard), and fails only in CI (> 180s full / > 90s shard).
 //   bun scripts/check-test-speed.ts --list   print ALLOWED_SLEEPS / ALLOWED_SPAWNS for the current tree
 
 import { execFileSync } from 'child_process'
@@ -396,8 +397,12 @@ export function timingViolations(
   isCI = envIsCI(),
   totalShards = 1,
 ): { errors: string[]; warnings: string[] } {
+  if (!Number.isSafeInteger(totalShards) || totalShards < 1) {
+    throw new Error(`totalShards must be a positive safe integer, got ${totalShards}`)
+  }
   const sharded = totalShards > 1
-  const label = sharded ? `test shard (1/${totalShards})` : 'full test suite'
+  const label = sharded ? `test shard (${totalShards}-way)` : 'full test suite'
+  // Shard caps are calibrated for 4-way CI (bounded by the heaviest browser test + runner overhead).
   const ciWarn = sharded ? CI_WARN_SHARD_SEC : CI_WARN_TOTAL_SEC
   const ciMax = sharded ? CI_MAX_SHARD_SEC : CI_MAX_TOTAL_SEC
   if (isCI) {
@@ -438,7 +443,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCli {
       elapsedSec = Number(val)
     } else if (arg === '--total') {
       const val = argv[++i]
-      if (!val || !/^[1-9]\d*$/.test(val)) {
+      if (!val || !/^[1-9]\d*$/.test(val) || !Number.isSafeInteger(Number(val))) {
         return { mode: 'error', message: `--total must be a positive integer, got "${val ?? ''}"` }
       }
       totalShards = Number(val)

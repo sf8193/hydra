@@ -70,8 +70,6 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      SHARD_TOTAL: 4 # keep strategy.matrix.shard in sync with 1..SHARD_TOTAL
     strategy:
       fail-fast: false
       matrix:
@@ -89,12 +87,12 @@ jobs:
       - name: Install tmux
         run: sudo apt-get install -y tmux
 
-      - name: Run test shard ${{ matrix.shard }}/${{ env.SHARD_TOTAL }}
+      - name: Run test shard ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
           mkdir -p ~/.claude/channels/discord
-          files=$(bun scripts/shard-tests.ts --shard "${{ matrix.shard }}" --total "${{ env.SHARD_TOTAL }}")
-          [ -n "$files" ] || { echo "shard ${{ matrix.shard }}/${{ env.SHARD_TOTAL }} is empty" >&2; exit 1; }
+          files=$(bun scripts/shard-tests.ts --shard "${{ matrix.shard }}" --total "${{ strategy.job-total }}")
+          [ -n "$files" ] || { echo "shard ${{ matrix.shard }}/${{ strategy.job-total }} is empty" >&2; exit 1; }
           IFS='
           '
           set -f
-          HYDRA_TEST_SHARD_TOTAL="${{ env.SHARD_TOTAL }}" bun run test $files
+          HYDRA_TEST_SHARD_TOTAL="${{ strategy.job-total }}" bun run test $files

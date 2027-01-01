@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { assignShards, DEFAULT_WEIGHT_MS, discoverTestFiles, formatShard, parseArgs } from '../shard-tests.ts'
+import { assignShards, discoverTestFiles, formatShard, parseArgs } from '../shard-tests.ts'
 
 describe('scripts/shard-tests.ts', () => {
   // Guards: a test file dropped or run twice across CI shards.
@@ -38,7 +38,6 @@ describe('scripts/shard-tests.ts', () => {
     expect(a).toEqual(b)
     // u1/u2 tie at DEFAULT_WEIGHT_MS (1000), so path order puts u1 before u2 and both go to shard 2 (< 5000).
     expect(a).toEqual([['heavy.test.ts'], ['u1.test.ts', 'u2.test.ts', 'light.test.ts']])
-    expect(DEFAULT_WEIGHT_MS).toBeGreaterThan(0)
   })
 
   // Guards: malformed CLI args silently picking the wrong shard or exiting 0.
