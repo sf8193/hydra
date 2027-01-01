@@ -7,6 +7,8 @@ import {
   type WorktreeAnswer, type WorktreeOp,
 } from './host-protocol.js'
 import { MAX_ATTACHMENT_BYTES } from './constants.js'
+import { isSafeClaudeSessionId, isValidBase64, isValidTranscriptGen, MAX_TRANSCRIPT_B64_CHARS, MAX_TRANSCRIPT_CHUNK_BYTES, type TranscriptCursor } from './transcript-wire.js'
+export { CLAUDE_SESSION_ID_RE, DEFAULT_TRANSCRIPT_PULL_BYTES, isSafeClaudeSessionId, isValidBase64, MAX_TRANSCRIPT_B64_CHARS, MAX_TRANSCRIPT_CHUNK_BYTES, transcriptGenOf, type TranscriptCursor } from './transcript-wire.js'
 import type { ProcStat, RemoteClaudeStatus, SystemPressure, VitalsSnapshot } from './vitals-types.js'
 
 export const WIRE_VERSION = 1
@@ -123,6 +125,7 @@ const valueToJson: { [K in WireOp]: (v: WireValue[K], kind?: string) => unknown 
     switch (kind) {
       case 'confined': return v.ok && 'files' in v ? { ...v, files: filesToWire(v.files) } : v
       case 'file': return v.ok && 'file' in v ? { ...v, file: fileToWire(v.file) } : v
+      case 'transcript': return v.ok && 'bytes' in v ? { ok: true, offset: v.offset, nextOffset: v.nextOffset, bytes: encodeBytes(v.bytes), ...(v.gen !== undefined && { gen: v.gen }), ...(v.reset !== undefined && { reset: v.reset }), eof: v.eof } : v
       case 'cited_resolve':
       case 'cited_read':
       case 'diagnostics': return v
@@ -141,6 +144,10 @@ const valueFromJson: { [K in WireOp]: (j: unknown, kind?: string) => WireValue[K
       case 'file': {
         const v = j as { ok: true; file: WireFile } | Refused
         return v.ok ? { ...v, file: fileFromWire(v.file) } : v
+      }
+      case 'transcript': {
+        const v = j as { ok: true; offset: number; nextOffset: number; bytes: string; gen?: string; reset?: boolean; eof: boolean } | Refused
+        return v.ok ? { ok: true, offset: v.offset, nextOffset: v.nextOffset, bytes: decodeBytes(v.bytes), ...(v.gen !== undefined && { gen: v.gen }), ...(v.reset !== undefined && { reset: v.reset }), eof: v.eof } : v
       }
       case 'cited_resolve': return j as PullAnswer['cited_resolve']
       case 'cited_read': return j as PullAnswer['cited_read']
@@ -277,6 +284,7 @@ const TASK = kinded({
   inspect_fork: { claudeSessionId: 'string', 'cwd?': 'string' },
   cut_fork: { from: 'string', at: 'string', cwd: 'string', 'model?': 'string' },
   drop_cut: { id: 'string' },
+  stat: { path: 'string' },
 })
 
 const SAFE_FILE_PART_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/
@@ -284,6 +292,7 @@ const SAFE_FILE_PART_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/
 export const isSafeFilePart = (s: unknown): s is string => typeof s === 'string' && SAFE_FILE_PART_RE.test(s) && !s.includes('..')
 
 const isPositiveInt = (v: unknown): boolean => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
+const isNonNegativeInt = (v: unknown): boolean => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
 const CITED_FOLDERS = fields({ worktrees: 'strings', launches: 'strings' })
 const WIRE_FILE = fields({ name: 'string', data: 'string' })
 const isStringOrNullArray = (v: unknown): boolean => Array.isArray(v) && v.every(x => x === null || typeof x === 'string')
@@ -398,6 +407,7 @@ const ARG_CHECKS: { [K in WireOp]: Check } = {
       file: { path: 'string', maxBytes: 'number' },
       cited_resolve: { folders: 'object', paths: 'strings' },
       cited_read: { folders: 'object', path: 'string' },
+      transcript: { claudeSessionId: 'string', offset: 'number', 'expectedGen?': 'string', 'maxBytes?': 'number' },
       diagnostics: {
         sessionId: 'string',
         'pid?': 'number',
@@ -417,6 +427,13 @@ const ARG_CHECKS: { [K in WireOp]: Check } = {
       const folderErr = CITED_FOLDERS(field(v, 'folders'))
       if (folderErr) return `folders: ${folderErr}`
       if (kind === 'cited_resolve' && (field(v, 'paths') as string[]).length > MAX_CITED_RESOLVE_PATHS) return `paths exceeds ${MAX_CITED_RESOLVE_PATHS}`
+    } else if (kind === 'transcript') {
+      if (!isSafeClaudeSessionId(field(v, 'claudeSessionId'))) return 'claudeSessionId is invalid'
+      if (!isNonNegativeInt(field(v, 'offset'))) return 'offset must be a non-negative integer'
+      const expectedGen = field(v, 'expectedGen')
+      if (expectedGen !== undefined && !isValidTranscriptGen(expectedGen)) return 'expectedGen is invalid'
+      const maxBytes = field(v, 'maxBytes')
+      if (maxBytes !== undefined && (!isPositiveInt(maxBytes) || (maxBytes as number) > MAX_TRANSCRIPT_CHUNK_BYTES)) return `maxBytes must be 1..${MAX_TRANSCRIPT_CHUNK_BYTES}`
     } else if (kind === 'diagnostics') {
       const pid = field(v, 'pid')
       if (pid !== undefined && !isPositiveInt(pid)) return 'pid must be a positive integer'
@@ -470,6 +487,15 @@ const VALUE_CHECKS: { [K in WireOp]: Check } = {
       return bad || field(v, 'ok') !== true ? bad : isStringOrNullArray(field(v, 'resolved')) ? undefined : 'resolved must be a list of text or null'
     },
     cited_read: okOrRefused({ name: 'string', text: 'string', path: 'string' }),
+    transcript: v => {
+      const bad = okOrRefused({ offset: 'number', nextOffset: 'number', bytes: 'string', 'gen?': 'string', 'reset?': 'boolean', eof: 'boolean' })(v)
+      if (bad || field(v, 'ok') !== true) return bad
+      if (!isNonNegativeInt(field(v, 'offset')) || !isNonNegativeInt(field(v, 'nextOffset'))) return 'offset/nextOffset must be non-negative integers'
+      const b64 = field(v, 'bytes')
+      if (typeof b64 !== 'string' || b64.length > MAX_TRANSCRIPT_B64_CHARS || !isValidBase64(b64)) return 'bytes must be valid base64 within chunk limit'
+      const gen = field(v, 'gen')
+      return gen !== undefined && !isValidTranscriptGen(gen) ? 'gen is invalid' : undefined
+    },
     diagnostics: v => {
       if (field(v, 'ok') === false) return fields({ ok: 'boolean', reason: 'string' })(v)
       if (field(v, 'ok') !== true) return 'ok is not a boolean'
@@ -502,6 +528,7 @@ const VALUE_CHECKS: { [K in WireOp]: Check } = {
         : 'ok is not a boolean',
     cut_fork: okOrRefused({ id: 'string', at: 'string' }),
     drop_cut: v => (field(v, 'ok') === true ? undefined : 'ok is not true'),
+    stat: okOrRefused({ exists: 'boolean', size: 'number', isFile: 'boolean' }),
   }),
 }
 
@@ -549,12 +576,12 @@ export type HostToDaemonFrame =
   | { v: typeof WIRE_VERSION; type: 'bridge_close'; connId: number; reason?: string }
   | { v: typeof WIRE_VERSION; type: 'push_status'; snapshot: WireSnapshot }
   | { v: typeof WIRE_VERSION; type: 'push_activity'; seq: number; activities: Record<string, number> }
-  | { v: typeof WIRE_VERSION; type: 'push_transcript'; claudeSessionId: string; offset: number; bytesB64: string; reset?: boolean }
+  | { v: typeof WIRE_VERSION; type: 'push_transcript'; claudeSessionId: string; offset: number; bytesB64: string; gen?: string; reset?: boolean; tmuxName?: string }
   | { v: typeof WIRE_VERSION; type: 'ping'; seq: number }
   | { v: typeof WIRE_VERSION; type: 'pong'; seq: number }
 
 export type DaemonToHostFrame =
-  | { v: typeof WIRE_VERSION; type: 'hello_ack'; daemonId: string }
+  | { v: typeof WIRE_VERSION; type: 'hello_ack'; daemonId: string; transcriptOffsets?: Record<string, TranscriptCursor> }
   | { v: typeof WIRE_VERSION; type: 'rpc_req'; id: string; op: WireOp; args: unknown }
   | RpcChunkFrame
   | { v: typeof WIRE_VERSION; type: 'bridge_msg'; connId: number; line: string }
@@ -709,23 +736,16 @@ export function parseHostFrame(raw: string): { ok: true; frame: HostToDaemonFram
       return { ok: true, frame: b as HostToDaemonFrame }
     }
     case 'push_activity': {
-      if (typeof b.seq !== 'number' || !Number.isSafeInteger(b.seq) || b.seq < 0 || !isObject(b.activities)) {
-        return { ok: false, reason: 'push_activity invalid' }
-      }
+      if (typeof b.seq !== 'number' || !Number.isSafeInteger(b.seq) || b.seq < 0 || !isObject(b.activities)) return { ok: false, reason: 'push_activity invalid' }
       for (const [k, val] of Object.entries(b.activities)) {
-        if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) {
-          return { ok: false, reason: `push_activity.${k} must be a non-negative number` }
-        }
+        if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) return { ok: false, reason: `push_activity.${k} must be a non-negative number` }
       }
       return { ok: true, frame: b as HostToDaemonFrame }
     }
     case 'push_transcript':
-      if (
-        typeof b.claudeSessionId !== 'string' || b.claudeSessionId.length === 0
-        || typeof b.offset !== 'number' || !Number.isSafeInteger(b.offset) || b.offset < 0
-        || typeof b.bytesB64 !== 'string'
-        || (b.reset !== undefined && typeof b.reset !== 'boolean')
-      ) return { ok: false, reason: 'push_transcript invalid' }
+      if (!isSafeClaudeSessionId(b.claudeSessionId) || !isNonNegativeInt(b.offset) || typeof b.bytesB64 !== 'string'
+        || b.bytesB64.length > MAX_TRANSCRIPT_B64_CHARS || !isValidBase64(b.bytesB64) || (b.gen !== undefined && !isValidTranscriptGen(b.gen))
+        || (b.reset !== undefined && typeof b.reset !== 'boolean') || (b.tmuxName !== undefined && !isSafeFilePart(b.tmuxName))) return { ok: false, reason: 'push_transcript invalid' }
       return { ok: true, frame: b as HostToDaemonFrame }
     default:
       return { ok: false, reason: `unknown host frame type ${b.type}` }
@@ -742,6 +762,14 @@ export function parseDaemonFrame(raw: string): { ok: true; frame: DaemonToHostFr
   switch (b.type) {
     case 'hello_ack':
       if (typeof b.daemonId !== 'string' || !DAEMON_ID_RE.test(b.daemonId)) return { ok: false, reason: 'hello_ack daemonId invalid' }
+      if (b.transcriptOffsets !== undefined) {
+        if (!isObject(b.transcriptOffsets)) return { ok: false, reason: 'hello_ack transcriptOffsets invalid' }
+        for (const [id, cur] of Object.entries(b.transcriptOffsets)) {
+          if (!isSafeClaudeSessionId(id) || !isObject(cur) || !isNonNegativeInt(cur.offset) || (cur.gen !== undefined && !isValidTranscriptGen(cur.gen))) {
+            return { ok: false, reason: `hello_ack transcriptOffsets.${id} invalid` }
+          }
+        }
+      }
       return { ok: true, frame: b as DaemonToHostFrame }
     case 'rpc_req':
       if (typeof b.id !== 'string' || b.id.length === 0) return { ok: false, reason: 'rpc_req id missing or empty' }

@@ -35,7 +35,7 @@ export { _setRecoveryDeps, _resetRecoveryDeps } from '../recovery.js'
 import { targetKeyForThread, threadLockHeld, withThreadLock } from '../../sessions/specialists.js'
 import { isForMain, mainContext, mainStartedAt, mainSubject, mainTmux } from '../../sessions/main.js'
 import { ENGINE_PROFILES } from '../../shared/engines/index.js'
-import { engineProgramRefusal } from '../../engines/engine-program.js'
+import { successorEligibilityRefusal } from '../placement.js'
 import { nowDate, nowMs } from '../../shared/clock.js'
 
 function adapterFor(info: { engine?: ProviderId; adapter: EngineAdapter }): EngineAdapter {
@@ -577,8 +577,8 @@ export async function handleHandoffIntercept(msg: InboundMessage, selection?: { 
     await reportError(msg.channelId, msg.id, 'handoff', `\`${info.tmuxName}\` has no handoff tool (a restricted or write-confined session), so it can't write a letter`, `Set handoff_protocol = "kill_and_respawn" on its specialist in hydra.toml, or \`kill\` then \`respawn\`.`)
     return
   }
-  // Before the session is asked for a letter: a model whose program is missing would end it for a successor that cannot start.
-  const missingProgram = selection && engineProgramRefusal(selection.engine, selection.model)
+  // Before the session is asked for a letter: a model whose program is missing (or ineligible on this host) would end it for a successor that cannot start.
+  const missingProgram = selection && successorEligibilityRefusal(hosts.nameOf(info), selection.engine, selection.model)
   if (missingProgram) {
     await reportError(msg.channelId, msg.id, 'handoff', missingProgram)
     return

@@ -10,7 +10,7 @@ import type { ChatMessage } from '../shared/chat-entry.js'
 import type { ClosingTurn } from '../shared/closing-turn.js'
 import { CHAT_PAGE_LIMIT, through, type ChatCursor, type ChatDelta, type ChatPageResponse, type ChatResponse, type PanelResponse } from '../shared/web-api.js'
 
-export type ChatRecord = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'engine' | 'claudeSessionId' | 'codexThreadId' | 'codexHomeName' | 'model' | 'startedAt' | 'endedAt' | 'endedAs'> & {
+export type ChatRecord = Pick<ThreadSessionEntry, 'sessionId' | 'tmuxName' | 'engine' | 'host' | 'claudeSessionId' | 'codexThreadId' | 'codexHomeName' | 'model' | 'startedAt' | 'endedAt' | 'endedAs'> & {
   /** Not one of the chat's own sessions: what it said is shown under its name, and nothing is noted when it can't be read. */
   visitor?: true
   /** Main's: its log talks in several chats. */

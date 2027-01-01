@@ -269,6 +269,7 @@ export type PullRequest =
   | { kind: 'file'; path: string; maxBytes: number }
   | { kind: 'cited_resolve'; folders: CitedFolders; paths: string[] }
   | { kind: 'cited_read'; folders: CitedFolders; path: string }
+  | { kind: 'transcript'; claudeSessionId: string; offset: number; expectedGen?: string; maxBytes?: number }
   | DiagnosticsRequest
 
 /** `confined`: each file's bytes and the name to send it as, or the refusal's text. Names are unique within one answer: the host owns that (locally, the snapshot's `${i}-` prefix). */
@@ -277,6 +278,7 @@ export type PullAnswer = {
   file: { ok: true; file: InboxFile } | Refused
   cited_resolve: { ok: true; resolved: (string | null)[] } | Refused
   cited_read: { ok: true; name: string; text: string; path: string } | Refused
+  transcript: { ok: true; offset: number; nextOffset: number; bytes: Uint8Array; gen?: string; reset?: boolean; eof: boolean } | Refused
   diagnostics: DiagnosticsAnswer
 }
 
@@ -293,6 +295,7 @@ export type HostTask =
   | { kind: 'inspect_fork'; claudeSessionId: string; cwd?: string }
   | { kind: 'cut_fork'; from: string; at: string; cwd: string; model?: string }
   | { kind: 'drop_cut'; id: string }
+  | { kind: 'stat'; path: string }
 
 /** Why `inspect_fork` refused a conversation on the owning host's disk. */
 export type InspectForkErrorKind = 'no_transcript' | 'no_cwd' | 'cwd_missing'
@@ -302,6 +305,7 @@ export type InspectForkErrorKind = 'no_transcript' | 'no_cwd' | 'cwd_missing'
  * `detect_pr`: the PR's URL, or the text a person is shown. `pre_handoff`: the letter's absolute path; refused when the letter is missing or empty,
  * or the hook says no (a hook that gives no verdict is `ok`: it fails open).
  * `inspect_fork`: transcript + cwd + trust state on the host's disk, or typed failure kind. `cut_fork`: new cut conversation id & timestamp. `drop_cut`: best-effort removal.
+ * `stat`: metadata-only existence/size check for an absolute path contained under `<stateDir>/handoffs/` (rejects symlinks; never returns file bytes).
  */
 export type HostTaskAnswer = {
   ask_fork: { ok: true; text: string } | Refused
@@ -310,6 +314,7 @@ export type HostTaskAnswer = {
   inspect_fork: { ok: true; cwd: string; trusted: boolean; claudeConfigDir: string } | { ok: false; kind: InspectForkErrorKind; reason: string }
   cut_fork: { ok: true; id: string; at: string } | Refused
   drop_cut: { ok: true }
+  stat: { ok: true; exists: boolean; size: number; isFile: boolean } | Refused
 }
 
 /**
@@ -319,6 +324,8 @@ export type HostTaskAnswer = {
 export interface Host {
   /** Where a session on this host reaches the daemon (its `DAEMON_SOCK`): a path on that host's own disk, or undefined when not yet known. */
   readonly bridgeEndpoint: string | undefined
+  /** This host's Hydra state dir on its own disk, or undefined when not yet known. */
+  stateDir(): string | undefined
   view(): HostView
   /** What the ssh destination is for attaching a terminal to a session on this host (`hydra attach`); undefined for `local`, undeclared hosts, and declared remote hosts without `ssh`. */
   sshTarget(): string | undefined

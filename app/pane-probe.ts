@@ -25,7 +25,7 @@ import type { BlockingKind, BlockingState, LoginFailedTurn, LoginFallback, Login
 import { CLAUDE_LOGIN, detectBlockingState, LOGIN_EXPIRED_RE, OAUTH_URL_RE, PLAN_OPTION_A, PLAN_OPTION_B, PLAN_OPTION_C, USAGE_LIMIT_NAME_RE, USAGE_RESUME_AT_RE, isResumePromptOnScreen, isUsageLimitOnScreen } from '../engines/claude-blocking.js'
 import { blockedReason, readClaudeStatus, type ClaudeLiveStatus } from '../engines/claude-status.js'
 import { reportUsage, type UsageReading } from './usage-alerts.js'
-import { transcriptPathFor } from '../infra/usage.js'
+import { sessionTranscriptPath } from '../infra/usage.js'
 import { _resetLoginOutageForTesting, type ProbeSeams, isRenewing, noteLoginClear, noteLoginExpiring, noteLoginLost, noteLoginRenewedElsewhere, renewLogin } from './login-outage.js'
 import { claudeEngine } from '../sessions/engine-instances.js'
 import { mainSubject } from '../sessions/main.js'
@@ -115,8 +115,7 @@ const defaultIO: PaneProbeIO = {
   },
 
   lastAssistantText(info) {
-    if (hosts.of(info) !== hosts.local) return null
-    const path = transcriptPathFor(info.claudeSessionId)
+    const path = sessionTranscriptPath(info.claudeSessionId, info.host)
     const raw = path ? this.readFile(path) : null
     const line = raw?.split('\n').findLast(l => l.includes('"type":"assistant"'))
     if (!line) return null

@@ -1,15 +1,19 @@
-import { existsSync, readFileSync } from 'fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, statSync } from 'fs'
 import { mkdtemp, rm, writeFile } from 'fs/promises'
 import { randomUUID } from 'crypto'
 import { tmpdir } from 'os'
-import { join } from 'path'
-import { basename } from 'path'
+import { basename, dirname, isAbsolute, join } from 'path'
 import { MAX_CITED_RESOLVE_PATHS, type ClaudeLaunchAnswer, type ClaudeLaunchSpec, type Host, type HostTask, type HostTaskAnswer, type HostView, type LocalInteractAction, type PaneTarget, type PullAnswer, type PullRequest, type PutAnswer, type PutRequest, type ScreenOpts, type SessionLiveness, type StartSpec, type StopOutcome, type WorktreeAnswer, type WorktreeOp } from '../../shared/host-protocol.js'
+import { DEFAULT_TRANSCRIPT_PULL_BYTES, isSafeClaudeSessionId, MAX_TRANSCRIPT_CHUNK_BYTES, transcriptGenOf } from '../../shared/host-wire.js'
+import { readClaudeStatus, withOneStatusRead } from '../../engines/claude-status.js'
 import { snapshotConfinedFiles } from '../../engines/write-confinement.js'
 import { claudeConfigDir } from '../../shared/constants.js'
 import { askForkArgv, claudeLaunchCwd, cutConversation, dropCut, runFork } from '../claude-fork.js'
 import { claudeTrusts, preApproveClaudeTrust } from '../claude-trust.js'
-import { transcriptPathFor } from '../usage.js'
+import { atomicWriteFileSync } from '../atomic-write.js'
+import { isContainedNoParentSymlinks } from '../remote-transcript-path.js'
+import { nowMs } from '../../shared/clock.js'
+import { readRange, transcriptPathFor } from '../usage.js'
 import { detectPrUrl } from '../detect-pr.js'
 import { preHandoffTask } from '../hooks.js'
 import { removeLaunchFiles } from '../launch-files.js'
@@ -52,26 +56,58 @@ export type LocalHostOptions = {
   bridgeEndpoint?: string | (() => string | undefined)
   /** Authoritative Claude config dir for this host (defaults to `claudeConfigDir()` from env). */
   claudeConfigDir?: () => string
-  /** Whether this process may delete launch files under `stateDir` (defaults to `true` for an explicit `stateDir`, else `STATE_WRITABLE`). */
+  /** Whether this process may write host state / delete launch files under `stateDir` (defaults to `true` for an explicit `stateDir`, else `STATE_WRITABLE`). */
   writable?: boolean
+}
+
+const HYDRA_SESSIONS_FILE = 'hydra-sessions.json'
+const PULL_GRACE_MS = 60_000
+const MAX_PULL_GRACE_IDS = 128
+
+function loadHydraSessions(filePath: string): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>()
+  try {
+    const raw = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+    for (const [sessionName, ids] of Object.entries(raw)) {
+      if (typeof sessionName !== 'string' || !sessionName || !Array.isArray(ids)) continue
+      out.set(sessionName, new Set(ids.filter((id): id is string => isSafeClaudeSessionId(id))))
+    }
+  } catch {}
+  return out
+}
+
+function saveHydraSessions(filePath: string, map: ReadonlyMap<string, ReadonlySet<string>>): void {
+  try {
+    mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 })
+    const obj: Record<string, string[]> = {}
+    for (const [tmux, ids] of map) obj[tmux] = [...ids]
+    atomicWriteFileSync(filePath, JSON.stringify(obj), 0o600)
+  } catch {}
 }
 
 /** This machine. Asks tmux directly on every call: local liveness must never be a cached answer. */
 export class LocalHost implements Host {
-  private readonly stateDir: string
+  private readonly hostStateDir: string
   private readonly spawnCwd: string | undefined
   private readonly inboxDir: string
   private readonly writable: boolean
   private readonly bridgeEndpointSource: () => string | undefined
   private readonly configDirSource: () => string
+  private readonly hydraSessionsFile: string
+  private readonly hydraSessions: Map<string, Set<string>>
+  private readonly absentOnce = new Set<string>()
+  private readonly pullGrace = new Map<string, number>()
   private readonly panes = new PaneQueue()
 
   constructor(o: LocalHostOptions = {}) {
-    this.stateDir = o.stateDir ?? STATE_DIR
+    this.hostStateDir = o.stateDir ?? STATE_DIR
     this.spawnCwd = o.spawnCwd
     this.inboxDir = o.stateDir ? join(o.stateDir, 'inbox') : INBOX_DIR
     this.writable = o.writable ?? (o.stateDir !== undefined ? true : STATE_WRITABLE)
     this.configDirSource = o.claudeConfigDir ?? claudeConfigDir
+    this.hydraSessionsFile = join(this.hostStateDir, HYDRA_SESSIONS_FILE)
+    this.hydraSessions = loadHydraSessions(this.hydraSessionsFile)
     const ep = o.bridgeEndpoint
     this.bridgeEndpointSource = typeof ep === 'function'
       ? ep
@@ -81,6 +117,87 @@ export class LocalHost implements Host {
   }
 
   get bridgeEndpoint(): string | undefined { return this.bridgeEndpointSource() }
+  stateDir(): string { return this.hostStateDir }
+
+  /** Hydra-owned session names on this host (recorded on `start`/`launch`, cleared on `stop`). Excludes unrelated sessions. */
+  hydraTmuxNames(): ReadonlySet<string> { return new Set(this.hydraSessions.keys()) }
+
+  /** Records a Hydra-launched tmux session and optional initial conversation ID. */
+  recordHydraSession(tmuxName: string, claudeSessionId?: string): void {
+    this.absentOnce.delete(tmuxName)
+    let ids = this.hydraSessions.get(tmuxName)
+    let changed = false
+    if (!ids) { ids = new Set(); this.hydraSessions.set(tmuxName, ids); changed = true }
+    if (claudeSessionId && isSafeClaudeSessionId(claudeSessionId) && !ids.has(claudeSessionId)) {
+      ids.add(claudeSessionId)
+      changed = true
+    }
+    if (changed && this.writable) saveHydraSessions(this.hydraSessionsFile, this.hydraSessions)
+  }
+
+  private retireIds(ids: ReadonlySet<string>): void {
+    const now = nowMs()
+    for (const [id, exp] of this.pullGrace) {
+      if (exp <= now) this.pullGrace.delete(id)
+    }
+    const exp = now + PULL_GRACE_MS
+    for (const id of ids) {
+      this.pullGrace.delete(id)
+      if (this.pullGrace.size >= MAX_PULL_GRACE_IDS) {
+        const oldest = this.pullGrace.keys().next().value
+        if (oldest !== undefined) this.pullGrace.delete(oldest)
+      }
+      this.pullGrace.set(id, exp)
+    }
+  }
+
+  private dropSession(tmuxName: string): boolean {
+    this.absentOnce.delete(tmuxName)
+    const ids = this.hydraSessions.get(tmuxName)
+    if (!ids) return false
+    this.retireIds(ids)
+    this.hydraSessions.delete(tmuxName)
+    return true
+  }
+
+  /** Removes a stopped Hydra tmux session from transcript ownership (keeping its IDs in brief in-memory pull grace for final catch-up). */
+  forgetHydraSession(tmuxName: string): void {
+    if (this.dropSession(tmuxName) && this.writable) saveHydraSessions(this.hydraSessionsFile, this.hydraSessions)
+  }
+
+  /** Prunes Hydra sessions absent from two consecutive `liveRoots` snapshots (avoids racing an in-flight launch). */
+  pruneAbsentHydraSessions(liveRoots: ReadonlySet<string>): void {
+    let changed = false
+    for (const tmuxName of [...this.hydraSessions.keys()]) {
+      if (liveRoots.has(tmuxName)) {
+        this.absentOnce.delete(tmuxName)
+      } else if (this.absentOnce.has(tmuxName)) {
+        if (this.dropSession(tmuxName)) changed = true
+      } else {
+        this.absentOnce.add(tmuxName)
+      }
+    }
+    if (changed && this.writable) saveHydraSessions(this.hydraSessionsFile, this.hydraSessions)
+  }
+
+  /** True when `claudeSessionId` belongs to an active (or recently retired, within pull-grace) Hydra session on this host. */
+  ownsTranscriptId(claudeSessionId: string): boolean {
+    for (const ids of this.hydraSessions.values()) {
+      if (ids.has(claudeSessionId)) return true
+    }
+    const grace = this.pullGrace.get(claudeSessionId)
+    if (grace !== undefined) {
+      if (grace > nowMs()) return true
+      this.pullGrace.delete(claudeSessionId)
+    }
+    const sessionsDir = join(this.configDirSource(), 'sessions')
+    return withOneStatusRead(() => {
+      for (const tmuxName of this.hydraSessions.keys()) {
+        if (readClaudeStatus(tmuxName, sessionsDir)?.sessionId === claudeSessionId) return true
+      }
+      return false
+    })
+  }
 
   sshTarget(): undefined { return undefined }
   private lastSnapshot: VitalsSnapshot | undefined
@@ -125,17 +242,21 @@ export class LocalHost implements Host {
    * The create itself is tmuxCreateSession's own bounded sync call (its created-since check needs that order), as at every launch before it.
    */
   async start(spec: StartSpec): Promise<SessionLiveness> {
-    return tmuxCreateSession(spec.tmuxName, [spec.command])
+    const liveness = await tmuxCreateSession(spec.tmuxName, [spec.command])
+    this.recordHydraSession(spec.tmuxName)
+    return liveness
   }
 
   /** Launches an unconfined Claude session on this host using its own stateDir, auth, bridge socket, and tmux server. */
   async launch(spec: ClaudeLaunchSpec): Promise<ClaudeLaunchAnswer> {
-    return launchClaudeOnHost(spec, {
-      stateDir: this.stateDir,
+    const res = await launchClaudeOnHost(spec, {
+      stateDir: this.hostStateDir,
       spawnCwd: this.spawnCwd,
       bridgeEndpoint: this.bridgeEndpoint,
       start: s => this.start(s),
     })
+    if (res.ok) this.recordHydraSession(spec.tmuxName, res.claudeSessionId)
+    return res
   }
 
   /**
@@ -145,17 +266,20 @@ export class LocalHost implements Host {
   async stop(tmuxName: string): Promise<StopOutcome> {
     try {
       await tmuxAsync(['kill-session', '-t', exactSession(tmuxName)], localTimeouts.killMs)
+      this.forgetHydraSession(tmuxName)
       return 'stopped'
     } catch (err) {
       if (tmuxTimedOut(err)) return 'unreachable'
-      return tmuxLiveness(tmuxName) === 'dead' ? 'stopped' : 'still running'
+      const dead = tmuxLiveness(tmuxName) === 'dead'
+      if (dead) this.forgetHydraSession(tmuxName)
+      return dead ? 'stopped' : 'still running'
     }
   }
 
   /** Removes a session's launch files under this host's `stateDir` synchronously (respecting `writable`) without touching tmux. Never throws. */
   cleanLaunchFiles(session: { tmuxName: string; sessionId: string }): Promise<'cleaned' | 'unreachable'> {
     try {
-      removeLaunchFiles(session, this.writable, this.stateDir)
+      removeLaunchFiles(session, this.writable, this.hostStateDir)
     } catch (err) {
       process.stderr.write(`host: cleanLaunchFiles ${session.tmuxName}: failed: ${reasonOf(err)}\n`)
     }
@@ -172,17 +296,17 @@ export class LocalHost implements Host {
 
   /** Writes on this disk (the kinds and their answers: PutRequest, PutAnswer). Outside input that is refused comes back as `{ ok: false, reason }`, never thrown. */
   async put<R extends PutRequest>(req: R): Promise<PutAnswer[R['kind']]> {
-    return (putAnswers[req.kind] as unknown as (r: R, stateDir: string, inboxDir: string) => Promise<PutAnswer[R['kind']]>)(req, this.stateDir, this.inboxDir)
+    return (putAnswers[req.kind] as unknown as (r: R, stateDir: string, inboxDir: string) => Promise<PutAnswer[R['kind']]>)(req, this.hostStateDir, this.inboxDir)
   }
 
   /** Reads files or diagnostics on this disk (PullRequest, PullAnswer). Read-only unless `unlinkDeadBridgeLife: true` is set (`reportBridgeExit`). */
   async pull<R extends PullRequest>(req: R): Promise<PullAnswer[R['kind']]> {
-    return (pullAnswers[req.kind] as unknown as (r: R, stateDir: string, inboxDir: string, bridgeEndpoint: string | undefined) => Promise<PullAnswer[R['kind']]>)(req, this.stateDir, this.inboxDir, this.bridgeEndpoint)
+    return (pullAnswers[req.kind] as unknown as (r: R, stateDir: string, inboxDir: string, bridgeEndpoint: string | undefined, configDir: () => string, ownsTranscript: (id: string) => boolean) => Promise<PullAnswer[R['kind']]>)(req, this.hostStateDir, this.inboxDir, this.bridgeEndpoint, this.configDirSource, id => this.ownsTranscriptId(id))
   }
 
   /** Runs a bounded job on this machine (the kinds and their answers: HostTask, HostTaskAnswer). A failure of the job comes back as the answer its kind defines; a throw is a bug. */
   async runTask<T extends HostTask>(task: T): Promise<HostTaskAnswer[T['kind']]> {
-    return (taskAnswers[task.kind] as unknown as (t: T, stateDir: string, configDir: () => string) => Promise<HostTaskAnswer[T['kind']]>)(task, this.stateDir, this.configDirSource)
+    return (taskAnswers[task.kind] as unknown as (t: T, stateDir: string, configDir: () => string) => Promise<HostTaskAnswer[T['kind']]>)(task, this.hostStateDir, this.configDirSource)
   }
 
   /** A pane's text as tmux prints it (callers trim); `lines` unset or 0 is the visible screen. Rejects when tmux fails or does not answer in time. */
@@ -274,7 +398,7 @@ const putAnswers: { [K in PutRequest['kind']]: (req: Extract<PutRequest, { kind:
   },
 }
 
-const pullAnswers: { [K in PullRequest['kind']]: (req: Extract<PullRequest, { kind: K }>, stateDir: string, inboxDir: string, bridgeEndpoint: string | undefined) => Promise<PullAnswer[K]> } = {
+const pullAnswers: { [K in PullRequest['kind']]: (req: Extract<PullRequest, { kind: K }>, stateDir: string, inboxDir: string, bridgeEndpoint: string | undefined, configDir: () => string, ownsTranscript: (id: string) => boolean) => Promise<PullAnswer[K]> } = {
   confined: async (req, _stateDir, inboxDir) => {
     if (req.files.length > req.maxFiles) return { ok: false, reason: `at most ${req.maxFiles} ${req.maxFiles === 1 ? "file" : "files"} can be attached to one message` }
     const snap = snapshotConfinedFiles(req.policy, req.files, inboxDir)
@@ -292,6 +416,31 @@ const pullAnswers: { [K in PullRequest['kind']]: (req: Extract<PullRequest, { ki
     if (!found) return { ok: false, reason: 'it was not found, more than one file has that name, or hydra does not show it' }
     const got = await readCited(found, [...req.folders.worktrees, ...req.folders.launches], stateDir)
     return 'refused' in got ? { ok: false, reason: got.refused } : { ok: true, name: got.name, text: got.text, path: got.path }
+  },
+  transcript: async (req, _stateDir, _inboxDir, _bridgeEndpoint, configDir, ownsTranscript) => {
+    if (!isSafeClaudeSessionId(req.claudeSessionId)) return { ok: false, reason: `invalid claudeSessionId "${req.claudeSessionId}"` }
+    if (!Number.isSafeInteger(req.offset) || req.offset < 0) return { ok: false, reason: 'offset must be a non-negative integer' }
+    if (!ownsTranscript(req.claudeSessionId)) return { ok: false, reason: `conversation ${req.claudeSessionId} does not belong to an active Hydra session on this host` }
+    const path = transcriptPathFor(req.claudeSessionId, join(configDir(), 'projects'))
+    if (!path) return { ok: false, reason: `no transcript found for conversation ${req.claudeSessionId}` }
+    const st = statSync(path)
+    if (!st.isFile()) return { ok: false, reason: 'transcript is not a regular file' }
+    const gen = transcriptGenOf(st)
+    const replaced = req.expectedGen !== undefined && req.expectedGen !== gen
+    const reset = replaced || st.size < req.offset
+    const readFrom = reset ? 0 : req.offset
+    const limit = Math.min(req.maxBytes ?? DEFAULT_TRANSCRIPT_PULL_BYTES, MAX_TRANSCRIPT_CHUNK_BYTES)
+    const toRead = Math.min(Math.max(0, st.size - readFrom), limit)
+    const bytes = toRead > 0 ? new Uint8Array(readRange(path, readFrom, toRead)) : new Uint8Array(0)
+    return {
+      ok: true,
+      offset: readFrom,
+      nextOffset: readFrom + bytes.length,
+      bytes,
+      gen,
+      ...(reset && { reset: true }),
+      eof: readFrom + bytes.length >= st.size,
+    }
   },
   diagnostics: async (req, stateDir, _inboxDir, bridgeEndpoint) => pullDiagnostics(req, stateDir, bridgeEndpoint),
 }
@@ -316,6 +465,21 @@ const taskAnswers: { [K in HostTask['kind']]: (task: Extract<HostTask, { kind: K
   drop_cut: async task => {
     dropCut(task.id)
     return { ok: true }
+  },
+  stat: async (task, stateDir) => {
+    if (!isAbsolute(task.path)) return { ok: false, reason: 'path must be absolute' }
+    if (!isContainedNoParentSymlinks(dirname(task.path), stateDir, ['handoffs'])) {
+      return { ok: false, reason: 'path must be inside handoffs directory' }
+    }
+    try {
+      const lst = lstatSync(task.path)
+      if (lst.isSymbolicLink()) return { ok: false, reason: 'symlinks are not allowed' }
+      return { ok: true, exists: true, size: lst.size, isFile: lst.isFile() }
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (code === 'ENOENT' || code === 'ENOTDIR') return { ok: true, exists: false, size: 0, isFile: false }
+      return { ok: false, reason: reasonOf(err) }
+    }
   },
 }
 

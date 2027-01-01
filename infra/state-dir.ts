@@ -30,3 +30,5 @@ export const STATE_WRITABLE = ['daemon.ts', 'daemon.js'].includes(basename(Bun.m
 export const SPAWN_LOGS_DIR = join(STATE_DIR, 'spawn-logs')
 export const SOCK_PATH = join(STATE_DIR, 'daemon.sock')
 export const INBOX_DIR = join(STATE_DIR, 'inbox')
+/** Single owner of the per-host handoff letters directory under `stateDir`. */
+export const handoffsDirOf = (stateDir: string): string => join(stateDir, 'handoffs')

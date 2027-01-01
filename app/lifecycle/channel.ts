@@ -243,12 +243,15 @@ export const recoveryCarry = (dead: SessionInfo): NonNullable<SpawnOpts['carryOv
 
 /** The successor's local arrival text (<STATE_DIR>/actions/handoff/arriving.md), filled for this handoff; undefined → built-in prompt only. */
 export function handoffArrival(opts: SpawnOpts, vars: { from: string; session: string; cwd: string; worktree: string; branch: string }): string | undefined {
+  const host = opts.host ?? opts.carryOver?.host
+  // Never pass a daemon-side mirror path to a successor running on a remote host.
+  const fromTranscript = !host || host === hosts.localName ? (transcriptPathFor(opts.handoffFromClaudeSessionId) ?? '') : ''
   return readHandoffTemplate('arriving', {
     ...vars,
     artifact: opts.artifact ?? '',
     note: opts.handoffNote ?? '',
     from_session: opts.handoffFromClaudeSessionId ?? '',
-    from_transcript: transcriptPathFor(opts.handoffFromClaudeSessionId) ?? '',
+    from_transcript: fromTranscript,
   })
 }
 

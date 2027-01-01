@@ -8,13 +8,15 @@ import { homedir, hostname } from 'os'
 import { join } from 'path'
 import { LocalHost } from '../infra/host/local-host.js'
 import { readWindowActivities } from '../infra/host/remote-claude-status.js'
+import { TranscriptMirror } from '../infra/host/transcript-mirror.js'
 import { trimSpawnLogsInDir } from '../infra/log-trim.js'
 import { syncMods } from '../infra/mods.js'
+import { handoffsDirOf } from '../infra/state-dir.js'
 import { claudeConfigDir } from '../shared/constants.js'
 import { HOST_NAME_RE, LOCAL_HOST } from '../shared/host-protocol.js'
 import {
   MAX_RPC_REASSEMBLED_BYTES, RpcChunkAssembler, WIRE_VERSION, WS_CLOSE_CODE, decodeRpcRequest, encodeFrame, encodeRpcFrames, encodeRpcValue, parseDaemonFrame, snapshotToWire,
-  type DaemonToHostFrame, type HostIdentity, type HostToDaemonFrame, type WireArgs, type WireOp, type WireValue,
+  type DaemonToHostFrame, type HostIdentity, type HostToDaemonFrame, type TranscriptCursor, type WireArgs, type WireOp, type WireValue,
 } from '../shared/host-wire.js'
 import { defaultHostTokenEnv, ENV_NAME_RE } from '../shared/spawn-env.js'
 
@@ -44,6 +46,8 @@ export type HostConnectOptions = {
   activityTickMs?: number
   statusTickMs?: number
   trimTickMs?: number
+  transcriptDebounceMs?: number
+  transcriptPollMs?: number
 }
 
 export type HostConnectHandle = {
@@ -56,7 +60,7 @@ type RpcHandlers = { [K in WireOp]: (args: WireArgs[K]) => Promise<WireValue[K]>
 const vitalsToWire = (snap: Parameters<typeof snapshotToWire>[0], identity: HostIdentity) =>
   snapshotToWire({ ...snap, claudeStatus: undefined }, identity)
 
-function makeHandlers(host: LocalHost, identity: HostIdentity): RpcHandlers {
+function makeHandlers(host: LocalHost, identity: HostIdentity, mirrorRef: { current: TranscriptMirror | undefined }): RpcHandlers {
   return {
     // Vitals-only RPC: never echo LocalHost's carried-over claudeStatus onto the wire (receiver merges its own cache).
     snapshot: async () => vitalsToWire(await host.snapshot(), identity),
@@ -65,7 +69,13 @@ function makeHandlers(host: LocalHost, identity: HostIdentity): RpcHandlers {
       const res = await host.launch(args)
       return res.ok ? res : { ...res, reason: redactSecrets(res.reason, secretsForLaunch(args)) }
     },
-    stop: args => host.stop(args.tmuxName),
+    stop: async args => {
+      mirrorRef.current?.flushForTmux(args.tmuxName)
+      const outcome = await host.stop(args.tmuxName)
+      mirrorRef.current?.flushForTmux(args.tmuxName, { record: false })
+      if (outcome === 'stopped') mirrorRef.current?.forgetTmux(args.tmuxName)
+      return outcome
+    },
     clean_launch_files: async args => { await host.cleanLaunchFiles(args); return null },
     screen: args => host.screen(args.target, args.opts),
     interact: async args => { await host.interact(args.target, args.action); return null },
@@ -244,7 +254,7 @@ type DispatchContext = {
   handlers: RpcHandlers
   isActive: () => boolean
   sendRaw: (encoded: string) => boolean
-  onConnected: (daemonId: string) => void
+  onConnected: (daemonId: string, transcriptOffsets?: Record<string, TranscriptCursor>) => void
   closeProtocol: (reason: string) => void
   log: (line: string) => void
 }
@@ -257,7 +267,7 @@ function dispatchDaemonFrame(frame: DaemonToHostFrame, ctx: DispatchContext): vo
           frame.daemonId,
           ctx.isActive,
           f => ctx.sendRaw(encodeFrame(f)),
-          () => ctx.onConnected(frame.daemonId),
+          () => ctx.onConnected(frame.daemonId, frame.transcriptOffsets),
           () => ctx.closeProtocol('bridge socket failed'),
         )
       } catch (err) {
@@ -309,6 +319,7 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
   validateConnectOpts(opts, token)
 
   ensureStateDir(opts.stateDir)
+  ensureStateDir(handoffsDirOf(opts.stateDir))
   // Set HYDRA_STATE_DIR only after the bearer token has been removed from env, for child processes spawned on the far host.
   env.HYDRA_STATE_DIR = opts.stateDir
   const log = opts.log ?? (line => process.stderr.write(line))
@@ -334,13 +345,16 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
     claudeConfigDir: configDir,
     platform: process.platform,
   }
-  const handlers = makeHandlers(localHost, identity)
+  const mirrorRef: { current: TranscriptMirror | undefined } = { current: undefined }
+  const handlers = makeHandlers(localHost, identity, mirrorRef)
   const initialBackoff = opts.initialBackoffMs ?? INITIAL_BACKOFF_MS
   const maxBackoff = opts.maxBackoffMs ?? MAX_BACKOFF_MS
   const statusDebounceMs = opts.statusDebounceMs ?? STATUS_DEBOUNCE_MS
   const activityTickMs = opts.activityTickMs ?? ACTIVITY_TICK_MS
   const statusTickMs = opts.statusTickMs ?? STATUS_TICK_MS
   const trimTickMs = opts.trimTickMs ?? TRIM_TICK_MS
+  const transcriptDebounceMs = opts.transcriptDebounceMs
+  const transcriptPollMs = opts.transcriptPollMs
   const spawnLogsDir = join(opts.stateDir, 'spawn-logs')
   const sessionsDir = join(configDir, 'sessions')
 
@@ -396,7 +410,7 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
       )
     })
 
-    const startStatusPush = (): void => {
+    const startStatusPush = (initialTranscriptOffsets?: Record<string, TranscriptCursor>): void => {
       cleanupStatusPush?.()
       let running = false
       let needStatus = false
@@ -419,6 +433,8 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
                 if (lastPushedRoots.has(name) && st.windowActivitySec !== undefined) lastActivities.set(name, st.windowActivitySec)
               }
             }
+            mirror.flushAll()
+            localHost.pruneAbsentHydraSessions(lastPushedRoots)
           }
           send(encodeFrame({ v: WIRE_VERSION, type: 'push_status', snapshot: snapshotToWire(snap, identity) }))
           return snap.roots !== undefined
@@ -497,7 +513,22 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
       }, trimTickMs)
       trimTimer.unref()
 
+      const mirror = new TranscriptMirror({
+        claudeConfigDir: configDir,
+        tmuxNames: () => localHost.hydraTmuxNames(),
+        ownsTranscriptId: id => localHost.ownsTranscriptId(id),
+        onConversation: (tmuxName, id) => localHost.recordHydraSession(tmuxName, id),
+        send: payload => send(encodeFrame({ v: WIRE_VERSION, type: 'push_transcript', ...payload })),
+        ...(transcriptDebounceMs !== undefined && { debounceMs: transcriptDebounceMs }),
+        ...(transcriptPollMs !== undefined && { pollMs: transcriptPollMs }),
+        log,
+      })
+      mirrorRef.current = mirror
+      mirror.start(initialTranscriptOffsets)
+
       cleanupStatusPush = () => {
+        if (mirrorRef.current === mirror) mirrorRef.current = undefined
+        mirror.stop()
         if (debounceTimer !== undefined) { clearTimeout(debounceTimer); debounceTimer = undefined }
         clearInterval(activityTimer)
         clearInterval(tickTimer)
@@ -520,7 +551,7 @@ export function connectHost(opts: HostConnectOptions): HostConnectHandle {
       }
       dispatchDaemonFrame(parsed.frame, {
         mux, chunks, handlers, isActive, sendRaw: send,
-        onConnected: daemonId => { backoff = initialBackoff; startStatusPush(); opts.onStateChange?.('connected', daemonId) },
+        onConnected: (daemonId, transcriptOffsets) => { backoff = initialBackoff; startStatusPush(transcriptOffsets); opts.onStateChange?.('connected', daemonId) },
         closeProtocol: reason => { try { socket.close(WS_CLOSE_CODE.PROTOCOL_ERROR, reason) } catch {} },
         log,
       })
