@@ -49,8 +49,11 @@ export function waitCountdown(wait: NonNullable<ChatResponse['wait']>, now = now
   if (left <= 0) return `Checking…${tail}`
   // Switch to seconds at 59s so ceil(left/1000) never flashes "60s" after "1m".
   const rem = left <= MINUTE_MS - SECOND_MS ? `${Math.ceil(left / SECOND_MS)}s` : formatDuration(Math.ceil(left / MINUTE_MS) * MINUTE_MS)
-  return `Checks again in ${rem} (${waitClock(wait.at, now)})${tail}`
+  return `in ${rem} (${waitClock(wait.at, now)})${tail}`
 }
+
+/** Decorative clock mark (≈1.1px rendered stroke at 13px; size owned in chat.css). */
+const WAIT_CLOCK = <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="6.75" /><path d="M9 5V9h3.5" /></svg>
 
 /** Owns the countdown timer so ticks re-render only this line and notify the parent once when due. */
 function WaitNote({ wait, onDue }: { wait: NonNullable<ChatResponse['wait']>; onDue: (at: number) => void }) {
@@ -61,7 +64,7 @@ function WaitNote({ wait, onDue }: { wait: NonNullable<ChatResponse['wait']>; on
     const id = setTimeout(() => setTick(n => n + 1), nextWaitDelay(wait.at - nowMs()) ?? 0)
     return () => clearTimeout(id)
   }, [wait.at, due, tick])
-  return <div class="m mute sm wait-note">{waitCountdown(wait, now)}</div>
+  return <div class="m mute sm wait-note">{WAIT_CLOCK}<span>{waitCountdown(wait, now)}</span></div>
 }
 
 /** The first line's plain words, for a folded message. */

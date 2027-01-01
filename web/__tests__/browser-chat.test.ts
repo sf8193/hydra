@@ -533,12 +533,12 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       await until(`!!document.querySelector('.send textarea')`)
       await js(`window.__sr = document.querySelector('.doing .vh[role="status"]')`)
       await make('wait?thread=web-maple&in=300000&why=check+CI+status')
-      await until(`${note}?.textContent.startsWith('Checks again in 5m (') && ${note}.textContent.endsWith('— check CI status')`)
+      await until(`${note}?.textContent.startsWith('in 5m (') && ${note}.textContent.endsWith('— check CI status')`)
       expect(await js(`!!document.querySelector('.doing .waits')`)).toBe(false)
       expect(await js(`window.__sr === document.querySelector('.doing .vh[role="status"]') && window.__sr.textContent.startsWith('Checks again at ')`)).toBe(true)
 
       await make('wait?thread=web-maple&in=45000&why=check+CI+status')
-      await until(`/^Checks again in \\d+s \\(/.test(${note}?.textContent ?? '')`)
+      await until(`/^in \\d+s \\(/.test(${note}?.textContent ?? '')`)
       expect(await js(`getComputedStyle(${note}).fontVariantNumeric`)).toBe('tabular-nums')
       const secs = await js(`Number(${note}.textContent.match(/in (\\d+)s/)[1])`)
       await until(`Number(${note}?.textContent.match(/in (\\d+)s/)?.[1]) < ${secs}`)
@@ -553,7 +553,18 @@ describeBrowser('the page in a browser: chat and home basics', (h) => {
       await make(`wait?thread=web-maple&in=300000&why=${encodeURIComponent(longWhy)}`)
       await until(`${note}?.textContent.includes('waiting for a very long CI check')`)
       await frames(2)
-      expect(await js(`(() => { const el = ${note}, d = document.querySelector('.dock'), h = el.getBoundingClientRect().height; return [el.scrollWidth <= el.clientWidth + 1, d.scrollWidth <= d.clientWidth + 1, h > 0 && h <= 48] })()`)).toEqual([true, true, true])
+      expect(await js(`(() => {
+        const el = ${note}, er = el.getBoundingClientRect(), d = document.querySelector('.dock')
+        const svg = el.querySelector('svg[aria-hidden="true"]'), span = el.querySelector('span')
+        const sr = svg?.getBoundingClientRect(), tr = span?.getBoundingClientRect()
+        const lh = parseFloat(getComputedStyle(el).lineHeight)
+        return {
+          noOverflow: !!span && el.scrollWidth <= el.clientWidth + 1 && span.scrollWidth <= span.clientWidth + 1 && d.scrollWidth <= d.clientWidth + 1,
+          clamped: er.height > 0 && er.height <= 48,
+          iconSized: !!sr && Math.round(sr.width) === 13 && Math.round(sr.height) === 13,
+          iconLine1: !!sr && !!tr && sr.top >= er.top && sr.bottom <= er.top + lh + 1 && sr.left >= er.left && sr.right <= tr.left,
+        }
+      })()`)).toEqual({ noOverflow: true, clamped: true, iconSized: true, iconLine1: true })
 
       await make('wait?thread=web-maple')
       await until(`!${note}`)
