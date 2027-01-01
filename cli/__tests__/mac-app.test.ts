@@ -46,7 +46,7 @@ describe('the Hydra app on a Mac', () => {
   test.each([['com.google.Chrome com.brave.Browser', 'com.google.Chrome'], ['com.brave.Browser', 'com.brave.Browser'], ['', undefined]])('opens one window, with %p installed', (installed, opens) => {
     makeMacApp({ builtIn: 'minimal', ...none }, URL, app, undefined)
     const said = join(app, 'said'), open = join(app, 'open')
-    writeFileSync(open, `#!/bin/sh\nif [ "$2" = -b ]; then case " ${installed} " in *" $3 "*) ;; *) exit 1;; esac; fi\necho "$@" >> '${said}'\n`)
+    writeFileSync(open, `#!/bin/sh\nif [ "$2" = -b ]; then case " ${installed} " in *" $3 "*) ;; *) exit 1;; esac; fi\nprintf '%s\\n' "$*" >> '${said}'\n`)
     chmodSync(open, 0o755)
     const script = readFileSync(join(app, 'Contents/MacOS/Hydra'), 'utf8').replaceAll('/usr/bin/open', `'${open}'`)
     expect(spawnSync('/bin/sh', ['-c', script]).status).toBe(0)
@@ -92,7 +92,8 @@ describe('the Hydra app on a Mac', () => {
   }, 60_000)
 
   // Guards: another site drawn in hydra's window, a link that opens nothing, a preview gone blank, and an address that starts some other app.
-  const swiftc = process.platform === 'darwin' ? swiftCompiler() : Bun.which('swiftc')
+  // On a Mac only, as the window is: the first Swift compile on CI's Linux runs past a minute.
+  const swiftc = process.platform === 'darwin' ? swiftCompiler() : undefined
   test.if(!!swiftc)('sends each address to the window, outside it or nowhere', () => {
     const check = join(root, 'check')
     const built = spawnSync(swiftc!, ['-D', 'CHECK', join(import.meta.dir, '../mac-app.swift'), '-o', check], { encoding: 'utf8' })
